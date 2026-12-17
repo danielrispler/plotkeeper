@@ -66,7 +66,7 @@ The map proves its links from imports in Rust, TypeScript and JavaScript, Go, Py
 
 Run `npx plotkeeper` with Node.js. First start lists detected agents and asks `Wire these? [Y/n]`. Yes wires them and opens the page (Codex: run `/hooks` once); No starts without recording. Answers are kept per agent; `Ctrl+C` stops plotkeeper.
 
-A git repository with no map opens on **First map**: a free scan, then **Draft the map** with Claude Code, then **Finish** saves `system-map.json` or opens a draft PR ([how it works](docs/studio/behaviour/map.md#the-map-draft-on-the-map)).
+A git repository with no map opens on **First map**: a free scan, **Draft the map and its laws** with Claude Code, then **Finish** saves `system-map.json` or opens a draft PR ([how it works](docs/studio/behaviour/map.md#the-map-draft-on-the-map)).
 
 - **Daily use:** `npm i -g plotkeeper && plotkeeper`.
 - **CLI:** `plotkeeper install [--yes]`, `plotkeeper uninstall` (keeps history; [details](docs/studio/plugin.md)), `plotkeeper map check` (for CI), `plotkeeper ruled-out <session> [--redo]`, `plotkeeper --version`.

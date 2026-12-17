@@ -38,6 +38,8 @@ pub mod hook_check;
 pub mod hook_copies;
 pub mod install;
 mod json_file;
+pub mod law_answer;
+pub mod law_draft;
 pub mod learning;
 pub mod lock;
 pub mod map;
@@ -178,6 +180,7 @@ pub struct App {
     pub reviews: Arc<map_review::MapReviews>,
     /// First map's Map drafts (`map_draft.rs`): their writers and reviewers, and what they gave, kept per project.
     pub drafts: Arc<map_draft::MapDrafts>,
+    pub law_drafts: Arc<law_draft::LawDrafts>,
     /// Plan detection (`plan.rs`, spec #1056): reads alongside the background runs and on Detect again.
     pub plan: Arc<plan::Detector>,
     /// The map items each landed commit changed (`ratify::changes_of`).
@@ -330,8 +333,11 @@ impl App {
             data.join("settings.json"),
             &runner,
         );
-        let told = events.clone();
-        worlds.on_change(move |project| told.emit("map-landed", project.into()));
+        let map_landed = || {
+            let told = events.clone();
+            move |project: &str| told.emit("map-landed", project.into())
+        };
+        worlds.on_change(map_landed());
         let reviews = map_review::MapReviews::new(
             map_review::Config {
                 store: data.join("map-reviews"),
@@ -340,8 +346,7 @@ impl App {
             },
             &runner,
         );
-        let told = events.clone();
-        reviews.on_change(move |project| told.emit("map-landed", project.into()));
+        reviews.on_change(map_landed());
         let told = events.clone();
         // A run that ends may be a micro-world's, which is checked then, or a map text review's, whose answer is read then.
         let building = Arc::downgrade(&worlds);
@@ -356,11 +361,11 @@ impl App {
             }
         });
         let drafts = map_draft::MapDrafts::new(map_draft::Config::in_data(data), &runner);
-        let told = events.clone();
-        drafts.on_change(move |project| told.emit("map-landed", project.into()));
+        drafts.on_change(map_landed());
+        let law_drafts = drafts.law_drafts.clone();
+        law_drafts.changed.set(map_landed());
         let laws = back_a_law::LawRuns::new(runner.clone(), back_a_law::Config::beside(log));
-        let told = events.clone();
-        laws.on_change(move |project| told.emit("map-landed", project.into()));
+        laws.on_change(map_landed());
         // A part catch-up is read as it is written (#1229), and a write that moves on to its next call draws its stage on the
         // waiting card (#450).
         let catch_ups = part_catch_ups::CatchUps::emitting(events.clone());
@@ -400,6 +405,7 @@ impl App {
             laws,
             reviews,
             drafts,
+            law_drafts,
             changes: ratify::ChangesCache::at(data.join(ratify::CHANGES_FILE)),
             births: staleness::Births::at(data.join(staleness::BIRTHS_FILE)),
             switchboard: switchboard::Switchboard::here(),

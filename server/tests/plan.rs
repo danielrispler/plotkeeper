@@ -215,6 +215,7 @@ fn first_map(runner: &Runner) -> runner::Request {
         folder: runner.new_folder().unwrap(),
         prompt: "draft".into(),
         limits: runner::Limits::of(runner::Kind::FirstMap),
+        model: None,
         units: None,
         update: false,
         subject: None,

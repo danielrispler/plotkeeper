@@ -81,6 +81,8 @@ pub(crate) enum Instead {
     ClosedPr,
     /// The pending edits bar, beside Write to checkout.
     Edits,
+    /// Draft laws on the default branch's map, which has no button beside it.
+    Laws,
 }
 
 impl Instead {
@@ -89,6 +91,7 @@ impl Instead {
             Instead::Finish => "Save in my checkout",
             Instead::ClosedPr => "Write system-map.json",
             Instead::Edits => "Write to checkout",
+            Instead::Laws => "your own agent",
         }
     }
 }
@@ -414,16 +417,67 @@ pub struct Rewrite {
     pub summary: Option<String>,
 }
 
+/// `gh`, as Open a draft PR and Draft laws ask it.
+#[derive(Default)]
+pub(crate) struct Gh {
+    /// None: found as the login shell finds it.
+    program: Option<PathBuf>,
+    /// When `gh auth status` last passed: trusted for the map fetch's cooldown, so a draw does not ask it each time.
+    passed: Mutex<Option<Instant>>,
+}
+
+impl Gh {
+    pub(crate) fn program(&self) -> PathBuf {
+        self.program
+            .clone()
+            .unwrap_or_else(|| studio_workbench::gh_path().into())
+    }
+
+    /// Why a draft PR cannot be opened for `project` at all: `origin` is not on GitHub, `gh` is not found, or `gh auth status` fails,
+    /// naming the button `instead` offers in its place. Pending map edits' Open a PR and Draft laws are muted by these alone.
+    pub(crate) fn muted(&self, project: &str, instead: Instead) -> Option<String> {
+        let button = instead.button();
+        if !crate::map_setup::on_github(Path::new(project)) {
+            return Some(format!(
+                "This repository's `origin` is not on GitHub, so plotkeeper cannot open a PR for it: use {button} instead"
+            ));
+        }
+        let passed = || self.passed.lock().unwrap_or_else(PoisonError::into_inner);
+        if passed().is_some_and(|at| at.elapsed() < crate::map::COOLDOWN) {
+            return None;
+        }
+        let asked = run_until(
+            run::gh_at(self.program(), Path::new(project)).args(["auth", "status"]),
+            GH_ASK_LIMIT,
+        );
+        match asked {
+            Ok(_) => {
+                *passed() = Some(Instant::now());
+                None
+            }
+            Err(RunError::Start(e)) if e.kind() == io::ErrorKind::NotFound => Some(format!(
+                "GitHub's CLI, `gh`, was not found: install it to open a draft PR, or use {button} instead"
+            )),
+            Err(RunError::Failed(_)) => Some(format!(
+                "`gh` is not logged in: run `gh auth login` to open a draft PR, or use {button} instead"
+            )),
+            Err(e) => Some(format!(
+                "`gh auth status` {e}: try again, or use {button} instead"
+            )),
+        }
+    }
+}
+
 /// Every project's Map draft and the runs that fill it.
 pub struct MapDrafts {
+    pub law_drafts: Arc<crate::law_draft::LawDrafts>,
     config: Config,
     runner: Weak<Runner>,
     /// Serialises the read, change and write of a Map draft, and of the map waiting on a draft PR.
     writing: Mutex<()>,
     /// One Open a draft PR at a time, held across its push, so the Map draft's lock is not.
     opening: Mutex<()>,
-    /// When `gh auth status` last passed: trusted for the map fetch's cooldown, so a draw does not ask it each time.
-    gh_passed: Mutex<Option<Instant>>,
+    gh: Arc<Gh>,
     changed: Notice,
 }
 
@@ -431,12 +485,21 @@ impl MapDrafts {
     /// The Map drafts kept in `config.store`, filled by `runner`'s runs: it is told each run's end, so make it before the
     /// runner's `pick_up`.
     pub fn new(config: Config, runner: &Arc<Runner>) -> Arc<MapDrafts> {
+        let gh = Arc::new(Gh {
+            program: config.gh.clone(),
+            passed: Mutex::default(),
+        });
         let drafts = Arc::new(MapDrafts {
+            law_drafts: crate::law_draft::LawDrafts::with_gh(
+                config.store.with_file_name("law-drafts"),
+                runner,
+                gh.clone(),
+            ),
+            gh,
             config,
             runner: Arc::downgrade(runner),
             writing: Mutex::default(),
             opening: Mutex::default(),
-            gh_passed: Mutex::default(),
             changed: Notice::default(),
         });
         let me = Arc::downgrade(&drafts);
@@ -503,57 +566,11 @@ impl MapDrafts {
             .join(format!("{}.pending.json", file_name(main)))
     }
 
-    fn gh(&self) -> PathBuf {
-        self.config
-            .gh
-            .clone()
-            .unwrap_or_else(|| studio_workbench::gh_path().into())
-    }
-
     /// Why Open a draft PR is muted for `project` (#753, story 27): a `system-map.json` in the main checkout, which the read order puts
     /// before plotkeeper's copy, so the map would not show from that copy (`checkout_file`); `origin` is not on GitHub (#1098); `gh`
     /// is not found; or `gh auth status` fails, each naming the way out `instead` offers. None when none of them is so.
     pub(crate) fn pr_muted(&self, project: &str, instead: Instead) -> Option<String> {
-        checkout_file(project).or_else(|| self.gh_muted(project, instead))
-    }
-
-    /// Why a draft PR cannot be opened for `project` at all: `origin` is not on GitHub, `gh` is not found, or `gh auth status` fails,
-    /// naming the button `instead` offers in its place. Pending map edits' Open a PR is muted by these alone, since their map is in the
-    /// checkout already.
-    pub(crate) fn gh_muted(&self, project: &str, instead: Instead) -> Option<String> {
-        let button = instead.button();
-        if !crate::map_setup::on_github(Path::new(project)) {
-            return Some(format!(
-                "This repository's `origin` is not on GitHub, so plotkeeper cannot open a PR for it: use {button} instead"
-            ));
-        }
-        let passed = || {
-            self.gh_passed
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-        };
-        if passed().is_some_and(|at| at.elapsed() < crate::map::COOLDOWN) {
-            return None;
-        }
-        let asked = run_until(
-            run::gh_at(self.gh(), Path::new(project)).args(["auth", "status"]),
-            GH_ASK_LIMIT,
-        );
-        match asked {
-            Ok(_) => {
-                *passed() = Some(Instant::now());
-                None
-            }
-            Err(RunError::Start(e)) if e.kind() == io::ErrorKind::NotFound => Some(format!(
-                "GitHub's CLI, `gh`, was not found: install it to open a draft PR, or use {button} instead"
-            )),
-            Err(RunError::Failed(_)) => Some(format!(
-                "`gh` is not logged in: run `gh auth login` to open a draft PR, or use {button} instead"
-            )),
-            Err(e) => Some(format!(
-                "`gh auth status` {e}: try again, or use {button} instead"
-            )),
-        }
+        checkout_file(project).or_else(|| self.gh.muted(project, instead))
     }
 
     /// Finish's setup boxes for `project`'s main checkout (#1098): the agent file and whether its line is there, the CI workflow
@@ -622,20 +639,7 @@ impl MapDrafts {
         let head = crate::map::git(root, &["rev-parse", "HEAD"])
             .map(|head| head.trim().to_string())
             .map_err(|e| format!("The repository has no commit to draft from: {e}"))?;
-        let files: BTreeMap<String, usize> =
-            system_map::check_text(root, system_map::tracked_files(root)?, &skeleton)
-                .parts
-                .into_iter()
-                .map(|part| (part.id, part.files.len()))
-                .collect();
-        let sized: Vec<Sized> = parts_of(&map)
-            .map(|part| Sized {
-                id: str_of(part, "id").to_string(),
-                zone: part["zone"].as_str().map(str::to_string),
-                files: files.get(str_of(part, "id")).copied().unwrap_or(0),
-            })
-            .collect();
-        let groups = group_parts(&sized);
+        let groups = writer_groups(root, &skeleton, &map)?;
         let ignored = ignored_of(&map);
         let mut requests = Vec::new();
         // The draft's id, which its runs' records keep: its batch's, the first run's id ([`Runner::submit_batch`]).
@@ -650,6 +654,7 @@ impl MapDrafts {
                 folder,
                 prompt: writer_prompt(parts, &ignored, None),
                 limits: Limits::of(Kind::FirstMap),
+                model: None,
                 units: units_of(parts),
                 update: false,
                 subject: id,
@@ -842,6 +847,7 @@ impl MapDrafts {
                 folder,
                 prompt,
                 limits: Limits::of(Kind::FirstMap),
+                model: None,
                 units,
                 update: true,
                 subject: id,
@@ -1219,6 +1225,7 @@ impl MapDrafts {
                     folder,
                     prompt: map_review::prompt(&items, wording),
                     limits: Limits::of(Kind::FirstMap),
+                    model: None,
                     units: None,
                     update: draft.update.is_some(),
                     subject: draft.batch.clone(),
@@ -1307,6 +1314,7 @@ impl MapDrafts {
                 folder,
                 prompt,
                 limits: Limits::of(Kind::FirstMap),
+                model: None,
                 units: None,
                 update: draft.update.is_some(),
                 subject: draft.batch.clone(),
@@ -1644,7 +1652,7 @@ impl MapDrafts {
         }
         let planned = crate::map_setup::planned(root, &self.config.install, setup)?;
         let map = accepted_map(root, &view.map, &planned)?;
-        let accepted = write_checkout(&root.join(system_map::MAP_FILE), &map, replace)?;
+        let (accepted, fill) = self.write_accepted(&main, &map, replace)?;
         if matches!(accepted, Accepted::Replace { .. }) {
             return Ok(accepted);
         }
@@ -1655,9 +1663,36 @@ impl MapDrafts {
             log::warn!("first map: the accepted Map draft of {main} was not deleted: {e}");
         }
         drop(guard);
+        if let Some(fill) = fill {
+            self.law_drafts.launch_accepted(fill);
+        }
         self.changed.tell(&main);
         wrote.map_err(|e| format!("The map is written, but a setup file is not: {e}"))?;
         Ok(accepted)
+    }
+
+    fn write_accepted(
+        &self,
+        main: &str,
+        map: &str,
+        replace: Option<&str>,
+    ) -> Result<(Accepted, Option<PathBuf>), String> {
+        let mut fill = None;
+        let result = write_checkout(
+            &Path::new(main).join(system_map::MAP_FILE),
+            map,
+            replace,
+            || match self.law_drafts.prepare_accept(main, map, None) {
+                Ok(path) => fill = path,
+                Err(why) => log::error!("law draft: {why}"),
+            },
+        );
+        if result.is_err()
+            && let Some(path) = fill.take()
+        {
+            fs::remove_file(path).ok();
+        }
+        result.map(|accepted| (accepted, fill))
     }
 
     /// Accept's Open a draft PR (#753, "Open a draft PR"): the accepted map goes to the default branch's remote on a new branch
@@ -1744,8 +1779,12 @@ impl MapDrafts {
         }
         let branch = match earlier {
             Some(earlier) => {
-                let found =
-                    crate::back_a_law::earlier_pr(root, self.gh(), &reference, &earlier.branch)?;
+                let found = crate::back_a_law::earlier_pr(
+                    root,
+                    self.gh.program(),
+                    &reference,
+                    &earlier.branch,
+                )?;
                 if let Some(url) = found {
                     let (number, url) = crate::back_a_law::pr_number(&url)
                         .ok_or_else(|| format!("gh did not say the PR's number: {url}"))?;
@@ -1764,12 +1803,11 @@ impl MapDrafts {
             &crate::back_a_law::DraftPr {
                 repo: root,
                 data: &self.config.store,
-                gh: self.gh(),
+                gh: self.gh.program(),
                 reference: &reference,
                 branch: &branch,
                 title,
                 message,
-                body: &body,
             },
             |work, _| {
                 let (text, mut added, carried) = proposal.make(work, &self.config.install)?;
@@ -1786,7 +1824,7 @@ impl MapDrafts {
                 };
                 note(&opening)?;
                 written = Some(opening);
-                Ok(true)
+                Ok(Some(body))
             },
         )?
         .unwrap_or_default();
@@ -1802,7 +1840,7 @@ impl MapDrafts {
 
     /// Open a PR of pending map edits (`map_edits::map_edits_pr`): a draft PR of `edits` made on the default branch's map, one Open a
     /// draft PR at a time, as [`MapDrafts::open_draft`] opens it; refused, pushing nothing, while it is muted by `gh` or `origin`
-    /// ([`MapDrafts::gh_muted`]).
+    /// ([`Gh::muted`]).
     pub(crate) fn propose_edits(
         &self,
         main: &str,
@@ -1811,7 +1849,7 @@ impl MapDrafts {
         note: impl FnOnce(&Opening) -> Result<(), String>,
     ) -> Result<(OpenedPr, Opening), String> {
         let _one = self.opening.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(why) = self.gh_muted(main, Instead::Edits) {
+        if let Some(why) = self.gh.muted(main, Instead::Edits) {
             return Err(why);
         }
         self.open_draft(Path::new(main), Proposal::Update { edits }, earlier, note)
@@ -1856,7 +1894,7 @@ impl MapDrafts {
     pub(crate) fn pr_view(&self, main: &str, number: u64) -> Option<PrState> {
         let number = number.to_string();
         let asked = run_until(
-            run::gh_at(self.gh(), Path::new(main)).args([
+            run::gh_at(self.gh.program(), Path::new(main)).args([
                 "pr",
                 "view",
                 &number,
@@ -1886,6 +1924,14 @@ impl MapDrafts {
         let Some(state) = self.pr_view(&main, found.number) else {
             return;
         };
+        let merged = if fetched && matches!(state, PrState::Merged) {
+            let read = crate::map::read_map(Path::new(&main));
+            read.source
+                .zip(read.commit)
+                .filter(|_| read.from == Some(crate::map::ReadFrom::DefaultBranch))
+        } else {
+            None
+        };
         let guard = self.lock();
         // A PR opened meanwhile, from a closed one, is followed by the next lookup.
         let Some(now) = crate::map::read_pending(&file).filter(|now| now.number == found.number)
@@ -1896,11 +1942,31 @@ impl MapDrafts {
             // The default branch's map shows only once fetched: till then the copy stays on show, and a later lookup deletes it.
             PrState::Merged if !fetched => return,
             PrState::Merged => {
+                let journal = match merged {
+                    Some((source, commit)) => match self.law_drafts.prepare_accept(
+                        &main,
+                        &source,
+                        Some((file.clone(), commit)),
+                    ) {
+                        Ok(path) => path,
+                        Err(why) => {
+                            log::error!("law draft: {why}");
+                            return;
+                        }
+                    },
+                    None => None,
+                };
                 if let Err(e) = fs::remove_file(&file) {
                     log::warn!(
                         "first map: the map of {main} whose PR #{number} merged was not deleted: {e}"
                     );
+                    if let Some(path) = journal {
+                        fs::remove_file(path).ok();
+                    }
                     return;
+                }
+                if let Some(path) = journal {
+                    self.law_drafts.launch_accepted(path);
                 }
             }
             PrState::Closed if !now.closed => {
@@ -1941,11 +2007,7 @@ impl MapDrafts {
         let main = studio_workbench::main_checkout(Path::new(project))?;
         let guard = self.lock();
         let found = self.closed_pending(&main)?;
-        let accepted = write_checkout(
-            &Path::new(&main).join(system_map::MAP_FILE),
-            &found.map,
-            replace,
-        )?;
+        let (accepted, fill) = self.write_accepted(&main, &found.map, replace)?;
         if matches!(accepted, Accepted::Replace { .. }) {
             return Ok(accepted);
         }
@@ -1954,6 +2016,9 @@ impl MapDrafts {
             log::warn!("first map: the map of {main} waiting on a closed PR was not deleted: {e}");
         }
         drop(guard);
+        if let Some(fill) = fill {
+            self.law_drafts.launch_accepted(fill);
+        }
         self.changed.tell(&main);
         Ok(accepted)
     }
@@ -2219,7 +2284,7 @@ fn unwritten_why(group: &Group) -> Option<String> {
 }
 
 /// The id of the run whose working folder is `folder`, as [`Runner::new_folder`] names it: `<runs>/<id>/work`.
-fn run_id(folder: &Path) -> Option<String> {
+pub(crate) fn run_id(folder: &Path) -> Option<String> {
     let dir = folder.parent()?;
     Some(dir.file_name()?.to_string_lossy().into_owned())
 }
@@ -2240,7 +2305,7 @@ fn fail(group: &mut Group, state: GroupState, why: String) {
 }
 
 /// Why a `role` run that did not finish ended as it did.
-fn ended(role: &str, outcome: &Outcome) -> String {
+pub(crate) fn ended(role: &str, outcome: &Outcome) -> String {
     match outcome.end {
         End::TimedOut => format!("The {role} stopped at its time limit"),
         End::Died => format!("The {role}'s process went away before it finished"),
@@ -2821,7 +2886,13 @@ fn pr_state(asked: Result<Output, RunError>) -> Option<PrState> {
 /// Writes the map `text` to `path`, the checkout's `system-map.json`, never through a symbolic link: a new file when none is there,
 /// failing if one comes meanwhile, else in place of a file that does not read, only when `replace` is the `seen` of the file as it
 /// is now. A file that reads is a map, and is never replaced.
-fn write_checkout(path: &Path, text: &str, replace: Option<&str>) -> Result<Accepted, String> {
+fn write_checkout(
+    path: &Path,
+    text: &str,
+    replace: Option<&str>,
+    before_write: impl FnOnce(),
+) -> Result<Accepted, String> {
+    let _guard = crate::map_edits::lock();
     let shown = path.display().to_string();
     let written = || Accepted::Written {
         path: shown.clone(),
@@ -2840,8 +2911,9 @@ fn write_checkout(path: &Path, text: &str, replace: Option<&str>) -> Result<Acce
     let found = match fs::symlink_metadata(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             // Never over a file that came since: the link fails when anything is there by then.
-            temp()?
-                .persist_noclobber(path)
+            let temp = temp()?;
+            before_write();
+            temp.persist_noclobber(path)
                 .map_err(|e| match e.error.kind() {
                     io::ErrorKind::AlreadyExists => {
                         "A system-map.json came into the checkout meanwhile: accept again"
@@ -2882,15 +2954,16 @@ fn write_checkout(path: &Path, text: &str, replace: Option<&str>) -> Result<Acce
         });
     }
     // A rename: what is at the path is replaced, never written through.
-    temp()?
-        .persist(path)
+    let temp = temp()?;
+    before_write();
+    temp.persist(path)
         .map_err(|e| format!("system-map.json could not be written: {}", e.error))?;
     Ok(written())
 }
 
 /// The files a run reads.
 #[derive(Clone, Copy)]
-enum Files<'a> {
+pub(crate) enum Files<'a> {
     /// The repository's files at a commit: First map's, and Update map's still-true check at the default branch's.
     At(&'a str),
     /// The checkout's files as the free check lists them (`map::checkout_files`), the untracked ones git does not ignore included:
@@ -2899,7 +2972,7 @@ enum Files<'a> {
 }
 
 /// Fills a run's working `folder` with the repository's `files` and `map` as its `system-map.json`.
-fn fill(root: &Path, files: Files<'_>, folder: &Path, map: &str) -> Result<(), String> {
+pub(crate) fn fill(root: &Path, files: Files<'_>, folder: &Path, map: &str) -> Result<(), String> {
     match files {
         Files::At(commit) => crate::micro_worlds::archive(root, commit, folder)?,
         Files::Checkout => copy_checkout(root, folder)?,
@@ -3124,6 +3197,27 @@ fn zone_prompt(map: &Value, zones: &[String]) -> String {
     ZONE_BRIEF
         .replace("{zones}", &named)
         .replace("{text}", &text)
+}
+
+pub(crate) fn writer_groups(
+    root: &Path,
+    source: &str,
+    map: &Value,
+) -> Result<Vec<Vec<String>>, String> {
+    let files: BTreeMap<String, usize> =
+        system_map::check_text(root, system_map::tracked_files(root)?, source)
+            .parts
+            .into_iter()
+            .map(|part| (part.id, part.files.len()))
+            .collect();
+    let sized: Vec<Sized> = parts_of(map)
+        .map(|part| Sized {
+            id: str_of(part, "id").to_string(),
+            zone: part["zone"].as_str().map(str::to_string),
+            files: files.get(str_of(part, "id")).copied().unwrap_or(0),
+        })
+        .collect();
+    Ok(group_parts(&sized))
 }
 
 /// A part as the grouping sees it: its zone and how many tracked files it owns.

@@ -68,6 +68,51 @@ enum RunKind {
     Review,
     FirstMap,
     UpdateMap,
+    LawDraft,
+    AcceptedMap,
+}
+
+fn check_accepted_map_refusal(root: &Path, runner: &Arc<runner::Runner>) {
+    for merged in [false, true] {
+        let (_repo, project) = repo();
+        let main = studio_workbench::main_checkout(Path::new(&project)).unwrap();
+        let mut config = map_draft::Config::in_data(root);
+        fs::create_dir_all(&config.store).unwrap();
+        let pending = studio_server::map::pending_file(&main).unwrap();
+        let pending = config.store.join(pending.file_name().unwrap());
+        fs::write(
+            &pending,
+            serde_json::json!({"number":7,"closed":!merged,"map":MAP}).to_string(),
+        )
+        .unwrap();
+        config.gh = Some(fake(
+            root,
+            "gh-merged",
+            &Behaviour {
+                stdout: r#"{"state":"MERGED","mergedAt":"today"}"#.into(),
+                ..Default::default()
+            },
+        ));
+        let drafts = map_draft::MapDrafts::new(config, runner);
+        if merged {
+            commit_map(Path::new(&main), MAP);
+            drafts.follow(&project, true);
+            assert!(!pending.exists());
+        } else {
+            assert!(matches!(
+                drafts.pending_write(&project, None).unwrap(),
+                map_draft::Accepted::Written { .. }
+            ));
+        }
+        assert_eq!(
+            fs::read_to_string(Path::new(&main).join("system-map.json")).unwrap(),
+            MAP
+        );
+        assert!(
+            !root.join("law-drafts").exists(),
+            "native Windows scheduled a fill"
+        );
+    }
 }
 
 // @law: runs-refuse-without-a-sandbox
@@ -83,9 +128,16 @@ fn each_kind_refuses_in_its_existing_state_without_creating_a_run() {
         RunKind::Review,
         RunKind::FirstMap,
         RunKind::UpdateMap,
+        RunKind::LawDraft,
+        RunKind::AcceptedMap,
     ] {
         let runner = runner::Runner::new(config(root));
         match kind {
+            RunKind::AcceptedMap => check_accepted_map_refusal(root, &runner),
+            RunKind::LawDraft => {
+                let drafts = studio_server::law_draft::LawDrafts::new(root.into(), &runner);
+                assert_eq!(drafts.start(&project, "app").unwrap_err(), LINE);
+            }
             RunKind::BackLaw => {
                 let laws = back_a_law::LawRuns::new(
                     runner.clone(),
@@ -214,6 +266,7 @@ fn submitting_directly_still_refuses_and_removes_the_new_folder() {
             folder: folder.clone(),
             prompt: "Back the law".into(),
             limits: runner::Limits::of(runner::Kind::BackLaw),
+            model: None,
             units: None,
             update: false,
             subject: None,

@@ -188,6 +188,9 @@ plotkeeper drafting a repository's first system map: a free scan, a few question
 **Map draft**:
 First map's output before it is accepted: kept by plotkeeper, never in the repository; accepting it writes the map, discarding it leaves nothing.
 
+**Law draft**:
+The laws plotkeeper drafted for a map’s parts and links. Plotkeeper keeps each until Daniel keeps or drops it. Keeping a law adds it to the map on trust. On a committed map the drafted laws arrive in one draft PR instead. A _fill_ is one drafting of laws, for one part or for a whole accepted map, by one writer per group of parts; the page never says the word.
+
 **Loose files**:
 Tracked files that no part owns and no ignored folder holds. The map check refuses a map that leaves any, so each one gets a part or goes off the map.
 _Avoid_: Unowned files, files in no part
@@ -403,7 +406,7 @@ What the default branch changed, since an open PR's merge base, that bears on th
 _Avoid_: Out of date, behind main (a PR's branch count), stale brief (a brief of an older head)
 
 **Background run**:
-A headless agent run with scoped tools that plotkeeper starts on Daniel's click, inside Claude Code's OS sandbox, queued one at a time per project and cancellable from the map. It is not a session and has no terminal. One kind bends two rules: the **Map text review** starts without a click for a PR by Daniel's own login that changes map text, and its folder holds a PR's head, though its prompt holds none of the PR's text. [Background runs](behaviour/background-runs.md) has the rules.
+A headless agent run with scoped tools that plotkeeper starts on Daniel's click, inside Claude Code's OS sandbox, queued one at a time per project and cancellable from the map. It is not a session and has no terminal. The **Map text review** starts without a click for a PR by Daniel's own login that changes map text, and its folder holds a PR's head, though its prompt holds none of the PR's text. A second automatic start is the **Law draft** once First map is saved to the checkout or its draft PR merges. The earlier **Draft the map and its laws** press covers it. [Background runs](behaviour/background-runs.md) has the rules.
 _Avoid_: Session, job, a check sent to the background (a check an agent backgrounds inside its own session)
 
 **Map text review**:

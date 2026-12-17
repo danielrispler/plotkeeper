@@ -49,7 +49,12 @@ fn key_of(prompt: &str) -> String {
             .unwrap_or_default()
             .to_string()
     };
-    if prompt.contains("You review a project's system map") && prompt.contains("may no longer hold")
+    if prompt.starts_with("You write the laws") {
+        format!("law-writer-{}", first("Your parts: `", '`'))
+    } else if prompt.starts_with("You review drafted laws") {
+        "law-review".into()
+    } else if prompt.contains("You review a project's system map")
+        && prompt.contains("may no longer hold")
     {
         format!("check-{}", first("\n- part:", '/'))
     } else if prompt.contains("You review a project's system map") && prompt.contains("\n- zone:") {
@@ -87,6 +92,31 @@ impl Harness for Stub {
             .open(self.root.join("asked.jsonl"))
             .unwrap();
         writeln!(log, "{line}").unwrap();
+        if key == "law-writer-a" && self.root.join("refuse-law-a").exists() {
+            return Err("cannot prepare writer a".into());
+        }
+        if key.starts_with("law-") {
+            let answer = fs::read_to_string(self.root.join("answers").join(format!("{key}.json")))
+                .unwrap_or_default();
+            return Ok(HarnessCommand {
+                program: studio_test_support::fake(
+                    plan.folder,
+                    "law-answer",
+                    &studio_test_support::Behaviour {
+                        stdout: answer,
+                        wait: if self.root.join("slow-laws").exists()
+                            && key.starts_with("law-writer")
+                        {
+                            Duration::from_secs(3)
+                        } else {
+                            Duration::ZERO
+                        },
+                        ..Default::default()
+                    },
+                ),
+                ..Default::default()
+            });
+        }
         let root = self.root.display();
         Ok(HarnessCommand {
             program: "/bin/sh".into(),
@@ -235,6 +265,7 @@ fn open(root: &Path, work: &Path) -> (Arc<Runner>, Arc<MapDrafts>, mpsc::Receive
     runner.on_change(move |project| drop(runs.send(project.to_string())));
     runner.pick_up();
     drafts.pick_up();
+    drafts.law_drafts.pick_up();
     (runner, drafts, changes)
 }
 
@@ -1222,6 +1253,7 @@ fn discard_mid_batch_stops_every_run_frees_the_slot_and_deletes_the_draft() {
             folder: bench.runner.new_folder().unwrap(),
             prompt: "later".into(),
             limits: Limits::of(Kind::FirstMap),
+            model: None,
             units: None,
             update: false,
             subject: None,
@@ -1985,7 +2017,7 @@ fn open_a_draft_pr_pushes_the_map_and_the_ticked_setup_files_from_a_temporary_wo
         serde_json::json!(["vendor/", "CLAUDE.md", ".github/workflows/map-check.yml"])
     );
 
-    // A draft PR, made from the temporary worktree on that branch.
+    // A draft PR, made from the temporary worktree for that branch.
     let created = bench
         .gh_asked()
         .into_iter()
@@ -1998,7 +2030,8 @@ fn open_a_draft_pr_pushes_the_map_and_the_ticked_setup_files_from_a_temporary_wo
         fs::read_to_string(bench.root().join("gh.branch"))
             .unwrap()
             .trim(),
-        branch
+        "",
+        "no local branch is made"
     );
     let body = fs::read_to_string(bench.root().join("gh.body")).unwrap();
     assert!(body.contains("system-map.json"), "{body}");
@@ -2279,6 +2312,170 @@ fn closed_bench() -> (Bench, PathBuf) {
         Some((7, true))
     );
     (bench, origin)
+}
+
+impl Bench {
+    fn check_law_cost_records(&self, writers: usize, parts: u64) {
+        let records: Vec<_> = self
+            .records()
+            .into_iter()
+            .filter(|r| r["kind"] == "law-draft")
+            .collect();
+        assert_eq!(records.len(), writers + 1);
+        assert_eq!(
+            records
+                .iter()
+                .filter_map(|r| r["units"].as_u64())
+                .sum::<u64>(),
+            parts
+        );
+        assert!(
+            records
+                .iter()
+                .all(|r| r["subject"] == records[0]["subject"] && r["subject"].is_string())
+        );
+    }
+}
+
+#[test]
+fn accepting_a_checkout_map_starts_one_law_fill_and_restart_finishes_its_groups() {
+    for closed in [false, true] {
+        let bench = if closed {
+            closed_bench().0
+        } else {
+            let bench = bench();
+            bench.ready();
+            bench
+        };
+        let write = |replace: Option<&str>| {
+            if closed {
+                bench.drafts.pending_write(&bench.project(), replace)
+            } else {
+                bench
+                    .drafts
+                    .accept(&bench.project(), replace, Ticked::default())
+            }
+        };
+        assert!(
+            bench
+                .drafts
+                .law_drafts
+                .view(&bench.project())
+                .unwrap()
+                .fills
+                .is_empty()
+        );
+        fs::write(bench.map_file(), "unreadable").unwrap();
+        let Accepted::Replace { seen, .. } = write(None).unwrap() else {
+            panic!("expected Replace")
+        };
+        assert!(bench.asked_of("law-writer-a").is_empty());
+        if closed {
+            fs::write(bench.root().join("refuse-law-a"), "").unwrap();
+        }
+        let writers = if closed { 1 } else { 2 };
+        fs::write(bench.root().join("slow-laws"), "").unwrap();
+        bench.answer(
+            "law-writer-b",
+            &serde_json::json!({"laws":[
+                {"target":"part:c","sentence":"Exports one value.","files":["c/z.ts"]}
+            ]}),
+        );
+        bench.answer(
+            "law-review",
+            &serde_json::json!({"items":[
+                {"id":"law:c-exports-one-value/text","verdict":"supported","why":"One export."}
+            ]}),
+        );
+        assert!(matches!(
+            write(Some(&seen)).unwrap(),
+            Accepted::Written { .. }
+        ));
+        let until = Instant::now() + Duration::from_secs(6);
+        loop {
+            let running = bench
+                .runner
+                .runs(&bench.main())
+                .runs
+                .into_iter()
+                .filter(|r| r.kind == Kind::LawDraft && r.state == RunState::Running)
+                .count();
+            if running == writers {
+                break;
+            }
+            assert!(
+                Instant::now() < until,
+                "expected {writers} concurrent law writers, saw {running}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let bench = bench.restarted(&[], || {});
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            let view = bench.drafts.law_drafts.view(&bench.project()).unwrap();
+            if view.laws.len() == 1 && bench.runner.runs(&bench.main()).runs.is_empty() {
+                assert_eq!(view.laws[0].law.target, "part:c");
+                assert_eq!(view.fills.len(), 3);
+                for fill in view.fills {
+                    if fill.part == "a" {
+                        assert!(
+                            matches!(fill.state, studio_server::law_draft::State::Failed { why } if !why.is_empty())
+                        );
+                    } else {
+                        assert!(matches!(fill.state, studio_server::law_draft::State::Ready));
+                    }
+                }
+                break;
+            }
+            assert!(Instant::now() < until, "missing reviewed law: {view:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        bench.check_law_cost_records(writers, if closed { 2 } else { 3 });
+        assert_eq!(bench.asked_of("law-writer-a").len(), 1);
+        assert_eq!(bench.asked_of("law-writer-b").len(), 1);
+    }
+
+    check_merged_fill_starts();
+}
+
+fn check_merged_fill_starts() {
+    let (bench, _) = bench_with_origin();
+    let map = serde_json::json!({"version":2,"actors":[],"links":[],"laws":[],"ignored":[],
+        "parts":[{"id":"a","name":"App","purpose":"Runs the app.","caption":"Runs","tier":"core","paths":["a/"],"holds":[]}]});
+    bench.seed_pending(7, false, &map.to_string());
+    fs::write(
+        bench.root().join("gh.view"),
+        r#"{"state":"MERGED","mergedAt":"today"}"#,
+    )
+    .unwrap();
+    for (fetched, expected) in [(false, 0), (true, 1), (true, 1)] {
+        if fetched && !bench.map_file().exists() {
+            fs::write(bench.map_file(), map.to_string()).unwrap();
+            git(&bench.work, &["add", "system-map.json"]);
+            git(&bench.work, &["commit", "-qm", "Merge First map"]);
+            git(&bench.work, &["push", "-q", "origin", "trunk"]);
+        }
+        bench.drafts.follow(&bench.project(), fetched);
+        let until = Instant::now() + Duration::from_secs(5);
+        while expected > 0
+            && !bench
+                .drafts
+                .law_drafts
+                .view(&bench.project())
+                .unwrap()
+                .fills
+                .iter()
+                .any(|f| !matches!(f.state, studio_server::law_draft::State::Running))
+            && Instant::now() < until
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            bench.asked_of("law-writer-a").len(),
+            expected,
+            "writers after merged follow, fetch passed={fetched}"
+        );
+    }
 }
 
 #[test]
@@ -3422,4 +3619,207 @@ fn update_map_rechecks_flagged_text_it_cannot_rewrite_without_starting_a_writer(
         );
         assert!(drifted_now(&bench).is_empty(), "{flagged} at {present}");
     }
+}
+
+fn prepare_merged_fill(bench: &Bench, case: &str) -> (serde_json::Value, PathBuf) {
+    use studio_test_support::fake::{Behaviour, fake_by_args};
+    let mut map: serde_json::Value = serde_json::from_str(SKELETON).unwrap();
+    map["links"] = serde_json::json!([{"id":"a-to-b","from":"a","to":"b","kind":"import"}]);
+    if case == "restart before PR" {
+        map["ignored"] = serde_json::json!([]);
+    }
+    fs::write(bench.map_file(), map.to_string()).unwrap();
+    git(&bench.work, &["add", "system-map.json"]);
+    git(&bench.work, &["commit", "-qm", "Merge map"]);
+    git(&bench.work, &["push", "-q", "origin", "trunk"]);
+    bench.seed_pending(7, false, &map.to_string());
+    let url = "https://github.com/someone/app/pull/12";
+    fs::remove_file(bench.root().join("gh")).unwrap();
+    let gh = fake_by_args(
+        bench.root(),
+        "gh",
+        &Behaviour {
+            record: true,
+            ..Default::default()
+        },
+        &[
+            (
+                &["state,mergedAt"],
+                Behaviour {
+                    stdout: r#"{"state":"MERGED","mergedAt":"today"}"#.into(),
+                    ..Default::default()
+                },
+            ),
+            (
+                &["--body-file", "-"],
+                Behaviour {
+                    stdout: url.into(),
+                    code: i32::from(case == "lost gh reply"),
+                    ..Default::default()
+                },
+            ),
+            (
+                &[".[].url"],
+                Behaviour {
+                    stdout: url.into(),
+                    ..Default::default()
+                },
+            ),
+        ],
+    );
+    if matches!(case, "failed writer" | "empty and failed") {
+        fs::write(bench.root().join("refuse-law-a"), "").unwrap();
+    }
+    for (part, file) in [("a", "a/x.ts"), ("c", "c/z.ts")] {
+        let laws = if case == "empty and failed" {
+            serde_json::json!([])
+        } else {
+            serde_json::json!([{"target":format!("part:{part}"),"sentence":"Exports once.","files":[file]}])
+        };
+        bench.answer(
+            if part == "a" {
+                "law-writer-a"
+            } else {
+                "law-writer-b"
+            },
+            &serde_json::json!({"laws":laws}),
+        );
+    }
+    if case == "target gone" {
+        fs::write(bench.root().join("slow-laws"), "").unwrap();
+    }
+    (map, gh)
+}
+
+#[test]
+fn a_merged_maps_writer_groups_open_one_checked_draft_pr() {
+    use studio_test_support::calls;
+    for case in [
+        "all writers",
+        "failed writer",
+        "empty and failed",
+        "lost gh reply",
+        "target gone",
+        "restart before PR",
+    ] {
+        let (bench, origin) = bench_with_origin();
+        let project = bench.project();
+        let (mut map, gh) = prepare_merged_fill(&bench, case);
+        bench.drafts.follow(&project, true);
+        let until = Instant::now() + Duration::from_secs(12);
+        let view = loop {
+            let view = bench.drafts.law_drafts.view(&project).unwrap();
+            if case == "target gone" && !view.fills.is_empty() && map["parts"][2]["id"] == "c" {
+                map["parts"][2]["id"] = "renamed".into();
+                fs::write(bench.map_file(), map.to_string()).unwrap();
+                git(&bench.work, &["commit", "-qam", "Rename part"]);
+                git(&bench.work, &["push", "-q", "origin", "trunk"]);
+            }
+            if view.fills.len() == 3
+                && view
+                    .fills
+                    .iter()
+                    .all(|f| !matches!(f.state, studio_server::law_draft::State::Running))
+            {
+                break view;
+            }
+            assert!(Instant::now() < until, "{case}: {view:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert!(view.laws.is_empty());
+        // The page then keeps the reason on show.
+        let all_failed = matches!(case, "lost gh reply" | "restart before PR");
+        assert_eq!(view.all_failed, all_failed, "{case}");
+        assert!(bench.asked_of("law-review").is_empty());
+        if case == "empty and failed" {
+            assert!(
+                !calls(&gh)
+                    .iter()
+                    .any(|c| c.args.starts_with(&["pr".into(), "create".into()]))
+            );
+            continue;
+        }
+        if case == "lost gh reply" {
+            bench.drafts.law_drafts.start(&project, "a").unwrap();
+        }
+        let bench = if case == "restart before PR" {
+            assert!(matches!(
+                view.fills[0].state,
+                studio_server::law_draft::State::Failed { .. }
+            ));
+            assert!(
+                !calls(&gh)
+                    .iter()
+                    .any(|call| call.args.get(1).is_some_and(|arg| arg == "create"))
+            );
+            map["ignored"] = serde_json::json!(["vendor/"]);
+            fs::write(bench.map_file(), map.to_string()).unwrap();
+            git(&bench.work, &["commit", "-qam", "Place vendor"]);
+            git(&bench.work, &["push", "-q", "origin", "trunk"]);
+            bench.restarted(&[], || {})
+        } else {
+            bench
+        };
+        let expected = if case == "failed writer" { 2 } else { 3 };
+        // A restart opens the PR after its start, on a thread of its own.
+        let until = Instant::now() + Duration::from_secs(40);
+        let after = loop {
+            let after = bench.drafts.law_drafts.view(&project).unwrap();
+            let opened = after
+                .fills
+                .iter()
+                .filter(|f| {
+                    matches!(
+                        f.state,
+                        studio_server::law_draft::State::Opened { number: 12, .. }
+                    )
+                })
+                .count();
+            if opened == expected {
+                break after;
+            }
+            assert!(
+                case == "restart before PR" && Instant::now() < until,
+                "{case}: {after:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        if case == "failed writer" {
+            assert!(
+                matches!(&after.fills[0].state,studio_server::law_draft::State::Failed{why} if why.contains("prepare"))
+            );
+        }
+        assert_eq!(after.gone, usize::from(case == "target gone"));
+        check_law_pr(&gh, &origin, case);
+    }
+}
+
+fn check_law_pr(gh: &Path, origin: &Path, case: &str) {
+    let calls = studio_test_support::calls(gh);
+    let creates: Vec<_> = calls
+        .iter()
+        .filter(|c| {
+            c.args
+                .starts_with(&["pr".into(), "create".into(), "--draft".into()])
+        })
+        .collect();
+    assert_eq!(creates.len(), 1);
+    let branch = &creates[0].args[4];
+    assert!(branch.starts_with("law-draft/"));
+    assert!(creates[0].stdin.contains("trust") && creates[0].stdin.contains("Exports once."));
+    let text = git(origin, &["show", &format!("{branch}:system-map.json")]);
+    let written: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        written["laws"].as_array().unwrap().len(),
+        if matches!(case, "failed writer" | "target gone") {
+            1
+        } else {
+            2
+        }
+    );
+    assert!(
+        system_map::check_at(origin, branch, true)
+            .problems
+            .is_empty()
+    );
 }

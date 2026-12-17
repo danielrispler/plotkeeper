@@ -75,23 +75,31 @@ pub enum Kind {
     MapReview,
     /// Writes or reviews a part group's text for a repository's first map, reading only and answering in its result.
     FirstMap,
+    /// Drafts laws for parts and links of an accepted map.
+    LawDraft,
 }
 
+/// Selected at the CLI's default effort in docs/studio/research/law-draft.md.
+pub const LAW_DRAFT_MODEL: &str = "claude-opus-5-5";
+
 impl Kind {
+    pub(crate) fn default_model(self) -> Option<&'static str> {
+        (self == Kind::LawDraft).then_some(LAW_DRAFT_MODEL)
+    }
+
     /// The tools the agent has, and no other.
     pub fn tools(self) -> &'static [&'static str] {
         match self {
             Kind::BackLaw => &["Bash", "Read", "Edit", "Write", "Glob", "Grep"],
             Kind::MicroWorld => &["Read", "Edit", "Write", "Glob", "Grep"],
-            Kind::MapReview | Kind::FirstMap => &["Read", "Glob", "Grep"],
+            Kind::MapReview | Kind::FirstMap | Kind::LawDraft => &["Read", "Glob", "Grep"],
         }
     }
 
     /// Whether the project's `setup` runs before the agent. Never for a map text review: its folder holds a PR's head, whose
-    /// code a setup such as `npm ci` would run outside the sandbox, and with no shell it needs none. Nor for a first map,
-    /// which only reads.
+    /// code a setup such as `npm ci` would run outside the sandbox, and with no shell it needs none. First map and Law draft also only read.
     fn takes_setup(self) -> bool {
-        !matches!(self, Kind::MapReview | Kind::FirstMap)
+        !matches!(self, Kind::MapReview | Kind::FirstMap | Kind::LawDraft)
     }
 
     /// Whether the agent has a shell, and so needs the project's checks to allow in it.
@@ -107,11 +115,11 @@ pub struct Limits {
 }
 
 impl Limits {
-    /// 30 minutes, and 10 for a micro-world, a map text review or a first map.
+    /// Back a law gets 30 minutes. Each other kind gets 10.
     pub fn of(kind: Kind) -> Limits {
         let minutes = match kind {
             Kind::BackLaw => 30,
-            Kind::MicroWorld | Kind::MapReview | Kind::FirstMap => 10,
+            Kind::MicroWorld | Kind::MapReview | Kind::FirstMap | Kind::LawDraft => 10,
         };
         Limits {
             timeout: Duration::from_secs(minutes * 60),
@@ -128,8 +136,9 @@ pub struct Request {
     pub folder: PathBuf,
     pub prompt: String,
     pub limits: Limits,
-    /// The parts a first run of a First map draft or an Update map press covers, kept on the run's record for the per-part
-    /// estimate; none for every other run.
+    /// An optional model for this run. The global setting takes precedence.
+    pub model: Option<String>,
+    /// Parts counted by a law draft or the first runs of a First map draft or Update map press.
     pub units: Option<u32>,
     /// Whether Update map submitted this run.
     pub update: bool,
@@ -214,7 +223,7 @@ pub struct Plan<'a> {
     /// The working folder: the agent's current folder, and the only place it writes.
     pub folder: &'a Path,
     pub prompt: &'a str,
-    /// `backgroundRuns.model`; none: the harness's own default.
+    /// The model selected for the command, or the harness's default when absent.
     pub model: Option<&'a str>,
     /// The project's `checks`, as `settings.json` holds them now.
     pub checks: &'a [String],
@@ -344,7 +353,7 @@ pub const MICRO_WORLD_OUT: &str = ".micro-world";
 pub fn allowed_tools(kind: Kind, folder: &Path, checks: &[String]) -> Vec<String> {
     // The rule's own form for an absolute path: `//` and the path.
     let writes = match kind {
-        Kind::MapReview | Kind::FirstMap => return Vec::new(),
+        Kind::MapReview | Kind::FirstMap | Kind::LawDraft => return Vec::new(),
         Kind::MicroWorld => folder.join(MICRO_WORLD_OUT),
         Kind::BackLaw => folder.to_path_buf(),
     };
@@ -412,7 +421,7 @@ pub fn claude_command(program: &Path, plan: &Plan) -> HarnessCommand {
     ]);
     // Cheaper to write than the default 1-hour cache, but it lapses when two requests are over 5 minutes apart: these kinds
     // only read and their recorded runs end sooner than that (#1197).
-    if matches!(plan.kind, Kind::MapReview | Kind::FirstMap) {
+    if matches!(plan.kind, Kind::MapReview | Kind::FirstMap | Kind::LawDraft) {
         env.insert("FORCE_PROMPT_CACHING_5M".into(), "1".into());
     }
     HarnessCommand {
@@ -653,7 +662,7 @@ impl Costs {
         self.lines.iter().map(record).collect()
     }
 
-    /// What `units` of `kind` are estimated to cost: parts for First map, runs for every other kind.
+    /// What `units` of `kind` are estimated to cost: parts for First map and Law draft, runs for other kinds.
     pub fn estimate(&self, kind: Kind, units: u32) -> Figure {
         run_cost::estimate(
             &self.records(),
@@ -663,6 +672,10 @@ impl Costs {
             self.model.as_deref(),
         )
         .into()
+    }
+
+    pub(crate) fn map_and_laws(&self, parts: u32) -> Figure {
+        run_cost::map_and_laws(&self.records(), parts, self.plan, self.model.as_deref()).into()
     }
 
     /// What Update map is estimated to cost for `parts` parts, from its own recorded presses; none when there is none. `reviewer`
@@ -704,6 +717,10 @@ impl Costs {
             .filter(|line| line.subject.as_deref() == Some(subject))
             .filter_map(|line| line.cost);
         self.actual(costs.reduce(|a, b| a + b))
+    }
+
+    pub(crate) fn recorded(&self, id: &str) -> bool {
+        self.lines.iter().any(|line| line.id == id)
     }
 
     /// What run `id` cost, by its record; none when it recorded none.
@@ -1700,7 +1717,11 @@ impl Runner {
             project: &request.project,
             folder: &request.folder,
             prompt: &request.prompt,
-            model: settings.model.as_deref(),
+            model: settings
+                .model
+                .as_deref()
+                .or(request.model.as_deref())
+                .or_else(|| request.kind.default_model()),
             checks: &settings.checks,
             data: &self.config.data,
         };
@@ -2397,6 +2418,22 @@ impl Runner {
             model: crate::settings::run_settings_in(&text, "").model,
             now_ms: millis(),
         }
+    }
+
+    /// Reconciles a stored fill at startup. A known queued or running run will still tell its end.
+    pub(crate) fn saved_end(&self, id: &str) -> Result<Option<Ended>, String> {
+        let state = self.state();
+        let run = state
+            .runs
+            .iter()
+            .find(|r| r.stored.id == id)
+            .ok_or("Its run was lost when plotkeeper stopped")?;
+        let ended = match &run.phase {
+            Phase::Ended { outcome, .. } => Some(Self::ended_of(run, outcome.end)),
+            _ => None,
+        };
+        drop(state);
+        Ok(ended)
     }
 
     /// What ended run `id` gave back; none while it is queued or running, and once it is removed.

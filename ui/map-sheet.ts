@@ -15,7 +15,8 @@
 
 import { logStop } from "./stop-rules.js";
 import { age, closeButton, cut, element, failure, hint, invoke, keyed, pageStore, pressable, prose, statusLine, text, unseenWords } from "./dom.js";
-import { currentMap, lawMark, nameIn, onDraw, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, sheetLawRow, showsNow, syncSide, type MapView } from "./map.js";
+import { currentMap, lawMark, nameIn, onDraw, onMapLanded, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, sheetLawRow, showsNow, syncSide, type MapView } from "./map.js";
+import { partLawDraft } from "./law-draft.js";
 import { zoneSheetCard } from "./map-zone-sheet.js";
 import { editable, partEditActions } from "./map-edits.js";
 import { openDrawer } from "./map-drawer.js";
@@ -52,6 +53,14 @@ const offered = new Set<string>();
 let remembered: Part | null = null;
 // The part whose refresher is entered on its open sheet (#392); it shows until the sheet closes or another part's opens.
 let refreshing: string | null = null;
+let lawDraft: ReturnType<typeof partLawDraft> | null = null;
+const pressingLaws = new Set<ReturnType<typeof partLawDraft>>();
+
+// A press owns its controls until it settles, even if another sheet opens in the meantime.
+function leaveLaws() {
+  if (lawDraft?.busy()) pressingLaws.add(lawDraft);
+  lawDraft = null;
+}
 
 // How long the lifting mist plays before the map is drawn without it: the stylesheet's `--mist-lift`, none under reduced motion.
 const lifted = (node: HTMLElement) =>
@@ -153,6 +162,7 @@ function drawSheet(view: MapView) {
   const zone = openedZone && openedZone.project === view.project ? view.doc.zones.find((each) => each.id === openedZone?.zone) : undefined;
   // No part's sheet shows (a zone's, or none): the tier's panel starts closed when one opens again.
   if (zone) {
+    leaveLaws();
     tierOpen = null;
     return drawZoneSheet(view, zone);
   }
@@ -163,6 +173,7 @@ function drawSheet(view: MapView) {
   if (there && !view.scrub) remembered = there;
   const part = there ?? (view.scrub && open?.project === view.project && remembered?.id === open.part ? remembered : undefined);
   if (!part) {
+    leaveLaws();
     open = null;
     tierOpen = null;
     slot.replaceChildren();
@@ -175,6 +186,7 @@ function drawSheet(view: MapView) {
   const keepFocus = focused instanceof HTMLElement && focused.classList.contains("explain-toggle") && slot.contains(focused);
   const refocus = keepFocusIn("sheet", slot, `part ${part.id}`);
   const { card, extra, toggle } = sheetCard(view, part);
+  const lawFocus = appendLawDraft(card, view, part, focused);
   showWidth(keptWidth());
   // The handle stays in the slot across draws: moving it out, even to put it back, drops its pointer capture and ends a drag, and the
   // server's `map-landed` draws the sheet again at every stage of a write (#450).
@@ -182,11 +194,35 @@ function drawSheet(view: MapView) {
   if (bar.parentElement === slot) [...slot.children].forEach((child) => child !== bar && child.remove());
   else slot.replaceChildren(bar);
   slot.append(card);
+  lawFocus?.focus({ preventScroll: true });
   if (keepFocus) toggle.focus();
   drawStrip(view, part.id, extra);
   refocus();
   syncSide(view.slots);
   overlayFocus("sheet", slot, `part ${part.id}`);
+}
+
+function appendLawDraft(card: HTMLElement, view: MapView, part: Part, focused: Element | null): HTMLElement | null {
+  if (!showsNow(view) || view.diff) {
+    leaveLaws();
+    return null;
+  }
+  if (lawDraft?.project !== view.project || lawDraft.part !== part.id) {
+    leaveLaws();
+    for (const draft of pressingLaws) {
+      if (draft.project === view.project && draft.part === part.id) lawDraft = draft;
+      if (draft === lawDraft || !draft.busy()) pressingLaws.delete(draft);
+    }
+    lawDraft ??= partLawDraft(view.project, part.id);
+    void lawDraft.refresh();
+  }
+  const targets = view.state.from === "checkout" || view.state.from === "default-branch"
+    ? new Set([`part:${part.id}`, ...view.doc.links.filter((link) => link.from === part.id).map((link) => `link:${link.id}`)])
+    : new Set<string>();
+  lawDraft.show(targets);
+  const keep = focused instanceof HTMLElement && lawDraft.node.contains(focused) ? focused : null;
+  card.append(lawDraft.node);
+  return keep;
 }
 
 // The zone's sheet in the sheet slot, its plate or frame marked open.
@@ -731,6 +767,9 @@ export function startMapSheet(given: SheetDeps) {
     drawSheet(view);
   });
   onDraw(drawSheet);
+  onMapLanded((project) => {
+    if (lawDraft?.project === project) void lawDraft.refresh();
+  });
   // The explanations switched on or off (#522): the open sheet draws again with or without them.
   onExplanations(() => {
     const view = currentMap();

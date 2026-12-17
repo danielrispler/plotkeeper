@@ -15,7 +15,7 @@ import type { LayoutMode } from "./layout.js";
 import { sessionName } from "./list-model.js";
 import { setFocus, studio } from "./state.js";
 import { titled } from "./keys.js";
-import type { Session } from "./types.js";
+import type { MapPrOpened, Session } from "./types.js";
 import { HOVERS } from "./hovers.js";
 
 export type Toast = { session: Session; count: number };
@@ -42,7 +42,7 @@ let shown: Toast | null = null;
 
 // The toasts, in the region's order: the needs-you, the note, the copy (#493), the what's-new (#527) and the error toasts down its top-right
 // corner, the Clear toast at its bottom-left.
-const TOASTS = ["toast", "note-toast", "copy-toast", "whats-new-toast", "edit-toast", "error-toast", "clear-toast"] as const;
+const TOASTS = ["toast", "note-toast", "copy-toast", "whats-new-toast", "edit-toast", "pr-toast", "error-toast", "clear-toast"] as const;
 const said = new Map<string, string>();
 let returnTo: HTMLElement | null = null;
 
@@ -105,8 +105,9 @@ export function stackToasts() {
 // the sheet (#666).
 // With none open, nothing is measured, so a resize or an update with no toast forces no layout; every size is read before any is set.
 function placeToasts(toasts: HTMLElement[]) {
-  const [needs, note, copy, whatsNew, edit, failed, clear] = toasts.map((toast) => (toast.matches(":popover-open") ? { toast, h: toast.offsetHeight } : null));
-  if (!needs && !note && !copy && !whatsNew && !edit && !failed && !clear) return;
+  const openToasts = toasts.map((toast) => (toast.matches(":popover-open") ? { toast, h: toast.offsetHeight } : null));
+  if (!openToasts.some(Boolean)) return;
+  const clear = openToasts.pop();
   const box = element("toasts").getBoundingClientRect();
   const side = element("map-side").getBoundingClientRect();
   // Placed by their right edge, so a toast's width never depends on where it was before.
@@ -114,7 +115,7 @@ function placeToasts(toasts: HTMLElement[]) {
   const right = side.width > 0 ? `calc(${page - side.left}px + var(--sp-5))` : `${page - box.right}px`;
   let top = 0;
   let above = 0;
-  for (const open of [needs, note, copy, whatsNew, edit, failed]) {
+  for (const open of openToasts) {
     if (!open) continue;
     open.toast.style.top = `calc(${box.top + top}px + ${above} * var(--sp-3))`;
     open.toast.style.right = right;
@@ -299,6 +300,27 @@ export function showEditToast(words: string, undo: () => void) {
 
 export function hideEditToast() {
   element("edit-toast").hidden = true;
+  stackToasts();
+}
+
+/** A Keep result stays available after its law leaves the panel and sheet. */
+export function showOpenedPr(pr: MapPrOpened | null) {
+  if (!pr) return;
+  const toast = element("pr-toast");
+  const { main } = toastButtons(toast, () => {
+    const link = text("a", "", "btn quiet toast-main");
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    return hint(link, "Open the proposed laws on GitHub");
+  }, () => {
+    toast.hidden = true;
+    stackToasts();
+  }, "Dismiss the draft PR notification");
+  main.textContent = `Opened draft PR #${pr.number}`;
+  if (pr.url.startsWith("https://")) main.setAttribute("href", pr.url);
+  else main.removeAttribute("href");
+  toast.dataset.say = toastSays([main.textContent]);
+  toast.hidden = false;
   stackToasts();
 }
 

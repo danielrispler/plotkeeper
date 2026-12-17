@@ -699,7 +699,7 @@ export type Expected = { expected: string[]; touched: string[] };
 // it was asked for, started or ended, by its state. An ended run says how it ended in `line`, lists the tool calls it was denied, and
 // carries its `prompt` to copy on every end but a clean one. `paused` is why every queue waits, null while they run.
 type RunEnd = "done" | "denied" | "failed" | "timed-out" | "died" | "setup-failed" | "not-logged-in" | "rate-limited";
-export type RunView = { id: string; kind: "back-law" | "micro-world" | "map-review" | "first-map"; state: "queued" | "running" | "ended"; at: number; outcome: RunEnd | null; line: string | null; warning?: string | null; denials: string[]; prompt: string | null; cost?: Figure | null };
+export type RunView = { id: string; kind: "back-law" | "micro-world" | "map-review" | "first-map" | "law-draft"; state: "queued" | "running" | "ended"; at: number; outcome: RunEnd | null; line: string | null; warning?: string | null; denials: string[]; prompt: string | null; cost?: Figure | null };
 // `total`: what every run of the last 7 days cost, all projects, dismissed runs included; null when that is nothing (#1060).
 export type Runs = { paused: string | null; runs: RunView[]; total?: Figure | null };
 /** Ratifying (`ratify.rs`): an item of a PR is a map change (kind part, zone, actor, link, law or flow) or a decision the agent declared. */
@@ -909,6 +909,12 @@ export type ScanEdit =
   | { kind: "off-files"; files: string[] }
   | { kind: "rename"; part: string; name: string }
   | { kind: "leave-off"; part: string };
+
+export type DraftedLaw = { id: string; target: string; sentence: string; files: string[]; flag: string | null; why: string | null };
+export type LawFill = { id: string; part: string } & (
+  { state: "running" | "ready" } | { state: "failed"; why: string } | { state: "opened"; number: number; url: string }
+);
+export type LawDraft = { fills: LawFill[]; laws: DraftedLaw[]; dropped: number; gone: number; all_failed: boolean; muted: string | null; muted_parts: Record<string, string>; estimate: Figure };
 
 /**
  * First map's Map draft (`server/src/map_draft.rs`, #762): `map`, the skeleton with each part's latest written text and the person's
@@ -1174,6 +1180,12 @@ export interface Commands {
   map_state: { args: Project & { fetch: boolean }; reply: MapState };
   map_scan: { args: Project; reply: MapScan };
   map_scan_edit: { args: Project & { map: string; edit: ScanEdit }; reply: MapScan };
+  law_draft: { args: Project; reply: LawDraft };
+  law_draft_start: { args: InPart; reply: void };
+  law_draft_keep: { args: Project & { law: string }; reply: MapPrOpened | null };
+  law_draft_keep_all: { args: Project; reply: MapPrOpened | null };
+  law_draft_edit: { args: Project & { law: string; sentence: string }; reply: void };
+  law_draft_drop: { args: Project & { law: string }; reply: void };
   map_draft: { args: Project; reply: MapDraft | null };
   map_draft_start: { args: Project & { skeleton?: string | null }; reply: MapDraft };
   map_draft_retry: { args: Project & { group: number }; reply: MapDraft };

@@ -214,6 +214,32 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             &app.drafts,
             arg(a, "project")?,
         )),
+        "law_draft" => {
+            let mut view = app
+                .law_drafts
+                .view(&arg::<String>(a, "project")?)
+                .map_err(Failure::Failed)?;
+            if view.muted.is_none() && !crate::map_scan::claude_found() {
+                view.muted = Some("Claude Code was not found.".into());
+            }
+            out(view)
+        }
+        "law_draft_start" => res(app
+            .law_drafts
+            .start(&arg::<String>(a, "project")?, &arg::<String>(a, "part")?)),
+        "law_draft_keep" => res(app.law_drafts.keep(
+            &arg::<String>(a, "project")?,
+            Some(&arg::<String>(a, "law")?),
+        )),
+        "law_draft_keep_all" => res(app.law_drafts.keep(&arg::<String>(a, "project")?, None)),
+        "law_draft_edit" => res(app.law_drafts.edit(
+            &arg::<String>(a, "project")?,
+            &arg::<String>(a, "law")?,
+            &arg::<String>(a, "sentence")?,
+        )),
+        "law_draft_drop" => res(app
+            .law_drafts
+            .drop_law(&arg::<String>(a, "project")?, &arg::<String>(a, "law")?)),
         "map_draft" => out(app.drafts.view(&arg::<String>(a, "project")?)),
         "map_draft_start" => res(app
             .drafts

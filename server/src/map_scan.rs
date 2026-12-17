@@ -123,11 +123,7 @@ fn with_draft_options(
             find_claude,
             "Needs the claude CLI, which is not on your PATH.",
         ),
-        estimate: Some(
-            runner
-                .costs()
-                .estimate(crate::runner::Kind::FirstMap, parts),
-        ),
+        estimate: Some(runner.costs().map_and_laws(parts)),
         ..scan
     }
 }
@@ -848,6 +844,7 @@ mod tests {
                 found
             });
             let answer = serde_json::to_value(scan).unwrap();
+            assert_eq!(answer["estimate"]["text"], "$0.35–$1.21 API price");
             assert_eq!(
                 answer.get("run_unavailable"),
                 Some(&serde_json::json!(reason))

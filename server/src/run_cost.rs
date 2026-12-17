@@ -71,7 +71,7 @@ pub enum PlanKind {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Record {
     pub kind: Kind,
-    /// The parts a first run of a First map draft or an Update map press covered; none on its other runs.
+    /// Parts covered by this law draft, or counted for a First map draft or Update map press.
     pub units: Option<u32>,
     /// Whether Update map submitted the run (a First map kind's).
     pub update: bool,
@@ -106,13 +106,14 @@ impl Family {
         }
     }
 
-    /// The family an estimate assumes: `setting`'s (`backgroundRuns.model`) when set, else the newest recorded run's that
-    /// names a model, else Opus. A model with no figures of its own gets Opus's, the dearest measured, so the estimate errs high.
+    /// The family an estimate assumes: `setting`'s (`backgroundRuns.model`, or the kind's own model) when set, else that of the
+    /// newest recorded run that names a model and is of a kind with none of its own, which ran on the CLI's default, else Opus.
+    /// A model with no figures of its own gets Opus's, the dearest measured, so the estimate errs high.
     fn assumed(records: &[Record], setting: Option<&str>) -> Family {
         let newest = || {
             records
                 .iter()
-                .filter(|r| r.model.is_some())
+                .filter(|r| r.kind.default_model().is_none() && r.model.is_some())
                 .max_by_key(|r| r.at_ms)
                 .and_then(|r| r.model.as_deref())
         };
@@ -211,7 +212,7 @@ pub fn total(records: &[Record], now_ms: u64, plan: PlanKind) -> Option<Shown> {
     })
 }
 
-/// What `units` of a kind cost: First map's units are parts, every other kind's are runs. `model` is `backgroundRuns.model`, which
+/// What `units` of a kind cost: First map and Law draft count parts. Other kinds count runs. `model` is `backgroundRuns.model`, which
 /// picks the model whose records and figures the estimate uses ([`Family::assumed`]).
 pub fn estimate(
     records: &[Record],
@@ -220,8 +221,25 @@ pub fn estimate(
     plan: PlanKind,
     model: Option<&str>,
 ) -> Estimate {
+    let model = model.or_else(|| kind.default_model());
     let range = per_unit(records, kind, Family::assumed(records, model));
     times(range, f64::from(units), plan)
+}
+
+/// Draft the map pays for both the map and its whole-map Law draft.
+pub(crate) fn map_and_laws(
+    records: &[Record],
+    parts: u32,
+    plan: PlanKind,
+    model: Option<&str>,
+) -> Estimate {
+    let map = per_unit(records, Kind::FirstMap, Family::assumed(records, model));
+    let laws = per_unit(
+        records,
+        Kind::LawDraft,
+        Family::assumed(records, model.or_else(|| Kind::LawDraft.default_model())),
+    );
+    times((map.0 + laws.0, map.1 + laws.1), f64::from(parts), plan)
 }
 
 /// `low` to `high` dollars a unit, for `units` of them, in the plan's unit.
@@ -262,7 +280,7 @@ pub fn update_estimate(
     model: Option<&str>,
 ) -> Option<Estimate> {
     let records = of_family(records, Family::assumed(records, model));
-    let per_part = recent(drafts(&records, true));
+    let per_part = recent(drafts(&records, Kind::FirstMap, true));
     if per_part.is_empty() {
         return None;
     }
@@ -270,14 +288,14 @@ pub fn update_estimate(
     Some(times(range, share(parts, reviewer), plan))
 }
 
-/// The 25th and 75th percentiles of a unit's cost: of the last 20 drafts' per part for First map, of the last 20 runs with a
-/// cost for every other kind; the trial's figures with fewer than 3. Only runs of `family` count: a run that names no model counts
-/// for none.
+/// Quartiles of the newest 20 costs for this family, or the trial range with fewer than three.
+/// First map and Law draft count whole drafts per part, and other kinds count runs. Only runs of `family` count: a run that names
+/// no model counts for none.
 fn per_unit(records: &[Record], kind: Kind, family: Family) -> (f64, f64) {
     let records = of_family(records, family);
     // (when, dollars per unit) of each run, or for First map of each draft.
-    let per_unit = recent(if kind == Kind::FirstMap {
-        drafts(&records, false)
+    let per_unit = recent(if matches!(kind, Kind::FirstMap | Kind::LawDraft) {
+        drafts(&records, kind, false)
     } else {
         records
             .iter()
@@ -311,9 +329,12 @@ fn recent(mut costs: Vec<(u64, f64)>) -> Vec<f64> {
 /// Each First map draft's, or with `update` each Update map press's, (last run's time, dollars per part): every run's cost that
 /// keeps the draft's id, writers, reviewers, redrafts, retries and the zone run, over the parts its first runs recorded, which are
 /// each of the draft's parts once. A run with no draft id, a draft with no parts recorded or no cost, gives none.
-fn drafts(records: &[&Record], update: bool) -> Vec<(u64, f64)> {
+fn drafts(records: &[&Record], kind: Kind, update: bool) -> Vec<(u64, f64)> {
     let mut drafts: std::collections::BTreeMap<&str, (u64, u32, f64)> = Default::default();
-    for record in (records.iter()).filter(|r| r.kind == Kind::FirstMap && r.update == update) {
+    for record in records
+        .iter()
+        .filter(|r| r.kind == kind && r.update == update)
+    {
         let Some(subject) = record.subject.as_deref() else {
             continue;
         };
@@ -329,13 +350,18 @@ fn drafts(records: &[&Record], update: bool) -> Vec<(u64, f64)> {
         .collect()
 }
 
-/// The trials' per-unit dollars (`docs/studio/research/run-cost.md`, "The trial's figures for the cost estimate"). First map's
-/// were measured on each family; the other kinds' have one figure.
+/// The trials' per-unit dollars (`docs/studio/research/run-cost.md`, "The trial's figures for the cost estimate"). First map and
+/// Law draft have separate figures for each measured family.
 fn trial_range(kind: Kind, family: Family) -> (f64, f64) {
     match kind {
         Kind::FirstMap => match family {
             Family::Sonnet => SONNET_FIRST_MAP,
             Family::Opus => OPUS_FIRST_MAP,
+        },
+        // Default-effort writer groups across both repositories (docs/studio/research/law-draft.md).
+        Kind::LawDraft => match family {
+            Family::Opus => (0.05, 0.46),
+            Family::Sonnet => (0.087 / 5.0, 0.136 / 2.0),
         },
         Kind::MapReview => (0.35, 0.82),
         Kind::BackLaw | Kind::MicroWorld => (0.32, 0.39),
