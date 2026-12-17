@@ -9,7 +9,7 @@ import { watchSeen } from "./seen.js";
 import { logStop } from "./stop-rules.js";
 import { briefRatify, stillTrueRows } from "./ratify.js";
 import { briefPlayer, chapterGate, type Gate, playlist, RATIFY_ALONE, storySteps } from "./map-brief-model.js";
-import { catchUpIds } from "./map-catch-up.js";
+import { catchUpIds, type Stream, streamSettled } from "./map-catch-up.js";
 import type { BriefStep, BriefView, MapReview, RatifyRow, StoredCatchUp } from "./types.js";
 
 export const player = briefPlayer({ scrubbed: () => currentScrub() !== null, backToNow: () => void scrubTo(null).catch(failure("map_at")) });
@@ -58,6 +58,20 @@ export function clearPlaying() {
 
 /** Each part's catch-up plays under a negative number of its own, which no PR has. */
 export const catchUpId = catchUpIds();
+/** The catch-ups read while they are written (#1229), by that number, kept once closed: opened again, each goes on with the words he read. */
+export const streams = new Map<number, Stream>();
+/** The stream of what plays now; none for a PR brief or a catch-up that was stored when it opened. */
+export const streamNow = () => streams.get(player.current()?.pr ?? 0);
+/** Whether the step after the one shown is still to come. */
+export const nextToCome = () => {
+  const stream = streamNow();
+  return !!stream && stream.state !== "complete" && player.current()?.step === stream.steps.length - 1;
+};
+/** Whether the story's end counts: always, but for a stream not settled yet. */
+export const endCounts = () => {
+  const stream = streamNow();
+  return !stream || streamSettled(stream);
+};
 /** A stop event's PR: none for a part catch-up. */
 export const prOf = (pr: number) => (pr < 0 ? null : pr);
 
@@ -140,6 +154,7 @@ export function gateOf(): Gate | null {
 /** Watches the last step's words: once they have been seen, the chapter's reading counts. */
 export function watchLast(node: Element, index: number) {
   stopWatching();
+  if (!endCounts()) return;
   const gate = gateOf();
   if (!gate || gate.done() || index !== storySteps(steps()).length - 1) return;
   watching = watchSeen(node, { active: () => player.current()?.step === index && panel().classList.contains("open"), onSeen: () => gate.sawLast() });

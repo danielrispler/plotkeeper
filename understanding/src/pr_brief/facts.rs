@@ -36,6 +36,9 @@ pub struct CheckContext {
     /// The Core parts, by Daniel's effective tiers (#397): a chapter that lights one carries a gist, any other chapter none.
     #[serde(default)]
     pub core: Vec<String>,
+    /// No length is flagged (a part catch-up, #1229): one over it is never worth the wait for a rewrite.
+    #[serde(default)]
+    pub any_length: bool,
 }
 
 /// How the budget was spent, for the record.
