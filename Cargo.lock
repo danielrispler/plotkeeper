@@ -609,7 +609,7 @@ dependencies = [
 
 [[package]]
 name = "studio-server"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "ctrlc",
  "getrandom 0.4.3",
