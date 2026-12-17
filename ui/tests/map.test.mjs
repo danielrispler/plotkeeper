@@ -507,10 +507,10 @@ test("the languages line names the languages a reader reads, then the ones none 
   for (const [read, unread, line] of cases) assert.equal(languagesLine(read, unread), line, JSON.stringify([read, unread]));
 });
 
-test("Draft the map's time hint grows with the scan's part count", () => {
-  // The trial drafted 15 parts in about 3.6 minutes (#753): about a quarter of a minute a part, a minute at least.
+test("Draft the map's time hint includes the law draft and grows with the scan's part count", () => {
+  // About 15 s per part for the map (#753), plus about 15 s for laws (the Opus trial measured 7–21 s per part).
   /** @type {[number, string][]} */
-  const cases = [[1, "About 1 minute"], [4, "About 1 minute"], [5, "About 2 minutes"], [15, "About 4 minutes"]];
+  const cases = [[1, "About 1 minute"], [4, "About 2 minutes"], [5, "About 3 minutes"], [15, "About 8 minutes"]];
   for (const [parts, hint] of cases) assert.equal(draftTime(parts), hint, String(parts));
 });
 
@@ -596,7 +596,7 @@ test("the loose files are offered by top-level folder, a folder with no code sug
   assert.deepEqual(ignoredFolders({ map: JSON.stringify({ parts: [] }), ignore_candidates: [] }), []);
 });
 
-test("the copy-prompt carries the skeleton, says where to write the map and which check to pass, and asks for the zones' text when it has zones", () => {
+test("the copy-prompt carries the skeleton, asks for evidence-backed laws and zone text when zoned, and requires a passing map check", () => {
   const flat = { version: 2, parts: [{ id: "app", paths: ["src/app/"] }], links: [] };
   // A Split made a zone (spec #855): its caption and purpose are the placeholders, written from its parts.
   const zoned = { ...flat, parts: [{ id: "core", paths: ["src/lib/core/"], zone: "lib" }, { id: "net", paths: ["src/lib/net/"], zone: "lib" }], zones: [{ id: "lib", name: "Lib", caption: "Not yet described", purpose: "Not yet described." }] };
@@ -613,6 +613,13 @@ test("the copy-prompt carries the skeleton, says where to write the map and whic
     assert.match(prompt, /system-map\.json at the root of this repository's main checkout/, name);
     assert.match(prompt, /`npx plotkeeper map check`[^.]*until it passes/, name);
     assert.equal(zoneAsk.test(prompt), asks, `${name}: ${prompt}`);
+    assert.match(prompt, /0 to 3 laws per part and 0 or 1 per import link/, name);
+    assert.match(prompt, /Skip any part or link where nothing is worth stating/, name);
+    assert.match(prompt, /evidence in the code.*a guard, a lock, one entry point, or shared types/, name);
+    assert.match(prompt, /Cite each law's supporting files in your reply/, name);
+    assert.match(prompt, /one sentence of at most 140 characters/, name);
+    assert.match(prompt, /"backing": "trust"/, name);
+    assert.match(prompt, /lowercase words joined by hyphens, unique across the whole map/, name);
   }
 });
 

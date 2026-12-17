@@ -1466,10 +1466,10 @@ export const mapScan = (): Fixture =>
       if (languages !== "TypeScript and Go: links computed. Ruby: no reader yet") log("snap:fail the languages line says " + languages);
       const lead = screen.querySelector(".map-empty-title + .empty")?.textContent;
       if (lead !== "Claude can draft it from these 3 parts.") log("snap:fail the lead line says " + JSON.stringify(lead));
-      const draft = [...screen.querySelectorAll("button")].find((b) => b.textContent === "Draft the map");
-      if (!draft || draft.getAttribute("aria-disabled") === "true") return log("snap:fail Draft the map is missing or muted with claude found");
+      const draft = [...screen.querySelectorAll("button")].find((b) => b.textContent === "Draft the map and its laws");
+      if (!draft || draft.getAttribute("aria-disabled") === "true") return log("snap:fail Draft the map and its laws is missing or muted with claude found");
       const time = screen.querySelector(".map-scan-time")?.textContent ?? "";
-      if (time !== "Recommended · about 1 minute") log("snap:fail the time hint says " + JSON.stringify(time));
+      if (time !== "Recommended · about 2 minutes") log("snap:fail the time hint says " + JSON.stringify(time));
       if (screen.textContent.includes("$")) log("snap:fail the scan screen shows a dollar figure");
       const prompt = screen.querySelector(".map-draft");
       if (!prompt?.textContent.includes('"src/lib/"') || !prompt.textContent.includes("npx plotkeeper map check")) log("snap:fail the copy-prompt lacks the skeleton or the check: " + prompt?.textContent);
@@ -1504,7 +1504,7 @@ export const mapScanCost = (): Fixture =>
   mapBaseOf(`
       const screen = document.querySelector("#map .map-scan");
       const lines = [...(screen?.querySelectorAll(".map-scan-draft .map-scan-time") ?? [])].map((node) => node.textContent);
-      if (JSON.stringify(lines) !== JSON.stringify(["Recommended · about 1 minute", "Costs about 2–4% of the 5-hour window, under 1% of the week"])) return log("snap:fail the card's lines: " + JSON.stringify(lines));
+      if (JSON.stringify(lines) !== JSON.stringify(["Recommended · about 2 minutes", "Costs about 2–4% of the 5-hour window, under 1% of the week"])) return log("snap:fail the card's lines: " + JSON.stringify(lines));
       frame("with Draft the map's estimate");
       checkColours("with Draft the map's estimate");
       log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ placements: [], estimate: { text: "about 2–4% of the 5-hour window, under 1% of the week", measured: "2026-12-01" } }) });
@@ -1638,8 +1638,8 @@ const scanUnavailable = (reason: string): Fixture =>
   mapOpened(`
     const screen = document.querySelector("#map .map-scan");
     if (!screen) return log("snap:fail no scan screen");
-    const draft = [...screen.querySelectorAll("button")].find((b) => b.textContent === "Draft the map");
-    if (draft?.getAttribute("aria-disabled") !== "true") return log("snap:fail Draft the map is not muted");
+    const draft = [...screen.querySelectorAll("button")].find((b) => b.textContent === "Draft the map and its laws");
+    if (draft?.getAttribute("aria-disabled") !== "true") return log("snap:fail Draft the map and its laws is missing or not muted");
     const why = screen.querySelector(".map-scan-why")?.textContent ?? "";
     if (why !== ${JSON.stringify(reason)}) log("snap:fail the muted button gives no reason: " + JSON.stringify(why));
     const own = screen.querySelector(".map-scan-own");
@@ -1953,7 +1953,7 @@ export const mapDraftSteps = (): Fixture =>
     const placed = scan.querySelector("[data-key='scan placed tests/'] select");
     placed.value = "off";
     placed.dispatchEvent(new Event("change"));
-    button(scan, "Draft the map").click();
+    button(scan, "Draft the map and its laws").click();
     await wait(2000);
     const order = sent.map(([c]) => c).filter((c) => c === "map_scan_edit" || c === "map_draft_start");
     if (order.at(-1) !== "map_draft_start" || order.filter((c) => c === "map_scan_edit").length < 3) log("snap:fail Draft the map did not wait for the replay: " + JSON.stringify(order));

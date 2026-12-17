@@ -316,11 +316,11 @@ function drawCanvas(doc: Doc, scan: MapScan, acts: ScanActs): HTMLElement {
 export function draftBlock(parts: number, why: string | null, acts: ScanActs, estimate?: Figure | null): HTMLElement {
   const block = text("div", "", "map-scan-draft");
   block.dataset.key = "scan draft";
-  const button = pressable(text("button", "Draft the map", "btn primary"), null, () => {
+  const button = pressable(text("button", "Draft the map and its laws", "btn primary"), null, () => {
     if (!isUnavailable(button)) acts.draft();
   });
   button.dataset.key = "scan draft button";
-  availability(button, "Name and describe these parts with Claude Code, in the background, on your Claude Code plan; nothing is written until you accept", why);
+  availability(button, "Draft the map with Claude Code on your plan, then draft its laws after you accept the map", why);
   block.append(button);
   if (why === null) block.append(text("p", `Recommended · ${draftTime(parts).toLowerCase()}`, "map-scan-time"));
   // What the run is estimated to cost, redrafts and reviewers included (#1056), under the time hint.
