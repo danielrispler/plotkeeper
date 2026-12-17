@@ -337,6 +337,7 @@ fn automatic_pr_briefs_are_on_unless_the_settings_turn_them_off_or_cannot_be_rea
         (r#"{ "prBriefs": { "auto": "yes" } }"#, false),
         (r#"{ "prBriefs": { "auto": null } }"#, false),
         (r#"{ "prBriefs": { "auto": false"#, false),
+        (r#"{ "prBriefs": 5 }"#, false),
         ("not json", false),
     ] {
         assert_eq!(pr_briefs_auto_in(text), on, "{text}");

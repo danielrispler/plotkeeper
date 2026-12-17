@@ -276,6 +276,7 @@ test("prBriefs.auto is on when absent, and only a boolean true keeps it on: fals
     [`{ "prBriefs": { "auto": true } }`, true, 0],
     [`{ "prBriefs": { "auto": false } }`, false, 0],
     [`{ "prBriefs": { "auto": "yes" } }`, false, 1],
+    [`{ "prBriefs": 5 }`, false, 1],
   ];
   for (const [text, on, errors] of rows) {
     const loaded = reload(initial, { settings: text, keymap: null });

@@ -397,9 +397,15 @@ fn pr_briefs_auto_in(text: &str) -> bool {
         return true;
     }
     match serde_json::from_str::<serde_json::Value>(&plain_json(text)) {
-        Ok(json) => json["prBriefs"]
-            .get("auto")
-            .is_none_or(|auto| auto.as_bool().unwrap_or(false)),
+        // A `prBriefs` that is not an object is a typo too: off.
+        Ok(json) => match json.get("prBriefs") {
+            None => true,
+            Some(briefs) => briefs.as_object().is_some_and(|briefs| {
+                briefs
+                    .get("auto")
+                    .is_none_or(|auto| auto.as_bool().unwrap_or(false))
+            }),
+        },
         Err(_) => false,
     }
 }

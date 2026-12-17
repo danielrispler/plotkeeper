@@ -203,7 +203,12 @@ function readSettings(json: unknown, report: Report): Settings {
 }
 
 function prBriefsAuto(prBriefs: unknown, report: Report): boolean {
-  const auto = isObject(prBriefs) ? prBriefs.auto : undefined;
+  if (prBriefs === undefined) return true;
+  if (!isObject(prBriefs)) {
+    report("prBriefs: expected an object; automatic briefs are off until it is");
+    return false;
+  }
+  const auto = prBriefs.auto;
   if (auto === undefined) return true;
   if (typeof auto !== "boolean") report("prBriefs.auto: expected a boolean; off until it is");
   return auto === true;
