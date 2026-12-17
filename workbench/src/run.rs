@@ -76,7 +76,7 @@ fn quiet(mut command: Command, dir: &Path) -> Command {
 /// of its own (on Windows a Job Object), and past the deadline the whole group is killed: the command and whatever it
 /// started.
 pub fn run_until(command: &mut Command, deadline: Duration) -> Result<Output, RunError> {
-    run(command, None, deadline, &|| false)
+    run(command, None, deadline, &|| false, &mut |_| {})
 }
 
 /// [`run_until`], with `input` on the command's stdin.
@@ -85,7 +85,18 @@ pub fn run_until_with_input(
     input: &[u8],
     deadline: Duration,
 ) -> Result<Output, RunError> {
-    run(command, Some(input), deadline, &|| false)
+    run_until_heard(command, input, deadline, &mut |_| {})
+}
+
+/// [`run_until_with_input`], telling `heard` each piece of the command's stdout as it comes, on the caller's thread. A
+/// piece may end inside a line or a character.
+pub fn run_until_heard(
+    command: &mut Command,
+    input: &[u8],
+    deadline: Duration,
+    heard: &mut dyn FnMut(&[u8]),
+) -> Result<Output, RunError> {
+    run(command, Some(input), deadline, &|| false, heard)
 }
 
 /// [`run_until`], for a caller that may stop waiting first: once `given_up` is true the group is killed as at the
@@ -95,7 +106,7 @@ pub fn run_until_unless(
     deadline: Duration,
     given_up: &dyn Fn() -> bool,
 ) -> Result<Output, RunError> {
-    run(command, None, deadline, given_up)
+    run(command, None, deadline, given_up, &mut |_| {})
 }
 
 fn run(
@@ -103,6 +114,7 @@ fn run(
     input: Option<&[u8]>,
     deadline: Duration,
     given_up: &dyn Fn() -> bool,
+    heard: &mut dyn FnMut(&[u8]),
 ) -> Result<Output, RunError> {
     let end = Instant::now() + deadline;
     command
@@ -127,20 +139,39 @@ fn run(
         (true, stdout.map(|p| Box::new(p) as _)),
         (false, stderr.map(|p| Box::new(p) as _)),
     ];
-    for (is_stdout, pipe) in pipes {
+    for (is_stdout, mut pipe) in pipes {
         let send = send.clone();
         thread::spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(mut pipe) = pipe {
-                // What was read before a failed read is still what the command printed.
-                pipe.read_to_end(&mut bytes).ok();
+            let mut piece = vec![0; 64 << 10];
+            while let Some(pipe) = &mut pipe {
+                match pipe.read(&mut piece) {
+                    Ok(0) => break,
+                    Ok(n) if send.send((is_stdout, Some(piece[..n].to_vec()))).is_ok() => {}
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                    // The run has already ended, or the read failed: what was read before is still what the command printed.
+                    _ => break,
+                }
             }
-            // The receiver is gone only when the run has already ended.
-            send.send((is_stdout, bytes)).ok();
+            send.send((is_stdout, None)).ok();
         });
     }
+    let (mut stdout, mut stderr, mut open) = (Vec::new(), Vec::new(), 2);
+    // Keeps a piece, or says that its pipe ended.
+    let mut ended = |(is_stdout, piece): (bool, Option<Vec<u8>>)| {
+        let Some(piece) = piece else { return true };
+        if is_stdout {
+            heard(&piece);
+            stdout.extend(piece);
+        } else {
+            stderr.extend(piece);
+        }
+        false
+    };
     let mut nap = Duration::from_millis(1);
     let status = loop {
+        for piece in read.try_iter() {
+            open -= i32::from(ended(piece));
+        }
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {}
@@ -158,24 +189,20 @@ fn run(
         thread::sleep(nap);
         nap = (nap * 2).min(Duration::from_millis(5));
     };
-    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     // A helper the command left behind may hold the pipes open: it gets what is left of the deadline, and at least a
     // moment for the output of a command that exited right at it. Waited in slices, so a caller that gives up meanwhile
     // is not held to the deadline.
     let end = end.max(Instant::now() + Duration::from_millis(100));
-    let mut pipes = 0;
-    while pipes < 2 {
+    while open > 0 {
         let left = end.saturating_duration_since(Instant::now());
         match read.recv_timeout(left.min(Duration::from_millis(5))) {
-            Ok((true, bytes)) => stdout = bytes,
-            Ok((false, bytes)) => stderr = bytes,
-            Err(_) if Instant::now() < end && !given_up() => continue,
+            Ok(piece) => open -= i32::from(ended(piece)),
+            Err(_) if Instant::now() < end && !given_up() => {}
             Err(_) => {
                 child.kill();
                 return Err(RunError::TimedOut(deadline));
             }
         }
-        pipes += 1;
     }
     let output = Output {
         status,

@@ -5,7 +5,7 @@ import { hint, pressable, text } from "./dom.js";
 import { currentMap, type MapView } from "./map.js";
 import { orderRun, type OrderRun, pickRun, type PickRun } from "./map-brief-model.js";
 import { logStop } from "./stop-rules.js";
-import { gateOf, panel, player, prOf, steps } from "./map-brief-player.js";
+import { gateOf, nextToCome, panel, player, prOf, steps } from "./map-brief-player.js";
 import { clearOrder, plateOf, reduced, runLight, stopLight, world } from "./map-brief-light.js";
 import type { BriefCheck, BriefStep } from "./types.js";
 
@@ -152,7 +152,7 @@ function replay(view: MapView, run: OrderRun) {
   void runLight(view, run.replay());
 }
 
-/** The Next button is Check while the step's check waits for its answer. */
+/** The Next button is Check while the step's check waits for its answer; it keeps its focus while the next step is still being written. */
 export function syncNext(step: BriefStep) {
   const next = document.getElementById("brief-next") as HTMLButtonElement | null;
   const list = steps();
@@ -160,7 +160,9 @@ export function syncNext(step: BriefStep) {
   const found = step.check ? runs.get(step.check) : undefined;
   const waiting = !!step.check && !found?.run.answered();
   const last = player.current()?.step === list.length - 1;
-  next.textContent = waiting ? "Check" : last ? "Done" : "Next";
+  const toCome = !waiting && nextToCome();
+  next.textContent = waiting ? "Check" : last && !toCome ? "Done" : "Next";
+  next.setAttribute("aria-disabled", String(toCome));
   next.dataset.check = waiting ? (step.check?.kind ?? "") : "";
   next.disabled = waiting && !found?.run.ready();
 }

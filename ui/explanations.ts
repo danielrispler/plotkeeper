@@ -52,6 +52,7 @@ export const ZONE_FOLDS = {
 // the same reader, so a kind's line holds for a PR and a catch-up alike.
 export const BRIEF = {
   steps: {
+    "What landed": "Every change since you last caught up, biggest first.",
     Where: "Where this change sits on your map.",
     Before: "How it worked before this change.",
     Now: "How it works after this change.",
@@ -59,6 +60,7 @@ export const BRIEF = {
     "Could break": "What this change might break, and the cheapest way to see it.",
     "Not in the plan": "What the agent did that the spec didn't ask for.",
     "Your turn": "A question for you; answer it to check your reading.",
+    "Also changed": "Smaller changes here that the story leaves out.",
   } as Record<string, string>,
   also: "Other files this PR changed, grouped by kind.",
 } as const;

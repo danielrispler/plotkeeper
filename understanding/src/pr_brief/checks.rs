@@ -31,7 +31,7 @@ fn words(text: &str) -> usize {
 }
 
 /// `text` as quotes are compared: Markdown emphasis, inline backticks and underscores stripped, whitespace folded.
-fn norm_quote(text: &str) -> String {
+pub(crate) fn norm_quote(text: &str) -> String {
     text.chars()
         .filter(|c| !matches!(c, '*' | '`' | '_'))
         .collect::<String>()
@@ -58,7 +58,7 @@ fn banned_in(text: &str, law_texts: &[String]) -> Vec<&'static str> {
 }
 
 /// The problems of one piece of the writer's own prose.
-fn prose_flags(text: &str, ctx: &CheckContext, flags: &mut Vec<String>) {
+pub(crate) fn prose_flags(text: &str, ctx: &CheckContext, flags: &mut Vec<String>) {
     for b in banned_in(text, &ctx.law_texts) {
         flags.push(format!("banned word \"{b}\""));
     }
@@ -100,14 +100,10 @@ fn check_step(s: &mut Step, ctx: &CheckContext, facts_norm: &str) {
     s.flags = f;
 }
 
-/// The step's text: its lengths, its prose, its risks and its figure's labels.
+/// The step's text: its lengths, its prose and its risks.
 fn text_flags(s: &Step, ctx: &CheckContext, f: &mut Vec<String>) {
-    if words(&s.h) > 14 {
-        f.push(format!("heading {} words", words(&s.h)));
-    }
-    let body = s.b.replace("<b>", "").replace("</b>", "");
-    if words(&body) > 45 {
-        f.push(format!("body {} words", words(&body)));
+    if !ctx.any_length {
+        length_flags(s, f);
     }
     if s.k == "Your turn" && s.check.is_none() {
         f.push("\"Your turn\" with no check".into());
@@ -118,13 +114,24 @@ fn text_flags(s: &Step, ctx: &CheckContext, f: &mut Vec<String>) {
     }
     prose.dedup();
     f.extend(prose);
-    if s.risks.len() > 3 {
-        f.push("more than 3 risks".into());
-    }
     for r in &s.risks {
         if !ctx.parts.contains(&r.part) {
             f.push(format!("risk on `{}`, not a part", r.part));
         }
+    }
+}
+
+/// How long the step's pieces are: its heading, its body, its risks and its figure's labels.
+fn length_flags(s: &Step, f: &mut Vec<String>) {
+    if words(&s.h) > 14 {
+        f.push(format!("heading {} words", words(&s.h)));
+    }
+    let body = s.b.replace("<b>", "").replace("</b>", "");
+    if words(&body) > 45 {
+        f.push(format!("body {} words", words(&body)));
+    }
+    if s.risks.len() > 3 {
+        f.push("more than 3 risks".into());
     }
     if let Some(fig) = &s.fig {
         let labels = fig
@@ -311,12 +318,14 @@ fn check_gist(c: &mut Chapter, ctx: &CheckContext) {
         c.gist_flags.push("a Core chapter without a gist".into());
         return;
     }
-    if words(&gist) > GIST_WORDS {
-        c.gist_flags.push(format!("gist {} words", words(&gist)));
-    }
-    let body = gist.trim_end_matches(['.', '!', '?']);
-    if body.contains(". ") || body.contains("! ") || body.contains("? ") {
-        c.gist_flags.push("gist of more than one sentence".into());
+    if !ctx.any_length {
+        if words(&gist) > GIST_WORDS {
+            c.gist_flags.push(format!("gist {} words", words(&gist)));
+        }
+        let body = gist.trim_end_matches(['.', '!', '?']);
+        if body.contains(". ") || body.contains("! ") || body.contains("? ") {
+            c.gist_flags.push("gist of more than one sentence".into());
+        }
     }
     prose_flags(&gist, ctx, &mut c.gist_flags);
 }
@@ -394,7 +403,7 @@ pub fn check_brief(brief: &mut Brief, ctx: &CheckContext) -> usize {
         check_step(s, ctx, &facts_norm);
     }
     let mut whole: Vec<String> = Vec::new();
-    if words(&brief.title) > 9 {
+    if !ctx.any_length && words(&brief.title) > 9 {
         whole.push(format!("title {} words", words(&brief.title)));
     }
     prose_flags(&brief.title, ctx, &mut whole);

@@ -91,6 +91,8 @@ export type Player = {
   // The list of steps shrank to `length` (a step that only the Map text review's state brought went): a step past its end becomes its
   // last, so the brief stays open where Daniel is.
   clamp: (length: number) => void;
+  // Forgets where he left `pr`'s stories, so the next open starts at the first step.
+  forget: (project: string, pr: number) => void;
 };
 /**
  * The chapter that plays the Ratify step on its own (#963), from the PR panel's Map changes or a decision: no chapter of the brief, so it
@@ -136,6 +138,9 @@ export function briefPlayer(deps: { scrubbed: () => boolean; backToNow: () => vo
     close() {
       if (now) left.set(key(now), now.step);
       now = null;
+    },
+    forget(project, pr) {
+      for (const each of left.keys()) if (each.startsWith(`${project}|${pr}|`)) left.delete(each);
     },
     clamp(length) {
       if (now && length > 0 && now.step >= length) now = { ...now, step: length - 1 };

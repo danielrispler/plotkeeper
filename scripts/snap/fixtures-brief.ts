@@ -1,7 +1,7 @@
 // PR briefs and part catch-ups, played on the map, and the rail's brief row.
 
 import { readFileSync } from "node:fs";
-import type { BriefChapter, BriefFigure, BriefStep, BriefView, CatchUpStage, MapDiff, PrBrief, RatifyRow, StoredCatchUp } from "../../ui/types.ts";
+import type { BriefChapter, BriefFigure, BriefStep, BriefView, CatchUpDraft, CatchUpOffer, CatchUpStage, MapDiff, PrBrief, RatifyRow, StoredCatchUp } from "../../ui/types.ts";
 import type { Fixture } from "./base.ts";
 import { railFixtures } from "./rail-fixtures.ts";
 import { brief, briefOf, figure, mapBrief, mapFile, mapOpened, mapState, openBrief, runAt, step, storySteps } from "./fixtures-shared.ts";
@@ -1021,7 +1021,7 @@ export const mapCatchUpUnwritten = (): Fixture => ({
       const said = (selector) => card.querySelector(selector)?.textContent;
       if (said(".catch-up-eyebrow") !== "1 change since you caught up") log("snap:fail the count: " + said(".catch-up-eyebrow"));
       if (said(".sheet-catch-up") !== "Catch up") log("snap:fail no Catch up button");
-      if (said(".sheet-catch-up-note") !== "takes about 30 s") log("snap:fail no time estimate");
+      if (said(".sheet-catch-up-note") !== "the story starts in a few seconds") log("snap:fail no time estimate");
       if (card.querySelector(".catch-up-title, .catch-up-law, .catch-up-older")) log("snap:fail a stored story is shown");
       log("unwritten catch-up ok");`, {
     map_state: mapState({
@@ -1079,7 +1079,7 @@ export const mapCatchUpWriting = (): Fixture => ({
       if (document.body.classList.contains("brief-open")) log("snap:fail the map is dimmed while it is written");
       log("catch-up writing ok");`, {
     map_state: mapState({ fog: { understanding: "thick" }, catch_ups: { understanding: { kind: "catch-up", ready: false, writing: true, failed: false } } }),
-    part_catch_up: { writing: true },
+    part_catch_up: { writing: true, fog: ["a"] },
   }),
   snapDone: "catch-up writing ok",
 });
@@ -1112,9 +1112,183 @@ export const mapCatchUpStage = (stage: CatchUpStage, label: string): Fixture => 
       if (Math.abs(width - narrow) > 1) log("snap:fail the waiting card is not the story card's width: " + width + " against " + narrow);
       log("catch-up stage ok");`, {
     map_state: mapState({ fog: { understanding: "thick" }, catch_ups: { understanding: { kind: "catch-up", ready: false, writing: true, failed: false, stage } } }),
-    part_catch_up: { writing: true },
+    part_catch_up: { writing: true, fog: ["a"] },
   }),
   snapDone: "catch-up stage ok",
+});
+// A part catch-up read while it is written (#1229): code's two pages, the writer's steps as they come, and the stored story, whose check had
+// Before rewritten after it was read and Now before it was.
+const landedList = [..."abcdefgh"].map((c, i) => ({ commit: c.repeat(40), pr: 600 + i, title: `Briefs: change number ${i + 1}` }));
+const codePages = (): BriefStep[] => [
+  step("What landed", "8 changes landed here", "5 files changed in this part. On the map: 1 law and its own text.", ["understanding"], { list: landedList.slice(0, 5).map((e) => `#${e.pr} ${e.title}`) }),
+  catchUpSteps()[0] as BriefStep,
+];
+const streamed = (steps: BriefStep[], title = ""): StoredCatchUp => ({
+  ...storedCatchUp(), fog: landedList.map((e) => e.commit), summary: { line: "", entries: landedList },
+  brief: { ...brief(steps), title, chapters: [{ behaviour: "story", parts: ["understanding"], title, steps, flags: [] }] },
+});
+const draftOf = (count: number, stage: CatchUpStage = { kind: "writing" }, fixing: number[] = []): CatchUpDraft =>
+  ({ started: 1, stage, fixing, catch_up: streamed([...codePages(), ...catchUpSteps().slice(1)].slice(0, count)) });
+const streamStory = (): StoredCatchUp => {
+  const [before, now, law] = catchUpSteps().slice(1) as [BriefStep, BriefStep, BriefStep];
+  return streamed([
+    ...codePages(), { ...before, h: "Opening a brief held the panel" }, { ...now, b: "An open answers at once; the brief lands when the writer is done." }, law,
+    step("Also changed", "Also changed in Understanding", "", ["understanding"], { list: ["The weekly report reads the day files (#604)", "A failed write says why on its card (#606)"] }),
+  ], "Briefs are written in the background");
+};
+const streamPage = (script: string, done: string): Fixture => {
+  const state = (offer: Partial<CatchUpOffer>) => mapState({ fog: { understanding: "thick" }, catch_ups: { understanding: { kind: "catch-up", ready: false, writing: false, failed: false, ...offer } as CatchUpOffer } });
+  return {
+    ...mapOpened(`
+      const replies = { part_catch_up: { writing: true, fog: ${JSON.stringify(draftOf(2).catch_up.fog)} }, map_state: ${JSON.stringify(state({ writing: true }))}, part_catch_up_done: null };
+      const states = { ready: ${JSON.stringify(state({ ready: true }))}, failed: ${JSON.stringify(state({ failed: true }))} };
+      const drafts = ${JSON.stringify([draftOf(2), draftOf(3), draftOf(5), draftOf(5, { kind: "checking" }), draftOf(5, { kind: "fixing", claims: 2 }, [2, 3])])};
+      const asked = [];
+      document.hasFocus = () => true;
+      const calm = document.createElement("style");
+      calm.textContent = "*, *::before, *::after { transition: none !important; animation: none !important; }";
+      document.head.append(calm);
+      const served = window.fetch;
+      window.fetch = async (url, init) => {
+        const command = String(url).split("/api/")[1];
+        asked.push(command);
+        return command in replies ? { ok: true, status: 200, json: async () => structuredClone(replies[command]) } : served(url, init);
+      };
+      const draft = async (n) => { __snapEmit("catch-up-draft", { project: ${JSON.stringify(mapState().project)}, draft: drafts[n] }); await wait(50); };
+      const ended = async (stored, started = 1) => { __snapEmit("catch-up-ended", { project: ${JSON.stringify(mapState().project)}, part: "understanding", fog: drafts[0].catch_up.fog, started, stored }); await wait(250); };
+      const landed = async () => { __snapEmit("map-landed", ${JSON.stringify(mapState().project)}); await wait(400); };
+      const panel = document.getElementById("map-brief");
+      const said = (selector) => panel.querySelector(selector)?.textContent ?? null;
+      const want = (what, got, wanted) => got === wanted || log("snap:fail " + what + ": " + JSON.stringify(got) + ", not " + JSON.stringify(wanted));
+      const next = async () => { document.getElementById("brief-next").click(); await wait(250); };
+      const place = () => [".brief-title", ".brief-body", "#brief-next", ".brief-dots"].map((each) => { const box = panel.querySelector(each).getBoundingClientRect(); return [box.x, box.y, box.height].map(Math.round).join(); }).join("|");
+      document.querySelector("#map .plate[data-id=understanding]").click();
+      await wait(300);
+      document.querySelector(".sheet .sheet-catch-up").click();
+      await wait(100);
+      want("the card before the first pages", said(".brief-writing-stage"), "Writing…");
+      __snapEmit("catch-up-draft", { project: ${JSON.stringify(mapState().project)}, draft: { ...drafts[0], catch_up: { ...drafts[0].catch_up, fog: ["older"] } } });
+      await wait(50);
+      want("an older list's draft is not what he waits for", said(".brief-writing-stage"), "Writing…");
+      await draft(0);
+      await wait(400);
+      want("the story opens at", said(".brief-title"), "8 changes landed here");
+      ${script}
+      log("${done}");`, { map_state: state({}) }),
+    snapDone: done,
+  };
+};
+/** The reader opens in seconds and never moves by itself; a rewrite of what he read waits for him, and only then the end counts. */
+export const mapCatchUpStream = (): Fixture => ({ ...streamPage(`
+      panel.querySelector(".brief-fog-list").open = true;
+      await landed();
+      want("a redraw keeps the opened list", panel.querySelector(".brief-fog-list").open, true);
+      want("the list's label", said(".brief-fog-list summary"), "All 8 changes");
+      await next();
+      want("the second page", said(".brief-title"), "Understanding writes what each turn and PR changed");
+      want("the foot waits", said(".stream-said"), "Writing the next step…");
+      const button = document.getElementById("brief-next");
+      want("Next waits", button.getAttribute("aria-disabled") + " " + button.textContent, "true Next");
+      await next();
+      let at = place();
+      await draft(1);
+      want("a step that comes moves nothing", place() + said(".brief-title"), at + "Understanding writes what each turn and PR changed");
+      want("Next goes on", button.getAttribute("aria-disabled"), "false");
+      want("a page of code's has no mark", said(".stream-mark"), null);
+      await next();
+      want("the first step", said(".brief-title"), "Opening a brief waited for its writer");
+      want("its mark", said(".stream-mark"), "Checking…");
+      at = place();
+      await draft(2);
+      await draft(3);
+      want("the check runs", said(".stream-said"), "Checking claims…");
+      await draft(4);
+      want("a claim is corrected", said(".stream-mark") + said(".stream-said"), "Correcting a claim…Correcting a claim…");
+      replies.map_state = states.ready;
+      await landed();
+      want("the map alone ends nothing", said(".stream-mark"), "Correcting a claim…");
+      await ended(null, 7);
+      want("nor does another write's end", said(".stream-said"), "Correcting a claim…");
+      await ended(${JSON.stringify(streamStory())});
+      want("what is announced", [...document.querySelectorAll("body > [role=status]")].map((each) => each.textContent).join(""), "This step was corrected; the button by its title shows it");
+      want("words he read stay where they are", place() + said(".brief-title"), at + "Opening a brief waited for its writer");
+      want("the rewrite waits", said(".stream-mark"), "Corrected: show it");
+      want("the bar rests", getComputedStyle(panel.querySelector(".stream-bar")).visibility, "hidden");
+      await next();
+      want("a step not seen yet is the rewrite", said(".brief-body") + said(".stream-mark"), "An open answers at once; the brief lands when the writer is done.Corrected");
+      want("the foot says so", said(".stream-said"), "“Before” was corrected · Read it");
+      await next();
+      want("a step that held", said(".stream-mark"), "Checked");
+      await next();
+      want("the last page", said(".brief-title") + button.textContent, "Also changed in UnderstandingDone");
+      want("no end while a rewrite waits", panel.querySelector(".story-bar"), null);
+      await wait(3000);
+      want("the fog stays", asked.includes("part_catch_up_done"), false);
+      panel.querySelector(".stream-said button").click();
+      await wait(250);
+      panel.querySelector(".stream-mark").click();
+      await wait(250);
+      const foot = panel.querySelector(".brief-foot");
+      const room = () => { const line = panel.querySelector(".stream-said"); return foot.offsetHeight + " " + (line.scrollWidth > line.clientWidth); };
+      const rest = foot.offsetHeight;
+      panel.querySelector(".stream-said").innerHTML = "“Must stay true” was not confirmed · <button class='btn quiet brief-why-mark'>Read it</button>";
+      want("the foot holds its longest line", room(), rest + " false");
+      panel.querySelector(".stream-said").replaceChildren();
+      want("the rewrite, asked for", said(".brief-title") + said(".stream-mark") + said(".stream-said"), "Opening a brief held the panelCorrected");
+      for (let i = 0; i < 3; i++) await next();
+      if (!panel.querySelector(".story-bar")) log("snap:fail no bar at the story's end");
+      await wait(1500);
+      want("the end read clears the fog", asked.includes("part_catch_up_done"), true);`, "catch-up stream ok"),
+  // The real clock: in virtual time no frame tells that the end was seen.
+  realTime: true,
+});
+/** A write that stops while its story is read: what he read stays, nothing clears, and one press tries again. */
+export const mapCatchUpStopped = (): Fixture => ({ ...streamPage(`
+      await draft(1);
+      await landed();
+      await next();
+      await next();
+      await ended(null);
+      want("the words stay", said(".brief-title"), "Opening a brief waited for its writer");
+      want("the foot", said(".stream-said"), "The writing stopped · Try again");
+      want("no step comes", document.getElementById("brief-next").getAttribute("aria-disabled"), "true");`, "catch-up stopped ok"),
+  contrast: true,
+});
+/** Another write of the list a stopped story was over, and the retry: no write is taken for another, and one that fails at once says so. */
+export const mapCatchUpOtherWrite = (): Fixture => ({ ...streamPage(`
+      await draft(1);
+      await next();
+      await next();
+      await ended(null);
+      // Another write of the list, a second window's: what he read is not mixed with it.
+      __snapEmit("catch-up-draft", { project: ${JSON.stringify(mapState().project)}, draft: { ...drafts[2], started: 2 } });
+      await ended(${JSON.stringify(streamStory())}, 2);
+      want("another write's end", said(".brief-title") + said(".stream-said"), "Opening a brief waited for its writerThe writing stopped · Try again");
+      replies.part_catch_up = { writing: true, fog: drafts[0].catch_up.fog, draft: { ...drafts[0], started: 3 } };
+      panel.querySelector(".stream-said button").click();
+      await wait(500);
+      want("it is written again, from its first page", said(".brief-title") + said(".stream-said"), "8 changes landed hereWriting the story…");
+      // It fails at once: no map was drawn in between.
+      await ended(null, 3);
+      want("a quick second failure", said(".stream-said"), "The writing stopped · Try again");
+      // The connection drops, and an end may be missed: the story waits for its next draft.
+      replies.part_catch_up = { writing: true, fog: drafts[0].catch_up.fog, draft: { ...drafts[1], started: 4 } };
+      panel.querySelector(".stream-said button").click();
+      await wait(500);
+      for (const state of ["open", "error", "open"]) __snapStream(state);
+      await wait(100);
+      want("a connection that came back", said(".stream-said"), "The writing stopped · Try again");
+      __snapEmit("catch-up-draft", { project: ${JSON.stringify(mapState().project)}, draft: { ...drafts[2], started: 4 } });
+      await wait(100);
+      want("its next draft goes on", said(".stream-said"), "Writing the story…");
+      // A write's end is heard before the answer to the press that opens its draft.
+      await ended(null, 4);
+      await ended(${JSON.stringify(streamStory())}, 5);
+      replies.part_catch_up = { writing: true, fog: drafts[0].catch_up.fog, draft: { ...drafts[2], started: 5 } };
+      panel.querySelector(".stream-said button").click();
+      await wait(500);
+      want("an end heard early", said(".stream-said") + panel.querySelectorAll(".brief-dots i").length, "6");`, "catch-up other write ok"),
+  realTime: true,
 });
 // A step's bold phrase (#446): the writer may wrap one phrase in <b>...</b>; the reader shows it as one bold element and never the tag.
 const boldBody = "No process is recorded, so the session <b>goes idle</b> until its next event.";

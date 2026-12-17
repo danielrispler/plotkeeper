@@ -1,7 +1,7 @@
 // The part catch-up's pure logic (spec #378, ticket #391; spec #548 Group 4). Split from `map-model.ts` by concern.
 
 import { counted, own } from "./map-model.js";
-import type { CatchUpOffer, CatchUpStage, Fog, FogEntry, FogListEntry, MapState } from "./types.js";
+import type { BriefStep, CatchUpDraft, CatchUpOffer, CatchUpStage, Fog, FogEntry, FogListEntry, MapState, StoredCatchUp } from "./types.js";
 
 // ---- The part catch-up (spec #378, ticket #391): what a fogged part's sheet offers, from the server's `catch_ups`.
 
@@ -22,7 +22,7 @@ export function fogActions(fog: Fog | undefined, offer: CatchUpOffer | undefined
           title: "One story of everything that landed here since you last caught up; reading it to the end clears this part's fog",
           note: offer.writing ? stageLabel(offer.stage)
             : offer.failed ? "The last write failed; press to try again"
-            : !offer.ready && !offer.older ? "takes about 30 s" : null,
+            : !offer.ready && !offer.older ? "the story starts in a few seconds" : null,
           disabled: false,
           open: { kind: "catch-up" },
         };
@@ -88,4 +88,110 @@ export function catchUpIds(): (project: string, part: string, fog: string[]) => 
  */
 export function fogListLines(entries: FogListEntry[]): string[] {
   return entries.map((e) => (e.pr === null ? `${e.title} (${e.commit.slice(0, 7)}, no PR)` : `#${e.pr} ${e.title}`));
+}
+
+// ---- A catch-up read while it is written (#1229).
+
+/**
+ * Where a step of the story stands: its claims wait for their check, hold, are being rewritten, were rewritten, or could not be confirmed.
+ * `better`: the rewrite of a step Daniel has already seen, shown only when he asks, so nothing he read changes by itself. `news`: what came
+ * of its check after he saw it, which he has not looked at yet.
+ */
+export type StepMark = { state: "checking" | "checked" | "fixing" | "corrected" | "unconfirmed"; seen: boolean; news: boolean; better?: BriefStep };
+/** The story as it is read: its steps, growing in place, and the mark of each one the writer wrote; code's own pages have none. */
+export type Stream = { started: number; steps: BriefStep[]; marks: Map<BriefStep, StepMark>; stage: CatchUpStage; state: "writing" | "complete" | "stopped" };
+
+const CODE_PAGES = new Set(["What landed", "Where", "Also changed"]);
+const addStep = (stream: Stream, step: BriefStep, state: StepMark["state"]) => {
+  stream.steps.push(step);
+  if (!CODE_PAGES.has(step.k)) stream.marks.set(step, { state, seen: false, news: false });
+};
+
+export function streamOf(draft: CatchUpDraft): Stream {
+  const stream: Stream = { started: draft.started, steps: [], marks: new Map(), stage: draft.stage, state: "writing" };
+  growStream(stream, draft);
+  return stream;
+}
+
+/** The draft grew: the steps that came are added, and each mark says what runs on its step. */
+export function growStream(stream: Stream, draft: CatchUpDraft) {
+  for (const step of (draft.catch_up.brief.chapters[0]?.steps ?? []).slice(stream.steps.length)) addStep(stream, step, "checking");
+  stream.stage = draft.stage;
+  stream.state = "writing";
+  if (draft.stage.kind !== "fixing") return;
+  stream.steps.forEach((step, i) => {
+    const mark = stream.marks.get(step);
+    if (mark) mark.state = draft.fixing.includes(i) ? "fixing" : "checked";
+  });
+}
+
+/** The write ended, its story stored: a step not seen yet becomes the stored one, and a seen one keeps its words until he takes the rewrite. */
+export function finishStream(stream: Stream, stored: StoredCatchUp) {
+  const said = (step: BriefStep) => JSON.stringify({ ...step, flags: [], cites: [] });
+  (stored.brief.chapters[0]?.steps ?? []).forEach((step, i) => {
+    const old = stream.steps[i];
+    const state = step.flags.length ? "unconfirmed" : "checked";
+    if (!old) return addStep(stream, step, state);
+    const mark = stream.marks.get(old);
+    if (!mark) return;
+    if (said(old) === said(step)) {
+      old.flags = step.flags;
+      Object.assign(mark, { state, news: mark.seen && state === "unconfirmed" });
+    } else if (mark.seen) Object.assign(mark, { state: "corrected", news: true, better: step });
+    else replaceStep(stream, old, step);
+  });
+  stream.state = "complete";
+}
+
+function replaceStep(stream: Stream, old: BriefStep, step: BriefStep) {
+  const seen = stream.marks.get(old)?.seen ?? false;
+  stream.steps.splice(stream.steps.indexOf(old), 1, step);
+  stream.marks.delete(old);
+  stream.marks.set(step, { state: step.flags.length ? "unconfirmed" : "corrected", seen, news: false });
+}
+
+/** He asked for the rewrite of `step`: it takes the step's place. */
+export function takeBetter(stream: Stream, step: BriefStep) {
+  const better = stream.marks.get(step)?.better;
+  if (better) replaceStep(stream, step, better);
+}
+
+/** `step` is on the screen. A rewrite waiting for him stays news until he takes it. */
+export function sawStep(stream: Stream, step: BriefStep) {
+  const mark = stream.marks.get(step);
+  if (mark) Object.assign(mark, { seen: true, news: !!mark.better });
+}
+
+/** Whether the story can be read to its end: it is all there, and he has looked at everything its check changed. Only then its fog clears. */
+export const streamSettled = (stream: Stream): boolean => stream.state === "complete" && ![...stream.marks.values()].some((mark) => mark.news);
+
+/** What a step's mark says; none on one not confirmed, whose words say so themselves. */
+export function markWords(mark: StepMark): string | null {
+  if (mark.better) return "Corrected: show it";
+  return { checking: "Checking…", checked: "Checked", fixing: "Correcting a claim…", corrected: "Corrected", unconfirmed: null }[mark.state];
+}
+
+/**
+ * The quiet line at the reader's foot while step `at` shows: news of a step he read (`go`, its place), else that the write stopped, else what
+ * runs now; empty once nothing does.
+ */
+export function streamLine(stream: Stream, at: number): { words: string; go?: number } {
+  const go = stream.steps.findIndex((step, i) => i !== at && stream.marks.get(step)?.news);
+  const step = stream.steps[go];
+  if (step) return { words: `“${step.k}” ${stream.marks.get(step)?.better ? "was corrected" : "was not confirmed"}`, go };
+  if (stream.state === "stopped") return { words: "The writing stopped" };
+  if (stream.state === "complete") return { words: "" };
+  if (stream.stage.kind === "checking") return { words: "Checking claims…" };
+  if (stream.stage.kind === "fixing") return { words: "Correcting a claim…" };
+  return { words: at === stream.steps.length - 1 ? "Writing the next step…" : "Writing the story…" };
+}
+
+/** What is announced as the story ends while step `at` shows: what came of its own check or of another read step's, else of them all. */
+export function endWords(stream: Stream, at: number): string {
+  const step = stream.steps[at];
+  const mark = step && stream.marks.get(step);
+  if (mark?.news) return mark.better ? "This step was corrected; the button by its title shows it" : "This step was not confirmed";
+  const { words } = streamLine(stream, at);
+  if (words) return words;
+  return [...stream.marks.values()].some((each) => each.state === "unconfirmed") ? "The story is complete; a step was not confirmed" : "Every claim is checked";
 }

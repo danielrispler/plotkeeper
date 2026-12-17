@@ -1835,6 +1835,15 @@ body[data-panel="pr"] .map-brief { margin-inline-start: max(0%, min(var(--inset)
   from { inline-size: 30%; margin-right: auto; translate: -100%; }
   to { inline-size: 30%; margin-right: auto; translate: 100cqi; }
 }
+/* A catch-up read while it is written (#1229): its rows keep their height whatever they say, so no word he reads moves. */
+.stream-mark { letter-spacing: 0; text-transform: none; line-height: 1; }
+.btn.stream-mark { font-size: var(--size-xs); }
+.stream-bar { flex: none; margin-top: var(--sp-5); }
+.stream-bar.still { visibility: hidden; }
+.brief-dots:has(+ .stream-said) { flex: none; }
+/* Its longest line takes two rows, which the foot's buttons are taller than. */
+.stream-said.brief-quiet { flex: 1; min-width: 0; margin: 0; line-height: 1.2; text-wrap: balance; }
+.stream-said .btn { font-size: inherit; line-height: 1; }
 .ratify-note { margin-top: var(--sp-4); font-size: var(--size-small); color: var(--muted); }
 .ratify-note p { margin: 0; }
 .ratify-prompt { display: block; width: 100%; box-sizing: border-box; margin-top: var(--sp-3); font: var(--size-xs)/1.5 var(--mono); background: var(--bg); color: var(--fg); border: var(--hair) solid var(--field-edge); border-radius: var(--radius); padding: var(--sp-3) var(--sp-4); }

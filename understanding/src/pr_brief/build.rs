@@ -590,6 +590,7 @@ impl Pr<'_> {
             tagged,
             spec_same_day,
             core: plan.core,
+            any_length: false,
         }
     }
 }

@@ -60,6 +60,74 @@ pub trait BriefWriter {
         let _ = kind;
         self.write(model, &format!("{facts}{prompt}"))
     }
+
+    /// `write_with_facts` of a write's first call, telling `heard` the reply's text so far each time it grew. By default it
+    /// hears the whole reply once, at the end. A call that starts its reply over tells a shorter text.
+    fn write_heard(
+        &self,
+        model: &str,
+        facts: &str,
+        prompt: &str,
+        heard: &mut dyn FnMut(&str),
+    ) -> Result<BriefReply, String> {
+        let reply = self.write_with_facts(model, CallKind::Write, facts, prompt)?;
+        heard(&reply.text);
+        Ok(reply)
+    }
+}
+
+/// The text of a `claude -p --output-format stream-json` reply as its output comes.
+#[derive(Default)]
+pub(crate) struct Streamed {
+    /// The output's last line, not ended yet.
+    line: Vec<u8>,
+    text: String,
+}
+
+impl Streamed {
+    /// Takes the next `piece` of the output; whether the text changed.
+    pub(crate) fn take(&mut self, piece: &[u8]) -> bool {
+        let mut changed = false;
+        for part in piece.split_inclusive(|b| *b == b'\n') {
+            self.line.extend_from_slice(part);
+            if part.ends_with(b"\n") {
+                let line = std::mem::take(&mut self.line);
+                changed |= self.read(&line);
+            }
+        }
+        changed
+    }
+
+    fn read(&mut self, line: &[u8]) -> bool {
+        let Ok(line) = serde_json::from_slice::<serde_json::Value>(line) else {
+            return false;
+        };
+        let event = &line["event"];
+        match event["type"].as_str() {
+            // A call asked again starts its reply over.
+            Some("message_start") => self.text.clear(),
+            Some("content_block_delta") => match event["delta"]["text"].as_str() {
+                Some(text) => self.text += text,
+                None => return false,
+            },
+            _ => return false,
+        }
+        true
+    }
+
+    pub(crate) fn text(&self) -> &str {
+        &self.text
+    }
+}
+
+/// The `result` line of a `stream-json` output, the same envelope `--output-format json` prints; the whole output when it
+/// has none, so a failed call still says what it printed.
+pub(crate) fn result_line(output: &str) -> &str {
+    output
+        .lines()
+        .rev()
+        .find(|line| line.contains("\"type\":\"result\""))
+        .unwrap_or(output)
 }
 
 /// `writer`'s reply to `prompt` at `model`, with the call's wall time (`duration_ms`) set on its usage.
@@ -150,6 +218,16 @@ impl BriefWriter for ClaudeWriter {
         let out = self.brief_stdout(model, kind, Some(facts), prompt)?;
         read_envelope(&out)
     }
+
+    fn write_heard(
+        &self,
+        model: &str,
+        facts: &str,
+        prompt: &str,
+        heard: &mut dyn FnMut(&str),
+    ) -> Result<BriefReply, String> {
+        read_envelope(&self.brief_heard(model, facts, prompt, heard)?)
+    }
 }
 
 /// The brief in a writer's reply text (or in the whole `claude` envelope): the first `{` to the last `}`.
@@ -165,4 +243,31 @@ pub(crate) fn object_in<T: serde::de::DeserializeOwned>(text: &str) -> Result<T,
         None => "the reply holds no JSON object".into(),
         Some(e) => format!("the reply's JSON does not read: {e}"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Streamed;
+
+    #[test]
+    fn a_stream_cut_anywhere_tells_each_text_once_and_starts_over_with_its_call() {
+        let delta = |text: &str| {
+            format!(
+                "{{\"event\":{{\"type\":\"content_block_delta\",\"delta\":{{\"text\":\"{text}\"}}}}}}\n"
+            )
+        };
+        let start = "{\"event\":{\"type\":\"message_start\"}}\n";
+        let thought =
+            "{\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"thinking\":\"hm\"}}}\n";
+        let output = [start, thought, &delta("lost"), "no json\n", start].concat()
+            + &delta("a \u{e9}")
+            + &delta(" b");
+        let (mut streamed, mut told) = (Streamed::default(), vec![]);
+        for byte in output.as_bytes() {
+            if streamed.take(&[*byte]) {
+                told.push(streamed.text().to_string());
+            }
+        }
+        assert_eq!(told, ["", "lost", "", "a \u{e9}", "a \u{e9} b"]);
+    }
 }

@@ -1523,6 +1523,63 @@ fn a_briefs_call_carries_its_facts_as_appended_system_text_and_its_own_rules_as_
     assert_eq!(stdin, "the rules");
 }
 
+/// The streamed call prints the same envelope at its end; before it, each piece of the reply as it is written.
+#[test]
+fn a_heard_write_tells_its_text_as_it_comes_and_ends_in_the_same_reply() {
+    use studio_test_support::{Behaviour, fake};
+    use studio_understanding::ClaudeWriter;
+    let delta = |text: &str| json!({ "type": "stream_event", "event": { "type": "content_block_delta", "delta": { "type": "text_delta", "text": text } } });
+    let thought = json!({ "type": "stream_event", "event": { "type": "content_block_delta", "delta": { "type": "thinking_delta", "thinking": "hm" } } });
+    let start = json!({ "type": "stream_event", "event": { "type": "message_start" } });
+    let result = |error: bool, text: &str| json!({ "type": "result", "is_error": error, "result": text, "usage": { "input_tokens": 5, "output_tokens": 7 }, "total_cost_usd": 0.5 });
+    let heard_from = |lines: &[serde_json::Value], code| {
+        let dir = tempfile::tempdir().unwrap();
+        let behaviour = Behaviour {
+            stdout: lines.iter().map(|l| format!("{l}\n")).collect(),
+            code,
+            record: true,
+            ..Default::default()
+        };
+        let claude = fake(dir.path(), "claude", &behaviour);
+        let writer = ClaudeWriter::new(claude.clone(), dir.path().into());
+        let mut heard = Vec::new();
+        let reply = writer.write_heard("opus", "FACTS", "rules", &mut |text| {
+            heard.push(text.to_string());
+        });
+        (reply, heard, studio_test_support::calls(&claude).remove(0))
+    };
+
+    // A call asked again starts its reply over.
+    let lines = [
+        start.clone(),
+        thought,
+        delta("{ lost"),
+        start,
+        delta("{ \"a\": "),
+        delta("\u{e9} }"),
+        result(false, "{ \"a\": \u{e9} }"),
+    ];
+    let (reply, heard, call) = heard_from(&lines, 0);
+    let reply = reply.unwrap();
+    assert_eq!(heard.last(), Some(&reply.text));
+    assert_eq!(reply.text, "{ \"a\": \u{e9} }");
+    assert_eq!((reply.usage.output_tokens, reply.usage.cost_usd), (7, 0.5));
+    let args = call.args.join(" ");
+    assert!(args.contains("--output-format stream-json --verbose --include-partial-messages --append-system-prompt FACTS"), "{args}");
+    assert_eq!(call.stdin, "rules");
+
+    // A failed call says why in its last line, and what came before it is no part of the reason.
+    for code in [0, 1] {
+        let (reply, ..) = heard_from(
+            &[delta("half"), result(true, "You hit your usage limit")],
+            code,
+        );
+        let why = reply.unwrap_err();
+        assert!(why.contains("usage limit"), "{why}");
+        assert!(!why.contains("half"), "{why}");
+    }
+}
+
 // No argument can hold a NUL byte: the facts drop theirs, as standard input does, so the spawn starts (#443 review).
 #[cfg_attr(windows, ignore = "its stand-in program is `/usr/bin/true`")]
 #[test]
