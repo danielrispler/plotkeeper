@@ -31,9 +31,16 @@ plotkeeper is a Rust server (`server/`) that serves the TypeScript page (`ui/`) 
 
 ## Checks
 
-Before handing off a change, run `npm ci` once, then `npm run check` from the repository's root; it needs `cargo nextest` (`brew install cargo-nextest`) and `cargo machete` (`cargo install --locked cargo-machete`). It builds the UI first, which the server embeds, then runs the checks that `.github/workflows/studio.yml` splits between its `rust` and `static` jobs. It leaves out the snap fixtures: a change to `ui/`, `scripts/snap/`, `system-map.json` or the build's inputs also runs `npm run snap:all` (Chrome) before its PR. CI tests no PR on macOS, so these local runs are its only Mac checks; on `main`, `studio.yml`'s macOS job and `.github/workflows/snap.yml`'s two shard jobs (`npm run snap:all -- --shard=<i>/2`) run after the merge.
+Before handing off a change, run `npm ci` once, then `npm run check` from the repository's root; it needs `cargo nextest` (`brew install cargo-nextest`) and `cargo machete` (`cargo install --locked cargo-machete`). It builds the UI first, which the server embeds, then runs the checks that `.github/workflows/studio.yml` splits between its `rust` and `static` jobs. It leaves out the snap fixtures: a change to `ui/`, `scripts/snap/`, `system-map.json` or the build's inputs also runs `npm run snap:all` (Chrome) before its PR. CI runs macOS and snap on a Release PR alone, so these local runs are any other change's only Mac checks.
 
-A change to Rust also runs `npm run check:windows` when the Windows target is installed (`rustup target list --installed` shows `x86_64-pc-windows-msvc`): it type-checks the workspace for Windows, about 9 s cold, and fails on a Unix-only item with no Windows arm or gate. `.github/workflows/windows.yml` runs the tests on Windows after the merge, on `main`, or by hand on a branch: `gh workflow run windows.yml --ref <branch>`, worth doing before the PR when the change has Windows-only code (`docs/studio/development.md`).
+**You choose a PR's extra CI.** A PR runs Ubuntu by itself; `main` runs Ubuntu and Windows after the merge, and a Release PR runs everything. Before opening a PR, decide whether the change could break what Ubuntu can't show, and start only those runs once the branch is pushed:
+
+- `gh workflow run windows.yml --ref <branch>`: paths, processes, signals, file locks, shells, hooks, a `cfg(windows)` arm.
+- `gh workflow run release.yml --ref <branch>`: a dependency, the toolchain, `npm/`, `scripts/npm/`, a `plugin*/` folder. It packs and smokes, and publishes nothing.
+
+The size of the diff is no reason to skip one. Say the choice in the PR body in one line with its reason: `CI: Ubuntu only, <reason>` or `CI: + Windows, <reason>`. After a push to the PR, decide again: a run covers only the commit it ran on.
+
+A change to Rust also runs `npm run check:windows` when the Windows target is installed (`rustup target list --installed` shows `x86_64-pc-windows-msvc`): it type-checks the workspace for Windows, about 9 s cold, and fails on a Unix-only item with no Windows arm or gate. `.github/workflows/windows.yml` runs the tests on Windows after the merge, or by hand on a branch (`docs/studio/development.md`).
 
 A PR that changes what a README picture shows runs `npm run snap:readme` (Chrome and `ffmpeg`) and commits the pictures it writes into `docs/studio/assets/readme/`. That includes a map edit that adds, removes or renames a top-level part, zone or actor, or changes its caption.
 
@@ -47,7 +54,7 @@ Never edit a frozen sample in `understanding/tests/fixtures/stored/`: a failing 
 
 A test that fails on code the diff didn't touch gets one rerun. When the same test fails a second time, in any run or CI, treat it as a bug: reproduce it red and find its cause before going on, and say it in the PR. In #319's run a test was rerun six times as a flake; its cause was git reading `--since=0` as about now.
 
-A red `snap:all` on a fixture the diff didn't touch gets one rerun, said in the PR (on `main`, of the failed job: `gh run rerun <id> --failed`); a second failure is real. `snap:all` has no automatic retry. A failing `snap` prints the tail of Chrome's own stderr.
+A red `snap:all` on a fixture the diff didn't touch gets one rerun, said in the PR (on a Release PR, of the failed job: `gh run rerun <id> --failed`); a second failure is real. `snap:all` has no automatic retry. A failing `snap` prints the tail of Chrome's own stderr.
 
 Rust is formatted by `cargo fmt`. TS, JS and Markdown have no formatter, so never run one (Prettier, `biome format`, `biome check --write`, …). Biome lints TS, JS, HTML and CSS, lint only, in `npm run check` (`npm run lint`); never run it with `--write`.
 

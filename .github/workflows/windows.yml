@@ -1,16 +1,21 @@
 name: Windows
 
 # plotkeeper on native Windows, x64 and arm64 (spec #936, "CI and the local check"): the Rust tests and clippy for the
-# Windows target, and on `main` the binaries Daniel's VM downloads. It runs on pushes to `main` and by hand, from any
-# branch: `gh workflow run windows.yml --ref <branch>`. A pull request doesn't wait for it, so a Windows break shows
-# after the merge. A change to Markdown files alone, or to `archive/` or `site/` alone, runs nothing, as in `studio.yml`.
+# Windows target, and on `main` the binaries Daniel's VM downloads. It runs on pushes to `main`, on a Release PR, and by hand
+# from any branch: `gh workflow run windows.yml --ref <branch>`, which an agent does for a risky change (`AGENTS.md`,
+# "Checks"). Otherwise a Windows break shows after the merge. A change to Markdown files alone, or to `archive/` or
+# `site/` alone, runs nothing, as in `studio.yml`.
 on:
   workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    # Every Release PR changes it; the job's `if` leaves out any other pull request that does.
+    paths: ["npm/package.json"]
   push:
     branches: [main]
     paths: ["**", "!**.md", "README.md", "!archive/**", "!site/**"]
 
-# A new run by hand cancels the older one on its branch; every main commit runs to completion.
+# A new run cancels the older one on its branch or pull request; every main commit runs to completion.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -20,6 +25,7 @@ permissions:
 
 jobs:
   check:
+    if: github.event_name != 'pull_request' || (!github.event.pull_request.draft && startsWith(github.head_ref, 'release-v'))
     # Two shards per architecture, each running half of the tests, which are most of the job's time. Shard 1 also does the rest.
     name: windows ${{ matrix.arch }} (${{ matrix.shard }}/2)
     strategy:
