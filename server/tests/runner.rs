@@ -294,7 +294,7 @@ fn the_claude_command_holds_the_flags_the_tools_and_the_sandbox_block() {
 }
 
 #[test]
-fn only_the_kinds_with_no_long_gap_between_requests_use_the_5_minute_cache() {
+fn only_map_text_review_and_first_map_use_the_5_minute_cache() {
     for (kind, forced) in [
         (Kind::MapReview, Some("1")),
         (Kind::FirstMap, Some("1")),

@@ -410,7 +410,8 @@ pub fn claude_command(program: &Path, plan: &Plan) -> HarnessCommand {
             tmp.to_string_lossy().into_owned(),
         ),
     ]);
-    // Cheaper to write than the default 1-hour cache, but it lapses when two requests are over 5 minutes apart (#1197).
+    // Cheaper to write than the default 1-hour cache, but it lapses when two requests are over 5 minutes apart: these kinds
+    // only read and their recorded runs end sooner than that (#1197).
     if matches!(plan.kind, Kind::MapReview | Kind::FirstMap) {
         env.insert("FORCE_PROMPT_CACHING_5M".into(), "1".into());
     }
