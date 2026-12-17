@@ -907,7 +907,7 @@ export type DraftedLaw = { id: string; target: string; sentence: string; files: 
 export type LawFill = { id: string; part: string } & (
   { state: "running" | "ready" } | { state: "failed"; why: string } | { state: "opened"; number: number; url: string }
 );
-export type LawDraft = { fills: LawFill[]; laws: DraftedLaw[]; dropped: number; gone: number; muted: string | null; muted_parts: Record<string, string>; estimate: Figure };
+export type LawDraft = { fills: LawFill[]; laws: DraftedLaw[]; dropped: number; gone: number; all_failed: boolean; muted: string | null; muted_parts: Record<string, string>; estimate: Figure };
 
 /**
  * First map's Map draft (`server/src/map_draft.rs`, #762): `map`, the skeleton with each part's latest written text and the person's

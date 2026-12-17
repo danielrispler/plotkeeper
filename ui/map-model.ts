@@ -357,7 +357,7 @@ export function languagesLine(read: string[], unread: string[]): string | null {
   return [`${listed(read)}: links computed`, ...(unread.length ? [`${listed(unread)}: no reader yet`] : [])].join(". ");
 }
 
-/** About 15 s per part for First map (#753), plus 15 s for laws (7–21 s in docs/studio/research/law-draft.md). */
+/** Draft the map's time hint, scaled from the scan's part count: the trial drafted 15 parts in about 3.6 minutes (#753), so about 15 s a part, plus 15 s for its laws (7–21 s in docs/studio/research/law-draft.md). */
 export function draftTime(parts: number): string {
   const minutes = Math.max(1, Math.ceil(parts / 2));
   return `About ${minutes} ${minutes === 1 ? "minute" : "minutes"}`;

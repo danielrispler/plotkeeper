@@ -29,7 +29,7 @@ let state = {
   runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {},
 };
 const draft = { fills: /** @type {import("../../dist/types.js").LawFill[]} */ ([]), laws: /** @type {import("../../dist/types.js").DraftedLaw[]} */ ([]),
-  muted: /** @type {string | null} */ (null), dropped: 0, gone: 0, estimate: { text: "about 1% of the 5-hour window", measured: null } };
+  muted: /** @type {string | null} */ (null), dropped: 0, gone: 0, all_failed: false, estimate: { text: "about 1% of the 5-hour window", measured: null } };
 const heard = new Map();
 const calls = [];
 /** @type {((error: Error) => void) | undefined} */
@@ -54,6 +54,7 @@ win.__TAURI__.event = { listen: (/** @type {string} */ name, /** @type {Function
   heard.set(name, [...(heard.get(name) ?? []), handler]);
   return Promise.resolve(() => {});
 } };
+const { hintOf } = await import("../../dist/dom.js");
 const { startMap, openMap } = await import("../../dist/map.js");
 const { startMapSheet } = await import("../../dist/map-sheet.js");
 startMap({ selectedProject: () => null, removeProject() {}, shown() {}, select() {}, history() {} });
@@ -93,6 +94,7 @@ test("Draft laws shows the estimate and each fill state for the open part", asyn
   for (const { muted, muted_parts = {}, fills, words, href } of rows) {
     Object.assign(draft, { muted, muted_parts, fills });
     await landed();
+    if (fills[0]?.state === "running") assert.equal(hintOf(button("Draft laws"))?.textContent, "Already drafting laws for this part");
     actual.push([button("Draft laws")?.getAttribute("aria-disabled"), sheet.textContent.includes(words),
       href ? sheet.querySelector(`a[href="${href}"]`)?.getAttribute("href") : null]);
   }
@@ -194,7 +196,7 @@ test("the Law draft comes, fills and goes while a sheet edit keeps its words and
   draft.fills = [{ id: "batch", part: "core", state: "running" }, { id: "old", part: "hook", state: "ready" }];
   await landed();
   assert.equal(panel.hidden, false, "the panel appears while a group is running");
-  assert.equal(panel.querySelector(".law-draft-count").textContent, "1 fill group running");
+  assert.equal(panel.querySelector(".law-draft-count").textContent, "Drafting laws: 1 group left");
 
   draft.laws = [ownLaw];
   await landed();
@@ -238,4 +240,15 @@ test("the Law draft comes, fills and goes while a sheet edit keeps its words and
   assert.equal(panel.hidden, true);
   assert.equal(sheet.querySelectorAll(".drafted-law").length, 0);
   assert.match(sheet.textContent, /Writer stopped/);
+});
+
+test("the Law draft stays and says why while every group of the accepted map's drafting failed", async () => {
+  await showCore();
+  draft.fills = ["core", "hook"].map((part) => ({ id: "failure", part, state: "failed", why: "Writer stopped" }));
+  draft.all_failed = true;
+  await landed();
+  assert.equal(panel.hidden, false, "the panel says why when every group failed");
+  assert.match(panel.textContent, /core, hook.*Writer stopped/);
+  assert.equal(panel.querySelectorAll("button").at(-1).parentNode.hidden, true, "Keep all has nothing to keep");
+  draft.all_failed = false;
 });

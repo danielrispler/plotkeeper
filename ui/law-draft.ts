@@ -73,7 +73,7 @@ export function partLawDraft(project: string, part: string) {
   function draw() {
     const fill = draft?.fills.find((fill) => fill.part === part);
     const reason = readError || draft?.muted || draft?.muted_parts?.[part];
-    availability(start, "Propose laws for this part and its outgoing import links", reason || (busy || fill?.state === "running" ? "A fill is already running" : draft ? null : "Reading law draft availability"));
+    availability(start, "Propose laws for this part and its outgoing import links", reason || (busy || fill?.state === "running" ? "Already drafting laws for this part" : draft ? null : "Reading law draft availability"));
     const cost = estimateLine(draft?.estimate, "", "span");
     estimate.replaceChildren(...(cost ? [cost] : []));
     patch(status, fillStatus(fill, busy, reason));
@@ -112,7 +112,7 @@ function paintFill(draft: LawDraft, names: Map<string, string>, progress: HTMLPr
   }
   const running = [...fills.values()].filter(([fill]) => fill.state === "running").length;
   progress.hidden = count.hidden = running === 0;
-  const progressWords = `${counted(running, "fill group", "fill groups")} running`;
+  const progressWords = `Drafting laws: ${counted(running, "group", "groups")} left`;
   if (count.textContent !== progressWords) count.textContent = progressWords;
   const notes = [...fills.values()].flatMap((group) => {
     const [fill] = group;
@@ -188,7 +188,7 @@ export function mapLawDraft(panel: HTMLElement, project: string, doc: LoadedDoc)
     const focusInside = !!focused && panel.contains(focused);
     const names = new Map(doc.parts.map((part) => [part.id, part.name]));
     const running = draft && paintFill(draft, names, progress, count, status);
-    panel.hidden = laws.length === 0 && !running;
+    panel.hidden = laws.length === 0 && !running && !draft?.all_failed;
     keep.node.hidden = laws.length === 0;
     keep.button.textContent = keeping ? "Keeping laws…" : "Keep all";
     availability(keep.button, "Keep all remaining proposals on trust", keeping ? "Keeping the remaining laws" : null);

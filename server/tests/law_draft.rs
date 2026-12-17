@@ -10,10 +10,12 @@ use std::{
     time::{Duration, Instant},
 };
 use studio_server::{
-    law_draft::LawDrafts,
+    law_draft::{LawDrafts, State},
     runner::{Config, Harness, HarnessCommand, Plan, Runner},
 };
-use studio_test_support::{Behaviour, LauncherGuard, fake, git, repo};
+use studio_test_support::{Behaviour, LauncherGuard, calls, fake, fake::fake_by_args, git, repo};
+
+const GITHUB: &str = "https://github.com/someone/app.git";
 
 struct Answers(PathBuf);
 impl Harness for Answers {
@@ -71,6 +73,17 @@ impl Harness for Answers {
     }
 }
 
+fn runner(dir: &Path) -> Arc<Runner> {
+    Runner::new(Config {
+        data: dir.join("data"),
+        runs: dir.join("runs"),
+        settings: dir.join("settings.json"),
+        launcher: env!("CARGO_BIN_EXE_plotkeeper-run").into(),
+        harness: Arc::new(Answers(dir.into())),
+        runs_supported: true,
+    })
+}
+
 struct Bench {
     drafts: Arc<LawDrafts>,
     runner: Arc<Runner>,
@@ -91,14 +104,7 @@ impl Bench {
         }
         git(repo.path(), &["add", "app.rs", "db.rs"]);
         let dir = tempfile::tempdir().unwrap();
-        let runner = Runner::new(Config {
-            data: dir.path().join("data"),
-            runs: dir.path().join("runs"),
-            settings: dir.path().join("settings.json"),
-            launcher: env!("CARGO_BIN_EXE_plotkeeper-run").into(),
-            harness: Arc::new(Answers(dir.path().into())),
-            runs_supported: true,
-        });
+        let runner = runner(dir.path());
         // Stop delivery of a result before the Law draft is told, independent of process speed.
         let root = dir.path().to_owned();
         runner.on_end(move |end| {
@@ -133,7 +139,10 @@ impl Bench {
         let root = Path::new(&self.main);
         let origin = self.dir.path().join("origin.git");
         studio_test_support::bare(&origin, "main");
-        git(root, &["remote", "add", "origin", origin.to_str().unwrap()]);
+        // `origin` is spelled as a GitHub address, which git still reaches at the bare folder.
+        let reached = format!("url.{}.insteadOf", origin.display());
+        git(root, &["config", &reached, GITHUB]);
+        git(root, &["remote", "add", "origin", GITHUB]);
         git(root, &["config", "user.name", "Studio"]);
         git(root, &["config", "user.email", "studio@example.com"]);
         let gh = fake(
@@ -145,11 +154,36 @@ impl Bench {
                 ..Default::default()
             },
         );
-        let mut config = studio_server::map_draft::Config::in_data(self.dir.path());
-        config.gh = Some(gh);
-        self.drafts = studio_server::map_draft::MapDrafts::new(config, &self.runner)
-            .law_drafts
-            .clone();
+        self.drafts = law_drafts(self.dir.path(), gh, &self.runner);
+    }
+    /// What `gh` answers from now on: `create` for `gh pr create` (it fails with none) and `listed` for `gh pr list`.
+    fn gh(&self, create: Option<&str>, listed: &str) {
+        let says = |stdout: &str, code| Behaviour {
+            stdout: stdout.into(),
+            code,
+            record: true,
+            ..Default::default()
+        };
+        fake_by_args(
+            self.dir.path(),
+            "gh",
+            &says("", 0),
+            &[
+                (
+                    &["--body-file", "-"],
+                    says(create.unwrap_or_default(), i32::from(create.is_none())),
+                ),
+                (&[".[].url"], says(listed, 0)),
+            ],
+        );
+    }
+    /// The bodies of the PRs `gh` was asked to open.
+    fn bodies(&self) -> Vec<String> {
+        calls(&self.dir.path().join("gh"))
+            .into_iter()
+            .filter(|call| call.args.starts_with(&["pr".into(), "create".into()]))
+            .map(|call| call.stdin)
+            .collect()
     }
     fn view(&self) -> Value {
         serde_json::to_value(self.drafts.view(&self.main).unwrap()).unwrap()
@@ -165,6 +199,14 @@ impl Bench {
             std::thread::sleep(Duration::from_millis(25));
         }
     }
+}
+
+/// The Law drafts as a start of plotkeeper makes them over `dir`, with `gh`.
+fn law_drafts(dir: &Path, gh: PathBuf, runner: &Arc<Runner>) -> Arc<LawDrafts> {
+    let mut config = studio_server::map_draft::Config::in_data(dir);
+    config.gh = Some(gh);
+    let drafts = studio_server::map_draft::MapDrafts::new(config, runner);
+    drafts.law_drafts.clone()
 }
 
 #[test]
@@ -230,6 +272,7 @@ fn a_fill_publishes_the_laws_its_reviewer_checked() {
         }
         if state == "failed" {
             assert!(view["fills"][0]["why"].as_str().unwrap().contains("review"));
+            assert_eq!(view["all_failed"], false, "one part's fill is no whole map");
             b.wait(|_| b.runner.runs(&b.main).runs.is_empty());
             b.drafts.pick_up();
             assert_eq!(b.view()["fills"], view["fills"]);
@@ -240,10 +283,29 @@ fn a_fill_publishes_the_laws_its_reviewer_checked() {
 #[test]
 fn a_fill_replaces_its_parts_ended_fill_and_reports_a_cancelled_run() {
     let b = Bench::new();
+    let reviewing = b.dir.path().join("hold-reviewer");
+    fs::write(&reviewing, "").unwrap();
     b.drafts.start(&b.main, "app").unwrap();
-    let ready = b.wait(|v| v["fills"][0]["state"] == "ready");
+    b.wait(|v| v["dropped"] == 1);
     fs::write(b.dir.path().join("hold-writer"), "").unwrap();
+    b.drafts.start(&b.main, "db").unwrap();
+    assert_eq!(
+        b.view()["dropped"],
+        1,
+        "a fill beside a running one keeps its count"
+    );
+    b.runner
+        .cancel(&b.runner.runs(&b.main).runs.last().unwrap().id)
+        .unwrap();
+    fs::remove_file(reviewing).unwrap();
+    b.wait(|v| v["fills"][1]["state"] == "failed");
+    let ready = b.wait(|v| v["fills"][0]["state"] == "ready");
     b.drafts.start(&b.main, "app").unwrap();
+    assert_eq!(
+        b.view()["dropped"],
+        1,
+        "a fill beside undecided laws keeps their count"
+    );
     let again = b.drafts.start(&b.main, "app");
     assert!(again.is_err(), "second fill started on a running part");
     assert!(again.unwrap_err().contains("already running"));
@@ -308,7 +370,9 @@ fn edit_checks_only_the_replacement_sentence_and_decisions_survive_restart() {
         b.drafts.edit(&b.main, id, "Reads twice.").is_err(),
         "duplicate edit accepted"
     );
-    assert!(b.drafts.edit(&b.main, id, " ").is_err());
+    for refused in [" ", "Writes.\n\nFixes #12"] {
+        assert!(b.drafts.edit(&b.main, id, refused).is_err(), "{refused:?}");
+    }
     b.drafts.edit(&b.main, id, "Writes once.").unwrap();
     b.drafts.edit(&b.main, id, "Writes atomically.").unwrap();
     b.drafts.drop_law(&b.main, "app-reads-twice").unwrap();
@@ -338,13 +402,18 @@ fn assert_back_a_law_reads_kept_sentence(b: &Bench) {
     assert!(prompt.contains("Writes once."));
 }
 
+/// The PR body of both laws kept, the second one edited.
+const KEPT_BODY: &str = "These laws are on trust.
+
+- `part:app` — `Writes once.` (`app.rs`)
+- `part:app` — `` Asks `@team` once, then fixes #12. `` (`app.rs`)";
+
 #[test]
 fn keep_writes_to_the_checkout_or_opens_a_pr_on_the_default_branch() {
     for case in [
         "moved to default branch",
         "unchanged",
         "target gone",
-        "next fill after target gone",
         "symbolic link",
         "unreadable",
         "check fails",
@@ -359,8 +428,14 @@ fn keep_writes_to_the_checkout_or_opens_a_pr_on_the_default_branch() {
         let before = fs::read_to_string(&path).unwrap();
         let saved = b.dir.path().join("original.json");
         match case {
-            "moved to default branch" => b.commit_map(),
-            "target gone" | "next fill after target gone" => {
+            "moved to default branch" => {
+                b.commit_map();
+                // The edit is checked against the files of the map's commit, whatever the checkout does since.
+                git(Path::new(&b.main), &["rm", "-q", "--cached", "app.rs"]);
+                let edited = "Asks `@team` once, then fixes #12.";
+                b.drafts.edit(&b.main, "app-reads-twice", edited).unwrap();
+            }
+            "target gone" => {
                 b.drafts.start(&b.main, "db").unwrap();
                 b.wait(|view| view["fills"][1]["state"] == "ready");
                 let mut map: Value = serde_json::from_str(&before).unwrap();
@@ -384,6 +459,7 @@ fn keep_writes_to_the_checkout_or_opens_a_pr_on_the_default_branch() {
             let opened = serde_json::to_value(result.unwrap()).unwrap();
             assert_eq!(opened["number"], 7);
             assert_eq!(opened["url"], "https://github.com/someone/app/pull/7");
+            assert_eq!(b.bodies(), [KEPT_BODY]);
             assert_eq!(b.view()["laws"], json!([]));
             assert_eq!(after, seen);
         } else if case == "unchanged" {
@@ -398,7 +474,7 @@ fn keep_writes_to_the_checkout_or_opens_a_pr_on_the_default_branch() {
             assert_eq!(b.view()["laws"].as_array().unwrap().len(), 1);
             assert_eq!(b.view()["laws"][0]["id"], "app-reads-twice");
             assert_back_a_law_reads_kept_sentence(&b);
-        } else if matches!(case, "target gone" | "next fill after target gone") {
+        } else if case == "target gone" {
             result.unwrap();
             assert_eq!(b.view()["gone"], 2);
             assert_eq!(b.view()["laws"], json!([]));
@@ -406,18 +482,16 @@ fn keep_writes_to_the_checkout_or_opens_a_pr_on_the_default_branch() {
             assert_eq!(map["parts"][0]["id"], "renamed");
             assert_eq!(map["laws"][0]["on"], "db");
             assert_eq!(map["laws"].as_array().unwrap().len(), 1);
-            if case == "next fill after target gone" {
-                fs::write(b.dir.path().join("hold-writer"), "").unwrap();
-                b.drafts.start(&b.main, "db").unwrap();
-                let next = b.view();
-                fs::remove_file(b.dir.path().join("hold-writer")).unwrap();
-                b.wait(|v| v["fills"][1]["state"] != "running");
-                assert_eq!(
-                    (&next["dropped"], &next["gone"]),
-                    (&json!(0), &json!(0)),
-                    "fresh fill counters"
-                );
-            }
+            fs::write(b.dir.path().join("hold-writer"), "").unwrap();
+            b.drafts.start(&b.main, "db").unwrap();
+            let next = b.view();
+            fs::remove_file(b.dir.path().join("hold-writer")).unwrap();
+            b.wait(|v| v["fills"][1]["state"] != "running");
+            assert_eq!(
+                (&next["dropped"], &next["gone"]),
+                (&json!(0), &json!(0)),
+                "fresh fill counters"
+            );
         } else {
             assert!(result.is_err(), "{case}");
             assert_eq!(seen, after);
@@ -434,6 +508,289 @@ fn keep_writes_to_the_checkout_or_opens_a_pr_on_the_default_branch() {
                 .iter()
                 .all(|r| r.kind == studio_server::runner::Kind::LawDraft)
         );
+    }
+}
+
+#[test]
+fn a_failed_keep_leaves_its_laws_undecided_and_a_lost_pr_is_found_not_opened_again() {
+    const WRITES: &str = "app-writes-once";
+    const PR_7: &str = "https://github.com/someone/app/pull/7";
+    /// A case: its name, what `gh pr list` then finds of the failed Keep's PR, what is done to its law meanwhile, what is kept
+    /// next, the PR that says so, the laws left undecided and the PRs `gh` was asked for in all.
+    type Case = (
+        &'static str,
+        &'static str,
+        fn(&Bench),
+        Option<&'static str>,
+        u64,
+        &'static [&'static str],
+        usize,
+    );
+    let edit = |b: &Bench| {
+        b.drafts
+            .edit(&b.main, WRITES, "Writes atomically.")
+            .unwrap();
+    };
+    let cases: [Case; 5] = [
+        (
+            "no PR, kept again",
+            "",
+            |_| {},
+            Some(WRITES),
+            8,
+            &["app-reads-twice"],
+            2,
+        ),
+        (
+            "no PR, dropped and the rest kept",
+            "",
+            |b| b.drafts.drop_law(&b.main, WRITES).unwrap(),
+            None,
+            8,
+            &[],
+            2,
+        ),
+        (
+            "lost PR, kept again",
+            PR_7,
+            |_| {},
+            Some(WRITES),
+            7,
+            &["app-reads-twice"],
+            1,
+        ),
+        ("lost PR, all kept", PR_7, |_| {}, None, 8, &[], 2),
+        (
+            "lost PR, its law edited and all kept",
+            PR_7,
+            edit,
+            None,
+            8,
+            &[WRITES],
+            2,
+        ),
+    ];
+    for (name, listed, meanwhile, next, number, left, asked) in cases {
+        let mut b = Bench::new();
+        b.pr_flow();
+        b.drafts.start(&b.main, "app").unwrap();
+        b.wait(|v| v["fills"][0]["state"] == "ready");
+        b.commit_map();
+        b.gh(None, listed);
+        assert!(b.drafts.keep(&b.main, Some(WRITES)).is_err(), "{name}");
+        assert_eq!(b.view()["laws"].as_array().unwrap().len(), 2, "{name}");
+        meanwhile(&b);
+        b.gh(Some("https://github.com/someone/app/pull/8"), listed);
+        let opened = b.drafts.keep(&b.main, next);
+        let opened = opened.unwrap_or_else(|why| panic!("{name}: {why}"));
+        assert_eq!(opened.map(|pr| pr.number), Some(number), "{name}");
+        let view = b.view();
+        let ids: Vec<&str> = view["laws"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|law| law["id"].as_str())
+            .collect();
+        assert_eq!(ids, left, "{name}");
+        assert_eq!(b.bodies().len(), asked, "{name}");
+        let origin = b.dir.path().join("origin.git");
+        let pushed = git(&origin, &["branch", "--list", "law-draft/*"]);
+        let expected = if listed.is_empty() { 1 } else { asked };
+        assert_eq!(pushed.lines().count(), expected, "{name}: {pushed}");
+    }
+}
+
+#[test]
+fn a_start_opens_no_pr_for_a_failed_keep_and_one_in_flight_holds_its_laws() {
+    let mut b = Bench::new();
+    b.pr_flow();
+    b.drafts.start(&b.main, "app").unwrap();
+    b.wait(|v| v["fills"][0]["state"] == "ready");
+    b.commit_map();
+    b.gh(None, "");
+    b.drafts.keep(&b.main, None).unwrap_err();
+    b.gh(Some("https://github.com/someone/app/pull/8"), "");
+    b.drafts.pick_up();
+    let until = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < until {
+        assert_eq!(b.bodies().len(), 1, "a start opened a failed Keep's PR");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(b.view()["laws"].as_array().unwrap().len(), 2);
+
+    let record = Behaviour {
+        record: true,
+        ..Default::default()
+    };
+    let slow = Behaviour {
+        stdout: "https://github.com/someone/app/pull/8".into(),
+        wait: Duration::from_secs(2),
+        ..Default::default()
+    };
+    fake_by_args(
+        b.dir.path(),
+        "gh",
+        &record,
+        &[(&["--body-file", "-"], slow)],
+    );
+    std::thread::scope(|scope| {
+        let keeping = scope.spawn(|| b.drafts.keep(&b.main, None));
+        b.wait(|_| b.bodies().len() == 2);
+        assert!(
+            b.drafts.drop_law(&b.main, "app-writes-once").is_err(),
+            "a law on its way into a PR was dropped"
+        );
+        assert_eq!(
+            keeping.join().unwrap().unwrap().map(|pr| pr.number),
+            Some(8)
+        );
+    });
+    assert_eq!(b.view()["laws"], json!([]));
+}
+
+#[test]
+fn a_finished_run_keeps_its_answer_while_the_map_does_not_read() {
+    for committed in [false, true] {
+        let mut b = Bench::new();
+        b.pr_flow();
+        let path = Path::new(&b.main).join("system-map.json");
+        let map = fs::read_to_string(&path).unwrap();
+        if committed {
+            b.commit_map();
+        }
+        let hold = b.dir.path().join("hold-writer");
+        fs::write(&hold, "").unwrap();
+        b.drafts.start(&b.main, "app").unwrap();
+        fs::write(&path, "{").unwrap();
+        if committed {
+            b.commit_map();
+        }
+        fs::remove_file(hold).unwrap();
+        let ended = b.wait(|v| v["fills"][0]["state"] != "running");
+        if committed {
+            // Its PR cannot be made from this map: the answer waits for the next press.
+            assert_eq!(ended["fills"][0]["state"], "failed");
+            fs::write(&path, map).unwrap();
+            b.commit_map();
+            b.drafts.start(&b.main, "app").unwrap();
+            assert_eq!(b.view()["fills"][0]["number"], 7);
+            assert_eq!(b.bodies().len(), 1);
+        } else {
+            let laws = ended["laws"].as_array().unwrap().len();
+            assert_eq!(laws, 2, "the writer's or reviewer's answer: {ended}");
+        }
+        assert_eq!(b.dir.path().join("reviewer").exists(), !committed);
+    }
+}
+
+#[test]
+fn a_start_does_not_wait_for_the_pr_of_a_writer_that_ended_meanwhile() {
+    let mut b = Bench::new();
+    b.pr_flow();
+    b.commit_map();
+    let gh = fake(
+        b.dir.path(),
+        "gh",
+        &Behaviour {
+            stdout: "https://github.com/someone/app/pull/7".into(),
+            ..Default::default()
+        },
+    );
+    fs::write(b.dir.path().join("slow-writer"), "").unwrap();
+    b.drafts.start(&b.main, "app").unwrap();
+    // plotkeeper stops, and the writer ends without it.
+    let dir = b.dir.path().to_owned();
+    b.runner = runner(&dir);
+    b.drafts = law_drafts(&dir, gh, &b.runner);
+    let ended = || {
+        fs::read_dir(dir.join("runs"))
+            .unwrap()
+            .flatten()
+            .any(|run| {
+                fs::read_dir(run.path())
+                    .unwrap()
+                    .flatten()
+                    .any(|file| file.file_name() == "status.json")
+            })
+    };
+    let until = Instant::now() + Duration::from_secs(20);
+    while !ended() {
+        assert!(Instant::now() < until, "the writer never ended");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    fake(
+        &dir,
+        "gh",
+        &Behaviour {
+            stdout: "https://github.com/someone/app/pull/7".into(),
+            wait: Duration::from_secs(2),
+            ..Default::default()
+        },
+    );
+    b.runner.pick_up();
+    assert_eq!(
+        b.view()["fills"][0]["state"],
+        "running",
+        "the start waited for the PR"
+    );
+    b.wait(|v| v["fills"][0]["number"] == 7);
+}
+
+#[test]
+fn draft_laws_spends_no_run_on_a_committed_map_whose_pr_cannot_open() {
+    let gh = |b: &Bench, code| {
+        let said = Behaviour {
+            code,
+            ..Default::default()
+        };
+        fake(b.dir.path(), "gh", &said);
+    };
+    /// A case: its name, what keeps a PR from opening, and a word of the reason.
+    type Case<'a> = (&'a str, &'a dyn Fn(&Bench), &'a str);
+    let cases: [Case; 4] = [
+        (
+            "no remote",
+            &|b| drop(git(Path::new(&b.main), &["remote", "remove", "origin"])),
+            "not on GitHub",
+        ),
+        (
+            "not GitHub",
+            &|b| {
+                let url = ["remote", "set-url", "origin", "https://example.org/a/b.git"];
+                git(Path::new(&b.main), &url);
+            },
+            "not on GitHub",
+        ),
+        (
+            "no gh",
+            &|b| fs::remove_file(b.dir.path().join("gh")).unwrap(),
+            "was not found",
+        ),
+        ("logged out", &|b| gh(b, 1), "not logged in"),
+    ];
+    for (name, wrong, why) in cases {
+        let mut b = Bench::new();
+        b.pr_flow();
+        wrong(&b);
+        assert!(b.view()["muted"].is_null(), "{name}: the checkout's map");
+        b.commit_map();
+        let muted = b.view()["muted"].as_str().unwrap_or_default().to_owned();
+        assert!(muted.contains(why), "{name}: {muted:?}");
+        assert_eq!(b.drafts.start(&b.main, "app"), Err(muted), "{name}");
+
+        // Nor after a merge: the handoff ends with no fill.
+        let store = b.dir.path().join("law-drafts");
+        fs::create_dir_all(&store).unwrap();
+        let journal = store.join("merged.accept");
+        let map = fs::read_to_string(Path::new(&b.main).join("system-map.json")).unwrap();
+        let commit = git(Path::new(&b.main), &["rev-parse", "HEAD"]);
+        let gone = b.dir.path().join("merged.pending.json");
+        let accept = json!({"main":b.main,"source":map,"merged":[gone, commit]});
+        fs::write(&journal, accept.to_string()).unwrap();
+        b.drafts.pick_up();
+        b.wait(|_| !journal.exists());
+        assert_eq!(b.view()["fills"], json!([]), "{name}");
+        assert!(b.runner.runs(&b.main).runs.is_empty(), "{name}");
     }
 }
 
@@ -469,10 +826,7 @@ fn pickup_settles_a_writer_whose_end_the_draft_missed() {
     drafts.pick_up();
     let ready = drafts.view(&b.main).unwrap();
     assert_eq!(ready.laws.len(), 2);
-    assert!(matches!(
-        ready.fills[0].state,
-        studio_server::law_draft::State::Ready
-    ));
+    assert!(matches!(ready.fills[0].state, State::Ready));
 
     // The last writer has disappeared across a restart. Its sibling already saved its answer.
     let mut b = Bench::new();
@@ -538,7 +892,8 @@ fn pickup_finishes_the_accept_handoff_on_either_side_of_the_fill_save() {
             .path();
         let journal = store.join("interrupted.accept");
         let map = fs::read_to_string(Path::new(&b.main).join("system-map.json")).unwrap();
-        fs::write(&journal, json!([b.main, map]).to_string()).unwrap();
+        let accept = json!({"main":b.main,"source":map});
+        fs::write(&journal, accept.to_string()).unwrap();
         if saved {
             let mut draft: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
             draft["accepted"] = json!(journal);
@@ -546,10 +901,27 @@ fn pickup_finishes_the_accept_handoff_on_either_side_of_the_fill_save() {
                 "view":{"id":"unqueued", "part":"db", "state":"running"},
                 "batch":"interrupted.accept", "map_hash":0, "run":"unqueued", "proposals":[]
             }));
+            // A group of the same handoff whose run ended, was recorded and went.
+            draft["fills"].as_array_mut().unwrap().push(json!({
+                "view":{"id":"recorded", "part":"old", "state":"running"},
+                "batch":"interrupted.accept", "map_hash":0, "run":"recorded", "proposals":[]
+            }));
+            let line = json!({"at":1, "id":"recorded", "kind":"law-draft", "project":b.main, "outcome":"done"});
+            fs::create_dir_all(b.dir.path().join("data")).unwrap();
+            fs::write(
+                b.dir.path().join("data/background-runs.jsonl"),
+                format!("{line}\n"),
+            )
+            .unwrap();
             fs::write(file, draft.to_string()).unwrap();
         }
         let drafts = LawDrafts::new(store, &b.runner);
         drafts.pick_up();
+        let until = Instant::now() + Duration::from_secs(20);
+        while journal.exists() {
+            assert!(Instant::now() < until, "the handoff never ended");
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let fills = serde_json::to_value(drafts.view(&b.main).unwrap().fills).unwrap();
         assert_eq!(
             fills[0]["id"], sheet,
@@ -561,6 +933,15 @@ fn pickup_finishes_the_accept_handoff_on_either_side_of_the_fill_save() {
             runs, 2,
             "the pending group should join the queue exactly once"
         );
+        while saved
+            && !matches!(
+                drafts.view(&b.main).unwrap().fills[2].state,
+                State::Failed { .. }
+            )
+        {
+            assert!(Instant::now() < until, "a lost run still reads as running");
+            std::thread::sleep(Duration::from_millis(10));
+        }
         drafts.pick_up();
         assert_eq!(b.runner.runs(&b.main).runs.len(), runs);
         fs::remove_file(b.dir.path().join("slow-writer")).unwrap();
@@ -569,8 +950,13 @@ fn pickup_finishes_the_accept_handoff_on_either_side_of_the_fill_save() {
             assert!(Instant::now() < until, "the recovered fill never settled");
             std::thread::sleep(Duration::from_millis(25));
         }
-        assert_eq!(drafts.view(&b.main).unwrap().laws.len(), 3);
+        let view = serde_json::to_value(drafts.view(&b.main).unwrap()).unwrap();
+        assert_eq!(view["laws"].as_array().unwrap().len(), 3);
     }
+}
+
+#[test]
+fn pickup_starts_a_merged_maps_fill_once_its_pending_file_is_gone() {
     for pending_deleted in [false, true] {
         let mut b = Bench::new();
         b.pr_flow();
@@ -593,7 +979,8 @@ fn pickup_finishes_the_accept_handoff_on_either_side_of_the_fill_save() {
         let journal = store.join("merged.accept");
         fs::write(
             &journal,
-            json!([b.main, source, [pending, git(root, &["rev-parse", "HEAD"])]]).to_string(),
+            json!({"main":b.main,"source":source,"merged":[pending, git(root, &["rev-parse", "HEAD"])]})
+                .to_string(),
         )
         .unwrap();
         b.drafts.pick_up();
@@ -601,59 +988,56 @@ fn pickup_finishes_the_accept_handoff_on_either_side_of_the_fill_save() {
             let opened = b.wait(|v| v["fills"][0]["number"] == 7);
             b.drafts.pick_up();
             assert_eq!(b.view()["fills"], opened["fills"]);
-        } else {
+        }
+        b.wait(|_| !journal.exists());
+        if !pending_deleted {
             assert!(b.view()["fills"].as_array().unwrap().is_empty());
         }
-        assert!(!journal.exists());
     }
 }
 
 #[test]
 fn the_map_source_decides_where_the_fill_arrives() {
-    for (case, allowed) in [
-        ("default branch", true),
-        ("checkout", true),
-        ("pending", false),
-        ("pending merged", true),
-        ("merged before follow", false),
-        ("closed", false),
+    // First map's PR file (none, or one that says the PR is open or closed), where a map is, and whether laws may be drafted.
+    for (case, pr, map, allowed) in [
+        ("default branch", None, "committed", true),
+        ("checkout", None, "checkout", true),
+        ("pending", Some("open"), "none", false),
+        ("pending, then saved", Some("open"), "checkout", false),
+        ("merged before follow", Some("open"), "committed", false),
+        ("pending merged", Some("followed"), "committed", true),
+        ("closed", Some("closed"), "none", false),
+        ("closed, then saved", Some("closed"), "checkout", true),
+        ("closed, then committed", Some("closed"), "committed", true),
     ] {
         let mut b = Bench::new();
         b.pr_flow();
-        let root = Path::new(&b.main);
-        let file = root.join("system-map.json");
+        let file = Path::new(&b.main).join("system-map.json");
         let pending = studio_server::map::pending_file(&b.main).unwrap();
-        if matches!(
-            case,
-            "pending" | "pending merged" | "merged before follow" | "closed"
-        ) {
+        if let Some(pr) = pr {
             fs::create_dir_all(pending.parent().unwrap()).unwrap();
             fs::write(
                 &pending,
-                json!({"number":7,"branch":"first-map/7","closed":case=="closed",
+                json!({"number":7,"branch":"first-map/7","closed":pr=="closed",
                 "map":fs::read_to_string(&file).unwrap()})
                 .to_string(),
             )
             .unwrap();
         }
-        if matches!(
-            case,
-            "default branch" | "pending merged" | "merged before follow"
-        ) {
-            git(root, &["add", "system-map.json"]);
-            git(root, &["commit", "-qm", "Commit map"]);
-            if case == "pending merged" {
-                fs::remove_file(&pending).unwrap();
-            }
-        } else if case != "checkout" {
-            fs::remove_file(&file).unwrap();
+        match map {
+            "committed" => b.commit_map(),
+            "none" => fs::remove_file(&file).unwrap(),
+            _ => {}
+        }
+        if pr == Some("followed") {
+            fs::remove_file(&pending).unwrap();
         }
         assert_eq!(b.view()["muted"].is_null(), allowed, "{case}");
         let start = b.drafts.start(&b.main, "app");
         assert_eq!(start.is_ok(), allowed, "{case}: {start:?}");
         if allowed {
             let view = b.wait(|v| v["fills"][0]["state"] != "running");
-            if case == "checkout" {
+            if map == "checkout" {
                 assert_eq!(view["laws"].as_array().unwrap().len(), 2);
             } else {
                 assert_eq!(view["fills"][0]["number"], 7, "{case}: {view}");
@@ -665,7 +1049,8 @@ fn the_map_source_decides_where_the_fill_arrives() {
 
 #[test]
 fn a_part_only_in_pending_edits_is_muted_until_its_pr() {
-    let b = Bench::new();
+    let mut b = Bench::new();
+    b.pr_flow();
     let root = Path::new(&b.main);
     fs::create_dir(root.join("extra")).unwrap();
     fs::write(root.join("extra/code.rs"), "").unwrap();
@@ -707,7 +1092,7 @@ fn groups_of_one_fill_keep_the_route_of_its_first_checked_answer() {
     fs::write(&path, &source).unwrap();
     fs::write(
         store.join("whole.accept"),
-        json!([b.main, source]).to_string(),
+        json!({"main":b.main,"source":source}).to_string(),
     )
     .unwrap();
     let hold = b.dir.path().join("hold-db-writer");

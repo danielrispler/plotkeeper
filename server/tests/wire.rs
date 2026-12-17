@@ -1597,6 +1597,7 @@ fn law_draft() -> studio_server::law_draft::View {
         .collect(),
         dropped: 2,
         gone: 1,
+        all_failed: false,
         muted: Some("Claude Code was not found.".into()),
         muted_parts: BTreeMap::from([("new".into(), "Open the pending edits’ PR first.".into())]),
         estimate: figure("$0.25", false),
