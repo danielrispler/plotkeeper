@@ -148,7 +148,7 @@ The `server/` library and its `plotkeeper` program, which has no window: it hold
 _Avoid_: Backend, daemon (the terminal daemon is another process)
 
 **Switchboard**:
-The server's module that leads from the page to where Daniel works (spec #873, `server/src/switchboard.rs`): **Jump**, **Open in editor** and **Send**. It starts only fixed programs (`open`, `xdg-open` on Linux, Herdr's own command, herdr-core's `hc`, the chosen editor's tool and `ps`), with arguments it builds and never through a shell; its `git` is the runner's. It owns no terminal.
+The server's module that leads from the page to where Daniel works (spec #873, `server/src/switchboard.rs`): **Jump**, **Open in editor** and **Send**. It starts only fixed programs (`open`, `xdg-open` on Linux, Herdr's own command, herdr-core's `hc`, the chosen editor's tool, on Windows its own `.exe`, and `ps`), with arguments it builds and never through a shell; its `git` is the runner's. It owns no terminal.
 _Avoid_: Launcher, opener
 
 **Jump**:
@@ -156,7 +156,7 @@ Going from the selected session to its terminal (spec #873): "Open in <app>" in 
 _Avoid_: Focus, switch to terminal
 
 **Open in editor**:
-Opening a file the page names in Daniel's editor (spec #873): today a turn's file rows in the rail, each with its own "Open in editor ↗" link, which opens the file in the checkout it changed in, at its first changed line once its hunk is read. The editor is the `openFilesIn` setting's: `auto` (the default) takes the first of Zed, Cursor, VS Code and a JetBrains IDE that runs and whose command-line tool can run, else the first whose tool can run, else an installed editor's URL scheme; a forced editor is used alone. The file must lie inside a checkout of a saved project, its main checkout or one of its worktrees. One that can't open says why in one line, such as "No editor found: choose one in Settings, Open files in".
+Opening a file the page names in Daniel's editor (spec #873): today a turn's file rows in the rail, each with its own "Open in editor ↗" link, which opens the file in the checkout it changed in, at its first changed line once its hunk is read. The editor is the `openFilesIn` setting's: `auto` (the default) takes the first of Zed, Cursor, VS Code and a JetBrains IDE that runs and whose command-line tool can run, else the first whose tool can run, else an installed editor's URL scheme; a forced editor is used alone. On native Windows the tool is the editor's own `.exe` (#1209). The file must lie inside a checkout of a saved project, its main checkout or one of its worktrees. One that can't open says why in one line, such as "No editor found: choose one in Settings, Open files in".
 _Avoid_: Reveal, jump to file (a **Jump** goes to a terminal)
 
 **Send**:
