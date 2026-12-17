@@ -187,21 +187,16 @@ test("a writer list that could not be read says so with Try again, and Try again
   assert.ok(under(box, "button", "writer-test"), "the section has its Test");
 });
 
-test("a saved base URL stays removable without selecting an unavailable Windows writer", async () => {
+test("saving the OpenAI-compatible API picks it, and its saved base URL can be removed", async () => {
   const url = "http://localhost:11434/v1";
-  const reason = "API keys can't be saved on native Windows yet; use Claude Code's or Codex's writer.";
   const { box, calls, confirm } = await section((command) =>
-    command === "writers" ? list([claude(true), { ...openai(false), reason }], false, true, [], url) : "{}");
+    command === "writers" ? list([claude(true), openai(true)], false, true, [], url) : "{}");
   await later();
-  const save = under(box, "button", "writer-openai-save");
-  const remove = under(box, "button", "writer-openai-remove");
-  assert.ok(remove, "a saved base URL can be removed");
-  assert.equal(under(box, "p", "writer-openai-state").text, reason);
   under(box, "input", "writer-openai-key").value = "";
-  save.listeners.click();
+  under(box, "button", "writer-openai-save").listeners.click();
   await later();
-  assert.equal(under(box, "select", "writer-pick").value, "claude");
-  remove.listeners.click();
+  assert.equal(under(box, "select", "writer-pick").value, "openai");
+  under(box, "button", "writer-openai-remove").listeners.click();
   await later();
   confirm();
   await later();

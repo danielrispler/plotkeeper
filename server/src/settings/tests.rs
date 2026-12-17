@@ -817,3 +817,17 @@ fn a_keychain_that_does_not_answer_errors_within_the_deadline() {
         started.elapsed()
     );
 }
+
+/// plotkeeper's own entries in the Windows Credential Manager (#1210), by the names `AGENTS.md`'s hard rule gives.
+// Windows only: the Credential Manager is Windows' own. No entry is read or written.
+#[cfg(windows)]
+#[test]
+fn the_credential_managers_entries_are_plotkeepers_own() {
+    for (kind, name) in [
+        (WriterKind::Anthropic, "plotkeeper/anthropic-api-key\0"),
+        (WriterKind::OpenAI, "plotkeeper/openai-api-key\0"),
+    ] {
+        let target = super::CredentialManager::default().target(kind);
+        assert_eq!(String::from_utf16(&target).unwrap(), name);
+    }
+}

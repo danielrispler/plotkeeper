@@ -11,7 +11,7 @@ It does send some of your work to other companies: the AI provider that writes i
 - **The record of your sessions.** Hooks in your coding agents write each event to files in plotkeeper's data folder: your prompts, the agents' replies, the tools they used, commands with the end of their output, and file paths and changes. plotkeeper also reads the transcripts your agents keep on your disk.
 - **What plotkeeper makes from it:** summaries, notes, PR briefs, map state and settings. They are plain files in the same folder.
 - **The page.** It is served on `127.0.0.1` only, behind a private token, and loads nothing from other sites. A link to GitHub opens only when you click it.
-- **API keys** you paste are kept in the macOS Keychain or the Linux Secret Service, and sent only to the API they belong to.
+- **API keys** you paste are kept in the macOS Keychain, the Linux Secret Service or the Windows Credential Manager, and sent only to the API they belong to. On Windows, other programs you run under the same Windows user may be able to read a key kept this way.
 
 ## What is sent to an AI provider
 

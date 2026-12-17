@@ -162,14 +162,20 @@ fn each_error_status_is_read_as_its_failure_kind_and_no_body_reaches_the_error()
 }
 
 #[test]
-fn a_reply_past_the_timeout_is_a_timeout() {
-    let (base, _seen) = fake(200, &message("late"), Duration::from_secs(3));
+fn a_call_past_the_timeout_is_a_timeout() {
+    let (late, _seen) = fake(200, &message("late"), Duration::from_secs(3));
+    // Takes the connection and never answers, so an `https` call hangs in the TLS handshake.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let hung = format!("https://{}", silent.local_addr().unwrap());
     let quick = WriterRequest {
         timeout: Duration::from_millis(300),
         ..request(None)
     };
-    let error = http_writer::complete(WriterKind::Anthropic, &base, Some(KEY), &quick).unwrap_err();
-    assert_eq!(error.kind, FailureKind::Timeout, "{error}");
+    for base in [late, hung] {
+        let error =
+            http_writer::complete(WriterKind::Anthropic, &base, Some(KEY), &quick).unwrap_err();
+        assert_eq!(error.kind, FailureKind::Timeout, "{base}: {error}");
+    }
 }
 
 #[test]
@@ -405,7 +411,7 @@ fn each_openai_error_status_is_read_as_its_failure_kind_and_no_body_reaches_the_
             );
         }
     }
-    // A refused key says to replace it; an endpoint that is not there (a local Ollama not running) says so.
+    // A refused key says to replace it.
     let (base, seen) = fake_all(vec![(401, body)]);
     let refused = http_writer::complete(
         WriterKind::OpenAI,
@@ -416,15 +422,86 @@ fn each_openai_error_status_is_read_as_its_failure_kind_and_no_body_reaches_the_
     .unwrap_err();
     seen.join().unwrap();
     assert!(refused.reason().contains("API key"), "{}", refused.reason());
-    let away = http_writer::complete(
-        WriterKind::OpenAI,
-        "http://127.0.0.1:9/v1",
-        None,
-        &openai_request(None),
-    )
-    .unwrap_err();
-    assert_eq!(away.kind, FailureKind::Other);
-    assert!(away.reason().contains("base URL"), "{}", away.reason());
+}
+
+#[test]
+fn an_api_that_is_not_there_is_said_to_be_unreached_with_what_to_check() {
+    for (kind, said) in [
+        (WriterKind::OpenAI, "Check the base URL"),
+        (WriterKind::Anthropic, "The API could not be reached"),
+    ] {
+        let away = http_writer::complete(kind, "http://127.0.0.1:9", Some(KEY), &request(None))
+            .unwrap_err();
+        assert_eq!(away.kind, FailureKind::Other, "{kind:?}");
+        assert!(away.reason().contains(said), "{kind:?}: {}", away.reason());
+    }
+}
+
+/// On Windows an `https` call takes Windows' own TLS and trusted certificates (#1210): a server whose certificate nobody
+/// trusts is sent no request and no key. The certificate (`fixtures/tls`, a throwaway, for `localhost` until 2126) is good
+/// in every other way, as a client told to trust it shows.
+// Windows only: macOS and Linux have `ureq`'s own TLS, and the server here is Windows' too.
+#[cfg(windows)]
+#[test]
+fn a_server_whose_certificate_nobody_trusts_gets_no_request_and_no_key() {
+    use std::{
+        io::{Read, Write},
+        net::{TcpListener, TcpStream},
+        sync::mpsc,
+    };
+    let identity =
+        native_tls::Identity::from_pkcs12(include_bytes!("fixtures/tls/untrusted.p12"), "test")
+            .unwrap();
+    let acceptor = native_tls::TlsAcceptor::new(identity).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    // What each connection sent inside TLS: nothing when the client ended it at the handshake.
+    let (sent, received) = mpsc::channel();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let stream = stream.unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut text = Vec::new();
+            if let Ok(mut tls) = acceptor.accept(stream) {
+                // A client that hangs up, or waits for a reply, ends the read with an error; what came before it is kept.
+                tls.read_to_end(&mut text).ok();
+            }
+            if sent
+                .send(String::from_utf8_lossy(&text).into_owned())
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+    let received = || received.recv_timeout(Duration::from_secs(10));
+
+    for (kind, base) in [
+        (WriterKind::Anthropic, format!("https://localhost:{port}")),
+        (WriterKind::OpenAI, format!("https://localhost:{port}/v1")),
+    ] {
+        let error = http_writer::complete(kind, &base, Some(KEY), &request(None)).unwrap_err();
+        assert_eq!(received().as_deref(), Ok(""), "{kind:?}: {error}");
+        assert_eq!(error.kind, FailureKind::Other, "{kind:?}");
+        assert!(
+            error.to_string().contains("the API could not be reached"),
+            "{kind:?}: {error}"
+        );
+    }
+
+    let root =
+        native_tls::Certificate::from_pem(include_bytes!("fixtures/tls/untrusted.pem")).unwrap();
+    let trusting = native_tls::TlsConnector::builder()
+        .add_root_certificate(root)
+        .build()
+        .unwrap();
+    let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let mut tls = trusting.connect("localhost", stream).unwrap();
+    tls.write_all(b"trusted").unwrap();
+    tls.shutdown().unwrap();
+    assert_eq!(received().as_deref(), Ok("trusted"));
 }
 
 #[test]

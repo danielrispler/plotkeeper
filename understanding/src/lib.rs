@@ -67,8 +67,8 @@ pub use turn_trees::{
 };
 pub use turn_writing::{Core, Effects, TurnWriting, Writer};
 pub use writer::{
-    AGY_LOGIN_WAIT, FailureKind, FoundWriter, NO_KEYS_ON_WINDOWS, Usage, WriterError, WriterKind,
-    WriterReply, WriterRequest, build_command, found_writers, login_or_quota, read_reply,
+    AGY_LOGIN_WAIT, FailureKind, FoundWriter, Usage, WriterError, WriterKind, WriterReply,
+    WriterRequest, build_command, found_writers, login_or_quota, read_reply,
 };
 
 /// Lines `from` to `to`, counted from 1 and both included, of a file in a card's end tree, as a card stored before
@@ -148,7 +148,7 @@ pub trait CardWriter {
     /// (spec #320, "The Test gate"). A Test runs either way.
     fn summaries_on(&self, _on: bool) {}
 
-    /// Gives API-key writer `kind` its key, read from the Keychain at start and on each save; `None` once removed.
+    /// Gives API-key writer `kind` its key, read from the OS's key store at start and on each save; `None` once removed.
     fn use_key(&self, _kind: WriterKind, _key: Option<String>) {}
 
     /// Gives the OpenAI-compatible writer its base URL, from `settings.json`; `None`: OpenAI's own.
@@ -531,7 +531,7 @@ pub struct ClaudeWriter {
     availability: Availability,
     /// Whether calls run: off until a writer passes Test for a user who arrived with none configured (spec #320).
     on: AtomicBool,
-    /// Each API-key writer's key, from the Keychain through the server (`use_key`); the Anthropic API's base URL; and the
+    /// Each API-key writer's key, from the OS's key store through the server (`use_key`); the Anthropic API's base URL; and the
     /// OpenAI-compatible API's, from `settings.json` through the server (`use_base_url`), `None` for OpenAI's own.
     api_keys: Mutex<HashMap<WriterKind, String>>,
     api_url: String,
@@ -1069,7 +1069,6 @@ impl ClaudeWriter {
         if !kind.http() {
             return self.call_as(kind, timeout, self.build_for(kind, request), schema, tell);
         }
-        self.refuse_windows(kind, tell)?;
         let key = self.api_keys.lock().unwrap().get(&kind).cloned();
         let base = match kind {
             WriterKind::OpenAI => (self.openai_url.lock().unwrap().clone())
@@ -1501,7 +1500,6 @@ mod call_tests {
         unsafe { std::env::set_var("PATH", dir.path()) };
         let mut writer = ClaudeWriter::new("claude".into(), dir.path().into());
         writer.native_windows = true;
-        writer.use_base_url(Some("http://127.0.0.1:1/v1".into()));
         for (kind, reason) in [
             (
                 WriterKind::Claude,
@@ -1510,14 +1508,6 @@ mod call_tests {
             (WriterKind::Agy, "not on native Windows yet"),
             (WriterKind::Copilot, "not on native Windows yet"),
             (WriterKind::Cursor, "not on native Windows yet"),
-            (
-                WriterKind::Anthropic,
-                "API keys can't be saved on native Windows yet; use Claude Code's or Codex's writer.",
-            ),
-            (
-                WriterKind::OpenAI,
-                "API keys can't be saved on native Windows yet; use Claude Code's or Codex's writer.",
-            ),
         ] {
             let error = writer.test(kind, "", "").unwrap_err();
             assert_eq!(error.kind, FailureKind::NotInstalled, "{kind:?}");

@@ -85,6 +85,6 @@ pub fn registered(_: &str) -> bool {
 }
 
 #[cfg(windows)]
-fn wide(text: &str) -> Vec<u16> {
+pub(crate) fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }

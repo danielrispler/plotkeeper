@@ -44,7 +44,8 @@ pub struct Writers {
     pub keys: Vec<WriterKind>,
     /// The OpenAI-compatible writer's base URL, from `settings.json`; none: OpenAI's own.
     pub base_url: Option<String>,
-    /// Where the keys are kept, as the page names it: "the macOS Keychain" or "the Secret Service" (#510).
+    /// Where the keys are kept, as the page names it: "the macOS Keychain", "the Secret Service" (#510)
+    /// or "the Windows Credential Manager" (#1210).
     pub key_store: &'static str,
 }
 
