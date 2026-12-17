@@ -12,10 +12,9 @@ name: npm package
 # already has at this version is skipped, so a publish that failed partway is retried with "Re-run failed jobs"
 # (`gh run rerun <id> --failed`). After npm accepts the versions, the `release` job tags vX.Y.Z at the run's commit
 # and creates its GitHub Release from CHANGELOG.md's section; a failed `release` is retried the same way.
-# It runs by hand, and for a push to main or a ready pull request that touches what the package is built from:
-# the dependencies, the toolchain, the package, its scripts, the README/LICENSE bundled into it, and the plugins
-# `plotkeeper install` renders. Other changes, an Intel-only build break among them, show here only at the next such
-# run, at the latest the Release PR's.
+# It runs by hand and on a Release PR (its branch is `release-vX.Y.Z`). An agent starts it by hand on its branch for a
+# change that can break the package (`AGENTS.md`, "Checks"); any other break, an Intel-only one among them, shows on
+# the next Release PR.
 on:
   workflow_dispatch:
     inputs:
@@ -25,39 +24,26 @@ on:
         default: false
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    # Paths apply in order, so `!archive/**` comes last: an archived Cargo.toml does not run it.
-    paths: &packaged
-      - Cargo.lock
-      - "**/Cargo.toml"
-      - rust-toolchain.toml
-      - "package*.json"
-      - "npm/**"
-      - "scripts/npm/**"
-      - "plugin*/**"
-      - README.md
-      - LICENSE
-      - .github/workflows/release.yml
-      - "!archive/**"
-  push:
-    branches: [main]
-    paths: *packaged
+    # Every Release PR changes it; the job's `if` leaves out any other pull request that does.
+    paths: ["npm/package.json"]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
   pack:
-    # As in studio.yml: a draft pull request skips, and `smoke` and `publish` after it.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    # A draft, or a pull request that is no Release PR, skips, and `smoke` and `publish` after it.
+    if: github.event_name != 'pull_request' || (!github.event.pull_request.draft && startsWith(github.head_ref, 'release-v'))
     strategy:
       matrix:
         include:
-          # Both macOS architectures build on one runner, into universal binaries.
-          - { runner: macos-latest, platform: darwin, targets: aarch64-apple-darwin x86_64-apple-darwin }
+          # Both macOS architectures build on one runner, into universal binaries. An Intel one: GitHub is short of
+          # Apple silicon runners (actions/runner-images#15291), so only the smoke job that must run there waits for one.
+          - { runner: macos-26-intel, platform: darwin, targets: aarch64-apple-darwin x86_64-apple-darwin }
           - { runner: ubuntu-latest, platform: linux-x64, targets: x86_64-unknown-linux-musl }
           - { runner: ubuntu-24.04-arm, platform: linux-arm64, targets: aarch64-unknown-linux-musl }
           - { runner: windows-latest, platform: win32-x64, targets: x86_64-pc-windows-msvc }
@@ -144,7 +130,8 @@ jobs:
   publish:
     needs: smoke
     if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
-    runs-on: macos-latest
+    # Only node, npm and tar: no macOS runner needed.
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read

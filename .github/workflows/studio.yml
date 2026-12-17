@@ -25,15 +25,15 @@ jobs:
     # `npm run check`'s steps in two halves, so the slow half, the Rust tests, starts without waiting on the rest:
     # `rust` builds the page the server embeds, runs nextest and type-checks the wire samples it wrote (`scripts/wire/`, #246);
     # `static` runs fmt, machete, lint, build, knip, clippy and the map check, then the Node tests (package.json, `check:*`).
-    # Linux runs each half in a job of its own (#510, #699). macOS runs both in one job, only on `main`: its runners are scarce,
-    # and a job can wait 15 minutes for one or never get it. A pull request's macOS run is the `npm run check` its author ran on
-    # a Mac before opening it. A draft pull request skips them. The snap fixtures run in `snap.yml`.
+    # Linux runs each half in a job of its own (#510, #699). macOS runs both in one job, only on a Release PR (its branch is
+    # `release-vX.Y.Z`): its runners are scarce, and a job can wait 15 minutes for one or never get it. Any other change's macOS
+    # run is the `npm run check` its author ran on a Mac. A draft pull request skips them. The snap fixtures run in `snap.yml`.
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: ${{ matrix.name }}
     strategy:
       fail-fast: false
       matrix:
-        name: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu rust", "ubuntu static"]' || '["ubuntu rust", "ubuntu static", "macos"]') }}
+        name: ${{ fromJSON(startsWith(github.head_ref, 'release-v') && '["ubuntu rust", "ubuntu static", "macos"]' || '["ubuntu rust", "ubuntu static"]') }}
     runs-on: ${{ matrix.name == 'macos' && 'macos-latest' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:

@@ -1,18 +1,17 @@
 name: Snap
 
 # Every snap fixture rendered in the runner's Chrome (`npm run snap:all`); it fails on an uncaught page error or a `snap:fail` line.
-# Left out of `npm run check`, which stays fast for agents running it in parallel (#144). It runs only when what it reads changes:
-# the page (`ui/`), the fixtures and harness (`scripts/snap/`), the build's inputs, `system-map.json` (the README hero draws it) and this file (#432).
-# It runs on `main` alone: a pull request that changes what it reads has run `npm run snap:all` on its author's Mac (`AGENTS.md`).
+# Left out of `npm run check`, which stays fast for agents running it in parallel (#144). It runs on a Release PR alone (its branch
+# is `release-vX.Y.Z`): any other change that touches what snap reads has run `npm run snap:all` on its author's Mac (`AGENTS.md`).
 on:
-  push:
-    branches: [main]
-    paths: ["ui/**", "scripts/snap/**", "package.json", "package-lock.json", "tsconfig.json", "system-map.json", ".github/workflows/snap.yml"]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    # Every Release PR changes it; the job's `if` leaves out any other pull request that does.
+    paths: ["npm/package.json"]
 
-# One run at a time; a run on `main` is never cancelled half way.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -21,6 +20,7 @@ jobs:
   # Two shards on macOS, the platform plotkeeper runs on, each rendering every other fixture (`--shard`, scripts/snap/shard.mjs),
   # so snap ends within `studio.yml`'s check job (#432). One red shard leaves the other running.
   snap:
+    if: ${{ !github.event.pull_request.draft && startsWith(github.head_ref, 'release-v') }}
     runs-on: macos-latest
     timeout-minutes: 30
     strategy:
