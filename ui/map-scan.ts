@@ -328,7 +328,7 @@ export function draftBlock(parts: number, why: string | null, acts: ScanActs, es
   if (why === null && costs) block.append(costs);
   if (why !== null) block.append(text("p", why, "map-scan-why"));
   if (acts.refused) {
-    const refused = text("p", `Draft the map did not start: ${acts.refused}`, "map-scan-why");
+    const refused = text("p", `Draft the map and its laws did not start: ${acts.refused}`, "map-scan-why");
     refused.dataset.key = "scan draft refused";
     refused.setAttribute("role", "status");
     block.append(refused);
@@ -361,7 +361,7 @@ function drawer(id: string, title: string, body: Node[]): HTMLElement {
   pane.setAttribute("popover", "auto");
   pane.setAttribute("aria-label", title);
   const head = text("div", "", "map-scan-drawer-head");
-  const close = closeButton("Close this drawer; Draft the map stays on the card", null, "map-scan-close");
+  const close = closeButton("Close this drawer; Draft the map and its laws stays on the card", null, "map-scan-close");
   close.dataset.key = `${id} close`;
   close.setAttribute("popovertarget", id);
   close.setAttribute("popovertargetaction", "hide");
@@ -496,7 +496,7 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
     note.dataset.key = "scan failed card";
     panel.append(note);
   }
-  const own = opener(id("own"), "Use your own agent", "Show a prompt to paste into your own agent in the project, instead of Draft the map", scan.run_unavailable === null ? "btn link map-scan-link" : "btn primary map-scan-own");
+  const own = opener(id("own"), "Use your own agent", "Show a prompt to paste into your own agent in the project, instead of Draft the map and its laws", scan.run_unavailable === null ? "btn link map-scan-link" : "btn primary map-scan-own");
   // How many loose files the scan placed, with a press to review them (#1092, story 9).
   const line = placedLine(acts.placed);
   if (line) {
@@ -505,7 +505,7 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
     placed.append(opener(id("adjust"), "Review", "See where each loose folder went, and change it", "btn link map-scan-link"));
     panel.append(placed);
   }
-  const adjust = opener(id("adjust"), "Adjust parts (optional)", "See where the loose files went, and what is left out; Draft the map needs none of it", "btn link map-scan-link");
+  const adjust = opener(id("adjust"), "Adjust parts (optional)", "See where the loose files went, and what is left out; Draft the map and its laws needs none of it", "btn link map-scan-link");
   const links = text("div", "", "map-scan-links");
   links.dataset.key = "scan links";
   const draft = draftBlock(count, scan.run_unavailable, acts, scan.estimate);

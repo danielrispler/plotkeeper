@@ -106,7 +106,9 @@ impl Family {
         }
     }
 
-    /// With no explicit model, infer the CLI default from the latest run of a kind without a pinned model. A model with no figures of its own gets Opus's, the dearest measured, so the estimate errs high.
+    /// The family an estimate assumes: `setting`'s (`backgroundRuns.model`, or the kind's own model) when set, else that of the
+    /// newest recorded run that names a model and is of a kind with none of its own, which ran on the CLI's default, else Opus.
+    /// A model with no figures of its own gets Opus's, the dearest measured, so the estimate errs high.
     fn assumed(records: &[Record], setting: Option<&str>) -> Family {
         let newest = || {
             records
@@ -287,7 +289,8 @@ pub fn update_estimate(
 }
 
 /// Quartiles of the newest 20 costs for this family, or the trial range with fewer than three.
-/// First map and Law draft count whole drafts per part, and other kinds count runs.
+/// First map and Law draft count whole drafts per part, and other kinds count runs. Only runs of `family` count: a run that names
+/// no model counts for none.
 fn per_unit(records: &[Record], kind: Kind, family: Family) -> (f64, f64) {
     let records = of_family(records, family);
     // (when, dollars per unit) of each run, or for First map of each draft.

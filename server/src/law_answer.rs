@@ -163,7 +163,12 @@ fn valid_law(
         }
         _ => return false,
     };
-    if law.sentence.trim().is_empty() || law.sentence.chars().count() > 140 || law.files.is_empty()
+    // A sentence is one line: a PR's body and the map show it as one.
+    let breaks = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
+    if law.sentence.trim().is_empty()
+        || law.sentence.contains(breaks)
+        || law.sentence.chars().count() > 140
+        || law.files.is_empty()
     {
         return false;
     }
@@ -198,9 +203,12 @@ fn normalized_sentence(sentence: &str) -> String {
         .to_lowercase()
 }
 
+/// The map's lists whose entries hold an id, which share one set of ids.
+pub(crate) const ID_KEYS: [&str; 6] = ["parts", "actors", "links", "laws", "flows", "zones"];
+
 /// Makes a map-wide id for a law on an existing map id, including ids already assigned to this fill.
 pub fn law_id(map: &Value, target_id: &str, sentence: &str, earlier: &BTreeSet<String>) -> String {
-    let taken: BTreeSet<_> = ["parts", "actors", "links", "laws", "flows", "zones"]
+    let taken: BTreeSet<_> = ID_KEYS
         .into_iter()
         .flat_map(|key| entries(map, key))
         .filter_map(|item| item["id"].as_str())
@@ -316,6 +324,7 @@ mod tests {
         );
         let long = "é".repeat(141);
         let limit = "é".repeat(140);
+        let broken = ["A\nb.", "A\u{2028}b.", "A\tb."].map(part);
         for (case, proposed, kept_count) in [
             (
                 "unknown target",
@@ -337,7 +346,7 @@ mod tests {
                 vec![link_from.clone(), link("Also locks.", &["src/store.rs"])],
                 1,
             ),
-            ("blank sentence", vec![part(" \t ")], 0),
+            ("blank sentence", vec![part("  ")], 0),
             (
                 "long sentence",
                 vec![law("part:reader", &long, &["src/read.rs"])],
@@ -362,9 +371,10 @@ mod tests {
             ("link from", vec![link_from], 1),
             ("link to", vec![link_to], 1),
             ("both link ends", vec![link_both], 1),
+            ("not one line", broken.to_vec(), 0),
             (
                 "existing duplicate",
-                vec![part("  READERS  hold\ta lock . ")],
+                vec![part("  READERS  hold  a lock . ")],
                 0,
             ),
             (

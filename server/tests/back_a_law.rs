@@ -772,6 +772,11 @@ fn open_draft_pr_tried_again_after_gh_failed_past_the_push_opens_the_pr() {
     fs::write(root.join("gh.fail"), "").unwrap();
     assert!(bench.laws.open_pr(&bench.project, &id).is_err());
     assert_eq!(patch_of(&bench, &id).state, PatchState::Proven);
+    // A stop in an earlier click left its worktree registered, the branch checked out in it, and its folder is gone since.
+    let (branch, stopped) = (format!("back-a-law/{LAW}-{id}"), root.join("stopped"));
+    let path = stopped.to_str().unwrap();
+    git(&bench.repo, &["worktree", "add", "-q", "-B", &branch, path]);
+    fs::remove_dir_all(&stopped).unwrap();
 
     let again = bench.laws.open_pr(&bench.project, &id);
     assert!(

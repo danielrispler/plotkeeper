@@ -334,10 +334,11 @@ fn the_submitted_runs_command_uses_the_setting_or_its_requested_model() {
 }
 
 #[test]
-fn only_map_text_review_and_first_map_use_the_5_minute_cache() {
+fn only_the_read_only_kinds_use_the_5_minute_cache() {
     for (kind, forced) in [
         (Kind::MapReview, Some("1")),
         (Kind::FirstMap, Some("1")),
+        (Kind::LawDraft, Some("1")),
         (Kind::BackLaw, None),
         (Kind::MicroWorld, None),
     ] {

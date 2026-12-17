@@ -1088,7 +1088,9 @@ pub(crate) fn open_draft(
                 pr.reference,
             ],
         )?;
-        host_git(&work, &["switch", "-q", "-C", branch])?;
+        // A stop leaves its worktree registered with the branch checked out, which would refuse every later press.
+        let switch = ["switch", "-q", "--ignore-other-worktrees", "-C", branch];
+        host_git(&work, &switch)?;
         let Some(body) = change(&work, tmp.path())? else {
             return Ok(None);
         };

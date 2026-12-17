@@ -421,7 +421,7 @@ pub fn claude_command(program: &Path, plan: &Plan) -> HarnessCommand {
     ]);
     // Cheaper to write than the default 1-hour cache, but it lapses when two requests are over 5 minutes apart: these kinds
     // only read and their recorded runs end sooner than that (#1197).
-    if matches!(plan.kind, Kind::MapReview | Kind::FirstMap) {
+    if matches!(plan.kind, Kind::MapReview | Kind::FirstMap | Kind::LawDraft) {
         env.insert("FORCE_PROMPT_CACHING_5M".into(), "1".into());
     }
     HarnessCommand {

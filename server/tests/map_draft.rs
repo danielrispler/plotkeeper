@@ -2438,7 +2438,7 @@ fn accepting_a_checkout_map_starts_one_law_fill_and_restart_finishes_its_groups(
 }
 
 fn check_merged_fill_starts() {
-    let bench = bench();
+    let (bench, _) = bench_with_origin();
     let map = serde_json::json!({"version":2,"actors":[],"links":[],"laws":[],"ignored":[],
         "parts":[{"id":"a","name":"App","purpose":"Runs the app.","caption":"Runs","tier":"core","paths":["a/"],"holds":[]}]});
     bench.seed_pending(7, false, &map.to_string());
@@ -2452,6 +2452,7 @@ fn check_merged_fill_starts() {
             fs::write(bench.map_file(), map.to_string()).unwrap();
             git(&bench.work, &["add", "system-map.json"]);
             git(&bench.work, &["commit", "-qm", "Merge First map"]);
+            git(&bench.work, &["push", "-q", "origin", "trunk"]);
         }
         bench.drafts.follow(&bench.project(), fetched);
         let until = Instant::now() + Duration::from_secs(5);
@@ -3725,6 +3726,9 @@ fn a_merged_maps_writer_groups_open_one_checked_draft_pr() {
             std::thread::sleep(Duration::from_millis(20));
         };
         assert!(view.laws.is_empty());
+        // The page then keeps the reason on show.
+        let all_failed = matches!(case, "lost gh reply" | "restart before PR");
+        assert_eq!(view.all_failed, all_failed, "{case}");
         assert!(bench.asked_of("law-review").is_empty());
         if case == "empty and failed" {
             assert!(

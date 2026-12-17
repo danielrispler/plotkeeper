@@ -81,6 +81,8 @@ pub(crate) enum Instead {
     ClosedPr,
     /// The pending edits bar, beside Write to checkout.
     Edits,
+    /// Draft laws on the default branch's map, which has no button beside it.
+    Laws,
 }
 
 impl Instead {
@@ -89,6 +91,7 @@ impl Instead {
             Instead::Finish => "Save in my checkout",
             Instead::ClosedPr => "Write system-map.json",
             Instead::Edits => "Write to checkout",
+            Instead::Laws => "your own agent",
         }
     }
 }
@@ -414,6 +417,57 @@ pub struct Rewrite {
     pub summary: Option<String>,
 }
 
+/// `gh`, as Open a draft PR and Draft laws ask it.
+#[derive(Default)]
+pub(crate) struct Gh {
+    /// None: found as the login shell finds it.
+    program: Option<PathBuf>,
+    /// When `gh auth status` last passed: trusted for the map fetch's cooldown, so a draw does not ask it each time.
+    passed: Mutex<Option<Instant>>,
+}
+
+impl Gh {
+    pub(crate) fn program(&self) -> PathBuf {
+        self.program
+            .clone()
+            .unwrap_or_else(|| studio_workbench::gh_path().into())
+    }
+
+    /// Why a draft PR cannot be opened for `project` at all: `origin` is not on GitHub, `gh` is not found, or `gh auth status` fails,
+    /// naming the button `instead` offers in its place. Pending map edits' Open a PR and Draft laws are muted by these alone.
+    pub(crate) fn muted(&self, project: &str, instead: Instead) -> Option<String> {
+        let button = instead.button();
+        if !crate::map_setup::on_github(Path::new(project)) {
+            return Some(format!(
+                "This repository's `origin` is not on GitHub, so plotkeeper cannot open a PR for it: use {button} instead"
+            ));
+        }
+        let passed = || self.passed.lock().unwrap_or_else(PoisonError::into_inner);
+        if passed().is_some_and(|at| at.elapsed() < crate::map::COOLDOWN) {
+            return None;
+        }
+        let asked = run_until(
+            run::gh_at(self.program(), Path::new(project)).args(["auth", "status"]),
+            GH_ASK_LIMIT,
+        );
+        match asked {
+            Ok(_) => {
+                *passed() = Some(Instant::now());
+                None
+            }
+            Err(RunError::Start(e)) if e.kind() == io::ErrorKind::NotFound => Some(format!(
+                "GitHub's CLI, `gh`, was not found: install it to open a draft PR, or use {button} instead"
+            )),
+            Err(RunError::Failed(_)) => Some(format!(
+                "`gh` is not logged in: run `gh auth login` to open a draft PR, or use {button} instead"
+            )),
+            Err(e) => Some(format!(
+                "`gh auth status` {e}: try again, or use {button} instead"
+            )),
+        }
+    }
+}
+
 /// Every project's Map draft and the runs that fill it.
 pub struct MapDrafts {
     pub law_drafts: Arc<crate::law_draft::LawDrafts>,
@@ -423,8 +477,7 @@ pub struct MapDrafts {
     writing: Mutex<()>,
     /// One Open a draft PR at a time, held across its push, so the Map draft's lock is not.
     opening: Mutex<()>,
-    /// When `gh auth status` last passed: trusted for the map fetch's cooldown, so a draw does not ask it each time.
-    gh_passed: Mutex<Option<Instant>>,
+    gh: Arc<Gh>,
     changed: Notice,
 }
 
@@ -432,17 +485,21 @@ impl MapDrafts {
     /// The Map drafts kept in `config.store`, filled by `runner`'s runs: it is told each run's end, so make it before the
     /// runner's `pick_up`.
     pub fn new(config: Config, runner: &Arc<Runner>) -> Arc<MapDrafts> {
+        let gh = Arc::new(Gh {
+            program: config.gh.clone(),
+            passed: Mutex::default(),
+        });
         let drafts = Arc::new(MapDrafts {
             law_drafts: crate::law_draft::LawDrafts::with_gh(
                 config.store.with_file_name("law-drafts"),
                 runner,
-                config.gh.clone(),
+                gh.clone(),
             ),
+            gh,
             config,
             runner: Arc::downgrade(runner),
             writing: Mutex::default(),
             opening: Mutex::default(),
-            gh_passed: Mutex::default(),
             changed: Notice::default(),
         });
         let me = Arc::downgrade(&drafts);
@@ -509,57 +566,11 @@ impl MapDrafts {
             .join(format!("{}.pending.json", file_name(main)))
     }
 
-    fn gh(&self) -> PathBuf {
-        self.config
-            .gh
-            .clone()
-            .unwrap_or_else(|| studio_workbench::gh_path().into())
-    }
-
     /// Why Open a draft PR is muted for `project` (#753, story 27): a `system-map.json` in the main checkout, which the read order puts
     /// before plotkeeper's copy, so the map would not show from that copy (`checkout_file`); `origin` is not on GitHub (#1098); `gh`
     /// is not found; or `gh auth status` fails, each naming the way out `instead` offers. None when none of them is so.
     pub(crate) fn pr_muted(&self, project: &str, instead: Instead) -> Option<String> {
-        checkout_file(project).or_else(|| self.gh_muted(project, instead))
-    }
-
-    /// Why a draft PR cannot be opened for `project` at all: `origin` is not on GitHub, `gh` is not found, or `gh auth status` fails,
-    /// naming the button `instead` offers in its place. Pending map edits' Open a PR is muted by these alone, since their map is in the
-    /// checkout already.
-    pub(crate) fn gh_muted(&self, project: &str, instead: Instead) -> Option<String> {
-        let button = instead.button();
-        if !crate::map_setup::on_github(Path::new(project)) {
-            return Some(format!(
-                "This repository's `origin` is not on GitHub, so plotkeeper cannot open a PR for it: use {button} instead"
-            ));
-        }
-        let passed = || {
-            self.gh_passed
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-        };
-        if passed().is_some_and(|at| at.elapsed() < crate::map::COOLDOWN) {
-            return None;
-        }
-        let asked = run_until(
-            run::gh_at(self.gh(), Path::new(project)).args(["auth", "status"]),
-            GH_ASK_LIMIT,
-        );
-        match asked {
-            Ok(_) => {
-                *passed() = Some(Instant::now());
-                None
-            }
-            Err(RunError::Start(e)) if e.kind() == io::ErrorKind::NotFound => Some(format!(
-                "GitHub's CLI, `gh`, was not found: install it to open a draft PR, or use {button} instead"
-            )),
-            Err(RunError::Failed(_)) => Some(format!(
-                "`gh` is not logged in: run `gh auth login` to open a draft PR, or use {button} instead"
-            )),
-            Err(e) => Some(format!(
-                "`gh auth status` {e}: try again, or use {button} instead"
-            )),
-        }
+        checkout_file(project).or_else(|| self.gh.muted(project, instead))
     }
 
     /// Finish's setup boxes for `project`'s main checkout (#1098): the agent file and whether its line is there, the CI workflow
@@ -628,7 +639,7 @@ impl MapDrafts {
         let head = crate::map::git(root, &["rev-parse", "HEAD"])
             .map(|head| head.trim().to_string())
             .map_err(|e| format!("The repository has no commit to draft from: {e}"))?;
-        let groups = writer_groups(root, &skeleton, &map, |_| true)?;
+        let groups = writer_groups(root, &skeleton, &map)?;
         let ignored = ignored_of(&map);
         let mut requests = Vec::new();
         // The draft's id, which its runs' records keep: its batch's, the first run's id ([`Runner::submit_batch`]).
@@ -1768,8 +1779,12 @@ impl MapDrafts {
         }
         let branch = match earlier {
             Some(earlier) => {
-                let found =
-                    crate::back_a_law::earlier_pr(root, self.gh(), &reference, &earlier.branch)?;
+                let found = crate::back_a_law::earlier_pr(
+                    root,
+                    self.gh.program(),
+                    &reference,
+                    &earlier.branch,
+                )?;
                 if let Some(url) = found {
                     let (number, url) = crate::back_a_law::pr_number(&url)
                         .ok_or_else(|| format!("gh did not say the PR's number: {url}"))?;
@@ -1788,7 +1803,7 @@ impl MapDrafts {
             &crate::back_a_law::DraftPr {
                 repo: root,
                 data: &self.config.store,
-                gh: self.gh(),
+                gh: self.gh.program(),
                 reference: &reference,
                 branch: &branch,
                 title,
@@ -1825,7 +1840,7 @@ impl MapDrafts {
 
     /// Open a PR of pending map edits (`map_edits::map_edits_pr`): a draft PR of `edits` made on the default branch's map, one Open a
     /// draft PR at a time, as [`MapDrafts::open_draft`] opens it; refused, pushing nothing, while it is muted by `gh` or `origin`
-    /// ([`MapDrafts::gh_muted`]).
+    /// ([`Gh::muted`]).
     pub(crate) fn propose_edits(
         &self,
         main: &str,
@@ -1834,7 +1849,7 @@ impl MapDrafts {
         note: impl FnOnce(&Opening) -> Result<(), String>,
     ) -> Result<(OpenedPr, Opening), String> {
         let _one = self.opening.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(why) = self.gh_muted(main, Instead::Edits) {
+        if let Some(why) = self.gh.muted(main, Instead::Edits) {
             return Err(why);
         }
         self.open_draft(Path::new(main), Proposal::Update { edits }, earlier, note)
@@ -1879,7 +1894,7 @@ impl MapDrafts {
     pub(crate) fn pr_view(&self, main: &str, number: u64) -> Option<PrState> {
         let number = number.to_string();
         let asked = run_until(
-            run::gh_at(self.gh(), Path::new(main)).args([
+            run::gh_at(self.gh.program(), Path::new(main)).args([
                 "pr",
                 "view",
                 &number,
@@ -3188,7 +3203,6 @@ pub(crate) fn writer_groups(
     root: &Path,
     source: &str,
     map: &Value,
-    include: impl Fn(&str) -> bool,
 ) -> Result<Vec<Vec<String>>, String> {
     let files: BTreeMap<String, usize> =
         system_map::check_text(root, system_map::tracked_files(root)?, source)
@@ -3197,7 +3211,6 @@ pub(crate) fn writer_groups(
             .map(|part| (part.id, part.files.len()))
             .collect();
     let sized: Vec<Sized> = parts_of(map)
-        .filter(|part| include(str_of(part, "id")))
         .map(|part| Sized {
             id: str_of(part, "id").to_string(),
             zone: part["zone"].as_str().map(str::to_string),
