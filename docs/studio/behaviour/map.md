@@ -305,6 +305,8 @@ A Map draft also shows over a `system-map.json` in the checkout that does not re
 
 Each fill adds to the project’s Law draft in the data folder, with a hash of the checkout map. Each part has one fill status. A second press while that part is running is refused, and the next press after it finishes replaces its status. Undecided laws survive a restart and have no expiry. **Edit** checks a replacement sentence and **Drop** forgets that proposal. **Keep** and **Keep all** read the current checkout map and add the selected laws with `"backing": "trust"`. A target removed since drafting counts as dropped. The server checks the resulting map, writes it in the accept writer’s key order and renames it over the plain file only after comparing the checkout again. An unreadable map, symbolic link, failed check or intervening edit leaves the decision pending. Keeping laws starts no Back a law run.
 
+The live part sheet shows **Draft laws** with its estimate, that part’s fill status and any reason the fill failed or the button is muted. When a fill opens a draft PR, the sheet links to it. On a checkout map the sheet shows draft laws for the part and its outgoing links, with the cited files and any reviewer flag and reason. Each has **Keep**, **Edit** and **Drop**. An open sentence editor keeps its text and focus across map redraws. Refused actions report their reason beside the control. A part’s existing laws still offer **Back a law** when on trust.
+
 The estimate beside Draft laws counts the writer and reviewer together by fill. Until three measured fills are available, it uses the trial’s per-part figures, which measured writers alone.
 
 ### Accepting

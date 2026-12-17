@@ -88,6 +88,8 @@ const zoneHooks: ((context: ZoneContext) => void)[] = [];
 const zoneClickHooks: ((press: ZonePress) => void)[] = [];
 export const onZone = (hook: (context: ZoneContext) => void) => void zoneHooks.push(hook);
 export const onZoneClick = (hook: (press: ZonePress) => void) => void zoneClickHooks.push(hook);
+const landedHooks: ((project: string) => void)[] = [];
+export const onMapLanded = (hook: (project: string) => void) => void landedHooks.push(hook);
 export const onDraw = (hook: (view: MapView) => void) => void drawHooks.push(hook);
 const linkHooks: ((layer: Element, view: MapView) => void)[] = [];
 export const onLinks = (hook: (layer: Element, view: MapView) => void) => void linkHooks.push(hook);
@@ -1880,6 +1882,7 @@ export function startMap(given: MapDeps) {
     if (!mapShown() || landed !== project) return;
     load(landed, false).catch(failure("map"));
     updateLanded(landed);
+    landedHooks.forEach((hook) => hook(landed));
     // A group of the Map draft landed, or a run of it ended (#763): it is read again.
     if (scanned?.project === landed && scanned.draft !== "asking") settleDraft(scanned, "map_draft", invoke("map_draft", { project: landed }));
   });
