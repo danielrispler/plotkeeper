@@ -2,9 +2,7 @@
 
 **plotkeeper's Windows programs are not signed today.** Windows may warn about them, and Smart App Control may block them.
 
-The project plans to apply to SignPath Foundation, which gives open source projects free code signing. It has not applied yet, and SignPath Foundation has not accepted or endorsed it. If it is accepted, this page will say:
-
-> Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)
+SignPath Foundation, which gives open source projects free code signing, declined the project's application in December 2026 because the project is not yet widely known. The project may apply again later.
 
 ## Team roles
 
