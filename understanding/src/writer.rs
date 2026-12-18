@@ -59,10 +59,11 @@ impl WriterKind {
     }
 
     /// Why this writer cannot run on native Windows. Claude Code can run when its native executable is found, Codex
-    /// because its read-only mode stops every write there (`server/tests/e2e_codex.rs`), and an API-key writer runs no program.
+    /// because its read-only mode stops every write there (`server/tests/e2e_codex.rs`), Cursor because its ask mode wrote
+    /// nothing in the VM trial (#1239), and an API-key writer runs no program.
     pub fn windows_refusal(self) -> Option<&'static str> {
         match self {
-            Self::Claude | Self::Codex | Self::Anthropic | Self::OpenAI => None,
+            Self::Claude | Self::Codex | Self::Cursor | Self::Anthropic | Self::OpenAI => None,
             _ => Some(CLI_UNAVAILABLE_ON_WINDOWS),
         }
     }

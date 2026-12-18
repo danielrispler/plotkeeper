@@ -1507,21 +1507,28 @@ mod call_tests {
             ),
             (WriterKind::Agy, "not on native Windows yet"),
             (WriterKind::Copilot, "not on native Windows yet"),
-            (WriterKind::Cursor, "not on native Windows yet"),
         ] {
             let error = writer.test(kind, "", "").unwrap_err();
             assert_eq!(error.kind, FailureKind::NotInstalled, "{kind:?}");
             assert_eq!(error.reason(), reason, "{kind:?}");
         }
-        // Codex needs no `claude.exe`.
+        // Codex and Cursor need no `claude.exe`.
         let codex = Behaviour {
             stdout: r#"{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}"#
                 .into(),
             ..Default::default()
         };
         let codex = fake(dir.path(), "codex", &codex);
-        let writer = writer.with_codex(codex, dir.path().into());
+        let cursor = Behaviour {
+            stdout: r#"{"type":"result","is_error":false,"result":"ok"}"#.into(),
+            ..Default::default()
+        };
+        let cursor = fake(dir.path(), "agent", &cursor);
+        let writer = writer
+            .with_codex(codex, dir.path().into())
+            .with_cursor(cursor, dir.path().into());
         assert_eq!(writer.test(WriterKind::Codex, "", ""), Ok(()));
+        assert_eq!(writer.test(WriterKind::Cursor, "", ""), Ok(()));
     }
 
     /// A CLI installed while plotkeeper runs is listed as found in the settings, so its writer finds it too, with no
