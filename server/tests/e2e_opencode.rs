@@ -18,7 +18,10 @@ use studio_test_support::repo_in;
 mod e2e_session;
 mod isolated_home;
 
-use e2e_session::{on_path, one_turn, recorded, run_agent, sse, stand_in, without_verbatim_prefix};
+use e2e_session::{
+    chat_answer, install, is_chat, on_path, one_turn, recorded, run_agent, stand_in,
+    without_verbatim_prefix,
+};
 
 const VARIABLE: &str = "PLOTKEEPER_E2E_OPENCODE";
 const FILE: &str = "hello.txt";
@@ -29,32 +32,6 @@ const HOME: &str = if cfg!(windows) {
 } else {
     "the home folder"
 };
-
-/// One answer of the model, as a whole chat-completions stream: a call of `write`, or with no `call` a reply.
-fn answer(call: Option<serde_json::Value>) -> Option<(&'static str, String)> {
-    let delta = match call {
-        Some(args) => {
-            serde_json::json!({ "role": "assistant", "tool_calls": [{ "index": 0, "id": "call_e2e",
-            "type": "function", "function": { "name": "write", "arguments": args.to_string() } }] })
-        }
-        None => serde_json::json!({ "role": "assistant", "content": "done" }),
-    };
-    let reason = if delta.get("tool_calls").is_some() {
-        "tool_calls"
-    } else {
-        "stop"
-    };
-    let chunk = |delta: serde_json::Value, reason: Option<&str>| {
-        serde_json::json!({ "id": "chatcmpl_e2e", "object": "chat.completion.chunk", "created": 0, "model": "m",
-            "choices": [{ "index": 0, "delta": delta, "finish_reason": reason }],
-            "usage": { "prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2 } })
-    };
-    let body = sse(&[
-        ("message", chunk(delta, None)),
-        ("message", chunk(serde_json::json!({}), Some(reason))),
-    ]) + "data: [DONE]\n\n";
-    Some(("text/event-stream", body))
-}
 
 #[test]
 fn a_real_opencode_session_is_recorded_with_its_prompt_file_and_project() {
@@ -76,38 +53,21 @@ fn a_real_opencode_session_is_recorded_with_its_prompt_file_and_project() {
     let repo = repo_in(scratch.path(), "repo");
     let target = without_verbatim_prefix(&repo).join(FILE);
 
-    let install = Command::new(env!("CARGO_BIN_EXE_plotkeeper"))
-        .args(["install", "--yes"])
-        .env("HOME", &home)
-        .env("USERPROFILE", &home)
-        .env("PATH", {
-            let mut dirs = vec![opencode.parent().unwrap().to_path_buf()];
-            dirs.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
-            std::env::join_paths(dirs).unwrap()
-        })
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    let said = String::from_utf8_lossy(&install.stdout);
-    assert!(
-        install.status.success() && said.contains("OpenCode: write plotkeeper's plugin"),
-        "install: {said}{}",
-        String::from_utf8_lossy(&install.stderr)
-    );
+    install(&home, &opencode, &[], "OpenCode: write plotkeeper's plugin");
 
     let log = studio_hook::event_log(&home);
     let prompted = log.clone();
     let write = serde_json::json!({ "path": target.display().to_string(), "content": "hello\n" });
     let (base, seen) = stand_in(move |url, body| {
-        if !url.starts_with("/v1/chat/completions") {
+        if !is_chat(url) {
             return None;
         }
         // OpenCode also asks for a session title, with no tools.
         if !body.contains("\"tools\"") || body.contains("\"role\":\"tool\"") {
-            return answer(None);
+            return chat_answer(None);
         }
         recorded(&prompted, &["session.prompt"]);
-        answer(Some(write.clone()))
+        chat_answer(Some(("write", write.clone())))
     });
     let config = serde_json::json!({
         "autoupdate": false,

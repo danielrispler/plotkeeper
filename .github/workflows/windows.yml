@@ -87,15 +87,12 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value "$env:RUNNER_TEMP\opencode"
           & "$env:RUNNER_TEMP\opencode\opencode.exe" --version
       # Copilot CLI from npm, at the version its end-to-end test last passed with (`docs/studio/development.md` says how to bump
-      # it). It prints where npm put `copilot.cmd` and the platform package's `copilot.exe`, which the writer's lookup needs.
+      # it).
       - name: Install Copilot CLI
         shell: pwsh
         run: |
           npm install --global @github/copilot@1.0.117
           copilot --version
-          (Get-Command copilot -All).Source
-          $root = (npm root --global)
-          Get-ChildItem -Recurse -Filter copilot*.exe $root | ForEach-Object FullName
       # The page first, which the server embeds; then this shard's half of the Rust tests. No check slot: the runner runs one check.
       - run: npm run build
       # In Git Bash, as npm's scripts run.

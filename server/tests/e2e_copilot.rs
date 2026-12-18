@@ -27,7 +27,10 @@ use studio_workbench::run::{self, RunError};
 mod e2e_session;
 mod isolated_home;
 
-use e2e_session::{on_path, one_turn, recorded, run_agent, sse, stand_in, without_verbatim_prefix};
+use e2e_session::{
+    chat_answer, install, is_chat, on_path, one_turn, recorded, run_agent, stand_in,
+    without_verbatim_prefix,
+};
 
 const VARIABLE: &str = "PLOTKEEPER_E2E_COPILOT";
 const FILE: &str = "hello.txt";
@@ -38,34 +41,6 @@ const HOME: &str = if cfg!(windows) {
 } else {
     "the home folder"
 };
-
-/// One answer of the model, as a whole chat-completions stream: a call of the tool `call` names, with its arguments, or
-/// with no `call` a reply.
-fn answer(call: Option<(&str, serde_json::Value)>) -> Option<(&'static str, String)> {
-    let delta = match call {
-        Some((name, args)) => {
-            serde_json::json!({ "role": "assistant", "tool_calls": [{ "index": 0, "id": "call_e2e",
-            "type": "function", "function": { "name": name, "arguments": args.to_string() } }] })
-        }
-        None => serde_json::json!({ "role": "assistant", "content": "done" }),
-    };
-    let reason = if delta.get("tool_calls").is_some() {
-        "tool_calls"
-    } else {
-        "stop"
-    };
-    let chunk = |delta: serde_json::Value, reason: Option<&str>| {
-        serde_json::json!({ "id": "chatcmpl_e2e", "object": "chat.completion.chunk", "created": 0, "model": "m",
-            "choices": [{ "index": 0, "delta": delta, "finish_reason": reason }],
-            "usage": { "prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2 } })
-    };
-    // Chat completions send bare `data:` lines; `sse` writes an event name too, which a reader of them ignores.
-    let body = sse(&[
-        ("message", chunk(delta, None)),
-        ("message", chunk(serde_json::json!({}), Some(reason))),
-    ]) + "data: [DONE]\n\n";
-    Some(("text/event-stream", body))
-}
 
 /// `copilot -p` in `repo`, with `home` as its home, through its own-key mode and offline setting to the stand-in at `base`.
 fn copilot_run(copilot: &Path, home: &Path, repo: &Path, base: &str) -> Command {
@@ -112,24 +87,11 @@ fn a_real_copilot_session_is_recorded_with_its_prompt_file_and_project() {
     let repo = repo_in(scratch.path(), "repo");
     let target = without_verbatim_prefix(&repo).join(FILE);
 
-    let install = Command::new(env!("CARGO_BIN_EXE_plotkeeper"))
-        .args(["install", "--yes"])
-        .env("HOME", &home)
-        .env("USERPROFILE", &home)
-        .env("COPILOT_HOME", home.join(".copilot"))
-        .env("PATH", {
-            let mut dirs = vec![copilot.parent().unwrap().to_path_buf()];
-            dirs.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
-            std::env::join_paths(dirs).unwrap()
-        })
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    let said = String::from_utf8_lossy(&install.stdout);
-    assert!(
-        install.status.success() && said.contains("Copilot: copilot plugin install"),
-        "install: {said}{}",
-        String::from_utf8_lossy(&install.stderr)
+    install(
+        &home,
+        &copilot,
+        &[("COPILOT_HOME", &home.join(".copilot"))],
+        "Copilot: copilot plugin install",
     );
 
     let log = studio_hook::event_log(&home);
@@ -137,14 +99,14 @@ fn a_real_copilot_session_is_recorded_with_its_prompt_file_and_project() {
     let create =
         serde_json::json!({ "path": target.display().to_string(), "file_text": "hello\n" });
     let (base, seen) = stand_in(move |url, body| {
-        if !url.starts_with("/chat/completions") && !url.starts_with("/v1/chat/completions") {
+        if !is_chat(url) {
             return None;
         }
         if !body.contains("\"tools\"") || body.contains("\"role\":\"tool\"") {
-            return answer(None);
+            return chat_answer(None);
         }
         recorded(&prompted, &["userPromptSubmitted"]);
-        answer(Some(("create", create.clone())))
+        chat_answer(Some(("create", create.clone())))
     });
 
     let mut run = copilot_run(&copilot, &home, &repo, &base);
@@ -230,7 +192,7 @@ fn ask_for_writes(
     let whole = Arc::new(Mutex::new(false));
     let (heard, quoted) = (whole.clone(), serde_json::json!(prompt).to_string());
     let (base, seen) = stand_in(move |url, body| {
-        if !url.starts_with("/chat/completions") && !url.starts_with("/v1/chat/completions") {
+        if !is_chat(url) {
             return None;
         }
         let body: serde_json::Value = serde_json::from_str(body).unwrap();
@@ -244,7 +206,7 @@ fn ask_for_writes(
             .get(outputs.len())
             .map(|(way, file)| write_by(way, file));
         *sent_back.lock().unwrap() = outputs;
-        answer(ask)
+        chat_answer(ask)
     });
 
     let [work, home, temp] = FOLDERS.map(|name| root.join(name));
