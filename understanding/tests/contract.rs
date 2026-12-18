@@ -220,10 +220,13 @@ fn the_codex_command_is_read_only_takes_the_schema_from_a_file_and_is_marked_int
 }
 
 // Copilot's tools are turned off by an allow-list naming no tool, with its built-in MCP servers off (an empty list left
-// them on in wave 1's trial, #369), it never stops to ask, and it runs in an empty folder.
+// them on in wave 1's trial, #369), it never stops to ask, and it runs in an empty folder. On Windows the prompt goes on
+// standard input, with no `-p`: `copilot` is npm's `copilot.cmd` there, and std starts no batch file whose argument holds a
+// newline.
 // @law: writer-has-no-tools
 #[test]
-fn the_copilot_command_allows_no_tools_takes_the_prompt_as_an_argument_and_is_marked_internal() {
+fn the_copilot_command_allows_no_tools_takes_the_prompt_as_an_argument_or_on_windows_on_stdin_and_is_marked_internal()
+ {
     let (command, stdin) = build_command(
         WriterKind::Copilot,
         Path::new("/bin/copilot"),
@@ -234,21 +237,29 @@ fn the_copilot_command_allows_no_tools_takes_the_prompt_as_an_argument_and_is_ma
         },
     );
     assert_eq!(command.get_program(), "/bin/copilot");
+    // No system prompt flag, and no schema flag: the system prompt leads the prompt.
+    let prompt = "You write cards.\n\nThe change.";
+    let (last, on_stdin) = if cfg!(windows) {
+        (None, prompt)
+    } else {
+        (Some(["-p", prompt]), "")
+    };
+    let flags = [
+        "-s",
+        "--output-format=json",
+        "--available-tools=none",
+        "--disable-builtin-mcps",
+        "--no-ask-user",
+        "--model=gpt-6-astra",
+    ];
     assert_eq!(
         args(&command),
-        [
-            "-s",
-            "--output-format=json",
-            "--available-tools=none",
-            "--disable-builtin-mcps",
-            "--no-ask-user",
-            "--model=gpt-6-astra",
-            "-p",
-            // No system prompt flag, and no schema flag: the system prompt leads the prompt, an argument.
-            "You write cards.\n\nThe change."
-        ]
+        flags
+            .into_iter()
+            .chain(last.into_iter().flatten())
+            .collect::<Vec<_>>()
     );
-    assert_eq!(stdin, "");
+    assert_eq!(stdin, on_stdin);
     assert_eq!(
         env(&command),
         [(OsStr::new("PLOTKEEPER_INTERNAL"), Some(OsStr::new("1")))]
@@ -989,53 +1000,66 @@ fn a_test_of_cursor_passes_or_fails_with_a_typed_outcome_read_from_standard_erro
 }
 
 /// A prompt with newlines, quotes, `%` and `^` reaches the writer whole. On Windows it goes on standard input, through a
-/// launcher shaped as Cursor's own: `agent.cmd` starts Windows PowerShell on `cursor-agent.ps1`, which starts `node.exe`
-/// with the arguments. Elsewhere it is the last argument.
+/// launcher shaped as the writer's own, which ends in `node.exe`: Cursor's `agent.cmd` starts Windows PowerShell on
+/// `cursor-agent.ps1`, and npm's `copilot.cmd` starts `node.exe` on Copilot's loader. Elsewhere it is the last argument.
 #[test]
 fn a_prompt_with_newlines_quotes_percent_and_caret_reaches_the_writer_whole() {
     let prompt =
         "Line one.\n\nSay \"hi\" and 'bye', 100% ^caret^ & | < > %PATH% !x! é שלום\nlast line";
-    let (kind, reply) = (WriterKind::Cursor, CURSOR_OK);
-    let dir = tempfile::tempdir().unwrap();
-    let name = if cfg!(windows) {
-        "node"
-    } else {
-        kind.program()
-    };
-    let reply = Behaviour {
-        stdout: reply.into(),
-        record: true,
-        ..Default::default()
-    };
-    let real = fake(dir.path(), name, &reply);
-    let program = if cfg!(windows) {
-        let cmd = dir.path().join(format!("{}.cmd", kind.program()));
-        let launcher = "@echo off\r\n%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoProfile \
-            -ExecutionPolicy Bypass -File \"%~dp0cursor-agent.ps1\" %*\r\n";
-        std::fs::write(&cmd, launcher).unwrap();
-        let script = "& \"$PSScriptRoot\\node.exe\" $args\r\nexit $LASTEXITCODE\r\n";
-        std::fs::write(dir.path().join("cursor-agent.ps1"), script).unwrap();
-        cmd
-    } else {
-        real.clone()
-    };
-    let writer = ClaudeWriter::new(dir.path().join("no-claude"), dir.path().into())
-        .with_cursor(program, dir.path().into())
+    let cursor = "@echo off\r\n%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoProfile \
+        -ExecutionPolicy Bypass -File \"%~dp0cursor-agent.ps1\" %*\r\n";
+    // npm's cmd-shim, as `npm install --global @github/copilot` writes it.
+    let copilot = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\n\
+        CALL :find_dp0\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n\
+        )\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \
+        \"%dp0%\\node_modules\\@github\\copilot\\npm-loader.js\" %*\r\n";
+    for (kind, reply, launcher, windows_last) in [
+        (WriterKind::Cursor, CURSOR_OK, cursor, "auto"),
+        (WriterKind::Copilot, COPILOT_OK, copilot, "--model=auto"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let name = if cfg!(windows) {
+            "node"
+        } else {
+            kind.program()
+        };
+        let reply = Behaviour {
+            stdout: reply.into(),
+            record: true,
+            ..Default::default()
+        };
+        let real = fake(dir.path(), name, &reply);
+        let program = if cfg!(windows) {
+            let cmd = dir.path().join(format!("{}.cmd", kind.program()));
+            std::fs::write(&cmd, launcher).unwrap();
+            let script = "& \"$PSScriptRoot\\node.exe\" $args\r\nexit $LASTEXITCODE\r\n";
+            std::fs::write(dir.path().join("cursor-agent.ps1"), script).unwrap();
+            cmd
+        } else {
+            real.clone()
+        };
+        let writer = ClaudeWriter::new(dir.path().join("no-claude"), dir.path().into());
+        let writer = match kind {
+            WriterKind::Cursor => writer.with_cursor(program, dir.path().into()),
+            _ => writer.with_copilot(program, dir.path().into()),
+        }
         .with_kind(kind);
-    let request = WriterRequest {
-        system: None,
-        user: prompt.into(),
-        schema: None,
-        ..request()
-    };
-    assert!(writer.complete(&request).is_ok(), "{kind:?}");
+        let request = WriterRequest {
+            system: None,
+            user: prompt.into(),
+            schema: None,
+            ..request()
+        };
+        let reply = writer.complete(&request);
+        assert!(reply.is_ok(), "{kind:?}: {reply:?}");
 
-    let call = calls(&real).pop().unwrap();
-    let (last, stdin) = (call.args.last().map(String::as_str), call.stdin.as_str());
-    if cfg!(windows) {
-        assert_eq!((last, stdin), (Some("auto"), prompt), "{kind:?}");
-    } else {
-        assert_eq!((last, stdin), (Some(prompt), ""), "{kind:?}");
+        let call = calls(&real).pop().unwrap();
+        let (last, stdin) = (call.args.last().map(String::as_str), call.stdin.as_str());
+        if cfg!(windows) {
+            assert_eq!((last, stdin), (Some(windows_last), prompt), "{kind:?}");
+        } else {
+            assert_eq!((last, stdin), (Some(prompt), ""), "{kind:?}");
+        }
     }
 }
 
