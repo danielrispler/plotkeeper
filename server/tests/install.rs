@@ -1121,7 +1121,11 @@ fn a_second_copilot_install_replaces_its_plugin() {
     let machine = Machine::new(false, false).with_copilot();
     machine.run("install");
     machine.run("install");
-    let plugin = machine.data().join("plugins/copilot/plotkeeper");
+    let plugin = machine
+        .data()
+        .join("plugins")
+        .join("copilot")
+        .join("plotkeeper");
     let install = format!("plugin install {}", plugin.display());
     assert_eq!(
         machine.calls("copilot"),

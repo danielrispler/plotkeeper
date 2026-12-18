@@ -159,8 +159,11 @@ fn a_real_copilot_session_is_recorded_with_its_prompt_file_and_project() {
         fs::read_to_string(studio_hook::drops_file(&log)).unwrap_or_default()
     );
     assert!(status.success(), "{out}");
+    // Copilot's `create` writes the file's lines with the platform's line ending.
     assert_eq!(
-        fs::read_to_string(&target).unwrap_or_default(),
+        fs::read_to_string(&target)
+            .unwrap_or_default()
+            .replace("\r\n", "\n"),
         "hello\n",
         "{out}"
     );
