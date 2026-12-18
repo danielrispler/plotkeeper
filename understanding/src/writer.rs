@@ -515,8 +515,7 @@ pub fn build_command(
             if let Some(model) = &request.model {
                 command.args(["--model", kind.model(model)]);
             }
-            command.arg(lead(request));
-            String::new()
+            prompt_last(&mut command, lead(request))
         }
         WriterKind::Anthropic | WriterKind::OpenAI => {
             unreachable!("an HTTP writer runs no program")
@@ -524,6 +523,17 @@ pub fn build_command(
     };
     command.env("PLOTKEEPER_INTERNAL", "1").current_dir(folder);
     (command, stdin.replace('\0', ""))
+}
+
+/// `prompt` as `command`'s last argument, or on Windows the standard input it gives back, which a writer reads when no
+/// prompt argument comes. There the program is often a batch file (Cursor's `agent.cmd`), and std starts none whose
+/// argument holds a newline, which `lead`'s prompt always does.
+fn prompt_last(command: &mut Command, prompt: String) -> String {
+    if cfg!(windows) {
+        return prompt;
+    }
+    command.arg(prompt);
+    String::new()
 }
 
 /// The prompt as one text, for a writer with no system prompt flag: the system prompt leads it, and NUL bytes, which no

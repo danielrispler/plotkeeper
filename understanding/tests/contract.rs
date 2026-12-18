@@ -7,7 +7,7 @@ use std::{
     process::{Command, ExitStatus},
     time::Duration,
 };
-use studio_test_support::{Behaviour, fake};
+use studio_test_support::{Behaviour, calls, fake};
 use studio_understanding::{
     CardWriter, ClaudeWriter, FailureKind, SummarySetup, Usage, WriterKind, WriterRequest,
     build_command, read_reply,
@@ -280,10 +280,12 @@ fn the_copilot_command_allows_no_tools_takes_the_prompt_as_an_argument_and_is_ma
 }
 
 // Cursor's `agent` cannot turn its tools off: its lockout is ask mode, read-only, in an empty folder it trusts so that
-// no prompt waits.
+// no prompt waits. On Windows the prompt goes on standard input: `agent` is Cursor's `agent.cmd` there, and std starts no
+// batch file whose argument holds a newline.
 // @law: writer-has-no-tools
 #[test]
-fn the_cursor_command_is_in_ask_mode_takes_the_prompt_as_an_argument_and_is_marked_internal() {
+fn the_cursor_command_is_in_ask_mode_takes_the_prompt_as_an_argument_or_on_windows_on_stdin_and_is_marked_internal()
+ {
     let (command, stdin) = build_command(
         WriterKind::Cursor,
         Path::new("/bin/agent"),
@@ -294,21 +296,27 @@ fn the_cursor_command_is_in_ask_mode_takes_the_prompt_as_an_argument_and_is_mark
         },
     );
     assert_eq!(command.get_program(), "/bin/agent");
+    let prompt = "You write cards.\n\nThe change.";
+    let (last, on_stdin) = if cfg!(windows) {
+        (None, prompt)
+    } else {
+        (Some(prompt), "")
+    };
+    let flags = [
+        "-p",
+        "--output-format",
+        "json",
+        "--mode",
+        "ask",
+        "--trust",
+        "--model",
+        "gpt-5.6-luna-low",
+    ];
     assert_eq!(
         args(&command),
-        [
-            "-p",
-            "--output-format",
-            "json",
-            "--mode",
-            "ask",
-            "--trust",
-            "--model",
-            "gpt-5.6-luna-low",
-            "You write cards.\n\nThe change."
-        ]
+        flags.into_iter().chain(last).collect::<Vec<_>>()
     );
-    assert_eq!(stdin, "");
+    assert_eq!(stdin, on_stdin);
     assert_eq!(
         env(&command),
         [(OsStr::new("PLOTKEEPER_INTERNAL"), Some(OsStr::new("1")))]
@@ -978,6 +986,57 @@ fn a_test_of_cursor_passes_or_fails_with_a_typed_outcome_read_from_standard_erro
     );
     let error = writer.test(WriterKind::Cursor, "auto", "").unwrap_err();
     assert_eq!(error.kind, FailureKind::Quota);
+}
+
+/// A prompt with newlines, quotes, `%` and `^` reaches the writer whole. On Windows it goes on standard input, through a
+/// launcher shaped as Cursor's own: `agent.cmd` starts Windows PowerShell on `cursor-agent.ps1`, which starts `node.exe`
+/// with the arguments. Elsewhere it is the last argument.
+#[test]
+fn a_prompt_with_newlines_quotes_percent_and_caret_reaches_the_writer_whole() {
+    let prompt =
+        "Line one.\n\nSay \"hi\" and 'bye', 100% ^caret^ & | < > %PATH% !x! é שלום\nlast line";
+    let (kind, reply) = (WriterKind::Cursor, CURSOR_OK);
+    let dir = tempfile::tempdir().unwrap();
+    let name = if cfg!(windows) {
+        "node"
+    } else {
+        kind.program()
+    };
+    let reply = Behaviour {
+        stdout: reply.into(),
+        record: true,
+        ..Default::default()
+    };
+    let real = fake(dir.path(), name, &reply);
+    let program = if cfg!(windows) {
+        let cmd = dir.path().join(format!("{}.cmd", kind.program()));
+        let launcher = "@echo off\r\n%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoProfile \
+            -ExecutionPolicy Bypass -File \"%~dp0cursor-agent.ps1\" %*\r\n";
+        std::fs::write(&cmd, launcher).unwrap();
+        let script = "& \"$PSScriptRoot\\node.exe\" $args\r\nexit $LASTEXITCODE\r\n";
+        std::fs::write(dir.path().join("cursor-agent.ps1"), script).unwrap();
+        cmd
+    } else {
+        real.clone()
+    };
+    let writer = ClaudeWriter::new(dir.path().join("no-claude"), dir.path().into())
+        .with_cursor(program, dir.path().into())
+        .with_kind(kind);
+    let request = WriterRequest {
+        system: None,
+        user: prompt.into(),
+        schema: None,
+        ..request()
+    };
+    assert!(writer.complete(&request).is_ok(), "{kind:?}");
+
+    let call = calls(&real).pop().unwrap();
+    let (last, stdin) = (call.args.last().map(String::as_str), call.stdin.as_str());
+    if cfg!(windows) {
+        assert_eq!((last, stdin), (Some("auto"), prompt), "{kind:?}");
+    } else {
+        assert_eq!((last, stdin), (Some(prompt), ""), "{kind:?}");
+    }
 }
 
 #[test]
