@@ -12,6 +12,7 @@
 
 use std::{
     fs,
+    path::Path,
     process::{Command, Stdio},
 };
 use studio_test_support::repo_in;
@@ -56,6 +57,31 @@ fn answer(call: Option<serde_json::Value>) -> Option<(&'static str, String)> {
         ("message", chunk(serde_json::json!({}), Some(reason))),
     ]) + "data: [DONE]\n\n";
     Some(("text/event-stream", body))
+}
+
+/// `copilot -p` in `repo`, with `home` as its home, through its own-key mode and offline setting to the stand-in at `base`.
+fn copilot_run(copilot: &Path, home: &Path, repo: &Path, base: &str) -> Command {
+    let mut run = Command::new(copilot);
+    run.args([
+        "-p",
+        PROMPT,
+        "--allow-all-tools",
+        "--allow-all-paths",
+        "--no-auto-update",
+    ])
+    .current_dir(without_verbatim_prefix(repo))
+    .env("HOME", home)
+    .env("USERPROFILE", home)
+    .env("COPILOT_HOME", home.join(".copilot"))
+    .env("COPILOT_OFFLINE", "true")
+    .env("COPILOT_ALLOW_ALL", "true")
+    .env("COPILOT_PROVIDER_BASE_URL", base)
+    .env("COPILOT_PROVIDER_TYPE", "openai")
+    .env("COPILOT_PROVIDER_API_KEY", "e2e")
+    .env("COPILOT_MODEL", "m")
+    .env("PLOTKEEPER_HOOK_TREES_BUDGET_MS", "30000")
+    .stdin(Stdio::null());
+    run
 }
 
 #[test]
@@ -113,26 +139,7 @@ fn a_real_copilot_session_is_recorded_with_its_prompt_file_and_project() {
         answer(Some(create.clone()))
     });
 
-    let mut run = Command::new(&copilot);
-    run.args([
-        "-p",
-        PROMPT,
-        "--allow-all-tools",
-        "--allow-all-paths",
-        "--no-auto-update",
-    ])
-    .current_dir(without_verbatim_prefix(&repo))
-    .env("HOME", &home)
-    .env("USERPROFILE", &home)
-    .env("COPILOT_HOME", home.join(".copilot"))
-    .env("COPILOT_OFFLINE", "true")
-    .env("COPILOT_ALLOW_ALL", "true")
-    .env("COPILOT_PROVIDER_BASE_URL", &base)
-    .env("COPILOT_PROVIDER_TYPE", "openai")
-    .env("COPILOT_PROVIDER_API_KEY", "e2e")
-    .env("COPILOT_MODEL", "m")
-    .env("PLOTKEEPER_HOOK_TREES_BUDGET_MS", "30000")
-    .stdin(Stdio::null());
+    let mut run = copilot_run(&copilot, &home, &repo, &base);
     let (_, status, said) = run_agent(&mut run);
     let events = [
         "sessionStart",
