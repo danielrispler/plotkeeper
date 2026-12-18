@@ -505,8 +505,11 @@ pub fn build_command(
             if let Some(model) = &request.model {
                 command.arg(format!("--model={}", kind.model(model)));
             }
-            command.arg("-p").arg(lead(request));
-            String::new()
+            // Without `-p`, Copilot reads the prompt from standard input, as `prompt_last` gives it on Windows.
+            if cfg!(not(windows)) {
+                command.arg("-p");
+            }
+            prompt_last(&mut command, lead(request))
         }
         WriterKind::Cursor => {
             // No flag turns Cursor's tools off: its lockout is ask mode, read-only, in the empty folder, trusted so that
@@ -526,8 +529,8 @@ pub fn build_command(
 }
 
 /// `prompt` as `command`'s last argument, or on Windows the standard input it gives back, which a writer reads when no
-/// prompt argument comes. There the program is often a batch file (Cursor's `agent.cmd`), and std starts none whose
-/// argument holds a newline, which `lead`'s prompt always does.
+/// prompt argument comes. There the program is often a batch file (Cursor's `agent.cmd`, npm's `copilot.cmd`), and std
+/// starts none whose argument holds a newline, which `lead`'s prompt always does.
 fn prompt_last(command: &mut Command, prompt: String) -> String {
     if cfg!(windows) {
         return prompt;
