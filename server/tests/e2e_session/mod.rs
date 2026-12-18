@@ -121,7 +121,12 @@ pub(crate) fn recorded(log: &Path, events: &[&str]) -> Vec<serde_json::Value> {
             .iter()
             .filter_map(|line| serde_json::from_str(line).ok())
             .collect();
-        let named = |name: &str| lines.iter().any(|l| l["hook_event_name"] == name);
+        // Copilot's lines name the event in `studio_event`, the other agents' in `hook_event_name`.
+        let named = |name: &str| {
+            lines
+                .iter()
+                .any(|l| l["hook_event_name"] == name || l["studio_event"] == name)
+        };
         if events.iter().all(|name| named(name)) || Instant::now() > until {
             return lines;
         }

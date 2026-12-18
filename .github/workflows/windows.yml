@@ -35,12 +35,13 @@ jobs:
         shard: [1, 2]
     runs-on: ${{ matrix.arch == 'arm64' && 'windows-11-arm' || 'windows-latest' }}
     timeout-minutes: 60
-    # The end-to-end tests run a real Claude Code, Codex and OpenCode session when these are set (`server/tests/e2e_claude.rs`,
-    # `e2e_codex.rs`, `e2e_opencode.rs`), and fail if `claude.exe`, `codex.cmd` or `opencode.exe` is not on the PATH.
+    # The end-to-end tests run a real Claude Code, Codex, OpenCode and Copilot session when these are set (`server/tests/e2e_claude.rs`,
+    # `e2e_codex.rs`, `e2e_opencode.rs`, `e2e_copilot.rs`), and fail if `claude.exe`, `codex.cmd`, `opencode.exe` or `copilot.cmd` is not on the PATH.
     env:
       PLOTKEEPER_E2E_CLAUDE: "1"
       PLOTKEEPER_E2E_CODEX: "1"
       PLOTKEEPER_E2E_OPENCODE: "1"
+      PLOTKEEPER_E2E_COPILOT: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -85,6 +86,16 @@ jobs:
           Expand-Archive $zip "$env:RUNNER_TEMP\opencode"
           Add-Content -Path $env:GITHUB_PATH -Value "$env:RUNNER_TEMP\opencode"
           & "$env:RUNNER_TEMP\opencode\opencode.exe" --version
+      # Copilot CLI from npm, at the version its end-to-end test last passed with (`docs/studio/development.md` says how to bump
+      # it). It prints where npm put `copilot.cmd` and the platform package's `copilot.exe`, which the writer's lookup needs.
+      - name: Install Copilot CLI
+        shell: pwsh
+        run: |
+          npm install --global @github/copilot@1.0.117
+          copilot --version
+          (Get-Command copilot -All).Source
+          $root = (npm root --global)
+          Get-ChildItem -Recurse -Filter copilot*.exe $root | ForEach-Object FullName
       # The page first, which the server embeds; then this shard's half of the Rust tests. No check slot: the runner runs one check.
       - run: npm run build
       # In Git Bash, as npm's scripts run.
