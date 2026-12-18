@@ -25,7 +25,7 @@ const TURN_ENDS = ["session.execution.succeeded", "session.execution.failed", "s
 /** Appends `line` to the event log; a hook that cannot run never holds OpenCode up. */
 function send(line) {
   try {
-    const hook = spawn(HOOK, ["--agent", "opencode"], { stdio: ["pipe", "ignore", "ignore"], env: ENV });
+    const hook = spawn(HOOK, ["--agent", "opencode"], { stdio: ["pipe", "ignore", "ignore"], env: ENV, windowsHide: true });
     hook.on("error", () => {});
     hook.stdin.on("error", () => {});
     hook.stdin.end(JSON.stringify(line));

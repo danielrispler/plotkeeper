@@ -135,8 +135,6 @@ esac"#,
 
     /// Puts a fake `opencode` on the PATH, which logs any call: install writes OpenCode's plugin file itself, so it
     /// calls none (#370).
-    // Unix only: Windows does not wire opencode.
-    #[cfg(unix)]
     fn with_opencode(self) -> Machine {
         fake(&self.tools, "opencode", &recording());
         self
@@ -524,18 +522,14 @@ fn install_then_uninstall_leaves_every_file_byte_identical() {
         for (claude, agy) in [(true, true), (false, false)] {
             let machine = Machine::new(claude, agy && cfg!(unix));
             let machine = if claude {
-                machine.with_codex()
+                machine.with_codex().with_opencode()
             } else {
                 machine
             };
             // Unix only: exercise the other agents' round trip where install wires them.
             #[cfg(unix)]
             let machine = if claude {
-                machine
-                    .with_copilot()
-                    .with_qwen()
-                    .with_opencode()
-                    .with_cline()
+                machine.with_copilot().with_qwen().with_cline()
             } else {
                 machine
             };
@@ -1317,7 +1311,7 @@ fn a_cline_plugin_already_gone_is_uninstalled() {
 /// install writes plotkeeper's there itself and uninstall removes it, with the folders install made for it (#370).
 /// OpenCode's config and login files, which can hold API keys, are FIFOs here: opening one would hang the test.
 // @law: install-never-opens-opencode-config
-// Unix only: Windows does not wire OpenCode, and the probes are FIFOs.
+// Unix only: the probes are FIFOs.
 #[cfg(unix)]
 #[test]
 fn opencode_gets_its_plugin_file_and_its_other_files_are_never_opened() {
@@ -1357,8 +1351,6 @@ fn opencode_gets_its_plugin_file_and_its_other_files_are_never_opened() {
 
 /// On a home with no `~/.config`, uninstall removes the folders install made for OpenCode's plugin, which a list of
 /// files cannot show (#370).
-// Unix only: Windows does not wire OpenCode.
-#[cfg(unix)]
 #[test]
 fn opencode_install_then_uninstall_leaves_no_folder_it_made() {
     let machine = Machine::new(false, false).with_opencode();
@@ -1382,8 +1374,6 @@ fn opencode_install_then_uninstall_leaves_no_folder_it_made() {
 
 /// A `plotkeeper.js` of the user's own in OpenCode's plugins folder is backed up at install and put back at uninstall,
 /// and one the user wrote over plotkeeper's after install is left as it is (#370).
-// Unix only: Windows does not wire OpenCode.
-#[cfg(unix)]
 #[test]
 fn opencode_keeps_a_plotkeeper_js_that_is_not_plotkeepers() {
     let machine = Machine::new(false, false).with_opencode();

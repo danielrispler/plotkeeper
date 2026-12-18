@@ -836,7 +836,7 @@ fn wire_one(
         }
         Harness::Copilot => install_copilot(home, bin, &found("copilot")?, state, out)?,
         Harness::Qwen => install_qwen(home, bin, &found("qwen")?, state, out)?,
-        Harness::Opencode => install_opencode(home, bin, state, out)?,
+        Harness::Opencode => install_opencode(home, bin, windows, state, out)?,
         Harness::Cline => install_cline(home, bin, &found("cline")?, state, out)?,
     }
     Ok(note)
@@ -911,9 +911,13 @@ impl Harness {
         }
     }
 
-    /// Whether this platform's wiring takes it: with `windows`, as on native Windows, Claude Code, Codex and Cursor.
+    /// Whether this platform's wiring takes it: with `windows`, as on native Windows, Claude Code, Codex, Cursor and OpenCode.
     fn offered(self, windows: bool) -> bool {
-        !windows || matches!(self, Harness::Claude | Harness::Codex | Harness::Cursor)
+        !windows
+            || matches!(
+                self,
+                Harness::Claude | Harness::Codex | Harness::Cursor | Harness::Opencode
+            )
     }
 
     /// The line install prints when it is found but not [`offered`](Self::offered).
@@ -991,7 +995,7 @@ impl Harness {
                 "qwen-extension.json".into(),
                 render(QWEN_EXTENSION_JSON, bin)?,
             )],
-            Harness::Opencode => vec![("plotkeeper.js".into(), render(OPENCODE_PLUGIN_JS, bin)?)],
+            Harness::Opencode => vec![("plotkeeper.js".into(), opencode_js(bin, windows)?)],
             Harness::Cline => cline_files(bin)?,
         };
         Ok(fingerprint(&files))
@@ -1268,10 +1272,23 @@ const OPENCODE_BACKUP: &str = "opencode-plotkeeper.js";
 /// Whether `file` is plotkeeper's OpenCode plugin for the binaries in `bin`, of this template or an older one: it runs
 /// their hook.
 fn opencode_ours(file: &Path, bin: &Path) -> bool {
-    let Ok(hook) = render("const HOOK = \"__PLOTKEEPER_BIN__/plotkeeper-hook\";", bin) else {
+    let Ok(hook) = render("const HOOK = \"__PLOTKEEPER_BIN__/plotkeeper-hook", bin) else {
         return false;
     };
-    fs::read_to_string(file).is_ok_and(|text| text.contains(&hook))
+    // Both spellings: `plotkeeper-hook` and, on Windows, `plotkeeper-hook.exe`.
+    fs::read_to_string(file).is_ok_and(|text| {
+        text.contains(&format!("{hook}\";")) || text.contains(&format!("{hook}.exe\";"))
+    })
+}
+
+/// `plugin-opencode/plotkeeper.js` for the binaries in `bin`; on Windows it names `plotkeeper-hook.exe`.
+fn opencode_js(bin: &Path, windows: bool) -> Result<String, String> {
+    let text = render(OPENCODE_PLUGIN_JS, bin)?;
+    Ok(if windows {
+        text.replace("/plotkeeper-hook\";", "/plotkeeper-hook.exe\";")
+    } else {
+        text
+    })
 }
 
 /// Writes `plugin-opencode/plotkeeper.js` for the binaries in `bin` into OpenCode's plugins folder, which OpenCode
@@ -1280,6 +1297,7 @@ fn opencode_ours(file: &Path, bin: &Path) -> bool {
 fn install_opencode(
     home: &Path,
     bin: &Path,
+    windows: bool,
     state: &mut State,
     out: &mut dyn Write,
 ) -> Result<(), String> {
@@ -1311,7 +1329,7 @@ fn install_opencode(
         save(home, state)?;
     }
     fs::create_dir_all(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
-    write_whole(&file, render(OPENCODE_PLUGIN_JS, bin)?)
+    write_whole(&file, opencode_js(bin, windows)?)
         .map_err(|e| format!("could not write {}: {e}", file.display()))?;
     say(out, opencode_line(home));
     Ok(())
@@ -2214,8 +2232,11 @@ mod tests {
         }
     }
 
-    fn windows_skips(text: &str) -> [usize; 5] {
-        ["agy", "Copilot", "Qwen Code", "OpenCode", "Cline"].map(|label| {
+    /// The agents native Windows finds and skips: one more agent wired there leaves this list.
+    const WINDOWS_SKIPPED: [&str; 4] = ["agy", "Copilot", "Qwen Code", "Cline"];
+
+    fn windows_skips(text: &str) -> [usize; WINDOWS_SKIPPED.len()] {
+        WINDOWS_SKIPPED.map(|label| {
             let expected = format!("{label}: not on native Windows yet, skipped");
             text.lines().filter(|line| line.trim() == expected).count()
         })
@@ -2268,6 +2289,36 @@ mod tests {
                 let template: Value = serde_json::from_str(file.template).unwrap();
                 assert_eq!(Value::Object(ours), template["hooks"]);
             }
+        }
+    }
+
+    #[test]
+    fn opencodes_plugin_names_the_platforms_hook_hides_its_window_and_is_ours_in_either_spelling() {
+        for (windows, bin, hook) in [
+            (
+                false,
+                "/Agent Tools/$bin",
+                "/Agent Tools/$bin/plotkeeper-hook\";",
+            ),
+            (
+                true,
+                "C:\\Agent Tools\\$b`in",
+                "C:\\\\Agent Tools\\\\$b`in/plotkeeper-hook.exe\";",
+            ),
+        ] {
+            let text = opencode_js(Path::new(bin), windows).unwrap();
+            assert!(text.contains(&format!("const HOOK = \"{hook}")), "{text}");
+            assert!(text.contains("windowsHide: true"), "{text}");
+            assert!(!text.contains(PLACEHOLDER), "{text}");
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("plotkeeper.js");
+            // Rendered for either platform, by this plotkeeper or an older one, the file is ours.
+            for ours in [text.clone(), text.replace(".exe", "")] {
+                fs::write(&file, ours).unwrap();
+                assert!(opencode_ours(&file, Path::new(bin)));
+            }
+            fs::write(&file, text.replace("plotkeeper-hook", "other")).unwrap();
+            assert!(!opencode_ours(&file, Path::new(bin)));
         }
     }
 
@@ -2449,7 +2500,8 @@ mod tests {
     }
 
     #[test]
-    fn on_windows_claude_code_codex_and_cursor_are_wired_and_each_other_agent_found_is_skipped() {
+    fn on_windows_claude_code_codex_cursor_and_opencode_are_wired_and_each_other_agent_found_is_skipped()
+     {
         use studio_test_support::fake::{Behaviour, fake};
         let home = tempfile::tempdir().unwrap();
         let tools = tempfile::tempdir().unwrap();
@@ -2478,7 +2530,7 @@ mod tests {
         )
         .unwrap();
         let text = String::from_utf8(out).unwrap();
-        assert_eq!(windows_skips(&text), [1; 5], "{text}");
+        assert_eq!(windows_skips(&text), [1; WINDOWS_SKIPPED.len()], "{text}");
         let after_wiring = text
             .split_once("Claude Code: claude plugin install plotkeeper@plotkeeper")
             .unwrap()
@@ -2494,14 +2546,15 @@ mod tests {
         let state = load(home.path()).unwrap().unwrap();
         assert_eq!(
             state.harnesses.keys().collect::<Vec<_>>(),
-            ["claude", "codex", "cursor"]
+            ["claude", "codex", "cursor", "opencode"]
         );
+        assert!(opencode_plugin(home.path()).exists(), "{text}");
 
         // A prior record can still name another agent. A startup may neither rewire it nor offer it.
         let mut stale = state;
         stale.harnesses.clear();
         stale.harnesses.insert(
-            "opencode".into(),
+            "qwen".into(),
             HarnessRecord {
                 answer: Answer::Wired,
                 fingerprint: None,
@@ -2524,15 +2577,16 @@ mod tests {
         };
         let text = start();
         assert!(
-            text.lines()
-                .any(|line| line.ends_with("plotkeeper: wired Claude Code, Codex, Cursor")),
+            text.lines().any(
+                |line| line.ends_with("plotkeeper: wired Claude Code, Codex, Cursor, OpenCode")
+            ),
             "{text}"
         );
-        assert!(!opencode_plugin(home.path()).exists(), "{text}");
+        assert!(!load(home.path()).unwrap().unwrap().qwen, "{text}");
         // The start that asks says each skip once, beside the agents not found; a start with nothing to ask says none.
-        assert_eq!(windows_skips(&text), [1; 5], "{text}");
+        assert_eq!(windows_skips(&text), [1; WINDOWS_SKIPPED.len()], "{text}");
         let text = start();
-        assert_eq!(windows_skips(&text), [0; 5], "{text}");
+        assert_eq!(windows_skips(&text), [0; WINDOWS_SKIPPED.len()], "{text}");
 
         let shims = tempfile::tempdir().unwrap();
         fs::write(shims.path().join("claude.cmd"), "").unwrap();
