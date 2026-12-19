@@ -507,11 +507,15 @@ test("the languages line names the languages a reader reads, then the ones none 
   for (const [read, unread, line] of cases) assert.equal(languagesLine(read, unread), line, JSON.stringify([read, unread]));
 });
 
-test("Draft the map's time hint includes the law draft and grows with the scan's part count", () => {
-  // About 15 s per part for the map (#753), plus about 15 s for laws (the Opus trial measured 7–21 s per part).
-  /** @type {[number, string][]} */
-  const cases = [[1, "About 1 minute"], [4, "About 2 minutes"], [5, "About 3 minutes"], [15, "About 8 minutes"]];
-  for (const [parts, hint] of cases) assert.equal(draftTime(parts), hint, String(parts));
+test("Draft the map's time hint gives both stages and scales only for a fallback", () => {
+  const warm = "About a minute for the map and another minute for laws after Accept";
+  /** @type {[number, boolean, string][]} */
+  const cases = [
+    [5, false, warm], [15, false, warm],
+    [1, true, "About 1 minute"], [4, true, "About 2 minutes"],
+    [5, true, "About 3 minutes"], [15, true, "About 8 minutes"],
+  ];
+  for (const [parts, fallback, hint] of cases) assert.equal(draftTime(parts, fallback), hint, String(parts));
 });
 
 test("a Map draft's part stands where its latest group not set aside does, a zone where the zone group does, and the progress line counts the parts and adds the zones' item", () => {

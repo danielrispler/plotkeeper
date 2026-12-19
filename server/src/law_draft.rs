@@ -117,6 +117,12 @@ struct Accept {
     merged: Option<(PathBuf, String)>,
 }
 
+struct LawRun {
+    request: Request,
+    // Reviewers reuse the writer's exact facts, even if the checkout changes.
+    writer_parts: Option<Vec<String>>,
+}
+
 pub struct LawDrafts {
     runner: Arc<Runner>,
     store: PathBuf,
@@ -125,6 +131,7 @@ pub struct LawDrafts {
     accepting: Mutex<()>,
     gh: Arc<map_draft::Gh>,
     pub(crate) changed: Notice,
+    pub(crate) reviews: Arc<map_review::MapReviews>,
 }
 
 impl LawDrafts {
@@ -137,7 +144,16 @@ impl LawDrafts {
         runner: &Arc<Runner>,
         gh: Arc<map_draft::Gh>,
     ) -> Arc<Self> {
+        let reviews = map_review::MapReviews::new(
+            map_review::Config {
+                store: store.with_file_name("map-reviews"),
+                gh: gh.configured_program(),
+                ratify: store.with_file_name(crate::ratify::FILE),
+            },
+            runner,
+        );
         let drafts = Arc::new(Self {
+            reviews,
             gh,
             opening: Mutex::default(),
             accepting: Mutex::default(),
@@ -274,7 +290,6 @@ impl LawDrafts {
         let (requests, failure) = self.prepare_groups(
             &mut draft,
             &source,
-            &map,
             vec![vec![part.into()]],
             None,
             commit.as_deref(),
@@ -382,7 +397,6 @@ impl LawDrafts {
                 let (requests, failure) = self.prepare_groups(
                     &mut draft,
                     &source,
-                    &map,
                     groups,
                     Some(batch.to_string()),
                     commit,
@@ -432,11 +446,10 @@ impl LawDrafts {
         &self,
         draft: &mut Draft,
         source: &str,
-        map: &Value,
         groups: Vec<Vec<String>>,
         mut batch: Option<String>,
         commit: Option<&str>,
-    ) -> Result<(Vec<Request>, Option<String>), String> {
+    ) -> Result<(Vec<LawRun>, Option<String>), String> {
         if !groups.is_empty()
             && draft.laws.is_empty()
             && !draft
@@ -476,13 +489,16 @@ impl LawDrafts {
                 Ok(folder) => {
                     let id = map_draft::run_id(&folder).ok_or("The writer has no run id")?;
                     let subject = batch.get_or_insert_with(|| id.clone());
-                    requests.push(request(
-                        &draft.project,
-                        folder,
-                        law_answer::writer_prompt(map, &parts),
-                        subject,
-                        u32::try_from(parts.len()).ok(),
-                    ));
+                    requests.push(LawRun {
+                        writer_parts: Some(parts.clone()),
+                        request: request(
+                            &draft.project,
+                            folder,
+                            String::new(),
+                            subject,
+                            u32::try_from(parts.len()).ok(),
+                        ),
+                    });
                     (id.clone(), Some(id), State::Running)
                 }
                 Err(why) => {
@@ -521,10 +537,14 @@ impl LawDrafts {
         main: &str,
         source: &str,
         commit: Option<&str>,
-        requests: Vec<Request>,
+        requests: Vec<LawRun>,
         mut failure: Option<String>,
     ) -> Result<Option<String>, String> {
-        for request in requests {
+        for LawRun {
+            mut request,
+            writer_parts,
+        } in requests
+        {
             let id = map_draft::run_id(&request.folder).ok_or("The writer has no run id")?;
             let batch = request.subject.clone().ok_or("The run has no batch")?;
             let result = map_draft::fill(
@@ -533,6 +553,23 @@ impl LawDrafts {
                 &request.folder,
                 source,
             )
+            .and_then(|()| {
+                if let Some(parts) = writer_parts {
+                    let map = parse(source)?;
+                    request.prompt = if map_draft::attach_facts(
+                        Path::new(main),
+                        commit,
+                        &request.folder,
+                        source,
+                        &parts,
+                    )? {
+                        law_answer::writer_prompt(&map, &parts)
+                    } else {
+                        law_answer::reading_prompt(&map, &parts)
+                    };
+                }
+                Ok(())
+            })
             .and_then(|()| self.runner.join(&batch, request).map_err(|e| e.line));
             if let Err(why) = result {
                 failure = Some(why.clone());
@@ -572,7 +609,7 @@ impl LawDrafts {
             .fills
             .iter()
             .find(|f| f.view.id == end.id)
-            .map(|f| tracked(Path::new(&end.project), f.commit.as_deref()));
+            .map(|f| map_draft::tracked(Path::new(&end.project), f.commit.as_deref()));
         let guard = self.lock();
         let mut draft = self.read(&end.project)?;
         let Some(at) = draft
@@ -641,7 +678,7 @@ impl LawDrafts {
         answer: &str,
         committed: bool,
         files: &[String],
-    ) -> Result<Option<(Request, String)>, String> {
+    ) -> Result<Option<(LawRun, String)>, String> {
         let source =
             fs::read_to_string(folder.join(system_map::MAP_FILE)).map_err(|e| e.to_string())?;
         let mut map = parse(&source)?;
@@ -716,12 +753,21 @@ impl LawDrafts {
             .iter()
             .map(|l| (l.id.clone(), l.law.clone()))
             .collect::<Vec<_>>();
-        let prompt = map_review::law_prompt(&asked);
-        let folder = self.runner.new_folder()?;
+        let mut prompt = map_review::law_prompt(&asked);
+        let reviewer = self.runner.new_folder()?;
+        if map_draft::copy_facts(folder, &reviewer)? {
+            prompt.push_str(map_draft::FACTS_REVIEWER);
+        }
         let batch = fill.batch.clone().unwrap_or_else(|| fill.view.id.clone());
-        fill.run = Some(map_draft::run_id(&folder).ok_or("The reviewer has no run id")?);
-        let req = request(&draft.project, folder, prompt, &batch, None);
-        Ok(Some((req, source)))
+        fill.run = Some(map_draft::run_id(&reviewer).ok_or("The reviewer has no run id")?);
+        let req = request(&draft.project, reviewer, prompt, &batch, None);
+        Ok(Some((
+            LawRun {
+                request: req,
+                writer_parts: None,
+            },
+            source,
+        )))
     }
 
     /// Delivers off this thread: a fetch, a push and `gh` hold neither a start nor the runner.
@@ -776,7 +822,36 @@ impl LawDrafts {
             }
             Ok(())
         })?;
+        if let Ok((Some(pr), _)) = &result {
+            self.request_review(main, pr, &delivery);
+        }
         result.map(|(pr, _)| pr)
+    }
+
+    /// With automatic briefs off, nothing else requests this review. Keep the normal head
+    /// guards, verdict reuse and paused queue. A review failure never reopens the PR.
+    fn request_review(&self, main: &str, pr: &map_draft::OpenedPr, delivery: &Delivery) {
+        if crate::settings::pr_briefs_auto() {
+            return;
+        }
+        let remote = format!("refs/remotes/origin/{}", branch(delivery));
+        let repo = Path::new(main);
+        let head = map::git(repo, &["rev-parse", "--verify", &remote]).or_else(|_| {
+            // A single-branch clone doesn't track the pushed branch. Its commit is still local.
+            let pull = format!("refs/pull/{}/head", pr.number);
+            let listed = map::git(repo, &["ls-remote", "--exit-code", "origin", &pull])?;
+            listed
+                .split_once('\t')
+                .filter(|(_, name)| *name == pull)
+                .map(|(oid, _)| oid.to_owned())
+                .ok_or_else(|| format!("missing {pull}"))
+        });
+        match head {
+            Ok(head) => {
+                self.reviews.request(main, pr.number, &head);
+            }
+            Err(why) => log::warn!("Law draft PR #{}: cannot find its head: {why}", pr.number),
+        }
     }
 
     fn open(
@@ -883,7 +958,7 @@ impl LawDrafts {
             let at = position(draft, id)?;
             let (text, commit) = source(&draft.project)?;
             let map = parse(&text)?;
-            let files = tracked(Path::new(&draft.project), commit.as_deref())?;
+            let files = map_draft::tracked(Path::new(&draft.project), commit.as_deref())?;
             let others = draft
                 .laws
                 .iter()
@@ -976,7 +1051,8 @@ impl LawDrafts {
                 }
                 Ok(())
             })?;
-            if found.is_some() {
+            if let Some(pr) = &found {
+                self.request_review(main, pr, &keep);
                 proposed.extend(keep.laws.into_iter().map(|l| l.id));
                 opened = found;
             }
@@ -1249,18 +1325,6 @@ fn reviewed(draft: &mut Draft, at: usize, answer: &str) -> Result<(), String> {
     fill.run = None;
     fill.view.state = State::Ready;
     Ok(())
-}
-
-fn tracked(root: &Path, commit: Option<&str>) -> Result<Vec<String>, String> {
-    match commit {
-        Some(commit) => Ok(
-            map::git(root, &["ls-tree", "-r", "--name-only", "-z", commit])?
-                .split_terminator('\0')
-                .map(str::to_owned)
-                .collect(),
-        ),
-        None => system_map::tracked_files(root),
-    }
 }
 
 fn pending_parts(
