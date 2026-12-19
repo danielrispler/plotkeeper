@@ -156,6 +156,17 @@ A by-hand run of a writer prompt, such as #973's rounds over #931's 44 turns, ru
 - A trial of a changed round prompt (#1003) used the same scratch crate over the two stored replies of a real session (a `Stop` line's `last_assistant_message` in the event log, found by the session id in `rounds.json`), through `claude -p` (auto mode did not block it; 9 s and 22 s a reply). A rule that caps a word count in the prompt alone is not kept: at "at most 3 words" two option names had 4 ("Apply labels and comment"), and "one to three words, never four" with two examples kept all of them within 3; `why` still ran to 13 words once. A question with no options still gets a `why`.
 - The direct API needs plotkeeper's key, which agents never read: the same binary with `api` reads it from `PK_KEY`, which Daniel's script fills from the Keychain (below).
 
+## First map builds through the product (#1243, #1274)
+
+A measured First map build drives the built product in headless Chrome: #1243's `product/baseline.sh`, `drive.mjs` and `claude-wrapper.sh` in `local-evidence/2026-12-17-first-map-cost-trial/`, with `SKELETON` set to that trial's skeleton so every build drafts the same parts. #1274's copies, which stop at Finish unlocked (no Save, no laws), are in `local-evidence/2026-12-19-first-map-streaming-spike/`.
+
+- **Auto mode ran the paid builds.** The drive needs Claude Code's Bash sandbox off (Chrome, a local port, the product's own sandbox inside); auto mode let `bash run-spike-builds.sh` start the 8 approved builds with no block.
+- **The wrapper must pass output on as it comes.** #1243's wrapper ran `claude > "$out"; cat "$out"`, so the product saw a run's whole output only at its end. A trial of streamed output uses `claude "$@" | tee "$out"` under `set -o pipefail`.
+- **A free rehearsal first.** A stand-in `claude` (a Python script that answers `--version`, streams a writer's parts and answers a reviewer, cost 0) through the same drive, with `CLAUDE=<stand-in>`, found two bugs before any paid build. A stand-in's `json.dumps` prints `"type": "result"` with a space, so read a stream's result line by parsing each line, not by matching `"type":"result"`.
+- **Cost and cache per run** are in the product's own `background-runs.jsonl` once the server can read the transcripts (`CLI_DIR=$HOME/.claude`): each line's `fingerprint.transcript.facts_cache_hit`. A run's role is not in that line; match it to the wrapper's result by `total_cost_usd`, and read the role from the prompt's first words.
+- **Gaps of 400 s** between builds keep each one's cache cold (5-minute cache); without them a build reads the last one's facts.
+- `strings "$BIN" | grep -q` fails under `set -o pipefail` (`strings` gets SIGPIPE); use `grep -qa <text> "$BIN"`.
+
 ## Scripts for Daniel
 
 A `run-*.sh` that Daniel runs in his terminal (`AGENTS.md`, "Blocked commands go to Daniel"). In #862, three of four such scripts failed his first run. Each script:
