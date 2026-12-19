@@ -40,12 +40,15 @@ pub(crate) fn untimed(mut cmd: Command) -> Command {
 
 /// `plotkeeper-hook` with `home` as its `HOME`, no `XDG_DATA_HOME` (so on Linux its data folder is under `home` too)
 /// and none of the variables its terminal is read from (`studio_hook::TERMINAL_VARS`), so a test run inside a terminal
-/// records none unless it sets them; not yet started.
+/// records none unless it sets them; not yet started. The test is the agent, and its pid comes in `PLOTKEEPER_AGENT_PID`
+/// as agy's wrapper passes it, so an agy line is written before the hook exits on Windows too, where the hook would
+/// otherwise hand it to a copy of itself (`agy.rs`); a test of the pid walk removes it.
 pub(crate) fn hook(home: &Path) -> Command {
     no_xdg();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_plotkeeper-hook"));
     cmd.env("HOME", home)
         .env("USERPROFILE", home)
+        .env("PLOTKEEPER_AGENT_PID", std::process::id().to_string())
         .env_remove("XDG_DATA_HOME");
     for (_, name) in studio_hook::TERMINAL_VARS {
         cmd.env_remove(name);

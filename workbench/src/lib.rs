@@ -213,6 +213,8 @@ pub mod agy_plugin {
     const PLACEHOLDER: &str = "__PLOTKEEPER_HOOK__";
     const PLUGIN_JSON: &str = include_str!("../../plugin-agy/plugin.json");
     const HOOKS_JSON: &str = include_str!("../../plugin-agy/hooks.json");
+    /// The POSIX wrapper each shipped hook runs, as it sits in `hooks.json`'s JSON strings (#43, decision 9).
+    const WRAPPER: &str = r#"p=$(cat); (printf %s \"$p\" | PLOTKEEPER_AGENT_PID=$PPID \"__PLOTKEEPER_HOOK__\" --agent agy >/dev/null 2>&1 &) ; exit 0"#;
 
     /// Whether the plugin's copy in agy's config is the one for this hook.
     #[derive(Debug, PartialEq, Eq)]
@@ -225,22 +227,33 @@ pub mod agy_plugin {
         Stale,
     }
 
-    /// The plugin's two files as installed: the shipped ones, with `hook` where the hooks name it.
-    pub fn rendered(hook: &Path) -> Result<[(&'static str, String); 2], String> {
+    /// The plugin's two files as installed: the shipped ones, with `hook` where the hooks name it. On Windows, where
+    /// agy runs a hook through `cmd /s /c`, each hook starts `plotkeeper-hook.exe` directly, which reads stdin, finds
+    /// agy and detaches itself, the wrapper's work (spec #1247, "agy"); elsewhere the hooks are the shipped ones.
+    pub fn rendered(hook: &Path, windows: bool) -> Result<[(&'static str, String); 2], String> {
+        let (hooks, hook) = if windows {
+            let exe = format!("{}.exe", hook.display()).replace('/', "\\");
+            (
+                HOOKS_JSON.replace(WRAPPER, r#"\"__PLOTKEEPER_HOOK__\" --agent agy"#),
+                exe,
+            )
+        } else {
+            (HOOKS_JSON.to_owned(), hook.display().to_string())
+        };
         // The path sits in a JSON string, so it is escaped as one.
-        let path = serde_json::to_string(&hook.display().to_string()).map_err(|e| e.to_string())?;
+        let path = serde_json::to_string(&hook).map_err(|e| e.to_string())?;
         let path = &path[1..path.len() - 1];
         Ok([
             ("plugin.json", PLUGIN_JSON.to_owned()),
-            ("hooks.json", HOOKS_JSON.replace(PLACEHOLDER, path)),
+            ("hooks.json", hooks.replace(PLACEHOLDER, path)),
         ])
     }
 
     /// Writes the plugin for `hook` into `dir`, which is created.
-    pub fn render(dir: &Path, hook: &Path) -> Result<(), String> {
+    pub fn render(dir: &Path, hook: &Path, windows: bool) -> Result<(), String> {
         std::fs::create_dir_all(dir)
             .map_err(|e| format!("could not make {}: {e}", dir.display()))?;
-        for (name, text) in rendered(hook)? {
+        for (name, text) in rendered(hook, windows)? {
             std::fs::write(dir.join(name), text)
                 .map_err(|e| format!("could not write {}/{name}: {e}", dir.display()))?;
         }
@@ -258,7 +271,7 @@ pub mod agy_plugin {
         if !dir.join("hooks.json").exists() {
             return Ok(Status::Missing);
         }
-        let same = rendered(hook)?
+        let same = rendered(hook, cfg!(windows))?
             .iter()
             .all(|(name, text)| std::fs::read_to_string(dir.join(name)).is_ok_and(|t| &t == text));
         Ok(if same { Status::Current } else { Status::Stale })
@@ -273,6 +286,7 @@ pub mod agy_plugin {
                 .args(args)
                 .arg(dir)
                 .env("HOME", home)
+                .env("USERPROFILE", home)
                 .stdin(Stdio::null())
                 .output()
                 .map_err(|e| format!("could not run agy: {e}"))
@@ -304,6 +318,7 @@ pub mod agy_plugin {
         let out = Command::new(agy)
             .args(["plugin", "uninstall", name])
             .env("HOME", home)
+            .env("USERPROFILE", home)
             .stdin(Stdio::null())
             .output()
             .map_err(|e| format!("could not run agy: {e}"))?;
