@@ -277,8 +277,13 @@ impl Harness for Claude {
 ///
 /// `denyWrite` names Claude Code's shared temp folder, [`shared_tmp`]: the tools' `TMPDIR` is the run's own folder
 /// ([`private_tmp`]), but should Claude Code fall back to the shared one, their writes there are refused (#773).
-pub fn sandbox_settings(data: &Path, _folder: &Path) -> serde_json::Value {
-    serde_json::json!({
+///
+/// On Linux the block also denies the whole home folder, and reads back from under it only the run's `folder` and
+/// [`HOME_READ_BACK`] (#1312). There bubblewrap hides a denied file under a bind that another process's rename over the
+/// path uncovers, such as Claude Code saving `~/.claude.json`, while a denied folder is a tmpfs that a rename inside it
+/// leaves in place (#1306). The deny list's own entries stay, for macOS and for a path read back.
+pub fn sandbox_settings(data: &Path, folder: &Path) -> serde_json::Value {
+    let mut block = serde_json::json!({
         "enabled": true,
         "failIfUnavailable": true,
         "allowUnsandboxedCommands": false,
@@ -291,8 +296,37 @@ pub fn sandbox_settings(data: &Path, _folder: &Path) -> serde_json::Value {
             ],
             "denyWrite": shared_tmp(),
         },
-    })
+    });
+    if cfg!(target_os = "linux") {
+        // No home known: `/` denies every folder, so the run fails rather than reads the credentials.
+        let home = std::env::home_dir().unwrap_or_else(|| "/".into());
+        let filesystem = &mut block["filesystem"];
+        if let Some(deny) = filesystem["denyRead"].as_array_mut() {
+            deny.insert(1, home.to_string_lossy().into());
+        }
+        let mut back = vec![folder.to_string_lossy().into_owned()];
+        back.extend(HOME_READ_BACK.map(|path| format!("~/{path}")));
+        filesystem["allowRead"] = back.into();
+    }
+    block
 }
+
+/// What a check reads from the home folder on Linux, where the sandbox denies the rest of it (#1312): the toolchains
+/// (rustup, cargo's binaries and caches, npm's cache, nvm, `~/.local/bin`) and git's own config. None of them holds a
+/// credential the deny list names: cargo's `credentials.toml` and `config.toml` sit in `~/.cargo` itself, `.npmrc` in
+/// the home folder. A folder, not a file, wherever one will do: a file read back is again a bind a rename uncovers,
+/// though there it only uncovers the empty home beneath.
+pub const HOME_READ_BACK: [&str; 9] = [
+    ".rustup",
+    ".cargo/bin",
+    ".cargo/registry",
+    ".cargo/git",
+    ".npm",
+    ".nvm",
+    ".local/bin",
+    ".gitconfig",
+    ".config/git",
+];
 
 /// Claude Code's per-user temp folder, `/tmp/claude-<uid>`, which every session shares and keeps its scratchpad in, and
 /// on macOS its `/private/tmp` form too, the path `/tmp` leads to. No run and no proof may write there.
