@@ -939,8 +939,9 @@ fn run_prompt(map: &serde_json::Value, on: &str, head: &str, first: [String; 2])
     )
 }
 
-/// Clones `repo` at `commit` into the empty folder `work`, with no remote: Daniel's repository is only read.
-fn clone(repo: &Path, commit: &str, work: &Path) -> Result<(), String> {
+/// Clones `repo` at `commit` into the empty folder `work`, with no remote: Daniel's repository is only read. A link is checked out
+/// as a plain file holding its target, so the clone holds no link outward (#1290).
+pub(crate) fn clone(repo: &Path, commit: &str, work: &Path) -> Result<(), String> {
     let git = |dir: &Path, args: &[&str]| -> Result<(), String> {
         run_until(run::git(dir).args(args), HOST_GIT_LIMIT)
             .map(drop)
@@ -954,6 +955,9 @@ fn clone(repo: &Path, commit: &str, work: &Path) -> Result<(), String> {
         &[
             "clone",
             "-q",
+            // Written into the clone's config, so its checkout below obeys it.
+            "--config",
+            "core.symlinks=false",
             "--local",
             "--no-hardlinks",
             "--no-checkout",

@@ -23,7 +23,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
     sync::{Arc, Weak},
     thread,
     time::Duration,
@@ -746,35 +746,10 @@ pub fn micro_world_page(app: &crate::App, project: String, key: String) -> Resul
 }
 
 /// Fills a run's working `folder` with `repo`'s files at `commit` and makes the output folder in it.
-fn fill(repo: &Path, commit: &str, folder: &Path) -> Result<(), String> {
-    archive(repo, commit, folder)?;
+pub(crate) fn fill(repo: &Path, commit: &str, folder: &Path) -> Result<(), String> {
+    crate::run_copy::fill(repo, crate::run_copy::Files::At(commit), folder)?;
     fs::create_dir(folder.join(MICRO_WORLD_OUT))
         .map_err(|e| format!("the output folder {MICRO_WORLD_OUT}: {e}"))
-}
-
-/// Fills `folder` with `repo`'s files at `commit`: `git archive`, so no git data and nothing untracked.
-pub(crate) fn archive(repo: &Path, commit: &str, folder: &Path) -> Result<(), String> {
-    // Streamed into `tar`, so it is waited on by hand; it reads this machine's repository only.
-    let mut archive = studio_workbench::run::git(repo)
-        .args(["archive", "--format=tar", commit])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("git archive: {e}"))?;
-    let stdout = archive.stdout.take().ok_or("git archive gave no output")?;
-    let tar = Command::new("tar")
-        .args(["-x", "-C"])
-        .arg(folder)
-        .stdin(stdout)
-        .output()
-        .map_err(|e| format!("tar: {e}"))?;
-    let status = archive.wait().map_err(|e| e.to_string())?;
-    if !status.success() || !tar.status.success() {
-        return Err(format!(
-            "the project's files at {commit} could not be copied for the run"
-        ));
-    }
-    Ok(())
 }
 
 /// Whether a path of `paths` differs between `built` and `current` in `repo`; a commit git no longer has counts as changed.

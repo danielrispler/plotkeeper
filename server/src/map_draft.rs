@@ -3087,45 +3087,13 @@ pub(crate) fn attach_facts(
     Ok(!facts.fallback)
 }
 
-/// The files a run reads.
-#[derive(Clone, Copy)]
-pub(crate) enum Files<'a> {
-    /// The repository's files at a commit: First map's, and Update map's still-true check at the default branch's.
-    At(&'a str),
-    /// The checkout's files as the free check lists them (`map::checkout_files`), the untracked ones git does not ignore included:
-    /// Update map's writers and their reviewers, so a part placed over a folder not yet committed has its files.
-    Checkout,
-}
+pub(crate) use crate::run_copy::Files;
 
 /// Fills a run's working `folder` with the repository's `files` and `map` as its `system-map.json`.
 pub(crate) fn fill(root: &Path, files: Files<'_>, folder: &Path, map: &str) -> Result<(), String> {
-    match files {
-        Files::At(commit) => crate::micro_worlds::archive(root, commit, folder)?,
-        Files::Checkout => copy_checkout(root, folder)?,
-    }
+    crate::run_copy::fill(root, files, folder)?;
     fs::write(folder.join(system_map::MAP_FILE), map)
         .map_err(|e| format!("the run's map could not be written: {e}"))
-}
-
-/// Copies the checkout at `root`'s files into `folder`. A file git lists that is not in the checkout now is passed over, and so is a
-/// link or anything else not a plain file, or a file under a folder that is a link, which could reach outside the checkout, as
-/// `git archive` gives no file outside it.
-fn copy_checkout(root: &Path, folder: &Path) -> Result<(), String> {
-    for file in crate::map::checkout_files(root)? {
-        let from = root.join(&file);
-        if !fs::symlink_metadata(&from).is_ok_and(|found| found.is_file())
-            || crate::map_setup::linked_folder(root, &file)
-        {
-            continue;
-        }
-        let to = folder.join(&file);
-        let copied = to
-            .parent()
-            .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| fs::copy(&from, &to).map(drop));
-        copied.map_err(|e| format!("{file} could not be copied for the run: {e}"))?;
-    }
-    Ok(())
 }
 
 /// The text cut to `n` characters, trimmed.
@@ -3691,29 +3659,5 @@ mod tests {
             map_review::still_true_passes(&group.asked, &result),
             ["a", "b"]
         );
-    }
-
-    #[test]
-    fn a_runs_copy_of_the_checkout_never_follows_a_link_out_of_it() {
-        let (_dir, main) = studio_test_support::repo();
-        let root = Path::new(&main);
-        for file in ["a/x.ts", "sub/y.ts"] {
-            fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
-            fs::write(root.join(file), "export const x = 1;\n").unwrap();
-        }
-        studio_test_support::git(root, &["add", "-A"]);
-        studio_test_support::git(root, &["commit", "-qm", "code"]);
-        // `sub/` became a link to a folder outside the checkout that holds a `y.ts` of its own; git still lists `sub/y.ts`.
-        let outside = tempfile::tempdir().unwrap();
-        fs::write(outside.path().join("y.ts"), "secret\n").unwrap();
-        fs::remove_dir_all(root.join("sub")).unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(outside.path(), root.join("sub")).unwrap();
-        #[cfg(windows)]
-        std::os::windows::fs::symlink_dir(outside.path(), root.join("sub")).unwrap();
-        let folder = tempfile::tempdir().unwrap();
-        copy_checkout(root, folder.path()).unwrap();
-        assert!(folder.path().join("a/x.ts").is_file());
-        assert!(!folder.path().join("sub/y.ts").exists());
     }
 }
