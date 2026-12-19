@@ -342,7 +342,7 @@ h1 { margin: 0 0 var(--sp-4); }
 /* The rail's "⋯" menu (#447): Rename, Mark unseen and Delete, under its button through the popover's implicit anchor, its end edge at the
    button's end; it flips over the button, or to the button's other side, when it would leave the window. Needs Chrome 157+. A project
    header's "⋯" menu (#458) is placed the same way. */
-#rail-actions, #project-actions { position-area: block-end span-inline-start; margin-block: var(--sp-2); position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline; }
+#rail-actions, #project-actions, #map-actions { position-area: block-end span-inline-start; margin-block: var(--sp-2); position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline; }
 .story { overflow-y: auto; padding: var(--sp-4) var(--sp-5) var(--sp-5); }
 /* The rail with no session picked (#526): its line, then what will show there. */
 .rail-empty { display: grid; gap: var(--sp-3); }
@@ -957,14 +957,23 @@ h1 { margin: 0 0 var(--sp-4); }
 .toast.edit > .btn.quiet.small { margin: 0; }
 .map-pending-line { margin: 0; text-wrap: pretty; }
 .map-pending-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin-top: var(--sp-3); }
-.map-keep { flex-basis: 100%; min-width: 0; font-size: var(--size-small); color: var(--muted); display: grid; gap: var(--sp-4); }
+#map-more:has(+ :popover-open) { background: var(--raised); }
+#map-more, #map-actions .btn, .map-keep .btn, .hist .link, .map-scan-card .btn { touch-action: manipulation; }
+#map-actions { min-inline-size: 0; width: max-content; max-width: min(var(--popover), calc(100vw - 2 * var(--sp-5))); }
+#map-ignored { margin: var(--sp-2); color: var(--muted); font-size: var(--size-small); overflow-wrap: anywhere; }
+.map-keep { flex-basis: 100%; max-block-size: 55dvh; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-2); min-width: 0; font-size: var(--size-small); color: var(--muted); display: grid; gap: var(--sp-4); }
 .map-keep[hidden] { display: none; }
-.map-keep > * { max-width: 60ch; }
+.map-keep > * { max-width: 60ch; min-width: 0; overflow-wrap: anywhere; }
+.map-keep > .btn { justify-self: start; }
+.map-keep:has(.map-keep-snippet + .map-keep-snippet) { max-width: calc(120ch + var(--sp-4)); grid-template-columns: repeat(auto-fit, minmax(min(100%, 45ch), 1fr)); }
+.map-keep > :not(.map-keep-snippet) { grid-column: 1 / -1; }
+.map-keep > .map-keep-head { max-width: none; }
+.map-keep > p:empty { display: none; }
 .map-keep-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
-.map-keep-heading, .map-keep-title, .map-keep-words, .map-keep-note { margin: 0; }
+.map-keep-heading, .map-keep-title, .map-keep-words { margin: 0; }
 .map-keep-heading { font-size: var(--size); color: var(--fg); }
 .map-keep-title { font-size: inherit; font-weight: 600; }
-.map-keep-words, .map-keep-note { text-wrap: pretty; }
+.map-keep-words { text-wrap: pretty; }
 .map-keep-code { margin: var(--sp-2) 0 0; padding: var(--sp-3) var(--sp-4); white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: var(--size-mono); background: var(--raised); color: var(--fg); border-radius: var(--radius); }
 .map-problems { flex-basis: 100%; min-width: 0; font-size: var(--size-small); color: var(--muted); }
 .map-problems-head { display: flex; align-items: center; gap: var(--sp-3); }
@@ -1698,6 +1707,8 @@ summary.sheet-link-line:is(:hover, :focus-visible) { background: var(--hover); }
 .catch-up-older-line { margin: 0; font-size: var(--size-small); color: var(--muted); overflow-wrap: anywhere; }
 /* The history strip (#313): a commit per row, oldest first. A commit Daniel has not caught up on has a filled mist dot; an older one a
    hollow dot. The one being viewed is raised. The strip scrolls; its labels wrap, so none is cut. */
+.hist .empty { overflow-wrap: anywhere; text-wrap: pretty; }
+.hist .link { display: block; text-decoration: underline; text-underline-offset: .18em; padding-inline: 0; }
 .hist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); max-height: var(--strip-height); overflow-y: auto; }
 .hist-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: var(--sp-4); align-items: baseline; padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-small); font-size: var(--size-small); }
 .hist-row.current { background: var(--raised); }

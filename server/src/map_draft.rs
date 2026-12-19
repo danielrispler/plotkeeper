@@ -612,8 +612,70 @@ impl MapDrafts {
         checkout_file(project).or_else(|| self.gh.muted(project, instead))
     }
 
-    /// Finish's setup boxes for `project`'s main checkout (#1098): the agent file and whether its line is there, the CI workflow
-    /// when `origin` is on GitHub, and what each writes.
+    /// Recheck both the source and the text the person confirmed under the same
+    /// locks as the automatic save. Leave scan choices in place for the next build.
+    pub fn start_over(&self, project: &str, source: &str) -> Result<(), String> {
+        let main = studio_workbench::main_checkout(Path::new(project))?;
+        let root = Path::new(&main);
+        let _draft = self.lock();
+        let _checkout = crate::map_edits::lock();
+        let shown = crate::map::read_map(root);
+        let path = root.join(system_map::MAP_FILE);
+        if shown.from != Some(crate::map::ReadFrom::Checkout)
+            || shown.source.as_deref() != Some(source)
+            || path.is_symlink()
+        {
+            return Err("The checkout map changed. Open it again before starting over.".into());
+        }
+        if self.has_draft(&main) {
+            return Err("Finish or stop the current build first".into());
+        }
+        crate::personal_map::set_aside(&self.file(&main).with_extension("backup.json"))?;
+        fs::remove_file(path).map_err(|e| format!("Could not remove system-map.json: {e}"))?;
+        self.saved
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&main);
+        Ok(())
+    }
+
+    pub fn restore_map(&self, project: &str) -> Result<(), String> {
+        let main = studio_workbench::main_checkout(Path::new(project))?;
+        let root = Path::new(&main);
+        let _draft = self.lock();
+        let _checkout = crate::map_edits::lock();
+        if self.has_draft(&main)
+            || self.pending(&main).exists()
+            || crate::map::read_map(root).status != crate::map::Status::None
+        {
+            return Err("A map or build is already here".into());
+        }
+        let file = self.file(&main).with_extension("backup.json");
+        let copy =
+            crate::personal_map::read_backup(&file)?.ok_or("There is no backup to restore")?;
+        crate::map::readable(&copy.map)?;
+        let path = root.join(system_map::MAP_FILE);
+        let result = write_checkout(&path, &copy.map, None, self.checkout.as_ref(), || {
+            crate::personal_map::exclude(root)
+        })?;
+        if !matches!(result, Accepted::Written { .. }) {
+            return Err(HAS_MAP.into());
+        }
+        crate::personal_map::backup(&file, &copy.map)
+    }
+
+    pub fn track_map(&self, project: &str) -> Result<(), String> {
+        let main = studio_workbench::main_checkout(Path::new(project))?;
+        let _checkout = crate::map_edits::lock();
+        crate::personal_map::track(Path::new(&main))
+    }
+
+    pub fn setup_agents(&self, project: &str) -> Result<crate::map_setup::Setup, String> {
+        let main = studio_workbench::main_checkout(Path::new(project))?;
+        let _checkout = crate::map_edits::lock();
+        crate::map_setup::setup_agents(Path::new(&main), &self.config.install)
+    }
+
     pub fn setup(&self, project: &str) -> Result<crate::map_setup::Setup, String> {
         let main = studio_workbench::main_checkout(Path::new(project))?;
         crate::map_setup::setup(Path::new(&main), &self.config.install)

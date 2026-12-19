@@ -72,6 +72,10 @@ pub struct MapState {
     pub from: Option<ReadFrom>,
     /// A checkout map kept out of Git by plotkeeper’s marked exclude entry.
     pub personal: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ignored_by: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backup: Option<&'static str>,
     /// The draft PR a `pending-pr` map waits on.
     pub pending: Option<PendingPr>,
     /// For a `checkout` map that reads, the problems `system-map check` finds in the working tree; empty for the others.
@@ -323,6 +327,18 @@ pub fn read_shown(repo: &Path) -> MapState {
 /// A default-branch map is drawn with its pending edits (`map_edits::drawn`), its own text kept in `committed`.
 fn read_checked(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapState {
     let mut state = read_from(repo, pending);
+    if state.status == Status::None
+        && let Ok(main) = studio_workbench::main_checkout(repo)
+        && let Some(file) = crate::pr_briefs::project_path("first-map", &main)
+        && let Ok(Some(copy)) =
+            crate::personal_map::read_backup(&file.with_extension("backup.json"))
+    {
+        state.backup = Some(if copy.set_aside {
+            "set-aside"
+        } else {
+            "available"
+        });
+    }
     if state.from == Some(ReadFrom::DefaultBranch)
         && state.status == Status::Loaded
         && let Ok(main) = studio_workbench::main_checkout(repo)
@@ -339,7 +355,7 @@ fn read_checked(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> M
         && let Ok(main) = studio_workbench::main_checkout(repo)
     {
         let root = Path::new(&main);
-        state.personal = crate::personal_map::is_personal(root);
+        (state.personal, state.ignored_by) = crate::personal_map::visibility(root);
         state.problems = match checkout_files(root) {
             Ok(files) => system_map::check_files(root, files).problems,
             Err(why) => vec![why],
@@ -426,6 +442,8 @@ fn read_from(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapS
         source: None,
         from: None,
         personal: false,
+        ignored_by: None,
+        backup: None,
         pending: None,
         problems: Vec::new(),
         reference: None,

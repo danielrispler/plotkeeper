@@ -32,6 +32,7 @@ export type ScanActs = {
   redraw: () => void;
   note: string | null;
   draft: () => void;
+  restore: () => void;
   refused: string | null;
   placed: PlacedRow[];
   targets: string[];
@@ -330,16 +331,16 @@ function drawCanvas(doc: Doc, scan: MapScan, acts: ScanActs): HTMLElement {
 
 // Draft the map, its time hint, and why it is muted when the run cannot start; it starts the drafting run (#762) with the skeleton
 // (#763), and says why when the server refused it.
-export function draftBlock(parts: number, why: string | null, acts: ScanActs, estimate?: Figure | null, fallback = false): HTMLElement {
+export function draftBlock(parts: number, why: string | null, acts: Pick<ScanActs, "draft" | "refused">, estimate?: Figure | null, fallback = false, restoring = false): HTMLElement {
   const block = text("div", "", "map-scan-draft");
   block.dataset.key = "scan draft";
-  const button = pressable(text("button", "Build my map", "btn primary"), null, () => {
+  const button = pressable(text("button", "Build my map", restoring ? "btn" : "btn primary"), null, () => {
     if (!isUnavailable(button)) acts.draft();
   });
   button.dataset.key = "scan draft button";
   availability(button, "Build and save your map with Claude Code on your plan", why);
   block.append(button);
-  if (why === null) block.append(text("p", `Recommended · ${draftTime(parts, fallback).replace(/^About/, "about")}`, "map-scan-time"));
+  if (why === null) block.append(text("p", restoring ? draftTime(parts, fallback) : `Recommended · ${draftTime(parts, fallback).replace(/^About/, "about")}`, "map-scan-time"));
   // What the run is estimated to cost, redrafts and reviewers included (#1056), under the time hint.
   const costs = estimateLine(estimate, "map-scan-time");
   if (why === null && costs) block.append(costs);
@@ -499,7 +500,8 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
   const id = (what: string) => `map-scan-${what}-${state.project.replace(/[^a-z0-9]/gi, "-")}`;
   const lead = text("p", !count ? "The scan found no code to propose parts from" : scan.run_unavailable === null ? `Claude can draft it from these ${count === 1 ? "part" : `${count} parts`}.` : "Give the prompt to your own agent.", "empty");
   lead.dataset.key = "scan lead";
-  const title = text("p", "No map yet", "map-empty-title");
+  const restoring = state.backup === "available";
+  const title = text("p", restoring ? "Your map is missing" : "No map yet", "map-empty-title");
   title.dataset.key = "scan title";
   // The zones the last edit removed (spec #855, "The one-part rule"), in a live region kept across draws, so its new words are read out;
   // the next edit's answer, or its failure, clears it.
@@ -507,14 +509,22 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
   dissolved.dataset.key = "scan dissolved";
   dissolved.setAttribute("aria-live", "polite");
   dissolved.append(...(acts.note ? [] : scan.dissolved).map(({ name, left }) => text("p", `${name} had ${left === 1 ? "one part" : "no parts"} left, so it is no longer a zone.`, "map-scan-why")));
-  panel.append(title, lead, scanWeekLine(), dissolved);
+  panel.append(title);
+  const restore = pressable(text("button", "Restore your map", restoring ? "btn primary map-scan-own" : "btn link map-scan-link"), null, acts.restore);
+  restore.dataset.key = "restore backup";
+  hint(restore, "Put the last saved copy of system-map.json back in this checkout");
+  if (restoring) {
+    lead.textContent = "Bring back the last saved copy or build a new map.";
+    panel.append(lead, restore);
+  } else panel.append(lead);
+  panel.append(scanWeekLine(), dissolved);
   if (acts.note) {
     const note = text("p", "A change did not apply. Open Adjust parts to see why.", "map-scan-why");
     note.setAttribute("role", "status");
     note.dataset.key = "scan failed card";
     panel.append(note);
   }
-  const own = opener(id("own"), "Use your own agent", "Show a prompt to paste into your own agent in the project, instead of Build my map", scan.run_unavailable === null ? "btn link map-scan-link" : "btn primary map-scan-own");
+  const own = opener(id("own"), "Use your own agent", "Show a prompt to paste into your own agent in the project, instead of Build my map", scan.run_unavailable === null || restoring ? "btn link map-scan-link" : "btn primary map-scan-own");
   // How many loose files the scan placed, with a press to review them (#1092, story 9).
   const line = placedLine(acts.placed);
   if (line) {
@@ -526,7 +536,8 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
   const adjust = opener(id("adjust"), "Adjust parts (optional)", "See where the loose files went, and what is left out; You can build your map without adjusting parts", "btn link map-scan-link");
   const links = text("div", "", "map-scan-links");
   links.dataset.key = "scan links";
-  const draft = draftBlock(count, scan.run_unavailable, acts, scan.estimate, scan.fallback);
+  if (state.backup === "set-aside") links.append(restore);
+  const draft = draftBlock(count, scan.run_unavailable, acts, scan.estimate, scan.fallback, restoring);
   if (scan.run_unavailable === null) {
     links.append(adjust, own);
     panel.append(draft, links);

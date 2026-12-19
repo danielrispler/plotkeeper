@@ -2,42 +2,7 @@
 //   branch and pushed or not, or with uncommitted changes, with Commit map (`map_git_commit`) while there is something to commit. It never pushes.
 
 import { availability, failure, invoke, isUnavailable, messageOf, patch, pressable, text } from "./dom.js";
-import type { MapGit, MapSetup, MapState } from "./types.js";
-
-type Setup = { found: MapSetup | "asking" | null; why: string | null; redraw: () => void };
-const setups = new Map<string, Setup>();
-
-// `project`'s setup box, asked of the server the first time it is wanted.
-function setupOf(project: string, redraw: () => void): Setup {
-  const known = setups.get(project);
-  if (known) {
-    known.redraw = redraw;
-    return known;
-  }
-  const setup: Setup = { found: "asking", why: null, redraw };
-  setups.set(project, setup);
-  invoke("map_setup", { project }).then(
-    (found) => {
-      setup.found = found;
-      setup.redraw();
-    },
-    (why: unknown) => {
-      failure("map_setup")(why);
-      [setup.found, setup.why] = [null, messageOf(why)];
-      setup.redraw();
-    },
-  );
-  return setup;
-}
-
-/**
- * What the server says the setup boxes write for `project` (`map_setup`): asked the first time it is wanted, "asking" until it answers, and
- * null, with why, when it failed. `redraw` draws again once it answers. The Keep it current card shows the same texts.
- */
-export function setupFound(project: string, redraw: () => void): { found: MapSetup | "asking" | null; why: string | null } {
-  const setup = setupOf(project, redraw);
-  return { found: setup.found, why: setup.why };
-}
+import type { MapGit, MapState } from "./types.js";
 
 // The checkout map's git state by project, as `map_git` last answered; a Commit map on its way or refused, by project.
 const gits = new Map<string, MapGit>();

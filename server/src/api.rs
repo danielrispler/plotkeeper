@@ -289,6 +289,12 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         "map_update_undo" => res(app
             .drafts
             .update_undo(&arg::<String>(a, "project")?, &arg::<String>(a, "part")?)),
+        "map_start_over" => res(app
+            .drafts
+            .start_over(&arg::<String>(a, "project")?, &arg::<String>(a, "source")?)),
+        "map_restore" => res(app.drafts.restore_map(&arg::<String>(a, "project")?)),
+        "map_track" => res(app.drafts.track_map(&arg::<String>(a, "project")?)),
+        "map_setup_agents" => res(app.drafts.setup_agents(&arg::<String>(a, "project")?)),
         "map_setup" => res(app.drafts.setup(&arg::<String>(a, "project")?)),
         "map_git" => res(crate::map_setup::git_state(&arg::<String>(a, "project")?)),
         "map_git_commit" => res(crate::map_setup::commit(&arg::<String>(a, "project")?)),

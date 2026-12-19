@@ -548,6 +548,8 @@ export type MapState = {
   from: "default-branch" | "checkout" | "pending-pr" | null;
   // The checkout map has plotkeeper’s marked rule in the common Git exclude file.
   personal: boolean;
+  ignored_by?: string;
+  backup?: "available" | "set-aside";
   // The draft PR a `pending-pr` map waits on, and whether it closed unmerged; once it closed, where Write to `<path>` puts the map and why
   // Open a draft PR is muted (`gh` missing or not logged in), null when it is not (#765).
   pending: { number: number; closed: boolean; path: string; pr_muted: string | null } | null;
@@ -1004,15 +1006,15 @@ export type MapEdit = ScanEdit | { kind: "set-text"; part: string; name?: string
  */
 export type MapEdited = { map: string; from: "checkout" | "default-branch"; created: string[]; reshaped: string[]; pending: number };
 /**
- * One file a box of Finish's setup writes (`SetupFile` in `server/src/map_setup.rs`, #1098): its path from the checkout's root, whether it is
+ * One file the agent setup card writes (`SetupFile` in `server/src/map_setup.rs`, #1098): its path from the checkout's root, whether it is
  * there, whether what the box adds is there already (the agent line, or the workflow file), so it writes nothing, and the text it writes.
  */
 export type MapSetupFile = { file: string; exists: boolean; present: boolean; preview: string };
 /**
- * Finish's setup boxes (`Setup` in `server/src/map_setup.rs`, #1098): the agent file, CLAUDE.md when Claude Code is wired (by plotkeeper install's
+ * The agent setup card (`Setup` in `server/src/map_setup.rs`, #1098): the agent file, CLAUDE.md when Claude Code is wired (by plotkeeper install's
  * record) or CLAUDE.md exists, else AGENTS.md when it exists, else CLAUDE.md to be made; the CI workflow, null when `origin` is not on GitHub.
  */
-export type MapSetup = { agent: MapSetupFile; ci: MapSetupFile | null; github: boolean };
+export type MapSetup = { agent: MapSetupFile; ci: MapSetupFile | null; github: boolean; tracked: boolean };
 /**
  * The checkout map's git state (`MapGit` in `server/src/map_setup.rs`, #1098): whether `HEAD` holds a map, whether the working tree's differs
  * from it, and the branch (null on a detached HEAD). Commit map (`map_git_commit`) answers it as it is after the commit.
@@ -1218,6 +1220,10 @@ export interface Commands {
   map_draft_stop: { args: Project; reply: MapDraft | null };
   map_draft_discard: { args: Project; reply: void };
   map_draft_retry_save: { args: Project; reply: MapDraft };
+  map_track: { args: Project; reply: void };
+  map_start_over: { args: Project & { source: string }; reply: void };
+  map_restore: { args: Project; reply: void };
+  map_setup_agents: { args: Project; reply: MapSetup };
   map_setup: { args: Project; reply: MapSetup };
   map_git: { args: Project; reply: MapGit };
   // Commit map (#1098): a local commit of the map and the setup files that changed, never pushed.

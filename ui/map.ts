@@ -610,8 +610,17 @@ function drawHead(state: MapState | null) {
   });
   // A folder in no git repository offers no run (#753).
   element("pre-flight-button").hidden = state?.status === "not-git";
-  // Keep it current (#766): its button while a map is drawn, its card after Accept or when the button asked.
-  drawKeep(element("map-keep"), element("keep-current-button"), state?.project ?? project, state?.status === "loaded");
+  const menu = element("map-actions");
+  const more = element("map-more");
+  more.hidden = state?.status !== "loaded" || !!scrub || timeline;
+  if (more.hidden && menu.matches(":popover-open")) menu.hidePopover();
+  element("map-track").hidden = !state?.personal || !!state.ignored_by;
+  const ignored = element("map-ignored");
+  ignored.hidden = !state?.ignored_by;
+  ignored.textContent = state?.ignored_by ? `Ignored by ${state.ignored_by}` : "";
+  availability(element("map-start-over"), "Remove the checkout map and return to the scan",
+    state?.from === "checkout" ? null : state?.from === "default-branch" ? "Your map is in Git: use Update map" : "Only a checkout map can start over");
+  drawKeep(element("map-keep"), element("keep-current-button"), state?.project ?? project, !more.hidden, state?.personal);
 }
 
 // The check's problems over a checkout map (#753): the count, the first three and a copy of them all. A draw with the same problems keeps the
@@ -1924,7 +1933,7 @@ function draw() {
   const files = scanned?.scan && scanned.scan !== "asking" ? scanned.scan.files : {};
   const drafted = unreadable && scanned && draft && draft !== "asking" && drawDraft(body, unreadable, draft, draftActs(scanned), files);
   // The empty view explains an unreadable map or offers a prompt when the scan could not run.
-  const acts = { edit: editScan, redraw: draw, note: scanned?.note ?? null, draft: startDraft, refused: scanned?.refused ?? null, placed: scanned?.placed ?? [], targets: placedTargets(scanned), choose: choosePlaced };
+  const acts = { edit: editScan, redraw: draw, note: scanned?.note ?? null, draft: startDraft, restore: restoreMap, refused: scanned?.refused ?? null, placed: scanned?.placed ?? [], targets: placedTargets(scanned), choose: choosePlaced };
   if (!drafted && (!unreadable || !scan || scan === "asking" || draft === "asking" || !drawScan(body, unreadable, scan, acts))) drawEmpty(body, unreadable);
   const slots = { side: element("map-side"), notPlaced: element("map-not-placed"), tray: element("map-tray"), runs: element("map-runs"), sheet: element("map-sheet"), drawer: element("map-drawer"), banner: element("map-banner") };
   // No map is drawn, so nothing of the last one may stay: its banner, sheet and drawer would belong to another project.
@@ -1934,6 +1943,64 @@ function draw() {
   unreadHooks.forEach((hook) => hook(slots.banner, scrub));
 }
 
+async function restoreMap() {
+  if (!project || !loaded?.backup) return;
+  const path = project;
+  try {
+    await invoke("map_restore", { project: path });
+    if (path === project) await reloadMap();
+  } catch (why) {
+    unsaved("map_restore", `Could not restore the map. ${messageOf(why)}`)(why);
+  }
+}
+
+/** The menu and the empty History fold share the same opt-in. */
+export async function trackMap(path: string) {
+  try {
+    await invoke("map_track", { project: path });
+    if (path === project) await reloadMap();
+  } catch (why) {
+    unsaved("map_track", `Could not track the map. ${messageOf(why)}`)(why);
+  }
+}
+
+function startMapMenu() {
+  const more = element("map-more");
+  const menu = element("map-actions");
+  hint(more, "Map actions");
+  hint(element("map-track"), "Let Git see system-map.json so you can commit it");
+  if (!("commandForElement" in more)) more.setAttribute("popovertarget", menu.id);
+  menu.addEventListener("toggle", () => {
+    if (menu.matches(":popover-open")) menu.querySelector<HTMLElement>("button:not([hidden])")?.focus();
+  });
+  element("map-track").addEventListener("click", () => {
+    menu.hidePopover();
+    if (project) void trackMap(project);
+  });
+  const start = element("map-start-over");
+  start.addEventListener("click", async () => {
+    if (isUnavailable(start) || loaded?.from !== "checkout" || !loaded.source) return;
+    const { project: path, source } = loaded;
+    menu.hidePopover();
+    const lost = "This removes system-map.json from your checkout and returns to the scan. Your scan choices and any backup are kept.";
+    if (!(await confirmed({ heading: "Start over?", lost, verb: "Start over" }))) return;
+    try {
+      await invoke("map_start_over", { project: path, source });
+      if (path === project) {
+        scanned = null;
+        await reloadMap();
+      }
+    } catch (why) {
+      unsaved("map_start_over", `Could not start over. ${messageOf(why)}`)(why);
+    }
+  });
+  const setup = element("keep-current-button");
+  hint(setup, "Review the agent instructions and map check");
+  setup.addEventListener("click", () => menu.hidePopover());
+  startKeep(setup, () => project, draw);
+  setup.addEventListener("click", () => element("map-keep").querySelector("button")?.focus());
+}
+
 /** Wires the view: the project menu, the window's focus and a merge the server saw. */
 export function startMap(given: MapDeps) {
   deps = given;
@@ -1941,7 +2008,7 @@ export function startMap(given: MapDeps) {
   hint(element("undo-arrangement-button"), "Restore the prior positions and camera").addEventListener("click", () => arrangeMap(true));
   takeAddress();
   window.addEventListener("hashchange", takeAddress);
-  startKeep(element("keep-current-button"), () => project, draw);
+  startMapMenu();
   element("map-legend").append(
     lawMark({ id: "", on: "", backing: "check", text: "a test stands behind it" }, "legend-check"), " law, backed by a check ",
     lawMark({ id: "", on: "", backing: "trust", text: "nothing checks it" }, "legend-trust"), " law, on trust",

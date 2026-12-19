@@ -221,3 +221,168 @@ fn expected_ms_uses_the_last_five_finished_builds_across_projects() {
     fs::write(log, runs).unwrap();
     assert_eq!(estimate(), 30000);
 }
+
+#[test]
+fn track_removes_only_the_marked_pair_and_reports_other_ignores() {
+    const MARK: &str = "# plotkeeper: Personal map (Track with Git removes these two lines)";
+    for (before, after, ignored) in [
+        (
+            format!("mine\r\n{MARK}\r\n/system-map.json\r\nlast"),
+            "mine\r\nlast",
+            None,
+        ),
+        (format!("{MARK}\n/system-map.json"), "", None),
+        ("mine\n".into(), "mine\n", None),
+        (
+            "*.json\n!system-map.json\n".into(),
+            "*.json\n!system-map.json\n",
+            None,
+        ),
+        (
+            "mine\n/system-map.json\n".into(),
+            "mine\n/system-map.json\n",
+            Some("info/exclude:2:/system-map.json"),
+        ),
+        (
+            format!("*.json\n{MARK}\n/system-map.json\n"),
+            "*.json\n",
+            Some("info/exclude:1:*.json"),
+        ),
+    ] {
+        let b = ready();
+        b.drafts.pick_up();
+        let root = Path::new(&b.main);
+        let path = root.join(git(root, &["rev-parse", "--git-path", "info/exclude"]));
+        fs::write(&path, &before).unwrap();
+        b.drafts.track_map(&b.main).unwrap();
+        assert_eq!(fs::read_to_string(path).unwrap(), after, "{before}");
+        let shown = studio_server::map::read_shown(root);
+        assert!(!shown.personal);
+        if let Some(rule) = ignored {
+            assert!(
+                shown
+                    .ignored_by
+                    .as_deref()
+                    .is_some_and(|source| source.ends_with(rule)),
+                "{:?}",
+                shown.ignored_by
+            );
+        } else {
+            assert_eq!(shown.ignored_by, None);
+        }
+        assert_eq!(
+            studio_server::map_setup::git_state(&b.main)
+                .unwrap()
+                .changed,
+            ignored.is_none()
+        );
+    }
+}
+
+#[test]
+fn restore_offers_the_backup_only_without_a_map_and_never_overwrites() {
+    for case in ["missing", "appeared", "default"] {
+        let b = ready();
+        b.drafts.pick_up();
+        let root = Path::new(&b.main);
+        let map = root.join("system-map.json");
+        let original = fs::read(&map).unwrap();
+        b.drafts.track_map(&b.main).unwrap();
+        fs::remove_file(&map).unwrap();
+        let shown = || serde_json::to_value(studio_server::map::read_shown(root)).unwrap();
+        assert_eq!(shown()["backup"], "available");
+        if case != "missing" {
+            fs::write(&map, "mine").unwrap();
+            if case == "default" {
+                git(root, &["add", "system-map.json"]);
+                git(root, &["commit", "-qm", "mine"]);
+                fs::remove_file(&map).unwrap();
+            }
+            assert!(b.drafts.restore_map(&b.main).is_err());
+            assert_eq!(
+                fs::read(&map).ok(),
+                (case == "appeared").then(|| b"mine".to_vec())
+            );
+        } else {
+            b.drafts.restore_map(&b.main).unwrap();
+            assert_eq!(fs::read(&map).unwrap(), original);
+            assert_eq!(shown()["personal"], true);
+        }
+        assert!(shown()["backup"].is_null());
+    }
+}
+
+#[test]
+fn start_over_removes_only_the_shown_checkout_and_sets_its_backup_aside() {
+    for case in ["checkout", "default", "changed"] {
+        let b = ready();
+        b.drafts.pick_up();
+        let root = Path::new(&b.main);
+        let path = root.join("system-map.json");
+        let scan = b.file.with_extension("scan.json");
+        fs::write(&scan, "my choices").unwrap();
+        let shown = studio_server::map::read_shown(root).source.unwrap();
+        if case == "default" {
+            git(root, &["add", "-f", "system-map.json"]);
+            git(root, &["commit", "-qm", "add map"]);
+        } else if case == "changed" {
+            fs::write(&path, shown.replace("Runs.", "Changed.")).unwrap();
+        }
+        let result = b.drafts.start_over(&b.main, &shown);
+        assert_eq!(result.is_ok(), case == "checkout", "{case}: {result:?}");
+        assert_eq!(fs::read_to_string(scan).unwrap(), "my choices");
+        if case == "checkout" {
+            assert!(!path.exists());
+            assert!(b.drafts.view(&b.main).is_none());
+            let state = studio_server::map::read_shown(root);
+            assert_eq!(state.backup, Some("set-aside"));
+            b.drafts.restore_map(&b.main).unwrap();
+            assert_eq!(studio_server::map::read_shown(root).source.unwrap(), shown);
+            fs::remove_file(&path).unwrap();
+            assert_eq!(
+                studio_server::map::read_shown(root).backup,
+                Some("available")
+            );
+        } else {
+            assert!(path.is_file());
+        }
+    }
+}
+
+#[test]
+fn agent_setup_adds_ci_only_for_a_tracked_map_on_github() {
+    for (github, tracked) in [(true, false), (true, true), (false, true)] {
+        let b = ready();
+        b.drafts.pick_up();
+        let root = Path::new(&b.main);
+        if github {
+            git(
+                root,
+                &[
+                    "remote",
+                    "add",
+                    "origin",
+                    "https://github.com/example/repo.git",
+                ],
+            );
+        }
+        if tracked {
+            b.drafts.track_map(&b.main).unwrap();
+            b.drafts.setup_agents(&b.main).unwrap();
+            assert!(!root.join(studio_server::map_setup::CI_FILE).exists());
+            git(root, &["add", "system-map.json"]);
+        }
+        for _ in 0..2 {
+            let saved = b.drafts.setup_agents(&b.main).unwrap();
+            assert!(saved.agent.present);
+            assert_eq!(
+                fs::read_to_string(root.join(saved.agent.file)).unwrap(),
+                saved.agent.preview
+            );
+            assert_eq!(
+                root.join(studio_server::map_setup::CI_FILE).is_file(),
+                github && tracked
+            );
+        }
+    }
+}

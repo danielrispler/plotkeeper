@@ -2559,31 +2559,108 @@ export const mapDraftSaveFailed = (): Fixture =>
     if (!body.querySelector(".map-drafting")) return log("snap:fail checkout bytes from a failed save show as a live map");
     log("save failure ok");`, { map_state: savedCheckout, map_draft: saveFailure, snapDone: "save failure ok" });
 
-/**
- * Keep it current (#753, ticket #766): the quiet button in the map's head is there with the map drawn and the card shut; a press opens the card
- * with its two snippets, each with Copy, and the note naming .git/info/exclude, and a second press shuts it.
- */
-export const mapKeepCurrent = (): Fixture =>
+// The map head’s actions and Start over’s confirmation.
+export const mapMenu = (): Fixture =>
   mapBaseOf(`
-    const button = document.getElementById("keep-current-button");
-    const card = document.getElementById("map-keep");
-    if (button.hidden || button.textContent !== "Keep it current") return log("snap:fail no Keep it current button with a map drawn");
-    if (!card.hidden) log("snap:fail the card is open before it is asked for");
-    button.click();
+    {
+    ${draftHarness}
+    const more = document.getElementById("map-more");
+    if (!more || more.hidden || document.querySelector(".map-head > #keep-current-button")) return log("snap:fail the map menu has not replaced the toolbar button");
+    more.click();
+    await wait(80);
+    const menu = document.querySelector("#map-actions:popover-open");
+    if (!button(menu, "Track with Git") || !button(menu, "Set up your agents") || !button(menu, "Start over")) return log("snap:fail missing map actions");
+    button(menu, "Start over").click();
+    await wait(80);
+    if (!document.querySelector("#confirm-dialog[open]") || sentOf("map_start_over").length) return log("snap:fail Start over did not ask first");
+    document.getElementById("confirm-dialog-cancel").click();
+    await wait(80);
+    if (sentOf("map_start_over").length) return log("snap:fail cancelled Start over removed the map");
+    more.click();
+    await wait(80);
+    }
+    log("base ok");`, { map_state: savedCheckout });
+
+export const mapRestore = (aside = false): Fixture =>
+  mapBaseOf(`
+    {
+    ${draftHarness}
+    const aside = ${aside};
+    if (aside) {
+      answer("map_state", ${JSON.stringify(mapState({ status: "none", source: null, from: null, backup: "set-aside" }))});
+      answer("map_start_over", null);
+      document.getElementById("map-more").click();
+      document.getElementById("map-start-over").click();
+      document.getElementById("confirm-yes").click();
+      await wait(350);
+      if (sentOf("map_start_over")[0]?.source !== ${JSON.stringify(savedCheckout.source)}) return log("snap:fail the confirmed checkout was not sent");
+    }
+    const panel = document.querySelector(".map-scan-panel");
+    const restore = button(panel, "Restore your map");
+    const build = button(panel, "Build my map");
+    if (!restore || !build || !restore.classList.contains(aside ? "link" : "primary") ||
+        panel.querySelector(".primary") !== (aside ? build : restore)) return log("snap:fail wrong restore priority");
+    }
+    log("base ok");`, { map_state: aside ? savedCheckout : mapState({ status: "none", from: null, source: null, backup: "available" }) });
+
+export const mapPersonalHistory = (): Fixture =>
+  mapBaseOf(`
+    {
+    ${draftHarness}
+    const restore = button(document.querySelector(".map-scan-panel"), "Restore your map");
+    if (!restore) return log("snap:fail no backup to restore");
+    answer("map_restore", null);
+    answer("map_state", ${JSON.stringify(savedCheckout)});
+    restore.click();
+    await wait(300);
+    const app = document.querySelector("#map .plate[data-id=app]");
+    if (!app || sentOf("map_restore").length !== 1) return log("snap:fail Restore did not reopen the map");
+    app.click();
     await wait(200);
-    if (card.hidden || button.getAttribute("aria-expanded") !== "true") return log("snap:fail the button did not open the card");
-    const code = [...card.querySelectorAll("pre")].map((pre) => pre.textContent);
-    if (code.length !== 2 || !code[0].includes("npx -y plotkeeper map check") || !code[1].includes("actions/checkout")) log("snap:fail the snippets are " + JSON.stringify(code));
-    if ([...card.querySelectorAll('button[aria-label^="Copy"]')].length !== 2) log("snap:fail each snippet has no Copy");
-    if (!card.textContent.includes(".git/info/exclude")) log("snap:fail the card does not name .git/info/exclude");
+    const history = document.querySelector("#map-sheet .hist");
+    const track = button(history, "Track with Git");
+    if (!track || !history.textContent.includes("History starts once the map is tracked with Git")) return log("snap:fail no Track with Git in empty History");
+    track.scrollIntoView({ block: "nearest" });
+    }
+    log("base ok");`, { map_state: mapState({ status: "none", from: null, source: null, backup: "available" }),
+      map_history: [], storage: { "map-sheet-folds": JSON.stringify(["history"]) } });
+
+export const mapKeepCurrent = (personal = false): Fixture =>
+  mapBaseOf(`
+    {
+    ${draftHarness}
+    const more = document.getElementById("map-more");
+    const setup = document.getElementById("keep-current-button");
+    const box = document.getElementById("map-keep");
+    const personal = ${personal};
+    if (!box.hidden) log("snap:fail the card is open before it is asked for");
+    more.click();
+    await wait(80);
+    if (!personal && document.getElementById("map-start-over").getAttribute("aria-disabled") !== "true") log("snap:fail Start over enabled on default branch");
+    setup.click();
+    await wait(200);
+    if (box.hidden || setup.getAttribute("aria-expanded") !== "true") return log("snap:fail the menu did not open the card");
+    const code = [...box.querySelectorAll("pre")].map((pre) => pre.textContent);
+    if (code.length !== (personal ? 1 : 2) || !code[0].includes("npx -y plotkeeper map check") || (!personal && !code[1].includes("actions/checkout"))) log("snap:fail the snippets are " + JSON.stringify(code));
+    if ([...box.querySelectorAll('button[aria-label^="Copy"]')].length !== code.length) log("snap:fail each snippet needs Copy");
+    if (box.textContent.includes(".git/info/exclude") || box.textContent.includes("CI can't see a map kept out of Git") !== personal) log("snap:fail wrong CI guidance");
     frame("with the Keep it current card");
     checkColours("with the Keep it current card");
-    button.click();
+    button(box, "Close").click();
+    if (!box.hidden) log("snap:fail Close did not shut the card");
+    more.click();
+    setup.click();
     await wait(100);
-    if (!card.hidden) log("snap:fail a second press did not shut the card");
-    button.click();
+    const save = button(box, personal ? "Add agent line" : "Add agent line and workflow");
+    if (!save) return log("snap:fail no combined setup action");
+    if (save.getBoundingClientRect().bottom > box.getBoundingClientRect().bottom) log("snap:fail the setup action is below the card’s visible area");
+    answer("map_setup_agents", ${JSON.stringify({ ...base.map_setup, agent: { ...base.map_setup.agent, present: true }, ci: { ...base.map_setup.ci, present: !personal } })});
+    save.click();
     await wait(100);
-    log("base ok");`);
+    if (sentOf("map_setup_agents").length !== 1 || !box.textContent.includes("Already")) log("snap:fail setup did not update the card");
+    }
+    log("base ok");`, personal ? { map_state: savedCheckout, map_setup: { ...base.map_setup, tracked: false } } : {});
+
 // Switching projects (#386's review): what one project's map started is not lost or left over on the next. `calls` are the commands the
 // page sends from here on; `open(path)` presses a project's header. Pokedex's folder is gone, and it has a live session, so its header
 // shows (spec #659).

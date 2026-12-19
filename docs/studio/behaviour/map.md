@@ -427,9 +427,15 @@ The bar sits under the head while edits are kept: "N edits not in the repo" ("�
 
 While one press is on its way the others are muted, and a press the server refuses says why under the bar.
 
-### Keep it current
+### The map’s menu
 
-The **Keep it current** card (`ui/map-keep.ts`, #753, ticket #766) gives two snippets to copy, so the person's agents and CI keep the map true: the line "When you change files, update `system-map.json` and run `npx -y plotkeeper map check` until it passes. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead." for `AGENTS.md` or `CLAUDE.md`, and, with a GitHub `origin`, a GitHub Actions workflow (`actions/checkout` with `fetch-depth: 0`, `actions/setup-node`, `npx -y plotkeeper map check`), each with the page's copy icon; their texts are the server's (`map_setup`'s previews, the same Finish's boxes show), and a note that `.git/info/exclude` keeps `system-map.json` out of git. The same two are what Finish's setup box writes on the person's opt-in (above, from #1092), so a person who took Finish's boxes has nothing to paste; the card stays for copying them by hand, and for a map whose files were never added. plotkeeper edits neither file unasked: only a ticked box does. The card opens after a closed PR's Write or new draft PR, in the map's head under the line, not after Finish; a quiet **Keep it current** button beside Fit opens and shuts it later, and is there only while a map is drawn. It is not in the session list's ⋯ menu, which is drawn only for a project with no live session.
+The live map’s **⋯** opens a popover beside Fit and Arrange map (#1282). The actions use the main checkout.
+
+- **Track with Git** removes the adjacent marker and rule shown above. It leaves every other byte alone and skips the write if either line has gone. When Git names another ignore rule, the menu shows its source, line and pattern from `git check-ignore -v` in place of the action. Once Git sees the file, the usual **Map not committed yet** and **Commit map** take over. A Personal map’s empty History fold also offers Track with Git and explains when history starts.
+- **Set up your agents** opens **Keep it current**. The card shows the agent line and its target file, and on GitHub the Actions workflow. Each eligible snippet has Copy. One button writes the missing files through `map_setup`, appending the agent line only if needed. The workflow requires a GitHub `origin` and a map in Git’s index. In Personal mode the card says “CI can't see a map kept out of Git”. The card still opens after a closed draft PR’s Write or new draft PR.
+- **Start over** asks before removing the checkout’s `system-map.json`. The server rechecks the source and confirmed text, keeps the scan choices and marks any backup `set_aside`. On a default-branch map this action is muted with “Your map is in Git: use Update map”.
+
+When no source has a map, **Restore your map** leads the scan if a backup exists. After Start over, Build my map leads and Restore stays as a quiet link. Restore uses the same exclude rule and no-overwrite checkout write as the automatic save. It refreshes the backup, clearing the mark. The recovery copy never supplies the live map directly.
 
 ## plotkeeper's map
 
