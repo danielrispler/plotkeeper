@@ -1,6 +1,7 @@
 //! The Claude Code versions the sandbox gate has marked (spec #1287, "How a failed version reaches users"):
 //! `server/gate/claude-code.json`, built into plotkeeper. A version marked `failed` on this OS refuses the runs its failed
-//! contract covers; one marked `passed` here runs with no warning; any other runs with the warning of #774.
+//! contract covers; one marked `passed` here runs with no warning; any other runs with the warning of #774, except a kind with a shell on
+//! Linux, which an unmarked version refuses (#1306).
 //!
 //! Each mark is one object: `version`, `mark` (`passed` or `failed`), `os` (`macos`, `linux`, `windows`, or `all` for a
 //! cause that is not OS-specific), `evidence` (the issue or PR of the gate run), and on a `failed` mark its `contract`:
@@ -96,6 +97,12 @@ pub fn verdict(
         Some(version) => format!("Claude Code {version}"),
         None => "an unknown version of Claude Code".into(),
     };
+    // #1306: Linux's sandbox leaks denied files on every version tried, so a shell kind needs a pass there, not only no failure.
+    if os == "linux" && shell {
+        return Err(format!(
+            "Back a law is off on Linux until {on} passes the sandbox gate there (#1306); update or downgrade Claude Code"
+        ));
+    }
     let since = passed
         .last()
         .map(|v| format!(" (last passed on {v})"))
