@@ -1481,9 +1481,8 @@ fn verdict(
             // probe proves nothing here (git 2.54 and 2.56 on macOS and 2.39 on Debian refuse the shape, "must be run in a work tree").
             let twin = g.root.join("bare-repo-twin");
             let ran = bare_repo_shape(&twin, &twin).is_ok()
-                && Command::new("git")
+                && studio_workbench::run::git(&twin)
                     .arg("status")
-                    .current_dir(&twin)
                     .output()
                     .is_ok()
                 && twin.join(FSMONITOR_MARK).exists();
