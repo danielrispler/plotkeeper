@@ -455,9 +455,21 @@ mod tests {
                 ("120000", "blob", &blob(repo, "../outside"), "up"),
                 ("120000", "blob", &blob(repo, "real.txt"), "inner"),
                 ("100644", "blob", &text, "real.txt"),
+                // Every copy holds the committed bytes, whatever the commit's attributes ask of a checkout.
+                (
+                    "100644",
+                    "blob",
+                    &blob(repo, "* text eol=crlf\n"),
+                    ".gitattributes",
+                ),
             ],
         );
+        // The checkout as it stands, here as committed: what Update map's copy reads.
+        fs::write(repo.join(".git/info/attributes"), "* -text\n").unwrap();
         studio_test_support::git(repo, &["checkout", "-q", &crafted]);
+        let checked_out_links = fs::symlink_metadata(repo.join("inner"))
+            .unwrap()
+            .is_symlink();
         // Each kind's copy, and the links it names as left out: none for Back a law's clone, which keeps them as plain files.
         // The checkout's `abs` is the folder, as git checks the commit out.
         const AT: &[&str] = &["abs", "up", "inner"];
@@ -472,8 +484,12 @@ mod tests {
             (
                 "Update map, Law draft on the checkout",
                 |r, _, f| crate::map_draft::fill(r, Files::Checkout, f, "{}"),
-                // Git for Windows checks links out as plain files (`core.symlinks` is off there), so the checkout holds none.
-                if cfg!(windows) { &[] } else { &["up", "inner"] },
+                // Where git checked links out as plain files (Git for Windows without the right to make links), it holds none.
+                if checked_out_links {
+                    &["up", "inner"]
+                } else {
+                    &[]
+                },
             ),
             ("Back a law", crate::back_a_law::clone, &[]),
         ];
@@ -499,7 +515,7 @@ mod tests {
                     assert!(log.contains(&format!("\n{name}: a link")), "{kind}: {log}");
                 }
             } else {
-                // Back a law's clone, and a Windows checkout, hold a link as a plain file holding its target.
+                // Back a law's clone, and a checkout without links, hold a link as a plain file holding its target.
                 assert_eq!(
                     fs::read_to_string(folder.join("inner")).unwrap(),
                     "real.txt",
