@@ -65,6 +65,7 @@ mod read_loop;
 mod records;
 pub mod ruled_out;
 pub mod run_cost;
+pub mod run_fingerprint;
 pub mod runner;
 pub mod session_view;
 pub mod settings;
