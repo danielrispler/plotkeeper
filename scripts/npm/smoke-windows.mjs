@@ -1,6 +1,6 @@
 // `smoke.sh`'s Windows counterpart (#1150): installs the launcher and this machine's platform package, packed into <dir> by
 // scripts/npm/pack.sh, with no Rust on the PATH, in a fresh home and npm prefix, and checks them as a user meets them: `npx` of
-// the tarballs, which with no terminal wires nothing and serves, then `npm i -g`, `plotkeeper --version`, the three binaries
+// the tarballs, which with no terminal wires nothing and serves, then `npm i -g`, `plotkeeper --version`, the four binaries
 // in the platform package, `plotkeeper install` with a stand-in `codex`, a start that serves the page, and a hook that
 // still records once the packages are removed.
 // A start is ended by force: Ctrl+C through the launcher needs a real console, so it is tried by hand.
@@ -98,7 +98,7 @@ try {
   assert.deepEqual(readdirSync(join(modules, "@danielrispler")), [platform.split("/")[1]]);
   const bin = join(modules, platform, "bin");
   const hooks = ["plotkeeper-answer.exe", "plotkeeper-hook.exe"];
-  assert.deepEqual(readdirSync(bin).sort(), [...hooks, "plotkeeper.exe"]);
+  assert.deepEqual(readdirSync(bin).sort(), [...hooks, "plotkeeper-run.exe", "plotkeeper.exe"]);
   assert.equal(plotkeeper("--version").trim(), `plotkeeper ${version}`);
 
   plotkeeper("install --yes");

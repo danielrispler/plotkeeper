@@ -20,7 +20,7 @@ case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) platform=linux-x64 targets=x86_64-unknown-linux-musl ;;
   Linux-aarch64) platform=linux-arm64 targets=aarch64-unknown-linux-musl ;;
   MINGW*)
-    exe=.exe names="plotkeeper plotkeeper-hook plotkeeper-answer"
+    exe=.exe names="plotkeeper plotkeeper-hook plotkeeper-answer plotkeeper-run"
     case "$(node -p process.arch)" in
       x64) platform=win32-x64 targets=x86_64-pc-windows-msvc ;;
       arm64) platform=win32-arm64 targets=aarch64-pc-windows-msvc ;;
