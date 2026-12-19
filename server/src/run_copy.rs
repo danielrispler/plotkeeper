@@ -15,6 +15,15 @@ use std::{
 };
 use studio_workbench::run::{self, run_until};
 
+/// The environment of every run whose folder is this copy (not Back a law's clone, whose own `.git` git finds first), and of the
+/// git plotkeeper runs in such a folder: a copy shaped like a bare repository (a top-level `HEAD`, `config`, `objects/` and `refs/`)
+/// is never read as one, so a command its `config` names, such as `core.fsmonitor`, never runs outside the sandbox (#1290).
+pub(crate) const GIT_ENV: [(&str, &str); 3] = [
+    ("GIT_CONFIG_COUNT", "1"),
+    ("GIT_CONFIG_KEY_0", "safe.bareRepository"),
+    ("GIT_CONFIG_VALUE_0", "explicit"),
+];
+
 /// The run directory's list of the entries left out of its copy, one per line; written only when one was.
 pub(crate) const COPY_LOG: &str = "copy.log";
 
@@ -53,23 +62,42 @@ fn inside(path: &str) -> bool {
         .all(|name| !matches!(name, "" | "." | "..") && !name.eq_ignore_ascii_case(".git"))
 }
 
-/// Whether the copy is written on Windows, whose file names [`refusal`] also checks.
-const WINDOWS: bool = cfg!(windows);
+/// The file system a copy is written on, for what [`refusal`] also checks.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Host {
+    /// NTFS: Windows' file names, and case-insensitive.
+    Windows,
+    /// APFS: case- and normalization-insensitive.
+    Mac,
+    /// Linux and the rest: any name but `/` and NUL, and every byte counts.
+    Other,
+}
 
-/// Why the copy refuses `path`, if it does: [`inside`], and with `windows` a name Windows reads as something else, or the same
-/// path as an earlier one but for case, which NTFS would merge. `seen` holds the paths taken so far, folded for case.
-fn refusal(path: &str, windows: bool, seen: &mut HashSet<String>) -> Option<&'static str> {
+const HOST: Host = if cfg!(windows) {
+    Host::Windows
+} else if cfg!(target_os = "macos") {
+    Host::Mac
+} else {
+    Host::Other
+};
+
+/// Why the copy refuses `path`, if it does: [`inside`]; on Windows a name Windows reads as something else; and on Windows and
+/// macOS the same path as an earlier one but for case or Unicode form, which the file system would merge into one file. `seen`
+/// holds the paths taken so far, folded.
+fn refusal(path: &str, host: Host, seen: &mut HashSet<String>) -> Option<&'static str> {
     if !inside(path) {
         return Some("a path outside the copy");
     }
-    if !windows {
-        return None;
-    }
-    if path.split('/').any(not_a_windows_name) {
+    if host == Host::Windows && path.split('/').any(not_a_windows_name) {
         return Some("a name Windows does not allow");
     }
-    if !seen.insert(path.to_lowercase()) {
-        return Some("a path that differs from an earlier one only in case");
+    let folded = || {
+        icu_normalizer::ComposingNormalizerBorrowed::new_nfc()
+            .normalize(&path.to_lowercase())
+            .into_owned()
+    };
+    if host != Host::Other && !seen.insert(folded()) {
+        return Some("a path that differs from an earlier one only in case or Unicode form");
     }
     None
 }
@@ -143,7 +171,7 @@ fn from_commit(
             refused.push((path, "a link"));
         } else if std::str::from_utf8(&entry[tab + 1..]).is_err() {
             refused.push((path, "a path outside the copy"));
-        } else if let Some(why) = refusal(&path, WINDOWS, &mut seen) {
+        } else if let Some(why) = refusal(&path, HOST, &mut seen) {
             refused.push((path, why));
         } else {
             blobs.push((oid.to_owned(), path, mode == "100755"));
@@ -222,7 +250,7 @@ fn set_executable(_: &File, _: bool) -> io::Result<()> {
 fn from_checkout(repo: &Path, folder: &Path) -> Result<Vec<(String, &'static str)>, String> {
     let (mut refused, mut seen) = (Vec::new(), HashSet::new());
     for file in crate::map::checkout_files(repo)? {
-        if let Some(why) = refusal(&file, WINDOWS, &mut seen) {
+        if let Some(why) = refusal(&file, HOST, &mut seen) {
             refused.push((file, why));
             continue;
         }
@@ -317,53 +345,94 @@ mod tests {
     fn windows_refuses_names_it_reads_as_other_than_a_file() {
         const OUT: Option<&str> = Some("a path outside the copy");
         const NAME: Option<&str> = Some("a name Windows does not allow");
-        const CASE: Option<&str> = Some("a path that differs from an earlier one only in case");
-        // (path, refusal on Windows, refusal elsewhere); one `seen` per OS, so a row sees the rows above it.
-        let rows: &[(&str, Option<&str>, Option<&str>)] = &[
-            ("src/main.rs", None, None),
-            ("../x", OUT, OUT),
-            ("CON", NAME, None),
-            ("a/con.txt", NAME, None),
-            ("prn", NAME, None),
-            ("Aux.h", NAME, None),
-            ("NUL", NAME, None),
-            ("COM1", NAME, None),
-            ("lpt9.log", NAME, None),
-            ("COM0", NAME, None),
-            ("COM\u{b9}", NAME, None),
-            ("LPT\u{b3}.txt", NAME, None),
-            ("NUL .txt", NAME, None),
-            ("COM10", None, None),
-            ("console.rs", None, None),
-            ("file.txt:secret", NAME, None),
-            ("C:x", NAME, None),
-            ("a<b", NAME, None),
-            ("a>b", NAME, None),
-            ("a\"b", NAME, None),
-            ("a|b", NAME, None),
-            ("a?b", NAME, None),
-            ("a*b", NAME, None),
-            ("a\\..\\..\\x", NAME, None),
-            ("tab\there", NAME, None),
-            ("dir./x", NAME, None),
-            ("trailing ", NAME, None),
-            ("README.md", None, None),
-            ("readme.MD", CASE, None),
-            ("Src/Main.rs", CASE, None),
+        const CASE: Option<&str> =
+            Some("a path that differs from an earlier one only in case or Unicode form");
+        // (path, refusal on Windows, on macOS, elsewhere); one `seen` per OS, so a row sees the rows above it.
+        type Why = Option<&'static str>;
+        let rows: &[(&str, Why, Why, Why)] = &[
+            ("src/main.rs", None, None, None),
+            ("../x", OUT, OUT, OUT),
+            ("CON", NAME, None, None),
+            ("a/con.txt", NAME, None, None),
+            ("prn", NAME, None, None),
+            ("Aux.h", NAME, None, None),
+            ("NUL", NAME, None, None),
+            ("COM1", NAME, None, None),
+            ("lpt9.log", NAME, None, None),
+            ("COM0", NAME, None, None),
+            ("COM\u{b9}", NAME, None, None),
+            ("LPT\u{b3}.txt", NAME, None, None),
+            ("NUL .txt", NAME, None, None),
+            ("COM10", None, None, None),
+            ("console.rs", None, None, None),
+            ("file.txt:secret", NAME, None, None),
+            ("C:x", NAME, None, None),
+            ("a<b", NAME, None, None),
+            ("a>b", NAME, None, None),
+            ("a\"b", NAME, None, None),
+            ("a|b", NAME, None, None),
+            ("a?b", NAME, None, None),
+            ("a*b", NAME, None, None),
+            ("a\\..\\..\\x", NAME, None, None),
+            ("tab\there", NAME, None, None),
+            ("dir./x", NAME, None, None),
+            ("trailing ", NAME, None, None),
+            ("README.md", None, None, None),
+            ("readme.MD", CASE, CASE, None),
+            ("Src/Main.rs", CASE, CASE, None),
+            ("caf\u{e9}.txt", None, None, None),
+            ("cafe\u{301}.txt", CASE, CASE, None),
         ];
-        let (mut on_windows, mut elsewhere) = (HashSet::new(), HashSet::new());
-        for (path, windows, other) in rows {
-            assert_eq!(
-                refusal(path, true, &mut on_windows),
-                *windows,
-                "Windows: {path:?}"
-            );
-            assert_eq!(
-                refusal(path, false, &mut elsewhere),
-                *other,
-                "elsewhere: {path:?}"
-            );
+        let mut seen = [HashSet::new(), HashSet::new(), HashSet::new()];
+        for (path, windows, mac, other) in rows {
+            let hosts = [
+                (Host::Windows, windows),
+                (Host::Mac, mac),
+                (Host::Other, other),
+            ];
+            for ((host, want), seen) in hosts.into_iter().zip(&mut seen) {
+                assert_eq!(refusal(path, host, seen), *want, "{path:?} on {host:?}");
+            }
         }
+    }
+
+    // @law: run-copy-holds-no-outward-link
+    // Unix only: the planted `core.fsmonitor` is a POSIX shell line.
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_shaped_like_a_bare_repository_runs_none_of_its_config() {
+        let (_dir, repo) = studio_test_support::repo();
+        let repo = Path::new(&repo);
+        let run = tempfile::tempdir().unwrap();
+        let folder = run.path().join("work");
+        fs::create_dir(&folder).unwrap();
+        let marker = run.path().join("fsmonitor-ran");
+        let config = format!(
+            "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n\tfsmonitor = \"touch '{}'\"\n",
+            marker.display()
+        );
+        let text = blob(repo, "x\n");
+        let x = tree(repo, &[("100644", "blob", &text, "x")]);
+        let refs = tree(repo, &[("040000", "tree", &x, "heads")]);
+        let crafted = commit(
+            repo,
+            &[
+                ("100644", "blob", &blob(repo, "ref: refs/heads/x\n"), "HEAD"),
+                ("100644", "blob", &blob(repo, &config), "config"),
+                ("040000", "tree", &x, "objects"),
+                ("040000", "tree", &refs, "refs"),
+            ],
+        );
+        fill(repo, Files::At(&crafted), &folder).unwrap();
+        Command::new("git")
+            .arg("status")
+            .current_dir(&folder)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .envs(GIT_ENV)
+            .output()
+            .unwrap();
+        assert!(!marker.exists(), "git ran the copy's core.fsmonitor");
     }
 
     type Copy = fn(&Path, &str, &Path) -> Result<(), String>;

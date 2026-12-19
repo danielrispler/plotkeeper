@@ -449,6 +449,10 @@ pub fn claude_command(program: &Path, plan: &Plan) -> HarnessCommand {
             tmp.to_string_lossy().into_owned(),
         ),
     ]);
+    // Not Back a law's: its clone has its own `.git`, found first, and the project's checks it runs may use bare repositories.
+    if plan.kind != Kind::BackLaw {
+        env.extend(crate::run_copy::GIT_ENV.map(|(name, value)| (name.into(), value.into())));
+    }
     if facts.is_some() {
         // Keep Claude Code's built-in paragraph before the facts stable across processes (#1243).
         env.insert(

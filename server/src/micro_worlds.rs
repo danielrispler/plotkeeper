@@ -821,7 +821,8 @@ pub fn host_check(
         .arg("--repo")
         .arg(repo)
         .args(["--rev", commit])
-        .current_dir(&out);
+        .current_dir(&out)
+        .envs(crate::run_copy::GIT_ENV);
     match run_to_log(build, &logs.join("build.log"), BUILD_LIMIT) {
         Ok((true, _)) => {}
         Ok((false, printed)) => {

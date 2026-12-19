@@ -23,6 +23,8 @@ tiny_http = "0.12"
 ctrlc = { version = "3", features = ["termination"] }
 # The page's token, from the OS on every platform (#936).
 getrandom = "0.4"
+# A run's copy folds paths to NFC as APFS does (#1290); already built for `url`.
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 
 # Every Windows API the server calls: the URL opener (`ShellExecuteExW`, whose struct names a registry key, with COM set
 # up first as its docs ask), whether a URL scheme is registered, a session's agent process, whether it lives and when it
