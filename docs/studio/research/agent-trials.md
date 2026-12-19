@@ -77,6 +77,14 @@ The Windows 11 arm64 Parallels VM (build 26300), driven from the Mac by `prlctl 
 - **Async hooks are cut off at `qwen -p`'s exit** (`Stop`, `SessionEnd`); a synchronous `Stop` hook of the user's own in `settings.json` (`"command": "node", "args": ["-e", "setTimeout(() => {}, 5000)"]`) holds it, as for Codex. A project's `.qwen/settings.json` hooks load only for a trusted folder.
 - **In CI:** `server/tests/e2e_qwen.rs` runs `qwen -p` (0.30.6 from npm) against a stand-in served from the test, on both Windows runners, with `PLOTKEEPER_E2E_QWEN=1`; it also passes on macOS with Qwen 0.29.0.
 
+## Cline on native Windows, in the VM (#1252)
+
+- **A model with no login:** a scratch config, `cline auth openai-compatible -k <key> -m <model> -b http://10.211.55.2:<port>/v1 --config <dir> --data-dir <dir>`, then `cline --config <dir> --data-dir <dir> -P openai-compatible -m <model> --cwd <repo> --json "<prompt>" < NUL`. The stand-in on the Mac answers chat-completions streams: Cline sends `read_files`, `run_commands`, `editor` and `submit_and_exit`; `editor` takes `path` and `new_text` (a missing file is created), and a run ends only on a `submit_and_exit` call (`summary`, `verified`): an answer of plain text makes Cline ask again, for thousands of messages.
+- **Trust and install:** a folder must be trusted (`CLINE_TRUST_WORKSPACE=1`) for `cline plugin install --cwd <repo>`, which installs project-locally under `<repo>\.cline\plugins\_installed` and leaves `~\.cline` alone; `plugin install` takes no `--config`. Never read `~\.cline\data\settings`, which holds keys.
+- **The plugin's process:** `process.execPath` inside the plugin is Cline's own Bun-built `cline.exe`, not `node.exe`, so a trial hook that spawns `process.execPath <script>` runs nothing: name the real `node.exe`. The hook's parent is that `cline.exe`, the same for every event of a run.
+- **Capture:** the trial plugin spawns `node.exe capture.js`, which appends stdin, its pid and `ppid` to a file (the parent chain only for `beforeRun`, since a slow hook makes Cline's flush lose the last lines) and pipes stdin to `plotkeeper-hook.exe`; the window logger of #1237 ran beside it.
+- **In CI:** `server/tests/e2e_cline.rs` runs `cline` (3.0.77 from npm) against a stand-in served from the test, on both Windows runners, with `PLOTKEEPER_E2E_CLINE=1`; it also passes on macOS.
+
 ## agy (1.5.20)
 
 ```
