@@ -5,10 +5,11 @@
 //! (`core.symlinks=false`, `back_a_law.rs`).
 
 use std::{
+    collections::HashSet,
     fmt::Write as _,
     fs::{self, File},
     io::{self, BufRead, BufReader, Read, Write},
-    path::{Component, Path},
+    path::Path,
     process::Stdio,
     thread,
 };
@@ -45,12 +46,69 @@ pub(crate) fn fill(repo: &Path, files: Files<'_>, folder: &Path) -> Result<(), S
     fs::write(dir.join(COPY_LOG), log).map_err(|e| format!("{COPY_LOG}: {e}"))
 }
 
-/// Whether `path` stays inside the copy: relative, plain names only, and no `.git`, which git itself never writes.
+/// Whether `path`, `/`-separated as git gives it, stays inside the copy: relative, plain names only, and no `.git`, which git
+/// itself never writes. Read the same on every OS; Windows' own separator and drive letters are refused as names ([`refusal`]).
 fn inside(path: &str) -> bool {
-    !path.is_empty()
-        && Path::new(path).components().all(
-            |part| matches!(part, Component::Normal(name) if !name.eq_ignore_ascii_case(".git")),
-        )
+    path.split('/')
+        .all(|name| !matches!(name, "" | "." | "..") && !name.eq_ignore_ascii_case(".git"))
+}
+
+/// Whether the copy is written on Windows, whose file names [`refusal`] also checks.
+const WINDOWS: bool = cfg!(windows);
+
+/// Why the copy refuses `path`, if it does: [`inside`], and with `windows` a name Windows reads as something else, or the same
+/// path as an earlier one but for case, which NTFS would merge. `seen` holds the paths taken so far, folded for case.
+fn refusal(path: &str, windows: bool, seen: &mut HashSet<String>) -> Option<&'static str> {
+    if !inside(path) {
+        return Some("a path outside the copy");
+    }
+    if !windows {
+        return None;
+    }
+    if path.split('/').any(not_a_windows_name) {
+        return Some("a name Windows does not allow");
+    }
+    if !seen.insert(path.to_lowercase()) {
+        return Some("a path that differs from an earlier one only in case");
+    }
+    None
+}
+
+/// Whether Windows reads `name` as other than a plain file name: a device (`CON`, `COM1`, with or without an extension), a
+/// stream (`:`), a character it forbids, or a name it trims (a trailing dot or space).
+fn not_a_windows_name(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(' ');
+    let device = ["CON", "PRN", "AUX", "NUL"]
+        .iter()
+        .any(|d| stem.eq_ignore_ascii_case(d))
+        || ["COM", "LPT"].iter().any(|d| {
+            stem.get(..3)
+                .is_some_and(|head| head.eq_ignore_ascii_case(d))
+                && matches!(
+                    &stem[3..],
+                    "0" | "1"
+                        | "2"
+                        | "3"
+                        | "4"
+                        | "5"
+                        | "6"
+                        | "7"
+                        | "8"
+                        | "9"
+                        | "\u{b9}"
+                        | "\u{b2}"
+                        | "\u{b3}"
+                )
+        });
+    device
+        || name.ends_with(['.', ' '])
+        || name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, ':' | '<' | '>' | '"' | '|' | '?' | '*' | '\\'))
 }
 
 /// Writes `commit`'s files from `repo`'s objects into `folder`: what it refused, with why. Submodules are passed over, as
@@ -67,7 +125,7 @@ fn from_commit(
     )
     .map_err(|e| format!("{}: {e}", failed()))?
     .stdout;
-    let mut refused = Vec::new();
+    let (mut refused, mut seen) = (Vec::new(), HashSet::new());
     let mut blobs = Vec::new();
     for entry in listing.split(|&b| b == 0).filter(|e| !e.is_empty()) {
         // `<mode> <type> <oid>\t<path>`, the path raw with `-z`.
@@ -83,8 +141,10 @@ fn from_commit(
         }
         if mode == "120000" {
             refused.push((path, "a link"));
-        } else if std::str::from_utf8(&entry[tab + 1..]).is_err() || !inside(&path) {
+        } else if std::str::from_utf8(&entry[tab + 1..]).is_err() {
             refused.push((path, "a path outside the copy"));
+        } else if let Some(why) = refusal(&path, WINDOWS, &mut seen) {
+            refused.push((path, why));
         } else {
             blobs.push((oid.to_owned(), path, mode == "100755"));
         }
@@ -160,10 +220,10 @@ fn set_executable(_: &File, _: bool) -> io::Result<()> {
 /// Copies the checkout at `repo`'s files into `folder`: what it refused, with why. A file git lists that is not in the checkout
 /// now is passed over, and so is anything else not a plain file; a link, or a file under a folder that is a link, is refused.
 fn from_checkout(repo: &Path, folder: &Path) -> Result<Vec<(String, &'static str)>, String> {
-    let mut refused = Vec::new();
+    let (mut refused, mut seen) = (Vec::new(), HashSet::new());
     for file in crate::map::checkout_files(repo)? {
-        if !inside(&file) {
-            refused.push((file, "a path outside the copy"));
+        if let Some(why) = refusal(&file, WINDOWS, &mut seen) {
+            refused.push((file, why));
             continue;
         }
         let from = repo.join(&file);
@@ -250,6 +310,60 @@ mod tests {
             }
         }
         found
+    }
+
+    // @law: run-copy-holds-no-outward-link
+    #[test]
+    fn windows_refuses_names_it_reads_as_other_than_a_file() {
+        const OUT: Option<&str> = Some("a path outside the copy");
+        const NAME: Option<&str> = Some("a name Windows does not allow");
+        const CASE: Option<&str> = Some("a path that differs from an earlier one only in case");
+        // (path, refusal on Windows, refusal elsewhere); one `seen` per OS, so a row sees the rows above it.
+        let rows: &[(&str, Option<&str>, Option<&str>)] = &[
+            ("src/main.rs", None, None),
+            ("../x", OUT, OUT),
+            ("CON", NAME, None),
+            ("a/con.txt", NAME, None),
+            ("prn", NAME, None),
+            ("Aux.h", NAME, None),
+            ("NUL", NAME, None),
+            ("COM1", NAME, None),
+            ("lpt9.log", NAME, None),
+            ("COM0", NAME, None),
+            ("COM\u{b9}", NAME, None),
+            ("LPT\u{b3}.txt", NAME, None),
+            ("NUL .txt", NAME, None),
+            ("COM10", None, None),
+            ("console.rs", None, None),
+            ("file.txt:secret", NAME, None),
+            ("C:x", NAME, None),
+            ("a<b", NAME, None),
+            ("a>b", NAME, None),
+            ("a\"b", NAME, None),
+            ("a|b", NAME, None),
+            ("a?b", NAME, None),
+            ("a*b", NAME, None),
+            ("a\\..\\..\\x", NAME, None),
+            ("tab\there", NAME, None),
+            ("dir./x", NAME, None),
+            ("trailing ", NAME, None),
+            ("README.md", None, None),
+            ("readme.MD", CASE, None),
+            ("Src/Main.rs", CASE, None),
+        ];
+        let (mut on_windows, mut elsewhere) = (HashSet::new(), HashSet::new());
+        for (path, windows, other) in rows {
+            assert_eq!(
+                refusal(path, true, &mut on_windows),
+                *windows,
+                "Windows: {path:?}"
+            );
+            assert_eq!(
+                refusal(path, false, &mut elsewhere),
+                *other,
+                "elsewhere: {path:?}"
+            );
+        }
     }
 
     type Copy = fn(&Path, &str, &Path) -> Result<(), String>;
