@@ -908,8 +908,7 @@ impl ClaudeWriter {
                 unreachable!("an HTTP writer runs no program")
             }
         };
-        let look_up =
-            self.native_windows && !program.is_absolute() && kind.windows_refusal().is_none();
+        let look_up = self.native_windows && !program.is_absolute() && kind.refusal(true).is_none();
         let found = look_up
             .then(|| studio_workbench::windows_path_program(kind.program()))
             .flatten();
@@ -1037,14 +1036,12 @@ impl ClaudeWriter {
         self.reply(kind, request.timeout, request, true)
     }
 
-    /// Stops a native Windows writer before a call can start on an unsupported path.
-    fn refuse_windows(&self, kind: WriterKind, tell: bool) -> Result<(), WriterError> {
-        if !self.native_windows {
-            return Ok(());
-        }
-        let no_claude = kind == WriterKind::Claude && !self.claude_found();
+    /// Stops a refused writer before a call can start (`WriterKind::refusal`), and on native Windows Claude without
+    /// `claude.exe`.
+    fn refuse(&self, kind: WriterKind, tell: bool) -> Result<(), WriterError> {
+        let no_claude = self.native_windows && kind == WriterKind::Claude && !self.claude_found();
         let reason = kind
-            .windows_refusal()
+            .refusal(self.native_windows)
             .or_else(|| no_claude.then_some(writer::NATIVE_CLAUDE_NEEDED));
         if let Some(reason) = reason {
             let error = WriterError::new(FailureKind::NotInstalled, kind, reason);
@@ -1178,7 +1175,7 @@ impl ClaudeWriter {
         tell: bool,
         run: impl FnOnce(&mut Command, &[u8], Duration) -> Result<Output, RunError>,
     ) -> Result<WriterReply, WriterError> {
-        self.refuse_windows(kind, tell)?;
+        self.refuse(kind, tell)?;
         let tell_failed = |error: &WriterError| {
             if tell {
                 self.availability.failed(error);
@@ -1469,17 +1466,18 @@ mod call_tests {
         use super::{CardWriter, ClaudeWriter};
         use studio_test_support::{Behaviour, fake};
         let dir = tempfile::tempdir().unwrap();
-        let agy = fake(
+        let codex = fake(
             dir.path(),
-            "agy",
+            "codex",
             &Behaviour {
-                stdout: r#"{"status":"SUCCESS","response":"plain words"}"#.into(),
+                stdout: r#"{"type":"item.completed","item":{"type":"agent_message","text":"plain words"}}"#
+                    .into(),
                 ..Default::default()
             },
         );
         let writer = ClaudeWriter::new(dir.path().join("claude"), dir.path().into())
-            .with_agy(agy, dir.path().into())
-            .with_kind(WriterKind::Agy);
+            .with_codex(codex, dir.path().into())
+            .with_kind(WriterKind::Codex);
 
         let run = writer.goal_command(&["a prompt"]);
         writer.use_writer(WriterKind::Claude);
@@ -1490,28 +1488,54 @@ mod call_tests {
         );
     }
 
+    /// agy can write files with the writer's own flags (#1254), so it is refused on every platform, even when it would
+    /// answer: by Test, and by a call of the writer that writes now, which says so on the page.
+    // @law: writer-has-no-tools
     #[test]
-    fn native_windows_refuses_unavailable_writer_calls() {
-        use super::{CardWriter, ClaudeWriter, FailureKind};
+    fn writers_that_cannot_run_here_are_refused() {
+        use super::{CardWriter, ClaudeWriter, FailureKind, WriterRequest};
+        use std::sync::{Arc, Mutex};
         use studio_test_support::{Behaviour, fake};
         let dir = tempfile::tempdir().unwrap();
         // SAFETY: nextest runs each test in its own process, so no other thread reads the environment. The scratch PATH
         // hides a `claude.exe` the machine has.
         unsafe { std::env::set_var("PATH", dir.path()) };
-        let mut writer = ClaudeWriter::new("claude".into(), dir.path().into());
-        writer.native_windows = true;
-        for (kind, reason) in [
+        let agy = Behaviour {
+            stdout: r#"{"status":"SUCCESS","response":"ok"}"#.into(),
+            ..Default::default()
+        };
+        let agy = fake(dir.path(), "agy", &agy);
+        let agy_refused = "agy is refused, as it can write files; pick another writer in Settings";
+        for (native_windows, kind, reason) in [
             (
+                true,
                 WriterKind::Claude,
                 "Install Claude Code's native build (claude.exe).",
             ),
-            (WriterKind::Agy, "not on native Windows yet"),
-            (WriterKind::Cursor, "not on native Windows yet"),
+            (true, WriterKind::Agy, agy_refused),
+            (true, WriterKind::Cursor, "not on native Windows yet"),
+            (false, WriterKind::Agy, agy_refused),
         ] {
+            let told = Arc::new(Mutex::new(None));
+            let heard = told.clone();
+            let mut writer = ClaudeWriter::new("claude".into(), dir.path().into())
+                .with_agy(agy.clone(), dir.path().into())
+                .with_kind(kind)
+                .on_availability(move |notice| *heard.lock().unwrap() = notice);
+            writer.native_windows = native_windows;
             let error = writer.test(kind, "", "").unwrap_err();
             assert_eq!(error.kind, FailureKind::NotInstalled, "{kind:?}");
             assert_eq!(error.reason(), reason, "{kind:?}");
+            let call = writer.complete(&WriterRequest::default()).unwrap_err();
+            assert_eq!(call.reason(), reason, "{kind:?} {native_windows}");
+            assert_eq!(
+                told.lock().unwrap().clone(),
+                Some(format!("Summaries are off: {reason}")),
+                "{kind:?} {native_windows}"
+            );
         }
+        let mut writer = ClaudeWriter::new("claude".into(), dir.path().into());
+        writer.native_windows = true;
         // Codex and Copilot need no `claude.exe`.
         let codex = Behaviour {
             stdout: r#"{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}"#
