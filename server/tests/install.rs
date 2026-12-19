@@ -138,8 +138,6 @@ esac"#,
 
     /// Puts a fake `cline` on the PATH, which logs its arguments and writes nothing, as plotkeeper may not look at what
     /// the real one writes (#371).
-    // Unix only: Windows does not wire cline.
-    #[cfg(unix)]
     fn with_cline(self) -> Machine {
         fake(&self.tools, "cline", &recording());
         self
@@ -1279,8 +1277,6 @@ fn cline_goes_through_cline_plugin_and_never_opens_its_files() {
 
 /// Cline's "No plugin found matching", as a first install's uninstall gets, or an uninstall after the user took
 /// plotkeeper's plugin out of Cline themselves, is the plugin gone already, not a failure.
-// Unix only: Windows does not wire Cline.
-#[cfg(unix)]
 #[test]
 fn a_cline_plugin_already_gone_is_uninstalled() {
     let machine = Machine::new(false, false).with_cline();
@@ -2108,9 +2104,9 @@ fn a_start_rewires_only_the_wired_harnesses_whose_rendered_entries_changed() {
 
 // Unix only: the list of every agent wired here; Windows has its own below.
 #[cfg(unix)]
-const TOOLS: [&str; 5] = ["claude", "agy", "codex", "copilot", "qwen"];
+const TOOLS: [&str; 6] = ["claude", "agy", "codex", "copilot", "qwen", "cline"];
 #[cfg(windows)]
-const TOOLS: [&str; 4] = ["claude", "codex", "copilot", "qwen"];
+const TOOLS: [&str; 5] = ["claude", "codex", "copilot", "qwen", "cline"];
 
 #[test]
 fn a_start_with_nothing_changed_runs_no_harness_cli() {
@@ -2118,7 +2114,8 @@ fn a_start_with_nothing_changed_runs_no_harness_cli() {
         .with_codex()
         .with_cursor()
         .with_copilot()
-        .with_qwen();
+        .with_qwen()
+        .with_cline();
     machine.start(&["y"]);
     let calls: Vec<_> = TOOLS.iter().map(|t| machine.calls(t)).collect();
     assert!(!calls[0].is_empty(), "the first start wired Claude Code");

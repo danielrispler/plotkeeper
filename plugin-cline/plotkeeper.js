@@ -17,7 +17,7 @@ const HOOK = "__PLOTKEEPER_BIN__/plotkeeper-hook";
 function append(line) {
   return new Promise((done) => {
     try {
-      const hook = spawn(HOOK, ["--agent", "cline"], { stdio: ["pipe", "ignore", "ignore"] });
+      const hook = spawn(HOOK, ["--agent", "cline"], { stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
       hook.on("error", () => done());
       hook.on("close", () => done());
       hook.stdin.on("error", () => {});

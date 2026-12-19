@@ -837,7 +837,7 @@ fn wire_one(
         Harness::Copilot => install_copilot(home, bin, &found("copilot")?, windows, state, out)?,
         Harness::Qwen => install_qwen(home, bin, &found("qwen")?, windows, state, out)?,
         Harness::Opencode => install_opencode(home, bin, windows, state, out)?,
-        Harness::Cline => install_cline(home, bin, &found("cline")?, state, out)?,
+        Harness::Cline => install_cline(home, bin, &found("cline")?, windows, state, out)?,
     }
     Ok(note)
 }
@@ -911,7 +911,7 @@ impl Harness {
         }
     }
 
-    /// Whether this platform's wiring takes it: with `windows`, as on native Windows, Claude Code, Codex, Cursor, Copilot, Qwen Code and OpenCode.
+    /// Whether this platform's wiring takes it: with `windows`, as on native Windows, Claude Code, Codex, Cursor, Copilot, Qwen Code, OpenCode and Cline.
     fn offered(self, windows: bool) -> bool {
         !windows
             || matches!(
@@ -922,6 +922,7 @@ impl Harness {
                     | Harness::Copilot
                     | Harness::Qwen
                     | Harness::Opencode
+                    | Harness::Cline
             )
     }
 
@@ -998,7 +999,7 @@ impl Harness {
             Harness::Copilot => copilot_files(bin, windows)?,
             Harness::Qwen => vec![("qwen-extension.json".into(), qwen_extension(bin, windows)?)],
             Harness::Opencode => vec![("plotkeeper.js".into(), opencode_js(bin, windows)?)],
-            Harness::Cline => cline_files(bin)?,
+            Harness::Cline => cline_files(bin, windows)?,
         };
         Ok(fingerprint(&files))
     }
@@ -1414,11 +1415,18 @@ fn install_qwen(
     Ok(())
 }
 
-/// Cline's plugin for the binaries in `bin`: each file by its path in its folder.
-fn cline_files(bin: &Path) -> Result<Vec<(String, String)>, String> {
+/// Cline's plugin for the binaries in `bin`: each file by its path in its folder. On Windows the plugin names
+/// `plotkeeper-hook.exe`.
+fn cline_files(bin: &Path, windows: bool) -> Result<Vec<(String, String)>, String> {
+    let js = render(CLINE_PLUGIN_JS, bin)?;
+    let js = if windows {
+        js.replace("/plotkeeper-hook\";", "/plotkeeper-hook.exe\";")
+    } else {
+        js
+    };
     Ok(vec![
         ("package.json".into(), CLINE_PACKAGE_JSON.to_owned()),
-        ("plotkeeper.js".into(), render(CLINE_PLUGIN_JS, bin)?),
+        ("plotkeeper.js".into(), js),
     ])
 }
 
@@ -1457,12 +1465,13 @@ fn install_cline(
     home: &Path,
     bin: &Path,
     cline: &Path,
+    windows: bool,
     state: &mut State,
     out: &mut dyn Write,
 ) -> Result<(), String> {
     let dir = cline_plugin(home);
     fs::create_dir_all(&dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
-    for (name, text) in cline_files(bin)? {
+    for (name, text) in cline_files(bin, windows)? {
         let file = dir.join(name);
         fs::write(&file, text).map_err(|e| format!("could not write {}: {e}", file.display()))?;
     }
@@ -2294,7 +2303,7 @@ mod tests {
     }
 
     /// The agents native Windows finds and skips: one more agent wired there leaves this list.
-    const WINDOWS_SKIPPED: [&str; 2] = ["agy", "Cline"];
+    const WINDOWS_SKIPPED: [&str; 1] = ["agy"];
 
     fn windows_skips(text: &str) -> [usize; WINDOWS_SKIPPED.len()] {
         WINDOWS_SKIPPED.map(|label| {
@@ -2452,6 +2461,32 @@ mod tests {
             }
             fs::write(&file, text.replace("plotkeeper-hook", "other")).unwrap();
             assert!(!opencode_ours(&file, Path::new(bin)));
+        }
+    }
+
+    #[test]
+    fn clines_plugin_names_the_platforms_hook_and_hides_its_window() {
+        for (windows, bin, hook) in [
+            (
+                false,
+                "/Agent Tools/$bin",
+                "/Agent Tools/$bin/plotkeeper-hook\";",
+            ),
+            (
+                true,
+                "C:\\Agent Tools\\$b`in",
+                "C:\\\\Agent Tools\\\\$b`in/plotkeeper-hook.exe\";",
+            ),
+        ] {
+            let files = cline_files(Path::new(bin), windows).unwrap();
+            let text = &files
+                .iter()
+                .find(|(name, _)| name == "plotkeeper.js")
+                .unwrap()
+                .1;
+            assert!(text.contains(&format!("const HOOK = \"{hook}")), "{text}");
+            assert!(text.contains("windowsHide: true"), "{text}");
+            assert!(!text.contains(PLACEHOLDER), "{text}");
         }
     }
 
@@ -2633,7 +2668,7 @@ mod tests {
     }
 
     #[test]
-    fn on_windows_claude_code_codex_cursor_copilot_qwen_and_opencode_are_wired_and_each_other_agent_found_is_skipped()
+    fn on_windows_claude_code_codex_cursor_copilot_qwen_opencode_and_cline_are_wired_and_each_other_agent_found_is_skipped()
      {
         use studio_test_support::fake::{Behaviour, fake};
         let home = tempfile::tempdir().unwrap();
@@ -2679,7 +2714,9 @@ mod tests {
         let state = load(home.path()).unwrap().unwrap();
         assert_eq!(
             state.harnesses.keys().collect::<Vec<_>>(),
-            ["claude", "codex", "copilot", "cursor", "opencode", "qwen"]
+            [
+                "claude", "cline", "codex", "copilot", "cursor", "opencode", "qwen"
+            ]
         );
         assert!(opencode_plugin(home.path()).exists(), "{text}");
 
@@ -2687,7 +2724,7 @@ mod tests {
         let mut stale = state;
         stale.harnesses.clear();
         stale.harnesses.insert(
-            "cline".into(),
+            "agy".into(),
             HarnessRecord {
                 answer: Answer::Wired,
                 fingerprint: None,
@@ -2711,11 +2748,11 @@ mod tests {
         let text = start();
         assert!(
             text.lines().any(|line| line.ends_with(
-                "plotkeeper: wired Claude Code, Codex, Cursor, Copilot, Qwen Code, OpenCode"
+                "plotkeeper: wired Claude Code, Codex, Cursor, Copilot, Qwen Code, OpenCode, Cline"
             )),
             "{text}"
         );
-        assert!(!load(home.path()).unwrap().unwrap().cline, "{text}");
+        assert!(!load(home.path()).unwrap().unwrap().agy, "{text}");
         // The start that asks says each skip once, beside the agents not found; a start with nothing to ask says none.
         assert_eq!(windows_skips(&text), [1; WINDOWS_SKIPPED.len()], "{text}");
         let text = start();
