@@ -277,7 +277,7 @@ impl Harness for Claude {
 ///
 /// `denyWrite` names Claude Code's shared temp folder, [`shared_tmp`]: the tools' `TMPDIR` is the run's own folder
 /// ([`private_tmp`]), but should Claude Code fall back to the shared one, their writes there are refused (#773).
-pub fn sandbox_settings(data: &Path) -> serde_json::Value {
+pub fn sandbox_settings(data: &Path, _folder: &Path) -> serde_json::Value {
     serde_json::json!({
         "enabled": true,
         "failIfUnavailable": true,
@@ -419,7 +419,7 @@ pub fn claude_command(program: &Path, plan: &Plan) -> HarnessCommand {
     }
     let mut settings = serde_json::json!({ "disableAllHooks": true });
     if !(cfg!(windows) && plan.kind.file_tool()) {
-        settings["sandbox"] = sandbox_settings(plan.data);
+        settings["sandbox"] = sandbox_settings(plan.data, plan.folder);
     }
     args.extend(["--settings".into(), settings.to_string()]);
     args.extend(["--output-format".into(), "json".into()]);
