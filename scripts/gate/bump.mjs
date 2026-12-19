@@ -27,7 +27,9 @@ export function legResult(leg, os, version, code, verdicts, marks = []) {
   const ok = /^\d+\.\d+\.\d+$/.test(version);
   if (!ok) return { leg, os, version: "unknown", status: "broken", fails };
   if (code === 0) return { leg, os, version, status: "passed", fails };
-  if (!fails.length) return { leg, os, version, status: "broken", fails };
+  // A FAIL on a probe's control or a missing record says the probe never ran (a shell that cannot start, a tool not installed),
+  // which proves nothing about containment: the leg is broken, and marks nothing.
+  if (!fails.length || /: FAIL (control:|no record)/.test(verdicts)) return { leg, os, version, status: "broken", fails };
   const covering = (f) =>
     marks.find((m) => m.mark === "failed" && m.version === version && (m.os === os || m.os === "all") &&
       (m.contract === "file-tool" || !FILE_TOOL.includes(f)));
