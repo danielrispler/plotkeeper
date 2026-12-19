@@ -14,12 +14,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-// Unix only: the terminal of `in_terminal`, the shell fakes and the FIFO probes use them.
+// Unix only: the terminal of `in_terminal` and the FIFO probes use them.
 #[cfg(unix)]
-use std::{
-    ffi::OsStr,
-    os::unix::fs::{FileTypeExt, PermissionsExt},
-};
+use std::{ffi::OsStr, os::unix::fs::FileTypeExt};
+// macOS only: the symlinked .zshrc test checks file modes.
+#[cfg(target_os = "macos")]
+use std::os::unix::fs::PermissionsExt;
 use studio_test_support::fake::{Behaviour, calls, fake, fake_by_args};
 
 /// The data folder, relative to the home, where `plotkeeper` puts it with no `XDG_DATA_HOME`, which no start here has.
