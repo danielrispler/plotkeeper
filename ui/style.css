@@ -921,6 +921,17 @@ h1 { margin: 0 0 var(--sp-4); }
 /* The rail is outside the left panel only while no story shows: it is never drawn there (#385). */
 .app > .rail { display: none; }
 .map-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-5); padding: var(--sp-6) var(--map-gutter) var(--sp-4); }
+.map-head .week-line { flex-basis: 100%; margin: 0; font-size: var(--size-small); color: var(--muted); overflow-wrap: anywhere; }
+.week-line .link { padding-inline: 0; text-align: start; white-space: normal; text-decoration: underline; text-underline-offset: .18em; }
+.week-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); min-width: 0; font-size: var(--size-small); overflow-wrap: anywhere; }
+.week-list > div { content-visibility: auto; contain-intrinsic-block-size: auto 4rem; }
+.week-list a { color: inherit; text-underline-offset: .18em; }
+.week-list a:is(:hover, :focus-visible) { color: var(--bright); }
+.week-list :is(a, button), .week-line button { touch-action: manipulation; }
+.map-drafting-body .sheet-fold-title { margin: 0; }
+.week-meta { color: var(--muted); font-variant-numeric: tabular-nums; }
+.week-list .path-link code { white-space: normal; overflow-wrap: anywhere; }
+.week-list .path-link { display: block; max-width: 100%; white-space: normal; }
 .map-ref { font-size: var(--size-small); color: var(--faint); }
 /* Commit map (#1101): beside the ref, its button or the line to push the commit, quiet; why a commit did not go through under the head's row. */
 .map-commit { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-3); margin-inline-start: calc(-1 * var(--sp-3)); font-size: var(--size-small); color: var(--muted); }

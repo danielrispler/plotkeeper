@@ -2,9 +2,33 @@
 
 import type { Fixture } from "./base.ts";
 import { briefOf, busyPlace, busySessions, mapFile, mapOpened, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, subagent } from "./fixtures-shared.ts";
-import { zonesFile } from "./fixtures-map.ts";
+import { savedCheckout, week, zonesFile } from "./fixtures-map.ts";
 import { planWaiting } from "./rail-fixtures.ts";
 import type { BriefChapter, BriefView, Check, PrPanel, RatifyRow, ReadyPr, Round, Session, SessionCall, Turn, TurnSummary } from "../../ui/types.ts";
+
+export const mapSheetWeek = (): Fixture =>
+  mapOpened(`
+    const opened = [];
+    const real = window.fetch;
+    window.fetch = (url, init) => {
+      if (String(url).endsWith("/api/open_in_editor")) opened.push(JSON.parse(init.body));
+      return real(url, init);
+    };
+    document.querySelector(".map-head .week-line button")?.click();
+    const fold = document.querySelector(".sheet-fold-week");
+    if (!fold || !fold.textContent.includes("This week")) return log("snap:fail no week on the sheet");
+    fold.querySelector("summary").click();
+    await wait(150);
+    if (fold.textContent.split("#42, from the commit message").length !== 2 || fold.querySelectorAll("time[datetime]").length !== 2 ||
+        !fold.textContent.includes("8 lines") || !fold.textContent.includes("4 lines")) log("snap:fail grouping, dates or lines " + fold.textContent);
+    const links = [...fold.querySelectorAll("a")];
+    if (links.length !== 2 || links[0].href !== "https://github.com/example/app/commit/adc1162") log("snap:fail wrong commit links");
+    for (const file of fold.querySelectorAll(".editor-link")) {
+      if (file.scrollWidth > file.clientWidth + 1 || file.getBoundingClientRect().right > fold.getBoundingClientRect().right + 1) log("snap:fail clipped file path " + file.textContent);
+      file.click();
+    }
+    if (opened.some(item => item.project !== "/w/plotkeeper") || opened.map(item => item.path).join() !== "src/lib/records/on-disk/keep-a-backup-before-writing.ts,src/lib/read.ts") log("snap:fail editor " + JSON.stringify(opened));
+    log("week sheet ok");`, { map_state: savedCheckout, map_week: week, snapDone: "week sheet ok", motion: "reduce" });
 
 /** The part sheet with one law not yet ratified (#343): it says so, with Accept and Overturn. */
 export const mapSheetUnratified = (): Fixture =>

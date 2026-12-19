@@ -34,6 +34,7 @@ export const SHEET = {
 export const SHEET_FOLDS = {
   laws: SHEET.laws,
   talks: SHEET.talksTo,
+  week: "Commits that changed this part in the last seven days.",
   here: SHEET.here,
   holds: SHEET.holds,
   ruled: SHEET.ruled,

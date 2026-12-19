@@ -10,13 +10,14 @@
 // the fields not being typed in say the Map draft's text again. A skeleton with zones (spec #855) has a card a zone, before its parts' cards,
 // and its zones' frames on the canvas, each saying where the zone group stands; a frame is patched by its zone's id, as a plate is by its part's.
 
+import { paintScanWeek, readWeek, scanWeekLine, weekList } from "./map-week.js";
 import { availability, confirmed, hint, isUnavailable, patch, pressable, text } from "./dom.js";
 import { type Bar, type Phase, progressRun, stepsRun } from "./map-progress.js";
 import { draftProgress, draftStep, type DraftStage, type MapDoc, own, parseMap, partStage, type Tier, type Zone, zoneOf } from "./map-model.js";
 import { plateCanvas } from "./map-scan.js";
 import { estimateLine, spentLine } from "./run-cost.js";
 import { counts, duration } from "./times.js";
-import type { MapDraft, MapState } from "./types.js";
+import type { MapDraft, MapState, MapWeek } from "./types.js";
 
 type Doc = Extract<MapDoc, { ok: true }>;
 type Part = Doc["parts"][number];
@@ -110,7 +111,7 @@ const opened = new Map<string, Set<string>>();
 const leftOut = "left out";
 const editing = new Map<string, string>();
 const firstOpened = new Set<string>();
-let last: { body: HTMLElement; state: MapState; draft: MapDraft; acts: DraftActs; files: Record<string, number> } | null = null;
+let last: { week: MapWeek | null; body: HTMLElement; state: MapState; draft: MapDraft; acts: DraftActs; files: Record<string, number> } | null = null;
 // The latest draw's draft and presses: the panel is patched, which keeps the first draw's listeners, so each press reads them here.
 const actsNow = (acts: DraftActs) => last?.acts ?? acts;
 // Draws the Map draft last drawn again, as it stands.
@@ -426,8 +427,20 @@ function partsOf(draft: MapDraft, doc: Doc, acts: DraftActs, key: string): HTMLE
     const details = text("details", "", "map-drafting-item");
     details.dataset.key = `draft item ${part.id}`;
     details.open = at.has(part.id);
-    details.addEventListener("toggle", () => (details.open ? at.add(part.id) : at.delete(part.id)));
-    details.append(headerOf(part, caption, where, stage, draft), bodyOf(part, stage, draft, acts, key, zone));
+    const body = bodyOf(part, stage, draft, acts, key, zone);
+    const fill = (target: HTMLElement) => {
+      if (zone || !last || target.querySelector(".week-list")) return;
+      const commits = own(last.week?.parts, part.id)?.commits;
+      if (commits?.length) target.append(text("h4", "This week", "sheet-fold-title"), weekList(last.state.project, commits));
+    };
+    if (details.open) fill(body);
+    details.addEventListener("toggle", () => {
+      if (details.open) {
+        at.add(part.id);
+        fill(body);
+      } else at.delete(part.id);
+    });
+    details.append(headerOf(part, caption, where, stage, draft), body);
     each.append(details);
     return each;
   };
@@ -458,7 +471,7 @@ function panelOf(draft: MapDraft, doc: Doc, acts: DraftActs, project: string, no
   const key = `draft ${project}`;
   const panel = text("aside", "", "map-scan-panel map-drafting-panel");
   panel.setAttribute("aria-label", "Map draft");
-  panel.append(...headOf(draft, doc, key, now, files));
+  panel.append(...headOf(draft, doc, key, now, files), scanWeekLine());
   const save = draft.save;
   const saveBox = text("div", "", "map-drafting-save");
   saveBox.dataset.key = "draft save";
@@ -556,7 +569,10 @@ export function drawDraft(body: HTMLElement, state: MapState, draft: MapDraft, a
   const parts = doc.parts.map((part) => (of[part.id] ? `${part.id}@${of[part.id]}` : part.id)).join(" ");
   const canvas = plateCanvas(doc, (part) => plateOf(part, draft), (zone) => frameHead(zone, draft));
   canvas.dataset.parts = parts;
-  last = { body, state, draft, acts, files };
+  const week = readWeek(state, draft.map, () => {
+    if (body.firstElementChild?.getAttribute("data-key") === key) redraw();
+  });
+  last = { body, state, draft, acts, files, week };
   const panel = panelOf(draft, doc, acts, state.project, Date.now(), files);
   const drawn = body.firstElementChild;
   if (drawn instanceof HTMLElement && drawn.classList.contains("map-drafting") && drawn.dataset.key === key && body.childElementCount === 1) {
@@ -573,6 +589,7 @@ export function drawDraft(body: HTMLElement, state: MapState, draft: MapDraft, a
     screen.append(canvas, panel);
     body.replaceChildren(screen);
   }
+  if (week) paintScanWeek(body, week);
   sayDraft(body);
   // The bar moves between draws while a step runs; a redraw never starts a second tick.
   if (stepsRun(draft.groups)) tick ??= setInterval(moveBar, 500);

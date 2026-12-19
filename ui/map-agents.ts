@@ -5,7 +5,7 @@
 // them from the sessions the window already has, and `map_place` (the server, `studio-system-map`) says which part owns each path.
 
 import { element, failure, glyphOnly, hint, invoke, keyed, newest, patch, pressable, text, unseenWords } from "./dom.js";
-import { currentMap, onCamera, onDraw, registerLayer, revealParts, showsNow, syncSide } from "./map.js";
+import { currentMap, onCamera, onDraw, onWeek, registerLayer, revealParts, showsNow, syncSide } from "./map.js";
 import { logStop } from "./stop-rules.js";
 import { logo, logoKey } from "./logos.js";
 import { samePath } from "./paths.js";
@@ -265,7 +265,9 @@ export const standsFor = (view: View, id: string): string[] =>
 
 // Corner brackets around the spotlit session's plates (#559): firm on its latest turn's parts, faint on the rest within the cut.
 function paintFootprint(view: View, spot: Session | null) {
-  const { firm, faint } = spot ? footprint(spot, placed, Date.now()) : { firm: [], faint: [] };
+  const week = !spot && !hidden && !deps.briefOpen() && view.week
+    ? Object.entries(view.week.parts).flatMap(([id, part]) => part.lines ? [id] : []) : [];
+  const { firm, faint } = footprint(spot, placed, Date.now(), week);
   for (const plate of view.slots.canvas.querySelectorAll<HTMLElement>(".plate[data-id]")) {
     const held = standsFor(view, plate.dataset.id ?? "");
     const hard = held.some((part) => firm.includes(part));
@@ -441,6 +443,7 @@ export function startMapAgents(given: AgentDeps) {
     if (listOpen()) anchorList(chipRowOf(listPart ?? ""));
     void refreshAgents();
   });
+  onWeek((view) => paintFootprint(view, spotOf(view, drawnSessions(view))));
   onCamera(closeBadgeList);
   badgeList().addEventListener("toggle", (event) => {
     if ((event as ToggleEvent).newState === "closed") listClosed();

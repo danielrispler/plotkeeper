@@ -8,6 +8,7 @@
 // plates and lines and patches the panel in place, so the panel keeps its scroll and its focus. Only choices are saved. The skeleton is the
 // value `map.ts` holds, the plates are placed afresh on each draw, and the camera only fits them in the canvas. `map-model.ts` holds its words.
 
+import { paintScanWeek, readWeek, scanWeekLine } from "./map-week.js";
 import { availability, closeButton, hint, isUnavailable, messageOf, patch, pressable, svg, text } from "./dom.js";
 import { UNREACHABLE } from "./transport.js";
 import { fitCamera } from "./map-camera.js";
@@ -506,7 +507,7 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
   dissolved.dataset.key = "scan dissolved";
   dissolved.setAttribute("aria-live", "polite");
   dissolved.append(...(acts.note ? [] : scan.dissolved).map(({ name, left }) => text("p", `${name} had ${left === 1 ? "one part" : "no parts"} left, so it is no longer a zone.`, "map-scan-why")));
-  panel.append(title, lead, dissolved);
+  panel.append(title, lead, scanWeekLine(), dissolved);
   if (acts.note) {
     const note = text("p", "A change did not apply. Open Adjust parts to see why.", "map-scan-why");
     note.setAttribute("role", "status");
@@ -562,6 +563,8 @@ export function drawScan(body: HTMLElement, state: MapState, scan: MapScan, acts
     screen.append(canvas ?? drawCanvas(doc, scan, acts), panel);
     body.replaceChildren(screen);
   }
+  const week = readWeek(state, scan.map, (answer) => paintScanWeek(body, answer));
+  if (week) paintScanWeek(body, week);
   canvasOf.set(body.firstElementChild as HTMLElement, scan);
   // A press that did not apply leaves its control where it was, focused.
   if (acts.note) panelFocus = null;

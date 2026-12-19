@@ -151,6 +151,45 @@ fn checkout_bench() -> Bench {
 }
 
 #[test]
+fn map_week_follows_the_supplied_map_head_and_github_origin() {
+    let bench = checkout_bench();
+    let week = |map: &str| {
+        let result = api::call(
+            &bench.app,
+            &NoPage,
+            "map_week",
+            json!({"project": bench.project(), "map": map}),
+        );
+        assert!(result.is_ok(), "{result:?}");
+        result.unwrap()
+    };
+    git(
+        &bench.main,
+        &["remote", "add", "origin", "https://example.org/me/app"],
+    );
+    let first = week(MAP);
+    let commit = &first["parts"]["a"]["commits"][0];
+    assert_eq!(commit["files"], json!(["a/x.ts"]));
+    assert_eq!(commit["url"], Value::Null);
+    git(
+        &bench.main,
+        &["remote", "set-url", "origin", "git@github.com:me/app.git"],
+    );
+    let moved = week(&MAP.replace("a/", "d/"));
+    assert_eq!(moved["areas_changed"], 2);
+    assert_eq!(
+        moved["parts"]["b"]["commits"][0]["url"],
+        format!(
+            "https://github.com/me/app/commit/{}",
+            commit["sha"].as_str().unwrap()
+        )
+    );
+    git(&bench.main, &["add", "d/w.ts"]);
+    git(&bench.main, &["commit", "-qm", "new head"]);
+    assert_eq!(week(&MAP.replace("a/", "d/"))["areas_changed"], 3);
+}
+
+#[test]
 fn scan_choices_survive_a_restart_and_can_be_replaced_without_changing_the_scan() {
     let (repo, main) = studio_test_support::repo();
     let main = PathBuf::from(main);

@@ -25,6 +25,7 @@
 // - The camera (#383): the map area pans and zooms the world rather than scrolling it. Daniel's view is saved per project (`map_save_view`);
 //   a PR brief borrows the camera with `lendCamera` and `giveCameraBack` shows Daniel's view again (`cameraRig` in `map-camera.ts`).
 
+import { forgetWeek, readWeek, refreshWeek } from "./map-week.js";
 import { primary } from "./keys.js";
 import { logStop } from "./stop-rules.js";
 import { availability, confirmed, element, failure, held, hint, invoke, isUnavailable, keyed, listen, mark, messageOf, newest, pageStore, patch, pressable, statusLine, svg, text } from "./dom.js";
@@ -43,13 +44,14 @@ import { recheckSeen } from "./seen.js";
 import { knownProjects, listedProjects, projectGone } from "./projects.js";
 import { studio } from "./state.js";
 import { unsaved } from "./toast.js";
-import type { Camera, MapDiff, MapDraft, MapScan, MapLayout, MapState, MapTag, ScanEdit, UserMap } from "./types.js";
+import type { Camera, MapDiff, MapDraft, MapScan, MapLayout, MapState, MapWeek, MapTag, ScanEdit, UserMap } from "./types.js";
 
 export type LoadedMap = Extract<MapDoc, { ok: true }>;
 /** What the view holds once a map loaded: its payload, the map as parsed, and every id's centre in the world. */
 export type MapView = {
   project: string;
   state: MapState;
+  week: MapWeek | null;
   doc: LoadedMap;
   positions: Record<string, Point>;
   sizes: Sizes;
@@ -91,6 +93,8 @@ export const onZone = (hook: (context: ZoneContext) => void) => void zoneHooks.p
 export const onZoneClick = (hook: (press: ZonePress) => void) => void zoneClickHooks.push(hook);
 const landedHooks: ((project: string) => void)[] = [];
 export const onMapLanded = (hook: (project: string) => void) => void landedHooks.push(hook);
+const weekHooks: ((view: MapView, week: MapWeek) => void)[] = [];
+export const onWeek = (hook: (view: MapView, week: MapWeek) => void) => void weekHooks.push(hook);
 export const onDraw = (hook: (view: MapView) => void) => void drawHooks.push(hook);
 const linkHooks: ((layer: Element, view: MapView) => void)[] = [];
 export const onLinks = (hook: (layer: Element, view: MapView) => void) => void linkHooks.push(hook);
@@ -306,6 +310,7 @@ export function openMap(path: string | null) {
     // open after the address's session was read.
     if (project !== null) showEnded(false);
   }
+  forgetWeek();
   project = path;
   loaded = null;
   unread = false;
@@ -1543,6 +1548,18 @@ function orderedNodes(current: MapView, nodes: Map<string, HTMLElement>) {
     .flatMap(id => nodes.get(id) ?? []);
 }
 
+function drawLiveWeek(current: MapView) {
+  const { state } = current;
+  if (!showsNow(current) || current.diff || !state.source) return;
+  const show = (week: MapWeek) => {
+    if (view !== current) return;
+    current.week = week;
+    weekHooks.forEach((hook) => hook(current, week));
+  };
+  const week = readWeek(state, state.source, show);
+  if (week) show(week);
+}
+
 // Draws the parts as plates, the actors as labels and the links between them, placing what has no saved position once.
 function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub | null, shown: MapDiff | null) {
   const of = zoneOf(doc);
@@ -1555,7 +1572,7 @@ function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub
   const links = svg("svg", { class: "map-links", "aria-hidden": "true", width: "100%", height: "100%" });
   world.append(links);
   const slots = { canvas, side: element("map-side"), notPlaced: element("map-not-placed"), tray: element("map-tray"), runs: element("map-runs"), sheet: element("map-sheet"), drawer: element("map-drawer"), banner: element("map-banner") };
-  const current: MapView = { project: state.project, state, doc, positions, sizes, scrub: past, timeline, diff: shown, zoneOf: of, open, inside, exact: new Set(needs.exact), slots };
+  const current: MapView = { week: null, project: state.project, state, doc, positions, sizes, scrub: past, timeline, diff: shown, zoneOf: of, open, inside, exact: new Set(needs.exact), slots };
 
   const nodes = drawnNodes(current, links);
   const next = showsNow(current) ? nextToRead(doc.parts, state) : undefined;
@@ -1595,6 +1612,7 @@ function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub
   grab(current, nodes, links);
   pan(current, nodes);
   drawHooks.forEach((hook) => hook(current));
+  drawLiveWeek(current);
   if (kept && onBadge) keepBadgeFocus(nodes.get(kept));
   syncSide(slots);
 }
@@ -1878,6 +1896,7 @@ function draw() {
   waitingForCanvas = null;
   const build = draftFor(loaded);
   const unverifiedSave = !!build && build !== "asking" && (build.save?.state === "saving" || build.save?.state === "failed");
+  element("map-week").hidden = true;
   drawHead(unverifiedSave ? null : loaded);
   element("map-legend").hidden = unverifiedSave || loaded?.status !== "loaded";
   const body = element("map-body");
@@ -1933,7 +1952,10 @@ export function startMap(given: MapDeps) {
   );
   // Never on a timer: the focus and a merge.
   window.addEventListener("focus", () => {
-    if (mapShown() && project !== null && !projectGone(project)) load(project, true).catch(failure("map"));
+    if (mapShown() && project !== null && !projectGone(project)) {
+      refreshWeek();
+      load(project, true).catch(failure("map"));
+    }
   });
   listen<string>("map-landed", (landed) => {
     if (!mapShown() || landed !== project) return;

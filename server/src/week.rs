@@ -3,7 +3,8 @@
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 use studio_core::KeptTurnFiles;
 use studio_workbench::run;
@@ -30,6 +31,7 @@ pub struct PartActivity {
 #[derive(Clone, Debug, Serialize)]
 pub struct Commit {
     pub sha: String,
+    pub url: Option<String>,
     pub subject: String,
     /// The committer date in Unix seconds.
     pub at: u64,
@@ -52,84 +54,153 @@ const WEEK_SECONDS: u64 = 7 * 24 * 60 * 60;
 // Claude Code: plotkeeper commit 968f60c4b2c7eea93e31bcb0a8a3a56f44504874.
 const AGENT_EMAILS: &[&str] = &["noreply@anthropic.com"];
 
-/// Reads the default ref's week and places it on the supplied skeleton, draft or live map.
-/// `turns` are recorded turn files. `now_ms` is Unix time in milliseconds.
-pub fn activity(
-    repo: &Path,
-    map_text: &str,
-    turns: &[KeptTurnFiles],
-    now_ms: u64,
-) -> Result<Week, String> {
-    let map = system_map::parse_lenient(map_text)?;
-    let project = studio_workbench::main_checkout(repo)?;
-    let project = studio_core::paths::read(&project, false);
-    let repo = Path::new(project.as_ref());
-    let mut week = Week {
-        parts: map
-            .part_dependents()
-            .map(|(id, dependents)| {
-                (
-                    id.to_owned(),
-                    PartActivity {
-                        dependents,
-                        ..PartActivity::default()
-                    },
-                )
-            })
-            .collect(),
-        session_parts_changed: session_parts(&map, &project, turns, now_ms),
-        ..Week::default()
-    };
-    let changes = git_week(repo, now_ms / 1000)?;
-    let paths = changes
-        .iter()
-        .flat_map(|(_, files)| files.keys().cloned())
-        .collect::<Vec<_>>();
-    let owned = system_map::touched_for_map(&map, &paths).parts;
-    let owners: BTreeMap<_, _> = owned
-        .iter()
-        .flat_map(|part| {
-            part.files
-                .iter()
-                .map(|path| (path.as_str(), part.id.as_str()))
-        })
-        .collect();
-    let excluded = excluded_by_attributes(repo, owners.keys().copied())?;
-    for (entry, files) in changes {
-        let mut by_part: BTreeMap<_, (u64, Vec<String>)> = BTreeMap::new();
-        for (path, lines) in files {
-            if let Some(part) = owners.get(path.as_str())
-                && !excluded.contains(&path)
-            {
-                let (total, paths) = by_part.entry(*part).or_default();
-                *total += lines;
-                paths.push(path);
-            }
-        }
-        if !by_part.is_empty() && entry.co_wrote == Some(true) {
-            week.commits_co_written += 1;
-        }
-        for (id, (lines, files)) in by_part {
-            let part = week.parts.get_mut(id).expect("placement found a map part");
-            part.lines += lines;
-            part.commits.push(Commit {
-                lines,
-                files,
-                ..entry.clone()
-            });
+type Changes = Vec<(Commit, FileLines)>;
+
+struct History {
+    head: String,
+    read_at: u64,
+    expires: u64,
+    changes: Arc<Changes>,
+}
+
+type ProjectHistory = Arc<Mutex<Option<History>>>;
+
+/// Cache the expensive first-parent walk and per-commit stats independently of
+/// placement. Scan edits and new draft text can reuse them. Concurrent reads
+/// wait only for their own project, never holding the studio lock.
+pub(crate) struct Cache {
+    kept: PathBuf,
+    projects: Mutex<BTreeMap<PathBuf, ProjectHistory>>,
+}
+
+impl Cache {
+    pub(crate) fn new(log: &Path) -> Self {
+        Self {
+            kept: crate::read_loop::kept_file(log),
+            projects: Mutex::default(),
         }
     }
-    week.areas_changed = week.parts.values().filter(|part| part.lines > 0).count();
-    week.start = week
-        .parts
-        .iter()
-        .max_by_key(|(id, part)| (part.lines, part.dependents, std::cmp::Reverse(*id)))
-        .map(|(id, part)| StartingPart {
-            part: id.clone(),
-            lines: part.lines,
-            dependents: part.dependents,
-        });
-    Ok(week)
+
+    pub(crate) fn map_week(&self, project: String, map: String) -> Result<Week, String> {
+        let turns = crate::read_loop::read_kept(&self.kept);
+        self.activity(
+            Path::new(&project),
+            &map,
+            &turns,
+            studio_workbench::clock::now_ms(),
+        )
+    }
+
+    fn changes(&self, repo: &Path, now: u64) -> Result<Arc<Changes>, String> {
+        let Some((reference, _)) = default_ref(repo) else {
+            return Ok(Arc::default());
+        };
+        let project = self
+            .projects
+            .lock()
+            .unwrap()
+            .entry(repo.to_owned())
+            .or_default()
+            .clone();
+        let mut cached = project.lock().unwrap();
+        let head = git(repo, &["rev-parse", "--verify", &reference])?;
+        if let Some(history) = &*cached
+            && history.head == head
+            && (history.read_at..history.expires).contains(&now)
+        {
+            return Ok(history.changes.clone());
+        }
+        let history = git_week(repo, head, now)?;
+        let changes = history.changes.clone();
+        *cached = Some(history);
+        drop(cached);
+        Ok(changes)
+    }
+
+    /// Reads the default ref's week and places it on the supplied skeleton, draft or live map.
+    /// `turns` are recorded turn files. `now_ms` is Unix time in milliseconds.
+    fn activity(
+        &self,
+        repo: &Path,
+        map_text: &str,
+        turns: &[KeptTurnFiles],
+        now_ms: u64,
+    ) -> Result<Week, String> {
+        let map = system_map::parse_lenient(map_text)?;
+        let project = studio_workbench::main_checkout(repo)?;
+        let project = studio_core::paths::read(&project, false);
+        let repo = Path::new(project.as_ref());
+        let mut week = Week {
+            parts: map
+                .part_dependents()
+                .map(|(id, dependents)| {
+                    (
+                        id.to_owned(),
+                        PartActivity {
+                            dependents,
+                            ..PartActivity::default()
+                        },
+                    )
+                })
+                .collect(),
+            session_parts_changed: session_parts(&map, &project, turns, now_ms),
+            ..Week::default()
+        };
+        let changes = self.changes(repo, now_ms / 1000)?;
+        let origin = git(repo, &["remote", "get-url", "origin"]).ok();
+        let paths = changes
+            .iter()
+            .flat_map(|(_, files)| files.keys().cloned())
+            .collect::<Vec<_>>();
+        let owned = system_map::touched_for_map(&map, &paths).parts;
+        let owners: BTreeMap<_, _> = owned
+            .iter()
+            .flat_map(|part| {
+                part.files
+                    .iter()
+                    .map(|path| (path.as_str(), part.id.as_str()))
+            })
+            .collect();
+        let excluded = excluded_by_attributes(repo, owners.keys().copied())?;
+        for (entry, files) in changes.iter() {
+            let mut by_part: BTreeMap<_, (u64, Vec<String>)> = BTreeMap::new();
+            for (path, lines) in files {
+                if let Some(part) = owners.get(path.as_str())
+                    && !excluded.contains(path)
+                {
+                    let (total, paths) = by_part.entry(*part).or_default();
+                    *total += lines;
+                    paths.push(path.clone());
+                }
+            }
+            if !by_part.is_empty() && entry.co_wrote == Some(true) {
+                week.commits_co_written += 1;
+            }
+            for (id, (lines, files)) in by_part {
+                let part = week.parts.get_mut(id).expect("placement found a map part");
+                part.lines += lines;
+                part.commits.push(Commit {
+                    lines,
+                    files,
+                    url: origin
+                        .as_ref()
+                        .and_then(|url| crate::history::github_commit_url(url, &entry.sha)),
+                    ..entry.clone()
+                });
+            }
+        }
+        week.areas_changed = week.parts.values().filter(|part| part.lines > 0).count();
+        week.start = week
+            .parts
+            .iter()
+            .max_by_key(|(id, part)| (part.lines, part.dependents, std::cmp::Reverse(*id)))
+            .map(|(id, part)| StartingPart {
+                part: id.clone(),
+                lines: part.lines,
+                dependents: part.dependents,
+            });
+        Ok(week)
+    }
 }
 
 fn session_parts(
@@ -153,10 +224,8 @@ fn session_parts(
 
 type FileLines = BTreeMap<String, u64>;
 
-fn git_week(repo: &Path, now: u64) -> Result<Vec<(Commit, FileLines)>, String> {
-    let Some((reference, _)) = default_ref(repo) else {
-        return Ok(Vec::new());
-    };
+fn git_week(repo: &Path, head: String, now: u64) -> Result<History, String> {
+    let mut expires = u64::MAX;
     // Cut by committer time in Rust, including when dates are out of order.
     // Git reads a small numeric --since (such as 0) as a relative date.
     let log = git(
@@ -167,7 +236,7 @@ fn git_week(repo: &Path, now: u64) -> Result<Vec<(Commit, FileLines)>, String> {
             "--first-parent",
             "--no-show-signature",
             "--format=%H%x00%ct%x00%s%x00%(trailers:key=Co-Authored-By,valueonly,separator=%x1f)",
-            &reference,
+            &head,
             "--",
         ],
     )?;
@@ -176,13 +245,18 @@ fn git_week(repo: &Path, now: u64) -> Result<Vec<(Commit, FileLines)>, String> {
     let fields: Vec<_> = log.split_terminator('\0').collect();
     for &[sha, at, subject, trailers] in fields.as_chunks::<4>().0 {
         let Ok(at) = at.parse::<u64>() else { continue };
-        if !(since..=now).contains(&at) {
+        if at > now {
+            expires = expires.min(at);
+            continue;
+        }
+        if at < since {
             continue;
         }
         let files = changed_lines(repo, sha)?;
         if files.is_empty() {
             continue;
         }
+        expires = expires.min(at + WEEK_SECONDS + 1);
         let co_wrote = trailers
             .split('\x1f')
             .any(|value| {
@@ -200,6 +274,7 @@ fn git_week(repo: &Path, now: u64) -> Result<Vec<(Commit, FileLines)>, String> {
         week.push((
             Commit {
                 sha: sha.to_owned(),
+                url: None,
                 subject: subject.to_owned(),
                 at,
                 pr: merge_number(subject),
@@ -210,7 +285,12 @@ fn git_week(repo: &Path, now: u64) -> Result<Vec<(Commit, FileLines)>, String> {
             files,
         ));
     }
-    Ok(week)
+    Ok(History {
+        head,
+        read_at: now,
+        expires,
+        changes: Arc::new(week),
+    })
 }
 
 fn changed_lines(repo: &Path, sha: &str) -> Result<FileLines, String> {
@@ -505,6 +585,7 @@ mod tests {
             turn("/another/project", CUT + 1, &["store/code.rs"]),
         ];
 
+        let cache = Cache::new(repo);
         for (case, now, areas, co_written, sessions, start_lines, api, store) in [
             (
                 "week",
@@ -528,7 +609,7 @@ mod tests {
                 vec![&plain, &squash, &old],
             ),
         ] {
-            let week = activity(repo, &map, &turns, now * 1000).unwrap();
+            let week = cache.activity(repo, &map, &turns, now * 1000).unwrap();
             assert_eq!(
                 (
                     week.areas_changed,

@@ -58,6 +58,7 @@ export const base = {
   stop_facts: { active_days: 0, merged_prs: 0, engaged_days: 0, scrubs: 0, proofs: 0, knows: 0, dismissed: [], briefs_offered: 0, briefs_opened: 0, chapters_done: 0, counts: {}, began: null, stale_since: null },
   stop_dismiss: null,
   map_proof: [],
+  map_week: { parts: {}, areas_changed: 0, commits_co_written: 0, session_parts_changed: 0, start: null },
   map_scan: {
     choices: { placed: {}, own: [] },
     map: scanFile,

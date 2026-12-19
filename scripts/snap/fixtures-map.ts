@@ -1,6 +1,6 @@
 // The Map view: its states, fog and marks, the camera, broken laws, the scrubbed history, the base and its projects.
 
-import type { Ci, MapDraft, MapDraftState, MapReviewItem, MapRewrite, MapScan, MapState, RuledOutNote, Session } from "../../ui/types.ts";
+import type { Ci, MapDraft, MapDraftState, MapReviewItem, MapRewrite, MapScan, MapState, MapWeek, RuledOutNote, Session } from "../../ui/types.ts";
 import { base, type Fixture } from "./base.ts";
 import { planWaiting } from "./rail-fixtures.ts";
 import { at, briefOf, busyPlace, busySessions, confirmFirst, mapBrief, mapFile, mapOpened, mapScanOf, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, subagent, withSaved } from "./fixtures-shared.ts";
@@ -2417,7 +2417,61 @@ export const mapScanBecomesUnreadable = (): Fixture =>
 
 const checkedBuild = draftOf(["app", "cli", "lib"], { groups: [group(["app", "cli", "lib"], "done")], ready: true });
 const savedBuild = { ...checkedBuild, save: { state: "saved", exclude_failed: false } } satisfies MapDraft;
-const savedCheckout = mapState({ from: "checkout", source: savedBuild.map, personal: true });
+export const savedCheckout = mapState({ from: "checkout", source: savedBuild.map, personal: true });
+
+const weekCommit = {
+  sha: "adc1162", subject: "Keep a backup (#42)", at: 1797624000, lines: 8, pr: 42,
+  files: ["src/lib/records/on-disk/keep-a-backup-before-writing.ts"], co_wrote: true, url: "https://github.com/example/app/commit/adc1162",
+} as const;
+export const week: MapWeek = {
+  parts: {
+    lib: { lines: 12, dependents: 2, commits: [
+      { ...weekCommit, files: [...weekCommit.files] },
+      { ...weekCommit, sha: "dea7041", subject: "Read records (#42)", lines: 4, files: ["src/lib/read.ts"], url: "https://github.com/example/app/commit/dea7041", co_wrote: null },
+    ] },
+    app: { lines: 2, dependents: 0, commits: [{ ...weekCommit, lines: 2, files: ["src/app/main.ts"] }] },
+    cli: { lines: 0, dependents: 0, commits: [] },
+  },
+  areas_changed: 2, commits_co_written: 1, session_parts_changed: 0,
+  start: { part: "lib", lines: 12, dependents: 2 },
+};
+
+export const mapWeekScan = (building: boolean): Fixture =>
+  mapOpened(`
+    ${draftHarness}
+    const marks = () => [...document.querySelectorAll(".plate.foot-faint")].map(node => node.dataset.id).sort().join();
+    if (marks() !== "app,lib" || !document.querySelector(".map-scan")?.textContent.includes("Your project changed in 2 areas this week")) log("snap:fail missing week or wrong brackets " + marks());
+    if (${building}) {
+      await land(${JSON.stringify(draftOf(["app"], { groups: [group(["app"], "done"), group(["lib", "cli"], "writing")] }))});
+      openCard("lib");
+      await wait(100);
+      if (!card("lib")?.textContent.includes("This week") || !card("lib")?.textContent.includes("Keep a backup (#42)")) log("snap:fail missing week during writing");
+      if (marks() !== "app,lib" || sentOf("map_week").length) log("snap:fail landing words lost or re-read the week");
+    }
+    log("week ok");`, {
+    map_state: mapState({ status: "none", source: null, from: null }), map_week: week,
+    map_draft: building ? draftOf([], { groups: [group(["app"], "writing"), group(["lib", "cli"], "waiting")] }) : null,
+    snapDone: "week ok",
+  });
+
+export const mapWeekLive = (mode: "sessions" | "git" | "quiet"): Fixture => {
+  const quiet = mode === "quiet";
+  const summary = mode === "sessions" ? "Your agents changed 3 parts this week"
+    : quiet ? "No areas changed this week" : "2 areas changed this week, 1 by commits your agents co-wrote";
+  return mapOpened(`
+    const head = document.querySelector(".map-head .week-line");
+    const start = head?.querySelector("button");
+    if (!head?.textContent.startsWith("${summary}") || start?.textContent !== "Start with Store: ${quiet ? "" : "most of this week's changes, and "}2 parts depend on it") log("snap:fail week head says " + head?.textContent);
+    if (document.querySelectorAll(".plate.foot-faint").length !== ${quiet ? 0 : 2}) log("snap:fail live brackets");
+    start?.click();
+    if (!document.querySelector(".sheet[data-part=lib]")) log("snap:fail start did not open Store");
+    document.querySelector(".sheet-close")?.click();
+    log("week live ok");`, {
+    map_state: savedCheckout, map_week: quiet ? { ...base.map_week, start: { part: "lib", lines: 0, dependents: 2 } }
+      : { ...week, session_parts_changed: mode === "sessions" ? 3 : 0 },
+    snapDone: "week live ok", motion: "reduce",
+  });
+};
 
 export const mapPersonal = (): Fixture =>
   mapOpened(`

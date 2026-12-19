@@ -48,8 +48,10 @@ const placed = { "core/x.rs": ["core"], "core/y.rs": ["core"], "ui/w.ts": ["wind
 test("a footprint is firm on the now turns' parts and faint on the other parts within the cut", () => {
   const w1done = worker("w1", { status: "completed" });
   const edit = (tool, detail) => ({ tool, detail });
-  /** @type {{ name: string, s: import("../../dist/types.js").Session, want: { firm: string[], faint: string[] } }[]} */
+  /** @type {{ name: string, s: import("../../dist/types.js").Session | null, want: { firm: string[], faint: string[] } }[]} */
   const cases = [
+    { name: "with no spotlight, the week alone is faint", s: null, want: { firm: [], faint: ["hook", "window"] } },
+    { name: "a spotlit session replaces the week, even with no footprint", s: session("a", "ended", { turns: [] }), want: { firm: [], faint: [] } },
     { name: "the latest turn firm, the rest within the cut faint, a finished Worker's files included", want: { firm: ["core", "window"], faint: ["server"] },
       s: session("a", "your_turn", { agents: [w1done], turns: [
         turn(["old/gone.rs"], 8 * day), turn(["server/s.rs", "core/y.rs"], 3 * day), turn(["core/x.rs", ["ui/w.ts", "w1"], "docs/a.md", "stray.txt"]),
@@ -72,7 +74,9 @@ test("a footprint is firm on the now turns' parts and faint on the other parts w
     { name: "a quiet subagent's turn is faint", want: { firm: ["server"], faint: ["core"] },
       s: session("a", "your_turn", { agents: [worker("w1", { turn: 0, last_event_at: now - 3 * hour })], turns: [turn([["core/x.rs", "w1"]], day), turn(["server/s.rs"])] }) },
   ];
-  assert.deepEqual(cases.map(({ name, s }) => [name, footprint(s, placed, now)]), cases.map(({ name, want }) => [name, want]));
+  for (const { name, s, want } of cases) {
+    assert.deepEqual(footprint(s, placed, now, ["hook", "window"]), want, name);
+  }
 });
 
 test("Running and Needs you sessions are marked, and Your turn or Idle ones while unseen; Ended and other projects' never", () => {

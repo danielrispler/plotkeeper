@@ -525,6 +525,18 @@ export type UserMap = {
   open?: string[];
   inside?: Record<string, Record<string, [number, number]>>;
 };
+export type WeekCommit = {
+  sha: string; subject: string; at: number; lines: number; files: string[];
+  pr: number | null; co_wrote: true | null; url: string | null;
+};
+export type MapWeek = {
+  parts: Record<string, { lines: number; commits: WeekCommit[]; dependents: number }>;
+  areas_changed: number;
+  commits_co_written: number;
+  session_parts_changed: number;
+  start: { part: string; lines: number; dependents: number } | null;
+};
+
 export type MapState = {
   project: string;
   // "not-git": the project's folder is in no git repository, so there is no map to read or draft.
@@ -1186,6 +1198,7 @@ export interface Commands {
   };
   map_proof: { args: Project & { law: string }; reply: Proof[] };
   map_state: { args: Project & { fetch: boolean }; reply: MapState };
+  map_week: { args: Project & { map: string }; reply: MapWeek };
   map_scan: { args: Project; reply: MapScan };
   map_scan_save: { args: Project & { choices: ScanChoices }; reply: void };
   map_scan_edit: { args: Project & { map: string; edit: ScanEdit }; reply: MapScan };

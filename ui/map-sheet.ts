@@ -14,8 +14,8 @@
 // The sheet's left edge resizes it (#445), and a click on the empty map closes it and its drawer (`map.ts`'s `pan`).
 
 import { logStop } from "./stop-rules.js";
-import { age, closeButton, cut, element, failure, hint, invoke, keyed, messageOf, pageStore, pressable, prose, statusLine, text, unseenWords } from "./dom.js";
-import { currentMap, lawMark, nameIn, onDraw, onMapLanded, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, sheetLawRow, showsNow, syncSide, type MapView } from "./map.js";
+import { age, closeButton, cut, element, failure, hint, invoke, keyed, messageOf, pageStore, patch, pressable, prose, statusLine, text, unseenWords } from "./dom.js";
+import { currentMap, lawMark, nameIn, onDraw, onWeek, onMapLanded, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, sheetLawRow, showsNow, syncSide, type MapView } from "./map.js";
 import { partLawDraft } from "./law-draft.js";
 import { zoneSheetCard } from "./map-zone-sheet.js";
 import { openUpdateEstimate } from "./map-update.js";
@@ -28,13 +28,14 @@ import { sheetLinkItem, sheetPending, statusWords } from "./ratify.js";
 import { currentPlacement } from "./map-agents.js";
 import { sessionHere } from "./map-live.js";
 import { studio } from "./state.js";
-import type { Session } from "./types.js";
+import type { MapWeek, Session } from "./types.js";
 import { enterRefresher, refresherNode, staleWhy } from "./map-stale.js";
 import { changesLine, fogActions, fogChanges, olderLine } from "./map-catch-up.js";
 import { type Fold, fold, openAsKept, partDetails, partFolds } from "./map-sheet-folds.js";
 import { fillRuled } from "./map-ruled-out.js";
+import { weekList } from "./map-week.js";
 import { pathLink } from "./editor-link.js";
-import { ciDrawer, ciWord, effectiveTier, flagLine, type FoldKey, foldOrder, fogSource, type PanelContent, type Part, own, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetOf, talksTo, type Tier, type Zone } from "./map-model.js";
+import { counted, ciDrawer, ciWord, effectiveTier, flagLine, type FoldKey, foldOrder, fogSource, type PanelContent, type Part, own, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetOf, talksTo, type Tier, type Zone } from "./map-model.js";
 import { openCatchUpOf } from "./map-brief.js";
 import { lawAction, lawActionNodes, patchActs } from "./patch-review.js";
 import { explainedChoice, explainedLinks, explanationsOn, explainToggle, onExplanations, SHEET } from "./explanations.js";
@@ -382,6 +383,7 @@ function sheetFolds(view: MapView, part: Part, sheet: Sheet, explain: boolean) {
   const here = text("div", "", "sheet-here");
   const extra = text("div", "", "sheet-extra");
   const make: Record<FoldKey, () => Fold> = {
+    week: () => fold(partFolds, "week", "", explain, [text("div", "", "week-commits")]),
     laws: () => fold(partFolds, "laws", glances.laws, explain, lawsBody(view, part.id, sheet, unratified)),
     talks: () => fold(partFolds, "talks", glances.talks, explain, talks.length ? [listOf("sheet-links", talks)] : [statusLine("empty", "No link at this part")]),
     here: () => fold(partFolds, "here", "", explain, [here]),
@@ -390,6 +392,8 @@ function sheetFolds(view: MapView, part: Part, sheet: Sheet, explain: boolean) {
     history: () => fold(partFolds, "history", "", explain, [extra]),
   };
   const drawn = new Map(foldOrder(sheet.holds.length > 0).map((key) => [key, make[key]()]));
+  const week = drawn.get("week");
+  if (week) fillWeek(week.node, view, part.id);
   const herefold = drawn.get("here");
   if (herefold) fillHere(herefold.node, part.id, !view.scrub, explain);
   const ruled = drawn.get("ruled");
@@ -777,6 +781,36 @@ export function heldList(project: string, holds: Sheet["holds"]): HTMLElement {
   return list;
 }
 
+function fillWeek(node: HTMLElement, view: MapView, part: string) {
+  const activity = own(view.week?.parts, part);
+  node.hidden = !activity?.commits.length;
+  if (!activity?.commits.length) return;
+  const value = node.querySelector(".sheet-fold-value");
+  if (value) value.textContent = counted(activity.commits.length, "commit", "commits");
+  const slot = node.querySelector(".week-commits");
+  if (slot) patch(slot, [weekList(view.project, activity.commits)]);
+}
+
+function weekHead(view: MapView, week: MapWeek) {
+  const line = element("map-week");
+  const { session_parts_changed: sessions, areas_changed: areas, commits_co_written: coWritten, start } = week;
+  line.hidden = !start && !sessions && !areas;
+  if (line.hidden) return;
+  const summary = sessions ? `Your agents changed ${counted(sessions, "part", "parts")} this week`
+    : areas ? `${counted(areas, "area", "areas")} changed this week${coWritten ? `, ${coWritten} by commits your agents co-wrote` : ""}`
+    : "No areas changed this week";
+  const part = view.doc.parts.find(({ id }) => id === start?.part);
+  const nodes: Node[] = [document.createTextNode(summary)];
+  if (start && part) {
+    const why = start.lines ? "most of this week's changes, and " : "";
+    const depends = counted(start.dependents, "part depends", "parts depend");
+    const label = `Start with ${part.name}: ${why}${depends} on it`;
+    const button = pressable(text("button", label, "link"), null, () => showPart(part));
+    nodes.push(document.createTextNode(". "), keyed(hint(button, `Open ${part.name}’s sheet`), part.id));
+  }
+  patch(line, nodes);
+}
+
 /** Hooks the sheet into the map's plate clicks and draws, the explanations switch and Esc's `sheet` layer, with what `given` holds. */
 export function startMapSheet(given: SheetDeps) {
   deps = given;
@@ -797,6 +831,11 @@ export function startMapSheet(given: SheetDeps) {
     drawSheet(view);
   });
   onDraw(drawSheet);
+  onWeek((view, week) => {
+    weekHead(view, week);
+    const node = view.slots.sheet.querySelector<HTMLElement>(".sheet-fold-week");
+    if (node && open) fillWeek(node, view, open.part);
+  });
   onMapLanded((project) => {
     if (lawDraft?.project === project) void lawDraft.refresh();
   });
