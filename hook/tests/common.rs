@@ -30,6 +30,14 @@ pub(crate) fn scratch(label: &str) -> PathBuf {
     home
 }
 
+/// `cmd` with a trees budget a loaded machine cannot run out of: these tests check what the trees
+/// hold; the budget has its own tests below. Under parallel builds two roots' trees took over the
+/// real 1.2 s.
+pub(crate) fn untimed(mut cmd: Command) -> Command {
+    cmd.env("PLOTKEEPER_HOOK_TREES_BUDGET_MS", "30000");
+    cmd
+}
+
 /// `plotkeeper-hook` with `home` as its `HOME`, no `XDG_DATA_HOME` (so on Linux its data folder is under `home` too)
 /// and none of the variables its terminal is read from (`studio_hook::TERMINAL_VARS`), so a test run inside a terminal
 /// records none unless it sets them; not yet started.

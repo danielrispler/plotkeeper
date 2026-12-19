@@ -1,6 +1,6 @@
 //! Each hook entry names its agent, and the hook stores the name on the line (#355; #320,
 //! Harnesses, "Each hook entry names its agent").
-use crate::common::{feed, hook, scratch};
+use crate::common::{feed, hook, scratch, untimed};
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Stdio};
 
@@ -90,7 +90,7 @@ fn a_cursor_payload_is_dropped_by_the_claude_entry_and_recorded_once_by_cursors(
     let home = scratch("agents-cursor-twice");
     let mut stderrs = Vec::new();
     for agent in ["claude", "cursor"] {
-        let mut cmd = hook(&home);
+        let mut cmd = untimed(hook(&home));
         cmd.args(["--agent", agent])
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
@@ -128,7 +128,7 @@ fn a_copilot_payload_is_dropped_by_the_claude_entry_and_recorded_once_by_copilot
         &["--agent", "claude"][..],
         &["--agent", "copilot", "--event", "userPromptSubmitted"],
     ] {
-        let mut cmd = hook(&home);
+        let mut cmd = untimed(hook(&home));
         cmd.args(args).stdout(Stdio::null()).stderr(Stdio::piped());
         let out = feed(cmd, &payload).wait_with_output().unwrap();
         assert!(out.status.success());
