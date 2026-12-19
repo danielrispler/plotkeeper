@@ -777,6 +777,7 @@ dependencies = [
  "libc",
  "serde_json",
  "tempfile",
+ "tiny_http",
  "windows-sys 0.61.2",
 ]
 
