@@ -57,6 +57,24 @@ pub struct PartPaths {
 }
 
 impl Map {
+    /// Every part and the distinct other parts with a link to it.
+    pub fn part_dependents(&self) -> impl Iterator<Item = (&str, usize)> {
+        let ids: BTreeSet<_> = self.parts.iter().map(|part| part.id.as_str()).collect();
+        let mut incoming = std::collections::BTreeMap::<_, BTreeSet<_>>::new();
+        for link in &self.links {
+            if link.from != link.to && ids.contains(link.from.as_str()) {
+                incoming
+                    .entry(link.to.as_str())
+                    .or_default()
+                    .insert(link.from.as_str());
+            }
+        }
+        self.parts.iter().map(move |part| {
+            let id = part.id.as_str();
+            (id, incoming.get(id).map_or(0, BTreeSet::len))
+        })
+    }
+
     /// The rules a check of this part saw. A later part wins an overlap in map order.
     pub fn part_paths(&self, id: &str) -> Option<PartPaths> {
         let index = self.parts.iter().position(|part| part.id == id)?;

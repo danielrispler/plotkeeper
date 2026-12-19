@@ -326,7 +326,7 @@ pub fn merged_numbers_since(repo: &Path, since: u64) -> Vec<u64> {
 }
 
 /// The PR a squash (`... (#N)`) or merge (`Merge pull request #N ...`) subject lands.
-fn merge_number(subject: &str) -> Option<u64> {
+pub(crate) fn merge_number(subject: &str) -> Option<u64> {
     let digits = |n: &str| {
         (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
             .then(|| n.parse().ok())

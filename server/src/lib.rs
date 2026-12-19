@@ -76,6 +76,7 @@ pub mod stop_rules;
 pub(crate) mod story_bar;
 pub mod switchboard;
 pub mod web;
+pub mod week;
 
 pub use learning::*;
 pub use read_loop::{Follower, Notice, ServerEffects, follow, tell, uptime};
