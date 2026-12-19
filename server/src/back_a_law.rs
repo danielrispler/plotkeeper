@@ -939,8 +939,9 @@ fn run_prompt(map: &serde_json::Value, on: &str, head: &str, first: [String; 2])
     )
 }
 
-/// Clones `repo` at `commit` into the empty folder `work`, with no remote: Daniel's repository is only read.
-fn clone(repo: &Path, commit: &str, work: &Path) -> Result<(), String> {
+/// Clones `repo` at `commit` into the empty folder `work`, with no remote: Daniel's repository is only read. A link is checked out
+/// as a plain file holding its target, so the clone holds no link outward, and no line ending is converted (#1290).
+pub(crate) fn clone(repo: &Path, commit: &str, work: &Path) -> Result<(), String> {
     let git = |dir: &Path, args: &[&str]| -> Result<(), String> {
         run_until(run::git(dir).args(args), HOST_GIT_LIMIT)
             .map(drop)
@@ -949,18 +950,34 @@ fn clone(repo: &Path, commit: &str, work: &Path) -> Result<(), String> {
     let (Some(from), Some(into)) = (repo.to_str(), work.to_str()) else {
         return Err("the path is not text".into());
     };
+    // Without `canonicalize`'s `\\?\`, which git reads as `host:path` and so as a remote.
+    let from = studio_core::paths::read(from, cfg!(windows));
     git(
         repo,
         &[
             "clone",
             "-q",
+            // Written into the clone's config, so its checkout below obeys it.
+            "--config",
+            "core.symlinks=false",
+            "--config",
+            "core.autocrlf=false",
             "--local",
             "--no-hardlinks",
             "--no-checkout",
-            from,
+            &from,
             into,
         ],
     )?;
+    // The committed bytes: `info/attributes` outranks every `.gitattributes`, so no line-ending or encoding conversion or `ident`
+    // rewrites a file. A filter driver the host's own config defines (git-lfs's) still runs, as it did before; one the commit
+    // names and no config defines does nothing.
+    let attributes = work.join(".git/info/attributes");
+    attributes
+        .parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| fs::write(&attributes, "* -text -ident -working-tree-encoding\n"))
+        .map_err(|e| format!("the clone's attributes: {e}"))?;
     git(work, &["checkout", "-q", "--detach", commit])?;
     git(work, &["remote", "remove", "origin"])
 }

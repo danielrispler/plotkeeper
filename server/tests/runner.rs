@@ -380,6 +380,15 @@ fn only_the_read_only_kinds_use_the_5_minute_cache() {
         let args = &command.args;
         let env = |name: &str| command.env.get(name).map(String::as_str);
         assert_eq!(env("FORCE_PROMPT_CACHING_5M"), forced, "{role}");
+        // Every kind but Back a law, whose clone has its own `.git`: git never reads the copy as a bare repository (#1290).
+        let copy = (kind != Kind::BackLaw).then_some(());
+        for (name, value) in [
+            ("GIT_CONFIG_COUNT", "1"),
+            ("GIT_CONFIG_KEY_0", "safe.bareRepository"),
+            ("GIT_CONFIG_VALUE_0", "explicit"),
+        ] {
+            assert_eq!(env(name), copy.map(|()| value), "{role}: {name}");
+        }
         assert_eq!(
             env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"),
             facts.then_some("1"),

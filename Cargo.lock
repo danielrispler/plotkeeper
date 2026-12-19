@@ -739,6 +739,7 @@ version = "0.10.0"
 dependencies = [
  "ctrlc",
  "getrandom 0.4.3",
+ "icu_normalizer",
  "jsonc-parser",
  "libc",
  "log",

@@ -1233,7 +1233,7 @@ impl MapReviews {
         )
         .map_err(|e| format!("git fetch {pull}: {e}"))?;
         let folder = runner.new_folder()?;
-        crate::micro_worlds::archive(repo, head, &folder)?;
+        crate::run_copy::fill(repo, crate::run_copy::Files::At(head), &folder)?;
         runner
             .submit(Request {
                 kind: Kind::MapReview,
