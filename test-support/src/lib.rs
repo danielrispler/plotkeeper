@@ -1,9 +1,10 @@
 //! What the crates' tests share: `git` run away from the developer's own configuration, the
 //! temporary repositories the tests start from, and [`LauncherGuard`], which stops the
-//! `plotkeeper-run` launchers a test leaves running, and [`fake`], a fake program for tests that need
-//! one.
+//! `plotkeeper-run` launchers a test leaves running, [`fake`], a fake program for tests that need
+//! one, and [`mock_api`], a stand-in model API that drives a real `claude`.
 
 pub mod fake;
+pub mod mock_api;
 pub use fake::{Behaviour, Call, Helper, calls, fake, helper_pid, running};
 
 #[cfg(unix)]
