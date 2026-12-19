@@ -287,5 +287,8 @@ fn native_windows_selects_its_platform_and_the_launcher_refuses_without_argument
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
-    assert_eq!(String::from_utf8(output.stderr).unwrap().trim_end(), LINE);
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap().trim_end(),
+        "usage: plotkeeper-run <run's folder>"
+    );
 }

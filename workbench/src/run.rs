@@ -277,7 +277,7 @@ struct Tree(std::process::Child);
 /// A started command together with whatever it starts, to be killed as one: on Unix its process group, on Windows its
 /// Job Object. Waiting is on the command alone, so a helper it leaves behind after a clean exit keeps running.
 #[cfg(windows)]
-struct Tree(Box<dyn process_wrap::std::ChildWrapper>);
+struct Tree(Box<dyn process_wrap::std::ChildWrapper>, bool);
 
 #[cfg(unix)]
 impl Tree {
@@ -316,11 +316,40 @@ impl Tree {
     /// Starts `command` in a Job Object of its own, which whatever it starts joins too. The job is not killed when
     /// its handle closes, so a helper left behind after a clean exit keeps running, as on Unix.
     fn start(command: &mut Command) -> io::Result<Tree> {
-        use process_wrap::std::{CommandWrap, JobObject};
+        Tree::spawn(command, false)
+    }
+
+    /// [`Tree::start`], with a job that is killed once no process holds it: when this process ends, or the tree is dropped.
+    fn start_killed_with_caller(command: &mut Command) -> io::Result<Tree> {
+        Tree::spawn(command, true)
+    }
+
+    fn spawn(command: &mut Command, kill_on_close: bool) -> io::Result<Tree> {
+        use process_wrap::std::{CommandWrap, JobObject, KillOnDrop};
         let mut wrap = CommandWrap::from(std::mem::replace(command, Command::new("")));
-        let started = wrap.wrap(JobObject).spawn();
+        wrap.wrap(JobObject);
+        if kill_on_close {
+            wrap.wrap(KillOnDrop);
+        }
+        let started = wrap.spawn();
         *command = wrap.into_command();
-        started.map(Tree)
+        started.map(|child| Tree(child, kill_on_close))
+    }
+
+    /// The command's own process: the job's wrapper holds it, and `KillOnDrop`'s wraps that.
+    fn leader(&mut self) -> &mut dyn process_wrap::std::ChildWrapper {
+        let job = if self.1 {
+            self.0.inner_mut()
+        } else {
+            &mut *self.0
+        };
+        job.inner_mut()
+    }
+
+    /// Waits until every process of the job has exited, after a [`Tree::kill`].
+    fn empty(&mut self) {
+        // The job's wrapper waits for the whole job; a killed job's wait cannot fail in a way to act on.
+        self.0.wait().ok();
     }
 
     fn take_stdio(&mut self) -> (Option<ChildStdin>, Option<ChildStdout>, Option<ChildStderr>) {
@@ -333,12 +362,12 @@ impl Tree {
 
     /// The command's own exit: the wrapper's `try_wait` would wait for the whole job.
     fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-        self.0.inner_mut().try_wait()
+        self.leader().try_wait()
     }
 
     /// The command's own exit: the wrapper's `wait` would wait for the whole job.
     fn wait(&mut self) -> io::Result<ExitStatus> {
-        self.0.inner_mut().wait()
+        self.leader().wait()
     }
 
     /// Terminates the Job Object: the command and whatever it started.
@@ -360,22 +389,39 @@ pub fn run_logged(
     run_logged_telling(command, deadline, given_up, &|_| {})
 }
 
-/// [`run_logged`], telling `spawned` the child's process id, which is also its process group's, right after it starts and
-/// before it is waited on: for a caller that writes it down, so the group can be killed when the caller itself is killed.
-///
-/// On Windows it starts nothing and returns [`RunError::Start`]: its only callers, the background runs' launcher and
-/// the micro-world checks, are refused there (#936, "Refusals").
+/// [`run_logged`], telling `spawned` the child's process id right after it starts and before it is waited on. On Windows
+/// the child runs in a Job Object that is killed when this process ends, however it ends, so nothing a run started
+/// outlives the caller; past the deadline, at a give-up or at the child's exit, the job is killed and emptied before this
+/// returns.
 #[cfg(windows)]
 pub fn run_logged_telling(
-    _command: &mut Command,
-    _deadline: Duration,
-    _given_up: &dyn Fn() -> bool,
-    _spawned: &dyn Fn(u32),
+    command: &mut Command,
+    deadline: Duration,
+    given_up: &dyn Fn() -> bool,
+    spawned: &dyn Fn(u32),
 ) -> Result<ExitStatus, RunError> {
-    Err(RunError::Start(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "logged runs are unsupported on Windows",
-    )))
+    let end = Instant::now() + deadline;
+    let mut child =
+        Tree::start_killed_with_caller(command.stdin(Stdio::null())).map_err(RunError::Start)?;
+    spawned(child.0.id());
+    let mut nap = Duration::from_millis(1);
+    loop {
+        let exited = match child.try_wait() {
+            Ok(exited) => exited,
+            Err(error) => {
+                child.kill();
+                child.empty();
+                return Err(RunError::Start(error));
+            }
+        };
+        if exited.is_some() || Instant::now() >= end || given_up() {
+            child.kill();
+            child.empty();
+            return exited.ok_or(RunError::TimedOut(deadline));
+        }
+        thread::sleep(nap);
+        nap = (nap * 2).min(Duration::from_millis(5));
+    }
 }
 
 /// [`run_logged`], telling `spawned` the child's process id, which is also its process group's, right after it starts and
