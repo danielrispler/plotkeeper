@@ -2,7 +2,7 @@
 // how an ended run ended, and one indicator while a login or limit failure pauses every queue. A run is a headless agent the server starts
 // on Daniel's click (`server/src/runner.rs`), never a session; no module starts one yet. A run that failed, or finished with tool calls
 // denied, offers its prompt to copy into his own agent, as an overturn does (`ratify.ts`). A run on a Claude Code the sandbox gate has not
-// passed on shows that warning under its note in every state (#774).
+// passed on shows that warning under its note in every state (#774); one it failed never makes a row, as the server refuses the run (#1291).
 
 import { confirmed, drawWithStatus, failure, hint, invoke, pressable, promptBox, sayAction, text, type Confirm } from "./dom.js";
 import { currentMap, onDraw, reloadMap, showsNow, syncSide, type MapView } from "./map.js";
