@@ -17,6 +17,10 @@ $Cap = 'OpenSSH.Server~~~~0.0.1.0'
 $LabRule = 'plotkeeper-lab-sshd'
 $Features = 'Microsoft-Windows-Subsystem-Linux', 'VirtualMachinePlatform'
 $changed = 0
+# Loading these modules under -WhatIf would print a line per alias they define.
+$wi = $WhatIfPreference; $WhatIfPreference = $false
+Import-Module Dism, NetSecurity, CimCmdlets -ErrorAction SilentlyContinue
+$WhatIfPreference = $wi
 
 if ($PublicKey -notmatch '^ssh-ed25519 [A-Za-z0-9+/=]+( [^\r\n]*)?$') { throw 'PublicKey must be one ssh-ed25519 public key line.' }
 
@@ -46,7 +50,7 @@ function Get-LabState {
 }
 
 function Step($what, [scriptblock]$do) {
-    if ($PSCmdlet.ShouldProcess($what)) { & $do }
+    if ($PSCmdlet.ShouldProcess($what, 'lab')) { & $do }
     $script:changed++
 }
 

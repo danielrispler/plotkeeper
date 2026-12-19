@@ -17,6 +17,10 @@ $Cap = 'OpenSSH.Server~~~~0.0.1.0'
 $LabRule = 'plotkeeper-lab-sshd'
 $Features = 'Microsoft-Windows-Subsystem-Linux', 'VirtualMachinePlatform'
 $changed = 0
+# Loading these modules under -WhatIf would print a line per alias they define.
+$wi = $WhatIfPreference; $WhatIfPreference = $false
+Import-Module Dism, NetSecurity, CimCmdlets -ErrorAction SilentlyContinue
+$WhatIfPreference = $wi
 if (-not (Test-Path $Before)) { throw "$Before is missing: nothing to reverse." }
 $b = Get-Content $Before -Raw | ConvertFrom-Json
 
@@ -46,7 +50,7 @@ function Get-LabState {
 }
 
 function Step($what, [scriptblock]$do) {
-    if ($PSCmdlet.ShouldProcess($what)) { & $do }
+    if ($PSCmdlet.ShouldProcess($what, 'lab')) { & $do }
     $script:changed++
 }
 
@@ -65,7 +69,7 @@ if (@($b.localUsers) -notcontains 'pklab' -and $now.localUsers -contains 'pklab'
 # WSL features that were off before.
 $off = @($Features | Where-Object { [string]$b.wslFeatures.$_ -ne 'Enabled' -and $now.wslFeatures[$_] -eq 'Enabled' })
 if ($off) {
-    Step "disable $($off -join ', ')" { foreach ($f in $off) { Disable-WindowsOptionalFeature -Online -FeatureName $f -NoRestart | Out-Null }; $script:restart = $true }
+    Step "remove the WSL package (wsl --uninstall) and disable $($off -join ', ')" { if (Get-Command wsl.exe -ErrorAction SilentlyContinue) { & wsl.exe --uninstall }; foreach ($f in $off) { Disable-WindowsOptionalFeature -Online -FeatureName $f -NoRestart | Out-Null }; $script:restart = $true }
 }
 
 # AC sleep back to what it was.

@@ -29,7 +29,7 @@ First, `C:\ProgramData\plotkeeper-lab\before.json`: the OpenSSH Server capabilit
 - `wsl --install --no-distribution` when WSL or VirtualMachinePlatform is off.
 - Sleep on AC set to never.
 
-Cleanup undoes only the differences from `before.json`: it never removes a user, capability, firewall rule or distro that was there before. Removing `pklab` deletes its profile, and with it any distro the trials installed in that profile. It writes `after.json`, prints any difference, and removes `C:\ProgramData\plotkeeper-lab` last, and only when nothing differs (a WSL feature that waits for a restart does show as a difference: restart, run cleanup again). Not undone: the WSL app package `wsl --install` may have fetched.
+Cleanup undoes only the differences from `before.json`: it never removes a user, capability, firewall rule or distro that was there before. Removing `pklab` deletes its profile, and with it any distro the trials installed in that profile. It writes `after.json`, prints any difference, and removes `C:\ProgramData\plotkeeper-lab` last, and only when nothing differs (a WSL feature that waits for a restart does show as a difference: restart, run cleanup again). When WSL was off before, cleanup also runs `wsl --uninstall` and disables the two WSL features, and asks for a restart; when WSL was already there it touches none of it.
 
 ## What the orchestrator does over SSH
 
