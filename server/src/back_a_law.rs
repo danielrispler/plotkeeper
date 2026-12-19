@@ -940,7 +940,7 @@ fn run_prompt(map: &serde_json::Value, on: &str, head: &str, first: [String; 2])
 }
 
 /// Clones `repo` at `commit` into the empty folder `work`, with no remote: Daniel's repository is only read. A link is checked out
-/// as a plain file holding its target, so the clone holds no link outward, and every file is checked out as committed (#1290).
+/// as a plain file holding its target, so the clone holds no link outward, and no line ending is converted (#1290).
 pub(crate) fn clone(repo: &Path, commit: &str, work: &Path) -> Result<(), String> {
     let git = |dir: &Path, args: &[&str]| -> Result<(), String> {
         run_until(run::git(dir).args(args), HOST_GIT_LIMIT)
@@ -969,18 +969,14 @@ pub(crate) fn clone(repo: &Path, commit: &str, work: &Path) -> Result<(), String
             into,
         ],
     )?;
-    // The committed bytes: `info/attributes` outranks every `.gitattributes`, so no line-ending conversion, `ident` or filter
-    // driver (git-lfs's or one the commit names) rewrites a file or runs on the checkout.
+    // The committed bytes: `info/attributes` outranks every `.gitattributes`, so no line-ending or encoding conversion or `ident`
+    // rewrites a file. A filter driver the host's own config defines (git-lfs's) still runs, as it did before; one the commit
+    // names and no config defines does nothing.
     let attributes = work.join(".git/info/attributes");
     attributes
         .parent()
         .map_or(Ok(()), fs::create_dir_all)
-        .and_then(|()| {
-            fs::write(
-                &attributes,
-                "* -text -ident -filter -working-tree-encoding\n",
-            )
-        })
+        .and_then(|()| fs::write(&attributes, "* -text -ident -working-tree-encoding\n"))
         .map_err(|e| format!("the clone's attributes: {e}"))?;
     git(work, &["checkout", "-q", "--detach", commit])?;
     git(work, &["remote", "remove", "origin"])
