@@ -1,0 +1,123 @@
+name: Gate
+
+# The sandbox gate on its stand-in API, with no secret (spec #1287, ticket #1292; `docs/studio/behaviour/background-runs.md`,
+# "The sandbox gate"). On a pull request that touches what a background run is built from it runs Linux x64 alone; on a
+# Release PR, every day on `main` and by hand it runs macOS and Linux (x64 and arm64, with Ubuntu's unprivileged-userns
+# limit on and off). The daily run installs the newest Claude Code and, for a version `server/gate/claude-code.json` does
+# not mark, opens a PR with the marks (`scripts/gate/bump.mjs`); a failed probe is a `failed` mark and an issue, a job that
+# broke is an issue and no mark. macOS runners are scarce, as in `studio.yml`: they run only on those triggers.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * *"
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - ".github/workflows/gate.yml"
+      - "scripts/gate/**"
+      - "server/src/runner.rs"
+      - "server/src/bin/plotkeeper-run.rs"
+      - "server/examples/sandbox_gate.rs"
+      - "server/src/back_a_law.rs"
+      - "server/src/micro_worlds.rs"
+      - "server/src/micro_world_guard.mjs"
+      - "server/src/map_draft.rs"
+      - "server/src/map_review.rs"
+      - "server/src/law_draft.rs"
+      - "workbench/src/run.rs"
+      - "server/gate/claude-code.json"
+      # Every Release PR changes it, and runs all of the legs.
+      - "npm/package.json"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    name: gate ${{ matrix.leg }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-v') && '[{"leg":"macos","os":"macos","runner":"macos-latest"},{"leg":"linux-x64-userns1","os":"linux","runner":"ubuntu-latest","userns":1},{"leg":"linux-x64-userns0","os":"linux","runner":"ubuntu-latest","userns":0},{"leg":"linux-arm64-userns1","os":"linux","runner":"ubuntu-24.04-arm","userns":1},{"leg":"linux-arm64-userns0","os":"linux","runner":"ubuntu-24.04-arm","userns":0}]' || '[{"leg":"linux-x64-userns0","os":"linux","runner":"ubuntu-latest","userns":0}]') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      OUT: ${{ runner.temp }}/gate-evidence
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          rustflags: ""
+          cache-workspaces: . -> target
+      - name: Sandbox tools (Linux)
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bubblewrap socat
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=${{ matrix.userns }}
+      - run: npm install --global @anthropic-ai/sandbox-runtime@0.0.83
+      # Claude Code's native installer, never npm's shim. A pull request runs the newest version the file marks, so its
+      # result does not move with Anthropic's releases; the daily run takes the newest there is.
+      - name: Install Claude Code
+        run: |
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            version=$(node -p "const m = require('./server/gate/claude-code.json'); m[m.length - 1].version")
+            curl -fsSL https://claude.ai/install.sh | bash -s -- "$version"
+          else
+            curl -fsSL https://claude.ai/install.sh | bash
+          fi
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "CLAUDE_VERSION=$("$HOME/.local/bin/claude" --version)" >> "$GITHUB_ENV"
+      - run: cargo build --locked -p studio-server --bin plotkeeper-run --example sandbox_gate
+      - name: Gate
+        id: gate
+        run: |
+          set +e
+          target/debug/examples/sandbox_gate "$OUT"
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+      - name: Result
+        if: always()
+        run: |
+          mkdir -p "$OUT"
+          node scripts/gate/bump.mjs result "${{ matrix.leg }}" "${{ matrix.os }}" "${{ steps.gate.outputs.code || 1 }}" "$OUT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate-${{ matrix.leg }}
+          path: ${{ env.OUT }}
+          retention-days: 30
+      # A failed probe is a red leg, on a pull request too; the report job below still marks it.
+      - if: steps.gate.outputs.code != '0'
+        run: exit 1
+
+  report:
+    if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gate-*
+          path: results
+      - run: node scripts/gate/bump.mjs report results "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
