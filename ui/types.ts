@@ -871,6 +871,7 @@ export type SavedProject = { path: string; gone: boolean; temporary: boolean };
  * scan's placement rule puts each folder of loose files and tests, with why (#1092, "Placement").
  */
 export type MapScan = {
+  fallback?: boolean;
   map: string;
   files: Record<string, number>;
   read_languages: string[];

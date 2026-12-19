@@ -127,6 +127,9 @@ impl Limits {
     }
 }
 
+/// Beside work/, never supplied by the repository. Empty records fallback, absent means no group.
+pub(crate) const GROUP_FACTS: &str = "group-facts.txt";
+
 /// A run to start. `folder` is the working folder [`Runner::new_folder`] gave, filled by the caller (a clone, or left
 /// empty for the agent's output). `prompt` holds only text plotkeeper wrote or Daniel confirmed, never an issue's, a PR's
 /// or a comment's; it is also what the fallback copies, so it stands alone.
@@ -409,6 +412,22 @@ pub fn claude_command(program: &Path, plan: &Plan) -> HarnessCommand {
     }
     args.extend(["--settings".into(), sandbox_settings(plan.data).to_string()]);
     args.extend(["--output-format".into(), "json".into()]);
+    // Only plotkeeper writes beside work/. Nothing in the repository can supply this option.
+    let facts = plan
+        .folder
+        .parent()
+        .map(|dir| dir.join(GROUP_FACTS))
+        .filter(|file| {
+            matches!(plan.kind, Kind::FirstMap | Kind::LawDraft)
+                && file.metadata().is_ok_and(|m| m.len() > 0)
+        });
+    if let Some(file) = &facts {
+        args.extend([
+            "--append-system-prompt-file".into(),
+            file.to_string_lossy().into_owned(),
+            "--exclude-dynamic-system-prompt-sections".into(),
+        ]);
+    }
     // NUL bytes, which no argument can hold, are dropped.
     args.extend(["-p".into(), plan.prompt.replace('\0', "")]);
     let tmp = private_tmp(plan.folder);
@@ -419,6 +438,13 @@ pub fn claude_command(program: &Path, plan: &Plan) -> HarnessCommand {
             tmp.to_string_lossy().into_owned(),
         ),
     ]);
+    if facts.is_some() {
+        // Keep Claude Code's built-in paragraph before the facts stable across processes (#1243).
+        env.insert(
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".into(),
+            "1".into(),
+        );
+    }
     // Cheaper to write than the default 1-hour cache, but it lapses when two requests are over 5 minutes apart: these kinds
     // only read and their recorded runs end sooner than that (#1197).
     if matches!(plan.kind, Kind::MapReview | Kind::FirstMap | Kind::LawDraft) {
@@ -610,6 +636,11 @@ struct Line {
     model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     subject: Option<String>,
+    // Diagnostic fields only. As in the previous build, accounting never depends on their shape.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    fallback: Option<bool>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    fingerprint: Option<crate::run_fingerprint::RunFingerprint>,
 }
 
 fn recorded_runs(data: &Path) -> Vec<Line> {
@@ -2054,7 +2085,23 @@ impl Runner {
         of: Option<&Outcome>,
         duration_ms: u64,
     ) {
+        let dir = self.dir(&stored.id);
+        let size = fs::metadata(dir.join(GROUP_FACTS)).ok().map(|m| m.len());
+        let fingerprint =
+            (matches!(stored.kind, Kind::FirstMap | Kind::LawDraft) && !stored.update).then(|| {
+                let result = read_json(&dir.join(STDOUT)).unwrap_or_default();
+                let tokens = size.filter(|&n| n > 0).map(|n| (433 * n).div_ceil(1000));
+                let cli = std::env::var_os("CLAUDE_CONFIG_DIR")
+                    .map(PathBuf::from)
+                    .or_else(|| std::env::home_dir().map(|home| home.join(".claude")));
+                match cli {
+                    Some(cli) => crate::run_fingerprint::from_cli_projects(&result, &cli, tokens),
+                    None => crate::run_fingerprint::parse(&result, None, tokens),
+                }
+            });
         let line = serde_json::to_string(&Line {
+            fingerprint,
+            fallback: size.map(|n| n == 0),
             at: millis() / 1000,
             id: stored.id.clone(),
             kind: stored.kind,

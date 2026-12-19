@@ -13,6 +13,8 @@ pub struct MapScan {
     pub map: String,
     /// The tracked files each part owns, by part id.
     pub files: BTreeMap<String, usize>,
+    /// At least one group needs the slower reading runs.
+    pub fallback: bool,
     /// The languages of the code that a reader reads, so the links cover them.
     pub read_languages: Vec<String>,
     /// The languages of the code that no reader reads yet.
@@ -735,8 +737,9 @@ pub(crate) fn import_links(report: &system_map::Report, map: &Value) -> Value {
 /// The scan screen of the skeleton `map`: it gets the edges `check_text` computes on it as `import` links, one per pair of parts in the
 /// edge's direction, with no reason, as Accept writes them (#753, "The map written"); its loose files, ticks and splits are its own.
 fn screen_of(root: &Path, mut map: Value, found: system_map::Scan, files: Vec<String>) -> MapScan {
-    let report = system_map::check_text(root, files.clone(), &map.to_string());
+    let mut report = system_map::check_text(root, files.clone(), &map.to_string());
     map["links"] = import_links(&report, &map);
+    report.links = serde_json::from_value(map["links"].clone()).expect("computed import links");
     let loose = |tests: bool| -> Vec<String> {
         let free = |file: &&String| {
             system_map::is_test(file) == tests
@@ -763,12 +766,17 @@ fn screen_of(root: &Path, mut map: Value, found: system_map::Scan, files: Vec<St
         &[loose_files.as_slice(), &loose_tests].concat(),
         &ignore_candidates,
     );
+    let sizes = report
+        .parts
+        .iter()
+        .map(|part| (part.id.clone(), part.files.len()))
+        .collect();
+    let fallback = crate::map_draft::groups_by_size(&map, &sizes)
+        .iter()
+        .any(|group| system_map::facts::would_fallback(root, &report, group));
     MapScan {
-        files: report
-            .parts
-            .into_iter()
-            .map(|part| (part.id, part.files.len()))
-            .collect(),
+        fallback,
+        files: sizes,
         read_languages: found.read_languages,
         unread_languages: found.unread_languages,
         run_unavailable: None,
@@ -844,12 +852,23 @@ mod tests {
                 found
             });
             let answer = serde_json::to_value(scan).unwrap();
-            assert_eq!(answer["estimate"]["text"], "$0.35–$1.21 API price");
+            assert_eq!(answer["estimate"]["text"], "$0.15–$0.47 API price");
+            assert_eq!(answer["fallback"], false);
             assert_eq!(
                 answer.get("run_unavailable"),
                 Some(&serde_json::json!(reason))
             );
         }
+        write(
+            dir.path(),
+            "src/app/main.ts",
+            &format!(
+                "import {{ b }} from \"../lib/b\";\n// {}",
+                "0".repeat(240_000)
+            ),
+        );
+        let scan = scan_of(dir.path()).unwrap();
+        assert_eq!(serde_json::to_value(scan).unwrap()["fallback"], true);
     }
 
     /// The skeleton's zones as (id, name, the ids of the parts naming it), and the zones the edit dissolved as (name, parts left).

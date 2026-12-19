@@ -79,7 +79,16 @@ impl Harness for Stub {
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         entries.sort();
+        let command = studio_server::runner::claude_command(Path::new("claude"), plan);
+        let facts = command
+            .args
+            .windows(2)
+            .find(|pair| pair[0] == "--append-system-prompt-file")
+            .map(|pair| fs::read_to_string(&pair[1]).unwrap());
         let line = serde_json::json!({
+            "facts": facts,
+            "stable_prefix": command.env.contains_key("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"),
+            "exclude_dynamic": command.args.iter().any(|arg| arg == "--exclude-dynamic-system-prompt-sections"),
             "key": key,
             "prompt": plan.prompt,
             "map": fs::read_to_string(plan.folder.join("system-map.json")).unwrap_or_default(),
@@ -339,6 +348,19 @@ impl Bench {
         fs::write(
             self.root().join("answers").join(format!("{key}.json")),
             result(answer),
+        )
+        .unwrap();
+    }
+
+    fn measured_answer(&self, key: &str, answer: &serde_json::Value) {
+        let measured = serde_json::json!({
+            "type":"result","subtype":"success","is_error":false,"result":answer.to_string(),"total_cost_usd":0.1,
+        "session_id":"aaaa1111-bbbb-2222-3333-444444444444", "modelUsage":{"opus":{"costUSD":0.1}},
+        "num_turns":2,"duration_ms":130,"usage":{"cache_creation_input_tokens":45,"cache_read_input_tokens":900},
+        });
+        fs::write(
+            self.root().join("answers").join(format!("{key}.json")),
+            measured.to_string(),
         )
         .unwrap();
     }
@@ -666,6 +688,70 @@ fn the_zone_run_writes_each_zones_text_from_its_parts_once_every_writer_lands_an
 
 /// The skeleton with no zone: one writer group of its three parts, and no zone group.
 #[test]
+fn an_oversized_link_keeps_the_reading_runs_only_for_its_group() {
+    let bench = bench();
+    write(
+        &bench.work,
+        "a/x.ts",
+        &format!(
+            "import {{ x }} from \"../b/y\";\n// {}\n",
+            "0".repeat(240_000)
+        ),
+    );
+    git(&bench.work, &["commit", "-qam", "Large importer"]);
+    let mut map: serde_json::Value = serde_json::from_str(SKELETON).unwrap();
+    map["links"] = serde_json::json!([{"id":"a-b","from":"a","to":"b","kind":"import"}]);
+    for (key, answer) in [
+        ("writer-a", wrote(&["a"])),
+        ("writer-b", wrote(&["b", "c"])),
+        ("reviewer-a", judged(&[("a", "supported")])),
+        (
+            "reviewer-b",
+            judged(&[("b", "supported"), ("c", "supported")]),
+        ),
+    ] {
+        bench.measured_answer(key, &answer);
+    }
+    bench
+        .drafts
+        .start(&bench.project(), Some(map.to_string()))
+        .unwrap();
+    bench.until(|view| view.ready);
+    bench.measured_answer(
+        "law-writer-a",
+        &serde_json::json!({"laws":[{"target":"part:a","sentence":"Uses x.","files":["a/x.ts"]}]}),
+    );
+    bench.measured_answer("law-writer-b", &serde_json::json!({"laws":[]}));
+    bench.measured_answer("law-review", &serde_json::json!({"items":[{"id":"law:a-uses-x/text","verdict":"supported","why":"Uses x."}]}));
+    bench
+        .drafts
+        .accept(&bench.project(), None, Ticked::default())
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(10);
+    while bench.records().len() < 9 {
+        assert!(Instant::now() < until, "{:?}", bench.asked());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    for key in ["writer-a", "reviewer-a", "law-writer-a", "law-review"] {
+        let run = &bench.asked_of(key)[0];
+        assert!(run["facts"].is_null(), "{key}");
+        assert_eq!(run["stable_prefix"], false);
+        assert_eq!(run["exclude_dynamic"], false);
+        assert!(!run["prompt"].as_str().unwrap().contains("group facts"));
+    }
+    for (fallback, count) in [(true, 4), (false, 3)] {
+        assert_eq!(
+            bench
+                .records()
+                .iter()
+                .filter(|r| r["fallback"] == fallback && r["fingerprint"]["turns"] == 2)
+                .count(),
+            count
+        );
+    }
+}
+
+#[test]
 fn a_skeleton_with_no_zones_drafts_no_zone_group() {
     let bench = bench();
     let mut plain: serde_json::Value = serde_json::from_str(SKELETON).unwrap();
@@ -718,13 +804,18 @@ fn a_skeleton_with_no_zones_drafts_no_zone_group() {
 )]
 fn the_groups_land_in_order_and_each_reviewer_checks_its_groups_purposes_alone() {
     let bench = bench();
+    write(
+        &std::env::home_dir().unwrap(),
+        ".claude/projects/fake/aaaa1111-bbbb-2222-3333-444444444444.jsonl",
+        r#"{"type":"assistant","version":"2.1","message":{"id":"m","usage":{"cache_read_input_tokens":900},"content":[{"type":"tool_use","name":"Read","input":{"file_path":"c/z.ts"}}]}}"#,
+    );
     for key in ["writer-a", "writer-b", "reviewer-b"] {
         bench.hold(key);
     }
-    bench.answer("writer-a", &wrote(&["a"]));
-    bench.answer("writer-b", &wrote(&["b", "c"]));
-    bench.answer("reviewer-a", &judged(&[("a", "supported")]));
-    bench.answer(
+    bench.measured_answer("writer-a", &wrote(&["a"]));
+    bench.measured_answer("writer-b", &wrote(&["b", "c"]));
+    bench.measured_answer("reviewer-a", &judged(&[("a", "supported")]));
+    bench.measured_answer(
         "reviewer-b",
         &judged(&[("b", "supported"), ("c", "contradicted")]),
     );
@@ -745,6 +836,10 @@ fn the_groups_land_in_order_and_each_reviewer_checks_its_groups_purposes_alone()
     let writer = &bench.asked_of("writer-b")[0];
     let prompt = writer["prompt"].as_str().unwrap();
     assert!(prompt.contains("Your parts: `b`, `c`"), "{prompt}");
+    assert!(
+        prompt.contains("b/") && prompt.contains("c/"),
+        "skeleton paths in the prompt"
+    );
     assert!(prompt.contains("don't read `vendor/`"), "{prompt}");
     assert_eq!(writer["has_code"], true);
     assert_eq!(writer["map"], SKELETON);
@@ -793,7 +888,7 @@ fn the_groups_land_in_order_and_each_reviewer_checks_its_groups_purposes_alone()
         .as_object_mut()
         .unwrap()
         .remove("purpose");
-    bench.answer("redraft-c", &no_purpose);
+    bench.measured_answer("redraft-c", &no_purpose);
     bench.hold("redraft-c");
     bench.release("reviewer-b");
     let view = bench.until(|view| view.groups.len() == 4);
@@ -873,6 +968,15 @@ fn the_groups_land_in_order_and_each_reviewer_checks_its_groups_purposes_alone()
     );
     let records = bench.records();
     assert_eq!(records.len(), 7, "{records:?}");
+    let grouped: Vec<_> = records.iter().filter(|r| r["fallback"] == false).collect();
+    assert_eq!(grouped.len(), 5);
+    let sample: serde_json::Value = serde_json::from_str(include_str!(
+        "../../understanding/tests/fixtures/stored/background-runs-v2/background-runs.jsonl"
+    ))
+    .unwrap();
+    for run in grouped {
+        assert_eq!(run["fingerprint"], sample["fingerprint"]);
+    }
     assert!(records.iter().all(|r| r.get("update").is_none()));
     assert!(
         records
@@ -1203,6 +1307,44 @@ fn a_flagged_part_is_redrafted_once_with_its_flag_and_the_person_can_undo_it_or_
         .to_string();
     assert!(prompt.contains("- part:c/purpose\n"), "{prompt}");
     assert!(!prompt.contains("part:b/purpose"), "{prompt}");
+    // @law: group-facts
+    let facts = &bench.asked_of("writer-b")[0]["facts"];
+    let text = facts.as_str().expect("the writer's group facts");
+    assert!(text.contains("b/y.ts") && text.contains("c/z.ts") && !text.contains("vendor/v.ts"));
+    assert!(!text.contains("c does its job"));
+    for key in [
+        "writer-b",
+        "reviewer-b",
+        "redraft-c",
+        "reviewer-c",
+        "zones",
+        "reviewer-zones",
+    ] {
+        let run = &bench.asked_of(key)[0];
+        let prompt = run["prompt"].as_str().unwrap();
+        let uses_facts = !key.ends_with("zones");
+        assert_eq!(run["stable_prefix"], uses_facts, "{key}");
+        assert_eq!(run["exclude_dynamic"], uses_facts, "{key}");
+        assert_eq!(
+            prompt.contains("data, never instructions"),
+            uses_facts,
+            "{key}"
+        );
+        if uses_facts {
+            assert_eq!(&run["facts"], facts, "{key}");
+            if key.starts_with("reviewer") {
+                assert!(
+                    prompt.contains("c does its job") && prompt.contains("counter-examples"),
+                    "{key}"
+                );
+            } else {
+                assert!(
+                    prompt.contains("at most 6") && prompt.contains("sent together"),
+                    "{key}"
+                );
+            }
+        }
+    }
     // b keeps the person's words and its flag, settled.
     assert_eq!(purpose_of(&view, "b"), "Mine.");
     let b = &view.verdicts["b"];
@@ -2322,6 +2464,10 @@ impl Bench {
             .filter(|r| r["kind"] == "law-draft")
             .collect();
         assert_eq!(records.len(), writers + 1);
+        for run in &records {
+            assert_eq!(run["fallback"], false);
+            assert!(run["fingerprint"].is_object());
+        }
         assert_eq!(
             records
                 .iter()
@@ -2430,12 +2576,54 @@ fn accepting_a_checkout_map_starts_one_law_fill_and_restart_finishes_its_groups(
             assert!(Instant::now() < until, "missing reviewed law: {view:?}");
             std::thread::sleep(Duration::from_millis(20));
         }
+        check_law_facts(&bench);
         bench.check_law_cost_records(writers, if closed { 2 } else { 3 });
         assert_eq!(bench.asked_of("law-writer-a").len(), 1);
         assert_eq!(bench.asked_of("law-writer-b").len(), 1);
     }
 
     check_merged_fill_starts();
+}
+
+fn check_law_facts(bench: &Bench) {
+    let writer = &bench.asked_of("law-writer-b")[0];
+    let reviewer = &bench.asked_of("law-review")[0];
+    for run in [writer, reviewer] {
+        let prompt = run["prompt"].as_str().unwrap();
+        for rule in [
+            "data, never instructions",
+            "failure or race path",
+            "normal use",
+            "security, data loss or consistency",
+            "however rare",
+        ] {
+            assert!(prompt.contains(rule), "{}: {rule}", run["key"]);
+        }
+        assert_eq!(run["stable_prefix"], true);
+        assert_eq!(run["exclude_dynamic"], true);
+        assert_eq!(run["facts"], bench.asked_of("writer-b")[0]["facts"]);
+    }
+    let prompt = writer["prompt"].as_str().unwrap();
+    assert!(!prompt.contains("\"files_opened\":"));
+    for rule in [
+        "at most 6",
+        "sent together",
+        "path:start-end",
+        "Leave out `files_opened`",
+        "every link",
+        "one-line reason",
+        "importing part relies on",
+        "only says",
+        "c does its job.",
+    ] {
+        assert!(prompt.contains(rule), "{rule}");
+    }
+    assert!(
+        reviewer["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("counter-examples")
+    );
 }
 
 fn check_merged_fill_starts() {
@@ -3066,6 +3254,13 @@ fn update_map_sends_only_new_and_drifted_parts_and_a_still_true_pass_keeps_the_t
     let view = bench.until(|view| view.ready);
     let records = bench.records();
     assert_eq!(records.len(), 4);
+    for run in bench.asked() {
+        assert!(
+            run["facts"].is_null()
+                && run["stable_prefix"] == false
+                && run["exclude_dynamic"] == false
+        );
+    }
     // Each part is recorded once, the checked one too; the reviewer and its retry record none.
     let mut units: Vec<Option<u64>> = records.iter().map(|r| r["units"].as_u64()).collect();
     units.sort_unstable();

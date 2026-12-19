@@ -20,6 +20,26 @@ const GITHUB: &str = "https://github.com/someone/app.git";
 struct Answers(PathBuf);
 impl Harness for Answers {
     fn command(&self, plan: &Plan) -> Result<HarnessCommand, String> {
+        if plan.kind == studio_server::runner::Kind::MapReview {
+            assert!(plan.prompt.contains("law:app-writes-once/text"));
+            assert!(!plan.folder.join(".git").exists());
+            fs::write(self.0.join("pr-review"), plan.prompt).unwrap();
+            return Ok(HarnessCommand {
+                program: fake(
+                    &self.0,
+                    "review-pr",
+                    &Behaviour {
+                        stdout: json!({"result":json!({"items":[
+                        {"id":"law:app-writes-once/text","verdict":"supported","why":"One write."},
+                        {"id":"law:app-reads-twice/text","verdict":"supported","why":"Two reads."}
+                    ]}).to_string()})
+                        .to_string(),
+                        ..Default::default()
+                    },
+                ),
+                ..Default::default()
+            });
+        }
         let writer = plan.prompt.contains("Your parts:");
         let answer = if writer && self.0.join("more").is_file() {
             json!({"laws":[
@@ -993,6 +1013,52 @@ fn pickup_starts_a_merged_maps_fill_once_its_pending_file_is_gone() {
         if !pending_deleted {
             assert!(b.view()["fills"].as_array().unwrap().is_empty());
         }
+    }
+}
+
+// @law: law-pr-review
+#[test]
+fn the_law_pr_requests_only_its_own_review_when_automatic_briefs_are_off() {
+    for (auto, single_branch) in [(true, false), (false, false), (false, true)] {
+        let mut b = Bench::new();
+        b.pr_flow();
+        b.commit_map();
+        if single_branch {
+            git(
+                Path::new(&b.main),
+                &[
+                    "config",
+                    "remote.origin.fetch",
+                    "+refs/heads/main:refs/remotes/origin/main",
+                ],
+            );
+        }
+        let data = studio_hook::data_dir(&std::env::home_dir().unwrap());
+        fs::create_dir_all(&data).unwrap();
+        fs::write(
+            data.join("settings.json"),
+            json!({"prBriefs":{"auto":auto}}).to_string(),
+        )
+        .unwrap();
+        let hold = b.dir.path().join("hold-writer");
+        fs::write(&hold, "").unwrap();
+        b.drafts.start(&b.main, "app").unwrap();
+        let id = b.view()["fills"][0]["id"].as_str().unwrap().to_owned();
+        // The local bare origin exposes GitHub's pull ref as soon as the branch arrives.
+        git(
+            &b.dir.path().join("origin.git"),
+            &[
+                "symbolic-ref",
+                "refs/pull/7/head",
+                &format!("refs/heads/law-draft/{id}"),
+            ],
+        );
+        fs::remove_file(hold).unwrap();
+        let view = b.wait(|v| v["fills"][0]["state"] != "running");
+        assert_eq!(view["fills"][0]["number"], 7);
+        assert_eq!(b.dir.path().join("pr-review").exists(), !auto);
+        assert!(!b.dir.path().join("reviewer").exists());
+        assert!(!data.join("pr-briefs").exists());
     }
 }
 

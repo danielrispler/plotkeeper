@@ -335,16 +335,51 @@ fn the_submitted_runs_command_uses_the_setting_or_its_requested_model() {
 
 #[test]
 fn only_the_read_only_kinds_use_the_5_minute_cache() {
-    for (kind, forced) in [
-        (Kind::MapReview, Some("1")),
-        (Kind::FirstMap, Some("1")),
-        (Kind::LawDraft, Some("1")),
-        (Kind::BackLaw, None),
-        (Kind::MicroWorld, None),
+    for (role, kind, forced, facts) in [
+        ("PR review", Kind::MapReview, Some("1"), false),
+        ("map writer", Kind::FirstMap, Some("1"), true),
+        ("map reviewer", Kind::FirstMap, Some("1"), true),
+        ("redraft", Kind::FirstMap, Some("1"), true),
+        ("law writer", Kind::LawDraft, Some("1"), true),
+        ("law reviewer", Kind::LawDraft, Some("1"), true),
+        ("zone", Kind::FirstMap, Some("1"), false),
+        ("update", Kind::FirstMap, Some("1"), false),
+        ("back", Kind::BackLaw, None, false),
+        ("world", Kind::MicroWorld, None, false),
     ] {
-        let command = claude_command(Path::new("/bin/claude"), &plan(kind, &[]));
-        let set = command.env.get("FORCE_PROMPT_CACHING_5M");
-        assert_eq!(set.map(String::as_str), forced, "{kind:?}");
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("group-facts.txt");
+        if facts {
+            fs::write(&file, "repository text").unwrap();
+        }
+        let plan = Plan {
+            folder: &dir.path().join("work"),
+            prompt: role,
+            ..plan(kind, &[])
+        };
+        let command = claude_command(Path::new("/bin/claude"), &plan);
+        let args = &command.args;
+        let env = |name: &str| command.env.get(name).map(String::as_str);
+        assert_eq!(env("FORCE_PROMPT_CACHING_5M"), forced, "{role}");
+        assert_eq!(
+            env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"),
+            facts.then_some("1"),
+            "{role}"
+        );
+        for flag in [
+            "--append-system-prompt-file",
+            "--exclude-dynamic-system-prompt-sections",
+        ] {
+            assert_eq!(args.iter().any(|arg| arg == flag), facts, "{role}: {flag}");
+        }
+        if facts {
+            assert_eq!(Path::new(after(args, "--append-system-prompt-file")), file);
+        }
+        if forced.is_some() {
+            assert_eq!(after(args, "--tools"), "Read,Glob,Grep", "{role}");
+            assert_eq!(after(args, "--output-format"), "json");
+            assert_eq!(after(args, "-p"), role);
+        }
     }
 }
 
@@ -867,6 +902,11 @@ fn the_runs_total_is_the_last_7_days_of_every_project_old_lines_and_dismissed_ru
         )
     };
     let old = [
+        include_str!(
+            "../../understanding/tests/fixtures/stored/background-runs-v2/background-runs.jsonl"
+        )
+        .trim()
+        .to_owned(),
         line(now - 86_400, "/p/other", "done", "0.3"),
         line(now - 8 * 86_400, PROJECT, "done", "5.0"),
         line(now - 60, PROJECT, "cancelled", "null"),
@@ -880,6 +920,16 @@ fn the_runs_total_is_the_last_7_days_of_every_project_old_lines_and_dismissed_ru
     )
     .unwrap();
     let total = || bench.runner.runs(PROJECT).total.map(|total| total.text);
+    // Costs still read both generations of lines, including a new line beyond the week's total.
+    assert_eq!(
+        bench
+            .runner
+            .costs()
+            .spent(Kind::FirstMap, PROJECT, "writer")
+            .unwrap()
+            .text,
+        "$0.10 API price"
+    );
     // With no run listed, the total still says what the week spent.
     assert!(bench.runner.runs(PROJECT).runs.is_empty());
     assert_eq!(total().as_deref(), Some("$0.50 API price"));

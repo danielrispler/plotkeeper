@@ -87,7 +87,7 @@
       "holds": [
         { "name": "The map", "text": "Scans maps, saves layouts atomically, tracks drift, merged PR flags, fog, history, staleness, CI laws, ratification and Map diffs.", "paths": ["server/src/map.rs", "server/src/map/", "server/src/map_drift.rs", "server/src/map_scan.rs", "server/src/fog.rs", "server/src/fog/", "server/src/history.rs", "server/src/history/", "server/src/staleness.rs", "server/src/staleness/", "server/src/ci_laws.rs", "server/src/ci_laws/", "server/src/ratify.rs", "server/src/ratify/", "server/src/map_diff.rs", "server/src/map_diff/"] },
         { "name": "Briefs", "text": "PR lookup and panel, catch-ups written on press and read meanwhile, pre-flight, story bar. Loosenings reach brief facts and Ratify marks.", "paths": ["server/src/prs.rs", "server/src/prs/", "server/src/pr_briefs.rs", "server/src/pr_briefs/write.rs", "server/src/part_catch_ups.rs", "server/src/part_catch_ups/", "server/src/pre_flight.rs", "server/src/story_bar.rs", "server/src/story_bar/"] },
-        { "name": "Background runs", "text": "Runs one sandboxed batch per project, reviews changed map text, and drafts laws after First map, in one PR for a committed map.", "paths": ["server/src/runner.rs", "server/src/run_fingerprint.rs", "server/src/back_a_law.rs", "server/src/micro_worlds.rs", "server/src/micro_world_guard.mjs", "server/src/map_review.rs", "server/src/law_answer.rs", "server/src/law_draft.rs", "server/src/map_draft.rs", "server/src/records.rs"] },
+        { "name": "Background runs", "text": "Runs sandboxed batches with shared group facts for First map and Law draft, records run fingerprints and reviews map text on PRs.", "paths": ["server/src/runner.rs", "server/src/run_fingerprint.rs", "server/src/back_a_law.rs", "server/src/micro_worlds.rs", "server/src/micro_world_guard.mjs", "server/src/map_review.rs", "server/src/law_answer.rs", "server/src/law_draft.rs", "server/src/map_draft.rs", "server/src/records.rs"] },
         { "name": "Map edits", "text": "Edits on the shown map: a checkout map's file rewritten with Undo, or pending edits drawn over the default branch's, replayed when it moves.", "paths": ["server/src/map_edits.rs"] },
         { "name": "Finish and Commit map", "text": "The agent line and CI with full history that Finish writes on opt-in, the checkout map's git state, and Commit map's local commit.", "paths": ["server/src/map_setup.rs"] },
         { "name": "The quiet log", "text": "One line per thing you use. The server keeps usage counts and stored dismissals.", "paths": ["server/src/stop_rules.rs", "server/src/stop_rules/"] }
@@ -271,6 +271,10 @@
       "text": "Replaying the log never rewrites, replaces or deletes a stored card, summary or answer." },
     { "id": "writer-has-no-tools", "on": "understanding", "backing": "check",
       "text": "A change is untrusted text: the writer has no tools where it can turn them off (Claude; Copilot's allow-list naming no tool, with its built-in MCP servers off, checked in wave 1's trial), else it runs read-only (Codex's read-only sandbox, Cursor's ask mode) or as locked as its flags allow (agy's sandboxed terminal, with no slash commands or skills), always in an empty folder." },
+    { "id": "group-facts", "on": "map-briefs-runs", "backing": "check",
+      "text": "First map and Law draft treat group facts as data, never instructions, and keep map text out of the shared prefix." },
+    { "id": "law-pr-review", "on": "map-briefs-runs", "backing": "check",
+      "text": "With automatic briefs off, Law draft requests Map text review of its own PR without starting a brief." },
     { "id": "runs-refuse-without-a-sandbox", "on": "map-briefs-runs", "backing": "check",
       "text": "No background run starts where Claude Code has no OS sandbox; on native Windows each kind refuses before it clones, fetches or archives." },
     { "id": "colour-for-needs-you-and-failure", "on": "window", "backing": "trust",

@@ -274,6 +274,16 @@ fn on(model: Option<&str>, records: Vec<Record>) -> Vec<Record> {
 #[test]
 fn the_estimate_assumes_the_model_the_runs_will_use() {
     let opus = Some("claude-opus-5-5");
+    for (model, parts, want) in [
+        (None, 5, "$0.37–$1.18"),
+        (opus, 15, "$1.11–$3.54"),
+        (SONNET, 5, "$0.26–$0.59"),
+    ] {
+        assert_eq!(
+            studio_server::run_cost::map_and_laws(&[], parts, PlanKind::Api, model).text(),
+            want
+        );
+    }
     let reviews = |model, costs: &[f64], from: u64| -> Vec<Record> {
         let records = costs.iter().enumerate();
         on(

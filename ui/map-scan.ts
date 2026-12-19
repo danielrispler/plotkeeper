@@ -313,7 +313,7 @@ function drawCanvas(doc: Doc, scan: MapScan, acts: ScanActs): HTMLElement {
 
 // Draft the map, its time hint, and why it is muted when the run cannot start; it starts the drafting run (#762) with the skeleton
 // (#763), and says why when the server refused it.
-export function draftBlock(parts: number, why: string | null, acts: ScanActs, estimate?: Figure | null): HTMLElement {
+export function draftBlock(parts: number, why: string | null, acts: ScanActs, estimate?: Figure | null, fallback = false): HTMLElement {
   const block = text("div", "", "map-scan-draft");
   block.dataset.key = "scan draft";
   const button = pressable(text("button", "Draft the map and its laws", "btn primary"), null, () => {
@@ -322,7 +322,7 @@ export function draftBlock(parts: number, why: string | null, acts: ScanActs, es
   button.dataset.key = "scan draft button";
   availability(button, "Draft the map with Claude Code on your plan, then draft its laws after you accept the map", why);
   block.append(button);
-  if (why === null) block.append(text("p", `Recommended · ${draftTime(parts).toLowerCase()}`, "map-scan-time"));
+  if (why === null) block.append(text("p", `Recommended · ${draftTime(parts, fallback).replace(/^About/, "about")}`, "map-scan-time"));
   // What the run is estimated to cost, redrafts and reviewers included (#1056), under the time hint.
   const costs = estimateLine(estimate, "map-scan-time");
   if (why === null && costs) block.append(costs);
@@ -508,7 +508,7 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
   const adjust = opener(id("adjust"), "Adjust parts (optional)", "See where the loose files went, and what is left out; Draft the map and its laws needs none of it", "btn link map-scan-link");
   const links = text("div", "", "map-scan-links");
   links.dataset.key = "scan links";
-  const draft = draftBlock(count, scan.run_unavailable, acts, scan.estimate);
+  const draft = draftBlock(count, scan.run_unavailable, acts, scan.estimate, scan.fallback);
   if (scan.run_unavailable === null) {
     links.append(adjust, own);
     panel.append(draft, links);

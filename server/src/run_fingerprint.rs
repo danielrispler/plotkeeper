@@ -7,7 +7,7 @@ use std::{
     path::Path,
 };
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq, serde::Serialize)]
 pub struct RunFingerprint {
     pub model: Option<String>,
     pub turns: Option<u64>,
@@ -18,7 +18,7 @@ pub struct RunFingerprint {
     pub transcript: Option<TranscriptFingerprint>,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, serde::Serialize)]
 pub struct TranscriptFingerprint {
     pub cli_version: Option<String>,
     pub tool_calls: usize,

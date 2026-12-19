@@ -36,7 +36,24 @@ pub fn build(
     group: &[String],
     budget: usize,
 ) -> Result<GroupFacts, String> {
-    let report = check_map(root, Ok(tracked_files(root)?), None, map, &BTreeSet::new());
+    Ok(build_for_files(
+        root,
+        tracked_files(root)?,
+        map,
+        group,
+        budget,
+    ))
+}
+
+/// Build from an archive without git metadata, using the tracked paths at its commit.
+pub fn build_for_files(
+    root: &Path,
+    files: Vec<String>,
+    map: &Map,
+    group: &[String],
+    budget: usize,
+) -> GroupFacts {
+    let report = check_map(root, Ok(files), None, map, &BTreeSet::new());
     let limit = byte_limit(budget);
     let (mut coverage, files) = link_ends(root, &report, group, limit);
     let rest = remaining_files(root, &report.parts, group, &files);
@@ -57,18 +74,13 @@ pub fn build(
     }
 
     // Check the required evidence on its own, before packing the optional full files.
-    let required = remaining_outlines(&rest, &[]);
-    if ends_bytes
-        + required.iter().map(|f| f.text.len()).sum::<usize>()
-        + count_line(ends_full, ends_outlines + required.len()).len()
-        > limit
-    {
+    if required_bytes(ends_bytes, ends_full, ends_outlines, &rest) > limit {
         coverage.values_mut().for_each(Vec::clear);
-        return Ok(GroupFacts {
+        return GroupFacts {
             text: String::new(),
             coverage,
             fallback: true,
-        });
+        };
     }
     let text = loop {
         let outlines = remaining_outlines(&rest, &full);
@@ -87,11 +99,41 @@ pub fn build(
         }
         full_bytes -= full.pop().unwrap().snippet.text.len();
     };
-    Ok(GroupFacts {
+    GroupFacts {
         text,
         coverage,
         fallback: false,
-    })
+    }
+}
+
+/// The scan needs only the time hint. With room for the maximum outlines, skip
+/// reading and ranking every other file on each edit to the skeleton.
+pub fn would_fallback(root: &Path, report: &crate::Report, group: &[String]) -> bool {
+    let limit = byte_limit(DEFAULT_BUDGET);
+    let (coverage, files) = link_ends(root, report, group, limit);
+    let bytes =
+        links_section(&coverage).len() + files.values().map(|f| f.text.len()).sum::<usize>();
+    if bytes + MAX_OUTLINES + count_line(usize::MAX, usize::MAX).len() <= limit {
+        return false;
+    }
+    if bytes > limit {
+        return true;
+    }
+    let rest = remaining_files(root, &report.parts, group, &files);
+    let full = files.values().filter(|f| f.full).count();
+    required_bytes(bytes, full, files.len() - full, &rest) > limit
+}
+
+fn required_bytes(
+    bytes: usize,
+    full: usize,
+    outlines: usize,
+    rest: &[Vec<RemainingFile<'_>>],
+) -> usize {
+    let required = remaining_outlines(rest, &[]);
+    bytes
+        + required.iter().map(|f| f.text.len()).sum::<usize>()
+        + count_line(full, outlines + required.len()).len()
 }
 
 type Coverage = BTreeMap<String, Vec<FilePair>>;

@@ -227,18 +227,24 @@ pub fn estimate(
 }
 
 /// Draft the map pays for both the map and its whole-map Law draft.
-pub(crate) fn map_and_laws(
+pub fn map_and_laws(
     records: &[Record],
     parts: u32,
     plan: PlanKind,
     model: Option<&str>,
 ) -> Estimate {
-    let map = per_unit(records, Kind::FirstMap, Family::assumed(records, model));
-    let laws = per_unit(
-        records,
-        Kind::LawDraft,
-        Family::assumed(records, model.or_else(|| Kind::LawDraft.default_model())),
-    );
+    let map_family = Family::assumed(records, model);
+    let law_family = Family::assumed(records, model.or_else(|| Kind::LawDraft.default_model()));
+    let map = measured(records, Kind::FirstMap, map_family);
+    let laws = measured(records, Kind::LawDraft, law_family);
+    // #1243 measured the complete warm pipeline. Until both stages have a range, use
+    // observability-sdk and chery as its per-part bounds, without charging for laws twice.
+    if map_family == Family::Opus && law_family == Family::Opus && (map.is_none() || laws.is_none())
+    {
+        return times((0.37 / 5.0, 3.54 / 15.0), f64::from(parts), plan);
+    }
+    let map = map.unwrap_or_else(|| trial_range(Kind::FirstMap, map_family));
+    let laws = laws.unwrap_or_else(|| trial_range(Kind::LawDraft, law_family));
     times((map.0 + laws.0, map.1 + laws.1), f64::from(parts), plan)
 }
 
@@ -292,6 +298,10 @@ pub fn update_estimate(
 /// First map and Law draft count whole drafts per part, and other kinds count runs. Only runs of `family` count: a run that names
 /// no model counts for none.
 fn per_unit(records: &[Record], kind: Kind, family: Family) -> (f64, f64) {
+    measured(records, kind, family).unwrap_or_else(|| trial_range(kind, family))
+}
+
+fn measured(records: &[Record], kind: Kind, family: Family) -> Option<(f64, f64)> {
     let records = of_family(records, family);
     // (when, dollars per unit) of each run, or for First map of each draft.
     let per_unit = recent(if matches!(kind, Kind::FirstMap | Kind::LawDraft) {
@@ -303,10 +313,7 @@ fn per_unit(records: &[Record], kind: Kind, family: Family) -> (f64, f64) {
             .filter_map(|r| Some((r.at_ms, r.cost?)))
             .collect()
     });
-    if per_unit.len() < MIN_RECORDS {
-        return trial_range(kind, family);
-    }
-    (quantile(&per_unit, 1), quantile(&per_unit, 3))
+    (per_unit.len() >= MIN_RECORDS).then(|| (quantile(&per_unit, 1), quantile(&per_unit, 3)))
 }
 
 /// The records of `family`'s runs.
