@@ -123,7 +123,7 @@ fn a_real_qwen_session_is_recorded_with_its_prompt_file_project_and_process() {
         let line = line.unwrap_or_else(|| panic!("no {name} in the log: {out}"));
         assert_eq!(line["studio_agent"], "qwen", "{name}");
     }
-    one_agent_pid(&recorded, "qwen", started, &out);
+    one_agent_pid(&recorded, "qwen", &events, started, &out);
 
     let session = one_turn(&log, &repo, FILE);
     let prompts: Vec<_> = session.prompts.iter().map(|p| p.text.as_str()).collect();
