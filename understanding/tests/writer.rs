@@ -1250,7 +1250,7 @@ fn a_test_makes_one_call_and_gives_its_typed_outcome_without_a_notice() {
             None => dir.path().join("missing"),
         };
         let (writer, heard) = watched(&program, dir.path());
-        let writer = writer.with_agy(program, dir.path().into());
+        let writer = writer.with_codex(program, dir.path().into());
         let outcome = writer.test(kind, "haiku", "").map_err(|e| e.kind);
         assert_eq!(
             *heard.lock().unwrap(),
@@ -1277,36 +1277,34 @@ fn a_test_makes_one_call_and_gives_its_typed_outcome_without_a_notice() {
         outcome(claude, Some(Behaviour::default())),
         Err(FailureKind::Empty)
     );
-    let agy = WriterKind::Agy;
-    assert_eq!(
-        outcome(agy, Some(prints(r#"{"status":"SUCCESS","response":"ok"}"#))),
-        Ok(())
-    );
+    let codex = WriterKind::Codex;
+    let codex_ok = r#"{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}"#;
+    assert_eq!(outcome(codex, Some(prints(codex_ok))), Ok(()));
     assert_eq!(
         outcome(
-            agy,
-            Some(failed_call(r#"{"status":"ERROR","error":"please log in"}"#))
+            codex,
+            Some(failed_call(
+                r#"{"type":"turn.failed","error":{"message":"unexpected status 401 Unauthorized"}}"#
+            ))
         ),
         Err(FailureKind::NotLoggedIn)
     );
     // The Test runs the writer it names, not the one that writes now.
-    let agy_program = fake(
+    let codex_program = fake(
         dir.path(),
-        "agy-marked",
+        "codex-marked",
         &Behaviour {
             record: true,
-            ..prints(r#"{"status":"SUCCESS","response":"ok"}"#)
+            ..prints(codex_ok)
         },
     );
     let writer = ClaudeWriter::new(dir.path().join("missing"), dir.path().into())
-        .with_agy(agy_program.clone(), dir.path().into());
+        .with_codex(codex_program.clone(), dir.path().into());
     assert_eq!(
-        writer
-            .test(agy, "gemini-4-neon-low", "")
-            .map_err(|e| e.kind),
+        writer.test(codex, "gpt-6-luna", "").map_err(|e| e.kind),
         Ok(())
     );
-    assert_eq!(calls(&agy_program).len(), 1);
+    assert_eq!(calls(&codex_program).len(), 1);
 }
 
 #[test]

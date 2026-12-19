@@ -270,7 +270,7 @@
     { "id": "replay-never-rewrites", "on": "understanding", "backing": "check",
       "text": "Replaying the log never rewrites, replaces or deletes a stored card, summary or answer." },
     { "id": "writer-has-no-tools", "on": "understanding", "backing": "check",
-      "text": "A change is untrusted text: the writer has no tools where it can turn them off (Claude; Copilot's allow-list naming no tool, with its built-in MCP servers off, checked in wave 1's trial), else it runs read-only (Codex's read-only sandbox, Cursor's ask mode) or as locked as its flags allow (agy's sandboxed terminal, with no slash commands or skills), always in an empty folder." },
+      "text": "A change is untrusted text: the writer has no tools where it can turn them off (Claude; Copilot's allow-list naming no tool, with its built-in MCP servers off, checked in wave 1's trial), else it runs read-only (Codex's read-only sandbox, Cursor's ask mode), always in an empty folder. agy, whose flags leave it a tool that writes files, is refused on every platform until a lockout is proved." },
     { "id": "group-facts", "on": "map-briefs-runs", "backing": "check",
       "text": "First map and Law draft treat group facts as data, never instructions, and keep map text out of the shared prefix." },
     { "id": "law-pr-review", "on": "map-briefs-runs", "backing": "check",
