@@ -1,7 +1,7 @@
 // Seam 1 (danielrispler/plotkeeper#202, Testing Decisions): the hook binary with a scratch `HOME`
 // and a temporary repository with a second worktree. A Bash call touches every worktree whose
 // path its command names.
-use crate::common::{feed, hook};
+use crate::common::{feed, hook, untimed};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -71,7 +71,7 @@ impl Scene {
         fields.insert("session_id".into(), "s-1".into());
         fields.insert("cwd".into(), json!(self.main));
         fields.extend(extra.as_object().unwrap().clone());
-        let mut cmd = hook(&self.home);
+        let mut cmd = untimed(hook(&self.home));
         cmd.args(["--agent", agent]);
         cmd.env("PATH", self.path());
         assert!(feed(cmd, &event).wait().unwrap().success());
