@@ -472,7 +472,8 @@ mod tests {
             (
                 "Update map, Law draft on the checkout",
                 |r, _, f| crate::map_draft::fill(r, Files::Checkout, f, "{}"),
-                &["up", "inner"],
+                // Git for Windows checks links out as plain files (`core.symlinks` is off there), so the checkout holds none.
+                if cfg!(windows) { &[] } else { &["up", "inner"] },
             ),
             ("Back a law", crate::back_a_law::clone, &[]),
         ];
@@ -498,7 +499,7 @@ mod tests {
                     assert!(log.contains(&format!("\n{name}: a link")), "{kind}: {log}");
                 }
             } else {
-                // Back a law's clone checks a link out as a plain file holding its target.
+                // Back a law's clone, and a Windows checkout, hold a link as a plain file holding its target.
                 assert_eq!(
                     fs::read_to_string(folder.join("inner")).unwrap(),
                     "real.txt",
