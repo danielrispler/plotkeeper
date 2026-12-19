@@ -116,6 +116,12 @@ fn each_platforms_hooks_name_its_hook_and_the_wrapper_stays_as_shipped() {
             r"C:\Agent Tools\$h`ome\plotkeeper-hook",
             Some(r#""C:\Agent Tools\$h`ome\plotkeeper-hook.exe" --agent agy"#),
         ),
+        // `cmd` expands `%OS%` even inside quotes, so each `%` leaves the quotes behind an escaping caret (#1263).
+        (
+            true,
+            r"C:\pct %OS% x\plotkeeper-hook",
+            Some(r#""C:\pct "^%"OS"^%" x\plotkeeper-hook.exe" --agent agy"#),
+        ),
     ] {
         let [(_, plugin_json), (_, hooks_json)] = rendered(Path::new(hook), windows).unwrap();
         assert_eq!(plugin_json, plugin);
@@ -292,5 +298,33 @@ fn the_wrapper_hands_the_payload_on_intact() {
     while fs::read_to_string(&got).ok().as_deref() != Some(payload) {
         assert!(Instant::now() < deadline, "payload never arrived");
         std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// agy runs each Windows entry as `cmd /s /c "<command>"` (#1253); the rendered entry starts the hook from a folder
+/// whose name holds a space, a quote-breaking `&` and `^`, or `%NAME%` of a set variable (`OS`, always set), which
+/// `cmd` would expand inside quotes (#1263).
+// Windows only: it runs the entry through `cmd`.
+#[cfg(windows)]
+#[test]
+fn on_windows_cmd_starts_the_hook_from_any_folder_name() {
+    use std::os::windows::process::CommandExt;
+    let tmp = tempfile::tempdir().unwrap();
+    for name in ["sp ace & ^", "pct %OS% x", "two %OS%%PATH% y", "one % z"] {
+        let dir = tmp.path().join(name);
+        fs::create_dir_all(&dir).unwrap();
+        let hook = fake(&dir, "plotkeeper-hook", &recording());
+        let [_, (_, hooks_json)] = rendered(&dir.join("plotkeeper-hook"), true).unwrap();
+        let mut json: serde_json::Value = serde_json::from_str(&hooks_json).unwrap();
+        let command = blank_commands(&mut json).remove(0);
+        let out = std::process::Command::new("cmd.exe")
+            .raw_arg(format!("/s /c \"{command}\""))
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{name}: {out:?}");
+        let calls = calls(&hook);
+        assert_eq!(calls.len(), 1, "{name}: {out:?}");
+        assert_eq!(calls[0].args, ["--agent", "agy"], "{name}");
     }
 }
