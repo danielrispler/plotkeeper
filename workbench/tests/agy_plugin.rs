@@ -1,86 +1,156 @@
 //! #49 (#43, decisions 8 and 9): the studio's agy plugin. agy copies a plugin on install, so the app
 //! renders it with `plotkeeper-hook`'s path and installs that copy. The
-//! tests use a scratch `HOME` and a fake `agy` that copies like the real one.
+//! tests use a scratch `HOME` and a fake `agy` (`studio_test_support::fake`) that records its calls.
 
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
+};
+// Unix only: the wrapper's tests run it under `sh` and give it shell-script hooks.
+#[cfg(unix)]
+use std::{
+    os::unix::fs::PermissionsExt,
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
-use studio_workbench::agy_plugin::{Status, render, status};
+use studio_test_support::fake::{Behaviour, calls, fake, fake_by_args};
+use studio_workbench::agy_plugin::{NAME, Status, installed, render, rendered, status};
 
 fn shipped() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugin-agy")
 }
 
-/// A fake `agy` in `dir`: `validate` fails when `fail-validate` exists beside it; `install` copies
-/// the folder to `$HOME/.gemini/config/plugins/plotkeeper`; `uninstall` removes it. Each call is logged.
-fn fake_agy(dir: &Path) -> PathBuf {
-    let agy = dir.join("agy");
-    fs::write(
-        &agy,
-        r#"#!/bin/sh
-echo "$@" >> "$(dirname "$0")/calls"
-dest="$HOME/.gemini/config/plugins/plotkeeper"
-case "$2" in
-validate) [ ! -e "$(dirname "$0")/fail-validate" ] ;;
-uninstall) rm -rf "$dest" ;;
-install) mkdir -p "$dest" && cp "$3"/* "$dest"/ ;;
-esac
-"#,
-    )
-    .unwrap();
-    fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
-    agy
+fn recording() -> Behaviour {
+    Behaviour {
+        record: true,
+        ..Default::default()
+    }
 }
 
-/// Renders the plugin for `hook` into a folder beside `home`, as `plotkeeper install` does, and installs it.
-fn install(agy: &Path, hook: &Path, home: &Path) -> Result<(), String> {
-    let dir = home.with_extension("rendered").join("plotkeeper");
-    render(&dir, hook)?;
-    studio_workbench::agy_plugin::install(agy, &dir, home)
+/// Renders the plugin for `hook` into a folder beside `home`, as `plotkeeper install` does, and returns the folder.
+fn rendered_dir(hook: &Path, home: &Path) -> PathBuf {
+    let dir = home.with_extension("rendered").join(NAME);
+    render(&dir, hook, cfg!(windows)).unwrap();
+    dir
 }
 
 fn hook() -> PathBuf {
     PathBuf::from("/checkout with space/target/release/plotkeeper-hook")
 }
 
+/// agy's copy is what it was given: a copy rendered for this hook is current, one for another hook stale.
 #[test]
-fn a_missing_plugin_is_installed_with_the_hooks_path_and_then_is_current() {
+fn the_copy_in_agys_config_is_current_only_for_this_hook() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
-    let agy = fake_agy(tmp.path());
     assert_eq!(status(&hook(), &home).unwrap(), Status::Missing);
-    install(&agy, &hook(), &home).unwrap();
-    assert_eq!(status(&hook(), &home).unwrap(), Status::Current);
-    let copy =
-        fs::read_to_string(home.join(".gemini/config/plugins/plotkeeper/hooks.json")).unwrap();
-    assert!(copy.contains("/checkout with space/target/release/plotkeeper-hook"));
-    assert!(!copy.contains("__PLOTKEEPER_HOOK__"));
+    for (copy, expected) in [
+        (Path::new("/old/plotkeeper-hook"), Status::Stale),
+        (&*hook(), Status::Current),
+    ] {
+        render(&installed(&home, NAME), copy, cfg!(windows)).unwrap();
+        assert_eq!(status(&hook(), &home).unwrap(), expected, "{copy:?}");
+    }
 }
 
+/// Install validates the folder, takes out any copy of the plugin, then installs it, each call with the home in both
+/// `HOME` and `USERPROFILE`, which agy reads on Windows.
 #[test]
-fn a_copy_made_for_another_hook_path_is_stale_and_install_replaces_it() {
+fn install_validates_then_replaces_the_copy_for_the_home() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
-    let agy = fake_agy(tmp.path());
-    install(&agy, Path::new("/old/plotkeeper-hook"), &home).unwrap();
-    assert_eq!(status(&hook(), &home).unwrap(), Status::Stale);
-    install(&agy, &hook(), &home).unwrap();
-    assert_eq!(status(&hook(), &home).unwrap(), Status::Current);
+    let agy = fake(tmp.path(), "agy", &recording());
+    let dir = rendered_dir(&hook(), &home);
+    studio_workbench::agy_plugin::install(&agy, &dir, &home).unwrap();
+    let dir = dir.display().to_string();
+    let calls = calls(&agy);
+    let args: Vec<_> = calls.iter().map(|c| c.args.join(" ")).collect();
+    assert_eq!(
+        args,
+        [
+            format!("plugin validate {dir}"),
+            format!("plugin uninstall {NAME}"),
+            format!("plugin install {dir}"),
+        ]
+    );
+    let home = home.display().to_string();
+    for call in calls {
+        for name in ["HOME", "USERPROFILE"] {
+            assert_eq!(call.env.get(name), Some(&home), "{name}: {:?}", call.args);
+        }
+    }
 }
 
 #[test]
 fn a_plugin_that_fails_validation_is_not_installed() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
-    let agy = fake_agy(tmp.path());
-    fs::write(tmp.path().join("fail-validate"), "").unwrap();
-    let err = install(&agy, &hook(), &home).unwrap_err();
+    let dir = rendered_dir(&hook(), &home);
+    let dir_arg = dir.display().to_string();
+    let refused = Behaviour {
+        code: 1,
+        stdout: "invalid hooks.json".into(),
+        ..recording()
+    };
+    let agy = fake_by_args(
+        tmp.path(),
+        "agy",
+        &recording(),
+        &[(&["validate", &dir_arg], refused)],
+    );
+    let err = studio_workbench::agy_plugin::install(&agy, &dir, &home).unwrap_err();
     assert!(err.contains("validat"), "{err}");
-    assert_eq!(status(&hook(), &home).unwrap(), Status::Missing);
+    assert_eq!(calls(&agy).len(), 1, "only the validation ran");
+}
+
+/// On Windows each hook starts `plotkeeper-hook.exe` directly, as agy runs it through `cmd /s /c`, which keeps a
+/// quoted path whole (the VM trial, #1253); elsewhere the plugin is the shipped one, byte for byte.
+#[test]
+fn each_platforms_hooks_name_its_hook_and_the_wrapper_stays_as_shipped() {
+    let hooks = fs::read_to_string(shipped().join("hooks.json")).unwrap();
+    let plugin = fs::read_to_string(shipped().join("plugin.json")).unwrap();
+    for (windows, hook, command) in [
+        (false, "/Agent Tools/$h`ome/plotkeeper-hook", None),
+        (
+            true,
+            r"C:\Agent Tools\$h`ome\plotkeeper-hook",
+            Some(r#""C:\Agent Tools\$h`ome\plotkeeper-hook.exe" --agent agy"#),
+        ),
+    ] {
+        let [(_, plugin_json), (_, hooks_json)] = rendered(Path::new(hook), windows).unwrap();
+        assert_eq!(plugin_json, plugin);
+        let Some(command) = command else {
+            // What nobody is asked again for.
+            assert_eq!(hooks_json, hooks.replace("__PLOTKEEPER_HOOK__", hook));
+            continue;
+        };
+        let mut found: serde_json::Value = serde_json::from_str(&hooks_json).unwrap();
+        let mut shipped: serde_json::Value = serde_json::from_str(&hooks).unwrap();
+        assert_eq!(blank_commands(&mut found), [command; 6]);
+        blank_commands(&mut shipped);
+        // Nothing but the commands differs from the shipped file.
+        assert_eq!(found, shipped);
+    }
+}
+
+/// Each hook's `command` in `json`, in order, each replaced with `-`.
+fn blank_commands(json: &mut serde_json::Value) -> Vec<String> {
+    let mut found = Vec::new();
+    match json {
+        serde_json::Value::Object(o) => {
+            for (key, value) in o.iter_mut() {
+                if key == "command" {
+                    found.push(value.as_str().unwrap().to_owned());
+                    *value = "-".into();
+                } else {
+                    found.extend(blank_commands(value));
+                }
+            }
+        }
+        serde_json::Value::Array(a) => a.iter_mut().for_each(|v| found.extend(blank_commands(v))),
+        _ => {}
+    }
+    found
 }
 
 // The wrapper of #43, decision 9, from the shipped `hooks.json`.
@@ -137,6 +207,8 @@ fn every_command_is_the_inline_wrapper_for_all_six_events() {
 }
 
 /// Runs the shipped wrapper, with `plotkeeper-hook` at `hook`, under `sh` on `payload`.
+// Unix only: the wrapper is a POSIX shell line; Windows runs the hook directly.
+#[cfg(unix)]
 fn wrapper(hook: &Path, payload: &str) -> (Duration, std::process::Output) {
     let command = commands()[0].replace("__PLOTKEEPER_HOOK__", &hook.display().to_string());
     let start = Instant::now();
@@ -158,6 +230,8 @@ fn wrapper(hook: &Path, payload: &str) -> (Duration, std::process::Output) {
     (start.elapsed(), out)
 }
 
+// Unix only: a shell-script hook for the wrapper.
+#[cfg(unix)]
 fn script(dir: &Path, body: &str) -> PathBuf {
     let path = dir.join("plotkeeper-hook");
     fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -165,6 +239,8 @@ fn script(dir: &Path, body: &str) -> PathBuf {
     path
 }
 
+// Unix only: it runs the wrapper under `sh`.
+#[cfg(unix)]
 #[test]
 fn the_wrapper_passes_agys_pid_to_the_hook() {
     // The hook runs from a backgrounded subshell, so its own parent is not agy; the wrapper's parent
@@ -186,6 +262,8 @@ fn the_wrapper_passes_agys_pid_to_the_hook() {
     );
 }
 
+// Unix only: it runs the wrapper under `sh`.
+#[cfg(unix)]
 #[test]
 fn the_wrapper_never_blocks_agy() {
     let tmp = tempfile::tempdir().unwrap();
@@ -200,6 +278,8 @@ fn the_wrapper_never_blocks_agy() {
     }
 }
 
+// Unix only: it runs the wrapper under `sh`.
+#[cfg(unix)]
 #[test]
 fn the_wrapper_hands_the_payload_on_intact() {
     let tmp = tempfile::tempdir().unwrap();

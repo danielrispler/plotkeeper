@@ -6,7 +6,7 @@
 // agy run that edited `a.txt` (#861; `core/tests/fixtures/agy/trees/run.jsonl`, in
 // `/Users/me/work/agy`). Each harness's turn records
 // the start and end trees of the worktree it worked in, as Claude Code's does.
-use crate::common::{feed, hold, hook};
+use crate::common::{feed, hold, hook, untimed};
 use serde_json::Value;
 use std::{fs, path::Path, time::Duration};
 use studio_test_support::{
@@ -214,14 +214,6 @@ fn a_harness_turn_that_edits_a_file_records_its_worktrees_start_and_end_trees() 
         let end = tree(&lines, ends, "studio_turn_end", &root);
         assert_eq!(changed(&root, &start, &end), at.1.join("\n"), "{agent}");
     }
-}
-
-/// `cmd` with a trees budget a loaded machine cannot run out of: these tests check what the trees
-/// hold; the budget has its own tests below. Under parallel builds two roots' trees took over the
-/// real 1.2 s.
-fn untimed(mut cmd: std::process::Command) -> std::process::Command {
-    cmd.env("PLOTKEEPER_HOOK_TREES_BUDGET_MS", "30000");
-    cmd
 }
 
 /// A fresh repository at `base`/`name` with one commit, spelled as `git` spells it.

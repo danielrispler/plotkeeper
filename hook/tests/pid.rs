@@ -15,12 +15,15 @@ fn table(rows: &'static [(u32, &'static str, u32)]) -> impl Fn(u32) -> Option<(S
 #[test]
 fn the_hook_finds_the_agent_past_up_to_three_shells() {
     const CLAUDE: &str = r"C:\Users\me\.local\bin\claude.exe";
+    // Cline's own process on Windows, which runs its plugin and so the hook (#1252, the VM trial).
+    const CLINE: &str = r"C:\Users\me\AppData\Roaming\npm\node_modules\cline\node_modules\@cline\cli-windows-arm64\bin\cline.exe";
     let chains: &[(&[&str], Option<u32>)] = &[
         (&["/opt/homebrew/bin/claude"], Some(500)),
         (&["/bin/sh", "claude"], Some(501)),
         (&["sh", "/usr/bin/claude"], Some(501)),
         (&["ash", "/usr/bin/claude"], Some(501)),
         (&[CLAUDE], Some(500)),
+        (&[CLINE], Some(500)),
         (
             &[r"C:\Git\bin\bash.exe", r"C:\Git\usr\bin\BASH.EXE", CLAUDE],
             Some(502),
@@ -51,7 +54,9 @@ fn the_wrapper_pid_wins_and_a_bad_one_is_ignored() {
     let t = || table(&[(501, "/bin/sh", 500)]);
     assert_eq!(agent_pid(Some("777"), 501, t()), Some(777));
     assert_eq!(agent_pid(Some("nope"), 501, t()), Some(500));
-    assert_eq!(agent_pid(Some("0"), 501, t()), Some(500));
+    // `0` is agy's Windows copy saying its first hook found no agent: it has no pid and walks from nothing, since its
+    // own parent is that hook, gone by then.
+    assert_eq!(agent_pid(Some("0"), 501, t()), None);
 }
 
 #[test]

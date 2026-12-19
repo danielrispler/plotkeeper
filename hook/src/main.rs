@@ -75,10 +75,13 @@ fn append() -> Result<(), Box<dyn Error>> {
     // The agent's process, so the studio ends a session whose agent is gone (#330). OpenCode's
     // plugin runs in its shared background service, which outlives its sessions (#370).
     let wrapper = env::var("PLOTKEEPER_AGENT_PID").ok();
-    let parent = parent_pid();
-    let shared = agent.as_deref() == Some("opencode");
-    let pid = studio_hook::agent_pid(wrapper.as_deref(), parent, studio_hook::inspect)
-        .filter(|_| !shared);
+    let pid = studio_hook::agent_pid(wrapper.as_deref(), parent_pid(), studio_hook::inspect)
+        .filter(|_| agent.as_deref() != Some("opencode"));
+    // agy waits for its hooks, and its Windows entry has no wrapper to background this one (#1253): a copy takes over.
+    #[cfg(windows)]
+    if agent.as_deref() == Some("agy") && wrapper.is_none() {
+        return detach(payload, pid);
+    }
     if let Some(pid) = pid {
         event.insert("studio_pid".into(), pid.into());
     }
@@ -150,8 +153,8 @@ fn append() -> Result<(), Box<dyn Error>> {
     }
     // An OpenCode or agy line's session record lock stays held until the line is in the log, so the log
     // holds a session's lines in the order the hook took them (#744, #861). OpenCode's plugin never
-    // waits for its hooks and agy's wrapper backgrounds them, so the wait for the log's lock holds no
-    // agent, only the session's next hooks.
+    // waits for its hooks and agy's run in the background (its wrapper's, or on Windows the hook's own
+    // copy), so the wait for the log's lock holds no agent, only the session's next hooks.
     drop(held);
     // Trees given up stop their `git` and remove its scratch index in a moment.
     if let Some(stopped) = given_up {
@@ -211,6 +214,39 @@ fn trees(
     };
     *event = copy;
     result.map(|()| None)
+}
+
+/// Starts this hook again on `payload`, as agy's Unix wrapper does: with no window, holding none of agy's pipes, and
+/// with agy's pid in `PLOTKEEPER_AGENT_PID` (`0` when none was found), since its own parent is this hook, gone by then.
+#[cfg(windows)]
+fn detach(payload: &[u8], pid: Option<u32>) -> Result<(), Box<dyn Error>> {
+    use std::io::Write;
+    use std::os::windows::{io::AsRawHandle, process::CommandExt};
+    use std::process::{Command, Stdio};
+    use windows_sys::Win32::{
+        Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation},
+        System::Threading::CREATE_NO_WINDOW,
+    };
+    // std starts a child with every inheritable handle, and agy waits until its pipes close.
+    for handle in [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ] {
+        // SAFETY: `handle` is this process's own standard handle, open for its lifetime; only its inherit flag
+        // changes. A stream with no handle fails here, and then has nothing to hold.
+        unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+    }
+    let mut copy = Command::new(env::current_exe()?)
+        .args(env::args_os().skip(1))
+        .env("PLOTKEEPER_AGENT_PID", pid.unwrap_or(0).to_string())
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    copy.stdin.take().ok_or("no stdin")?.write_all(payload)?;
+    Ok(())
 }
 
 /// The pid of the process that started the hook.

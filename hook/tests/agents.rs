@@ -1,6 +1,6 @@
 //! Each hook entry names its agent, and the hook stores the name on the line (#355; #320,
 //! Harnesses, "Each hook entry names its agent").
-use crate::common::{feed, hook, scratch};
+use crate::common::{feed, hook, scratch, untimed};
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Stdio};
 
@@ -90,7 +90,7 @@ fn a_cursor_payload_is_dropped_by_the_claude_entry_and_recorded_once_by_cursors(
     let home = scratch("agents-cursor-twice");
     let mut stderrs = Vec::new();
     for agent in ["claude", "cursor"] {
-        let mut cmd = hook(&home);
+        let mut cmd = untimed(hook(&home));
         cmd.args(["--agent", agent])
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
@@ -128,7 +128,7 @@ fn a_copilot_payload_is_dropped_by_the_claude_entry_and_recorded_once_by_copilot
         &["--agent", "claude"][..],
         &["--agent", "copilot", "--event", "userPromptSubmitted"],
     ] {
-        let mut cmd = hook(&home);
+        let mut cmd = untimed(hook(&home));
         cmd.args(args).stdout(Stdio::null()).stderr(Stdio::piped());
         let out = feed(cmd, &payload).wait_with_output().unwrap();
         assert!(out.status.success());
@@ -193,10 +193,6 @@ fn every_copilot_entry_names_copilot_and_its_event() {
 /// OpenCode 2 runs its plugins in one background service (`opencode serve --service`, reparented to
 /// init) that outlives every session it runs (#370), so an OpenCode line records no pid: its sessions
 /// take the idle path, as Codex's daemon's do (#369). Another agent's line still records its parent.
-#[cfg_attr(
-    windows,
-    ignore = "the hook records no parent pid on Windows until #945"
-)]
 #[test]
 fn an_opencode_line_records_no_pid() {
     let payload = json!({ "session_id": "ses_1", "hook_event_name": "session.prompt", "cwd": "/" });

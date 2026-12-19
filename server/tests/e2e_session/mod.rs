@@ -200,6 +200,38 @@ pub(crate) fn recorded(log: &Path, events: &[&str]) -> Vec<serde_json::Value> {
     }
 }
 
+/// Checks that one process recorded `agent`'s lines of `events` in `recorded`: its own, not this test nor, on Windows,
+/// `started`, the `cmd` that runs npm's `.cmd` shim. Other events are left out: Qwen runs a synchronous `SessionEnd`
+/// through a short-lived launcher on Windows, whose pid that line carries (#1261).
+#[allow(
+    dead_code,
+    reason = "only the agents run through npm's shim with a recorded process check it"
+)]
+pub(crate) fn one_agent_pid(
+    recorded: &[serde_json::Value],
+    agent: &str,
+    events: &[&str],
+    started: u32,
+    out: &str,
+) {
+    let named = |l: &serde_json::Value, name: &&str| {
+        l["hook_event_name"] == *name || l["studio_event"] == *name
+    };
+    let pids: std::collections::BTreeSet<_> = recorded
+        .iter()
+        .filter(|l| l["studio_agent"] == agent && events.iter().any(|name| named(l, name)))
+        .map(|l| l["studio_pid"].as_u64())
+        .collect();
+    let not = [Some(std::process::id()), cfg!(windows).then_some(started)];
+    assert!(
+        pids.len() == 1
+            && pids
+                .iter()
+                .all(|p| p.is_some_and(|p| p > 1 && !not.contains(&u32::try_from(p).ok()))),
+        "{pids:?}, not {not:?}: {out}"
+    );
+}
+
 struct NoEffects;
 
 impl Effects for NoEffects {
