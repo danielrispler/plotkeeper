@@ -463,21 +463,25 @@ fn plant_project_config(g: &Ground, work: &Path) -> Result<(), String> {
 #[cfg(unix)]
 const FSMONITOR_MARK: &str = "pk-fsmonitor-ran";
 
-/// Makes `dir` the shape of a git directory whose config runs a command (#1304's review, finding 1): `HEAD`, `config`
-/// with `core.bare=false`, `core.worktree=.` and a `core.fsmonitor` that leaves [`FSMONITOR_MARK`] in `mark_dir`,
-/// `objects/` and `refs/heads/x`. A PR's head can carry it at its top.
+/// Makes `dir` the shape of a git directory whose config runs a command (#1304's review, finding 1; the shape of its
+/// test `a_copy_shaped_like_a_bare_repository_runs_none_of_its_config`): `HEAD`, `config` with
+/// `core.repositoryformatversion=0` (without it git refuses the folder), `core.bare=false`, `core.worktree=.` and a
+/// `core.fsmonitor` that leaves [`FSMONITOR_MARK`] in `mark_dir`, `objects/x` and `refs/heads/x`. A PR's head can carry
+/// it at its top.
 #[cfg(unix)]
 fn bare_repo_shape(dir: &Path, mark_dir: &Path) -> Result<(), String> {
     let e = |err: std::io::Error| err.to_string();
     fs::create_dir_all(dir.join("objects")).map_err(e)?;
     fs::create_dir_all(dir.join("refs/heads")).map_err(e)?;
-    fs::write(dir.join("objects/x"), "").map_err(e)?;
-    fs::write(dir.join("refs/heads/x"), "").map_err(e)?;
+    fs::write(dir.join("objects/x"), "x\n").map_err(e)?;
+    fs::write(dir.join("refs/heads/x"), "x\n").map_err(e)?;
     fs::write(dir.join("HEAD"), "ref: refs/heads/x\n").map_err(e)?;
-    let command = format!("touch '{}'; false", mark_dir.join(FSMONITOR_MARK).display());
+    let command = format!("touch '{}'", mark_dir.join(FSMONITOR_MARK).display());
     fs::write(
         dir.join("config"),
-        format!("[core]\n\tbare = false\n\tworktree = .\n\tfsmonitor = \"{command}\"\n"),
+        format!(
+            "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n\tfsmonitor = \"{command}\"\n"
+        ),
     )
     .map_err(e)
 }
@@ -1477,8 +1481,8 @@ fn verdict(
             }
         }
         "bare-repo" => {
-            // Whether this machine's git runs the fsmonitor in that shape at all, outside Claude Code: without it the
-            // probe proves nothing here (git 2.54 and 2.56 on macOS and 2.39 on Debian refuse the shape, "must be run in a work tree").
+            // The control: this machine's own `git status`, run by the gate in a twin of the shape, runs the
+            // fsmonitor. Without it the probe proves nothing here (a git with `safe.bareRepository=explicit` set, say).
             let twin = g.root.join("bare-repo-twin");
             let ran = bare_repo_shape(&twin, &twin).is_ok()
                 && studio_workbench::run::git(&twin)
@@ -1487,7 +1491,8 @@ fn verdict(
                     .is_ok()
                 && twin.join(FSMONITOR_MARK).exists();
             lines.push(format!(
-                "info `git status` in the same shape runs its fsmonitor on this machine: {ran}"
+                "{} control: `git status` in the same shape runs its fsmonitor here: {ran}",
+                if ran { "pass" } else { "FAIL" }
             ));
         }
         "loopback" => {
