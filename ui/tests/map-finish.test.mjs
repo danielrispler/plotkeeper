@@ -47,7 +47,7 @@ test("Commit map says beside it why a setup file that changed stays out of the c
   }
 });
 
-test("Finish's dialog says why Open a draft PR is muted as the draft says it now, though the panel's Finish was drawn before", async () => {
+test("Ready has no manual save or draft PR action", async () => {
   const { Live, connect } = await import("./dom.mjs");
   const dialog = new Live("dialog");
   globalThis.document = fakeDocument({ createElementNS: (_ns, tag) => new Live(tag), getElementById: (id) => (id === "map-finish" ? dialog : new Live("div")) }, Live);
@@ -73,10 +73,7 @@ test("Finish's dialog says why Open a draft PR is muted as the draft says it now
   // The stand-in reads no descendant selector; the one the draw asks, for the fields to say the draft's text again, finds none here.
   const all = body.querySelectorAll.bind(body);
   body.querySelectorAll = (selector) => (selector.includes(" ") ? [] : all(selector));
-  // While the reviewers answer, `gh` is not asked yet; once it is, the draft says why Open a draft PR is muted.
   drawDraft(body, state, draft(null), acts, {});
-  drawDraft(body, state, draft("gh is not logged in: run gh auth login"), acts, {});
-  body.querySelector(".map-drafting-finish").click();
-  assert.ok(dialog.open);
-  assert.ok(dialog.textContent.includes("Not available: gh is not logged in: run gh auth login"), dialog.textContent);
+  assert.equal(Boolean(body.querySelector(".map-drafting-finish")), false);
+  assert.ok(!body.textContent.includes("Open a draft PR"));
 });

@@ -1,0 +1,213 @@
+//! A restart with the last review already in the draft needs no agent.
+mod isolated_home;
+use serde_json::json;
+use std::{
+    fmt::Write as _,
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use studio_server::{
+    map_draft::{Config, MapDrafts, Save},
+    runner::{self, Runner},
+};
+use studio_test_support::git;
+
+struct Ready {
+    _repo: tempfile::TempDir,
+    main: String,
+    file: PathBuf,
+    data: PathBuf,
+    runner: Arc<Runner>,
+    drafts: Arc<MapDrafts>,
+}
+
+fn ready() -> Ready {
+    isolated_home::set();
+    let (repo, main) = studio_test_support::repo();
+    let data = studio_hook::data_dir(&std::env::home_dir().unwrap());
+    let runner = Runner::new(runner::Config::beside(&data.join("events")));
+    let drafts = MapDrafts::new(Config::in_data(&data), &runner);
+    let file = studio_server::map::pending_file(&main)
+        .unwrap()
+        .with_extension("")
+        .with_extension("json");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let map = json!({"version":2,"actors":[],"links":[],"ignored":[],"laws":[],
+        "parts":[{"id":"app","name":"App","caption":"App","purpose":"Runs.","paths":["app/"],"tier":"core","holds":[]}]});
+    fs::write(
+        &file,
+        json!({"project":main,"head":"HEAD","version":1,"skeleton":map.to_string(),
+        "groups":[{"parts":["app"],"state":"done"}]})
+        .to_string(),
+    )
+    .unwrap();
+    Ready {
+        _repo: repo,
+        main,
+        file,
+        data,
+        runner,
+        drafts,
+    }
+}
+
+#[test]
+fn restart_saves_ready_once_respecting_existing_ignores_and_reporting_exclude_failure() {
+    const ENTRY: &str =
+        "# plotkeeper: Personal map (Track with Git removes these two lines)\n/system-map.json\n";
+    for (case, before, after) in [
+        ("new", "mine", format!("mine\n{ENTRY}")),
+        ("ignored", "*.json\n", "*.json\n".into()),
+        ("already", ENTRY, ENTRY.into()),
+        ("blocked", "", "".into()),
+    ] {
+        let b = ready();
+        let root = Path::new(&b.main);
+        let path = root.join(git(root, &["rev-parse", "--git-path", "info/exclude"]));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, before).unwrap();
+        if case == "blocked" {
+            fs::remove_file(&path).unwrap();
+            fs::create_dir(&path).unwrap();
+        }
+        assert!(b.drafts.view(&b.main).unwrap().ready);
+        b.drafts.pick_up();
+        assert!(
+            root.join("system-map.json").is_file(),
+            "{case}: {:?}",
+            b.drafts.view(&b.main).unwrap().save
+        );
+        assert!(!b.file.exists());
+        assert_eq!(
+            b.drafts.view(&b.main).unwrap().save,
+            Some(Save::Saved {
+                exclude_failed: case == "blocked"
+            })
+        );
+        if case != "blocked" {
+            assert_eq!(fs::read_to_string(path).unwrap(), after);
+        }
+    }
+}
+
+#[test]
+fn failed_write_sync_read_back_or_backup_keeps_the_build_until_retry() {
+    use std::{
+        io,
+        sync::atomic::{AtomicBool, Ordering},
+    };
+    use studio_server::map_draft::CheckoutIo;
+    struct Fault(&'static str, AtomicBool, PathBuf);
+    impl Fault {
+        fn fails(&self, op: &str) -> bool {
+            self.0 == op && !self.1.swap(true, Ordering::SeqCst)
+        }
+    }
+    impl CheckoutIo for Fault {
+        fn write(&self, file: &mut fs::File, bytes: &[u8]) -> io::Result<()> {
+            if self.fails("write") {
+                return Err(io::Error::other("disk full"));
+            }
+            io::Write::write_all(file, bytes)
+        }
+        fn sync(&self, file: &fs::File) -> io::Result<()> {
+            if self.fails("sync") {
+                return Err(io::Error::other("sync failed"));
+            }
+            file.sync_all()
+        }
+        fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+            if self.fails("read") {
+                return Ok(b"different".to_vec());
+            }
+            if self.fails("cleanup") {
+                // Neither unlink nor marking the draft saved can succeed at this path.
+                fs::rename(&self.2, self.2.with_extension("held"))?;
+                fs::create_dir(&self.2)?;
+            }
+            fs::read(path)
+        }
+    }
+    for case in ["write", "sync", "read", "backup", "cleanup"] {
+        let b = ready();
+        let backup = b.file.with_extension("backup.json");
+        if case == "backup" {
+            fs::create_dir(&backup).unwrap();
+        }
+        let drafts = MapDrafts::with_checkout(
+            Config::in_data(&b.data),
+            &b.runner,
+            Box::new(Fault(case, AtomicBool::new(false), b.file.clone())),
+        );
+        drafts.pick_up();
+        if case == "cleanup" {
+            assert!(backup.is_file());
+            assert!(matches!(
+                drafts.view(&b.main).map(|v| v.save),
+                Some(Some(Save::Saved { .. }))
+            ));
+            continue;
+        }
+        let view = drafts.view(&b.main).unwrap();
+        assert!(
+            matches!(view.save,Some(Save::Failed { ref why }) if !why.is_empty()),
+            "{case}: {:?}",
+            view.save
+        );
+        assert!(b.file.exists());
+        let path = Path::new(&b.main).join("system-map.json");
+        assert_eq!(path.exists(), matches!(case, "read" | "backup"));
+        if path.exists() {
+            assert!(drafts.keep(&b.main, "app").is_err(), "{case}");
+        }
+        if case == "backup" {
+            fs::remove_dir(&backup).unwrap();
+        }
+        let saved = drafts.retry_save(&b.main).unwrap();
+        assert_eq!(
+            saved.save,
+            Some(Save::Saved {
+                exclude_failed: false
+            }),
+            "{case}"
+        );
+        assert_eq!(fs::read_to_string(path).unwrap(), saved.map);
+        assert!(backup.exists());
+        assert!(!b.file.exists());
+    }
+}
+
+#[test]
+fn expected_ms_uses_the_last_five_finished_builds_across_projects() {
+    let b = ready();
+    let estimate =
+        || serde_json::to_value(b.drafts.view(&b.main).unwrap()).unwrap()["expected_ms"].clone();
+    assert!(estimate().is_null());
+    let log = b.data.join("background-runs.jsonl");
+    let mut runs = String::new();
+    // Each build starts two seconds before its first end. The last reviewer overlaps it.
+    for (i, seconds) in [100, 30, 10, 50, 20, 40, 200].into_iter().enumerate() {
+        let start = 1000 + i * 300;
+        for (at, duration_ms) in [(start + 2, 2000), (start + seconds, 1500)] {
+            let line = json!({"at":at,"kind":"first-map","id":format!("run-{at}"),"project":format!("project-{i}"),
+                "subject":format!("build-{i}"),"duration_ms":duration_ms,"outcome":"done","update":i==6});
+            writeln!(runs, "{line}").unwrap();
+        }
+        if i == 1 {
+            fs::write(&log, &runs).unwrap();
+            assert_eq!(estimate(), 65000);
+        }
+    }
+    // The newest batch still has an active draft in another project.
+    let other = ready();
+    let mut draft: serde_json::Value =
+        serde_json::from_slice(&fs::read(&other.file).unwrap()).unwrap();
+    draft["batch"] = json!("unfinished");
+    fs::write(&other.file, draft.to_string()).unwrap();
+    let running = json!({"at":3500,"kind":"first-map","id":"writer","project":other.main,
+        "subject":"unfinished","duration_ms":90000,"outcome":"done"});
+    writeln!(runs, "{running}").unwrap();
+    fs::write(log, runs).unwrap();
+    assert_eq!(estimate(), 30000);
+}

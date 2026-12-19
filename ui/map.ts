@@ -32,7 +32,7 @@ import { cameraRig, type CameraRig, fitCamera, panTo, revealPan, zoomAt } from "
 import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, nextToRead, escapeMap, arrangeInside, resizeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openSpots, openAt, own, put, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, arrangement, placement, plateTitle, type Size, type Sizes, actorSize, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import { askKeep, drawKeep, startKeep } from "./map-keep.js";
-import { type DraftField, type DraftPlace, drawDraft, openingWords, replaceAsked } from "./map-draft.js";
+import { type DraftField, drawDraft, openingWords, replaceAsked } from "./map-draft.js";
 import { askGit, checkoutWords, drawCommit } from "./map-finish.js";
 import { drawEdits } from "./map-edits.js";
 import { drawNewFiles } from "./map-place.js";
@@ -43,7 +43,7 @@ import { recheckSeen } from "./seen.js";
 import { knownProjects, listedProjects, projectGone } from "./projects.js";
 import { studio } from "./state.js";
 import { unsaved } from "./toast.js";
-import type { Camera, MapDiff, MapDraft, MapScan, MapSetupTicked, MapLayout, MapState, MapTag, ScanEdit, UserMap } from "./types.js";
+import type { Camera, MapDiff, MapDraft, MapScan, MapLayout, MapState, MapTag, ScanEdit, UserMap } from "./types.js";
 
 export type LoadedMap = Extract<MapDoc, { ok: true }>;
 /** What the view holds once a map loaded: its payload, the map as parsed, and every id's centre in the world. */
@@ -627,7 +627,7 @@ function drawPending(state: MapState | null) {
   const write = text("button", "", "btn small primary");
   write.append("Write system-map.json to ", Object.assign(text("span", folder, "map-drafting-path"), { translate: false }));
   pressable(write, null, () => {
-    if (!isUnavailable(write)) pressPending(asked, "write", () => writeFile(asked, "map_pending_write"));
+    if (!isUnavailable(write)) pressPending(asked, "write", () => writeFile(asked));
   });
   write.dataset.key = "pending write";
   availability(write, `Write ${closed.path} into your checkout, uncommitted, and drop plotkeeper's copy`, waiting);
@@ -867,63 +867,20 @@ function draftActs(asked: Scanned) {
     retry: (group: number) => settleDraft(asked, "map_draft_retry", invoke("map_draft_retry", { project, group })),
     undo: (part: string) => settleDraft(asked, "map_draft_undo", invoke("map_draft_undo", { project, part })),
     keep: (part: string) => settleDraft(asked, "map_draft_keep", invoke("map_draft_keep", { project, part })),
-    accept: (rows: DraftPlace[], setup: MapSetupTicked) => {
-      // One Write at a time: a second press while the first is on its way, or its question is open, does nothing.
-      if (writing) return;
-      writing = true;
-      settleDraft(asked, "map_draft_accept", writeMap(project, rows, setup).finally(() => (writing = false)));
-    },
-    openPr: (rows: DraftPlace[], setup: MapSetupTicked) => {
-      // One Accept at a time, as Write's; Finish says a draft PR is being opened until it answers.
-      if (writing) return;
-      [writing, opening] = [true, true];
-      draw();
-      settleDraft(asked, "map_draft_pr", openPr(project, rows, setup).finally(() => ([writing, opening] = [false, false])));
-    },
     discard: () => settleDraft(asked, "map_draft_discard", invoke("map_draft_discard", { project }).then(() => null)),
     note: asked.draftNote,
-    opening,
   };
 }
 
-// Whether a Write or an Open a draft PR is on its way, and which.
-let writing = false;
-let opening = false;
-// Write to `<path>` by `command`, Accept's (#764) or a closed PR's (#765): the map goes into the checkout. A file there that does not read is
-// replaced only on a yes, sent with what the server read of it, so a file changed since is asked about again. Accept's carries the setup
-// boxes ticked in Finish (#1101). True once written.
-async function writeFile(project: string, command: "map_draft_accept" | "map_pending_write", setup?: MapSetupTicked): Promise<boolean> {
-  const send = (replace?: string) =>
-    command === "map_draft_accept" ? invoke(command, { project, ...(replace ? { replace } : {}), setup: setup ?? null }) : invoke(command, { project, ...(replace ? { replace } : {}) });
+// A closed PR can still write its map after confirming replacement of an unreadable file.
+async function writeFile(project: string): Promise<boolean> {
+  const send = (replace?: string) => invoke("map_pending_write", { project, ...(replace ? { replace } : {}) });
   let reply = await send();
   while (reply.kind === "replace") {
     if (!(await replaceAsked(reply.problem))) return false;
     reply = await send(reply.seen);
   }
   return true;
-}
-
-// The files in no part placed as the Map draft shows them (#1092, story 13: no Apply), before Write or Open a draft PR.
-async function placeLoose(project: string, rows: DraftPlace[]) {
-  if (rows.length) await invoke("map_draft_place", { project, rows });
-}
-
-// Finish's Save in my checkout: once written, with the setup files ticked, the map is read again and shows from the checkout, and there is no
-// Map draft; on a no, the Map draft as it stands. The Keep it current card stays shut: its button is in the head.
-async function writeMap(project: string, rows: DraftPlace[], setup: MapSetupTicked): Promise<MapDraft | null> {
-  await placeLoose(project, rows);
-  if (!(await writeFile(project, "map_draft_accept", setup))) return invoke("map_draft", { project });
-  await load(project, false);
-  return null;
-}
-
-// Finish's Open a draft PR (#765): the PR carries the setup files ticked; once it is open, the map is read again and shows from plotkeeper's
-// copy, waiting on the PR, and there is no Map draft.
-async function openPr(project: string, rows: DraftPlace[], setup: MapSetupTicked): Promise<MapDraft | null> {
-  await placeLoose(project, rows);
-  await invoke("map_draft_pr", { project, setup });
-  await load(project, false);
-  return null;
 }
 
 // Where `plotkeeper install` is explained.

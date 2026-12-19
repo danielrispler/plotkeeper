@@ -694,6 +694,45 @@ impl Costs {
         self.lines.iter().map(record).collect()
     }
 
+    /// Wall time spans the whole batch. Summing the durations would count parallel writers twice.
+    pub(crate) fn first_map_ms(&self, unfinished: impl Fn(&str, &str) -> bool) -> Option<u64> {
+        let mut builds = BTreeMap::new();
+        for line in self.lines.iter().rev() {
+            let Some(id) = line.subject.as_deref() else {
+                continue;
+            };
+            if line.kind != Kind::FirstMap || line.update {
+                continue;
+            }
+            let end = line.at.saturating_mul(1000);
+            let start = end.saturating_sub(line.duration_ms);
+            let span = builds.entry((&line.project, id)).or_insert((
+                start,
+                end,
+                line.outcome == "cancelled",
+            ));
+            span.0 = span.0.min(start);
+            span.1 = span.1.max(end);
+        }
+        let mut latest: Vec<_> = builds
+            .into_iter()
+            .filter(|&(_, (start, end, cancelled))| !cancelled && end > start)
+            .collect();
+        latest.sort_unstable_by_key(|&(_, (_, end, _))| std::cmp::Reverse(end));
+        let mut times: Vec<_> = latest
+            .into_iter()
+            .filter(|&((project, id), _)| !unfinished(project, id))
+            .take(5)
+            .map(|(_, (start, end, _))| end - start)
+            .collect();
+        times.sort_unstable();
+        let mid = times.len() / 2;
+        Some(u64::midpoint(
+            *times.get(mid)?,
+            times[(times.len() - 1) / 2],
+        ))
+    }
+
     /// What `units` of `kind` are estimated to cost: parts for First map and Law draft, runs for other kinds.
     pub fn estimate(&self, kind: Kind, units: u32) -> Figure {
         run_cost::estimate(

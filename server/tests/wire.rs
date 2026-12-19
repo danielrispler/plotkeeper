@@ -1473,7 +1473,10 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             "MapDraft",
             json(studio_server::map_draft::MapDraftView {
                 ready: true,
-                pr_muted: Some("GitHub's CLI, `gh`, was not found".into()),
+                save: Some(studio_server::map_draft::Save::Saved {
+                    exclude_failed: true,
+                }),
+                expected_ms: Some(60000),
                 cost: Some(figure("$0.70", false)),
                 ..map_draft()
             }),
@@ -1914,6 +1917,8 @@ fn map_draft() -> studio_server::map_draft::MapDraftView {
         check: part == "b",
     };
     MapDraftView {
+        save: None,
+        expected_ms: None,
         drift_flags: Vec::new(),
         map: r#"{"version":2,"parts":[],"links":[]}"#.into(),
         groups: vec![
@@ -1970,7 +1975,6 @@ fn map_draft() -> studio_server::map_draft::MapDraftView {
         loose: vec!["README.md".into()],
         ready: false,
         path: "/w/app/system-map.json".into(),
-        pr_muted: None,
         cost: None,
         update: false,
         proposals: Vec::new(),

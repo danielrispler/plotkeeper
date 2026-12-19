@@ -268,15 +268,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             },
         )),
         "map_draft_discard" => res(app.drafts.discard(&arg::<String>(a, "project")?)),
-        "map_draft_accept" => res(app.drafts.accept(
-            &arg::<String>(a, "project")?,
-            arg::<Option<String>>(a, "replace")?.as_deref(),
-            arg::<Option<crate::map_setup::Ticked>>(a, "setup")?.unwrap_or_default(),
-        )),
-        "map_draft_pr" => res(app.drafts.open_pr(
-            &arg::<String>(a, "project")?,
-            arg::<Option<crate::map_setup::Ticked>>(a, "setup")?.unwrap_or_default(),
-        )),
+        "map_draft_retry_save" => res(app.drafts.retry_save(&arg::<String>(a, "project")?)),
         "map_update_scope" => res(app
             .drafts
             .update_scope(&arg::<String>(a, "project")?, crate::map_scan::claude_found)),

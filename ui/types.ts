@@ -924,8 +924,7 @@ export type LawDraft = { fills: LawFill[]; laws: DraftedLaw[]; dropped: number; 
  * a redraft that failed or that the person undid is `undone`, set aside: the map shows the text from before it. The reviewer's verdict on
  * each part's purpose as `map` shows it, by part id; `rewritten`, the parts whose redraft its reviewer supported, with the purpose before
  * and why it was flagged, for Undo (`map_draft_undo`); `settled`, the parts and zones whose flag the person kept (`map_draft_keep`) or
- * whose purpose they edited; what the writers left out; and `ready`, true once every group is done or set aside, for Accept; `path`, the `system-map.json` Accept writes; and `pr_muted`, why Open a draft PR is muted once Accept
- * unlocks (`gh` missing or not logged in, #765, or `origin` not on GitHub, #1098), null when it is not.
+ * whose purpose they edited. Ready starts the server save. The last five builds supply the expected wall time in milliseconds.
  */
 export type MapDraftState = "waiting" | "writing" | "checking" | "done" | "writer-failed" | "reviewer-failed";
 export type MapDraft = {
@@ -940,7 +939,8 @@ export type MapDraft = {
   loose: string[];
   ready: boolean;
   path: string;
-  pr_muted: string | null;
+  save?: { state: "saving" } | { state: "failed"; why: string } | { state: "saved"; exclude_failed: boolean } | null;
+  expected_ms?: number | null;
   // What the draft's runs cost together, writers, reviewers, redrafts and retries (#1060); null while none recorded a cost.
   cost?: Figure | null;
   // An Update map run's (#1105): its map is the shown map with the run's text in it, nothing is loose, and Accept is not for it. A past
@@ -993,8 +993,6 @@ export type MapSetupFile = { file: string; exists: boolean; present: boolean; pr
  * record) or CLAUDE.md exists, else AGENTS.md when it exists, else CLAUDE.md to be made; the CI workflow, null when `origin` is not on GitHub.
  */
 export type MapSetup = { agent: MapSetupFile; ci: MapSetupFile | null; github: boolean };
-/** The setup boxes ticked, which Accept and Open a draft PR take (`Ticked` in `server/src/map_setup.rs`); a box left out is not ticked. */
-export type MapSetupTicked = { agent?: boolean; ci?: boolean };
 /**
  * The checkout map's git state (`MapGit` in `server/src/map_setup.rs`, #1098): whether `HEAD` holds a map, whether the working tree's differs
  * from it, and the branch (null on a detached HEAD). Commit map (`map_git_commit`) answers it as it is after the commit.
@@ -1195,8 +1193,7 @@ export interface Commands {
   map_draft_place: { args: Project & { rows: { files: string[]; part: string | null; new?: boolean }[] }; reply: MapDraft };
   map_draft_edit: { args: InPart & { name?: string | null; caption?: string | null; purpose?: string | null; tier?: string | null }; reply: MapDraft };
   map_draft_discard: { args: Project; reply: void };
-  map_draft_accept: { args: Project & { replace?: string | null; setup?: MapSetupTicked | null }; reply: MapAccepted };
-  map_draft_pr: { args: Project & { setup?: MapSetupTicked | null }; reply: MapPrOpened };
+  map_draft_retry_save: { args: Project; reply: MapDraft };
   map_setup: { args: Project; reply: MapSetup };
   map_git: { args: Project; reply: MapGit };
   // Commit map (#1098): a local commit of the map and the setup files that changed, never pushed.
