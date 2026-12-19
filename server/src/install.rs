@@ -821,7 +821,7 @@ fn wire_one(
                 }
             }
             let dir = plugins_dir(home).join("agy").join(agy_plugin::NAME);
-            agy_plugin::render(&dir, &bin.join("plotkeeper-hook"))?;
+            agy_plugin::render(&dir, &bin.join("plotkeeper-hook"), windows)?;
             state.agy = true;
             save(home, state)?;
             agy_plugin::install(&agy, &dir, home)?;
@@ -991,7 +991,7 @@ impl Harness {
         };
         let files = match self {
             Harness::Claude => claude_files(bin, windows)?,
-            Harness::Agy => agy_plugin::rendered(&bin.join("plotkeeper-hook"))?
+            Harness::Agy => agy_plugin::rendered(&bin.join("plotkeeper-hook"), windows)?
                 .map(|(name, text)| (name.to_owned(), text))
                 .into(),
             Harness::Codex => entries(codex_file(home, windows))?,

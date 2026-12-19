@@ -85,23 +85,10 @@ impl Machine {
         if claude_code {
             claude(&tools, &recording(), &[]);
         }
-        // Unix only: Windows does not wire agy. The legacy plugin migration tests need its file copies.
-        #[cfg(unix)]
+        // Logs its arguments and copies nothing: agy's own copy of a plugin is never read back.
         if agy {
-            // Copies and removes plugin folders by name, like the real one.
-            script(
-                &tools.join("agy"),
-                r#"echo "$@" >> "$(dirname "$0")/agy-calls"
-plugins="$HOME/.gemini/config/plugins"
-case "$2" in
-validate) ;;
-uninstall) [ -d "$plugins/$3" ] || exit 1; rm -rf "$plugins/$3" ;;
-install) name=$(basename "$3"); mkdir -p "$plugins/$name" && cp -R "$3"/. "$plugins/$name"/ ;;
-esac"#,
-            );
+            fake(&tools, "agy", &recording());
         }
-        #[cfg(windows)]
-        assert!(!agy, "Windows does not wire agy");
         Machine {
             _root: root,
             home,
@@ -144,13 +131,7 @@ esac"#,
     }
 
     fn path(&self) -> OsString {
-        let dirs = [self.tools.as_path()];
-        // agy's Unix-only fixture needs cp, mkdir and rm.
-        #[cfg(unix)]
-        let dirs = dirs
-            .into_iter()
-            .chain([Path::new("/usr/bin"), Path::new("/bin")]);
-        std::env::join_paths(dirs).unwrap()
+        std::env::join_paths([self.tools.as_path()]).unwrap()
     }
 
     fn run(&self, verb: &str) -> Output {
@@ -287,15 +268,6 @@ esac"#,
     }
 
     fn calls(&self, tool: &str) -> Vec<String> {
-        // Unix only: agy's fake is a shell script, which keeps its own log.
-        #[cfg(unix)]
-        if tool == "agy" {
-            return fs::read_to_string(self.tools.join("agy-calls"))
-                .unwrap_or_default()
-                .lines()
-                .map(str::to_owned)
-                .collect();
-        }
         calls(&self.tools.join(exe(tool)))
             .into_iter()
             // Some tests count plugin calls specifically; Windows also probes the version.
@@ -405,13 +377,6 @@ fn in_terminal(command: &[&OsStr]) -> Command {
     script
 }
 
-// Unix only: it writes a shell script and sets its mode.
-#[cfg(unix)]
-fn script(path: &Path, body: &str) {
-    fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
-}
-
 /// Every file and link under `dir`, by its path from `dir`, with its bytes (a link's target).
 fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
@@ -455,7 +420,7 @@ const FALINKS_LINE: &str = "export CLAUDE_CODE_PLUGIN_DIRS=\"/Users/me/Library/A
 
 /// The legacy setup: the archived app's `~/.zshrc` line with `line`, its agy plugin `studio`, and the plotkeeper
 /// plugin it installed for agy with a checkout's hook.
-// Unix only: Windows never had the archived app, and does not wire agy.
+// Unix only: Windows never had the archived app.
 #[cfg(unix)]
 fn legacy(machine: &Machine, line: &str) {
     machine.write(
@@ -514,7 +479,7 @@ fn install_then_uninstall_leaves_every_file_byte_identical() {
     ];
     for (name, setup) in homes {
         for (claude, agy) in [(true, true), (false, false)] {
-            let machine = Machine::new(claude, agy && cfg!(unix));
+            let machine = Machine::new(claude, agy);
             let machine = if claude {
                 machine.with_codex().with_opencode()
             } else {
@@ -594,15 +559,15 @@ fn commands(path: &Path) -> Vec<(String, String)> {
     out
 }
 
-/// The `hooks.json` files of every plugin the agents run after install: Claude Code's rendered in the data folder,
-/// which `claude plugin install` takes, and agy's installed copies (agy copies its rendered one). Backups are not among them.
+/// The `hooks.json` files of every plugin the agents run after install: Claude Code's and agy's rendered in the data
+/// folder, which `claude plugin install` and `agy plugin install` take. Backups are not among them.
 fn installed_hooks(machine: &Machine) -> Vec<PathBuf> {
     let mut found: Vec<_> = files(&machine.home)
         .into_keys()
         .filter(|p| p.ends_with("hooks.json"))
         .filter(|p| {
             p.starts_with(&format!("{DATA}/plugins/claude/"))
-                || p.starts_with(".gemini/config/plugins/")
+                || p.starts_with(&format!("{DATA}/plugins/agy/"))
                 || p == ".codex/hooks.json"
         })
         .map(|p| {
@@ -637,8 +602,11 @@ fn with_the_legacy_setup_present_exactly_one_hook_records_each_event() {
                 );
             }
         }
-        let plugins = machine.home.join(".gemini/config/plugins");
-        assert!(!plugins.join("studio").exists());
+        let calls = machine.calls("agy");
+        assert!(
+            calls.contains(&"plugin uninstall studio".to_owned()),
+            "{calls:?}"
+        );
         assert_eq!(
             machine
                 .calls("claude")
@@ -673,7 +641,7 @@ fn with_the_legacy_setup_present_exactly_one_hook_records_each_event() {
 
 #[test]
 fn after_install_every_hook_command_names_the_data_folders_bin() {
-    let machine = Machine::new(true, cfg!(unix)).with_codex();
+    let machine = Machine::new(true, true).with_codex();
     // Unix only: Windows does not migrate agy's archived plugin.
     #[cfg(unix)]
     legacy(&machine, PLOTKEEPER_LINE);
@@ -687,14 +655,8 @@ fn after_install_every_hook_command_names_the_data_folders_bin() {
         hooks.contains(&machine.home.join(".codex").join("hooks.json")),
         "{hooks:?}"
     );
-    // Unix only: Windows does not wire agy.
-    #[cfg(unix)]
-    assert!(
-        hooks
-            .iter()
-            .any(|p| p.starts_with(machine.home.join(".gemini"))),
-        "{hooks:?}"
-    );
+    let agy_hooks = machine.data().join("plugins/agy/plotkeeper/hooks.json");
+    assert!(hooks.contains(&agy_hooks), "{hooks:?}");
     for path in hooks {
         for (_, command) in commands(&path) {
             let bin = machine.bin();
@@ -704,6 +666,11 @@ fn after_install_every_hook_command_names_the_data_folders_bin() {
                         .iter()
                         .any(|name| command == format!("{bin}\\{name}")),
                     "{command}"
+                );
+            } else if cfg!(windows) && path == agy_hooks {
+                assert_eq!(
+                    command,
+                    format!("\"{bin}\\plotkeeper-hook.exe\" --agent agy")
                 );
             } else if cfg!(windows) {
                 assert_eq!(command, hook_command(&machine, "codex"));
@@ -777,7 +744,7 @@ fn claude_code_goes_through_claude_plugin_and_its_settings_file_is_never_opened(
 
 #[test]
 fn a_second_install_keeps_the_first_backups() {
-    let machine = Machine::new(true, cfg!(unix)).with_codex();
+    let machine = Machine::new(true, true).with_codex();
     // Unix only: keep the original agy and .zshrc backups in the round trip.
     #[cfg(unix)]
     legacy(&machine, PLOTKEEPER_LINE);
@@ -1457,8 +1424,6 @@ fn a_hook_the_user_added_between_two_installs_stays_at_uninstall() {
     );
 }
 
-// Unix only: it checks a failed agy uninstall, and Windows does not wire agy.
-#[cfg(unix)]
 #[test]
 fn uninstall_runs_every_step_and_a_rerun_retries_only_the_failed_one() {
     let machine = Machine::new(true, true).with_codex();
@@ -1466,7 +1431,7 @@ fn uninstall_runs_every_step_and_a_rerun_retries_only_the_failed_one() {
     let before = files(&machine.home);
     machine.run("install");
     // agy is gone from the PATH at uninstall.
-    let agy = machine.tools.join("agy");
+    let agy = machine.tools.join(exe("agy"));
     let kept = machine.tools.join("agy-kept");
     fs::rename(&agy, &kept).unwrap();
 
@@ -2102,15 +2067,11 @@ fn a_start_rewires_only_the_wired_harnesses_whose_rendered_entries_changed() {
     assert!(!text.contains("rewired"), "{text}");
 }
 
-// Unix only: the list of every agent wired here; Windows has its own below.
-#[cfg(unix)]
 const TOOLS: [&str; 6] = ["claude", "agy", "codex", "copilot", "qwen", "cline"];
-#[cfg(windows)]
-const TOOLS: [&str; 5] = ["claude", "codex", "copilot", "qwen", "cline"];
 
 #[test]
 fn a_start_with_nothing_changed_runs_no_harness_cli() {
-    let machine = Machine::new(true, cfg!(unix))
+    let machine = Machine::new(true, true)
         .with_codex()
         .with_cursor()
         .with_copilot()
