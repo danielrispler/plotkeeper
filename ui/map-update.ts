@@ -16,7 +16,7 @@ import type { MapDraft, MapPartText, MapRewrite, MapState, MapUpdateScope } from
 
 // One project's Update map: whether its panel is open as the estimate, the scope read for it, the run the server holds (an update's Map draft),
 // whether a press is on its way, and why the last one did not go through.
-type Update = { project: string; open: boolean; scope: MapUpdateScope | null; run: MapDraft | null; busy: "scope" | "start" | `part ${string}` | "stop" | "leftover" | null; note: string | null };
+type Update = { project: string; fromSheet?: boolean; open: boolean; scope: MapUpdateScope | null; run: MapDraft | null; busy: "scope" | "start" | `part ${string}` | "stop" | "leftover" | null; note: string | null };
 let update: Update | null = null;
 let last: { chip: HTMLElement; panel: HTMLElement; state: MapState | null; now: boolean; reload: (project: string) => void } | null = null;
 let tick: ReturnType<typeof setInterval> | null = null;
@@ -40,10 +40,11 @@ const stopTick = () => {
 
 /** The words of the time the run is estimated to take, from the progress model before anything runs: "about 2 min". */
 function updateTime(scope: Pick<MapUpdateScope, "parts">): string {
-  // The new parts' writers, and the drifted parts' still-true check, which has no writer.
+  // The new and unverified parts' writers, and the drifted parts' still-true check, which has no writer.
   const group = (parts: string[], check: boolean) => ({ parts, zones: [], state: "waiting" as const, redraft: false, undone: false, check });
   const files = Object.fromEntries(scope.parts.map((part) => [part.id, part.files]));
-  const groups = [group(scope.parts.filter((part) => part.new).map((part) => part.id), false), group(scope.parts.filter((part) => !part.new).map((part) => part.id), true)].filter((each) => each.parts.length);
+  const writes = (part: MapUpdateScope["parts"][number]) => part.new || part.not_verified;
+  const groups = [group(scope.parts.filter(writes).map((part) => part.id), false), group(scope.parts.filter((part) => !writes(part)).map((part) => part.id), true)].filter((each) => each.parts.length);
   return progressRun(false)(groups, files, 0).said.replace(/ left$/, "");
 }
 
@@ -158,7 +159,20 @@ function press(project: string) {
     now.open = false;
     return redraw();
   }
+  openUpdateEstimate(project, false);
+}
+
+// The sheet can open the same estimate even when nothing is drifted and there is no chip.
+export function openUpdateEstimate(project: string, fromSheet = true) {
+  if (shownProject() !== project) return;
+  const now = mine(project);
+  if (now.run || now.busy) {
+    last?.panel.querySelector<HTMLElement>("button")?.focus();
+    return;
+  }
   now.open = true;
+  now.scope = null;
+  now.fromSheet = fromSheet;
   now.busy = "scope";
   now.note = null;
   redraw();
@@ -184,7 +198,8 @@ const closeAction = (label: string) =>
       if (!update || update.busy) return;
       update.open = false;
       redraw();
-      last?.chip.querySelector<HTMLElement>("button")?.focus();
+      const rewrite = update.fromSheet ? document.querySelector<HTMLElement>("#map-sheet .sheet-rewrite") : null;
+      (rewrite ?? last?.chip.querySelector<HTMLElement>("button") ?? document.getElementById("fit-map-button"))?.focus();
     }),
     "Close this; nothing runs",
   );
@@ -215,7 +230,7 @@ function estimateNodes(state: MapState, now: Update): HTMLElement[] {
   }
   const list = text("ul", "", "map-update-parts");
   list.dataset.key = "update parts";
-  list.append(...scope.parts.map((part) => text("li", `${name(part.id)} · ${part.new ? "new" : "drifted"} · ${counted(part.files, "file", "files")}`)));
+  list.append(...scope.parts.map((part) => text("li", `${name(part.id)} · ${part.new ? "new" : part.not_verified ? "Not verified" : "drifted"} · ${counted(part.files, "file", "files")}`)));
   const line = text("p", `${counted(scope.parts.length, "part", "parts")} · ${updateTime(scope)} · Uses your Claude Code plan`, "map-scan-sub map-update-line");
   line.dataset.key = "update line";
   shown.push(list, line);

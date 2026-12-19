@@ -1213,6 +1213,8 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 .btn.plate-open, .btn.plate-open:hover:not(:disabled, [aria-disabled="true"]), .btn.plate-open:active:not(:disabled, [aria-disabled="true"]) { background: none; }
 /* The plate's slots: the mist behind it, the law marks at its top right, and a session badge or the spotlit session's chip along its foot. */
 .plate-fog { position: absolute; inset: calc(-1 * var(--sp-7)); z-index: var(--z-behind); pointer-events: none; }
+.plate-unverified { position: absolute; top: 0; left: var(--sp-4); transform: translateY(-50%); padding-inline: var(--sp-2);
+  background: var(--plate); color: var(--muted); font-size: var(--size-xs); font-weight: 500; border-radius: var(--radius-small); }
 .plate-marks { position: absolute; top: var(--sp-4); right: var(--sp-5); display: flex; gap: var(--sp-3); align-items: center; }
 .plate-chips { position: absolute; left: var(--sp-4); right: var(--sp-4); bottom: calc(-1 * var(--sp-4)); display: flex; gap: var(--sp-2); }
 .law-mark { display: inline-block; flex: none; width: var(--law-mark); height: var(--law-mark); transform: rotate(45deg); }
@@ -2211,7 +2213,10 @@ body.timeline-on .map-legend { display: none; }
 .law-draft-parts:empty, .map-law-draft > .law-draft-status:empty { display: none; }
 .law-draft-count { font-variant-numeric: tabular-nums; }
 .law-draft-part > h3 { margin: 0; overflow-wrap: anywhere; text-wrap: balance; }
-.sheet-drifted, .map-drift-flags { margin: 0; font-size: var(--size-small); color: var(--muted); text-wrap: pretty; overflow-wrap: anywhere; }
+.sheet-verification { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
+.sheet-verification-reason { flex-basis: 100%; }
+.sheet-verification-reason:empty { display: none; }
+.sheet-verification-reason, .sheet-drifted, .map-drift-flags { margin: 0; font-size: var(--size-small); color: var(--muted); text-wrap: pretty; overflow-wrap: anywhere; }
 .map-drift-flags { padding: 0; list-style: none; display: grid; gap: var(--sp-1); }
 
 /* Quiet surroundings (#1167): a control's paint recedes until it is pointed at, focused or on; its layout and focus ring stay. Each rule

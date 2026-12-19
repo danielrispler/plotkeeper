@@ -123,6 +123,9 @@ pub struct MapState {
     /// The parts of the shown map that are drifted (`map_drift.rs`, spec #1092, "Drifted part"), by id in the map's order. Before the
     /// free check, only open flags are known.
     pub drifted: Vec<String>,
+    /// First map's doubts about the shown purposes, independent of drift.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub not_verified: BTreeMap<String, String>,
     /// The shown map’s open flags, one row per affected part and item.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub drift_flags: Vec<crate::map_drift::DriftFlag>,
@@ -342,6 +345,11 @@ fn read_checked(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> M
             Err(why) => vec![why],
         };
     }
+    if state.status == Status::Loaded
+        && let Some(shown) = &state.source
+    {
+        state.not_verified = crate::map_drift::not_verified(&state.project, shown);
+    }
     state
 }
 
@@ -440,6 +448,7 @@ fn read_from(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapS
         committed: None,
         new_files: Vec::new(),
         drifted: Vec::new(),
+        not_verified: BTreeMap::new(),
         drift_flags: Vec::new(),
     };
     let Ok(main) = studio_workbench::main_checkout(repo) else {

@@ -581,6 +581,8 @@ export type MapState = {
   // branch after its text was last written or passed the still-true check, a light edit made or reshaped it, or an item has an open flag.
   // Before the free check only open flags are known.
   drifted?: string[];
+  // First map's reasons for Not verified, by part id.
+  not_verified?: Record<string, string>;
   drift_flags?: DriftFlag[];
 };
 /**
@@ -973,7 +975,7 @@ export type MapRewrite = { part: string; new: boolean; text: MapPartText; before
  * why its run is unavailable, or null; the copy-prompt for the person's own agent, scoped to the same parts; and `leftover`, a First map draft from
  * before the map still kept, which Update map waits on until it is discarded (`map_draft_discard`).
  */
-export type MapUpdateScope = { parts: { id: string; new: boolean; files: number }[]; estimate: Figure | null; run_unavailable: string | null; prompt: string; leftover: boolean };
+export type MapUpdateScope = { parts: { id: string; new: boolean; not_verified?: boolean; files: number }[]; estimate: Figure | null; run_unavailable: string | null; prompt: string; leftover: boolean };
 /**
  * What Accept's Write did (`Accepted` in `server/src/map_draft.rs`, #764): wrote the map to `path`, uncommitted, or wrote nothing since a file
  * there does not read, for `problem`; Accept again with `replace: seen` replaces that file as it was asked about.
@@ -1162,6 +1164,7 @@ export interface Commands {
   map_set_tier: { args: InPart & { tier?: string | null }; reply: UserMap };
   map_set_open: { args: Project & { zone: string; open: boolean }; reply: UserMap };
   map_save_inside: { args: Project & { inside: Record<string, Record<string, [number, number]>> }; reply: UserMap };
+  map_keep_text: { args: InPart; reply: void };
   map_know: { args: InPart; reply: UserMap };
   map_refresher: { args: InPart; reply: UserMap };
   map_history: { args: InPart; reply: HistoryEntry[] };

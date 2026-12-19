@@ -191,6 +191,7 @@ function moveBar() {
 function fieldOf(part: Texts, field: Exclude<DraftField, "tier">, words: string, readOnly: boolean, acts: DraftActs): HTMLElement {
   const label = text("label", words, "visually-hidden");
   const input = field === "purpose" ? text("textarea", part.purpose) : text("input", "");
+  if (field === "purpose") input.maxLength = 240;
   input.id = fieldId(part.id, field);
   input.name = field;
   input.className = `field ghost map-drafting-in ${field}`;

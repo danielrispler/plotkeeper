@@ -207,6 +207,10 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "map")?,
             arg(a, "edit")?,
         )),
+        "map_keep_text" => res(crate::map_drift::keep_text(
+            &arg::<String>(a, "project")?,
+            &arg::<String>(a, "part")?,
+        )),
         "map_edit" => res(crate::map_edits::map_edit(
             arg(a, "project")?,
             arg(a, "edit")?,

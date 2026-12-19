@@ -258,6 +258,7 @@ fn empty(status: Status) -> MapState {
         committed: None,
         new_files: Vec::new(),
         drifted: Vec::new(),
+        not_verified: BTreeMap::new(),
         drift_flags: Vec::new(),
     }
 }
@@ -436,6 +437,7 @@ fn edited() -> Vec<Sample> {
                     ],
                     // The free check's drifted parts (#1104).
                     drifted: vec!["a".into()],
+                    not_verified: BTreeMap::from([("core".into(), "Shortened to fit".into())]),
                     drift_flags: drift_flags(),
                     ..empty(Status::Loaded)
                 }),
@@ -1446,11 +1448,13 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                     studio_server::map_draft::ScopedPart {
                         id: "b".into(),
                         new: false,
+                        not_verified: true,
                         files: 3,
                     },
                     studio_server::map_draft::ScopedPart {
                         id: "d".into(),
                         new: true,
+                        not_verified: false,
                         files: 1,
                     },
                 ],

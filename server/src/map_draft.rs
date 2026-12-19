@@ -11,7 +11,7 @@
 //!   why; the other groups stand.
 //!   Retry runs the failed step again, joining the batch. A login or limit failure pauses the runner's queues, so a retry then
 //!   waits for Resume.
-//! - **The redraft round.** A writer group's reviewer that flags a part's purpose starts, at once, one redraft of that part: a group
+//! - **The redraft round.** A reviewer flag or a purpose over the cap starts one redraft of that part: a group
 //!   of the one part whose writer is given the flag, then its reviewer, so Ready waits for every redraft. A part is
 //!   redrafted once, never again, and a draft redrafts at most [`MAX_REDRAFTS`] parts; a part the person edited is not. A redraft
 //!   that fails, or gives its part no purpose, is set aside (`undone`), with no Retry, and the part's text stands as it was; one the person undoes is set aside the same way.
@@ -22,9 +22,9 @@
 //!   redraft round. Its run then writes each zone's caption and purpose from its parts' text as the map stands, in an empty
 //!   folder, joining the batch; its reviewer checks each zone's purpose. A redraft never rewrites it.
 //! - **Update map** (#1092, "Update map"; ticket #1105). The one press on a written map that spends quota, scoped to its new parts (text
-//!   still the scan's placeholder) and drifted parts (`map_drift.rs`); `map_update_scope` names them, with an estimate and a copy-prompt,
+//!   still the scan's placeholder), unverified and drifted parts (`map_drift.rs`); `map_update_scope` names them, with an estimate and a copy-prompt,
 //!   and runs nothing. Its run is a batch kept as a Map draft over the shown map, in a file of its own (`<project>.update.json`) that a build
-//!   from before Update map passes over: writer groups for the new parts, then their reviewers and
+//!   from before Update map passes over: writer groups for new and unverified parts, then their reviewers and
 //!   redraft round as above, and one still-true check (`map_review::still_true_of`) of the drifted parts' text at the default branch's
 //!   commit. A part it passes keeps its text and the pass is recorded (`map_drift::record_passes`); a part whose purpose or caption it flags gets a writer, given
 //!   the flag, then a reviewer. Each text written is a proposal: Keep applies it as a set text edit through the map-edit command, Undo
@@ -49,6 +49,7 @@ use std::{
     time::{Duration, Instant},
 };
 use studio_workbench::run::{self, RunError, run_until};
+use system_map::PURPOSE_CAP;
 
 /// The most writer groups a draft has, so the writers read the same files as few times as they can (#753, Q24).
 const MAX_GROUPS: usize = 4;
@@ -395,19 +396,21 @@ pub enum Accepted {
     },
 }
 
-/// One part Update map covers (`map_update_scope`): its id, whether it is new (its text is still the scan's placeholder) or drifted, and
+/// One part Update map covers (`map_update_scope`): its id, whether it is new or unverified (otherwise drifted), and
 /// how many files it owns, for the page's time estimate (`ui/map-progress.ts`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ScopedPart {
     pub id: String,
     pub new: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub not_verified: bool,
     pub files: usize,
 }
 
 /// What Update map would do, before it spends anything (`map_update_scope`; #1092, "Update map").
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct UpdateScope {
-    /// The new and drifted parts of the shown map, in its order; none when there is nothing to update.
+    /// The new, unverified and drifted parts of the shown map, in its order; none when there is nothing to update.
     pub parts: Vec<ScopedPart>,
     /// What the run is estimated to cost for those parts (`run_cost.rs`); none with no part, or no recorded Update map press.
     pub estimate: Option<crate::run_cost::Figure>,
@@ -1226,7 +1229,12 @@ impl MapDrafts {
         } else {
             // The zone's name is the skeleton's: the zone run never changes it.
             read_writing(&outcome.result, "zones", &group.zones).map(|(mut text, not_written)| {
-                text.values_mut().for_each(|text| text.name = None);
+                for zone in text.values_mut() {
+                    zone.name = None;
+                    if let Some(purpose) = &mut zone.purpose {
+                        *purpose = fit_purpose(purpose).to_string();
+                    }
+                }
                 (text, not_written)
             })
         };
@@ -1442,7 +1450,7 @@ impl MapDrafts {
             .ok_or_else(|| "The Map draft is gone".into())
     }
 
-    /// The redraft round of writer group `at`, once its reviewer answered: each part it flagged is redrafted, a group of the one
+    /// The redraft round of writer group `at`, once its reviewer answered: each flagged or overlong purpose is redrafted, a group of the one
     /// part joining the batch, its writer given the flag. Not for a redraft's or the zone group's review, a part redrafted already,
     /// a part whose purpose the person edited or whose flag they settled, nor past [`MAX_REDRAFTS`]. A redraft that cannot start is
     /// set aside.
@@ -1454,13 +1462,29 @@ impl MapDrafts {
         let flagged: Vec<(String, Flag)> = group
             .verdicts
             .iter()
-            .filter(|verdict| verdict.verdict != VERDICTS[0])
             .filter_map(|verdict| {
                 let part = verdict.id.strip_prefix("part:")?.strip_suffix("/purpose")?;
+                let length = group.text.get(part)?.purpose.as_ref()?.chars().count();
+                let mut why = verdict.why.clone();
+                let mut summary = verdict.summary.clone();
+                if length > PURPOSE_CAP {
+                    let limit = format!(
+                        "The purpose is {length} characters. Shorten it to at most {PURPOSE_CAP}."
+                    );
+                    if verdict.verdict == VERDICTS[0] {
+                        why = limit;
+                        summary = None;
+                    } else {
+                        why.push(' ');
+                        why.push_str(&limit);
+                    }
+                } else if verdict.verdict == VERDICTS[0] {
+                    return None;
+                }
                 let flag = Flag {
                     verdict: verdict.verdict.clone(),
-                    why: verdict.why.clone(),
-                    summary: verdict.summary.clone(),
+                    why,
+                    summary,
                     cites: verdict.cites.clone(),
                 };
                 Some((part.to_string(), flag))
@@ -1817,6 +1841,7 @@ impl MapDrafts {
             return Err("The map read back differently after saving".into());
         }
         crate::personal_map::backup(&self.file(main).with_extension("backup.json"), &map)?;
+        crate::map_drift::record_build(main, build_marks(draft, &view))?;
         view.map = map;
         let mut saved = self.saved.lock().unwrap_or_else(PoisonError::into_inner);
         if let Err(e) = fs::remove_file(self.file(main)) {
@@ -2231,7 +2256,7 @@ struct Scope {
 }
 
 /// What Update map covers in the main checkout `main` at `root`: the shown map's new parts, whose purpose is still the scan's
-/// placeholder, and its drifted parts that are not new. Refused for a map waiting on its draft PR, which cannot be edited, or for no map.
+/// placeholder, its unverified parts and the remaining drifted parts. Refused for a map waiting on its draft PR, which cannot be edited, or for no map.
 fn scope_of(root: &Path, main: &str) -> Result<Scope, String> {
     use crate::map::{ReadFrom, Status};
     let state = crate::map::read_shown(root);
@@ -2257,7 +2282,9 @@ fn scope_of(root: &Path, main: &str) -> Result<Scope, String> {
     let drifted: Vec<system_map::PartFiles> =
         crate::map_drift::drifted(root, main, &map, &mut crate::map_drift::Cache::default())
             .into_iter()
-            .filter(|part| !new.contains(&part.id.as_str()))
+            .filter(|part| {
+                !new.contains(&part.id.as_str()) && !state.not_verified.contains_key(&part.id)
+            })
             .collect();
     let owned: BTreeMap<String, usize> =
         system_map::check_text(root, crate::map::checkout_files(root)?, &map)
@@ -2267,10 +2294,15 @@ fn scope_of(root: &Path, main: &str) -> Result<Scope, String> {
             .collect();
     let parts = parts_of(&value)
         .map(|part| str_of(part, "id"))
-        .filter(|id| new.contains(id) || drifted.iter().any(|part| part.id == *id))
+        .filter(|id| {
+            new.contains(id)
+                || state.not_verified.contains_key(*id)
+                || drifted.iter().any(|part| part.id == *id)
+        })
         .map(|id| ScopedPart {
             id: id.to_string(),
             new: new.contains(&id),
+            not_verified: state.not_verified.contains_key(id),
             files: owned.get(id).copied().unwrap_or(0),
         })
         .collect();
@@ -2284,14 +2316,16 @@ fn scope_of(root: &Path, main: &str) -> Result<Scope, String> {
 
 /// Update map's copy-prompt for the person's own agent, scoped to `scope`'s parts.
 fn update_prompt(scope: &Scope) -> String {
-    let named = |new: bool| {
+    let named = |include: fn(&ScopedPart) -> bool| {
         (scope.parts.iter())
-            .filter(|part| part.new == new)
+            .filter(|part| include(part))
             .map(|part| format!("`{}`", part.id))
             .collect::<Vec<_>>()
             .join(", ")
     };
-    let (new, drifted) = (named(true), named(false));
+    let new = named(|part| part.new);
+    let unverified = named(|part| part.not_verified);
+    let drifted = named(|part| !part.new && !part.not_verified);
     let mut prompt =
         "Update system-map.json, this repository's system map, in its main checkout. ".to_string();
     if !new.is_empty() {
@@ -2302,6 +2336,9 @@ fn update_prompt(scope: &Scope) -> String {
 two sentences, saying only what the code shows. "
         )
         .ok();
+    }
+    if !unverified.is_empty() {
+        write!(prompt, "These parts were not verified: {unverified}. Read their files and rewrite their purposes in at most 240 characters each. ").ok();
     }
     if !drifted.is_empty() {
         write!(
@@ -2444,6 +2481,36 @@ fn shown<'a>(draft: &'a Draft, id: &str) -> Option<&'a Group> {
         .find(|group| !group.undone && group.text.contains_key(id))
 }
 
+/// Only the last shown wording counts. An edit or Keep during the build settles the purpose.
+fn build_marks(
+    draft: &Draft,
+    view: &MapDraftView,
+) -> BTreeMap<String, crate::map_drift::NotVerified> {
+    draft
+        .groups
+        .iter()
+        .filter(|group| !group.redraft)
+        .flat_map(|group| &group.parts)
+        .filter(|id| !draft.settled.contains(*id))
+        .filter_map(|id| {
+            let original = shown(draft, id)?.text[id].purpose.as_deref()?;
+            let purpose = fit_purpose(original);
+            let reason = if purpose != original {
+                "Shortened to fit".to_string()
+            } else {
+                view.verdicts.get(id).filter(|v| v.flagged)?.why.clone()
+            };
+            Some((
+                id.clone(),
+                crate::map_drift::NotVerified {
+                    purpose: purpose.to_string(),
+                    reason,
+                },
+            ))
+        })
+        .collect()
+}
+
 /// The parts whose shown text is a finished redraft its reviewer supported, with the purpose before it and its flag; not one whose
 /// purpose the person edited since.
 fn rewritten_of(draft: &Draft) -> BTreeMap<String, Rewritten> {
@@ -2572,10 +2639,18 @@ fn proposals_of(draft: &Draft, update: &Update) -> Vec<Rewrite> {
                 shown(draft, part).filter(|group| !busy && group.state == GroupState::Done)?;
             let item = parts_of(&map).find(|each| str_of(each, "id") == part)?;
             let field = |key: &str| Some(str_of(item, key).to_string());
+            let mut text = group.text[part].clone();
+            let mut summary = group.flag.as_ref().and_then(|flag| flag.summary.clone());
+            if let Some(purpose) = &mut text.purpose
+                && purpose.chars().count() > PURPOSE_CAP
+            {
+                *purpose = fit_purpose(purpose).to_string();
+                summary = Some("Shortened to fit".into());
+            }
             Some(Rewrite {
                 part: part.clone(),
                 new: update.new.contains(part),
-                text: group.text[part].clone(),
+                text,
                 before: PartText {
                     name: field("name"),
                     caption: field("caption"),
@@ -2583,7 +2658,7 @@ fn proposals_of(draft: &Draft, update: &Update) -> Vec<Rewrite> {
                     cites: Vec::new(),
                 },
                 why: group.flag.as_ref().map(|flag| flag.why.clone()),
-                summary: group.flag.as_ref().and_then(|flag| flag.summary.clone()),
+                summary,
             })
         })
         .collect()
@@ -2634,6 +2709,13 @@ fn shown_map(draft: &Draft) -> Option<(Value, BTreeMap<String, Judged>)> {
             }
             if let Some(edit) = draft.edits.get(&id) {
                 apply_edit(item, edit);
+            }
+            // The editor and the Ready/Stop snapshot see the same text. The reviewer and
+            // redraft still get the writer's original, including its full length.
+            if (draft.update.is_none() || shown(draft, &id).is_some())
+                && let Some(purpose) = item["purpose"].as_str()
+            {
+                item["purpose"] = fit_purpose(purpose).into();
             }
         }
     }
@@ -3164,6 +3246,23 @@ fn copy_checkout(root: &Path, folder: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Prefer a complete sentence, then a whole word. Even a single unbroken token must fit.
+fn fit_purpose(text: &str) -> &str {
+    let Some((end, next)) = text.char_indices().nth(PURPOSE_CAP) else {
+        return text;
+    };
+    let prefix = &text[..end];
+    let mut word = None;
+    for (at, _) in text[..end + next.len_utf8()].rmatch_indices(char::is_whitespace) {
+        let before = prefix[..at].trim_end();
+        if before.ends_with(['.', '!', '?']) {
+            return before;
+        }
+        word.get_or_insert(before);
+    }
+    word.filter(|s| !s.is_empty()).unwrap_or(prefix)
+}
+
 /// The text cut to `n` characters, trimmed.
 fn cut(text: &str, n: usize) -> String {
     text.trim().chars().take(n).collect()
@@ -3282,6 +3381,9 @@ fn writer_prompt(parts: &[String], ignored: &[String], flag: Option<&Flag>) -> S
         ),
     };
     let flag = flag.map_or(String::new(), |flag| {
+        if flag.verdict == VERDICTS[0] {
+            return format!("\nThis is a redraft. {}\n", flag.why);
+        }
         let cites = match flag.cites.as_slice() {
             [] => String::new(),
             cites => format!(" It cited {}.", named(cites)),

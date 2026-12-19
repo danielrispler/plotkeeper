@@ -1365,6 +1365,104 @@ fn a_flagged_part_is_redrafted_once_with_its_flag_and_the_person_can_undo_it_or_
 }
 
 #[test]
+fn over_cap_purposes_get_one_redraft_then_fit_before_ready() {
+    let bench = bench();
+    let long = "é ".repeat(120) + "ab";
+    let mut a = wrote(&["a"]);
+    a["parts"]["a"]["purpose"] = long.clone().into();
+    bench.answer("writer-a", &a);
+    bench.answer("reviewer-a", &judged(&[("a", "supported")]));
+    a["parts"]["a"]["purpose"] = format!("Reads files. Writes reports! {long}").into();
+    bench.answer("redraft-a", &a);
+
+    let mut bc = wrote(&["b", "c"]);
+    bc["parts"]["c"]["purpose"] = long.into();
+    bench.answer("writer-b", &bc);
+    bench.answer(
+        "reviewer-b",
+        &judged(&[("b", "overreach"), ("c", "contradicted")]),
+    );
+    bench.answer("redraft-b", &wrote(&["b"]));
+    bc["parts"]["c"]["purpose"] = ("word ".repeat(47) + "longer").into();
+    bench.answer("redraft-c", &bc);
+    bench.answer("reviewer-c", &judged(&[("c", "supported")]));
+    bench.answer(
+        "zones",
+        &zone_text("Two parts", &format!("Holds parts. {}", "x".repeat(240))),
+    );
+    bench.hold("reviewer-a");
+    bench.start();
+    let writing = bench.until(|view| view.groups[0].state == GroupState::Checking);
+    // The editor opens on text that fits even while the reviewer has the full purpose.
+    assert_eq!(purpose_of(&writing, "a"), "é ".repeat(120).trim());
+    bench.release("reviewer-a");
+    let saved = bench.until(|view| view.ready);
+    for id in ["a", "c"] {
+        let asks = bench.asked_of(&format!("redraft-{id}"));
+        assert_eq!(asks.len(), 1, "{id}");
+        let prompt = asks[0]["prompt"].as_str().unwrap();
+        assert!(prompt.contains("242 characters"), "{prompt}");
+        if id == "c" {
+            assert!(prompt.contains("c is contradicted."), "{prompt}");
+        }
+    }
+    assert_eq!(purpose_of(&saved, "a"), "Reads files. Writes reports!");
+    assert_eq!(purpose_of(&saved, "c"), "word ".repeat(47).trim());
+    assert!(bench.asked_of("redraft-y").is_empty());
+    assert_eq!(zones(&saved.map)[0].3, "Holds parts.");
+    let live = studio_server::map::read_shown(&bench.work);
+    assert!(live.problems.is_empty(), "{:?}", live.problems);
+    assert!(drifted_now(&bench).is_empty());
+    assert_eq!(
+        serde_json::to_value(live).unwrap()["not_verified"],
+        serde_json::json!({
+            "a": "Shortened to fit", "b": "b is overreach.", "c": "Shortened to fit"
+        })
+    );
+
+    let scope = bench
+        .drafts
+        .update_scope(&bench.project(), || true)
+        .unwrap();
+    assert_eq!(
+        scoped(&scope),
+        [
+            ("a".into(), false, 1),
+            ("b".into(), false, 1),
+            ("c".into(), false, 1)
+        ]
+    );
+    assert!(scope.prompt.contains("not verified") && !scope.prompt.contains("drifted"));
+    assert!(scope.parts.iter().all(|part| part.not_verified));
+    // A rewrite of unverified text can itself be long. The proposal and the kept map agree.
+    bench.answer("writer-a", &a);
+    a["parts"]["a"]["purpose"] = format!("Imports data. {}", "x".repeat(240)).into();
+    bench.answer("redraft-a", &a);
+    bench.answer("writer-b", &wrote(&["b", "c"]));
+    bench.answer(
+        "reviewer-b",
+        &judged(&[("b", "supported"), ("c", "supported")]),
+    );
+    bench.drafts.update_start(&bench.project()).unwrap();
+    let update = bench.until(|v| v.update && v.ready);
+    assert_eq!(update.proposals.len(), 3);
+    assert!(update.proposals.iter().all(|p| !p.new));
+    assert_eq!(
+        update.proposals[0].text.purpose.as_deref(),
+        Some("Imports data.")
+    );
+    assert_eq!(
+        update.proposals[0].summary.as_deref(),
+        Some("Shortened to fit")
+    );
+    bench.drafts.update_keep(&bench.project(), "a").unwrap();
+    let live = studio_server::map::read_shown(&bench.work);
+    assert!(!live.not_verified.contains_key("a"));
+    assert!(live.problems.is_empty(), "{:?}", live.problems);
+    assert!(drifted_now(&bench).is_empty());
+}
+
+#[test]
 fn stop_before_the_first_group_returns_to_the_scan_with_its_choices() {
     use studio_server::map_scan::{Choices, map_scan, map_scan_save};
     let bench = bench();

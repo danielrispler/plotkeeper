@@ -14,10 +14,11 @@
 // The sheet's left edge resizes it (#445), and a click on the empty map closes it and its drawer (`map.ts`'s `pan`).
 
 import { logStop } from "./stop-rules.js";
-import { age, closeButton, cut, element, failure, hint, invoke, keyed, pageStore, pressable, prose, statusLine, text, unseenWords } from "./dom.js";
+import { age, closeButton, cut, element, failure, hint, invoke, keyed, messageOf, pageStore, pressable, prose, statusLine, text, unseenWords } from "./dom.js";
 import { currentMap, lawMark, nameIn, onDraw, onMapLanded, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, sheetLawRow, showsNow, syncSide, type MapView } from "./map.js";
 import { partLawDraft } from "./law-draft.js";
 import { zoneSheetCard } from "./map-zone-sheet.js";
+import { openUpdateEstimate } from "./map-update.js";
 import { editable, partEditActions } from "./map-edits.js";
 import { openDrawer } from "./map-drawer.js";
 import { holdsFocus, keepFocusIn, overlayFocus } from "./overlay-focus.js";
@@ -295,7 +296,7 @@ export function sheetCard(view: MapView, part: Part): { card: HTMLElement; extra
     : text("p", sheet.caption, "sheet-caption");
   const card = text("div", "", "sheet");
   card.dataset.part = part.id;
-  card.append(header, description, ...driftedNotes(view, part.id), ...(catchUp ? [catchUp] : []), ...(warning ? [warning] : []), folds, content);
+  card.append(header, description, ...verificationNotes(view, part.id), ...driftedNotes(view, part.id), ...(catchUp ? [catchUp] : []), ...(warning ? [warning] : []), folds, content);
 
   bindDetails(details, content, empty);
   const overturned = overturnNote(view.project, (item) =>
@@ -330,6 +331,35 @@ function bindDetails(details: HTMLButtonElement, content: HTMLElement, empty: Fo
     details.focus({ preventScroll: true });
     if (side) side.scrollTop = scroll;
   });
+}
+
+function verificationNotes(view: MapView, part: string): HTMLElement[] {
+  const reason = showsNow(view) ? own(view.state.not_verified, part) : undefined;
+  if (reason === undefined) return [];
+  const note = text("div", "", "sheet-verification");
+  const words = text("p", "", "sheet-verification-reason");
+  words.append(text("strong", "Not verified"), " · ", reason);
+  const status = text("p", "", "sheet-verification-reason");
+  status.setAttribute("role", "status");
+  const keep = pressable(text("button", "Keep this text", "btn small"), null, async () => {
+    if (keep.getAttribute("aria-disabled") === "true") return;
+    keep.setAttribute("aria-disabled", "true");
+    status.textContent = "Keeping…";
+    try {
+      await invoke("map_keep_text", { project: view.project, part });
+      await reloadMap();
+    } catch (why) {
+      keep.removeAttribute("aria-disabled");
+      status.textContent = `Could not keep this text. ${messageOf(why)}. Try again.`;
+      failure("map_keep_text")(why);
+    }
+  });
+  hint(keep, "Clear Not verified and leave this purpose as written", "start");
+  const rewrite = pressable(text("button", "Rewrite with Update map", "btn small quiet sheet-rewrite"), null, () => openUpdateEstimate(view.project));
+  rewrite.setAttribute("aria-controls", "map-update");
+  hint(rewrite, "See the parts and estimated cost before starting Update map", "start");
+  note.append(words, keep, rewrite, status);
+  return [note];
 }
 
 function driftedNotes(view: MapView, part: string): HTMLElement[] {

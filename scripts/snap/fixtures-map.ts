@@ -2054,6 +2054,7 @@ export const mapDraftSteps = (): Fixture =>
     await wait(300);
     if (JSON.stringify(sentOf("map_draft_retry")) !== JSON.stringify([{ project: "/w/plotkeeper", group: 2 }])) log("snap:fail Retry sent " + JSON.stringify(sentOf("map_draft_retry")));
     // A caption being typed in App's card while Cli's group lands keeps its words and its focus.
+    if (field("app", "purpose")?.maxLength !== 240) log("snap:fail the purpose allows more than 240 characters");
     const caption = field("app", "caption");
     caption.focus();
     caption.value = "Draws the whole window";
@@ -2072,8 +2073,10 @@ export const mapDraftSteps = (): Fixture =>
     card("app").querySelector('[data-tier="core"]').click();
     await wait(300);
     if (JSON.stringify(sentOf("map_draft_edit")[1]) !== JSON.stringify({ project: "/w/plotkeeper", part: "app", tier: "core" })) log("snap:fail the tier's edit sent " + JSON.stringify(sentOf("map_draft_edit")[1]));
-    await land(${JSON.stringify(reviewDraft)});
-    if (body.querySelector(".map-drafting") !== screen) log("snap:fail the Map draft was drawn anew");
+    answer("map_state", ${JSON.stringify({ ...savedCheckout, not_verified: { cli: flagged.cli.why } })});
+    await land(${JSON.stringify({ ...reviewDraft, save: savedBuild.save })});
+    if (body.querySelector(".map-drafting") || !body.querySelector(".plate[data-id=cli]")?.textContent.includes("Not verified")) log("snap:fail a flag at Ready did not go live");
+    if (!document.getElementById("map-drifted").hidden) log("snap:fail a fresh map looks drifted");
     log("draft steps ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan_edit: { __delay: 300, value: mapScanOf({ map: JSON.stringify({ ...JSON.parse(mapScanOf().map), ignored: ["reference-copy/"] }), ignore_candidates: [{ path: "reference-copy/", ticked: true }, { path: "vendor/", ticked: true }] }) } as never, map_draft_start: draftOf([], { groups: [group(["app"], "writing"), group(["cli"], "writing"), group(["lib"], "writing")] }), budget: 11000, snapDone: "draft steps ok" });
 /** #1264: a quiet writer sends no event to rescue a failed first read after a reload. */
 export const mapDraftReload = (): Fixture => ({
@@ -3674,6 +3677,44 @@ const updateProposals: MapRewrite[] = [
 ];
 const updateDone: MapDraft["groups"] = [{ parts: ["hook", "core"], zones: [], state: "done", why: null, redraft: false, undone: false }];
 const lawFlag = { part: "core", item: "law:core-order/text", name: "core-order", summary: "Events can now arrive out of order.", changed: false };
+
+/** A live First map can be kept or sent to the Update map estimate from the sheet. */
+export const mapSheetNotVerified = (): Fixture =>
+  mapOpened(`
+    ${draftHarness}
+    const sheet = document.getElementById("map-sheet");
+    const live = (id) => document.querySelector("#map .plate[data-id=" + id + "] > .plate-open");
+    live("app").click();
+    await wait(300);
+    if (!live("app").textContent.includes("Not verified") || !sheet.textContent.includes("Shortened to fit")) return log("snap:fail no shortening mark or reason");
+    answer("map_keep_text", { refuse: "The data folder is read-only" });
+    button(sheet, "Keep this text").click();
+    await wait(100);
+    if (!sheet.querySelector("[role=status]")?.textContent.includes("read-only") || button(sheet, "Keep this text").disabled) log("snap:fail Keep failed silently or cannot retry");
+    answer("map_keep_text", null);
+    answer("map_state", ${JSON.stringify({ ...savedCheckout, not_verified: { cli: flagged.cli.why } })});
+    button(sheet, "Keep this text").click();
+    await wait(300);
+    if (sentOf("map_keep_text")[0]?.part !== "app" || live("app").textContent.includes("Not verified")) log("snap:fail Keep did not clear App");
+    live("cli").click();
+    await wait(300);
+    if (!sheet.textContent.includes(${JSON.stringify(flagged.cli.why)}) || !button(sheet, "Keep this text")?.checkVisibility()) log("snap:fail missing reviewer reason or Keep");
+    answer("map_update_scope", ${JSON.stringify({ ...updateScope, parts: [{ id: "cli", new: false, not_verified: true, files: 1 }] })});
+    button(sheet, "Rewrite with Update map").click();
+    await wait(300);
+    const panel = document.getElementById("map-update");
+    if (panel.hidden || !panel.textContent.includes("Command line · Not verified") || sentOf("map_update_start").length) log("snap:fail expected just the estimate: " + panel.textContent);
+    button(panel, "Not now").click();
+    await wait(300);
+    if (!sheet.textContent.includes("Not verified") || !button(sheet, "Rewrite with Update map")?.checkVisibility()) log("snap:fail missing live sheet");
+    if (document.activeElement !== button(sheet, "Rewrite with Update map")) log("snap:fail focus did not return to Rewrite");
+    document.activeElement.blur();
+    await wait(300);
+    log("not verified ok");`, {
+    map_state: { ...savedCheckout, not_verified: { app: "Shortened to fit", cli: flagged.cli.why } },
+    motion: "reduce",
+    snapDone: "not verified ok",
+  });
 
 /** An open law flag and an edited purpose show under the purpose while Details is closed (#1187). */
 export const mapSheetDrifted = (): Fixture => {

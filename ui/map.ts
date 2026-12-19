@@ -1272,6 +1272,9 @@ function plateNode(part: Part, current: MapView, links: SVGElement): HTMLElement
   const open = pressable(text("button", "", "btn plate-open"), null);
   // The tag's word is the button's first, so the part's name reads after it ("New Install").
   if (tag) open.append(text("span", tagWord(tag), "plate-tag"));
+  if (!tag && showsNow(current) && own(state.not_verified, part.id) !== undefined) {
+    open.append(text("span", "Not verified", "plate-unverified"));
+  }
   open.append(...plateWords(part));
   plate.append(fog, open, marks, chips);
   open.dataset.key = `plate ${part.id}`;
