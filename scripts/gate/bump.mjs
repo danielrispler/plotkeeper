@@ -6,7 +6,7 @@
 // gave a verdict on a version it has no mark for, opens one PR with the marks, and files an issue for each failed OS and for
 // each broken leg. A broken leg never marks: its version stays unknown.
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -16,11 +16,23 @@ const FILE_TOOL = ["read", "glob", "grep", "edit", "write", "project-config", "t
 // A failure already filed: its issue is linked from the new one, not filed again as news.
 const KNOWN = { "linux/deny-read-rename": 1306 };
 
-/** The result of one leg from the gate's exit code and its `verdicts.txt` (empty when the gate never wrote it). */
-export function legResult(leg, os, version, code, verdicts) {
+/**
+ * The result of one leg from the gate's exit code and its `verdicts.txt` (empty when the gate never wrote it). With the shipped
+ * `marks` (a pull request's run) a failure that a `failed` mark of this version and OS already covers is `known`: the mark's
+ * `contract` covers the probes it refuses (`file-tool` all, `shell` the rest), and its evidence is named.
+ */
+export function legResult(leg, os, version, code, verdicts, marks = []) {
   const fails = [...new Set((verdicts.match(/^[^\s:]+(?=: FAIL)/gm) ?? []))];
-  const status = code === 0 ? "passed" : fails.length ? "failed" : "broken";
-  return { leg, os, version, status, fails };
+  // The version comes from `claude --version`: anything but a version number is a leg that did not read it.
+  const ok = /^\d+\.\d+\.\d+$/.test(version);
+  if (!ok) return { leg, os, version: "unknown", status: "broken", fails };
+  if (code === 0) return { leg, os, version, status: "passed", fails };
+  if (!fails.length) return { leg, os, version, status: "broken", fails };
+  const covering = (f) =>
+    marks.find((m) => m.mark === "failed" && m.version === version && (m.os === os || m.os === "all") &&
+      (m.contract === "file-tool" || !FILE_TOOL.includes(f)));
+  if (!fails.every(covering)) return { leg, os, version, status: "failed", fails };
+  return { leg, os, version, status: "known", fails, known: [...new Set(fails.map((f) => covering(f).evidence))] };
 }
 
 const line = (m) =>
@@ -72,33 +84,49 @@ function report(dir, runUrl, dry) {
   const todo = plan(results, marks, runUrl);
   console.log(JSON.stringify(todo, null, 2));
   if (dry) return;
-  // One open issue per title, closed ones included: the same version and probe is never filed twice.
+  // The marks' PR first, so an issue can carry the link that opens it when the PR cannot be made.
+  let link = "";
+  const version = todo.marks[0]?.version;
+  const branch = `gate/${version}`;
+  if (version && !JSON.parse(gh("pr", "list", "--state", "all", "--head", branch, "--json", "number")).length) {
+    writeFileSync(MARKS, render([...marks, ...todo.marks]));
+    const marked = todo.marks.map((m) => `${m.os} ${m.mark}`).join(", ");
+    const title = `chore(gate): Claude Code ${version}: ${marked}`;
+    git("config", "user.name", "github-actions[bot]");
+    git("config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com");
+    git("checkout", "-b", branch);
+    git("commit", "-am", title);
+    git("push", "origin", branch);
+    try {
+      gh("pr", "create", "--base", "main", "--head", branch, "--title", title,
+        "--body", `The daily gate marked Claude Code ${version}: ${marked}.\n\nRun: ${runUrl}\n\nA \`failed\` mark needs its row in docs/studio/behaviour/background-runs.md and a patch release (\`The gated version\`).`);
+    } catch {
+      // "Allow GitHub Actions to create pull requests" is off in this repo: the branch is pushed, a person opens the PR.
+      link = `https://github.com/${process.env.GITHUB_REPOSITORY}/compare/main...${branch}?expand=1`;
+      todo.issues.push({ title: `Gate: open the PR for branch ${branch}`, body: `The marks for Claude Code ${version} are on the branch.` });
+    }
+  }
+  // One issue per title, closed ones included: the same version and probe is never filed twice.
   for (const { title, body } of todo.issues) {
     const found = JSON.parse(gh("issue", "list", "--state", "all", "--search", `"${title}" in:title`, "--json", "title"));
-    if (!found.some((i) => i.title === title)) gh("issue", "create", "--title", title, "--body", body);
+    if (!found.some((i) => i.title === title)) {
+      gh("issue", "create", "--title", title, "--body", link ? `${body}\n\nOpen the PR: ${link}` : body);
+    }
   }
-  if (!todo.marks.length) return;
-  const version = todo.marks[0].version;
-  const branch = `gate/${version}`;
-  if (JSON.parse(gh("pr", "list", "--state", "all", "--head", branch, "--json", "number")).length) return;
-  writeFileSync(MARKS, render([...marks, ...todo.marks]));
-  const marked = todo.marks.map((m) => `${m.os} ${m.mark}`).join(", ");
-  git("config", "user.name", "github-actions[bot]");
-  git("config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com");
-  git("checkout", "-b", branch);
-  git("commit", "-am", `chore(gate): Claude Code ${version}: ${marked}`);
-  git("push", "origin", branch);
-  gh("pr", "create", "--base", "main", "--head", branch, "--title", `chore(gate): Claude Code ${version}: ${marked}`,
-    "--body", `The daily gate marked Claude Code ${version}: ${marked}.\n\nRun: ${runUrl}\n\nA \`failed\` mark needs its row in docs/studio/behaviour/background-runs.md and a patch release (\`The gated version\`).`);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const [cmd, ...a] = process.argv.slice(2);
   if (cmd === "result") {
     const [leg, os, code, dir] = a;
+    // A pull request's run passes `--known`: failures the shipped marks already cover do not fail it.
+    const marks = a.includes("--known") ? JSON.parse(readFileSync(MARKS, "utf8")) : [];
     const verdicts = existsSync(join(dir, "verdicts.txt")) ? readFileSync(join(dir, "verdicts.txt"), "utf8") : "";
     const version = (process.env.CLAUDE_VERSION ?? "").split(" ")[0] || "unknown";
-    writeFileSync(join(dir, "result.json"), JSON.stringify(legResult(leg, os, version, Number(code), verdicts)));
+    const r = legResult(leg, os, version, Number(code), verdicts, marks);
+    writeFileSync(join(dir, "result.json"), JSON.stringify(r));
+    for (const e of r.known ?? []) console.log(`::warning::Gate ${leg}: ${r.fails.join(", ")} failed on Claude Code ${version}, already marked failed (${e})`);
+    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `status=${r.status}\n`);
   } else if (cmd === "report") {
     report(a[0], a[1], a.includes("--dry-run"));
   } else {

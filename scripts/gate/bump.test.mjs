@@ -32,3 +32,21 @@ test("the versions file keeps its one-object-per-line shape", () => {
   assert.equal(render([{ version: "1", mark: "passed", os: "macos", evidence: "#1" }]),
     '[\n  { "version": "1", "mark": "passed", "os": "macos", "evidence": "#1" }\n]\n');
 });
+
+test("on a PR a failure covered by a failed mark of the version, OS and contract is known; any other is not", () => {
+  const marks = [{ version: "2.2.0", mark: "failed", os: "linux", contract: "shell", evidence: "#1306" }];
+  const v = (...p) => p.map((n) => `${n}: FAIL x\n`).join("");
+  for (const [os, version, verdicts, code, want] of [
+    ["linux", "2.2.0", v("deny-read-rename"), 1, "known"],
+    ["linux", "2.2.0", v("deny-read-rename", "srt"), 1, "known"],
+    ["linux", "2.2.0", v("grep"), 1, "failed"], // a file-tool probe is not the shell contract
+    ["linux", "2.2.1", v("deny-read-rename"), 1, "failed"],
+    ["macos", "2.2.0", v("deny-read-rename"), 1, "failed"],
+    ["linux", "2.2.0", "", 1, "broken"],
+    ["linux", "2.2.0", "a: pass\n", 0, "passed"],
+    ["linux", "2.2.0\n; rm", v("srt"), 1, "broken"],
+  ]) {
+    assert.equal(legResult("l", os, version, code, verdicts, marks).status, want, `${os} ${version} ${verdicts}`);
+  }
+  assert.deepEqual(legResult("l", "linux", "2.2.0", 1, v("srt"), marks).known, ["#1306"]);
+});

@@ -83,19 +83,21 @@ jobs:
           set +e
           target/debug/examples/sandbox_gate "$OUT"
           echo "code=$?" >> "$GITHUB_OUTPUT"
+      # On a pull request a failure that `claude-code.json` already marks `failed` for this version is a warning, not a red leg.
       - name: Result
+        id: result
         if: always()
         run: |
           mkdir -p "$OUT"
-          node scripts/gate/bump.mjs result "${{ matrix.leg }}" "${{ matrix.os }}" "${{ steps.gate.outputs.code || 1 }}" "$OUT"
+          node scripts/gate/bump.mjs result "${{ matrix.leg }}" "${{ matrix.os }}" "${{ steps.gate.outputs.code || 1 }}" "$OUT" ${{ github.event_name == 'pull_request' && '--known' || '' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: gate-${{ matrix.leg }}
           path: ${{ env.OUT }}
           retention-days: 30
-      # A failed probe is a red leg, on a pull request too; the report job below still marks it.
-      - if: steps.gate.outputs.code != '0'
+      # A probe no mark covers, or a leg that broke, is red; the report job below still marks it.
+      - if: always() && steps.result.outputs.status != 'passed' && steps.result.outputs.status != 'known'
         run: exit 1
 
   report:
