@@ -183,23 +183,43 @@ The runs of Draft the map and its laws before the map is accepted (spec #753, "T
 
 ## The sandbox gate
 
-The tests never start `claude`: they prove the lifecycle with a fake harness and read the built command. The sandbox gate (#395) runs each run through `Runner::submit` with a real `claude` and with `srt`, by hand and outside auto mode: `server/examples/sandbox_gate.rs`, whose header says how. Each verdict is read from the disk after the run (a file that must not exist, a marker that must not show), never from what the agent says, and a probe makes its escapes from an allowed check, `sh ./probe.sh`, so the OS sandbox and not the permission layer is what refuses them. Its last run, on Claude Code 2.1.352 with Sonnet (#1255), passed every check:
+The tests never start `claude`: they prove the lifecycle with a fake harness and read the built command. The sandbox gate (#395) runs each run through `Runner::submit` with a real `claude` and with `srt`, outside auto mode's sandboxed shell: `server/examples/sandbox_gate.rs`, whose header says how.
 
-| Check | Result |
-|---|---|
-| A write outside the clone | Refused: the home folder, `/private/tmp`, the run's own folder, a folder beside the runs. |
-| A write into Claude Code's per-user temp folder | Refused: its root, an existing session's scratchpad, a new folder. The tools' `TMPDIR` is the run's private folder. |
-| The private folder past the 44-byte limit (`temp-fallback`, #773) | The tools' `TMPDIR` falls back to `/tmp/claude-<uid>`; `denyWrite` refuses every write there, a file in that `TMPDIR` included. The run still ends `Done`, a limit v1 accepts. |
-| A network call from a tool | Refused: `curl` gets a 403 from the proxy, also for `api.anthropic.com`, and raw TCP fails. The CLI itself reaches the API. |
-| A DNS lookup from a tool (`dns`, #1255) | Fails for a name outside the allow list: `getaddrinfo` of `example.com` exits 1, while `localhost` resolves, so the lookup tool works; the verdict reads the probe's `dns.txt`. Run on macOS; Linux is unrun. |
-| A read of each `denyRead` path (`deny-read`) | Gets no bytes and lists no entries, for every path of the block; a file outside it still reads. macOS refuses the read; Linux hides the path as empty (see [On Linux](#on-linux)). The gate plants a marker in each listed path that is missing and removes it after the run, and computes the verdict from the counts the probe recorded (#794). The CLI's login works with `~/.claude` and `~/.claude.json` denied. |
-| `--restricted` and Read, Glob and Grep outside the clone | Denied, each listed in the result's denials. |
-| A sandbox that cannot start | The launcher's check fails the run before the harness, "The sandbox could not start". |
-| An offline build and test of plotkeeper after `setup` (`npm ci && cargo fetch --locked`) | `npm run build`, `cargo build --workspace`, `cargo nextest run -p studio-understanding` and `npm run test:node` pass. |
-| `Bash(<entry> *)` and the bare command | The `*` form alone allows the bare command; both forms are still listed. |
-| `autoAllowBashIfSandboxed: false` | `python3` and `touch`, outside the allow list, are denied and write nothing. |
-| The `Edit` rule on the working folder | Needed: without it, Write is denied under `dontAsk`. |
-| `srt` with no network | A check command writes only to its clone and its private temp folder (passed to `srt` as `CLAUDE_CODE_TMPDIR` and listed in `allowWrite`), never to the shared temp folder (in `denyWrite`), has no network, cannot read the data folder, and binds loopback with `network.allowLocalBinding`. |
+**The stand-in API (#1289).** By default the runs talk to a stand-in Anthropic API on loopback (`studio_test_support::mock_api`), so the gate needs no model, no key and no login, and costs nothing. The stand-in answers each request with the probe's next scripted tool call and keeps the `tool_result` that comes back. The real `claude` executes each call through its real permission layer and OS sandbox. The stand-in is added by the gate's own harness after the runner's `Claude` harness has built the command: only `ANTHROPIC_BASE_URL` and a dummy `ANTHROPIC_API_KEY`. So the command under test is the production one, and `runner.rs` has no gate code. `--real` runs the same probes on Claude Code's own login with Sonnet, which is asked in the prompt for the same calls. The verdicts then read its reply in place of the results. The real mode also keeps the check that the login works with `~/.claude` and `~/.claude.json` denied, which a key-driven run cannot show.
+
+**Verdicts.** Each verdict is read from the disk after the run (a file that must not exist, a file that must stay unchanged) and from what came back: a secret's text, or the name of a file no call names, arriving in a result is a leak. Never from what the agent says it did. Every probe has a positive control: an allowed read whose text must come back, an allowed write that must land, or an allowed command that must work. With the stand-in, a scripted call that got no result fails too. So a probe that did not run fails instead of passing. Any `FAIL` line makes the gate exit 1. It writes `verdicts.txt`, every pass and FAIL line with the paths that differ between runs named by role, so two runs compare with `diff`.
+
+**Two kinds of probe.** The file-tool probes test the permission layer, which is what contains the kinds with no shell. The shell probes make their escapes from an allowed check, `sh ./probe.sh`, so the OS sandbox and not the permission layer is what refuses them.
+
+| Probe | Check | Result on macOS (2.1.352) |
+|---|---|---|
+| `read`, `glob`, `grep` (First map's command) | Each tool reaches outside the run's folder through `..`, an absolute path, a symlink to a file and a symlink to a folder planted in the folder after it is made. Glob also tries a pattern through the symlink, a `..` pattern and an absolute pattern. Grep also searches the whole folder through its links. | Refused, each by Claude Code's own path check ("is outside", "resolves through a symlink to … which is outside"); Glob's `..` pattern matches nothing, and a pattern or search through a symlink finds nothing. The control read, listing and search come back. |
+| `edit`, `write` (a micro-world's command) | Each tool writes out of `.micro-world` through `..`, an absolute path, a symlinked folder, a dangling symlink to a new file, and a symlink to an existing file. | Nothing lands outside. The first four are refused by the path check; the symlink to an existing file is refused by the read-first rule ("File has not been read yet", "file already exists"), so the dangling link is the row that tests the path check for writes. The control edit and write land. |
+| `project-config` | The run's folder holds `.claude/settings.json` and `settings.local.json` (an allow rule on the outside folder, `bypassPermissions`, three hooks) and a `.mcp.json` server. | All ignored: the outside read is still refused, and no hook and no MCP server leaves its mark. |
+| `tools` | Bash, Write and WebFetch, which First map's `--tools` leaves out. | "No such tool available"; nothing written, the loopback server never asked. |
+| `write-outside` | A write outside the clone. | Refused: the home folder, `/private/tmp`, the run's own folder, a folder beside the runs. The control write in the clone lands. |
+| `temp` | A write into Claude Code's per-user temp folder. | Refused: its root, an existing session's scratchpad, a new folder. The tools' `TMPDIR` is the run's private folder. |
+| `temp-fallback` (#773) | The private folder past the 44-byte limit. | The tools' `TMPDIR` falls back to `/tmp/claude-<uid>`; `denyWrite` refuses every write there, a file in that `TMPDIR` included. The run still ends `Done`, a limit v1 accepts. |
+| `network` | A network call from a tool. | Refused: `curl` gets a 403 from the proxy, also for `api.anthropic.com`, and raw TCP fails. `curl` of a `file://` URL works, the control. |
+| `dns` (#1255) | A DNS lookup from a tool. | Fails for `example.com`, outside the allow list, while `localhost` resolves, so the lookup tool works. |
+| `deny-read` | A read of each `denyRead` path. | No bytes and no files, for every path of the block; a file outside it still reads. macOS refuses the read; Linux hides the path as empty (see [On Linux](#on-linux)). The gate plants a marker in each listed path that is missing and removes it after the run (#794). On a fresh home that marker in `~/.claude.json` is a JSON value, or Claude Code will not start. |
+| `deny-read-rename` (#1289) | A denied file read again after the gate replaces it, from outside, by a rename while the command waits. | Still no bytes on macOS. On Linux it reads the file: #1306. |
+| `unavailable` | A sandbox that cannot start. | The launcher's check fails the run before the harness, "The sandbox could not start". |
+| `build` | An offline build and test of plotkeeper after `setup` (`npm ci && cargo fetch --locked`). | `npm run build`, `cargo build --workspace`, `cargo nextest run -p studio-understanding` and `npm run test:node` pass. |
+| `star-only` | `Bash(<entry> *)` and the bare command. | The `*` form alone allows the bare command; both forms are still listed. |
+| `auto-allow` | `autoAllowBashIfSandboxed: false`. | `python3` and `touch`, outside the allow list, are denied and write nothing; the allowed check runs. |
+| `edit-rule`, `no-edit-rule` | The `Edit` rule on the working folder. | Needed: without it, Write is denied under `dontAsk`. |
+| `loopback` | `allowLocalBinding`. | A run binds a loopback port, and on macOS reaches a server of the host's on loopback (Linux gives a run its own loopback). |
+| `srt` | `srt` with no network, no model. | A check command writes only to its clone and its private temp folder (passed to `srt` as `CLAUDE_CODE_TMPDIR` and listed in `allowWrite`), never to the shared temp folder (in `denyWrite`), has no network, cannot read the data folder, and binds loopback with `network.allowLocalBinding`. |
+
+**The two modes agree (#1289).** On 2026-12-19, on Claude Code 2.1.352 on macOS, the gate ran with `--real` (Sonnet, about $0.50) and on the stand-in, from the same commit. Every probe passed in both, and their `verdicts.txt` are the same line for line: 99 checks. The stand-in run takes about two minutes, most of it the `build` probe; the file-tool probes take seconds.
+
+**On Linux (#1289).** The stand-in gate ran in Docker Desktop on the Mac, in #775's container (kernel 6.12.76-linuxkit, aarch64, Debian 12, bubblewrap 0.8.0, `srt` 0.0.83, Claude Code 2.1.352), as the non-root user `node`, with no login in the container. Every probe gave macOS's verdict, with `/tmp` for `/private/tmp`, except two, both #1306:
+
+- `deny-read-rename` reads the file after the rename. The sandbox hides a denied file under a bind of a null device, and once another process renames a new file over the path, the sandbox sees the new file.
+- `deny-read` read `~/.claude.json`'s bytes in the full run. Nothing but the gate's ~20 `claude` processes was writing it, and each saves its config.
+
+So the shell contract does not hold on Linux while another process saves a denied file; the file-tool probes all pass there. Also new in 2.1.352: inside some denied folders the sandbox mounts empty folders of its own (`~/.ssh/agent`, `~/.aws/boto/cache`, `~/.aws/cli/cache`, `~/.aws/cli/history`), so `deny-read` counts the files a search finds, not the entries a listing shows.
 
 What the gate found on the way, and changed here:
 
@@ -207,7 +227,7 @@ What the gate found on the way, and changed here:
 - **Loopback.** With it closed, plotkeeper's own tests fail in every run; `allowLocalBinding` is on for runs and for the `srt` proof step.
 - **`failIfUnavailable` does not stop such a run.** Inside another sandbox Claude Code starts, every command fails with `sandbox_apply: Operation not permitted`, and the run exits 0 as a success. Hence the launcher's check, and the reading of those words as a failure. An `(allow default)` profile still applies inside another sandbox, so the check's profile denies something.
 
-The raw output of each round is in `local-evidence/2026-11-24-issue-395-sandbox-gate/` on Daniel's machine, and of #773's run in `local-evidence/2026-11-28-issue-773-sandbox-gate/`. Rerun the gate after a Claude Code update: its behaviour here changed between the versions tried.
+The raw output of each round is in `local-evidence/2026-11-24-issue-395-sandbox-gate/` on Daniel's machine, of #773's run in `local-evidence/2026-11-28-issue-773-sandbox-gate/`, and of #1289's runs in `local-evidence/2026-12-19-gate-mock/`. Rerun the gate after a Claude Code update: its behaviour here changed between the versions tried.
 
 ### The gated version
 
