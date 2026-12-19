@@ -235,6 +235,7 @@ fn empty(status: Status) -> MapState {
         status,
         source: None,
         from: None,
+        personal: false,
         pending: None,
         problems: Vec::new(),
         reference: None,

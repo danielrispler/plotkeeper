@@ -1337,6 +1337,8 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-drafting-time { font-variant-numeric: tabular-nums; }
 .map-drafting-failed .run-cost { flex-basis: 100%; }
 .map-drafting-failed { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-small); background: var(--needs-you-bg); }
+.map-drafting-save .map-scan-why { overflow-wrap: anywhere; }
+.map-drafting-save:not(.map-drafting-failed):has(> :empty) { position: absolute; }
 .map-drafting-part { display: flex; flex-direction: column; }
 /* A part opens and closes from its header, its marker right before its name (the accordion guide). */
 .map-drafting-head { list-style: none; display: grid; grid-template-columns: var(--sp-6) minmax(0, 1fr); column-gap: var(--sp-3); padding: var(--sp-3) var(--sp-4);
@@ -1381,31 +1383,11 @@ textarea.map-drafting-in { field-sizing: content; height: auto; min-block-size: 
 .map-drafting-left { display: flex; flex-direction: column; gap: var(--sp-2); }
 .map-drafting-tiers { align-self: flex-start; display: flex; gap: var(--sp-1); padding: var(--sp-1); border-radius: var(--radius); background: var(--chrome); }
 .map-drafting-tiers .btn[aria-pressed="true"] { background: var(--selected); color: var(--fg); }
-/* Finish and Discard stay in reach at the panel's foot while the rows scroll; a field focused by Tab scrolls clear of them. */
+/* Discard stays in reach at the panel's foot while the rows scroll; a field focused by Tab scrolls clear of it. */
 .map-drafting-panel { scroll-padding-block-end: calc(6 * var(--sp-7)); }
 .map-drafting-actions { position: sticky; bottom: calc(-1 * var(--sp-6)); display: flex; flex-wrap: wrap; gap: var(--sp-3); margin-block-start: auto; padding-block: var(--sp-4) var(--sp-6);
                         border-block-start: var(--hair) solid var(--line); background: var(--bg); }
-.map-drafting-finish { flex: 1 1 auto; }
 .map-drafting-path { font-family: var(--mono); overflow-wrap: anywhere; }
-/* The setup box (#1101), in the Map draft's panel and in Finish's dialog: each box a tick and its words, its Preview folded under it. */
-.map-setup { min-width: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
-.map-setup-title { margin: 0; font-size: var(--size-small); font-weight: 500; color: var(--muted); }
-.map-setup-sub, .map-setup-present { margin: 0; font-size: var(--size-small); color: var(--muted); text-wrap: pretty; }
-.map-setup-item { display: flex; flex-direction: column; gap: var(--sp-1); }
-.map-setup-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-3); }
-.map-setup .map-setup-tick { inline-size: auto; margin: 0; }
-.map-setup .map-setup-label { display: inline-flex; align-items: baseline; gap: var(--sp-3); margin: 0; cursor: pointer; overflow-wrap: anywhere; }
-.map-setup-file { font-size: var(--size-small); color: var(--faint); overflow-wrap: anywhere; }
-.map-setup-preview { padding-inline-start: calc(1em + var(--sp-3)); }
-.map-setup-preview > summary { inline-size: fit-content; font-size: var(--size-small); color: var(--muted); cursor: pointer; }
-.map-setup-preview > summary:hover { color: var(--fg); }
-.map-setup-preview .map-keep-code { max-block-size: 12lh; overflow: auto; }
-/* Finish's dialog (#1101), "Your map is ready": the setup box, then each way out with what it does under it, Not yet at the foot. */
-.map-finish { width: min(30rem, calc(100vw - 4 * var(--inset))); max-height: calc(100dvh - 4 * var(--inset)); gap: var(--sp-5); }
-.map-finish .ask-heading { margin: 0; font-size: var(--size-read); }
-.map-finish-way { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); }
-.map-finish .map-finish-why { margin: 0; font-size: var(--size-small); color: var(--muted); text-wrap: pretty; }
-.map-finish-foot { display: flex; justify-content: flex-end; }
 /* Why the last press did not go through, beside the buttons, marked as needing the person. */
 .map-drafting-note { flex: 1 1 100%; padding: var(--sp-3) var(--sp-4); border-inline-start: var(--link-width) solid var(--needs-you); border-radius: var(--radius-small);
                      background: var(--needs-you-bg); color: var(--fg); overflow-wrap: anywhere; }
@@ -2116,6 +2098,19 @@ body.timeline-on .map-legend { display: none; }
 .timeline-banner[hidden], .timeline-strip[hidden] { display: none; }
 .timeline-banner { top: var(--inset); inline-size: fit-content; max-inline-size: calc(100% - 4 * var(--inset) - var(--panel-w)); margin-inline: auto; display: flex; align-items: center; gap: var(--sp-5);
                    padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4); border-radius: var(--radius-pane); background: var(--raised); box-shadow: var(--float); font-size: var(--size-small); white-space: nowrap; }
+/* When there is no live canvas, give the banner a row so it leaves the empty state's title clear. */
+.map-stage:has(> .timeline-banner:not([hidden])):has(> .map-body > :is(.map-empty, .map-scan)) {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.map-stage:has(> .timeline-banner:not([hidden])) > .map-body:has(> :is(.map-empty, .map-scan)) { grid-row: 2; }
+.map-stage:has(> .map-body > :is(.map-empty, .map-scan)) > .timeline-banner:not([hidden]) {
+  position: relative;
+  inset: auto;
+  grid-area: 1 / 1;
+  margin: var(--inset) var(--inset) var(--sp-3) calc(2 * var(--inset) + var(--panel-w));
+  flex-wrap: wrap;
+  white-space: normal;
+}
 .tl-badge { padding: 0 var(--sp-3); border-radius: var(--radius-small); background: var(--fg); color: var(--bg); font-size: var(--size-xs); font-weight: 700; }
 .tl-banner-where { font-variant-numeric: tabular-nums; }
 .tl-keys { display: inline-flex; gap: var(--sp-1); }

@@ -10,7 +10,7 @@
 // the fields not being typed in say the Map draft's text again. A skeleton with zones (spec #855) has a card a zone, before its parts' cards,
 // and its zones' frames on the canvas, each saying where the zone group stands; a frame is patched by its zone's id, as a plate is by its part's.
 
-import { confirmed, hint, patch, pressable, text } from "./dom.js";
+import { availability, confirmed, hint, isUnavailable, patch, pressable, text } from "./dom.js";
 import { type Bar, type Phase, progressRun, stepsRun } from "./map-progress.js";
 import { draftProgress, draftStep, type DraftStage, type MapDoc, own, parseMap, partStage, type Tier, type Zone, zoneOf } from "./map-model.js";
 import { plateCanvas } from "./map-scan.js";
@@ -31,6 +31,8 @@ type Texts = Pick<Part, "id" | "name" | "caption" | "purpose">;
 export type DraftActs = {
   edit: (part: string, field: DraftField, value: string) => void;
   retry: (group: number) => void;
+  retrySave: () => void;
+  saving: boolean;
   undo: (part: string) => void;
   keep: (part: string) => void;
   discard: () => void;
@@ -335,6 +337,7 @@ const stepSince = new Map<string, [string, number]>();
 
 // The step line: what runs now and for how long ("Now: a reviewer is checking 4 parts against the code · 23s"), else what Write waits for.
 function stepOf(draft: MapDraft, doc: Doc, key: string, now: number): HTMLElement | null {
+  if (draft.save) return null;
   const words = draftStep(draft, Object.fromEntries(doc.parts.map((part) => [part.id, part.name])));
   if (words === null) return null;
   const before = stepSince.get(key);
@@ -454,6 +457,27 @@ function panelOf(draft: MapDraft, doc: Doc, acts: DraftActs, project: string, no
   const panel = text("aside", "", "map-scan-panel map-drafting-panel");
   panel.setAttribute("aria-label", "Map draft");
   panel.append(...headOf(draft, doc, key, now, files));
+  const save = draft.save;
+  const saveBox = text("div", "", "map-drafting-save");
+  saveBox.dataset.key = "draft save";
+  const status = text("p", "", "map-scan-why");
+  status.dataset.key = "draft save status";
+  status.setAttribute("role", "status");
+  const saving = acts.saving || save?.state === "saving";
+  if (saving) status.textContent = "Saving your map…";
+  else if (save?.state === "failed") status.textContent = `Could not save your map. ${save.why}`;
+  saveBox.append(status);
+  if (save?.state === "failed") {
+    const retry = pressable(text("button", "Retry", "btn small"), null, () => {
+      if (!isUnavailable(retry)) actsNow(acts).retrySave();
+    });
+    retry.type = "button";
+    retry.dataset.key = "draft retry save";
+    availability(retry, "Try saving your map again", saving ? "Saving your map…" : null);
+    saveBox.classList.add("map-drafting-failed");
+    saveBox.append(retry);
+  }
+  panel.append(saveBox);
   const failed = failedOf(draft, doc, acts);
   if (failed.length) panel.append(sectionOf("Needs you", String(failed.length), ...failed));
   panel.append(partsOf(draft, doc, acts, key));

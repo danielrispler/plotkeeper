@@ -53,8 +53,10 @@ export function askGit(project: string, redraw: () => void) {
 }
 
 /** What the head says of `project`'s checkout map, with its hint, by its git state; "Map not committed yet" until `map_git` answers. */
-export function checkoutWords(project: string): [string, string] {
-  const git = gits.get(project);
+export function checkoutWords(state: Pick<MapState, "project" | "personal">, excludeFailed = false): [string, string] {
+  if (excludeFailed) return ["Map is not kept out of Git", "system-map.json was saved, but plotkeeper could not tell Git to ignore it."];
+  if (state.personal) return ["Kept on this machine", "system-map.json is in your checkout and out of Git's view. Track with Git in the map's menu to commit it."];
+  const git = gits.get(state.project);
   if (!git?.in_head) return ["Map not committed yet", "This map is the system-map.json in your checkout; it is in no commit yet"];
   if (git.changed) return ["Map has uncommitted changes", "The system-map.json in your checkout differs from the one in your last commit"];
   const on = git.branch ?? "a detached HEAD";
@@ -68,7 +70,7 @@ export function checkoutWords(project: string): [string, string] {
  * again after a press.
  */
 export function drawCommit(box: HTMLElement, state: MapState | null, redraw: () => void) {
-  const project = state?.status === "loaded" && state.from === "checkout" ? state.project : null;
+  const project = state?.status === "loaded" && state.from === "checkout" && !state.personal ? state.project : null;
   const git = project === null ? undefined : gits.get(project);
   const press = project === null ? undefined : commits.get(project);
   const key = project !== null && git && (git.changed || git.in_head) ? JSON.stringify([project, git, press ?? null]) : "";

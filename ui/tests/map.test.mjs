@@ -296,6 +296,7 @@ test("Draft a map's prompt names the map file and the command that checks it", (
   assert.match(draftPrompt, /system-map\.json/);
   assert.match(draftPrompt, /system-map check/);
   assert.match(draftPrompt, /purpose/);
+  assert.doesNotMatch(draftPrompt, /\blaws?\b/i);
   assert.match(draftPrompt, /holds/);
   assert.match(draftPrompt, /Add the extractors its `note:` lines suggest to `extractors`\./);
 });
@@ -507,8 +508,8 @@ test("the languages line names the languages a reader reads, then the ones none 
   for (const [read, unread, line] of cases) assert.equal(languagesLine(read, unread), line, JSON.stringify([read, unread]));
 });
 
-test("Draft the map's time hint gives both stages and scales only for a fallback", () => {
-  const warm = "About a minute for the map and another minute for laws after Accept";
+test("Build my map's time hint scales only for a fallback", () => {
+  const warm = "About a minute";
   /** @type {[number, boolean, string][]} */
   const cases = [
     [5, false, warm], [15, false, warm],
@@ -549,7 +550,7 @@ test("a Map draft's part stands where its latest group not set aside does, a zon
   }
 });
 
-test("a Map draft's step line says what runs now, then that it is ready to write, with the files in no part going where they show", () => {
+test("a Map draft's step line says what runs now, then that it is ready to write", () => {
   const group = (parts, state, redraft = false, zones = [], undone = false) => ({ parts, zones, state, why: null, redraft, undone });
   const names = { a: "Alpha", b: "Beta", c: "Gamma" };
   // (groups, loose files, ready, the step line).
@@ -565,8 +566,8 @@ test("a Map draft's step line says what runs now, then that it is ready to write
     // A redraft set aside no longer runs.
     [[group(["a", "b", "c"], "done"), group(["b"], "writing", true, [], true)], [], true, "Ready to write"],
     [[group(["a", "b"], "done"), group(["c"], "writer-failed")], [], false, null],
-    [[group(["a", "b", "c"], "done")], ["README.md", "docs/x.md"], false, "Ready to write · 2 files in no part go where they show"],
-    [[group(["a", "b", "c"], "done")], ["README.md"], false, "Ready to write · 1 file in no part goes where it shows"],
+    [[group(["a", "b", "c"], "done")], ["README.md", "docs/x.md"], true, "Ready to write"],
+    [[group(["a", "b", "c"], "done")], ["README.md"], true, "Ready to write"],
     [[group(["a", "b", "c"], "done")], [], true, "Ready to write"],
   ];
   for (const [groups, loose, ready, line] of cases) {
@@ -600,7 +601,7 @@ test("the loose files are offered by top-level folder, a folder with no code sug
   assert.deepEqual(ignoredFolders({ map: JSON.stringify({ parts: [] }), ignore_candidates: [] }), []);
 });
 
-test("the copy-prompt carries the skeleton, asks for evidence-backed laws and zone text when zoned, and requires a passing map check", () => {
+test("the copy-prompt carries the skeleton, asks for zone text when zoned without asking for laws, and requires a passing map check", () => {
   const flat = { version: 2, parts: [{ id: "app", paths: ["src/app/"] }], links: [] };
   // A Split made a zone (spec #855): its caption and purpose are the placeholders, written from its parts.
   const zoned = { ...flat, parts: [{ id: "core", paths: ["src/lib/core/"], zone: "lib" }, { id: "net", paths: ["src/lib/net/"], zone: "lib" }], zones: [{ id: "lib", name: "Lib", caption: "Not yet described", purpose: "Not yet described." }] };
@@ -617,13 +618,7 @@ test("the copy-prompt carries the skeleton, asks for evidence-backed laws and zo
     assert.match(prompt, /system-map\.json at the root of this repository's main checkout/, name);
     assert.match(prompt, /`npx plotkeeper map check`[^.]*until it passes/, name);
     assert.equal(zoneAsk.test(prompt), asks, `${name}: ${prompt}`);
-    assert.match(prompt, /0 to 3 laws per part and 0 or 1 per import link/, name);
-    assert.match(prompt, /Skip any part or link where nothing is worth stating/, name);
-    assert.match(prompt, /evidence in the code.*a guard, a lock, one entry point, or shared types/, name);
-    assert.match(prompt, /Cite each law's supporting files in your reply/, name);
-    assert.match(prompt, /one sentence of at most 140 characters/, name);
-    assert.match(prompt, /"backing": "trust"/, name);
-    assert.match(prompt, /lowercase words joined by hyphens, unique across the whole map/, name);
+    assert.doesNotMatch(prompt.split("\n\n")[0], /\blaws?\b/i, name);
   }
 });
 

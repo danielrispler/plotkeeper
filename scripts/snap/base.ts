@@ -109,7 +109,7 @@ export const base = {
   map_update_keep: { map: scanFile, from: "checkout", created: [], reshaped: [], pending: 0 },
   map_edits_write: { kind: "written", path: "/w/plotkeeper/system-map.json" },
   map_edits_pr: { number: 9, url: "https://github.com/someone/plotkeeper/pull/9" },
-  map_state: { project: "/w/plotkeeper", status: "none", source: null, from: null, pending: null, problems: [], reference: "origin/main", commit: null, note: null, user: { positions: {}, tiers: {} }, fog: {}, ci: null, ready: [], ratify: [], runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {} },
+  map_state: { project: "/w/plotkeeper", status: "none", source: null, from: null, personal: false, pending: null, problems: [], reference: "origin/main", commit: null, note: null, user: { positions: {}, tiers: {} }, fog: {}, ci: null, ready: [], ratify: [], runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {} },
   open: noSelection,
   pr_brief: null,
   pr_brief_stored: null,

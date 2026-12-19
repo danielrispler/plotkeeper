@@ -77,7 +77,7 @@ const mapPanel = (check: string, extra: Fixture = {}): Fixture => {
   const selected = Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }]));
   const f = mapOpened(`${panelChecks}
       await wait(300);
-      checkAll("on the bare map");
+      if (document.querySelector("#map .map-canvas")) checkAll("on the bare map");
       ${check}`, {
     map_state: mapState({ fog: { understanding: "thin" }, ready: readyBrief }),
     map_place: busyPlace(),
@@ -1681,7 +1681,7 @@ const sessionPanel = (s: Session, check: string, extra: Fixture = {}): Fixture =
       ${check}
       // Nothing the panel holds widens it (#1147): a long line is cut or wraps, and a code block scrolls in itself.
       for (let box = document.getElementById("session-panel"); box && box.id !== "map-panel"; box = box.parentElement) if (box.scrollWidth > box.clientWidth + 1) log("snap:fail " + (box.id || box.className) + " scrolls sideways: " + box.scrollWidth + " in " + box.clientWidth);
-      checkAll("with the session panel open");
+      if (document.querySelector("#map .map-canvas")) checkAll("with the session panel open");
       log("panel ok");`, {
     sessions,
     select: { __by: "id", values: Object.fromEntries(sessions.map((one) => [one.id, { session: one, agent: null }])) },
@@ -2128,6 +2128,16 @@ export const panelTimeline = (s: Session, check: string, extra: Fixture = {}, be
       // The focus leaves the mode's controls, whose hints would reach the bare map the shared check tests.
       document.activeElement?.blur();
       await wait(200);`, { session_calls: timelineCalls(), turn_reply: timelineReply, budget: 9000, ...extra });
+
+export const panelTimelineNoMap = (): Fixture =>
+  panelTimeline(panelSession(), `
+    const title = document.querySelector("#map-body .map-empty-title");
+    const bar = document.getElementById("map-timeline-banner");
+    if (title?.textContent !== "No map yet" || !bar.checkVisibility()) return log("snap:fail the Timeline bar or No map yet is missing");
+    if (bar.getBoundingClientRect().bottom > title.getBoundingClientRect().top) log("snap:fail the Timeline bar covers No map yet");
+    if (!title.checkVisibility()) log("snap:fail No map yet is hidden");`, {
+    map_state: mapState({ status: "none", source: null, from: null }),
+  });
 
 /**
  * ▶ enters at the first unseen turn, turn 4 of 9: the panel shows its card alone, "Turn 4 of 9 · time · ✗ 1 failed", the writer's

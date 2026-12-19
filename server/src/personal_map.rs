@@ -3,7 +3,7 @@
 use std::{
     fs,
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use studio_workbench::run::{self, RunError, run_until};
@@ -20,11 +20,29 @@ pub(crate) fn exclude(root: &Path) -> Result<(), String> {
         Err(RunError::Failed(out)) if out.status.code() == Some(1) => {}
         Err(e) => return Err(e.to_string()),
     }
-    let path = root.join(crate::map::git(
+    let path = exclude_path(root)?;
+    append(&path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn exclude_path(root: &Path) -> Result<PathBuf, String> {
+    Ok(root.join(crate::map::git(
         root,
         &["rev-parse", "--git-path", "info/exclude"],
-    )?);
-    append(&path).map_err(|e| format!("{}: {e}", path.display()))
+    )?))
+}
+
+/// The common exclude file still holds plotkeeper's marker immediately before its map rule.
+pub(crate) fn is_personal(root: &Path) -> bool {
+    let Ok(bytes) = exclude_path(root).and_then(|path| fs::read(path).map_err(|e| e.to_string()))
+    else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let lines = text.lines();
+    lines
+        .clone()
+        .zip(lines.skip(1))
+        .any(|(marker, rule)| ENTRY.lines().eq([marker, rule]))
 }
 
 fn append(path: &Path) -> io::Result<()> {

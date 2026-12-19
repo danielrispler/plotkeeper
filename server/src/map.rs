@@ -70,6 +70,8 @@ pub struct MapState {
     pub source: Option<String>,
     /// Where the map was read from; none when no source has one.
     pub from: Option<ReadFrom>,
+    /// A checkout map kept out of Git by plotkeeper’s marked exclude entry.
+    pub personal: bool,
     /// The draft PR a `pending-pr` map waits on.
     pub pending: Option<PendingPr>,
     /// For a `checkout` map that reads, the problems `system-map check` finds in the working tree; empty for the others.
@@ -334,6 +336,7 @@ fn read_checked(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> M
         && let Ok(main) = studio_workbench::main_checkout(repo)
     {
         let root = Path::new(&main);
+        state.personal = crate::personal_map::is_personal(root);
         state.problems = match checkout_files(root) {
             Ok(files) => system_map::check_files(root, files).problems,
             Err(why) => vec![why],
@@ -414,6 +417,7 @@ fn read_from(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapS
         status: Status::None,
         source: None,
         from: None,
+        personal: false,
         pending: None,
         problems: Vec::new(),
         reference: None,

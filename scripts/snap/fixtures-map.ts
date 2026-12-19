@@ -1,6 +1,6 @@
 // The Map view: its states, fog and marks, the camera, broken laws, the scrubbed history, the base and its projects.
 
-import type { Ci, LawDraft, MapDraft, MapDraftState, MapReviewItem, MapRewrite, MapScan, MapState, RuledOutNote, Session } from "../../ui/types.ts";
+import type { Ci, MapDraft, MapDraftState, MapReviewItem, MapRewrite, MapScan, MapState, RuledOutNote, Session } from "../../ui/types.ts";
 import { base, type Fixture } from "./base.ts";
 import { planWaiting } from "./rail-fixtures.ts";
 import { at, briefOf, busyPlace, busySessions, confirmFirst, mapBrief, mapFile, mapOpened, mapScanOf, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, subagent, withSaved } from "./fixtures-shared.ts";
@@ -1438,7 +1438,7 @@ export const mapFresh = (): Fixture =>
       checkColours("on a fresh install");
       log("base ok");`, { sessions: [], projects: [] });
 
-const draftTimeHint = "Recommended · about a minute for the map and another minute for laws after Accept";
+const draftTimeHint = "Recommended · about a minute";
 
 /**
  * A git repository without a map opens on the free scan (#753, ticket #760): its parts as grey plates, each with its folder and file count, no
@@ -1469,8 +1469,10 @@ export const mapScan = (): Fixture =>
       if (languages !== "TypeScript and Go: links computed. Ruby: no reader yet") log("snap:fail the languages line says " + languages);
       const lead = screen.querySelector(".map-empty-title + .empty")?.textContent;
       if (lead !== "Claude can draft it from these 3 parts.") log("snap:fail the lead line says " + JSON.stringify(lead));
-      const draft = [...screen.querySelectorAll("button")].find((b) => b.textContent === "Draft the map and its laws");
-      if (!draft || draft.getAttribute("aria-disabled") === "true") return log("snap:fail Draft the map and its laws is missing or muted with claude found");
+      const draft = [...screen.querySelectorAll("button")].find((b) => b.textContent === "Build my map");
+      if (!draft || draft.getAttribute("aria-disabled") === "true") return log("snap:fail Build my map is missing or muted with claude found");
+      if (/little use of the Map view/i.test(screen.textContent)) log("snap:fail the scan discourages using the Map view");
+      if (/\\blaws?\\b/i.test(screen.querySelector(".map-draft").textContent.split("\\n\\n")[0])) log("snap:fail the prompt asks for laws");
       const time = screen.querySelector(".map-scan-time")?.textContent ?? "";
       if (time !== ${JSON.stringify(draftTimeHint)}) log("snap:fail the time hint says " + JSON.stringify(time));
       if (screen.textContent.includes("$")) log("snap:fail the scan screen shows a dollar figure");
@@ -1641,8 +1643,8 @@ const scanUnavailable = (reason: string): Fixture =>
   mapOpened(`
     const screen = document.querySelector("#map .map-scan");
     if (!screen) return log("snap:fail no scan screen");
-    const draft = [...screen.querySelectorAll("button")].find((b) => b.textContent === "Draft the map and its laws");
-    if (draft?.getAttribute("aria-disabled") !== "true") return log("snap:fail Draft the map and its laws is missing or not muted");
+    const draft = [...screen.querySelectorAll("button")].find((b) => b.textContent === "Build my map");
+    if (draft?.getAttribute("aria-disabled") !== "true") return log("snap:fail Build my map is missing or not muted");
     const why = screen.querySelector(".map-scan-why")?.textContent ?? "";
     if (why !== ${JSON.stringify(reason)}) log("snap:fail the muted button gives no reason: " + JSON.stringify(why));
     const own = screen.querySelector(".map-scan-own");
@@ -1932,10 +1934,9 @@ const draftHarness = `
     };`;
 /**
  * The layout steps while the Map view stays open (#753, stories 14-18 and 21): Draft the map waits for a placed row's replay still on its way
- * and sends the skeleton it left; the scan gives way to the Map draft, every plate being written and Accept locked. The plates then fill in as groups land
+ * and sends the skeleton it left; the scan gives way to the build, every plate being written. The plates then fill in as groups land
  * (`map-landed`), each the same node, "being checked" until its reviewer answers; a failed group says why and offers Retry of it alone. A
  * caption being typed keeps its words and its focus while another group lands, and is kept in the Map draft once committed, as is a tier.
- * Accept unlocks once every reviewer answered.
  */
 export const mapDraftSteps = (): Fixture =>
   mapOpened(`
@@ -1943,11 +1944,11 @@ export const mapDraftSteps = (): Fixture =>
     const body = document.getElementById("map-body");
     const scan = body.querySelector(".map-scan");
     if (!scan || scan.classList.contains("map-drafting")) return log("snap:fail the scan does not show first: " + body.textContent.replace(/\\s+/g, " ").slice(0, 200));
-    // A placed row changed, its replay on its way when Draft the map is pressed: the draft starts from the skeleton it leaves.
+    // A placed row changed, its replay on its way when Build my map is pressed: the draft starts from the skeleton it leaves.
     const placed = scan.querySelector("[data-key='scan placed tests/'] select");
     placed.value = "off";
     placed.dispatchEvent(new Event("change"));
-    button(scan, "Draft the map and its laws").click();
+    button(scan, "Build my map").click();
     await wait(2000);
     const order = sent.map(([c]) => c).filter((c) => c === "map_scan_edit" || c === "map_draft_start");
     if (order.at(-1) !== "map_draft_start" || order.filter((c) => c === "map_scan_edit").length < 3) log("snap:fail Draft the map did not wait for the replay: " + JSON.stringify(order));
@@ -2288,8 +2289,65 @@ export const mapDraftCost = (): Fixture =>
     log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_draft: { ...reviewDraft, cost: { text: "about 3% of the 5-hour window", measured: "2026-12-01" } } });
 // Why Open a draft PR is muted when `gh` is not logged in, as the server says it.
 const ghLoggedOut = "`gh` is not logged in: run `gh auth login` to open a draft PR, or save it in your checkout instead";
-// A checkout system-map.json that does not read, with a Map draft kept from before it came: its first problem, as the Map view says it.
+// The first problem from an unreadable checkout file.
 const brokenFile = "expected `,` or `}` at line 1 column 13";
+
+export const mapScanBecomesUnreadable = (): Fixture =>
+  mapOpened(`
+    ${draftHarness}
+    const title = () => document.querySelector("#map-body .map-empty-title")?.textContent;
+    if (title() !== "No map yet") return log("snap:fail the scan was missing before the file appeared");
+    answer("map_state", ${JSON.stringify(mapState({ status: "unreadable", from: "checkout", source: null, note: brokenFile }))});
+    window.dispatchEvent(new Event("focus"));
+    await wait(400);
+    if (title() !== "This map does not read" || document.querySelector("#map-body .map-scan")) return log("snap:fail the scan stayed over the unreadable file");
+    log("unreadable checkout ok");`, { map_state: mapState({ status: "none", source: null, from: null }), snapDone: "unreadable checkout ok" });
+
+const checkedBuild = draftOf(["app", "cli", "lib"], { groups: [group(["app", "cli", "lib"], "done")], ready: true });
+const savedBuild = { ...checkedBuild, save: { state: "saved", exclude_failed: false } } satisfies MapDraft;
+const savedCheckout = mapState({ from: "checkout", source: savedBuild.map, personal: true });
+
+export const mapPersonal = (): Fixture =>
+  mapOpened(`
+    ${draftHarness}
+    const body = document.getElementById("map-body");
+    if (!body.querySelector(".map-drafting")) return log("snap:fail the build did not show first");
+    if (body.querySelector(".map-drafting-finish, .map-setup, .map-drafting-loose") || document.getElementById("map-finish") ||
+        body.textContent.includes("Not in any part")) return log("snap:fail old Finish controls are visible");
+    answer("map_state", ${JSON.stringify(savedCheckout)});
+    await land(${JSON.stringify(savedBuild)});
+    if (body.querySelector(".map-drafting") || !body.querySelector(".plate[data-id=app]")) return log("snap:fail Ready did not draw the live map");
+    if (document.getElementById("map-ref").textContent !== "Kept on this machine" || !document.getElementById("map-commit").hidden) return log("snap:fail the Personal head is missing");
+    if (!hintText(document.getElementById("map-ref"))?.includes("out of Git's view")) return log("snap:fail the Personal hint is missing");
+    if (!document.getElementById("map-law-draft").hidden) return log("snap:fail a Law draft followed the save");
+    await land(null);
+    if (document.getElementById("map-ref").textContent !== "Kept on this machine" || !document.getElementById("map-commit").hidden) return log("snap:fail the Personal head needs the saved draft reply");
+    log("personal map ok");`, {
+    map_state: mapState({ status: "none", source: null, from: null }),
+    map_draft: { ...checkedBuild, ready: false, groups: [group(["app", "cli", "lib"], "checking")], loose: ["new.ts"] },
+    snapDone: "personal map ok",
+  });
+
+const saveFailure = { ...checkedBuild, save: { state: "failed", why: "The checkout is read-only." } } satisfies MapDraft;
+export const mapDraftSaveFailed = (): Fixture =>
+  mapOpened(`
+    ${draftHarness}
+    const body = document.getElementById("map-body");
+    const retry = button(body, "Retry");
+    if (!body.querySelector(".map-drafting") || !retry || !body.textContent.includes("Could not save your map. The checkout is read-only.")) return log("snap:fail the failed save is missing");
+    if (document.getElementById("map-ref").textContent.includes("Kept on this machine")) return log("snap:fail a failed save shows as saved");
+    answer("map_draft_retry_save", ${JSON.stringify(savedBuild)});
+    answer("map_draft", ${JSON.stringify(savedBuild)});
+    answer("map_state", ${JSON.stringify(savedCheckout)});
+    retry.focus();
+    retry.click();
+    await wait(400);
+    if (sentOf("map_draft_retry_save").length !== 1 || body.querySelector(".map-drafting")) return log("snap:fail Retry did not redraw the saved map");
+    if (!document.activeElement?.matches(".map-canvas")) return log("snap:fail Retry lost keyboard focus when the map went live");
+    await land(${JSON.stringify(saveFailure)});
+    if (!body.querySelector(".map-drafting")) return log("snap:fail checkout bytes from a failed save show as a live map");
+    log("save failure ok");`, { map_state: savedCheckout, map_draft: saveFailure, snapDone: "save failure ok" });
+
 /**
  * Keep it current (#753, ticket #766): the quiet button in the map's head is there with the map drawn and the card shut; a press opens the card
  * with its two snippets, each with Copy, and the note naming .git/info/exclude, and a second press shuts it.
@@ -3777,50 +3835,5 @@ export const mapSheetDraftLaws = (mode: "estimate" | "muted" | "part-muted" | "d
     map_state: mapState({ from: mode === "drafts" ? "checkout" : "default-branch" }),
     law_draft: { ...base.law_draft, muted, muted_parts: partReason ? { shell: partReason } : {}, laws, estimate: { text: "about 1–3% of the 5-hour window", measured: null } },
     storage: { "map-sheet-folds": JSON.stringify(["laws"]) },
-  });
-};
-
-/** The checkout Law draft before decisions, with review flags, and with a kept row removed. */
-export const mapLawDraftPanel = (mode: "undecided" | "flagged" | "kept" | "pr"): Fixture => {
-  const first = { id: "shell-reads", target: "part:shell", sentence: "The Shell reads new log entries in order.", files: ["src-tauri/log.rs"], flag: null, why: null };
-  const link = { id: "shell-core-orders", target: "link:shell-core", sentence: "The Shell sends the Core every log entry.", files: ["src-tauri/run.rs"],
-    flag: mode === "undecided" ? null : "overreach", why: mode === "undecided" ? null : "The Shell skips malformed entries." };
-  const draft: LawDraft = { ...base.law_draft, laws: [first, link], fills: [
-    { id: "ready", part: "shell", state: "ready" },
-    { id: "failed", part: "core", state: "failed", why: "The writer did not answer." },
-    { id: "failed", part: "hook", state: "failed", why: "The writer did not answer." },
-  ], dropped: 3, gone: 1 };
-  return mapOpened(`
-    const panel = document.getElementById("map-law-draft");
-    if (!panel.checkVisibility() || panel.querySelector("h2")?.textContent !== "Law draft") return log("snap:fail the Law draft panel is missing");
-    const groups = [...panel.querySelectorAll(".law-draft-part h3")].map((heading) => heading.textContent);
-    if (groups.join() !== "Shell") log("snap:fail the proposals are not both under Shell");
-    const rows = () => [...panel.querySelectorAll(".drafted-law")];
-    if (rows().length !== 2 || rows().some((row) => [...row.querySelectorAll("button")].map((button) => button.textContent).join() !== "Keep,Edit,Drop")) log("snap:fail the proposal rows or decisions are missing");
-    if (!Array.from(panel.querySelectorAll("button")).some((button) => button.textContent === "Keep all" && button.checkVisibility())) log("snap:fail Keep all is missing");
-    if (panel.querySelector("progress").checkVisibility() || panel.querySelector(".law-draft-count").checkVisibility() || !panel.textContent.includes("Core, Hook") ||
-        panel.textContent.split("The writer did not answer.").length !== 2 || !panel.textContent.includes("1 law dropped because its target is gone.")) log("snap:fail the fill status is wrong");
-    const flag = panel.querySelector(".drafted-law-flag");
-    if (${link.flag !== null} ? !flag?.textContent.includes("The Shell skips malformed entries.") : !!flag) log("snap:fail the reviewer flag is wrong");
-    ${mode === "kept" ? `
-    ${commitHarness}
-    answer("law_draft_keep", null);
-    answer("law_draft", ${JSON.stringify({ ...draft, laws: [link] })});
-    rows()[0].querySelector("button").click();
-    await wait(300);
-    if (JSON.stringify(sentOf("law_draft_keep")) !== JSON.stringify([{ project: "/w/plotkeeper", law: "shell-reads" }])) log("snap:fail Keep did not send the selected law");
-    if (!panel.checkVisibility() || rows().length !== 1 || !rows()[0].textContent.includes(${JSON.stringify(link.sentence)})) log("snap:fail the kept row stayed or the undecided row disappeared");` : ""}
-    ${mode === "pr" ? `
-    ${commitHarness}
-    answer("law_draft_keep_all", { number: 7, url: "https://github.com/example/project/pull/7" });
-    answer("law_draft", ${JSON.stringify({ ...draft, laws: [] })});
-    [...panel.querySelectorAll("button")].find((b) => b.textContent === "Keep all").click();
-    await wait(300);
-    const opened = document.querySelector("#pr-toast a");
-    if (!panel.hidden || !opened?.checkVisibility() || opened.textContent !== "Opened draft PR #7" || opened.href !== "https://github.com/example/project/pull/7") log("snap:fail the PR link did not outlive the panel");` : ""}
-    log("Law draft ok");`, {
-    map_state: mapState({ from: mode === "pr" ? "default-branch" : "checkout" }),
-    law_draft: draft,
-    motion: "reduce",
   });
 };

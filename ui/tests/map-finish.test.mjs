@@ -9,7 +9,7 @@ tauri([], (command) => (command === "map_git" ? git : null));
 globalThis.document = fakeDocument({ body: new El("body") });
 const { askGit, checkoutWords, drawCommit } = await import("../../dist/map-finish.js");
 
-test("the head says where the checkout map stands in git, and says not pushed only when its upstream lacks the map's commit", async () => {
+test("the head says where the checkout map stands in git, including Personal maps and an exclude failure", async () => {
   const state = (in_head, changed, pushed) => ({ in_head, changed, branch: "feature", pushed, left_out: [] });
   // (the case, the git state, the head's words)
   /** @type {[string, any, string][]} */
@@ -23,7 +23,17 @@ test("the head says where the checkout map stands in git, and says not pushed on
     git = given;
     const project = `/w/app${i}`;
     await new Promise((drawn) => askGit(project, () => drawn(undefined)));
-    assert.equal(checkoutWords(project)[0], words, name);
+    assert.equal(checkoutWords({ project, personal: false })[0], words, name);
+  }
+  const personalHint = "system-map.json is in your checkout and out of Git's view. Track with Git in the map's menu to commit it.";
+  // Each row uses a fresh checkout state with no prior draft in the page.
+  /** @type {[string, boolean, boolean, string[]][]} */
+  const personalRows = [
+    ["fresh Personal map state after restart", true, false, ["Kept on this machine", personalHint]],
+    ["exclude write failed", false, true, ["Map is not kept out of Git", "system-map.json was saved, but plotkeeper could not tell Git to ignore it."]],
+  ];
+  for (const [name, personal, excludeFailed, words] of personalRows) {
+    assert.deepEqual(checkoutWords({ project: "/w/personal", personal }, excludeFailed), words, name);
   }
 });
 
@@ -47,10 +57,9 @@ test("Commit map says beside it why a setup file that changed stays out of the c
   }
 });
 
-test("Ready has no manual save or draft PR action", async () => {
+test("a failed save explains why and offers Retry without a Finish or draft PR action", async () => {
   const { Live, connect } = await import("./dom.mjs");
-  const dialog = new Live("dialog");
-  globalThis.document = fakeDocument({ createElementNS: (_ns, tag) => new Live(tag), getElementById: (id) => (id === "map-finish" ? dialog : new Live("div")) }, Live);
+  globalThis.document = fakeDocument({ createElementNS: (_ns, tag) => new Live(tag), getElementById: () => new Live("div") }, Live);
   globalThis.HTMLElement = Live;
   // The canvas watches its size, which the stand-in page never changes.
   globalThis.ResizeObserver = /** @type {any} */ (
@@ -60,20 +69,21 @@ test("Ready has no manual save or draft PR action", async () => {
     }
   );
   globalThis.setInterval = /** @type {any} */ (() => 0);
-  // The setup box asks the server what it would write; the answer never comes here.
   tauri([], () => new Promise(() => {}));
   globalThis.clearInterval = () => {};
   const { drawDraft } = await import("../../dist/map-draft.js");
   const part = (id) => ({ id, name: id, caption: "", purpose: "", holds: [], tier: "interface", paths: [`${id}/`] });
   const map = JSON.stringify({ version: 2, parts: [part("app")], actors: [], links: [], laws: [], zones: [] });
-  const draft = (pr_muted) => /** @type {any} */ ({ map, groups: [{ parts: ["app"], zones: [], state: "done", why: null, redraft: false, undone: false }], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: true, path: "/w/app/system-map.json", pr_muted });
+  const draft = /** @type {any} */ ({ map, groups: [{ parts: ["app"], zones: [], state: "done", why: null, redraft: false, undone: false }], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: true, path: "/w/app/system-map.json" });
   const state = /** @type {any} */ ({ project: "/w/app", status: "none", source: null, from: null, pending: null });
-  const acts = { edit() {}, retry() {}, undo() {}, keep() {}, accept() {}, openPr() {}, place() {}, discard() {}, note: null, opening: false };
+  const acts = { edit() {}, retry() {}, retrySave() {}, saving: false, undo() {}, keep() {}, discard() {}, note: null };
   const body = connect(new Live("div"));
   // The stand-in reads no descendant selector; the one the draw asks, for the fields to say the draft's text again, finds none here.
   const all = body.querySelectorAll.bind(body);
   body.querySelectorAll = (selector) => (selector.includes(" ") ? [] : all(selector));
-  drawDraft(body, state, draft(null), acts, {});
+  drawDraft(body, state, { ...draft, save: { state: "failed", why: "The checkout is read-only." } }, acts, {});
+  assert.match(body.textContent, /Could not save your map\. The checkout is read-only\./);
+  assert.match(body.textContent, /Retry/);
   assert.equal(Boolean(body.querySelector(".map-drafting-finish")), false);
   assert.ok(!body.textContent.includes("Open a draft PR"));
 });

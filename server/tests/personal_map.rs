@@ -85,6 +85,14 @@ fn restart_saves_ready_once_respecting_existing_ignores_and_reporting_exclude_fa
                 exclude_failed: case == "blocked"
             })
         );
+        // A fresh Map view read has no access to the draft store's saved reply.
+        let state = serde_json::to_value(studio_server::map::read_shown(root)).unwrap();
+        assert_eq!(state["from"], "checkout", "{case}");
+        assert_eq!(
+            state["personal"],
+            matches!(case, "new" | "already"),
+            "{case}"
+        );
         if case != "blocked" {
             assert_eq!(fs::read_to_string(path).unwrap(), after);
         }

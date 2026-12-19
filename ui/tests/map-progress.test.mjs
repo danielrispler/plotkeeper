@@ -121,7 +121,7 @@ test("redraws during a draft leave one half-second tick running, and it stops on
   const group = (parts, state) => ({ parts, zones: [], state, why: null, redraft: false, undone: false });
   const draft = (states, ready) => ({ map, groups: [group(["app"], states[0]), group(["cli"], states[1])], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready, path: "/w/app/system-map.json", pr_muted: null });
   const state = /** @type {any} */ ({ project: "/w/app", status: "none", source: null, from: null, pending: null });
-  const acts = { edit() {}, retry() {}, undo() {}, keep() {}, accept() {}, openPr() {}, place() {}, discard() {}, note: null, opening: false };
+  const acts = { edit() {}, retry() {}, retrySave() {}, saving: false, undo() {}, keep() {}, discard() {}, note: null };
   const body = connect(new Live("div"));
   // The stand-in reads no descendant selector; the one the draw asks, for the fields to say the draft's text again, finds none here.
   const all = body.querySelectorAll.bind(body);

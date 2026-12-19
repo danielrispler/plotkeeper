@@ -342,7 +342,7 @@ export function escapeMap(layers: Partial<Record<LayerName, Layer>>): LayerName 
 export const draftPrompt =
   "Draft system-map.json at this repository's root, in plain words: its parts, each with the files it owns, a purpose of one or two sentences " +
   "and the named things it holds (each with one sentence and its key files), the outside actors, the links between them, " +
-  "the files that belong to no part on purpose, and the laws that must stay true. Run `system-map check` and fix what it reports until it passes. " +
+  "and the files that belong to no part on purpose. Run `system-map check` and fix what it reports until it passes. " +
   "Add the extractors its `note:` lines suggest to `extractors`.";
 
 // The scan screen (#753, "The free scan"; ticket #760): its words, worked out from the scan the server sends (`MapScan`).
@@ -359,7 +359,7 @@ export function languagesLine(read: string[], unread: string[]): string | null {
 
 /** Groups run together. Only the reading fallback still scales with part count (#1243). */
 export function draftTime(parts: number, fallback = false): string {
-  if (!fallback) return "About a minute for the map and another minute for laws after Accept";
+  if (!fallback) return "About a minute";
   const minutes = Math.max(1, Math.ceil(parts / 2));
   return `About ${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
 }
@@ -402,7 +402,7 @@ export function ignoredFolders(scan: { map: string; ignore_candidates: { path: s
 
 /**
  * The copy-prompt for the user's own agent (#753, story 13): the skeleton, the file to write and the check to pass, so the agent fills the
- * words and drafts the laws; a skeleton with zones (Split, spec #855) asks for each zone's caption and purpose too, written from its parts.
+ * words; a skeleton with zones (Split, spec #855) asks for each zone's caption and purpose too, written from its parts.
  */
 export function scanPrompt(skeleton: string): string {
   const file = JSON.parse(skeleton) as { zones?: unknown };
@@ -412,10 +412,6 @@ export function scanPrompt(skeleton: string): string {
     `proposed from the folders and build manifests. Keep its parts, ${zoned ? "zones, " : ""}paths and import links unless the check asks otherwise. For each part, ` +
     "read its files and write a name, a caption of a few words and a purpose of one or two sentences, saying only what the code shows. " +
     (zoned ? "For each zone, write a caption of a few words and a purpose of one or two sentences from its parts' names and purposes, once theirs are written. " : "") +
-    "Draft 0 to 3 laws per part and 0 or 1 per import link. Skip any part or link where nothing is worth stating. " +
-    "Ground each law in evidence in the code, such as a guard, a lock, one entry point, or shared types. Cite each law's supporting files in your reply. " +
-    "In the map's `laws` array, give each law an `id`, set `on` to its part or import link id, write `text` as one sentence of at most 140 characters, and set `\"backing\": \"trust\"`. " +
-    "Use ids made of lowercase words joined by hyphens, unique across the whole map. " +
     "Then run `npx plotkeeper map check` and fix what it reports until it passes.\n\n" +
     JSON.stringify(file, null, 2)
   );
@@ -977,9 +973,7 @@ export function partStage(draft: MapDraft, id: string): DraftStage {
 
 /**
  * The Map draft's step line, under its progress: what runs now ("Now: a reviewer is checking 4 parts against the code"), named for a
- * rewrite by `names`, a part's name by id; once nothing runs, "Ready to write", saying that loose files go where the panel shows them,
- * since Write places them first (#1092, story 13). Null while
- * a failure or the zones' wait holds it, which the panel says already.
+ * rewrite by `names`, a part's name by id. A ready draft can say "Ready to write" until there is save feedback.
  */
 export function draftStep(draft: MapDraft, names: Record<string, string>): string | null {
   const running = draft.groups.filter((group) => !group.undone && (group.state === "writing" || group.state === "checking"));
@@ -997,8 +991,6 @@ export function draftStep(draft: MapDraft, names: Record<string, string>): strin
     return `Now: ${steps.filter(Boolean).join(" · ")}`;
   }
   if (draft.groups.some((group) => !group.undone && group.state !== "done")) return null;
-  const n = draft.loose.length;
-  if (n) return `Ready to write · ${n} ${n === 1 ? "file in no part goes where it shows" : "files in no part go where they show"}`;
   return draft.ready ? "Ready to write" : null;
 }
 

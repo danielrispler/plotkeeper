@@ -534,6 +534,8 @@ export type MapState = {
   // Where the map was read from (#753): the default branch, else the main checkout's file, else the accepted map waiting on its draft PR;
   // null when no source has one.
   from: "default-branch" | "checkout" | "pending-pr" | null;
+  // The checkout map has plotkeeper’s marked rule in the common Git exclude file.
+  personal: boolean;
   // The draft PR a `pending-pr` map waits on, and whether it closed unmerged; once it closed, where Write to `<path>` puts the map and why
   // Open a draft PR is muted (`gh` missing or not logged in), null when it is not (#765).
   pending: { number: number; closed: boolean; path: string; pr_muted: string | null } | null;

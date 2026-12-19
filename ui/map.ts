@@ -152,15 +152,21 @@ type Scanned = {
   base: MapScan | null;
   placed: PlacedRow[];
   own: ScanEdit[];
-  scan: MapScan | "asking" | null;
+  scan: MapScan | "asking" | null | undefined;
   note: string | null;
   edits: Promise<void>;
   refused: string | null;
   starting: boolean;
   draft: MapDraft | "asking" | null;
   draftNote: string | null;
+  saving: boolean;
 };
 let scanned: Scanned | null = null;
+const scanState = (project: string): Scanned => ({
+  project, base: null, placed: [], own: [], scan: undefined, note: null, edits: Promise.resolve(), refused: null,
+  starting: false, draft: "asking", draftNote: null, saving: false,
+});
+let excludeFailed = false;
 // The Map draft's answers, of which only the newest lands, so a slow read never draws over a later press's answer.
 const latestDraft = newest();
 
@@ -205,7 +211,12 @@ const latest = newest();
 async function load(path: string, fetch: boolean): Promise<void> {
   const pending = pendingViews.get(path);
   const writes = layoutWrites.get(path);
-  const state = await latest((writes ?? Promise.resolve()).then(() => invoke("map_state", { project: path, fetch }))).catch((e: unknown) => {
+  const reply = await latest((writes ?? Promise.resolve()).then(async () => {
+    const state = await invoke("map_state", { project: path, fetch });
+    // A checkout file can exist before the server has verified and backed up the build.
+    const build = state.from === "checkout" ? await invoke("map_draft", { project: path }) : null;
+    return { state, build };
+  })).catch((e: unknown) => {
     // Only a map not yet shown has its place to say it; one on the screen stays, and the failure is logged.
     if (path === project && loaded === null) {
       unread = true;
@@ -213,14 +224,21 @@ async function load(path: string, fetch: boolean): Promise<void> {
     }
     throw e;
   });
-  if (!state || path !== project || !mapShown()) return;
+  if (!reply || path !== project || !mapShown()) return;
+  const { state, build } = reply;
   if (writes !== layoutWrites.get(path)) return load(path, fetch);
+  excludeFailed = build?.save?.state === "saved" && state.source === build.map && build.save.exclude_failed;
+  if (state.from === "checkout" && (scanned?.project === path || build?.save?.state === "failed" || build?.save?.state === "saving")) {
+    const asked = scanned?.project === path ? scanned : scanState(path);
+    asked.draft = build;
+    scanned = asked;
+  }
   // Where a checkout map stands in git (#1101) is asked with each read, so a commit made in a terminal shows on the next focus.
-  if (state.status === "loaded" && state.from === "checkout") askGit(path, draw);
+  if (state.status === "loaded" && state.from === "checkout" && !state.personal) askGit(path, draw);
   // The read can overlap a debounced save, including one acknowledged before this reply arrives.
   const recent = pendingViews.get(path) ?? pending;
   if (recent) state.user.view = recent;
-  const key = JSON.stringify(state);
+  const key = JSON.stringify([state, build]);
   // A scan screen is kept too, so a focus that changes nothing never resets its panel's scroll (#760).
   if (key === drawn && (view || element("map-body").querySelector(".map-scan"))) return;
   drawn = key;
@@ -288,6 +306,7 @@ export function openMap(path: string | null) {
   view = null;
   drawn = "";
   scanned = null;
+  excludeFailed = false;
   pendingPress = null;
   // A store that throws keeps nothing: the page opens on the first project instead.
   if (path !== null) lastViewed.set(path);
@@ -543,7 +562,7 @@ const name = (path: string) => path.split("/").filter(Boolean).pop() ?? path;
 // What the head says of a map not read from the default branch (#753), with its hint; null for the default branch's.
 function fromWords(state: MapState): [string, string] | null {
   // A checkout map says where it stands in git (#1092, "After writing").
-  if (state.from === "checkout") return checkoutWords(state.project);
+  if (state.status === "loaded" && state.from === "checkout") return checkoutWords(state, excludeFailed);
   if (state.from !== "pending-pr" || !state.pending) return null;
   const pr = `PR #${state.pending.number}`;
   return state.pending.closed
@@ -708,18 +727,13 @@ export function linkMark(ids: string[], law: Law, at: Point): SVGElement {
   return mark(diamond, lawWords(law));
 }
 
-// Whether `state`'s project may hold a Map draft: a git repository with no map, or whose checkout system-map.json does not read (#764). The
-// scan is offered only with no map (Q21), but a Map draft already there shows over a broken file, for Write to ask before replacing it.
-const draftable = (state: MapState | null) => state?.status === "none" || (state?.status === "unreadable" && state.from === "checkout");
-
-// The scan screen's scan (#760) for a git repository whose map status is the empty state (no map anywhere): asked the first time it is
-// wanted, with the Map draft, and drawn when it answers; never for a folder in no git repository or a map that does not read, though both
-// are asked for a checkout file that does not read, whose Map draft shows.
+// Only an empty checkout gets a scan. An unreadable file is shown directly unless a failed build is already being shown.
 function scanFor(state: MapState | null): MapScan | "asking" | null {
-  if (!draftable(state) || project === null || projectGone(project)) return null;
-  if (scanned?.project !== project) {
-    const asked: Scanned = { project, base: null, placed: [], own: [], scan: "asking", note: null, edits: Promise.resolve(), refused: null, starting: false, draft: "asking", draftNote: null };
-    scanned = asked;
+  if (state?.status !== "none" || project === null || projectGone(project)) return null;
+  const asked = scanned?.project === project ? scanned : scanState(project);
+  scanned = asked;
+  if (asked.scan === undefined) {
+    asked.scan = "asking";
     settleDraft(asked, "map_draft", invoke("map_draft", { project }));
     const done = (scan: MapScan | null) => {
       asked.scan = scan;
@@ -736,7 +750,7 @@ function scanFor(state: MapState | null): MapScan | "asking" | null {
       done(null);
     });
   }
-  return state?.status === "none" ? scanned.scan : null;
+  return asked.scan;
 }
 
 // Sends `edit` of the held skeleton to the server, after any edit still on its way, and draws its answer: the plates and lines again, the
@@ -795,7 +809,13 @@ const placedTargets = (asked: Scanned | null): string[] => {
 };
 
 // The Map draft of a project that may hold one, once `scanFor` asked it.
-const draftFor = (state: MapState | null) => (draftable(state) && scanned?.project === project ? scanned.draft : null);
+function draftFor(state: MapState | null) {
+  const draft = scanned?.project === project ? scanned.draft : null;
+  if (!draft || draft === "asking") return state?.status === "none" ? draft : null;
+  if (draft.save?.state === "saved") return null;
+  if (state?.status === "none" || (state?.from === "checkout" && (draft.save?.state === "failed" || draft.save?.state === "saving"))) return draft;
+  return null;
+}
 
 // Draws `request`'s Map draft when it is the newest asked and its project still shows; a first read that failed leaves the scan. Why a press
 // failed shows beside the buttons until a press goes through: a read the page makes on its own, after a group lands, neither sets nor
@@ -820,7 +840,9 @@ function settleDraft(asked: Scanned, command: string, request: Promise<MapDraft 
     (draft) => {
       if (draft === undefined) return;
       asked.draft = draft;
-      drawn();
+      if (draft?.save?.state === "saved" && scanned === asked && mapShown()) {
+        load(asked.project, false).catch(failure("map"));
+      } else drawn();
     },
     (why: unknown) => {
       failure(command)(why);
@@ -864,10 +886,23 @@ function draftActs(asked: Scanned) {
       const fields: Partial<Record<DraftField, string>> = { [field]: value };
       settleDraft(asked, "map_draft_edit", invoke("map_draft_edit", { project, part, ...fields }));
     },
+    retrySave: () => {
+      if (asked.saving) return;
+      asked.saving = true;
+      draw();
+      const request = invoke("map_draft_retry_save", { project }).finally(() => {
+        asked.saving = false;
+      });
+      settleDraft(asked, "map_draft_retry_save", request);
+    },
+    saving: asked.saving,
     retry: (group: number) => settleDraft(asked, "map_draft_retry", invoke("map_draft_retry", { project, group })),
     undo: (part: string) => settleDraft(asked, "map_draft_undo", invoke("map_draft_undo", { project, part })),
     keep: (part: string) => settleDraft(asked, "map_draft_keep", invoke("map_draft_keep", { project, part })),
-    discard: () => settleDraft(asked, "map_draft_discard", invoke("map_draft_discard", { project }).then(() => null)),
+    discard: () => settleDraft(asked, "map_draft_discard", invoke("map_draft_discard", { project }).then(() => {
+      if (scanned === asked && mapShown()) load(project, false).catch(failure("map"));
+      return null;
+    })),
     note: asked.draftNote,
   };
 }
@@ -1478,7 +1513,8 @@ function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub
   selectionKeys(current, nodes);
   world.append(...orderedNodes(current, nodes));
   canvas.append(world);
-  const onCanvas = document.activeElement === view?.slots.canvas;
+  const active = document.activeElement;
+  const onCanvas = active === view?.slots.canvas || (body.contains(active) && !!active?.closest(".map-drafting"));
   const onHandle = document.activeElement?.matches(".plate-resize");
   const { kept, onBadge } = focusedPart(body);
   body.replaceChildren(canvas);
@@ -1790,13 +1826,15 @@ let lawDraftPanel: ReturnType<typeof mapLawDraft> | null = null;
 function draw() {
   waitingForCanvas?.disconnect();
   waitingForCanvas = null;
-  drawHead(loaded);
-  element("map-legend").hidden = loaded?.status !== "loaded";
+  const build = draftFor(loaded);
+  const unverifiedSave = !!build && build !== "asking" && (build.save?.state === "saving" || build.save?.state === "failed");
+  drawHead(unverifiedSave ? null : loaded);
+  element("map-legend").hidden = unverifiedSave || loaded?.status !== "loaded";
   const body = element("map-body");
   const past = loaded?.status === "loaded" ? scrub : null;
   // A Map diff draws its own copy of today's map, with the PR's added and removed items in it; a past commit draws without it.
   const shown = loaded?.status === "loaded" && !past && diff?.source ? diff : null;
-  const doc = loaded?.status === "loaded" && loaded.source !== null ? parseMap(past?.source ?? shown?.source ?? loaded.source) : null;
+  const doc = !unverifiedSave && loaded?.status === "loaded" && loaded.source !== null ? parseMap(past?.source ?? shown?.source ?? loaded.source) : null;
   const laws = element("map-law-draft");
   if ((loaded?.from === "checkout" || loaded?.from === "default-branch") && doc?.ok && !past && !shown && !timeline) {
     if (lawDraftPanel?.project !== loaded.project) lawDraftPanel = mapLawDraft(laws, loaded.project, doc);
@@ -1813,10 +1851,10 @@ function draw() {
   const unreadable = loaded && doc && !doc.ok ? { ...loaded, status: "unreadable" as const, note: doc.why } : loaded;
   const scan = scanFor(unreadable);
   const draft = draftFor(unreadable);
-  // A Map draft shows in the scan's place until it is accepted or discarded (#763); its bar's estimate reads the scan's file count per part.
+  // The build stays until the server verifies the save or the draft is discarded. Its estimate uses the scan's file counts.
   const files = scanned?.scan && scanned.scan !== "asking" ? scanned.scan.files : {};
   const drafted = unreadable && scanned && draft && draft !== "asking" && drawDraft(body, unreadable, draft, draftActs(scanned), files);
-  // A scan that failed, or whose map does not read, leaves today's empty screen with its prompt.
+  // The empty view explains an unreadable map or offers a prompt when the scan could not run.
   const acts = { edit: editScan, redraw: draw, note: scanned?.note ?? null, draft: startDraft, refused: scanned?.refused ?? null, placed: scanned?.placed ?? [], targets: placedTargets(scanned), choose: choosePlaced };
   if (!drafted && (!unreadable || !scan || scan === "asking" || draft === "asking" || !drawScan(body, unreadable, scan, acts))) drawEmpty(body, unreadable);
   const slots = { side: element("map-side"), notPlaced: element("map-not-placed"), tray: element("map-tray"), runs: element("map-runs"), sheet: element("map-sheet"), drawer: element("map-drawer"), banner: element("map-banner") };
@@ -1854,6 +1892,6 @@ export function startMap(given: MapDeps) {
     if (lawDraftPanel?.project === landed) void lawDraftPanel.refresh();
     landedHooks.forEach((hook) => hook(landed));
     // A group of the Map draft landed, or a run of it ended (#763): it is read again.
-    if (scanned?.project === landed && scanned.draft !== "asking") settleDraft(scanned, "map_draft", invoke("map_draft", { project: landed }));
+    if (loaded?.status === "none" && scanned?.project === landed && scanned.draft !== "asking") settleDraft(scanned, "map_draft", invoke("map_draft", { project: landed }));
   });
 }
