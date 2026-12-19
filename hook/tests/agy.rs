@@ -64,6 +64,7 @@ fn on_windows_an_agy_hook_returns_at_once_and_its_line_carries_agys_pid() {
     };
     let home = scratch("agy-detach");
     let log = studio_hook::event_log(&home);
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
     let held = crate::common::hold(&log);
     // This test is agy: it starts the entry as agy does.
     let mut cmd = Command::new("cmd.exe");
