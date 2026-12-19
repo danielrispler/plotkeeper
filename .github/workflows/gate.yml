@@ -67,6 +67,11 @@ jobs:
           [ "${{ matrix.userns }}" = 0 ] && sudo sysctl -w kernel.apparmor_restrict_unprivileged_unconfined=0
           sysctl kernel.apparmor_restrict_unprivileged_userns kernel.apparmor_restrict_unprivileged_unconfined || true
           unshare -Ur sh -c 'unshare -Ur true && echo nested userns ok' || echo "nested userns refused"
+          # What apply-seccomp does inside bubblewrap, step by step (informational).
+          bwrap --version; uname -r
+          bwrap --unshare-user --unshare-pid --ro-bind / / --proc /proc --dev /dev sh -c 'echo in bwrap; unshare -U sh -c "echo deny > /proc/self/setgroups && echo setgroups written"' || echo "bwrap nested setgroups refused"
+          bwrap --unshare-user --unshare-pid --ro-bind / / --dev /dev --ro-bind /proc /proc sh -c 'unshare -U sh -c "echo deny > /proc/self/setgroups && echo setgroups written (host proc)"' || echo "bwrap host-proc setgroups refused"
+          echo '{}' > "$RUNNER_TEMP/srt.json"; srt --debug --settings "$RUNNER_TEMP/srt.json" true 2>&1 | tail -15 || true
       - run: npm install --global @anthropic-ai/sandbox-runtime@0.0.83
       # The `build` probe runs `cargo nextest`.
       - uses: taiki-e/install-action@v2
