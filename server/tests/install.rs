@@ -481,14 +481,12 @@ fn install_then_uninstall_leaves_every_file_byte_identical() {
         for (claude, agy) in [(true, true), (false, false)] {
             let machine = Machine::new(claude, agy);
             let machine = if claude {
-                machine.with_codex().with_opencode()
-            } else {
                 machine
-            };
-            // Unix only: exercise the other agents' round trip where install wires them.
-            #[cfg(unix)]
-            let machine = if claude {
-                machine.with_copilot().with_qwen().with_cline()
+                    .with_codex()
+                    .with_opencode()
+                    .with_copilot()
+                    .with_qwen()
+                    .with_cline()
             } else {
                 machine
             };
@@ -1107,7 +1105,7 @@ fn a_second_copilot_install_replaces_its_plugin() {
 /// on it, uninstall runs `qwen extensions uninstall`, and neither opens a file of Qwen Code's: each one that can hold
 /// its keys or settings is a FIFO here.
 // @law: install-never-opens-qwen-settings
-// Unix only: Windows does not wire Qwen Code, and the probes are FIFOs.
+// Unix only: the probes are FIFOs, which Windows does not have.
 #[cfg(unix)]
 #[test]
 fn qwen_goes_through_qwen_extensions_and_never_opens_its_files() {
@@ -1188,7 +1186,7 @@ fn qwen_goes_through_qwen_extensions_and_never_opens_its_files() {
 /// one), uninstall runs `cline plugin uninstall`, and neither opens a file of
 /// Cline's: its provider settings, which hold its keys, and its global settings are FIFOs here.
 // @law: install-never-opens-cline-config
-// Unix only: Windows does not wire Cline, and the probes are FIFOs.
+// Unix only: the probes are FIFOs, which Windows does not have.
 #[cfg(unix)]
 #[test]
 fn cline_goes_through_cline_plugin_and_never_opens_its_files() {

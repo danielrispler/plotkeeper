@@ -2,11 +2,11 @@
 //! renders it with `plotkeeper-hook`'s path and installs that copy. The
 //! tests use a scratch `HOME` and a fake `agy` (`studio_test_support::fake`) that records its calls.
 
-// Unix only: the wrapper's tests run it under `sh` and give it shell-script hooks.
 use std::{
     fs,
     path::{Path, PathBuf},
 };
+// Unix only: the wrapper's tests run it under `sh` and give it shell-script hooks.
 #[cfg(unix)]
 use std::{
     os::unix::fs::PermissionsExt,
