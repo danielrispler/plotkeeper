@@ -232,7 +232,11 @@ pub mod agy_plugin {
     /// agy and detaches itself, the wrapper's work (spec #1247, "agy"); elsewhere the hooks are the shipped ones.
     pub fn rendered(hook: &Path, windows: bool) -> Result<[(&'static str, String); 2], String> {
         let (hooks, hook) = if windows {
-            let exe = format!("{}.exe", hook.display()).replace('/', "\\");
+            // `cmd` expands `%NAME%` of a set variable even inside quotes, so each `%` steps out of the quotes behind
+            // a caret, which `cmd` drops after expanding (#1263, proved in the VM).
+            let exe = format!("{}.exe", hook.display())
+                .replace('/', "\\")
+                .replace('%', r#""^%""#);
             (
                 HOOKS_JSON.replace(WRAPPER, r#"\"__PLOTKEEPER_HOOK__\" --agent agy"#),
                 exe,
