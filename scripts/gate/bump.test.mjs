@@ -43,6 +43,8 @@ test("on a PR a failure covered by a failed mark of the version, OS and contract
     ["linux", "2.2.1", v("deny-read-rename"), 1, "failed"],
     ["macos", "2.2.0", v("deny-read-rename"), 1, "failed"],
     ["linux", "2.2.0", "", 1, "broken"],
+    ["linux", "2.2.0", v("deny-read-rename") + "build: FAIL control: `npm run build` did not work (None)\n", 1, "broken"],
+    ["linux", "2.2.0", v("deny-read-rename") + "dns: FAIL no record for `example.com`\n", 1, "broken"],
     ["linux", "2.2.0", "a: pass\n", 0, "passed"],
     ["linux", "2.2.0\n; rm", v("srt"), 1, "broken"],
   ]) {
