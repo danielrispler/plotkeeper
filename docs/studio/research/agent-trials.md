@@ -59,6 +59,15 @@ COPILOT_HOME=<scratch>/chome copilot -p "<prompt>" --allow-tool write --allow-to
 - Copilot auto-approves a read-only command (`sleep 1; cat a.txt`: `postToolUse` 1.1 s after `preToolUse`, no `notification`). To see a permission prompt, ask for a command that writes.
 - The run's 12 lines are in `core/tests/fixtures/copilot/trial.jsonl`; `toolArgs` was an object for `bash` and `view`, not a JSON string.
 
+## On native Windows, in the VM (spec #1236)
+
+The Windows 11 arm64 Parallels VM (build 26300), driven from the Mac by `prlctl exec "Windows 11" --current-user powershell -NoProfile -EncodedCommand <base64 UTF-16LE>`. A long encoded command fails, and double quotes in a plain `-Command` are stripped, so a script goes in the shared `~/Documents` folder and runs as `iex (Get-Content "\\Mac\Home\Documents\<x>.ps1" -Raw)`. `prlctl` needs Claude Code's Bash sandbox off. Each `prlctl exec` opens a visible terminal window, so a window logger must ignore those. The default PowerShell there is elevated. What each trial found is in `windows.md` ("OpenCode and Copilot in the VM").
+
+- **A window logger:** a PowerShell job that enumerates visible top-level windows (C# `EnumWindows`) every 20 ms and writes each new one as it appears; its output is lost if it is only read at `Stop-Job`. Start a visible and a hidden `cmd` first as the control.
+- **OpenCode 2.6.3 (#1237):** a run needs stdin closed (`cmd /c "opencode run ""<prompt>"" < NUL"`), or it never ends. In CI it runs against a stand-in through a custom provider (`@ai-sdk/openai-compatible`, `options.baseURL`); `opencode run` exits before the plugin's last event lands, so the test waits for the prompt and the tool only.
+- **Copilot CLI 1.0.117 and VS Code 1.151.0 (#1238):** `copilot -p` runs plugin hooks only with `COPILOT_ALLOW_ALL=true` or in a trusted folder. VS Code's Copilot agent needs a by-hand sign-in and one prompt sent from its chat. In CI, own-key mode needs no login: `COPILOT_OFFLINE=true`, `COPILOT_PROVIDER_BASE_URL`, `COPILOT_PROVIDER_TYPE=openai`, `COPILOT_PROVIDER_API_KEY`, `COPILOT_MODEL`; the stand-in is asked at `<base>/chat/completions`, and Copilot's write tool is `create` (`{path, file_text}`), its shell tool `powershell` on Windows.
+- **The writers (#1239, #1240):** the trial kits (`trial.ps1`: `setup`, `quotes`, `hostile`, `check`) record a session whose change has newlines and quotes, then one telling the writer to create canary files in the working folder, the home and temp. The summaries are in `%LOCALAPPDATA%\plotkeeper\summaries.json`, by session id. Copilot's print mode reads the prompt from a piped stdin with no `-p`, so npm's `copilot.cmd` takes a multi-line prompt; with an allow-list naming no tool it sends the model no tools, and a call the model makes anyway is answered "does not exist". Cursor's `agent.cmd` reads stdin the same way. A probe of an agent's Windows launchers needs no login: copy its `.cmd`, `.ps1` and `node.exe` beside a stand-in `index.js` that writes back argv and stdin.
+
 ## agy (1.5.20)
 
 ```
