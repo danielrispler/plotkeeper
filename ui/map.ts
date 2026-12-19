@@ -38,7 +38,7 @@ import { drawEdits } from "./map-edits.js";
 import { drawNewFiles } from "./map-place.js";
 import { mapLawDraft } from "./law-draft.js";
 import { drawUpdate, updateLanded } from "./map-update.js";
-import { drawScan, type PlacedRow, placedRows, replayScan } from "./map-scan.js";
+import { drawScan, type PlacedRow, placedRows, replayScan, restorePlacements } from "./map-scan.js";
 import { recheckSeen } from "./seen.js";
 import { knownProjects, listedProjects, projectGone } from "./projects.js";
 import { studio } from "./state.js";
@@ -206,15 +206,20 @@ export function setBrief(to: MapDiff | null, needs: BriefNeeds | null) {
 
 const latest = newest();
 
+// A quiet writer may send no map-landed for minutes (#1264). Give a failed read one more
+// chance within the same request, so a newer read still supersedes both attempts.
+const readAgainOnFailure = <T>(read: () => Promise<T>) => read().catch(() => read());
+const readDraft = (project: string) => readAgainOnFailure(() => invoke("map_draft", { project }));
+
 // Reads the project's map; `fetch` asks `origin` first, within the server's cooldown. A reply for a project no longer shown, or older than the
 // newest, is dropped; one that changes nothing draws nothing.
 async function load(path: string, fetch: boolean): Promise<void> {
   const pending = pendingViews.get(path);
   const writes = layoutWrites.get(path);
   const reply = await latest((writes ?? Promise.resolve()).then(async () => {
-    const state = await invoke("map_state", { project: path, fetch });
+    const state = await readAgainOnFailure(() => invoke("map_state", { project: path, fetch }));
     // A checkout file can exist before the server has verified and backed up the build.
-    const build = state.from === "checkout" ? await invoke("map_draft", { project: path }) : null;
+    const build = state.from === "checkout" ? await readDraft(path) : null;
     return { state, build };
   })).catch((e: unknown) => {
     // Only a map not yet shown has its place to say it; one on the screen stays, and the failure is logged.
@@ -734,23 +739,31 @@ function scanFor(state: MapState | null): MapScan | "asking" | null {
   scanned = asked;
   if (asked.scan === undefined) {
     asked.scan = "asking";
-    settleDraft(asked, "map_draft", invoke("map_draft", { project }));
+    settleDraft(asked, "map_draft", readDraft(asked.project));
     const done = (scan: MapScan | null) => {
       asked.scan = scan;
       // Every loose folder is placed at once by the scan's rule, so the skeleton has no loose file left to ask about.
-      if (scan?.placements.length) {
+      if (scan) {
         asked.base = scan;
         asked.placed = placedRows(scan.placements);
-        replay(asked);
+        asked.own = scan.choices.own;
+        const dropped = restorePlacements(asked.placed, scan.choices.placed, placedTargets(asked));
+        if (asked.placed.length || asked.own.length || dropped) replay(asked, dropped);
       }
       if (scanned === asked && mapShown()) draw();
     };
-    invoke("map_scan", { project }).then(done, (why: unknown) => {
+    readAgainOnFailure(() => invoke("map_scan", { project: asked.project })).then(done, (why: unknown) => {
       failure("map_scan")(why);
       done(null);
     });
   }
   return asked.scan;
+}
+
+// Only overrides are saved. A new scan supplies today's defaults and files for each folder.
+function saveChoices(asked: Scanned, own = asked.own) {
+  const placed = Object.fromEntries(asked.placed.filter((row) => row.choice !== row.place).map((row) => [row.folder, row.choice]));
+  return invoke("map_scan_save", { project: asked.project, choices: { placed, own } });
 }
 
 // Sends `edit` of the held skeleton to the server, after any edit still on its way, and draws its answer: the plates and lines again, the
@@ -765,8 +778,10 @@ function editScan(edit: ScanEdit) {
     const busy = element("map-body").querySelector(".map-scan");
     busy?.setAttribute("aria-busy", "true");
     try {
-      asked.scan = await invoke("map_scan_edit", { project: asked.project, map: now.map, edit });
-      asked.own.push(edit);
+      const scan = await invoke("map_scan_edit", { project: asked.project, map: now.map, edit });
+      const own = [...asked.own, edit];
+      await saveChoices(asked, own);
+      [asked.scan, asked.own] = [scan, own];
       asked.note = null;
     } catch (why) {
       failure("map_scan_edit")(why);
@@ -779,17 +794,37 @@ function editScan(edit: ScanEdit) {
 
 // The skeleton again from the scan as it came, after any edit still on its way: the rows as placed, then the person's own edits; one of
 // theirs that no longer applies is dropped, and the first edit that failed says why.
-function replay(asked: Scanned) {
+function replay(asked: Scanned, dropped: string | null, change?: { row: PlacedRow; choice: string }) {
   asked.edits = asked.edits.then(async () => {
     const base = asked.base;
     if (!base) return;
     const busy = element("map-body").querySelector(".map-scan");
     busy?.setAttribute("aria-busy", "true");
-    const { scan, kept, failed } = await replayScan(base, asked.placed, asked.own, (map, edit) => invoke("map_scan_edit", { project: asked.project, map, edit }));
-    if (failed) failure("map_scan_edit")(failed);
-    [asked.scan, asked.own, asked.note] = [scan, kept, failed];
-    busy?.removeAttribute("aria-busy");
-    if (scanned === asked && mapShown()) draw();
+    try {
+      // Persist the choice before the potentially long sequence of edits it triggers.
+      if (change) {
+        const before = change.row.choice;
+        change.row.choice = change.choice;
+        try {
+          await saveChoices(asked);
+        } catch (why) {
+          change.row.choice = before;
+          throw why;
+        }
+      }
+      // The replay edits only a supplied skeleton in memory, so a lost reply is safe to retry.
+      const { scan, kept, failed } = await replayScan(base, asked.placed, asked.own, (map, edit) =>
+        readAgainOnFailure(() => invoke("map_scan_edit", { project: asked.project, map, edit })));
+      if (failed) failure("map_scan_edit")(failed);
+      const pruned = dropped || kept.length !== asked.own.length;
+      [asked.scan, asked.own, asked.note] = [scan, kept, dropped ?? failed];
+      if (pruned) await saveChoices(asked).catch(failure("map_scan_save", "error"));
+    } catch (why) {
+      asked.note = messageOf(why);
+    } finally {
+      busy?.removeAttribute("aria-busy");
+      if (scanned === asked && mapShown()) draw();
+    }
   });
 }
 
@@ -797,9 +832,7 @@ function replay(asked: Scanned) {
 function choosePlaced(folder: string, choice: string) {
   const asked = scanned;
   const row = asked?.placed.find((each) => each.folder === folder);
-  if (!asked || !row || row.choice === choice) return;
-  row.choice = choice;
-  replay(asked);
+  if (asked && row) replay(asked, null, { row, choice });
 }
 
 // The parts a placed row may go into: the scan's own, which stand when the placements replay, before the person's edits.
@@ -1891,7 +1924,7 @@ export function startMap(given: MapDeps) {
     updateLanded(landed);
     if (lawDraftPanel?.project === landed) void lawDraftPanel.refresh();
     landedHooks.forEach((hook) => hook(landed));
-    // A group of the Map draft landed, or a run of it ended (#763): it is read again.
-    if (loaded?.status === "none" && scanned?.project === landed && scanned.draft !== "asking") settleDraft(scanned, "map_draft", invoke("map_draft", { project: landed }));
+    // Even the first read can already be stale when a group lands (#1264).
+    if (loaded?.status === "none" && scanned?.project === landed) settleDraft(scanned, "map_draft", readDraft(landed));
   });
 }

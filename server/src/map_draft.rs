@@ -2116,6 +2116,7 @@ impl MapDrafts {
                 name.ends_with(".json")
                     && !name.ends_with(".pending.json")
                     && !name.ends_with(".edits.json")
+                    && !name.ends_with(".scan.json")
                     && !name.ends_with(".backup.json")
             });
         for file in files {

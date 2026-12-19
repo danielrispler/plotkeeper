@@ -150,6 +150,31 @@ fn checkout_bench() -> Bench {
     bench_on(repo, main)
 }
 
+#[test]
+fn scan_choices_survive_a_restart_and_can_be_replaced_without_changing_the_scan() {
+    let (repo, main) = studio_test_support::repo();
+    let main = PathBuf::from(main);
+    code(&main);
+    let mut bench = bench_on(repo, main);
+    let scan = bench.call("map_scan", json!({})).unwrap();
+    let empty = json!({"placed": {}, "own": []});
+    assert_eq!(scan["choices"], empty);
+    let choices = json!({
+        "placed": {"": "a"},
+        "own": [{"kind": "merge", "part": "a", "into": "b"}, {"kind": "split", "part": "c"}]
+    });
+    for saved in [choices, empty] {
+        bench
+            .call("map_scan_save", json!({"choices": saved}))
+            .unwrap();
+        bench.app = Arc::new(open_app(bench._dir.path()));
+        let again = bench.call("map_scan", json!({})).unwrap();
+        assert_eq!(again["choices"], saved);
+        assert_eq!(again["map"], scan["map"]);
+        assert!(!bench.main.join("system-map.json").exists());
+    }
+}
+
 impl Bench {
     fn project(&self) -> String {
         self.main.display().to_string()

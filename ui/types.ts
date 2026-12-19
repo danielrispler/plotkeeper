@@ -873,6 +873,7 @@ export type SavedProject = { path: string; gone: boolean; temporary: boolean };
  * scan's placement rule puts each folder of loose files and tests, with why (#1092, "Placement").
  */
 export type MapScan = {
+  choices: ScanChoices;
   fallback?: boolean;
   map: string;
   files: Record<string, number>;
@@ -912,6 +913,9 @@ export type ScanEdit =
   | { kind: "off-files"; files: string[] }
   | { kind: "rename"; part: string; name: string }
   | { kind: "leave-off"; part: string };
+
+/** Overrides by folder and ordered edits to replay on the next fresh scan (#1277). */
+export type ScanChoices = { placed: Record<string, string>; own: ScanEdit[] };
 
 export type DraftedLaw = { id: string; target: string; sentence: string; files: string[]; flag: string | null; why: string | null };
 export type LawFill = { id: string; part: string } & (
@@ -1180,6 +1184,7 @@ export interface Commands {
   map_proof: { args: Project & { law: string }; reply: Proof[] };
   map_state: { args: Project & { fetch: boolean }; reply: MapState };
   map_scan: { args: Project; reply: MapScan };
+  map_scan_save: { args: Project & { choices: ScanChoices }; reply: void };
   map_scan_edit: { args: Project & { map: string; edit: ScanEdit }; reply: MapScan };
   law_draft: { args: Project; reply: LawDraft };
   law_draft_start: { args: InPart; reply: void };

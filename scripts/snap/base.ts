@@ -15,7 +15,7 @@ type ReadCommand = { [C in Command]: Reply<C> extends void ? (void extends Reply
 // Beside the replies, the harness's own keys: errors for the log and a script that runs once the UI has drawn (page.mjs). `motion`
 // pins `prefers-reduced-motion` for a fixture that tests motion, since the machine's own setting differs (CI's macOS runner asks for reduce).
 // `budget` is the page's virtual time in ms, for a fixture whose script runs past the default 5 s (snap.mjs).
-export type Fixture = { [C in Command]?: Reply<C> | ByArg<Reply<C>> } & { appErrors?: string[]; snapScript?: string; snapDone?: string; realPointer?: boolean; realKeys?: boolean; realTime?: boolean; platform?: Platform; motion?: "full" | "reduce"; contrast?: boolean; budget?: number; portLine?: boolean; storage?: Record<string, string> };
+export type Fixture = { [C in Command]?: Reply<C> | ByArg<Reply<C>> } & { appErrors?: string[]; snapSetup?: string; snapScript?: string; snapDone?: string; realPointer?: boolean; realKeys?: boolean; realTime?: boolean; platform?: Platform; motion?: "full" | "reduce"; contrast?: boolean; budget?: number; portLine?: boolean; storage?: Record<string, string> };
 
 const noSelection: Selection | null = null;
 
@@ -59,6 +59,7 @@ export const base = {
   stop_dismiss: null,
   map_proof: [],
   map_scan: {
+    choices: { placed: {}, own: [] },
     map: scanFile,
     files: { app: 12, cli: 1, lib: 30 },
     read_languages: ["TypeScript", "Go"],
@@ -75,7 +76,7 @@ export const base = {
     splits: { lib: ["src/lib/core/", "src/lib/net/"] },
     dissolved: [],
   },
-  map_scan_edit: { map: scanFile, files: { app: 12, cli: 1, lib: 30 }, read_languages: [], unread_languages: [], run_unavailable: null, ignore_candidates: [], loose_files: [], loose_tests: [], placements: [], splits: {}, dissolved: [] },
+  map_scan_edit: { choices: { placed: {}, own: [] }, map: scanFile, files: { app: 12, cli: 1, lib: 30 }, read_languages: [], unread_languages: [], run_unavailable: null, ignore_candidates: [], loose_files: [], loose_tests: [], placements: [], splits: {}, dissolved: [] },
   law_draft_keep: null,
   law_draft_keep_all: null,
   law_draft: { fills: [], laws: [], dropped: 0, gone: 0, all_failed: false, muted: null, muted_parts: {}, estimate: { text: "$0.05–$0.46", measured: null } },

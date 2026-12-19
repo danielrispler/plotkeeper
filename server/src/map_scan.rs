@@ -1,14 +1,20 @@
 //! The free scan as the Map view shows it (spec #753, "The free scan", ticket #760): a git repository with no map gets the scan's
 //! proposed parts as grey plates, the import links the readers compute between them, and the languages line. It is worked out in
-//! memory on each ask (`system_map::scan`, then `system_map::check_text` on the skeleton), so nothing is written and no token is spent.
+//! memory on each ask (`system_map::scan`, then `system_map::check_text` on the skeleton), so only the person’s choices are saved and no token is spent.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 /// What the scan screen draws for one project (`MapScan` in `ui/types.ts`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MapScan {
+    /// Saved changes for the page to replay over a fresh scan. Empty on an edit reply.
+    pub choices: Choices,
     /// The skeleton: the scan's version 2 map, with the computed edges as `import` links, as text the page parses.
     pub map: String,
     /// The tracked files each part owns, by part id.
@@ -688,16 +694,57 @@ fn split_of(map: &Value, id: &str, files: &[String]) -> Option<(Vec<String>, Vec
     (folders.len() + usize::from(keeps_code) >= 2).then_some((keep, folders))
 }
 
-/// `map_scan`: the scan of `project`'s main checkout, and its drafting options.
+/// Only the person's choices survive the scan (#1277). The page replays them over today's tracked files.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Choices {
+    pub placed: BTreeMap<String, String>,
+    pub own: Vec<Edit>,
+}
+
+fn choices_file(main: &str) -> Result<PathBuf, String> {
+    crate::pr_briefs::project_path("first-map", main)
+        .map(|path| path.with_extension("scan.json"))
+        .ok_or_else(|| "no data folder for scan choices".into())
+}
+
+fn read_choices(main: &str) -> Result<Choices, String> {
+    let file = choices_file(main)?;
+    let _guard = crate::map_edits::lock();
+    match fs::read(file) {
+        Ok(bytes) => {
+            serde_json::from_slice(&bytes).map_err(|e| format!("cannot read scan choices: {e}"))
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Choices::default()),
+        Err(e) => Err(format!("cannot read scan choices: {e}")),
+    }
+}
+
+/// Keep changes separately from the build, so ending or discarding it leaves them intact.
+pub fn map_scan_save(project: String, choices: Choices) -> Result<(), String> {
+    let main = studio_workbench::main_checkout(Path::new(&project))?;
+    let file = choices_file(&main)?;
+    let _guard = crate::map_edits::lock();
+    fs::create_dir_all(file.parent().expect("first-map folder"))
+        .and_then(|()| studio_workbench::write_atomic(&file, &serde_json::to_vec(&choices)?))
+        .map_err(|e| format!("cannot save scan choices: {e}"))
+}
+
+/// `map_scan`: the fresh scan of `project`'s main checkout, its saved choices and drafting options.
 pub fn map_scan(runner: &crate::runner::Runner, project: String) -> Result<MapScan, String> {
-    scan_of(Path::new(&project)).map(|scan| with_draft_options(runner, scan, claude_found))
+    let main = studio_workbench::main_checkout(Path::new(&project))?;
+    let mut scan = scan_main(Path::new(&main))?;
+    scan.choices = read_choices(&main)?;
+    Ok(with_draft_options(runner, scan, claude_found))
 }
 
 /// The scan of the main checkout of `repo`: the skeleton gets the edges `check_text` computes on it as
 /// `import` links, one per pair of parts in the edge's direction, with no reason, as Accept writes them (#753, "The map written").
 pub(crate) fn scan_of(repo: &Path) -> Result<MapScan, String> {
     let main = studio_workbench::main_checkout(repo)?;
-    let root = Path::new(&main);
+    scan_main(Path::new(&main))
+}
+
+fn scan_main(root: &Path) -> Result<MapScan, String> {
     let found = system_map::scan(root)?;
     let files = system_map::tracked_files(root)?;
     let map = found.map.clone();
@@ -775,6 +822,7 @@ fn screen_of(root: &Path, mut map: Value, found: system_map::Scan, files: Vec<St
         .iter()
         .any(|group| system_map::facts::would_fallback(root, &report, group));
     MapScan {
+        choices: Choices::default(),
         fallback,
         files: sizes,
         read_languages: found.read_languages,

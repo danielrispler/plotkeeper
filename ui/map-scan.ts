@@ -5,10 +5,11 @@
 // folder with its reason and a choice to change it (Placed for you), and the folders left out; the other holds the copy-prompt for another agent. A plate's press opens its
 // Merge into… and Split by subfolders; a zone (spec #855) is an open frame round its parts' plates, and its header's press opens Back to one
 // part. Each edit goes to the server, which computes the lines again (`map_scan_edit`); its answer redraws the
-// plates and lines and patches the panel in place, so the panel keeps its scroll and its focus. Nothing here is saved: the skeleton is the
+// plates and lines and patches the panel in place, so the panel keeps its scroll and its focus. Only choices are saved. The skeleton is the
 // value `map.ts` holds, the plates are placed afresh on each draw, and the camera only fits them in the canvas. `map-model.ts` holds its words.
 
 import { availability, closeButton, hint, isUnavailable, messageOf, patch, pressable, svg, text } from "./dom.js";
+import { UNREACHABLE } from "./transport.js";
 import { fitCamera } from "./map-camera.js";
 import { counted, draftTime, frameSize, ignoredFolders, languagesLine, type MapDoc, openAt, own, parseMap, placement, type Point, type Size, plateSize, rimPoint, rolledLines, scanPrompt, zoneGrid, zoneOf } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
@@ -45,6 +46,19 @@ export type PlacedRow = Placement & { choice: string };
 /** The rows of `placements`, each on the scan's own choice. */
 export const placedRows = (placements: Placement[]): PlacedRow[] => placements.map((placement) => ({ ...placement, choice: placement.place }));
 
+/** Restore overrides by folder, keeping today's files and falling back to today's default if the choice disappeared. */
+export function restorePlacements(rows: PlacedRow[], saved: Record<string, string>, targets: string[]): string | null {
+  let dropped: string | null = null;
+  for (const [folder, choice] of Object.entries(saved)) {
+    const row = rows.find((each) => each.folder === folder);
+    const label = folder || "Root files";
+    if (!row) dropped ??= `${label} no longer needs a placement`;
+    else if (choice === "off" || (row.copy ? choice === "keep" : choice === "new" || targets.includes(choice))) row.choice = choice;
+    else dropped ??= `${choice} is no longer available for ${label}`;
+  }
+  return dropped;
+}
+
 /**
  * The skeleton edits that place `rows` as chosen (#1092, "Placement"): a copy left off is ignored; a folder left off is ignored whole, unless
  * it is the root or holds parts, whose files are left off by their own paths; a new part, or a part chosen, takes the files (`home`).
@@ -73,6 +87,8 @@ export async function replayScan(base: MapScan, rows: PlacedRow[], edits: ScanEd
       scan = await send(scan.map, edit);
       if (i >= placed.length) kept.push(edit);
     } catch (why) {
+      // A lost connection says nothing about which choices still apply. Never prune on that evidence.
+      if (messageOf(why) === UNREACHABLE) throw why;
       failed ??= messageOf(why);
     }
   }
@@ -429,7 +445,7 @@ function placedSection(doc: Doc, acts: ScanActs): HTMLElement | null {
     node.append(what, named, pick);
     return node;
   });
-  return section("scan placed", "Placed for you", "Each folder went where it most likely belongs. Change any; nothing is written until you accept the map.", rows);
+  return section("scan placed", "Placed for you", "Each folder went where it most likely belongs. Changes are saved on this machine.", rows);
 }
 
 // "Left out": the folders left out and the copies ticked, each with Undo, which puts its files back among the loose ones; a folder a placed
@@ -492,7 +508,8 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
   dissolved.append(...(acts.note ? [] : scan.dissolved).map(({ name, left }) => text("p", `${name} had ${left === 1 ? "one part" : "no parts"} left, so it is no longer a zone.`, "map-scan-why")));
   panel.append(title, lead, dissolved);
   if (acts.note) {
-    const note = text("p", "A change did not apply; the drawer says why.", "map-scan-why");
+    const note = text("p", "A change did not apply. Open Adjust parts to see why.", "map-scan-why");
+    note.setAttribute("role", "status");
     note.dataset.key = "scan failed card";
     panel.append(note);
   }

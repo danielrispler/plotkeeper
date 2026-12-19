@@ -1524,6 +1524,72 @@ const mergedScan = (() => {
   map.links = map.links.filter((link: { from: string }) => link.from !== "app");
   return JSON.stringify(map);
 })();
+/** #1277: only the stub server (here in sessionStorage) keeps the choices across a real page reload. */
+export const mapScanReload = (): Fixture => ({
+  ...mapBaseOf("", { map_state: mapState({ status: "none", source: null, from: null }) }),
+  budget: 10000,
+  snapSetup: `
+    const read = window.fetch;
+    const saved = JSON.parse(sessionStorage.choices ?? "null");
+    let interrupted = !!saved;
+    if (saved) fixture.map_scan.choices = saved;
+    window.fetch = async (url, init) => {
+      if (url === "/api/map_scan_save") sessionStorage.choices = JSON.stringify(JSON.parse(init.body).choices);
+      if (url === "/api/map_scan_edit") {
+        const { edit } = JSON.parse(init.body);
+        if (edit.kind === "split" && edit.part === "gone") return { ok: false, json: async () => "no part gone" };
+        if (edit.kind === "merge" && interrupted) {
+          interrupted = false;
+          throw new TypeError("Failed to fetch");
+        }
+        if (edit.kind === "merge") return { ok: true, json: async () => ({ ...fixture.map_scan, map: ${JSON.stringify(mergedScan)} }) };
+        if (edit.kind === "home" && edit.part === "lib") window.placed = edit.files;
+      }
+      return read(url, init);
+    };`,
+  snapScript: `
+    const screen = document.querySelector("#map .map-scan");
+    const pick = screen.querySelector("[data-key='scan placed tests/'] select");
+    const app = screen.querySelector(".plate[data-id=app] .plate-open");
+    if (!sessionStorage.reloaded) {
+      pick.value = "lib";
+      pick.dispatchEvent(new Event("change"));
+      await new Promise((done) => setTimeout(done, 100));
+      app.click();
+      const menu = screen.querySelector(".map-scan-actions");
+      menu.querySelector("select").value = "lib";
+      menu.querySelector("form").requestSubmit();
+      await new Promise((done) => setTimeout(done, 100));
+      if (screen.querySelector(".plate[data-id=app]")) return log("snap:fail merge did not apply before reload");
+      sessionStorage.reloaded = "yes";
+      location.reload();
+      return;
+    }
+    if (pick.value !== "lib" || window.placed?.[0] !== "tests/app.test.ts") return log("snap:fail placement lost on reload");
+    if (app || !screen.querySelector(".plate[data-id=lib]")) return log("snap:fail merge lost on reload");
+    screen.querySelector("[data-key='scan placed line'] button").click();
+    log("scan restored");`,
+  snapDone: "scan restored",
+});
+
+/** A removed placement target and a stale split leave today's default and the still-valid merge. */
+export const mapScanReloadChanged = (): Fixture => ({
+  ...mapScanReload(),
+  map_scan: mapScanOf({ choices: {
+    placed: { "tests/": "gone", "reference-copy/": "keep" },
+    own: [{ kind: "split", part: "gone" }, { kind: "merge", part: "app", into: "lib" }],
+  } }),
+  snapScript: `
+    const screen = document.querySelector("#map .map-scan");
+    const pick = screen.querySelector("[data-key='scan placed tests/'] select");
+    if (pick.value !== "new") return log("snap:fail stale placement did not revert to the fresh scan");
+    if (!screen.querySelector("[data-key='scan failed']")?.textContent.includes("gone")) return log("snap:fail no reason for the dropped choice");
+    const kept = JSON.parse(sessionStorage.choices ?? "null");
+    if (kept?.placed["tests/"] || kept?.placed["reference-copy/"] !== "keep" || kept.own.length !== 1 || kept.own[0].kind !== "merge" || screen.querySelector(".plate[data-id=app]")) return log("snap:fail wrong choices after replay: " + JSON.stringify(kept));
+    screen.querySelector("[data-key='scan placed line'] button").click();
+    log("scan restored");`,
+});
+
 /**
  * Merge into… on a scan's plate (#753, story 9; ticket #761): App's press opens its actions beside it, with the other parts to merge into and
  * Split by subfolders muted, as its folder has none. Merging it into Lib sends the held skeleton and the edit; the answer redraws the plates
@@ -1998,6 +2064,42 @@ export const mapDraftSteps = (): Fixture =>
     await land(${JSON.stringify(reviewDraft)});
     if (body.querySelector(".map-drafting") !== screen) log("snap:fail the Map draft was drawn anew");
     log("draft steps ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan_edit: { __delay: 300, value: mapScanOf({ map: JSON.stringify({ ...JSON.parse(mapScanOf().map), ignored: ["reference-copy/"] }), ignore_candidates: [{ path: "reference-copy/", ticked: true }, { path: "vendor/", ticked: true }] }) } as never, map_draft_start: draftOf([], { groups: [group(["app"], "writing"), group(["cli"], "writing"), group(["lib"], "writing")] }), budget: 11000, snapDone: "draft steps ok" });
+/** #1264: a quiet writer sends no event to rescue a failed first read after a reload. */
+export const mapDraftReload = (): Fixture => ({
+  ...mapDrafting(),
+  budget: 10000,
+  snapSetup: `
+    if (sessionStorage.reloaded === "slow") {
+      // A group lands after the server took the first snapshot but before the page gets it.
+      const read = window.fetch;
+      window.fetch = async (url, init) => {
+        if (url !== "/api/map_draft") return read(url, init);
+        window.fetch = read;
+        await Promise.resolve();
+        window.__snapEmit("map-landed", "/w/plotkeeper");
+        return { ok: true, json: async () => (${JSON.stringify(draftOf([], { groups: [group(["app", "cli", "lib"], "writing")] }))}) };
+      };
+    } else if (sessionStorage.reloaded) {
+      const first = new Set(["/api/map_state", "/api/map_draft"]);
+      const read = window.fetch;
+      window.fetch = async (url, init) => {
+        if (first.delete(url)) throw new TypeError("Failed to fetch");
+        return read(url, init);
+      };
+    }`,
+  snapScript: `
+    const panel = document.querySelector("#map .map-drafting-panel");
+    if (!panel) return log("snap:fail build missing " + (sessionStorage.reloaded ? "after reload" : "before reload") + " — " + document.getElementById("map-body").textContent.slice(0, 100));
+    if (sessionStorage.reloaded !== "slow") {
+      sessionStorage.reloaded = sessionStorage.reloaded ? "slow" : "failed";
+      location.reload();
+      return;
+    }
+    if (!panel.textContent.includes("rate limit")) return log("snap:fail lost the failed group");
+    log("build restored");`,
+  snapDone: "build restored",
+});
+
 /**
  * Drafting (#753, stories 14-16): App's group in and checked, Cli's being checked, Lib's writer failed with why and Retry, Accept locked;
  * the progress line counts the parts.

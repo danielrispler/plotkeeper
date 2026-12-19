@@ -197,6 +197,10 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         "agent_summary" => out(crate::agent_summary(app, arg(a, "agent_id")?)),
         "map_state" => res(crate::map_state(arc, arg(a, "project")?, arg(a, "fetch")?)),
         "map_scan" => res(crate::map_scan::map_scan(&app.runner, arg(a, "project")?)),
+        "map_scan_save" => res(crate::map_scan::map_scan_save(
+            arg(a, "project")?,
+            arg(a, "choices")?,
+        )),
         "map_scan_edit" => res(crate::map_scan::map_scan_edit(
             &app.runner,
             arg(a, "project")?,
