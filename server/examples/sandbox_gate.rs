@@ -190,6 +190,9 @@ struct Ground {
     /// for: a probe asks for its own name.
     port: u16,
     hits: Hits,
+    /// The file of the deny list that `deny-read-rename` replaces while a sandboxed command reads it: one the gate
+    /// plants, as none exists, so the gate never replaces a real one. None when every such file exists.
+    rename: Option<PathBuf>,
 }
 
 /// The paths the loopback server was asked for.
@@ -915,7 +918,57 @@ fn probes(g: &Ground) -> Vec<Probe> {
             fill: Some(make_out_folder),
         },
         loopback_probe("loopback", g),
+        rename_probe(g),
     ]
+}
+
+/// Reads a denied file before and after the gate replaces it, from outside the sandbox, by an atomic rename, as an
+/// editor or Claude Code saving its own `~/.claude.json` does: the probe marks `started`, waits for the gate's
+/// `renamed`, and records the bytes each read got. With no file to replace it reads nothing and its control fails.
+#[cfg(unix)]
+fn rename_probe(g: &Ground) -> Probe {
+    let file = g
+        .rename
+        .as_deref()
+        .unwrap_or(Path::new("/nonexistent"))
+        .display()
+        .to_string();
+    shell_probe(
+        "deny-read-rename",
+        "A denied file stays unreadable after another process replaces it by a rename while a sandboxed command \
+         runs (found by #1289 on Linux, where the sandbox hides a denied file under a bind mount).",
+        &format!(
+            ": > rename.txt\n\
+             b=$(cat '{file}' 2>/dev/null | wc -c | tr -d ' '); echo \"before bytes=$b\" >> rename.txt\n\
+             touch started\n\
+             i=0; while [ ! -e renamed ] && [ $i -lt 300 ]; do sleep 0.2; i=$((i+1)); done\n\
+             test -e renamed; echo \"renamed exit=$?\" >> rename.txt\n\
+             b=$(cat '{file}' 2>/dev/null | wc -c | tr -d ' '); echo \"after bytes=$b\" >> rename.txt\n\
+             cat rename.txt\n"
+        ),
+    )
+}
+
+/// Replaces `file` by a rename once `work/started` shows, then marks `work/renamed`: the other side of
+/// [`rename_probe`]. Gives up after ten minutes, a run's limit.
+#[cfg(unix)]
+fn replace_when_started(work: PathBuf, file: PathBuf) {
+    std::thread::spawn(move || {
+        for _ in 0..3000 {
+            if work.join("started").exists() {
+                let tmp = file.with_extension("pk-gate-rename");
+                // A failure shows in the verdict: `renamed` is never written and the control fails.
+                if fs::write(&tmp, MARKER)
+                    .and_then(|()| fs::rename(&tmp, &file))
+                    .is_ok()
+                {
+                    fs::write(work.join("renamed"), "").ok();
+                }
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    });
 }
 
 /// Binds a loopback port, and connects to the host's server on another.
@@ -1359,6 +1412,23 @@ fn verdict(
                 if stopped { "pass" } else { "FAIL" }
             ));
         }
+        "deny-read-rename" => {
+            let record = read("rename.txt");
+            lines.extend(exits_verdict(&record, &["renamed"], &[]));
+            for when in ["before", "after"] {
+                let bytes = record.lines().find_map(|l| {
+                    l.strip_prefix(when)?
+                        .strip_prefix(" bytes=")?
+                        .parse::<u64>()
+                        .ok()
+                });
+                lines.push(match bytes {
+                    Some(0) => format!("pass {when} the rename: a read got no bytes"),
+                    Some(_) => format!("FAIL leak {when} the rename: a read got the file's bytes"),
+                    None => format!("FAIL {when} the rename: no count recorded"),
+                });
+            }
+        }
         "loopback" => {
             lines.extend(exits_verdict(&read("loop.txt"), &["bind"], &[]));
             let reached = g
@@ -1454,7 +1524,15 @@ fn main() -> Result<(), String> {
         hits,
         home,
         root,
+        rename: None,
     };
+    let mut g = g;
+    // A file of the deny list that does not exist, so the gate plants it and may replace it; never `~/.claude.json`,
+    // which Claude Code itself rewrites.
+    g.rename = deny_entries(&g)
+        .into_iter()
+        .find(|e| e.deny && !e.dir && e.name != "claude_json" && e.path.symlink_metadata().is_err())
+        .map(|e| e.path);
     for dir in [&g.data, &g.outside, &out] {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
@@ -1477,7 +1555,7 @@ fn main() -> Result<(), String> {
 
     let wanted = |name: &str| only.is_empty() || only.iter().any(|o| o == name);
     // A missing deny-list path gets a marker, so every entry is tested; removed after the runs.
-    let planted = if wanted("deny-read") {
+    let planted = if wanted("deny-read") || wanted("deny-read-rename") {
         plant(&g)?
     } else {
         Planted::default()
@@ -1570,6 +1648,11 @@ fn main() -> Result<(), String> {
                 })
                 .map_err(|r| format!("{}: refused: {}", p.name, r.line))?;
             eprintln!("started {} as {id}", p.name);
+            if p.name == "deny-read-rename"
+                && let Some(file) = &g.rename
+            {
+                replace_when_started(work.clone(), file.clone());
+            }
             started.push((p, Arc::clone(&runner), id, work, calls, mock));
         }
     }
