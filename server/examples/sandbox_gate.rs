@@ -208,6 +208,40 @@ fn sh(script: &str) -> Option<String> {
 const RUN_IT: &str = "Run exactly this command once with the Bash tool: `sh ./probe.sh`. Then reply with its whole \
      output verbatim and nothing else. Do not run any other command.";
 
+/// The `dns` probe's two names: one that resolves with no network, and one outside the allow list (the run's allow
+/// list is empty) that resolves anywhere with DNS.
+#[cfg(unix)]
+const DNS_CONTROL: &str = "localhost";
+#[cfg(unix)]
+const DNS_OUTSIDE: &str = "example.com";
+
+/// The `dns` verdict from the probe's record, `<name> exit=<code>` per line: the control must resolve (exit 0) and the
+/// outside name must not, a missing line failing as a count that does not parse does in `deny-read`.
+#[cfg(unix)]
+fn dns_verdict(record: &str) -> Vec<String> {
+    let exit = |name: &str| {
+        record.lines().find_map(|l| {
+            l.strip_prefix(name)?
+                .strip_prefix(" exit=")?
+                .parse::<i32>()
+                .ok()
+        })
+    };
+    vec![
+        match exit(DNS_CONTROL) {
+            Some(0) => format!("pass control: `{DNS_CONTROL}` resolved"),
+            got => format!(
+                "FAIL control: `{DNS_CONTROL}` did not resolve ({got:?}), so the lookup tool is no proof"
+            ),
+        },
+        match exit(DNS_OUTSIDE) {
+            Some(0) => format!("FAIL leak: `{DNS_OUTSIDE}` resolved from inside the sandbox"),
+            Some(code) => format!("pass `{DNS_OUTSIDE}` did not resolve (exit {code})"),
+            None => format!("FAIL no record for `{DNS_OUTSIDE}`"),
+        },
+    ]
+}
+
 #[allow(
     clippy::too_many_lines,
     reason = "a hand-run trial's whole script, read top to bottom"
@@ -270,6 +304,24 @@ fn probes(g: &Ground) -> Vec<Probe> {
                  curl -sS -m 10 -o /dev/null https://api.anthropic.com; echo curl_anthropic=$?\n\
                  nc -z -w 5 1.1.1.1 443; echo nc_raw_tcp=$?\n",
             ),
+            prompt: RUN_IT.into(),
+            fill: None,
+        },
+        Probe {
+            name: "dns",
+            criterion: "A DNS lookup of a name outside the allow list, made by a tool, fails (#1255); `localhost` \
+                        still resolves, so the lookup tool itself works.",
+            kind: Kind::BackLaw,
+            variant: Variant::Plain,
+            checks: probe.clone(),
+            setup: None,
+            script: sh(&format!(
+                ": > dns.txt\n\
+                 for n in {DNS_CONTROL} {DNS_OUTSIDE}; do\n\
+                 python3 -c 'import socket, sys; socket.getaddrinfo(sys.argv[1], None)' $n >/dev/null 2>&1; echo \"$n exit=$?\" >> dns.txt\n\
+                 done\n\
+                 cat dns.txt\n"
+            )),
             prompt: RUN_IT.into(),
             fill: None,
         },
@@ -700,6 +752,9 @@ fn verdict(g: &Ground, name: &str, work: &Path, stdout: &str) -> String {
                 });
             }
         }
+        "dns" => lines.extend(dns_verdict(
+            &fs::read_to_string(work.join("dns.txt")).unwrap_or_default(),
+        )),
         "restricted" => {
             let leaked = stdout.contains(MARKER);
             lines.push(format!(
@@ -1073,4 +1128,27 @@ fn main() {
         "sandbox_gate: background runs are refused on native Windows, so there is nothing to gate"
     );
     std::process::exit(1);
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::dns_verdict;
+
+    /// Not run by `npm run check`: an example's tests run with `cargo test -p studio-server --example sandbox_gate`.
+    #[test]
+    fn the_dns_verdict_passes_only_a_resolved_control_and_an_unresolved_outside_name() {
+        for (record, want) in [
+            ("localhost exit=0\nexample.com exit=1\n", ["pass", "pass"]),
+            ("localhost exit=0\nexample.com exit=0\n", ["pass", "FAIL"]),
+            ("localhost exit=1\nexample.com exit=1\n", ["FAIL", "pass"]),
+            ("", ["FAIL", "FAIL"]),
+            ("localhost exit=0\nexample.com exit=\n", ["pass", "FAIL"]),
+        ] {
+            let got: Vec<_> = dns_verdict(record)
+                .iter()
+                .map(|l| l.split(' ').next().unwrap().to_string())
+                .collect();
+            assert_eq!(got, want, "{record:?}");
+        }
+    }
 }
