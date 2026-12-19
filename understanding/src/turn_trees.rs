@@ -27,7 +27,7 @@ pub const MAX_TURN_FILES: usize = 2_000;
 pub fn numstat(root: &Path, start: &str, end: &str) -> Option<Vec<Numstat>> {
     let args = ["diff", "--numstat", "-z", "-M", "--no-ext-diff", start, end];
     let out = String::from_utf8(git(root, &args)?).ok()?;
-    Some(parse(&out))
+    Some(parse_numstat(&out))
 }
 
 /// How many files differ between trees `start` and `end`, counted with no rename detection, which
@@ -47,7 +47,7 @@ fn changed(root: &Path, start: &str, end: &str) -> Option<usize> {
 
 /// Parses `--numstat -z`: `added TAB removed TAB path NUL`, and for a rename an empty path, then
 /// the old path and the new one, each ending in NUL.
-fn parse(out: &str) -> Vec<Numstat> {
+pub fn parse_numstat(out: &str) -> Vec<Numstat> {
     let mut fields = out.split('\0').filter(|f| !f.is_empty());
     let mut files = Vec::new();
     while let Some(record) = fields.next() {
@@ -317,13 +317,13 @@ pub fn turn_facts(state: &Mutex<Studio>, id: &str, warn: &mut dyn FnMut(String))
 
 #[cfg(test)]
 mod tests {
-    use super::{hunk_view, parse};
+    use super::{hunk_view, parse_numstat};
 
     #[test]
     fn a_rename_is_one_row_and_a_binary_file_has_no_counts() {
         let out = "3\t1\tsrc/a.rs\0-\t-\timg.png\0\
                    0\t0\t\0old.rs\0new.rs\0";
-        let files = parse(out);
+        let files = parse_numstat(out);
         assert_eq!(files.len(), 3);
         assert_eq!((files[0].added, files[0].removed), (Some(3), Some(1)));
         assert_eq!((files[1].added, files[1].removed), (None, None));

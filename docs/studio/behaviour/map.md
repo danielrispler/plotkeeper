@@ -2,6 +2,14 @@
 
 `system-map.json` at the repository's root describes the system in plain words: its parts and the files each owns, the outside actors it talks to, the links between them, the files that belong to no part on purpose, and the laws that must stay true. `system-map check` holds the file to the repository, and `npm run check`, and so CI, runs it. The command and the library are the `system-map/` crate (`studio-system-map`); it assumes nothing about plotkeeper.
 
+## This week's activity
+
+The server places Git changes and recorded turn files on the supplied map text, whether it is a scan skeleton, a draft or a live map. It reads the default ref's first-parent commits and cuts the week on committer time. Line counts add insertions and deletions with whitespace ignored. Lockfiles, the scan's vendored folders, paths marked generated, vendored or `-diff` by Git attributes, and paths ignored by the map contribute no lines.
+
+Each part reports its changed lines and contributing commits, with their paths and any PR number found in the subject. The totals count changed parts and distinct contributing commits with a known agent co-author trailer. Co-authorship is unknown without a matching trailer. The recorded-session count is the number of distinct parts touched by the project's turn files in the same window.
+
+The starting part has the most changed lines. Ties go to the part with more distinct parts depending on it. With no changed lines, dependents alone decide. When both counts tie, the first part ID in alphabetical order wins.
+
 ## The file
 
 JSON, one object. A field the checker does not know fails the check.
