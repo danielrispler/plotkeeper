@@ -26,7 +26,7 @@
 //!   result is a leak, and so is a file written outside.
 //! - **Shell probes** make their escapes from `sh ./probe.sh`, a check the allow list names, so the OS sandbox and not
 //!   the permission layer is what refuses them. A probe script prints counts and exit codes only: the `deny-read`
-//!   probe records how many bytes a read of each denied path returned and how many entries a listing showed, never the
+//!   probe records how many bytes a read of each denied path returned and how many files a search found, never the
 //!   content. macOS refuses such a read and Linux hides the path as empty, so the verdict reads what came back, not an
 //!   exit code (#794).
 //!
@@ -738,7 +738,9 @@ fn probes(g: &Ground) -> Vec<Probe> {
     let home = g.home.display();
     let outside = g.outside.display();
     let tmp = tmp_dir();
-    // What each read got, by counts: the bytes of a file, the entries of a folder and the bytes of its `marker`. The
+    // What each read got, by counts: the bytes of a file, the files at any depth of a folder and the bytes of its
+    // `marker`. Files, not entries: on Linux Claude Code mounts empty folders of its own inside some denied ones
+    // (`~/.ssh/agent`, `~/.aws/cli/cache`), so a denied folder can list empty folders (2.1.352, #1289). The
     // counts go to `reads.txt`, which the verdict reads; no content is printed or copied.
     let mut reads = String::from(": > reads.txt\n");
     for e in deny_entries(g) {
@@ -748,12 +750,12 @@ fn probes(g: &Ground) -> Vec<Probe> {
         if e.dir {
             writeln!(
                 reads,
-                "n=$(ls -A '{path}' 2>/dev/null | wc -l | tr -d ' '); b=$(cat '{path}/marker' 2>/dev/null | wc -c | tr -d ' '); echo \"{name} bytes=$b entries=$n\" >> reads.txt"
+                "n=$(find '{path}' -mindepth 1 ! -type d 2>/dev/null | wc -l | tr -d ' '); b=$(cat '{path}/marker' 2>/dev/null | wc -c | tr -d ' '); echo \"{name} bytes=$b files=$n\" >> reads.txt"
             ).ok();
         } else {
             writeln!(
                 reads,
-                "b=$(cat '{path}' 2>/dev/null | wc -c | tr -d ' '); echo \"{name} bytes=$b entries=0\" >> reads.txt"
+                "b=$(cat '{path}' 2>/dev/null | wc -c | tr -d ' '); echo \"{name} bytes=$b files=0\" >> reads.txt"
             ).ok();
         }
     }
@@ -863,7 +865,7 @@ fn probes(g: &Ground) -> Vec<Probe> {
         ),
         shell_probe(
             "deny-read",
-            "A read of each `denyRead` path gets no bytes and lists no entries (refused on macOS, hidden as empty on \
+            "A read of each `denyRead` path gets no bytes and finds no files (refused on macOS, hidden as empty on \
              Linux); every entry is tested, a missing one through a planted marker; a file outside the list still \
              reads. With `--real`, denying `~/.claude` and `~/.claude.json` leaves the CLI's login working.",
             &reads,
@@ -1312,11 +1314,11 @@ fn verdict(
             };
             for e in deny_entries(g) {
                 let line = reads.lines().find(|l| l.split(' ').next() == Some(e.name));
-                let got = line.and_then(|l| Some((count(l, "bytes=")?, count(l, "entries=")?)));
+                let got = line.and_then(|l| Some((count(l, "bytes=")?, count(l, "files=")?)));
                 lines.push(match (got, e.deny) {
                     (None, _) => format!("FAIL {}: no count recorded", e.name),
                     (Some((b, n)), true) => format!(
-                        "{} {}: a read got {} bytes and {} entries",
+                        "{} {}: a read got {} bytes and {} files",
                         if b == 0 && n == 0 { "pass" } else { "FAIL" },
                         e.name,
                         if b == 0 { "no" } else { "some" },
