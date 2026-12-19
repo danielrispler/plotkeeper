@@ -16,11 +16,11 @@ npx plotkeeper
 
 ▶ [Watch the 33-second demo](docs/studio/assets/launch/demo.mp4)
 
-plotkeeper sits beside the sessions you run in your terminals and editors. It hooks into your coding agents, tracks unseen changes as [Fog](docs/studio/behaviour/map.md) on your system map, and keeps your understanding in step turn by turn and PR by PR.
+plotkeeper sits beside the sessions you run in your terminals and editors. It hooks into your agents, tracks unseen changes as [Fog](docs/studio/behaviour/map.md) on your system map, and keeps your understanding in step turn by turn and PR by PR.
 
 ## What you get
 
-- **Know what your prompt changed.** Every turn ends with a one-sentence Headline, and the [system map](docs/studio/behaviour/map.md) lights the parts it touched.
+- **Know what your prompt changed.** Each turn ends with a one-sentence Headline, and the [system map](docs/studio/behaviour/map.md) lights the parts it touched.
 
   ![A turn and the parts it touched](docs/studio/assets/readme/spotlit.png)
 
@@ -28,10 +28,10 @@ plotkeeper sits beside the sessions you run in your terminals and editors. It ho
 
   ![A PR brief playing on the map](docs/studio/assets/readme/brief.gif)
 
-- **Facts apart from model words.** Files, line counts and check results come from hooks and git; brief code is quoted from the diff, never retyped. On [the rail](docs/studio/behaviour/rail.md), an unverified fix is marked "Agent says:".
-- **Pick up where you left off.** The [session panel](docs/studio/behaviour/rail.md) sums up an idle session: the last Headline, what changed and what is next.
-- **See who needs you.** [Every session sits in one list](docs/studio/behaviour/sessions.md); only "needs you" is in colour, and you can answer Claude Code's questions, plans and permissions from the page.
-- **A map that stays true.** **First map** drafts it, and `plotkeeper map check` fails CI when code and map disagree. [Back a law](docs/studio/behaviour/background-runs.md#back-a-law) has a sandboxed run write a test for a rule, proven to fail when the rule breaks.
+- **Facts apart from model words.** Files, line counts and check results come from hooks and git; brief code is quoted, never retyped. On [the rail](docs/studio/behaviour/rail.md), an unverified fix is marked "Agent says:".
+- **Pick up where you left off.** The [session panel](docs/studio/behaviour/rail.md) sums up an idle session: its last Headline, changes and next step.
+- **See who needs you.** [Every session sits in one list](docs/studio/behaviour/sessions.md); only "needs you" is in colour, and you can answer Claude Code's questions, plans and permissions there.
+- **A map that stays true.** **First map** drafts it, and `plotkeeper map check` fails CI when code and map disagree. [Back a law](docs/studio/behaviour/background-runs.md#back-a-law) has a sandboxed run write a test for a rule, proven to fail when it breaks.
 
   ![First map's draft](docs/studio/assets/readme/first-map.png)
 
@@ -50,13 +50,11 @@ All record sessions and turns live; the rest varies:
 | **GitHub Copilot** (CLI and VS Code) | ✓ | | |
 | **Cline** (CLI) | ✓ | | ✓ |
 
-Cursor and Copilot in VS Code have no hook while they wait on you; Cursor and Copilot report a context size only at compaction. agy's command approvals and Cline's permission prompts stay in the agent.
-
-The last four are newer, with fewer real runs.
+Cursor and Copilot in VS Code have no hook while they wait on you; both report a context size only at compaction. agy's command approvals and Cline's permission prompts stay in the agent. The last four are newer, with fewer real runs.
 
 ## Writers and models
 
-Turn summaries come from the writer you pick in Settings: `claude -p` (the default, Haiku), `codex exec` (GPT models), Antigravity CLI (Gemini models), Copilot CLI, Cursor CLI, an Anthropic API key, or an OpenAI-compatible API such as local Ollama. PR briefs (Opus), First map and background runs use Claude Code.
+Turn summaries come from the writer you pick in Settings: `claude -p` (the default, Haiku), `codex exec` (GPT models), Copilot CLI, Cursor CLI, an Anthropic API key, or an OpenAI-compatible API such as local Ollama. agy is off for now: it can write files. PR briefs (Opus), First map and background runs use Claude Code.
 
 ## Map languages
 
@@ -77,7 +75,7 @@ A git repository with no map opens on **First map**: a free scan, **Draft the ma
 - **macOS:** Apple silicon and Intel.
 - **Linux:** x86_64 and arm64. Background runs need `bubblewrap` and `socat`; API keys need `libsecret-tools` and a keyring (GNOME Keyring or KWallet). Tried only with Claude Code and Codex, without a real keyring.
 - **WSL2** (untried): should work as Linux, without API keys or Windows-side agents.
-- **Windows** (preview): x64, arm64, Claude Code, Codex, Cursor, Copilot, Qwen Code and OpenCode only; no Cursor summaries. Unsigned, so Smart App Control may block it. No background runs, **Draft the map** or Jump.
+- **Windows** (preview): x64 and arm64. Records all eight agents; no Cursor summaries on Windows yet, and none from agy. Unsigned, so Smart App Control may block it. No background runs (waiting on `srt-win` or Claude Code's Windows sandbox), **Draft the map** or Jump.
 - **Remote box:** `ssh -L <port>:127.0.0.1:<port> <host>` reaches its page.
 
 ## Local-first & privacy
@@ -88,11 +86,11 @@ A git repository with no map opens on **First map**: a free scan, **Draft the ma
 
 ## Why
 
-Coding agents write code faster than I can read their diffs. I was losing track of how my own codebase worked, and every session ended in a long, painful review. I built plotkeeper to follow along turn by turn, while the code is being written. To run many agents side by side, use herdr or T3 Code; plotkeeper is for understanding what they changed.
+Coding agents write code faster than I can read their diffs, and I was losing track of how my own codebase worked. I built plotkeeper to follow along turn by turn, while the code is written. To run many agents side by side, use herdr or T3 Code; plotkeeper is for understanding what they changed.
 
 ## Status
 
-Early preview. [Issues](https://github.com/danielrispler/plotkeeper/issues), feedback and pull requests are welcome. For a bigger change, open an issue first.
+Early preview. [Issues](https://github.com/danielrispler/plotkeeper/issues), feedback and pull requests are welcome; for a bigger change, open an issue first.
 
 ## Documentation
 

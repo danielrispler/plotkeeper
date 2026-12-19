@@ -3,10 +3,12 @@
 import type { Fixture } from "./base.ts";
 import { confirmFirst, list, mapState } from "./fixtures-shared.ts";
 
-// The writer section (#363) in the Settings panel (#387), opened by the top bar's gear: claude and agy found, or agy alone; `check` runs
+// The writer section (#363) in the Settings panel (#387), opened by the top bar's gear: Claude, with agy refused; `check` runs
 // after it has drawn, and a script that presses Test waits for its outcome. The four the ticket names run at 1000x800 too (`…Narrow`).
 const claudeWriter = { kind: "claude" as const, name: "Claude", found: true, models: ["haiku", "sonnet", "opus", "fable"], efforts: ["", "low", "medium", "high"] };
-const agyWriter = { kind: "agy" as const, name: "agy", found: true, models: ["gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-argon-low", "gemini-4-hydrogen-low"], efforts: [] };
+// What the server sends for agy on every platform: listed, never found, with why (it can write files).
+const agyWriter = { kind: "agy" as const, name: "agy", found: false, reason: "agy is refused, as it can write files; pick another writer in Settings", models: ["gemini-4-neon-low"], efforts: [] };
+const codexWriter = { kind: "codex" as const, name: "Codex", found: true, models: ["gpt-6-luna", "gpt-5.6-luna", "gpt-5.6-terra"], efforts: ["", "low", "medium", "high"] };
 const anthropicWriter = { kind: "anthropic" as const, name: "Anthropic API key", found: false, models: ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"], efforts: ["", "low", "medium", "high"] };
 const openaiWriter = { kind: "openai" as const, name: "OpenAI-compatible API", found: false, models: ["gpt-6-luna", "gpt-5.6-luna", "gpt-5.6-terra"], efforts: ["", "low", "medium", "high"] };
 // The writer section's one status region (#452's review): before an action, the region and a watch on the section that fails when the
@@ -46,17 +48,17 @@ const writersOpen = (extra: Partial<Fixture>, check: string, press = false): Fix
 export const writersList = () =>
   writersOpen({ writers: { writers: [claudeWriter, agyWriter], summaries_on: false, briefs: true, keys: [], base_url: null, key_store: "the macOS Keychain" } }, `
     const picks = [...document.querySelectorAll("#writer-pick option")].map((o) => o.textContent + (o.disabled ? "!" : ""));
-    if (picks.join() !== "Claude,agy") log("snap:fail the writers listed: " + picks.join());
+    if (picks.join() !== "Claude,agy (agy is refused, as it can write files; pick another writer in Settings)!") log("snap:fail the writers listed: " + picks.join());
     if (document.getElementById("writer-pick").value !== "claude") log("snap:fail the preset is not Claude");
     if (document.getElementById("writer-model").value !== "haiku") log("snap:fail the preset model is not haiku");
     if (!document.getElementById("notice").textContent.startsWith("Summaries are off: ")) log("snap:fail the gate's notice is not shown");`);
-/** A passed Test of agy, the only writer found. */
+/** A passed Test of Codex, the only writer found (agy is listed, refused). */
 export const writersPassed = () =>
   writersOpen({
-    writers: { writers: [{ ...claudeWriter, found: false }, agyWriter], summaries_on: false, briefs: true, keys: [], base_url: null, key_store: "the macOS Keychain" },
-    test_writer: { outcome: "passed", line: "Passed: `agy` answered. Summaries are written with it.", settings: null },
+    writers: { writers: [{ ...claudeWriter, found: false }, codexWriter, agyWriter], summaries_on: false, briefs: true, keys: [], base_url: null, key_store: "the macOS Keychain" },
+    test_writer: { outcome: "passed", line: "Passed: `codex` answered. Summaries are written with it.", settings: null },
   }, `
-    if (document.getElementById("writer-pick").value !== "agy") log("snap:fail the preset is not agy, the first found");
+    if (document.getElementById("writer-pick").value !== "codex") log("snap:fail the preset is not codex, the first found");
     const outcome = document.getElementById("writer-outcome");
     if (!outcome?.classList.contains("passed") || !outcome.textContent.startsWith("Passed")) log("snap:fail no passed outcome: " + outcome?.textContent);`, true);
 /** A failed Test with its reason and the writer's own fix. */
@@ -114,14 +116,14 @@ export const writersOpenAI = (): Fixture => ({
     ${confirmFirst(`document.getElementById("writer-openai-remove").click()`, "remove_api_key", "Remove", ["http://localhost:11434/v1", "Keychain"])}`, true),
   contrast: true,
 });
-/** No claude: agy writes the summaries, and the section says PR briefs need Claude. */
+/** No claude: Codex writes the summaries, and the section says PR briefs need Claude. */
 export const writersBriefsNeedClaude = () =>
   writersOpen({
-    writers: { writers: [{ ...claudeWriter, found: false }, agyWriter], summaries_on: true, briefs: false, keys: [], base_url: null, key_store: "the macOS Keychain" },
-    settings_files: { settings: '{ "summaries": { "writer": "agy", "model": "gemini-4-neon-high" } }', keymap: null },
+    writers: { writers: [{ ...claudeWriter, found: false }, codexWriter, agyWriter], summaries_on: true, briefs: false, keys: [], base_url: null, key_store: "the macOS Keychain" },
+    settings_files: { settings: '{ "summaries": { "writer": "codex", "model": "gpt-5.6-terra" } }', keymap: null },
   }, `
     if (!document.getElementById("writer-briefs")?.textContent.includes("briefs need Claude")) log("snap:fail no briefs need Claude line");
-    if (document.getElementById("writer-model").value !== "gemini-4-neon-high") log("snap:fail the model in effect is not shown");`);
+    if (document.getElementById("writer-model").value !== "gpt-5.6-terra") log("snap:fail the model in effect is not shown");`);
 /** The writer list cannot be read (spec #1035): the section says so, with Try again, in place of "Looking for writers…". */
 export const writersUnread = () =>
   writersOpen({ writers: { __throw: "the server is down" } as never }, `
