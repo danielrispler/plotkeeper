@@ -216,7 +216,7 @@ impl LawDrafts {
         let mut muted_parts = BTreeMap::new();
         let muted = self
             .runner
-            .require_sandbox()
+            .require_sandbox(Kind::LawDraft)
             .map_err(str::to_owned)
             .and_then(|()| {
                 let (text, commit) = self.open_source(&main)?;
@@ -258,7 +258,7 @@ impl LawDrafts {
     }
 
     pub fn start(self: &Arc<Self>, project: &str, part: &str) -> Result<(), String> {
-        self.runner.require_sandbox()?;
+        self.runner.require_sandbox(Kind::LawDraft)?;
         let main = studio_workbench::main_checkout(Path::new(project))?;
         let (source, commit) = self.open_source(&main)?;
         let map = parse(&source)?;
@@ -305,7 +305,7 @@ impl LawDrafts {
         source: &str,
         merged: Option<(PathBuf, String)>,
     ) -> Result<Option<PathBuf>, String> {
-        if self.runner.require_sandbox().is_err() {
+        if self.runner.require_sandbox(Kind::LawDraft).is_err() {
             return Ok(None);
         }
         // Journal before the checkout rename. Pickup checks its bytes, and the same atomic
@@ -363,7 +363,7 @@ impl LawDrafts {
             if let Some(why) = &muted {
                 log::warn!("accepted map law draft: {why}");
             }
-            if self.runner.require_sandbox().is_ok() && written && muted.is_none() {
+            if self.runner.require_sandbox(Kind::LawDraft).is_ok() && written && muted.is_none() {
                 let batch = path
                     .file_name()
                     .and_then(|name| name.to_str())

@@ -1667,6 +1667,7 @@ fn main() -> Result<(), String> {
             settings: settings_path.clone(),
             launcher: launcher.clone(),
             runs_supported: true,
+            file_tool_runs: false,
             harness: Arc::new(Gate {
                 variant,
                 mocks: Arc::clone(&mocks),

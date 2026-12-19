@@ -509,7 +509,7 @@ impl LawRuns {
                 prompt: prompt.clone(),
             })
         };
-        if let Err(line) = self.runner.require_sandbox() {
+        if let Err(line) = self.runner.require_sandbox(Kind::BackLaw) {
             return refuse(line.into());
         }
         if self.sandbox().is_none() {

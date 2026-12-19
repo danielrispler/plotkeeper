@@ -36,6 +36,7 @@ fn open(dir: &Path, harness: &Path) -> (Arc<Runner>, mpsc::Receiver<String>) {
         settings: dir.join("data/settings.json"),
         launcher: env!("CARGO_BIN_EXE_plotkeeper-run").into(),
         runs_supported: true,
+        file_tool_runs: false,
         harness: Arc::new(Fake(harness.to_path_buf())),
     });
     let (tell, changes) = mpsc::channel();
