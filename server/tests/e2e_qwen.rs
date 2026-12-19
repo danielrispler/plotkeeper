@@ -30,9 +30,10 @@ use e2e_session::{
 const VARIABLE: &str = "PLOTKEEPER_E2E_QWEN";
 const FILE: &str = "hello.txt";
 const PROMPT: &str = "Add the file hello.txt with the word \"hello\"";
-/// The scratch home's name: a space, and on Windows what PowerShell would expand in double quotes.
+/// The scratch home's name: a space, and on Windows a `$` and a backtick. Qwen Code expands `$NAME` in a hook's command
+/// when an environment variable has that name (`$home` read `HOME`, in the VM), so no `$` here is followed by a letter.
 const HOME: &str = if cfg!(windows) {
-    "the $home `new folder"
+    "the $ `new folder"
 } else {
     "the home folder"
 };
