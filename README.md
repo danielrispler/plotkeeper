@@ -77,7 +77,7 @@ A git repository with no map opens on **First map**: a free scan, **Draft the ma
 - **macOS:** Apple silicon and Intel.
 - **Linux:** x86_64 and arm64. Background runs need `bubblewrap` and `socat`; API keys need `libsecret-tools` and a keyring (GNOME Keyring or KWallet). Tried only with Claude Code and Codex, without a real keyring.
 - **WSL2** (untried): should work as Linux, without API keys or Windows-side agents.
-- **Windows** (preview): x64 and arm64, Claude Code, Codex, Cursor, Copilot and OpenCode only; no Cursor summaries yet. Unsigned, so Smart App Control may block it. No background runs, **Draft the map** or Jump.
+- **Windows** (preview): x64, arm64, Claude Code, Codex, Cursor, Copilot, Qwen Code and OpenCode only; no Cursor summaries. Unsigned, so Smart App Control may block it. No background runs, **Draft the map** or Jump.
 - **Remote box:** `ssh -L <port>:127.0.0.1:<port> <host>` reaches its page.
 
 ## Local-first & privacy

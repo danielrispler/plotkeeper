@@ -124,8 +124,6 @@ esac"#,
 
     /// Puts a fake `qwen` on the PATH, which logs its arguments and writes nothing, as plotkeeper may not look at what
     /// the real one writes (#379).
-    // Unix only: Windows does not wire qwen.
-    #[cfg(unix)]
     fn with_qwen(self) -> Machine {
         fake(&self.tools, "qwen", &recording());
         self
@@ -1066,8 +1064,6 @@ fn copilot_goes_through_copilot_plugin_and_never_opens_its_files() {
 
 /// A second install whose `qwen extensions install` fails, after it took the first extension out, leaves nothing for
 /// uninstall to take out of Qwen Code, so uninstall does not fail on an extension that is gone.
-// Unix only: Windows does not wire Qwen Code.
-#[cfg(unix)]
 #[test]
 fn a_second_qwen_install_that_fails_leaves_uninstall_nothing_to_undo_there() {
     let machine = Machine::new(false, false).with_qwen();
@@ -1092,8 +1088,6 @@ fn a_second_qwen_install_that_fails_leaves_uninstall_nothing_to_undo_there() {
 
 /// A second install whose `qwen extensions uninstall` fails for another reason than the extension being gone keeps
 /// its record, so uninstall still takes the extension out.
-// Unix only: Windows does not wire Qwen Code.
-#[cfg(unix)]
 #[test]
 fn a_second_qwen_install_whose_uninstall_fails_keeps_the_extension_recorded() {
     let machine = Machine::new(false, false).with_qwen();
@@ -1113,7 +1107,13 @@ fn a_second_qwen_install_whose_uninstall_fails_keeps_the_extension_recorded() {
         machine.calls("qwen").last().unwrap(),
         "extensions uninstall plotkeeper"
     );
-    assert!(machine.data().join("bin/plotkeeper-hook").exists());
+    assert!(
+        machine
+            .data()
+            .join("bin")
+            .join(exe("plotkeeper-hook"))
+            .exists()
+    );
 }
 
 #[test]
@@ -2110,17 +2110,15 @@ fn a_start_rewires_only_the_wired_harnesses_whose_rendered_entries_changed() {
 #[cfg(unix)]
 const TOOLS: [&str; 5] = ["claude", "agy", "codex", "copilot", "qwen"];
 #[cfg(windows)]
-const TOOLS: [&str; 3] = ["claude", "codex", "copilot"];
+const TOOLS: [&str; 4] = ["claude", "codex", "copilot", "qwen"];
 
 #[test]
 fn a_start_with_nothing_changed_runs_no_harness_cli() {
     let machine = Machine::new(true, cfg!(unix))
         .with_codex()
         .with_cursor()
-        .with_copilot();
-    // Unix only: Windows does not wire Qwen Code.
-    #[cfg(unix)]
-    let machine = machine.with_qwen();
+        .with_copilot()
+        .with_qwen();
     machine.start(&["y"]);
     let calls: Vec<_> = TOOLS.iter().map(|t| machine.calls(t)).collect();
     assert!(!calls[0].is_empty(), "the first start wired Claude Code");
