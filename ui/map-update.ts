@@ -1,5 +1,5 @@
 // Update map in the page (spec danielrispler/plotkeeper#1092, "The free check and the chip", stories 49-53; ticket #1106). The head's chip says
-// "M parts drifted · Update map". Its press asks the server what the run would cover (`map_update_scope`, which starts and spends nothing) and
+// "M parts drifted · Update map" or offers Finish writing when parts still have the scan purpose. Its press asks the server what the run would cover (`map_update_scope`, which starts and spends nothing) and
 // opens an estimate under the head: the parts, a time from the progress model (`map-progress.ts`) and "Uses your Claude Code plan". Only its
 // Start press runs (`map_update_start`). The run is kept by the server as a Map draft that is an update's: the panel then shows its one bar
 // and, once a part's text is written and checked, a card with the text before and after and Keep or Undo (`map_update_keep`,
@@ -109,7 +109,10 @@ export function drawUpdate(chip: HTMLElement, panel: HTMLElement, state: MapStat
   }
   const drifted = loaded.drifted?.length ?? 0;
   const running = own.run !== null;
-  chip.hidden = drifted === 0 || running;
+  // Match Update map's new parts from the live text, including after a reload or a kept rewrite.
+  const doc = !running && loaded.from === "checkout" && loaded.source ? parseMap(loaded.source) : null;
+  const unwritten = doc?.ok ? doc.parts.filter((part) => part.purpose === "Not yet described.").length : 0;
+  chip.hidden = running || (!drifted && !unwritten);
   if (chip.hidden) chip.replaceChildren();
   else {
     const button = pressable(text("button", "", "btn small map-drifted-chip"), null, onShown(press));
@@ -118,8 +121,13 @@ export function drawUpdate(chip: HTMLElement, panel: HTMLElement, state: MapStat
     button.setAttribute("aria-expanded", String(own.open));
     const dot = text("span", " · ", "map-new-files-dot");
     dot.setAttribute("aria-hidden", "true");
-    button.append(`${counted(drifted, "part", "parts")} drifted`, dot, "Update map");
-    hint(button, "Parts whose files changed since their text was written or checked. Update map writes the new parts and re-checks these, after an estimate");
+    if (unwritten) {
+      button.append(`${counted(unwritten, "part", "parts")} not written yet`, dot, "Finish writing");
+      hint(button, "See the Update map estimate for unwritten and drifted parts before starting");
+    } else {
+      button.append(`${counted(drifted, "part", "parts")} drifted`, dot, "Update map");
+      hint(button, "Parts whose files changed since their text was written or checked. Update map writes the new parts and re-checks these, after an estimate");
+    }
     patch(chip, [button]);
   }
   panel.hidden = !(own.open || running);

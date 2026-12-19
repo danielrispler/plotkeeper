@@ -76,7 +76,7 @@ test("a failed save explains why and offers Retry without a Finish or draft PR a
   const map = JSON.stringify({ version: 2, parts: [part("app")], actors: [], links: [], laws: [], zones: [] });
   const draft = /** @type {any} */ ({ map, groups: [{ parts: ["app"], zones: [], state: "done", why: null, redraft: false, undone: false }], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: true, path: "/w/app/system-map.json" });
   const state = /** @type {any} */ ({ project: "/w/app", status: "none", source: null, from: null, pending: null });
-  const acts = { edit() {}, retry() {}, retrySave() {}, saving: false, undo() {}, keep() {}, discard() {}, note: null };
+  const acts = { edit() {}, retry() {}, retrySave() {}, saving: false, undo() {}, keep() {}, stop() {}, stopping: false, note: null };
   const body = connect(new Live("div"));
   // The stand-in reads no descendant selector; the one the draw asks, for the fields to say the draft's text again, finds none here.
   const all = body.querySelectorAll.bind(body);

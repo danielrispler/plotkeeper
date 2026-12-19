@@ -2,7 +2,7 @@
 //! four groups and starts one batch of read-only writers, a writer per group, that name and describe the parts. When a group's
 //! writer lands, its reviewer joins the batch and checks the group's purposes with the Map text review's prompt
 //! (`map_review::prompt`, First map's wording). What they give back is kept in the **Map draft**, `<data>/first-map/<project>.json`,
-//! until Discard or the save at Ready deletes it. A restart retries an unfinished save (#1275).
+//! until Stop or the save at Ready deletes it. A restart retries an unfinished save (#1275).
 //!
 //! - **Ends.** The runner tells each First map run's end ([`Runner::on_end`]) while its batch still holds the project's slot, so
 //!   the reviewer joined then never waits behind another request. The run's answer is read, kept in its group, and the run is
@@ -213,8 +213,7 @@ struct Group {
     /// A redraft of its one part.
     #[serde(default)]
     redraft: bool,
-    /// A redraft set aside: it failed, or the person undid it. The map shows the part's text from before it, and Ready does not
-    /// wait for it.
+    /// A failed or undone redraft, or a zone group set aside by Stop. The previous text stands and Ready does not wait.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     undone: bool,
     /// The flag its redraft's writer is given.
@@ -302,7 +301,7 @@ pub struct GroupView {
     pub state: GroupState,
     pub why: Option<String>,
     pub redraft: bool,
-    /// A redraft set aside: it failed, or the person undid it.
+    /// A failed or undone redraft, or a zone group set aside by Stop.
     pub undone: bool,
     /// What Retry is estimated to cost, for a group that failed; none for any other.
     pub estimate: Option<crate::run_cost::Figure>,
@@ -628,7 +627,8 @@ impl MapDrafts {
                 // A Map draft saved before the zone run's answer was checked (#908) can hold a done group with a zone
                 // unwritten: it reads as the writer failed, as the check now fails it, so Retry writes the zone.
                 for group in &mut draft.groups {
-                    if group.state == GroupState::Done
+                    if !group.undone
+                        && group.state == GroupState::Done
                         && let Some(why) = unwritten_why(group)
                     {
                         fail(group, GroupState::WriterFailed, why);
@@ -664,7 +664,7 @@ impl MapDrafts {
         let root = Path::new(&main);
         let guard = self.lock();
         if self.has_draft(&main) {
-            return Err("A Map draft is there already: finish or discard it first".into());
+            return Err("A Map draft is there already: let it finish or stop it first".into());
         }
         if root.join(system_map::MAP_FILE).is_symlink()
             || crate::map::read_map(root).status != crate::map::Status::None
@@ -1676,6 +1676,48 @@ impl MapDrafts {
             .ok_or_else(|| "The Map draft is gone".into())
     }
 
+    /// Stop holds the same lock as settle. A group that landed first is in the snapshot,
+    /// and no later end can find its run, even if the save fails and the draft stays.
+    pub fn stop(&self, project: &str) -> Result<Option<MapDraftView>, String> {
+        let main = studio_workbench::main_checkout(Path::new(project))?;
+        let guard = self.lock();
+        let Some(mut draft) = self.read(&main) else {
+            // Ready or another Stop may have won the lock.
+            return Ok(self.view_of(&main));
+        };
+        if draft.update.is_some() {
+            return Err(IS_UPDATE.into());
+        }
+        if draft.save.is_some() {
+            return Ok(self.view_of(&main));
+        }
+        if let Some(batch) = &draft.batch {
+            self.runner()?.cancel_batch(batch)?;
+        }
+        if !draft
+            .groups
+            .iter()
+            .any(|g| !g.undone && g.zones.is_empty() && !g.text.is_empty())
+        {
+            fs::remove_file(self.file(&main)).map_err(|e| e.to_string())?;
+            drop(guard);
+            self.changed.tell(&main);
+            return Ok(None);
+        }
+        for group in &mut draft.groups {
+            // A zone group only lands as a whole. Set an incomplete one aside so
+            // recovery won't mistake it for an old draft that needs its zones retried.
+            group.undone |= !unwritten(group).is_empty();
+            group.run = None;
+            group.state = GroupState::Done;
+            group.why = None;
+        }
+        self.save(&mut draft)?;
+        drop(guard);
+        self.changed.tell(&main);
+        Ok(self.view_of(&main))
+    }
+
     /// Discard: every run of the draft's batch is cancelled, the queued ones dropped and the running ones stopped, which frees
     /// the project's slot, and the Map draft is deleted. Refused, keeping the draft, when a run cannot be stopped.
     pub fn discard(&self, project: &str) -> Result<(), String> {
@@ -1712,15 +1754,19 @@ impl MapDrafts {
         {
             return;
         }
+        self.save(draft).ok();
+    }
+
+    // Persist the final snapshot before publishing. write logs a failure for unattended saves.
+    fn save(&self, draft: &mut Draft) -> Result<(), String> {
         draft.save = Some(Save::Saving);
-        if self.write(draft).is_err() {
-            return;
-        }
+        self.write(draft)?;
         self.changed.tell(&draft.project);
         if let Err(why) = self.save_personal(draft) {
             draft.save = Some(Save::Failed { why });
             self.write(draft).ok();
         }
+        Ok(())
     }
 
     fn save_personal(&self, draft: &mut Draft) -> Result<(), String> {

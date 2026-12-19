@@ -2022,6 +2022,17 @@ export const mapDraftSteps = (): Fixture =>
     if (order.at(-1) !== "map_draft_start" || order.filter((c) => c === "map_scan_edit").length < 3) log("snap:fail Draft the map did not wait for the replay: " + JSON.stringify(order));
     const started = sentOf("map_draft_start")[0];
     if (started?.project !== "/w/plotkeeper" || !JSON.parse(started.skeleton ?? "{}").ignored?.includes("reference-copy/")) log("snap:fail Draft the map sent " + JSON.stringify(started));
+    // No writer has answered. Stop returns directly to the same scan, including the placement.
+    const panel = body.querySelector(".map-drafting-panel");
+    const stop = button(panel, "Stop");
+    if (!stop?.checkVisibility() || button(panel, "Discard")) return log("snap:fail expected Stop in place of Discard");
+    answer("map_draft_stop", null);
+    stop.click();
+    await wait(300);
+    if (sentOf("map_draft_stop").length !== 1 || body.querySelector(".map-drafting") ||
+        body.querySelector("[data-key='scan placed tests/'] select")?.value !== "off") return log("snap:fail Stop lost the scan choice");
+    button(body, "Build my map").click();
+    await wait(300);
     const screen = body.querySelector(".map-scan.map-drafting");
     if (!screen) return log("snap:fail the Map draft does not show after Draft the map: " + body.textContent.replace(/\\s+/g, " ").slice(0, 200));
     if (body.querySelector(".map-scan-card, .map-scan-prompt")) log("snap:fail the scan's card stays on the Map draft");
@@ -2200,10 +2211,9 @@ const roundDraft = draftOf(["app", "cli", "lib"], {
   ready: true,
 });
 /**
- * The redraft round's two outcomes and Discard (#753, story 22), from a Map draft kept across a restart: Cli, rewritten after check, says so
+ * The redraft round's two outcomes (#753, story 22), from a Map draft kept across a restart: Cli, rewritten after check, says so
  * quietly, and opened shows why, the text before and Undo, which sends its part; Lib, its rewrite still flagged, opens by itself saying so, and Keep this text settles
- * it, its plate then saying the person reviewed it. Edit on a flag opens the part's fields, its purpose focused. Discard asks first, then
- * returns to the scan.
+ * it, its plate then saying the person reviewed it. Edit on a flag opens the part's fields, its purpose focused.
  */
 export const mapDraftRound = (): Fixture =>
   mapOpened(`
@@ -2237,11 +2247,6 @@ export const mapDraftRound = (): Fixture =>
     if (document.activeElement !== card("lib")?.querySelector('[name="purpose"]')) log("snap:fail Edit did not open Lib's purpose");
     if (!card("lib")?.querySelector('[name="name"]') || !card("lib")?.querySelector('[name="caption"]')) log("snap:fail Edit did not open Lib's name and caption");
     for (const pick of document.querySelectorAll("#map .map-drafting input, #map .map-drafting textarea")) if (!pick.labels?.length) log("snap:fail a field has no label: " + pick.name);
-    answer("map_draft", null);
-    ${confirmFirst(`button(document.querySelector("#map .map-drafting-panel"), "Discard")?.click()`, "map_draft_discard", "Discard draft", ["Map draft"])}
-    await wait(300);
-    const back = document.querySelector("#map .map-scan");
-    if (!back || back.classList.contains("map-drafting") || !back.querySelector(".plate.draft")) log("snap:fail Discard did not return to the scan: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 200));
     log("draft round ok");`, {
     map_state: mapState({ status: "none", source: null, from: null }),
     map_draft: roundDraft,
@@ -2431,6 +2436,51 @@ export const mapPersonal = (): Fixture =>
     map_draft: { ...checkedBuild, ready: false, groups: [group(["app", "cli", "lib"], "checking")], loose: ["new.ts"] },
     snapDone: "personal map ok",
   });
+
+// Stop after one group saves the map. The head offers the ordinary Update map estimate without starting a run.
+export const mapStopped = (): Fixture => {
+  const partial = draftOf(["app"], { groups: [group(["app"], "checking"), group(["cli", "lib"], "writing")] });
+  const edited = draftOf(["app"], { groups: partial.groups }, { app: { caption: "My app" } });
+  const stopped = { ...savedBuild, map: edited.map };
+  return mapOpened(`
+    ${draftHarness}
+    const stop = button(document.querySelector(".map-drafting-panel"), "Stop");
+    if (!stop) return log("snap:fail no Stop while writing");
+    // Committing the open field on the way to Stop must not race the save.
+    const send = window.fetch;
+    window.fetch = async (url, init) => {
+      if (url === "/api/map_draft_edit") await wait(100);
+      return send(url, init);
+    };
+    answer("map_draft_edit", ${JSON.stringify(edited)});
+    const caption = field("app", "caption");
+    caption.value = "My app";
+    caption.dispatchEvent(new Event("change"));
+    answer("map_draft_stop", ${JSON.stringify(stopped)});
+    answer("map_draft", ${JSON.stringify(stopped)});
+    answer("map_state", ${JSON.stringify(mapState({ from: "checkout", source: stopped.map, personal: true }))});
+    stop.click();
+    await wait(400);
+    const order = sent.map(([command]) => command).filter((c) => c === "map_draft_edit" || c === "map_draft_stop");
+    if (order.join() !== "map_draft_edit,map_draft_stop") return log("snap:fail Stop overtook the edit: " + order);
+    const chip = document.querySelector("#map-drifted button");
+    if (!chip?.checkVisibility() || chip.textContent !== "2 parts not written yet · Finish writing") return log("snap:fail missing Finish writing: " + chip?.textContent);
+    if (sentOf("map_draft_stop").length !== 1 || document.querySelector(".map-drafting")) return log("snap:fail Stop did not go live once");
+    answer("map_update_scope", ${JSON.stringify({ ...updateScope, parts: [{ id: "cli", new: true, files: 1 }, { id: "lib", new: true, files: 2 }] })});
+    chip.click();
+    await wait(300);
+    const estimate = document.getElementById("map-update");
+    if (estimate.hidden || chip.getAttribute("aria-expanded") !== "true" || !estimate.querySelector(".map-update-cost") ||
+        !estimate.textContent.includes("Cli · new") || !estimate.textContent.includes("Lib · new") ||
+        sentOf("map_update_scope").length !== 1 || sentOf("map_update_start").length) return log("snap:fail Finish writing did not open just the estimate: " + estimate.textContent);
+    button(estimate, "Not now").click();
+    await wait(200);
+    log("stopped map ok");`, {
+    map_state: mapState({ status: "none", source: null, from: null }),
+    map_draft: partial,
+    snapDone: "stopped map ok",
+  });
+};
 
 const saveFailure = { ...checkedBuild, save: { state: "failed", why: "The checkout is read-only." } } satisfies MapDraft;
 export const mapDraftSaveFailed = (): Fixture =>

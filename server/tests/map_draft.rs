@@ -1365,7 +1365,36 @@ fn a_flagged_part_is_redrafted_once_with_its_flag_and_the_person_can_undo_it_or_
 }
 
 #[test]
-fn discard_mid_batch_stops_every_run_frees_the_slot_and_deletes_the_draft() {
+fn stop_before_the_first_group_returns_to_the_scan_with_its_choices() {
+    use studio_server::map_scan::{Choices, map_scan, map_scan_save};
+    let bench = bench();
+    let choices = Choices {
+        placed: [("vendor/".into(), "off".into())].into(),
+        own: vec![],
+    };
+    map_scan_save(bench.project(), choices.clone()).unwrap();
+    bench.hold("writer-a");
+    bench.hold("writer-b");
+    bench.start();
+    let stopped = bench.drafts.stop(&bench.project()).unwrap();
+    assert!(stopped.is_none(), "Stop saved an empty build");
+    assert!(bench.view().is_none());
+    assert!(!bench.file().exists());
+    assert!(!bench.map_file().exists());
+    assert!(!bench.file().with_extension("backup.json").exists());
+    assert!(
+        !bench
+            .checkout(".git/info/exclude")
+            .contains("/system-map.json")
+    );
+    assert_eq!(
+        map_scan(&bench.runner, bench.project()).unwrap().choices,
+        choices
+    );
+}
+
+#[test]
+fn stop_mid_batch_frees_the_slot_and_saves_only_written_parts() {
     let bench = bench();
     bench.hold("writer-a");
     bench.hold("reviewer-b");
@@ -1388,20 +1417,17 @@ fn discard_mid_batch_stops_every_run_frees_the_slot_and_deletes_the_draft() {
             subject: None,
         })
         .unwrap();
-    let state = |id: &str| {
-        bench
-            .runner
-            .runs(&main)
-            .runs
+    let runs = || bench.runner.runs(&main).runs;
+    let state = || {
+        runs()
             .into_iter()
-            .find(|run| run.id == id)
+            .find(|run| run.id == later)
             .map(|run| run.state)
     };
-    assert_eq!(state(&later), Some(RunState::Queued));
-    let running = bench.runner.runs(&main).runs.len();
-    assert_eq!(running, 3, "{:?}", bench.runner.runs(&main));
+    assert_eq!(state(), Some(RunState::Queued));
+    assert_eq!(runs().len(), 3, "{:?}", bench.runner.runs(&main));
 
-    // A Discard whose cancel of the first writer is refused (its process is not the one plotkeeper started) keeps the draft,
+    // A Stop whose cancel of the first writer is refused (its process is not the one plotkeeper started) keeps the draft,
     // and the group whose reviewer it did stop is failed, retryable, never left being checked.
     let written: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(bench.file()).unwrap()).unwrap();
@@ -1411,7 +1437,7 @@ fn discard_mid_batch_stops_every_run_frees_the_slot_and_deletes_the_draft() {
     let mut other: serde_json::Value = serde_json::from_slice(&started).unwrap();
     other["start"] = "another process".into();
     fs::write(&launch, other.to_string()).unwrap();
-    let refused = bench.drafts.discard(&bench.project());
+    let refused = bench.drafts.stop(&bench.project());
     assert!(
         refused
             .unwrap_err()
@@ -1423,53 +1449,110 @@ fn discard_mid_batch_stops_every_run_frees_the_slot_and_deletes_the_draft() {
         Some("The reviewer was cancelled: retry it")
     );
     assert_eq!(view.groups[0].state, GroupState::Writing);
-    assert_eq!(state(&later), Some(RunState::Queued));
+    assert_eq!(state(), Some(RunState::Queued));
     fs::write(&launch, started).unwrap();
 
-    bench.drafts.discard(&bench.project()).unwrap();
-    assert_eq!(bench.view(), None);
+    bench.drafts.stop(&bench.project()).unwrap();
+    assert!(
+        bench.map_file().exists(),
+        "Stop lost the landed writer group"
+    );
+    let saved = bench.view().unwrap();
+    assert_eq!(fs::read_to_string(bench.map_file()).unwrap(), saved.map);
+    assert_eq!(purpose_of(&saved, "a"), "Not yet described.");
+    assert_eq!(purpose_of(&saved, "b"), "b does its job.");
+    assert_eq!(purpose_of(&saved, "c"), "c does its job.");
+    assert!(saved.verdicts.is_empty());
     assert!(!bench.file().exists());
-    let left: Vec<String> = bench
-        .runner
-        .runs(&main)
-        .runs
-        .into_iter()
-        .map(|run| run.id)
-        .collect();
-    assert_eq!(left, std::slice::from_ref(&later));
+    let scope = bench
+        .drafts
+        .update_scope(&bench.project(), || true)
+        .unwrap();
+    assert_eq!(scoped(&scope), [("a".into(), true, 1)]);
+    assert!(!scope.leftover);
+    assert_eq!(runs().len(), 1);
+    assert!(state().is_some());
     let deadline = Instant::now() + Duration::from_secs(30);
-    while state(&later) != Some(RunState::Ended) {
+    while state() != Some(RunState::Ended) {
         assert!(
             Instant::now() < deadline,
             "the request behind the batch never ran"
         );
         std::thread::sleep(Duration::from_millis(20));
     }
-    // A new draft can start once the old one is gone.
+    // A new draft can start once the checkout map is removed.
+    fs::remove_file(bench.map_file()).unwrap();
     bench.release("writer-a");
     bench.release("reviewer-b");
-    bench.answer("writer-a", &wrote(&["a"]));
-    bench.answer("reviewer-a", &judged(&[("a", "supported")]));
     bench.hold("zones");
-    assert!(
-        bench
-            .drafts
-            .start(&bench.project(), Some(SKELETON.into()))
-            .is_ok()
-    );
-    // Discard while the zone run runs cancels it with the batch.
+    bench.begin_build();
+    // Stop while the zone run runs cancels it with the batch.
     bench.until(|view| view.groups[2].state == GroupState::Writing);
     assert_eq!(bench.asked_of("zones").len(), 1);
-    bench.drafts.discard(&bench.project()).unwrap();
-    assert_eq!(bench.view(), None);
-    let left: Vec<(String, RunState)> = bench
-        .runner
-        .runs(&main)
-        .runs
-        .into_iter()
-        .map(|run| (run.id, run.state))
-        .collect();
-    assert_eq!(left, [(later, RunState::Ended)]);
+    bench.drafts.stop(&bench.project()).unwrap();
+    assert_eq!(purpose_of(&bench.view().unwrap(), "a"), "a does its job.");
+    assert_eq!(runs().len(), 1);
+    assert_eq!(state(), Some(RunState::Ended));
+}
+
+#[test]
+fn stop_racing_a_writer_end_publishes_the_landed_text_once() {
+    for block_backup in [false, true] {
+        let bench = bench();
+        bench.hold("writer-a");
+        bench.hold("reviewer-b");
+        bench.hold("zones");
+        bench.begin_build();
+        bench.until(|view| view.groups[1].state == GroupState::Checking);
+        let backup = bench.file().with_extension("backup.json");
+        if block_backup {
+            fs::create_dir(&backup).unwrap();
+        }
+
+        // A second page stops at the writer's end, after the draft listener has had its turn.
+        let writer = bench.runner.runs(&bench.main()).runs[0].id.clone();
+        let (tx, rx) = mpsc::channel();
+        let drafts = Arc::downgrade(&bench.drafts);
+        bench.runner.on_end(move |ended| {
+            if ended.id == writer
+                && let Some(drafts) = drafts.upgrade()
+            {
+                tx.send(drafts.stop(&ended.project)).ok();
+            }
+        });
+        bench.release("writer-a");
+        let first = bench.drafts.stop(&bench.project());
+        let second = rx.recv_timeout(Duration::from_secs(30)).unwrap();
+        let view = first.expect("first Stop").unwrap();
+        let other = second.expect("Stop at the writer's end").unwrap();
+        assert_eq!(view.save, other.save);
+        assert_eq!(view.map, other.map);
+        assert_eq!(view.map.matches("b does its job.").count(), 1);
+        let live = fs::read_to_string(bench.map_file()).unwrap();
+        assert_eq!(live.matches("b does its job.").count(), 1);
+        if block_backup {
+            assert!(matches!(
+                view.save,
+                Some(studio_server::map_draft::Save::Failed { .. })
+            ));
+            fs::remove_dir(&backup).unwrap();
+            // A delayed Stop is not consent to retry a failed save.
+            assert_eq!(bench.drafts.stop(&bench.project()).unwrap(), Some(view));
+            assert!(!backup.exists());
+            let retried = bench.drafts.retry_save(&bench.project()).unwrap();
+            assert_eq!(retried.map, live);
+        }
+        let copy: serde_json::Value = serde_json::from_slice(&fs::read(backup).unwrap()).unwrap();
+        assert_eq!(copy["map"], live);
+        assert_eq!(
+            bench
+                .checkout(".git/info/exclude")
+                .matches("/system-map.json")
+                .count(),
+            1
+        );
+        assert!(!bench.file().exists());
+    }
 }
 
 /// Claude Code's result on a usage limit, which the runner reads as a rate limit.

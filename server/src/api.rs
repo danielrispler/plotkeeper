@@ -271,6 +271,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
                 tier: arg(a, "tier")?,
             },
         )),
+        "map_draft_stop" => res(app.drafts.stop(&arg::<String>(a, "project")?)),
         "map_draft_discard" => res(app.drafts.discard(&arg::<String>(a, "project")?)),
         "map_draft_retry_save" => res(app.drafts.retry_save(&arg::<String>(a, "project")?)),
         "map_update_scope" => res(app

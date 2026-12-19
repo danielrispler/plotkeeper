@@ -32,7 +32,7 @@ import { cameraRig, type CameraRig, fitCamera, panTo, revealPan, zoomAt } from "
 import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, nextToRead, escapeMap, arrangeInside, resizeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openSpots, openAt, own, put, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, arrangement, placement, plateTitle, type Size, type Sizes, actorSize, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import { askKeep, drawKeep, startKeep } from "./map-keep.js";
-import { type DraftField, drawDraft, openingWords, replaceAsked } from "./map-draft.js";
+import { type DraftField, drawDraft, forgetBar, openingWords, replaceAsked } from "./map-draft.js";
 import { askGit, checkoutWords, drawCommit } from "./map-finish.js";
 import { drawEdits } from "./map-edits.js";
 import { drawNewFiles } from "./map-place.js";
@@ -159,12 +159,13 @@ type Scanned = {
   starting: boolean;
   draft: MapDraft | "asking" | null;
   draftNote: string | null;
+  stopping: boolean;
   saving: boolean;
 };
 let scanned: Scanned | null = null;
 const scanState = (project: string): Scanned => ({
   project, base: null, placed: [], own: [], scan: undefined, note: null, edits: Promise.resolve(), refused: null,
-  starting: false, draft: "asking", draftNote: null, saving: false,
+  starting: false, draft: "asking", draftNote: null, stopping: false, saving: false,
 });
 let excludeFailed = false;
 // The Map draft's answers, of which only the newest lands, so a slow read never draws over a later press's answer.
@@ -911,13 +912,16 @@ function startDraft() {
   });
 }
 
-// The Map draft's presses (#763), each answered with the Map draft as it then stands; Discard's answer is none, which returns to the scan.
+// The Map draft's presses (#763), each answered with the Map draft as it then stands; Stop before the first group returns to the scan.
 function draftActs(asked: Scanned) {
   const { project } = asked;
   return {
     edit: (part: string, field: DraftField, value: string) => {
       const fields: Partial<Record<DraftField, string>> = { [field]: value };
-      settleDraft(asked, "map_draft_edit", invoke("map_draft_edit", { project, part, ...fields }));
+      // Leaving a field for Stop commits it. Send that change before asking for the final snapshot.
+      const request = asked.edits.then(() => invoke("map_draft_edit", { project, part, ...fields }));
+      asked.edits = request.then(() => {}, () => {});
+      settleDraft(asked, "map_draft_edit", request);
     },
     retrySave: () => {
       if (asked.saving) return;
@@ -932,10 +936,20 @@ function draftActs(asked: Scanned) {
     retry: (group: number) => settleDraft(asked, "map_draft_retry", invoke("map_draft_retry", { project, group })),
     undo: (part: string) => settleDraft(asked, "map_draft_undo", invoke("map_draft_undo", { project, part })),
     keep: (part: string) => settleDraft(asked, "map_draft_keep", invoke("map_draft_keep", { project, part })),
-    discard: () => settleDraft(asked, "map_draft_discard", invoke("map_draft_discard", { project }).then(() => {
-      if (scanned === asked && mapShown()) load(project, false).catch(failure("map"));
-      return null;
-    })),
+    stopping: asked.stopping,
+    stop: async () => {
+      if (asked.stopping) return;
+      asked.stopping = true;
+      draw();
+      await asked.edits;
+      const request = invoke("map_draft_stop", { project }).then((draft) => {
+        forgetBar(`draft ${project}`);
+        return draft;
+      }).finally(() => {
+        asked.stopping = false;
+      });
+      settleDraft(asked, "map_draft_stop", request);
+    },
     note: asked.draftNote,
   };
 }
@@ -1884,7 +1898,7 @@ function draw() {
   const unreadable = loaded && doc && !doc.ok ? { ...loaded, status: "unreadable" as const, note: doc.why } : loaded;
   const scan = scanFor(unreadable);
   const draft = draftFor(unreadable);
-  // The build stays until the server verifies the save or the draft is discarded. Its estimate uses the scan's file counts.
+  // The build stays until the server verifies the save or Stop returns to the scan. Its estimate uses the scan's file counts.
   const files = scanned?.scan && scanned.scan !== "asking" ? scanned.scan.files : {};
   const drafted = unreadable && scanned && draft && draft !== "asking" && drawDraft(body, unreadable, draft, draftActs(scanned), files);
   // The empty view explains an unreadable map or offers a prompt when the scan could not run.

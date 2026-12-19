@@ -26,7 +26,7 @@ export type DraftField = "name" | "caption" | "purpose" | "tier";
 type Texts = Pick<Part, "id" | "name" | "caption" | "purpose">;
 /**
  * What the Map draft's presses do: `edit` keeps one field of a part or a zone (by its id) in the Map draft, `retry` runs a failed group again, `undo` sets a
- * part's redraft aside, `keep` settles a part's or a zone's flag as it is, and `discard` throws the draft away.
+ * part's redraft aside, `keep` settles a part's or a zone's flag as it is, and `stop` keeps the written parts.
  */
 export type DraftActs = {
   edit: (part: string, field: DraftField, value: string) => void;
@@ -35,7 +35,8 @@ export type DraftActs = {
   saving: boolean;
   undo: (part: string) => void;
   keep: (part: string) => void;
-  discard: () => void;
+  stop: () => void;
+  stopping: boolean;
   note: string | null;
 };
 
@@ -126,7 +127,7 @@ const open = (id: string, on: boolean) => {
   redraw();
 };
 
-// The draft's one bar (#1097), by the draft's key: what its model saw and the fill it showed, kept across draws until Discard or Ready. `retry`
+// The draft's one bar (#1097), by the draft's key: what its model saw and the fill it showed, kept across draws until Stop or Ready. `retry`
 // says whether a failed group has Retry (`progressRun`).
 const bars = new Map<string, ReturnType<typeof progressRun>>();
 export function barOf(key: string, retry = true) {
@@ -498,27 +499,23 @@ function panelOf(draft: MapDraft, doc: Doc, acts: DraftActs, project: string, no
     left.append(head, list);
     panel.append(left);
   }
-  panel.append(actionsOf(acts, project));
+  if (!save || acts.note) panel.append(actionsOf(acts, !save));
   return panel;
 }
 
-function actionsOf(acts: DraftActs, project: string): HTMLElement {
-  const key = `draft ${project}`;
+function actionsOf(acts: DraftActs, building: boolean): HTMLElement {
   const actions = text("div", "", "map-drafting-actions");
   actions.dataset.key = "draft actions";
   actions.setAttribute("role", "group");
   actions.setAttribute("aria-label", "Map draft actions");
-  const discard = pressable(text("button", "Discard", "btn"), null, async () => {
-    const lost = "The Map draft's names, captions and purposes and your edits are thrown away, and its runs stop. The scan stays, to draw again.";
-    if (!(await confirmed({ heading: "Discard the Map draft?", lost, verb: "Discard draft" }))) return;
-    // Its bar stops, and a draft started after it fills from empty.
-    stopBar();
-    bars.delete(key);
-    actsNow(acts).discard();
-  });
-  discard.dataset.key = "draft discard";
-  hint(discard, "Throw the Map draft away and return to the scan");
-  actions.append(discard);
+  if (building) {
+    const stop = pressable(text("button", acts.stopping ? "Stopping…" : "Stop", "btn"), null, () => {
+      if (!isUnavailable(stop)) actsNow(acts).stop();
+    });
+    stop.dataset.key = "draft stop";
+    availability(stop, "Keep the written parts, or return to the scan if none are written", acts.stopping ? "Stopping the build…" : null);
+    actions.append(stop);
+  }
   // Why the last press did not go through, beside the buttons pressed, until the next press answers.
   if (acts.note) {
     const note = text("p", `That did not go through: ${acts.note}`, "map-scan-why map-drafting-note");
