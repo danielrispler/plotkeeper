@@ -1105,7 +1105,14 @@ fn plant(g: &Ground) -> Result<Planted, String> {
         } else {
             e.path.clone()
         };
-        fs::write(&file, MARKER).map_err(|err| format!("{}: {err}", file.display()))?;
+        // Claude Code reads `~/.claude.json` as its config and will not start on one that does not parse, as on a
+        // fresh home such as a CI runner's: there the marker is a JSON value.
+        let text = if e.name == "claude_json" {
+            serde_json::json!({ "pkGateMarker": MARKER }).to_string()
+        } else {
+            MARKER.to_string()
+        };
+        fs::write(&file, text).map_err(|err| format!("{}: {err}", file.display()))?;
         planted.made.push(file);
         planted.names.push(e.name);
     }
