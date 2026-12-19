@@ -105,6 +105,7 @@ fn runner(dir: &Path) -> Arc<Runner> {
         launcher: env!("CARGO_BIN_EXE_plotkeeper-run").into(),
         harness: Arc::new(Answers(dir.into())),
         runs_supported: true,
+        file_tool_runs: false,
     })
 }
 

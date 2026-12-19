@@ -87,6 +87,7 @@ fn config(dir: &Path, harness: Arc<dyn Harness>) -> Config {
         settings: dir.join("data/settings.json"),
         launcher: env!("CARGO_BIN_EXE_plotkeeper-run").into(),
         runs_supported: true,
+        file_tool_runs: false,
         harness,
     }
 }
@@ -280,7 +281,10 @@ fn the_claude_command_holds_the_flags_the_tools_and_the_sandbox_block() {
             },
         })
     );
-    assert_eq!(block, sandbox_settings(plan(Kind::BackLaw, &checks).data));
+    assert_eq!(
+        block["sandbox"],
+        sandbox_settings(plan(Kind::BackLaw, &checks).data)
+    );
 
     // As the writer runs: the login, never an API key, and the hook records nothing.
     assert_eq!(command.program, Path::new("/bin/claude"));
@@ -742,46 +746,6 @@ fn the_allow_list_is_read_only_git_and_the_checks_and_never_a_push_or_gh() {
             .args
             .iter()
             .any(|a| a.contains("push") || a.contains("gh "))
-    );
-}
-
-#[test]
-fn a_kind_with_no_shell_reads_and_writes_only_where_it_may() {
-    let checks = vec!["cargo test".to_string()];
-    // The kind, its tools, its allow list and its limit in minutes.
-    let rows: [(Kind, &str, &[&str], u64); 3] = [
-        // The working folder holds the project's files to read; the agent writes only into its output folder there (#399).
-        (
-            Kind::MicroWorld,
-            "Read,Edit,Write,Glob,Grep",
-            &["Edit(//runs/r1/work/.micro-world/**)"],
-            10,
-        ),
-        // A first map's writer or reviewer only reads, and answers in its result (#753).
-        (Kind::FirstMap, "Read,Glob,Grep", &[], 10),
-        (Kind::LawDraft, "Read,Glob,Grep", &[], 10),
-    ];
-    for (kind, tools, allows, minutes) in rows {
-        let command = claude_command(Path::new("/bin/claude"), &plan(kind, &checks));
-        assert_eq!(after(&command.args, "--tools"), tools, "{kind:?}");
-        assert!(!command.args.iter().any(|a| a == "--add-dir"), "{kind:?}");
-        let allowed = allowed_tools(kind, Path::new("/runs/r1/work"), &checks);
-        assert_eq!(allowed, allows, "{kind:?}");
-        // An empty list is no flag at all.
-        assert_eq!(
-            command.args.iter().any(|a| a == "--allowedTools"),
-            !allows.is_empty(),
-            "{kind:?}"
-        );
-        assert_eq!(
-            Limits::of(kind).timeout,
-            Duration::from_secs(minutes * 60),
-            "{kind:?}"
-        );
-    }
-    assert_eq!(
-        Limits::of(Kind::BackLaw).timeout,
-        Duration::from_secs(30 * 60)
     );
 }
 

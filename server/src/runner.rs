@@ -102,7 +102,17 @@ impl Kind {
     fn shell(self) -> bool {
         self.tools().contains(&"Bash")
     }
+
+    /// Whether the agent has only file tools, which Claude Code's path checks contain, and so needs no OS sandbox: none
+    /// of [`UNCONTAINED`] (#1287, "Containment model").
+    fn file_tool(self) -> bool {
+        !self.tools().iter().any(|tool| UNCONTAINED.contains(tool))
+    }
 }
+
+/// The tools only an OS sandbox contains: the shells, Monitor, which runs commands, and the network. Claude Code's docs
+/// name Bash, PowerShell and Monitor as its shell tools.
+const UNCONTAINED: [&str; 5] = ["Bash", "PowerShell", "Monitor", "WebFetch", "WebSearch"];
 
 /// How long a run may take before the launcher stops it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -197,7 +207,8 @@ exec bwrap --new-session --die-with-parent --unshare-net --ro-bind / / --dev /de
 /// The line every background run refuses with on native Windows (#936, "Refusals").
 pub const RUNS_NEED_A_SANDBOX: &str = "Background runs need Claude Code's OS sandbox, which native Windows does not have. Inside WSL2 they can run as on Linux.";
 
-/// The sandbox check of this platform: Seatbelt's on macOS, bubblewrap's on Linux, none on Windows, where no run starts.
+/// The sandbox check of this platform: Seatbelt's on macOS, bubblewrap's on Linux, none on Windows, which has no OS
+/// sandbox: there only a file-tool kind runs ([`Config::file_tool_runs`]), and a shell kind's command fails closed.
 fn sandbox_check() -> Vec<String> {
     #[cfg(target_os = "macos")]
     let check = SANDBOX_CHECK.as_slice();
@@ -258,9 +269,9 @@ impl Harness for Claude {
     }
 }
 
-/// The sandbox block a run's `--settings` carries, as spec #378 gives it and the sandbox gate (#395) settled: the user's
-/// hooks off, Claude Code's OS sandbox on and required, no way out of it, and no reading of plotkeeper's data folder
-/// (`data`, which holds its token) or of a credential folder. `autoAllowBashIfSandboxed` must stay `false`: with `true`,
+/// The `sandbox` block a run's `--settings` carries, as spec #378 gives it and the sandbox gate (#395) settled: Claude
+/// Code's OS sandbox on and required, no way out of it, and no reading of plotkeeper's data folder (`data`, which holds
+/// its token) or of a credential folder. `autoAllowBashIfSandboxed` must stay `false`: with `true`,
 /// commands outside the allow list ran. `allowLocalBinding` lets a project's tests serve on loopback, which plotkeeper's
 /// own need; it also lets a run's tools reach any server on the Mac's loopback, a limit v1 accepts.
 ///
@@ -268,20 +279,17 @@ impl Harness for Claude {
 /// ([`private_tmp`]), but should Claude Code fall back to the shared one, their writes there are refused (#773).
 pub fn sandbox_settings(data: &Path) -> serde_json::Value {
     serde_json::json!({
-        "disableAllHooks": true,
-        "sandbox": {
-            "enabled": true,
-            "failIfUnavailable": true,
-            "allowUnsandboxedCommands": false,
-            "autoAllowBashIfSandboxed": false,
-            "network": { "allowLocalBinding": true },
-            "filesystem": {
-                "denyRead": [
-                    data.to_string_lossy(), "~/.claude", "~/.claude.json", "~/.ssh", "~/.aws", "~/.config/gh",
-                    "~/.npmrc", "~/.netrc", "~/.cargo/credentials.toml", "~/.gnupg", "~/.kube",
-                ],
-                "denyWrite": shared_tmp(),
-            },
+        "enabled": true,
+        "failIfUnavailable": true,
+        "allowUnsandboxedCommands": false,
+        "autoAllowBashIfSandboxed": false,
+        "network": { "allowLocalBinding": true },
+        "filesystem": {
+            "denyRead": [
+                data.to_string_lossy(), "~/.claude", "~/.claude.json", "~/.ssh", "~/.aws", "~/.config/gh",
+                "~/.npmrc", "~/.netrc", "~/.cargo/credentials.toml", "~/.gnupg", "~/.kube",
+            ],
+            "denyWrite": shared_tmp(),
         },
     })
 }
@@ -324,7 +332,7 @@ pub fn allowed_tools(kind: Kind, folder: &Path, checks: &[String]) -> Vec<String
         Kind::MicroWorld => folder.join(MICRO_WORLD_OUT),
         Kind::BackLaw => folder.to_path_buf(),
     };
-    let mut allowed = vec![format!("Edit(/{}/**)", writes.display())];
+    let mut allowed = vec![format!("Edit(/{}/**)", rule_path(&writes))];
     if kind.shell() {
         let checks = checks.iter().map(|check| check.trim()).filter(|check| {
             !check.is_empty()
@@ -340,6 +348,37 @@ pub fn allowed_tools(kind: Kind, folder: &Path, checks: &[String]) -> Vec<String
     allowed
 }
 
+/// `path` as a permission rule sees it. On Windows Claude Code matches paths in POSIX form, `C:\Users\a` as
+/// `/c/Users/a` (its permissions docs, "On Windows, paths are normalized to POSIX form").
+fn rule_path(path: &Path) -> String {
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        let mut rule = String::new();
+        for part in path.components() {
+            match part {
+                Component::Prefix(prefix) => match prefix.kind() {
+                    Prefix::Disk(drive) | Prefix::VerbatimDisk(drive) => {
+                        rule.push('/');
+                        rule.push(char::from(drive.to_ascii_lowercase()));
+                    }
+                    // A run's folder is under the home folder, on a drive. A share's rule matches nothing, so its
+                    // edits are refused.
+                    _ => rule.push_str(&prefix.as_os_str().to_string_lossy().replace('\\', "/")),
+                },
+                Component::RootDir => {}
+                part => {
+                    rule.push('/');
+                    rule.push_str(&part.as_os_str().to_string_lossy());
+                }
+            }
+        }
+        rule
+    }
+    #[cfg(not(windows))]
+    path.display().to_string()
+}
+
 /// How many cores a run's builds and tests get: a third, so a run leaves room for the sessions.
 pub(crate) fn cores() -> usize {
     (thread::available_parallelism().map_or(1, std::num::NonZero::get) / 3).max(1)
@@ -347,11 +386,15 @@ pub(crate) fn cores() -> usize {
 
 /// The `claude` command for `plan`, built and never run here: no user settings, hooks, plugins, skills or MCP servers
 /// (`--restricted --safe-mode --strict-mcp-config`), nothing asked and nothing allowed that the list does not name
-/// (`dontAsk`), the kind's tools, the sandbox block, and the prompt as its last argument since standard input is closed.
+/// (`dontAsk`), the kind's tools, the user's hooks off, the sandbox block, and the prompt as its last argument since
+/// standard input is closed. Native Windows has no OS sandbox: a file-tool kind ([`Kind::file_tool`]) leaves the block
+/// out, since Claude Code refuses to start with `failIfUnavailable` there, and a shell kind keeps it, so its run fails
+/// closed.
 /// It runs on the CLI's own login, as the writer does: the API key variables are removed, and `PLOTKEEPER_INTERNAL=1`
 /// keeps the hook from recording it. The launcher first checks that the sandbox can start ([`SANDBOX_CHECK`] on macOS,
-/// [`BWRAP_CHECK`] on Linux), and gives the run a private temp folder, [`private_tmp`], as `CLAUDE_CODE_TMPDIR`: without
-/// it, the sandbox lets the tools write into `/tmp/claude-<uid>`, where every session keeps its scratchpad.
+/// [`BWRAP_CHECK`] on Linux, none on Windows), and gives the run a private temp folder, [`private_tmp`], as
+/// `CLAUDE_CODE_TMPDIR`: without it, the sandbox lets the tools write into `/tmp/claude-<uid>`, where every session keeps
+/// its scratchpad.
 pub fn claude_command(program: &Path, plan: &Plan) -> HarnessCommand {
     let mut args: Vec<String> = [
         "--restricted",
@@ -374,7 +417,11 @@ pub fn claude_command(program: &Path, plan: &Plan) -> HarnessCommand {
         args.push("--allowedTools".into());
         args.extend(allowed);
     }
-    args.extend(["--settings".into(), sandbox_settings(plan.data).to_string()]);
+    let mut settings = serde_json::json!({ "disableAllHooks": true });
+    if !(cfg!(windows) && plan.kind.file_tool()) {
+        settings["sandbox"] = sandbox_settings(plan.data);
+    }
+    args.extend(["--settings".into(), settings.to_string()]);
     args.extend(["--output-format".into(), "json".into()]);
     // Only plotkeeper writes beside work/. Nothing in the repository can supply this option.
     let facts = plan
@@ -430,15 +477,21 @@ pub fn claude_command(program: &Path, plan: &Plan) -> HarnessCommand {
     }
 }
 
-/// The run's own temp folder, `/tmp/pk-<16 hex>` named from its working `folder`. Claude Code gives the sandboxed tools
-/// `<CLAUDE_CODE_TMPDIR>/claude-<uid>` as their `TMPDIR` only while that path is at most 44 bytes, and otherwise falls
-/// back to the shared `/tmp/claude-<uid>` (2.1.325; research `sandbox-loopback-preflight-temp.md`), so the name is of
-/// fixed length, 42 bytes with the longest uid, and long enough (64 bits) that two runs never share it.
+/// The run's own temp folder, `/tmp/pk-<16 hex>` named from its working `folder` (on Windows `%TEMP%\pk-<16 hex>`).
+/// Claude Code gives the sandboxed tools `<CLAUDE_CODE_TMPDIR>/claude-<uid>` as their `TMPDIR` only while that path is at
+/// most 44 bytes, and otherwise falls back to the shared `/tmp/claude-<uid>` (2.1.325; research
+/// `sandbox-loopback-preflight-temp.md`), so the name is of fixed length, 42 bytes with the longest uid, and long enough
+/// (64 bits) that two runs never share it.
 pub fn private_tmp(folder: &Path) -> PathBuf {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut hasher = DefaultHasher::new();
     folder.hash(&mut hasher);
-    PathBuf::from(format!("/tmp/pk-{:016x}", hasher.finish()))
+    let name = format!("pk-{:016x}", hasher.finish());
+    if cfg!(windows) {
+        std::env::temp_dir().join(name)
+    } else {
+        Path::new("/tmp").join(name)
+    }
 }
 
 /// How a run ended.
@@ -739,8 +792,11 @@ pub struct Config {
     pub settings: PathBuf,
     /// The launcher's executable, `plotkeeper-run`.
     pub launcher: PathBuf,
-    /// Whether this machine supports Claude Code's OS sandbox for background runs.
+    /// Whether this machine supports Claude Code's OS sandbox for background runs: every kind runs.
     pub runs_supported: bool,
+    /// The gate's switch (#1287, ticket 7a): without the OS sandbox, the file-tool kinds ([`Kind::file_tool`]) run
+    /// anyway. Off for users until the gate's Windows probes pass.
+    pub file_tool_runs: bool,
     pub harness: Arc<dyn Harness>,
 }
 
@@ -761,6 +817,7 @@ impl Config {
                 .unwrap_or_default()
                 .join(format!("plotkeeper-run{}", std::env::consts::EXE_SUFFIX)),
             runs_supported: cfg!(any(target_os = "macos", target_os = "linux")),
+            file_tool_runs: false,
             harness: Arc::new(Claude),
             data,
         }
@@ -1745,10 +1802,9 @@ impl Runner {
         })
     }
 
-    /// Refuses with the platform's reason when this machine cannot start background runs.
-    pub(crate) fn require_sandbox(&self) -> Result<(), &'static str> {
-        self.config
-            .runs_supported
+    /// Refuses with the platform's reason when this machine cannot start a run of `kind`.
+    pub(crate) fn require_sandbox(&self, kind: Kind) -> Result<(), &'static str> {
+        (self.config.runs_supported || (self.config.file_tool_runs && kind.file_tool()))
             .then_some(())
             .ok_or(RUNS_NEED_A_SANDBOX)
     }
@@ -1807,7 +1863,10 @@ impl Runner {
     /// Makes the folder of a new run and gives its working folder, empty, for the caller to fill and name in its
     /// [`Request`]. A folder never submitted is removed at the next start.
     pub fn new_folder(&self) -> Result<PathBuf, String> {
-        self.require_sandbox()?;
+        // Whether any kind runs: `prepare` refuses the kind that does not, and removes the folder.
+        if !(self.config.runs_supported || self.config.file_tool_runs) {
+            return Err(RUNS_NEED_A_SANDBOX.into());
+        }
         fs::create_dir_all(&self.config.runs).map_err(|e| e.to_string())?;
         loop {
             let n = self.ids.fetch_add(1, Ordering::Relaxed);
@@ -1916,7 +1975,7 @@ impl Runner {
                 prompt: request.prompt.clone(),
             }
         };
-        if let Err(line) = self.require_sandbox() {
+        if let Err(line) = self.require_sandbox(request.kind) {
             return Err(refuse(line.into()));
         }
         let Some(dir) = &new else {
@@ -2078,7 +2137,7 @@ impl Runner {
             }
         };
         let started = self
-            .require_sandbox()
+            .require_sandbox(stored.kind)
             .map_err(str::to_owned)
             .and_then(|()| {
                 spawn().map_err(|e| {

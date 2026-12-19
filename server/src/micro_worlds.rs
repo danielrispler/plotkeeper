@@ -424,7 +424,7 @@ impl MicroWorlds {
             prompt: Some(prompt.clone()),
         };
         if let Some(runner) = self.runner.upgrade()
-            && let Err(line) = runner.require_sandbox()
+            && let Err(line) = runner.require_sandbox(Kind::MicroWorld)
         {
             return copy(line.into());
         }

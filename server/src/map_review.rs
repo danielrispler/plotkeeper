@@ -1057,7 +1057,7 @@ impl MapReviews {
             || self
                 .runner
                 .upgrade()
-                .is_some_and(|runner| runner.require_sandbox().is_err())
+                .is_some_and(|runner| runner.require_sandbox(Kind::MapReview).is_err())
             || !self.is_current(project, pr, head)
         {
             return;
@@ -1224,7 +1224,7 @@ impl MapReviews {
         missing: &[ReviewItem],
     ) -> Result<String, String> {
         let runner = self.runner.upgrade().ok_or("plotkeeper is stopping")?;
-        runner.require_sandbox()?;
+        runner.require_sandbox(Kind::MapReview)?;
         let repo = Path::new(project);
         let pull = format!("refs/pull/{pr}/head");
         run_until(

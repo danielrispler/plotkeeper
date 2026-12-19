@@ -625,7 +625,7 @@ impl MapDrafts {
     /// already, when the repository has a map, or when the runner refuses the batch.
     pub fn start(&self, project: &str, skeleton: Option<String>) -> Result<MapDraftView, String> {
         let runner = self.runner()?;
-        runner.require_sandbox()?;
+        runner.require_sandbox(Kind::FirstMap)?;
         let main = studio_workbench::main_checkout(Path::new(project))?;
         let root = Path::new(&main);
         let guard = self.lock();
@@ -814,7 +814,7 @@ impl MapDrafts {
     /// refuses the batch.
     pub fn update_start(&self, project: &str) -> Result<MapDraftView, String> {
         let runner = self.runner()?;
-        runner.require_sandbox()?;
+        runner.require_sandbox(Kind::FirstMap)?;
         let main = studio_workbench::main_checkout(Path::new(project))?;
         let root = Path::new(&main);
         let guard = self.lock();
@@ -1348,7 +1348,7 @@ impl MapDrafts {
     /// batch; the other groups stand.
     pub fn retry(&self, project: &str, group: usize) -> Result<MapDraftView, String> {
         let runner = self.runner()?;
-        runner.require_sandbox()?;
+        runner.require_sandbox(Kind::FirstMap)?;
         let main = studio_workbench::main_checkout(Path::new(project))?;
         let guard = self.lock();
         let mut draft = self.read(&main).ok_or("There is no Map draft")?;
