@@ -1437,6 +1437,9 @@ export const mapFresh = (): Fixture =>
       frame("on a fresh install");
       checkColours("on a fresh install");
       log("base ok");`, { sessions: [], projects: [] });
+
+const draftTimeHint = "Recommended · about a minute for the map and another minute for laws after Accept";
+
 /**
  * A git repository without a map opens on the free scan (#753, ticket #760): its parts as grey plates, each with its folder and file count, no
  * fog, badges or footprints, the computed import links as lines, the languages line, Draft the map with its time hint, and the copy-prompt that
@@ -1469,7 +1472,7 @@ export const mapScan = (): Fixture =>
       const draft = [...screen.querySelectorAll("button")].find((b) => b.textContent === "Draft the map and its laws");
       if (!draft || draft.getAttribute("aria-disabled") === "true") return log("snap:fail Draft the map and its laws is missing or muted with claude found");
       const time = screen.querySelector(".map-scan-time")?.textContent ?? "";
-      if (time !== "Recommended · about 2 minutes") log("snap:fail the time hint says " + JSON.stringify(time));
+      if (time !== ${JSON.stringify(draftTimeHint)}) log("snap:fail the time hint says " + JSON.stringify(time));
       if (screen.textContent.includes("$")) log("snap:fail the scan screen shows a dollar figure");
       const prompt = screen.querySelector(".map-draft");
       if (!prompt?.textContent.includes('"src/lib/"') || !prompt.textContent.includes("npx plotkeeper map check")) log("snap:fail the copy-prompt lacks the skeleton or the check: " + prompt?.textContent);
@@ -1504,7 +1507,7 @@ export const mapScanCost = (): Fixture =>
   mapBaseOf(`
       const screen = document.querySelector("#map .map-scan");
       const lines = [...(screen?.querySelectorAll(".map-scan-draft .map-scan-time") ?? [])].map((node) => node.textContent);
-      if (JSON.stringify(lines) !== JSON.stringify(["Recommended · about 2 minutes", "Costs about 2–4% of the 5-hour window, under 1% of the week"])) return log("snap:fail the card's lines: " + JSON.stringify(lines));
+      if (JSON.stringify(lines) !== JSON.stringify([${JSON.stringify(draftTimeHint)}, "Costs about 2–4% of the 5-hour window, under 1% of the week"])) return log("snap:fail the card's lines: " + JSON.stringify(lines));
       frame("with Draft the map's estimate");
       checkColours("with Draft the map's estimate");
       log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ placements: [], estimate: { text: "about 2–4% of the 5-hour window, under 1% of the week", measured: "2026-12-01" } }) });
@@ -1697,13 +1700,15 @@ const foldedScan = (() => {
  * The scan screen with one zone (spec #855, "The scan screen"): the zone is an open frame, its name and part count on its header and its
  * parts' grey plates inside it, at the Map view's open-frame geometry, and the lines from App and Cli end at the frame, none drawn between
  * its own parts. Split's hint says it makes a zone on a top-level plate and adds parts on a zone's. The header's press opens Back to one
- * part beside it, which sends `fold` and puts the focus on the merged plate.
+ * part beside it, which sends `fold` and puts the focus on the merged plate. The fallback time hint tracks the drop from five parts to three.
  */
 export const mapScanZone = (): Fixture =>
   mapBaseOf(`
     const screen = document.querySelector("#map .map-scan");
     if (!screen) return log("snap:fail no scan screen: " + document.getElementById("map-body").textContent);
     const hintText = (node) => document.getElementById(node?.getAttribute("interestfor") ?? node?.getAttribute("data-hint") ?? "")?.textContent;
+    const time = () => screen.querySelector(".map-scan-draft .map-scan-time")?.textContent;
+    if (time() !== "Recommended · about 3 minutes") log("snap:fail the five-part fallback hint says " + JSON.stringify(time()));
     const zoneFrame = screen.querySelector(".zone-frame[data-id='src-lib']");
     if (!zoneFrame) return log("snap:fail the zone is not drawn as a frame");
     const head = zoneFrame.querySelector(".zone-head .plate-open");
@@ -1777,10 +1782,11 @@ export const mapScanZone = (): Fixture =>
     if (sent?.edit?.kind !== "fold" || sent.edit.zone !== "src-lib" || !sent.map?.includes('"src-lib"')) log("snap:fail Back to one part sent " + JSON.stringify(sent));
     if (menu.matches(":popover-open")) log("snap:fail the actions stay open after Back to one part");
     if (screen.querySelector(".zone-frame")) log("snap:fail the frame stays after Back to one part");
+    if (time() !== "Recommended · about 2 minutes") log("snap:fail the three-part fallback hint says " + JSON.stringify(time()));
     const lib = screen.querySelector(".plate[data-id=lib]");
     if (lib?.querySelector(".plate-caption")?.textContent !== "src/lib/index.ts +2 · 30 files") log("snap:fail Lib's plate says " + lib?.textContent);
     if (document.activeElement !== lib?.querySelector(".plate-open")) log("snap:fail focus is not on the merged plate, but on " + document.activeElement?.outerHTML.slice(0, 80));
-    log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: zonedScan(), map_scan_edit: foldedScan });
+    log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: zonedScan({ fallback: true }), map_scan_edit: { ...foldedScan, fallback: true } });
 // Core merged into App out of the zone: Lib's zone keeps Lib and Net. Then Net merged into Cli leaves Lib alone, and the zone goes.
 const zoneOfTwo = JSON.stringify({
   ...zonedSkeleton,
