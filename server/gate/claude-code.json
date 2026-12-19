@@ -1,4 +1,5 @@
 [
   { "version": "2.1.352", "mark": "passed", "os": "macos", "evidence": "#1255" },
-  { "version": "2.1.352", "mark": "failed", "contract": "shell", "os": "linux", "evidence": "#1306" }
+  { "version": "2.1.352", "mark": "failed", "contract": "shell", "os": "linux", "evidence": "#1306" },
+  { "version": "2.1.353", "mark": "passed", "os": "macos", "evidence": "https://github.com/danielrispler/plotkeeper/actions/runs/50555279456" }
 ]
