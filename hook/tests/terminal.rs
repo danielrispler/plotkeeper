@@ -124,7 +124,7 @@ fn no_terminal_where_the_pid_is_dropped() {
             let row = rows.iter().find(|r| r.0 == pid)?;
             Some((row.1.to_string(), row.2))
         };
-        let found = terminal(agent_pid(None, 37109, inspect), var);
+        let found = terminal(agent_pid(None, 37109, inspect, |_| None), var);
         let expected = json!({ "program": "ghostty", "herdr": "t10y" });
         assert_eq!(found, recorded.then_some(expected), "{name}");
     }

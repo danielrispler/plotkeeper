@@ -1703,15 +1703,16 @@ fn first_tree(root: &str, began: Option<u64>) -> Option<(String, serde_json::Val
 /// `PLOTKEEPER_AGENT_PID` (agy's, which runs the hook from a backgrounded subshell; `0` from the hook's own copy on
 /// Windows when it found none), else the hook's
 /// first non-shell ancestor, looking past up to three shells that the agent started the hook through.
-/// `inspect` gives a process's command and parent pid. `None` when no agent can be told, as for a hook
-/// reparented to init, or for a process that outlives its sessions: one inside an IDE app's bundle
+/// `inspect` gives a process's command and parent pid, `line` its command line. `None` when no agent can be told, as for
+/// a hook reparented to init, or for a process that outlives its sessions: one inside an IDE app's bundle
 /// (spec #320, "IDE-hosted pids") or Codex's shared daemon (#369); the session then takes the idle
 /// path. Cursor's per-window extension host, which renames itself so that no bundle path shows, is
-/// recorded: its session ends when its window closes (#369).
+/// recorded: its session ends when its window closes (#369). Qwen Code's hook launcher is looked past (#1261).
 pub fn agent_pid(
     wrapper: Option<&str>,
     parent: u32,
     inspect: impl Fn(u32) -> Option<(String, u32)>,
+    line: impl Fn(u32) -> Option<String>,
 ) -> Option<u32> {
     let real = |pid: u32| (pid > 1).then_some(pid);
     let wrapper = wrapper.map(str::trim);
@@ -1727,12 +1728,29 @@ pub fn agent_pid(
         let Some((command, up)) = inspect(pid) else {
             return Some(pid);
         };
+        if is_node(&command) && line(pid).is_some_and(|l| qwen_launcher(&l)) {
+            pid = real(up)?;
+            continue;
+        }
         if !is_shell(&command) {
             return (!in_app(&command) && !codex_daemon(&command)).then_some(pid);
         }
         pid = real(up)?;
     }
     None
+}
+
+/// Whether `command`, a process's executable path, is Node's.
+fn is_node(command: &str) -> bool {
+    let name = command.rsplit(['/', '\\']).next().unwrap_or(command);
+    name.eq_ignore_ascii_case("node") || name.eq_ignore_ascii_case("node.exe")
+}
+
+/// Whether `line`, a Node process's command line, is the launcher Qwen Code runs a hook through when the hook must
+/// outlive it, as `StopFailure` (`node --input-type=commonjs --eval <supervisor> ...`, Qwen Code 0.30.6's
+/// `survivesParentExit`; the trials of #1261 on Windows and macOS). Its parent is Qwen's own process.
+fn qwen_launcher(line: &str) -> bool {
+    line.contains(" --input-type=commonjs --eval ")
 }
 
 /// The variables `terminal` reads, by the key each goes under: the host app's bundle id, which macOS sets in every
@@ -1991,6 +2009,87 @@ pub fn inspect(pid: u32) -> Option<(String, u32)> {
         String::from_utf16_lossy(&path[..len as usize]),
         windows_parent_pid(pid)?,
     ))
+}
+
+/// The command line of process `pid`, from `ps`; `None` when it has gone.
+#[cfg(target_os = "macos")]
+pub fn command_line(pid: u32) -> Option<String> {
+    let out = Command::new("ps")
+        .args(["-o", "args=", "-p", &pid.to_string()])
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let line = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    (!line.is_empty()).then_some(line)
+}
+
+/// The command line of process `pid`, its arguments joined by spaces; `None` when it has gone.
+#[cfg(target_os = "linux")]
+pub fn command_line(pid: u32) -> Option<String> {
+    let raw = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    Some(
+        String::from_utf8_lossy(&raw)
+            .replace('\0', " ")
+            .trim_end()
+            .to_owned(),
+    )
+}
+
+/// The command line of a running process, as it was started.
+#[cfg(windows)]
+pub fn command_line(pid: u32) -> Option<String> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::{
+        Wdk::System::Threading::{NtQueryInformationProcess, ProcessCommandLineInformation},
+        Win32::{
+            Foundation::UNICODE_STRING,
+            System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+        },
+    };
+
+    // SAFETY: OpenProcess takes scalar arguments and returns a new handle or null.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return None;
+    }
+    // SAFETY: the valid process handle is ours to close.
+    let process = unsafe { OwnedHandle::from_raw_handle(process) };
+    let mut len = 0u32;
+    // SAFETY: a zero-length query writes only the length it needs into len.
+    unsafe {
+        NtQueryInformationProcess(
+            process.as_raw_handle(),
+            ProcessCommandLineInformation,
+            std::ptr::null_mut(),
+            0,
+            &mut len,
+        )
+    };
+    // u64s, so the UNICODE_STRING at its start is aligned.
+    let mut buffer = vec![0u64; (len as usize).div_ceil(8).max(2)];
+    let capacity = (buffer.len() * 8) as u32;
+    // SAFETY: the handle stays open and the buffer is writable for capacity bytes.
+    let status = unsafe {
+        NtQueryInformationProcess(
+            process.as_raw_handle(),
+            ProcessCommandLineInformation,
+            buffer.as_mut_ptr().cast(),
+            capacity,
+            &mut len,
+        )
+    };
+    if status < 0 {
+        return None;
+    }
+    // SAFETY: on success the buffer starts with a UNICODE_STRING whose text lies within the same buffer.
+    let text = unsafe {
+        let line = &*buffer.as_ptr().cast::<UNICODE_STRING>();
+        if line.Buffer.is_null() {
+            return None;
+        }
+        std::slice::from_raw_parts(line.Buffer, usize::from(line.Length) / 2)
+    };
+    Some(String::from_utf16_lossy(text))
 }
 
 /// The process name and parent pid of a `/proc/<pid>/stat` line, `pid (name) state ppid ...`. The
