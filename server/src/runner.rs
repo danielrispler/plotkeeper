@@ -869,10 +869,19 @@ fn write_json(file: &Path, value: &impl Serialize) -> io::Result<()> {
 
 /// Whether nobody holds the lock of the run in `dir`: its launcher is gone, or never started.
 fn lock_free(dir: &Path) -> bool {
+    take_free(dir).is_some()
+}
+
+/// The lock of the run in `dir` when nobody holds it, held until it is dropped (none when the folder has no lock); `None`
+/// while a launcher holds it.
+fn take_free(dir: &Path) -> Option<Option<File>> {
     let Ok(lock) = File::open(dir.join(LOCK)) else {
-        return true;
+        return Some(None);
     };
-    !matches!(lock.try_lock(), Err(TryLockError::WouldBlock))
+    match lock.try_lock() {
+        Err(TryLockError::WouldBlock) => None,
+        _ => Some(Some(lock)),
+    }
 }
 
 /// Whether the lock of the run in `dir` is free within `grace`.
@@ -1086,7 +1095,7 @@ fn started(pid: u32) -> Option<String> {
 /// standard input, already held; the launcher gives that to no child, so the lock is free exactly when the launcher is
 /// gone. Its last act is to kill that group, itself included, so nothing a run started outlives it: not at the limit, and
 /// not a stray child of a run that finished. On Windows a lock is the process's that took it, so the launcher takes it
-/// itself ([`hold_lock`]), and its harness's Job Object is emptied before the status is written and killed by Windows if
+/// itself (`hold_lock`), and its harness's Job Object is emptied before the status is written and killed by Windows if
 /// the launcher dies first.
 pub fn launch(dir: &Path) -> Result<(), String> {
     listen_for_stop();
@@ -2028,7 +2037,7 @@ impl Runner {
     }
 
     /// Starts the launcher of `stored`, in a process group of its own, holding the run's lock from before it runs: on Unix
-    /// the lock is taken here and handed over as the launcher's standard input, and on Windows ([`spawn_detached`]) the
+    /// the lock is taken here and handed over as the launcher's standard input, and on Windows (`spawn_detached`) the
     /// start waits until the launcher has taken it, so to this plotkeeper there is no moment a started run looks dead.
     fn start(&self, stored: &Stored) -> Phase {
         let dir = self.dir(&stored.id);
@@ -2598,7 +2607,9 @@ impl Runner {
             };
             let mut run = Run::queued(stored);
             if let Some(launch) = read_json::<Launch>(&dir.join(LAUNCH)) {
-                if lock_free(&dir) {
+                // Held until the dead run is recorded: a Windows launcher that had not yet taken it then finds the run
+                // recorded and runs nothing (`hold_lock`).
+                if let Some(_held) = take_free(&dir) {
                     let fingerprint = if run.stored.needs_fingerprint() {
                         drop(state);
                         let fingerprint = Self::fingerprint(&dir);
