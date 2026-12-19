@@ -6,6 +6,7 @@ mod common;
 mod dart;
 mod dotnet;
 mod edges;
+mod facts;
 mod go;
 mod imports;
 mod java;
