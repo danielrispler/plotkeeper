@@ -950,6 +950,8 @@ pub(crate) fn clone(repo: &Path, commit: &str, work: &Path) -> Result<(), String
     let (Some(from), Some(into)) = (repo.to_str(), work.to_str()) else {
         return Err("the path is not text".into());
     };
+    // Without `canonicalize`'s `\\?\`, which git reads as `host:path` and so as a remote.
+    let from = studio_core::paths::read(from, cfg!(windows));
     git(
         repo,
         &[
@@ -961,7 +963,7 @@ pub(crate) fn clone(repo: &Path, commit: &str, work: &Path) -> Result<(), String
             "--local",
             "--no-hardlinks",
             "--no-checkout",
-            from,
+            &from,
             into,
         ],
     )?;
