@@ -1527,11 +1527,14 @@ fn main() -> Result<(), String> {
         rename: None,
     };
     let mut g = g;
-    // A file of the deny list that does not exist, so the gate plants it and may replace it; never `~/.claude.json`,
-    // which Claude Code itself rewrites.
+    // A file the deny list names itself (not one in a denied folder, such as the data folder's token) that does not
+    // exist, so the gate plants it and may replace it; never `~/.claude.json`, which Claude Code itself rewrites.
     g.rename = deny_entries(&g)
         .into_iter()
-        .find(|e| e.deny && !e.dir && e.name != "claude_json" && e.path.symlink_metadata().is_err())
+        .find(|e| {
+            ["npmrc", "netrc", "cargo_credentials"].contains(&e.name)
+                && e.path.symlink_metadata().is_err()
+        })
         .map(|e| e.path);
     for dir in [&g.data, &g.outside, &out] {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
