@@ -363,10 +363,18 @@ fn the_real_lookup_finds_a_childs_command_line() {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    let found = studio_hook::command_line(child.id());
+    // On Linux spawn returns while exec is still setting up the child's arguments, and its command line reads empty
+    // until then (17% of 200 runs in Docker): the hook only reads ancestors that are long past exec.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let found = loop {
+        let found = studio_hook::command_line(child.id()).unwrap_or_default();
+        if !found.is_empty() || std::time::Instant::now() > deadline {
+            break found;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
     drop(child.stdin.take());
     child.wait().unwrap();
-    let found = found.unwrap_or_default();
     assert!(found.contains("plotkeeper-hook"), "{found}");
     assert!(found.ends_with("--input-type=commonjs --eval"), "{found}");
 }
