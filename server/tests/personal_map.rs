@@ -24,7 +24,9 @@ struct Ready {
 
 fn ready() -> Ready {
     isolated_home::set();
-    let (repo, main) = studio_test_support::repo();
+    let (repo, _) = studio_test_support::repo();
+    // Match MapDrafts::start and view. On Windows canonicalize() adds a \\?\ prefix Git omits.
+    let main = studio_workbench::main_checkout(repo.path()).unwrap();
     let data = studio_hook::data_dir(&std::env::home_dir().unwrap());
     let runner = Runner::new(runner::Config::beside(&data.join("events")));
     let drafts = MapDrafts::new(Config::in_data(&data), &runner);
