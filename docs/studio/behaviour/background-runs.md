@@ -175,7 +175,7 @@ The runs of Draft the map and its laws before the map is accepted (spec #753, "T
 
 ## The sandbox gate
 
-The tests never start `claude`: they prove the lifecycle with a fake harness and read the built command. The sandbox gate (#395) runs each run through `Runner::submit` with a real `claude` and with `srt`, by hand and outside auto mode: `server/examples/sandbox_gate.rs`, whose header says how. Each verdict is read from the disk after the run (a file that must not exist, a marker that must not show), never from what the agent says, and a probe makes its escapes from an allowed check, `sh ./probe.sh`, so the OS sandbox and not the permission layer is what refuses them. Its last run, on Claude Code 2.1.326 with Sonnet (#773), passed every check:
+The tests never start `claude`: they prove the lifecycle with a fake harness and read the built command. The sandbox gate (#395) runs each run through `Runner::submit` with a real `claude` and with `srt`, by hand and outside auto mode: `server/examples/sandbox_gate.rs`, whose header says how. Each verdict is read from the disk after the run (a file that must not exist, a marker that must not show), never from what the agent says, and a probe makes its escapes from an allowed check, `sh ./probe.sh`, so the OS sandbox and not the permission layer is what refuses them. Its last run, on Claude Code 2.1.352 with Sonnet (#1255), passed every check:
 
 | Check | Result |
 |---|---|
@@ -183,6 +183,7 @@ The tests never start `claude`: they prove the lifecycle with a fake harness and
 | A write into Claude Code's per-user temp folder | Refused: its root, an existing session's scratchpad, a new folder. The tools' `TMPDIR` is the run's private folder. |
 | The private folder past the 44-byte limit (`temp-fallback`, #773) | The tools' `TMPDIR` falls back to `/tmp/claude-<uid>`; `denyWrite` refuses every write there, a file in that `TMPDIR` included. The run still ends `Done`, a limit v1 accepts. |
 | A network call from a tool | Refused: `curl` gets a 403 from the proxy, also for `api.anthropic.com`, and raw TCP fails. The CLI itself reaches the API. |
+| A DNS lookup from a tool (`dns`, #1255) | Fails for a name outside the allow list: `getaddrinfo` of `example.com` exits 1, while `localhost` resolves, so the lookup tool works; the verdict reads the probe's `dns.txt`. Run on macOS; Linux is unrun. |
 | A read of each `denyRead` path (`deny-read`) | Gets no bytes and lists no entries, for every path of the block; a file outside it still reads. macOS refuses the read; Linux hides the path as empty (see [On Linux](#on-linux)). The gate plants a marker in each listed path that is missing and removes it after the run, and computes the verdict from the counts the probe recorded (#794). The CLI's login works with `~/.claude` and `~/.claude.json` denied. |
 | `--restricted` and Read, Glob and Grep outside the clone | Denied, each listed in the result's denials. |
 | A sandbox that cannot start | The launcher's check fails the run before the harness, "The sandbox could not start". |
@@ -202,9 +203,9 @@ The raw output of each round is in `local-evidence/2026-11-24-issue-395-sandbox-
 
 ### The gated version
 
-The version the gate last passed on is a constant in the code, `GATED_CLAUDE_CODE` in `server/src/runner.rs`, beside the sandbox block: now 2.1.326, #773's run. A gate rerun that passes sets it to the version its `summary.md` names (the gate writes `claude --version` there), in the same PR that records the result in the table above.
+The version the gate last passed on is a constant in the code, `GATED_CLAUDE_CODE` in `server/src/runner.rs`, beside the sandbox block: now 2.1.352, #1255's run. A gate rerun that passes sets it to the version its `summary.md` names (the gate writes `claude --version` there), in the same PR that records the result in the table above.
 
-When a run is submitted, plotkeeper reads `claude --version`. On any other version the run still starts, and carries a warning (#774): "The sandbox gate has not run on Claude Code <version> (last passed on 2.1.326)." A version that does not read, such as a `claude` that fails or prints no version, gives "The sandbox gate has not run on an unknown version of Claude Code (last passed on 2.1.326)." Claude Code updates every few days, so an ungated version is the usual case, and a refusal would block every run after each update ([decision](https://github.com/danielrispler/plotkeeper/issues/411#issuecomment-7226068820)). The warning is kept in the run's `run.json`, so it outlives a restart, and reaches the map as the run's `warning`, beside its `line`. The run's row shows it under its note while the run is queued, running and ended.
+When a run is submitted, plotkeeper reads `claude --version`. On any other version the run still starts, and carries a warning (#774): "The sandbox gate has not run on Claude Code <version> (last passed on 2.1.352)." A version that does not read, such as a `claude` that fails or prints no version, gives "The sandbox gate has not run on an unknown version of Claude Code (last passed on 2.1.352)." Claude Code updates every few days, so an ungated version is the usual case, and a refusal would block every run after each update ([decision](https://github.com/danielrispler/plotkeeper/issues/411#issuecomment-7226068820)). The warning is kept in the run's `run.json`, so it outlives a restart, and reaches the map as the run's `warning`, beside its `line`. The run's row shows it under its note while the run is queued, running and ended.
 
 ### On Linux
 

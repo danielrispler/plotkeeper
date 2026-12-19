@@ -307,10 +307,10 @@ pub fn shared_tmp() -> Vec<PathBuf> {
 
 /// The Claude Code version the sandbox gate (#395) last passed on. A gate rerun that passes updates it, in the PR that
 /// records the result (`docs/studio/behaviour/background-runs.md`, "The sandbox gate").
-pub const GATED_CLAUDE_CODE: &str = "2.1.326";
+pub const GATED_CLAUDE_CODE: &str = "2.1.352";
 
 /// The warning a run on the Claude Code at `program` carries when the sandbox gate has not passed on its version, read
-/// from `<program> --version` (`2.1.326 (Claude Code)`); none on [`GATED_CLAUDE_CODE`]. A version that does not read is
+/// from `<program> --version` (`2.1.352 (Claude Code)`); none on [`GATED_CLAUDE_CODE`]. A version that does not read is
 /// an unknown one. The run starts either way: Claude Code updates every few days, so an ungated version is the usual
 /// case (#774).
 pub fn gate_warning(program: &Path) -> Option<String> {
