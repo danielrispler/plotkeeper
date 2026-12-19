@@ -3330,16 +3330,23 @@ pub(crate) fn writer_groups(
     source: &str,
     map: &Value,
 ) -> Result<Vec<Vec<String>>, String> {
-    let files: BTreeMap<String, usize> =
-        system_map::check_text(root, system_map::tracked_files(root)?, source)
-            .parts
-            .into_iter()
-            .map(|part| (part.id, part.files.len()))
-            .collect();
-    Ok(groups_by_size(map, &files))
+    let report = system_map::check_text(root, system_map::tracked_files(root)?, source);
+    Ok(groups_by_size(map, &report))
 }
 
-pub(crate) fn groups_by_size(map: &Value, files: &BTreeMap<String, usize>) -> Vec<Vec<String>> {
+pub(crate) fn groups_by_size(map: &Value, report: &system_map::Report) -> Vec<Vec<String>> {
+    let files: BTreeMap<_, _> = report
+        .parts
+        .iter()
+        .map(|part| {
+            let count = part
+                .files
+                .iter()
+                .filter(|path| !system_map::facts::is_setup_file(path))
+                .count();
+            (part.id.as_str(), count)
+        })
+        .collect();
     let sized: Vec<Sized> = parts_of(map)
         .map(|part| Sized {
             id: str_of(part, "id").to_string(),
@@ -3539,6 +3546,39 @@ mod tests {
         for (name, parts, want) in cases {
             assert_eq!(group_parts(&sized(&parts)), want, "{name}");
         }
+
+        // A root part owns every file the other parts leave out. One extra file breaks the tie.
+        let (dir, _) = studio_test_support::repo();
+        let root = dir.path();
+        let mut parts = Vec::new();
+        for id in ["a", "b", "c", "d", "e", "f"] {
+            let file = format!("{id}.rs");
+            fs::write(root.join(&file), "").unwrap();
+            let path = if id == "a" { "**".into() } else { file };
+            parts.push(system_map::placeholder_part(id, id, vec![path]));
+        }
+        let map = serde_json::json!({
+            "version":2, "parts":parts, "actors":[], "links":[], "laws":[], "ignored":[]
+        });
+        let groups = || {
+            studio_test_support::git(root, &["add", "-A"]);
+            writer_groups(root, &map.to_string(), &map).unwrap()
+        };
+        let before = groups();
+        fs::create_dir_all(root.join(".github/workflows")).unwrap();
+        for path in [
+            "CLAUDE.md",
+            ".github/workflows/map-check.yml",
+            "system-map.json",
+        ] {
+            fs::write(root.join(path), "").unwrap();
+        }
+        let want = vec![vec!["a", "c", "e"], vec!["b", "d", "f"]];
+        assert_eq!(
+            [before, groups()],
+            [want.clone(), want],
+            "before and after Accept"
+        );
     }
 
     #[test]

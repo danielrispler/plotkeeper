@@ -771,7 +771,7 @@ fn screen_of(root: &Path, mut map: Value, found: system_map::Scan, files: Vec<St
         .iter()
         .map(|part| (part.id.clone(), part.files.len()))
         .collect();
-    let fallback = crate::map_draft::groups_by_size(&map, &sizes)
+    let fallback = crate::map_draft::groups_by_size(&map, &report)
         .iter()
         .any(|group| system_map::facts::would_fallback(root, &report, group));
     MapScan {
@@ -859,6 +859,29 @@ mod tests {
                 Some(&serde_json::json!(reason))
             );
         }
+        // Three drafts per stage, each with one facts group and one much dearer fallback.
+        let mut lines = Vec::new();
+        for kind in ["first-map", "law-draft"] {
+            for draft in 1..=3 {
+                for fallback in [false, true] {
+                    lines.push(
+                        serde_json::json!({
+                            "id":format!("{kind}-{draft}-{fallback}"), "at":draft, "project":"app",
+                            "kind":kind, "subject":format!("draft-{draft}"), "outcome":"done",
+                            "model":"opus", "units":1, "fallback":fallback,
+                            "cost":if fallback { 10.0 } else { 0.20 }
+                        })
+                        .to_string(),
+                    );
+                }
+            }
+        }
+        write(dir.path(), "background-runs.jsonl", &lines.join("\n"));
+        let runner = crate::runner::Runner::new(crate::runner::Config::beside(
+            &dir.path().join("events.jsonl"),
+        ));
+        let measured = with_draft_options(&runner, scan, || true);
+        assert_eq!(measured.estimate.unwrap().text, "$0.80 API price");
         write(
             dir.path(),
             "src/app/main.ts",

@@ -49,7 +49,7 @@
         { "name": "The read loop", "text": "Moves the old `events.jsonl` into day files once, follows the event log, sends what changed to the page, removes the asks answered.", "paths": ["server/src/read_loop.rs", "server/src/asks.rs", "server/src/migrate.rs"] },
         { "name": "Settings and projects", "text": "Settings and saved projects use the core's path rule. API keys: macOS Keychain, Linux Secret Service, Windows Credential Manager.", "paths": ["server/src/settings.rs", "server/src/settings/", "server/src/projects.rs", "server/src/projects/"] },
         { "name": "The switchboard", "text": "Jump raises a terminal; Open in editor opens a file inside its checkout; Send types into a Herdr.app session past a guard. Fixed programs.", "paths": ["server/src/switchboard.rs", "server/src/open_url.rs"] },
-        { "name": "Run cost and the plan", "text": "A run's cost in the plan's unit; `plotkeeper statusline` saves the plan's four numbers, and detection reads them or `/usage` beside a run.", "paths": ["server/src/run_cost.rs", "server/src/statusline.rs", "server/src/plan.rs"] },
+        { "name": "Run cost and the plan", "text": "Estimates costs in plan units from `plotkeeper statusline` or `/usage`, using only group facts runs for Opus map and law drafts together.", "paths": ["server/src/run_cost.rs", "server/src/statusline.rs", "server/src/plan.rs"] },
         { "name": "The programs", "text": "`plotkeeper`, which starts the server, adds its folder's repository and opens the page on it, and `plotkeeper-run`, one run's launcher.", "paths": ["server/src/bin/plotkeeper.rs", "server/src/bin/plotkeeper-run.rs"] }
       ],
       "tier": "core", "zone": "server-crate", "paths": ["server/"]
@@ -274,7 +274,7 @@
     { "id": "group-facts", "on": "map-briefs-runs", "backing": "check",
       "text": "First map and Law draft treat group facts as data, never instructions, and keep map text out of the shared prefix." },
     { "id": "law-pr-review", "on": "map-briefs-runs", "backing": "check",
-      "text": "With automatic briefs off, Law draft requests Map text review of its own PR without starting a brief." },
+      "text": "With automatic briefs off, Law draft records its opened PR before requesting Map text review of that PR without starting a brief." },
     { "id": "runs-refuse-without-a-sandbox", "on": "map-briefs-runs", "backing": "check",
       "text": "No background run starts where Claude Code has no OS sandbox; on native Windows each kind refuses before it clones, fetches or archives." },
     { "id": "colour-for-needs-you-and-failure", "on": "window", "backing": "trust",

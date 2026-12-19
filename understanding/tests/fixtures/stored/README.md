@@ -106,3 +106,8 @@ keeps its paths (spec #1180), every field set: a pass with an edit's mark and on
 check supported after it, a support given before a first flag, and the receipts of two merged PRs, one whose reviewed head was applied
 and one saved before its verdicts were. `server/tests/map_free_check.rs` loads it; the older marks-only file, which that suite writes
 by hand, reads with no flags.
+
+`background-runs-v2/` holds `background-runs.jsonl` with one First map writer’s record (spec #1243, ticket #1246).
+It has `fallback` set to false and a `fingerprint` with the CLI result and transcript measurements.
+`server/tests/runner.rs` loads its cost beside older lines that lack both fields. `server/tests/map_draft.rs` compares
+the fingerprints from a draft’s group runs with the stored one.

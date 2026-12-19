@@ -15,6 +15,7 @@ fn rec(kind: Kind, units: Option<u32>, cost: Option<f64>, at_ms: u64) -> Record 
         kind,
         units,
         update: false,
+        fallback: None,
         subject: None,
         cost,
         at_ms,
@@ -274,13 +275,26 @@ fn on(model: Option<&str>, records: Vec<Record>) -> Vec<Record> {
 #[test]
 fn the_estimate_assumes_the_model_the_runs_will_use() {
     let opus = Some("claude-opus-5-5");
-    for (model, parts, want) in [
-        (None, 5, "$0.37–$1.18"),
-        (opus, 15, "$1.11–$3.54"),
-        (SONNET, 5, "$0.26–$0.59"),
+    let pipeline = |fallback| {
+        let mut records = on(opus, three_drafts());
+        for record in &mut records {
+            record.fallback = fallback;
+        }
+        let laws = records.iter().cloned().map(|r| Record {
+            kind: Kind::LawDraft,
+            ..r
+        });
+        records.iter().cloned().chain(laws).collect::<Vec<_>>()
+    };
+    for (records, model, parts, want) in [
+        (vec![], None, 5, "$0.37–$1.18"),
+        (vec![], opus, 15, "$1.11–$3.54"),
+        (vec![], SONNET, 5, "$0.26–$0.59"),
+        (pipeline(Some(true)), opus, 15, "$1.11–$3.54"),
+        (pipeline(None), opus, 15, "$1.11–$3.54"),
     ] {
         assert_eq!(
-            studio_server::run_cost::map_and_laws(&[], parts, PlanKind::Api, model).text(),
+            studio_server::run_cost::map_and_laws(&records, parts, PlanKind::Api, model).text(),
             want
         );
     }

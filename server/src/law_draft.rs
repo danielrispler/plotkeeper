@@ -799,9 +799,6 @@ impl LawDrafts {
             return Ok(None);
         };
         let result = self.open(main, &delivery);
-        if let Ok((Some(pr), _)) = &result {
-            self.request_review(main, pr, &delivery);
-        }
         self.change(main, |draft| {
             let state = match &result {
                 Ok((pr, gone)) => {
@@ -825,6 +822,9 @@ impl LawDrafts {
             }
             Ok(())
         })?;
+        if let Ok((Some(pr), _)) = &result {
+            self.request_review(main, pr, &delivery);
+        }
         result.map(|(pr, _)| pr)
     }
 
@@ -1043,9 +1043,6 @@ impl LawDrafts {
             } else {
                 None
             };
-            if let Some(pr) = &found {
-                self.request_review(main, pr, &keep);
-            }
             self.change(main, |draft| {
                 if found.is_some() {
                     delivered(draft, &keep, keep.attempted.unwrap_or_default());
@@ -1054,7 +1051,8 @@ impl LawDrafts {
                 }
                 Ok(())
             })?;
-            if found.is_some() {
+            if let Some(pr) = &found {
+                self.request_review(main, pr, &keep);
                 proposed.extend(keep.laws.into_iter().map(|l| l.id));
                 opened = found;
             }

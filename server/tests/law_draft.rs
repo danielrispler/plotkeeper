@@ -24,6 +24,10 @@ impl Harness for Answers {
             assert!(plan.prompt.contains("law:app-writes-once/text"));
             assert!(!plan.folder.join(".git").exists());
             fs::write(self.0.join("pr-review"), plan.prompt).unwrap();
+            let until = Instant::now() + Duration::from_secs(45);
+            while self.0.join("hold-review").exists() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(10));
+            }
             return Ok(HarnessCommand {
                 program: fake(
                     &self.0,
@@ -1053,12 +1057,32 @@ fn the_law_pr_requests_only_its_own_review_when_automatic_briefs_are_off() {
                 &format!("refs/heads/law-draft/{id}"),
             ],
         );
+        let hold_review = b.dir.path().join("hold-review");
+        if !auto {
+            fs::write(&hold_review, "").unwrap();
+        }
         fs::remove_file(hold).unwrap();
-        let view = b.wait(|v| v["fills"][0]["state"] != "running");
-        assert_eq!(view["fills"][0]["number"], 7);
-        assert_eq!(b.dir.path().join("pr-review").exists(), !auto);
-        assert!(!b.dir.path().join("reviewer").exists());
-        assert!(!data.join("pr-briefs").exists());
+        let view = if auto {
+            b.wait(|v| v["fills"][0]["state"] != "running")
+        } else {
+            // While the review request is still blocked, the fill already shows its PR.
+            b.wait(|_| b.dir.path().join("pr-review").exists());
+            let view = b.view();
+            fs::remove_file(hold_review).unwrap();
+            view
+        };
+        // An empty Keep waits for delivery, including any review request, to finish.
+        b.drafts.keep(&b.main, None).unwrap();
+        assert_eq!(
+            (
+                &view["fills"][0]["number"],
+                b.dir.path().join("pr-review").exists(),
+                b.dir.path().join("reviewer").exists(),
+                data.join("pr-briefs").exists(),
+            ),
+            (&json!(7), !auto, false, false),
+            "auto={auto}, single_branch={single_branch}"
+        );
     }
 }
 

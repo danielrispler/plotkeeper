@@ -1052,6 +1052,7 @@ fn a_run_that_cannot_start_is_refused_with_the_prompt_to_copy() {
 
 #[test]
 fn checks_and_setup_are_read_fresh_for_each_run_and_a_project_with_none_is_refused() {
+    isolated_home::set();
     let bench = bench();
     // The fake harness prints the checks its plan held.
     let first = bench.run("echo \"$CHECKS\"");

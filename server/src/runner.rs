@@ -20,6 +20,7 @@
 
 use crate::records::Notice;
 use crate::run_cost::{self, Figure, PlanKind};
+use crate::run_fingerprint::RunFingerprint;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -636,11 +637,10 @@ struct Line {
     model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     subject: Option<String>,
-    // Diagnostic fields only. As in the previous build, accounting never depends on their shape.
-    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     fallback: Option<bool>,
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
-    fingerprint: Option<crate::run_fingerprint::RunFingerprint>,
+    fingerprint: Option<RunFingerprint>,
 }
 
 fn recorded_runs(data: &Path) -> Vec<Line> {
@@ -685,6 +685,7 @@ impl Costs {
             kind: line.kind,
             units: line.units,
             update: line.update,
+            fallback: line.fallback,
             subject: line.subject.clone(),
             cost: line.cost,
             at_ms: line.at.saturating_mul(1000),
@@ -832,6 +833,12 @@ struct Stored {
     update: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     subject: Option<String>,
+}
+
+impl Stored {
+    fn needs_fingerprint(&self) -> bool {
+        matches!(self.kind, Kind::FirstMap | Kind::LawDraft) && !self.update
+    }
 }
 
 /// What the launcher reads of `run.json`: only what it runs, so a run of a kind this build does not know still keeps its
@@ -1469,6 +1476,18 @@ enum Phase {
 struct Run {
     stored: Stored,
     phase: Phase,
+    // Cancel owns the end while it reads the transcript without the state lock.
+    cancelling: bool,
+}
+
+impl Run {
+    fn queued(stored: Stored) -> Self {
+        Self {
+            stored,
+            phase: Phase::Queued,
+            cancelling: false,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -1691,10 +1710,7 @@ impl Runner {
         projects.dedup();
         let mut state = self.state();
         let was_idle = !Self::any_unended(&state);
-        state.runs.extend(runs.into_iter().map(|stored| Run {
-            stored,
-            phase: Phase::Queued,
-        }));
+        state.runs.extend(runs.into_iter().map(Run::queued));
         self.advance(&mut state);
         drop(state);
         if let (true, Some(project)) = (was_idle, projects.first()) {
@@ -1893,12 +1909,18 @@ impl Runner {
                         stored.id
                     );
                 }
-                self.watch(stored.id.clone(), Some(child));
+                self.watch(stored, Some(child));
                 Phase::Running { since_ms }
             }
             Err(line) => {
                 let outcome = Outcome::bare(End::Failed, line);
-                self.record(stored, serde_json::json!(outcome.end), Some(&outcome), 0);
+                self.record(
+                    stored,
+                    serde_json::json!(outcome.end),
+                    Some(&outcome),
+                    0,
+                    None,
+                );
                 if let Err(e) = fs::write(dir.join(RECORDED), "") {
                     log::warn!(
                         "run {}: its `recorded` mark was not written: {e}",
@@ -1915,7 +1937,9 @@ impl Runner {
 
     /// Waits for run `id`'s end on a thread of its own, by waiting for its lock, and then reads how it ended. `child` is the
     /// launcher when this plotkeeper started it, to reap.
-    fn watch(&self, id: String, child: Option<Child>) {
+    fn watch(&self, stored: &Stored, child: Option<Child>) {
+        let id = stored.id.clone();
+        let needs_fingerprint = stored.needs_fingerprint();
         let (dir, me) = (self.dir(&id), self.me.clone());
         thread::spawn(move || {
             wait_free(&dir);
@@ -1924,23 +1948,25 @@ impl Runner {
                 child.wait().ok();
             }
             if let Some(runner) = me.upgrade() {
-                runner.ended(&id);
+                let fingerprint = needs_fingerprint.then(|| Self::fingerprint(&dir));
+                runner.ended(&id, fingerprint);
             }
         });
     }
 
     /// Run `id`'s launcher is gone: its outcome is read and recorded, a login or limit failure pauses the queues, and the
     /// next run of its project starts.
-    fn ended(&self, id: &str) {
+    fn ended(&self, id: &str, fingerprint: Option<RunFingerprint>) {
+        // Cancel may have taken over or removed the run during the transcript read.
         let mut state = self.state();
         let Some(run) = state.runs.iter_mut().find(|run| run.stored.id == id) else {
             return;
         };
-        if !matches!(run.phase, Phase::Running { .. }) {
+        if run.cancelling || !matches!(run.phase, Phase::Running { .. }) {
             return;
         }
         let project = run.stored.project.clone();
-        let end = self.finish(run);
+        let end = self.finish(run, fingerprint);
         let ended = Self::ended_of(run, end);
         let telling = Self::telling(&mut state, &ended.id);
         let pause = end.pause();
@@ -2041,7 +2067,7 @@ impl Runner {
     }
 
     /// Reads the ended `run`'s outcome from its folder, records it and marks the run ended.
-    fn finish(&self, run: &mut Run) -> End {
+    fn finish(&self, run: &mut Run, fingerprint: Option<RunFingerprint>) -> End {
         let dir = self.dir(&run.stored.id);
         let (outcome, status) = read_outcome(&dir);
         // A launcher that ended with a status removed its own temp folder, if it made one. One that died wrote none, so
@@ -2064,6 +2090,7 @@ impl Runner {
             serde_json::json!(outcome.end),
             Some(&outcome),
             duration,
+            fingerprint,
         );
         if let Err(e) = fs::write(dir.join(RECORDED), "") {
             log::warn!(
@@ -2076,6 +2103,23 @@ impl Runner {
         end
     }
 
+    /// Reads the CLI's projects directory and transcript. Never hold the queue lock here.
+    fn fingerprint(dir: &Path) -> RunFingerprint {
+        let result = read_json(&dir.join(STDOUT)).unwrap_or_default();
+        let tokens = fs::metadata(dir.join(GROUP_FACTS))
+            .ok()
+            .map(|m| m.len())
+            .filter(|&n| n > 0)
+            .map(|n| (433 * n).div_ceil(1000));
+        let cli = std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map(PathBuf::from)
+            .or_else(|| std::env::home_dir().map(|home| home.join(".claude")));
+        match cli {
+            Some(cli) => crate::run_fingerprint::from_cli_projects(&result, &cli, tokens),
+            None => crate::run_fingerprint::parse(&result, None, tokens),
+        }
+    }
+
     /// Appends one line to the record of runs: kind, project, outcome, denials, cost, duration, and the units, model and
     /// subject a run has. `outcome` is how the run ended, or `cancelled`; `of` is what an ended run gave back.
     fn record(
@@ -2084,21 +2128,14 @@ impl Runner {
         outcome: serde_json::Value,
         of: Option<&Outcome>,
         duration_ms: u64,
+        fingerprint: Option<RunFingerprint>,
     ) {
         let dir = self.dir(&stored.id);
         let size = fs::metadata(dir.join(GROUP_FACTS)).ok().map(|m| m.len());
-        let fingerprint =
-            (matches!(stored.kind, Kind::FirstMap | Kind::LawDraft) && !stored.update).then(|| {
-                let result = read_json(&dir.join(STDOUT)).unwrap_or_default();
-                let tokens = size.filter(|&n| n > 0).map(|n| (433 * n).div_ceil(1000));
-                let cli = std::env::var_os("CLAUDE_CONFIG_DIR")
-                    .map(PathBuf::from)
-                    .or_else(|| std::env::home_dir().map(|home| home.join(".claude")));
-                match cli {
-                    Some(cli) => crate::run_fingerprint::from_cli_projects(&result, &cli, tokens),
-                    None => crate::run_fingerprint::parse(&result, None, tokens),
-                }
-            });
+        // A draft that never launched has no result or transcript.
+        let fingerprint = stored
+            .needs_fingerprint()
+            .then(|| fingerprint.unwrap_or_default());
         let line = serde_json::to_string(&Line {
             fingerprint,
             fallback: size.map(|n| n == 0),
@@ -2158,7 +2195,11 @@ impl Runner {
     /// refused while the hold lasts. None when the run is gone, its folder with it.
     pub fn hold(&self, id: &str) -> Option<Hold> {
         let mut state = self.state();
-        if !state.runs.iter().any(|run| run.stored.id == id) {
+        if !state
+            .runs
+            .iter()
+            .any(|run| run.stored.id == id && !run.cancelling)
+        {
             return None;
         }
         *state.held.entry(id.to_string()).or_default() += 1;
@@ -2177,11 +2218,14 @@ impl Runner {
     /// here is told to the modules that listen as [`End::Cancelled`], one that ended at that moment as it ended.
     pub fn cancel(&self, id: &str) -> Result<(), String> {
         let mut state = self.state();
-        let at = state
-            .runs
-            .iter()
-            .position(|run| run.stored.id == id)
-            .ok_or(NO_SUCH_RUN)?;
+        let position = |state: &State| {
+            state
+                .runs
+                .iter()
+                .position(|run| run.stored.id == id)
+                .ok_or(NO_SUCH_RUN)
+        };
+        let mut at = position(&state)?;
         if state.held.contains_key(id) {
             return Err(
                 "plotkeeper is still checking what this run made: dismiss it once that is done"
@@ -2195,9 +2239,24 @@ impl Runner {
             Phase::Ended { .. } => None,
             Phase::Queued | Phase::Running { .. } => Some(End::Cancelled),
         };
-        if matches!(state.runs[at].phase, Phase::Running { .. }) && !Self::stop(&dir)? {
+        let mut fingerprint = None;
+        let mut finished = false;
+        if matches!(state.runs[at].phase, Phase::Running { .. }) {
+            if state.runs[at].cancelling {
+                return Err(NO_SUCH_RUN.into());
+            }
+            finished = !Self::stop(&dir)?;
+            if state.runs[at].stored.needs_fingerprint() {
+                state.runs[at].cancelling = true;
+                drop(state);
+                fingerprint = Some(Self::fingerprint(&dir));
+                state = self.state();
+                at = position(&state)?;
+            }
+        }
+        if finished {
             // It ended on its own: a login or limit failure still pauses.
-            let ended = self.finish(&mut state.runs[at]);
+            let ended = self.finish(&mut state.runs[at], fingerprint.take());
             end = Some(ended);
             pause = ended.pause();
             if pause.is_some() {
@@ -2210,7 +2269,7 @@ impl Runner {
                 Phase::Running { since_ms } => millis().saturating_sub(since_ms),
                 _ => 0,
             };
-            self.record(&run.stored, "cancelled".into(), None, since);
+            self.record(&run.stored, "cancelled".into(), None, since, fingerprint);
         }
         // A launcher killed here never removed its temp folder. Its name is the run's own, so no other run holds it.
         if matches!(run.phase, Phase::Running { .. })
@@ -2377,20 +2436,24 @@ impl Runner {
                 }
                 continue;
             };
-            let mut run = Run {
-                stored,
-                phase: Phase::Queued,
-            };
+            let mut run = Run::queued(stored);
             if let Some(launch) = read_json::<Launch>(&dir.join(LAUNCH)) {
                 if lock_free(&dir) {
-                    let end = self.finish(&mut run);
+                    let fingerprint = if run.stored.needs_fingerprint() {
+                        drop(state);
+                        let fingerprint = Self::fingerprint(&dir);
+                        state = self.state();
+                        Some(fingerprint)
+                    } else {
+                        None
+                    };
+                    let end = self.finish(&mut run, fingerprint);
                     ended.push(Self::ended_of(&run, end));
                     paused = end.pause().or(paused);
                 } else {
                     run.phase = Phase::Running {
                         since_ms: launch.at_ms,
                     };
-                    self.watch(run.stored.id.clone(), None);
                 }
             }
             runs.push(run);
@@ -2398,7 +2461,13 @@ impl Runner {
         runs.sort_by(|a, b| {
             (a.stored.created_ms, &a.stored.id).cmp(&(b.stored.created_ms, &b.stored.id))
         });
+        // Begin watching only once the recovered runs are visible to a watcher.
         state.runs = runs;
+        for run in &state.runs {
+            if matches!(run.phase, Phase::Running { .. }) {
+                self.watch(&run.stored, None);
+            }
+        }
         if paused.is_some() {
             self.pause(&mut state, paused);
         }
