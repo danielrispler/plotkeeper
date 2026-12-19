@@ -211,7 +211,7 @@ The raw output of each round is in `local-evidence/2026-11-24-issue-395-sandbox-
 
 ### The gated version
 
-The versions the gate has marked are in `server/gate/claude-code.json`, which plotkeeper builds in (`server/src/gate_versions.rs`, #1291): now 2.1.352 `passed` on macOS, #1255's run. Each mark is one object, appended in the order the gate ran:
+The versions the gate has marked are in `server/gate/claude-code.json`, which plotkeeper builds in (`server/src/gate_versions.rs`, #1291): now 2.1.352 `passed` on macOS, #1255's run, and `failed` for `shell` on Linux, #1306's leak. Each mark is one object, appended in the order the gate ran:
 
 ```json
 { "version": "2.1.352", "mark": "passed", "os": "macos", "evidence": "#1255" }
@@ -224,6 +224,7 @@ When a run is submitted, plotkeeper reads `claude --version` and looks the versi
 
 - **Failed** for the run's kind: the run is refused before it is saved, through the same refusal as any run that cannot start, with "Claude Code <version> failed plotkeeper's safety check; update or downgrade Claude Code". No run row is made; Back a law shows the line and copies the prompt.
 - **Passed**: the run starts with no warning.
+- **Linux, a kind with a shell (Back a law):** runs only on a version marked `passed` on Linux. An unmarked or unreadable one is refused with "Back a law is off on Linux until <Claude Code version> passes the sandbox gate there (#1306); update or downgrade Claude Code", because #1306 (a denied file such as `~/.claude.json` becomes readable once another process replaces it by a rename) affects every version tried, so a newer one is no safer. The kinds with no shell, and the other OSes, keep the next rule.
 - **Any other version** still starts, and carries a warning (#774): "The sandbox gate has not run on Claude Code <version> (last passed on 2.1.352).", naming the last version passed on this OS, or none when no version has passed here. A version that does not read, such as a `claude` that fails or prints no version, gives "The sandbox gate has not run on an unknown version of Claude Code (last passed on 2.1.352)." Claude Code updates every few days, so an ungated version is the usual case, and a refusal would block every run after each update ([decision](https://github.com/danielrispler/plotkeeper/issues/411#issuecomment-7226068820)). The warning is kept in the run's `run.json`, so it outlives a restart, and reaches the map as the run's `warning`, beside its `line`. The run's row shows it under its note while the run is queued, running and ended.
 
 A list that does not read refuses every run, so a broken edit never lets a failed version through; `server/tests/gate_versions.rs` reads the shipped one.
