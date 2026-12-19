@@ -33,6 +33,7 @@ pub mod asks;
 pub mod back_a_law;
 pub mod ci_laws;
 pub mod fog;
+pub mod gate_versions;
 pub mod history;
 pub mod hook_check;
 pub mod hook_copies;

@@ -143,10 +143,12 @@ export const mapCaughtUp = (motion: "full" | "reduce" = "full"): Fixture => ({
       const animated = ${motion === "full"} && CSS.supports("selector(::details-content)") && CSS.supports("interpolate-size: allow-keywords") && CSS.supports("transition-behavior: allow-discrete");
       // Slowed, so that even a slow machine draws a frame partway.
       laws.style.setProperty("--glass-in", "2s");
+      // The sheet rises by a transform, and a height read during the rise is off by a fraction of a pixel (#1259).
+      await Promise.all(document.getElementById("map-sheet").getAnimations().map((a) => a.finished));
       const opened = await press();
       if (opened.to <= opened.from || opened.slid !== animated) log("snap:fail the row's opening: " + JSON.stringify(opened));
       const closed = await press();
-      if (closed.to !== opened.from || closed.slid !== animated) log("snap:fail the row's closing: " + JSON.stringify(closed));
+      if (closed.to !== opened.from || closed.slid !== animated) log("snap:fail the row's closing: " + JSON.stringify({ opened, closed }));
       log("caught up ok");`, { map_state: mapState(), snapDone: "caught up ok" }),
   motion,
   realTime: true,

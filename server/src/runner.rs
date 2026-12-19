@@ -240,9 +240,10 @@ pub trait Harness: Send + Sync {
     /// The command for `plan`, or why there is none, such as a program that is not installed.
     fn command(&self, plan: &Plan) -> Result<HarnessCommand, String>;
 
-    /// What a run of `command` warns of while it runs anyway, such as a version the sandbox gate has not passed on.
-    fn warning(&self, _command: &HarnessCommand) -> Option<String> {
-        None
+    /// Whether a run of `kind` on `command` may start, and what it warns of while it runs anyway: refused on a version the
+    /// sandbox gate failed, warned on one it has not passed on (`gate_versions.rs`).
+    fn gate(&self, _kind: Kind, _command: &HarnessCommand) -> Result<Option<String>, String> {
+        Ok(None)
     }
 }
 
@@ -257,8 +258,8 @@ impl Harness for Claude {
         Ok(claude_command(&program, plan))
     }
 
-    fn warning(&self, command: &HarnessCommand) -> Option<String> {
-        gate_warning(&command.program)
+    fn gate(&self, kind: Kind, command: &HarnessCommand) -> Result<Option<String>, String> {
+        crate::gate_versions::check(&command.program, kind.shell())
     }
 }
 
@@ -307,39 +308,6 @@ pub fn shared_tmp() -> Vec<PathBuf> {
 #[cfg(windows)]
 pub fn shared_tmp() -> Vec<PathBuf> {
     Vec::new()
-}
-
-/// The Claude Code version the sandbox gate (#395) last passed on. A gate rerun that passes updates it, in the PR that
-/// records the result (`docs/studio/behaviour/background-runs.md`, "The sandbox gate").
-pub const GATED_CLAUDE_CODE: &str = "2.1.352";
-
-/// The warning a run on the Claude Code at `program` carries when the sandbox gate has not passed on its version, read
-/// from `<program> --version` (`2.1.352 (Claude Code)`); none on [`GATED_CLAUDE_CODE`]. A version that does not read is
-/// an unknown one. The run starts either way: Claude Code updates every few days, so an ungated version is the usual
-/// case (#774).
-pub fn gate_warning(program: &Path) -> Option<String> {
-    let output = studio_workbench::run::run_until(
-        Command::new(program).arg("--version"),
-        Duration::from_secs(10),
-    );
-    let said = output.map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
-    let version = said.ok().and_then(|said| {
-        let first = said.split_whitespace().next()?.to_string();
-        let numbers = first.split('.').collect::<Vec<_>>();
-        let reads = numbers.len() > 1
-            && numbers
-                .iter()
-                .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-        reads.then_some(first)
-    });
-    let on = match version.as_deref() {
-        Some(GATED_CLAUDE_CODE) => return None,
-        Some(version) => format!("Claude Code {version}"),
-        None => "an unknown version of Claude Code".into(),
-    };
-    Some(format!(
-        "The sandbox gate has not run on {on} (last passed on {GATED_CLAUDE_CODE})."
-    ))
 }
 
 /// The git commands a run's shell may use: reading, and staging inside its own clone. Never a commit, a push or `gh`.
@@ -587,7 +555,7 @@ pub struct RunView {
     /// How an ended run ended, and one line on it.
     pub outcome: Option<End>,
     pub line: Option<String>,
-    /// What the run warns of in every state, such as a Claude Code the sandbox gate has not passed on ([`gate_warning`]).
+    /// What the run warns of in every state, such as a Claude Code the sandbox gate has not passed on (`gate_versions.rs`).
     pub warning: Option<String>,
     pub denials: Vec<String>,
     /// The fallback: the run's prompt, for Daniel to paste into his own agent, on every end but a clean one.
@@ -1812,7 +1780,11 @@ impl Runner {
             data: &self.config.data,
         };
         let mut command = self.config.harness.command(&plan).map_err(refuse)?;
-        let warning = self.config.harness.warning(&command);
+        let warning = self
+            .config
+            .harness
+            .gate(request.kind, &command)
+            .map_err(refuse)?;
         let cores = cores().to_string();
         for name in ["CARGO_BUILD_JOBS", "NEXTEST_TEST_THREADS"] {
             command.env.insert(name.into(), cores.clone());
