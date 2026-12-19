@@ -153,8 +153,8 @@ fn append() -> Result<(), Box<dyn Error>> {
     }
     // An OpenCode or agy line's session record lock stays held until the line is in the log, so the log
     // holds a session's lines in the order the hook took them (#744, #861). OpenCode's plugin never
-    // waits for its hooks and agy's run in the background (its wrapper's, or on Windows the hook's own copy), so the wait for the log's lock holds no
-    // agent, only the session's next hooks.
+    // waits for its hooks and agy's run in the background (its wrapper's, or on Windows the hook's own
+    // copy), so the wait for the log's lock holds no agent, only the session's next hooks.
     drop(held);
     // Trees given up stop their `git` and remove its scratch index in a moment.
     if let Some(stopped) = given_up {

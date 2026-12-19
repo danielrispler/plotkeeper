@@ -85,6 +85,15 @@ The Windows 11 arm64 Parallels VM (build 26300), driven from the Mac by `prlctl 
 - **Capture:** the trial plugin spawns `node.exe capture.js`, which appends stdin, its pid and `ppid` to a file (the parent chain only for `beforeRun`, since a slow hook makes Cline's flush lose the last lines) and pipes stdin to `plotkeeper-hook.exe`; the window logger of #1237 ran beside it.
 - **In CI:** `server/tests/e2e_cline.rs` runs `cline` (3.0.77 from npm) against a stand-in served from the test, on both Windows runners, with `PLOTKEEPER_E2E_CLINE=1`; it also passes on macOS.
 
+## agy on native Windows, in the VM (#1253)
+
+- **Install by hand:** `agy plugin validate <folder>`, then `agy plugin install <folder>` (it copies to `~\.gemini\config\plugins\<name>`), and `agy plugin uninstall <name>` to leave the VM clean. agy 1.6.1 is the native `%LOCALAPPDATA%\agy\bin\agy.exe`; its login is kept by agy itself: never read its files.
+- **Run:** `cmd /c "agy -p ""<prompt>"" < NUL"` in the folder; a run takes about 20 s. `-p` in Auto mode wrote a file and ran `type` with no approval flag.
+- **Capture:** two hooks per event, a `node.exe` script that appends stdin, its pid and `ppid` and then spins 1.5 s so a poller of its process (CIM `Win32_Process`, its `CommandLine` and parents) sees it, and the hook itself; the window logger of #1237 beside them. agy runs a plugin's hooks one after the other and waits for each, so a slow capture delays the run.
+- **What it showed:** each hook runs as `cmd /s /c "<command>"`, a child of `agy.exe`, with stdin closed at once; with `/s` `cmd` strips only the outer quotes, so a quoted path holding a space, `$`, a backtick, `&`, `^`, `(` or `!` starts, and only `%NAME%` of a set variable is expanded. A hook that prints nothing did not deny `PreToolUse`. No console window showed for any hook; agy's own start may open a Windows Terminal window, before its first hook.
+- **The page's state:** `POST /api/sessions` (Host `127.0.0.1:<port>`, the cookie from `/?token=`) lists each session with its `state`, `pid`, `project` and turns' files; a session whose agent exited reads `ended` within the server's 30 s process check.
+- **In CI:** none: agy's model runs only in Google's cloud, so `hook/tests/agy.rs` runs the Windows entry through `cmd` with the test as agy.
+
 ## agy (1.5.20)
 
 ```
