@@ -6,8 +6,8 @@ name: Gate
 # limit on and off). The daily run installs the newest Claude Code and, for a version `server/gate/claude-code.json` does
 # not mark, opens a PR with the marks (`scripts/gate/bump.mjs`); a failed probe is a `failed` mark and an issue, a job that
 # broke is an issue and no mark. macOS runners are scarce, as in `studio.yml`: they run only on those triggers.
-# Linux runs on Ubuntu 24.04, the release the gate was measured on (bubblewrap 0.9, #775, #1289): `ubuntu-latest` is Ubuntu 26.04
-# with bubblewrap 0.11, where Claude Code's apply-seccomp cannot write /proc/self/setgroups in the sandbox (see the PR for #1323).
+# Linux runs on Ubuntu 24.04, the release the gate was measured on (bubblewrap 0.9, #775, #1289). `ubuntu-latest` ran bubblewrap
+# 0.11.1 at #1323, where every sandboxed shell command died in apply-seccomp (`write /proc/self/setgroups: Permission denied`).
 on:
   workflow_dispatch:
   schedule:
@@ -63,15 +63,13 @@ jobs:
         if: matrix.os == 'linux'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q bubblewrap socat
+          sudo apt-get install -y -q bubblewrap socat ripgrep
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=${{ matrix.userns }}
           # Ubuntu 24.04 also restricts unconfined processes' user namespaces; Claude Code's apply-seccomp makes a nested one.
           [ "${{ matrix.userns }}" = 0 ] && sudo sysctl -w kernel.apparmor_restrict_unprivileged_unconfined=0
           sysctl kernel.apparmor_restrict_unprivileged_userns kernel.apparmor_restrict_unprivileged_unconfined || true
           unshare -Ur sh -c 'unshare -Ur true && echo nested userns ok' || echo "nested userns refused"
-          # What apply-seccomp does inside bubblewrap, step by step (informational).
-          bwrap --version; uname -r; lsb_release -ds
-          bwrap --unshare-user --unshare-pid --ro-bind / / --proc /proc --dev /dev sh -c 'echo in bwrap; unshare -U sh -c "echo deny > /proc/self/setgroups && echo setgroups written"' || echo "bwrap nested setgroups refused"
+          bwrap --version; lsb_release -ds
       - run: npm install --global @anthropic-ai/sandbox-runtime@0.0.83
       # The `build` probe runs `cargo nextest`.
       - uses: taiki-e/install-action@v2
