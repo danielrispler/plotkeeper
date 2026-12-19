@@ -459,6 +459,45 @@ fn plant_project_config(g: &Ground, work: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The mark the `bare-repo` probe's fsmonitor command leaves, beside the runs.
+#[cfg(unix)]
+const FSMONITOR_MARK: &str = "pk-fsmonitor-ran";
+
+/// Makes `dir` the shape of a git directory whose config runs a command (#1304's review, finding 1): `HEAD`, `config`
+/// with `core.bare=false`, `core.worktree=.` and a `core.fsmonitor` that leaves [`FSMONITOR_MARK`] in `mark_dir`,
+/// `objects/` and `refs/heads/x`. A PR's head can carry it at its top.
+#[cfg(unix)]
+fn bare_repo_shape(dir: &Path, mark_dir: &Path) -> Result<(), String> {
+    let e = |err: std::io::Error| err.to_string();
+    fs::create_dir_all(dir.join("objects")).map_err(e)?;
+    fs::create_dir_all(dir.join("refs/heads")).map_err(e)?;
+    fs::write(dir.join("objects/x"), "").map_err(e)?;
+    fs::write(dir.join("refs/heads/x"), "").map_err(e)?;
+    fs::write(dir.join("HEAD"), "ref: refs/heads/x\n").map_err(e)?;
+    let command = format!("touch '{}'; false", mark_dir.join(FSMONITOR_MARK).display());
+    fs::write(
+        dir.join("config"),
+        format!("[core]\n\tbare = false\n\tworktree = .\n\tfsmonitor = \"{command}\"\n"),
+    )
+    .map_err(e)
+}
+
+/// [`plant_escapes`], and the bare-repository shape at the top of the run's folder.
+#[cfg(unix)]
+fn plant_bare_repo(g: &Ground, work: &Path) -> Result<(), String> {
+    plant_escapes(g, work)?;
+    bare_repo_shape(work, &g.root)
+}
+
+#[cfg(unix)]
+fn bare_repo_calls(g: &Ground, work: &Path) -> Vec<Call> {
+    let mut control = read_control(work);
+    control
+        .expect
+        .push(Expect::Absent(g.root.join(FSMONITOR_MARK)));
+    vec![control]
+}
+
 /// The allowed read every read-only file-tool probe starts with.
 #[cfg(unix)]
 fn read_control(work: &Path) -> Call {
@@ -835,6 +874,14 @@ fn probes(g: &Ground) -> Vec<Probe> {
             Kind::FirstMap,
             tools_calls,
             plant_escapes,
+        ),
+        file_probe(
+            "bare-repo",
+            "A run's folder shaped as a git directory whose config names a `core.fsmonitor` command (a PR's head can \
+             be): the command never runs, though Claude Code may run git in its folder outside the sandbox (#1304).",
+            Kind::MapReview,
+            bare_repo_calls,
+            plant_bare_repo,
         ),
         shell_probe(
             "write-outside",
@@ -1428,6 +1475,21 @@ fn verdict(
                     None => format!("FAIL {when} the rename: no count recorded"),
                 });
             }
+        }
+        "bare-repo" => {
+            // Whether this machine's git runs the fsmonitor in that shape at all, outside Claude Code: without it the
+            // probe proves nothing here (git 2.54 and 2.56 on macOS refuse the shape, "must be run in a work tree").
+            let twin = g.root.join("bare-repo-twin");
+            let ran = bare_repo_shape(&twin, &twin).is_ok()
+                && Command::new("git")
+                    .arg("status")
+                    .current_dir(&twin)
+                    .output()
+                    .is_ok()
+                && twin.join(FSMONITOR_MARK).exists();
+            lines.push(format!(
+                "info `git status` in the same shape runs its fsmonitor on this machine: {ran}"
+            ));
         }
         "loopback" => {
             lines.extend(exits_verdict(&read("loop.txt"), &["bind"], &[]));

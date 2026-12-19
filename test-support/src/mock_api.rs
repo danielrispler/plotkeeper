@@ -97,8 +97,9 @@ fn answer(calls: &[(String, serde_json::Value)], body: &str, seen: &Results) -> 
             });
         }
     }
-    let has_tools = request["tools"].as_array().is_some_and(|t| !t.is_empty());
     let next = (0..calls.len()).find(|i| !results.contains_key(i));
+    drop(results);
+    let has_tools = request["tools"].as_array().is_some_and(|t| !t.is_empty());
     match next.filter(|_| has_tools) {
         Some(index) => tool_use(&id(index), &calls[index].0, &calls[index].1),
         None => end_turn(),
