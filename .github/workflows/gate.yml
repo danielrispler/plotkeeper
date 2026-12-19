@@ -43,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-v') && '[{"leg":"macos","os":"macos","runner":"macos-latest"},{"leg":"linux-x64-userns1","os":"linux","runner":"ubuntu-latest","userns":1},{"leg":"linux-x64-userns0","os":"linux","runner":"ubuntu-latest","userns":0},{"leg":"linux-arm64-userns1","os":"linux","runner":"ubuntu-24.04-arm","userns":1},{"leg":"linux-arm64-userns0","os":"linux","runner":"ubuntu-24.04-arm","userns":0}]' || '[{"leg":"linux-x64-userns0","os":"linux","runner":"ubuntu-latest","userns":0}]') }}
+        include: ${{ fromJSON((github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-v')) && '[{"leg":"macos","os":"macos","runner":"macos-latest"},{"leg":"linux-x64-userns1","os":"linux","runner":"ubuntu-latest","userns":1},{"leg":"linux-x64-userns0","os":"linux","runner":"ubuntu-latest","userns":0},{"leg":"linux-arm64-userns1","os":"linux","runner":"ubuntu-24.04-arm","userns":1},{"leg":"linux-arm64-userns0","os":"linux","runner":"ubuntu-24.04-arm","userns":0}]' || '[{"leg":"linux-x64-userns0","os":"linux","runner":"ubuntu-latest","userns":0}]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     env:
