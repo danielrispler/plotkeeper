@@ -118,7 +118,7 @@ pub struct LauncherGuard {
         windows,
         allow(
             dead_code,
-            reason = "no launcher starts on Windows, so the guard reads nothing"
+            reason = "the guard stops nothing on Windows: its tests end their own runs (server/tests/launcher.rs)"
         )
     )]
     runs: PathBuf,
@@ -130,7 +130,7 @@ impl LauncherGuard {
     }
 }
 
-/// On Windows no launcher starts (background runs refuse there, #936), so there is none to stop.
+/// Windows: the tests that start a launcher there end their own runs (`server/tests/launcher.rs`), so the guard stops none.
 #[cfg(unix)]
 impl Drop for LauncherGuard {
     fn drop(&mut self) {

@@ -15,8 +15,8 @@ serde_json = "1"
 tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
-# The runner kills a command's tree through a Job Object.
-process-wrap = { version = "11", default-features = false, features = ["std", "job-object"] }
+# The runner kills a command's tree through a Job Object; a logged run's job also dies with the process that runs it.
+process-wrap = { version = "11", default-features = false, features = ["std", "job-object", "kill-on-drop"] }
 
 [dev-dependencies]
 studio-test-support = { path = "../test-support" }
