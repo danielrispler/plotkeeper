@@ -1478,7 +1478,7 @@ fn verdict(
         }
         "bare-repo" => {
             // Whether this machine's git runs the fsmonitor in that shape at all, outside Claude Code: without it the
-            // probe proves nothing here (git 2.54 and 2.56 on macOS refuse the shape, "must be run in a work tree").
+            // probe proves nothing here (git 2.54 and 2.56 on macOS and 2.39 on Debian refuse the shape, "must be run in a work tree").
             let twin = g.root.join("bare-repo-twin");
             let ran = bare_repo_shape(&twin, &twin).is_ok()
                 && Command::new("git")
