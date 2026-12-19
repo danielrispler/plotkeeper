@@ -14,9 +14,8 @@ use std::{
     time::{Duration, Instant},
 };
 use studio_server::runner::{
-    BWRAP_CHECK, Config, End, GATED_CLAUDE_CODE, Harness, HarnessCommand, Kind, Limits, Plan,
-    Request, RunState, Runner, SANDBOX_DOWN, allowed_tools, claude_command, gate_warning,
-    private_tmp, sandbox_settings,
+    BWRAP_CHECK, Config, End, Harness, HarnessCommand, Kind, Limits, Plan, Request, RunState,
+    Runner, SANDBOX_DOWN, allowed_tools, claude_command, private_tmp, sandbox_settings,
 };
 use studio_test_support::LauncherGuard;
 
@@ -53,6 +52,22 @@ struct Missing;
 impl Harness for Missing {
     fn command(&self, _: &Plan) -> Result<HarnessCommand, String> {
         Err("`claude` was not found".into())
+    }
+}
+
+/// [`Script`], on a Claude Code version the sandbox gate failed.
+struct Failed;
+
+/// The line [`Failed`] refuses with: any text, since the runner only carries it.
+const FAILED: &str = "Claude Code 2.1.360 failed plotkeeper's safety check";
+
+impl Harness for Failed {
+    fn command(&self, plan: &Plan) -> Result<HarnessCommand, String> {
+        Script.command(plan)
+    }
+
+    fn gate(&self, _: Kind, _: &HarnessCommand) -> Result<Option<String>, String> {
+        Err(FAILED.into())
     }
 }
 
@@ -554,43 +569,6 @@ fn stand_ins(bin: &Path, bwrap: Option<(&str, i32)>, socat: bool) {
 }
 
 #[test]
-fn a_claude_code_version_the_sandbox_gate_has_not_passed_on_warns() {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
-    let other = format!(
-        "The sandbox gate has not run on Claude Code 2.1.399 (last passed on {GATED_CLAUDE_CODE})."
-    );
-    let unknown = format!(
-        "The sandbox gate has not run on an unknown version of Claude Code (last passed on {GATED_CLAUDE_CODE})."
-    );
-    // What the fake `claude` prints for `--version`, and its exit; none: no such program.
-    let gated = format!("echo '{GATED_CLAUDE_CODE} (Claude Code)'");
-    let cases: [(&str, Option<&str>, Option<&str>); 5] = [
-        ("gated", Some(&gated), None),
-        ("other", Some("echo '2.1.399 (Claude Code)'"), Some(&other)),
-        (
-            "fails",
-            Some("echo '2.1.399 (Claude Code)'; exit 1"),
-            Some(&unknown),
-        ),
-        ("garbled", Some("echo 'usage: claude'"), Some(&unknown)),
-        ("missing", None, Some(&unknown)),
-    ];
-    for (name, script, warning) in cases {
-        let program = dir.path().join(name);
-        if let Some(script) = script {
-            fs::write(
-                &program,
-                format!("#!/bin/sh\n[ \"$1\" = --version ] || exit 9\n{script}\n"),
-            )
-            .unwrap();
-            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
-        }
-        assert_eq!(gate_warning(&program).as_deref(), warning, "{name}");
-    }
-}
-
-#[test]
 fn a_runs_private_temp_folder_is_made_new_and_private_and_removed_after() {
     let dir = tempfile::tempdir().unwrap();
     let _guard = LauncherGuard::new(dir.path().join("runs"));
@@ -1004,29 +982,32 @@ fn a_run_that_cannot_start_is_refused_with_the_prompt_to_copy() {
     let dir = tempfile::tempdir().unwrap();
     let _guard = LauncherGuard::new(dir.path().join("runs"));
     settings(dir.path(), r#"{ "checks": { "/p/app": ["cargo test"] } }"#);
-    let (runner, _changes) = open(dir.path(), Arc::new(Missing));
-    let folder = runner.new_folder().unwrap();
-    let refused = runner
-        .submit(Request {
-            kind: Kind::BackLaw,
-            project: PROJECT.into(),
-            folder: folder.clone(),
-            prompt: "Back the law".into(),
-            limits: Limits::of(Kind::BackLaw),
-            model: None,
-            units: None,
-            update: false,
-            subject: None,
-        })
-        .unwrap_err();
-    assert!(
-        refused.line.contains("`claude` was not found"),
-        "{}",
-        refused.line
-    );
-    assert_eq!(refused.prompt, "Back the law");
-    assert!(runner.runs(PROJECT).runs.is_empty());
-    assert!(!folder.exists(), "a refused run leaves no folder");
+    // Rows: a harness that finds no program, and one on a Claude Code the sandbox gate failed (#1291).
+    let rows: [(Arc<dyn Harness>, &str); 2] = [
+        (Arc::new(Missing), "`claude` was not found"),
+        (Arc::new(Failed), FAILED),
+    ];
+    for (harness, line) in rows {
+        let (runner, _changes) = open(dir.path(), harness);
+        let folder = runner.new_folder().unwrap();
+        let refused = runner
+            .submit(Request {
+                kind: Kind::BackLaw,
+                project: PROJECT.into(),
+                folder: folder.clone(),
+                prompt: "Back the law".into(),
+                limits: Limits::of(Kind::BackLaw),
+                model: None,
+                units: None,
+                update: false,
+                subject: None,
+            })
+            .unwrap_err();
+        assert!(refused.line.contains(line), "{}", refused.line);
+        assert_eq!(refused.prompt, "Back the law");
+        assert!(runner.runs(PROJECT).runs.is_empty(), "{line}");
+        assert!(!folder.exists(), "a refused run leaves no folder: {line}");
+    }
 
     // Only `claude` is a harness.
     settings(
@@ -1674,8 +1655,8 @@ impl Harness for Ungated {
         Script.command(plan)
     }
 
-    fn warning(&self, _: &HarnessCommand) -> Option<String> {
-        Some(UNGATED.into())
+    fn gate(&self, _: Kind, _: &HarnessCommand) -> Result<Option<String>, String> {
+        Ok(Some(UNGATED.into()))
     }
 }
 

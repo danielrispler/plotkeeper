@@ -211,9 +211,22 @@ The raw output of each round is in `local-evidence/2026-11-24-issue-395-sandbox-
 
 ### The gated version
 
-The version the gate last passed on is a constant in the code, `GATED_CLAUDE_CODE` in `server/src/runner.rs`, beside the sandbox block: now 2.1.352, #1255's run. A gate rerun that passes sets it to the version its `summary.md` names (the gate writes `claude --version` there), in the same PR that records the result in the table above.
+The versions the gate has marked are in `server/gate/claude-code.json`, which plotkeeper builds in (`server/src/gate_versions.rs`, #1291): now 2.1.352 `passed` on macOS, #1255's run. Each mark is one object, appended in the order the gate ran:
 
-When a run is submitted, plotkeeper reads `claude --version`. On any other version the run still starts, and carries a warning (#774): "The sandbox gate has not run on Claude Code <version> (last passed on 2.1.352)." A version that does not read, such as a `claude` that fails or prints no version, gives "The sandbox gate has not run on an unknown version of Claude Code (last passed on 2.1.352)." Claude Code updates every few days, so an ungated version is the usual case, and a refusal would block every run after each update ([decision](https://github.com/danielrispler/plotkeeper/issues/411#issuecomment-7226068820)). The warning is kept in the run's `run.json`, so it outlives a restart, and reaches the map as the run's `warning`, beside its `line`. The run's row shows it under its note while the run is queued, running and ended.
+```json
+{ "version": "2.1.352", "mark": "passed", "os": "macos", "evidence": "#1255" }
+{ "version": "2.1.360", "mark": "failed", "contract": "shell", "os": "linux", "evidence": "#…" }
+```
+
+`os` is `macos`, `linux`, `windows`, or `all` for a cause that is not OS-specific. A `failed` mark names the contract that failed: `shell` (a failed shell probe) refuses the kinds with a shell (today Back a law alone); `file-tool` (a failed file-tool probe) refuses every kind. A gate rerun adds its mark for the version its `summary.md` names (the gate writes `claude --version` there), in the same PR that records the result in the table above. plotkeeper fetches nothing (`docs/privacy.md`), so a mark reaches users with the next release, and a patch release is cut the day a version is marked `failed`.
+
+When a run is submitted, plotkeeper reads `claude --version` and looks the version up for this OS:
+
+- **Failed** for the run's kind: the run is refused before it is saved, through the same refusal as any run that cannot start, with "Claude Code <version> failed plotkeeper's safety check; update or downgrade Claude Code". No run row is made; Back a law shows the line and copies the prompt.
+- **Passed**: the run starts with no warning.
+- **Any other version** still starts, and carries a warning (#774): "The sandbox gate has not run on Claude Code <version> (last passed on 2.1.352).", naming the last version passed on this OS, or none when no version has passed here. A version that does not read, such as a `claude` that fails or prints no version, gives "The sandbox gate has not run on an unknown version of Claude Code (last passed on 2.1.352)." Claude Code updates every few days, so an ungated version is the usual case, and a refusal would block every run after each update ([decision](https://github.com/danielrispler/plotkeeper/issues/411#issuecomment-7226068820)). The warning is kept in the run's `run.json`, so it outlives a restart, and reaches the map as the run's `warning`, beside its `line`. The run's row shows it under its note while the run is queued, running and ended.
+
+A list that does not read refuses every run, so a broken edit never lets a failed version through; `server/tests/gate_versions.rs` reads the shipped one.
 
 ### On Linux
 
