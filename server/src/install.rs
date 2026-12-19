@@ -699,10 +699,6 @@ fn wire(
         if only.is_some_and(|only| !only.contains(&harness)) {
             continue;
         }
-        if !harness.offered(windows) {
-            say(out, harness.not_offered());
-            continue;
-        }
         let wired =
             wire_one(harness, home, &bin, path, windows, &mut state, out).and_then(|note| {
                 state.harnesses.insert(
@@ -911,26 +907,6 @@ impl Harness {
         }
     }
 
-    /// Whether this platform's wiring takes it: with `windows`, as on native Windows, Claude Code, Codex, Cursor, Copilot, Qwen Code, OpenCode and Cline.
-    fn offered(self, windows: bool) -> bool {
-        !windows
-            || matches!(
-                self,
-                Harness::Claude
-                    | Harness::Codex
-                    | Harness::Cursor
-                    | Harness::Copilot
-                    | Harness::Qwen
-                    | Harness::Opencode
-                    | Harness::Cline
-            )
-    }
-
-    /// The line install prints when it is found but not [`offered`](Self::offered).
-    fn not_offered(self) -> String {
-        format!("{}: not on native Windows yet, skipped", self.label())
-    }
-
     /// The line install prints when it is not found.
     fn skipped(self, windows: bool) -> String {
         match self {
@@ -1060,7 +1036,7 @@ pub fn wire_on_start(
 ) -> Result<(), String> {
     let found: Vec<_> = HARNESSES
         .into_iter()
-        .filter(|h| h.found(home, path) && h.offered(windows))
+        .filter(|h| h.found(home, path))
         .collect();
     rewire_changed(home, path, &found, windows, out)?;
     let mut state = load(home)?.unwrap_or_default();
@@ -1165,17 +1141,10 @@ pub fn wire_on_start(
     Ok(())
 }
 
-/// The line a start's question says for each harness it will not wire: one not found on `path`, and one found that this
-/// platform's wiring does not take.
+/// The line a start's question says for each harness it will not wire, as not found on `path`.
 fn skips(home: &Path, path: Option<&OsStr>, windows: bool) -> Vec<String> {
-    let skip = |harness: Harness| {
-        if !harness.found(home, path) {
-            Some(harness.skipped(windows))
-        } else {
-            (!harness.offered(windows)).then(|| harness.not_offered())
-        }
-    };
-    HARNESSES.into_iter().filter_map(skip).collect()
+    let missing = HARNESSES.into_iter().filter(|h| !h.found(home, path));
+    missing.map(|h| h.skipped(windows)).collect()
 }
 
 /// Rewires, without asking, each harness found on `path` that is wired and whose fingerprint differs from what install
@@ -2302,16 +2271,6 @@ mod tests {
         }
     }
 
-    /// The agents native Windows finds and skips: one more agent wired there leaves this list.
-    const WINDOWS_SKIPPED: [&str; 1] = ["agy"];
-
-    fn windows_skips(text: &str) -> [usize; WINDOWS_SKIPPED.len()] {
-        WINDOWS_SKIPPED.map(|label| {
-            let expected = format!("{label}: not on native Windows yet, skipped");
-            text.lines().filter(|line| line.trim() == expected).count()
-        })
-    }
-
     /// Every command in `events`, a hook file's `hooks`: Cursor's entries are handlers, Codex's are groups of them.
     fn commands(events: &mut serde_json::Map<String, Value>) -> Vec<&mut Value> {
         let entries = events
@@ -2668,8 +2627,7 @@ mod tests {
     }
 
     #[test]
-    fn on_windows_claude_code_codex_cursor_copilot_qwen_opencode_and_cline_are_wired_and_each_other_agent_found_is_skipped()
-     {
+    fn on_windows_every_agent_found_is_wired() {
         use studio_test_support::fake::{Behaviour, fake};
         let home = tempfile::tempdir().unwrap();
         let tools = tempfile::tempdir().unwrap();
@@ -2698,7 +2656,7 @@ mod tests {
         )
         .unwrap();
         let text = String::from_utf8(out).unwrap();
-        assert_eq!(windows_skips(&text), [1; WINDOWS_SKIPPED.len()], "{text}");
+        assert!(!text.contains("not on native Windows"), "{text}");
         let after_wiring = text
             .split_once("Claude Code: claude plugin install plotkeeper@plotkeeper")
             .unwrap()
@@ -2715,48 +2673,10 @@ mod tests {
         assert_eq!(
             state.harnesses.keys().collect::<Vec<_>>(),
             [
-                "claude", "cline", "codex", "copilot", "cursor", "opencode", "qwen"
+                "agy", "claude", "cline", "codex", "copilot", "cursor", "opencode", "qwen"
             ]
         );
         assert!(opencode_plugin(home.path()).exists(), "{text}");
-
-        // A prior record can still name another agent. A startup may neither rewire it nor offer it.
-        let mut stale = state;
-        stale.harnesses.clear();
-        stale.harnesses.insert(
-            "agy".into(),
-            HarnessRecord {
-                answer: Answer::Wired,
-                fingerprint: None,
-            },
-        );
-        save(home.path(), &stale).unwrap();
-        let start = || {
-            let mut out = Vec::new();
-            let path = Some(tools.path().as_os_str());
-            wire_on_start(
-                home.path(),
-                tools.path(),
-                path,
-                true,
-                Some(&mut &b"y\n"[..]),
-                &mut out,
-            )
-            .unwrap();
-            String::from_utf8(out).unwrap()
-        };
-        let text = start();
-        assert!(
-            text.lines().any(|line| line.ends_with(
-                "plotkeeper: wired Claude Code, Codex, Cursor, Copilot, Qwen Code, OpenCode, Cline"
-            )),
-            "{text}"
-        );
-        assert!(!load(home.path()).unwrap().unwrap().agy, "{text}");
-        // The start that asks says each skip once, beside the agents not found; a start with nothing to ask says none.
-        assert_eq!(windows_skips(&text), [1; WINDOWS_SKIPPED.len()], "{text}");
-        let text = start();
-        assert_eq!(windows_skips(&text), [0; WINDOWS_SKIPPED.len()], "{text}");
 
         let shims = tempfile::tempdir().unwrap();
         fs::write(shims.path().join("claude.cmd"), "").unwrap();
