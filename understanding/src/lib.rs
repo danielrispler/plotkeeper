@@ -1506,22 +1506,29 @@ mod call_tests {
                 "Install Claude Code's native build (claude.exe).",
             ),
             (WriterKind::Agy, "not on native Windows yet"),
-            (WriterKind::Copilot, "not on native Windows yet"),
             (WriterKind::Cursor, "not on native Windows yet"),
         ] {
             let error = writer.test(kind, "", "").unwrap_err();
             assert_eq!(error.kind, FailureKind::NotInstalled, "{kind:?}");
             assert_eq!(error.reason(), reason, "{kind:?}");
         }
-        // Codex needs no `claude.exe`.
+        // Codex and Copilot need no `claude.exe`.
         let codex = Behaviour {
             stdout: r#"{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}"#
                 .into(),
             ..Default::default()
         };
         let codex = fake(dir.path(), "codex", &codex);
-        let writer = writer.with_codex(codex, dir.path().into());
+        let copilot = Behaviour {
+            stdout: r#"{"type":"assistant.message","data":{"content":"ok"}}"#.into(),
+            ..Default::default()
+        };
+        let copilot = fake(dir.path(), "copilot", &copilot);
+        let writer = writer
+            .with_codex(codex, dir.path().into())
+            .with_copilot(copilot, dir.path().into());
         assert_eq!(writer.test(WriterKind::Codex, "", ""), Ok(()));
+        assert_eq!(writer.test(WriterKind::Copilot, "", ""), Ok(()));
     }
 
     /// A CLI installed while plotkeeper runs is listed as found in the settings, so its writer finds it too, with no

@@ -1,5 +1,6 @@
-//! What the end-to-end tests of a real agent share (`e2e_claude.rs`, `e2e_codex.rs`): the stand-in model API served
-//! from the test, the agent's run, and the core's reading of what its hooks recorded.
+//! What the end-to-end tests of a real agent share (`e2e_claude.rs`, `e2e_codex.rs`, `e2e_opencode.rs`,
+//! `e2e_copilot.rs`): the stand-in model API served from the test, the agent's run, and the core's reading of what its
+//! hooks recorded.
 
 use std::{
     path::{Path, PathBuf},
@@ -26,6 +27,71 @@ pub(crate) fn sse(events: &[(&str, serde_json::Value)]) -> String {
         .iter()
         .map(|(name, data)| format!("event: {name}\ndata: {data}\n\n"))
         .collect()
+}
+
+/// Whether `url` is a chat-completions request, with or without the `/v1` an agent may add.
+#[allow(dead_code, reason = "e2e_claude.rs and e2e_codex.rs speak other APIs")]
+pub(crate) fn is_chat(url: &str) -> bool {
+    url.starts_with("/chat/completions") || url.starts_with("/v1/chat/completions")
+}
+
+/// One answer of the model, as a whole chat-completions stream: a call of the tool `call` names, with its arguments, or
+/// with no `call` a reply.
+#[allow(dead_code, reason = "e2e_claude.rs and e2e_codex.rs speak other APIs")]
+pub(crate) fn chat_answer(
+    call: Option<(&str, serde_json::Value)>,
+) -> Option<(&'static str, String)> {
+    let delta = match call {
+        Some((name, args)) => {
+            serde_json::json!({ "role": "assistant", "tool_calls": [{ "index": 0, "id": "call_e2e",
+            "type": "function", "function": { "name": name, "arguments": args.to_string() } }] })
+        }
+        None => serde_json::json!({ "role": "assistant", "content": "done" }),
+    };
+    let reason = if delta.get("tool_calls").is_some() {
+        "tool_calls"
+    } else {
+        "stop"
+    };
+    let chunk = |delta: serde_json::Value, reason: Option<&str>| {
+        serde_json::json!({ "id": "chatcmpl_e2e", "object": "chat.completion.chunk", "created": 0, "model": "m",
+            "choices": [{ "index": 0, "delta": delta, "finish_reason": reason }],
+            "usage": { "prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2 } })
+    };
+    // Chat completions send bare `data:` lines; `sse` writes an event name too, which a reader of them ignores.
+    let body = sse(&[
+        ("message", chunk(delta, None)),
+        ("message", chunk(serde_json::json!({}), Some(reason))),
+    ]) + "data: [DONE]\n\n";
+    Some(("text/event-stream", body))
+}
+
+/// Runs `plotkeeper install --yes` with `home` as its home, `agent`'s folder first on the PATH and `envs` set, and checks
+/// that it succeeded and printed `step`.
+#[allow(
+    dead_code,
+    reason = "e2e_claude.rs and e2e_codex.rs install without the agent's folder"
+)]
+pub(crate) fn install(home: &Path, agent: &Path, envs: &[(&str, &Path)], step: &str) {
+    let install = Command::new(env!("CARGO_BIN_EXE_plotkeeper"))
+        .args(["install", "--yes"])
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .envs(envs.iter().copied())
+        .env("PATH", {
+            let mut dirs = vec![agent.parent().unwrap().to_path_buf()];
+            dirs.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+            std::env::join_paths(dirs).unwrap()
+        })
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&install.stdout);
+    assert!(
+        install.status.success() && said.contains(step),
+        "install: {said}{}",
+        String::from_utf8_lossy(&install.stderr)
+    );
 }
 
 /// A stand-in model API on a free port of 127.0.0.1: its address, and the lines of the requests it has seen. `answer`
@@ -121,7 +187,12 @@ pub(crate) fn recorded(log: &Path, events: &[&str]) -> Vec<serde_json::Value> {
             .iter()
             .filter_map(|line| serde_json::from_str(line).ok())
             .collect();
-        let named = |name: &str| lines.iter().any(|l| l["hook_event_name"] == name);
+        // Copilot's lines name the event in `studio_event`, the other agents' in `hook_event_name`.
+        let named = |name: &str| {
+            lines
+                .iter()
+                .any(|l| l["hook_event_name"] == name || l["studio_event"] == name)
+        };
         if events.iter().all(|name| named(name)) || Instant::now() > until {
             return lines;
         }

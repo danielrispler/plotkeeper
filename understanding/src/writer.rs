@@ -59,10 +59,12 @@ impl WriterKind {
     }
 
     /// Why this writer cannot run on native Windows. Claude Code can run when its native executable is found, Codex
-    /// because its read-only mode stops every write there (`server/tests/e2e_codex.rs`), and an API-key writer runs no program.
+    /// because its read-only mode stops every write there (`server/tests/e2e_codex.rs`), Copilot because its allow-list
+    /// naming no tool leaves it none to write with there (`server/tests/e2e_copilot.rs`, and the VM trial, #1240), and an API-key writer runs no
+    /// program.
     pub fn windows_refusal(self) -> Option<&'static str> {
         match self {
-            Self::Claude | Self::Codex | Self::Anthropic | Self::OpenAI => None,
+            Self::Claude | Self::Codex | Self::Copilot | Self::Anthropic | Self::OpenAI => None,
             _ => Some(CLI_UNAVAILABLE_ON_WINDOWS),
         }
     }
@@ -505,8 +507,11 @@ pub fn build_command(
             if let Some(model) = &request.model {
                 command.arg(format!("--model={}", kind.model(model)));
             }
-            command.arg("-p").arg(lead(request));
-            String::new()
+            // Without `-p`, Copilot reads the prompt from standard input, as `prompt_last` gives it on Windows.
+            if cfg!(not(windows)) {
+                command.arg("-p");
+            }
+            prompt_last(&mut command, lead(request))
         }
         WriterKind::Cursor => {
             // No flag turns Cursor's tools off: its lockout is ask mode, read-only, in the empty folder, trusted so that
@@ -515,8 +520,7 @@ pub fn build_command(
             if let Some(model) = &request.model {
                 command.args(["--model", kind.model(model)]);
             }
-            command.arg(lead(request));
-            String::new()
+            prompt_last(&mut command, lead(request))
         }
         WriterKind::Anthropic | WriterKind::OpenAI => {
             unreachable!("an HTTP writer runs no program")
@@ -524,6 +528,17 @@ pub fn build_command(
     };
     command.env("PLOTKEEPER_INTERNAL", "1").current_dir(folder);
     (command, stdin.replace('\0', ""))
+}
+
+/// `prompt` as `command`'s last argument, or on Windows the standard input it gives back, which a writer reads when no
+/// prompt argument comes. There the program is often a batch file (Cursor's `agent.cmd`, npm's `copilot.cmd`), and std
+/// starts none whose argument holds a newline, which `lead`'s prompt always does.
+fn prompt_last(command: &mut Command, prompt: String) -> String {
+    if cfg!(windows) {
+        return prompt;
+    }
+    command.arg(prompt);
+    String::new()
 }
 
 /// The prompt as one text, for a writer with no system prompt flag: the system prompt leads it, and NUL bytes, which no

@@ -56,7 +56,7 @@
     },
     {
       "id": "install", "name": "Install", "caption": "Wires the agents to the hook",
-      "purpose": "`plotkeeper install` and `uninstall`: copies the hook into the data folder and wires supported agents to that copy (Claude Code, Codex and Cursor on native Windows), through the agent's own command where it has one.",
+      "purpose": "`plotkeeper install` and `uninstall`: copies the hook into the data folder and wires supported agents to that copy (Claude Code, Codex, Cursor, Copilot and OpenCode on native Windows), through the agent's own command where it has one.",
       "holds": [
         { "name": "Agent wiring", "text": "Renders each agent's hooks with the binary path, in exec form or PowerShell's call form on Windows, and removes them on uninstall.", "paths": ["server/src/install.rs"] },
         { "name": "Hook copies", "text": "Agents run hooks from stable paths in `bin/`. On Windows, a running copy moves aside during an upgrade or uninstall.", "paths": ["server/src/hook_copies.rs"] },

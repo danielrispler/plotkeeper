@@ -117,8 +117,6 @@ esac"#,
 
     /// Puts a fake `copilot` on the PATH, which logs its arguments and writes nothing, as plotkeeper may not look at
     /// what the real one writes (#361).
-    // Unix only: Windows does not wire copilot.
-    #[cfg(unix)]
     fn with_copilot(self) -> Machine {
         fake(&self.tools, "copilot", &recording());
         self
@@ -135,8 +133,6 @@ esac"#,
 
     /// Puts a fake `opencode` on the PATH, which logs any call: install writes OpenCode's plugin file itself, so it
     /// calls none (#370).
-    // Unix only: Windows does not wire opencode.
-    #[cfg(unix)]
     fn with_opencode(self) -> Machine {
         fake(&self.tools, "opencode", &recording());
         self
@@ -524,18 +520,14 @@ fn install_then_uninstall_leaves_every_file_byte_identical() {
         for (claude, agy) in [(true, true), (false, false)] {
             let machine = Machine::new(claude, agy && cfg!(unix));
             let machine = if claude {
-                machine.with_codex()
+                machine.with_codex().with_opencode()
             } else {
                 machine
             };
             // Unix only: exercise the other agents' round trip where install wires them.
             #[cfg(unix)]
             let machine = if claude {
-                machine
-                    .with_copilot()
-                    .with_qwen()
-                    .with_opencode()
-                    .with_cline()
+                machine.with_copilot().with_qwen().with_cline()
             } else {
                 machine
             };
@@ -1019,7 +1011,7 @@ fn cursor_not_found_is_skipped_with_one_line() {
 /// Copilot goes through its own plugin channel (#361; #320, "Install obeys the credentials rule"): install renders
 /// `plugin-copilot/` into the data folder and runs `copilot plugin install` on it, uninstall runs `copilot plugin
 /// uninstall`, and neither opens a file of Copilot's: each one that can hold its login or settings is a FIFO here.
-// Unix only: Windows does not wire Copilot, and the probes are FIFOs.
+// Unix only: the probes are FIFOs.
 #[cfg(unix)]
 #[test]
 fn copilot_goes_through_copilot_plugin_and_never_opens_its_files() {
@@ -1124,14 +1116,16 @@ fn a_second_qwen_install_whose_uninstall_fails_keeps_the_extension_recorded() {
     assert!(machine.data().join("bin/plotkeeper-hook").exists());
 }
 
-// Unix only: Windows does not wire Copilot.
-#[cfg(unix)]
 #[test]
 fn a_second_copilot_install_replaces_its_plugin() {
     let machine = Machine::new(false, false).with_copilot();
     machine.run("install");
     machine.run("install");
-    let plugin = machine.data().join("plugins/copilot/plotkeeper");
+    let plugin = machine
+        .data()
+        .join("plugins")
+        .join("copilot")
+        .join("plotkeeper");
     let install = format!("plugin install {}", plugin.display());
     assert_eq!(
         machine.calls("copilot"),
@@ -1317,7 +1311,7 @@ fn a_cline_plugin_already_gone_is_uninstalled() {
 /// install writes plotkeeper's there itself and uninstall removes it, with the folders install made for it (#370).
 /// OpenCode's config and login files, which can hold API keys, are FIFOs here: opening one would hang the test.
 // @law: install-never-opens-opencode-config
-// Unix only: Windows does not wire OpenCode, and the probes are FIFOs.
+// Unix only: the probes are FIFOs.
 #[cfg(unix)]
 #[test]
 fn opencode_gets_its_plugin_file_and_its_other_files_are_never_opened() {
@@ -1357,8 +1351,6 @@ fn opencode_gets_its_plugin_file_and_its_other_files_are_never_opened() {
 
 /// On a home with no `~/.config`, uninstall removes the folders install made for OpenCode's plugin, which a list of
 /// files cannot show (#370).
-// Unix only: Windows does not wire OpenCode.
-#[cfg(unix)]
 #[test]
 fn opencode_install_then_uninstall_leaves_no_folder_it_made() {
     let machine = Machine::new(false, false).with_opencode();
@@ -1382,8 +1374,6 @@ fn opencode_install_then_uninstall_leaves_no_folder_it_made() {
 
 /// A `plotkeeper.js` of the user's own in OpenCode's plugins folder is backed up at install and put back at uninstall,
 /// and one the user wrote over plotkeeper's after install is left as it is (#370).
-// Unix only: Windows does not wire OpenCode.
-#[cfg(unix)]
 #[test]
 fn opencode_keeps_a_plotkeeper_js_that_is_not_plotkeepers() {
     let machine = Machine::new(false, false).with_opencode();
@@ -2079,10 +2069,10 @@ const RETRUST: &str = "run `/hooks` in Codex";
 
 #[test]
 fn a_start_rewires_only_the_wired_harnesses_whose_rendered_entries_changed() {
-    let machine = Machine::new(true, false).with_codex().with_cursor();
-    // Unix only: Windows does not wire Copilot.
-    #[cfg(unix)]
-    let machine = machine.with_copilot();
+    let machine = Machine::new(true, false)
+        .with_codex()
+        .with_cursor()
+        .with_copilot();
     machine.write(".codex/hooks.json", CODEX_OWN);
     machine.write(".cursor/hooks.json", CURSOR_OWN);
     machine.start(&["y"]);
@@ -2095,17 +2085,13 @@ fn a_start_rewires_only_the_wired_harnesses_whose_rendered_entries_changed() {
     set_fingerprint(&machine, "codex", Some("older"));
     set_fingerprint(&machine, "cursor", Some("older"));
     // Copilot's plugin, as a build before its `notification` entry (#862) rendered it.
-    #[cfg(unix)]
     set_fingerprint(&machine, "copilot", Some("older"));
-    #[cfg(unix)]
     let copilot_calls = machine.calls("copilot").len();
 
     let text = machine.start(&[]);
 
     assert!(!text.contains(ASK), "{text}");
-    #[cfg(unix)]
     assert!(text.contains("plotkeeper: rewired Copilot"), "{text}");
-    #[cfg(unix)]
     assert!(machine.calls("copilot").len() > copilot_calls);
     assert!(text.contains("plotkeeper: rewired Codex"), "{text}");
     assert!(text.contains("plotkeeper: rewired Cursor"), "{text}");
@@ -2124,14 +2110,17 @@ fn a_start_rewires_only_the_wired_harnesses_whose_rendered_entries_changed() {
 #[cfg(unix)]
 const TOOLS: [&str; 5] = ["claude", "agy", "codex", "copilot", "qwen"];
 #[cfg(windows)]
-const TOOLS: [&str; 2] = ["claude", "codex"];
+const TOOLS: [&str; 3] = ["claude", "codex", "copilot"];
 
 #[test]
 fn a_start_with_nothing_changed_runs_no_harness_cli() {
-    let machine = Machine::new(true, cfg!(unix)).with_codex().with_cursor();
-    // Unix only: Windows does not wire Copilot or Qwen Code.
+    let machine = Machine::new(true, cfg!(unix))
+        .with_codex()
+        .with_cursor()
+        .with_copilot();
+    // Unix only: Windows does not wire Qwen Code.
     #[cfg(unix)]
-    let machine = machine.with_copilot().with_qwen();
+    let machine = machine.with_qwen();
     machine.start(&["y"]);
     let calls: Vec<_> = TOOLS.iter().map(|t| machine.calls(t)).collect();
     assert!(!calls[0].is_empty(), "the first start wired Claude Code");

@@ -387,7 +387,7 @@ fn native_windows_lists_claude_exe_and_codex_and_explains_refusals() {
             ),
             (Agy, false, Some("not on native Windows yet")),
             (Codex, true, None),
-            (Copilot, false, Some("not on native Windows yet")),
+            (Copilot, true, None),
             (Cursor, false, Some("not on native Windows yet")),
             // No key is set, and the other has its base URL.
             (Anthropic, false, None),
@@ -403,16 +403,23 @@ fn native_windows_lists_claude_exe_and_codex_and_explains_refusals() {
     }
 }
 
-/// The way a start on native Windows with no `claude.exe` goes: Codex is found on the PATH, and its Test passes and saves
-/// the choice, while every writer not ported yet still says so.
+/// The way a start on native Windows with no `claude.exe` goes: Codex and Copilot are found on the PATH, and their Tests
+/// pass and save the choice, while every writer not ported yet still says so.
 // Windows only: elsewhere a login shell finds the programs, and no writer is refused.
 #[cfg(windows)]
 #[test]
-fn with_no_claude_exe_codexs_test_passes_and_saves_the_choice() {
+fn with_no_claude_exe_codexs_and_copilots_tests_pass_and_save_the_choice() {
     isolated_home::set();
     let dir = tempfile::tempdir().unwrap();
     let reply = r#"{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}"#;
-    for name in ["codex", "agy", "copilot", "agent"] {
+    let cursor = r#"{"type":"result","is_error":false,"result":"ok"}"#;
+    let copilot = r#"{"type":"assistant.message","data":{"content":"ok"}}"#;
+    for (name, reply) in [
+        ("codex", reply),
+        ("agy", reply),
+        ("copilot", copilot),
+        ("agent", cursor),
+    ] {
         let behaviour = Behaviour {
             stdout: reply.into(),
             ..Default::default()
@@ -423,21 +430,24 @@ fn with_no_claude_exe_codexs_test_passes_and_saves_the_choice() {
     unsafe { std::env::set_var("PATH", dir.path()) };
     let log = dir.path().join("events.jsonl");
     let (app, _) = app_with(&log, Arc::new(ClaudeWriter::beside(&log).unwrap()));
+    let settings = studio_server::settings::paths().unwrap()[0].clone();
+    // Each Test is of the settings the page last read, as the page's are.
     let test = |writer: &str| {
-        let args =
-            json!({ "writer": writer, "model": "gpt-6-luna", "effort": "low", "expected": null });
+        let expected = fs::read_to_string(&settings).ok();
+        let args = json!({ "writer": writer, "model": "gpt-6-luna", "effort": "low", "expected": expected });
         studio_server::api::call(&app, &NoPage, "test_writer", args).unwrap()
     };
 
-    let lines = ["agy", "copilot", "cursor"].map(|writer| test(writer)["line"].clone());
-    assert_eq!(lines, ["not on native Windows yet"; 3]);
-    let passed = test("codex");
-    assert_eq!(passed["outcome"], "passed", "{passed}");
-    let settings = studio_server::settings::paths().unwrap()[0].clone();
-    let saved: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(settings).unwrap()).unwrap();
-    assert_eq!(
-        saved["summaries"],
-        json!({ "writer": "codex", "model": "gpt-6-luna", "effort": "low" })
-    );
+    let lines = ["agy", "cursor"].map(|writer| test(writer)["line"].clone());
+    assert_eq!(lines, ["not on native Windows yet"; 2]);
+    for writer in ["copilot", "codex"] {
+        let passed = test(writer);
+        assert_eq!(passed["outcome"], "passed", "{passed}");
+        let saved: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&settings).unwrap()).unwrap();
+        assert_eq!(
+            saved["summaries"],
+            json!({ "writer": writer, "model": "gpt-6-luna", "effort": "low" })
+        );
+    }
 }
