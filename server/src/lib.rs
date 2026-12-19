@@ -65,6 +65,7 @@ mod read_loop;
 mod records;
 pub mod ruled_out;
 pub mod run_cost;
+pub mod run_fingerprint;
 pub mod runner;
 pub mod session_view;
 pub mod settings;
@@ -338,14 +339,8 @@ impl App {
             move |project: &str| told.emit("map-landed", project.into())
         };
         worlds.on_change(map_landed());
-        let reviews = map_review::MapReviews::new(
-            map_review::Config {
-                store: data.join("map-reviews"),
-                gh: None,
-                ratify: data.join(ratify::FILE),
-            },
-            &runner,
-        );
+        let drafts = map_draft::MapDrafts::new(map_draft::Config::in_data(data), &runner);
+        let reviews = drafts.law_drafts.reviews.clone();
         reviews.on_change(map_landed());
         let told = events.clone();
         // A run that ends may be a micro-world's, which is checked then, or a map text review's, whose answer is read then.
@@ -360,7 +355,6 @@ impl App {
                 reviews.runs_changed(project);
             }
         });
-        let drafts = map_draft::MapDrafts::new(map_draft::Config::in_data(data), &runner);
         drafts.on_change(map_landed());
         let law_drafts = drafts.law_drafts.clone();
         law_drafts.changed.set(map_landed());

@@ -1629,6 +1629,7 @@ fn law_draft() -> studio_server::law_draft::View {
 
 fn map_scan(run_unavailable: Option<&'static str>) -> studio_server::map_scan::MapScan {
     studio_server::map_scan::MapScan {
+        fallback: false,
         map: r#"{"version":2,"parts":[],"links":[]}"#.into(),
         files: BTreeMap::from([("app".into(), 2)]),
         read_languages: vec!["TypeScript".into()],

@@ -557,6 +557,17 @@ fn the_items_are_the_map_text_the_pr_changed_and_the_unchanged_text_of_the_parts
     }
 }
 
+fn check_law_rules(prompt: &str) {
+    for rule in [
+        "failure or race path",
+        "normal use",
+        "security, data loss or consistency",
+        "however rare",
+    ] {
+        assert!(prompt.contains(rule), "{rule}");
+    }
+}
+
 #[test]
 fn a_brief_stored_for_daniels_own_pr_reviews_the_heads_files_reading_only_and_keeps_each_verdict() {
     let bench = bench();
@@ -609,6 +620,7 @@ fn a_brief_stored_for_daniels_own_pr_reviews_the_heads_files_reading_only_and_ke
     // The prompt names each item by kind and id, the changed ones and the still-true ones under their own headings, and holds
     // none of the map's words.
     let prompt = commands[0]["prompt"].as_str().unwrap();
+    check_law_rules(prompt);
     let (changed, still_true) = prompt
         .split_once(STILL_TRUE_HEADING)
         .unwrap_or_else(|| panic!("no still-true heading in {prompt}"));

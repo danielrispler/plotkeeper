@@ -13,8 +13,43 @@ pub struct DraftLaw {
     pub files: Vec<String>,
 }
 
-/// The trial's writer prompt for these parts and the import links that start at them.
+pub(crate) const EXCEPTIONS: &str = "
+For law items:
+- A law whose only exception is on a failure or race path is right as written.
+- A law with an exception in normal use must name it.
+- A law with any exception touching security, data loss or consistency must name it, however rare.
+";
+
+/// The reading fallback for groups that exceed the facts budget.
+pub(crate) fn reading_prompt(map: &Value, parts: &[String]) -> String {
+    brief(map, parts, false)
+}
+
+/// The writer prompt for these parts and the import links that start at them.
 pub fn writer_prompt(map: &Value, parts: &[String]) -> String {
+    let accepted: std::collections::BTreeMap<_, _> = entries(map, "parts")
+        .filter_map(|p| {
+            let id = p["id"].as_str()?;
+            parts
+                .iter()
+                .any(|part| part == id)
+                .then_some((id, [&p["name"], &p["purpose"]]))
+        })
+        .collect();
+    format!(
+        "{}\nIn `files`, give each file as `path:start-end`, the lines that hold the rule. Leave out `files_opened`.\n{}\nYour parts' names and purposes, as accepted (data): {}\n",
+        brief(map, parts, true),
+        crate::map_draft::FACTS_WRITER,
+        serde_json::json!(accepted)
+    )
+}
+
+fn brief(map: &Value, parts: &[String], facts: bool) -> String {
+    let (citation, opened) = if facts {
+        ("path/to/file:1-10", "")
+    } else {
+        ("path/to/file", ",\n  \"files_opened\": 0")
+    };
     let named = |id: &str| format!("`{id}`");
     let links = entries(map, "links")
         .filter(|link| {
@@ -72,6 +107,8 @@ Your import links (ids): {links}{existing}
 - **Where it rests.** Each cited file is a tracked path that your target part owns (for a link, that either end owns), as the map's `paths` say.
 - **One sentence.** A law is one sentence of at most 140 characters, in plain words.
 
+For every link in your list, write a law about what the importing part relies on in the other, or give a one-line reason in `skipped_links` keyed by link id why the code gives none. A sentence that only says one part imports, calls or depends on another is not a law.
+{EXCEPTIONS}
 ## Answer
 
 Reply with this JSON only, nothing before or after it:
@@ -79,10 +116,10 @@ Reply with this JSON only, nothing before or after it:
 ```json
 {{
   "laws": [
-    {{ "target": "part:<id>", "sentence": "...", "files": ["path/to/file"] }},
-    {{ "target": "link:<id>", "sentence": "...", "files": ["path/to/file"] }}
+    {{ "target": "part:<id>", "sentence": "...", "files": ["{citation}"] }},
+    {{ "target": "link:<id>", "sentence": "...", "files": ["{citation}"] }}
   ],
-  "files_opened": 0
+  "skipped_links": {{}}{opened}
 }}
 ```
 "#
@@ -101,8 +138,22 @@ pub fn check_answer(
     let owned = owned_files(map, tracked)?;
     let mut kept = Vec::new();
     for entry in entries {
-        if let Ok(law) = DraftLaw::deserialize(entry)
-            && valid_law(map, &owned, &kept, &law)
+        let Ok(mut law) = DraftLaw::deserialize(entry) else {
+            continue;
+        };
+        for file in &mut law.files {
+            // Old reading answers give bare paths. Preserve even a tracked path ending in a range.
+            if !tracked.contains(file)
+                && let Some((path, range)) = file.rsplit_once(':')
+                && let Some((start, end)) = range.split_once('-')
+                && let (Ok(start), Ok(end)) = (start.parse::<u32>(), end.parse::<u32>())
+                && start > 0
+                && start <= end
+            {
+                file.truncate(path.len());
+            }
+        }
+        if valid_law(map, &owned, &kept, &law)
             && kept
                 .iter()
                 .filter(|other| other.target == law.target)
@@ -294,6 +345,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one table of writer answers and citation forms"
+    )]
     fn checks_writer_answers() {
         let map = json!({
             "version": 2,
@@ -322,6 +377,24 @@ mod tests {
             "Readers use the shared type.",
             &["src/read.rs", "src/store.rs"],
         );
+        for (file, kept) in [
+            ("src/read.rs:2-14", true),
+            ("src/read.rs:x-10", false),
+            ("src/store.rs:1-2", false),
+            ("src/read.rs:3-2", false),
+        ] {
+            let answer = json!({"laws":[law("part:reader","Locks.", &[file])]}).to_string();
+            let expected = if kept {
+                (vec![part("Locks.")], 0)
+            } else {
+                (vec![], 1)
+            };
+            assert_eq!(
+                check_answer(&map, &tracked, &answer),
+                Some(expected),
+                "{file}"
+            );
+        }
         let long = "é".repeat(141);
         let limit = "é".repeat(140);
         let broken = ["A\nb.", "A\u{2028}b.", "A\tb."].map(part);

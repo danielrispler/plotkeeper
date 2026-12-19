@@ -75,6 +75,8 @@ pub struct Record {
     pub units: Option<u32>,
     /// Whether Update map submitted the run (a First map kind's).
     pub update: bool,
+    /// False for group facts, true for reading fallback, absent on older or ungrouped runs.
+    pub fallback: Option<bool>,
     /// The key of the view that keeps the run's answer: for First map, the draft's id, which every run of the draft keeps.
     pub subject: Option<String>,
     /// In dollars; none when the run reported no cost.
@@ -227,18 +229,32 @@ pub fn estimate(
 }
 
 /// Draft the map pays for both the map and its whole-map Law draft.
-pub(crate) fn map_and_laws(
+pub fn map_and_laws(
     records: &[Record],
     parts: u32,
     plan: PlanKind,
     model: Option<&str>,
 ) -> Estimate {
-    let map = per_unit(records, Kind::FirstMap, Family::assumed(records, model));
-    let laws = per_unit(
-        records,
-        Kind::LawDraft,
-        Family::assumed(records, model.or_else(|| Kind::LawDraft.default_model())),
-    );
+    let map_family = Family::assumed(records, model);
+    let law_family = Family::assumed(records, model.or_else(|| Kind::LawDraft.default_model()));
+    let (map, laws) = if map_family == Family::Opus && law_family == Family::Opus {
+        // Only group facts runs can replace #1243's warm measurements. Filter before
+        // summing each draft so a fallback group contributes neither cost nor parts.
+        let mut facts = of_family(records, Family::Opus);
+        facts.retain(|r| r.fallback == Some(false));
+        let (Some(map), Some(laws)) = (
+            measured(&facts, Kind::FirstMap),
+            measured(&facts, Kind::LawDraft),
+        ) else {
+            return times((0.37 / 5.0, 3.54 / 15.0), f64::from(parts), plan);
+        };
+        (map, laws)
+    } else {
+        (
+            per_unit(records, Kind::FirstMap, map_family),
+            per_unit(records, Kind::LawDraft, law_family),
+        )
+    };
     times((map.0 + laws.0, map.1 + laws.1), f64::from(parts), plan)
 }
 
@@ -292,10 +308,13 @@ pub fn update_estimate(
 /// First map and Law draft count whole drafts per part, and other kinds count runs. Only runs of `family` count: a run that names
 /// no model counts for none.
 fn per_unit(records: &[Record], kind: Kind, family: Family) -> (f64, f64) {
-    let records = of_family(records, family);
+    measured(&of_family(records, family), kind).unwrap_or_else(|| trial_range(kind, family))
+}
+
+fn measured(records: &[&Record], kind: Kind) -> Option<(f64, f64)> {
     // (when, dollars per unit) of each run, or for First map of each draft.
     let per_unit = recent(if matches!(kind, Kind::FirstMap | Kind::LawDraft) {
-        drafts(&records, kind, false)
+        drafts(records, kind, false)
     } else {
         records
             .iter()
@@ -303,10 +322,7 @@ fn per_unit(records: &[Record], kind: Kind, family: Family) -> (f64, f64) {
             .filter_map(|r| Some((r.at_ms, r.cost?)))
             .collect()
     });
-    if per_unit.len() < MIN_RECORDS {
-        return trial_range(kind, family);
-    }
-    (quantile(&per_unit, 1), quantile(&per_unit, 3))
+    (per_unit.len() >= MIN_RECORDS).then(|| (quantile(&per_unit, 1), quantile(&per_unit, 3)))
 }
 
 /// The records of `family`'s runs.

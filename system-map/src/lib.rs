@@ -10,6 +10,7 @@ pub mod cli;
 mod commit;
 mod edges;
 mod extract;
+pub mod facts;
 mod imports;
 mod laws;
 mod loosen;
@@ -408,7 +409,6 @@ fn check_with(
     left_out: &BTreeSet<String>,
 ) -> Report {
     let texts = commit.map(|(texts, _)| texts);
-    let mut report = Report::default();
     let loaded = match (map_text, texts) {
         (Some(text), _) => parse(text),
         (None, Some(texts)) => texts
@@ -417,37 +417,50 @@ fn check_with(
             .and_then(|text| parse(text)),
         (None, None) => load(root),
     };
-    let map = match loaded {
-        Ok(map) => map,
-        Err(problem) => {
-            report.problems.push(problem);
-            return report;
-        }
+    match loaded {
+        Ok(map) => check_map(root, files, commit, &map, left_out),
+        Err(problem) => Report {
+            problems: vec![problem],
+            ..Report::default()
+        },
+    }
+}
+
+fn check_map(
+    root: &Path,
+    files: Result<Vec<String>, String>,
+    commit: Option<(&BTreeMap<String, String>, bool)>,
+    map: &Map,
+    left_out: &BTreeSet<String>,
+) -> Report {
+    let texts = commit.map(|(texts, _)| texts);
+    let mut report = Report {
+        links: map.links.clone(),
+        ..Report::default()
     };
-    report.links = map.links.clone();
-    report.problems.extend(check_ids_and_references(&map));
+    report.problems.extend(check_ids_and_references(map));
     // A part's purpose and held items, their caps and the zones are `check`'s alone: `touched` and `imports` still answer a
     // map over a cap or with an old free-text zone.
-    report.problems.extend(parts::check(&map));
-    report.problems.extend(parts::check_zones(&map));
+    report.problems.extend(parts::check(map));
+    report.problems.extend(parts::check_zones(map));
     let actors: HashSet<&str> = map.actors.iter().map(|a| a.id.as_str()).collect();
     report
         .problems
         .extend(edges::check_link_fields(&map.links, &actors));
     match files {
         Ok(files) => {
-            let (parts, ignored, problems) = ownership(&map, &files, left_out);
+            let (parts, ignored, problems) = ownership(map, &files, left_out);
             report.problems.extend(problems);
-            report.problems.extend(parts::check_paths(&map, &parts));
+            report.problems.extend(parts::check_paths(map, &parts));
             let read = |file: &str| match texts {
                 Some(texts) => texts.get(file).cloned(),
                 None => read_tracked(root, file),
             };
-            let (laws, problems) = laws::check(&read, &map, &files);
+            let (laws, problems) = laws::check(&read, map, &files);
             report.laws = laws;
             report.problems.extend(problems);
             let names = map.extractors.as_deref().unwrap_or_default();
-            let repo = repo(root, &map, &files, left_out);
+            let repo = repo(root, map, &files, left_out);
             let repo = match commit {
                 Some((texts, trusted)) => repo.at_commit(texts, trusted),
                 None => repo,

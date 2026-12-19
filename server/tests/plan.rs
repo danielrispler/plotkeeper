@@ -1,5 +1,7 @@
 //! Plan detection (spec #1056, "The plan"; ticket #1061): `/usage`'s stream read, and when detection reads and what it writes.
 
+mod isolated_home;
+
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -77,6 +79,7 @@ struct Bench {
 }
 
 fn bench(settings: &str, stream: &str, between_pairs: Duration) -> Bench {
+    isolated_home::set();
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("settings.json"), settings).unwrap();
     let claude = fake::fake(dir.path(), "claude", &said(stream));

@@ -357,8 +357,9 @@ export function languagesLine(read: string[], unread: string[]): string | null {
   return [`${listed(read)}: links computed`, ...(unread.length ? [`${listed(unread)}: no reader yet`] : [])].join(". ");
 }
 
-/** Draft the map's time hint, scaled from the scan's part count: the trial drafted 15 parts in about 3.6 minutes (#753), so about 15 s a part, plus 15 s for its laws (7–21 s in docs/studio/research/law-draft.md). */
-export function draftTime(parts: number): string {
+/** Groups run together. Only the reading fallback still scales with part count (#1243). */
+export function draftTime(parts: number, fallback = false): string {
+  if (!fallback) return "About a minute for the map and another minute for laws after Accept";
   const minutes = Math.max(1, Math.ceil(parts / 2));
   return `About ${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
 }
