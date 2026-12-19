@@ -56,9 +56,9 @@
     },
     {
       "id": "install", "name": "Install", "caption": "Wires the agents to the hook",
-      "purpose": "`plotkeeper install` and `uninstall`: copies the hook into the data folder and wires supported agents to that copy (Claude Code, Codex, Cursor, Copilot, Qwen Code and OpenCode on native Windows), through the agent's own command where it has one.",
+      "purpose": "`plotkeeper install` and `uninstall`: copies the hook into the data folder and wires supported agents to that copy, through the agent's own command where it has one; docs/studio/plugin.md lists those on native Windows.",
       "holds": [
-        { "name": "Agent wiring", "text": "Renders each agent's hooks with the binary path, in exec form, PowerShell's call form or Qwen Code's `args` form on Windows, and removes them on uninstall.", "paths": ["server/src/install.rs"] },
+        { "name": "Agent wiring", "text": "Renders each agent's hooks with the binary path, in the form its shell needs on Windows.", "paths": ["server/src/install.rs"] },
         { "name": "Hook copies", "text": "Agents run hooks from stable paths in `bin/`. On Windows, a running copy moves aside during an upgrade or uninstall.", "paths": ["server/src/hook_copies.rs"] },
         { "name": "Windows hook check", "text": "Install and startup check both installed copies. Install prints each result, a start only the problems; the page shows a refusal.", "paths": ["server/src/hook_check.rs"] }
       ],
