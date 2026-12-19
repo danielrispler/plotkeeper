@@ -23,7 +23,7 @@ mod e2e_session;
 mod isolated_home;
 
 use e2e_session::{
-    chat_answer, install, is_chat, on_path, one_turn, recorded, run_agent, stand_in,
+    chat_answer, install, is_chat, on_path, one_agent_pid, one_turn, recorded, run_agent, stand_in,
     without_verbatim_prefix,
 };
 
@@ -94,7 +94,7 @@ fn a_real_qwen_session_is_recorded_with_its_prompt_file_project_and_process() {
     .env("OPENAI_MODEL", "m")
     .env("PLOTKEEPER_HOOK_TREES_BUDGET_MS", "30000")
     .stdin(Stdio::null());
-    let (_, status, said) = run_agent(&mut run);
+    let (started, status, said) = run_agent(&mut run);
     let events = [
         "SessionStart",
         "UserPromptSubmit",
@@ -123,6 +123,7 @@ fn a_real_qwen_session_is_recorded_with_its_prompt_file_project_and_process() {
         let line = line.unwrap_or_else(|| panic!("no {name} in the log: {out}"));
         assert_eq!(line["studio_agent"], "qwen", "{name}");
     }
+    one_agent_pid(&recorded, "qwen", started, &out);
 
     let session = one_turn(&log, &repo, FILE);
     let prompts: Vec<_> = session.prompts.iter().map(|p| p.text.as_str()).collect();

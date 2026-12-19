@@ -1700,7 +1700,8 @@ fn first_tree(root: &str, began: Option<u64>) -> Option<(String, serde_json::Val
 }
 
 /// The agent's process for the hook that runs now (#330): `wrapper`, the pid a wrapper script passed in
-/// `PLOTKEEPER_AGENT_PID` (agy's, which runs the hook from a backgrounded subshell), else the hook's
+/// `PLOTKEEPER_AGENT_PID` (agy's, which runs the hook from a backgrounded subshell; `0` from the hook's own copy on
+/// Windows when it found none), else the hook's
 /// first non-shell ancestor, looking past up to three shells that the agent started the hook through.
 /// `inspect` gives a process's command and parent pid. `None` when no agent can be told, as for a hook
 /// reparented to init, or for a process that outlives its sessions: one inside an IDE app's bundle
@@ -1713,7 +1714,12 @@ pub fn agent_pid(
     inspect: impl Fn(u32) -> Option<(String, u32)>,
 ) -> Option<u32> {
     let real = |pid: u32| (pid > 1).then_some(pid);
-    if let Some(pid) = wrapper.and_then(|w| w.trim().parse().ok()).and_then(real) {
+    let wrapper = wrapper.map(str::trim);
+    // agy's Windows copy, whose first hook found no agent: its own parent is that hook, gone by then.
+    if wrapper == Some("0") {
+        return None;
+    }
+    if let Some(pid) = wrapper.and_then(|w| w.parse().ok()).and_then(real) {
         return Some(pid);
     }
     let mut pid = real(parent)?;

@@ -54,7 +54,9 @@ fn the_wrapper_pid_wins_and_a_bad_one_is_ignored() {
     let t = || table(&[(501, "/bin/sh", 500)]);
     assert_eq!(agent_pid(Some("777"), 501, t()), Some(777));
     assert_eq!(agent_pid(Some("nope"), 501, t()), Some(500));
-    assert_eq!(agent_pid(Some("0"), 501, t()), Some(500));
+    // `0` is agy's Windows copy saying its first hook found no agent: it has no pid and walks from nothing, since its
+    // own parent is that hook, gone by then.
+    assert_eq!(agent_pid(Some("0"), 501, t()), None);
 }
 
 #[test]

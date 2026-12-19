@@ -1255,7 +1255,13 @@ fn opencode_ours(file: &Path, bin: &Path) -> bool {
 
 /// `plugin-opencode/plotkeeper.js` for the binaries in `bin`; on Windows it names `plotkeeper-hook.exe`.
 fn opencode_js(bin: &Path, windows: bool) -> Result<String, String> {
-    let text = render(OPENCODE_PLUGIN_JS, bin)?;
+    plugin_js(OPENCODE_PLUGIN_JS, bin, windows)
+}
+
+/// A plugin's JavaScript, whose `HOOK` ends in `/plotkeeper-hook";`, for the binaries in `bin`; on Windows it names
+/// `plotkeeper-hook.exe`.
+fn plugin_js(js: &str, bin: &Path, windows: bool) -> Result<String, String> {
+    let text = render(js, bin)?;
     Ok(if windows {
         text.replace("/plotkeeper-hook\";", "/plotkeeper-hook.exe\";")
     } else {
@@ -1387,15 +1393,12 @@ fn install_qwen(
 /// Cline's plugin for the binaries in `bin`: each file by its path in its folder. On Windows the plugin names
 /// `plotkeeper-hook.exe`.
 fn cline_files(bin: &Path, windows: bool) -> Result<Vec<(String, String)>, String> {
-    let js = render(CLINE_PLUGIN_JS, bin)?;
-    let js = if windows {
-        js.replace("/plotkeeper-hook\";", "/plotkeeper-hook.exe\";")
-    } else {
-        js
-    };
     Ok(vec![
         ("package.json".into(), CLINE_PACKAGE_JSON.to_owned()),
-        ("plotkeeper.js".into(), js),
+        (
+            "plotkeeper.js".into(),
+            plugin_js(CLINE_PLUGIN_JS, bin, windows)?,
+        ),
     ])
 }
 
