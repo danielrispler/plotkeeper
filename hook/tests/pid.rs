@@ -12,6 +12,11 @@ fn table(rows: &'static [(u32, &'static str, u32)]) -> impl Fn(u32) -> Option<(S
     }
 }
 
+/// No process's command line is known.
+fn no_line(_: u32) -> Option<String> {
+    None
+}
+
 #[test]
 fn the_hook_finds_the_agent_past_up_to_three_shells() {
     const CLAUDE: &str = r"C:\Users\me\.local\bin\claude.exe";
@@ -45,27 +50,34 @@ fn the_hook_finds_the_agent_past_up_to_three_shells() {
             let command = chain.get((pid - 500u32) as usize)?;
             Some(((*command).to_owned(), pid + 1))
         };
-        assert_eq!(agent_pid(None, 500, inspect), expected, "{chain:?}");
+        assert_eq!(
+            agent_pid(None, 500, inspect, no_line),
+            expected,
+            "{chain:?}"
+        );
     }
 }
 
 #[test]
 fn the_wrapper_pid_wins_and_a_bad_one_is_ignored() {
     let t = || table(&[(501, "/bin/sh", 500)]);
-    assert_eq!(agent_pid(Some("777"), 501, t()), Some(777));
-    assert_eq!(agent_pid(Some("nope"), 501, t()), Some(500));
+    assert_eq!(agent_pid(Some("777"), 501, t(), no_line), Some(777));
+    assert_eq!(agent_pid(Some("nope"), 501, t(), no_line), Some(500));
     // `0` is agy's Windows copy saying its first hook found no agent: it has no pid and walks from nothing, since its
     // own parent is that hook, gone by then.
-    assert_eq!(agent_pid(Some("0"), 501, t()), None);
+    assert_eq!(agent_pid(Some("0"), 501, t(), no_line), None);
 }
 
 #[test]
 fn no_pid_when_the_hook_has_no_real_parent() {
     // Reparented to init: its agent is gone, and init is never an agent.
-    assert_eq!(agent_pid(None, 1, table(&[])), None);
-    assert_eq!(agent_pid(None, 0, table(&[])), None);
+    assert_eq!(agent_pid(None, 1, table(&[]), no_line), None);
+    assert_eq!(agent_pid(None, 0, table(&[]), no_line), None);
     // A shell that is a child of init has no agent above it.
-    assert_eq!(agent_pid(None, 501, table(&[(501, "zsh", 1)])), None);
+    assert_eq!(
+        agent_pid(None, 501, table(&[(501, "zsh", 1)]), no_line),
+        None
+    );
 }
 
 /// VS Code runs Copilot's agent in its own processes, so the pid the hook would record is the IDE's,
@@ -80,12 +92,12 @@ fn no_pid_when_the_agent_is_vs_code() {
         || table(&[(600, "/bin/zsh", 700), (700, HELPER, 1)]),
         || table(&[(600, "/bin/zsh", 700), (700, INSIDERS, 1)]),
     ] {
-        assert_eq!(agent_pid(None, 600, t()), None);
-        assert_eq!(agent_pid(None, 700, t()), None);
+        assert_eq!(agent_pid(None, 600, t(), no_line), None);
+        assert_eq!(agent_pid(None, 700, t(), no_line), None);
     }
     // Copilot's CLI in VS Code's terminal is the agent, as in any terminal.
     let t = table(&[(800, "/opt/homebrew/bin/copilot", 700), (700, HELPER, 1)]);
-    assert_eq!(agent_pid(None, 800, t), Some(800));
+    assert_eq!(agent_pid(None, 800, t, no_line), Some(800));
 }
 
 fn recorded(wrapper: Option<&str>, name: &str) -> serde_json::Value {
@@ -123,21 +135,21 @@ fn the_logged_line_carries_the_parent_pid_or_the_wrappers() {
 fn an_ide_bundle_gives_no_pid_but_cursors_window_does() {
     const HELPER: &str = "/Applications/Cursor.app/Contents/Frameworks/Cursor Helper (Plugin).app/Contents/MacOS/Cursor Helper (Plugin)";
     let t = table(&[(600, HELPER, 100)]);
-    assert_eq!(agent_pid(None, 600, t), None);
+    assert_eq!(agent_pid(None, 600, t, no_line), None);
     // Through a shell too.
     let t = table(&[(601, "/bin/zsh", 600), (600, HELPER, 100)]);
-    assert_eq!(agent_pid(None, 601, t), None);
+    assert_eq!(agent_pid(None, 601, t, no_line), None);
     // What `ps` showed for Cursor's extension host.
     const WINDOW: &str = "Cursor Helper (Plugin): extension-host cursor-ide [1-2]";
     let t = table(&[(31034, WINDOW, 29702)]);
-    assert_eq!(agent_pid(None, 31034, t), Some(31034));
+    assert_eq!(agent_pid(None, 31034, t, no_line), Some(31034));
     // Cursor's CLI is a program of its own, whose pid ends with the session.
     let t = table(&[(
         700,
         "/Users/me/.local/share/cursor-agent/versions/2025.11.25/node",
         100,
     )]);
-    assert_eq!(agent_pid(None, 700, t), Some(700));
+    assert_eq!(agent_pid(None, 700, t, no_line), Some(700));
 }
 
 /// Codex's TUI runs its hooks from its shared `app-server` daemon, which serves every session and
@@ -168,7 +180,81 @@ fn no_pid_when_the_agent_is_codexs_shared_daemon() {
         (37110, &[(37110, EXE, 1)], Some(37110)),
     ];
     for &(parent, rows, expected) in CASES {
-        assert_eq!(agent_pid(None, parent, table(rows)), expected, "{rows:?}");
+        assert_eq!(
+            agent_pid(None, parent, table(rows), no_line),
+            expected,
+            "{rows:?}"
+        );
+    }
+}
+
+/// Qwen Code runs `StopFailure` through a Node launcher whose parent is Qwen's own process, so the hook looks past it
+/// (#1261: the command lines are what the trials on Windows and macOS showed, Qwen Code 0.30.6). Qwen's own process is
+/// Node too, and is kept; on Windows a Qwen that has exited is still the launcher's parent, and its pid is recorded.
+#[test]
+fn qwens_hook_launcher_is_looked_past() {
+    const WIN: &str = r"C:\Program Files\nodejs\node.exe";
+    const WIN_QWEN: &str = r#""C:\Program Files\nodejs\node.exe" --expose-gc C:\Users\me\AppData\Roaming\npm\node_modules\@qwen-code\qwen-code\cli.js -p "say hi""#;
+    const WIN_LAUNCHER: &str =
+        r#""C:\Program Files\nodejs\node.exe" --input-type=commonjs --eval "'use strict';""#;
+    const MAC: &str = "/Users/me/.nvm/versions/node/v22.23.1/bin/node";
+    const MAC_QWEN: &str = "node /Users/me/.nvm/versions/node/v22.23.1/bin/qwen -p say hi";
+    const MAC_LAUNCHER: &str =
+        "/Users/me/.nvm/versions/node/v22.23.1/bin/node --input-type=commonjs --eval 'use strict';";
+    // The hook's parent, the process table, the command lines and the pid recorded.
+    type Case = (
+        u32,
+        &'static [(u32, &'static str, u32)],
+        &'static [(u32, &'static str)],
+        Option<u32>,
+    );
+    const CASES: &[Case] = &[
+        // Windows: the launcher, then Qwen; Qwen gone, which Windows still names as the launcher's parent.
+        (
+            9324,
+            &[(9324, WIN, 2984), (2984, WIN, 7404)],
+            &[(9324, WIN_LAUNCHER), (2984, WIN_QWEN)],
+            Some(2984),
+        ),
+        (
+            9324,
+            &[(9324, WIN, 2984)],
+            &[(9324, WIN_LAUNCHER)],
+            Some(2984),
+        ),
+        // Every other event: Qwen is the hook's parent.
+        (2984, &[(2984, WIN, 7404)], &[(2984, WIN_QWEN)], Some(2984)),
+        // macOS, through the shell of Qwen's shell form too; a launcher whose Qwen is gone is reparented to init.
+        (
+            16305,
+            &[(16305, MAC, 1826), (1826, MAC, 91466)],
+            &[(16305, MAC_LAUNCHER), (1826, MAC_QWEN)],
+            Some(1826),
+        ),
+        (
+            601,
+            &[
+                (601, "/bin/sh", 16305),
+                (16305, MAC, 1826),
+                (1826, MAC, 91466),
+            ],
+            &[(16305, MAC_LAUNCHER), (1826, MAC_QWEN)],
+            Some(1826),
+        ),
+        (16305, &[(16305, MAC, 1)], &[(16305, MAC_LAUNCHER)], None),
+        // A Node whose command line can't be read is kept.
+        (16305, &[(16305, MAC, 1826)], &[], Some(16305)),
+    ];
+    for &(parent, rows, lines, expected) in CASES {
+        let line = |pid| {
+            let row = lines.iter().find(|r| r.0 == pid)?;
+            Some(row.1.to_owned())
+        };
+        assert_eq!(
+            agent_pid(None, parent, table(rows), line),
+            expected,
+            "{rows:?}"
+        );
     }
 }
 
@@ -198,9 +284,9 @@ fn no_pid_when_the_agent_is_an_installed_ide() {
     for &ide in IDES {
         let rows: &'static [(u32, &'static str, u32)] =
             Box::leak(Box::new([(600, "/bin/dash", 700), (700, ide, 1)]));
-        assert_eq!(agent_pid(None, 700, table(rows)), None, "{ide}");
+        assert_eq!(agent_pid(None, 700, table(rows), no_line), None, "{ide}");
         // Through a shell too.
-        assert_eq!(agent_pid(None, 600, table(rows)), None, "{ide}");
+        assert_eq!(agent_pid(None, 600, table(rows), no_line), None, "{ide}");
     }
 }
 
@@ -220,8 +306,16 @@ fn a_terminal_agent_on_linux_keeps_its_own_pid() {
             (900, exe, 100),
             (100, "/usr/share/code/code", 1),
         ]));
-        assert_eq!(agent_pid(None, 900, table(rows)), Some(900), "{exe}");
-        assert_eq!(agent_pid(None, 800, table(rows)), Some(900), "{exe}");
+        assert_eq!(
+            agent_pid(None, 900, table(rows), no_line),
+            Some(900),
+            "{exe}"
+        );
+        assert_eq!(
+            agent_pid(None, 800, table(rows), no_line),
+            Some(900),
+            "{exe}"
+        );
     }
 }
 
@@ -260,6 +354,31 @@ fn the_real_lookup_finds_a_childs_executable_and_its_parent() {
     );
 }
 
+/// The real lookup gives a child's command line, its arguments after its program.
+#[test]
+fn the_real_lookup_finds_a_childs_command_line() {
+    let mut child = hook(&scratch("pid-line"))
+        .args(["--input-type=commonjs", "--eval"])
+        .stdin(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    // On Linux spawn returns while exec is still setting up the child's arguments, and its command line reads empty
+    // until then (17% of 200 runs in Docker): the hook only reads ancestors that are long past exec.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let found = loop {
+        let found = studio_hook::command_line(child.id()).unwrap_or_default();
+        if !found.is_empty() || std::time::Instant::now() > deadline {
+            break found;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    drop(child.stdin.take());
+    child.wait().unwrap();
+    assert!(found.contains("plotkeeper-hook"), "{found}");
+    assert!(found.ends_with("--input-type=commonjs --eval"), "{found}");
+}
+
 /// On a busybox system `/bin/sh` is busybox, so a shell's executable reads as `/bin/busybox`: the lookup gives the
 /// applet's name from `stat` instead, and the shell is skipped as any other. A copy of `/bin/sh` named `busybox`, run
 /// through a link named `sh`, stands in for busybox.
@@ -274,7 +393,12 @@ fn the_real_lookup_skips_a_busybox_shell() {
         .stdin(Stdio::piped())
         .spawn()
         .unwrap();
-    let found = agent_pid(None, child.id(), studio_hook::inspect);
+    let found = agent_pid(
+        None,
+        child.id(),
+        studio_hook::inspect,
+        studio_hook::command_line,
+    );
     let shell = studio_hook::inspect(child.id());
     drop(child.stdin.take());
     child.wait().unwrap();
