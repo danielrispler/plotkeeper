@@ -31,13 +31,13 @@ plotkeeper sits beside the sessions you run in your terminals and editors. It ho
 - **Facts apart from model words.** Files, line counts and check results come from hooks and git; brief code is quoted, never retyped. On [the rail](docs/studio/behaviour/rail.md), an unverified fix is marked "Agent says:".
 - **Pick up where you left off.** The [session panel](docs/studio/behaviour/rail.md) sums up an idle session: its last Headline, changes and next step.
 - **See who needs you.** [Every session sits in one list](docs/studio/behaviour/sessions.md); only "needs you" is in colour, and you can answer Claude Code's questions, plans and permissions there.
-- **A map that stays true.** **Build my map** drafts it, and `plotkeeper map check` fails CI when code and map disagree. [Back a law](docs/studio/behaviour/background-runs.md#back-a-law) has a sandboxed run write a test for a rule, proven to fail when it breaks.
+- **A map that stays true.** `plotkeeper map check` fails CI on drift; [Back a law](docs/studio/behaviour/background-runs.md#back-a-law) has a sandboxed run write a test that fails when its rule breaks.
 
 ## Build your first map
 
-Open a Git repository without a map and click **Build my map**. The scan shows its parts and import links immediately. Each group's words land together when its writer finishes, and you can explore other parts meanwhile. Plotkeeper saves the map automatically in your checkout, out of Git. The live map says **Kept on this machine**, shows this week's changes and suggests where to start.
+Open a repository without a map and click **Build my map**: parts and links show at once, and each group's words land as its writer finishes. The map stays on this machine, out of Git.
 
-![The scan and Build my map button, one writer group landed, and the live Personal map with its suggested starting part](docs/studio/assets/readme/first-map.png)
+![Scan, build and live map](docs/studio/assets/readme/first-map.png)
 
 ## Supported agents
 
@@ -68,7 +68,7 @@ The map proves its links from imports in Rust, TypeScript and JavaScript, Go, Py
 
 Run `npx plotkeeper` with Node.js. First start lists detected agents and asks `Wire these? [Y/n]`. Yes wires them and opens the page (Codex: run `/hooks` once); No starts without recording. Answers are kept per agent; `Ctrl+C` stops plotkeeper.
 
-For a repository without a map, [click **Build my map**](#build-your-first-map).
+No map yet? [Click **Build my map**](#build-your-first-map).
 
 - **Daily use:** `npm i -g plotkeeper && plotkeeper`.
 - **CLI:** `plotkeeper install [--yes]`, `plotkeeper uninstall` (keeps history; [details](docs/studio/plugin.md)), `plotkeeper map check` (for CI), `plotkeeper ruled-out <session> [--redo]`, `plotkeeper --version`.
