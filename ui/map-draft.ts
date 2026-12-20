@@ -23,14 +23,14 @@ type Part = Doc["parts"][number];
 /** A part's field the person edits in the Map draft; a zone's are its name, caption and purpose. */
 export type DraftField = "name" | "caption" | "purpose" | "tier";
 // What a card's text fields say: a part's or a zone's.
-type Texts = Pick<Part, "id" | "name" | "caption" | "purpose">;
+type Texts = Part | Zone;
 /**
  * What the Map draft's presses do: `edit` keeps one field of a part or a zone (by its id) in the Map draft, `retry` runs a failed group again, `undo` sets a
  * part's redraft aside, `keep` settles a part's or a zone's flag as it is, and `stop` keeps the written parts.
  */
 export type DraftActs = {
   reveal: (id: string) => void;
-  edit: (part: string, field: DraftField, value: string) => void;
+  edit: (part: Part | Zone, field: DraftField, value: string, before: string) => void;
   retry: (group: number) => void;
   retrySave: () => void;
   saving: boolean;
@@ -199,6 +199,11 @@ function moveBar() {
   if (!bar.running) stopBar();
 }
 
+function currentTarget(part: Texts): Texts {
+  const doc = last && parseMap(last.draft.map);
+  return doc?.ok ? [...doc.parts, ...doc.zones].find(item => item.id === part.id) ?? part : part;
+}
+
 // A labelled field of a part's or a zone's editor, saying the Map draft's text, kept in the Map draft once committed. Its label is for readers
 // of the screen; the field's place says what it is.
 function fieldOf(part: Texts, field: Exclude<DraftField, "tier">, words: string, readOnly: boolean, acts: DraftActs): HTMLElement {
@@ -214,7 +219,21 @@ function fieldOf(part: Texts, field: Exclude<DraftField, "tier">, words: string,
   input.spellcheck = false;
   input.readOnly = readOnly;
   label.htmlFor = input.id;
-  input.addEventListener("change", () => actsNow(acts).edit(part.id, field, input.value));
+  // A patch can change defaultValue under a focused editor. Remember
+  // what the person actually started from, including the original target.
+  let target = part;
+  let before = part[field];
+  input.addEventListener("focus", () => {
+    target = currentTarget(part);
+    before = input.value;
+  });
+  const commit = () => {
+    if (input.value === before) return;
+    acts.edit(target, field, input.value, before);
+    before = input.value;
+  };
+  input.addEventListener("change", commit);
+  input.addEventListener("blur", commit);
   const row = text("div", "", "map-drafting-field");
   row.append(label, input);
   return row;
@@ -306,7 +325,10 @@ function tiersOf(part: Texts & { tier?: Tier }, acts: DraftActs): HTMLElement {
   pick.setAttribute("aria-label", "Tier");
   pick.id = fieldId(part.id, "tier");
   for (const [tier, words] of tiers) {
-    const choice = pressable(text("button", words, "btn small"), null, () => actsNow(acts).edit(part.id, "tier", tier));
+    const choice = pressable(text("button", words, "btn small"), null, () => {
+      const target = currentTarget(part);
+      if ("tier" in target) acts.edit(target, "tier", tier, target.tier);
+    });
     choice.setAttribute("aria-pressed", String(tier === part.tier));
     choice.dataset.tier = tier;
     hint(choice, tier === "core" ? "Core parts tell you when they change" : `Mark ${part.name} as ${words.toLowerCase()}`);

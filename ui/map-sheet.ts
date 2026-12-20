@@ -19,7 +19,7 @@ import { currentMap, lawMark, nameIn, onDraw, onWeek, onMapLanded, onPlateClick,
 import { partLawDraft } from "./law-draft.js";
 import { zoneSheetCard } from "./map-zone-sheet.js";
 import { openUpdateEstimate } from "./map-update.js";
-import { editable, partEditActions } from "./map-edits.js";
+import { editable, partEditActions, setMapTier } from "./map-edits.js";
 import { openDrawer } from "./map-drawer.js";
 import { holdsFocus, keepFocusIn, overlayFocus } from "./overlay-focus.js";
 import { drawStrip } from "./map-history.js";
@@ -84,7 +84,7 @@ async function know(view: MapView, part: string) {
 }
 
 async function setTier(view: MapView, part: string, tier: Tier) {
-  await invoke("map_set_tier", { project: view.project, part, tier });
+  await setMapTier(view.project, part, tier);
   await reloadMap();
 }
 

@@ -478,7 +478,7 @@ async function startOver() {
   assert(!existsSync(join(checkout, "system-map.json")), "Start over left the checkout map in place");
 }
 
-async function finishBuild(writers, reduced, closePanel = false) {
+async function finishBuild(writers, reduced, closePanel = false, beforeReviews) {
   const initial = await page(geometry);
   for (const writer of writers) await land(writer, initial.plates, reduced);
   const reviews = await until("the fake reviewers", () => {
@@ -487,6 +487,7 @@ async function finishBuild(writers, reduced, closePanel = false) {
   });
   // The failing save must bring back a panel we closed while the reviewers ran.
   if (closePanel) await click("#build-details");
+  await beforeReviews?.();
   for (const review of reviews) answer(review);
   return initial.plates;
 }
@@ -700,9 +701,68 @@ async function recover(saved) {
   await shot("14-retry-saved");
 }
 
+// #1367. Hold one request at the network boundary so the real server sees
+// it after deleting the draft. The final field stays focused across Ready.
+async function editsAcrossReady() {
+  step = "15-edits-across-ready";
+  await startOver();
+  const writers = await startBuild();
+  await openBuildPanel();
+  const type = async (field, text) => {
+    await page(field => document.querySelector("#map-drafting-amber-" + field).select(), field);
+    await devtools("Input.insertText", { text });
+  };
+  await finishBuild(writers, true, false, async () => {
+    await click(plate("amber") + " .plate-open");
+    await click('.map-drafting-part[data-id="amber"] .map-drafting-edit', "Edit");
+    await type("caption", "Edited before Ready");
+    await page(() => document.activeElement.blur());
+    await visibleText(plate("amber") + " .plate-caption", "Edited before Ready");
+    await page(() => {
+      const send = window.fetch;
+      window.fetch = async (url, init) => {
+        if (url === "/api/map_draft_edit") {
+          window.fetch = send;
+          await new Promise(resolve => { window.releaseEdit = resolve; });
+          const reply = await send(url, init);
+          window.refusal = await reply.clone().json();
+          return reply;
+        }
+        return send(url, init);
+      };
+    });
+    await type("name", "Amber in flight");
+    await type("purpose", edited);
+    await until("case C in flight", () => page(() => !!window.releaseEdit));
+  });
+  const amber = source => JSON.parse(source).parts.find(part => part.id === "amber");
+  const saved = amber(await personal());
+  assert.equal(saved.caption, "Edited before Ready", "B lost the edit before the last group");
+  assert.equal(saved.purpose, purpose("amber"));
+  assert.equal(await page(() => document.activeElement.id), "map-drafting-amber-purpose");
+  await page(() => window.releaseEdit());
+  assert.equal(await until("case C refusal", () => page(() => window.refusal)), "There is no Map draft");
+  await page(() => document.activeElement.blur());
+  const read = () => amber(readFileSync(join(checkout, "system-map.json"), "utf8"));
+  await until("A and C in system-map.json", () => read().purpose === edited && read().name === "Amber in flight");
+  const source = await page(async project => {
+    const reply = await fetch("/api/map_state", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project, fetch: false }),
+    });
+    return (await reply.json()).source;
+  }, checkout);
+  assert.deepEqual(amber(source), { ...saved, purpose: edited, name: "Amber in flight" });
+  await visibleText("#edit-toast", "Updated the purpose");
+  await click("#edit-toast button", "Undo");
+  await until("Undo of just the late purpose", () => read().purpose === saved.purpose);
+  assert.deepEqual(read(), { ...saved, name: "Amber in flight" });
+  console.log("snap:journey A, B and C saved across Ready");
+}
+
 async function journey() {
   await editAndStop(await scanAndOpenWriter());
   await recover(await readyBuild());
+  await editsAcrossReady();
   step = "visual checks";
   assert(!visualFailures.length, visualFailures.join("\n"));
 }
