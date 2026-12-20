@@ -1165,10 +1165,14 @@ fn a_zone_run_that_leaves_a_zone_unwritten_fails_its_group_and_holds_ready() {
         Vec::<serde_json::Value>::new()
     );
 
-    // Keep this draft for the old-format recovery row by making a map appear.
-    fs::write(bench.map_file(), SKELETON).unwrap();
+    // Keep this draft, its zone written, for the old-format recovery row: the save at Ready deletes it.
+    bench.hold("reviewer-zones");
     bench.answer("zones", &zone_text("Serves b and c", "Y holds b and c."));
     bench.drafts.retry(&bench.project(), 2).unwrap();
+    bench.until(|view| view.groups[2].state == GroupState::Checking);
+    let mut saved: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(bench.file()).unwrap()).unwrap();
+    bench.release("reviewer-zones");
     let view = bench.until(|view| view.ready);
     assert_eq!(
         zones(&view.map),
@@ -1177,9 +1181,7 @@ fn a_zone_run_that_leaves_a_zone_unwritten_fails_its_group_and_holds_ready() {
 
     // A Map draft saved before this check, its zone group done with the zone not written, reads back as that group's writer
     // failed, with the same why, so the build waits and a Retry writes it.
-    let mut saved: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(bench.file()).unwrap()).unwrap();
-    assert_eq!(saved["groups"][2]["state"], "done");
+    saved["groups"][2]["state"] = "done".into();
     fs::remove_file(bench.map_file()).unwrap();
     saved["groups"][2]["text"] = serde_json::json!({});
     saved["groups"][2]["verdicts"] = serde_json::json!([]);
@@ -3100,10 +3102,13 @@ fn a_first_map_draft_left_from_before_the_map_is_offered_for_discard_and_then_up
     let bench = bench();
     bench.hold("reviewer-zones");
     bench.begin_build();
-    // The map came another way while the First map draft was kept, which the page no longer shows once a map is there.
+    // The map came another way while the First map draft was kept, which the page no longer shows once a map is there. Ready now ends
+    // such a build (`existing_maps_refuse_the_build_and_maps_that_appear_win`), so the draft kept here is one from before that.
     mapped(&bench);
+    let kept = fs::read(bench.file()).unwrap();
     bench.release("reviewer-zones");
     bench.until(|v| v.ready);
+    fs::write(bench.file(), kept).unwrap();
     let project = bench.project();
     let scope = bench.drafts.update_scope(&project, || true).unwrap();
     assert!(scope.leftover);
