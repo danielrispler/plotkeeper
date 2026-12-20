@@ -6,6 +6,7 @@ import { actorSize, autoPlace, draftPrompt, draftProgress, draftTime, partStage,
 import { progressRun } from "../../dist/map-progress.js";
 import { cameraRig, firstCamera, fitCamera, revealPan, zoomAt, zoomBand } from "../../dist/map-camera.js";
 import { sessionBadges } from "../../dist/map-live.js";
+import { liveWeekParts } from "../../dist/map-week.js";
 import { El, fakeDocument, tauri } from "./dom.mjs";
 // The sheet reads its part's ruled-out notes (spec #1134): the server says none.
 tauri([], () => []);
@@ -385,6 +386,25 @@ test("the first frame floors a wide map at 50%, while Fit can frame it below 40%
   assert.deepEqual(firstCamera(small, area, 32), { scale: 1.25, x: 267, y: 252.5 });
   assert.deepEqual(fitted, { scale: 0.2, x: 432, y: 300 });
   assert.deepEqual(zoomAt(fitted, 1.25, 432, 300), { scale: 0.25, x: 432, y: 300 });
+});
+
+test("the open live map retires its weekly brackets when the project has shown mist", () => {
+  const week = {
+    parts: {
+      app: { lines: 2, dependents: 0, commits: [] },
+      lib: { lines: 0, dependents: 0, commits: [] },
+    },
+    areas_changed: 1, commits_co_written: 0, session_parts_changed: 0, start: null,
+  };
+  const user = { positions: {}, tiers: {} };
+  const fog = { first: null, processed: null, parts: {}, reads: {} };
+  for (const { name, state, want } of [
+    { name: "before tracking", state: { user }, want: ["app"] },
+    { name: "before mist", state: { user: { ...user, fog } }, want: ["app"] },
+    { name: "first mist", state: { user: { ...user, fog: { ...fog, misted: true } } }, want: [] },
+  ]) {
+    assert.deepEqual(liveWeekParts(state, week), want, name);
+  }
 });
 
 test("map zoom crosses only the text thresholds and overview bands", () => {

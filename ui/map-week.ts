@@ -49,6 +49,10 @@ export function readWeek(state: MapState, map: string, paint: Reading["paint"]) 
   return reading.week;
 }
 
+export function liveWeekParts(state: Pick<MapState, "user">, week: MapWeek | null): string[] {
+  return week && !state.user.fog?.misted ? Object.entries(week.parts).flatMap(([id, part]) => part.lines ? [id] : []) : [];
+}
+
 export function scanWeekLine() {
   const line = text("p", "", "map-scan-sub week-line");
   line.dataset.key = "week";
@@ -63,7 +67,7 @@ export function paintScanWeek(body: HTMLElement, week: MapWeek) {
   line.hidden = week.areas_changed === 0;
   line.textContent = line.hidden ? "" : `Your project changed in ${counted(week.areas_changed, "area", "areas")} this week`;
   for (const plate of body.querySelectorAll<HTMLElement>(".plate[data-id]")) {
-    plate.classList.toggle("foot-faint", !!own(week.parts, plate.dataset.id ?? "")?.lines);
+    plate.classList.toggle("week-bracket", !!own(week.parts, plate.dataset.id ?? "")?.lines);
   }
 }
 

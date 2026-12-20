@@ -2707,7 +2707,8 @@ export const week: MapWeek = {
 export const mapWeekScan = (building: boolean): Fixture =>
   mapOpened(`
     ${draftHarness}
-    const marks = () => [...document.querySelectorAll(".plate.foot-faint")].map(node => node.dataset.id).sort().join();
+    const marks = () => [...document.querySelectorAll(".plate.week-bracket")]
+      .filter(node => getComputedStyle(node, "::after").content !== "none").map(node => node.dataset.id).sort().join();
     if (marks() !== "app,lib" || !document.querySelector(".map-scan")?.textContent.includes("Your project changed in 2 areas this week")) log("snap:fail missing week or wrong brackets " + marks());
     if (${building}) {
       await land(${JSON.stringify(draftOf(["app"], { groups: [group(["app"], "done"), group(["lib", "cli"], "writing")] }))});
@@ -2718,27 +2719,124 @@ export const mapWeekScan = (building: boolean): Fixture =>
       if (marks() !== "app,lib" || sentOf("map_week").length) log("snap:fail landing words lost or re-read the week");
     }
     log("week ok");`, {
-    map_state: mapState({ status: "none", source: null, from: null }), map_week: week,
+    map_state: mapState({ status: "none", source: null, from: null,
+      user: { positions: {}, tiers: {}, fog: { first: null, processed: null, parts: {}, reads: {}, misted: true } } }),
+    map_week: week,
     map_draft: building ? draftOf([], { groups: [group(["app"], "writing"), group(["lib", "cli"], "waiting")] }) : null,
     snapDone: "week ok",
   });
 
 export const mapWeekLive = (mode: "sessions" | "git" | "quiet"): Fixture => {
   const quiet = mode === "quiet";
+  const spotlit = mode === "sessions";
+  const sessions = busySessions();
   const summary = mode === "sessions" ? "Your agents changed 3 parts this week"
     : quiet ? "Start with Store" : "2 areas changed this week, 1 by commits your agents co-wrote";
   return mapOpened(`
-    const head = document.querySelector(".map-head .week-line");
-    const start = head?.querySelector("button");
-    if (!head?.textContent.startsWith("${summary}") || start?.textContent !== "Start with Store: ${quiet ? "" : "most of this week's changes, and "}2 parts depend on it") log("snap:fail week head says " + head?.textContent);
-    if (document.querySelectorAll(".plate.foot-faint").length !== ${quiet ? 0 : 2}) log("snap:fail live brackets");
-    start?.click();
+    ${draftHarness}
+    const head = () => document.querySelector(".map-head .week-line");
+    const start = () => head()?.querySelector("button");
+    if (!head()?.textContent.startsWith("${summary}") || start()?.textContent !== "Start with Store: ${quiet ? "" : "most of this week's changes, and "}2 parts depend on it") log("snap:fail week head says " + head()?.textContent);
+    start()?.click();
     if (!document.querySelector(".sheet[data-part=lib]")) log("snap:fail start did not open Store");
     document.querySelector(".sheet-close")?.click();
+
+    const { currentMap, lendCamera, giveCameraBack } = await import("./map.js");
+    const scales = [1, 0.9, 0.66, 0.51, 0.41, 0.24];
+    const weekly = () => [...document.querySelectorAll(".plate.week-bracket")];
+    const bracketShows = (node) => getComputedStyle(node, "::after").content !== "none";
+    for (const scale of scales) {
+      lendCamera({ x: 64, y: 64, scale });
+      const shown = weekly().filter(bracketShows).length;
+      const expected = ${quiet} || scale < 12 / 14 ? 0 : 2;
+      if (shown !== expected) log("snap:fail " + shown + " weekly brackets at scale " + scale + ", expected " + expected);
+    }
+    giveCameraBack();
+
+    if (!${quiet}) {
+      const saved = ${JSON.stringify(savedCheckout)};
+      const fog = { first: null, processed: null, parts: {}, reads: {}, misted: true };
+      const misted = { ...saved, fog: { lib: "thin" }, next: { part: "lib", why: "the most changed" },
+        stale: { app: 2 }, user: { ...saved.user, fog,
+          staleness: { since: null, parts: { app: { at: 1794000000, kind: "chapter" } } } } };
+      answer("map_state", misted);
+      if (${spotlit}) __snapEmit("map-landed", saved.project);
+      else window.dispatchEvent(new Event("focus"));
+      await wait(300);
+      const store = document.querySelector(".plate[data-id=lib].fog-next");
+      const mist = store?.querySelector(".plate-fog");
+      const band = document.querySelector(".plate[data-id=app].stale-2 .plate-stale");
+      if (!mist || !band) return log("snap:fail first mist or staleness band did not arrive");
+      if (weekly().length) log("snap:fail first mist left weekly brackets on the open map");
+      const data = () => {
+        const { next, fog, stale, user } = currentMap().state;
+        return JSON.stringify([next, start()?.textContent, fog, stale, user.staleness, user.fog.misted]);
+      };
+      const before = data();
+      const writes = sent.length;
+      const rim = () => parseFloat(getComputedStyle(store).boxShadow.match(/0px 0px 0px ([0-9.]+)px/)?.[1]);
+      lendCamera({ x: 64, y: 64, scale: 1 });
+      if (${mode === "git"}) await wait(200);
+      const detailRim = rim();
+      const blur = () => parseFloat(getComputedStyle(mist).filter.slice(5));
+      const detailBlur = blur();
+      for (const scale of scales) {
+        lendCamera({ x: 64, y: 64, scale });
+        if (${mode === "git"}) await wait(200);
+        if (weekly().length) log("snap:fail retired weekly bracket at scale " + scale);
+        if (band.checkVisibility() !== (scale >= 12 / 14)) log("snap:fail staleness band visibility at scale " + scale);
+        const screenRim = scale * rim();
+        if (!Number.isFinite(screenRim) || screenRim < detailRim * 0.98 || screenRim > detailRim * 1.33) log("snap:fail Next to read rim at scale " + scale + " is " + screenRim + "px");
+        const screenBlur = scale * blur();
+        if (!Number.isFinite(screenBlur) || screenBlur < detailBlur * 0.98 || screenBlur > detailBlur * 1.33) log("snap:fail mist blur at scale " + scale + " is " + screenBlur + "px");
+        if (data() !== before || !mist.checkVisibility() || getComputedStyle(mist).opacity !== "1") log("snap:fail zoom changed what to read or the map's reading state at scale " + scale);
+      }
+      giveCameraBack();
+      const readingWrites = ["map_know", "map_set_tier", "map_refresher", "part_catch_up_done", "brief_chapter_done", "brief_since_done"];
+      if (sent.slice(writes).some(([command]) => readingWrites.includes(command))) log("snap:fail changing bands wrote reading state");
+
+      if (${spotlit}) {
+        const row = document.querySelector('#groups .session-row[data-key="s2 "]');
+        row.dispatchEvent(new PointerEvent("pointerenter"));
+        const footprint = document.querySelector(".plate[data-id=app].foot-firm");
+        for (const scale of scales) {
+          lendCamera({ x: 64, y: 64, scale });
+          if (!footprint || !bracketShows(footprint) || weekly().length) log("snap:fail spotlit footprint on a retired map at scale " + scale);
+        }
+        giveCameraBack();
+        row.dispatchEvent(new PointerEvent("pointerleave"));
+      }
+
+      document.querySelector(".plate[data-id=lib] .plate-open").click();
+      await wait(100);
+      const fixedAfterClear = fixedPlates();
+      answer("map_state", { ...misted, fog: {}, next: null });
+      button(document.getElementById("map-sheet"), "Clear fog")?.click();
+      await wait(${mode === "git" ? 1700 : 300});
+      if (sentOf("map_know").length !== 1 || document.querySelector(".plate.fog-next, .plate.week-bracket")) log("snap:fail clearing mist kept the rim or restored weekly brackets");
+      fixedAfterClear("clearing mist");
+      document.querySelector(".sheet-close")?.click();
+
+      const { introduce, clearIntroductions } = await import("./introduce.js");
+      const fixedAfterIntro = fixedPlates();
+      const introduction = document.getElementById("map-introduction");
+      introduce("turn");
+      await wait(100);
+      if (!introduction.textContent) log("snap:fail introduction line did not appear");
+      fixedAfterIntro("showing the introduction");
+      if (${mode === "git"}) await wait(5500);
+      else {
+        clearIntroductions();
+        await wait(100);
+      }
+      if (introduction.textContent) log("snap:fail introduction line did not clear");
+      fixedAfterIntro("clearing the introduction");
+    }
     log("week live ok");`, {
     map_state: savedCheckout, map_week: quiet ? { ...base.map_week, start: { part: "lib", lines: 0, dependents: 2 } }
       : { ...week, session_parts_changed: mode === "sessions" ? 3 : 0 },
-    snapDone: "week live ok", motion: "reduce",
+    ...(spotlit ? { sessions, selected: { session: sessions[0], agent: null }, map_place: { "hook/src/main.rs": ["app"] } } : {}),
+    snapDone: "week live ok", motion: mode === "git" ? "full" : "reduce", map_know: savedCheckout.user, realTime: mode === "git",
   });
 };
 

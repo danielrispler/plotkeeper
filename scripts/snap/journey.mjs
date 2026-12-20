@@ -517,7 +517,7 @@ async function checkNarrowFirstFrame() {
 async function scanAndOpenWriter() {
   step = "01-scan";
   const scan = await until("the weekly scan brackets", () => page(() => {
-    const ids = [...document.querySelectorAll(".map-scan .plate.foot-faint")].map((plate) => plate.dataset.id);
+    const ids = [...document.querySelectorAll(".map-scan .plate.week-bracket")].map((plate) => plate.dataset.id);
     return ids.length && { ids, line: document.querySelector(".map-scan .week-line").textContent };
   }));
   assert.equal(scan.line, "Your project changed in 12 areas this week");

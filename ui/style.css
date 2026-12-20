@@ -1199,7 +1199,7 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
   --now-effect-size: calc(var(--now-size) * var(--now-scale));
 }
 .map-world[data-zoom-band^="overview"] {
-  & :is(.plate-caption, .law-mark, .link-mark, .link-ring, .spot-chip) { display: none; }
+  & :is(.plate-caption, .law-mark, .link-mark, .link-ring, .spot-chip, .plate-stale) { display: none; }
   & .plate.resized .plate-caption { display: -webkit-box; visibility: hidden; }
   & :is(.plate, .zone-head) .plate-name, & :is(.actor, .zone-toggle) {
     font-size: calc(var(--map-text-floor) * var(--now-size));
@@ -1258,7 +1258,7 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 /* A zone's closed plate (spec #834): a part's size on a stack of two plates, its part count under the caption, and no tier. */
 .plate.zone { padding-block: var(--sp-4); box-shadow: inset 0 0 0 var(--hair) var(--plate-edge), var(--zone-stack), var(--shadow); }
 /* A closed zone's rolled-up marks keep its stacked edge (#843). */
-.plate.zone.fog-next { box-shadow: inset 0 0 0 var(--hair) var(--mist), var(--zone-stack), var(--shadow); }
+.plate.zone.fog-next { box-shadow: inset 0 0 0 var(--mist-rim) var(--mist), var(--zone-stack), var(--shadow); }
 .plate.zone.broken { box-shadow: inset 0 0 0 var(--hair) var(--failed), var(--zone-stack), var(--shadow); }
 .plate.zone:is(.turn-lit, .plan-lit, .moment-lit, .moment-now) { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--zone-stack), var(--shadow); }
 .plate.zone.broken:is(.turn-lit, .plan-lit, .moment-lit, .moment-now) { box-shadow: inset 0 0 0 var(--hair) var(--failed), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--zone-stack), var(--shadow); }
@@ -1535,7 +1535,10 @@ textarea.map-drafting-in { field-sizing: content; height: auto; min-block-size: 
 .plate.fog-thin .plate-fog { background: var(--mist-thin); }
 .plate.fog-thick .plate-fog { background: var(--mist-thick); }
 .plate:is(.fog-thin, .fog-thick):not(.fog-next) .plate-fog { opacity: .4; }
-.plate.fog-next { box-shadow: inset 0 0 0 var(--hair) var(--mist), var(--shadow); }
+.plate.fog-next {
+  --mist-rim: calc(var(--hair) * var(--now-effect-size, var(--now-size, 1)));
+  box-shadow: inset 0 0 0 var(--mist-rim) var(--mist), var(--shadow);
+}
 @media (prefers-reduced-motion: no-preference) {
   .plate.fog-next .plate-fog:not(.lifting) { animation: mist-drift var(--mist-drift) ease-in-out infinite alternate; }
   .plate-fog.lifting { animation: mist-lift var(--mist-lift) forwards; }
@@ -1543,9 +1546,9 @@ textarea.map-drafting-in { field-sizing: content; height: auto; min-block-size: 
 @keyframes mist-drift { from { transform: translateX(calc(-1 * var(--sp-2))); } to { transform: translateX(var(--sp-2)); } }
 @keyframes mist-lift { to { opacity: 0; transform: translateY(calc(-1 * var(--sp-6))); } }
 .plate.open { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), var(--shadow); }
-/* The spotlit session's footprint (#559): four corner brackets just outside the plate, drawn as one decorative layer that takes no
-   pointer; firm on its latest turn's parts, faint on the rest. */
-.plate.foot-firm::after, .plate.foot-faint::after {
+/* Corner brackets share a decorative layer. A spotlit session's footprint (#559) is firm on its latest turn's parts and faint on the rest. */
+.plate.foot-firm::after, .plate.foot-faint::after,
+:where(.map-world:not([data-zoom-band^="overview"])) .plate.week-bracket::after {
   content: ""; position: absolute; inset: calc(-1 * var(--foot-gap)); pointer-events: none; --c: var(--foot-faint);
   background: linear-gradient(var(--c), var(--c)) 0 0 / var(--foot-arm) var(--mark), linear-gradient(var(--c), var(--c)) 0 0 / var(--mark) var(--foot-arm),
               linear-gradient(var(--c), var(--c)) 100% 0 / var(--foot-arm) var(--mark), linear-gradient(var(--c), var(--c)) 100% 0 / var(--mark) var(--foot-arm),
