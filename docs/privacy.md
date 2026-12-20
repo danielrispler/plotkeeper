@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated: 16 December 2026
+Last updated: 20 December 2026
 
 plotkeeper runs on your computer. It has no account, no telemetry, no analytics, no crash reports and no update check, and the project runs no server that receives your data.
 
@@ -51,7 +51,7 @@ The writer you pick decides who gets them:
 
 Around a background run, or when you press Detect again, plotkeeper may also run `claude -p /usage` to read how much of your plan is used.
 
-A background run (a map text review, First map, Update map, Back a law or Explore this) works in a sandbox on a copy. The sandbox blocks credential folders such as `~/.ssh` and plotkeeper's own data folder. It does not block reading the rest of your home folder.
+A background run (a map text review, First map, Update map, Back a law or Explore this) works in a sandbox on a copy. The sandbox blocks credential folders such as `~/.ssh` and plotkeeper's own data folder. It does not block reading the rest of your home folder. On Linux, a run that uses a shell (Back a law) also blocks the rest of your home folder, apart from the toolchains it needs. Windows has no such sandbox: there a run gets no shell, Claude Code's own permission rules keep its file tools out of those folders, and Back a law does not run.
 
 ## What is sent to GitHub and your git host
 

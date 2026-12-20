@@ -40,7 +40,7 @@
   <main id="main">
     <article class="wrap doc">
       <h1>Privacy policy</h1>
-      <p class="note">Last updated: <time datetime="2026-12-16">16 December 2026</time></p>
+      <p class="note">Last updated: <time datetime="2026-12-20">20 December 2026</time></p>
       <p>plotkeeper runs on your computer. It has no account, no telemetry, no analytics, no crash reports and no update check, and the project runs no server that receives your data.</p>
       <p>It does send some of your work to other companies: the AI provider that writes its texts, and GitHub. <strong>PR briefs and map text reviews are on by default and send code to the provider behind Claude Code.</strong> This page lists everything that is sent, and when.</p>
       <h2>What stays on your computer</h2>
@@ -89,7 +89,7 @@
       <li><strong>Test</strong> in Settings: one tiny call to the writer you picked.</li>
       </ul>
       <p>Around a background run, or when you press Detect again, plotkeeper may also run <code>claude -p /usage</code> to read how much of your plan is used.</p>
-      <p>A background run (a map text review, First map, Update map, Back a law or Explore this) works in a sandbox on a copy. The sandbox blocks credential folders such as <code>~/.ssh</code> and plotkeeper’s own data folder. It does not block reading the rest of your home folder.</p>
+      <p>A background run (a map text review, First map, Update map, Back a law or Explore this) works in a sandbox on a copy. The sandbox blocks credential folders such as <code>~/.ssh</code> and plotkeeper’s own data folder. It does not block reading the rest of your home folder. On Linux, a run that uses a shell (Back a law) also blocks the rest of your home folder, apart from the toolchains it needs. Windows has no such sandbox: there a run gets no shell, Claude Code's own permission rules keep its file tools out of those folders, and Back a law does not run.</p>
       <h2>What is sent to GitHub and your git host</h2>
       <p>These use your own <code>gh</code> and <code>git</code>, with your own login.</p>
       <ul>
