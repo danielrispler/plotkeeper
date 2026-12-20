@@ -3493,7 +3493,8 @@ a directory listing as `path/ (listing)`.
 - **Don't guess.** If you can't ground a sentence in code you read, leave it out and add it to `not_written` with the reason. \
 A short, true purpose beats a full, guessed one. Count every claim you are less than sure of in `guesses`; aim for none.
 - **Limits.** A `name` is a few plain words. A `caption` is at most 6 words. A `purpose` is at most 2 sentences and 240 \
-characters. Plain words; say what it does, not how clever it is.
+characters. Plain words; say what it does, not how clever it is. Use \"each\", \"always\" or another universal claim only \
+where no code path breaks it; otherwise drop the word or name the condition.
 - **Scope.** Open just enough of what your parts own to say what each one is for. Don't write held items, links or laws.
 
 ## Answer
@@ -3564,7 +3565,8 @@ Your zones: {zones}
 - **Don't guess.** If the parts' text does not ground a zone's purpose, leave the zone out and add it to `not_written` with \
 the reason.
 - **Limits.** A `caption` is at most 6 words. A `purpose` is at most 2 sentences and 240 characters: what the zone's parts \
-do together. Plain words.
+do together. Plain words. Use \"each\", \"always\" or another universal claim only where no part's text breaks it; \
+otherwise drop the word or name the condition.
 - **Names.** Each zone's name is settled by the repository's owner. Don't write it.
 
 ## Answer

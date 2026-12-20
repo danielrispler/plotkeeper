@@ -365,6 +365,8 @@ On the live checkout or default-branch map, **Law draft** appears under the map 
 
 ### Shortened and unverified purposes
 
+A purpose claims "each", "always" or another universal only where no code path breaks it. The writers drop the word or name the condition, and the reviewer flags a universal that an edge case breaks (a guard, an early return, a value unset on some path, a check only some callers run) as `overreach`, which starts a redraft (#1342).
+
 The purpose editor stops at 240 characters. An overlong purpose joins the [redraft round](background-runs.md) even when the reviewer supports it. If the text is still too long at Ready or Stop, the server keeps the last complete sentence that fits, or the last whole word if no sentence fits. A single unbroken word is cut at 240 characters. Zone purposes are cut directly, with no redraft.
 
 **Not verified** appears quietly on a live part’s plate. Its sheet shows the reviewer’s reason for an unresolved flag or “Shortened to fit” if the server cut the text. This mark does not affect the drift count, staleness or the first view’s line. **Keep this text** (`map_keep_text`) clears it without changing the map. Editing the purpose also clears it. **Rewrite with Update map** opens the estimate for the whole scope, including every marked part.

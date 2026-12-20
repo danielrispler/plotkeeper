@@ -863,7 +863,9 @@ of version 1, a part's purpose is its `description`);
 const VERDICT_INSTRUCTIONS: &str = "\
 Give each item one verdict:
 - `supported`: the code bears out every claim;
-- `overreach`: a claim goes past what the code shows, such as \"every\", \"all\" or \"each\" where the code shows some;
+- `overreach`: a claim goes past what the code shows, such as \"every\", \"all\" or \"each\" where the code shows some, \
+or a claim stated without a condition that some path breaks (a guard, an early return, a value unset on some path, a check only \
+some callers run);
 - `contradicted`: the code shows the opposite of a claim;
 - `unreadable`: the text is too unclear to check.
 Say why in one or two sentences, then say it again in `summary` in at most 12 words, as one plain sentence a reader takes in at a \
@@ -1628,6 +1630,14 @@ mod tests {
             let prompt = prompt(&items, wording);
             assert!(prompt.contains(folder), "{prompt}");
             assert!(prompt.contains(heading), "{prompt}");
+            // Both wordings flag a universal claim an edge case breaks as `overreach` (#1342).
+            assert!(
+                prompt.contains(
+                    "or a claim stated without a condition that some path breaks (a guard, an early return, a value unset \
+                     on some path, a check only some callers run);"
+                ),
+                "{prompt}"
+            );
         }
         let draft = prompt(&changed(), Wording::DRAFT);
         assert!(!draft.contains("pull request"), "{draft}");
