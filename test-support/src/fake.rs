@@ -130,6 +130,20 @@ pub fn fake_by_args(
     place_fake(dir, name, default_spec)
 }
 
+/// [`fake`], which also writes `text` to `file`, a path relative to the folder it runs in, before printing: a harness that
+/// writes what a run would, with no shell.
+pub fn fake_writing(
+    dir: &Path,
+    name: &str,
+    behaviour: &Behaviour,
+    file: &str,
+    text: &str,
+) -> PathBuf {
+    let mut spec = spec(behaviour);
+    spec["write"] = json!({ "file": file, "text": text });
+    place_fake(dir, name, spec)
+}
+
 fn place_fake(dir: &Path, name: &str, spec: Value) -> PathBuf {
     let file = dir.join(if cfg!(windows) {
         format!("{name}.exe")
@@ -309,6 +323,13 @@ fn act_as_a_fake_when_started_as_one() {
         .map_or(&spec, |rule| &rule["response"]);
     if spec["helper"].is_object() {
         start_helper(&exe, &spec["helper"]);
+    }
+    if let Some(write) = spec["write"].as_object() {
+        fs::write(
+            write["file"].as_str().unwrap(),
+            write["text"].as_str().unwrap(),
+        )
+        .unwrap();
     }
     std::io::stdout()
         .write_all(spec["stdout"].as_str().unwrap().as_bytes())

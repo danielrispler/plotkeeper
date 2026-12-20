@@ -100,7 +100,8 @@ impl Harness for Stub {
             .append(true)
             .open(self.root.join("asked.jsonl"))
             .unwrap();
-        writeln!(log, "{line}").unwrap();
+        // One write call: `writeln!` of a Value is many small writes, which concurrent runs interleave.
+        log.write_all(format!("{line}\n").as_bytes()).unwrap();
         if key == "law-writer-a" && self.root.join("refuse-law-a").exists() {
             return Err("cannot prepare writer a".into());
         }
@@ -256,6 +257,7 @@ fn open(root: &Path, work: &Path) -> (Arc<Runner>, Arc<MapDrafts>, mpsc::Receive
         // The real launcher, through a link a test removes to keep a run from starting.
         launcher: root.join("launcher"),
         runs_supported: true,
+        file_tool_runs: false,
         harness: Arc::new(Stub {
             root: root.to_path_buf(),
         }),

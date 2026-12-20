@@ -9,7 +9,8 @@ const MARKS: &str = r##"[
   { "version": "2.1.360", "mark": "failed", "contract": "shell", "os": "macos", "evidence": "#3" },
   { "version": "2.1.361", "mark": "failed", "contract": "file-tool", "os": "macos", "evidence": "#4" },
   { "version": "2.1.362", "mark": "failed", "contract": "file-tool", "os": "linux", "evidence": "#5" },
-  { "version": "2.1.363", "mark": "failed", "contract": "shell", "os": "all", "evidence": "#6" }
+  { "version": "2.1.363", "mark": "failed", "contract": "shell", "os": "all", "evidence": "#6" },
+  { "version": "2.1.370", "mark": "passed", "os": "linux", "evidence": "#7" }
 ]"##;
 
 #[test]
@@ -91,7 +92,7 @@ fn a_failed_version_refuses_the_kinds_its_contract_covers_on_its_os() {
         (
             "passed on another OS",
             Some("2.1.352"),
-            "linux",
+            "windows",
             true,
             runs(Some(
                 "The sandbox gate has not run on Claude Code 2.1.352.".into(),
@@ -103,13 +104,85 @@ fn a_failed_version_refuses_the_kinds_its_contract_covers_on_its_os() {
             "linux",
             false,
             runs(Some(
-                "The sandbox gate has not run on Claude Code 2.1.363.".into(),
+                "The sandbox gate has not run on Claude Code 2.1.363 (last passed on 2.1.370)."
+                    .into(),
             )),
         ),
     ];
     for (case, version, os, shell, expected) in rows {
         assert_eq!(verdict(MARKS, version, os, shell), expected, "{case}");
     }
+}
+
+#[test]
+fn on_linux_a_shell_kind_runs_only_on_a_version_that_passed_there() {
+    let refused = |on: &str| {
+        format!(
+            "Back a law is off on Linux until {on} passes the sandbox gate there (#1306); update or downgrade Claude Code"
+        )
+    };
+    // (case, version, os, the kind has a shell, the verdict)
+    let rows = [
+        (
+            "Linux, unknown, shell kind",
+            Some("2.1.399"),
+            "linux",
+            true,
+            Err(refused("Claude Code 2.1.399")),
+        ),
+        (
+            "Linux, unread, shell kind",
+            None,
+            "linux",
+            true,
+            Err(refused("an unknown version of Claude Code")),
+        ),
+        (
+            "Linux, unknown, file-tool kind",
+            Some("2.1.399"),
+            "linux",
+            false,
+            Ok(Some(
+                "The sandbox gate has not run on Claude Code 2.1.399 (last passed on 2.1.370)."
+                    .into(),
+            )),
+        ),
+        (
+            "macOS, unknown, shell kind",
+            Some("2.1.399"),
+            "macos",
+            true,
+            Ok(Some(
+                "The sandbox gate has not run on Claude Code 2.1.399 (last passed on 2.1.352)."
+                    .into(),
+            )),
+        ),
+        (
+            "Linux, passed, shell kind",
+            Some("2.1.370"),
+            "linux",
+            true,
+            Ok(None),
+        ),
+    ];
+    for (case, version, os, shell, expected) in rows {
+        assert_eq!(verdict(MARKS, version, os, shell), expected, "{case}");
+    }
+}
+
+#[test]
+fn the_shipped_marks_refuse_2_1_352_a_shell_on_linux_and_still_warn_a_file_tool_kind() {
+    let failed =
+        "Claude Code 2.1.352 failed plotkeeper's safety check; update or downgrade Claude Code";
+    assert_eq!(
+        verdict(SHIPPED, Some("2.1.352"), "linux", true),
+        Err(failed.into())
+    );
+    assert!(
+        verdict(SHIPPED, Some("2.1.352"), "linux", false)
+            .unwrap()
+            .is_some()
+    );
 }
 
 #[test]

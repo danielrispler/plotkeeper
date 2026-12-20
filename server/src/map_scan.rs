@@ -111,14 +111,14 @@ pub(crate) fn claude_found() -> bool {
     studio_understanding::find(shell.as_ref(), "claude").is_some()
 }
 
-/// The runner's refusal takes precedence over looking for the CLI.
+/// The runner's refusal of a First map run takes precedence over looking for the CLI.
 pub(crate) fn run_unavailable(
     runner: &crate::runner::Runner,
     find_claude: impl FnOnce() -> bool,
     missing: &'static str,
 ) -> Option<&'static str> {
     runner
-        .require_sandbox()
+        .require_sandbox(crate::runner::Kind::FirstMap)
         .err()
         .or_else(|| (!find_claude()).then_some(missing))
 }
@@ -914,6 +914,7 @@ mod tests {
         ] {
             let runner = crate::runner::Runner::new(crate::runner::Config {
                 runs_supported: supported,
+                file_tool_runs: false,
                 ..crate::runner::Config::beside(&dir.path().join("events.jsonl"))
             });
             let scan = with_draft_options(

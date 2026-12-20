@@ -1,6 +1,6 @@
 //! Seam 4 (#548, Testing Decisions): the process runner, with real children. A fake `git` on `PATH` records what it was
 //! started with; the Rust fake stands in for a command that hangs, fails or leaves a helper behind, on every platform
-//! (#940). The logged runs, refused on Windows, still start `sh` scripts.
+//! (#940).
 
 use std::{
     path::{Path, PathBuf},
@@ -355,116 +355,97 @@ fn a_zero_exit_gives_both_streams_however_much_they_hold() {
     assert_eq!((out.stdout.len(), out.stderr.len()), (300_000, 300_000));
 }
 
-#[cfg(unix)]
-fn sh(script: &str) -> Command {
-    let mut command = Command::new("sh");
-    command.args(["-c", script]);
-    command
-}
-
-/// `sh -c script` with both streams in `log`.
-#[cfg(unix)]
-fn logged(script: &str, log: &Path) -> Command {
+/// `program` with both streams in `log`.
+fn logged(program: &Path, log: &Path) -> Command {
     let out = std::fs::File::create(log).unwrap();
-    let mut command = sh(script);
+    let mut command = Command::new(program);
     command.stderr(out.try_clone().unwrap()).stdout(out);
     command
 }
 
-// Unix only: logged runs are refused on Windows (#936), and it starts `sh`.
-#[cfg(unix)]
 #[test]
 fn a_logged_run_gives_its_exit_status_and_leaves_its_output_in_the_file() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("out.log");
-
-    let status = run_logged(
-        &mut logged("echo said; echo why >&2; exit 3", &log),
-        AMPLE,
-        &|| false,
+    let command = acting(
+        dir.path(),
+        "command",
+        &Behaviour {
+            stdout: "said\n".into(),
+            stderr: "why\n".into(),
+            code: 3,
+            ..Default::default()
+        },
     );
+
+    let status = run_logged(&mut logged(&command, &log), AMPLE, &|| false);
 
     assert_eq!(status.unwrap().code(), Some(3));
     assert_eq!(std::fs::read_to_string(&log).unwrap(), "said\nwhy\n");
 }
 
-// Unix only: logged runs are refused on Windows (#936), and it starts `sh`.
-#[cfg(unix)]
 #[test]
 fn a_logged_run_past_its_deadline_leaves_no_process_behind() {
     let dir = tempfile::tempdir().unwrap();
-    let pid_file = dir.path().join("helper.pid");
-    let script = format!("sleep 20 & echo $! > {}; sleep 20", pid_file.display());
+    let command = leaving_a_helper(dir.path(), false, LONG, LONG);
     let started = Instant::now();
 
-    let ended = run_logged(&mut logged(&script, &dir.path().join("log")), SOON, &|| {
-        false
-    });
+    let ended = run_logged(
+        &mut logged(&command, &dir.path().join("log")),
+        SOON,
+        &|| false,
+    );
 
     assert!(
         matches!(ended, Err(RunError::TimedOut(limit)) if limit == SOON),
         "{ended:?}"
     );
     assert!(started.elapsed() < Duration::from_secs(10));
-    let helper = std::fs::read_to_string(&pid_file).unwrap();
-    assert!(
-        goes(helper.trim().parse().unwrap()),
-        "the helper {helper} outlived the deadline"
-    );
+    let helper = helper_of(&command);
+    assert!(goes(helper), "the helper {helper} outlived the deadline");
 }
 
-// Unix only: logged runs are refused on Windows (#936), and it starts `sh`.
-#[cfg(unix)]
 #[test]
 fn a_logged_run_given_up_ends_at_once_and_leaves_no_process_behind() {
     let dir = tempfile::tempdir().unwrap();
-    let pid_file = dir.path().join("helper.pid");
-    let script = format!("sleep 20 & echo $! > {}; sleep 20", pid_file.display());
+    let command = leaving_a_helper(dir.path(), false, LONG, LONG);
     let started = Instant::now();
-    let given_up = || pid_file.exists() && started.elapsed() > Duration::from_millis(300);
+    let given_up =
+        || helper_pid(&command).is_some() && started.elapsed() > Duration::from_millis(300);
 
     let ended = run_logged(
-        &mut logged(&script, &dir.path().join("log")),
+        &mut logged(&command, &dir.path().join("log")),
         AMPLE,
         &given_up,
     );
 
     assert!(matches!(ended, Err(RunError::TimedOut(_))), "{ended:?}");
     assert!(started.elapsed() < Duration::from_secs(10));
-    let helper = std::fs::read_to_string(&pid_file).unwrap();
-    assert!(
-        goes(helper.trim().parse().unwrap()),
-        "the helper {helper} outlived the run"
-    );
+    let helper = helper_of(&command);
+    assert!(goes(helper), "the helper {helper} outlived the run");
 }
 
-// Unix only: logged runs are refused on Windows (#936), and it starts `sh`.
-#[cfg(unix)]
 #[test]
 fn a_helper_a_logged_run_left_behind_is_killed_when_it_exits() {
     let dir = tempfile::tempdir().unwrap();
-    let pid_file = dir.path().join("helper.pid");
-    let script = format!("sleep 20 & echo $! > {}; exit 0", pid_file.display());
+    let command = leaving_a_helper(dir.path(), false, LONG, Duration::ZERO);
     let started = Instant::now();
 
     let status = run_logged(
-        &mut logged(&script, &dir.path().join("log")),
+        &mut logged(&command, &dir.path().join("log")),
         AMPLE,
         &|| false,
     );
 
     assert!(status.unwrap().success());
     assert!(started.elapsed() < Duration::from_secs(10));
-    let helper = std::fs::read_to_string(&pid_file).unwrap();
-    assert!(
-        goes(helper.trim().parse().unwrap()),
-        "the helper {helper} outlived the run"
-    );
+    let helper = helper_of(&command);
+    assert!(goes(helper), "the helper {helper} outlived the run");
 }
 
 /// A logged run's caller is told the child's id at its start, while it runs as the leader of its own group, so a caller
 /// killed before the child ends has left a record of the group to kill (#910).
-// Unix only: logged runs are refused on Windows (#936), and it reads process groups.
+// Unix only: it reads process groups, which Windows has no counterpart of.
 #[cfg(unix)]
 #[test]
 fn a_logged_run_tells_its_childs_id_while_it_leads_its_own_group() {

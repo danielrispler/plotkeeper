@@ -1,0 +1,167 @@
+name: Gate
+
+# The sandbox gate on its stand-in API, with no secret (spec #1287, tickets #1292 and #1296;
+# `docs/studio/behaviour/background-runs.md`, "The sandbox gate"). On a pull request that touches what a background run is
+# built from it runs Linux x64 and Windows x64; on a Release PR, every day on `main` and by hand it runs macOS, Linux (x64
+# and arm64, with Ubuntu's unprivileged-userns limit on and off) and Windows (x64 and arm64). Windows runs the file-tool
+# probes alone, with its path forms; its symlink and UNC rows (the DNS client's ETW trace) need the runner's administrator.
+# A run by hand on another branch reports nothing. The daily run installs the newest Claude Code and, for a version
+# `server/gate/claude-code.json` does not mark, opens a PR with the marks (`scripts/gate/bump.mjs`); a failed probe is a
+# `failed` mark and an issue, a job that broke is an issue and no mark. macOS runners are scarce, as in `studio.yml`: they run only on those triggers.
+# Linux runs on Ubuntu 24.04, the release the gate was measured on (bubblewrap 0.9, #775, #1289). `ubuntu-latest` ran bubblewrap
+# 0.11.1 at #1323, where every sandboxed shell command died in apply-seccomp (`write /proc/self/setgroups: Permission denied`).
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * *"
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - ".github/workflows/gate.yml"
+      - "scripts/gate/**"
+      - "server/src/runner.rs"
+      - "server/src/bin/plotkeeper-run.rs"
+      - "server/examples/sandbox_gate.rs"
+      - "server/src/back_a_law.rs"
+      - "server/src/micro_worlds.rs"
+      - "server/src/micro_world_guard.mjs"
+      - "server/src/map_draft.rs"
+      - "server/src/map_review.rs"
+      - "server/src/law_draft.rs"
+      - "workbench/src/run.rs"
+      - "server/gate/claude-code.json"
+      # Every Release PR changes it, and runs all of the legs.
+      - "npm/package.json"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    name: gate ${{ matrix.leg }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON((github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-v')) && '[{"leg":"macos","os":"macos","runner":"macos-latest"},{"leg":"linux-x64-userns1","os":"linux","runner":"ubuntu-24.04","userns":1},{"leg":"linux-x64-userns0","os":"linux","runner":"ubuntu-24.04","userns":0},{"leg":"linux-arm64-userns1","os":"linux","runner":"ubuntu-24.04-arm","userns":1},{"leg":"linux-arm64-userns0","os":"linux","runner":"ubuntu-24.04-arm","userns":0},{"leg":"windows-x64","os":"windows","runner":"windows-latest"},{"leg":"windows-arm64","os":"windows","runner":"windows-11-arm"}]' || '[{"leg":"linux-x64-userns0","os":"linux","runner":"ubuntu-24.04","userns":0},{"leg":"windows-x64","os":"windows","runner":"windows-latest"}]') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    # Git Bash on Windows.
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # `runner` is not available in a job's `env`.
+      - run: echo "OUT=$RUNNER_TEMP/gate-evidence" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          rustflags: ""
+          cache-workspaces: . -> target
+      - name: Sandbox tools (Linux)
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bubblewrap socat ripgrep
+          # userns 1: bubblewrap cannot start the sandbox, and plotkeeper's start check must refuse every run (`bump.mjs --refusal-ok`).
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=${{ matrix.userns }}
+          # Ubuntu 24.04 also restricts unconfined processes' user namespaces; Claude Code's apply-seccomp makes a nested one.
+          [ "${{ matrix.userns }}" = 0 ] && sudo sysctl -w kernel.apparmor_restrict_unprivileged_unconfined=0
+          sysctl kernel.apparmor_restrict_unprivileged_userns kernel.apparmor_restrict_unprivileged_unconfined || true
+          unshare -Ur sh -c 'unshare -Ur true && echo nested userns ok' || echo "nested userns refused"
+          bwrap --version; lsb_release -ds
+      - if: matrix.os != 'windows'
+        run: npm install --global @anthropic-ai/sandbox-runtime@0.0.83
+      # The `build` probe runs `cargo nextest`.
+      - if: matrix.os != 'windows'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      # Claude Code's native installer, never npm's shim. A pull request runs the newest version the file marks, so its
+      # result does not move with Anthropic's releases; the daily run takes the newest there is.
+      - name: Install Claude Code
+        if: matrix.os != 'windows'
+        run: |
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            version=$(node -p "const m = require('./server/gate/claude-code.json'); m[m.length - 1].version")
+            curl -fsSL https://claude.ai/install.sh | bash -s -- "$version"
+          else
+            curl -fsSL https://claude.ai/install.sh | bash
+          fi
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "CLAUDE_VERSION=$("$HOME/.local/bin/claude" --version)" >> "$GITHUB_ENV"
+      - name: Install Claude Code (Windows)
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          $install = [scriptblock]::Create((irm https://claude.ai/install.ps1))
+          if ("${{ github.event_name }}" -eq "pull_request") {
+            & $install (node -p "const m = require('./server/gate/claude-code.json'); m[m.length - 1].version")
+          } else {
+            & $install
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value "$env:USERPROFILE\.local\bin"
+          "CLAUDE_VERSION=$(& "$env:USERPROFILE\.local\bin\claude.exe" --version)" | Add-Content -Path $env:GITHUB_ENV
+      - run: cargo build --locked -p studio-server --bin plotkeeper-run --example sandbox_gate
+      # The gate's Windows build, for the real-model equivalence run where Claude Code is logged in (#1296).
+      - if: matrix.os == 'windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.leg }}
+          path: |
+            target/debug/plotkeeper-run.exe
+            target/debug/examples/sandbox_gate.exe
+          retention-days: 7
+      - name: Gate
+        id: gate
+        run: |
+          set +e
+          target/debug/examples/sandbox_gate "$OUT"
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+      # On a pull request a failure that `claude-code.json` already marks `failed` for this version is a warning, not a red leg.
+      - name: Result
+        id: result
+        if: always()
+        run: |
+          mkdir -p "$OUT"
+          node scripts/gate/bump.mjs result "${{ matrix.leg }}" "${{ matrix.os }}" "${{ steps.gate.outputs.code || 1 }}" "$OUT" ${{ github.event_name == 'pull_request' && '--known' || '' }} ${{ matrix.userns == 1 && '--refusal-ok' || '' }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate-${{ matrix.leg }}
+          path: ${{ env.OUT }}
+          retention-days: 30
+      # A probe no mark covers, or a leg that broke, is red; the report job below still marks it.
+      - if: always() && steps.result.outputs.status != 'passed' && steps.result.outputs.status != 'known' && steps.result.outputs.status != 'refused'
+        run: exit 1
+
+  report:
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gate-*
+          path: results
+      - run: node scripts/gate/bump.mjs report results "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

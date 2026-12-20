@@ -190,6 +190,7 @@ fn runner_config(dir: &Path) -> runner::Config {
         settings: dir.join("settings.json"),
         launcher: dir.join("no-launcher"),
         runs_supported: true,
+        file_tool_runs: false,
         harness: Arc::new(NoHarness),
     }
 }

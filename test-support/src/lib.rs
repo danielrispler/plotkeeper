@@ -1,9 +1,10 @@
 //! What the crates' tests share: `git` run away from the developer's own configuration, the
 //! temporary repositories the tests start from, and [`LauncherGuard`], which stops the
-//! `plotkeeper-run` launchers a test leaves running, and [`fake`], a fake program for tests that need
-//! one.
+//! `plotkeeper-run` launchers a test leaves running, [`fake`], a fake program for tests that need
+//! one, and [`mock_api`], a stand-in model API that drives a real `claude`.
 
 pub mod fake;
+pub mod mock_api;
 pub use fake::{Behaviour, Call, Helper, calls, fake, helper_pid, running};
 
 #[cfg(unix)]
@@ -117,7 +118,7 @@ pub struct LauncherGuard {
         windows,
         allow(
             dead_code,
-            reason = "no launcher starts on Windows, so the guard reads nothing"
+            reason = "the guard stops nothing on Windows: its tests end their own runs (server/tests/launcher.rs)"
         )
     )]
     runs: PathBuf,
@@ -129,7 +130,7 @@ impl LauncherGuard {
     }
 }
 
-/// On Windows no launcher starts (background runs refuse there, #936), so there is none to stop.
+/// Windows: the tests that start a launcher there end their own runs (`server/tests/launcher.rs`), so the guard stops none.
 #[cfg(unix)]
 impl Drop for LauncherGuard {
     fn drop(&mut self) {

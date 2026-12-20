@@ -15,6 +15,7 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use studio_hook::{agent_pid, command_line, inspect};
 
 /// How long the trees of a Cline, Codex, Copilot, Cursor or Qwen Code line may take, how long its append may wait for the
 /// log's lock, and how long the hook waits, once the line is logged, for trees it gave up to stop
@@ -75,7 +76,7 @@ fn append() -> Result<(), Box<dyn Error>> {
     // The agent's process, so the studio ends a session whose agent is gone (#330). OpenCode's
     // plugin runs in its shared background service, which outlives its sessions (#370).
     let wrapper = env::var("PLOTKEEPER_AGENT_PID").ok();
-    let pid = studio_hook::agent_pid(wrapper.as_deref(), parent_pid(), studio_hook::inspect)
+    let pid = agent_pid(wrapper.as_deref(), parent_pid(), inspect, command_line)
         .filter(|_| agent.as_deref() != Some("opencode"));
     // agy waits for its hooks, and its Windows entry has no wrapper to background this one (#1253): a copy takes over.
     #[cfg(windows)]

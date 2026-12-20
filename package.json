@@ -15,7 +15,7 @@
     "pack:npm": "sh scripts/npm/pack.sh",
     "smoke:npm": "sh scripts/npm/smoke.sh",
     "test": "npm run test:node",
-    "test:node": "npm run build && npm run test:types && node --import ./ui/tests/on-mac.mjs --test ui/tests/*.test.mjs",
+    "test:node": "npm run build && npm run test:types && node --import ./ui/tests/on-mac.mjs --test ui/tests/*.test.mjs scripts/gate/*.test.mjs",
     "test:types": "tsc -p ui/tests",
     "check": "node scripts/check/slot.mjs npm run check:steps",
     "check:steps": "npm run check:static && npm run check:rust && npm run test:node",

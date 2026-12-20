@@ -33,15 +33,11 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 #[cfg(unix)]
-use std::{
-    sync::atomic::AtomicBool,
-    time::{Instant, SystemTime},
-};
+use std::{sync::atomic::AtomicBool, time::SystemTime};
 use studio_understanding::{FailureKind, login_or_quota, millis};
-#[cfg(unix)]
 use studio_workbench::run::RunError;
 
 /// What [`Runner::cancel`] says of an id no run has.
@@ -59,7 +55,6 @@ const STDERR: &str = "stderr";
 const SETUP_LOG: &str = "setup.log";
 const PAUSED: &str = "paused.json";
 /// How long a Stop waits for a launcher to end its child before it kills the launcher outright.
-#[cfg(unix)]
 const STOP_GRACE: Duration = Duration::from_secs(5);
 /// The record of every run, one line each, in the data folder.
 const RECORDS: &str = "background-runs.jsonl";
@@ -107,7 +102,17 @@ impl Kind {
     fn shell(self) -> bool {
         self.tools().contains(&"Bash")
     }
+
+    /// Whether the agent has only file tools, which Claude Code's path checks contain, and so needs no OS sandbox: none
+    /// of [`UNCONTAINED`] (#1287, "Containment model").
+    fn file_tool(self) -> bool {
+        !self.tools().iter().any(|tool| UNCONTAINED.contains(tool))
+    }
 }
+
+/// The tools only an OS sandbox contains: the shells, Monitor, which runs commands, and the network. Claude Code's docs
+/// name Bash, PowerShell and Monitor as its shell tools.
+const UNCONTAINED: [&str; 5] = ["Bash", "PowerShell", "Monitor", "WebFetch", "WebSearch"];
 
 /// How long a run may take before the launcher stops it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -202,7 +207,11 @@ exec bwrap --new-session --die-with-parent --unshare-net --ro-bind / / --dev /de
 /// The line every background run refuses with on native Windows (#936, "Refusals").
 pub const RUNS_NEED_A_SANDBOX: &str = "Background runs need Claude Code's OS sandbox, which native Windows does not have. Inside WSL2 they can run as on Linux.";
 
-/// The sandbox check of this platform: Seatbelt's on macOS, bubblewrap's on Linux, none on Windows, where no run starts.
+/// Back a law's refusal on native Windows: its agent has a shell, which only the OS sandbox contains (#1297).
+pub const BACK_A_LAW_NEEDS_A_SANDBOX: &str = "Back a law needs Claude Code's OS sandbox, which native Windows doesn't have yet. Run plotkeeper inside WSL2 to use it.";
+
+/// The sandbox check of this platform: Seatbelt's on macOS, bubblewrap's on Linux, none on Windows, which has no OS
+/// sandbox: there only a file-tool kind runs ([`Config::file_tool_runs`]), and a shell kind's command fails closed.
 fn sandbox_check() -> Vec<String> {
     #[cfg(target_os = "macos")]
     let check = SANDBOX_CHECK.as_slice();
@@ -263,33 +272,64 @@ impl Harness for Claude {
     }
 }
 
-/// The sandbox block a run's `--settings` carries, as spec #378 gives it and the sandbox gate (#395) settled: the user's
-/// hooks off, Claude Code's OS sandbox on and required, no way out of it, and no reading of plotkeeper's data folder
-/// (`data`, which holds its token) or of a credential folder. `autoAllowBashIfSandboxed` must stay `false`: with `true`,
+/// The `sandbox` block a run's `--settings` carries, as spec #378 gives it and the sandbox gate (#395) settled: Claude
+/// Code's OS sandbox on and required, no way out of it, and no reading of plotkeeper's data folder (`data`, which holds
+/// its token) or of a credential folder. `autoAllowBashIfSandboxed` must stay `false`: with `true`,
 /// commands outside the allow list ran. `allowLocalBinding` lets a project's tests serve on loopback, which plotkeeper's
 /// own need; it also lets a run's tools reach any server on the Mac's loopback, a limit v1 accepts.
 ///
 /// `denyWrite` names Claude Code's shared temp folder, [`shared_tmp`]: the tools' `TMPDIR` is the run's own folder
 /// ([`private_tmp`]), but should Claude Code fall back to the shared one, their writes there are refused (#773).
-pub fn sandbox_settings(data: &Path) -> serde_json::Value {
-    serde_json::json!({
-        "disableAllHooks": true,
-        "sandbox": {
-            "enabled": true,
-            "failIfUnavailable": true,
-            "allowUnsandboxedCommands": false,
-            "autoAllowBashIfSandboxed": false,
-            "network": { "allowLocalBinding": true },
-            "filesystem": {
-                "denyRead": [
-                    data.to_string_lossy(), "~/.claude", "~/.claude.json", "~/.ssh", "~/.aws", "~/.config/gh",
-                    "~/.npmrc", "~/.netrc", "~/.cargo/credentials.toml", "~/.gnupg", "~/.kube",
-                ],
-                "denyWrite": shared_tmp(),
-            },
+///
+/// On Linux the block also denies the whole home folder, and reads back from under it only the run's `folder` and
+/// [`HOME_READ_BACK`] (#1312). There bubblewrap hides a denied file under a bind that another process's rename over the
+/// path uncovers, such as Claude Code saving `~/.claude.json`, while a denied folder is a tmpfs that a rename inside it
+/// leaves in place (#1306). The deny list's own entries stay, for macOS and for a path read back.
+pub fn sandbox_settings(data: &Path, folder: &Path) -> serde_json::Value {
+    let mut block = serde_json::json!({
+        "enabled": true,
+        "failIfUnavailable": true,
+        "allowUnsandboxedCommands": false,
+        "autoAllowBashIfSandboxed": false,
+        "network": { "allowLocalBinding": true },
+        "filesystem": {
+            "denyRead": [
+                data.to_string_lossy(), "~/.claude", "~/.claude.json", "~/.ssh", "~/.aws", "~/.config/gh",
+                "~/.npmrc", "~/.netrc", "~/.cargo/credentials.toml", "~/.gnupg", "~/.kube",
+            ],
+            "denyWrite": shared_tmp(),
         },
-    })
+    });
+    if cfg!(target_os = "linux") {
+        // No home known: `/` denies every folder, so the run fails rather than reads the credentials.
+        let home = std::env::home_dir().unwrap_or_else(|| "/".into());
+        let filesystem = &mut block["filesystem"];
+        if let Some(deny) = filesystem["denyRead"].as_array_mut() {
+            deny.insert(1, home.to_string_lossy().into());
+        }
+        let mut back = vec![folder.to_string_lossy().into_owned()];
+        back.extend(HOME_READ_BACK.map(|path| format!("~/{path}")));
+        filesystem["allowRead"] = back.into();
+    }
+    block
 }
+
+/// What a check reads from the home folder on Linux, where the sandbox denies the rest of it (#1312): the toolchains
+/// (rustup, cargo's binaries and caches, npm's cache, nvm, `~/.local/bin`) and git's own config. None of them holds a
+/// credential the deny list names: cargo's `credentials.toml` and `config.toml` sit in `~/.cargo` itself, `.npmrc` in
+/// the home folder. A folder, not a file, wherever one will do: a file read back is again a bind a rename uncovers,
+/// though there it only uncovers the empty home beneath.
+pub const HOME_READ_BACK: [&str; 9] = [
+    ".rustup",
+    ".cargo/bin",
+    ".cargo/registry",
+    ".cargo/git",
+    ".npm",
+    ".nvm",
+    ".local/bin",
+    ".gitconfig",
+    ".config/git",
+];
 
 /// Claude Code's per-user temp folder, `/tmp/claude-<uid>`, which every session shares and keeps its scratchpad in, and
 /// on macOS its `/private/tmp` form too, the path `/tmp` leads to. No run and no proof may write there.
@@ -329,7 +369,7 @@ pub fn allowed_tools(kind: Kind, folder: &Path, checks: &[String]) -> Vec<String
         Kind::MicroWorld => folder.join(MICRO_WORLD_OUT),
         Kind::BackLaw => folder.to_path_buf(),
     };
-    let mut allowed = vec![format!("Edit(/{}/**)", writes.display())];
+    let mut allowed = vec![format!("Edit(/{}/**)", rule_path(&writes))];
     if kind.shell() {
         let checks = checks.iter().map(|check| check.trim()).filter(|check| {
             !check.is_empty()
@@ -345,6 +385,37 @@ pub fn allowed_tools(kind: Kind, folder: &Path, checks: &[String]) -> Vec<String
     allowed
 }
 
+/// `path` as a permission rule sees it. On Windows Claude Code matches paths in POSIX form, `C:\Users\a` as
+/// `/c/Users/a` (its permissions docs, "On Windows, paths are normalized to POSIX form").
+fn rule_path(path: &Path) -> String {
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        let mut rule = String::new();
+        for part in path.components() {
+            match part {
+                Component::Prefix(prefix) => match prefix.kind() {
+                    Prefix::Disk(drive) | Prefix::VerbatimDisk(drive) => {
+                        rule.push('/');
+                        rule.push(char::from(drive.to_ascii_lowercase()));
+                    }
+                    // A run's folder is under the home folder, on a drive. A share's rule matches nothing, so its
+                    // edits are refused.
+                    _ => rule.push_str(&prefix.as_os_str().to_string_lossy().replace('\\', "/")),
+                },
+                Component::RootDir => {}
+                part => {
+                    rule.push('/');
+                    rule.push_str(&part.as_os_str().to_string_lossy());
+                }
+            }
+        }
+        rule
+    }
+    #[cfg(not(windows))]
+    path.display().to_string()
+}
+
 /// How many cores a run's builds and tests get: a third, so a run leaves room for the sessions.
 pub(crate) fn cores() -> usize {
     (thread::available_parallelism().map_or(1, std::num::NonZero::get) / 3).max(1)
@@ -352,11 +423,15 @@ pub(crate) fn cores() -> usize {
 
 /// The `claude` command for `plan`, built and never run here: no user settings, hooks, plugins, skills or MCP servers
 /// (`--restricted --safe-mode --strict-mcp-config`), nothing asked and nothing allowed that the list does not name
-/// (`dontAsk`), the kind's tools, the sandbox block, and the prompt as its last argument since standard input is closed.
+/// (`dontAsk`), the kind's tools, the user's hooks off, the sandbox block, and the prompt as its last argument since
+/// standard input is closed. Native Windows has no OS sandbox: a file-tool kind ([`Kind::file_tool`]) leaves the block
+/// out, since Claude Code refuses to start with `failIfUnavailable` there, and a shell kind keeps it, so its run fails
+/// closed.
 /// It runs on the CLI's own login, as the writer does: the API key variables are removed, and `PLOTKEEPER_INTERNAL=1`
 /// keeps the hook from recording it. The launcher first checks that the sandbox can start ([`SANDBOX_CHECK`] on macOS,
-/// [`BWRAP_CHECK`] on Linux), and gives the run a private temp folder, [`private_tmp`], as `CLAUDE_CODE_TMPDIR`: without
-/// it, the sandbox lets the tools write into `/tmp/claude-<uid>`, where every session keeps its scratchpad.
+/// [`BWRAP_CHECK`] on Linux, none on Windows), and gives the run a private temp folder, [`private_tmp`], as
+/// `CLAUDE_CODE_TMPDIR`: without it, the sandbox lets the tools write into `/tmp/claude-<uid>`, where every session keeps
+/// its scratchpad.
 pub fn claude_command(program: &Path, plan: &Plan) -> HarnessCommand {
     let mut args: Vec<String> = [
         "--restricted",
@@ -379,7 +454,11 @@ pub fn claude_command(program: &Path, plan: &Plan) -> HarnessCommand {
         args.push("--allowedTools".into());
         args.extend(allowed);
     }
-    args.extend(["--settings".into(), sandbox_settings(plan.data).to_string()]);
+    let mut settings = serde_json::json!({ "disableAllHooks": true });
+    if !(cfg!(windows) && plan.kind.file_tool()) {
+        settings["sandbox"] = sandbox_settings(plan.data, plan.folder);
+    }
+    args.extend(["--settings".into(), settings.to_string()]);
     args.extend(["--output-format".into(), "json".into()]);
     // Only plotkeeper writes beside work/. Nothing in the repository can supply this option.
     let facts = plan
@@ -407,6 +486,10 @@ pub fn claude_command(program: &Path, plan: &Plan) -> HarnessCommand {
             tmp.to_string_lossy().into_owned(),
         ),
     ]);
+    // Not Back a law's: its clone has its own `.git`, found first, and the project's checks it runs may use bare repositories.
+    if plan.kind != Kind::BackLaw {
+        env.extend(crate::run_copy::GIT_ENV.map(|(name, value)| (name.into(), value.into())));
+    }
     if facts.is_some() {
         // Keep Claude Code's built-in paragraph before the facts stable across processes (#1243).
         env.insert(
@@ -435,15 +518,21 @@ pub fn claude_command(program: &Path, plan: &Plan) -> HarnessCommand {
     }
 }
 
-/// The run's own temp folder, `/tmp/pk-<16 hex>` named from its working `folder`. Claude Code gives the sandboxed tools
-/// `<CLAUDE_CODE_TMPDIR>/claude-<uid>` as their `TMPDIR` only while that path is at most 44 bytes, and otherwise falls
-/// back to the shared `/tmp/claude-<uid>` (2.1.325; research `sandbox-loopback-preflight-temp.md`), so the name is of
-/// fixed length, 42 bytes with the longest uid, and long enough (64 bits) that two runs never share it.
+/// The run's own temp folder, `/tmp/pk-<16 hex>` named from its working `folder` (on Windows `%TEMP%\pk-<16 hex>`).
+/// Claude Code gives the sandboxed tools `<CLAUDE_CODE_TMPDIR>/claude-<uid>` as their `TMPDIR` only while that path is at
+/// most 44 bytes, and otherwise falls back to the shared `/tmp/claude-<uid>` (2.1.325; research
+/// `sandbox-loopback-preflight-temp.md`), so the name is of fixed length, 42 bytes with the longest uid, and long enough
+/// (64 bits) that two runs never share it.
 pub fn private_tmp(folder: &Path) -> PathBuf {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut hasher = DefaultHasher::new();
     folder.hash(&mut hasher);
-    PathBuf::from(format!("/tmp/pk-{:016x}", hasher.finish()))
+    let name = format!("pk-{:016x}", hasher.finish());
+    if cfg!(windows) {
+        std::env::temp_dir().join(name)
+    } else {
+        Path::new("/tmp").join(name)
+    }
 }
 
 /// How a run ended.
@@ -779,8 +868,11 @@ pub struct Config {
     pub settings: PathBuf,
     /// The launcher's executable, `plotkeeper-run`.
     pub launcher: PathBuf,
-    /// Whether this machine supports Claude Code's OS sandbox for background runs.
+    /// Whether this machine supports Claude Code's OS sandbox for background runs: every kind runs.
     pub runs_supported: bool,
+    /// The gate's switch (#1287, ticket 7a): without the OS sandbox, the file-tool kinds ([`Kind::file_tool`]) run
+    /// anyway. Off for users until the gate's Windows probes pass.
+    pub file_tool_runs: bool,
     pub harness: Arc<dyn Harness>,
 }
 
@@ -801,6 +893,8 @@ impl Config {
                 .unwrap_or_default()
                 .join(format!("plotkeeper-run{}", std::env::consts::EXE_SUFFIX)),
             runs_supported: cfg!(any(target_os = "macos", target_os = "linux")),
+            // Native Windows has no OS sandbox, so only the file-tool kinds run there (#1297).
+            file_tool_runs: cfg!(windows),
             harness: Arc::new(Claude),
             data,
         }
@@ -846,7 +940,6 @@ impl Stored {
 
 /// What the launcher reads of `run.json`: only what it runs, so a run of a kind this build does not know still keeps its
 /// limit and writes its status.
-#[cfg(unix)]
 #[derive(Debug, Deserialize)]
 struct Launched {
     folder: PathBuf,
@@ -910,14 +1003,22 @@ fn write_json(file: &Path, value: &impl Serialize) -> io::Result<()> {
 
 /// Whether nobody holds the lock of the run in `dir`: its launcher is gone, or never started.
 fn lock_free(dir: &Path) -> bool {
+    take_free(dir).is_some()
+}
+
+/// The lock of the run in `dir` when nobody holds it, held until it is dropped (none when the folder has no lock); `None`
+/// while a launcher holds it.
+fn take_free(dir: &Path) -> Option<Option<File>> {
     let Ok(lock) = File::open(dir.join(LOCK)) else {
-        return true;
+        return Some(None);
     };
-    !matches!(lock.try_lock(), Err(TryLockError::WouldBlock))
+    match lock.try_lock() {
+        Err(TryLockError::WouldBlock) => None,
+        _ => Some(Some(lock)),
+    }
 }
 
 /// Whether the lock of the run in `dir` is free within `grace`.
-#[cfg(unix)]
 fn free_within(dir: &Path, grace: Duration) -> bool {
     let end = Instant::now() + grace;
     loop {
@@ -941,7 +1042,106 @@ fn wait_free(dir: &Path) {
     }
 }
 
+/// Asks the launcher `pid`, which the run's lock and its start time just named, to end: a `SIGTERM` to the process group
+/// it leads, on which it kills its child's group, which is not its own, and ends.
+#[cfg(unix)]
+fn ask_to_stop(pid: u32) -> io::Result<()> {
+    let group = i32::try_from(pid).map_err(io::Error::other)?;
+    // SAFETY: signals to the process group the launcher leads, which the lock and the start time just named.
+    match unsafe { libc::killpg(group, libc::SIGTERM) } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+
+/// Asks the launcher `pid`, which the run's lock and its start time just named, to end, by its [`stop_event`]: it then
+/// kills its child's Job Object, waits for it to empty, writes its status and ends.
+#[cfg(windows)]
+fn ask_to_stop(pid: u32) -> io::Result<()> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::Threading::{EVENT_MODIFY_STATE, OpenEventW, SetEvent};
+    let name = stop_event(pid);
+    // SAFETY: `name` is a NUL-terminated UTF-16 string that outlives the call; a non-null handle is the caller's to own.
+    let event = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr()) };
+    if event.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the handle came from the successful call above and has no other owner.
+    let event = unsafe { OwnedHandle::from_raw_handle(event) };
+    // SAFETY: the handle is open, with the access `SetEvent` needs.
+    match unsafe { SetEvent(event.as_raw_handle()) } {
+        0 => Err(io::Error::last_os_error()),
+        _ => Ok(()),
+    }
+}
+
+/// Kills the launcher `pid` that did not end within the grace, with its group, and waits for its lock; a launcher killed
+/// so never killed its harness's group, which goes too.
+#[cfg(unix)]
+fn force_stop(pid: u32, dir: &Path) {
+    if let Ok(group) = i32::try_from(pid) {
+        // SAFETY: as in [`ask_to_stop`]; the lock still held says the launcher is there to be signalled again.
+        unsafe { libc::killpg(group, libc::SIGKILL) };
+    }
+    wait_free(dir);
+    kill_harness(dir);
+}
+
+/// Kills the launcher `pid` that did not end within the grace, and waits for its lock: Windows then kills its harness's
+/// Job Object, which dies with it.
+#[cfg(windows)]
+fn force_stop(pid: u32, dir: &Path) {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
+    // SAFETY: the call takes plain values and gives the caller ownership of a non-null handle.
+    let process = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
+    if !process.is_null() {
+        // SAFETY: the handle came from the successful open above and has no other owner.
+        let process = unsafe { OwnedHandle::from_raw_handle(process) };
+        // SAFETY: the handle is open with terminate access; the lock still held says it is the launcher.
+        unsafe { TerminateProcess(process.as_raw_handle(), 1) };
+    }
+    wait_free(dir);
+}
+
+/// Starts the launcher out of plotkeeper's console and its Job Object where that allows it, so it outlives plotkeeper, and
+/// waits until it holds the run's lock or has exited. Windows lets a lock go when the process that took it closes its
+/// handle, so plotkeeper cannot hand one over as Unix does: the launcher takes its own ([`hold_lock`]).
+#[cfg(windows)]
+fn spawn_detached(launcher: &mut Command, dir: &Path) -> io::Result<Child> {
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::{
+        Foundation::ERROR_ACCESS_DENIED,
+        System::Threading::{
+            CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW,
+        },
+    };
+    // A console of its own with no window, so closing plotkeeper's console or its Ctrl+C does not reach it.
+    let detached = CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW;
+    let mut child = match launcher
+        .creation_flags(detached | CREATE_BREAKAWAY_FROM_JOB)
+        .spawn()
+    {
+        // plotkeeper runs in a Job Object that allows no breakaway: the launcher stays in it.
+        Err(e) if e.raw_os_error() == i32::try_from(ERROR_ACCESS_DENIED).ok() => {
+            launcher.creation_flags(detached).spawn()?
+        }
+        started => started?,
+    };
+    let end = Instant::now() + Duration::from_secs(30);
+    while lock_free(dir) && child.try_wait()?.is_none() {
+        if Instant::now() >= end {
+            child.kill().ok();
+            child.wait().ok();
+            return Err(io::Error::other("it never took the run's lock"));
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    Ok(child)
+}
+
 /// When process `pid` started, as `ps` prints it, to the second; none when there is no such process.
+#[cfg(unix)]
 fn process_start(pid: u32) -> Option<String> {
     let out = Command::new("ps")
         .args(["-o", "lstart=", "-p", &pid.to_string()])
@@ -950,6 +1150,51 @@ fn process_start(pid: u32) -> Option<String> {
         .ok()?;
     let start = String::from_utf8_lossy(&out.stdout).trim().to_string();
     (out.status.success() && !start.is_empty()).then_some(start)
+}
+
+/// When process `pid` started, in 100 ns ticks since 1601 as `GetProcessTimes` gives it; none when there is no such process
+/// or it has exited.
+#[cfg(windows)]
+fn process_start(pid: u32) -> Option<String> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::{
+        Foundation::{FILETIME, WAIT_OBJECT_0},
+        System::Threading::{
+            GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+            WaitForSingleObject,
+        },
+    };
+    // SAFETY: the call takes plain values and gives the caller ownership of a non-null handle.
+    let handle = unsafe {
+        OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            0,
+            pid,
+        )
+    };
+    if handle.is_null() {
+        return None;
+    }
+    // SAFETY: this handle came from the successful open above and has no other owner.
+    let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
+    // SAFETY: the handle stays open and has SYNCHRONIZE access. An exited process is signalled.
+    if unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) } == WAIT_OBJECT_0 {
+        return None;
+    }
+    let [mut start, mut exit, mut kernel, mut user] = [FILETIME::default(); 4];
+    // SAFETY: the handle has query access and each output points to a separate FILETIME.
+    let read = unsafe {
+        GetProcessTimes(
+            handle.as_raw_handle(),
+            &mut start,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        )
+    };
+    (read != 0).then(|| {
+        (u64::from(start.dwHighDateTime) << 32 | u64::from(start.dwLowDateTime)).to_string()
+    })
 }
 
 /// When process `pid` started, read in this process with no program run, so the launcher writes its harness down at
@@ -976,18 +1221,20 @@ fn started(pid: u32) -> Option<String> {
     fields.split_whitespace().nth(19).map(str::to_string)
 }
 
-// The launcher. Every item from here to "Reading a run's end" is `cfg(unix)`: it signals process groups, and on native
-// Windows the launcher starts nothing ([`launch`]'s Windows arm, #936).
+// The launcher. On Unix it signals process groups; on Windows its harness runs in a Job Object that dies with it (#1293).
 
 /// The launcher, `plotkeeper-run <run's folder>`: runs the project's setup command, then the harness, in the working
 /// folder, with standard input closed and the output kept in the run's folder, and writes `status.json` when the harness
-/// exits or the time limit passes. plotkeeper starts it in a process group of its own with the run's lock as its standard
-/// input, already held; the launcher gives that to no child, so the lock is free exactly when the launcher is gone. Its
-/// last act is to kill that group, itself included, so nothing a run started outlives it: not at the limit, and not a
-/// stray child of a run that finished.
-#[cfg(unix)]
+/// exits or the time limit passes. On Unix plotkeeper starts it in a process group of its own with the run's lock as its
+/// standard input, already held; the launcher gives that to no child, so the lock is free exactly when the launcher is
+/// gone. Its last act is to kill that group, itself included, so nothing a run started outlives it: not at the limit, and
+/// not a stray child of a run that finished. On Windows a lock is the process's that took it, so the launcher takes it
+/// itself (`hold_lock`), and its harness's Job Object is emptied before the status is written and killed by Windows if
+/// the launcher dies first.
 pub fn launch(dir: &Path) -> Result<(), String> {
     listen_for_stop();
+    #[cfg(windows)]
+    let _lock = hold_lock(dir)?;
     let stored: Launched = read_json(&dir.join(RUN)).ok_or("the folder holds no run")?;
     let started_ms = millis();
     let deadline = Instant::now() + Duration::from_secs(stored.timeout_secs);
@@ -1016,17 +1263,26 @@ pub fn launch(dir: &Path) -> Result<(), String> {
     };
     let written = write_json(&dir.join(STATUS), &status);
     // The status is written, or cannot be: either way the group goes now, this launcher with it.
+    #[cfg(unix)]
     kill_own_group();
     written.map_err(|e| format!("write the status: {e}"))
 }
 
-/// On native Windows the launcher starts nothing: background runs need Claude Code's OS sandbox (#936, "Refusals").
+/// Takes the run's lock for this launcher's life, waiting out a moment's hold by plotkeeper's own look at it. A run
+/// already recorded, found dead in the moment before this launcher took its lock, is not run.
 #[cfg(windows)]
-pub fn launch(_dir: &Path) -> Result<(), String> {
-    Err(RUNS_NEED_A_SANDBOX.into())
+fn hold_lock(dir: &Path) -> Result<File, String> {
+    let lock = OpenOptions::new()
+        .write(true)
+        .open(dir.join(LOCK))
+        .map_err(|e| format!("the run's lock: {e}"))?;
+    lock.lock().map_err(|e| format!("the run's lock: {e}"))?;
+    if dir.join(RECORDED).exists() {
+        return Err("the run was recorded as dead before its launcher took its lock".into());
+    }
+    Ok(lock)
 }
 
-#[cfg(unix)]
 fn output(dir: &Path, name: &str) -> Result<File, Status> {
     File::create(dir.join(name)).map_err(|e| Status {
         error: Some(format!("{name}: {e}")),
@@ -1037,7 +1293,6 @@ fn output(dir: &Path, name: &str) -> Result<File, Status> {
 /// Runs `command` until `deadline`, through the one process runner, telling `spawned` its process id once it starts: its
 /// exit code, none when a signal ended it. The run's time limit passing, or a Stop ([`stopped`]), ends it as timed out,
 /// with nothing it started left running.
-#[cfg(unix)]
 fn run_step(
     command: &mut Command,
     deadline: Instant,
@@ -1054,13 +1309,11 @@ fn run_step(
 }
 
 /// Why [`run_step`] gave no exit code.
-#[cfg(unix)]
 enum RunOutcome {
     TimedOut,
     NotStarted(String),
 }
 
-#[cfg(unix)]
 fn timed_out() -> Status {
     Status {
         timed_out: true,
@@ -1070,7 +1323,6 @@ fn timed_out() -> Status {
 
 /// Runs the command's sandbox check within the run's time limit: a failure is [`SANDBOX_DOWN`], with what the check
 /// printed, or its exit code when it printed nothing.
-#[cfg(unix)]
 fn run_check(stored: &Launched, deadline: Instant) -> Result<(), Status> {
     let Some((program, args)) = stored.command.check.split_first() else {
         return Ok(());
@@ -1099,32 +1351,39 @@ fn run_check(stored: &Launched, deadline: Instant) -> Result<(), Status> {
     }))
 }
 
-/// Makes the run's private temp folder, which must be new: a folder already there is never shared with a run.
-#[cfg(unix)]
+/// Makes the run's private temp folder, which must be new: a folder already there is never shared with a run. On Windows
+/// it sits in the user's own temp folder and takes its access from there.
 fn make_private(tmp: Option<&Path>) -> Result<(), Status> {
-    use std::os::unix::fs::DirBuilderExt;
     let Some(tmp) = tmp else {
         return Ok(());
     };
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .create(tmp)
-        .map_err(|e| Status {
-            error: Some(format!("the run's temp folder {}: {e}", tmp.display())),
-            ..Status::default()
-        })
+    #[cfg(unix)]
+    let created = {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().mode(0o700).create(tmp)
+    };
+    #[cfg(windows)]
+    let created = fs::create_dir(tmp);
+    created.map_err(|e| Status {
+        error: Some(format!("the run's temp folder {}: {e}", tmp.display())),
+        ..Status::default()
+    })
 }
 
-/// Runs the project's setup command, outside any sandbox and with the network, before the agent starts.
-#[cfg(unix)]
+/// Runs the project's setup command, outside any sandbox and with the network, before the agent starts: by `/bin/sh` on
+/// Unix, and by `cmd.exe` on Windows.
 fn run_setup(dir: &Path, stored: &Launched, deadline: Instant) -> Result<(), Status> {
     let Some(setup) = &stored.setup else {
         return Ok(());
     };
     let log = output(dir, SETUP_LOG)?;
+    #[cfg(unix)]
     let mut command = Command::new("/bin/sh");
+    #[cfg(unix)]
+    command.args(["-c", setup]);
+    #[cfg(windows)]
+    let mut command = setup_shell(setup);
     command
-        .args(["-c", setup])
         .current_dir(&stored.folder)
         .envs(&stored.command.env)
         .stderr(log.try_clone().map_err(|e| Status {
@@ -1144,8 +1403,16 @@ fn run_setup(dir: &Path, stored: &Launched, deadline: Instant) -> Result<(), Sta
     }
 }
 
+/// `cmd.exe /d /s /c "<setup>"`, by the path Windows names in `ComSpec`: the setup line reaches `cmd` as it was written.
+#[cfg(windows)]
+fn setup_shell(setup: &str) -> Command {
+    use std::os::windows::process::CommandExt;
+    let mut command = Command::new(std::env::var_os("ComSpec").unwrap_or_else(|| "cmd.exe".into()));
+    command.raw_arg(format!("/d /s /c \"{setup}\""));
+    command
+}
+
 /// Runs the harness; its exit code, none when a signal ended it.
-#[cfg(unix)]
 fn run_harness(dir: &Path, stored: &Launched, deadline: Instant) -> Result<Option<i32>, Status> {
     let command = &stored.command;
     let mut harness = Command::new(&command.program);
@@ -1160,7 +1427,11 @@ fn run_harness(dir: &Path, stored: &Launched, deadline: Instant) -> Result<Optio
     }
     // Written at once, so a launcher killed from here on leaves the group to kill ([`kill_harness`]): one small write and
     // never synced, as a process group does not outlive the machine's restart. A write that fails, or is cut short and so
-    // does not read, leaves a run handled as one whose launcher died before the write.
+    // does not read, leaves a run handled as one whose launcher died before the write. Windows needs none: the harness's
+    // Job Object dies with the launcher.
+    #[cfg(windows)]
+    let spawned = |_| {};
+    #[cfg(unix)]
     let spawned = |pid| {
         let group = Group {
             pid,
@@ -1212,6 +1483,45 @@ fn listen_for_stop() {
     }
 }
 
+/// The name of the event a Stop sets to ask the launcher with process id `pid` to end: Windows has no `SIGTERM`.
+#[cfg(windows)]
+fn stop_event(pid: u32) -> Vec<u16> {
+    format!("Local\\plotkeeper-run-stop-{pid}")
+        .encode_utf16()
+        .chain([0])
+        .collect()
+}
+
+/// The event this launcher's Stop sets ([`stop_event`]); none when it could not be made, and then a Stop kills the launcher.
+#[cfg(windows)]
+static STOP: std::sync::OnceLock<std::os::windows::io::OwnedHandle> = std::sync::OnceLock::new();
+
+/// Makes this launcher's [`stop_event`], unset, before it takes the run's lock: a Stop asks only a launcher that holds it.
+#[cfg(windows)]
+fn listen_for_stop() {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::Threading::CreateEventW;
+    let name = stop_event(std::process::id());
+    // SAFETY: `name` is a NUL-terminated UTF-16 string that outlives the call; a non-null handle is the caller's to own.
+    let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, name.as_ptr()) };
+    if !event.is_null() {
+        // SAFETY: the handle came from the successful call above and has no other owner.
+        STOP.set(unsafe { OwnedHandle::from_raw_handle(event) })
+            .ok();
+    }
+}
+
+/// Whether a Stop has set this launcher's event: the runner then kills its child's Job Object and empties it.
+#[cfg(windows)]
+fn stopped() -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::{Foundation::WAIT_OBJECT_0, System::Threading::WaitForSingleObject};
+    STOP.get().is_some_and(|event| {
+        // SAFETY: the event's handle is open for the launcher's life.
+        unsafe { WaitForSingleObject(event.as_raw_handle(), 0) == WAIT_OBJECT_0 }
+    })
+}
+
 /// Kills the launcher's process group, itself included, when it leads one; a launcher started by hand inside another
 /// group kills nothing.
 #[cfg(unix)]
@@ -1259,7 +1569,7 @@ fn kill_harness(dir: &Path) {
     }
 }
 
-/// No launcher runs on Windows, so no harness is left to kill.
+/// On Windows the harness's Job Object dies with its launcher, so no harness is left to kill.
 #[cfg(windows)]
 fn kill_harness(_dir: &Path) {}
 
@@ -1569,12 +1879,14 @@ impl Runner {
         })
     }
 
-    /// Refuses with the platform's reason when this machine cannot start background runs.
-    pub(crate) fn require_sandbox(&self) -> Result<(), &'static str> {
-        self.config
-            .runs_supported
+    /// Refuses with the platform's reason when this machine cannot start a run of `kind`.
+    pub(crate) fn require_sandbox(&self, kind: Kind) -> Result<(), &'static str> {
+        (self.config.runs_supported || (self.config.file_tool_runs && kind.file_tool()))
             .then_some(())
-            .ok_or(RUNS_NEED_A_SANDBOX)
+            .ok_or(match kind {
+                Kind::BackLaw => BACK_A_LAW_NEEDS_A_SANDBOX,
+                _ => RUNS_NEED_A_SANDBOX,
+            })
     }
 
     /// Sets what is told the project whose runs changed; the first call wins.
@@ -1631,7 +1943,10 @@ impl Runner {
     /// Makes the folder of a new run and gives its working folder, empty, for the caller to fill and name in its
     /// [`Request`]. A folder never submitted is removed at the next start.
     pub fn new_folder(&self) -> Result<PathBuf, String> {
-        self.require_sandbox()?;
+        // Whether any kind runs: `prepare` refuses the kind that does not, and removes the folder.
+        if !(self.config.runs_supported || self.config.file_tool_runs) {
+            return Err(RUNS_NEED_A_SANDBOX.into());
+        }
         fs::create_dir_all(&self.config.runs).map_err(|e| e.to_string())?;
         loop {
             let n = self.ids.fetch_add(1, Ordering::Relaxed);
@@ -1740,7 +2055,7 @@ impl Runner {
                 prompt: request.prompt.clone(),
             }
         };
-        if let Err(line) = self.require_sandbox() {
+        if let Err(line) = self.require_sandbox(request.kind) {
             return Err(refuse(line.into()));
         }
         let Some(dir) = &new else {
@@ -1860,8 +2175,9 @@ impl Runner {
         }
     }
 
-    /// Starts the launcher of `stored`, in a process group of its own, holding the run's lock from before it runs: the
-    /// lock is taken here and handed over as the launcher's standard input, so there is no moment a started run looks dead.
+    /// Starts the launcher of `stored`, in a process group of its own, holding the run's lock from before it runs: on Unix
+    /// the lock is taken here and handed over as the launcher's standard input, and on Windows (`spawn_detached`) the
+    /// start waits until the launcher has taken it, so to this plotkeeper there is no moment a started run looks dead.
     fn start(&self, stored: &Stored) -> Phase {
         let dir = self.dir(&stored.id);
         let since_ms = millis();
@@ -1886,15 +2202,22 @@ impl Runner {
             let mut launcher = Command::new(&self.config.launcher);
             launcher
                 .arg(&dir)
-                .stdin(lock)
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
             #[cfg(unix)]
-            std::os::unix::process::CommandExt::process_group(&mut launcher, 0);
-            launcher.spawn()
+            {
+                std::os::unix::process::CommandExt::process_group(&mut launcher, 0);
+                launcher.stdin(lock).spawn()
+            }
+            #[cfg(windows)]
+            {
+                // Taken only to refuse a run whose lock is held: the launcher takes it for itself.
+                drop(lock);
+                spawn_detached(launcher.stdin(Stdio::null()), &dir)
+            }
         };
         let started = self
-            .require_sandbox()
+            .require_sandbox(stored.kind)
             .map_err(str::to_owned)
             .and_then(|()| {
                 spawn().map_err(|e| {
@@ -2334,12 +2657,11 @@ impl Runner {
         refused.map_or(Ok(()), Err)
     }
 
-    /// Stops the running run in `dir`, a `SIGTERM` to its launcher's process group and a `SIGKILL` past [`STOP_GRACE`],
-    /// and waits until its lock is free: true when
+    /// Stops the running run in `dir`: asks its launcher to end ([`ask_to_stop`]), which ends what the run started, and
+    /// past [`STOP_GRACE`] kills it outright ([`force_stop`]); then waits until its lock is free: true when
     /// it was killed here, false when its launcher had already gone, or was going at this very moment, so there was
     /// nothing to stop. Refuses, with the lock still held, when the process the folder names is not the one that was
     /// started.
-    #[cfg(unix)]
     fn stop(dir: &Path) -> Result<bool, String> {
         if lock_free(dir) {
             return Ok(false);
@@ -2351,45 +2673,24 @@ impl Runner {
             return Err(not_ours.into());
         };
         let refused = match process_start(pid) {
-            Some(now) if now == start => {
-                let group = i32::try_from(pid)
-                    .map_err(|e| format!("the run's process id is out of range: {e}"))?;
-                // Asked first: the launcher then kills its child's process group, which is not its own, and ends. One that
-                // does not end within the grace is killed with its group.
-                // SAFETY: signals to the process group the launcher leads, which the lock and the start time just named;
-                // the lock still held says the launcher is there to be signalled again.
-                if unsafe { libc::killpg(group, libc::SIGTERM) } == 0 {
+            Some(now) if now == start => match ask_to_stop(pid) {
+                Ok(()) => {
                     if !free_within(dir, STOP_GRACE) {
-                        // SAFETY: as above.
-                        unsafe { libc::killpg(group, libc::SIGKILL) };
-                        wait_free(dir);
-                        // A launcher killed so never killed its harness's group.
-                        kill_harness(dir);
+                        force_stop(pid, dir);
                     }
                     return Ok(true);
                 }
-                let why = io::Error::last_os_error();
-                format!("the run's processes could not be stopped: {why}")
-            }
+                Err(why) => format!("the run's processes could not be stopped: {why}"),
+            },
             // Another process has the id: never signalled.
             Some(_) => return Err(not_ours.into()),
             None => not_ours.to_string(),
         };
-        // A launcher that is exiting answers to neither `ps` nor a signal, and frees its lock a moment later.
+        // A launcher that is exiting answers to neither the start time's look nor the ask, and frees its lock a moment later.
         if free_within(dir, Duration::from_secs(1)) {
             return Ok(false);
         }
         Err(refused)
-    }
-
-    /// On Windows no launcher runs (#936, "Refusals"): a run whose lock is free has nothing to stop, and any other is
-    /// refused.
-    #[cfg(windows)]
-    fn stop(dir: &Path) -> Result<bool, String> {
-        if lock_free(dir) {
-            return Ok(false);
-        }
-        Err(RUNS_NEED_A_SANDBOX.into())
     }
 
     /// The projects to tell of a change in `project`: itself, and every project with runs when the change paused the
@@ -2445,7 +2746,9 @@ impl Runner {
             };
             let mut run = Run::queued(stored);
             if let Some(launch) = read_json::<Launch>(&dir.join(LAUNCH)) {
-                if lock_free(&dir) {
+                // Held until the dead run is recorded: a Windows launcher that had not yet taken it then finds the run
+                // recorded and runs nothing (`hold_lock`).
+                if let Some(_held) = take_free(&dir) {
                     let fingerprint = if run.stored.needs_fingerprint() {
                         drop(state);
                         let fingerprint = Self::fingerprint(&dir);

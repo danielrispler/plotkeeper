@@ -8,9 +8,11 @@ import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const root = resolve(import.meta.dirname, "../..");
-const guard = join(root, "server/src/micro_world_guard.mjs");
+// As a URL, as plotkeeper gives it: on Windows `--import` reads a drive path as a URL of scheme `c:` (#1298).
+const guard = pathToFileURL(join(root, "server/src/micro_world_guard.mjs")).href;
 
 // A temp dsh-visual `scripts/` folder from the fake, with its playwright-core where Node finds it.
 function fakeScripts() {

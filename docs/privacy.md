@@ -22,7 +22,7 @@ For all of these but an API key, plotkeeper runs the provider's own command on y
 These start on their own while plotkeeper runs, when the `claude` command is installed. They use Claude Code whatever writer you pick, and they need a project with a system map.
 
 - **PR briefs.** When a pull request of the project is open and not a draft, whoever wrote it. Sent: its title and description, the issue it closes, its check results, the system map, and up to 64 KB of the diff. Of the PRs already open when plotkeeper starts, it sends only those whose last commit is under 2 hours old, at most 3; the others wait until you open them.
-- **Map text reviews.** After a brief of your own PR, when that PR changes map text. Claude Code gets a copy of the project's files at that PR, with tools that can only read and search files. Not on Windows.
+- **Map text reviews.** After a brief of your own PR, when that PR changes map text. Claude Code gets a copy of the project's files at that PR, with tools that can only read and search files.
 
 ### Off until you turn it on
 
@@ -89,7 +89,7 @@ Event files are deleted once they are more than 30 days old, when plotkeeper sta
    - macOS: `~/Library/Application Support/plotkeeper/`
    - Linux: `~/.local/share/plotkeeper/`, or `plotkeeper/` in your `$XDG_DATA_HOME`
    - Windows: `%USERPROFILE%\AppData\Local\plotkeeper\`
-4. Delete the background runs' folder: `~/Library/Caches/plotkeeper/` on macOS, `~/.cache/plotkeeper/` or `plotkeeper/` in your `$XDG_CACHE_HOME` on Linux. Windows has none.
+4. Delete the background runs' folder: `~/Library/Caches/plotkeeper/` on macOS, `~/.cache/plotkeeper/` or `plotkeeper/` in your `$XDG_CACHE_HOME` on Linux. On Windows they are inside the folder in step 3.
 5. In each git repository you worked in, remove the snapshots plotkeeper kept of each turn's files. They are local refs that a normal `git push` does not send, but `git push --mirror` would:
 
    ```sh
