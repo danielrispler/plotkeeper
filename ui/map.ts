@@ -652,6 +652,8 @@ function drawHead(state: MapState | null) {
     ref.textContent = state?.reference ? `${state.reference}${state.commit ? ` · ${state.commit.slice(0, 7)}` : ""}` : "";
     hint(ref, state?.note ?? "The branch this map was read from, as last fetched");
   }
+  // An empty label still takes the head's gap (#1350).
+  ref.hidden = !ref.textContent;
   drawCommit(element("map-commit"), state, draw);
   // The free check's chip and Place (#1102), while the map shows now; once Place them is done the map is read again.
   drawNewFiles(element("map-new-files"), element("map-place"), state, !scrub && !timeline, (placed) => {

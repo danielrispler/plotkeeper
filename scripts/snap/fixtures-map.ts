@@ -3318,6 +3318,11 @@ export const mapDraftSaveFailed = (): Fixture =>
     if (!body.querySelector(".map-drafting") || !retry || !body.textContent.includes("Could not save your map. The checkout is read-only.")) return log("snap:fail the failed save is missing");
     if (!retry.checkVisibility() || document.querySelector(".build-attention").innerText !== "Waiting for you · your map was not saved") log("snap:fail a failed save did not open at Retry");
     if (document.getElementById("map-ref").textContent.includes("Kept on this machine")) return log("snap:fail a failed save shows as saved");
+    // #1350: no empty slot before the head's first item. Width, not checkVisibility(), which is true for a zero-width span.
+    const head = document.querySelector(".map-head");
+    const first = [...head.children].find((item) => item.getBoundingClientRect().width > 0);
+    const gap = first.getBoundingClientRect().left - head.getBoundingClientRect().left - parseFloat(getComputedStyle(head).paddingLeft);
+    if (Math.abs(gap) > 1) return log("snap:fail the map head starts with a " + gap + "px gap before " + (first.id || first.className));
     answer("map_draft_retry_save", ${JSON.stringify(savedBuild)});
     answer("map_draft", ${JSON.stringify(savedBuild)});
     answer("map_state", ${JSON.stringify(savedCheckout)});
