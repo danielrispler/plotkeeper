@@ -2,6 +2,34 @@
 
 All notable changes to plotkeeper's npm package. Newest first; each version's section is the notes of its GitHub Release.
 
+## 0.11.0
+
+### Security
+
+- On Linux, a background run's commands could read a denied file such as `~/.claude.json` if another program saved that file during the run, which every running Claude Code session does with that one. Runs that use a shell (Back a law) now hide your whole home folder and let back only the toolchains they need. (#1306, #1328)
+- A Claude Code version that failed plotkeeper's sandbox gate now refuses background runs. On Linux, Back a law runs only on a version that passed the gate there, 2.1.353 so far; a newer one waits for the daily gate. (#1302, #1313, #1340)
+- A background run's copy of your project holds no link that points outside it. (#1304)
+- Writers that call an API with your key never follow a redirect. (#1234)
+
+### Added
+
+- **Build my map**: one click in a repository without a map ends on a live map, with this week's changes on it. No Finish, laws or setup the first time. The map is kept on your machine and hidden from Git; **Track with Git**, **Start over** and **Restore** are in its ⋯ menu, and **Stop** keeps the parts already written. (#1268, #1305)
+- Windows: map text reviews, Build my map, Update map, Law draft and Explore this run in the background. Windows has no OS sandbox, so these runs get no shell, and Claude Code's own permission rules keep their file tools away from your credential folders and plotkeeper's data. Back a law needs a shell and is refused on Windows: run plotkeeper inside WSL2 for it. (#1297, #1298, #1314, #1317, #1321)
+- Windows records Qwen Code, Cline, agy, OpenCode and Copilot CLI, and Copilot CLI can write summaries. (#1242, #1258)
+- Windows keeps saved API keys in the Credential Manager. (#1230)
+- Open in editor works on Windows. (#1228)
+- **Draft laws** proposes laws for one part of a map you have already saved. (#1227)
+
+### Changed
+
+- agy no longer writes summaries on any platform: asked to, it wrote a file outside its folder. Pick another writer in Settings. (#1254, #1258)
+
+### Fixed
+
+- A part's catch-up shows while it is still being written. (#1231)
+- Qwen Code's failed turns are matched to the right session. (#1309)
+- agy's hook starts on Windows from a home folder whose path holds `%`. (#1310)
+
 ## 0.10.0
 
 ### Breaking
