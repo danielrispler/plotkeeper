@@ -172,6 +172,16 @@ A measured First map build drives the built product in headless Chrome: #1243's 
 - **Gaps of 400 s** between builds keep each one's cache cold (5-minute cache); without them a build reads the last one's facts.
 - `strings "$BIN" | grep -q` fails under `set -o pipefail` (`strings` gets SIGPIPE); use `grep -qa <text> "$BIN"`.
 
+## Replaying stored writer runs with a changed prompt (#1342)
+
+#1274's `results/` keep each `claude -p` run's arguments and group facts, so a prompt change can be measured per run, with no build: #1342's `harness/rejudge.py` in `local-evidence/2026-12-20-issue-1342-universal-words/` swaps the changed lines into each stored prompt and reruns it in a copy of the judging folder. 25 runs cost $5.60.
+
+- **`claude -p` finds no login under a scratch `HOME`** (2.1.352): all 40 replays answered "Not logged in" at no cost. #1274's wrapper set `HOME` back to the real one; the stored `--settings` turn every hook off, which keeps the runs out of the event log.
+- **`/usage` is no login check.** It answers with `is_error: false` and no login. Stop the replays on the first result with `is_error` instead.
+- **The first build after a gap pays the cold cache:** chery's first replayed writers cost $0.76–0.90, the next build's $0.08–0.16.
+- **Compare in one blind pool.** A new Codex pool labelled near-identical text `overgeneralized` that the frozen pool had labelled `correct` (an edge case it found that the other did not), so old text against another pool's frozen labels mixes the judge's spread into the prompt's effect. Judge the old and new text of each build together (`MIXED=1`).
+- **What it measured.** In one mixed pool, observability-sdk's correct purposes went from 1, 1, 1 and 1 of 5 to 3, 2, 3 and 3; chery's from 11 and 11 of 15 to 9 and 13. Chery r1's three new misses each added a detail the old text left out ("a Hebrew caption", "for each platform"), so one replay per build cannot separate the rule from the writer's spread. Over the old text, the widened `overreach` flagged 11 of the 21 purposes the judge called overgeneralized, against none before, and 2 of 28 it called correct.
+
 ## Scripts for Daniel
 
 A `run-*.sh` that Daniel runs in his terminal (`AGENTS.md`, "Blocked commands go to Daniel"). In #862, three of four such scripts failed his first run. Each script:
