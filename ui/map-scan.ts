@@ -6,15 +6,15 @@
 // Merge into… and Split by subfolders; a zone (spec #855) is an open frame round its parts' plates, and its header's press opens Back to one
 // part. Each edit goes to the server, which computes the lines again (`map_scan_edit`); its answer redraws the
 // plates and lines and patches the panel in place, so the panel keeps its scroll and its focus. Only choices are saved. The skeleton is the
-// value `map.ts` holds, the plates are placed afresh on each draw, and the map camera frames them. `map-model.ts` holds its words.
+// value `map.ts` holds, the first draw chooses the layout, and the map camera frames them. `map-model.ts` holds its words.
 
 import { paintScanWeek, readWeek, scanWeekLine } from "./map-week.js";
 import { availability, closeButton, hint, isUnavailable, messageOf, patch, pressable, svg, text } from "./dom.js";
 import { UNREACHABLE } from "./transport.js";
-import { counted, draftTime, frameSize, ignoredFolders, languagesLine, type MapDoc, openAt, own, parseMap, placement, type Point, plateSize, rimPoint, rolledLines, scanPrompt, zoneGrid, zoneOf } from "./map-model.js";
+import { counted, draftTime, frameSize, insideSpots, ignoredFolders, languagesLine, type MapDoc, openAt, own, parseMap, placement, type Point, plateSize, rimPoint, rolledLines, scanPrompt, organicLayout, points, put, zoneOf } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import { buildUsage } from "./run-cost.js";
-import type { Figure, MapScan, MapState, Placement, ScanEdit } from "./types.js";
+import type { Figure, MapDraft, MapScan, MapState, Placement, ScanEdit } from "./types.js";
 
 type Doc = Extract<MapDoc, { ok: true }>;
 type Part = Doc["parts"][number];
@@ -201,31 +201,33 @@ function frameHead(zone: Zone, parts: Part[], press: Press): HTMLElement {
   return head;
 }
 
-// Where `doc` is drawn, afresh: each zone open, its parts on its grid (`zoneGrid`) and its frame placed as a top-level item, as the Map view
-// places a zone; `size` is a frame's for a zone and a plate's for a part, `zones` the zones holding a part, with their parts, `of` each
-// part's zone.
-function layout(doc: Doc) {
-  const of = zoneOf(doc);
-  const zones = doc.zones.map((zone) => ({ zone, parts: doc.parts.filter((part) => of[part.id] === zone.id) })).filter((each) => each.parts.length);
-  const grids = zones.map(({ zone, parts }) => ({ id: zone.id, parts: parts.map((part) => part.id), inside: zoneGrid(parts.map((part) => part.id)) }));
-  const inside = Object.fromEntries(grids.map((grid) => [grid.id, grid.inside]));
-  // Use the compact grid when links join immediate neighbours. Otherwise keep
-  // the link-aware placement so a line doesn't run through another plate.
-  const compact = zoneGrid(doc.parts.map((part) => part.id));
-  const adjacent = doc.links.every(({ from, to }) => {
-    const a = own(compact, from), b = own(compact, to);
-    return a && b && Math.abs(a.x - b.x) < 2 * plateSize.w && Math.abs(a.y - b.y) < 2 * plateSize.h;
-  });
-  const at = !zones.length && adjacent ? compact : placement(doc.parts, doc.links, {}, [], grids).at;
-  openAt(at, grids.map((grid) => grid.id), inside);
-  const size = (id: string) => {
-    const grid = own(inside, id);
-    return grid ? frameSize(grid) : plateSize;
-  };
-  return { at, size, zones, of };
-}
+type Spots = ReturnType<typeof organicLayout> & { at: Record<string, Point> };
+const scanPositions = new WeakMap<HTMLElement, Spots>();
 
-const scanPositions = new WeakMap<HTMLElement, Record<string, Point>>();
+// Anchor a changing frame at its corner. A dissolved zone's survivor keeps its
+// world centre. A split that keeps the original part anchors the new frame on it.
+function editedSpots(doc: Doc, grids: { id: string; parts: string[] }[], previous: Spots) {
+  const loose = new Set(doc.parts.map(part => part.id));
+  const save = Object.fromEntries(Object.entries(previous.at).filter(([id]) => loose.has(id)));
+  const zones = grids.map(({ id, parts }) => {
+    const before = own(previous.inside, id);
+    const { at: inside } = insideSpots(parts, before);
+    const center = own(previous.save, id);
+    const size = frameSize(inside);
+    const anchor = parts.find(part => own(save, part));
+    if (before && center) {
+      const old = frameSize(before);
+      put(save, id, { x: center.x + (size.w - old.w) / 2, y: center.y + (size.h - old.h) / 2 });
+    } else if (anchor) {
+      const point = own(save, anchor), offset = own(inside, anchor);
+      if (point && offset) put(save, id, { x: point.x - offset.x + size.w / 2, y: point.y - offset.y + size.h / 2 });
+    }
+    for (const part of parts) delete save[part];
+    return { id, parts, inside };
+  });
+  const added = placement(doc.parts, doc.links, save, [], zones).save;
+  return { save: { ...save, ...added }, inside: Object.fromEntries(zones.map(zone => [zone.id, zone.inside])) };
+}
 
 export function mapCanvas() {
   const canvas = text("div", "", "map-canvas");
@@ -238,7 +240,7 @@ export function mapCanvas() {
 // Only the world positions pass to the live layout. The camera belongs to the canvas.
 export function scanSpots(canvas: HTMLElement) {
   const world = canvas.querySelector<HTMLElement>(".map-world");
-  return world && scanPositions.get(world);
+  return world ? scanPositions.get(world) : undefined;
 }
 
 // Keep the canvas and its navigation listeners when the build replaces the scan.
@@ -249,12 +251,32 @@ export function showWorld(canvas: HTMLElement, next: HTMLElement) {
 
 // The scan and build draw the same open frames and plates. A build patches
 // the keyed children of the world as each writer lands.
-export function plateCanvas(doc: Doc, plateOf: (part: Part) => HTMLElement, frameOf: (zone: Zone, parts: Part[]) => HTMLElement, menu: HTMLElement | null = null): HTMLElement {
+export function plateCanvas(body: HTMLElement, doc: Doc, previous: HTMLElement | null, plateOf: (part: Part) => HTMLElement, frameOf: (zone: Zone, parts: Part[]) => HTMLElement, menu: HTMLElement | null = null, stored?: MapDraft["layout"]): HTMLElement {
   const canvas = mapCanvas();
   const world = text("div", "", "map-world");
   const links = svg("svg", { class: "map-links", "aria-hidden": "true" });
-  const { at, size, zones, of } = layout(doc);
-  scanPositions.set(world, at);
+  const of = zoneOf(doc);
+  const zones = doc.zones.map(zone => ({ zone, parts: doc.parts.filter(part => of[part.id] === zone.id) })).filter(each => each.parts.length);
+  const grids = zones.map(({ zone, parts }) => ({ id: zone.id, parts: parts.map(part => part.id) }));
+  const open = new Set(grids.map(grid => grid.id));
+  canvas.dataset.parts = doc.parts.map(({ id }) => of[id] ? `${id}@${of[id]}` : id).join(" ");
+  const prior = previous && scanSpots(previous);
+  const choose = () => {
+    if (prior) return previous.dataset.parts === canvas.dataset.parts ? prior : editedSpots(doc, grids, prior);
+    if (stored) return {
+      save: points(stored.positions),
+      inside: Object.fromEntries(Object.entries(stored.inside).map(([id, spots]) => [id, points(spots)])),
+    };
+    return organicLayout(doc.parts, doc.links, grids, open, { w: body.clientWidth, h: body.clientHeight });
+  };
+  const { save, inside } = choose();
+  const at = { ...save };
+  openAt(at, open, inside);
+  scanPositions.set(world, { at, save, inside });
+  const size = (id: string) => {
+    const grid = own(inside, id);
+    return grid ? frameSize(grid) : plateSize;
+  };
   const placed = (node: HTMLElement, id: string) => {
     const spot = at[id];
     if (spot) Object.assign(node.style, { left: `${spot.x}px`, top: `${spot.y}px` });
@@ -285,12 +307,11 @@ export function plateCanvas(doc: Doc, plateOf: (part: Part) => HTMLElement, fram
   }));
   world.append(links, ...nodes);
   canvas.append(world, ...(menu ? [menu] : []));
-  canvas.dataset.parts = doc.parts.map(({ id }) => of[id] ? `${id}@${of[id]}` : id).join(" ");
   return canvas;
 }
 
 // The grey plates, the zones' frames and the lines; a plate's press, or a frame header's, opens its actions.
-function drawCanvas(doc: Doc, scan: MapScan, acts: ScanActs): HTMLElement {
+function drawCanvas(body: HTMLElement, doc: Doc, scan: MapScan, acts: ScanActs, previous: HTMLElement | null = null): HTMLElement {
   // The actions of the plate last pressed: one popover in the top layer, beside its opener by the rule the badges' list follows (`style.css`).
   const menu = text("div", "", "menu map-scan-actions");
   menu.setAttribute("popover", "auto");
@@ -311,7 +332,7 @@ function drawCanvas(doc: Doc, scan: MapScan, acts: ScanActs): HTMLElement {
     if (event.detail === 0) menu.querySelector<HTMLElement>("select, button")?.focus();
   };
   return plateCanvas(
-    doc,
+    body, doc, previous,
     (part) => plateOf(part, own(scan.files, part.id) ?? 0, press(() => plateActions(menu, doc, scan, part.id, acts))),
     (zone, parts) => frameHead(zone, parts, press(() => zoneActions(menu, zone, parts, acts))),
     menu,
@@ -562,9 +583,9 @@ export function drawScan(body: HTMLElement, state: MapState, scan: MapScan, acts
   const drawn = body.firstElementChild;
   const same = drawn instanceof HTMLElement && drawn.classList.contains("map-scan") && drawn.dataset.key === key && body.childElementCount === 1;
   // A draw of the scan already drawn (a focus, a session's event) keeps its plates, and a plate's open actions with them.
-  const canvas = same && canvasOf.get(drawn) === scan ? null : drawCanvas(doc, scan, acts);
+  const current = same ? drawn.querySelector<HTMLElement>(".map-canvas") : null;
+  const canvas = same && canvasOf.get(drawn) === scan ? null : drawCanvas(body, doc, scan, acts, current);
   if (same) {
-    const current = drawn.querySelector<HTMLElement>(".map-canvas");
     if (canvas && current) showWorld(current, canvas);
     const kept = drawn.querySelector(".map-scan-panel");
     if (kept) patch(kept, [...panel.childNodes]);
@@ -573,7 +594,7 @@ export function drawScan(body: HTMLElement, state: MapState, scan: MapScan, acts
   } else {
     const screen = text("div", "", "map-scan scan-card");
     screen.dataset.key = key;
-    screen.append(canvas ?? drawCanvas(doc, scan, acts), panel);
+    screen.append(canvas ?? drawCanvas(body, doc, scan, acts), panel);
     body.replaceChildren(screen);
   }
   const week = readWeek(state, scan.map, (answer) => paintScanWeek(body, answer));

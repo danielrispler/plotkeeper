@@ -9,6 +9,7 @@ import type { Ci, CommitFiles, DriftFlag, Fog, FogEntry, HistoricalMap, HistoryE
 export type Tier = "core" | "interface" | "black-box";
 export type Point = { x: number; y: number };
 export type Size = { w: number; h: number };
+export const points = (spots: Record<string, [number, number]> = {}) => Object.fromEntries(Object.entries(spots).map(([id, [x, y]]) => [id, { x, y }]));
 export type Rect = { x0: number; y0: number; x1: number; y1: number };
 // A part of a version 2 map (spec #473): a short purpose and the named things it holds, each with its key files. The server sends a
 // version 1 map converted, so the page reads only these.
@@ -959,6 +960,28 @@ export function organicLayout(
     for (let columns = 3; columns <= Math.ceil(Math.sqrt(largest)); columns++) {
       const next = candidate(columns);
       if (next.scale > best.scale) best = next;
+    }
+  }
+  // For loose plates the link-aware placement can sprawl, especially
+  // with few links. Try staggered rows only below the writing caption
+  // floor, and never trade a clear line for a larger scale.
+  if (!zones.length && best.scale < 12 / 12.5 && top.every(({ id }) => !own(sizes, id))) {
+    const { w, h } = plateSize;
+    let columns = 0;
+    let scale = best.scale;
+    for (let n = 1; n <= top.length; n++) {
+      const rows = Math.ceil(top.length / n);
+      const width = n * w + (n - 1) * zoneSpacing.across + (rows > 1 ? 12 : 0);
+      const height = rows * h + (rows - 1) * 16 + (n > 1 ? 8 : 0);
+      const fit = Math.min(canvas.w / width, canvas.h / height);
+      if (fit > scale) [columns, scale] = [n, fit];
+    }
+    if (columns) {
+      const save = Object.fromEntries(top.map(({ id }, i) => {
+        const col = i % columns, row = Math.floor(i / columns);
+        return [id, { x: start.x + col * (w + zoneSpacing.across) + (row % 2) * 12, y: start.y + row * (h + 16) + (col % 2) * 8 }];
+      }));
+      if (!crossings(save, rolled) && !obstructedLines(save, rolled, sizes)) return { save, inside: {} };
     }
   }
   return { save: best.save, inside: best.inside };

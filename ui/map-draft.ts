@@ -545,8 +545,8 @@ export function drawDraft(body: HTMLElement, state: MapState, draft: MapDraft, a
   if (!doc.ok) return false;
   const key = `draft ${state.project}`;
   const drawn = body.firstElementChild;
-  const canvas = plateCanvas(doc, (part) => plateOf(part, draft), (zone) => frameHead(zone, draft));
-  const kept = drawn?.querySelector<HTMLElement>(".map-canvas");
+  const kept = drawn?.querySelector<HTMLElement>(".map-canvas") ?? null;
+  const canvas = plateCanvas(body, doc, kept, (part) => plateOf(part, draft), (zone) => frameHead(zone, draft), null, draft.layout);
   const week = readWeek(state, draft.map, () => {
     if (body.firstElementChild?.getAttribute("data-key") === key) redraw();
   });

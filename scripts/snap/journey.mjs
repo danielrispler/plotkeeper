@@ -443,6 +443,17 @@ async function scanAndOpenWriter() {
   }));
   assert.equal(scan.line, "Your project changed in 12 areas this week");
   assert.deepEqual(scan.ids.sort(), fixture.toSorted());
+  const centres = () => [...document.querySelectorAll(".map-scan .plate")].map(node => [node.dataset.id, node.style.left, node.style.top]);
+  const original = await page(centres);
+  const wide = (await page(geometry)).plates;
+  for (const [width, height] of [[1024, 768], [1480, 820]]) {
+    await devtools("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    await until("the scan refits after resize", async () => {
+      const current = (await page(geometry)).plates;
+      return (Math.abs(current.amber.x - wide.amber.x) < 1) === (width === 1480);
+    });
+    assert.deepEqual(await page(centres), original, "Resize reshuffled the scan");
+  }
   await shot("01-scan");
   const cut = await page(() => {
     const area = document.querySelector(".map-canvas").getBoundingClientRect();
