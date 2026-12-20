@@ -590,6 +590,7 @@ mod tests {
         ];
 
         let cache = Cache::new(repo);
+        let depended = Some(("store", 0, 2));
         for (case, now, areas, co_written, sessions, start, api, store) in [
             (
                 "week",
@@ -601,16 +602,7 @@ mod tests {
                 vec![&merge, &squash],
                 vec![&plain, &squash],
             ),
-            (
-                "empty",
-                CUT + 14 * DAY,
-                0,
-                0,
-                0,
-                Some(("store", 0, 2)),
-                vec![],
-                vec![],
-            ),
+            ("empty", CUT + 14 * DAY, 0, 0, 0, depended, vec![], vec![]),
             // With no change and no links, no part is a place to start.
             ("unlinked", CUT + 14 * DAY, 0, 0, 0, None, vec![], vec![]),
             (
