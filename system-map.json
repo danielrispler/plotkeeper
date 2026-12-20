@@ -90,7 +90,7 @@
         { "name": "Background runs", "text": "Runs sandboxed batches, saves and restores Personal maps, manages Git tracking and agent setup, drafts laws and reviews PR map text.", "paths": ["server/src/runner.rs", "server/src/gate_versions.rs", "server/gate/", "server/src/run_fingerprint.rs", "server/src/back_a_law.rs", "server/src/micro_worlds.rs", "server/src/micro_world_guard.mjs", "server/src/map_review.rs", "server/src/law_answer.rs", "server/src/law_draft.rs", "server/src/map_draft.rs", "server/src/personal_map.rs", "server/src/records.rs"] },
         { "name": "Map edits", "text": "Checkout edits refresh the backup and support Undo. Pending edits replay over the default branch when it moves.", "paths": ["server/src/map_edits.rs"] },
         { "name": "Map setup and Commit map", "text": "Previews optional agent instructions and CI, reads the checkout map’s Git state and commits the map locally on request.", "paths": ["server/src/map_setup.rs"] },
-        { "name": "First map browser journey", "text": "Checks readable, stable plates from scan to a Personal map and recovery on a real server with a file-controlled fake Claude Code.", "paths": ["scripts/snap/journey.mjs", "test-support/src/bin/fake-claude.rs"] },
+        { "name": "First map browser journey", "text": "Checks stable plates from scan to a Personal map and recovery on a real server, with matching README stills drawn from fixtures.", "paths": ["scripts/snap/journey.mjs", "test-support/src/bin/fake-claude.rs"] },
         { "name": "The quiet log", "text": "Keeps usage counts, dismissals and local timings for the first map, one event per line.", "paths": ["server/src/stop_rules.rs", "server/src/stop_rules/"] }
       ],
       "tier": "core",

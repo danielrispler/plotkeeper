@@ -1962,7 +1962,7 @@ const draftOf = (landed: string[], extra: Partial<MapDraft> = {}, edits: Record<
   return { map: JSON.stringify(map), groups: [], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json", ...extra };
 };
 export const group = (parts: string[], state: MapDraftState, why: string | null = null, redraft = false, undone = false) => ({ parts, zones: [], state, why, redraft, undone });
-export const verdict = (id: string, flag: MapReviewItem["verdict"] = "supported", why = "", cites: string[] = [], summary: string | null = null): MapReviewItem => ({ id: `part:${id}/purpose`, verdict: flag, why, summary, cites, flagged: flag !== "supported" });
+const verdict = (id: string, flag: MapReviewItem["verdict"] = "supported", why = "", cites: string[] = [], summary: string | null = null): MapReviewItem => ({ id: `part:${id}/purpose`, verdict: flag, why, summary, cites, flagged: flag !== "supported" });
 const checked = { app: verdict("app"), lib: verdict("lib") };
 const flagged = { ...checked, cli: verdict("cli", "overreach", "It parses the flags, but the app is started by src/app/main.ts, not here.", ["src/cli/args.ts:12-30", "src/app/main.ts:4-9"]) };
 // The review screen: every reviewer answered, Cli's purpose flagged.

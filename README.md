@@ -31,9 +31,13 @@ plotkeeper sits beside the sessions you run in your terminals and editors. It ho
 - **Facts apart from model words.** Files, line counts and check results come from hooks and git; brief code is quoted, never retyped. On [the rail](docs/studio/behaviour/rail.md), an unverified fix is marked "Agent says:".
 - **Pick up where you left off.** The [session panel](docs/studio/behaviour/rail.md) sums up an idle session: its last Headline, changes and next step.
 - **See who needs you.** [Every session sits in one list](docs/studio/behaviour/sessions.md); only "needs you" is in colour, and you can answer Claude Code's questions, plans and permissions there.
-- **A map that stays true.** **First map** drafts it, and `plotkeeper map check` fails CI when code and map disagree. [Back a law](docs/studio/behaviour/background-runs.md#back-a-law) has a sandboxed run write a test for a rule, proven to fail when it breaks.
+- **A map that stays true.** **Build my map** drafts it, and `plotkeeper map check` fails CI when code and map disagree. [Back a law](docs/studio/behaviour/background-runs.md#back-a-law) has a sandboxed run write a test for a rule, proven to fail when it breaks.
 
-  ![First map's draft](docs/studio/assets/readme/first-map.png)
+## Build your first map
+
+Open a Git repository without a map and click **Build my map**. The scan shows its parts and import links immediately. Each group's words land together when its writer finishes, and you can explore other parts meanwhile. Plotkeeper saves the map automatically in your checkout, out of Git. The live map says **Kept on this machine**, shows this week's changes and suggests where to start.
+
+![The scan and Build my map button, one writer group landed, and the live Personal map with its suggested starting part](docs/studio/assets/readme/first-map.png)
 
 ## Supported agents
 
@@ -64,7 +68,7 @@ The map proves its links from imports in Rust, TypeScript and JavaScript, Go, Py
 
 Run `npx plotkeeper` with Node.js. First start lists detected agents and asks `Wire these? [Y/n]`. Yes wires them and opens the page (Codex: run `/hooks` once); No starts without recording. Answers are kept per agent; `Ctrl+C` stops plotkeeper.
 
-A git repository with no map opens on **First map**: a free scan, **Draft the map and its laws** with Claude Code, then **Finish** saves `system-map.json` or opens a draft PR ([how it works](docs/studio/behaviour/map.md#the-map-draft-on-the-map)).
+For a repository without a map, [click **Build my map**](#build-your-first-map).
 
 - **Daily use:** `npm i -g plotkeeper && plotkeeper`.
 - **CLI:** `plotkeeper install [--yes]`, `plotkeeper uninstall` (keeps history; [details](docs/studio/plugin.md)), `plotkeeper map check` (for CI), `plotkeeper ruled-out <session> [--redo]`, `plotkeeper --version`.
@@ -75,7 +79,7 @@ A git repository with no map opens on **First map**: a free scan, **Draft the ma
 - **macOS:** Apple silicon and Intel.
 - **Linux:** x86_64 and arm64. Background runs need `bubblewrap` and `socat`; API keys need `libsecret-tools` and a keyring (GNOME Keyring or KWallet). Tried only with Claude Code and Codex, without a real keyring.
 - **WSL2** (untried): should work as Linux, without API keys or Windows-side agents.
-- **Windows** (preview): x64 and arm64. Records all eight agents; no Cursor summaries on Windows yet, and none from agy. Unsigned, so Smart App Control may block it. No background runs (waiting on `srt-win` or Claude Code's Windows sandbox), **Draft the map** or Jump.
+- **Windows** (preview): x64 and arm64. Records all eight agents; no Cursor summaries on Windows yet, and none from agy. Unsigned, so Smart App Control may block it. No background runs (waiting on `srt-win` or Claude Code's Windows sandbox), **Build my map** or Jump.
 - **Remote box:** `ssh -L <port>:127.0.0.1:<port> <host>` reaches its page.
 
 ## Local-first & privacy

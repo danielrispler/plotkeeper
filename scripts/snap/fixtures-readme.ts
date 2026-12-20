@@ -2,9 +2,9 @@
 
 import { readFileSync } from "node:fs";
 import type { Fixture } from "./base.ts";
-import type { MapDraft, SummaryLine } from "../../ui/types.ts";
-import { group, mapBaseOf, verdict } from "./fixtures-map.ts";
-import { at, busyPlace, busySessions, mapState, session } from "./fixtures-shared.ts";
+import type { MapDraft, MapWeek, SummaryLine } from "../../ui/types.ts";
+import { group, mapBaseOf } from "./fixtures-map.ts";
+import { at, busyPlace, busySessions, mapScanOf, mapState, session } from "./fixtures-shared.ts";
 
 // The repository's map, read when the fixtures are built, so the README's pictures follow it.
 export const realMap = readFileSync(new URL("../../system-map.json", import.meta.url), "utf8");
@@ -125,69 +125,86 @@ const readmeSpotlit = (): Fixture => {
   return { ...page, sessions, selected: { session: zones, agent: null } };
 };
 
-// First map's review screen on this repository's own map, as if it had none: the real parts, captions, purposes and zone, every writer and reviewer answered.
+// A compact scan of plotkeeper's own parts and import links, before any writer text.
+const firstRunParts = ["map-engine", "understanding", "hook", "window", "core", "site"];
+const writtenParts = ["map-engine", "hook", "window"];
+const firstRun = () => {
+  const map: {
+    parts: { id: string; name: string; caption: string; purpose: string; tier: string; paths: string[] }[];
+    links: { id: string; kind: string; from: string; to: string }[];
+  } = JSON.parse(realMap);
+  const parts = firstRunParts.map((id) => {
+    const part = map.parts.find((part) => part.id === id);
+    if (!part) throw new Error(`The README's first run needs the repository's ${id} part`);
+    const { name, caption, purpose, tier, paths } = part;
+    return { id, name, caption, purpose, tier, paths, holds: [] };
+  });
+  const links = map.links.filter(({ kind, from, to }) => kind === "import" && firstRunParts.includes(from) && firstRunParts.includes(to));
+  const source = (landed: string[]) => JSON.stringify({
+    parts: parts.map((part) => landed.includes(part.id) ? part : { ...part, caption: "", purpose: "Not yet described." }),
+    links, actors: [], laws: [],
+  });
+  const engineWeek = { lines: 36, commits: [], dependents: links.filter((link) => link.to === "map-engine").length };
+  const week: MapWeek = {
+    parts: { "map-engine": engineWeek, window: { lines: 14, commits: [], dependents: 0 }, understanding: { lines: 8, commits: [], dependents: 0 } },
+    areas_changed: 3, commits_co_written: 1, session_parts_changed: 0,
+    start: { part: "map-engine", lines: engineWeek.lines, dependents: engineWeek.dependents },
+  };
+  return { source, week };
+};
+
+const firstRunScan = mapScanOf({
+  files: { hook: 24, "map-engine": 71, understanding: 88, window: 72, core: 57, site: 15 },
+  unread_languages: [], loose_files: [], loose_tests: [], placements: [], ignore_candidates: [], splits: {},
+});
+const firstRunPage = (): Fixture => {
+  const { source, week } = firstRun();
+  return {
+    map_state: mapState({ status: "none", source: null, from: null }),
+    map_scan: { ...firstRunScan, map: source([]) },
+    map_week: week,
+    projects: [{ path: "/w/plotkeeper", gone: false, temporary: false }],
+    sessions: [],
+  };
+};
+const readmeFirstScan = (): Fixture => mapBaseOf(`
+  if (![...document.querySelectorAll(".map-scan button")].some((button) => button.textContent === "Build my map" && button.checkVisibility())) log("snap:fail the README scan has no visible Build my map button");
+  if (document.querySelectorAll(".map-scan-canvas .plate").length !== ${firstRunParts.length} || !document.querySelector(".map-scan .week-line")?.textContent.includes("Your project changed in 3 areas this week")) log("snap:fail the README scan is missing its plates or weekly activity");
+  log("base ok");`, firstRunPage());
+
 const readmeFirstMap = (): Fixture => {
-  const map: RealMap = JSON.parse(realMap);
-  const parts = map.parts.map((part) => part.id);
-  const zone = map.zones[0].id;
-  const outside = map.parts.filter((part) => !part.zone).map((part) => part.id);
-  const inside = map.parts.filter((part) => part.zone).map((part) => part.id);
+  const { source } = firstRun();
   const draft: MapDraft = {
-    map: JSON.stringify(map),
-    groups: [group(outside, "done"), group(inside, "done"), { parts: [], zones: [zone], state: "done", why: null, redraft: false, undone: false }],
-    verdicts: { ...Object.fromEntries(parts.map((id) => [id, verdict(id)])), [zone]: { ...verdict(zone), id: `zone:${zone}/purpose` } },
-    rewritten: {}, settled: [], not_written: [], loose: [], ready: true, path: "/w/plotkeeper/system-map.json",
+    map: source(writtenParts),
+    groups: [group(writtenParts, "checking"), group(firstRunParts.filter((id) => !writtenParts.includes(id)), "writing")],
+    verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false,
+    path: "/w/plotkeeper/system-map.json", expected_ms: 60000,
   };
   return mapBaseOf(`
-      const screen = document.querySelector("#map .map-scan.map-drafting");
-      if (!screen) return log("snap:fail no Map draft: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 200));
-      for (const id of ${JSON.stringify([...parts, zone])}) {
-        if (!screen.querySelector('.map-drafting-part[data-id="' + id + '"]')) log("snap:fail " + id + " has no card on the review screen");
-        if (!screen.querySelector('.map-scan-canvas .map-world [data-id="' + id + '"]')) log("snap:fail " + id + " is not drawn on the review screen's canvas");
-      }
-      // The camera. The canvas fits itself, at the map's least zoom, which cuts this map's plates off, at its first layout after it changes
-      // size; in a snap's Chrome that is often only the screenshot, where Chrome also makes the page its picture's size. So the canvas takes
-      // its height in the picture now, and the plates are framed whole, filling it, by a stylesheet rule that outranks the transform its fit
-      // writes inline.
-      {
-        const canvas = document.querySelector("#map .map-scan-canvas");
-        canvas.style.height = canvas.clientHeight + outerHeight - innerHeight + "px";
-        const framing = document.createElement("style");
-        const frame = (transform) => (framing.textContent = "#map .map-scan-canvas .map-world { transform-origin: 0 0 !important; transform: " + transform + " !important; }");
-        frame("none");
-        document.head.append(framing);
-        const area = canvas.getBoundingClientRect();
-        const boxes = [...canvas.querySelectorAll(".map-world .plate:not(.zone-frame .plate), .map-world .zone-frame")].map((node) => node.getBoundingClientRect());
-        const [x0, x1] = [Math.min(...boxes.map((b) => b.left)), Math.max(...boxes.map((b) => b.right))].map((x) => x - area.left);
-        const [y0, y1] = [Math.min(...boxes.map((b) => b.top)), Math.max(...boxes.map((b) => b.bottom))].map((y) => y - area.top);
-        const gutter = 40;
-        const fit = Math.min((area.width - 2 * gutter) / (x1 - x0), (area.height - 2 * gutter) / (y1 - y0));
-        frame("translate(" + (area.width - fit * (x0 + x1)) / 2 + "px, " + (area.height - fit * (y0 + y1)) / 2 + "px) scale(" + fit + ")");
-      }
-      // Every plate lies whole on the canvas as the picture has it: inside it, and clear of the review panel over its right. So the canvas
-      // already has its height in the picture, where the page is \`outerHeight - innerHeight\` taller.
-      const room = document.querySelector("#map .map-scan-canvas").getBoundingClientRect();
-      const pictured = document.querySelector("#map .map-scan").getBoundingClientRect().bottom + outerHeight - innerHeight;
-      if (Math.abs(room.bottom - pictured) > 1) log("snap:fail the canvas ends at " + Math.round(room.bottom) + " px, not at " + Math.round(pictured) + " as in the picture");
-      // The frame holds against the canvas's own fit, which writes the world's transform inline, as here.
-      {
-        const world = document.querySelector("#map .map-scan-canvas .map-world");
-        const [framed, was] = [getComputedStyle(world).transform, world.style.transform];
-        world.style.transform = "translate(0px, 0px) scale(1)";
-        if (getComputedStyle(world).transform !== framed) log("snap:fail the canvas's own fit undoes the frame: " + getComputedStyle(world).transform + ", not " + framed);
-        world.style.transform = was;
-      }
-      const panelBox = document.querySelector("#map .map-drafting-panel").getBoundingClientRect();
-      for (const plate of document.querySelectorAll("#map .map-drafting .plate[data-id]")) {
-        const box = plate.getBoundingClientRect();
-        if (box.left < room.left || box.top < room.top || box.bottom > room.bottom || box.right > Math.min(room.right, panelBox.left)) log("snap:fail the plate " + plate.dataset.id + " is not whole on the canvas: " + JSON.stringify([box.left, box.top, box.right, box.bottom].map(Math.round)) + " in " + JSON.stringify([room.left, room.top, Math.min(room.right, panelBox.left), room.bottom].map(Math.round)));
-      }
-      if (!document.querySelector('#map .map-drafting .zone-frame[data-id="${zone}"]')) log("snap:fail the zone ${zone} has no frame");
-      log("base ok");`, {
-    map_state: mapState({ status: "none", source: null, from: null }),
-    map_draft: draft,
-    sessions: [],
+    const screen = document.querySelector(".map-scan.map-drafting");
+    if (!screen?.querySelector(".map-drafting-time")?.textContent.startsWith("Writing · ")) log("snap:fail the README build must show one writer group landed while another is still writing");
+    const draftPlate = (id) => screen?.querySelector('.plate[data-id="' + id + '"]');
+    for (const id of ${JSON.stringify(firstRunParts)}) {
+      const expected = ${JSON.stringify(writtenParts)}.includes(id) ? "Being checked" : "Being written…";
+      if (draftPlate(id)?.querySelector(".plate-state")?.textContent !== expected) log("snap:fail the README build should show " + id + " as " + expected);
+    }
+    screen?.querySelector('.map-drafting-part[data-id="map-engine"] summary')?.click();
+    const opened = screen?.querySelector('.map-drafting-part[data-id="map-engine"] details[open]');
+    if (!opened?.querySelector(".map-drafting-purpose")?.textContent || !draftPlate("map-engine")?.querySelector(".plate-caption")?.textContent) log("snap:fail the README build is missing the landed words");
+    log("base ok");`, { ...firstRunPage(), map_draft: draft });
+};
+
+const readmeFirstLive = (): Fixture => {
+  const { source } = firstRun();
+  return mapBaseOf(`
+    if (!document.querySelector(".map-head")?.textContent.includes("Kept on this machine")) log("snap:fail the README live map is missing its Personal label");
+    const week = document.querySelector("#map-week");
+    if (!week?.textContent.includes("3 areas changed this week") || !week.querySelector("button")?.textContent.startsWith("Start with Map engine")) log("snap:fail the README live map is missing its weekly activity or starting part");
+    if (document.querySelectorAll(".map-canvas .plate").length !== ${firstRunParts.length}) log("snap:fail the README live map is missing its plates");
+    log("base ok");`, {
+    ...firstRunPage(),
+    map_state: mapState({ source: source(firstRunParts), from: "checkout", personal: true, user: { tiers: {}, positions: {} } }),
   });
 };
 
-export const readmeFixtures = { readmeHero, readmeSpotlit, readmeFirstMap };
+export const readmeFixtures = { readmeHero, readmeSpotlit, readmeFirstScan, readmeFirstMap, readmeFirstLive };
