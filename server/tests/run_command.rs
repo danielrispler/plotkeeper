@@ -7,8 +7,9 @@ use std::{
     time::Duration,
 };
 use studio_server::runner::{
-    Config, Harness, HarnessCommand, Kind, Limits, Plan, RUNS_NEED_A_SANDBOX, Request, Runner,
-    allowed_tools, claude_command, private_tmp, sandbox_settings,
+    BACK_A_LAW_NEEDS_A_SANDBOX, Config, Harness, HarnessCommand, Kind, Limits,
+    MICRO_WORLD_NEEDS_A_SANDBOX, Plan, RUNS_NEED_A_SANDBOX, Request, Runner, allowed_tools,
+    claude_command, private_tmp, sandbox_settings,
 };
 
 /// A run's working folder: a drive path on Windows.
@@ -165,8 +166,8 @@ fn without_the_os_sandbox_only_the_gates_switch_lets_the_file_tool_kinds_start()
         Kind::FirstMap,
         Kind::LawDraft,
     ];
-    // Whether the OS sandbox is there, the gate's switch, and whether a kind with a shell and one with none pass.
-    for (sandbox, switch, shell, file_tool) in [
+    // Whether the OS sandbox is there, the gate's switch, and whether the kinds with a shell and the others pass.
+    for (sandbox, switch, shell, others) in [
         (true, false, true, true),
         (false, false, false, false),
         (false, true, false, true),
@@ -187,11 +188,7 @@ fn without_the_os_sandbox_only_the_gates_switch_lets_the_file_tool_kinds_start()
             ..Config::beside(&dir.path().join("data/events.jsonl"))
         });
         for kind in kinds {
-            let passes = if kind == Kind::BackLaw {
-                shell
-            } else {
-                file_tool
-            };
+            let passes = if kind == Kind::BackLaw { shell } else { others };
             let refused = match runner.new_folder() {
                 Err(line) => line,
                 Ok(folder) => {
@@ -214,7 +211,13 @@ fn without_the_os_sandbox_only_the_gates_switch_lets_the_file_tool_kinds_start()
             let expected = if passes {
                 INSPECTED
             } else {
-                RUNS_NEED_A_SANDBOX
+                // `new_folder` knows no kind: with nothing to run, it refuses with the general line.
+                match kind {
+                    _ if !sandbox && !switch => RUNS_NEED_A_SANDBOX,
+                    Kind::BackLaw => BACK_A_LAW_NEEDS_A_SANDBOX,
+                    Kind::MicroWorld => MICRO_WORLD_NEEDS_A_SANDBOX,
+                    _ => RUNS_NEED_A_SANDBOX,
+                }
             };
             assert_eq!(
                 refused, expected,

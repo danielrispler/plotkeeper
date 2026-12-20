@@ -30,13 +30,23 @@ impl Harness for Fake {
 
 /// A runner over `dir`, as a start of plotkeeper makes it: the runs there are picked up.
 fn open(dir: &Path, harness: &Path) -> (Arc<Runner>, mpsc::Receiver<String>) {
+    open_with(dir, harness, true, false)
+}
+
+/// [`open`] with the OS sandbox and the gate's file-tool switch as given (native Windows: none and on).
+fn open_with(
+    dir: &Path,
+    harness: &Path,
+    runs_supported: bool,
+    file_tool_runs: bool,
+) -> (Arc<Runner>, mpsc::Receiver<String>) {
     let runner = Runner::new(Config {
         data: dir.join("data"),
         runs: dir.join("runs"),
         settings: dir.join("data/settings.json"),
         launcher: env!("CARGO_BIN_EXE_plotkeeper-run").into(),
-        runs_supported: true,
-        file_tool_runs: false,
+        runs_supported,
+        file_tool_runs,
         harness: Arc::new(Fake(harness.to_path_buf())),
     });
     let (tell, changes) = mpsc::channel();
@@ -200,4 +210,33 @@ fn a_launched_run_ends_with_nothing_it_started_left_running() {
             || !running(launched),
         );
     }
+}
+
+#[test]
+fn a_first_map_run_ends_done_with_no_os_sandbox_and_the_file_tool_switch_on() {
+    let (dir, harness) = folder_and_harness(Duration::ZERO);
+    let (runner, changes) = open_with(dir.path(), &harness, false, true);
+    let folder = runner.new_folder().unwrap();
+    let id = runner
+        .submit(Request {
+            kind: Kind::FirstMap,
+            project: PROJECT.into(),
+            folder,
+            prompt: "Draft the map".into(),
+            limits: Limits::of(Kind::FirstMap),
+            model: None,
+            units: None,
+            update: false,
+            subject: None,
+        })
+        .unwrap();
+    until(&runner, &changes, |r| {
+        state(r, &id) == Some(RunState::Ended)
+    });
+    let outcome = runner.outcome(&id).unwrap();
+    assert_eq!(
+        (outcome.end, outcome.exit),
+        (End::Done, Some(0)),
+        "{outcome:?}"
+    );
 }

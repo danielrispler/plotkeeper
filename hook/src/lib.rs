@@ -35,7 +35,7 @@ pub fn data_dir(home: &Path) -> PathBuf {
 
 /// The runs folder, outside the data folder and with no space in its path: `~/Library/Caches/plotkeeper/runs/` on
 /// macOS, and on Linux `$XDG_CACHE_HOME/plotkeeper/runs/`, else `~/.cache/plotkeeper/runs/`, so a cache cleaner treats
-/// the runs as cache. On Windows, where background runs are refused (#936), it is `runs` in the data folder.
+/// the runs as cache. On Windows, with no cache folder (#936), it is `runs` in the data folder.
 pub fn runs_dir(home: &Path) -> PathBuf {
     #[cfg(target_os = "macos")]
     let base = home.join("Library/Caches");

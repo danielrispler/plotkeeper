@@ -207,6 +207,12 @@ exec bwrap --new-session --die-with-parent --unshare-net --ro-bind / / --dev /de
 /// The line every background run refuses with on native Windows (#936, "Refusals").
 pub const RUNS_NEED_A_SANDBOX: &str = "Background runs need Claude Code's OS sandbox, which native Windows does not have. Inside WSL2 they can run as on Linux.";
 
+/// Back a law's refusal on native Windows: its agent has a shell, which only the OS sandbox contains (#1297).
+pub const BACK_A_LAW_NEEDS_A_SANDBOX: &str = "Back a law needs Claude Code's OS sandbox, which native Windows doesn't have yet. Run plotkeeper inside WSL2 to use it.";
+
+/// Micro-world's refusal on native Windows, until its own ticket (#1298) turns it on.
+pub const MICRO_WORLD_NEEDS_A_SANDBOX: &str = "Micro-world needs Claude Code's OS sandbox, which native Windows doesn't have yet. Run plotkeeper inside WSL2 to use it.";
+
 /// The sandbox check of this platform: Seatbelt's on macOS, bubblewrap's on Linux, none on Windows, which has no OS
 /// sandbox: there only a file-tool kind runs ([`Config::file_tool_runs`]), and a shell kind's command fails closed.
 fn sandbox_check() -> Vec<String> {
@@ -855,7 +861,8 @@ impl Config {
                 .unwrap_or_default()
                 .join(format!("plotkeeper-run{}", std::env::consts::EXE_SUFFIX)),
             runs_supported: cfg!(any(target_os = "macos", target_os = "linux")),
-            file_tool_runs: false,
+            // Native Windows has no OS sandbox, so only the file-tool kinds run there (#1297).
+            file_tool_runs: cfg!(windows),
             harness: Arc::new(Claude),
             data,
         }
@@ -1844,7 +1851,16 @@ impl Runner {
     pub(crate) fn require_sandbox(&self, kind: Kind) -> Result<(), &'static str> {
         (self.config.runs_supported || (self.config.file_tool_runs && kind.file_tool()))
             .then_some(())
-            .ok_or(RUNS_NEED_A_SANDBOX)
+            .ok_or(match kind {
+                Kind::BackLaw => BACK_A_LAW_NEEDS_A_SANDBOX,
+                Kind::MicroWorld => MICRO_WORLD_NEEDS_A_SANDBOX,
+                _ => RUNS_NEED_A_SANDBOX,
+            })
+    }
+
+    /// Whether Claude Code's OS sandbox is there for runs: `Config::runs_supported`.
+    pub(crate) fn sandboxed(&self) -> bool {
+        self.config.runs_supported
     }
 
     /// Sets what is told the project whose runs changed; the first call wins.

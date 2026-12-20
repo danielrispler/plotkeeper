@@ -845,6 +845,7 @@ mod tests {
         ] {
             let runner = crate::runner::Runner::new(crate::runner::Config {
                 runs_supported: supported,
+                file_tool_runs: false,
                 ..crate::runner::Config::beside(&dir.path().join("events.jsonl"))
             });
             let scan = with_draft_options(&runner, scan.clone(), || {

@@ -1999,7 +1999,7 @@ fn an_auth_or_rate_limit_failure_pauses_the_queue_until_resumed() {
                 assert_eq!(outcome.end, End::Failed);
                 assert_eq!(
                     outcome.result,
-                    "Background runs need Claude Code's OS sandbox, which native Windows does not have. Inside WSL2 they can run as on Linux."
+                    studio_server::runner::BACK_A_LAW_NEEDS_A_SANDBOX
                 );
             }
         }

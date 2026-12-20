@@ -428,6 +428,12 @@ impl MicroWorlds {
         {
             return copy(line.into());
         }
+        // The gate's file-tool switch covers Micro-world, which stays refused without the OS sandbox until #1298.
+        if let Some(runner) = self.runner.upgrade()
+            && !runner.sandboxed()
+        {
+            return copy(crate::runner::MICRO_WORLD_NEEDS_A_SANDBOX.into());
+        }
         if self.scripts().is_none() {
             return copy("Set microWorlds.dshVisual for a run to build it".into());
         }

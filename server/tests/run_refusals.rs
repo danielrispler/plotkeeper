@@ -10,6 +10,10 @@ use studio_server::switchboard::{Platform, Switchboard};
 use studio_server::{back_a_law, map_draft, map_review, micro_worlds, runner};
 use studio_test_support::{Behaviour, calls, fake, git, repo};
 
+const BACK_LAW_LINE: &str = "Back a law needs Claude Code's OS sandbox, which native Windows doesn't have yet. Run plotkeeper inside WSL2 to use it.";
+
+const MICRO_WORLD_LINE: &str = "Micro-world needs Claude Code's OS sandbox, which native Windows doesn't have yet. Run plotkeeper inside WSL2 to use it.";
+
 const LINE: &str = "Background runs need Claude Code's OS sandbox, which native Windows does not have. Inside WSL2 they can run as on Linux.";
 
 const MAP: &str = r#"{
@@ -116,6 +120,8 @@ fn check_accepted_map_refusal(root: &Path, runner: &Arc<runner::Runner>) {
 }
 
 // @law: runs-refuse-without-a-sandbox
+// On native Windows `config` is plotkeeper's own (the file-tool switch on): Back a law and Micro-world refuse, and the
+// three file-tool kinds start (`run_command.rs` and `launcher.rs` cover that), so they are not run here.
 #[test]
 fn each_kind_refuses_in_its_existing_state_without_creating_a_run() {
     let (_checkout, project, head) = changed_map();
@@ -131,6 +137,9 @@ fn each_kind_refuses_in_its_existing_state_without_creating_a_run() {
         RunKind::LawDraft,
         RunKind::AcceptedMap,
     ] {
+        if cfg!(windows) && !matches!(kind, RunKind::BackLaw | RunKind::MicroWorld) {
+            continue;
+        }
         let runner = runner::Runner::new(config(root));
         match kind {
             RunKind::AcceptedMap => check_accepted_map_refusal(root, &runner),
@@ -148,7 +157,7 @@ fn each_kind_refuses_in_its_existing_state_without_creating_a_run() {
                 else {
                     panic!("Back a law started");
                 };
-                assert_eq!(line, LINE);
+                assert_eq!(line, BACK_LAW_LINE);
                 assert!(prompt.contains("One app runs."));
             }
             RunKind::MicroWorld => {
@@ -169,7 +178,7 @@ fn each_kind_refuses_in_its_existing_state_without_creating_a_run() {
                     &head,
                 );
                 assert!(!result.started);
-                assert_eq!(result.line.as_deref(), Some(LINE));
+                assert_eq!(result.line.as_deref(), Some(MICRO_WORLD_LINE));
                 assert!(result.prompt.unwrap().contains("Runs the app."));
             }
             RunKind::Review => {
@@ -206,6 +215,7 @@ fn update_map_scope_gives_the_reason_the_run_cannot_start() {
     ] {
         let runner = runner::Runner::new(runner::Config {
             runs_supported: supported,
+            file_tool_runs: false,
             ..config(scratch.path())
         });
         let drafts = map_draft::MapDrafts::new(map_draft::Config::in_data(scratch.path()), &runner);
@@ -237,7 +247,10 @@ fn an_automatic_review_skips_even_a_pr_by_the_signed_in_author() {
             ..Behaviour::default()
         },
     );
-    let runner = runner::Runner::new(config(root));
+    let runner = runner::Runner::new(runner::Config {
+        file_tool_runs: false,
+        ..config(root)
+    });
     let reviews = reviews(root, &runner, Some(gh.clone()));
 
     reviews.brief_stored(&project, 7, &head);
@@ -273,9 +286,17 @@ fn submitting_directly_still_refuses_and_removes_the_new_folder() {
         })
         .unwrap_err();
 
-    assert_eq!(refusal.line, LINE);
+    assert_eq!(refusal.line, BACK_LAW_LINE);
     assert_eq!(refusal.prompt, "Back the law");
     assert!(!folder.parent().unwrap().exists());
+}
+
+// Windows only: plotkeeper's own runner runs the file-tool kinds and no other.
+#[cfg(windows)]
+#[test]
+fn native_windows_turns_the_file_tool_switch_on() {
+    let config = runner::Config::beside(&std::env::temp_dir().join("events.jsonl"));
+    assert!(config.file_tool_runs && !config.runs_supported);
 }
 
 // Windows only: verify the binary and platform selection of a native Windows build.
