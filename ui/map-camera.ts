@@ -25,6 +25,20 @@ export function fitCamera(box: Rect, area: { w: number; h: number }, gutter: num
   const scale = Math.min(room.w / Math.max(1, box.x1 - box.x0), room.h / Math.max(1, box.y1 - box.y0), 1.25);
   return { scale, x: area.w / 2 - ((box.x0 + box.x1) / 2) * scale, y: area.h / 2 - ((box.y0 + box.y1) / 2) * scale };
 }
+/** The first frame keeps titles legible even when the whole map cannot fit. */
+export function firstCamera(box: Rect, area: { w: number; h: number }, gutter: number): Camera {
+  const fitted = fitCamera(box, area, gutter);
+  return fitted.scale >= 0.5 ? fitted : { scale: 0.5, x: gutter - box.x0 * 0.5, y: gutter - box.y0 * 0.5 };
+}
+
+export function zoomBand(scale: number) {
+  if (scale >= 12 / 12.5) return "detail";
+  if (scale >= 12 / 14) return "captions";
+  if (scale >= 0.65) return "overview-near";
+  if (scale >= 0.5) return "overview-middle";
+  return "overview-far";
+}
+
 /**
  * Reveals plates spanning `left` to `right` of the world by panning just enough to bring them, with `wanted` gutter, inside the visible band of
  * the area (from the panel's right edge to the sheet's left edge, in area coordinates). The gutter shrinks to the room the band has; a span

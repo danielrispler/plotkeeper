@@ -27,6 +27,7 @@
   --font: -apple-system, system-ui, "SF Pro Text", "Helvetica Neue", sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, monospace;
   --size-xs: 11.5px; --size-small: 12.5px; --size: 14px; --size-read: 15.5px; --size-large: 16.5px; --size-title: 22px;
+  --map-text-floor: 12px;
   --size-mono: var(--size-small); --term-line: 1.5;
 
   /* Spacing steps. */
@@ -77,10 +78,8 @@
   /* The catch-up card (#449): its text's 56ch measure at reading size plus its padding, a share of the map's height above which its step
      scrolls, and one width for Next, Check and Done so Back never shifts. */
   --brief-width: 528px; --brief-max: 62%; --brief-next: 64px; --brief-blur: 22px; --brief-arrive: 320ms ease-out; --brief-dot: 18px; --brief-dot-at: 30px; --brief-fig-w: 292px; --brief-fig-ratio: 292 / 150; --brief-light: #f0ece1; --ord: 20px; --brief-dim: .38; --brief-camera: 450ms cubic-bezier(.2,.7,.2,1);
-  /* The mist's mask (#455), on the mist's box, which overhangs the plate by --sp-7: opaque out to the plate's edge, clear over the text
-     (the plate less --sp-4 at its sides and top, its lower third at the foot); the sides' clear band is wider by the drift's --sp-2. */
-  --mist-mask: linear-gradient(to right, #000 calc(var(--sp-7) - var(--sp-2)), #0000 calc(var(--sp-7) + var(--sp-4)), #0000 calc(100% - var(--sp-7) - var(--sp-4)), #000 calc(100% - var(--sp-7) + var(--sp-2))),
-               linear-gradient(to bottom, #000 var(--sp-7), #0000 calc(var(--sp-7) + var(--sp-4)), #0000 calc(100% - 2 * var(--sp-7)), #000 calc(100% - var(--sp-7)));
+  --mist-mask-solid: #000; --mist-mask-clear: #0000;
+  --brief-trail-width: 2px; --brief-spark-radius: 5px;
   --strip-height: 240px; --mist-lift: 900ms ease-out; --mist-drift: 14s; --plate-move: 160ms ease-out;
   /* The footprint (#549, #559): corner brackets just outside a plate, in the neutral text tone (no hue, no warm, so they read apart from
      fog's cool mist and the warm ring); firm for the spotlit session's latest turn, faint for its earlier turns of the last 7 days. */
@@ -91,5 +90,5 @@
      edge in the text tone; a new line bright and thick, a removed one faint and dashed; the word over a plate's top edge, on the map's ground.
      A lit ghost's dashed outline sits outside the brief's warm halo (--sp-2) by --diff-ghost-gap. */
   --diff-new-fill: #303237; --diff-new-edge: var(--fg); --diff-link-new: #ffffffb3; --diff-link-gone: #ffffff45; --diff-link-width: 2.5px; --diff-dash: 5 5;
-  --diff-tag-size: 10.5px; --diff-tag-line: 17px; --diff-tag-edge: #ffffff40; --diff-ring: 3px; --diff-ghost-gap: 5px; --diff-gone-mark: .6;
+  --diff-tag-line: 17px; --diff-tag-edge: #ffffff40; --diff-ring: 3px; --diff-ghost-gap: 5px; --diff-gone-mark: .6;
 }

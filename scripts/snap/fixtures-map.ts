@@ -2662,6 +2662,140 @@ export const mapFirstCamera = (): Fixture => {
   });
 };
 
+// One organically laid-out document at both acceptance sizes, in the draft and on the live map.
+export const mapSemanticZoom = (building: boolean): Fixture => {
+  const doc = JSON.parse(mapScanOf().map);
+  const zones = Array.from({ length: 5 }, (_, i) => ({
+    id: "zone" + i, name: ("Zone " + i + " · User-facing workflows and supporting services").padEnd(60, "–"),
+    caption: "One area of the project", purpose: "Groups related parts.",
+  }));
+  const parts = Array.from({ length: 40 }, (_, i) => ({
+    ...doc.parts[0], id: "area" + i, zone: zones[Math.floor(i / 8)].id,
+    name: ("Area " + i + " · Integration and configuration for this part").padEnd(60, "–"),
+    caption: "Coordinates the work of this part", paths: ["area" + i + "/"],
+  }));
+  const map = JSON.stringify({
+    ...doc, parts, zones,
+    links: zones.slice(1).map((_, i) => ({ id: "link" + i, from: parts[i * 8].id, to: parts[(i + 1) * 8].id, kind: "import" })),
+    laws: [{ id: "area-law", on: "area0", text: "A part keeps its own records.", backing: "trust" }],
+  });
+  const state = mapState({
+    source: map, user: { positions: {}, tiers: {}, open: zones.map(({ id }) => id) },
+    fog: { area0: "thick" }, not_verified: { area0: "Needs another look" },
+    ci: { ...brokenCi, parts: ["area0"] },
+  });
+  const draft = draftOf([], {
+    map, verdicts: { area1: verdict("area1", "overreach") },
+    groups: [group(["area0"], "writer-failed", "Fixture failure"), group(["area1"], "done"),
+      group(parts.slice(2).map(({ id }) => id), "checking")],
+  });
+  const sessions = busySessions();
+  return mapOpened(`
+    const building = ${building};
+    const canvas = document.querySelector("#map-body .map-canvas");
+    const world = canvas.firstElementChild;
+    const view = () => new DOMMatrixReadOnly(getComputedStyle(world).transform);
+    const fit = view();
+    const bounds = canvas.getBoundingClientRect();
+    const zoom = (scale) => canvas.dispatchEvent(new WheelEvent("wheel", { ctrlKey: true,
+      cancelable: true, deltaY: -Math.log(scale / view().a) / 0.012,
+      clientX: bounds.x + bounds.width / 2, clientY: bounds.y + bounds.height / 2 }));
+    const plates = [...world.querySelectorAll(".plate")];
+    const frames = [...world.querySelectorAll(".zone-frame")];
+    const titles = [...world.querySelectorAll(".plate-name")];
+    const intersects = (a, b) => {
+      const x = a.getBoundingClientRect(), y = b.getBoundingClientRect();
+      return Math.min(x.right, y.right) > Math.max(x.left, y.left) && Math.min(x.bottom, y.bottom) > Math.max(x.top, y.top);
+    };
+    const overlap = (nodes) => nodes.some((a, i) => nodes.slice(i + 1).some((b) => intersects(a, b)));
+    const shown = (selector) => [...world.querySelectorAll(selector)].filter((node) => node.checkVisibility());
+    const marks = ".plate-state, .plate-count, .law-mark, .spot-chip, .plate-unverified";
+    if (plates.length !== 40 || frames.length !== 5 || titles.length !== 45) return log("snap:fail expected forty plates and five frames");
+    const boxes = frames.map((node) => node.getBoundingClientRect());
+    const span = (start, end) => (Math.max(...boxes.map((box) => box[end])) - Math.min(...boxes.map((box) => box[start]))) / fit.a;
+    const whole = Math.min((bounds.width - 64) / span("left", "right"), (bounds.height - 64) / span("top", "bottom"), 1.25);
+    if (Math.abs(fit.a - Math.max(0.5, whole)) > 0.001) log("snap:fail first frame scale " + fit.a + ", whole fit " + whole);
+    if (whole < 0.5) {
+      const left = Math.min(...frames.map((node) => node.getBoundingClientRect().left));
+      const top = Math.min(...frames.map((node) => node.getBoundingClientRect().top));
+      if (Math.abs(left - bounds.left - 32) > 1 || Math.abs(top - bounds.top - 32) > 1) log("snap:fail oversized first frame is not anchored");
+    }
+    const sizeAt = (selector) => shown(selector)[0]?.getBoundingClientRect().height;
+    const fog = world.querySelector(".fog-thick .plate-fog");
+    const blurAt = () => parseFloat(getComputedStyle(fog).filter.slice(5)) * view().a;
+    const failures = () => ["writer-failed", "flagged"].map((stage) => {
+      const opener = world.querySelector("." + stage + " .plate-open");
+      if (!opener) return 0;
+      return parseFloat(getComputedStyle(opener, "::after").inlineSize) * view().a;
+    });
+    zoom(1);
+    const badgeSize = sizeAt(".session-badge.needs-you");
+    const failedSize = sizeAt(".law-broken");
+    const fogSize = fog ? blurAt() : 0;
+    const draftSizes = building ? failures() : [];
+    if (!building && (!badgeSize || !failedSize || !fogSize || !shown(".plate-unverified").length || !shown(".law-mark").length)) {
+      log("snap:fail live fixture lacks its session badge, broken law, fog, unverified mark or law");
+    }
+    const held = (measured, reference) => Number.isFinite(measured) && measured >= reference * 0.98 && measured <= reference * 1.33;
+    for (const [scale, captions] of [[1, building ? 40 : 45], [0.9, 40], [0.66, 0], [0.51, 0], [0.41, 0]]) {
+      zoom(scale);
+      const outsideZone = plates.some((plate, i) => frames.some((frame, j) => j !== Math.floor(i / 8) && intersects(plate, frame)));
+      if (overlap(plates) || overlap(frames) || outsideZone) log("snap:fail layout overlaps at " + scale);
+      if (shown(".plate-caption").length !== captions) log("snap:fail caption count at " + scale + ": " + shown(".plate-caption").length);
+      if (scale < 12 / 14 && shown(marks).length) log("snap:fail secondary marks visible at " + scale);
+      {
+        const got = building ? failures() : [sizeAt(".session-badge.needs-you"), sizeAt(".law-broken"), fog && blurAt()];
+        const normal = building ? draftSizes : [badgeSize, failedSize, fogSize];
+        if (normal.some((size) => !size)) log("snap:fail now mark missing at detail");
+        if (got.some((size, i) => !held(size, normal[i]))) {
+          log("snap:fail now mark size at " + scale + ": " + JSON.stringify({ got, normal }));
+        }
+      }
+      for (const title of titles) {
+        const style = getComputedStyle(title);
+        const opener = title.closest("button");
+        const hint = document.getElementById(opener.getAttribute("interestfor") ?? opener.getAttribute("data-hint"));
+        if (!title.checkVisibility() || !hint?.textContent.includes(title.textContent) || style.textOverflow !== "ellipsis" ||
+          (title.closest(".plate") && title.scrollWidth <= title.clientWidth)) log("snap:fail title or full hint at " + scale + ": " + title.textContent);
+      }
+      for (const node of shown(".plate-name, .plate-caption, .plate-state, .plate-count, .plate-unverified, .session-badge")) {
+        const size = parseFloat(getComputedStyle(node).fontSize) * view().a;
+        if (size < 11.999) log("snap:fail text below 12 px at " + scale + ": " + size + " " + node.textContent);
+      }
+    }
+    const observer = new MutationObserver(() => {});
+    observer.observe(world, { subtree: true, attributes: true, attributeFilter: ["class", "data-zoom-band"] });
+    const original = titles.map((title) => getComputedStyle(title).fontSize).join();
+    zoom(0.42);
+    if (observer.takeRecords().length || original !== titles.map((title) => getComputedStyle(title).fontSize).join() || Math.abs(view().a - 0.42) > 0.001) {
+      log("snap:fail wheel within a band changed a class, band or text layout");
+    }
+    observer.disconnect();
+    if (!building) {
+      ${openBrief()}
+      await wait(300);
+      // Use the live brief's camera port to exercise the same light at each band.
+      const { lendCamera, giveCameraBack } = await import("./map.js");
+      const light = () => document.querySelector("#map-body .light-trail");
+      if (!light()) return log("snap:fail the live brief did not light its link");
+      for (const scale of [1, 0.9, 0.66, 0.51, 0.41, 0.24]) {
+        lendCamera({ x: 0, y: 0, scale });
+        const width = light()?.checkVisibility() ? parseFloat(getComputedStyle(light()).strokeWidth) * scale : 0;
+        if (!held(width, 2)) log("snap:fail PR brief light at " + scale + " measured " + width + " px");
+      }
+      giveCameraBack();
+    }
+    log("semantic zoom ok");`, {
+    motion: "reduce", map_state: building ? mapState({ status: "none", source: null, from: null }) : state,
+    ...(building ? { map_draft: draft } : {
+      sessions, selected: { session: sessions[6], agent: null },
+      map_place: { ...busyPlace(), "hook/src/main.rs": ["area0"] },
+      pr_brief: briefOf([step("Now", "Areas work together", "The first area calls the second.", ["area0", "area8"], { hops: [["link0", false]] })]),
+    }),
+    snapDone: "semantic zoom ok",
+  });
+};
+
 // Stop after one group saves the map. The head offers the ordinary Update map estimate without starting a run.
 export const mapStopped = (): Fixture => {
   const partial = draftOf(["app"], { groups: [group(["app"], "checking"), group(["cli", "lib"], "writing")] });

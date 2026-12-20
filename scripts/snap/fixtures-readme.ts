@@ -101,6 +101,11 @@ const readmeSpotlit = (): Fixture => {
       if (!newest?.querySelector(".since-said")) log("snap:fail the newest row did not open to the writer's lines");
       document.getElementById("fit-map-button").click();
       await wait(300);
+      // Move in close enough to show the chips that this still demonstrates.
+      const scale = new DOMMatrixReadOnly(getComputedStyle(map.firstElementChild).transform).a;
+      const focus = map.querySelector('.plate[data-id="window"]').getBoundingClientRect();
+      map.dispatchEvent(new WheelEvent("wheel", { ctrlKey: true, cancelable: true,
+        deltaY: -Math.log(0.96 / scale) / 0.012, clientX: focus.x + focus.width / 2, clientY: focus.y + focus.height / 2 }));
       const own = document.querySelector('#groups .session-row[data-key="s1 "]');
       if (!own) return log("snap:fail the spotlit session has no row");
       own.dispatchEvent(new PointerEvent("pointerenter"));
