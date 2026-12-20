@@ -188,6 +188,32 @@ plotkeeper building a repository's first system map: a free scan, optional chang
 **Map draft**:
 First map's build before it is saved: kept by plotkeeper in its data folder, never in the repository. Ready saves it as a **Personal map** and deletes it; Stop saves the parts written so far, or leaves nothing when none landed. A map that appears in the project meanwhile wins, and the build ends unsaved.
 
+**Organic layout**:
+The deterministic layout of a map with no saved positions: the free scan, the build, a first visit and **Arrange map** (#1362). It places zones and loose items by their links, each zone's parts in staggered rows, at the largest scale the canvas allows.
+_Avoid_: Auto-layout, force layout
+
+**Row packer**:
+The **Organic layout**'s fallback for a map with no zones whose link-aware layout would draw writing captions below 12 px: standard plates in staggered rows in the map's order, actors and widened plates then placed beside their links (#1364).
+
+**Build strip**:
+The one line in the map head while First map builds: "3 of 6 checked", a thin progress bar, the time left, **Details** and **Stop** (#1366).
+_Avoid_: Progress bar (one piece of it)
+
+**Floating panel**:
+The glass panel **Details** opens on the right of the map during a build, over the canvas, with the groups, their failures and Retry, and the parts' fields (#1366). Opening or closing it leaves the canvas where it is.
+_Avoid_: Sidebar, drawer
+
+**Semantic zoom**:
+The map showing more or less text by the camera's scale, never by redrawing its layout (#1365): captions from 12/14 scale, short text from 12/12.5, and below that the **Overview**.
+
+**Overview**:
+The map below the ordinary caption scale: titles, links and live signals only, in three bands that change at 65% and 50%.
+_Avoid_: Minimap (a second, small map)
+
+**Unsaved edit**:
+A First map field edit the map could not take, kept in the browser for its project with its reason, under "N edits not saved · Review", with Copy, Try again and Dismiss (#1367). Try again applies it only while its part keeps its id, paths and name and the field still holds the text it held when the edit began.
+_Avoid_: Draft (Daniel's unsent prompt), lost edit
+
 **Personal map**:
 A `system-map.json` in the main checkout that Git does not track and plotkeeper's two marked lines in Git's common exclude file keep out of Git's view: what First map saves. The head says "Kept on this machine". **Track with Git** removes the two lines; a branch that tracks the file makes it the team's map, never a Personal one. plotkeeper keeps a backup copy in its data folder, which **Restore your map** writes back.
 _Avoid_: Local map, private map, uncommitted map (a map Git sees but no commit holds)
