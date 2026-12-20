@@ -549,7 +549,9 @@ fn the_proposed_map_fails_the_check_only_on_the_loose_files_and_tests() {
         loose.extend(strings(&scan.loose_tests));
         loose.sort_unstable();
         assert_eq!(loose, unowned, "{name}: the scan lists them as loose");
-        assert_eq!(scan.map["parts"][0]["tier"], "interface", "{name}");
+        for part in scan.map["parts"].as_array().unwrap() {
+            assert_eq!(part["tier"], "core", "{name}: {}", part["id"]);
+        }
     }
 }
 

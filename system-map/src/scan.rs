@@ -23,7 +23,7 @@ const MAX_PARTS: usize = 15;
 /// What the scan proposes.
 #[derive(Debug, Serialize)]
 pub struct Scan {
-    /// A version 2 map: ids, `paths`, `tier: "interface"`, `holds: []`, placeholder text, the detected extractors and the
+    /// A version 2 map: ids, `paths`, `tier: "core"`, `holds: []`, placeholder text, the detected extractors and the
     /// ticked ignore candidates in `ignored`.
     pub map: Value,
     /// Folders that look like copies or vendored code, ticked when the scan is sure.
@@ -717,7 +717,7 @@ fn fold(parts: &mut Vec<String>, code: &[&str]) {
     }
 }
 
-/// A part as the scan drafts one, `id` and `name` owning `paths`: tier Interface, no held items, and the placeholder caption and
+/// A part as the scan drafts one, `id` and `name` owning `paths`: tier Core, no held items, and the placeholder caption and
 /// purpose the writers replace.
 #[must_use]
 pub fn placeholder_part(id: &str, name: &str, paths: Vec<String>) -> Value {
@@ -727,7 +727,7 @@ pub fn placeholder_part(id: &str, name: &str, paths: Vec<String>) -> Value {
         "caption": "Not yet described",
         "purpose": "Not yet described.",
         "holds": [],
-        "tier": "interface",
+        "tier": "core",
         "paths": paths,
     })
 }
