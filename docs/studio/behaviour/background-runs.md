@@ -271,12 +271,15 @@ A list that does not read refuses every run, so a broken edit never lets a faile
 
 ### On Linux
 
-Claude Code's sandbox on Linux is bubblewrap, with socat for its network bridge, and when either is missing or the sandbox cannot start, Claude Code runs commands unsandboxed. So the launcher's check on Linux (`BWRAP_CHECK`, #704) looks both up on `PATH`, as Claude Code does, then runs `/bin/sh -c true` under bubblewrap in the shape Claude Code's sandbox runtime gives it, less its mounts and bridges:
+Claude Code's sandbox on Linux is bubblewrap, with socat for its network bridge, and when either is missing or the sandbox cannot start, Claude Code runs commands unsandboxed. So the launcher's check on Linux (`bwrap_check`, #704) looks both up on `PATH`, as Claude Code does, then runs `/bin/sh -c true` under bubblewrap in the shape Claude Code's sandbox runtime gives it, less its mounts and bridges. For Back a law, the one kind with a shell, it also looks up `unshare` and, inside bubblewrap, makes the nested user, mount and PID namespaces that Claude Code's `apply-seccomp` makes before every shell command (#1329):
 
 ```
 bwrap --new-session --die-with-parent --unshare-net --ro-bind / / --dev /dev --unshare-pid --unshare-user \
-  --cap-drop ALL --proc /proc -- /bin/sh -c true
+  --cap-drop ALL --proc /proc -- /bin/sh -c true                        # a file-tool kind
+  --cap-drop ALL --proc /proc -- /bin/sh -c 'unshare -r -m -p -f true'  # Back a law
 ```
+
+A file-tool kind (a map text review, First map, Law draft, a micro-world) runs no command, so `apply-seccomp` never runs for it, and what contains it is Claude Code's permission layer (spec #1287, "Containment model"). On a host such as Ubuntu 26.04 it still runs, and only Back a law is refused.
 
 A run whose check fails ends as failed before setup and before the harness, with "The sandbox could not start:" and one of:
 
@@ -284,8 +287,12 @@ A run whose check fails ends as failed before setup and before the harness, with
 |---|---|
 | No bubblewrap | `bubblewrap (bwrap) is not installed: install bubblewrap` |
 | No socat | `socat is not installed: install socat` |
+| No `unshare` (Back a law only) | `unshare is not installed: install util-linux` |
 | A container or kernel that refuses user namespaces, such as Docker's default seccomp profile | `bwrap: No permissions to create new namespace, likely because the kernel does not allow non-privileged user namespaces. See <https://deb.li/bubblewrap> or <file:///usr/share/doc/bubblewrap/README.Debian.gz>.` |
 | A container that allows namespaces but masks paths of `/proc`, such as Docker with seccomp and AppArmor unconfined | `bwrap: Can't mount proc on /newroot/proc: Operation not permitted` |
+| A host that lets bubblewrap start but refuses a user namespace inside it, such as Ubuntu 26.04 (Back a law only) | `bubblewrap starts, but a user namespace inside it is refused, and the Claude Code sandbox makes one for every command (Ubuntu 26.04 refuses it with the AppArmor profile unpriv_bwrap)` |
+
+**Ubuntu 26.04 (#1329).** Its AppArmor profile for `/usr/bin/bwrap` lets bubblewrap make its user namespace and confines everything inside it to the profile `unpriv_bwrap`, which refuses `CAP_SYS_ADMIN`. Claude Code's `apply-seccomp` then fails at the nested namespace (`apply-seccomp: write /proc/self/setgroups (nested userns is capability-restricted; caller must provide CAP_SYS_ADMIN): Permission denied`), so every sandboxed command fails, even with `kernel.apparmor_restrict_unprivileged_userns` and `kernel.apparmor_restrict_unprivileged_unconfined` at 0. Measured on 2026-12-20 on GitHub's `ubuntu-latest` (Ubuntu 26.04.1, bubblewrap 0.11.1, kernel 7.0.0-1024-azure, x64), both sysctls at 0: `bwrap … -- /bin/sh -c true` passed; `apply-seccomp` from `srt` 0.0.83 and `unshare -r -m -p -f true` failed under it, and the kernel logged `apparmor="DENIED" operation="capable" profile="unpriv_bwrap" … capname="sys_admin"` for both; under a copy of `bwrap` at another path, which the profile does not attach to, both passed. On `ubuntu-24.04` (bubblewrap 0.9.0) all of them passed. The check, run whole as the runner's user and as root, agreed with `apply-seccomp` under `srt`'s arguments on both images (root keeps `CAP_SETFCAP`, as `srt` gives it; without it `unshare` failed for root on 24.04 too, writing `uid_map`).
 
 bubblewrap's own words are passed on as it prints them. The texts were measured on 2026-11-27 in Docker Desktop on the Mac (kernel 6.12.76-linuxkit, aarch64), as root and as a non-root user, with bubblewrap 0.8.0 (Debian 12) and 0.9.0 (Ubuntu 24.04), in 11 containers. In a Docker container the check passes with `--security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined`, or with `--privileged`; in the default container and with seccomp and AppArmor unconfined alone it fails, as above. Inside a passing sandbox the network has no interface but loopback and the kernel's tunnel devices. In every case the check agreed with `srt` 0.0.83 (the sandbox runtime Claude Code builds on): it passed where `srt /bin/sh -c true` passed and failed where it failed, and `srt` named the same missing tool ("Sandbox dependencies not available: bubblewrap (bwrap) not installed", "… socat not installed"). The raw output is in `local-evidence/2026-11-27-issue-704-linux-sandbox-probe/` on Daniel's machine.
 

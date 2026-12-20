@@ -1886,7 +1886,7 @@ fn main() -> Result<(), String> {
     } else if skip_unavailable && wanted("unavailable") {
         summary.push_str(
             "## unavailable\n\nSkipped on Linux: the probe wraps `claude` in `/usr/bin/sandbox-exec`, which Linux does not \
-             have. The start check that stands in for it there (`BWRAP_CHECK`) was proved by #704 and #709.\n\n",
+             have. The start check that stands in for it there (`bwrap_check`) was proved by #704 and #709.\n\n",
         );
     }
     #[cfg(unix)]

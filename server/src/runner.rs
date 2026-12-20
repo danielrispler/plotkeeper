@@ -189,20 +189,41 @@ pub const SANDBOX_CHECK: [&str; 4] = [
     "/usr/bin/true",
 ];
 
-/// Whether Claude Code's Linux sandbox can start here (#704): bubblewrap and socat on `PATH`, where Claude Code looks
-/// them up, and bubblewrap starting a sandbox in the shape Claude Code's sandbox runtime gives it, with its own network
-/// namespace and a fresh `/proc`. A missing tool gets plotkeeper's message naming what to install; a container or
-/// kernel that refuses gets bubblewrap's own words ("No permissions to create new namespace", "Can't mount proc").
-/// Without the check, Claude Code runs commands unsandboxed when either tool is missing. The shape and the texts were
-/// measured in Docker (#704).
-pub const BWRAP_CHECK: [&str; 3] = [
-    "/bin/sh",
-    "-c",
-    "command -v bwrap >/dev/null 2>&1 || { echo 'bubblewrap (bwrap) is not installed: install bubblewrap' >&2; exit 1; }
-command -v socat >/dev/null 2>&1 || { echo 'socat is not installed: install socat' >&2; exit 1; }
-exec bwrap --new-session --die-with-parent --unshare-net --ro-bind / / --dev /dev --unshare-pid --unshare-user \
---cap-drop ALL --proc /proc -- /bin/sh -c true",
-];
+/// Whether Claude Code's Linux sandbox can start here for a run of `kind` (#704): bubblewrap and socat on `PATH`, where
+/// Claude Code looks them up, and bubblewrap starting a sandbox in the shape Claude Code's sandbox runtime gives it, with
+/// its own network namespace and a fresh `/proc`. A missing tool gets plotkeeper's message naming what to install; a
+/// container or kernel that refuses gets bubblewrap's own words ("No permissions to create new namespace", "Can't mount
+/// proc"). Without the check, Claude Code runs commands unsandboxed when either tool is missing. The shape and the texts
+/// were measured in Docker (#704).
+///
+/// For a kind with a shell ([`Kind::file_tool`] false), the sandbox also makes the nested user, mount and PID namespaces
+/// that Claude Code's `apply-seccomp` makes before every shell command: Ubuntu 26.04's AppArmor profile for bubblewrap
+/// (`unpriv_bwrap`) lets bubblewrap start and refuses that step, so every command would fail (#1329). As Claude Code's
+/// runtime does, a root caller keeps `CAP_SETFCAP`, without which a namespace that maps uid 0 cannot be made. A file-tool
+/// kind runs no command, so `apply-seccomp` never runs for it, and its containment is Claude Code's permission layer
+/// (#1287, "Containment model"): it keeps the plain start.
+pub fn bwrap_check(kind: Kind) -> Vec<String> {
+    let (unshare, inner) = if kind.file_tool() {
+        ("", "true")
+    } else {
+        (
+            "command -v unshare >/dev/null 2>&1 || { echo 'unshare is not installed: install util-linux' >&2; exit 1; }
+caps=; [ \"$(id -u)\" = 0 ] && caps='--cap-add CAP_SETFCAP'
+",
+            "'unshare -r -m -p -f true 2>/dev/null || { echo \
+\"bubblewrap starts, but a user namespace inside it is refused, and the Claude Code sandbox makes one for every \
+command (Ubuntu 26.04 refuses it with the AppArmor profile unpriv_bwrap)\" >&2; exit 1; }'",
+        )
+    };
+    // With `caps` unset, `$caps` expands to no word at all.
+    let script = format!(
+        "command -v bwrap >/dev/null 2>&1 || {{ echo 'bubblewrap (bwrap) is not installed: install bubblewrap' >&2; exit 1; }}
+command -v socat >/dev/null 2>&1 || {{ echo 'socat is not installed: install socat' >&2; exit 1; }}
+{unshare}exec bwrap --new-session --die-with-parent --unshare-net --ro-bind / / --dev /dev --unshare-pid --unshare-user \
+--cap-drop ALL $caps --proc /proc -- /bin/sh -c {inner}"
+    );
+    vec!["/bin/sh".into(), "-c".into(), script]
+}
 
 /// The line every background run refuses with on native Windows (#936, "Refusals").
 pub const RUNS_NEED_A_SANDBOX: &str = "Background runs need Claude Code's OS sandbox, which native Windows does not have. Inside WSL2 they can run as on Linux.";
@@ -212,14 +233,15 @@ pub const BACK_A_LAW_NEEDS_A_SANDBOX: &str = "Back a law needs Claude Code's OS 
 
 /// The sandbox check of this platform: Seatbelt's on macOS, bubblewrap's on Linux, none on Windows, which has no OS
 /// sandbox: there only a file-tool kind runs ([`Config::file_tool_runs`]), and a shell kind's command fails closed.
-fn sandbox_check() -> Vec<String> {
+fn sandbox_check(kind: Kind) -> Vec<String> {
     #[cfg(target_os = "macos")]
-    let check = SANDBOX_CHECK.as_slice();
+    let check = SANDBOX_CHECK.map(String::from).into();
     #[cfg(target_os = "linux")]
-    let check = BWRAP_CHECK.as_slice();
+    let check = bwrap_check(kind);
     #[cfg(windows)]
-    let check: &[&str] = &[];
-    check.iter().map(|word| (*word).to_string()).collect()
+    let check = Vec::new();
+    let _ = kind; // read on Linux only
+    check
 }
 
 /// What Claude Code and Seatbelt print when the sandbox fails after the start: a run that shows one failed, whatever its
@@ -429,7 +451,7 @@ pub(crate) fn cores() -> usize {
 /// closed.
 /// It runs on the CLI's own login, as the writer does: the API key variables are removed, and `PLOTKEEPER_INTERNAL=1`
 /// keeps the hook from recording it. The launcher first checks that the sandbox can start ([`SANDBOX_CHECK`] on macOS,
-/// [`BWRAP_CHECK`] on Linux, none on Windows), and gives the run a private temp folder, [`private_tmp`], as
+/// [`bwrap_check`] on Linux, none on Windows), and gives the run a private temp folder, [`private_tmp`], as
 /// `CLAUDE_CODE_TMPDIR`: without it, the sandbox lets the tools write into `/tmp/claude-<uid>`, where every session keeps
 /// its scratchpad.
 pub fn claude_command(program: &Path, plan: &Plan) -> HarnessCommand {
@@ -513,7 +535,7 @@ pub fn claude_command(program: &Path, plan: &Plan) -> HarnessCommand {
         ]
         .map(String::from)
         .into(),
-        check: sandbox_check(),
+        check: sandbox_check(plan.kind),
         private_tmp: Some(tmp),
     }
 }
