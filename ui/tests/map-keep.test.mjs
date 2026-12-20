@@ -51,16 +51,19 @@ test("A closed PR’s Write opens the card for its project, and a map drawn with
 });
 
 test("the card holds the server's agent line and, with a GitHub origin, its Actions workflow, each with Copy, without the exclude note", async () => {
-  // (the project, the snippets the card shows)
-  /** @type {[string, string[]][]} */
+  // (the project, whether its map is Personal, the snippets the card shows, what it says of CI in place of the workflow)
+  /** @type {[string, boolean, string[], string | null][]} */
   const rows = [
-    ["/w/github", [line, workflow]],
-    ["/w/gitlab", [line]],
+    ["/w/github", false, [line, workflow], null],
+    ["/w/gitlab", false, [line], null],
+    ["/w/github", true, [line], "CI can't see a map kept out of Git"],
+    // CI is offered only on GitHub, so a Personal map elsewhere hears nothing of it.
+    ["/w/gitlab", true, [line], null],
   ];
-  for (const [asked, shown] of rows) {
+  for (const [asked, personal, shown, ci] of rows) {
     const { box, button } = page();
     askKeep(asked);
-    drawKeep(box, button, asked, true);
+    drawKeep(box, button, asked, true, personal);
     assert.match(box.text, /Reading what to add/, asked);
     // The server answers, and the card draws again with its texts.
     await new Promise((done) => setTimeout(done, 0));
@@ -69,5 +72,7 @@ test("the card holds the server's agent line and, with a GitHub origin, its Acti
     assert.deepEqual(snippets, shown, asked);
     assert.equal(nodes.filter((node) => node.getAttribute("aria-label")?.startsWith("Copy")).length, shown.length, asked);
     assert.doesNotMatch(box.text, /\.git\/info\/exclude/, asked);
+    const muted = nodes.find((node) => node.tag === "section" && node.text.startsWith("For CI") && !all(node).some((each) => each.tag === "pre"));
+    assert.equal(muted?.text.slice("For CI".length) ?? null, ci, `${asked}, Personal ${personal}`);
   }
 });

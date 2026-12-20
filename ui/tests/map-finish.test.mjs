@@ -27,13 +27,15 @@ test("the head says where the checkout map stands in git, including Personal map
   }
   const personalHint = "system-map.json is in your checkout and out of Git's view. Track with Git in the map's menu to commit it.";
   // Each row uses a fresh checkout state with no prior draft in the page.
-  /** @type {[string, boolean, boolean, string[]][]} */
+  /** @type {[string, string, boolean, boolean, string[]][]} */
   const personalRows = [
-    ["fresh Personal map state after restart", true, false, ["Kept on this machine", personalHint]],
-    ["exclude write failed", false, true, ["Map is not kept out of Git", "system-map.json was saved, but plotkeeper could not tell Git to ignore it."]],
+    ["fresh Personal map state after restart", "/w/personal", true, false, ["Kept on this machine", personalHint]],
+    ["exclude write failed", "/w/personal", false, true, ["Map is not kept out of Git", "system-map.json was saved, but plotkeeper could not tell Git to ignore it."]],
+    // Committed since: where it stands in git wins.
+    ["exclude write failed, then committed", "/w/app3", false, true, ["Map committed on feature", "The map's commit is pushed to feature's upstream; it reaches the default branch once that branch merges"]],
   ];
-  for (const [name, personal, excludeFailed, words] of personalRows) {
-    assert.deepEqual(checkoutWords({ project: "/w/personal", personal }, excludeFailed), words, name);
+  for (const [name, project, personal, excludeFailed, words] of personalRows) {
+    assert.deepEqual(checkoutWords({ project, personal }, excludeFailed), words, name);
   }
 });
 

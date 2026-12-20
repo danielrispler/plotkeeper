@@ -32,7 +32,8 @@ function snippet(heading: string, words: string, code: string, label: string): H
 function previews(agent: MapSetup["agent"], ci: MapSetup["ci"], personal: boolean, github: boolean) {
   const sections = [snippet("For your agents", agent.file, agent.preview, "the agent line")];
   if (ci) sections.push(snippet("For CI", ci.file, ci.preview, "the Actions workflow"));
-  else if (personal || github) {
+  // CI is offered only on GitHub: elsewhere the card says nothing of it.
+  else if (github) {
     const muted = text("section", "", "map-keep-snippet");
     muted.append(text("h3", "For CI", "map-keep-title"), text("p", personal ? "CI can't see a map kept out of Git" : "Track the map with Git to add the workflow", "map-keep-words"));
     sections.push(muted);
