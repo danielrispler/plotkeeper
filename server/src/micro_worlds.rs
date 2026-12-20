@@ -228,9 +228,10 @@ network and its requests are blocked, so one fails the check.
 - Never type a source line number or excerpt by hand. Write `{{ref:path|start text}}` or `{{ref:path|start text|end text}}` \
 for a line range and `{{excerpt:path|start text|end text}}` for a quoted passage, the path relative to the repository's root \
 (your current folder). The start text must match exactly one line of that file; each part is an exact substring of a single \
-line. Write `outer>inner` to find `inner` as the first line after the one line matching `outer`; write `\\|` and `\\>` for a \
-literal `|` or `>`. plotkeeper resolves them against git, and a placeholder that matches no line, or more than one, fails the \
-build.
+line. The end text takes the first line holding it after the start's line (after the inner line, with `outer>inner` below), \
+never the start's own line, so an excerpt spans at least two lines; cite one line with `{{ref:path|start text}}`. Write \
+`outer>inner` to find `inner` as the first line after the one line matching `outer`; write `\\|` and `\\>` for a literal \
+`|` or `>`. plotkeeper resolves them against git, and a placeholder that matches no line, or more than one, fails the build.
 - Set `:root { color-scheme: light dark }` and give `body` an opaque background that is light in light mode and dark under \
 `@media (prefers-color-scheme: dark)`.
 - Nothing may overflow sideways at 390px or 1280px wide. Text in an SVG renders at 12px or more. No duplicate ids, no `#` link \
@@ -906,6 +907,18 @@ mod tests {
             ("/tmp/é", "file:///tmp/%C3%A9"),
         ] {
             assert_eq!(file_url(Path::new(path)), url, "{path}");
+        }
+    }
+
+    #[test]
+    fn the_guidance_says_an_end_text_matches_after_the_start_line() {
+        // build.py takes an end part "strictly after" the start's line, so a one-line excerpt fails on every OS (#1394).
+        for rule in [
+            "never the start's own line",
+            "an excerpt spans at least two lines",
+            "cite one line with `{{ref:path|start text}}`",
+        ] {
+            assert!(GUIDANCE.contains(rule), "{rule}");
         }
     }
 
