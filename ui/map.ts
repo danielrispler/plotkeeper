@@ -36,7 +36,7 @@ import { cameraRig, type CameraRig, type CanvasArea, firstCamera, fitCamera, pan
 import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, nextToRead, escapeMap, arrangeInside, resizeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openSpots, openAt, own, points, put, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, organicLayout, placement, plateTitle, type Size, type Sizes, actorSize, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import { askKeep, drawKeep, startKeep } from "./map-keep.js";
-import { type DraftField, drawDraft, forgetBar, startBuildBar, openingWords, replaceAsked } from "./map-draft.js";
+import { type DraftField, drawDraft, finishBuild, keepDraftEditor, startBuildStrip, forgetBar, startBuildBar, openingWords, replaceAsked } from "./map-draft.js";
 import { askGit, checkoutWords, drawCommit } from "./map-finish.js";
 import { drawEdits } from "./map-edits.js";
 import { drawNewFiles } from "./map-place.js";
@@ -316,6 +316,7 @@ function showEnded(shown: boolean) {
 /** Shows `path`'s map. */
 export function openMap(path: string | null) {
   if (path !== project) {
+    element("map-ready").hidden = true;
     // A PR brief and the pre-flight belong to the project they opened on; the next may have no map to draw, so they close here, not by a draw.
     clearIntroductions();
     switchProject(layers);
@@ -593,7 +594,8 @@ export const syncSide = (slots: Omit<MapView["slots"], "canvas">) => {
 function clearBand(canvas: HTMLElement) {
   const area = canvas.getBoundingClientRect();
   const panel = element("map-panel");
-  const card = [element("map-sheet"), element("map-drawer")].find((slot) => slot.childElementCount > 0);
+  const card = canvas.parentElement?.querySelector(".map-drafting-panel:not([hidden])")
+    ?? [element("map-sheet"), element("map-drawer")].find((slot) => slot.childElementCount > 0);
   const left = panel.hidden ? 0 : Math.max(0, panel.getBoundingClientRect().right - area.left);
   const right = card ? Math.min(area.width, card.getBoundingClientRect().left - area.left) : area.width;
   return { left, right };
@@ -604,11 +606,18 @@ function clearBand(canvas: HTMLElement) {
  * is written, and a brief's camera is never moved.
  */
 export function revealParts(ids: string[]) {
+  if (view) revealOnCanvas(ids);
+}
+
+function revealOnCanvas(ids: string[]) {
   const shown = view;
-  if (!shown || !rig || rig.lent() || !shown.slots.canvas.clientWidth) return;
-  const bounds = drawnBounds(shown, new Set(ids.map((id) => drawnAs(shown.zoneOf, id, shown.open))));
+  const canvas = shown?.slots.canvas ?? surface;
+  if (!canvas?.clientWidth || !rig || rig.lent()) return;
+  const bounds = shown
+    ? drawnBounds(shown, new Set(ids.map((id) => drawnAs(shown.zoneOf, id, shown.open))))
+    : drawnBounds({ slots: { canvas }, positions: scanSpots(canvas)?.at ?? {} }, new Set(ids));
   if (!bounds) return;
-  const to = revealPan(rig.user(), bounds.x0, bounds.x1, clearBand(shown.slots.canvas), mapGutter);
+  const to = revealPan(rig.user(), bounds.x0, bounds.x1, clearBand(canvas), mapGutter);
   if (to !== rig.user()) moveCamera(to, true);
 }
 
@@ -986,6 +995,7 @@ function startDraft() {
 function draftActs(asked: Scanned) {
   const { project } = asked;
   return {
+    reveal: (id: string) => revealOnCanvas([id]),
     edit: (part: string, field: DraftField, value: string) => {
       const fields: Partial<Record<DraftField, string>> = { [field]: value };
       // Leaving a field for Stop commits it. Send that change before asking for the final snapshot.
@@ -1716,11 +1726,15 @@ function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub
   selectionKeys(current, nodes);
   world.append(...orderedNodes(current, nodes));
   const active = document.activeElement;
+  const editing = keepDraftEditor(body);
   const onCanvas = active === view?.slots.canvas || holdsFocus(body.querySelector(".map-drafting"));
   const onHandle = document.activeElement?.matches(".plate-resize");
   const { kept, onBadge } = focusedPart(body);
   canvas.replaceChildren(world);
-  body.replaceChildren(canvas);
+  if (editing) {
+    if (built) body.prepend(canvas);
+    else body.firstElementChild?.replaceWith(canvas);
+  } else body.replaceChildren(canvas);
   if (onCanvas) canvas.focus({ preventScroll: true });
   if (kept) nodes.get(kept)?.querySelector<HTMLElement>(onHandle ? ".plate-resize" : ".plate-open")?.focus({ preventScroll: true });
   drawLinks(links, current);
@@ -2012,6 +2026,11 @@ let lawDraftPanel: ReturnType<typeof mapLawDraft> | null = null;
 
 function draw() {
   const build = draftFor(loaded);
+  if (!build || build === "asking") {
+    const strip = element("map-build");
+    if (holdsFocus(strip)) surface?.focus({ preventScroll: true });
+    strip.hidden = true;
+  }
   const unverifiedSave = !!build && build !== "asking" && (build.save?.state === "saving" || build.save?.state === "failed");
   const body = element("map-body");
   const built = !unverifiedSave && loaded?.from === "checkout" ? body.querySelector<HTMLElement>(".map-drafting .map-canvas") : null;
@@ -2033,7 +2052,9 @@ function draw() {
     laws.hidden = true;
     laws.replaceChildren();
   }
+  if (!doc?.ok || loaded?.from !== "checkout") element("map-ready").hidden = true;
   if (loaded && doc?.ok) {
+    if (built) finishBuild(loaded.project, scanned?.draft && scanned.draft !== "asking" ? scanned.draft : null);
     drawMap(body, loaded, doc, past, shown, built);
     if (!past && !shown && loaded.from === "checkout" && doc.parts.length) markMap("live", loaded.project);
     return;
@@ -2146,6 +2167,7 @@ function startMapMenu() {
 /** Wires the view: the project menu, the window's focus and a merge the server saw. */
 export function startMap(given: MapDeps) {
   deps = given;
+  startBuildStrip();
   window.addEventListener("resize", () => measureCanvas());
   hint(element("arrange-map-button"), "Arrange the whole map and fit it in view").addEventListener("click", () => arrangeMap(false));
   hint(element("undo-arrangement-button"), "Restore the prior positions and camera").addEventListener("click", () => arrangeMap(true));

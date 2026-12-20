@@ -11,11 +11,11 @@
 // and its zones' frames on the canvas, each saying where the zone group stands; a frame is patched by its zone's id, as a plate is by its part's.
 
 import { paintScanWeek, readWeek, scanWeekLine, weekList } from "./map-week.js";
-import { availability, confirmed, hint, isUnavailable, patch, pressable, text } from "./dom.js";
+import { availability, closeButton, confirmed, element, hint, isUnavailable, patch, pressable, text } from "./dom.js";
 import { type Bar, type Phase, progressRun, stepsRun } from "./map-progress.js";
 import { draftProgress, type DraftStage, type MapDoc, own, parseMap, partStage, type Tier, type Zone, zoneOf } from "./map-model.js";
 import { plateCanvas, showWorld } from "./map-scan.js";
-import { estimateLine, spentLine } from "./run-cost.js";
+import { costHover, estimateLine, spentLine } from "./run-cost.js";
 import type { MapDraft, MapState, MapWeek } from "./types.js";
 
 type Doc = Extract<MapDoc, { ok: true }>;
@@ -29,6 +29,7 @@ type Texts = Pick<Part, "id" | "name" | "caption" | "purpose">;
  * part's redraft aside, `keep` settles a part's or a zone's flag as it is, and `stop` keeps the written parts.
  */
 export type DraftActs = {
+  reveal: (id: string) => void;
   edit: (part: string, field: DraftField, value: string) => void;
   retry: (group: number) => void;
   retrySave: () => void;
@@ -84,7 +85,9 @@ function plateOf(part: Part, draft: MapDraft): HTMLElement {
 
 // Opens the part or zone `id` in the panel, brings it into view and puts the focus on its header.
 function toCard(id: string) {
+  showPanel(true);
   open(id, true);
+  last?.acts.reveal(id);
   const head = document.querySelector<HTMLElement>(`.map-drafting-part[data-id="${CSS.escape(id)}"] > details > summary`);
   head?.scrollIntoView({ block: "nearest" });
   head?.focus({ preventScroll: true });
@@ -131,6 +134,8 @@ const open = (id: string, on: boolean) => {
 // says whether a failed group has Retry (`progressRun`).
 const bars = new Map<string, ReturnType<typeof progressRun>>();
 export function startBuildBar(project: string, now: number) {
+  started.set(project, now);
+  problems.delete(project);
   bars.set(`draft ${project}`, progressRun(true, now));
 }
 export function barOf(key: string, retry = true) {
@@ -190,6 +195,7 @@ function moveBar() {
   if (!last || !meter?.isConnected) return stopBar();
   const bar = barOf(`draft ${last.state.project}`)(last.draft.groups, last.files, performance.now(), last.draft.expected_ms);
   paintMeter(meter, bar);
+  paintStrip(bar);
   if (!bar.running) stopBar();
 }
 
@@ -334,17 +340,17 @@ export function failedOf(draft: MapDraft, doc: Doc, acts: DraftActs): HTMLElemen
 // A section of the panel: a head with its title and count, then its content.
 function sectionOf(title: string, count: string, ...content: Node[]): HTMLElement {
   const section = text("section", "", "pr-section");
+  section.dataset.key = `draft section ${title}`;
   const head = text("div", "", "pr-section-head");
   head.append(text("h3", title, "pr-section-title"), text("span", count, "pr-count"));
   section.append(head, ...content);
   return section;
 }
 
-export function headOf(draft: MapDraft, doc: Doc, key: string, now: number, files: Record<string, number> = {}): HTMLElement[] {
+export function headOf(draft: MapDraft, doc: Doc, key: string, now: number, files: Record<string, number> = {}, bar = barOf(key)(draft.groups, files, now, draft.expected_ms)): HTMLElement[] {
   const folder = draft.path.slice(0, draft.path.lastIndexOf("/")) || draft.path;
   const head = text("div", "", "pr-head");
   const status = text("p", "", "pr-meta");
-  status.setAttribute("role", "status");
   status.dataset.key = "draft status";
   const progress = text("span", draftProgress(draft, doc.parts.map((part) => part.id)), "map-drafting-progress");
   progress.dataset.key = "draft progress";
@@ -355,7 +361,6 @@ export function headOf(draft: MapDraft, doc: Doc, key: string, now: number, file
   const title = text("h2", folder.slice(folder.lastIndexOf("/") + 1) || folder, "pr-title");
   title.setAttribute("translate", "no");
   head.append(text("p", "Map draft", "pr-eyebrow"), title, status);
-  const bar = barOf(key)(draft.groups, files, now, draft.expected_ms);
   // A ready draft's bar starts afresh, as a new draft after it would.
   if (bar.phase === "Ready") bars.delete(key);
   return [head, meterOf(bar, true)];
@@ -447,11 +452,141 @@ function partsOf(draft: MapDraft, doc: Doc, acts: DraftActs, key: string): HTMLE
   return sectionOf("Parts", count || `${done} / ${doc.parts.length}`, list);
 }
 
-function panelOf(draft: MapDraft, doc: Doc, acts: DraftActs, project: string, now: number, files: Record<string, number>): HTMLElement {
-  const key = `draft ${project}`;
-  const panel = text("aside", "", "map-scan-panel map-drafting-panel");
-  panel.setAttribute("aria-label", "Map draft");
-  panel.append(...headOf(draft, doc, key, now, files), scanWeekLine());
+// A problem is the set of failed group indices plus the save. Seeing it while
+// work continues announces it, but only a stall consumes its one automatic open.
+const problems = new Map<string, { announced: Set<string>; opened: Set<string> }>();
+
+export function startBuildStrip() {
+  const chip = element("build-attention");
+  hint(chip, "Show what needs your attention");
+  chip.onclick = () => {
+    showPanel(true)?.querySelector<HTMLElement>(".map-drafting-failed button")?.focus();
+  };
+  const details = element("build-details");
+  details.onclick = () => showPanel(details.getAttribute("aria-expanded") === "false");
+  hint(details, "Show or hide the build panel");
+  hint(element("build-stop"), "Keep the written parts, or return to the scan if none are written");
+}
+
+const started = new Map<string, number>();
+
+// Only a build that reached the live map gets a receipt. A draft already
+// running on page load has no measured start, and some runs report no cost.
+export function finishBuild(project: string, saved: MapDraft | null) {
+  stopBar();
+  forgetBar(`draft ${project}`);
+  problems.delete(project);
+  const start = started.get(project);
+  started.delete(project);
+  if (saved?.save?.state === "appeared") return;
+  const ready = element("map-ready");
+  const seconds = start === undefined ? null : Math.max(1, Math.round((performance.now() - start) / 1000));
+  const duration = seconds === null ? "" : seconds < 60 ? ` · took ${seconds} s` : ` · took ${Math.round(seconds / 60)} min`;
+  const cost = saved?.cost ?? last?.draft.cost;
+  const line = text("span", `Map ready${duration}${cost ? " · " + cost.text : ""}`);
+  line.setAttribute("role", "status");
+  line.tabIndex = 0;
+  hint(line, `${line.textContent}. ${cost ? costHover(cost) : "Your map is saved on this machine."}`);
+  const dismiss = pressable(text("button", "×", "btn quiet small"), null, () => {
+    ready.hidden = true;
+    document.querySelector<HTMLElement>("#map-body .map-canvas")?.focus({ preventScroll: true });
+  });
+  dismiss.setAttribute("aria-label", "Dismiss map ready");
+  ready.replaceChildren(line, hint(dismiss, "Dismiss the build summary"));
+  ready.hidden = false;
+}
+
+// Leave the field in its original DOM subtree through Ready and subsequent
+// live redraws. Removing and reinserting it would commit it and drop focus.
+export function keepDraftEditor(body: HTMLElement): boolean {
+  const editor = body.querySelector<HTMLElement>(".map-ready-editor");
+  if (editor) return true;
+  const field = document.activeElement;
+  const screen = body.querySelector<HTMLElement>(".map-drafting");
+  if (!screen || !field?.matches("input, textarea") || !screen.contains(field)) return false;
+  const panel = field.closest<HTMLElement>(".map-drafting-panel");
+  if (!panel) return false;
+  screen.className = "map-ready-editor";
+  panel.onkeydown = event => {
+    if (event.key !== "Escape") return;
+    event.stopPropagation();
+    body.querySelector<HTMLElement>(".map-canvas")?.focus({ preventScroll: true });
+  };
+  panel.querySelector(".map-drafting-actions")?.remove();
+  field.addEventListener("blur", () => screen.remove(), { once: true });
+  return true;
+}
+
+function showPanel(open: boolean) {
+  const panel = document.getElementById("map-drafting-panel");
+  if (!panel) return null;
+  panel.hidden = !open;
+  element("build-details").setAttribute("aria-expanded", String(open));
+  return panel;
+}
+
+function closePanel() {
+  showPanel(false);
+  element("build-details").focus({ preventScroll: true });
+}
+
+function paintStrip(bar: Bar) {
+  const track = element("build-bar");
+  track.setAttribute("value", (bar.fill * 100).toFixed(1));
+  hint(track, bar.phase);
+  const time = element("build-time");
+  if (time.textContent !== bar.said) time.textContent = bar.said;
+}
+
+function drawStrip(project: string, draft: MapDraft, doc: Doc, acts: DraftActs, bar: Bar) {
+  const strip = element("map-build");
+  strip.hidden = false;
+  const ids = doc.parts.map(part => part.id);
+  const done = ids.filter(id => ["checked", "flagged"].includes(partStage(draft, id))).length;
+  const progress = draftProgress(draft, ids);
+  const status = element("build-status");
+  if (status.textContent !== progress) status.textContent = progress;
+  element("build-count").textContent = `${done} of ${ids.length} checked`;
+  element("build-short").textContent = `${done}/${ids.length}`;
+  paintStrip(bar);
+  const failed = draft.groups.flatMap((g, i) => !g.undone && (g.state === "writer-failed" || g.state === "reviewer-failed") ? [i] : []);
+  const save = draft.save?.state === "failed";
+  const key = [...failed, ...(save ? ["save"] : [])].join(",");
+  const stalled = !!key && !bar.running && !acts.saving;
+  strip.classList.toggle("stalled", stalled);
+  const chip = element("build-attention");
+  chip.hidden = !key;
+  const why = save ? "your map was not saved" : `${failed.length} group${failed.length === 1 ? "" : "s"} failed`;
+  const count = failed.length + Number(save);
+  const message = stalled ? `Waiting for you · ${why}` : `${count} ${count === 1 ? "needs" : "need"} you`;
+  if (chip.textContent !== message) {
+    chip.textContent = message;
+    hint(chip, `${message}. Show what needs your attention`);
+  }
+  const notice = element("build-notice");
+  const seen = problems.get(project) ?? { announced: new Set<string>(), opened: new Set<string>() };
+  problems.set(project, seen);
+  if (!key) notice.textContent = "";
+  else if (!seen.announced.has(key)) {
+    seen.announced.add(key);
+    notice.replaceChildren(message);
+  }
+  if (stalled && !seen.opened.has(key)) {
+    seen.opened.add(key);
+    if (element("build-details").getAttribute("aria-expanded") === "false") {
+      showPanel(true)?.querySelector(".map-drafting-failed")?.scrollIntoView({ block: "nearest" });
+    }
+  }
+  const stop = element("build-stop");
+  stop.textContent = acts.stopping ? "Stopping…" : "Stop";
+  stop.onclick = () => {
+    if (!isUnavailable(stop)) acts.stop();
+  };
+  const reason = draft.save ? "The build has ended. Only the save remains." : acts.stopping ? "Stopping the build…" : null;
+  availability(stop, "Keep the written parts, or return to the scan if none are written", reason);
+}
+
+function saveStatus(draft: MapDraft, acts: DraftActs) {
   const save = draft.save;
   const saveBox = text("div", "", "map-drafting-save");
   saveBox.dataset.key = "draft save";
@@ -472,7 +607,25 @@ function panelOf(draft: MapDraft, doc: Doc, acts: DraftActs, project: string, no
     saveBox.classList.add("map-drafting-failed");
     saveBox.append(retry);
   }
-  panel.append(saveBox);
+  return saveBox;
+}
+
+function panelOf(draft: MapDraft, doc: Doc, acts: DraftActs, project: string, now: number, files: Record<string, number>, bar: Bar): HTMLElement {
+  const key = `draft ${project}`;
+  const panel = text("aside", "", "map-scan-panel map-drafting-panel glass");
+  panel.id = "map-drafting-panel";
+  panel.hidden = true;
+  panel.onkeydown = event => {
+    if (event.key !== "Escape") return;
+    event.stopPropagation();
+    event.preventDefault();
+    closePanel();
+  };
+  panel.append(closeButton("Close the build panel", closePanel, "small build-close"));
+  panel.setAttribute("aria-label", "Map draft");
+  panel.append(...headOf(draft, doc, key, now, files, bar), scanWeekLine());
+  const save = draft.save;
+  panel.append(saveStatus(draft, acts));
   const failed = failedOf(draft, doc, acts);
   if (failed.length) panel.append(sectionOf("Needs you", String(failed.length), ...failed));
   panel.append(partsOf(draft, doc, acts, key));
@@ -551,7 +704,9 @@ export function drawDraft(body: HTMLElement, state: MapState, draft: MapDraft, a
     if (body.firstElementChild?.getAttribute("data-key") === key) redraw();
   });
   last = { body, state, draft, acts, files, week };
-  const panel = panelOf(draft, doc, acts, state.project, performance.now(), files);
+  const now = performance.now();
+  const bar = barOf(key)(draft.groups, files, now, draft.expected_ms);
+  const panel = panelOf(draft, doc, acts, state.project, now, files, bar);
   if (drawn instanceof HTMLElement && drawn.classList.contains("map-drafting") && drawn.dataset.key === key && body.childElementCount === 1) {
     const [world, next] = [kept?.querySelector(".map-world"), canvas.querySelector(".map-world")];
     // The same parts in the same zones are placed where they were: their plates and frames are patched, and the camera's fit stays.
@@ -563,9 +718,11 @@ export function drawDraft(body: HTMLElement, state: MapState, draft: MapDraft, a
     const screen = text("div", "", "map-scan map-drafting");
     screen.dataset.key = key;
     if (kept) showWorld(kept, canvas);
+    element("build-details").setAttribute("aria-expanded", "false");
     screen.append(kept ?? canvas, panel);
     body.replaceChildren(screen);
   }
+  drawStrip(state.project, draft, doc, acts, bar);
   if (week) paintScanWeek(body, week);
   sayDraft(body);
   // The bar moves between draws while a step runs; a redraw never starts a second tick.

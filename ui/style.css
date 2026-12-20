@@ -1309,7 +1309,7 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
              color: var(--muted); background: var(--chrome); border-radius: var(--radius-pane); }
 /* The canvas fills the stage. Neither the scan bar nor the build panel takes a column. */
 .map-scan { position: absolute; inset: 0; container-type: inline-size; }
-.map-drafting-panel { position: absolute; inset: 0 0 0 auto; width: min(var(--rail), 100%); background: var(--bg); }
+.map-drafting-panel { position: absolute; inset: var(--inset) var(--inset) var(--inset) auto; width: min(var(--rail), calc(100% - 2 * var(--inset))); }
 /* Its gutter is kept whether or not it scrolls, so rows never rewrap when a landing makes it start to. */
 .map-scan-panel { display: flex; flex-direction: column; gap: var(--sp-4); min-height: 0; padding: var(--sp-6) var(--map-gutter) var(--sp-6) var(--sp-4); overflow-y: auto; overscroll-behavior: contain;
                   scrollbar-gutter: stable; }
@@ -1409,7 +1409,10 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-drafting .zone-head:is(.flagged, .writer-failed, .reviewer-failed) .plate-state { color: var(--fg); font-weight: 600; }
 .map-drafting .zone-frame:has(.zone-head.flagged) { box-shadow: inset 0 0 0 var(--link-width) var(--muted); }
 /* The Map draft's panel wears the PR panel's head, sections and rows; one bar says how far the draft is, and the rows open their editors. */
-.map-drafting-panel .pr-head { padding-inline-end: 0; }
+.map-drafting-panel .pr-head { padding-inline-end: var(--sp-7); }
+.build-close { position: absolute; inset: var(--sp-4) var(--sp-4) auto auto; }
+#map-build.stalled :is(.build-time, .build-count, .build-short, progress) { display: none; }
+#map-build .build-attention { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* Counts can take two lines as soon as a group starts checking. */
 .map-drafting-progress { min-block-size: 2lh; }
 /* The step line, its own line under the progress: what runs now and for how long, or what Write waits for. */
@@ -1422,6 +1425,7 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-drafting-bar::-moz-progress-bar { background: var(--fg); border-radius: var(--radius-pane); }
 .map-drafting .map-drafting-bar { block-size: var(--sp-1); }
 @media (prefers-reduced-motion: no-preference) {
+  .map-drafting-panel { animation: glass-in var(--glass-in) var(--glass-ease); }
   .map-update .map-drafting-bar::-webkit-progress-value { transition: inline-size .5s linear; }
   .map-drafting .map-drafting-bar[value="0.0"] { opacity: .65; }
   .map-drafting .map-drafting-bar { transition: opacity .3s linear; }
@@ -1479,7 +1483,9 @@ textarea.map-drafting-in { field-sizing: content; height: auto; min-block-size: 
 .map-drafting-left { display: flex; flex-direction: column; gap: var(--sp-2); }
 .map-drafting-tiers { align-self: flex-start; display: flex; gap: var(--sp-1); padding: var(--sp-1); border-radius: var(--radius); background: var(--chrome); }
 .map-drafting-tiers .btn[aria-pressed="true"] { background: var(--selected); color: var(--fg); }
-/* Discard stays in reach at the panel's foot while the rows scroll; a field focused by Tab scrolls clear of it. */
+/* Stop stays in reach at the panel’s foot. A field focused by Tab scrolls clear of it. */
+/* A failure inserted above the editor must not scroll a focused field. */
+.map-drafting-panel:has(.map-drafting-in:focus) { overflow-anchor: none; }
 .map-drafting-panel { scroll-padding-block-end: calc(6 * var(--sp-7)); }
 .map-drafting-actions { position: sticky; bottom: calc(-1 * var(--sp-6)); display: flex; flex-wrap: wrap; gap: var(--sp-3); margin-block-start: auto; padding-block: var(--sp-4) var(--sp-6);
                         border-block-start: var(--hair) solid var(--line); background: var(--bg); }
@@ -1487,7 +1493,23 @@ textarea.map-drafting-in { field-sizing: content; height: auto; min-block-size: 
 /* Why the last press did not go through, beside the buttons, marked as needing the person. */
 .map-drafting-note { flex: 1 1 100%; padding: var(--sp-3) var(--sp-4); border-inline-start: var(--link-width) solid var(--needs-you); border-radius: var(--radius-small);
                      background: var(--needs-you-bg); color: var(--fg); overflow-wrap: anywhere; }
-body.narrow .map-drafting-panel { inset: auto 0 0; width: 100%; max-block-size: 50vh; padding-inline: var(--map-gutter); }
+/* The space left by the other head controls decides which progress details fit. */
+#map-ready { display: flex; align-items: center; gap: var(--sp-3); margin-inline-start: auto; font-size: var(--size-small); white-space: nowrap; min-width: 0; }
+#map-ready span { overflow: hidden; text-overflow: ellipsis; }
+#map-build { flex: 1 1 22em; min-width: 0; container: build / inline-size; display: flex; gap: var(--sp-3);
+             align-items: center; justify-content: flex-end; white-space: nowrap; font-size: var(--size-small); font-variant-numeric: tabular-nums; }
+#map-build .map-drafting-bar { inline-size: 7em; min-inline-size: var(--control); block-size: var(--sp-1); }
+#map-build .btn, #map-ready .btn, .build-close { touch-action: manipulation; }
+.btn.build-attention { color: var(--needs-you); background: var(--needs-you-bg); }
+.build-time { color: var(--muted); }
+.build-short { display: none; }
+@container build (width < 46em) { .build-time { display: none; } }
+@container build (width < 33em) {
+  .build-count { display: none; }
+  .build-short { display: inline; }
+}
+@container build (width < 26em) { #map-build .map-drafting-bar { display: none; } }
+@container build (width < 24em) { #map-build .btn { padding-inline: var(--sp-2); } }
 /* A fresh install (#386): one calm line and the install docs, quiet. */
 .map-install { font-size: var(--size-small); color: var(--muted); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: var(--halo); }
 .map-install:hover { color: var(--fg); }

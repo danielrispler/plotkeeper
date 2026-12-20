@@ -212,6 +212,7 @@ const readmeFirstMap = (): Fixture => mapBaseOf(`
       const expected = ${JSON.stringify(writtenParts)}.includes(id) ? "Being checked" : "Being written…";
       if (draftPlate(id)?.querySelector(".plate-state")?.textContent !== expected) log("snap:fail the README build should show " + id + " as " + expected);
     }
+    document.getElementById("build-details").click();
     screen.querySelector('.map-drafting-part[data-id="map-engine"] summary')?.click();
     const opened = screen.querySelector('.map-drafting-part[data-id="map-engine"] details[open]');
     if (!opened?.querySelector(".map-drafting-purpose")?.textContent || !draftPlate("map-engine")?.querySelector(".plate-caption")?.textContent) log("snap:fail the README build is missing the landed words");
