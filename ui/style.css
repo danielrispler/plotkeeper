@@ -1265,7 +1265,9 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-scan-canvas .plate { touch-action: auto; }
 .map-scan-canvas { position: relative; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain;
                    background-image: radial-gradient(var(--map-dot) var(--hair), transparent var(--hair)); background-size: var(--map-grid) var(--map-grid); }
-.map-scan-panel { display: flex; flex-direction: column; gap: var(--sp-4); min-height: 0; padding: var(--sp-6) var(--map-gutter) var(--sp-6) var(--sp-4); overflow-y: auto; overscroll-behavior: contain; }
+/* Its gutter is kept whether or not it scrolls, so rows never rewrap when a landing makes it start to. */
+.map-scan-panel { display: flex; flex-direction: column; gap: var(--sp-4); min-height: 0; padding: var(--sp-6) var(--map-gutter) var(--sp-6) var(--sp-4); overflow-y: auto; overscroll-behavior: contain;
+                  scrollbar-gutter: stable; }
 .map-scan-panel .map-empty-title, .map-scan-panel .empty, .map-scan-languages, .map-scan-time, .map-scan-why { margin: 0; }
 .map-scan-languages, .map-scan-time, .map-scan-why { font-size: var(--size-small); color: var(--muted); }
 .map-scan-draft { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); }

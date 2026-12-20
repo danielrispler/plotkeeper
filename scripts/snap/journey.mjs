@@ -14,6 +14,9 @@ import { setTimeout as delay } from "node:timers/promises";
 const root = resolve(import.meta.dirname, "../..");
 const bin = join(root, "target/debug");
 const chrome = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+// Classic scrollbars take room from the page and overlay ones take none. A run uses one style, SNAP_SCROLLBARS=classic (the default) or
+// overlay, whatever the machine shows, and checks that Chrome drew it: run both before handing off.
+const scrollbars = process.env.SNAP_SCROLLBARS ?? "classic";
 const fixture = "amber birch cedar denim elm flint grove hazel indigo juniper kelp linen".split(" ");
 const children = [];
 const interrupt = new AbortController();
@@ -174,7 +177,7 @@ async function connectChrome(profile, url) {
   const browser = start(chrome, [
     "--headless=new", "--enable-logging=stderr", "--v=0", "--disable-gpu", "--disable-background-networking",
     `--user-data-dir=${profile}`, "--window-size=1480,820",
-    "--force-device-scale-factor=1", "--remote-debugging-port=0", url,
+    "--force-device-scale-factor=1", "--remote-debugging-port=0", scrollbars === "overlay" ? "--hide-scrollbars" : "--disable-features=OverlayScrollbar", url,
   ], { stdio: ["ignore", "ignore", "pipe"] });
   const port = await until("Chrome's DevTools port", () => {
     assert.equal(browser.child.exitCode, null, "Chrome exited during startup");
@@ -191,6 +194,15 @@ async function connectChrome(profile, url) {
     const state = await page(() => [location.protocol, location.pathname, document.title, document.body?.textContent.slice(0, 150)]);
     throw Error(`${error.message}: ${JSON.stringify(state)}`);
   });
+  const gutter = await page(() => {
+    const probe = Object.assign(document.createElement("div"), { style: "position: absolute; inline-size: 100px; block-size: 50px; overflow: scroll" });
+    document.body.append(probe);
+    const width = probe.offsetWidth - probe.clientWidth;
+    probe.remove();
+    return width;
+  });
+  assert.equal(gutter > 0 ? "classic" : "overlay", scrollbars,
+    `Chrome drew ${gutter}px scrollbars for SNAP_SCROLLBARS=${scrollbars}`);
 }
 
 async function reload() {
@@ -291,6 +303,8 @@ function geometry() {
       const node = document.querySelector(selector);
       return node?.checkVisibility() ? [[selector, rect(node)]] : [];
     })),
+    rows: Object.fromEntries([...document.querySelectorAll(".map-drafting-part[data-id]")].map((node) =>
+      [node.dataset.id, { box: rect(node), open: !!node.querySelector(".map-drafting-item[open]") }])),
     links: [...document.querySelectorAll("#map-body .map-links line")].map((node) =>
       [rect(node), ...["x1", "y1", "x2", "y2"].map((attr) => node.getAttribute(attr))]),
     text: Object.fromEntries([...document.querySelectorAll("#map-body .plate[data-id]")].map((node) => [
@@ -339,8 +353,25 @@ async function land(writer, firstDraw, reduced = false) {
   checkVisual(() => assert(frame.visible, `Writer words for ${writer.ids.join(", ")} were missing or hidden at their first frame`));
   if (reduced) checkVisual(() => assert(!frame.motion.length, "A plate animated with reduced motion"));
   checkVisual(() => boxesStay(firstDraw, frame.geometry.plates, "Writer landing, plates since first draw"));
-  checkVisual(() => boxesStay(before.regions, frame.geometry.regions, "Writer landing, surrounding layout"));
+  checkVisual(() => boxesStay(surrounding(before), surrounding(frame.geometry), "Writer landing, surrounding layout"));
+  checkVisual(() => rowsStay(before.rows, frame.geometry.rows, writer.ids));
   checkVisual(() => compareUnchangedMap(before, frame.geometry, writer.ids));
+}
+
+// The list may grow only by its rows, which `rowsStay` checks one by one.
+const surrounding = ({ regions }) => Object.fromEntries(Object.entries(regions).map(([selector, { height, ...box }]) =>
+  [selector, selector === ".map-drafting-list" ? box : { ...box, height }]));
+
+// A row the person opened grows as its words arrive, since they are there to be read, whatever their length or the scrollbars; every
+// other row keeps its size, and the rows above the first arrival keep their place.
+function rowsStay(before, after, arrived) {
+  const ids = Object.keys(before);
+  const first = Math.min(...arrived.map((id) => ids.indexOf(id)).filter((at) => at >= 0));
+  for (const [at, id] of ids.entries()) {
+    if (arrived.includes(id) && before[id].open) continue;
+    const pick = ({ x, y, width, height }) => (at < first ? { x, y, width, height } : { width, height });
+    boxesStay({ [id]: pick(before[id].box) }, { [id]: pick(after[id].box) }, "Writer landing, panel rows");
+  }
 }
 
 function compareUnchangedMap(before, after, arrived) {
@@ -585,6 +616,7 @@ async function journey() {
 
 async function main() {
   if (!["darwin", "linux"].includes(process.platform)) throw Error("snap:journey requires macOS or Linux.");
+  assert(["classic", "overlay"].includes(scrollbars), `SNAP_SCROLLBARS is classic or overlay, not ${scrollbars}`);
   assert(process.getuid() !== 0, "Run snap:journey as a regular user so a read-only checkout refuses writes.");
   for (const signal of ["SIGINT", "SIGTERM"]) {
     process.once(signal, () => interrupt.abort(Error(`Interrupted by ${signal}`)));

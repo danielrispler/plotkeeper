@@ -2050,6 +2050,14 @@ export const mapDraftSteps = (): Fixture =>
     if (!screen) return log("snap:fail the Map draft does not show after Draft the map: " + body.textContent.replace(/\\s+/g, " ").slice(0, 200));
     if (body.querySelector(".map-scan-card, .map-scan-prompt")) log("snap:fail the scan's card stays on the Map draft");
     if (!document.getElementById("map-legend").hidden) log("snap:fail the map's legend shows on the Map draft");
+    // A panel that starts to scroll as rows grow keeps its rows' width, whichever scrollbars the system draws.
+    const side = screen.querySelector(".map-drafting-panel");
+    const rows = () => side.querySelector(".map-drafting-list").getBoundingClientRect().width;
+    const roomy = rows();
+    const tall = side.appendChild(document.createElement("div"));
+    Object.assign(tall.style, { flex: "none", blockSize: "200vh" });
+    if (side.scrollHeight <= side.clientHeight || rows() !== roomy) log("snap:fail the build panel's rows narrow when it starts to scroll: " + roomy + " to " + rows());
+    tall.remove();
     const states = () => ["app", "cli", "lib"].map((id) => plate(id)?.querySelector(".plate-state")?.textContent ?? "none");
     if (JSON.stringify(states()) !== JSON.stringify(["Being written…", "Being written…", "Being written…"])) log("snap:fail the plates being written say " + JSON.stringify(states()));
     if (field("app", "name")) log("snap:fail a part being written can be edited");
