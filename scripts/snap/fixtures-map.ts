@@ -1969,7 +1969,7 @@ const flagged = { ...checked, cli: verdict("cli", "overreach", "It parses the fl
 const reviewDraft = draftOf(["app", "cli", "lib"], { groups: [group(["app"], "done"), group(["cli"], "done"), group(["lib"], "done")], verdicts: flagged, ready: true });
 // `answer` sets what a command answers from here on, past the fixture's own reply; `sent` holds each command the page sent, with its arguments.
 // `hintText` is a button's hint.
-const draftHarness = `
+export const draftHarness = `
     const hintText = (node) => document.getElementById(node?.getAttribute("interestfor") ?? node?.getAttribute("data-hint") ?? "")?.textContent;
     const sent = [];
     const answers = {};

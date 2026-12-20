@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import type { Fixture } from "./base.ts";
 import type { MapDraft, MapWeek, SummaryLine } from "../../ui/types.ts";
-import { group, mapBaseOf } from "./fixtures-map.ts";
+import { draftHarness, group, mapBaseOf } from "./fixtures-map.ts";
 import { at, busyPlace, busySessions, mapScanOf, mapState, session } from "./fixtures-shared.ts";
 
 // The repository's map, read when the fixtures are built, so the README's pictures follow it.
@@ -157,6 +157,10 @@ const firstRunScan = mapScanOf({
   files: { hook: 24, "map-engine": 71, understanding: 88, window: 72, core: 57, site: 15 },
   unread_languages: [], loose_files: [], loose_tests: [], placements: [], ignore_candidates: [], splits: {},
 });
+// Headless Chrome's screenshot grows the viewport to the window's size once the script is done, and a canvas refits to a new size only
+// then: the scan would refit there while a build keeps the camera it carried from the scan. The first-run stills lay the page out at the
+// picture's height from the first draw, so the three agree as one window would.
+const pictureHeight = `document.head.append(Object.assign(document.createElement("style"), { textContent: ".app { height: ${readmeSize.split("x")[1]}px !important; }" }));`;
 const firstRunPage = (): Fixture => {
   const { source, week } = firstRun();
   return {
@@ -165,6 +169,7 @@ const firstRunPage = (): Fixture => {
     map_week: week,
     projects: [{ path: "/w/plotkeeper", gone: false, temporary: false }],
     sessions: [],
+    snapSetup: pictureHeight,
   };
 };
 const readmeFirstScan = (): Fixture => mapBaseOf(`
@@ -172,39 +177,64 @@ const readmeFirstScan = (): Fixture => mapBaseOf(`
   if (document.querySelectorAll(".map-scan-canvas .plate").length !== ${firstRunParts.length} || !document.querySelector(".map-scan .week-line")?.textContent.includes("Your project changed in 3 areas this week")) log("snap:fail the README scan is missing its plates or weekly activity");
   log("base ok");`, firstRunPage());
 
-const readmeFirstMap = (): Fixture => {
+// The build and the live map are reached as the product reaches them, by Build my map from the scan and Ready from the build, so the three
+// stills share one camera and the build's plate positions.
+const firstRunDraft = (): MapDraft => {
   const { source } = firstRun();
-  const draft: MapDraft = {
+  return {
     map: source(writtenParts),
     groups: [group(writtenParts, "checking"), group(firstRunParts.filter((id) => !writtenParts.includes(id)), "writing")],
     verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false,
     path: "/w/plotkeeper/system-map.json", expected_ms: 60000,
   };
-  return mapBaseOf(`
-    const screen = document.querySelector(".map-scan.map-drafting");
-    if (!screen?.querySelector(".map-drafting-time")?.textContent.startsWith("Writing · ")) log("snap:fail the README build must show one writer group landed while another is still writing");
-    const draftPlate = (id) => screen?.querySelector('.plate[data-id="' + id + '"]');
+};
+// A block of its own: the harness's names would clash with the base checks'.
+const buildFromScan = `
+    {
+    ${draftHarness}
+    const body = document.getElementById("map-body");
+    answer("map_draft_start", ${JSON.stringify(firstRunDraft())});
+    button(body, "Build my map")?.click();
+    await wait(600);
+    const screen = body.querySelector(".map-scan.map-drafting");
+    if (!screen) return log("snap:fail Build my map did not open the README build");`;
+
+const readmeFirstMap = (): Fixture => mapBaseOf(`
+    ${buildFromScan}
+    if (!screen.querySelector(".map-drafting-time")?.textContent.startsWith("Writing · ")) log("snap:fail the README build must show one writer group landed while another is still writing");
+    const draftPlate = (id) => screen.querySelector('.plate[data-id="' + id + '"]');
     for (const id of ${JSON.stringify(firstRunParts)}) {
       const expected = ${JSON.stringify(writtenParts)}.includes(id) ? "Being checked" : "Being written…";
       if (draftPlate(id)?.querySelector(".plate-state")?.textContent !== expected) log("snap:fail the README build should show " + id + " as " + expected);
     }
-    screen?.querySelector('.map-drafting-part[data-id="map-engine"] summary')?.click();
-    const opened = screen?.querySelector('.map-drafting-part[data-id="map-engine"] details[open]');
+    screen.querySelector('.map-drafting-part[data-id="map-engine"] summary')?.click();
+    const opened = screen.querySelector('.map-drafting-part[data-id="map-engine"] details[open]');
     if (!opened?.querySelector(".map-drafting-purpose")?.textContent || !draftPlate("map-engine")?.querySelector(".plate-caption")?.textContent) log("snap:fail the README build is missing the landed words");
-    log("base ok");`, { ...firstRunPage(), map_draft: draft });
-};
+    await wait(300);
+    }
+    log("base ok");`, firstRunPage());
 
 const readmeFirstLive = (): Fixture => {
   const { source } = firstRun();
+  const saved = { ...firstRunDraft(), map: source(firstRunParts), groups: [group(firstRunParts, "done")], ready: true, save: { state: "saved", exclude_failed: false } } satisfies MapDraft;
+  const live = mapState({ source: saved.map, from: "checkout", personal: true, user: { tiers: {}, positions: {} } });
   return mapBaseOf(`
+    ${buildFromScan}
+    const before = Object.fromEntries([...screen.querySelectorAll(".plate[data-id]")].map((plate) => [plate.dataset.id, plate.getBoundingClientRect()]));
+    answer("map_state", ${JSON.stringify(live)});
+    await land(${JSON.stringify(saved)});
+    await wait(600);
+    if (body.querySelector(".map-drafting")) return log("snap:fail Ready did not open the README live map");
     if (!document.querySelector(".map-head")?.textContent.includes("Kept on this machine")) log("snap:fail the README live map is missing its Personal label");
     const week = document.querySelector("#map-week");
     if (!week?.textContent.includes("3 areas changed this week") || !week.querySelector("button")?.textContent.startsWith("Start with Map engine")) log("snap:fail the README live map is missing its weekly activity or starting part");
     if (document.querySelectorAll(".map-canvas .plate").length !== ${firstRunParts.length}) log("snap:fail the README live map is missing its plates");
-    log("base ok");`, {
-    ...firstRunPage(),
-    map_state: mapState({ source: source(firstRunParts), from: "checkout", personal: true, user: { tiers: {}, positions: {} } }),
-  });
+    for (const [id, box] of Object.entries(before)) {
+      const now = document.querySelector('.map-canvas .plate[data-id="' + id + '"]')?.getBoundingClientRect();
+      if (!now || Math.abs(now.width - box.width) > 2 || Math.abs(now.left - box.left) > 2) log("snap:fail " + id + " moved or changed size at Ready");
+    }
+    }
+    log("base ok");`, firstRunPage());
 };
 
 export const readmeFixtures = { readmeHero, readmeSpotlit, readmeFirstScan, readmeFirstMap, readmeFirstLive };
