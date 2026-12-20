@@ -2767,6 +2767,25 @@ export const mapBadgeSwitch = (): Fixture =>
       await wait(300);
       if (list.matches(":popover-open")) log("snap:fail the list stayed open over falinks");
       if (document.activeElement?.closest("#map .plate")) log("snap:fail the switch put the keyboard on falinks' " + document.activeElement.closest("#map .plate").dataset.id);`, { realKeys: true });
+/** A map that appeared over a build on one project, heard after another project shows: the other project hears nothing of it (#1268). */
+export const mapAppearedSwitch = (): Fixture =>
+  switching(`
+      const asked = window.fetch;
+      window.fetch = async (url, init) => {
+        const project = init?.body ? JSON.parse(init.body).project : null;
+        if (String(url).endsWith("/api/map_state") && project === "/w/plotkeeper") return { ok: true, status: 200, json: async () => (${JSON.stringify(mapState({ from: "checkout" }))}) };
+        if (String(url).endsWith("/api/map_draft") && project === "/w/plotkeeper") {
+          await wait(400);
+          return { ok: true, status: 200, json: async () => (${JSON.stringify({ ...checkedBuild, save: { state: "appeared" } })}) };
+        }
+        return asked(url, init);
+      };
+      window.dispatchEvent(new Event("focus"));
+      await wait(50);
+      await open("/w/falinks");
+      await wait(600);
+      const notice = document.getElementById("error-toast");
+      if (!notice.hidden && notice.textContent.includes("A map appeared")) log("snap:fail falinks heard that a map appeared in another project");`);
 /** A gone folder's empty state: the window's focus asks nothing about it. */
 export const mapGoneFocus = (): Fixture =>
   switching(`
