@@ -86,7 +86,8 @@ impl Harness for Answers {
             fs::read_to_string(self.0.join("review-answer")).unwrap_or_else(|_| answer.to_string())
         };
         let behaviour = Behaviour {
-            wait: if writer && self.0.join("slow-writer").exists() { Duration::from_secs(2) } else { Duration::ZERO },
+            // The writer runs until the test removes `slow-writer`, however long the machine takes.
+            hold_while: (writer && self.0.join("slow-writer").exists()).then(|| self.0.join("slow-writer")),
             stdout: json!({"type":"result","subtype":"success","is_error":false,"permission_denials":denials,"result":answer}).to_string(),
             ..Default::default()
         };
@@ -738,6 +739,7 @@ fn a_start_does_not_wait_for_the_pr_of_a_writer_that_ended_meanwhile() {
                     .any(|file| file.file_name() == "status.json")
             })
     };
+    fs::remove_file(dir.join("slow-writer")).unwrap();
     let until = Instant::now() + Duration::from_secs(20);
     while !ended() {
         assert!(Instant::now() < until, "the writer never ended");

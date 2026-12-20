@@ -21,6 +21,8 @@ pub struct Behaviour {
     pub code: i32,
     /// How long it waits, after printing, before it exits.
     pub wait: Duration,
+    /// A file it then waits on, until the file is gone or a minute has passed: a test holds it running for as long as it needs.
+    pub hold_while: Option<PathBuf>,
     /// Whether it appends the call to its record, read back with [`calls`].
     pub record: bool,
     /// A program it starts before printing and leaves running, with no input: a credential helper or a daemon that
@@ -163,6 +165,7 @@ fn spec(behaviour: &Behaviour) -> Value {
         "stderr": behaviour.stderr,
         "code": behaviour.code,
         "wait_ms": behaviour.wait.as_millis() as u64,
+        "hold_while": behaviour.hold_while,
         "record": behaviour.record,
         "helper": behaviour.helper.as_ref().map(|h| json!({
             "program": h.program.display().to_string(),
@@ -339,6 +342,12 @@ fn act_as_a_fake_when_started_as_one() {
         .write_all(spec["stderr"].as_str().unwrap().as_bytes())
         .ok();
     std::thread::sleep(Duration::from_millis(spec["wait_ms"].as_u64().unwrap()));
+    if let Some(hold) = spec["hold_while"].as_str() {
+        let until = std::time::Instant::now() + Duration::from_secs(60);
+        while Path::new(hold).exists() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
     std::process::exit(spec["code"].as_i64().unwrap() as i32);
 }
 
