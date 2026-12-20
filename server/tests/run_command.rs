@@ -166,8 +166,8 @@ fn without_the_os_sandbox_only_the_gates_switch_lets_the_file_tool_kinds_start()
         Kind::FirstMap,
         Kind::LawDraft,
     ];
-    // Whether the OS sandbox is there, the gate's switch, and whether the kinds with a shell or Micro-world (#1298) pass.
-    for (sandbox, switch, shell_or_micro_world, others) in [
+    // Whether the OS sandbox is there, the gate's switch, and whether the kinds with a shell and the others pass.
+    for (sandbox, switch, shell, others) in [
         (true, false, true, true),
         (false, false, false, false),
         (false, true, false, true),
@@ -188,11 +188,7 @@ fn without_the_os_sandbox_only_the_gates_switch_lets_the_file_tool_kinds_start()
             ..Config::beside(&dir.path().join("data/events.jsonl"))
         });
         for kind in kinds {
-            let passes = if matches!(kind, Kind::BackLaw | Kind::MicroWorld) {
-                shell_or_micro_world
-            } else {
-                others
-            };
+            let passes = if kind == Kind::BackLaw { shell } else { others };
             let refused = match runner.new_folder() {
                 Err(line) => line,
                 Ok(folder) => {

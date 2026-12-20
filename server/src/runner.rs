@@ -1849,15 +1849,18 @@ impl Runner {
 
     /// Refuses with the platform's reason when this machine cannot start a run of `kind`.
     pub(crate) fn require_sandbox(&self, kind: Kind) -> Result<(), &'static str> {
-        // Micro-world has file tools only, but stays refused without the OS sandbox until #1298.
-        let file_tool = self.config.file_tool_runs && kind.file_tool() && kind != Kind::MicroWorld;
-        (self.config.runs_supported || file_tool)
+        (self.config.runs_supported || (self.config.file_tool_runs && kind.file_tool()))
             .then_some(())
             .ok_or(match kind {
                 Kind::BackLaw => BACK_A_LAW_NEEDS_A_SANDBOX,
                 Kind::MicroWorld => MICRO_WORLD_NEEDS_A_SANDBOX,
                 _ => RUNS_NEED_A_SANDBOX,
             })
+    }
+
+    /// Whether Claude Code's OS sandbox is there for runs: `Config::runs_supported`.
+    pub(crate) fn sandboxed(&self) -> bool {
+        self.config.runs_supported
     }
 
     /// Sets what is told the project whose runs changed; the first call wins.
