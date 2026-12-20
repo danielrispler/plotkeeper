@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { actorSize, autoPlace, draftPrompt, draftProgress, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, nextToRead, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSource, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, arrangement, crossings, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside, resizeInside } from "../../dist/map-model.js";
 import { progressRun } from "../../dist/map-progress.js";
-import { cameraRig, fitCamera, revealPan, zoomAt } from "../../dist/map-camera.js";
+import { cameraRig, firstCamera, fitCamera, revealPan, zoomAt, zoomBand } from "../../dist/map-camera.js";
 import { sessionBadges } from "../../dist/map-live.js";
 import { El, fakeDocument, tauri } from "./dom.mjs";
 // The sheet reads its part's ruled-out notes (spec #1134): the server says none.
@@ -376,10 +376,27 @@ test("a scrub that reads slowly is dropped after Back to now or a later click", 
   assert.equal(tickets.live(tickets.start()), true);
 });
 
-test("Fit can frame a wide signed map below 40%, and the next zoom starts from that scale", () => {
-  const fitted = fitCamera({ x0: -2000, x1: 2000, y0: -100, y1: 100 }, { w: 864, h: 600 }, 32);
+test("the first frame floors a wide map at 50%, while Fit can frame it below 40%", () => {
+  const wide = { x0: -2000, x1: 2000, y0: -100, y1: 100 };
+  const area = { w: 864, h: 600 };
+  const fitted = fitCamera(wide, area, 32);
+  assert.deepEqual(firstCamera(wide, area, 32), { scale: 0.5, x: 1032, y: 82 });
+  const small = { x0: 0, x1: 264, y0: 0, y1: 76 };
+  assert.deepEqual(firstCamera(small, area, 32), { scale: 1.25, x: 267, y: 252.5 });
   assert.deepEqual(fitted, { scale: 0.2, x: 432, y: 300 });
   assert.deepEqual(zoomAt(fitted, 1.25, 432, 300), { scale: 0.25, x: 432, y: 300 });
+});
+
+test("map zoom crosses only the text thresholds and overview bands", () => {
+  /** @type {[number, string][]} */
+  const bands = [
+    [1, "detail"], [0.96, "detail"], [0.959, "captions"], [12 / 14, "captions"],
+    [0.85, "overview-near"], [0.7, "overview-near"], [0.65, "overview-near"],
+    [0.649, "overview-middle"], [0.5, "overview-middle"], [0.499, "overview-far"], [0.2, "overview-far"],
+  ];
+  for (const [scale, expected] of bands) {
+    assert.equal(zoomBand(scale), expected, `at scale ${scale}`);
+  }
 });
 
 // Revealing never moves a part: `revealPan` is given no positions and returns only a camera.
@@ -409,7 +426,7 @@ test("a PR brief takes the camera while it plays and closes back to the view it 
   assert.equal(rig.lent(), true);
   assert.equal(rig.move({ scale: 2, x: 0, y: 0 }), false, "a move during the brief is refused");
   assert.deepEqual(rig.giveBack(), found);
-  assert.deepEqual(rig.shown(), { scale: 1.2, x: 10, y: 10 });
+  assert.deepEqual(rig.shown(), { scale: 1.2, x: 10, y: 10, mode: "yours" });
   assert.equal(rig.lent(), false);
 });
 
@@ -982,4 +999,55 @@ test("a failed Map draft group shows its Retry's estimate, and the ready draft's
   assert.deepEqual(costWords(headOf(draft([], true, took), doc, "draft /w/app", 0)), ["Took about 3% of the 5-hour window"]);
   assert.deepEqual(costWords(headOf(draft([], false, took), doc, "draft /w/app", 0)), [], "not until the draft is ready");
   assert.deepEqual(costWords(headOf(draft([], true, null), doc, "draft /w/app", 0)), [], "none recorded, none shown");
+});
+
+test("Try again requires the same project, target and original field, whatever else in the map changed (#1367)", async () => {
+  const { retryProblem } = await import("../../dist/map-unsaved.js");
+  const app = part("app", { name: "App", paths: ["app/"], caption: "Old" });
+  const source = (parts = [app]) => JSON.stringify({ parts, actors: [], laws: [], links: [] });
+  const edit = { project: "/p", part: "app", name: "App", paths: ["app/"],
+    field: /** @type {const} */ ("caption"), before: "Old", value: "New" };
+  const state = { project: "/p", from: /** @type {const} */ ("checkout"), source: source(), user: { tiers: {}, positions: {} } };
+  // Two edits held on one part: the first one's Try again leaves the second's field as it was.
+  const purpose = { ...edit, field: /** @type {const} */ ("purpose"), before: "", value: "Why" };
+  const afterFirst = { ...state, source: source([{ ...app, caption: "New" }]) };
+  const rename = { ...edit, field: /** @type {const} */ ("name"), before: "App", value: "App shell" };
+  const afterRename = { ...state, source: source([{ ...app, name: rename.value }]) };
+  const problems = [
+    retryProblem(edit, state),
+    retryProblem(edit, { ...state, project: "/other" }),
+    retryProblem(edit, { ...state, source: source([]) }),
+    retryProblem(rename, { ...state, source: source([{ ...app, name: "Another" }]) }),
+    retryProblem(edit, { ...state, source: source([{ ...app, paths: ["other/"] }]) }),
+    retryProblem(edit, { ...state, source: source([{ ...app, caption: "Someone else's" }]) }),
+    retryProblem(edit, { ...state, source: source([app, part("elsewhere")]) }),
+    retryProblem(edit, { ...state, from: "default-branch" }),
+    retryProblem(edit, { ...state, source: null }),
+    retryProblem({ ...edit, field: "tier", before: "core", value: "interface" }, { ...state, user: { ...state.user, tiers: { app: "black-box" } } }),
+    retryProblem(purpose, afterFirst),
+    retryProblem(edit, afterFirst),
+    // Journey step 15: the purpose was already being edited when the queued rename landed.
+    [retryProblem(rename, state), retryProblem(purpose, afterRename)],
+  ];
+  assert.deepEqual(problems, [null, "Different project", "Part removed", "The name changed", "Part replaced", "The caption changed",
+    null, "Map changed or replaced", "Map changed or replaced", "The tier changed", null, "The caption changed", [null, null]]);
+});
+
+test("unsaved edits held in two tabs share one stored list, and one dismissed elsewhere stays dismissed (#1367)", async () => {
+  const stored = new Map();
+  globalThis.localStorage = /** @type {any} */ ({ getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, String(v)), removeItem: (k) => stored.delete(k) });
+  const tab = async (name) => new (await import(`../../dist/map-unsaved.js?tab=${name}`)).BuildEdits();
+  const [a, b] = [await tab("a"), await tab("b")];
+  const key = "plotkeeper.map.unsaved./tabs";
+  const edit = (value) => ({ project: "/tabs", part: "app", name: "App", paths: ["app/"], field: /** @type {const} */ ("caption"), before: "", value });
+  const values = () => JSON.parse(stored.get(key) ?? "[]").map((each) => each.value);
+  a.hold(edit("one"), "refused");
+  b.hold(edit("two"), "refused");
+  a.hold(edit("three"), "refused");
+  assert.deepEqual(values(), ["one", "two", "three"]);
+  // Another tab dismisses "one": its write leaves the rest.
+  stored.set(key, JSON.stringify(JSON.parse(stored.get(key)).filter((each) => each.value !== "one")));
+  b.hold(edit("four"), "refused");
+  assert.deepEqual(values(), ["two", "three", "four"]);
+  delete globalThis.localStorage;
 });

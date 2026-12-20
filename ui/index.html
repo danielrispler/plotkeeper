@@ -157,6 +157,19 @@
         <!-- An address's session that no live row matches (#879): "That session has ended", with History's link; `map.ts` fills it. -->
         <p id="map-address" class="map-wiring" role="status" hidden></p>
         <p id="map-introduction" class="map-introduction" aria-live="polite" aria-atomic="true"></p>
+        <section id="map-build" aria-label="Map draft" hidden>
+          <span id="build-status" class="visually-hidden" role="status"></span>
+          <span id="build-notice" class="visually-hidden" aria-live="polite"></span>
+          <span id="build-count" class="build-count"></span><span id="build-short" class="build-short"></span>
+          <progress id="build-bar" class="map-drafting-bar" max="100" aria-label="Map draft progress"></progress>
+          <span id="build-time" class="build-time"></span>
+          <button id="build-attention" class="btn small build-attention" type="button" hidden></button>
+          <button id="build-details" class="btn small quiet" type="button" aria-expanded="false" aria-controls="map-drafting-panel">Details</button>
+          <button id="build-stop" class="btn small build-stop" type="button">Stop</button>
+        </section>
+        <div role="status"><button id="map-unsaved" class="btn small" type="button" commandfor="map-review" command="toggle-popover" hidden></button></div>
+        <section id="map-review" class="menu" popover aria-label="Unsaved map edits"></section>
+        <div id="map-ready" hidden></div>
         <p id="map-week" class="week-line" aria-live="polite" hidden></p>
         <div id="map-banner" class="map-banner"></div>
         <!-- The ways forward of a map whose draft PR closed unmerged, "Map not in the repo" (#765): `map.ts` fills it. -->

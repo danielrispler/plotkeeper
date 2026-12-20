@@ -5,7 +5,7 @@
 // them from the sessions the window already has, and `map_place` (the server, `studio-system-map`) says which part owns each path.
 
 import { element, failure, glyphOnly, hint, invoke, keyed, newest, patch, pressable, text, unseenWords } from "./dom.js";
-import { currentMap, onCamera, onDraw, onWeek, registerLayer, revealParts, showsNow, syncSide } from "./map.js";
+import { currentMap, onCamera, onOverview, onDraw, onWeek, registerLayer, revealParts, showsNow, syncSide } from "./map.js";
 import { introduce } from "./introduce.js";
 import { logStop } from "./stop-rules.js";
 import { logo, logoKey } from "./logos.js";
@@ -386,11 +386,12 @@ export function paint() {
   // The keyboard on a badge stays on its part's new one; a part's button that held it for a badge still to come (`map.ts`) gives it back.
   const active = document.activeElement as HTMLElement | null;
   const focused = active?.matches(".session-badge") ? active.dataset.part : active?.matches(".plate-open[data-wants-badge]") ? active.closest<HTMLElement>(".plate")?.dataset.id : undefined;
+  const overview = view.slots.canvas.firstElementChild?.getAttribute("data-zoom-band")?.startsWith("overview");
   for (const plate of plates) {
     const id = plate.dataset.id ?? "";
     const slot = plate.querySelector(".plate-chips");
     const held = standsFor(view, id);
-    if (spot && held.some((part) => shown.chips.includes(part))) slot?.replaceChildren(spotChip(spot, shown.home !== null && held.includes(shown.home), id));
+    if (!overview && spot && held.some((part) => shown.chips.includes(part))) slot?.replaceChildren(spotChip(spot, shown.home !== null && held.includes(shown.home), id));
     else slot?.replaceChildren(...(byPlate[id] ? [badgeButton(id, byPlate[id], spot !== null && !byPlate[id].accent, held.length === 1 && held[0] === id ? "part" : "zone")] : []));
   }
   // A focused badge a spotlit chip replaced (its session's story opened from its list) leaves the keyboard on its part's button, as a redraw does.
@@ -450,6 +451,7 @@ export function startMapAgents(given: AgentDeps) {
   });
   onWeek((view) => paintFootprint(view, spotOf(view, drawnSessions(view))));
   onCamera(closeBadgeList);
+  onOverview(paint);
   badgeList().addEventListener("toggle", (event) => {
     if ((event as ToggleEvent).newState === "closed") listClosed();
   });

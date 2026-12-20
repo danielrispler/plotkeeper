@@ -311,12 +311,14 @@ export const panelChecks = `
       // Where no card is, the map itself is under the pointer: a hidden layer (a closed panel, the rail's column) never covers it.
       const checkHit = (when) => {
         const area = document.querySelector("#map .map-canvas").getBoundingClientRect();
+        // The scan shares the canvas. Probe bare map below its glass bar.
+        const top = document.querySelector("#map .map-scan-card")?.getBoundingClientRect().bottom ?? area.top;
         const left = panelOpen() ? panel.getBoundingClientRect().right + 8 : area.left + 8;
         const side = document.getElementById("map-side");
         const right = side.hidden ? area.right - 8 : side.getBoundingClientRect().left - 8;
         // A widened diff in a narrow window can reach under the side area: no band of bare map is left to test there.
         for (const x of right > left ? [left, (left + right) / 2, right] : []) {
-          for (const y of [area.top + 8, area.top + area.height / 2]) {
+          for (const y of [top + 8, (top + area.bottom) / 2]) {
             const hit = document.elementFromPoint(x, y);
             if (!hit || (!hit.closest(".map-canvas") && !hit.closest("#map-tray"))) log("snap:fail " + (hit ? hit.tagName + "." + hit.className : "nothing") + " covers the map at " + Math.round(x) + "," + Math.round(y) + " " + when);
           }

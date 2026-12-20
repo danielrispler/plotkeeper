@@ -1,7 +1,7 @@
 // The Map view's camera (spec #380, ticket #383; spec #548 Group 4), as pure logic. Split from `map-model.ts` by concern.
 
 import type { Point, Rect } from "./map-model.js";
-import type { Camera } from "./types.js";
+import type { Camera, CameraMode } from "./types.js";
 
 // ---- The map's camera (spec #380, ticket #383): pan and zoom applied to the world, in place of a scrolling box. A point `p` of the world
 // lands at `p * scale + (x, y)` in the map area, as with `briefCamera`.
@@ -25,6 +25,21 @@ export function fitCamera(box: Rect, area: { w: number; h: number }, gutter: num
   const scale = Math.min(room.w / Math.max(1, box.x1 - box.x0), room.h / Math.max(1, box.y1 - box.y0), 1.25);
   return { scale, x: area.w / 2 - ((box.x0 + box.x1) / 2) * scale, y: area.h / 2 - ((box.y0 + box.y1) / 2) * scale };
 }
+/** The first frame keeps titles legible even when the whole map cannot fit. */
+export function firstCamera(box: Rect, area: { w: number; h: number }, gutter: number): Camera {
+  const fitted = fitCamera(box, area, gutter);
+  return fitted.scale >= 0.5 ? fitted : { scale: 0.5, x: gutter - box.x0 * 0.5, y: gutter - box.y0 * 0.5 };
+}
+
+// 12 px over `--size-small` (12.5px) and `--size` (14px) in tokens.css.
+export function zoomBand(scale: number) {
+  if (scale >= 12 / 12.5) return "detail";
+  if (scale >= 12 / 14) return "captions";
+  if (scale >= 0.65) return "overview-near";
+  if (scale >= 0.5) return "overview-middle";
+  return "overview-far";
+}
+
 /**
  * Reveals plates spanning `left` to `right` of the world by panning just enough to bring them, with `wanted` gutter, inside the visible band of
  * the area (from the panel's right edge to the sheet's left edge, in area coordinates). The gutter shrinks to the room the band has; a span
@@ -38,12 +53,23 @@ export function revealPan(camera: Camera, left: number, right: number, band: { l
   if (lo - gutter < band.left) return { ...camera, x: camera.x + band.left - (lo - gutter) };
   return camera;
 }
+export type CanvasArea = Point & { w: number; h: number; windowWidth: number; windowHeight: number };
+
 /**
  * The map's one camera, shared by Daniel's view and a PR brief's: a brief borrows it with `lend` while it plays (each step may lend again),
  * and `giveBack` shows Daniel's view as the brief found it. While lent, Daniel's moves are refused (`move` says false), so his view is never
  * the brief's.
  */
-export type CameraRig = { shown: () => Camera; user: () => Camera; lent: () => boolean; move: (to: Camera) => boolean; setUser: (saved: Camera) => void; lend: (to: Camera) => void; giveBack: () => Camera };
+export type CameraRig = {
+  shown: () => Camera;
+  user: () => Camera;
+  lent: () => boolean;
+  move: (to: Camera, mode?: CameraMode) => boolean;
+  resize: (before: CanvasArea, after: CanvasArea, fit: () => Camera) => void;
+  setUser: (saved: Camera) => void;
+  lend: (to: Camera) => void;
+  giveBack: () => Camera;
+};
 export function cameraRig(start: Camera): CameraRig {
   let user = start;
   let borrowed: Camera | null = null;
@@ -51,10 +77,21 @@ export function cameraRig(start: Camera): CameraRig {
     shown: () => borrowed ?? user,
     user: () => user,
     lent: () => borrowed !== null,
-    move: (to) => {
+    move: (to, mode = "yours") => {
       if (borrowed) return false;
-      user = to;
+      user = { ...to, mode };
       return true;
+    },
+    resize: (before, after, fit) => {
+      const windowChanged = before.windowWidth !== after.windowWidth || before.windowHeight !== after.windowHeight;
+      if (windowChanged && (user.mode === "following" || user.mode === "fitted")) {
+        user = { ...fit(), mode: user.mode };
+        return;
+      }
+      // With the same window only the canvas origin matters (the head can grow or shrink).
+      const dx = windowChanged ? (after.w - before.w) / 2 : before.x - after.x;
+      const dy = windowChanged ? (after.h - before.h) / 2 : before.y - after.y;
+      if (dx || dy) user = { ...user, x: user.x + dx, y: user.y + dy };
     },
     // A layout committed while a brief is playing updates the camera returned when it ends.
     setUser: (saved) => { user = saved; },

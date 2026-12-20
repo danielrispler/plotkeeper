@@ -377,7 +377,7 @@ impl Bench {
 
     fn start(&self) -> MapDraftView {
         self.drafts
-            .start(&self.project(), Some(SKELETON.into()))
+            .start(&self.project(), Some(SKELETON.into()), None)
             .unwrap()
     }
 
@@ -542,6 +542,16 @@ fn the_zone_run_writes_each_zones_text_from_its_parts_once_every_writer_lands_an
     );
     bench.answer("reviewer-zones", &zone_judged("overreach"));
     let view = bench.start();
+    // A draft without positions has the pre-layout shape on disk and on the wire.
+    let stored: serde_json::Value =
+        serde_json::from_slice(&fs::read(bench.file()).unwrap()).unwrap();
+    assert!(stored.get("layout").is_none());
+    assert!(
+        serde_json::to_value(bench.view().unwrap())
+            .unwrap()
+            .get("layout")
+            .is_none()
+    );
     // One zone group after the writer groups: its zones, no parts, waiting.
     let groups: Vec<(Vec<String>, Vec<String>)> = view
         .groups
@@ -720,7 +730,7 @@ fn an_oversized_link_keeps_the_reading_runs_only_for_its_group() {
     }
     bench
         .drafts
-        .start(&bench.project(), Some(map.to_string()))
+        .start(&bench.project(), Some(map.to_string()), None)
         .unwrap();
     bench.until(|view| view.ready);
     for key in ["writer-a", "reviewer-a"] {
@@ -758,7 +768,7 @@ fn a_skeleton_with_no_zones_drafts_no_zone_group() {
     );
     let view = bench
         .drafts
-        .start(&bench.project(), Some(plain.to_string()))
+        .start(&bench.project(), Some(plain.to_string()), None)
         .unwrap();
     let groups: Vec<(Vec<String>, Vec<String>)> = view
         .groups
@@ -995,7 +1005,7 @@ fn the_groups_land_in_order_and_each_reviewer_checks_its_groups_purposes_alone()
     assert_eq!(units, [None, None, None, None, None, Some(1), Some(2)]);
 
     // A second draft is refused while this one is there.
-    let again = bench.drafts.start(&bench.project(), None);
+    let again = bench.drafts.start(&bench.project(), None, None);
     assert!(again.unwrap_err().contains("already"));
 }
 
@@ -1739,6 +1749,35 @@ fn kill_group(pid: u64) {
     unsafe { libc::killpg(pid, libc::SIGKILL) };
 }
 
+fn start_with_layout(bench: &Bench) -> serde_json::Value {
+    let layout = serde_json::json!({
+        "positions": {"a": [-205.0, 44.0], "y": [326.0, 122.0]},
+        "inside": {"y": {"b": [160.0, 100.0], "c": [456.0, 117.0]}}
+    });
+    let started = bench
+        .drafts
+        .start(
+            &bench.project(),
+            Some(SKELETON.into()),
+            Some(serde_json::from_value(layout.clone()).unwrap()),
+        )
+        .unwrap();
+    assert_eq!(serde_json::to_value(started).unwrap()["layout"], layout);
+    layout
+}
+
+fn assert_saved_layout(main: &str, layout: &serde_json::Value) {
+    // Ready can happen with no page open to adopt the build's layout.
+    let file = studio_hook::data_dir(&std::env::home_dir().unwrap()).join("map-state.json");
+    let user = studio_server::map::read_user(&file, main);
+    assert_eq!(
+        serde_json::to_value(user.positions).unwrap(),
+        layout["positions"]
+    );
+    assert_eq!(serde_json::to_value(user.inside).unwrap(), layout["inside"]);
+    assert!(user.open.contains("y"));
+}
+
 #[test]
 fn a_restart_mid_batch_reads_the_draft_back_and_a_dead_runs_group_is_retryable() {
     let bench = bench();
@@ -1750,7 +1789,7 @@ fn a_restart_mid_batch_reads_the_draft_back_and_a_dead_runs_group_is_retryable()
         "reviewer-b",
         &judged(&[("b", "supported"), ("c", "supported")]),
     );
-    bench.start();
+    let layout = start_with_layout(&bench);
     bench.until(|view| view.groups[1].state == GroupState::Checking);
     let (main, root) = (bench.main(), bench.root().to_path_buf());
     // The draft written mid-batch: the second group landed, the first still writing.
@@ -1763,6 +1802,7 @@ fn a_restart_mid_batch_reads_the_draft_back_and_a_dead_runs_group_is_retryable()
     assert_eq!(written["groups"][0]["state"], "writing");
     let pids = [bench.pid_of(0, &written), bench.pid_of(1, &written)];
 
+    assert_eq!(written["layout"], layout);
     // plotkeeper stops; meanwhile the first writer dies and the second group's reviewer answers.
     let bench = bench.restarted(&pids, || {
         kill_group(pids[0]);
@@ -1770,6 +1810,7 @@ fn a_restart_mid_batch_reads_the_draft_back_and_a_dead_runs_group_is_retryable()
     });
     // The draft reads back with its landed group, the reviewer's verdicts read at the pick-up, and the dead run's group failed.
     let view = bench.view().unwrap();
+    assert_eq!(serde_json::to_value(&view).unwrap()["layout"], layout);
     assert_eq!(purpose_of(&view, "b"), "b does its job.");
     // The zone group reads back waiting: a writer group has not landed.
     assert_eq!(
@@ -1839,6 +1880,7 @@ fn a_restart_mid_batch_reads_the_draft_back_and_a_dead_runs_group_is_retryable()
     bench.drafts.retry(&bench.project(), 2).unwrap();
     let view = bench.until(|view| view.ready);
     assert_eq!(purpose_of(&view, "a"), "a does its job.");
+    assert_saved_layout(&main, &layout);
     assert_eq!(
         zones(&view.map),
         [zone("y", "Y", "Serves b and c", "Y holds b and c.")]
@@ -2100,7 +2142,7 @@ fn existing_maps_refuse_the_build_and_maps_that_appear_win() {
                 assert!(
                     bench
                         .drafts
-                        .start(&bench.project(), Some(SKELETON.into()))
+                        .start(&bench.project(), Some(SKELETON.into()), None)
                         .is_err(),
                     "{case}"
                 );

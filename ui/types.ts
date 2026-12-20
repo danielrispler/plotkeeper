@@ -503,7 +503,8 @@ type FogState = {
  */
 export type FogEntry = { commit: string; strength: Fog; pr: number | null; why: string[] };
 /** The map's camera (#383): a world point `p` shows at `p * scale + (x, y)` in the map area. */
-export type Camera = { scale: number; x: number; y: number };
+export type CameraMode = "following" | "fitted" | "yours";
+export type Camera = { mode?: CameraMode; scale: number; x: number; y: number };
 export type MapLayout = {
   positions?: Record<string, [number, number]>;
   inside?: Record<string, Record<string, [number, number]>>;
@@ -950,7 +951,9 @@ export type LawDraft = { fills: LawFill[]; laws: DraftedLaw[]; dropped: number; 
  * whose purpose they edited. Ready starts the server save. The last five builds supply the expected wall time in milliseconds.
  */
 export type MapDraftState = "waiting" | "writing" | "checking" | "done" | "writer-failed" | "reviewer-failed";
+type DraftLayout = Required<Pick<MapLayout, "positions" | "inside">>;
 export type MapDraft = {
+  layout?: DraftLayout;
   map: string;
   // `estimate`: what a failed group's Retry is estimated to cost (#1060). `check`: Update map's still-true check, a group with no writer
   // (#1105); a past payload has none.
@@ -1212,7 +1215,7 @@ export interface Commands {
   law_draft_edit: { args: Project & { law: string; sentence: string }; reply: void };
   law_draft_drop: { args: Project & { law: string }; reply: void };
   map_draft: { args: Project; reply: MapDraft | null };
-  map_draft_start: { args: Project & { skeleton?: string | null }; reply: MapDraft };
+  map_draft_start: { args: Project & { skeleton?: string | null; layout?: DraftLayout }; reply: MapDraft };
   map_draft_retry: { args: Project & { group: number }; reply: MapDraft };
   map_draft_undo: { args: InPart; reply: MapDraft };
   map_draft_keep: { args: InPart; reply: MapDraft };

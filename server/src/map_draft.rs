@@ -248,9 +248,18 @@ pub(crate) struct Opening {
     pub carried: Vec<crate::map_scan::Edit>,
 }
 
+/// First map's top-level centres and part offsets from each open frame's corner.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DraftLayout {
+    pub positions: BTreeMap<String, [f64; 2]>,
+    pub inside: BTreeMap<String, BTreeMap<String, [f64; 2]>>,
+}
+
 /// A project's Map draft as its file keeps it. A reader ignores a field it does not know.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Draft {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    layout: Option<DraftLayout>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     save: Option<Save>,
     version: u32,
@@ -293,6 +302,21 @@ struct Update {
     /// The parts whose text the person kept or undid.
     #[serde(default)]
     resolved: BTreeSet<String>,
+}
+
+impl Update {
+    fn new(tip: String, parts: Vec<ScopedPart>) -> Self {
+        Self {
+            tip,
+            new: parts
+                .iter()
+                .filter(|part| part.new)
+                .map(|part| part.id.clone())
+                .collect(),
+            parts: parts.into_iter().map(|part| part.id).collect(),
+            resolved: BTreeSet::new(),
+        }
+    }
 }
 
 /// A group as the page shows it.
@@ -338,6 +362,8 @@ pub enum Save {
 /// A project's Map draft as the page shows it (`map_draft`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MapDraftView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout: Option<DraftLayout>,
     pub save: Option<Save>,
     pub expected_ms: Option<u64>,
     /// Open item flags on the project's shown map during Update map.
@@ -755,7 +781,12 @@ impl MapDrafts {
     /// Draft the map on `project`'s main checkout, from `skeleton` (a version 2 map's text, as the scan screen has it), or a
     /// fresh scan when the page gives none: one batch of writers, a writer per group. Refused when a Map draft is there
     /// already, when the repository has a map, or when the runner refuses the batch.
-    pub fn start(&self, project: &str, skeleton: Option<String>) -> Result<MapDraftView, String> {
+    pub fn start(
+        &self,
+        project: &str,
+        skeleton: Option<String>,
+        layout: Option<DraftLayout>,
+    ) -> Result<MapDraftView, String> {
         let runner = self.runner()?;
         runner.require_sandbox(Kind::FirstMap)?;
         let main = studio_workbench::main_checkout(Path::new(project))?;
@@ -811,6 +842,7 @@ impl MapDrafts {
             project: main.clone(),
             head,
             skeleton,
+            layout,
             batch: ids.first().cloned(),
             groups: groups
                 .into_iter()
@@ -887,6 +919,7 @@ impl MapDrafts {
             .map(|shown| crate::map_drift::open_flags(main, &shown))
             .unwrap_or_default();
         Some(MapDraftView {
+            layout: draft.layout.clone(),
             drift_flags,
             map: map.to_string(),
             groups: draft
@@ -1047,20 +1080,13 @@ impl MapDrafts {
             project: main.clone(),
             head,
             skeleton: scope.map,
+            layout: None,
             batch: ids.first().cloned(),
             groups,
             edits: BTreeMap::new(),
             settled: BTreeSet::new(),
             published: None,
-            update: Some(Update {
-                tip: scope.tip,
-                new: (scope.parts.iter())
-                    .filter(|part| part.new)
-                    .map(|part| part.id.clone())
-                    .collect(),
-                parts: scope.parts.into_iter().map(|part| part.id).collect(),
-                resolved: BTreeSet::new(),
-            }),
+            update: Some(Update::new(scope.tip, scope.parts)),
         };
         self.begin(guard, &runner, &draft)
     }
@@ -1971,6 +1997,15 @@ impl MapDrafts {
         }
         crate::personal_map::backup(&crate::personal_map::backup_file(&self.file(main)), &map)?;
         crate::map_drift::record_build(main, build_marks(draft, &view))?;
+        // Ready may finish with no page open. Publish both levels together,
+        // only after the checkout is verified and before retiring the draft.
+        if let Some(layout) = &draft.layout {
+            crate::map::update_user(&crate::map::state_file()?, main, |user| {
+                user.positions.extend(layout.positions.clone());
+                user.open.extend(layout.inside.keys().cloned());
+                user.inside.extend(layout.inside.clone());
+            })?;
+        }
         view.map = map;
         let mut saved = self.saved.lock().unwrap_or_else(PoisonError::into_inner);
         if let Err(e) = fs::remove_file(self.file(main)) {
