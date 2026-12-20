@@ -1911,13 +1911,15 @@ impl MapDrafts {
                 })?;
             (map, exclude_failed)
         };
-        if self
-            .checkout
-            .read(path)
-            .map_err(|e| format!("The map could not be read back: {e}"))?
-            != map.as_bytes()
-        {
-            return Err("The map read back differently after saving".into());
+        let differs =
+            "The saved map read back differently, so it may not have reached the disk. Try again.";
+        match self.checkout.read(path) {
+            Ok(back) if back == map.as_bytes() => {}
+            Ok(_) => return Err(differs.into()),
+            Err(e) => {
+                log::warn!("first map: reading back {}: {e}", path.display());
+                return Err("The saved map could not be read back to check it. Try again.".into());
+            }
         }
         crate::personal_map::backup(&crate::personal_map::backup_file(&self.file(main)), &map)?;
         crate::map_drift::record_build(main, build_marks(draft, &view))?;
@@ -3102,6 +3104,20 @@ fn pr_state(asked: Result<Output, RunError>) -> Option<PrState> {
     }
 }
 
+/// Why `path`, the checkout's `system-map.json`, could not be written, in plain words with what to do; `error` goes to the log.
+pub(crate) fn write_failed(path: &Path, error: io::Error) -> String {
+    log::warn!("writing {}: {error}", path.display());
+    match error.kind() {
+        io::ErrorKind::PermissionDenied => {
+            "Permission denied. Check this folder’s write permissions, then try again."
+        }
+        io::ErrorKind::ReadOnlyFilesystem => "This folder is read-only. Make it writable, then try again.",
+        io::ErrorKind::StorageFull => "The disk is full. Free up some space, then try again.",
+        _ => "Could not write system-map.json. Check the folder permissions and available disk space, then try again.",
+    }
+    .to_owned()
+}
+
 /// Writes the map `text` to `path`, the checkout's `system-map.json`, never through a symbolic link: a new file when none is there,
 /// failing if one comes meanwhile, else in place of a file that does not read, only when `replace` is the `seen` of the file as it
 /// is now. A file that reads is a map, and is never replaced.
@@ -3116,18 +3132,7 @@ fn write_checkout(
     let written = || Accepted::Written {
         path: shown.clone(),
     };
-    let write_failed = |error: io::Error| {
-        log::warn!("writing {}: {error}", path.display());
-        match error.kind() {
-            io::ErrorKind::PermissionDenied => {
-                "Permission denied. Check this folder’s write permissions, then try again."
-            }
-            io::ErrorKind::ReadOnlyFilesystem => "This folder is read-only. Make it writable, then try again.",
-            io::ErrorKind::StorageFull => "The disk is full. Free up some space, then try again.",
-            _ => "Could not write system-map.json. Check the folder permissions and available disk space, then try again.",
-        }
-        .to_owned()
-    };
+    let write_failed = |error: io::Error| write_failed(path, error);
     let temp = || {
         let folder = path.parent().ok_or("The checkout has no folder")?;
         let mut temp = tempfile::Builder::new()

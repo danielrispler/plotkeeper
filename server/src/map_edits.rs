@@ -347,7 +347,7 @@ fn put_back(main: &str, passed: &[Passed]) {
 // Keep Undo and Update map's Keep on the same checkout write path as a light edit.
 fn write_edit(path: &Path, edits: &Path, map: &str) -> Result<(), String> {
     studio_workbench::write_atomic(path, map.as_bytes())
-        .map_err(|e| format!("system-map.json could not be written: {e}"))?;
+        .map_err(|e| crate::map_draft::write_failed(path, e))?;
     let backup = crate::personal_map::backup_file(&edits.with_extension(""));
     if let Some(root) = path.parent()
         && crate::personal_map::tracked(root)

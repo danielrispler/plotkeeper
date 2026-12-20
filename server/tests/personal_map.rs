@@ -190,11 +190,19 @@ fn failed_write_sync_read_back_or_backup_keeps_the_build_until_retry() {
             "{case}"
         );
         let view = drafts.view(&b.main).unwrap();
-        assert!(
-            matches!(view.save,Some(Save::Failed { ref why }) if !why.is_empty()),
-            "{case}: {:?}",
-            view.save
-        );
+        // Plain words and what to do; the technical error goes to the log.
+        let why = match case {
+            "read" => {
+                "The saved map read back differently, so it may not have reached the disk. Try again."
+            }
+            "backup" => {
+                "plotkeeper could not save its backup copy of the map. Check that its data folder is writable and the disk has free space, then try again."
+            }
+            _ => {
+                "Could not write system-map.json. Check the folder permissions and available disk space, then try again."
+            }
+        };
+        assert_eq!(view.save, Some(Save::Failed { why: why.into() }), "{case}");
         assert!(b.file.exists());
         let path = Path::new(&b.main).join("system-map.json");
         assert_eq!(path.exists(), matches!(case, "read" | "backup"));

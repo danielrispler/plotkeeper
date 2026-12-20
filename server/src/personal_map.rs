@@ -200,12 +200,13 @@ pub(crate) fn set_aside(file: &Path) -> Result<(), String> {
 }
 
 fn save_backup(file: &Path, record: &Backup) -> Result<(), String> {
-    if let Some(parent) = file.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    studio_workbench::write_atomic(
-        file,
-        &serde_json::to_vec(record).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| format!("The map backup could not be saved: {e}"))
+    let saved = file
+        .parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| serde_json::to_vec(record).map_err(io::Error::other))
+        .and_then(|bytes| studio_workbench::write_atomic(file, &bytes));
+    saved.map_err(|e| {
+        log::warn!("saving the map backup {}: {e}", file.display());
+        "plotkeeper could not save its backup copy of the map. Check that its data folder is writable and the disk has free space, then try again.".into()
+    })
 }
