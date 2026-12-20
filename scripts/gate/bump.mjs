@@ -85,6 +85,9 @@ export function plan(results, marks, runUrl) {
 const gh = (...args) => execFileSync("gh", args, { encoding: "utf8" });
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" });
 
+/** The marks' branch, named by version and OS: a version marked on one OS is marked on another later, by a new branch. */
+export const branchFor = (marks) => `gate/${marks[0].version}-${[...new Set(marks.map((m) => m.os))].sort().join("-")}`;
+
 function report(dir, runUrl, dry) {
   const results = readdirSync(dir)
     .map((d) => join(dir, d, "result.json"))
@@ -97,7 +100,7 @@ function report(dir, runUrl, dry) {
   // The marks' PR first, so an issue can carry the link that opens it when the PR cannot be made.
   let link = "";
   const version = todo.marks[0]?.version;
-  const branch = `gate/${version}`;
+  const branch = branchFor(todo.marks);
   if (version && !JSON.parse(gh("pr", "list", "--state", "all", "--head", branch, "--json", "number")).length) {
     writeFileSync(MARKS, render([...marks, ...todo.marks]));
     const marked = todo.marks.map((m) => `${m.os} ${m.mark}`).join(", ");
