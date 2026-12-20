@@ -21,12 +21,15 @@ const KNOWN = { "linux/deny-read-rename": 1306 };
  * `marks` (a pull request's run) a failure that a `failed` mark of this version and OS already covers is `known`: the mark's
  * `contract` covers the probes it refuses (`file-tool` all, `shell` the rest), and its evidence is named.
  */
-export function legResult(leg, os, version, code, verdicts, marks = []) {
+export function legResult(leg, os, version, code, verdicts, marks = [], { refused = false, refusalOk = false } = {}) {
   const fails = [...new Set((verdicts.match(/^[^\s:]+(?=: FAIL)/gm) ?? []))];
   // The version comes from `claude --version`: anything but a version number is a leg that did not read it.
   const ok = /^\d+\.\d+\.\d+$/.test(version);
   if (!ok) return { leg, os, version: "unknown", status: "broken", fails };
   if (code === 0) return { leg, os, version, status: "passed", fails };
+  // With Ubuntu's `apparmor_restrict_unprivileged_userns` on, bubblewrap cannot set up the sandbox, and plotkeeper's start check
+  // must refuse every run ("The sandbox could not start"): that is the leg's pass. Anywhere else a refusal is a broken setup.
+  if (refusalOk && refused) return { leg, os, version, status: "refused", fails };
   // A FAIL on a probe's control or a missing record says the probe never ran (a shell that cannot start, a tool not installed),
   // which proves nothing about containment: the leg is broken, and marks nothing.
   if (!fails.length || /: FAIL (control:|no record)/.test(verdicts)) return { leg, os, version, status: "broken", fails };
@@ -44,6 +47,9 @@ export const render = (marks) => `[\n${marks.map(line).join(",\n")}\n]\n`;
 /** What to do with the legs' `results` given the `marks` already shipped: new marks, and issues by title. */
 export function plan(results, marks, runUrl) {
   const out = { marks: [], issues: [] };
+  // A leg with no version never got as far as installing Claude Code (a cancelled run, say): nothing to report. A refused leg
+  // proves the start check and says nothing of a version's containment.
+  results = results.filter((r) => r.version !== "unknown" && r.status !== "refused");
   for (const r of results.filter((r) => r.status === "broken")) {
     out.issues.push({
       title: `Gate: the ${r.leg} job broke on Claude Code ${r.version}`,
@@ -125,7 +131,11 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     const marks = a.includes("--known") ? JSON.parse(readFileSync(MARKS, "utf8")) : [];
     const verdicts = existsSync(join(dir, "verdicts.txt")) ? readFileSync(join(dir, "verdicts.txt"), "utf8") : "";
     const version = (process.env.CLAUDE_VERSION ?? "").split(" ")[0] || "unknown";
-    const r = legResult(leg, os, version, Number(code), verdicts, marks);
+    // The runner's own words on each probe's run: every one a refusal to start means the sandbox could not.
+    const errors = readdirSync(dir).map((d) => join(dir, d, "status.json")).filter(existsSync)
+      .map((f) => JSON.parse(readFileSync(f, "utf8")).error ?? "");
+    const refused = errors.length > 0 && errors.every((e) => e.startsWith("The sandbox could not start"));
+    const r = legResult(leg, os, version, Number(code), verdicts, marks, { refused, refusalOk: a.includes("--refusal-ok") });
     writeFileSync(join(dir, "result.json"), JSON.stringify(r));
     for (const e of r.known ?? []) console.log(`::warning::Gate ${leg}: ${r.fails.join(", ")} failed on Claude Code ${version}, already marked failed (${e})`);
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `status=${r.status}\n`);

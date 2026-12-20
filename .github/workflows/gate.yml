@@ -64,6 +64,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q bubblewrap socat ripgrep
+          # userns 1: bubblewrap cannot start the sandbox, and plotkeeper's start check must refuse every run (`bump.mjs --refusal-ok`).
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=${{ matrix.userns }}
           # Ubuntu 24.04 also restricts unconfined processes' user namespaces; Claude Code's apply-seccomp makes a nested one.
           [ "${{ matrix.userns }}" = 0 ] && sudo sysctl -w kernel.apparmor_restrict_unprivileged_unconfined=0
@@ -100,7 +101,7 @@ jobs:
         if: always()
         run: |
           mkdir -p "$OUT"
-          node scripts/gate/bump.mjs result "${{ matrix.leg }}" "${{ matrix.os }}" "${{ steps.gate.outputs.code || 1 }}" "$OUT" ${{ github.event_name == 'pull_request' && '--known' || '' }}
+          node scripts/gate/bump.mjs result "${{ matrix.leg }}" "${{ matrix.os }}" "${{ steps.gate.outputs.code || 1 }}" "$OUT" ${{ github.event_name == 'pull_request' && '--known' || '' }} ${{ matrix.userns == 1 && '--refusal-ok' || '' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -108,11 +109,11 @@ jobs:
           path: ${{ env.OUT }}
           retention-days: 30
       # A probe no mark covers, or a leg that broke, is red; the report job below still marks it.
-      - if: always() && steps.result.outputs.status != 'passed' && steps.result.outputs.status != 'known'
+      - if: always() && steps.result.outputs.status != 'passed' && steps.result.outputs.status != 'known' && steps.result.outputs.status != 'refused'
         run: exit 1
 
   report:
-    if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     needs: gate
     runs-on: ubuntu-latest
     timeout-minutes: 10

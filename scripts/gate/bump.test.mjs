@@ -52,3 +52,28 @@ test("on a PR a failure covered by a failed mark of the version, OS and contract
   }
   assert.deepEqual(legResult("l", "linux", "2.2.0", 1, v("srt"), marks).known, ["#1306"]);
 });
+
+test("a leg with Ubuntu's userns limit on may be refused at the start; a refusal anywhere else is broken", () => {
+  const v = "read: FAIL control: no result came back\n";
+  const r = (code, verdicts, refused, refusalOk) =>
+    legResult("l", "linux", "2.2.0", code, verdicts, [], { refused, refusalOk }).status;
+  assert.equal(r(1, v, true, true), "refused");
+  assert.equal(r(1, v, true, false), "broken"); // the limit is off: a refusal is a broken setup
+  assert.equal(r(1, v, false, true), "broken"); // some probe ran, or failed otherwise
+  assert.equal(r(0, "a: pass\n", false, true), "passed");
+});
+
+test("report skips legs with no version and ignores refused legs for marks", () => {
+  const got = plan([leg("a", "linux", "broken", [], "unknown"), leg("b", "linux", "refused"), leg("c", "linux", "passed")], [], "run");
+  assert.deepEqual([got.issues.length, got.marks.map((m) => m.mark)], [0, ["passed"]]);
+});
+
+test("a refused leg adds no probe failure and no mark: the OS is judged by its other legs", () => {
+  const refused = leg("u1", "linux", "refused", ["read", "grep", "srt"]);
+  const got = (...legs) => plan([refused, ...legs], [], "run");
+  assert.deepEqual(got(leg("u0", "linux", "passed")).marks.map((m) => [m.mark, m.contract]), [["passed", undefined]]);
+  const failed = got(leg("u0", "linux", "failed", ["deny-read-rename"]));
+  assert.deepEqual(failed.marks.map((m) => [m.mark, m.contract]), [["failed", "shell"]]);
+  assert.match(failed.issues[0].title, /failed deny-read-rename on linux$/);
+  assert.equal(got(leg("u0", "linux", "broken")).marks.length, 0);
+});
