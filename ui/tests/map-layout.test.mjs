@@ -10,7 +10,6 @@ test("Organic layout is deterministic and keeps parts inside their own frame, cl
   const items = itemsNamed(["a", "b", "c", "d", "e", "loose"]);
   const links = [{ from: "a", to: "d" }, { from: "loose", to: "b" }];
   const open = new Set(["open"]);
-  assert.equal(typeof map.organicLayout, "function", "map-model exports the organic layout");
   const layout = map.organicLayout(items, links, zones, open, canvas);
   assert.deepEqual(map.organicLayout(items, links, zones, open, canvas), layout);
 
@@ -149,13 +148,32 @@ test("Arrangement avoids lines through unrelated plates and frames", () => {
   assert.deepEqual(obstructed, []);
 });
 
+test("The row packer gives the build and Arrange map the same layout of a map with actors", () => {
+  // The scan lays out the parts alone and Ready places the actors beside
+  // their links. Arrange map lays out parts and sized actors together.
+  const parts = itemsNamed("amber birch cedar denim elm flint grove hazel indigo juniper kelp linen".split(" "));
+  const actors = itemsNamed(["github", "browser"]);
+  const links = linksBetween([["birch", "amber"], ["github", "cedar"], ["browser", "amber"]]);
+  const sizes = { github: map.actorSize, browser: map.actorSize };
+  for (const area of [{ w: 1164, h: 580 }, { w: 708, h: 530 }]) {
+    const scan = map.organicLayout(parts, links, [], new Set(), area).save;
+    // Rows in reading order: the first row is the first few parts.
+    const row = parts.flatMap(({ id }) => (Math.abs(scan[id].y - scan.amber.y) <= 8 ? [id] : []));
+    assert.ok(row.length > 1 && row.length < parts.length, "the scan packs rows");
+    assert.deepEqual(row, parts.slice(0, row.length).map(({ id }) => id));
+    const ready = map.placement([...parts, ...actors], links, scan, [], [], sizes).at;
+    assert.deepEqual(map.organicLayout([...parts, ...actors], links, [], new Set(), area, sizes).save, ready, `${area.w} × ${area.h}`);
+  }
+});
+
 test("Organic layout fits a 100-part map in under 200 ms", (t) => {
   const { items, links, zones } = longNamedMap(100);
   const open = new Set(zones.map(({ id }) => id));
-  assert.equal(typeof map.organicLayout, "function", "map-model exports the organic layout");
-  const start = performance.now();
+  // CPU time, not wall time: other tests running in parallel do not count.
+  const start = process.cpuUsage();
   const { save, inside } = map.organicLayout(items, links, zones, open, canvas);
-  const elapsed = performance.now() - start;
+  const { user, system } = process.cpuUsage(start);
+  const elapsed = (user + system) / 1000;
   t.diagnostic(`100-part layout: ${elapsed.toFixed(2)} ms`);
   assert.equal(Object.keys(save).length - zones.length + Object.values(inside).flatMap(Object.keys).length, 100);
   assert.ok(elapsed < 200, `${elapsed.toFixed(2)} ms exceeds the layout budget`);

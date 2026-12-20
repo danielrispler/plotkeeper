@@ -31,6 +31,7 @@ export function firstCamera(box: Rect, area: { w: number; h: number }, gutter: n
   return fitted.scale >= 0.5 ? fitted : { scale: 0.5, x: gutter - box.x0 * 0.5, y: gutter - box.y0 * 0.5 };
 }
 
+// 12 px over `--size-small` (12.5px) and `--size` (14px) in tokens.css.
 export function zoomBand(scale: number) {
   if (scale >= 12 / 12.5) return "detail";
   if (scale >= 12 / 14) return "captions";

@@ -13,53 +13,45 @@ export type FieldEdit = {
   field: DraftField;
   before: string;
   value: string;
-  map: string | null;
 };
 
-// The checkout has no persistent map id. Pin the exact saved bytes without
-// duplicating the repository's entire map in local storage.
-export async function mapIdentity(source: string): Promise<string> {
-  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(source));
-  return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
-}
-
-export async function retryProblem(edit: FieldEdit, state: Pick<MapState, "project" | "from" | "source" | "user">): Promise<string | null> {
+// The ID and paths identify the part. A rename only conflicts with a
+// name edit, which checks its starting value like every other field.
+export function retryProblem(edit: FieldEdit, state: Pick<MapState, "project" | "from" | "source" | "user">): string | null {
   if (edit.project !== state.project) return "Different project";
   if (state.from !== "checkout" || !state.source) return "Map changed or replaced";
-  if (!edit.map) return "Cannot verify the saved map";
   const doc = parseMap(state.source);
   if (!doc.ok) return "Cannot read the saved map";
   const part = doc.parts.find(item => item.id === edit.part);
   if (!part) return "Part removed";
   if (JSON.stringify(part.paths) !== JSON.stringify(edit.paths)) return "Part replaced";
-  if (part.name !== edit.name) return "Part renamed";
   const now = edit.field === "tier" ? effectiveTier(part, state.user.tiers) : part[edit.field];
-  if (now !== edit.before) return `The ${edit.field} changed`;
-  return edit.map === await mapIdentity(state.source) ? null : "Map changed or replaced";
+  return now === edit.before ? null : `The ${edit.field} changed`;
 }
 
 type Held = FieldEdit & { id: string; reason: string };
-const byProject = new Map<string, Held[]>();
+// The list while browser storage cannot be used: this tab's alone.
+const memory = new Map<string, Held[]>();
 const temporary = new Set<string>();
 const key = (project: string) => "plotkeeper.map.unsaved." + project;
 let shown: string | null = null;
 
+// Read from storage each time: another tab may have held or dismissed edits.
 function held(project: string): Held[] {
-  const known = byProject.get(project);
-  if (known) return known;
-  let edits: Held[] = [];
-  try {
-    const stored = JSON.parse(localStorage.getItem(key(project)) ?? "[]");
-    if (Array.isArray(stored)) edits = stored.filter(edit => edit?.project === project && typeof edit.value === "string");
-  } catch {
-    temporary.add(project);
+  if (!temporary.has(project)) {
+    try {
+      const stored = JSON.parse(localStorage.getItem(key(project)) ?? "[]");
+      return Array.isArray(stored) ? stored.filter(edit => edit?.project === project && typeof edit.value === "string") : [];
+    } catch {
+      temporary.add(project);
+    }
   }
-  byProject.set(project, edits);
-  return edits;
+  return memory.get(project) ?? [];
 }
 
-function persist(project: string) {
-  const edits = held(project);
+function change(project: string, edit: (edits: Held[]) => Held[]) {
+  const edits = edit(held(project));
+  memory.set(project, edits);
   try {
     if (edits.length) localStorage.setItem(key(project), JSON.stringify(edits));
     else localStorage.removeItem(key(project));
@@ -70,12 +62,11 @@ function persist(project: string) {
   if (project === shown) drawUnsaved(project);
 }
 
-function remove(edit: Held) {
-  const edits = held(edit.project);
-  const index = edits.indexOf(edit);
-  if (index >= 0) edits.splice(index, 1);
-  persist(edit.project);
-}
+const remove = (edit: Held) => change(edit.project, edits => edits.filter(each => each.id !== edit.id));
+
+globalThis.addEventListener?.("storage", event => {
+  if (shown && event.key === key(shown)) drawUnsaved(shown);
+});
 
 function unsupported(edit: FieldEdit) {
   if (!edit.paths) return "Zone text cannot be edited after the map is saved.";
@@ -90,39 +81,21 @@ async function apply(edit: FieldEdit, refresh: () => Promise<void>) {
     await refresh().catch(failure("map"));
     return;
   }
-  const result = await applyMapEdit(project, { kind: "set-text", part, [field]: value }, [{ id: part, name: edit.name }], refresh);
-  return result.map;
+  await applyMapEdit(project, { kind: "set-text", part, [field]: value }, [{ id: part, name: edit.name }], refresh);
 }
 
-// Only the server's receipt for this build may bind a refusal to a
-// checkout. Never adopt whatever map happens to be open on a later visit.
+// The server's receipt says when this build's draft is gone, so later
+// edits go to the saved map under Try again's rule.
 export class BuildEdits {
-  private saved?: string | null;
-  private waiting = new Set<Held>();
-
-  get finished() { return this.saved !== undefined; }
+  finished = false;
 
   receipt(draft: MapDraft | null) {
-    if (this.finished) return;
-    if (draft?.save?.state === "appeared") this.saved = null;
-    if (draft?.save?.state !== "saved") return;
-    this.saved = draft.map;
-    for (const edit of this.waiting) void this.bind(edit);
-    this.waiting.clear();
-  }
-
-  private async bind(edit: Held) {
-    if (!this.saved) return;
-    edit.map = await mapIdentity(this.saved);
-    persist(edit.project);
+    const state = draft?.save?.state;
+    if (state === "appeared" || state === "saved") this.finished = true;
   }
 
   hold(edit: FieldEdit, reason: string) {
-    const item = { ...edit, id: crypto.randomUUID(), reason };
-    held(edit.project).push(item);
-    persist(edit.project);
-    if (!this.finished) this.waiting.add(item);
-    else void this.bind(item);
+    change(edit.project, edits => [...edits, { ...edit, id: crypto.randomUUID(), reason }]);
   }
 
   async late(edit: FieldEdit, refresh: () => Promise<void>) {
@@ -130,36 +103,35 @@ export class BuildEdits {
     if (reason) return this.hold(edit, reason);
     if (!this.finished) this.receipt(await invoke("map_draft", { project: edit.project }));
     const state = await invoke("map_state", { project: edit.project, fetch: false });
-    if (!this.saved || state.project !== edit.project || state.from !== "checkout" || state.source !== this.saved) {
-      return this.hold(edit, "Map changed or replaced");
-    }
-    const updated = await apply(edit, refresh);
-    if (updated) this.saved = updated;
+    const problem = retryProblem(edit, state);
+    if (problem) return this.hold(edit, problem);
+    await apply(edit, refresh);
   }
 }
 
 let reload: () => Promise<void>;
-const busy = new Set<Held>();
+const busy = new Set<string>();
 
 async function retry(edit: Held) {
-  if (busy.has(edit) || shown !== edit.project) return;
-  busy.add(edit);
+  if (busy.has(edit.id) || shown !== edit.project) return;
+  busy.add(edit.id);
   drawUnsaved(shown);
+  let reason: string | null = null;
   try {
     const state = await invoke("map_state", { project: edit.project, fetch: false });
-    const problem = await retryProblem(edit, state);
+    const problem = retryProblem(edit, state);
     if (shown !== edit.project) return;
-    if (problem) edit.reason = problem;
+    if (problem) reason = problem;
     else {
       await apply(edit, reload);
       remove(edit);
       return;
     }
   } catch (error) {
-    edit.reason = messageOf(error);
+    reason = messageOf(error);
   } finally {
-    busy.delete(edit);
-    persist(edit.project);
+    busy.delete(edit.id);
+    change(edit.project, edits => edits.map(each => (each.id === edit.id && reason ? { ...each, reason } : each)));
   }
 }
 
@@ -177,11 +149,11 @@ function rowOf(edit: Held) {
       if (!isUnavailable(button)) run();
     });
     button.dataset.key = "unsaved " + edit.id + label;
-    availability(button, tip, label !== "Copy" && busy.has(edit) ? "Checking this edit…" : null);
+    availability(button, tip, label !== "Copy" && busy.has(edit.id) ? "Checking this edit…" : null);
     actions.append(button);
   };
   action("Copy", "Copy your original text to the clipboard", () => copyText(edit.value));
-  if (!unsupported(edit) && edit.map) action("Try again", "Check this field and apply your edit if it is unchanged", () => void retry(edit));
+  if (!unsupported(edit)) action("Try again", "Check this field and apply your edit if it is unchanged", () => void retry(edit));
   action("Dismiss", "Forget this unsaved edit on this machine", () => remove(edit));
   row.append(actions);
   return row;

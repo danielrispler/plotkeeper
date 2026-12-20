@@ -919,6 +919,13 @@ export function arrangement(
   return { at: placement(items, links, best, [], zones, sizes).at, save: best };
 }
 
+function layoutScale(save: Record<string, Point>, footprints: Sizes, canvas: Size) {
+  const boxes = Object.entries(save).map(([id, at]) => ({ ...at, ...sizeOf(footprints, id) }));
+  const width = Math.max(...boxes.map((b) => b.x + b.w / 2)) - Math.min(...boxes.map((b) => b.x - b.w / 2));
+  const height = Math.max(...boxes.map((b) => b.y + b.h / 2)) - Math.min(...boxes.map((b) => b.y - b.h / 2));
+  return boxes.length ? Math.min(canvas.w / width, canvas.h / height) : Infinity;
+}
+
 /** Fresh top-level centres (`save`) and part centres relative to each zone frame's corner (`inside`). */
 export function organicLayout(
   items: { id: string }[],
@@ -948,11 +955,7 @@ export function organicLayout(
       if (open.has(id)) put(footprints, id, frameSize(grid, sizes));
     }
     const { save } = arrangement(top, rolled, [], footprints);
-    const boxes = Object.entries(save).map(([id, at]) => ({ ...at, ...sizeOf(footprints, id) }));
-    const width = Math.max(...boxes.map((b) => b.x + b.w / 2)) - Math.min(...boxes.map((b) => b.x - b.w / 2));
-    const height = Math.max(...boxes.map((b) => b.y + b.h / 2)) - Math.min(...boxes.map((b) => b.y - b.h / 2));
-    const scale = boxes.length ? Math.min(canvas.w / width, canvas.h / height) : Infinity;
-    return { save, inside, scale };
+    return { save, inside, scale: layoutScale(save, footprints, canvas) };
   };
   const largest = Math.max(0, ...zones.map(({ parts }) => parts.length));
   let best = candidate(2);
@@ -963,25 +966,30 @@ export function organicLayout(
     }
   }
   // For loose plates the link-aware placement can sprawl, especially
-  // with few links. Try staggered rows only below the writing caption
-  // floor, and never trade a clear line for a larger scale.
-  if (!zones.length && best.scale < 12 / 12.5 && top.every(({ id }) => !own(sizes, id))) {
+  // with few links. Try staggered rows (the row packer) only below the
+  // writing caption floor, and never trade a clear line for a larger scale.
+  // Sized items (actors, widened plates) are left out and then placed
+  // beside their links, as Ready places the actors a build leaves out, so
+  // the build and Arrange map decide and pack alike.
+  const plates = top.filter(({ id }) => !own(sizes, id));
+  const linkAware = zones.length || !plates.length ? Infinity : plates.length === top.length ? best.scale : layoutScale(arrangement(plates, rolled).save, {}, canvas);
+  if (linkAware < 12 / 12.5) {
     const { w, h } = plateSize;
     let columns = 0;
-    let scale = best.scale;
-    for (let n = 1; n <= top.length; n++) {
-      const rows = Math.ceil(top.length / n);
+    let scale = linkAware;
+    for (let n = 1; n <= plates.length; n++) {
+      const rows = Math.ceil(plates.length / n);
       const width = n * w + (n - 1) * zoneSpacing.across + (rows > 1 ? 12 : 0);
       const height = rows * h + (rows - 1) * 16 + (n > 1 ? 8 : 0);
       const fit = Math.min(canvas.w / width, canvas.h / height);
       if (fit > scale) [columns, scale] = [n, fit];
     }
     if (columns) {
-      const save = Object.fromEntries(top.map(({ id }, i) => {
+      const save = Object.fromEntries(plates.map(({ id }, i) => {
         const col = i % columns, row = Math.floor(i / columns);
         return [id, { x: start.x + col * (w + zoneSpacing.across) + (row % 2) * 12, y: start.y + row * (h + 16) + (col % 2) * 8 }];
       }));
-      if (!crossings(save, rolled) && !obstructedLines(save, rolled, sizes)) return { save, inside: {} };
+      if (!crossings(save, rolled) && !obstructedLines(save, rolled, sizes)) return { save: { ...save, ...placement(top, links, save, [], [], sizes).save }, inside: {} };
     }
   }
   return { save: best.save, inside: best.inside };

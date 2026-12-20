@@ -1001,25 +1001,53 @@ test("a failed Map draft group shows its Retry's estimate, and the ready draft's
   assert.deepEqual(costWords(headOf(draft([], true, null), doc, "draft /w/app", 0)), [], "none recorded, none shown");
 });
 
-test("Try again requires the same saved map, project, target and original field", async () => {
-  const { mapIdentity, retryProblem } = await import("../../dist/map-unsaved.js");
+test("Try again requires the same project, target and original field, whatever else in the map changed (#1367)", async () => {
+  const { retryProblem } = await import("../../dist/map-unsaved.js");
   const app = part("app", { name: "App", paths: ["app/"], caption: "Old" });
   const source = (parts = [app]) => JSON.stringify({ parts, actors: [], laws: [], links: [] });
-  const edit = { project: "/p", map: await mapIdentity(source()), part: "app", name: "App", paths: ["app/"],
+  const edit = { project: "/p", part: "app", name: "App", paths: ["app/"],
     field: /** @type {const} */ ("caption"), before: "Old", value: "New" };
   const state = { project: "/p", from: /** @type {const} */ ("checkout"), source: source(), user: { tiers: {}, positions: {} } };
-  const problems = await Promise.all([
+  // Two edits held on one part: the first one's Try again leaves the second's field as it was.
+  const purpose = { ...edit, field: /** @type {const} */ ("purpose"), before: "", value: "Why" };
+  const afterFirst = { ...state, source: source([{ ...app, caption: "New" }]) };
+  const rename = { ...edit, field: /** @type {const} */ ("name"), before: "App", value: "App shell" };
+  const afterRename = { ...state, source: source([{ ...app, name: rename.value }]) };
+  const problems = [
     retryProblem(edit, state),
     retryProblem(edit, { ...state, project: "/other" }),
     retryProblem(edit, { ...state, source: source([]) }),
-    retryProblem(edit, { ...state, source: source([{ ...app, name: "Another" }]) }),
+    retryProblem(rename, { ...state, source: source([{ ...app, name: "Another" }]) }),
     retryProblem(edit, { ...state, source: source([{ ...app, paths: ["other/"] }]) }),
     retryProblem(edit, { ...state, source: source([{ ...app, caption: "Someone else's" }]) }),
     retryProblem(edit, { ...state, source: source([app, part("elsewhere")]) }),
     retryProblem(edit, { ...state, from: "default-branch" }),
-    retryProblem({ ...edit, map: null }, state),
+    retryProblem(edit, { ...state, source: null }),
     retryProblem({ ...edit, field: "tier", before: "core", value: "interface" }, { ...state, user: { ...state.user, tiers: { app: "black-box" } } }),
-  ]);
-  assert.deepEqual(problems, [null, "Different project", "Part removed", "Part renamed", "Part replaced", "The caption changed",
-    "Map changed or replaced", "Map changed or replaced", "Cannot verify the saved map", "The tier changed"]);
+    retryProblem(purpose, afterFirst),
+    retryProblem(edit, afterFirst),
+    // Journey step 15: the purpose was already being edited when the queued rename landed.
+    [retryProblem(rename, state), retryProblem(purpose, afterRename)],
+  ];
+  assert.deepEqual(problems, [null, "Different project", "Part removed", "The name changed", "Part replaced", "The caption changed",
+    null, "Map changed or replaced", "Map changed or replaced", "The tier changed", null, "The caption changed", [null, null]]);
+});
+
+test("unsaved edits held in two tabs share one stored list, and one dismissed elsewhere stays dismissed (#1367)", async () => {
+  const stored = new Map();
+  globalThis.localStorage = /** @type {any} */ ({ getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, String(v)), removeItem: (k) => stored.delete(k) });
+  const tab = async (name) => new (await import(`../../dist/map-unsaved.js?tab=${name}`)).BuildEdits();
+  const [a, b] = [await tab("a"), await tab("b")];
+  const key = "plotkeeper.map.unsaved./tabs";
+  const edit = (value) => ({ project: "/tabs", part: "app", name: "App", paths: ["app/"], field: /** @type {const} */ ("caption"), before: "", value });
+  const values = () => JSON.parse(stored.get(key) ?? "[]").map((each) => each.value);
+  a.hold(edit("one"), "refused");
+  b.hold(edit("two"), "refused");
+  a.hold(edit("three"), "refused");
+  assert.deepEqual(values(), ["one", "two", "three"]);
+  // Another tab dismisses "one": its write leaves the rest.
+  stored.set(key, JSON.stringify(JSON.parse(stored.get(key)).filter((each) => each.value !== "one")));
+  b.hold(edit("four"), "refused");
+  assert.deepEqual(values(), ["two", "three", "four"]);
+  delete globalThis.localStorage;
 });
