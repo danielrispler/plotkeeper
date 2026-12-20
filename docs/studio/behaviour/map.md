@@ -323,6 +323,8 @@ Unwritten parts keep “Not yet described.” as their purpose. The checkout map
 
 A checkout file that does not read shows “This map does not read” in place of the scan and prevents a new build. If one appears during a build, the server keeps both the file and the draft.
 
+The local First map acceptance check, `npm run snap:journey -- <screenshots-folder>`, drives the built server with Chrome, a disposable Git checkout and a file-controlled fake Claude Code. It checks this week’s brackets, writer-group arrivals, editing and reloading mid-build, Stop and Start over, the automatic Personal save, Restore and Retry after a read-only checkout refuses a save. It checks plate geometry and the open editor while text arrives, and checks first-frame visibility and reduced motion. See [Checks](../../../AGENTS.md#checks) for the build commands and when to run it.
+
 First map splits the parts into groups. The scan, First map and Law draft leave the setup files (`CLAUDE.md`, `.github/workflows/map-check.yml` and `system-map.json`) out of the file counts used to balance groups, so writing them leaves group membership unchanged. Each group's writers and reviewers share [group facts](background-runs.md#first-map) about the code, including the files on both ends of its outgoing imports even across groups. Editing the map's names, captions or purposes leaves that evidence unchanged. If the import evidence and outlines alone exceed the budget, that group reads with tools as before.
 
 ### Draft laws

@@ -33,6 +33,8 @@ plotkeeper is a Rust server (`server/`) that serves the TypeScript page (`ui/`) 
 
 Before handing off a change, run `npm ci` once, then `npm run check` from the repository's root; it needs `cargo nextest` (`brew install cargo-nextest`) and `cargo machete` (`cargo install --locked cargo-machete`). It builds the UI first, which the server embeds, then runs the checks that `.github/workflows/studio.yml` splits between its `rust` and `static` jobs. It leaves out the snap fixtures: a change to `ui/`, `scripts/snap/`, `system-map.json` or the build's inputs also runs `npm run snap:all` (Chrome) before its PR. CI runs macOS and snap on a Release PR alone, so these local runs are any other change's only Mac checks.
 
+Run `npm run snap:journey -- <screenshots-folder>` locally before #1268 closes and for every later change to the first-run journey. On macOS or Linux, run `npm run build` and `cargo build --locked -p studio-server -p studio-test-support` first. Use Snap's Chrome (`CHROME` overrides the binary). For the acceptance run, pass the batch's `local-evidence/<batch>/screenshots/` path and list the screenshots in the PR. With no folder argument, the script writes to a new directory under `TMPDIR`. This check runs by hand, outside `snap:all` and CI.
+
 **You choose a PR's extra CI.** A PR runs Ubuntu by itself; `main` runs Ubuntu and Windows after the merge, and a Release PR runs everything. Before opening a PR, decide whether the change could break what Ubuntu can't show, and start only those runs once the branch is pushed:
 
 - `gh workflow run windows.yml --ref <branch>`: paths, processes, signals, file locks, shells, hooks, a `cfg(windows)` arm.
