@@ -189,6 +189,7 @@ async fn serve(listener: TcpListener, context: Arc<Context>) {
     // Use Hyper's HTTP/1 builder to preserve the spelling of headers such as Set-Cookie.
     let mut http = http1::Builder::new();
     http.title_case_headers(true);
+    http.timer(hyper_util::rt::TokioTimer::new());
     loop {
         let Ok((stream, _)) = listener.accept().await else {
             // Back off on resource exhaustion, leaving existing connections running.
@@ -278,14 +279,29 @@ fn content_type(path: &str) -> &'static str {
 }
 
 async fn handle(State(context): State<Arc<Context>>, request: Request) -> Response {
+    let (parts, body) = request.into_parts();
+    if parts.uri.authority().is_some() {
+        return refuse(
+            Status::BAD_REQUEST,
+            "Request target must not include an authority",
+        );
+    }
+    let mut supplied = parts.headers.get_all(header::HOST).iter();
+    let host = supplied.next();
+    if supplied.next().is_some() {
+        return refuse(Status::BAD_REQUEST, "Multiple Host headers");
+    }
+    if parts
+        .headers
+        .get_all(header::EXPECT)
+        .iter()
+        .any(|value| !value.as_bytes().eq_ignore_ascii_case(b"100-continue"))
+    {
+        return refuse(Status::EXPECTATION_FAILED, "Expectation failed");
+    }
     let port = context.port;
     let hosts = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
-    let (parts, body) = request.into_parts();
-    if !parts
-        .headers
-        .get(header::HOST)
-        .is_some_and(|host| hosts.iter().any(|h| host == h))
-    {
+    if !host.is_some_and(|host| hosts.iter().any(|h| host == h)) {
         return refuse(Status::FORBIDDEN, "Host not allowed");
     }
     if let Some(origin) = parts.headers.get(header::ORIGIN)

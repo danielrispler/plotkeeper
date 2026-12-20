@@ -4,3 +4,8 @@
 platform = 'cfg(windows)'
 filter = 'test(=the_codex_writer_refuses_every_write_a_model_asks_for)'
 success-output = "final"
+
+# This test waits for Hyper's default 30-second request head timeout.
+[[profile.default.overrides]]
+filter = 'test(=the_header_timeout_closes_an_unfinished_request_but_keeps_the_event_stream_open)'
+slow-timeout = "25s"

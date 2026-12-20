@@ -262,6 +262,36 @@ fn the_token_in_the_url_gives_the_cookie_and_leaves_the_url() {
 }
 
 #[test]
+fn invalid_request_heads_are_refused_before_routing() {
+    let f = fixture();
+    let port = f.web.port();
+    let host = format!("127.0.0.1:{port}");
+    let cookie = cookie(port);
+    let auth = &[cookie.as_str()][..];
+    let link = format!("http://{host}/?token={TOKEN}");
+    let same_host = format!("Host: {host}");
+    for (method, target, headers, expected) in [
+        ("GET", "http://evil.example/app.js", auth, 400),
+        ("GET", "http://evil.example/events", auth, 400),
+        ("GET", link.as_str(), &[], 400),
+        ("POST", "http://evil.example/api/sessions", auth, 400),
+        ("GET", "/", &[&cookie, "hOsT: evil.example"], 400),
+        ("GET", "/", &[&cookie, &same_host], 400),
+        ("POST", "/api/sessions", &[&cookie, "Expect: other"], 417),
+        (
+            "GET",
+            "/",
+            &[&cookie, "Expect: 100-continue", "Expect: other"],
+            417,
+        ),
+        ("GET", "/", &[&cookie, "Expect: 100-CoNtInUe"], 200),
+    ] {
+        let reply = request(port, method, target, &host, headers, "");
+        assert_eq!(reply.status, expected, "{method} {target} {headers:?}");
+    }
+}
+
+#[test]
 fn a_host_other_than_the_servers_own_is_refused() {
     let f = fixture();
     let port = f.web.port();
@@ -513,6 +543,37 @@ fn open_stream(port: u16) -> TcpStream {
 }
 
 #[test]
+fn the_header_timeout_closes_an_unfinished_request_but_keeps_the_event_stream_open() {
+    let f = fixture();
+    let port = f.web.port();
+    let events = open_stream(port);
+    let start = std::time::Instant::now();
+    let mut partial = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    partial
+        .set_read_timeout(Some(Duration::from_secs(35)))
+        .unwrap();
+    write!(partial, "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n").unwrap();
+    let read = partial.read(&mut [0]);
+    assert!(
+        matches!(read, Ok(0))
+            || matches!(&read, Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset),
+        "expected the server to close the unfinished request, got {read:?}"
+    );
+    assert!(
+        start.elapsed() >= Duration::from_secs(30),
+        "closed too early"
+    );
+
+    // A fresh event proves that the stream still works after the header deadline.
+    f.app.events.emit("after-timeout", serde_json::Value::Null);
+    assert!(
+        BufReader::new(events)
+            .lines()
+            .any(|line| line.unwrap() == "event: after-timeout")
+    );
+}
+
+#[test]
 fn stop_closes_the_page_and_stream_and_frees_the_port_while_a_command_waits() {
     struct SlowWriter {
         started: mpsc::Sender<()>,
@@ -576,7 +637,7 @@ fn stop_closes_the_page_and_stream_and_frees_the_port_while_a_command_waits() {
         let next = Web::start(f.app.clone(), ASSETS, TOKEN.into(), port).unwrap();
         assert_eq!(next.port(), port);
         next.stop();
-        assert!(!sink.focused(), "the event stream is still live");
+        assert!(!sink.focused(), "stop did not clear page focus");
         assert!(command.join().unwrap().is_err(), "command still served");
         for mut stream in connections {
             stream
