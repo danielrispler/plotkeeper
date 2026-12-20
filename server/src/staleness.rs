@@ -30,7 +30,7 @@ pub enum Activity {
     Know,
     /// The part's refresher was entered.
     Refresher,
-    /// A part catch-up on the part was entered (#391).
+    /// A part catch-up on the part was read to its end (#391; entered, before #1373).
     CatchUp,
     /// A brief chapter that lights the part was read to its end. Fog keeps the read too, but drops it when the brief is rewritten to
     /// light its parts differently, so its time is kept here as well.

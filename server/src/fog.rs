@@ -302,26 +302,6 @@ pub fn effective(user: &UserState, source: &str) -> BTreeMap<String, Strength> {
     shown
 }
 
-/// Whether a part whose effective tier is Core shows fog. The header's dot no longer reads it (#1376).
-// shortcut: kept for `part_catch_ups/tests.rs` while #1373 edits that file; replace there with `!effective(..).is_empty()`, then delete.
-#[cfg(test)]
-pub fn core_fogged(user: &UserState, source: &str) -> bool {
-    let shown = effective(user, source);
-    let Ok(map) = serde_json::from_str::<Value>(source) else {
-        return false;
-    };
-    items(&map, "parts").into_iter().any(|part| {
-        let id = part["id"].as_str().unwrap_or_default();
-        let tier = user
-            .tiers
-            .get(id)
-            .map(String::as_str)
-            .or(part["tier"].as_str())
-            .unwrap_or("core");
-        shown.contains_key(id) && tier == "core"
-    })
-}
-
 /// The items of `map[key]` as a list, empty when the key is missing.
 fn items<'a>(map: &'a Value, key: &str) -> Vec<&'a Value> {
     map[key]

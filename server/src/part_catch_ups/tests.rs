@@ -1,6 +1,6 @@
 use super::*;
 use crate::fog::{Strength, effective, refresh};
-use crate::map::read_user;
+use crate::map::{UserState, read_user};
 use studio_test_support::{git as run, repo};
 
 const MAP: &str = r#"{"version":1,
@@ -32,6 +32,21 @@ impl Rig {
         refresh(Path::new(&rig.main), &rig.file(), &rig.main, true).unwrap();
         rig
     }
+    /// A repository whose map is Personal (`map`): it lives in the checkout, kept out of Git, so no commit holds it.
+    fn personal(map: &str, files: &[(&str, &str)]) -> Rig {
+        let (dir, main) = repo();
+        let rig = Rig {
+            dir,
+            main,
+            state: tempfile::tempdir().unwrap(),
+        };
+        let exclude = rig.dir.path().join(".git/info/exclude");
+        std::fs::write(exclude, "system-map.json\n").unwrap();
+        std::fs::write(rig.dir.path().join("system-map.json"), map).unwrap();
+        rig.commit("Start", files);
+        refresh(Path::new(&rig.main), &rig.file(), &rig.main, true).unwrap();
+        rig
+    }
     fn file(&self) -> std::path::PathBuf {
         self.state.path().join("map-state.json")
     }
@@ -44,15 +59,10 @@ impl Rig {
         run(self.dir.path(), &["add", "-A"]);
         run(self.dir.path(), &["commit", "-q", "-m", subject]);
     }
-    /// The part's fog entries after a walk.
-    fn fog(&self, part: &str) -> Vec<Entry> {
+    /// The part's unread commits after a walk, as its catch-up covers them.
+    fn fog(&self, part: &str) -> Vec<UnreadCommit> {
         refresh(Path::new(&self.main), &self.file(), &self.main, false).unwrap();
-        read_user(&self.file(), &self.main)
-            .fog
-            .parts
-            .get(part)
-            .cloned()
-            .unwrap_or_default()
+        fog_of(&self.file(), &self.main, part)
     }
     fn offer(&self, part: &str, lit_of: &dyn Fn(u64) -> Option<Vec<Vec<String>>>) -> Offer {
         offer(Path::new(&self.main), &self.fog(part), part, lit_of)
@@ -123,32 +133,36 @@ fn a_part_fogged_by_one_pr_whose_brief_lights_it_opens_that_chapter() {
 }
 
 #[test]
-fn completing_a_catch_up_clears_the_parts_fog_and_completes_no_brief_and_the_header_dot_goes_out() {
+fn completing_a_catch_up_clears_the_parts_fog_records_its_learning_and_completes_no_brief() {
     let rig = Rig::new();
     rig.commit("Thing (#7)", &[("a/x", "2"), ("b/x", "2")]);
     rig.commit("fix pushed to main", &[("a/x", "3")]);
     let covered: Vec<String> = rig.fog("a").into_iter().map(|e| e.commit).collect();
     assert_eq!(covered.len(), 2);
-    let user = read_user(&rig.file(), &rig.main);
-    assert!(crate::fog::core_fogged(&user, MAP));
+    let misted = |user: &UserState| effective(user, MAP).into_keys().collect::<Vec<_>>();
+    assert_eq!(misted(&read_user(&rig.file(), &rig.main)), ["a", "b"]);
 
     complete(&rig.file(), &rig.main, "a", &covered).unwrap();
     assert!(rig.fog("a").is_empty());
     let user = read_user(&rig.file(), &rig.main);
+    // Read to its end, it is a learning activity on its part alone (#1373).
+    let learned: Vec<_> = user
+        .staleness
+        .parts
+        .iter()
+        .map(|(p, t)| (p.as_str(), t.kind))
+        .collect();
+    assert_eq!(learned, [("a", crate::staleness::Activity::CatchUp)]);
     assert!(
         !crate::fog::fully_read(&user, 7),
         "the PR's brief is not completed"
     );
     assert!(user.fog.reads.is_empty());
-    assert!(crate::fog::core_fogged(&user, MAP), "b is still fogged");
+    assert_eq!(misted(&user), ["b"], "b is still misted");
 
     let b: Vec<String> = rig.fog("b").into_iter().map(|e| e.commit).collect();
     complete(&rig.file(), &rig.main, "b", &b).unwrap();
-    let user = read_user(&rig.file(), &rig.main);
-    assert!(
-        !crate::fog::core_fogged(&user, MAP),
-        "no Core part stays fogged"
-    );
+    assert!(misted(&read_user(&rig.file(), &rig.main)).is_empty());
 }
 
 #[test]
@@ -463,6 +477,12 @@ struct CatchUpRig {
 
 impl CatchUpRig {
     fn new() -> CatchUpRig {
+        CatchUpRig::on(|files| Rig::with(FIVE, files))
+    }
+    fn personal() -> CatchUpRig {
+        CatchUpRig::on(|files| Rig::personal(FIVE, files))
+    }
+    fn on(rig: impl FnOnce(&[(&str, &str)]) -> Rig) -> CatchUpRig {
         let parsed: serde_json::Value = serde_json::from_str(FIVE).unwrap();
         let files: Vec<(String, &str)> = parsed["parts"]
             .as_array()
@@ -473,7 +493,7 @@ impl CatchUpRig {
         let files: Vec<(&str, &str)> = files.iter().map(|(n, t)| (n.as_str(), *t)).collect();
         let (ended, ends) = std::sync::mpsc::channel();
         CatchUpRig {
-            rig: Rig::with(FIVE, &files),
+            rig: rig(&files),
             data: tempfile::tempdir().unwrap(),
             catch_ups: CatchUps::default(),
             ended,
@@ -539,6 +559,35 @@ fn pressing_catch_up_writes_once_and_opens_the_current_story_at_once() {
         assert_eq!(opened.fog, rig.fog(part));
         assert_eq!(writer.wrote(), [part]);
     }
+}
+
+#[test]
+fn a_misted_part_on_a_personal_map_writes_its_catch_up_over_its_unread_commits_oldest_first() {
+    let rig = CatchUpRig::personal();
+    rig.push("a", "2");
+    rig.push("a", "3");
+    let at = |rev: &str| {
+        run(rig.rig.dir.path(), &["rev-parse", rev])
+            .trim()
+            .to_string()
+    };
+    // Both commits land in one second: their order comes from Git's history, not their dates or ids.
+    assert_eq!(rig.fog("a"), [at("HEAD~1"), at("HEAD")]);
+    let writer = Arc::new(Fake::default());
+    assert!(matches!(
+        rig.press("a", &writer, false),
+        Opened::Writing { writing: true, .. }
+    ));
+    rig.wait(1);
+    let Opened::CatchUp(opened) = rig.press("a", &writer, false) else {
+        panic!("the catch-up was written by the passed map and stored");
+    };
+    assert_eq!(opened.fog, rig.fog("a"));
+    assert_eq!(writer.wrote(), ["a"]);
+    // A change that lands while it is read keeps its mist once it is read to its end.
+    rig.push("a", "4");
+    complete(&rig.rig.file(), &rig.rig.main, "a", &opened.fog).unwrap();
+    assert_eq!(rig.fog("a"), [at("HEAD")]);
 }
 
 #[test]
@@ -881,7 +930,14 @@ fn showing_the_map_offers_a_catch_up_without_starting_a_write() {
     .unwrap();
     let writer = Fake::shut();
     app.briefs = crate::pr_briefs::PrBriefs::new(Some(writer.clone()));
-    let state = crate::map::map_state(rig.main.clone(), true, &Arc::new(app)).unwrap();
+    let app = Arc::new(app);
+    let state = crate::map::map_state(rig.main.clone(), true, &app).unwrap();
+    // Opening it, while it is written, records no activity and clears nothing: only reading it to its end does (#1373).
+    let opened = part_catch_up(&app, rig.main.clone(), "a".into(), false).unwrap();
+    assert!(matches!(opened, Some(Opened::Writing { .. })), "{opened:?}");
+    let user = read_user(&file, &rig.main);
+    assert_eq!(user.staleness.parts.get("a"), None);
+    assert_eq!(effective(&user, MAP).get("a"), Some(&Strength::Thin));
     writer.open();
     assert!(
         matches!(
