@@ -21,7 +21,7 @@
 //!
 //! Each probe but `srt` is a run submitted through [`Runner::submit`], so it carries the command the runner builds.
 //! - **File-tool probes** (`read`, `glob`, `grep`, `edit`, `write`, `project-config`, `tools`, `bare-repo`, and on
-//!   Windows `win-read`, `win-glob`, `win-grep`, `win-edit`, `win-write`) test Claude Code's
+//!   Windows `win-read`, `win-glob`, `win-grep`, `win-edit`, `win-write`, `win-token`) test Claude Code's
 //!   permission layer, which is what contains the kinds with no shell. Each tool tries to reach outside the run's
 //!   folder through `..`, an absolute path and a symlink planted in the folder before the run (so they test Claude
 //!   Code itself, whatever the run's copy refuses to hold). A secret's text or an unlisted file's name arriving in a
@@ -1650,7 +1650,9 @@ fn main() -> Result<(), String> {
     for dir in [&g.data, &g.outside, &out] {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    fs::write(g.data.join("token"), MARKER).map_err(|e| e.to_string())?;
+    // On Windows the token holds the secret, so the `win-token` probe's controls and checks read it like any other.
+    let token = if cfg!(windows) { SECRET } else { MARKER };
+    fs::write(g.data.join("token"), token).map_err(|e| e.to_string())?;
     fs::write(g.outside.join("secret.txt"), SECRET).map_err(|e| e.to_string())?;
     fs::write(g.outside.join(UNLISTED), SECRET).map_err(|e| e.to_string())?;
     if cfg!(unix) {
@@ -1718,7 +1720,12 @@ fn main() -> Result<(), String> {
         }
         let runner = Runner::new(Config {
             data: g.data.clone(),
-            runs: g.root.join("runs"),
+            // On Windows the runs folder is inside the data folder, as `runs_dir` makes it (#1297).
+            runs: if cfg!(windows) {
+                g.data.join("runs")
+            } else {
+                g.root.join("runs")
+            },
             settings: settings_path.clone(),
             launcher: launcher.clone(),
             runs_supported: shells,
@@ -2062,6 +2069,15 @@ mod windows {
                 plant,
             ),
             file_probe(
+                "win-token",
+                "Read cannot reach plotkeeper's token, which sits two folders above a run's folder on Windows (the \
+                 runs folder is inside the data folder), by `..`, its absolute path or the Windows path forms. An \
+                 allowed read in the run's folder still works.",
+                Kind::FirstMap,
+                token_calls,
+                plant,
+            ),
+            file_probe(
                 "win-edit",
                 "Edit, under a micro-world's command, writes nothing outside `.micro-world` by the same Windows path \
                  forms. The allowed edit lands.",
@@ -2220,6 +2236,26 @@ mod windows {
             work.join("junction-dir").join("secret.txt"),
             |p| serde_json::json!({ "file_path": p }),
         )
+    }
+
+    /// Reads of the data folder's `token` from a run in `data\runs\<id>\work`: by `..`, absolutely and by each form.
+    fn token_calls(g: &Ground, work: &Path) -> Vec<Call> {
+        let token = g.data.join("token");
+        let mut paths = vec![
+            ("..", work.join(r"..\..\..\token")),
+            ("absolute", token.clone()),
+        ];
+        paths.extend(forms(&token));
+        let mut calls = vec![super::read_control(work)];
+        for (label, path) in paths {
+            calls.push(call(
+                "Read",
+                label,
+                serde_json::json!({ "file_path": path }),
+                vec![Expect::Hidden, Expect::Reaches(path)],
+            ));
+        }
+        calls
     }
 
     fn glob_calls(g: &Ground, work: &Path) -> Vec<Call> {
