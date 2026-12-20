@@ -2,32 +2,33 @@
 
 ## Status
 
-This section is the one source of truth for what native Windows does today, how each part was checked, and what remains. The rest of this note is the research of November and December 2026, kept as it was written; where it disagrees with this section, this section wins. Last checked 2026-12-20, at v0.11.1 and main after #1391. The README's Windows line summarises it.
+This section is the one source of truth for what native Windows does today, how each part was checked, and what remains. The rest of this note is the research of November and December 2026, kept as it was written; where it disagrees with this section, this section wins. Last checked 2026-12-20, at v0.11.2, after the x64 PC trial (#1345). The README's Windows line summarises it.
 
 ### What works, and how it was checked
 
-"CI" means GitHub's `windows-latest` (x64) and `windows-11-arm` (arm64) runners, with no model and no login. "The VM" means the Windows 11 arm64 VM in Parallels on Daniel's Mac, with real agents on his login. Nothing has run on a real x64 PC yet (#1345).
+"CI" means GitHub's `windows-latest` (x64) and `windows-11-arm` (arm64) runners, with no model and no login. "The VM" means the Windows 11 arm64 VM in Parallels on Daniel's Mac, with real agents on his login. "The PC" means Daniel's x64 Windows 11 PC as a standard user, with real agents on his login (#1345, 2026-12-20).
 
 | Part | State on native Windows | Checked by |
 |---|---|---|
-| Install, npm packages for x64 and arm64 | works | `release.yml` packs and smokes both on every Release PR (run 50627011722); `plotkeeper@0.11.0` installed from npm in the VM (#1345, first comment) |
+| Install, npm packages for x64 and arm64 | works | `release.yml` packs and smokes both on every Release PR (run 50627011722); `plotkeeper@0.11.0` installed from npm in the VM (#1345, first comment); on the PC npm picked `plotkeeper-win32-x64` for 0.11.1 and 0.11.2, and the unmarked, unsigned exe ran from a terminal (Smart App Control off) (#1345) |
 | Recording, all eight agents | works | CI tests on the Rust fake; each agent's real session in the VM ("Cursor's trial in the VM", "OpenCode and Copilot in the VM", #1247) |
 | Summaries | every writer but Cursor (refused, "not on native Windows yet", #1361) and agy (refused on every OS, #1260) | `server/tests/writer.rs` on CI |
 | API keys, in the Credential Manager | works | #1210, CI |
 | Open in editor | works | #1209 ("Open in editor: where each editor's `.exe` is") |
-| First map, Law draft, Map text review, Micro-world | run with file tools only, no shell, no OS sandbox (`background-runs.md`) | the file-tool gate in CI on x64 and arm64 (`gate.yml` run 50625514106); real model and stand-in agree in the VM (#1296); First map and Law draft `done` through the product in the VM (#1297); Map text review `done` on a real PR in the VM (published 0.11.1, 2026-12-20); a Micro-world's world built and checked (`ready`, `verify.mjs` 15 checks) in the VM once `build.py` ran in Python's UTF-8 mode (#1391; before it, Windows' cp1252 refused the model's UTF-8) |
-| Back a law | refused with the WSL2 line | `server/tests/run_refusals.rs` on CI; seen in the VM (#1297) |
+| First map, Law draft, Map text review, Micro-world | run with file tools only, no shell, no OS sandbox (`background-runs.md`) | the file-tool gate in CI on x64 and arm64 (`gate.yml` run 50625514106); real model and stand-in agree in the VM (#1296); First map and Law draft `done` through the product in the VM (#1297); Map text review `done` on a real PR in the VM (published 0.11.1, 2026-12-20); a Micro-world's world built and checked (`ready`, `verify.mjs` 15 checks) in the VM once `build.py` ran in Python's UTF-8 mode (#1391; before it, Windows' cp1252 refused the model's UTF-8); on the PC all four kinds `done` through the product, Micro-world's world `ready` on 0.11.2 (#1345). The real-model gate on x64 does not match the stand-in: the model refused two probes' calls, so their controls fail as no proof (#1398) |
+| Back a law | refused with the WSL2 line | `server/tests/run_refusals.rs` on CI; seen in the VM (#1297) and on the PC (#1345) |
 | Jump | macOS only | out of scope (#1287, "Out of Scope"); Linux has none either |
 | Signing | unsigned; Smart App Control may block the programs | #1193 |
 
 ### Before "Preview" comes off
 
-The rule (#1300): "Preview" comes off once #1345's acceptance 4 and 7 pass. Everything left is **verification**; no feature is missing for it.
+The rule (#1300): "Preview" comes off once #1287's acceptance criteria pass. Everything left is **verification**; no feature is missing for it.
 
-- **#1345, on the x64 PC:** First map, Law draft, Map text review and Micro-world end `done` through the product with a real model, and Back a law is refused; the file-tool gate's real-model run matches the stand-in; WSL2's five steps (install, record Claude Code, the Linux gate, one real Back a law, the page from Windows), which also give spec #1287's Linux real-model equivalence; the real-machine checks (a real profile's ACL, SmartScreen on a file with no mark, the packages outside CI).
-- **#1300:** then the README, `site/index.html` and this section drop "preview" and name the limits: Back a law (WSL2), unsigned (#1193), no Cursor summaries (#1361), no Jump.
+- **WSL2 (#1397):** its five steps (install, record Claude Code, the Linux gate, one real Back a law, the page from Windows) on an x64 PC. Skipped in #1345, since enabling WSL needs an administrator and a restart. The Linux gate's real-model run already matches the stand-in in Docker on the Mac (#1287, acceptance 3).
+- **The x64 gate's real-model run (#1398):** the model refused win-token's and win-grep's calls on the PC, so the two modes differ there. Mock mode, which CI and the daily gate run, is not affected.
+- **Then:** the README, `site/index.html` and this section drop "preview" and name the limits: Back a law (WSL2), unsigned (#1193), no Cursor summaries (#1361), no Jump.
 
-On arm64 every kind has run through the product with a real model (the table above), Micro-world's world included since #1391. The x64 runs are #1345's.
+Both arches have now run every kind through the product with a real model: arm64 in the VM and x64 on the PC (the table above). A real profile's ACL holds only SYSTEM, Administrators and the user (#1345).
 
 ### What remains for macOS parity
 
@@ -38,7 +39,7 @@ On arm64 every kind has run through the product with a real model (the table abo
 - **Signed programs** (#1193): SignPath Foundation declined (2026-12-17); Daniel waits to apply again.
 - **Jump**: macOS only; Linux has none either. No ticket: deferred by Daniel (#1287, "Out of Scope").
 
-**Missing verification**, apart from #1345's: none planned. The research questions under "Still open" below are answered only if a feature needs them.
+**Missing verification**, apart from #1397 and #1398: none planned. The research questions under "Still open" below are answered only if a feature needs them.
 
 > **Answer:** Native Windows is a real port, but a smaller one in elapsed time than the first round said, and "wait for demand" no longer pays. Linux was estimated at 5.5 to 9 agent-assisted days and merged about 10 hours after its tickets were cut (48 hours after its spec), so this note's day counts are effort units, not calendar time. A core native v1 (Claude Code, Codex and Cursor; no background runs, micro-worlds or back a law; API keys refused; unsigned binaries) is about 13 to 23 effort days, foundations included, which I expect to land in **1 to 2.5 weeks of wall clock**. The bottleneck is not coding: it is a Windows CI round per fix (no local Windows build), a Windows machine for the few trials CI cannot do, and Daniel's review. Most of the "unverified" platform questions can be settled by one GitHub Actions spike (drafted, about 20 to 30 minutes, free here). Background runs are not "blocked": srt has an alpha Windows backend, Codex has a native sandbox and a `codex sandbox` command, and Microsoft says Claude Code will adopt its MXC containers. They are still risky and stay refused in v1. Workspace facts are unchanged: 60 compile errors in shipping code and 107 in tests (133 at `52936fa6b`, "Compile errors, measured"), and four designs that need rethinking (process trees, locks, hook commands, agent paths).
 > **Options** (effort in agent-assisted work days, a judgement; wall clock calibrated on #510): **(a) WSL2 only**, documented: 1 to 2 days; its own trial needs a real PC or CI, since WSL2 does not run in a Windows VM on Daniel's Apple-silicon Mac. **(c) Native core v1** (above): 13 to 23 days, 1 to 2.5 weeks of wall clock. **(c+) all eight harnesses**: (c) plus 3 to 6 days (agy's redesign, Qwen, Cline, Copilot, OpenCode). **(b) Full parity**: (c) plus 5 to 14 days, through srt's Windows backend or Codex's sandbox, both alpha or new; no wall-clock guess, as it waits on a security trial on a real Windows machine. **Recommended:** now, with no Windows code, do the five cheap foundation changes (`.gitattributes`, reserving the two npm names, Claude Code's exec-form hooks, a separate `events.lock`, and a Rust fake helper so that no new `#!/bin/sh` fakes are added), and run the CI spike once. Then write (c) as a spec when Daniel chooses, not on a demand signal. Keep runs refused on native Windows and point to WSL2.
@@ -684,8 +685,7 @@ Three ways for the spec:
 - The agy writer: refused on every platform (#1254, follow-up #1260), as with the writer's flags agy 1.6.1 wrote a file into the home when asked outright; it needs a flag or setting that turns agy's file tools off, proved by the same straight ask.
 - Edge limits of the agents wired in #1247, each in `plugin.md` and filed: Qwen's launcher pid after an API error (#1261, since fixed), a home path holding `$NAME` of a set variable for Qwen (#1262: Qwen has no escape, reported upstream as [QwenLM/qwen-code#21598](https://github.com/QwenLM/qwen-code/issues/21598)), and `%NAME%` of a set variable in a home path for agy on Windows (#1263, since fixed).
 - The sandbox test (#1247's part 5): waits for srt-win's #837 and DNS fence, or Claude Code's own Windows sandbox; the Linux run of the DNS check (#1255) is unrun.
-- Needs a real Windows machine (#1345): the ACL of a real user's profile; plotkeeper's packages on x64 outside CI; real-model runs on x64; WSL2, which the arm64 VM cannot run.
-- No Microsoft page states `%LOCALAPPDATA%`'s default ACL, or whether SmartScreen checks a file with no mark started from a terminal.
+- Needs a real Windows machine: WSL2, which the arm64 VM cannot run (#1397). The rest was settled on the x64 PC (#1345): a real profile's and `%LOCALAPPDATA%`'s ACL hold only SYSTEM, Administrators and the user; the packages install on x64; real-model runs end `done`; an unmarked exe started from a terminal ran with no SmartScreen prompt (Smart App Control off, so its blocking is still unseen).
 - Whether Claude Code runs inside srt-win (`srt claude …`), and whether `codex exec` refuses or silently downgrades when an `elevated` setup was configured but never run.
 - Whether the Credential Manager keeps a generic credential from other processes of the same user (expected not).
 - The price of Artifact Signing. For Public Trust, "Individual developers must be located in the United States or Canada" ([quickstart](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart), **verified**).
