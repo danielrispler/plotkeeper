@@ -115,6 +115,18 @@ test("Arrangement avoids lines through unrelated plates and frames", () => {
     links: linksBetween([["birch", "amber"]]),
     zones: [],
   };
+  // The journey needs 12 px from its 12.5 px writing captions, after
+  // the session list, chrome, scan bar and camera gutters take their room.
+  for (const area of [{ w: 1164, h: 580 }, { w: 708, h: 530 }]) {
+    const { save } = map.organicLayout(journey.items, journey.links, [], new Set(), area);
+    const spots = Object.values(save);
+    const span = axis => Math.max(...spots.map(p => p[axis])) - Math.min(...spots.map(p => p[axis]));
+    const scale = Math.min(area.w / (span("x") + map.plateSize.w), area.h / (span("y") + map.plateSize.h));
+    assert.ok(scale * 12.5 >= 12, `journey captions at ${area.w}: ${scale * 12.5}px`);
+    for (const [i, a] of spots.entries()) for (const b of spots.slice(i + 1)) {
+      assert.ok(Math.abs(a.x - b.x) >= map.plateSize.w || Math.abs(a.y - b.y) >= map.plateSize.h);
+    }
+  }
   const obstructed = [];
   const realistic = { name: "40 parts in five zones", ...longNamedMap(40) };
   for (const { name, items, links, zones } of [journey, realistic]) {

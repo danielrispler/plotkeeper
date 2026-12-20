@@ -33,7 +33,7 @@ import { hasWords } from "./map-progress.js";
 import { logStop, markMap } from "./stop-rules.js";
 import { availability, confirmed, element, failure, held, hint, invoke, isUnavailable, keyed, listen, mark, messageOf, newest, pageStore, patch, pressable, statusLine, svg, text } from "./dom.js";
 import { cameraRig, type CameraRig, type CanvasArea, fitCamera, panTo, revealPan, zoomAt } from "./map-camera.js";
-import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, nextToRead, escapeMap, arrangeInside, resizeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openSpots, openAt, own, put, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, arrangement, placement, plateTitle, type Size, type Sizes, actorSize, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
+import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, nextToRead, escapeMap, arrangeInside, resizeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openSpots, openAt, own, points, put, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, organicLayout, placement, plateTitle, type Size, type Sizes, actorSize, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import { askKeep, drawKeep, startKeep } from "./map-keep.js";
 import { type DraftField, drawDraft, forgetBar, startBuildBar, openingWords, replaceAsked } from "./map-draft.js";
@@ -449,7 +449,10 @@ export function drawnBounds(current: { slots: { canvas: HTMLElement }; positions
     const at = id && own(current.positions, id);
     return at && (!ids || ids.has(id)) ? [{ ...at, w: node.offsetWidth, h: node.offsetHeight }] : [];
   });
-  if (!boxes.length) return null;
+  return boxes.length ? boundsOf(boxes) : null;
+}
+
+function boundsOf(boxes: (Point & Size)[]) {
   return {
     x0: Math.min(...boxes.map((b) => b.x - b.w / 2)), y0: Math.min(...boxes.map((b) => b.y - b.h / 2)),
     x1: Math.max(...boxes.map((b) => b.x + b.w / 2)), y1: Math.max(...boxes.map((b) => b.y + b.h / 2)),
@@ -459,7 +462,7 @@ export function drawnBounds(current: { slots: { canvas: HTMLElement }; positions
 function fittedCamera(current = view) {
   const canvas = current?.slots.canvas ?? surface;
   if (!canvas?.clientWidth || !canvas.clientHeight) return null;
-  const box = drawnBounds(current ?? { slots: { canvas }, positions: scanSpots(canvas) ?? {} });
+  const box = drawnBounds(current ?? { slots: { canvas }, positions: scanSpots(canvas)?.at ?? {} });
   if (!box) return unmoved;
   const bar = canvas.parentElement?.querySelector(".map-scan-card");
   const top = bar ? bar.getBoundingClientRect().bottom - canvas.getBoundingClientRect().top : 0;
@@ -473,7 +476,9 @@ export function fitMap() {
   if (fitted) moveCamera(fitted, true, "fitted");
 }
 
-type Arrangement = { positions: Record<string, [number, number]>; view: Camera };
+type Arrangement = NonNullable<MapDraft["layout"]> & { view: Camera };
+const canvasSize = (canvas: HTMLElement) => ({ w: canvas.clientWidth, h: canvas.clientHeight });
+const insidePairs = (inside: MapView["inside"]) => Object.fromEntries(Object.entries(inside).map(([id, spots]) => [id, pairs(spots)]));
 const undoArrangements = new Map<string, { before: Arrangement; structure: string }>();
 const arranging = new Set<string>();
 
@@ -507,17 +512,20 @@ function arrangeMap(undo: boolean) {
     return;
   }
   const structure = structureOf(current);
-  const zones = doc.zones.map(({ id }) => ({ id, parts: Object.keys(own(current.inside, id) ?? {}), inside: current.inside[id] ?? {} }));
+  const zones = doc.zones.map(({ id }) => ({ id, parts: zoneParts(current, id).map(part => part.id) }));
   const items = [...doc.parts, ...doc.actors];
   const ids = new Set([...items.filter(item => own(current.zoneOf, item.id) === undefined), ...zones].map(item => item.id));
   if (!ids.size) return;
-  const prior = { positions: pairs(Object.fromEntries(Object.entries(current.positions).filter(([id]) => ids.has(id)))), view: rig.user() };
+  const prior = { positions: pairs(Object.fromEntries(Object.entries(current.positions).filter(([id]) => ids.has(id)))), inside: insidePairs(current.inside), view: rig.user() };
   let next = undo ? undoArrangements.get(path)?.before : undefined;
   if (!undo) {
-    const { at, save } = arrangement(items, doc.links, zones, sizes);
-    openAt(at, current.open, current.inside, sizes);
-    const fitted = fittedCamera({ ...current, positions: at });
-    if (fitted) next = { positions: pairs(save), view: { ...fitted, mode: "fitted" } };
+    const area = canvasSize(current.slots.canvas);
+    if (!area.w || !area.h) return;
+    const { save, inside } = organicLayout(items, doc.links, zones, current.open, area, sizes);
+    // Fit the new frames, whose dimensions may differ from the ones still on screen.
+    const boxes = Object.entries(save).map(([id, at]) => ({ ...at, ...drawnSize({ ...current, inside }, id) }));
+    const fitted = fitCamera(boundsOf(boxes), area, mapGutter);
+    next = { positions: pairs(save), inside: insidePairs(inside), view: { ...fitted, mode: "fitted" } };
   }
   if (!next) return;
   const layout = next;
@@ -531,7 +539,7 @@ function arrangeMap(undo: boolean) {
     if (undo) undoArrangements.delete(path);
     else undoArrangements.set(path, { before: prior, structure });
     if (project !== path || !loaded) return;
-    loaded.user.positions = { ...loaded.user.positions, ...layout.positions };
+    applyLayout(loaded.user, layout);
     loaded.user.view = layout.view;
     if (rig?.user() === prior.view) rig.setUser(layout.view);
     const restoreFocus = undo && document.activeElement === element("undo-arrangement-button");
@@ -942,7 +950,10 @@ function startDraft() {
       const busy = element("map-body").querySelector(".map-scan");
       busy?.setAttribute("aria-busy", "true");
       try {
-        const draft = await latestDraft(invoke("map_draft_start", { project: asked.project, skeleton: now.map }));
+        const canvas = scanned === asked && busy?.querySelector<HTMLElement>(".map-canvas");
+        const spots = canvas && scanSpots(canvas);
+        const layout = spots ? { positions: pairs(spots.save), inside: insidePairs(spots.inside) } : undefined;
+        const draft = await latestDraft(invoke("map_draft_start", { project: asked.project, skeleton: now.map, ...(layout && { layout }) }));
         if (draft !== undefined) asked.draft = draft;
         asked.refused = null;
       } catch (why) {
@@ -1213,7 +1224,6 @@ const place = (node: HTMLElement, at: Point) => {
 };
 
 const pairs = (spots: Record<string, Point>) => Object.fromEntries(Object.entries(spots).map(([id, spot]) => [id, [spot.x, spot.y] as [number, number]]));
-const points = (spots: Record<string, [number, number]> = {}) => Object.fromEntries(Object.entries(spots).map(([id, [x, y]]) => [id, { x, y }]));
 
 function measuredSizes(doc: LoadedMap, of: Record<string, string>, widths: UserMap["widths"]) {
   const sizes: Record<string, Size> = Object.fromEntries(doc.actors.map((actor) => [actor.id, actorSize]));
@@ -1247,17 +1257,20 @@ function measuredSizes(doc: LoadedMap, of: Record<string, string>, widths: UserM
 // is not saved. In a Map diff (#640) an added part's spot is saved too, so it stays put once the PR lands; a ghost, a gone zone's too, keeps
 // the spot it had, or gets one that is not saved. Each zone's parts keep their spots inside it, a part with none placed on its grid and
 // saved (ticket #840); a part in an open zone is drawn in its frame, one in a closed zone as its zone.
-function placeAll(state: MapState, doc: LoadedMap, past: Scrub | null, shown: MapDiff | null, of: Record<string, string>, open: Set<string>, built?: Record<string, Point>) {
+function placeAll(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub | null, shown: MapDiff | null, of: Record<string, string>, open: Set<string>, built?: ReturnType<typeof organicLayout>) {
   const saved = points(state.user.positions);
   const sizes = measuredSizes(doc, of, state.user.widths);
   const items = [...doc.parts, ...doc.actors];
   const ghosts = shown ? [...Object.entries(shown.parts), ...Object.entries(shown.zones), ...Object.entries(shown.actors)].flatMap(([id, tag]) => (tag === "removed" ? [id] : [])) : [];
+  const membership = doc.zones.map(({ id }) => ({ id, parts: doc.parts.flatMap(part => of[part.id] === id ? [part.id] : []) }));
+  const first = built ?? (!Object.keys(saved).length && !Object.values(state.user.inside ?? {}).some(spots => Object.keys(spots).length)
+    ? organicLayout(items, doc.links, membership, open, canvasSize(body), sizes) : null);
   const grown: Record<string, Point> = {};
   const added: NonNullable<MapLayout["inside"]> = {};
-  const zones = doc.zones.map(({ id }) => {
-    const parts = doc.parts.flatMap((part) => of[part.id] === id ? [part.id] : []);
+  const zones = membership.map(({ id, parts }) => {
     const kept = points(own(state.user.inside, id));
-    const { at, added: fresh } = insideSpots(parts, kept, sizes);
+    const grid = Object.keys(kept).length ? undefined : own(first?.inside, id);
+    const { at, added: fresh } = grid ? { at: grid, added: grid } : insideSpots(parts, kept, sizes);
     const durable = Object.fromEntries(Object.entries(fresh).filter(([part]) => !past && !ghosts.includes(id) && !ghosts.includes(part)));
     if (Object.keys(durable).length) put(added, id, pairs(durable));
     const prior = Object.fromEntries(Object.entries(at).filter(([part]) => Object.hasOwn(kept, part)));
@@ -1270,12 +1283,14 @@ function placeAll(state: MapState, doc: LoadedMap, past: Scrub | null, shown: Ma
     }
     return { id, parts, inside: at };
   });
-  // Adopt the build’s spots for new plates before older, unrelated positions can displace them.
-  if (built) {
-    for (const { id } of [...doc.parts, ...zones]) {
-      if (own(of, id) || own(saved, id) || !own(built, id)) continue;
-      put(saved, id, built[id]);
-      put(grown, id, built[id]);
+  // An older draft can reach Ready without persisted positions. Adopt
+  // its on-screen geometry for the parts of this map that still need it.
+  if (first) {
+    for (const { id } of [...items, ...zones]) {
+      const spot = own(first.save, id);
+      if (!spot || own(of, id) || own(saved, id)) continue;
+      put(saved, id, spot);
+      if (!past && !ghosts.includes(id)) put(grown, id, spot);
     }
   }
   const { at, save } = placement(items, doc.links, saved, past ? [...items, ...zones].map((item) => item.id) : ghosts, zones, sizes);
@@ -1672,7 +1687,7 @@ function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub
   const needs = lit && !past ? briefZones(doc, of, shown, lit) : { open: [], exact: [] };
   if (built) keepBuildZonesOpen(state, doc);
   const open = new Set(past ? [] : [...(state.user.open ?? []), ...needs.open].filter((id) => doc.zones.some((zone) => zone.id === id)));
-  const { at: positions, inside, sizes } = placeAll(state, doc, past, shown, of, open, built ? scanSpots(built) ?? undefined : undefined);
+  const { at: positions, inside, sizes } = placeAll(body, state, doc, past, shown, of, open, built ? scanSpots(built) : undefined);
   const canvas = built ?? mapCanvas();
   const world = text("div", "", "map-world");
   const links = svg("svg", { class: "map-links", "aria-hidden": "true", width: "100%", height: "100%" });
@@ -2017,6 +2032,7 @@ function draw() {
 
 function drawFirstMap(body: HTMLElement, unreadable: MapState | null) {
   const previousParts = surface?.dataset.parts;
+  const wasBuilding = surface?.parentElement?.classList.contains("map-drafting");
   const scan = scanFor(unreadable);
   const draft = draftFor(unreadable);
   // The build stays until the server verifies the save or Stop returns to the scan.
@@ -2027,6 +2043,9 @@ function drawFirstMap(body: HTMLElement, unreadable: MapState | null) {
   if (drafted) {
     if (hasWords(draft.groups)) markMap("words", unreadable.project);
   } else if (unreadable && scan && scan !== "asking" && draft !== "asking" && drawScan(body, unreadable, scan, acts)) {
+    // Stop without a writer discards the draft. Frame the new scan
+    // even when its parts have the same ids but the gaps closed.
+    if (wasBuilding) rig = null;
     if (body.querySelector(".plate-open")) markMap("scan", unreadable.project);
   } else drawEmpty(body, unreadable);
   const canvas = body.querySelector<HTMLElement>(".map-scan .map-canvas");

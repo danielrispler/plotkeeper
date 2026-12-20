@@ -1632,6 +1632,9 @@ export const mapScanMerge = (): Fixture =>
     await wait(50);
     if (window.__sent.length) log("snap:fail a muted split was sent");
     frame("with App's actions open");
+    // A manual camera separates placement from the following camera's refit.
+    screen.querySelector(".map-canvas").dispatchEvent(new WheelEvent("wheel", { deltaY: 60, bubbles: true, cancelable: true }));
+    const survivors = [...screen.querySelectorAll(".plate:not([data-id=app])")].map(node => [node.dataset.id, node.getBoundingClientRect()]);
     menu.querySelector("select").value = "lib";
     menu.querySelector("form").requestSubmit();
     await wait(300);
@@ -1640,6 +1643,10 @@ export const mapScanMerge = (): Fixture =>
     if (menu.matches(":popover-open")) log("snap:fail the actions stay open after Merge");
     const after = document.querySelector("#map .map-scan");
     if (after !== screen) log("snap:fail the scan screen was drawn anew");
+    for (const [id, before] of survivors) {
+      const now = after.querySelector('.plate[data-id="' + id + '"]')?.getBoundingClientRect();
+      if (!now || ["x","y","width","height"].some(key => Math.abs(now[key] - before[key]) > 1)) log("snap:fail merge moved " + id);
+    }
     if (after.querySelector(".map-scan-panel") !== side) log("snap:fail the panel was drawn anew, not kept open");
     const plates = [...after.querySelectorAll(".plate")].map((p) => p.dataset.id);
     if (JSON.stringify(plates) !== JSON.stringify(["cli", "lib"])) log("snap:fail the plates after the merge: " + JSON.stringify(plates));
@@ -1653,10 +1660,27 @@ export const mapScanMerge = (): Fixture =>
     if (side.querySelector("[data-key='scan lead']")?.textContent !== "2 parts found") log("snap:fail the scan bar does not count the two remaining parts");
     frame("after the merge");
     checkColours("after the merge");
+    // Stop before any writer lands starts a fresh scan, closing the gap.
+    const centres = () => [...document.querySelectorAll("#map-body .plate")].map(n => [n.dataset.id, n.style.left, n.style.top]).join();
+    const merged = centres();
+    document.querySelector(".map-scan-draft button").click();
+    await wait(250);
+    if (centres() !== merged) return log("snap:fail Draft closed the merge gap");
+    const stop = [...document.querySelectorAll(".map-drafting-actions button")].find(b => b.textContent === "Stop");
+    if (!stop) return log("snap:fail no Stop after merge");
+    stop.click();
+    await wait(300);
+    const scan = document.querySelector(".map-scan.scan-card");
+    if (!scan || centres() === merged) return log("snap:fail Stop kept the draft's layout");
+    const area = scan.querySelector(".map-canvas").getBoundingClientRect();
+    const bounds = [...scan.querySelectorAll(".plate")].map(n => n.getBoundingClientRect());
+    if (Math.abs(Math.min(...bounds.map(b => b.left)) + Math.max(...bounds.map(b => b.right)) - area.left - area.right) > 2)
+      log("snap:fail Stop left the new scan at the old camera");
     log("base ok");`, {
     map_state: mapState({ status: "none", source: null, from: null }),
     // No loose files placed, so no edit is replayed before the merge: the stub answers every edit with the merged skeleton.
     map_scan: mapScanOf({ placements: [] }),
+    map_draft_start: draftOf([], { map: mergedScan, groups: [group(["cli", "lib"], "writing")] }),
     map_scan_edit: mapScanOf({ map: mergedScan, files: { cli: 1, lib: 42 } }),
   });
 /**
@@ -1799,6 +1823,7 @@ export const mapScanZone = (): Fixture =>
     for (const id of ["app", "cli"]) if (!plates[id] || within(box(plates[id]), box(zoneFrame))) log("snap:fail " + id + "'s plate is inside the zone's frame");
     if (!(box(plates.lib).bottom <= box(plates.net).top || box(plates.core).bottom <= box(plates.net).top)) log("snap:fail the zone's third part is not on a second row");
     if (!(box(head).bottom <= box(plates.lib).top)) log("snap:fail the header overlaps the zone's first part");
+    if (parseFloat(plates.core.style.top) - parseFloat(plates.lib.style.top) !== 12) log("snap:fail scan zone lost its stagger");
     // The lines are rolled up to the frame: one from App and one from Cli, each ending at its rim, none between the zone's parts.
     const lines = [...screen.querySelectorAll(".map-links line.link")];
     if (JSON.stringify(lines.map((l) => l.dataset.link)) !== JSON.stringify(["app-core", "cli-net"])) log("snap:fail the scan's lines: " + JSON.stringify(lines.map((l) => l.dataset.link)));
@@ -1852,6 +1877,7 @@ export const mapScanZone = (): Fixture =>
     if (fold?.textContent !== "Back to one part") return log("snap:fail the zone's actions hold " + menu.textContent);
     if (hintText(fold) !== "Merge its 3 parts into one") log("snap:fail Back to one part's hint says " + JSON.stringify(hintText(fold)));
     if (menu.querySelector("select") || [...menu.querySelectorAll("button")].some((b) => b.textContent === "Split by subfolders")) log("snap:fail the zone's actions offer a part's");
+    const initialCamera = world.style.transform;
     frame("with the zone's actions open");
     fold.click();
     await wait(300);
@@ -1859,6 +1885,14 @@ export const mapScanZone = (): Fixture =>
     if (sent?.edit?.kind !== "fold" || sent.edit.zone !== "src-lib" || !sent.map?.includes('"src-lib"')) log("snap:fail Back to one part sent " + JSON.stringify(sent));
     if (menu.matches(":popover-open")) log("snap:fail the actions stay open after Back to one part");
     if (screen.querySelector(".zone-frame")) log("snap:fail the frame stays after Back to one part");
+    for (const id of ["app", "cli", "lib"]) {
+      const node = screen.querySelector('.plate[data-id="' + id + '"]');
+      if (node.style.left !== plates[id].style.left || node.style.top !== plates[id].style.top) log("snap:fail fold moved " + id);
+    }
+    const bounds = [...screen.querySelectorAll(".plate")].map(box);
+    if (screen.querySelector(".map-world").style.transform === initialCamera ||
+        Math.abs(Math.min(...bounds.map(b => b.left)) + Math.max(...bounds.map(b => b.right)) - area.left - area.right) > 2)
+      log("snap:fail following camera did not refit on fold");
     if (time() !== "Uses your Claude Code login · about 2 min") log("snap:fail the three-part fallback hint says " + JSON.stringify(time()));
     const lib = screen.querySelector(".plate[data-id=lib]");
     if (lib?.querySelector(".plate-caption")?.textContent !== "src/lib/index.ts +2 · 30 files") log("snap:fail Lib's plate says " + lib?.textContent);
@@ -2040,6 +2074,10 @@ export const mapDraftSteps = (): Fixture =>
     if (order.at(-1) !== "map_draft_start" || order.filter((c) => c === "map_scan_edit").length < 3) log("snap:fail Draft the map did not wait for the replay: " + JSON.stringify(order));
     const started = sentOf("map_draft_start")[0];
     if (started?.project !== "/w/plotkeeper" || !JSON.parse(started.skeleton ?? "{}").ignored?.includes("reference-copy/")) log("snap:fail Draft the map sent " + JSON.stringify(started));
+    for (const node of body.querySelectorAll(".map-world .plate")) {
+      if (String(started.layout?.positions[node.dataset.id]) !== [parseFloat(node.style.left), parseFloat(node.style.top)].join())
+        log("snap:fail Build did not send " + node.dataset.id + " at its scan position");
+    }
     // No writer has answered. Stop returns directly to the same scan, including the placement.
     const panel = body.querySelector(".map-drafting-panel");
     const stop = button(panel, "Stop");
@@ -2122,6 +2160,8 @@ export const mapDraftSteps = (): Fixture =>
 /** #1264: a quiet writer sends no event to rescue a failed first read after a reload. */
 export const mapDraftReload = (): Fixture => ({
   ...mapDrafting(),
+  // Deliberate gaps from a scan edit. Recomputing from the remaining parts would close them.
+  map_draft: { ...mapDrafting().map_draft as MapDraft, layout: { positions: { app: at(-18, 438), cli: at(785, 94), lib: at(152, 150) }, inside: {} } },
   map_state: mapState({ status: "none", from: null, source: null, user: { positions: {}, tiers: {}, view: { x: 80, y: 130, scale: 0.75, mode: "yours" } } }),
   budget: 10000,
   snapSetup: `
@@ -2148,6 +2188,8 @@ export const mapDraftReload = (): Fixture => ({
     if (!panel) return log("snap:fail build missing " + (sessionStorage.reloaded ? "after reload" : "before reload") + " — " + document.getElementById("map-body").textContent.slice(0, 100));
     const app = document.querySelector(".map-canvas .plate[data-id=app]");
     if (!app || Math.abs(app.getBoundingClientRect().width / app.offsetWidth - 0.75) > 0.001) return log("snap:fail build lost the saved zoom");
+    const spots = [...document.querySelectorAll(".map-canvas .plate")].map(n => [n.dataset.id, parseFloat(n.style.left), parseFloat(n.style.top)]);
+    if (spots.join() !== "app,-18,438,cli,785,94,lib,152,150") log("snap:fail draft positions lost " + spots);
     if (sessionStorage.reloaded !== "slow") {
       sessionStorage.reloaded = sessionStorage.reloaded ? "slow" : "failed";
       location.reload();
@@ -2329,8 +2371,10 @@ export const mapDraftZoneSteps = (): Fixture =>
     if (JSON.stringify(stages()) !== JSON.stringify(["Waits for its parts", "Waits for its parts"])) log("snap:fail a waiting zone says " + JSON.stringify(stages()));
     if (JSON.stringify(readOnly()) !== '["no field","no field","no field"]') log("snap:fail a waiting zone's fields can be edited: " + JSON.stringify(readOnly()));
     if (progress() !== "0 of 5 parts checked · 5 being written · zones wait for their parts") log("snap:fail the progress line says " + JSON.stringify(progress()));
+    const fixed = fixedPlates();
     const [cardNode, frameNode] = [zoneCard(), zoneFrame()];
     const kept = (when) => {
+      fixed(when);
       if (zoneCard() !== cardNode) log("snap:fail the zone's card was drawn anew " + when);
       if (zoneFrame() !== frameNode) log("snap:fail the zone's frame was drawn anew " + when);
     };
@@ -2377,6 +2421,11 @@ export const mapDraftZoneSteps = (): Fixture =>
     // The picture shows the zone's card with its flag.
     document.activeElement?.blur();
     zoneCard().scrollIntoView({ block: "start" });
+    const saved = ${JSON.stringify(zonedDraftOf([...zonedParts, "src-lib"], { groups: zoneGroups("done", "done"), ready: true }, { "src-lib": { caption: "The records and their sync" } }))};
+    answer("map_state", { ...${JSON.stringify(savedCheckout)}, source: saved.map });
+    await land({ ...saved, save: { state: "saved", exclude_failed: false } });
+    if (!document.querySelector("#map-body > .map-canvas .zone-frame")) return log("snap:fail no open frame at Ready");
+    fixed("zoned Ready");
     log("draft zone steps ok");`, {
     map_state: mapState({ status: "none", source: null, from: null }),
     map_draft: zonedDraftOf([], { groups: zoneGroups("writing", "waiting") }),
@@ -2767,6 +2816,8 @@ export const mapRestore = (aside = false): Fixture =>
     {
     ${draftHarness}
     const aside = ${aside};
+    const centre = () => document.querySelector("#map-body .plate[data-id=app]")?.style.left;
+    const old = centre();
     if (aside) {
       answer("map_state", ${JSON.stringify(mapState({ status: "none", source: null, from: null, backup: "set-aside" }))});
       answer("map_start_over", null);
@@ -2779,10 +2830,17 @@ export const mapRestore = (aside = false): Fixture =>
     const panel = document.querySelector(".map-scan-panel");
     const restore = button(panel, "Restore your map");
     const build = button(panel, "Build my map");
+    if (aside && build) {
+      if (old !== "-333px" || !centre() || centre() === old) return log("snap:fail Start over kept the old positions");
+      const fresh = parseFloat(centre());
+      build.click();
+      await wait(300);
+      if (sentOf("map_draft_start")[0]?.layout?.positions.app[0] !== fresh) log("snap:fail Start over did not send the fresh positions");
+    }
     if (!restore || !build || !restore.classList.contains(aside ? "link" : "primary") ||
         panel.querySelector(".primary") !== (aside ? build : restore)) return log("snap:fail wrong restore priority");
     }
-    log("base ok");`, { map_state: aside ? savedCheckout : mapState({ status: "none", from: null, source: null, backup: "available" }) });
+    log("base ok");`, { map_state: aside ? { ...savedCheckout, user: { tiers: {}, positions: { app: at(-333, 138), cli: at(310, 300), lib: at(19, 320) } } } : mapState({ status: "none", from: null, source: null, backup: "available" }) });
 
 export const mapPersonalHistory = (): Fixture =>
   mapBaseOf(`
@@ -4211,6 +4269,8 @@ export const mapArrange = (): Fixture => {
     const rect = id => nodes(id).getBoundingClientRect();
     const childOffsets = () => ["core","understanding"].map(id => xy(id).map((n,i) => n - xy("engine")[i])).join();
     const offsets = childOffsets();
+    if (top.some(id => String(xy(id)) !== String(original.positions[id])) || xy("understanding")[1] - xy("core")[1] !== 7)
+      return log("snap:fail opening changed the saved layout");
     const area = () => {
       const edges = top.map(id => { const [x,y] = xy(id), n = nodes(id); return [x-n.offsetWidth/2, x+n.offsetWidth/2, y-n.offsetHeight/2, y+n.offsetHeight/2]; });
       const edge = i => edges.map(e => e[i]);
@@ -4248,7 +4308,7 @@ export const mapArrange = (): Fixture => {
         if (refuse) throw Error("fixture refused the layout");
         Object.assign(state.user.positions,layout.positions);
         Object.assign(state.user.widths,layout.widths);
-        for (const [zone, spots] of Object.entries(layout.inside ?? {})) Object.assign(state.user.inside[zone], spots);
+        for (const [zone, spots] of Object.entries(layout.inside ?? {})) Object.assign(state.user.inside[zone] ??= {}, spots);
         if (layout.view) state.user.view = layout.view;
         written.push("layout");
       }
@@ -4268,7 +4328,7 @@ export const mapArrange = (): Fixture => {
     await __snapKey("Enter"); release(); await wait(210);
     if (written.join() !== "camera,layout") return log("snap:fail a late camera save overtook Arrange: " + written);
     const arranged = positions(), framed = camera(), first = batches[0];
-    const shape = layout => Object.keys(layout ?? {}).sort().join() === "positions,view" && Object.keys(layout.positions).sort().join() === [...top].sort().join();
+    const shape = layout => Object.keys(layout ?? {}).sort().join() === "inside,positions,view" && Object.keys(layout.inside.engine).sort().join() === "core,understanding" && Object.keys(layout.positions).sort().join() === [...top].sort().join();
     if (!shape(first) || framed === before || crossed() || area() >= originalArea) return log("snap:fail Arrange did not frame and untangle the whole map in one batch");
     for (const [i,id] of top.entries()) {
       const a = rect(id), c = canvas().getBoundingClientRect();
@@ -4281,15 +4341,17 @@ export const mapArrange = (): Fixture => {
     }
     const transform = new DOMMatrix(getComputedStyle(canvas().firstElementChild).transform);
     if (Math.abs(transform.a-first.view.scale)>0.00001 || Math.abs(transform.e-first.view.x)>0.005 || Math.abs(transform.f-first.view.y)>0.005) return log("snap:fail the saved camera did not match Fit");
-    if (childOffsets() !== offsets || nodes("core").offsetWidth !== 310) return log("snap:fail Arrange changed a child's width or offset");
+    if (childOffsets() === offsets || nodes("core").offsetWidth !== 310 || xy("understanding")[1] - xy("core")[1] !== 12 ||
+        first.inside.engine.understanding[1] - first.inside.engine.core[1] !== 12) return log("snap:fail Arrange missed the stagger or changed a child's width");
+    const staggered = childOffsets();
     const old = nodes("hook"); window.dispatchEvent(new Event("focus")); await wait(180);
-    if (old === nodes("hook") || JSON.stringify(positions()) !== JSON.stringify(arranged) || camera() !== framed) return log("snap:fail stubbed reload lost arrangement");
+    if (old === nodes("hook") || childOffsets() !== staggered || JSON.stringify(positions()) !== JSON.stringify(arranged) || camera() !== framed) return log("snap:fail stubbed reload lost arrangement");
     await pan();
     if (camera() === framed || !undo.checkVisibility()) return log("snap:fail pan retired Undo");
     arrange.focus(); await __snapKey("Tab");
     if (document.activeElement !== undo) return log("snap:fail Undo did not follow Arrange");
     await __snapKey("Space"); await wait(450);
-    if (camera() !== before || !shape(batches[1]) || JSON.stringify(positions()) !== JSON.stringify(original.positions) || written.join() !== "camera,layout,layout") return log("snap:fail Undo did not restore the prior layout and camera");
+    if (childOffsets() !== offsets || JSON.stringify(batches[1]?.inside) !== JSON.stringify(original.inside) || camera() !== before || !shape(batches[1]) || JSON.stringify(positions()) !== JSON.stringify(original.positions) || written.join() !== "camera,layout,layout") return log("snap:fail Undo did not restore the prior layout and camera");
     if (document.activeElement !== arrange || undo.checkVisibility()) return log("snap:fail keyboard Undo lost focus");
     await __snapClick(arrange); await __snapClick(arrange); await __snapClick(undo);
     if (JSON.stringify(positions()) !== JSON.stringify(arranged) || undo.checkVisibility()) return log("snap:fail latest Arrange did not replace Undo");
@@ -4308,7 +4370,7 @@ export const mapArrange = (): Fixture => {
     if (!rejectResize) return log("snap:fail resize never reached persistence");
     rejectResize(); await wait(120);
     const lastResize = batches.at(-2), lastMove = batches.at(-1);
-    if (nodes("core").offsetWidth !== 326 || lastResize.widths?.core !== 326 || lastMove.inside?.engine?.understanding?.[0] !== 496)
+    if (nodes("core").offsetWidth !== 326 || lastResize.widths?.core !== 326 || lastMove.inside?.engine?.understanding?.[0] !== 533)
       return log("snap:fail later edits retained rejected width or offsets: " + JSON.stringify([lastResize, lastMove]));
     if (children[0].join() !== xy("core").join() || Math.abs(children[1][0] - xy("understanding")[0]) > 0.01)
       return log("snap:fail queued edits shifted children after refusal");
@@ -4323,6 +4385,13 @@ export const mapArrange = (): Fixture => {
     changed.actors = []; changed.links = changed.links.filter(l => l.to !== "person"); state.source = JSON.stringify(changed);
     window.dispatchEvent(new Event("focus")); await wait(180);
     if (nodes("person") || undo.checkVisibility()) return log("snap:fail removing the actor kept its stale Undo");
+    // A first visit on another machine must produce what Arrange did, including the stagger.
+    state.source = ${JSON.stringify(state.source)};
+    state.user = { tiers: {}, positions: {}, widths: original.widths, inside: {}, open: ["engine"] };
+    window.dispatchEvent(new Event("focus")); await wait(200);
+    if (childOffsets() !== staggered || JSON.stringify(positions()) !== JSON.stringify(arranged)) return log("snap:fail first visit differs from Arrange");
+    if (!top.every(id => String(state.user.positions[id]) === String(arranged[id])) ||
+        JSON.stringify(state.user.inside) !== JSON.stringify(first.inside)) return log("snap:fail first visit did not save both levels");
     log("arrange ok");`, { map_state: state, realKeys: true, realPointer: true, platform: "mac", budget: 11000, snapDone: "arrange ok", realTime: true });
 };
 

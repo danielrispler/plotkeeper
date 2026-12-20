@@ -255,9 +255,11 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             .law_drafts
             .drop_law(&arg::<String>(a, "project")?, &arg::<String>(a, "law")?)),
         "map_draft" => out(app.drafts.view(&arg::<String>(a, "project")?)),
-        "map_draft_start" => res(app
-            .drafts
-            .start(&arg::<String>(a, "project")?, arg(a, "skeleton")?)),
+        "map_draft_start" => res(app.drafts.start(
+            &arg::<String>(a, "project")?,
+            arg(a, "skeleton")?,
+            arg(a, "layout")?,
+        )),
         "map_draft_retry" => res(app
             .drafts
             .retry(&arg::<String>(a, "project")?, arg(a, "group")?)),
