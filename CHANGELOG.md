@@ -2,6 +2,15 @@
 
 All notable changes to plotkeeper's npm package. Newest first; each version's section is the notes of its GitHub Release.
 
+## 0.11.1
+
+### Fixed
+
+- **Build my map** no longer fails on a project whose code is all in one folder, such as `src/` beside a root `package.json`. It used to take that folder for a copy of another project, leave it out, and end with no parts. (#1356)
+- Back a law on a map that isn't in Git yet now says what to do: track the map with Git, then commit and push it. It used to answer with a server error. (#1357)
+- On Linux systems whose AppArmor stops Claude Code's sandbox from running commands, such as Ubuntu 26.04, Back a law is now refused before it starts, with the reason. It used to start and fail. Runs without a shell keep working there. (#1329)
+- When the map opens and the session panel closes, a map being drafted now recentres right away. Its parts no longer jump sideways later, for example at Stop. (#1383)
+
 ## 0.11.0
 
 ### Security

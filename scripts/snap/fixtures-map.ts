@@ -2647,6 +2647,11 @@ export const mapStopped = (): Fixture => {
     answer("map_draft_stop", ${JSON.stringify(stopped)});
     answer("map_draft", ${JSON.stringify(stopped)});
     answer("map_state", ${JSON.stringify(mapState({ from: "checkout", source: stopped.map, personal: true }))});
+    // #1383: the draft is fitted to its canvas by now, without waiting for a frame, so no late refit can move the plates at Stop.
+    const area = document.querySelector(".map-drafting .map-canvas").getBoundingClientRect();
+    const plates = [...document.querySelectorAll(".map-drafting .plate")].map((node) => node.getBoundingClientRect());
+    const middle = (Math.min(...plates.map((box) => box.left)) + Math.max(...plates.map((box) => box.right))) / 2;
+    if (Math.abs(middle - (area.left + area.right) / 2) > 1) return log("snap:fail the draft is not fitted to its canvas: " + middle + " in " + area.left + ".." + area.right);
     // #1349: close the session panel and press Stop in the same task.
     // Hold the edit across a resize delivery before the save can start.
     if (!document.body.classList.contains("panel-open")) return log("snap:fail missing session panel");
