@@ -19,6 +19,7 @@ const chrome = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/M
 const scrollbars = process.env.SNAP_SCROLLBARS ?? "classic";
 const fixture = "amber birch cedar denim elm flint grove hazel indigo juniper kelp linen".split(" ");
 const children = [];
+const pageErrors = [];
 const interrupt = new AbortController();
 let step = "setup";
 let work, checkout, socket, runs, env, screenshots;
@@ -177,7 +178,7 @@ async function connectChrome(profile, url) {
   const browser = start(chrome, [
     "--headless=new", "--enable-logging=stderr", "--v=0", "--disable-gpu", "--disable-background-networking",
     `--user-data-dir=${profile}`, "--window-size=1480,820",
-    "--force-device-scale-factor=1", "--remote-debugging-port=0", scrollbars === "overlay" ? "--hide-scrollbars" : "--disable-features=OverlayScrollbar", url,
+    "--force-device-scale-factor=1", "--remote-debugging-port=0", scrollbars === "overlay" ? "--hide-scrollbars" : "--disable-features=OverlayScrollbar", "about:blank",
   ], { stdio: ["ignore", "ignore", "pipe"] });
   const port = await until("Chrome's DevTools port", () => {
     assert.equal(browser.child.exitCode, null, "Chrome exited during startup");
@@ -187,9 +188,18 @@ async function connectChrome(profile, url) {
   const targets = await (await fetch(`http://127.0.0.1:${port}/json`, { signal: deadline() })).json();
   socket = new WebSocket(targets.find((target) => target.type === "page").webSocketDebuggerUrl);
   await once(socket, "open", { signal: deadline() });
+  socket.addEventListener("message", ({ data }) => {
+    const { method, params } = JSON.parse(data);
+    if (method === "Runtime.exceptionThrown") {
+      const details = params.exceptionDetails;
+      pageErrors.push(details.exception?.description ?? details.text);
+    }
+  });
+  await devtools("Runtime.enable");
   await devtools("Page.enable");
   await devtools("Emulation.setDeviceMetricsOverride", { width: 1480, height: 820, deviceScaleFactor: 1, mobile: false });
   await devtools("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
+  await devtools("Page.navigate", { url });
   await until("the Studio page", () => page(() => !!document.querySelector("#map-body"))).catch(async (error) => {
     const state = await page(() => [location.protocol, location.pathname, document.title, document.body?.textContent.slice(0, 150)]);
     throw Error(`${error.message}: ${JSON.stringify(state)}`);
@@ -291,13 +301,11 @@ function geometry() {
     const { x, y, width, height } = node.getBoundingClientRect();
     return { x, y, width, height };
   };
-  const caption = document.querySelector("#map-body .plate-caption");
   const regions = [
     ".map-canvas", ".map-drafting-panel", ".map-drafting-panel .pr-head",
     ".map-drafting-panel .week-line", ".map-drafting-meter", ".map-drafting-list", ".map-head",
   ];
   return {
-    captionSize: Number.parseFloat(getComputedStyle(caption).fontSize) * rect(caption).width / caption.offsetWidth,
     plates: Object.fromEntries([...document.querySelectorAll("#map-body .plate[data-id]")].map((node) => [node.dataset.id, rect(node)])),
     regions: Object.fromEntries(regions.flatMap((selector) => {
       const node = document.querySelector(selector);
@@ -310,6 +318,37 @@ function geometry() {
     text: Object.fromEntries([...document.querySelectorAll("#map-body .plate[data-id]")].map((node) => [
       node.dataset.id, [...node.querySelectorAll(".plate-name, .plate-caption, .plate-state")].map((text) => [text.textContent, rect(text)]),
     ])),
+  };
+}
+
+function firstFrameText() {
+  const world = document.querySelector("#map-body .map-world");
+  const scale = new DOMMatrixReadOnly(getComputedStyle(world).transform).a;
+  const canvas = world.closest(".map-canvas");
+  const captions = [...world.querySelectorAll(".plate[data-id] .plate-caption")].map((caption) => ({
+    shown: caption.checkVisibility(),
+    size: Number.parseFloat(getComputedStyle(caption).fontSize) * scale,
+  }));
+  const titles = [...world.querySelectorAll(".plate-name")];
+  const text = [...world.querySelectorAll(".plate-name, .plate-caption, .plate-state, .plate-count, .plate-unverified, .session-badge, .actor, .spot-chip, .spot-chip .glyph, .moment-agent, .moment-mark, .plate-tag, .zone-toggle, .plan-badges > *")]
+    .filter((node) => node.checkVisibility())
+    .map((node) => ({ words: node.textContent, size: Number.parseFloat(getComputedStyle(node).fontSize) *
+      scale * Number.parseFloat(getComputedStyle(node).scale === "none" ? "1" : getComputedStyle(node).scale) }));
+  const area = canvas.getBoundingClientRect();
+  const bar = document.querySelector(".map-scan-card")?.getBoundingClientRect();
+  const clipped = [...world.querySelectorAll(".plate")].filter((plate) => {
+    const box = plate.getBoundingClientRect();
+    return box.left < area.left || box.right > area.right || box.top < Math.max(area.top, bar?.bottom ?? area.top) || box.bottom > area.bottom;
+  }).map((plate) => plate.dataset.id);
+  return {
+    clipped, titles: titles.filter((node) => node.checkVisibility()).length,
+    lines: world.querySelectorAll(".link").length, undersized: text.filter(({ size }) => size < 11.99999),
+    viewport: [innerWidth, innerHeight],
+    canvas: [canvas.clientWidth, canvas.clientHeight],
+    scale,
+    captions: captions.length,
+    shown: captions.filter(({ shown }) => shown).length,
+    smallestCaption: Math.min(...captions.map(({ size }) => size)),
   };
 }
 
@@ -389,6 +428,10 @@ function compareUnchangedMap(before, after, arrived) {
   }
 }
 
+function checkShownText(frame) {
+  checkVisual(() => assert.deepEqual(frame.undersized, [], `Every shown map text renders at 12 px or more (scale ${frame.scale})`));
+}
+
 async function startBuild() {
   await visibleText(".map-scan .week-line", "Your project changed in 12 areas this week");
   const scan = await page(geometry);
@@ -396,7 +439,7 @@ async function startBuild() {
   await visibleText(".map-drafting-time", "Reading your code");
   const build = await page(geometry);
   checkVisual(() => boxesStay(scan.plates, build.plates, "Scan to build"));
-  checkVisual(() => assert(build.captionSize >= 12, `Plate captions shrank to ${build.captionSize.toFixed(1)} px`));
+  checkShownText(await page(firstFrameText));
   return await until("all fixture writer groups holding at the fake CLI", () => {
     const writers = requests().filter(({ role }) => role === "writer");
     return writers.reduce((sum, { ids }) => sum + ids.length, 0) === fixture.length && writers;
@@ -435,6 +478,28 @@ async function finishBuild(writers, reduced) {
   return initial.plates;
 }
 
+async function checkNarrowFirstFrame() {
+  const narrow = await page(firstFrameText);
+  checkVisual(() => assert(narrow.shown === 0 && narrow.titles === fixture.length && narrow.lines > 0 && !narrow.clipped.length,
+    `#1268 narrow first frame shows the whole map in overview: ${JSON.stringify(narrow)}`));
+  checkShownText(narrow);
+  // A pinch step just across the 12.5 px caption threshold. Fit resets the camera before the build.
+  await page((scale) => {
+    const canvas = document.querySelector(".map-canvas");
+    const { x, y, width, height } = canvas.getBoundingClientRect();
+    canvas.dispatchEvent(new WheelEvent("wheel", { ctrlKey: true, cancelable: true,
+      deltaY: -Math.log(0.961 / scale) / 0.012, clientX: x + width / 2, clientY: y + height / 2 }));
+  }, narrow.scale);
+  const detail = await page(firstFrameText);
+  checkVisual(() => assert(detail.shown === fixture.length && detail.smallestCaption >= 12,
+    `#1268 zoom reveals every narrow caption: ${JSON.stringify(detail)}`));
+  checkShownText(detail);
+  await devtools("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  await click("#fit-map-button");
+  await devtools("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
+  console.log(`#1268 narrow scale ${narrow.scale.toFixed(3)}, ${narrow.shown} captions; zoomed scale ${detail.scale.toFixed(3)}, ${detail.shown} captions at ${detail.smallestCaption.toFixed(2)} px or larger`);
+}
+
 async function scanAndOpenWriter() {
   step = "01-scan";
   const scan = await until("the weekly scan brackets", () => page(() => {
@@ -446,6 +511,7 @@ async function scanAndOpenWriter() {
   const centres = () => [...document.querySelectorAll(".map-scan .plate")].map(node => [node.dataset.id, node.style.left, node.style.top]);
   const original = await page(centres);
   const wide = (await page(geometry)).plates;
+  const wideText = await page(firstFrameText);
   for (const [width, height] of [[1024, 768], [1480, 820]]) {
     await devtools("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     await until("the scan refits after resize", async () => {
@@ -453,17 +519,15 @@ async function scanAndOpenWriter() {
       return (Math.abs(current.amber.x - wide.amber.x) < 1) === (width === 1480);
     });
     assert.deepEqual(await page(centres), original, "Resize reshuffled the scan");
+    if (width !== 1024) continue;
+    await checkNarrowFirstFrame();
   }
+  checkVisual(() => assert(wideText.shown === fixture.length && wideText.smallestCaption >= 12 &&
+    wideText.titles === fixture.length && wideText.lines > 0 && !wideText.clipped.length,
+  `#1268 wide first frame shows the whole map in detail: ${JSON.stringify(wideText)}`));
+  checkShownText(wideText);
+  console.log(`#1268 wide scale ${wideText.scale.toFixed(3)}, ${wideText.shown} captions at ${wideText.smallestCaption.toFixed(2)} px or larger`);
   await shot("01-scan");
-  const cut = await page(() => {
-    const area = document.querySelector(".map-canvas").getBoundingClientRect();
-    const bar = document.querySelector(".map-scan-card").getBoundingClientRect();
-    return [...document.querySelectorAll(".map-scan .plate")].filter((node) => {
-      const box = node.getBoundingClientRect();
-      return box.left < area.left || box.right > area.right || box.top < bar.bottom || box.top < area.top || box.bottom > area.bottom;
-    }).map((node) => node.dataset.id);
-  });
-  checkVisual(() => assert.deepEqual(cut, [], "The 12-part scan has room for every plate at reading size"));
 
   step = "02-build";
   const writers = await startBuild();
@@ -640,6 +704,7 @@ async function main() {
     await journey();
   } catch (error) {
     console.error(`snap:journey [${step}]: ${error.message}`);
+    for (const exception of pageErrors) console.error(exception);
     if (step !== "visual checks" && visualFailures.length) console.error(visualFailures.join("\n"));
     if (step !== "visual checks" && socket?.readyState === WebSocket.OPEN && screenshots) {
       const { data } = await devtools("Page.captureScreenshot", { format: "png" }).catch(() => ({}));

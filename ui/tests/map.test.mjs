@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { actorSize, autoPlace, draftPrompt, draftProgress, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, nextToRead, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSource, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, arrangement, crossings, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside, resizeInside } from "../../dist/map-model.js";
 import { progressRun } from "../../dist/map-progress.js";
-import { cameraRig, fitCamera, revealPan, zoomAt } from "../../dist/map-camera.js";
+import { cameraRig, firstCamera, fitCamera, revealPan, zoomAt, zoomBand } from "../../dist/map-camera.js";
 import { sessionBadges } from "../../dist/map-live.js";
 import { El, fakeDocument, tauri } from "./dom.mjs";
 // The sheet reads its part's ruled-out notes (spec #1134): the server says none.
@@ -376,10 +376,27 @@ test("a scrub that reads slowly is dropped after Back to now or a later click", 
   assert.equal(tickets.live(tickets.start()), true);
 });
 
-test("Fit can frame a wide signed map below 40%, and the next zoom starts from that scale", () => {
-  const fitted = fitCamera({ x0: -2000, x1: 2000, y0: -100, y1: 100 }, { w: 864, h: 600 }, 32);
+test("the first frame floors a wide map at 50%, while Fit can frame it below 40%", () => {
+  const wide = { x0: -2000, x1: 2000, y0: -100, y1: 100 };
+  const area = { w: 864, h: 600 };
+  const fitted = fitCamera(wide, area, 32);
+  assert.deepEqual(firstCamera(wide, area, 32), { scale: 0.5, x: 1032, y: 82 });
+  const small = { x0: 0, x1: 264, y0: 0, y1: 76 };
+  assert.deepEqual(firstCamera(small, area, 32), { scale: 1.25, x: 267, y: 252.5 });
   assert.deepEqual(fitted, { scale: 0.2, x: 432, y: 300 });
   assert.deepEqual(zoomAt(fitted, 1.25, 432, 300), { scale: 0.25, x: 432, y: 300 });
+});
+
+test("map zoom crosses only the text thresholds and overview bands", () => {
+  /** @type {[number, string][]} */
+  const bands = [
+    [1, "detail"], [0.96, "detail"], [0.959, "captions"], [12 / 14, "captions"],
+    [0.85, "overview-near"], [0.7, "overview-near"], [0.65, "overview-near"],
+    [0.649, "overview-middle"], [0.5, "overview-middle"], [0.499, "overview-far"], [0.2, "overview-far"],
+  ];
+  for (const [scale, expected] of bands) {
+    assert.equal(zoomBand(scale), expected, `at scale ${scale}`);
+  }
 });
 
 // Revealing never moves a part: `revealPan` is given no positions and returns only a camera.

@@ -460,7 +460,10 @@ export const mapPanelStory = (): Fixture =>
       await press(row("s2"));
       if (!panelOpen() || !document.querySelector("#panel-body > .rail")) return log("snap:fail a row's press did not open its story in the left panel");
       if (document.getElementById("map").hidden) return log("snap:fail the row's press left the Map view");
-      if (document.querySelector("#map .plate[data-id=hook] .spot-chip") === null) log("snap:fail the open session's chip is not on its part");
+      const hook = document.querySelector("#map .plate[data-id=hook]");
+      const scale = new DOMMatrixReadOnly(getComputedStyle(hook.closest(".map-world")).transform).a;
+      const needsYou = hook.querySelector(scale < 12 / 14 ? ".session-badge.needs-you" : ".spot-chip");
+      if (!needsYou?.checkVisibility()) log("snap:fail the open session's needs-you signal is not on its part");
       // Below 1007 px the open panel leaves no room for the legend (the prototype's scene narrow), and the tray never lies on a plate.
       const checkFoot = (when) => {
         if (narrow && panelOpen() && document.getElementById("map-legend").getClientRects().length) log("snap:fail the legend shows beside the open panel below 1007 px " + when);

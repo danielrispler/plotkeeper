@@ -32,7 +32,7 @@ import { clearIntroductions } from "./introduce.js";
 import { hasWords } from "./map-progress.js";
 import { logStop, markMap } from "./stop-rules.js";
 import { availability, confirmed, element, failure, held, hint, invoke, isUnavailable, keyed, listen, mark, messageOf, newest, pageStore, patch, pressable, statusLine, svg, text } from "./dom.js";
-import { cameraRig, type CameraRig, type CanvasArea, fitCamera, panTo, revealPan, zoomAt } from "./map-camera.js";
+import { cameraRig, type CameraRig, type CanvasArea, firstCamera, fitCamera, panTo, revealPan, zoomAt, zoomBand } from "./map-camera.js";
 import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, nextToRead, escapeMap, arrangeInside, resizeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openSpots, openAt, own, points, put, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, organicLayout, placement, plateTitle, type Size, type Sizes, actorSize, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import { askKeep, drawKeep, startKeep } from "./map-keep.js";
@@ -108,6 +108,8 @@ export const registerLayer = (name: LayerName, layer: Layer) => {
   layers[name] = layer;
 };
 const cameraHooks: (() => void)[] = [];
+const overviewHooks: (() => void)[] = [];
+export const onOverview = (hook: () => void) => void overviewHooks.push(hook);
 export const onCamera = (hook: () => void) => void cameraHooks.push(hook);
 
 /** What `startMap` is given by `main.ts`, which owns what the Map view may not import. */
@@ -384,13 +386,24 @@ function applyCamera(glide: boolean) {
   const world = surface?.firstElementChild as HTMLElement | null;
   if (!surface || !rig || !world) return;
   const { scale, x, y } = rig.shown();
-  world.classList.toggle("glide", glide && !matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const band = zoomBand(scale);
+  const previousBand = world.dataset.zoomBand;
+  if (previousBand !== band) {
+    world.dataset.zoomBand = band;
+    const focused = document.activeElement as HTMLElement | null;
+    if (focused && world.contains(focused) && !focused.checkVisibility()) {
+      focused.closest(".plate, .zone-frame")?.querySelector<HTMLElement>(".plate-open")?.focus({ preventScroll: true });
+    }
+  }
+  // Scaling across a threshold must reveal the text at its final size immediately.
+  world.classList.toggle("glide", glide && previousBand === band && !matchMedia("(prefers-reduced-motion: reduce)").matches);
   world.style.transformOrigin = "0 0";
   world.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
   // The dot grid lies on the area and moves with the world.
   surface.style.setProperty("--cam-x", `${x}px`);
   surface.style.setProperty("--cam-y", `${y}px`);
   surface.style.setProperty("--cam-scale", String(scale));
+  if (previousBand && previousBand.startsWith("overview") !== band.startsWith("overview")) overviewHooks.forEach((hook) => hook());
 }
 
 // Each project's view waiting to be saved, so a move on another project never cancels it.
@@ -459,14 +472,15 @@ function boundsOf(boxes: (Point & Size)[]) {
   };
 }
 
-function fittedCamera(current = view) {
+function fittedCamera(current = view, first = false) {
   const canvas = current?.slots.canvas ?? surface;
   if (!canvas?.clientWidth || !canvas.clientHeight) return null;
   const box = drawnBounds(current ?? { slots: { canvas }, positions: scanSpots(canvas)?.at ?? {} });
   if (!box) return unmoved;
   const bar = canvas.parentElement?.querySelector(".map-scan-card");
   const top = bar ? bar.getBoundingClientRect().bottom - canvas.getBoundingClientRect().top : 0;
-  const fit = fitCamera(box, { w: canvas.clientWidth, h: canvas.clientHeight - top }, mapGutter);
+  const frame = first ? firstCamera : fitCamera;
+  const fit = frame(box, { w: canvas.clientWidth, h: canvas.clientHeight - top }, mapGutter);
   return { ...fit, y: fit.y + top };
 }
 
@@ -1641,10 +1655,11 @@ function measureCanvas(partsChanged = false) {
   if (!surface?.clientWidth || !surface.clientHeight) return;
   const { x, y } = surface.getBoundingClientRect();
   const next = { x, y, w: surface.clientWidth, h: surface.clientHeight, windowWidth: innerWidth, windowHeight: innerHeight };
-  const fit = () => fittedCamera() ?? unmoved;
   const before = rig?.user();
+  const mode = before?.mode ?? savedCamera()?.mode ?? "following";
+  const fit = () => fittedCamera(view, mode === "following") ?? unmoved;
   if (!rig) {
-    rig = cameraRig({ ...fit(), mode: savedCamera()?.mode ?? "following" });
+    rig = cameraRig({ ...fit(), mode });
   } else if (partsChanged && rig.user().mode === "following") {
     rig.setUser({ ...fit(), mode: "following" });
   } else if (area) {
