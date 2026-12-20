@@ -365,7 +365,8 @@ const MANIFESTS: &[&str] = &[
 ];
 
 /// The top-level folders that look like reference copies though no name says so: a folder holding at least a fifth of the
-/// code, with no build manifest at any depth, that no code file outside it names. Only in a repository that tracks a
+/// code, with no build manifest at any depth, that no code file outside it names, beside at least a fifth of the code outside
+/// it. A folder holding more is the repository's own code, which too little code is left to name (#1356). Only in a repository that tracks a
 /// manifest somewhere, since with none every folder would qualify. "Names" is a text search of the code files outside the
 /// folder for its folder name, not the extractors, which need a map to run.
 fn unbuilt_unimported(
@@ -385,6 +386,7 @@ fn unbuilt_unimported(
     for (folder, count) in children("", code.iter().copied()) {
         if known.contains_key(&folder)
             || count * 5 < code.len()
+            || (code.len() - count) * 5 < code.len()
             || files.iter().any(|f| under(f, &folder) && is_manifest(f))
         {
             continue;
