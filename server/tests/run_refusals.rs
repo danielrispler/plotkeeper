@@ -12,8 +12,6 @@ use studio_test_support::{Behaviour, calls, fake, git, repo};
 
 const BACK_LAW_LINE: &str = "Back a law needs Claude Code's OS sandbox, which native Windows doesn't have yet. Run plotkeeper inside WSL2 to use it.";
 
-const MICRO_WORLD_LINE: &str = "Micro-world needs Claude Code's OS sandbox, which native Windows doesn't have yet. Run plotkeeper inside WSL2 to use it.";
-
 const LINE: &str = "Background runs need Claude Code's OS sandbox, which native Windows does not have. Inside WSL2 they can run as on Linux.";
 
 const MAP: &str = r#"{
@@ -120,8 +118,8 @@ fn check_accepted_map_refusal(root: &Path, runner: &Arc<runner::Runner>) {
 }
 
 // @law: runs-refuse-without-a-sandbox
-// On native Windows `config` is plotkeeper's own (the file-tool switch on): Back a law and Micro-world refuse, and the
-// three file-tool kinds start (`run_command.rs` and `launcher.rs` cover that), so they are not run here.
+// On native Windows `config` is plotkeeper's own (the file-tool switch on): Back a law refuses, and the four file-tool
+// kinds start (`run_command.rs`, `launcher.rs` and `micro_worlds.rs` cover that), so they are not run here.
 #[test]
 fn each_kind_refuses_in_its_existing_state_without_creating_a_run() {
     let (_checkout, project, head) = changed_map();
@@ -137,7 +135,7 @@ fn each_kind_refuses_in_its_existing_state_without_creating_a_run() {
         RunKind::LawDraft,
         RunKind::AcceptedMap,
     ] {
-        if cfg!(windows) && !matches!(kind, RunKind::BackLaw | RunKind::MicroWorld) {
+        if cfg!(windows) && !matches!(kind, RunKind::BackLaw) {
             continue;
         }
         let runner = runner::Runner::new(config(root));
@@ -178,7 +176,7 @@ fn each_kind_refuses_in_its_existing_state_without_creating_a_run() {
                     &head,
                 );
                 assert!(!result.started);
-                assert_eq!(result.line.as_deref(), Some(MICRO_WORLD_LINE));
+                assert_eq!(result.line.as_deref(), Some(LINE));
                 assert!(result.prompt.unwrap().contains("Runs the app."));
             }
             RunKind::Review => {

@@ -210,9 +210,6 @@ pub const RUNS_NEED_A_SANDBOX: &str = "Background runs need Claude Code's OS san
 /// Back a law's refusal on native Windows: its agent has a shell, which only the OS sandbox contains (#1297).
 pub const BACK_A_LAW_NEEDS_A_SANDBOX: &str = "Back a law needs Claude Code's OS sandbox, which native Windows doesn't have yet. Run plotkeeper inside WSL2 to use it.";
 
-/// Micro-world's refusal on native Windows, until its own ticket (#1298) turns it on.
-pub const MICRO_WORLD_NEEDS_A_SANDBOX: &str = "Micro-world needs Claude Code's OS sandbox, which native Windows doesn't have yet. Run plotkeeper inside WSL2 to use it.";
-
 /// The sandbox check of this platform: Seatbelt's on macOS, bubblewrap's on Linux, none on Windows, which has no OS
 /// sandbox: there only a file-tool kind runs ([`Config::file_tool_runs`]), and a shell kind's command fails closed.
 fn sandbox_check() -> Vec<String> {
@@ -1853,14 +1850,8 @@ impl Runner {
             .then_some(())
             .ok_or(match kind {
                 Kind::BackLaw => BACK_A_LAW_NEEDS_A_SANDBOX,
-                Kind::MicroWorld => MICRO_WORLD_NEEDS_A_SANDBOX,
                 _ => RUNS_NEED_A_SANDBOX,
             })
-    }
-
-    /// Whether Claude Code's OS sandbox is there for runs: `Config::runs_supported`.
-    pub(crate) fn sandboxed(&self) -> bool {
-        self.config.runs_supported
     }
 
     /// Sets what is told the project whose runs changed; the first call wins.

@@ -276,7 +276,7 @@
     { "id": "law-pr-review", "on": "map-briefs-runs", "backing": "check",
       "text": "With automatic briefs off, Law draft records its opened PR before requesting Map text review of that PR without starting a brief." },
     { "id": "runs-refuse-without-a-sandbox", "on": "map-briefs-runs", "backing": "check",
-      "text": "No run starts without the containment its tools need: a shell kind only inside Claude Code's OS sandbox; on native Windows Back a law and Micro-world refuse before they clone, fetch or archive." },
+      "text": "No run starts without the containment its tools need: a shell kind only inside Claude Code's OS sandbox; on native Windows Back a law refuses before it clones, fetches or archives." },
     { "id": "run-copy-holds-no-outward-link", "on": "map-briefs-runs", "backing": "check",
       "text": "A background run's copy holds no symlink and no file outside its folder: plotkeeper writes it itself and skips a link, an absolute path or a `..`; Back a law's clone checks links out as plain files." },
     { "id": "colour-for-needs-you-and-failure", "on": "window", "backing": "trust",
