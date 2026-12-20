@@ -54,11 +54,6 @@ fn exclude_path(root: &Path) -> Result<PathBuf, String> {
     )?))
 }
 
-/// The first pair: its rule's line number and the pair's byte range.
-fn entry(bytes: &[u8]) -> Option<(usize, std::ops::Range<usize>)> {
-    entries(bytes).into_iter().next()
-}
-
 /// Each pair's rule line number and byte range, in file order. The rest of
 /// the file need not be UTF-8 or even use the same line endings.
 fn entries(bytes: &[u8]) -> Vec<(usize, std::ops::Range<usize>)> {
@@ -93,38 +88,40 @@ pub(crate) fn tracked(root: &Path) -> bool {
     .is_ok()
 }
 
-/// Git may name another rule even when our pair is still present.
+/// Personal when the rule Git reads for the map is one of plotkeeper's pairs; else the rule Git names, if any.
 pub(crate) fn visibility(root: &Path) -> (bool, Option<String>) {
     let marked = exclude_path(root)
         .ok()
         .and_then(|path| fs::read(path).ok())
-        .and_then(|bytes| entry(&bytes));
+        .map(|bytes| entries(&bytes))
+        .unwrap_or_default();
     let source = crate::map::git(root, &["check-ignore", "-v", "--", system_map::MAP_FILE])
         .ok()
         .and_then(|out| out.split_once('\t').map(|(source, _)| source.to_owned()))
         // Verbose mode also prints a matching negation. Such a rule
         // makes the file visible to Git, so it is not an ignore reason.
-        .filter(|source| !source.contains(":!"))
-        .filter(|source| {
-            !marked.as_ref().is_some_and(|(line, _)| {
-                source.ends_with(&format!("info/exclude:{line}:/system-map.json"))
-            })
-        });
-    (marked.is_some() && !tracked(root), source)
+        .filter(|source| !source.contains(":!"));
+    let ours = source.as_ref().is_some_and(|source| {
+        marked
+            .iter()
+            .any(|(line, _)| source.ends_with(&format!("info/exclude:{line}:/system-map.json")))
+    });
+    (ours && !tracked(root), source.filter(|_| !ours))
 }
 
+/// Removes every marked pair, so none keeps the map ignored; the person's own lines stay as they are.
 pub(crate) fn track(root: &Path) -> Result<(), String> {
-    remove(root, entry)
+    remove(root, entries)
 }
 
 /// Removes the pair [`exclude`] appended: the last one, as an earlier pair may be the user's (negated below it, say).
 fn take_back(root: &Path) -> Result<(), String> {
-    remove(root, |bytes| entries(bytes).pop())
+    remove(root, |bytes| entries(bytes).pop().into_iter().collect())
 }
 
 fn remove(
     root: &Path,
-    pick: impl Fn(&[u8]) -> Option<(usize, std::ops::Range<usize>)>,
+    pick: impl Fn(&[u8]) -> Vec<(usize, std::ops::Range<usize>)>,
 ) -> Result<(), String> {
     let path = exclude_path(root)?;
     check_path(&path).map_err(|e| e.to_string())?;
@@ -133,8 +130,12 @@ fn remove(
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e.to_string()),
     };
-    if let Some((_, range)) = pick(&bytes) {
-        bytes.drain(range);
+    let picked = pick(&bytes);
+    if !picked.is_empty() {
+        // Last first, so each earlier range still holds.
+        for (_, range) in picked.into_iter().rev() {
+            bytes.drain(range);
+        }
         studio_workbench::write_atomic(&path, &bytes)
             .map_err(|e| format!("{}: {e}", path.display()))?;
     }

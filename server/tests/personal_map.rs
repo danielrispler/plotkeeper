@@ -281,30 +281,51 @@ fn expected_ms_uses_the_last_five_finished_builds_across_projects() {
 }
 
 #[test]
-fn track_removes_only_the_marked_pair_and_reports_other_ignores() {
+fn track_removes_only_the_marked_pairs_and_reports_other_ignores() {
     const MARK: &str = "# plotkeeper: Personal map (Track with Git removes these two lines)";
-    for (before, after, ignored) in [
+    // (the exclude file; it after Track with Git; whether the map reads as Personal before; the rule Git names after)
+    for (before, after, personal, ignored) in [
         (
             format!("mine\r\n{MARK}\r\n/system-map.json\r\nlast"),
             "mine\r\nlast",
+            true,
             None,
         ),
-        (format!("{MARK}\n/system-map.json"), "", None),
-        ("mine\n".into(), "mine\n", None),
+        (format!("{MARK}\n/system-map.json"), "", true, None),
+        ("mine\n".into(), "mine\n", false, None),
         (
             "*.json\n!system-map.json\n".into(),
             "*.json\n!system-map.json\n",
+            false,
             None,
         ),
         (
             "mine\n/system-map.json\n".into(),
             "mine\n/system-map.json\n",
+            false,
             Some("info/exclude:2:/system-map.json"),
         ),
         (
             format!("*.json\n{MARK}\n/system-map.json\n"),
             "*.json\n",
+            true,
             Some("info/exclude:1:*.json"),
+        ),
+        // A pair the person negated, then one plotkeeper appended: every pair goes, and their own lines stay as they are.
+        (
+            format!(
+                "mine\n{MARK}\n/system-map.json\n!/system-map.json\n# my note\n{MARK}\n/system-map.json\n"
+            ),
+            "mine\n!/system-map.json\n# my note\n",
+            true,
+            None,
+        ),
+        // A negated pair alone: Git sees the map, so it is not Personal.
+        (
+            format!("{MARK}\n/system-map.json\n!/system-map.json\n"),
+            "!/system-map.json\n",
+            false,
+            None,
         ),
     ] {
         let b = ready();
@@ -312,6 +333,14 @@ fn track_removes_only_the_marked_pair_and_reports_other_ignores() {
         let root = Path::new(&b.main);
         let path = root.join(git(root, &["rev-parse", "--git-path", "info/exclude"]));
         fs::write(&path, &before).unwrap();
+        let shown = studio_server::map::read_shown(root);
+        // Before, as after: another rule is named only when it, not a pair, is what Git reads.
+        assert_eq!(
+            (shown.personal, shown.ignored_by.is_some()),
+            (personal, !personal && ignored.is_some()),
+            "{before}: {:?}",
+            shown.ignored_by
+        );
         b.drafts.track_map(&b.main).unwrap();
         assert_eq!(fs::read_to_string(path).unwrap(), after, "{before}");
         let shown = studio_server::map::read_shown(root);
@@ -326,7 +355,7 @@ fn track_removes_only_the_marked_pair_and_reports_other_ignores() {
                 shown.ignored_by
             );
         } else {
-            assert_eq!(shown.ignored_by, None);
+            assert_eq!(shown.ignored_by, None, "{before}");
         }
         assert_eq!(
             studio_server::map_setup::git_state(&b.main)
