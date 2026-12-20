@@ -1408,7 +1408,7 @@ export const mapHeaderDot = (): Fixture =>
       if (!narrow) {
         if (!dot) return log("snap:fail falinks's header has no dot");
         const words = document.getElementById(dot.getAttribute("data-hint"))?.textContent;
-        if (words !== "A Core part you track has changed\\nA PR brief is waiting" || dot.getAttribute("aria-label") !== words || dot.hasAttribute("title")) log("snap:fail the dot's hint says " + JSON.stringify(words));
+        if (words !== "A test that backs a law failed on main\\nA PR brief is waiting" || dot.getAttribute("aria-label") !== words || dot.hasAttribute("title")) log("snap:fail the dot's hint says " + JSON.stringify(words));
         if (dot.textContent !== "") log("snap:fail the dot carries text, a count?");
         if (document.querySelector('#groups .project-head[data-project="/w/plotkeeper"] .project-dot')) log("snap:fail an unmarked project has a dot");
       }
@@ -1422,7 +1422,8 @@ export const mapHeaderDot = (): Fixture =>
       checkColours("after the switch");
       checkHit("after the switch");
       log("base ok");`, {
-    map_marks: [{ project: "/w/falinks", why: ["fog", "brief"] }],
+    // falinks is misted too, and mist never lights the dot (#1376): the server sends only a broken law and a waiting brief.
+    map_marks: [{ project: "/w/falinks", why: ["broken", "brief"] }],
     map_state: { __by: "project", values: { "/w/plotkeeper": mapState(), "/w/falinks": mapState({ project: "/w/falinks", fog: { understanding: "thick" } }) } },
   });
 /** A fresh install: no project, so the map's place holds one calm line and the install docs, and nothing covers the page. */
@@ -2881,7 +2882,7 @@ const dots = (check: string, extra: Fixture = {}): Fixture =>
         let n = 0;
         window.fetch = async (url, init) => (String(url).endsWith("/map_marks") ? { ok: true, status: 200, json: async () => await fn(n++) } : sent(url, init));
       };
-      const falinks = [{ project: "/w/falinks", why: ["fog"] }];
+      const falinks = [{ project: "/w/falinks", why: ["brief"] }];
       ${check}
       log("base ok");`, extra);
 export const mapDotsRetry = (): Fixture =>

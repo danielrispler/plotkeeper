@@ -63,11 +63,11 @@ export function startList(given: ListDeps) {
   });
 }
 
-// The project header's quiet dot (#386): Home's mark (#344), unchanged in meaning, drawn as the map's mist. Its hover names which of the three
+// The project header's quiet dot (#386): a broken law or a waiting PR brief, never mist (#1376), drawn as the map's mist. Its hover names which
 // lit it. The marks are read when the saved list changes and when the window gains focus, never on a timer.
 const marks = new Map<string, MarkWhy[]>();
 let marksStale = true;
-const whyText: Record<MarkWhy, string> = { fog: "A Core part you track has changed", broken: "A test that backs a law failed on main", brief: "A PR brief is waiting" };
+const whyText: Record<MarkWhy, string> = { broken: "A test that backs a law failed on main", brief: "A PR brief is waiting" };
 const dotTitle = (why: MarkWhy[]): string => why.map((reason) => whyText[reason]).join("\n");
 export const staleDots = () => {
   marksStale = true;

@@ -92,6 +92,8 @@ pub struct MapState {
     pub fog: BTreeMap<String, crate::fog::Strength>,
     /// What each misted part (a part in `fog`) has not been caught up on, placed as its mist is (`fog::unread`, #1372).
     pub unread: BTreeMap<String, crate::fog::Unread>,
+    /// The misted part to read first, with why (`fog::next`, #1376); none while nothing is misted.
+    pub next: Option<crate::fog::NextToRead>,
     /// CI on the default branch, as last read through `gh` (`ci_laws.rs`); none until a read has finished.
     pub ci: Option<crate::ci_laws::Ci>,
     /// The PRs ready for review (open, not a draft), as last asked (`prs.rs`); the "Ready for review" tray lists them.
@@ -454,6 +456,7 @@ fn read_from(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapS
         user: UserState::default(),
         fog: BTreeMap::new(),
         unread: BTreeMap::new(),
+        next: None,
         ci: None,
         ready: Vec::new(),
         ratify: Vec::new(),
@@ -804,8 +807,7 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     // Fog, staleness and catch-ups measure the default branch's own map, never pending edits (ADR 0005).
     let measured = state.measured().map(str::to_string);
     if let Some(source) = &measured {
-        state.fog = crate::fog::effective(&state.user, source);
-        state.unread = crate::fog::unread(&state.user, source);
+        measure_fog(&mut state, &file, &project, source);
         let born = crate::staleness::births(&app.births, repo, state.commit.as_deref(), source);
         let now = crate::ratify::now();
         state.stale = crate::staleness::bands(&state.user, source, &born, now);
@@ -827,6 +829,20 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     state.law_patches = app.laws.patches(&project, &costs);
     state.law_estimate = Some(costs.estimate(crate::runner::Kind::BackLaw, 1));
     Ok(state)
+}
+
+/// Fog on `source`, the map fog measures: each misted part, what it has not caught up on, and Next to read. The first map state whose
+/// fog is not empty sets the project's `fog.misted` flag, which nothing clears (#1376).
+fn measure_fog(state: &mut MapState, file: &Path, project: &str, source: &str) {
+    state.fog = crate::fog::effective(&state.user, source);
+    state.unread = crate::fog::unread(&state.user, source);
+    state.next = crate::fog::next(&state.unread, source);
+    if !state.fog.is_empty() && !state.user.fog.misted {
+        match update_user(file, project, |user| user.fog.misted = true) {
+            Ok(user) => state.user = user,
+            Err(e) => log::warn!("the misted flag of {project} was not saved: {e}"),
+        }
+    }
 }
 
 /// Mark as caught up: clears `part`'s fog. It records no staleness activity: dismissing is not learning (#1372).
@@ -945,7 +961,7 @@ pub fn pr_diff(args: PrDiffArgs) -> Result<crate::history::Commit, String> {
     )
 }
 
-/// Why a project header's quiet dot lights (#344, #386): fog on a Core part, a broken law, a PR brief waiting, in that order.
+/// Why a project header's quiet dot lights (#344, #386): a broken law, a PR brief waiting, in that order. Mist never lights it (#1376).
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Mark {
     pub project: String,
@@ -956,12 +972,11 @@ pub struct Mark {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MarkWhy {
-    Fog,
     Broken,
     Brief,
 }
 
-/// The projects among `projects` that show a fogged Core part, a broken law or a waiting PR brief, with which of the three, for the project
+/// The projects among `projects` that show a broken law or a waiting PR brief, with which of the two, for the project
 /// header's quiet dot and its hover. Reads local refs and the last CI read only: it asks neither `origin` nor GitHub. A gone folder has
 /// no map to read and gets no mark (#381).
 pub fn map_marks(
@@ -969,30 +984,18 @@ pub fn map_marks(
     cache: &crate::ci_laws::CiCache,
     prs: &crate::prs::Prs,
 ) -> Result<Vec<Mark>, String> {
-    let file = state_file()?;
     Ok(projects
         .into_iter()
         .filter_map(|project| {
-            let repo = Path::new(&project);
-            if !repo.is_dir() {
+            if !Path::new(&project).is_dir() {
                 return None;
             }
-            if let Err(e) = crate::fog::refresh(repo, &file, &project, false) {
-                log::warn!("the fog of {project} was not refreshed: {e}");
-            }
-            let fog = read_map(repo).source.is_some_and(|source| {
-                crate::fog::core_fogged(&read_user(&file, &project), &source)
-            });
             let broken = cache.broken(&project);
             let brief = crate::pr_briefs::any_waiting(&project, &prs.ready(&project));
-            let why: Vec<MarkWhy> = [
-                (fog, MarkWhy::Fog),
-                (broken, MarkWhy::Broken),
-                (brief, MarkWhy::Brief),
-            ]
-            .into_iter()
-            .filter_map(|(lit, name)| lit.then_some(name))
-            .collect();
+            let why: Vec<MarkWhy> = [(broken, MarkWhy::Broken), (brief, MarkWhy::Brief)]
+                .into_iter()
+                .filter_map(|(lit, name)| lit.then_some(name))
+                .collect();
             (!why.is_empty()).then_some(Mark { project, why })
         })
         .collect())

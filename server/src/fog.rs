@@ -63,6 +63,10 @@ pub struct FogState {
     /// The first walk with merged review support has established its baseline.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reviews_started: bool,
+    /// A map state of this project has shown mist (after tier filtering); it never goes back (#1376). Once set, the live map draws
+    /// no weekly brackets.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub misted: bool,
     #[serde(default)]
     pub parts: BTreeMap<String, Vec<Entry>>,
     /// The file entries, by commit (#1372).
@@ -226,6 +230,42 @@ pub fn unread(user: &UserState, source: &str) -> BTreeMap<String, Unread> {
         .collect()
 }
 
+/// The misted part to read first, and why (#1376): the map state sends it, so Start with and the plate never disagree.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NextToRead {
+    pub part: String,
+    pub why: String,
+}
+
+/// Next to read among the misted parts (`unread`, as `unread` places them on `source`): thick first, then the most unread changed
+/// lines, then the most distinct dependent parts, then the first part id, as This week's starting part counts and breaks ties. No
+/// tier: tiers already decide what can mist.
+pub fn next(unread: &BTreeMap<String, Unread>, source: &str) -> Option<NextToRead> {
+    let map = system_map::parse_lenient(source).ok()?;
+    let dependents: BTreeMap<&str, usize> = map.part_dependents().collect();
+    let (part, strength, _, dependents) = unread
+        .iter()
+        .map(|(part, unread)| {
+            // A misted part's strongest unread commit is the strength it shows: an Interface-only part mists only for a thick one.
+            let strength = unread.commits.iter().map(|c| c.strength).max();
+            let dependents = dependents.get(part.as_str()).copied().unwrap_or(0);
+            (part, strength, unread.lines, dependents)
+        })
+        .max_by_key(|&(part, strength, lines, dependents)| {
+            (strength, lines, dependents, std::cmp::Reverse(part))
+        })?;
+    let why = match (strength, dependents) {
+        (Some(Strength::Thick), _) => "a law, link or flow changed here".to_string(),
+        (_, 0) => "the most changed since you caught up".to_string(),
+        (_, 1) => "the most changed since you caught up, and 1 part depends on it".to_string(),
+        (_, n) => format!("the most changed since you caught up, and {n} parts depend on it"),
+    };
+    Some(NextToRead {
+        part: part.clone(),
+        why,
+    })
+}
+
 /// How strongly each part of `source` shows fog under Daniel's effective tiers: black box never, interface only for thick.
 /// A part that is no longer in the map shows nothing.
 pub fn effective(user: &UserState, source: &str) -> BTreeMap<String, Strength> {
@@ -260,7 +300,9 @@ pub fn effective(user: &UserState, source: &str) -> BTreeMap<String, Strength> {
     shown
 }
 
-/// Whether a part whose effective tier is Core shows fog: the project header's quiet dot.
+/// Whether a part whose effective tier is Core shows fog. The header's dot no longer reads it (#1376).
+// shortcut: kept for `part_catch_ups/tests.rs` while #1373 edits that file; replace there with `!effective(..).is_empty()`, then delete.
+#[cfg(test)]
 pub fn core_fogged(user: &UserState, source: &str) -> bool {
     let shown = effective(user, source);
     let Ok(map) = serde_json::from_str::<Value>(source) else {

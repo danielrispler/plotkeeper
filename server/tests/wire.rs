@@ -11,7 +11,9 @@ use std::collections::BTreeMap;
 use studio_server::{
     back_a_law::{LawPatch, PatchState, Proof},
     ci_laws::{self, Ci},
-    fog::{ChapterRead, Entry, FileEntry, FogState, PrRead, Strength, Unread, UnreadCommit},
+    fog::{
+        ChapterRead, Entry, FileEntry, FogState, NextToRead, PrRead, Strength, Unread, UnreadCommit,
+    },
     map::{Layout, MapState, Mark, MarkWhy, PendingPr, ReadFrom, Status, UserState, View},
     map_edits::PendingEdits,
     micro_worlds::{Phase, View as WorldView, WorldsState},
@@ -113,6 +115,7 @@ fn user() -> UserState {
         tiers: BTreeMap::from([("core".into(), "core".into())]),
         fog: FogState {
             reviews_started: true,
+            misted: true,
             first: Some(COMMIT.into()),
             processed: Some(COMMIT.into()),
             parts: BTreeMap::from([(
@@ -279,6 +282,22 @@ fn unread() -> BTreeMap<String, Unread> {
     ])
 }
 
+/// A loaded map with two misted parts, what they have not caught up on, and Next to read (#1376).
+fn misted() -> MapState {
+    MapState {
+        fog: BTreeMap::from([
+            ("server".into(), Strength::Thick),
+            ("core".into(), Strength::Thin),
+        ]),
+        unread: unread(),
+        next: Some(NextToRead {
+            part: "server".into(),
+            why: "a law, link or flow changed here".into(),
+        }),
+        ..empty(Status::Loaded)
+    }
+}
+
 /// The map left empty: no default branch, so nothing else is known.
 fn empty(status: Status) -> MapState {
     MapState {
@@ -297,6 +316,7 @@ fn empty(status: Status) -> MapState {
         user: UserState::default(),
         fog: BTreeMap::new(),
         unread: BTreeMap::new(),
+        next: None,
         ci: None,
         ready: Vec::new(),
         ratify: Vec::new(),
@@ -537,11 +557,6 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
                 commit: Some(COMMIT.into()),
                 note: Some("origin/HEAD is not set, so this is the local main".into()),
                 user: user(),
-                fog: BTreeMap::from([
-                    ("server".into(), Strength::Thick),
-                    ("core".into(), Strength::Thin),
-                ]),
-                unread: unread(),
                 ci: Some(ci),
                 ready: ready(),
                 ratify: vec![Pending {
@@ -566,7 +581,7 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
                 micro_worlds: worlds(),
                 law_patches: law_patches(),
                 law_estimate: Some(figure("$0.32–$0.39 API price", false)),
-                ..empty(Status::Loaded)
+                ..misted()
             }),
         ));
     }
@@ -608,7 +623,7 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
         "ProjectMark",
         json(Mark {
             project: "/repo".into(),
-            why: vec![MarkWhy::Fog, MarkWhy::Broken, MarkWhy::Brief],
+            why: vec![MarkWhy::Broken, MarkWhy::Brief],
         }),
     ));
     write(
