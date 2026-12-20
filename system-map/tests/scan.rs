@@ -305,6 +305,37 @@ fn reference_copies_are_listed_ticked_only_when_sure_and_only_a_ticked_one_is_ig
         parts: vec![],
         not_parts: vec![],
     });
+    // #1356: a root manifest and all the code under src/, which no code outside it is left to name.
+    let all_in_src = [
+        ("package.json", "{\"name\": \"calc\"}\n"),
+        ("src/cli.js", "const { parse } = require('./parser');\n"),
+        ("src/lexer.js", "module.exports = { lex() {} };\n"),
+        (
+            "src/parser.js",
+            "const { lex } = require('./lexer');\nmodule.exports = { parse() {} };\n",
+        ),
+    ];
+    cases.push(Case {
+        name: "all the code under src/ beside a root package.json",
+        files: all_in_src
+            .iter()
+            .map(|(f, t)| (f.to_string(), t.to_string()))
+            .collect(),
+        candidates: vec![],
+        ignored: vec![],
+        parts: vec![],
+        not_parts: vec![],
+    });
+    let mut almost_all = own(files(&[code("src", 9), code("scripts", 1)]));
+    almost_all.push(("package.json".into(), "{}".into()));
+    cases.push(Case {
+        name: "holds over four fifths of the code",
+        files: almost_all,
+        candidates: vec![],
+        ignored: vec![],
+        parts: vec![],
+        not_parts: vec![],
+    });
     cases.push(Case {
         name: "no manifest anywhere lists no folder",
         files: own(files(&[code("a", 4), code("b", 4)])),
