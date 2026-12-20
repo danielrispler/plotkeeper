@@ -1223,7 +1223,7 @@ export interface Commands {
   map_draft_retry_save: { args: Project; reply: MapDraft };
   map_track: { args: Project; reply: void };
   map_start_over: { args: Project & { source: string }; reply: void };
-  map_restore: { args: Project; reply: void };
+  map_restore: { args: Project; reply: { state: "saved"; exclude_failed: boolean } };
   map_setup_agents: { args: Project; reply: MapSetup };
   map_setup: { args: Project; reply: MapSetup };
   map_git: { args: Project; reply: MapGit };

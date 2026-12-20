@@ -601,6 +601,8 @@ impl MapDrafts {
 
     /// Whether `main` has a Map draft or an Update map run.
     fn has_draft(&self, main: &str) -> bool {
+        // Reading drops a saved draft that was left behind.
+        self.read(main);
         self.file(main).exists() || self.update_file(main).exists()
     }
 
@@ -646,7 +648,7 @@ impl MapDrafts {
         Ok(())
     }
 
-    pub fn restore_map(&self, project: &str) -> Result<(), String> {
+    pub fn restore_map(&self, project: &str) -> Result<Save, String> {
         let main = studio_workbench::main_checkout(Path::new(project))?;
         let root = Path::new(&main);
         let _draft = self.lock();
@@ -662,13 +664,14 @@ impl MapDrafts {
             crate::personal_map::read_backup(&file)?.ok_or("There is no backup to restore")?;
         crate::map::readable(&copy.map)?;
         let path = root.join(system_map::MAP_FILE);
-        let result = write_checkout(&path, &copy.map, None, self.checkout.as_ref(), || {
-            crate::personal_map::exclude(root)
+        let ((), exclude_failed) = crate::personal_map::write_personal(root, |_| {
+            match write_checkout(&path, &copy.map, None, self.checkout.as_ref(), || Ok(()))? {
+                Accepted::Written { .. } => Ok(()),
+                _ => Err(HAS_MAP.into()),
+            }
         })?;
-        if !matches!(result, Accepted::Written { .. }) {
-            return Err(HAS_MAP.into());
-        }
-        crate::personal_map::backup(&file, &copy.map)
+        crate::personal_map::backup(&file, &copy.map)?;
+        Ok(Save::Saved { exclude_failed })
     }
 
     pub fn track_map(&self, project: &str) -> Result<(), String> {
@@ -695,6 +698,15 @@ impl MapDrafts {
             .ok()?;
         match serde_json::from_slice::<Draft>(&text) {
             Ok(draft) if draft.project != main => None,
+            // A save that landed but could not delete its draft: no build is in progress.
+            Ok(draft)
+                if draft.update.is_none() && matches!(draft.save, Some(Save::Saved { .. })) =>
+            {
+                if let Err(e) = fs::remove_file(self.file(main)) {
+                    log::warn!("first map: the saved draft of {main} was not deleted: {e}");
+                }
+                None
+            }
             Ok(mut draft) => {
                 // A Map draft saved before the zone run's answer was checked (#908) can hold a done group with a zone
                 // unwritten: it reads as the writer failed, as the check now fails it, so Retry writes the zone.
@@ -1879,23 +1891,24 @@ impl MapDrafts {
                 return Err(appeared.into());
             }
             let map = accepted_map(root, &view.map, &[], false)?;
-            let exclude_failed = crate::personal_map::exclude(root)
-                .map_err(|why| log::warn!("first map: {why}"))
-                .is_err();
-            let result = write_checkout(path, &map, None, self.checkout.as_ref(), || {
-                // Record the synced bytes before the rename. On restart a matching checkout
-                // can finish verification without overwriting a file that appeared meanwhile.
-                draft.published = Some((map.clone(), exclude_failed));
-                self.write(draft)
-            });
-            if !matches!(result, Ok(Accepted::Written { .. })) {
-                draft.published = None;
-                return Err(if path.exists() || path.is_symlink() {
-                    appeared.into()
-                } else {
-                    result.err().unwrap_or_else(|| appeared.into())
-                });
-            }
+            let ((), exclude_failed) =
+                crate::personal_map::write_personal(root, |exclude_failed| {
+                    let result = write_checkout(path, &map, None, self.checkout.as_ref(), || {
+                        // Record the synced bytes before the rename. On restart a matching checkout
+                        // can finish verification without overwriting a file that appeared meanwhile.
+                        draft.published = Some((map.clone(), exclude_failed));
+                        self.write(draft)
+                    });
+                    if matches!(result, Ok(Accepted::Written { .. })) {
+                        return Ok(());
+                    }
+                    draft.published = None;
+                    Err(if path.exists() || path.is_symlink() {
+                        appeared.to_owned()
+                    } else {
+                        result.err().unwrap_or_else(|| appeared.into())
+                    })
+                })?;
             (map, exclude_failed)
         };
         if self

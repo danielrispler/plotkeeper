@@ -3,12 +3,15 @@ mod isolated_home;
 use serde_json::json;
 use std::{
     fmt::Write as _,
-    fs,
+    fs, io,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use studio_server::{
-    map_draft::{Config, MapDrafts, Save},
+    map_draft::{CheckoutIo, Config, MapDrafts, Save},
     runner::{self, Runner},
 };
 use studio_test_support::git;
@@ -54,10 +57,54 @@ fn ready() -> Ready {
     }
 }
 
+/// A checkout that fails `0`'s step once. `2` is the draft's file, which "cleanup" holds so it can be neither deleted nor rewritten.
+struct Fault(&'static str, AtomicBool, PathBuf);
+
+impl Fault {
+    fn new(op: &'static str, draft: &Path) -> Box<Fault> {
+        Box::new(Fault(op, AtomicBool::new(false), draft.to_path_buf()))
+    }
+
+    fn fails(&self, op: &str) -> bool {
+        self.0 == op && !self.1.swap(true, Ordering::SeqCst)
+    }
+}
+
+impl CheckoutIo for Fault {
+    fn write(&self, file: &mut fs::File, bytes: &[u8]) -> io::Result<()> {
+        if self.fails("write") {
+            return Err(io::Error::other("disk full"));
+        }
+        io::Write::write_all(file, bytes)
+    }
+    fn sync(&self, file: &fs::File) -> io::Result<()> {
+        if self.fails("sync") {
+            return Err(io::Error::other("sync failed"));
+        }
+        file.sync_all()
+    }
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        if self.fails("read") {
+            return Ok(b"different".to_vec());
+        }
+        if self.fails("cleanup") {
+            // Neither unlink nor marking the draft saved can succeed at this path.
+            fs::rename(&self.2, self.2.with_extension("held"))?;
+            fs::create_dir(&self.2)?;
+        }
+        fs::read(path)
+    }
+}
+
+const ENTRY: &str =
+    "# plotkeeper: Personal map (Track with Git removes these two lines)\n/system-map.json\n";
+
+fn exclude_file(root: &Path) -> PathBuf {
+    root.join(git(root, &["rev-parse", "--git-path", "info/exclude"]))
+}
+
 #[test]
 fn restart_saves_ready_once_respecting_existing_ignores_and_reporting_exclude_failure() {
-    const ENTRY: &str =
-        "# plotkeeper: Personal map (Track with Git removes these two lines)\n/system-map.json\n";
     for (case, before, after) in [
         ("new", "mine", format!("mine\n{ENTRY}")),
         ("ignored", "*.json\n", "*.json\n".into()),
@@ -103,43 +150,7 @@ fn restart_saves_ready_once_respecting_existing_ignores_and_reporting_exclude_fa
 
 #[test]
 fn failed_write_sync_read_back_or_backup_keeps_the_build_until_retry() {
-    use std::{
-        io,
-        sync::atomic::{AtomicBool, Ordering},
-    };
-    use studio_server::map_draft::CheckoutIo;
-    struct Fault(&'static str, AtomicBool, PathBuf);
-    impl Fault {
-        fn fails(&self, op: &str) -> bool {
-            self.0 == op && !self.1.swap(true, Ordering::SeqCst)
-        }
-    }
-    impl CheckoutIo for Fault {
-        fn write(&self, file: &mut fs::File, bytes: &[u8]) -> io::Result<()> {
-            if self.fails("write") {
-                return Err(io::Error::other("disk full"));
-            }
-            io::Write::write_all(file, bytes)
-        }
-        fn sync(&self, file: &fs::File) -> io::Result<()> {
-            if self.fails("sync") {
-                return Err(io::Error::other("sync failed"));
-            }
-            file.sync_all()
-        }
-        fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-            if self.fails("read") {
-                return Ok(b"different".to_vec());
-            }
-            if self.fails("cleanup") {
-                // Neither unlink nor marking the draft saved can succeed at this path.
-                fs::rename(&self.2, self.2.with_extension("held"))?;
-                fs::create_dir(&self.2)?;
-            }
-            fs::read(path)
-        }
-    }
-    for case in ["write", "sync", "read", "backup", "cleanup"] {
+    for case in ["cleanup", "write", "sync", "read", "backup"] {
         let b = ready();
         let backup = b.file.with_extension("backup.json");
         if case == "backup" {
@@ -148,17 +159,36 @@ fn failed_write_sync_read_back_or_backup_keeps_the_build_until_retry() {
         let drafts = MapDrafts::with_checkout(
             Config::in_data(&b.data),
             &b.runner,
-            Box::new(Fault(case, AtomicBool::new(false), b.file.clone())),
+            Fault::new(case, &b.file),
         );
         drafts.pick_up();
+        let root = Path::new(&b.main);
         if case == "cleanup" {
             assert!(backup.is_file());
             assert!(matches!(
                 drafts.view(&b.main).map(|v| v.save),
                 Some(Some(Save::Saved { .. }))
             ));
+            // The draft left on disk marked saved, after a restart: no build in progress, and it goes when seen.
+            fs::remove_dir(&b.file).unwrap();
+            let mut left: serde_json::Value =
+                serde_json::from_slice(&fs::read(b.file.with_extension("held")).unwrap()).unwrap();
+            left["save"] = json!({"state": "saved", "exclude_failed": false});
+            fs::write(&b.file, left.to_string()).unwrap();
+            let restarted = MapDrafts::new(Config::in_data(&b.data), &b.runner);
+            let shown = studio_server::map::read_shown(root).source.unwrap();
+            restarted.start_over(&b.main, &shown).unwrap();
+            assert!(!b.file.exists());
             continue;
         }
+        // A write that did not land takes back the exclude pair it added.
+        assert_eq!(
+            fs::read_to_string(exclude_file(root))
+                .unwrap_or_default()
+                .contains(ENTRY),
+            matches!(case, "read" | "backup"),
+            "{case}"
+        );
         let view = drafts.view(&b.main).unwrap();
         assert!(
             matches!(view.save,Some(Save::Failed { ref why }) if !why.is_empty()),
@@ -181,6 +211,11 @@ fn failed_write_sync_read_back_or_backup_keeps_the_build_until_retry() {
                 exclude_failed: false
             }),
             "{case}"
+        );
+        assert!(
+            fs::read_to_string(exclude_file(root))
+                .unwrap()
+                .contains(ENTRY)
         );
         assert_eq!(fs::read_to_string(path).unwrap(), saved.map);
         assert!(backup.exists());
@@ -283,30 +318,63 @@ fn track_removes_only_the_marked_pair_and_reports_other_ignores() {
 
 #[test]
 fn restore_offers_the_backup_only_without_a_map_and_never_overwrites() {
-    for case in ["missing", "appeared", "default"] {
+    for case in ["missing", "appeared", "default", "unwritten", "unexcluded"] {
         let b = ready();
         b.drafts.pick_up();
         let root = Path::new(&b.main);
+        let drafts = MapDrafts::with_checkout(
+            Config::in_data(&b.data),
+            &b.runner,
+            Fault::new(if case == "unwritten" { "write" } else { "" }, &b.file),
+        );
         let map = root.join("system-map.json");
         let original = fs::read(&map).unwrap();
         b.drafts.track_map(&b.main).unwrap();
         fs::remove_file(&map).unwrap();
         let shown = || serde_json::to_value(studio_server::map::read_shown(root)).unwrap();
         assert_eq!(shown()["backup"], "available");
-        if case != "missing" {
+        if case == "unexcluded" {
+            // An exclude entry that cannot be written does not refuse Restore, as it does not refuse the save.
+            fs::remove_file(exclude_file(root)).unwrap();
+            fs::create_dir(exclude_file(root)).unwrap();
+            assert_eq!(
+                drafts.restore_map(&b.main).unwrap(),
+                Save::Saved {
+                    exclude_failed: true
+                }
+            );
+            assert_eq!(fs::read(&map).unwrap(), original);
+            assert_eq!(shown()["personal"], false);
+        } else if case == "unwritten" {
+            assert!(drafts.restore_map(&b.main).is_err());
+            assert!(!map.exists());
+            // The pair this Restore added goes with the write that did not land.
+            assert!(
+                !fs::read_to_string(exclude_file(root))
+                    .unwrap()
+                    .contains(ENTRY)
+            );
+            assert_eq!(shown()["backup"], "available");
+            continue;
+        } else if case != "missing" {
             fs::write(&map, "mine").unwrap();
             if case == "default" {
                 git(root, &["add", "system-map.json"]);
                 git(root, &["commit", "-qm", "mine"]);
                 fs::remove_file(&map).unwrap();
             }
-            assert!(b.drafts.restore_map(&b.main).is_err());
+            assert!(drafts.restore_map(&b.main).is_err());
             assert_eq!(
                 fs::read(&map).ok(),
                 (case == "appeared").then(|| b"mine".to_vec())
             );
         } else {
-            b.drafts.restore_map(&b.main).unwrap();
+            assert_eq!(
+                drafts.restore_map(&b.main).unwrap(),
+                Save::Saved {
+                    exclude_failed: false
+                }
+            );
             assert_eq!(fs::read(&map).unwrap(), original);
             assert_eq!(shown()["personal"], true);
         }

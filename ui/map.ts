@@ -175,6 +175,8 @@ const scanState = (project: string): Scanned => ({
   starting: false, draft: "asking", draftNote: null, stopping: false, saving: false,
 });
 let excludeFailed = false;
+// The map a Restore wrote without its exclude entry, by project: the head says so, as after such a save.
+const restoredUnexcluded = new Map<string, string>();
 // The Map draft's answers, of which only the newest lands, so a slow read never draws over a later press's answer.
 const latestDraft = newest();
 
@@ -240,7 +242,7 @@ async function load(path: string, fetch: boolean): Promise<void> {
   if (!reply || path !== project || !mapShown()) return;
   const { state, build } = reply;
   if (writes !== layoutWrites.get(path)) return load(path, fetch);
-  excludeFailed = build?.save?.state === "saved" && state.source === build.map && build.save.exclude_failed;
+  excludeFailed = (build?.save?.state === "saved" && state.source === build.map && build.save.exclude_failed) || (!!state.source && restoredUnexcluded.get(path) === state.source);
   if (state.from === "checkout" && (scanned?.project === path || build?.save?.state === "failed" || build?.save?.state === "saving")) {
     const asked = scanned?.project === path ? scanned : scanState(path);
     asked.draft = build;
@@ -2001,8 +2003,14 @@ async function restoreMap() {
   if (!project || !loaded?.backup) return;
   const path = project;
   try {
-    await invoke("map_restore", { project: path });
-    if (path === project) await reloadMap();
+    const restored = await invoke("map_restore", { project: path });
+    if (path !== project) return;
+    await reloadMap();
+    if (restored.exclude_failed && path === project && loaded?.source) {
+      restoredUnexcluded.set(path, loaded.source);
+      drawn = "";
+      await reloadMap();
+    }
   } catch (why) {
     unsaved("map_restore", `Could not restore the map. ${messageOf(why)}`)(why);
   }

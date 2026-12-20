@@ -11,17 +11,40 @@ use studio_workbench::run::{self, RunError, run_until};
 const ENTRY: &str =
     "# plotkeeper: Personal map (Track with Git removes these two lines)\n/system-map.json\n";
 
-pub(crate) fn exclude(root: &Path) -> Result<(), String> {
+/// Whether this call added the pair: a write that then does not land takes it back with [`track`].
+pub(crate) fn exclude(root: &Path) -> Result<bool, String> {
     match run_until(
         run::git(root).args(["check-ignore", "-q", "--", system_map::MAP_FILE]),
         Duration::from_secs(10),
     ) {
-        Ok(_) => return Ok(()),
+        Ok(_) => return Ok(false),
         Err(RunError::Failed(out)) if out.status.code() == Some(1) => {}
         Err(e) => return Err(e.to_string()),
     }
     let path = exclude_path(root)?;
-    append(&path).map_err(|e| format!("{}: {e}", path.display()))
+    append(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(true)
+}
+
+/// Writes a Personal map with `write`, the exclude pair first. A failure to add the pair is logged and reported as `true`, never
+/// refusing the write. A pair this call added goes again when `write` fails.
+pub(crate) fn write_personal<T>(
+    root: &Path,
+    write: impl FnOnce(bool) -> Result<T, String>,
+) -> Result<(T, bool), String> {
+    let added = exclude(root).map_err(|why| log::warn!("first map: {why}"));
+    let exclude_failed = added.is_err();
+    match write(exclude_failed) {
+        Ok(done) => Ok((done, exclude_failed)),
+        Err(why) => {
+            if added == Ok(true)
+                && let Err(e) = track(root)
+            {
+                log::warn!("first map: the exclude pair was not taken back: {e}");
+            }
+            Err(why)
+        }
+    }
 }
 
 fn exclude_path(root: &Path) -> Result<PathBuf, String> {

@@ -2621,7 +2621,7 @@ export const mapPersonalHistory = (): Fixture =>
     ${draftHarness}
     const restore = button(document.querySelector(".map-scan-panel"), "Restore your map");
     if (!restore) return log("snap:fail no backup to restore");
-    answer("map_restore", null);
+    answer("map_restore", { state: "saved", exclude_failed: false });
     answer("map_state", ${JSON.stringify(savedCheckout)});
     restore.click();
     await wait(300);
