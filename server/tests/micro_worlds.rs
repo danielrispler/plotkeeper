@@ -62,7 +62,9 @@ fn writes(page: &str) -> String {
 #[cfg(unix)]
 const COSTS: &str = r#"echo '{"type":"result","subtype":"success","is_error":false,"result":"Built.","total_cost_usd":0.2}'"#;
 
-const GOOD: &str = "<!doctype html><title>World</title><p>the turn's journey</p>";
+// "“”" and "␣" hold bytes cp1252 leaves undefined (`0x9D`, `0x90`): Windows' default for Python's `read_text` fails on them (#1391).
+const GOOD: &str =
+    "<!doctype html><title>World</title><p>the turn's journey</p><p>a “quoted” ␣ space</p>";
 const BAD: &str = "<!doctype html><p>VERIFY-FAIL</p>";
 
 const MAP: &str = r#"{
@@ -332,7 +334,10 @@ fn a_page_passes_the_host_checks(sandbox: bool) {
     // The policy is the page's first element, before anything the run wrote.
     let csp = format!(r#"<meta http-equiv="Content-Security-Policy" content="{CSP}">"#);
     assert!(page.starts_with(&format!("<!doctype html>{csp}")), "{page}");
-    assert!(page.contains("the turn's journey"));
+    assert!(
+        page.contains("the turn's journey") && page.contains("a “quoted” ␣ space"),
+        "{page}"
+    );
     // The run read the project's files at the commit: they were in its working folder.
     let runs = bench.dir.path().join("runs");
     let work = fs::read_dir(&runs)
