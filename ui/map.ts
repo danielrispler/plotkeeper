@@ -897,7 +897,11 @@ function settleDraft(asked: Scanned, command: string, request: Promise<MapDraft 
   }
   latestDraft(request).then(
     (draft) => {
-      if (draft === undefined) return;
+      // A newer read answered first; Stop's and Retry's busy words still go now that their press is over.
+      if (draft === undefined) {
+        if (pressed) drawn();
+        return;
+      }
       asked.draft = draft;
       appearedNotice(draft);
       if ((draft?.save?.state === "saved" || draft?.save?.state === "appeared") && scanned === asked && mapShown()) {

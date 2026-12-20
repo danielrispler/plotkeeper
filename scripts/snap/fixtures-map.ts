@@ -2569,6 +2569,22 @@ export const mapDraftSaveFailed = (): Fixture =>
     if (!document.activeElement?.matches(".map-canvas:focus-visible")) return log("snap:fail Retry lost keyboard focus when the map went live");
     await land(${JSON.stringify(saveFailure)});
     if (!body.querySelector(".map-drafting")) return log("snap:fail checkout bytes from a failed save show as a live map");
+    // A write that failed leaves no file. A Retry that fails again: the read the server's notice brings answers first, so the Retry's own
+    // reply is stale. Retry comes back.
+    answer("map_state", ${JSON.stringify(mapState({ status: "none", source: null, from: null }))});
+    await land(${JSON.stringify(saveFailure)});
+    const prompt = window.fetch;
+    window.fetch = async (url, init) => {
+      const reply = prompt(url, init);
+      if (url === "/api/map_draft_retry_save") await wait(300);
+      return reply;
+    };
+    answer("map_draft_retry_save", ${JSON.stringify(saveFailure)});
+    button(body, "Retry").click();
+    await land(${JSON.stringify(saveFailure)});
+    await wait(300);
+    const again = button(body, "Retry");
+    if (!again || again.getAttribute("aria-disabled") === "true" || body.textContent.includes("Saving your map…")) return log("snap:fail Retry stays busy after a newer read");
     log("save failure ok");`, { map_state: savedCheckout, map_draft: saveFailure, realKeys: true, snapDone: "save failure ok" });
 
 /**
