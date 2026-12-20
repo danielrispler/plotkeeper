@@ -136,11 +136,12 @@ fn each_kind_gets_the_contract_its_tools_need_on_this_os() {
             command.check,
             studio_server::runner::SANDBOX_CHECK.map(String::from)
         );
+        // On Linux the shell kind's also makes apply-seccomp's nested namespace, which only a shell command needs (#1329).
         #[cfg(target_os = "linux")]
-        assert_eq!(
-            command.check,
-            studio_server::runner::BWRAP_CHECK.map(String::from)
-        );
+        {
+            assert_eq!(command.check, studio_server::runner::bwrap_check(kind));
+            assert_eq!(command.check[2].contains("unshare -r"), shell, "{kind:?}");
+        }
         #[cfg(windows)]
         assert!(command.check.is_empty(), "{:?}", command.check);
     }

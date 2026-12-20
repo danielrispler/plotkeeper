@@ -14,8 +14,8 @@ use std::{
     time::{Duration, Instant},
 };
 use studio_server::runner::{
-    BWRAP_CHECK, Config, End, Harness, HarnessCommand, Kind, Limits, Plan, Request, RunState,
-    Runner, SANDBOX_DOWN, allowed_tools, claude_command, private_tmp, sandbox_settings,
+    Config, End, Harness, HarnessCommand, Kind, Limits, Plan, Request, RunState, Runner,
+    SANDBOX_DOWN, allowed_tools, bwrap_check, claude_command, private_tmp, sandbox_settings,
 };
 use studio_test_support::LauncherGuard;
 
@@ -323,7 +323,7 @@ fn the_claude_command_holds_the_flags_the_tools_and_the_sandbox_block() {
     }
     // On Linux, bubblewrap's (#704).
     #[cfg(target_os = "linux")]
-    assert_eq!(command.check, BWRAP_CHECK.map(String::from));
+    assert_eq!(command.check, bwrap_check(Kind::BackLaw));
     let tmp = command.private_tmp.clone().expect("no private temp folder");
     assert_eq!(
         command.env.get("CLAUDE_CODE_TMPDIR").map(String::as_str),
@@ -528,39 +528,78 @@ fn a_run_whose_sandbox_cannot_start_fails_before_its_harness_runs() {
     settings(dir.path(), r#"{ "checks": { "/p/app": ["cargo test"] } }"#);
     let bin = dir.path().join("bin");
     let (runner, changes) = open(dir.path(), Arc::new(Bwrapped(bin.clone())));
-    for (bwrap, socat, unshare, said) in [
+    // The kind, the stand-ins, and the line the run is refused with, or none where it runs.
+    for (kind, bwrap, socat, unshare, said) in [
         (
+            Kind::BackLaw,
             None,
             true,
             Some(0),
-            "bubblewrap (bwrap) is not installed: install bubblewrap",
+            Some("bubblewrap (bwrap) is not installed: install bubblewrap"),
         ),
         (
+            Kind::BackLaw,
             Some(0),
             false,
             Some(0),
-            "socat is not installed: install socat",
+            Some("socat is not installed: install socat"),
         ),
         (
+            Kind::BackLaw,
             Some(0),
             true,
             None,
-            "unshare is not installed: install util-linux",
+            Some("unshare is not installed: install util-linux"),
         ),
-        (Some(1), true, Some(0), NO_NAMESPACE),
-        (Some(1), true, Some(0), NO_PROC),
-        (Some(0), true, Some(1), NO_NESTED),
+        (Kind::BackLaw, Some(1), true, Some(0), Some(NO_NAMESPACE)),
+        (Kind::BackLaw, Some(1), true, Some(0), Some(NO_PROC)),
+        (Kind::BackLaw, Some(0), true, Some(1), Some(NO_NESTED)),
+        // A file-tool kind runs no command, so apply-seccomp never runs for it: neither a missing `unshare` nor a refused
+        // nested namespace stops it (#1329), while a missing tool or a bubblewrap that cannot start still does.
+        (Kind::FirstMap, Some(0), true, None, None),
+        (Kind::FirstMap, Some(0), true, Some(1), None),
+        (
+            Kind::FirstMap,
+            Some(0),
+            false,
+            None,
+            Some("socat is not installed: install socat"),
+        ),
+        (Kind::FirstMap, Some(1), true, None, Some(NO_PROC)),
     ] {
-        stand_ins(&bin, bwrap.map(|exit| (said, exit)), socat, unshare);
-        let id = submit(&runner, PROJECT, "touch ran");
+        stand_ins(
+            &bin,
+            bwrap.map(|exit| (said.unwrap_or(""), exit)),
+            socat,
+            unshare,
+        );
+        let id = runner
+            .submit(Request {
+                kind,
+                ..request_in(&runner, "touch ran")
+            })
+            .unwrap();
         until(&runner, &changes, ended(&id));
         let outcome = runner.outcome(&id).unwrap();
-        assert_eq!(outcome.end, End::Failed, "{said}");
-        assert_eq!(outcome.result, format!("{SANDBOX_DOWN}: {said}"));
-        assert!(
-            !dir.path().join("runs").join(&id).join("work/ran").exists(),
-            "the harness ran: {said}"
-        );
+        let ran = dir.path().join("runs").join(&id).join("work/ran").exists();
+        match said {
+            Some(said) => {
+                assert_eq!(outcome.end, End::Failed, "{kind:?}: {said}");
+                assert_eq!(outcome.result, format!("{SANDBOX_DOWN}: {said}"));
+                assert!(!ran, "the harness ran: {kind:?}: {said}");
+            }
+            None => {
+                assert_eq!(outcome.end, End::Done, "{kind:?}: {}", outcome.result);
+                assert!(ran, "the harness did not run: {kind:?}");
+                // bubblewrap was asked for the plain start, and `unshare` never ran.
+                assert_eq!(
+                    fs::read_to_string(bin.join("bwrap.args")).unwrap().trim(),
+                    "--new-session --die-with-parent --unshare-net --ro-bind / / --dev /dev --unshare-pid \
+                     --unshare-user --cap-drop ALL --proc /proc -- /bin/sh -c true"
+                );
+                assert!(!bin.join("unshare.args").exists(), "{kind:?}");
+            }
+        }
     }
 
     // With all there and a sandbox that starts, the harness runs; bubblewrap was asked for Claude Code's shape, with
@@ -591,7 +630,7 @@ impl Harness for Bwrapped {
         let mut command = Script.command(plan)?;
         command.check = ["/usr/bin/env".into(), format!("PATH={}", self.0.display())]
             .into_iter()
-            .chain(BWRAP_CHECK.map(String::from))
+            .chain(bwrap_check(plan.kind))
             .collect();
         Ok(command)
     }
