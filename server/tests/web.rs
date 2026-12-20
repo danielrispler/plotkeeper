@@ -138,6 +138,48 @@ fn post(f: &Fixture, command: &str, body: &str) -> Reply {
     )
 }
 
+#[test]
+fn a_burst_of_page_requests_finishes_while_the_connections_stay_open() {
+    let f = fixture();
+    let port = f.web.port();
+    let request = format!(
+        "GET /app.js HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{}\r\n\r\n",
+        cookie(port)
+    );
+    // Open the connections together, as Chrome does when loading the page's modules.
+    // Closing even one early can free a worker and hide a stranded request.
+    const CLIENTS: usize = 12;
+    let start = std::sync::Barrier::new(CLIENTS);
+    let mut streams = std::thread::scope(|scope| {
+        let clients: Vec<_> = (0..CLIENTS)
+            .map(|_| {
+                scope.spawn(|| {
+                    start.wait();
+                    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+                    stream.write_all(request.as_bytes()).unwrap();
+                    BufReader::new(stream)
+                })
+            })
+            .collect();
+        clients
+            .into_iter()
+            .map(|client| client.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    for stream in &mut streams {
+        stream
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut status = String::new();
+        let result = stream.read_line(&mut status);
+        assert!(
+            status.starts_with("HTTP/1.1 200 "),
+            "module response: {status:?} ({result:?})"
+        );
+    }
+}
+
 /// Every path needs the cookie but the web app manifest and its icons, which Chrome fetches without credentials.
 #[test]
 fn a_request_without_the_cookie_is_refused() {
@@ -468,6 +510,84 @@ fn open_stream(port: u16) -> TcpStream {
     let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
     while !lines.next().unwrap().unwrap().starts_with(':') {}
     stream
+}
+
+#[test]
+fn stop_closes_the_page_and_stream_and_frees_the_port_while_a_command_waits() {
+    struct SlowWriter {
+        started: mpsc::Sender<()>,
+        release: Mutex<mpsc::Receiver<()>>,
+    }
+    impl CardWriter for SlowWriter {
+        fn ask(&self, _: &str, _: &[String], _: &str) -> Result<String, String> {
+            self.started.send(()).unwrap();
+            self.release.lock().unwrap().recv().ok();
+            Ok(r#"{"answer":"done"}"#.into())
+        }
+    }
+    let (started, waiting) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    let writer = SlowWriter {
+        started,
+        release: Mutex::new(resume),
+    };
+    let f = fixture_with(|_| LOG.into(), Arc::new(writer), Arc::new(NoEffects));
+    // Outside the other fixtures' port range, so they cannot take the port between stop and start.
+    f.web.stop();
+    let web = Web::start(f.app.clone(), ASSETS, TOKEN.into(), 48200).unwrap();
+    let port = web.port();
+    let sink = web.sink();
+    let mut connections = vec![open_stream(port)];
+    for _ in 0..2 {
+        let mut idle = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        idle.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        write!(
+            idle,
+            "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{}\r\n\r\n",
+            cookie(port)
+        )
+        .unwrap();
+        let mut status = String::new();
+        BufReader::new(&idle).read_line(&mut status).unwrap();
+        assert!(status.starts_with("HTTP/1.1 200 "));
+        connections.push(idle);
+    }
+    let call = |name: &str, args| {
+        studio_server::web::call_with(port, TOKEN, name, &args, Some(Duration::from_secs(5)))
+    };
+    call("page_focus", serde_json::json!({"focused":true})).unwrap();
+    assert!(sink.focused());
+    std::thread::scope(|scope| {
+        let command = scope.spawn(|| {
+            call(
+                "ask",
+                serde_json::json!({"session":FIRST,"item":"a","question":"why?"}),
+            )
+        });
+        waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (done, stopped) = mpsc::channel();
+        scope.spawn(move || {
+            web.stop();
+            done.send(()).ok();
+        });
+        let result = stopped.recv_timeout(Duration::from_secs(2));
+        drop(release);
+        assert!(result.is_ok(), "stop waited for the writer");
+        let next = Web::start(f.app.clone(), ASSETS, TOKEN.into(), port).unwrap();
+        assert_eq!(next.port(), port);
+        next.stop();
+        assert!(!sink.focused(), "the event stream is still live");
+        assert!(command.join().unwrap().is_err(), "command still served");
+        for mut stream in connections {
+            stream
+                .set_read_timeout(Some(Duration::from_secs(1)))
+                .unwrap();
+            match stream.read_to_end(&mut Vec::new()) {
+                Ok(_) => {}
+                Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::ConnectionReset),
+            }
+        }
+    });
 }
 
 #[test]
