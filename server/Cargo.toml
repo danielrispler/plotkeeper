@@ -19,7 +19,11 @@ jsonc-parser = { version = "0.34", features = ["cst"] }
 log = "0.4"
 libc = "0.2"
 tempfile = "3"
-tiny_http = "0.12"
+axum = { version = "0.8", default-features = false }
+http-body-util = { version = "0.1", features = ["channel"] }
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["service", "tokio"] }
+tokio = { version = "1", features = ["rt", "net", "sync", "time"] }
 ctrlc = { version = "3", features = ["termination"] }
 # The page's token, from the OS on every platform (#936).
 getrandom = "0.4"
@@ -49,6 +53,7 @@ windows-sys = { version = "0.61", features = ["Win32_Security", "Win32_Storage_F
 winresource = { version = "0.1", default-features = false }
 
 [dev-dependencies]
+tiny_http = "0.12"
 studio-test-support = { path = "../test-support" }
 
 [[bin]]
