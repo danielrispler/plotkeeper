@@ -7,7 +7,7 @@ import type { Fixture } from "./base.ts";
 import { railFixtures } from "./rail-fixtures.ts";
 import { list, withSaved } from "./fixtures-shared.ts";
 import { alerts, listEmpty, listUnread, listUnreadHealed, cutText, cutTextStill, hints, installHint, listClearLanded, listHeld, listHints, listNarrow, listSecondLines, logDone, logFixture, logos, noticeErrors, notRecording, paletteFocus, paletteOpen, portLine, projectChevron, projectMenuScript, projectsSaved, railJumpHerdr, recording, skipLink, snapFrames, snapRealKeys, storeMoved, streamAboutFailed, streamRefused, streamRestarted, streamRetrying, toastKeys, whatsNewToast, listEsc, listEscNarrow, longNameDialogs, longNameDialogsPhone, permissionCommand, renameCap, topBarNarrow, topBarPhone, topBarSmall, streamOpenedAfterTheRead, hookBlocked } from "./fixtures-page.ts";
-import { mapBadgeList, mapNowSubagents, mapBase, mapCheckout, mapDefaultNoBanner, mapNotGit, mapBriefPairLight, mapBriefSwitch, mapBroken, mapBusy, mapCalm, mapCamera, mapSignedDrag, mapSelection, mapArrange, mapResize, mapDotsOrder, mapDotsRetry, mapEmpty, mapFog, mapFogPlates, mapFresh, mapGlassMotion, mapGoneFocus, mapHeaderDot, mapMarkHints, mapScan, mapScanMerge, mapScanReload, mapScanReloadChanged, mapScanPlaced, mapScanCost, mapScanNoClaude, mapScanSwitch, mapScanZone, mapScanDissolved, mapScanDissolvedNone, mapDraftSteps, mapDraftReload, mapDrafting, mapDraftFlags, mapDraftReview, mapDraftRound, mapDraftZoneSteps, mapDraftZoneFailed, mapDraftCost, mapCommit, mapCommitChanges, mapNewFiles, mapNewFilesPlaced, mapUpdateEstimate, mapUpdateNoClaude, mapUpdateRewrites, mapUpdateLawFlag, mapWeekLive, mapWeekScan, mapPersonal, mapStopped, mapDraftSaveFailed, mapDraftAppeared, mapAppearedSwitch, mapScanBecomesUnreadable, mapSheetDrifted, mapSheetNotVerified, mapSheetDraftLaws, mapPartEdits, mapEditsBar, mapMenu, mapPersonalHistory, mapRestore, mapKeepCurrent, mapPendingClosed, mapPendingOpen, mapPendingSteps, mapPartKeys, mapPartRedraw, mapSheetFocus, mapProjectGone, mapProjectRemoved, mapRefresher, mapPurposeWhole, mapSheetLongName, mapCaughtUp, mapCatchUpOlder, mapUsage, mapQuiet, mapScrubbed, mapSmallGaps, mapSpotlight, mapStale, mapSwitchSavesViews, mapTalksTo, mapRuledOut, mapZones, mapZoneMarks, mapZoneOpen, mapPlanLight, mapZoneSheet, mapZoneSheetNarrow, mapDiffZones, mapUnread, mapHistoryUnread, mapBadgeSwitch, mapScanRunsRefused, mapUpdateRunsRefused } from "./fixtures-map.ts";
+import { mapBadgeList, mapNowSubagents, mapBase, mapCheckout, mapDefaultNoBanner, mapNotGit, mapBriefPairLight, mapBriefSwitch, mapBroken, mapBusy, mapCalm, mapCamera, mapFirstCamera, mapSemanticZoom, mapSignedDrag, mapSelection, mapArrange, mapResize, mapDotsOrder, mapDotsRetry, mapEmpty, mapFog, mapFogPlates, mapFresh, mapGlassMotion, mapGoneFocus, mapHeaderDot, mapMarkHints, mapScan, mapScanMerge, mapScanReload, mapScanReloadChanged, mapScanPlaced, mapScanCost, mapScanNoClaude, mapScanSwitch, mapScanZone, mapScanDissolved, mapScanDissolvedNone, mapDraftSteps, mapDraftReload, mapDrafting, mapDraftFlags, mapDraftReview, mapDraftRound, mapDraftZoneSteps, mapDraftZoneFailed, mapDraftCost, mapCommit, mapCommitChanges, mapNewFiles, mapNewFilesPlaced, mapUpdateEstimate, mapUpdateNoClaude, mapUpdateRewrites, mapUpdateLawFlag, mapWeekLive, mapWeekScan, mapPersonal, mapUnsaved, mapStopped, mapDraftSaveFailed, mapDraftAppeared, mapAppearedSwitch, mapScanBecomesUnreadable, mapSheetDrifted, mapSheetNotVerified, mapSheetDraftLaws, mapPartEdits, mapEditsBar, mapMenu, mapPersonalHistory, mapRestore, mapKeepCurrent, mapPendingClosed, mapPendingOpen, mapPendingSteps, mapPartKeys, mapPartRedraw, mapSheetFocus, mapProjectGone, mapProjectRemoved, mapRefresher, mapPurposeWhole, mapSheetLongName, mapCaughtUp, mapCatchUpOlder, mapUsage, mapQuiet, mapScrubbed, mapSmallGaps, mapSpotlight, mapStale, mapSwitchSavesViews, mapTalksTo, mapRuledOut, mapZones, mapZoneMarks, mapZoneOpen, mapPlanLight, mapZoneSheet, mapZoneSheetNarrow, mapDiffZones, mapUnread, mapHistoryUnread, mapBadgeSwitch, mapScanRunsRefused, mapUpdateRunsRefused } from "./fixtures-map.ts";
 import { readmeFixtures } from "./fixtures-readme.ts";
 import { readmeBriefFixtures } from "./fixtures-readme-brief.ts";
 import { launchFixtures } from "./fixtures-launch.ts";
@@ -294,6 +294,11 @@ export const fixtures = {
   mapProjectRemoved,
   mapCalm,
   mapCamera,
+  mapFirstCamera,
+  mapSemanticZoomBuild: () => mapSemanticZoom(true),
+  mapSemanticZoomBuildNarrow: () => mapSemanticZoom(true),
+  mapSemanticZoomLive: () => mapSemanticZoom(false),
+  mapSemanticZoomLiveNarrow: () => mapSemanticZoom(false),
   mapSignedDrag,
   mapSelectionMac: () => mapSelection("mac"),
   mapSelectionLinux: () => mapSelection("linux"),
@@ -408,6 +413,7 @@ export const fixtures = {
   mapScanBecomesUnreadable,
   mapPersonal,
   mapPersonalZone: () => mapPersonal(true),
+  mapUnsaved,
   mapStopped,
   mapDraftSaveFailed,
   mapDraftAppeared,
@@ -422,6 +428,7 @@ export const fixtures = {
   mapScanNoClaude,
   mapScanRunsRefused,
   mapScanCost,
+  mapScanCostNarrow: () => mapScanCost(true),
   mapScanSwitch,
   // Zones on the scan screen (spec #855): the open frame with Split's hints and Back to one part, and the line when an edit removes a zone,
   // with one part left or none.

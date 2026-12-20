@@ -633,6 +633,7 @@ fn a_projects_view_is_saved_beside_its_positions_and_read_back_after_a_restart()
     })
     .unwrap();
     let view = View {
+        mode: CameraMode::Yours,
         scale: 0.75,
         x: -120.5,
         y: 40.0,
@@ -647,6 +648,20 @@ fn a_projects_view_is_saved_beside_its_positions_and_read_back_after_a_restart()
         None,
         "another project has its own view"
     );
+    for (mode, expected) in [
+        (None, "yours"),
+        (Some("following"), "following"),
+        (Some("fitted"), "fitted"),
+        (Some("yours"), "yours"),
+    ] {
+        let mut saved = serde_json::json!({"scale": 0.75, "x": -120.5, "y": 40.0});
+        if let Some(mode) = mode {
+            saved["mode"] = mode.into();
+        }
+        save_view(&file, "/p", serde_json::from_value(saved).unwrap()).unwrap();
+        let restored = serde_json::to_value(read_user(&file, "/p").view.unwrap()).unwrap();
+        assert_eq!(restored["mode"], expected);
+    }
     let moved = View { scale: 2.0, ..view };
     save_view(&file, "/p", moved).unwrap();
     assert_eq!(read_user(&file, "/p").view, Some(moved));

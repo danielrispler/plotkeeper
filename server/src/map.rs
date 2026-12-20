@@ -257,9 +257,21 @@ pub fn map_save_inside(
     save_inside(&state_file()?, &project, inside)
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CameraMode {
+    Following,
+    Fitted,
+    // Older views were saved only after the user moved the camera.
+    #[default]
+    Yours,
+}
+
 /// The Map view's camera: a world point `p` shows at `p * scale + (x, y)` in the map area (`Camera` in `ui/types.ts`).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct View {
+    #[serde(default)]
+    pub mode: CameraMode,
     pub scale: f64,
     pub x: f64,
     pub y: f64,

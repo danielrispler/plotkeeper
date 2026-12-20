@@ -1,6 +1,6 @@
 {
   "name": "plotkeeper",
-  "version": "0.11.1",
+  "version": "0.11.2",
   "description": "Local control room for coding agents (Claude Code, Codex, Cursor, Antigravity CLI, OpenCode, GitHub Copilot, Qwen Code, Cline) on macOS, Linux and Windows (preview) that explains what your prompts changed on a live system map",
   "license": "MIT",
   "author": "Daniel Rispler",
@@ -47,10 +47,10 @@
     "launcher.js"
   ],
   "optionalDependencies": {
-    "plotkeeper-darwin": "0.11.1",
-    "plotkeeper-linux-x64": "0.11.1",
-    "plotkeeper-linux-arm64": "0.11.1",
-    "@danielrispler/plotkeeper-win32-x64": "0.11.1",
-    "@danielrispler/plotkeeper-win32-arm64": "0.11.1"
+    "plotkeeper-darwin": "0.11.2",
+    "plotkeeper-linux-x64": "0.11.2",
+    "plotkeeper-linux-arm64": "0.11.2",
+    "@danielrispler/plotkeeper-win32-x64": "0.11.2",
+    "@danielrispler/plotkeeper-win32-arm64": "0.11.2"
   }
 }

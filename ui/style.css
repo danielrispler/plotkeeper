@@ -1047,7 +1047,7 @@ body.resizing { -webkit-user-select: none; user-select: none; cursor: col-resize
 .panel-view.pr-panel { padding: 0 var(--sp-6) var(--sp-6); display: flex; flex-direction: column; }
 .pr-head { padding: var(--sp-4) 0 var(--sp-4); padding-right: calc(var(--sp-7) * 2 + var(--sp-5)); }
 .pr-panel .explain-toggle { position: absolute; top: calc(var(--sp-3) + var(--sp-2)); right: calc(var(--sp-5) + var(--control) + var(--sp-3)); z-index: var(--z-raise-2); }
-.pr-eyebrow { margin: 0; font-size: var(--size-xs); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); }
+.pr-eyebrow { margin: 0; font-size: var(--size-small); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); }
 .pr-title { margin: var(--sp-2) 0 var(--sp-2); font-size: var(--size-large); font-weight: 650; text-wrap: balance; }
 .pr-meta { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); font-size: var(--size-small); color: var(--faint); overflow-wrap: anywhere; }
 .pr-section { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-5) 0 var(--sp-3); border-top: var(--hair) solid var(--line); }
@@ -1151,7 +1151,7 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 /* The map area is a camera (#383): it never scrolls; the world inside it pans and zooms, and the dot grid moves with it. */
 /* Panels, overlays and dialogs keep a wheel at their ends to themselves, as the map does (#462). */
 .list, .list .full, #palette, .ask, .panel-body, .map-pre-flight, .map-patch-review { overscroll-behavior: contain; }
-.map-canvas { position: absolute; inset: 0; overflow: hidden; cursor: grab; touch-action: none; overscroll-behavior: contain;
+.map-canvas { position: absolute; inset: 0; overflow: clip; cursor: grab; touch-action: none; overscroll-behavior: contain;
               background-image: radial-gradient(var(--map-dot) var(--hair), transparent var(--hair));
               background-size: calc(var(--map-grid) * var(--cam-scale, 1)) calc(var(--map-grid) * var(--cam-scale, 1)); background-position: var(--cam-x, 0) var(--cam-y, 0); }
 .layout-selection-ring { position: absolute; inset: calc(-1 * var(--sp-2)); border: var(--mark) dashed var(--map-selection);
@@ -1184,6 +1184,54 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 .runs-paused { display: flex; align-items: baseline; gap: var(--sp-3); margin: 0; padding: 0 var(--sp-3); color: var(--muted); }
 .map-links { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
 .map-links .link { stroke: var(--link); stroke-width: var(--link-width); }
+/* Secondary text uses its world size only while it meets the rendered text floor. */
+.map-world:not([data-zoom-band="detail"]) :is(.plate-count, .plate-state, .plate-unverified, .plate-tag, .plan-badges, .moment-agent),
+.map-world:not([data-zoom-band="detail"]) :is(.zone-head, .plate.draft.writing, .map-scan:not(.map-drafting) .plate.draft) .plate-caption {
+  display: none;
+}
+
+.map-world[data-zoom-band="captions"] { --now-size: 1.167; }
+.map-world[data-zoom-band="overview-near"] { --now-size: 1.539; }
+.map-world[data-zoom-band="overview-middle"] { --now-size: 2; }
+.map-world[data-zoom-band="overview-far"] {
+  --now-size: 2.5;
+  --now-scale: max(1, calc(0.4 / var(--cam-scale, 1)));
+  --now-effect-size: calc(var(--now-size) * var(--now-scale));
+}
+.map-world[data-zoom-band^="overview"] {
+  & :is(.plate-caption, .law-mark, .link-mark, .link-ring, .spot-chip) { display: none; }
+  & .plate.resized .plate-caption { display: -webkit-box; visibility: hidden; }
+  & :is(.plate, .zone-head) .plate-name, & :is(.actor, .zone-toggle) {
+    font-size: calc(var(--map-text-floor) * var(--now-size));
+  }
+  & .zone-head .plate-name { flex: 0 1 auto; }
+}
+/* The attention dot remains when the draft's state words become too small. */
+.map-world :is(.plate.draft, .zone-head):is(.writer-failed, .reviewer-failed, .flagged) .plate-open::after {
+  content: "";
+  position: absolute;
+  inset: var(--sp-2) var(--sp-5) auto auto;
+  inline-size: calc(var(--dot) * var(--now-size, 1));
+  block-size: calc(var(--dot) * var(--now-size, 1));
+  border-radius: 50%;
+  background: var(--failed);
+  scale: var(--now-scale, 1);
+  transform-origin: right top;
+}
+.map-world :is(.plate.draft, .zone-head).flagged .plate-open::after { background: var(--needs-you); }
+.map-world .plate.draft:is(.writer-failed, .reviewer-failed, .flagged) .plate-state {
+  right: calc(var(--sp-5) + var(--dot) + var(--sp-2));
+}
+/* Explicit Fit can go below the manual zoom floor. Only the compositor scale
+   changes there, so each band still uses one text layout. */
+.map-world[data-zoom-band="overview-far"] :is(.plate-name, .actor, .session-badge, .zone-toggle) {
+  scale: var(--now-scale);
+  transform-origin: left center;
+}
+.map-world[data-zoom-band="overview-far"] .session-badge { transform-origin: right bottom; }
+.map-world[data-zoom-band="captions"] :is(.actor, .spot-chip) { font-size: var(--size); }
+.map-world:not([data-zoom-band="detail"]) .actor { letter-spacing: normal; text-transform: none; }
+
 /* A plate pointed at or selected (spec #834): its own links drawn brighter over the lines at rest, which dim. */
 .map-links .link.dim { stroke: var(--link-dim); }
 /* A link a playing brief draws exactly between its parts (spec #834) is drawn as a focus line. */
@@ -1215,7 +1263,7 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 .plate.zone:is(.turn-lit, .plan-lit, .moment-lit, .moment-now) { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--zone-stack), var(--shadow); }
 .plate.zone.broken:is(.turn-lit, .plan-lit, .moment-lit, .moment-now) { box-shadow: inset 0 0 0 var(--hair) var(--failed), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--zone-stack), var(--shadow); }
 .plate.zone.open { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), var(--zone-stack), var(--shadow); }
-.plate-count { font-size: var(--size-xs); line-height: 1.3; color: var(--faint); }
+.plate-count { font-size: var(--size-small); line-height: 1.3; color: var(--faint); }
 /* A zone's + and − (ticket #840): a small square of its own in the closed plate's or the open header's top right corner; a closed zone's
    marks sit left of it. */
 .btn.zone-toggle { position: absolute; top: var(--sp-4); right: var(--sp-4); width: var(--zone-toggle); height: var(--zone-toggle); padding: 0;
@@ -1249,7 +1297,7 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 .law-mark.check { background: var(--law-check); }
 .law-mark.trust { box-shadow: inset 0 0 0 var(--hair) var(--law-trust); }
 .actor { position: absolute; transform: translate(-50%, -50%); width: var(--actor-w); height: var(--actor-h); display: grid; place-items: center;
-         font-size: var(--size-xs); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); cursor: grab; touch-action: none; user-select: none; }
+         font-size: var(--size-small); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); cursor: grab; touch-action: none; user-select: none; }
 .map-empty { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; gap: var(--sp-4); text-align: center; }
 .map-empty-title { margin: 0; font-size: var(--size-large); font-weight: 600; }
 .map-empty .empty { max-width: var(--dialog); }
@@ -1259,12 +1307,9 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-draft-row { display: flex; align-items: start; gap: var(--sp-2); }
 .map-draft { max-width: var(--dialog); margin: 0; padding: var(--sp-5) var(--sp-5); text-align: start; white-space: pre-wrap; font: var(--size-small)/1.6 var(--mono);
              color: var(--muted); background: var(--chrome); border-radius: var(--radius-pane); }
-/* The scan screen (#760): the grey plates on the dot grid, and the scan's panel beside them on the right; stacked below 1007 px (`narrow`, main.ts). Large maps scroll at reading size. */
-.map-scan { position: absolute; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr) var(--rail); }
-.map-scan-canvas .map-world { width: 0; height: 0; }
-.map-scan-canvas .plate { touch-action: auto; }
-.map-scan-canvas { position: relative; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain;
-                   background-image: radial-gradient(var(--map-dot) var(--hair), transparent var(--hair)); background-size: var(--map-grid) var(--map-grid); }
+/* The canvas fills the stage. Neither the scan bar nor the build panel takes a column. */
+.map-scan { position: absolute; inset: 0; container-type: inline-size; }
+.map-drafting-panel { position: absolute; inset: var(--inset) var(--inset) var(--inset) auto; width: min(var(--rail), calc(100% - 2 * var(--inset))); }
 /* Its gutter is kept whether or not it scrolls, so rows never rewrap when a landing makes it start to. */
 .map-scan-panel { display: flex; flex-direction: column; gap: var(--sp-4); min-height: 0; padding: var(--sp-6) var(--map-gutter) var(--sp-6) var(--sp-4); overflow-y: auto; overscroll-behavior: contain;
                   scrollbar-gutter: stable; }
@@ -1298,16 +1343,26 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-scan-note { margin: 0; font-size: var(--size-small); color: var(--muted); }
 .map-scan-label { font-size: var(--size-small); color: var(--muted); }
 .map-scan-pick, .map-scan-placed-pick { min-width: 0; font-size: var(--size-small); }
-/* The card above the plates (#753): centred, in its own row, so it covers no plate; its button the one strong thing on the screen. */
-.map-scan.scan-card { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-.map-scan.scan-card .map-scan-canvas { grid-row: 2; }
-.map-scan-card { grid-row: 1; justify-self: center; margin-block-start: var(--sp-6); width: min(26rem, calc(100% - 2 * var(--sp-5)));
-  align-items: center; gap: var(--sp-3); padding: var(--sp-6); overflow: visible; text-align: center; border-radius: var(--radius);
-  background: var(--surface); border: var(--hair) solid var(--line); box-shadow: var(--shadow); }
-.map-scan-card .map-empty-title { text-wrap: balance; }
+/* Keep the normal scan on one line. Longer notices and recovery actions can
+   wrap. The first fit measures the bar, including its inset, before paint. */
+.map-scan-card { position: absolute; inset: var(--sp-4) 0 auto; margin-inline: auto; width: fit-content;
+  max-width: calc(100% - 2 * var(--sp-4)); flex-flow: row wrap; align-items: center; justify-content: center;
+  gap: var(--sp-2) var(--sp-5); padding: var(--sp-3) var(--sp-5); overflow: visible; scrollbar-gutter: auto; }
+.map-scan-card .map-empty-title { font-size: var(--size); }
+.map-scan-card .empty { padding: 0; font-size: var(--size); color: var(--fg); }
+.map-scan-card .map-scan-draft { flex-flow: row wrap; justify-content: center; gap: var(--sp-4); }
+.map-scan-card .map-scan-links { align-items: center; }
+@container (width < 86em) {
+  .map-scan-card .map-empty-title { display: none; }
+  .map-scan-card .map-scan-time:not(.map-scan-cost) { display: none; }
+}
+@container (width < 60em) {
+  .map-scan-card { gap: var(--sp-2) var(--sp-3); padding-inline: var(--sp-3); }
+  .map-scan-card .map-scan-draft .btn { padding-inline: var(--sp-3); }
+}
 /* The zones the last edit removed: kept on the card while empty, as a live region, taking no room then. */
 .map-scan-dissolved { display: flex; flex-direction: column; gap: var(--sp-1); }
-.map-scan-dissolved:empty { margin-block-start: calc(-1 * var(--sp-3)); }
+.map-scan-dissolved:empty { position: absolute; }
 .map-scan-dissolved p { margin: 0; }
 .map-scan-links { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-2) var(--sp-4); }
 .map-scan-link { background: none; border: 0; color: var(--muted); font-size: var(--size-small); text-decoration: underline; }
@@ -1346,15 +1401,18 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 /* The Map draft (#763): the scan's plates fill in as groups land, their stage at the top right; the panel holds a card a part. */
 .map-drafting .plate.draft { padding-block-start: var(--sp-6); }
 .map-drafting .plate.draft:not(.writing) .plate-caption { font-family: inherit; font-size: var(--size); }
-.plate-unverified, .plate.draft .plate-state { position: absolute; top: var(--sp-2); right: var(--sp-5); font-size: var(--size-xs); color: var(--faint); }
+.plate-unverified, .plate.draft .plate-state { position: absolute; top: var(--sp-2); right: var(--sp-5); font-size: var(--size-small); color: var(--faint); }
 .plate.draft.flagged { box-shadow: inset 0 0 0 var(--link-width) var(--muted); }
 .plate.draft.flagged .plate-state, .plate.draft.writer-failed .plate-state, .plate.draft.reviewer-failed .plate-state { color: var(--fg); font-weight: 600; }
 /* A zone's frame header (spec #855) says its stage after its name, as a plate says its own; a flagged zone's frame is marked as a plate is. */
-.map-drafting .zone-head .plate-state { flex: none; font-size: var(--size-xs); color: var(--faint); }
+.map-drafting .zone-head .plate-state { flex: none; font-size: var(--size-small); color: var(--faint); }
 .map-drafting .zone-head:is(.flagged, .writer-failed, .reviewer-failed) .plate-state { color: var(--fg); font-weight: 600; }
 .map-drafting .zone-frame:has(.zone-head.flagged) { box-shadow: inset 0 0 0 var(--link-width) var(--muted); }
 /* The Map draft's panel wears the PR panel's head, sections and rows; one bar says how far the draft is, and the rows open their editors. */
-.map-drafting-panel .pr-head { padding-inline-end: 0; }
+.map-drafting-panel .pr-head { padding-inline-end: var(--sp-7); }
+.build-close { position: absolute; inset: var(--sp-4) var(--sp-4) auto auto; }
+#map-build.stalled :is(.build-time, .build-count, .build-short, progress) { display: none; }
+#map-build .build-attention { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* Counts can take two lines as soon as a group starts checking. */
 .map-drafting-progress { min-block-size: 2lh; }
 /* The step line, its own line under the progress: what runs now and for how long, or what Write waits for. */
@@ -1367,6 +1425,7 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-drafting-bar::-moz-progress-bar { background: var(--fg); border-radius: var(--radius-pane); }
 .map-drafting .map-drafting-bar { block-size: var(--sp-1); }
 @media (prefers-reduced-motion: no-preference) {
+  .map-drafting-panel { animation: glass-in var(--glass-in) var(--glass-ease); }
   .map-update .map-drafting-bar::-webkit-progress-value { transition: inline-size .5s linear; }
   .map-drafting .map-drafting-bar[value="0.0"] { opacity: .65; }
   .map-drafting .map-drafting-bar { transition: opacity .3s linear; }
@@ -1424,7 +1483,9 @@ textarea.map-drafting-in { field-sizing: content; height: auto; min-block-size: 
 .map-drafting-left { display: flex; flex-direction: column; gap: var(--sp-2); }
 .map-drafting-tiers { align-self: flex-start; display: flex; gap: var(--sp-1); padding: var(--sp-1); border-radius: var(--radius); background: var(--chrome); }
 .map-drafting-tiers .btn[aria-pressed="true"] { background: var(--selected); color: var(--fg); }
-/* Discard stays in reach at the panel's foot while the rows scroll; a field focused by Tab scrolls clear of it. */
+/* Stop stays in reach at the panel’s foot. A field focused by Tab scrolls clear of it. */
+/* A failure inserted above the editor must not scroll a focused field. */
+.map-drafting-panel:has(.map-drafting-in:focus) { overflow-anchor: none; }
 .map-drafting-panel { scroll-padding-block-end: calc(6 * var(--sp-7)); }
 .map-drafting-actions { position: sticky; bottom: calc(-1 * var(--sp-6)); display: flex; flex-wrap: wrap; gap: var(--sp-3); margin-block-start: auto; padding-block: var(--sp-4) var(--sp-6);
                         border-block-start: var(--hair) solid var(--line); background: var(--bg); }
@@ -1432,12 +1493,31 @@ textarea.map-drafting-in { field-sizing: content; height: auto; min-block-size: 
 /* Why the last press did not go through, beside the buttons, marked as needing the person. */
 .map-drafting-note { flex: 1 1 100%; padding: var(--sp-3) var(--sp-4); border-inline-start: var(--link-width) solid var(--needs-you); border-radius: var(--radius-small);
                      background: var(--needs-you-bg); color: var(--fg); overflow-wrap: anywhere; }
-/* With the left panel open, the scan takes the room the panel leaves, as the empty map does (#462). */
-body.panel-open .map-scan { inset-inline-start: calc(var(--inset) + var(--panel-w)); }
-body.narrow .map-scan { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
-body.narrow .map-scan-panel { max-block-size: 50vh; padding-inline: var(--map-gutter); }
-body.narrow .map-scan.scan-card { grid-template-rows: auto minmax(0, 1fr); }
-body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); }
+/* The space left by the other head controls decides which progress details fit. */
+.map-head > div:has(> #map-unsaved[hidden]), .map-head:has(#map-unsaved:not([hidden])) #map-ready { display: none; }
+#map-review { position-area: block-end span-inline-start; position-try-fallbacks: flip-inline; margin-block: var(--sp-2);
+              width: min(var(--popover), 90vw); max-height: 60dvh; overflow: auto; overscroll-behavior: contain; }
+.unsaved-edit { padding: var(--sp-3); overflow-wrap: anywhere; font-size: var(--size-small); }
+.unsaved-edit + .unsaved-edit { border-block-start: var(--hair) solid var(--line); }
+.unsaved-edit p { margin: var(--sp-2) 0; color: var(--muted); }
+.unsaved-edit .unsaved-value { white-space: pre-wrap; color: var(--fg); user-select: text; }
+#map-unsaved, #map-review .btn { touch-action: manipulation; }
+#map-ready { display: flex; align-items: center; gap: var(--sp-3); margin-inline-start: auto; font-size: var(--size-small); white-space: nowrap; min-width: 0; }
+#map-ready span { overflow: hidden; text-overflow: ellipsis; }
+#map-build { flex: 1 1 22em; min-width: 0; container: build / inline-size; display: flex; gap: var(--sp-3);
+             align-items: center; justify-content: flex-end; white-space: nowrap; font-size: var(--size-small); font-variant-numeric: tabular-nums; }
+#map-build .map-drafting-bar { inline-size: 7em; min-inline-size: var(--control); block-size: var(--sp-1); }
+#map-build .btn, #map-ready .btn, .build-close { touch-action: manipulation; }
+.btn.build-attention { color: var(--needs-you); background: var(--needs-you-bg); }
+.build-time { color: var(--muted); }
+.build-short { display: none; }
+@container build (width < 46em) { .build-time { display: none; } }
+@container build (width < 33em) {
+  .build-count { display: none; }
+  .build-short { display: inline; }
+}
+@container build (width < 26em) { #map-build .map-drafting-bar { display: none; } }
+@container build (width < 24em) { #map-build .btn { padding-inline: var(--sp-2); } }
 /* A fresh install (#386): one calm line and the install docs, quiet. */
 .map-install { font-size: var(--size-small); color: var(--muted); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: var(--halo); }
 .map-install:hover { color: var(--fg); }
@@ -1447,7 +1527,10 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 /* Thin and thick mist keep their densities. Only the next plate to read gets the full mist and rim (#1168).
    The mask keeps mist away from the name, caption and marks, even as it drifts (#455). */
 .plate:is(.fog-thin, .fog-thick) .plate-fog {
-  inset: calc(-1 * var(--sp-7)); border-radius: var(--radius-fog); filter: blur(var(--sp-5)); mask-image: var(--mist-mask);
+  --mist-edge: calc(var(--sp-7) * var(--now-effect-size, var(--now-size, 1)));
+  inset: calc(-1 * var(--mist-edge)); border-radius: var(--radius-fog); filter: blur(calc(var(--sp-5) * var(--now-effect-size, var(--now-size, 1))));
+  mask-image: linear-gradient(to right, var(--mist-mask-solid) calc(var(--mist-edge) - var(--sp-2)), var(--mist-mask-clear) calc(var(--mist-edge) + var(--sp-4)), var(--mist-mask-clear) calc(100% - var(--mist-edge) - var(--sp-4)), var(--mist-mask-solid) calc(100% - var(--mist-edge) + var(--sp-2))),
+              linear-gradient(to bottom, var(--mist-mask-solid) var(--mist-edge), var(--mist-mask-clear) calc(var(--mist-edge) + var(--sp-4)), var(--mist-mask-clear) calc(100% - 2 * var(--mist-edge)), var(--mist-mask-solid) calc(100% - var(--mist-edge)));
 }
 .plate.fog-thin .plate-fog { background: var(--mist-thin); }
 .plate.fog-thick .plate-fog { background: var(--mist-thick); }
@@ -1526,7 +1609,7 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .sheet-fold-summary::before { content: "›" / ""; flex: none; inline-size: var(--glyph); color: var(--faint); transition: rotate var(--motion); }
 .sheet-fold[open] > .sheet-fold-summary::before { rotate: 90deg; }
 .sheet-fold-summary:dir(rtl)::before { scale: -1 1; }
-.sheet-fold-title { font-size: var(--size-xs); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); font-weight: 400; }
+.sheet-fold-title { font-size: var(--size-small); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); font-weight: 400; }
 :is(.sheet-fold-summary:is(:hover, :focus-visible), .sheet-fold[open] > .sheet-fold-summary) > .sheet-fold-title { color: var(--fg); }
 .sheet-fold-value { margin-inline-start: auto; min-width: 0; font-size: var(--size-small); color: var(--muted); text-align: end; font-variant-numeric: tabular-nums; }
 .sheet-fold-body { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-2) var(--sp-2) var(--sp-5) calc(var(--glyph) + var(--sp-2) + var(--sp-3)); }
@@ -1553,7 +1636,7 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .sheet-held-text { overflow-wrap: anywhere; }
 .sheet-held-files { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); font-size: var(--size-xs); color: var(--muted); }
 .sheet-held-files code { min-width: 0; overflow-wrap: anywhere; }
-.sheet-heading { margin: var(--sp-5) 0 0; font-size: var(--size-xs); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); font-weight: 400; }
+.sheet-heading { margin: var(--sp-5) 0 0; font-size: var(--size-small); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); font-weight: 400; }
 .sheet-tiers { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
 .sheet-laws { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-4); }
 .sheet-law { display: grid; grid-template-columns: auto 1fr; column-gap: var(--sp-4); align-items: baseline; font-size: var(--size-small); }
@@ -1740,7 +1823,7 @@ summary.sheet-link-line:is(:hover, :focus-visible) { background: var(--hover); }
 .hist-actions { grid-column: 2 / 4; justify-self: start; display: flex; gap: var(--sp-3); }
 .banner-text { color: var(--fg); }
 /* A broken law (#312): a loud red dot at the plate's top right, the colour that sits beside Needs you's orange and nowhere else. */
-.law-broken { display: inline-block; flex: none; width: var(--sp-5); height: var(--sp-5); border-radius: 50%; background: var(--failed); }
+.law-broken { display: inline-block; flex: none; width: calc(var(--sp-5) * var(--now-size, 1)); height: calc(var(--sp-5) * var(--now-size, 1)); border-radius: 50%; background: var(--failed); scale: var(--now-scale, 1); transform-origin: right top; }
 .plate.broken, .plate.broken.open { box-shadow: inset 0 0 0 var(--hair) var(--failed), var(--shadow); }
 .map-legend .law-broken { margin-inline: var(--sp-2); vertical-align: middle; }
 /* The drawer (#312): read-only code and text under the part sheet, with its jumps out. */
@@ -1772,8 +1855,9 @@ mark.drawer-line .drawer-n::before { content: "→ " / ""; color: var(--fg); }
 
 /* Session badges (#562): one count per part at its foot's end, the number of marked sessions on it; Needs you's colours when one of them
    needs Daniel, the one coloured thing; dimmed while another session is spotlit, a needs-you badge kept full. */
-.btn.session-badge { flex: none; margin-inline-start: auto; min-width: var(--badge); height: var(--badge); padding: 0 var(--sp-3); border-radius: calc(var(--badge) / 2);
-                     font-size: var(--size-xs); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; color: var(--fg); background: var(--raised);
+.btn.session-badge { --badge-size: calc(var(--badge) * var(--now-size, 1));
+                     flex: none; margin-inline-start: auto; min-width: var(--badge-size); height: var(--badge-size); padding: 0 var(--sp-3); border-radius: calc(var(--badge-size) / 2);
+                     font-size: calc(var(--size-small) * var(--now-size, 1)); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; color: var(--fg); background: var(--raised);
                      box-shadow: inset 0 0 0 var(--hair) var(--plate-edge), var(--shadow); transition: opacity var(--motion), box-shadow var(--motion); }
 .btn.session-badge:hover:not(:disabled, [aria-disabled="true"]) { background: var(--raised); color: var(--fg); box-shadow: inset 0 0 0 var(--hair) var(--muted), var(--shadow); }
 .btn.session-badge.needs-you, .btn.session-badge.needs-you:hover:not(:disabled, [aria-disabled="true"]) { color: var(--needs-you); background: var(--needs-you-bg); box-shadow: inset 0 0 0 var(--hair) var(--needs-you-line), var(--shadow); }
@@ -1782,8 +1866,9 @@ mark.drawer-line .drawer-n::before { content: "→ " / ""; color: var(--fg); }
 .btn.session-badge[aria-expanded="true"] { box-shadow: 0 0 0 var(--mark) var(--ring-warm), var(--shadow); }
 /* The spotlit session's chip on its latest turn's parts: its logo, full name, the Needs-you pill when it needs you, and on its home part its
    line; cut to the plate's width, its title holding the whole. */
-.spot-chip { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; max-width: 100%; padding: 0 var(--sp-4); font-size: var(--size-xs); line-height: 1.6;
+.spot-chip { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; max-width: 100%; padding: 0 var(--sp-4); font-size: var(--size-small); line-height: 1.6;
              border-radius: var(--radius); color: var(--fg); background: var(--raised); box-shadow: inset 0 0 0 var(--hair) var(--plate-edge), var(--shadow); }
+.spot-chip .glyph[data-glyph="pill"] { font-size: inherit; }
 .spot-chip .logo, .spot-chip .logo svg, .badge-list .logo, .badge-list .logo svg { width: var(--logo); height: var(--logo); }
 .spot-chip-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .spot-chip-line { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
@@ -1986,7 +2071,7 @@ body[data-panel="pr"] .map-brief { margin-inline-start: max(0%, min(var(--inset)
 .brief-next { min-inline-size: var(--brief-next); }
 .map-world.glide { transition: transform var(--brief-camera); }
 .map-world.briefing .plate:not(.lit), .map-world.briefing .actor:not(.lit) { opacity: var(--brief-dim); transition: opacity var(--motion); }
-.map-world.briefing .plate.lit { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--shadow); }
+.map-world.briefing .plate.lit { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), 0 0 0 calc(var(--sp-2) * var(--now-effect-size, var(--now-size, 1))) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--shadow); }
 .map-world.briefing .actor.lit { color: var(--fg); }
 /* A story's turn, hovered or focused (#560): its parts take a brief's lit ring, outside a brief, with nothing dimmed; a broken part keeps
    its red edge inside the ring. */
@@ -2004,7 +2089,7 @@ body[data-panel="pr"] .map-brief { margin-inline-start: max(0%, min(var(--inset)
 .plan-badges { position: absolute; left: var(--sp-4); top: calc(100% + var(--sp-5)); display: flex; gap: var(--sp-1); }
 .plate.zone .plan-badges { top: calc(100% + var(--sp-7) + var(--sp-2)); } /* under the zone's chips */
 .plan-badges > :is(.plan-num, .plan-new) { min-width: var(--plan-badge); height: var(--plan-badge); padding: 0 var(--sp-2); border-radius: calc(var(--plan-badge) / 2); display: grid; place-items: center;
-                       font: 600 var(--size-xs) / 1 var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); background: var(--raised); box-shadow: inset 0 0 0 var(--hair) var(--plate-edge); }
+                       font: 600 var(--size-small) / 1 var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); background: var(--raised); box-shadow: inset 0 0 0 var(--hair) var(--plate-edge); }
 .plan-badges > .plan-num.on { color: var(--bg); background: var(--brief-light); box-shadow: none; }
 /* Scoped to the badges: the plan view's new files are `.plan-new` too, a path and its tag on one line. */
 .plan-badges > .plan-new { font-family: var(--font); letter-spacing: .04em; }
@@ -2020,7 +2105,7 @@ body[data-panel="pr"] .map-brief { margin-inline-start: max(0%, min(var(--inset)
 .plate.d-removed { background: transparent; box-shadow: none; outline: var(--hair) dashed var(--muted); }
 .plate.d-removed .plate-name, .plate.d-removed .plate-caption { text-decoration: line-through; color: var(--faint); }
 .plate-tag { position: absolute; top: calc(-1 * var(--diff-tag-line) / 2); left: var(--sp-5); padding: 0 var(--sp-3); border: var(--hair) solid var(--diff-tag-edge);
-             border-radius: var(--radius-small); background: var(--map-bg); font-size: var(--diff-tag-size); font-weight: 600; letter-spacing: .1em;
+             border-radius: var(--radius-small); background: var(--map-bg); font-size: var(--size-small); font-weight: 600; letter-spacing: .1em;
              text-transform: uppercase; line-height: var(--diff-tag-line); color: var(--fg); }
 .plate.d-removed .plate-tag { color: var(--muted); }
 /* A zone's open frame (spec #834) takes its closed plate's marks, as outlines and words: a new one's firm edge, a gone one hollow and dashed,
@@ -2065,12 +2150,12 @@ body[data-panel="pr"] .map-brief { margin-inline-start: max(0%, min(var(--inset)
 .plate.picked { box-shadow: inset 0 0 0 var(--mark) var(--brief-light), var(--shadow); animation: brief-arrive var(--brief-arrive); }
 .plate.wrong { animation: brief-nudge var(--brief-arrive); }
 .plate .ord { position: absolute; left: calc(-1 * var(--sp-4)); top: calc(-1 * var(--sp-4)); width: var(--ord); height: var(--ord); border-radius: 50%; background: var(--brief-light);
-              color: var(--bg); font-size: var(--size-xs); font-weight: 700; display: grid; place-items: center; }
+              color: var(--bg); font-size: calc(var(--size-small) * var(--now-size, 1)); font-weight: 700; display: grid; place-items: center; }
 @keyframes brief-nudge { 0%, 100% { transform: translate(-50%, -50%); } 25% { transform: translate(calc(-50% - var(--sp-3)), -50%); } 60% { transform: translate(calc(-50% + var(--sp-3)), -50%); } }
 @keyframes brief-arrive { 0% { transform: translate(-50%, -50%) scale(.97); } 60% { transform: translate(-50%, -50%) scale(1.03); } 100% { transform: translate(-50%, -50%) scale(1); } }
 .map-light { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
-.light-trail { stroke: var(--brief-light); stroke-width: 2; opacity: .8; stroke-linecap: round; }
-.light-spark { fill: var(--brief-light); filter: drop-shadow(0 0 var(--sp-3) var(--brief-light)); }
+.light-trail { stroke: var(--brief-light); stroke-width: calc(var(--brief-trail-width) * var(--now-effect-size, var(--now-size, 1))); opacity: .8; stroke-linecap: round; }
+.light-spark { r: calc(var(--brief-spark-radius) * var(--now-effect-size, var(--now-size, 1))); fill: var(--brief-light); filter: drop-shadow(0 0 var(--sp-3) var(--brief-light)); }
 .brief-open .map-canvas { overflow: clip; }
 @media (prefers-reduced-motion: reduce) {
   .map-panel, #map-sheet, #map-drawer, #map-runs, .timeline-strip { animation: none; transition: none; }
@@ -2202,14 +2287,16 @@ body.timeline-on .map-legend { display: none; }
 .tl-said-text:not(.open) { max-block-size: 4lh; overflow: clip; }
 .tl-said-text.long:not(.open) { mask-image: linear-gradient(to top, transparent, black 1.5lh); }
 /* The turn's mark on a part it touched, in the plate's marks slot (the laws' marks are hidden in the mode): ✓, or ✗ in failed red. */
-.moment-mark { display: grid; place-items: center; min-inline-size: var(--sp-7); block-size: var(--sp-7); border-radius: var(--radius-pane); background: var(--raised); color: var(--fg); font-weight: 700; box-shadow: var(--float); }
+.moment-mark { display: grid; place-items: center; min-inline-size: calc(var(--sp-7) * var(--now-size, 1)); block-size: calc(var(--sp-7) * var(--now-size, 1));
+               scale: var(--now-scale, 1); transform-origin: right top; border-radius: var(--radius-pane); background: var(--raised); color: var(--fg);
+               font-size: calc(var(--size-small) * var(--now-size, 1)); font-weight: 700; box-shadow: var(--float); }
 .moment-mark.failed { color: var(--failed); }
 /* A step's marks (#1088): its part takes the lit ring above (`moment-now`), and a failed step's ring is failed red; the parts the turn
    edited before it a dashed ring, those it only read a faint one; a running subagent's name sits in the marks slot. */
 .plate.moment-now.moment-failed { box-shadow: inset 0 0 0 var(--hair) var(--failed), 0 0 0 var(--sp-2) color-mix(in srgb, var(--failed) 35%, transparent), var(--shadow); }
 .plate:is(.moment-edited, .moment-read) { outline: var(--mark) dashed var(--ring-warm); outline-offset: var(--halo); }
 .plate.moment-read { outline: var(--hair) solid color-mix(in srgb, var(--ring-warm) 45%, transparent); }
-.moment-agent { max-inline-size: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 var(--sp-3); border-radius: var(--radius-pane); background: var(--raised); color: var(--muted); font-size: var(--size-xs); box-shadow: var(--float); }
+.moment-agent { max-inline-size: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 var(--sp-3); border-radius: var(--radius-pane); background: var(--raised); color: var(--muted); font-size: var(--size-small); box-shadow: var(--float); }
 @media (forced-colors: active) { .plate:is(.moment-edited, .moment-now) { outline: var(--mark) solid Highlight; } .plate.moment-edited { outline-style: dashed; } }
 /* "What it did": the turn's steps, folded to a title and a line, the current one lit; an opened one lists its calls. */
 .tl-did { display: grid; gap: var(--sp-3); }

@@ -17,6 +17,8 @@ type Named = { id: string; name: string };
 export function editedWords(edit: MapEdit, parts: Named[]): string {
   const name = (id: string) => parts.find((part) => part.id === id)?.name ?? id;
   switch (edit.kind) {
+    case "set-text":
+      return `Updated the ${edit.name !== undefined ? "name" : edit.caption !== undefined ? "caption" : "purpose"} for ${name(edit.part)}`;
     case "rename":
       return `Renamed ${name(edit.part)} to ${edit.name}`;
     case "merge":
@@ -76,25 +78,10 @@ function renameButton(part: Named, apply: (name: string) => void): HTMLElement {
   return rename;
 }
 
-/**
- * The card's row of light edits for `part`: it applies at once, shows the Undo toast, and runs `done` to draw the map again. A refused edit
- * says why in the error toast and changes nothing.
- */
-export function partEditActions(project: string, part: Named, parts: Named[], done: () => Promise<unknown>): HTMLElement {
-  const row = text("div", "", "sheet-edits");
-  row.setAttribute("role", "group");
-  row.setAttribute("aria-label", `Edit ${part.name}`);
-  row.dataset.key = `edits ${part.id}`;
-  const run = async (edit: MapEdit) => {
-    try {
-      await invoke("map_edit", { project, edit });
-    } catch (why) {
-      unsaved("map_edit", `That edit did not apply: ${messageOf(why)}`)(why);
-      return;
-    }
-    showEditToast(editedWords(edit, parts), () => void undo());
-    await done().catch(failure("map"));
-  };
+// The draft and the live sheet share the same write and Undo. A failed
+// refresh after a successful write must never offer to send it again.
+export async function applyMapEdit(project: string, edit: MapEdit, parts: Named[], done: () => Promise<unknown>) {
+  const result = await invoke("map_edit", { project, edit });
   const undo = async () => {
     try {
       await invoke("map_edits_undo", { project });
@@ -104,6 +91,25 @@ export function partEditActions(project: string, part: Named, parts: Named[], do
     }
     await done().catch(failure("map"));
   };
+  showEditToast(editedWords(edit, parts), () => void undo());
+  await done().catch(failure("map"));
+  return result;
+}
+
+export const setMapTier = (project: string, part: string, tier: string) => invoke("map_set_tier", { project, part, tier });
+
+/**
+ * The card's row of light edits for `part`: it applies at once, shows the Undo toast, and runs `done` to draw the map again. A refused edit
+ * says why in the error toast and changes nothing.
+ */
+export function partEditActions(project: string, part: Named, parts: Named[], done: () => Promise<unknown>): HTMLElement {
+  const row = text("div", "", "sheet-edits");
+  row.setAttribute("role", "group");
+  row.setAttribute("aria-label", `Edit ${part.name}`);
+  row.dataset.key = `edits ${part.id}`;
+  const run = (edit: MapEdit) => applyMapEdit(project, edit, parts, done).catch((why: unknown) => {
+    unsaved("map_edit", `That edit did not apply: ${messageOf(why)}`)(why);
+  });
   const rename = renameButton(part, (name) => void run({ kind: "rename", part: part.id, name }));
   hint(rename, "Change this part's name in the map");
   const merge = text("select", "", "field small sheet-merge");

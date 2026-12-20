@@ -6,16 +6,15 @@
 // Merge into… and Split by subfolders; a zone (spec #855) is an open frame round its parts' plates, and its header's press opens Back to one
 // part. Each edit goes to the server, which computes the lines again (`map_scan_edit`); its answer redraws the
 // plates and lines and patches the panel in place, so the panel keeps its scroll and its focus. Only choices are saved. The skeleton is the
-// value `map.ts` holds, the plates are placed afresh on each draw, and large maps scroll at reading size. `map-model.ts` holds its words.
+// value `map.ts` holds, the first draw chooses the layout, and the map camera frames them. `map-model.ts` holds its words.
 
 import { paintScanWeek, readWeek, scanWeekLine } from "./map-week.js";
 import { availability, closeButton, hint, isUnavailable, messageOf, patch, pressable, svg, text } from "./dom.js";
 import { UNREACHABLE } from "./transport.js";
-import { fitCamera } from "./map-camera.js";
-import { counted, draftTime, frameSize, ignoredFolders, languagesLine, type MapDoc, openAt, own, parseMap, placement, type Point, type Size, plateSize, rimPoint, rolledLines, scanPrompt, zoneGrid, zoneOf } from "./map-model.js";
+import { counted, draftTime, frameSize, insideSpots, ignoredFolders, languagesLine, type MapDoc, openAt, own, parseMap, placement, type Point, plateSize, rimPoint, rolledLines, scanPrompt, organicLayout, points, put, zoneOf } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import { buildUsage } from "./run-cost.js";
-import type { Camera, Figure, MapScan, MapState, Placement, ScanEdit } from "./types.js";
+import type { Figure, MapDraft, MapScan, MapState, Placement, ScanEdit } from "./types.js";
 
 type Doc = Extract<MapDoc, { ok: true }>;
 type Part = Doc["parts"][number];
@@ -105,8 +104,6 @@ export function placedLine(rows: PlacedRow[]): string | null {
   return `${filesWord(files).replace(" ", " loose ")} placed for you${parts ? ` (${counted(parts, "new part", "new parts")})` : ""}`;
 }
 
-// The gutter kept around the plates when they are fitted to the canvas: `--map-gutter` in tokens.css.
-const gutter = 32;
 const filesWord = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
 // "a/, b/ and c/".
 const listed = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
@@ -204,103 +201,82 @@ function frameHead(zone: Zone, parts: Part[], press: Press): HTMLElement {
   return head;
 }
 
-// Where `doc` is drawn, afresh: each zone open, its parts on its grid (`zoneGrid`) and its frame placed as a top-level item, as the Map view
-// places a zone; `size` is a frame's for a zone and a plate's for a part, `zones` the zones holding a part, with their parts, `of` each
-// part's zone.
-function layout(doc: Doc) {
-  const of = zoneOf(doc);
-  const zones = doc.zones.map((zone) => ({ zone, parts: doc.parts.filter((part) => of[part.id] === zone.id) })).filter((each) => each.parts.length);
-  const grids = zones.map(({ zone, parts }) => ({ id: zone.id, parts: parts.map((part) => part.id), inside: zoneGrid(parts.map((part) => part.id)) }));
-  const inside = Object.fromEntries(grids.map((grid) => [grid.id, grid.inside]));
-  // Use the compact grid when links join immediate neighbours. Otherwise keep
-  // the link-aware placement so a line doesn't run through another plate.
-  const compact = zoneGrid(doc.parts.map((part) => part.id));
-  const adjacent = doc.links.every(({ from, to }) => {
-    const a = own(compact, from), b = own(compact, to);
-    return a && b && Math.abs(a.x - b.x) < 2 * plateSize.w && Math.abs(a.y - b.y) < 2 * plateSize.h;
+type Spots = ReturnType<typeof organicLayout> & { at: Record<string, Point> };
+const scanPositions = new WeakMap<HTMLElement, Spots>();
+
+// Anchor a changing frame at its corner. A dissolved zone's survivor keeps its
+// world centre. A split that keeps the original part anchors the new frame on it.
+function editedSpots(doc: Doc, grids: { id: string; parts: string[] }[], previous: Spots) {
+  const loose = new Set(doc.parts.map(part => part.id));
+  const save = Object.fromEntries(Object.entries(previous.at).filter(([id]) => loose.has(id)));
+  const zones = grids.map(({ id, parts }) => {
+    const before = own(previous.inside, id);
+    const { at: inside } = insideSpots(parts, before);
+    const center = own(previous.save, id);
+    const size = frameSize(inside);
+    const anchor = parts.find(part => own(save, part));
+    if (before && center) {
+      const old = frameSize(before);
+      put(save, id, { x: center.x + (size.w - old.w) / 2, y: center.y + (size.h - old.h) / 2 });
+    } else if (anchor) {
+      const point = own(save, anchor), offset = own(inside, anchor);
+      if (point && offset) put(save, id, { x: point.x - offset.x + size.w / 2, y: point.y - offset.y + size.h / 2 });
+    }
+    for (const part of parts) delete save[part];
+    return { id, parts, inside };
   });
-  const at = !zones.length && adjacent ? compact : placement(doc.parts, doc.links, {}, [], grids).at;
-  openAt(at, grids.map((grid) => grid.id), inside);
+  const added = placement(doc.parts, doc.links, save, [], zones).save;
+  return { save: { ...save, ...added }, inside: Object.fromEntries(zones.map(zone => [zone.id, zone.inside])) };
+}
+
+export function mapCanvas() {
+  const canvas = text("div", "", "map-canvas");
+  canvas.tabIndex = 0;
+  canvas.setAttribute("aria-label", "Map canvas");
+  canvas.setAttribute("role", "region");
+  return canvas;
+}
+
+// Only the world positions pass to the live layout. The camera belongs to the canvas.
+export function scanSpots(canvas: HTMLElement) {
+  const world = canvas.querySelector<HTMLElement>(".map-world");
+  return world ? scanPositions.get(world) : undefined;
+}
+
+// Keep the canvas and its navigation listeners when the build replaces the scan.
+export function showWorld(canvas: HTMLElement, next: HTMLElement) {
+  canvas.replaceChildren(...next.childNodes);
+  canvas.dataset.parts = next.dataset.parts;
+}
+
+// The scan and build draw the same open frames and plates. A build patches
+// the keyed children of the world as each writer lands.
+export function plateCanvas(body: HTMLElement, doc: Doc, previous: HTMLElement | null, plateOf: (part: Part) => HTMLElement, frameOf: (zone: Zone, parts: Part[]) => HTMLElement, menu: HTMLElement | null = null, stored?: MapDraft["layout"]): HTMLElement {
+  const canvas = mapCanvas();
+  const world = text("div", "", "map-world");
+  const links = svg("svg", { class: "map-links", "aria-hidden": "true" });
+  const of = zoneOf(doc);
+  const zones = doc.zones.map(zone => ({ zone, parts: doc.parts.filter(part => of[part.id] === zone.id) })).filter(each => each.parts.length);
+  const grids = zones.map(({ zone, parts }) => ({ id: zone.id, parts: parts.map(part => part.id) }));
+  const open = new Set(grids.map(grid => grid.id));
+  canvas.dataset.parts = doc.parts.map(({ id }) => of[id] ? `${id}@${of[id]}` : id).join(" ");
+  const prior = previous && scanSpots(previous);
+  const choose = () => {
+    if (prior) return previous.dataset.parts === canvas.dataset.parts ? prior : editedSpots(doc, grids, prior);
+    if (stored) return {
+      save: points(stored.positions),
+      inside: Object.fromEntries(Object.entries(stored.inside).map(([id, spots]) => [id, points(spots)])),
+    };
+    return organicLayout(doc.parts, doc.links, grids, open, { w: body.clientWidth, h: body.clientHeight });
+  };
+  const { save, inside } = choose();
+  const at = { ...save };
+  openAt(at, open, inside);
+  scanPositions.set(world, { at, save, inside });
   const size = (id: string) => {
     const grid = own(inside, id);
     return grid ? frameSize(grid) : plateSize;
   };
-  return { at, size, zones, of };
-}
-
-const scanPositions = new WeakMap<HTMLElement, Record<string, Point>>();
-
-// Carry the world origin in page coordinates across the change of panel and the live head.
-export function scanCamera(body: HTMLElement) {
-  const world = body.querySelector<HTMLElement>(".map-scan-canvas .map-world");
-  const positions = world && scanPositions.get(world);
-  if (!positions || !world.dataset.scale) return null;
-  const { x, y } = world.getBoundingClientRect();
-  return { x, y, scale: Number(world.dataset.scale), positions };
-}
-
-const refits = new WeakMap<HTMLElement, () => void>();
-
-// Refits a canvas `plateCanvas` made to its size now, in this task. A resize observer waits for a frame, which snap's Chrome may draw late,
-// so a panel that closed since the last fit could otherwise leave the plates where the narrower canvas put them until after the next read.
-export const refitCanvas = (canvas: HTMLElement) => refits.get(canvas)?.();
-
-// Fits `world`'s `boxes` to `canvas` in the task that drew it, once the caller has put it in the page, before any frame or press, and
-// again whenever the canvas changes size, closing `menu`; a resize observer's call for the size it was fitted to does nothing.
-function fitOnDraw(canvas: HTMLElement, world: HTMLElement, boxes: (Point & Size)[], menu: HTMLElement | null, previous: Camera | null) {
-  let fitted = "";
-  const fit = () => {
-    const now = `${canvas.clientWidth}x${canvas.clientHeight}`;
-    if (now === fitted) return;
-    fitted = now;
-    if (menu?.matches(":popover-open")) menu.hidePopover();
-    if (!boxes.length) return;
-    const box = {
-      x0: Math.min(...boxes.map((b) => b.x - b.w / 2)), y0: Math.min(...boxes.map((b) => b.y - b.h / 2)),
-      x1: Math.max(...boxes.map((b) => b.x + b.w / 2)), y1: Math.max(...boxes.map((b) => b.y + b.h / 2)),
-    };
-    // Leave a large map at reading size. Put even negative world coordinates within
-    // native scroll reach, then scroll to the same point the scan was showing.
-    const w = Math.max(canvas.clientWidth, box.x1 - box.x0 + 2 * gutter);
-    const h = Math.max(canvas.clientHeight, box.y1 - box.y0 + 2 * gutter);
-    const fittedCamera = fitCamera(box, { w, h }, gutter);
-    const scale = previous?.scale ?? fittedCamera.scale;
-    const area = canvas.getBoundingClientRect();
-    const left = previous ? previous.x - area.left : fittedCamera.x;
-    const top = previous ? previous.y - area.top : fittedCamera.y;
-    const x = Math.max(left, gutter - box.x0 * scale);
-    const y = Math.max(top, gutter - box.y0 * scale);
-    world.dataset.scale = String(scale);
-    world.style.transformOrigin = "0 0";
-    world.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
-    canvas.scrollLeft = x - left;
-    canvas.scrollTop = y - top;
-    previous = null;
-  };
-  refits.set(canvas, fit);
-  const resized = new ResizeObserver(() => (canvas.isConnected ? fit() : resized.disconnect()));
-  resized.observe(canvas);
-  queueMicrotask(() => {
-    if (canvas.isConnected) fit();
-  });
-}
-
-/**
- * `doc`'s plates, each made by `plateOf`, each zone's open frame round its parts' plates (spec #855), its header made by `frameOf`, and the
- * lines, fitted to a canvas as soon as the caller has put it in the page, in the same task, and again whenever the canvas changes size;
- * `menu`, a popover the canvas holds, is closed by a fit that moves the plates. Fitted on its first frame instead, a canvas drawn by an
- * edit could close the actions opened on it before that frame, which snap's Chrome may draw late (`mapScanDissolved`). The
- * scan's grey plates and the Map draft's (#763) are placed the same way, afresh on each draw, a zone's parts on its grid at the Map view's
- * open-frame geometry, and each line ends at the frame of a zone it leaves, as the Map view's open zones' lines do. A frame is a
- * `.zone-frame` this sizes and places, its `data-id` and its `data-key` (`frame <zone id>`) the zone's, so a patch keeps it by zone; it
- * comes before its zone's plates, in its first part's place.
- */
-export function plateCanvas(doc: Doc, plateOf: (part: Part) => HTMLElement, frameOf: (zone: Zone, parts: Part[]) => HTMLElement, menu: HTMLElement | null = null, previous: Camera | null = null): HTMLElement {
-  const canvas = text("div", "", "map-scan-canvas");
-  const world = text("div", "", "map-world");
-  const links = svg("svg", { class: "map-links", "aria-hidden": "true" });
-  const { at, size, zones, of } = layout(doc);
-  scanPositions.set(world, at);
   const placed = (node: HTMLElement, id: string) => {
     const spot = at[id];
     if (spot) Object.assign(node.style, { left: `${spot.x}px`, top: `${spot.y}px` });
@@ -331,17 +307,11 @@ export function plateCanvas(doc: Doc, plateOf: (part: Part) => HTMLElement, fram
   }));
   world.append(links, ...nodes);
   canvas.append(world, ...(menu ? [menu] : []));
-  // What the fit frames: each part outside a zone, and each zone's frame.
-  const boxes = [...doc.parts.filter((part) => !(part.id in of)).map((part) => part.id), ...zones.map(({ zone }) => zone.id)].flatMap((id) => {
-    const spot = at[id];
-    return spot ? [{ ...spot, ...size(id) }] : [];
-  });
-  fitOnDraw(canvas, world, boxes, menu, previous);
   return canvas;
 }
 
 // The grey plates, the zones' frames and the lines; a plate's press, or a frame header's, opens its actions.
-function drawCanvas(doc: Doc, scan: MapScan, acts: ScanActs): HTMLElement {
+function drawCanvas(body: HTMLElement, doc: Doc, scan: MapScan, acts: ScanActs, previous: HTMLElement | null = null): HTMLElement {
   // The actions of the plate last pressed: one popover in the top layer, beside its opener by the rule the badges' list follows (`style.css`).
   const menu = text("div", "", "menu map-scan-actions");
   menu.setAttribute("popover", "auto");
@@ -362,7 +332,7 @@ function drawCanvas(doc: Doc, scan: MapScan, acts: ScanActs): HTMLElement {
     if (event.detail === 0) menu.querySelector<HTMLElement>("select, button")?.focus();
   };
   return plateCanvas(
-    doc,
+    body, doc, previous,
     (part) => plateOf(part, own(scan.files, part.id) ?? 0, press(() => plateActions(menu, doc, scan, part.id, acts))),
     (zone, parts) => frameHead(zone, parts, press(() => zoneActions(menu, zone, parts, acts))),
     menu,
@@ -384,6 +354,7 @@ export function draftBlock(expectedMs: number | null | undefined, why: string | 
   if (why === null) {
     const usage = text("p", line, "run-cost map-scan-time");
     usage.dataset.key = "scan usage";
+    if (estimate?.api || warning) usage.classList.add("map-scan-cost");
     if (warning) {
       const shareLine = text("span", "", "map-scan-share");
       for (const phrase of warning.split(/(?<=,) /)) shareLine.append(" ", text("span", phrase));
@@ -545,11 +516,11 @@ function adjustBody(doc: Doc, scan: MapScan, acts: ScanActs): Node[] {
 // The card above the plates (#753): the title, one line, Draft the map with its recommendation, and the two drawers' openers; when the run
 // cannot start the copy-prompt's opener leads (story 12) and Draft the map is muted.
 function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTMLElement {
-  const panel = text("aside", "", "map-scan-panel map-scan-card");
+  const panel = text("aside", "", "map-scan-panel map-scan-card glass");
   panel.setAttribute("aria-label", "Free scan");
   const count = doc.parts.length;
   const id = (what: string) => `map-scan-${what}-${state.project.replace(/[^a-z0-9]/gi, "-")}`;
-  const lead = text("p", !count ? "The scan found no code to propose parts from" : scan.run_unavailable === null ? `Claude can draft it from these ${count === 1 ? "part" : `${count} parts`}.` : "Give the prompt to your own agent.", "empty");
+  const lead = text("p", !count ? "The scan found no code to propose parts from" : `${counted(count, "part", "parts")} found`, "empty");
   lead.dataset.key = "scan lead";
   const restoring = state.backup === "available";
   const title = text("p", restoring ? "Your map is missing" : "No map yet", "map-empty-title");
@@ -612,9 +583,10 @@ export function drawScan(body: HTMLElement, state: MapState, scan: MapScan, acts
   const drawn = body.firstElementChild;
   const same = drawn instanceof HTMLElement && drawn.classList.contains("map-scan") && drawn.dataset.key === key && body.childElementCount === 1;
   // A draw of the scan already drawn (a focus, a session's event) keeps its plates, and a plate's open actions with them.
-  const canvas = same && canvasOf.get(drawn) === scan ? null : drawCanvas(doc, scan, acts);
+  const current = same ? drawn.querySelector<HTMLElement>(".map-canvas") : null;
+  const canvas = same && canvasOf.get(drawn) === scan ? null : drawCanvas(body, doc, scan, acts, current);
   if (same) {
-    if (canvas) drawn.querySelector(".map-scan-canvas")?.replaceWith(canvas);
+    if (canvas && current) showWorld(current, canvas);
     const kept = drawn.querySelector(".map-scan-panel");
     if (kept) patch(kept, [...panel.childNodes]);
     // A placed row's picker shows the row's choice, which a patch of its options' attributes may not select.
@@ -622,7 +594,7 @@ export function drawScan(body: HTMLElement, state: MapState, scan: MapScan, acts
   } else {
     const screen = text("div", "", "map-scan scan-card");
     screen.dataset.key = key;
-    screen.append(canvas ?? drawCanvas(doc, scan, acts), panel);
+    screen.append(canvas ?? drawCanvas(body, doc, scan, acts), panel);
     body.replaceChildren(screen);
   }
   const week = readWeek(state, scan.map, (answer) => paintScanWeek(body, answer));
@@ -640,7 +612,7 @@ export function drawScan(body: HTMLElement, state: MapState, scan: MapScan, acts
   if (canvas && focusAfter !== null) {
     const want = focusAfter;
     focusAfter = null;
-    const plates = [...body.querySelectorAll<HTMLElement>(".map-scan-canvas .plate-open")];
+    const plates = [...body.querySelectorAll<HTMLElement>(".map-canvas .plate-open")];
     (plates.find((plate) => plate.dataset.key === want) ?? plates[0])?.focus({ preventScroll: true });
   }
   return true;

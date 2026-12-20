@@ -191,7 +191,7 @@ fn each_kind_refuses_in_its_existing_state_without_creating_a_run() {
             RunKind::FirstMap | RunKind::UpdateMap => {
                 let drafts = map_draft::MapDrafts::new(map_draft::Config::in_data(root), &runner);
                 let result = if matches!(kind, RunKind::FirstMap) {
-                    drafts.start(&project, None)
+                    drafts.start(&project, None, None)
                 } else {
                     drafts.update_start(&project)
                 };

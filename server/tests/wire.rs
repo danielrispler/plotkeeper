@@ -147,6 +147,7 @@ fn user() -> UserState {
             reads,
         },
         view: Some(View {
+            mode: studio_server::map::CameraMode::Fitted,
             scale: 0.75,
             x: -120.5,
             y: 40.0,
@@ -1997,6 +1998,10 @@ fn map_draft() -> studio_server::map_draft::MapDraftView {
         check: part == "b",
     };
     MapDraftView {
+        layout: Some(studio_server::map_draft::DraftLayout {
+            positions: BTreeMap::from([("y".into(), [-205.0, 44.0])]),
+            inside: BTreeMap::from([("y".into(), BTreeMap::from([("b".into(), [160.0, 100.0])]))]),
+        }),
         save: None,
         expected_ms: None,
         drift_flags: Vec::new(),
@@ -2072,6 +2077,7 @@ fn map_update() -> studio_server::map_draft::MapDraftView {
     };
     studio_server::map_draft::MapDraftView {
         update: true,
+        layout: None,
         drift_flags: drift_flags(),
         loose: Vec::new(),
         rewritten: BTreeMap::new(),

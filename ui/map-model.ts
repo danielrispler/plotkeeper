@@ -9,6 +9,7 @@ import type { Ci, CommitFiles, DriftFlag, Fog, FogEntry, HistoricalMap, HistoryE
 export type Tier = "core" | "interface" | "black-box";
 export type Point = { x: number; y: number };
 export type Size = { w: number; h: number };
+export const points = (spots: Record<string, [number, number]> = {}) => Object.fromEntries(Object.entries(spots).map(([id, [x, y]]) => [id, { x, y }]));
 export type Rect = { x0: number; y0: number; x1: number; y1: number };
 // A part of a version 2 map (spec #473): a short purpose and the named things it holds, each with its key files. The server sends a
 // version 1 map converted, so the page reads only these.
@@ -175,8 +176,7 @@ const zoneSpacing = { across: 32, down: 40, pad: 28, head: 48 };
  * A zone's parts on its grid, before any is moved inside it: each part's centre relative to the open frame's corner, as many columns as
  * the square root of the count, two at least, in the order given.
  */
-export function zoneGrid(parts: string[], sizes: Sizes = {}): Record<string, Point> {
-  const columns = Math.max(2, Math.ceil(Math.sqrt(parts.length)));
+export function zoneGrid(parts: string[], sizes: Sizes = {}, columns = Math.max(2, Math.ceil(Math.sqrt(parts.length)))): Record<string, Point> {
   const { across, down, pad, head } = zoneSpacing;
   const w = Math.max(plateSize.w, ...parts.map((id) => sizeOf(sizes, id).w));
   const h = Math.max(plateSize.h, ...parts.map((id) => sizeOf(sizes, id).h));
@@ -827,10 +827,30 @@ export function crossings(at: Record<string, Point>, links: { from: string; to: 
   return count;
 }
 
+/** Counts each line that enters an unrelated item's footprint once, even if it enters several. */
+function obstructedLines(at: Record<string, Point>, links: { from: string; to: string }[], sizes: Sizes): number {
+  const boxes = Object.entries(at).map(([id, p]) => ({ id, ...p, ...sizeOf(sizes, id) }));
+  let count = 0;
+  for (const { from, to } of links) {
+    const a = own(at, from), b = own(at, to);
+    if (!a || !b) continue;
+    // A segment and a rectangle intersect if neither the horizontal, vertical nor
+    // segment-normal axis separates them. Rim trimming cannot change a hit on
+    // another box because the endpoint boxes are already clear of every other box.
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const left = Math.min(a.x, b.x), right = Math.max(a.x, b.x);
+    const top = Math.min(a.y, b.y), bottom = Math.max(a.y, b.y);
+    if (boxes.some(({ id, x, y, w, h }) => id !== from && id !== to
+      && right > x - w / 2 && left < x + w / 2 && bottom > y - h / 2 && top < y + h / 2
+      && Math.abs((x - a.x) * dy - (y - a.y) * dx) < (w * Math.abs(dy) + h * Math.abs(dx)) / 2)) count++;
+  }
+  return count;
+}
+
 /**
  * Arrange (spec #1117, ticket #1122): the whole top level placed afresh, with fewer crossings and compact. `autoPlace` runs over a few
- * orders of the items; the order with the fewest crossings, then the shortest links, is kept, and then two items trade places while that
- * removes a crossing or shortens the links and keeps every item clear of the others by `gap`. Pure: the same map gives the same places.
+ * orders of the items; it prefers fewer crossings, then fewer lines through unrelated boxes, then shorter links. Two items trade
+ * places while that improves the score and keeps every item clear of the others by `gap`. Pure: the same map gives the same places.
  */
 export function arrangement(
   items: { id: string; zone?: string }[],
@@ -846,16 +866,34 @@ export function arrangement(
     const a = own(at, from), b = own(at, to);
     return a && b ? sum + Math.hypot(a.x - b.x, a.y - b.y) : sum;
   }, 0);
-  type Score = { crossed: number; long: number };
-  const score = (at: Record<string, Point>): Score => ({ crossed: crossings(at, rolled), long: length(at) });
-  const better = (a: Score, b: Score) => a.crossed < b.crossed || (a.crossed === b.crossed && a.long < b.long - 0.5);
+  const visible = [...new Map(rolled.map((line) => [JSON.stringify([line.from, line.to].sort()), line])).values()];
+  type Score = { crossed: number; obstructed: number; long: number };
+  const score = (at: Record<string, Point>): Score => ({
+    crossed: crossings(at, rolled),
+    obstructed: obstructedLines(at, visible, reserved),
+    long: length(at),
+  });
+  const better = (a: Score, b: Score) => a.crossed < b.crossed || (a.crossed === b.crossed
+    && (a.obstructed < b.obstructed || (a.obstructed === b.obstructed && a.long < b.long - 0.5)));
   const byDegree = <T extends { id: string }>(list: T[]) => [...list].sort((a, b) => degree(b.id) - degree(a.id));
   const orders = [[items, zones], [[...items].reverse(), [...zones].reverse()], [byDegree(items), byDegree(zones)]] as const;
-  let best: Record<string, Point> = {}, bestScore: Score = { crossed: Infinity, long: Infinity };
+  let best: Record<string, Point> = {}, bestScore: Score = { crossed: Infinity, obstructed: Infinity, long: Infinity };
   for (const [order, zoneOrder] of orders) {
     const { save } = placement(order, links, {}, [], zoneOrder, sizes);
     const candidate = score(save);
     if (better(candidate, bestScore)) [best, bestScore] = [save, candidate];
+  }
+  // When the starting orders leave a blocked line, try other items as the
+  // first anchor. Different anchors can open gaps that swaps alone cannot.
+  if (bestScore.obstructed) {
+    const alternateStarts = Math.min(8, Math.max(items.length, zones.length) - 1);
+    for (let i = 1; i <= alternateStarts; i++) {
+      const order = [...items.slice(i), ...items.slice(0, i)];
+      const zoneOrder = [...zones.slice(i), ...zones.slice(0, i)];
+      const { save } = placement(order, links, {}, [], zoneOrder, sizes);
+      const candidate = score(save);
+      if (better(candidate, bestScore)) [best, bestScore] = [save, candidate];
+    }
   }
   const ids = Object.keys(best);
   const clear = (at: Record<string, Point>, id: string) => ids.every((other) => {
@@ -879,6 +917,82 @@ export function arrangement(
     }
   }
   return { at: placement(items, links, best, [], zones, sizes).at, save: best };
+}
+
+function layoutScale(save: Record<string, Point>, footprints: Sizes, canvas: Size) {
+  const boxes = Object.entries(save).map(([id, at]) => ({ ...at, ...sizeOf(footprints, id) }));
+  const width = Math.max(...boxes.map((b) => b.x + b.w / 2)) - Math.min(...boxes.map((b) => b.x - b.w / 2));
+  const height = Math.max(...boxes.map((b) => b.y + b.h / 2)) - Math.min(...boxes.map((b) => b.y - b.h / 2));
+  return boxes.length ? Math.min(canvas.w / width, canvas.h / height) : Infinity;
+}
+
+/** Fresh top-level centres (`save`) and part centres relative to each zone frame's corner (`inside`). */
+export function organicLayout(
+  items: { id: string }[],
+  links: { from: string; to: string }[],
+  zones: { id: string; parts: string[] }[],
+  open: ReadonlySet<string>,
+  canvas: Size,
+  sizes: Sizes = {},
+): { save: Record<string, Point>; inside: Record<string, Record<string, Point>> } {
+  const of = zonedParts(zones);
+  const top = [...items.filter(({ id }) => !(id in of)), ...zones].map(({ id }) => ({ id }));
+  const rolled = rolledLines(links.map((link, i) => ({ ...link, id: String(i) })), of);
+  const columnOffsets = [0, 0.16, 0.08];
+  const candidate = (columns: number) => {
+    const inside = Object.fromEntries(zones.map(({ id, parts }) => {
+      const grid = zoneGrid(parts, sizes, columns);
+      for (const [i, part] of parts.entries()) {
+        const spot = grid[part];
+        if (!spot) continue;
+        spot.x += (Math.floor(i / columns) % 2) * 12;
+        spot.y += Math.round(plateSize.h * (columnOffsets[(i % columns) % columnOffsets.length] ?? 0));
+      }
+      return [id, grid];
+    }));
+    const footprints = { ...sizes };
+    for (const [id, grid] of Object.entries(inside)) {
+      if (open.has(id)) put(footprints, id, frameSize(grid, sizes));
+    }
+    const { save } = arrangement(top, rolled, [], footprints);
+    return { save, inside, scale: layoutScale(save, footprints, canvas) };
+  };
+  const largest = Math.max(0, ...zones.map(({ parts }) => parts.length));
+  let best = candidate(2);
+  if (zones.some(({ id }) => open.has(id))) {
+    for (let columns = 3; columns <= Math.ceil(Math.sqrt(largest)); columns++) {
+      const next = candidate(columns);
+      if (next.scale > best.scale) best = next;
+    }
+  }
+  // For loose plates the link-aware placement can sprawl, especially
+  // with few links. Try staggered rows (the row packer) only below the
+  // writing caption floor, and never trade a clear line for a larger scale.
+  // Sized items (actors, widened plates) are left out and then placed
+  // beside their links, as Ready places the actors a build leaves out, so
+  // the build and Arrange map decide and pack alike.
+  const plates = top.filter(({ id }) => !own(sizes, id));
+  const linkAware = zones.length || !plates.length ? Infinity : plates.length === top.length ? best.scale : layoutScale(arrangement(plates, rolled).save, {}, canvas);
+  if (linkAware < 12 / 12.5) {
+    const { w, h } = plateSize;
+    let columns = 0;
+    let scale = linkAware;
+    for (let n = 1; n <= plates.length; n++) {
+      const rows = Math.ceil(plates.length / n);
+      const width = n * w + (n - 1) * zoneSpacing.across + (rows > 1 ? 12 : 0);
+      const height = rows * h + (rows - 1) * 16 + (n > 1 ? 8 : 0);
+      const fit = Math.min(canvas.w / width, canvas.h / height);
+      if (fit > scale) [columns, scale] = [n, fit];
+    }
+    if (columns) {
+      const save = Object.fromEntries(plates.map(({ id }, i) => {
+        const col = i % columns, row = Math.floor(i / columns);
+        return [id, { x: start.x + col * (w + zoneSpacing.across) + (row % 2) * 12, y: start.y + row * (h + 16) + (col % 2) * 8 }];
+      }));
+      if (!crossings(save, rolled) && !obstructedLines(save, rolled, sizes)) return { save: { ...save, ...placement(top, links, save, [], [], sizes).save }, inside: {} };
+    }
+  }
+  return { save: best.save, inside: best.inside };
 }
 
 /**
