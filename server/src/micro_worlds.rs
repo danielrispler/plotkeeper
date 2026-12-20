@@ -230,8 +230,8 @@ for a line range and `{{excerpt:path|start text|end text}}` for a quoted passage
 (your current folder). The start text must match exactly one line of that file; each part is an exact substring of a single \
 line. The end text takes the first line holding it after the start's line (after the inner line, with `outer>inner` below), \
 never the start's own line, so an excerpt spans at least two lines; cite one line with `{{ref:path|start text}}`. Write \
-`outer>inner` to find `inner` as the first line after the one line matching `outer`; write `\\|` and `\\>` for a literal `|` or `>`. plotkeeper resolves them against git, and a placeholder that \
-matches no line, or more than one, fails the build.
+`outer>inner` to find `inner` as the first line after the one line matching `outer`; write `\\|` and `\\>` for a literal \
+`|` or `>`. plotkeeper resolves them against git, and a placeholder that matches no line, or more than one, fails the build.
 - Set `:root { color-scheme: light dark }` and give `body` an opaque background that is light in light mode and dark under \
 `@media (prefers-color-scheme: dark)`.
 - Nothing may overflow sideways at 390px or 1280px wide. Text in an SVG renders at 12px or more. No duplicate ids, no `#` link \
