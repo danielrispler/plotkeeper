@@ -8,8 +8,9 @@ name: Gate
 # A run by hand on another branch reports nothing. The daily run installs the newest Claude Code and, for a version
 # `server/gate/claude-code.json` does not mark, opens a PR with the marks (`scripts/gate/bump.mjs`); a failed probe is a
 # `failed` mark and an issue, a job that broke is an issue and no mark. macOS runners are scarce, as in `studio.yml`: they run only on those triggers.
-# Linux runs on Ubuntu 24.04, the release the gate was measured on (bubblewrap 0.9, #775, #1289). `ubuntu-latest` ran bubblewrap
-# 0.11.1 at #1323, where every sandboxed shell command died in apply-seccomp (`write /proc/self/setgroups: Permission denied`).
+# Linux runs on Ubuntu 24.04, the release the gate was measured on (bubblewrap 0.9, #775, #1289). On `ubuntu-latest`
+# (Ubuntu 26.04) every sandboxed shell command dies in apply-seccomp (`write /proc/self/setgroups: Permission denied`): its
+# AppArmor profile for bwrap, `unpriv_bwrap`, refuses the nested user namespace, and the start check refuses Back a law (#1329).
 on:
   workflow_dispatch:
   schedule:

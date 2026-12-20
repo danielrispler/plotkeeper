@@ -512,7 +512,10 @@ fn a_run_whose_sandbox_cannot_start_fails_before_its_harness_runs() {
         .find(|run| run.id == id)
         .unwrap();
     assert_eq!(view.prompt.as_deref(), Some("touch ran"));
+}
 
+#[test]
+fn the_linux_start_check_refuses_with_its_cause_and_the_nested_namespace_only_for_a_shell_kind() {
     // On Linux the check is bubblewrap's (#704), run here with stand-in `bwrap` and `socat` on its `PATH`. Each failure
     // names its cause; bubblewrap's are its own words, as the probe in Docker measured them (local evidence
     // `2026-11-27-issue-704-linux-sandbox-probe`): a default container, then one with seccomp and AppArmor unconfined.
