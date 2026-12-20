@@ -610,9 +610,14 @@ impl MapDrafts {
 
     /// Whether `main` has a Map draft or an Update map run.
     fn has_draft(&self, main: &str) -> bool {
+        self.has_first_draft(main) || self.update_file(main).exists()
+    }
+
+    /// Whether `main` has a First map draft.
+    fn has_first_draft(&self, main: &str) -> bool {
         // Reading drops a saved draft that was left behind.
         self.read(main);
-        self.file(main).exists() || self.update_file(main).exists()
+        self.file(main).exists()
     }
 
     /// The file of the map waiting on a draft PR of the main checkout `main`, beside its Map draft's: where the Map view reads it
@@ -1062,7 +1067,7 @@ impl MapDrafts {
 
     /// Refuses Update map on `main` while a First map draft from before the map is kept, or an Update map run is there already.
     fn free_for_update(&self, main: &str) -> Result<(), String> {
-        if self.file(main).exists() {
+        if self.has_first_draft(main) {
             return Err(LEFTOVER.into());
         }
         if self.update_file(main).exists() {
@@ -1225,7 +1230,7 @@ impl MapDrafts {
                 find_claude,
                 "Claude Code was not found.",
             ),
-            leftover: self.file(&main).exists(),
+            leftover: self.has_first_draft(&main),
         })
     }
 

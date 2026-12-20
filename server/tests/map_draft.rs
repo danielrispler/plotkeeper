@@ -3108,7 +3108,7 @@ fn a_first_map_draft_left_from_before_the_map_is_offered_for_discard_and_then_up
     let kept = fs::read(bench.file()).unwrap();
     bench.release("reviewer-zones");
     bench.until(|v| v.ready);
-    fs::write(bench.file(), kept).unwrap();
+    fs::write(bench.file(), &kept).unwrap();
     let project = bench.project();
     let scope = bench.drafts.update_scope(&project, || true).unwrap();
     assert!(scope.leftover);
@@ -3121,6 +3121,18 @@ fn a_first_map_draft_left_from_before_the_map_is_offered_for_discard_and_then_up
     bench.drafts.discard(&project).unwrap();
     let scope = bench.drafts.update_scope(&project, || true).unwrap();
     assert!(!scope.leftover);
+    // A draft left marked saved is no build in progress: neither the scope nor the start takes it for a leftover.
+    let mut saved: serde_json::Value = serde_json::from_slice(&kept).unwrap();
+    saved["save"] = serde_json::json!({"state": "saved", "exclude_failed": false});
+    fs::write(bench.file(), saved.to_string()).unwrap();
+    assert!(
+        !bench
+            .drafts
+            .update_scope(&project, || true)
+            .unwrap()
+            .leftover
+    );
+    fs::write(bench.file(), saved.to_string()).unwrap();
     bench.answer("writer-d", &wrote(&["d"]));
     bench.answer("reviewer-d", &judged(&[("d", "supported")]));
     bench.answer("check-b", &still_true(&[("part:b/purpose", "supported")]));
