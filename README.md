@@ -35,7 +35,7 @@ plotkeeper sits beside the sessions you run in your terminals and editors. It ho
 
 ## Build your first map
 
-Open a repository without a map and click **Build my map**: parts and links show at once, and each group's words land as its writer finishes. The map stays on this machine, out of Git.
+Click **Build my map** in a repository without one: parts and links show at once, and each group's words land when its writer finishes. It stays local, out of Git.
 
 ![Scan, build and live map](docs/studio/assets/readme/first-map.png)
 
