@@ -105,11 +105,14 @@ function report(dir, runUrl, dry) {
     writeFileSync(MARKS, render([...marks, ...todo.marks]));
     const marked = todo.marks.map((m) => `${m.os} ${m.mark}`).join(", ");
     const title = `chore(gate): Claude Code ${version}: ${marked}`;
-    git("config", "user.name", "github-actions[bot]");
-    git("config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com");
-    git("checkout", "-b", branch);
-    git("commit", "-am", title);
-    git("push", "origin", branch);
+    // A branch an earlier run pushed, whose PR nobody has opened yet, is kept: pushing it again would fail the report.
+    if (!git("ls-remote", "--heads", "origin", branch).trim()) {
+      git("config", "user.name", "github-actions[bot]");
+      git("config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com");
+      git("checkout", "-b", branch);
+      git("commit", "-am", title);
+      git("push", "origin", branch);
+    }
     try {
       gh("pr", "create", "--base", "main", "--head", branch, "--title", title,
         "--body", `The daily gate marked Claude Code ${version}: ${marked}.\n\nRun: ${runUrl}\n\nA \`failed\` mark needs its row in docs/studio/behaviour/background-runs.md and a patch release (\`The gated version\`).`);
