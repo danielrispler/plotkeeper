@@ -52,7 +52,7 @@ export const mapRefresher = (): Fixture => {
       const enter = document.querySelector("#map-sheet .sheet-refresher");
       if (!enter) return log("snap:fail no refresher button");
       const row = document.querySelector("#map-sheet .catch-up-caught")?.textContent;
-      if (row !== "Caught up · 6 weeks or more: not engaged since tracking began on 2026-10-01") log("snap:fail the caught-up row: " + row);
+      if (row !== "Caught up · 6 weeks or more since you last engaged with this part, on 2026-10-01") log("snap:fail the caught-up row: " + row);
       enter.click();
       await wait(400);
       const node = document.querySelector("#map-sheet .refresher");
@@ -67,7 +67,7 @@ export const mapRefresher = (): Fixture => {
       if (document.querySelector("#map-sheet .sheet-refresher, #map-sheet .catch-up-row")) log("snap:fail the row stays once the refresher shows");
       if (document.body.textContent.includes("Writing")) log("snap:fail the refresher waits on a writer");
       log("refresher ok");`, {
-    map_state: mapState({ source: JSON.stringify(file), stale: { shell: 2 }, stale_why: { shell: "6 weeks or more: not engaged since tracking began on 2026-10-01" } }),
+    map_state: mapState({ source: JSON.stringify(file), personal: true, from: "checkout", stale: { shell: 2 }, stale_why: { shell: "6 weeks or more since you last engaged with this part, on 2026-10-01" } }),
   });
 };
 /**
@@ -120,6 +120,7 @@ export const mapCaughtUp = (motion: "full" | "reduce" = "full"): Fixture => ({
       const card = sheet.querySelector(".catch-up-card");
       if (!card) return log("snap:fail no catch-up card");
       if (card.previousElementSibling !== sheet.querySelector(".sheet-purpose, .sheet-caption")) log("snap:fail the caught-up row does not follow the description");
+      if (card.querySelector(".catch-up-line")?.textContent !== "Shows only when its laws, links or flows change.") log("snap:fail the Interface-only line");
       if (!card.classList.contains("clear")) log("snap:fail the card is not the clear one");
       if (card.querySelector(".catch-up-caught")?.textContent !== "Caught up") log("snap:fail the row: " + card.querySelector(".catch-up-caught")?.textContent);
       if ([...card.querySelectorAll("button")].map((b) => b.textContent).join("|") !== "Refresher") log("snap:fail the card's buttons");
@@ -149,7 +150,7 @@ export const mapCaughtUp = (motion: "full" | "reduce" = "full"): Fixture => ({
       if (opened.to <= opened.from || opened.slid !== animated) log("snap:fail the row's opening: " + JSON.stringify(opened));
       const closed = await press();
       if (closed.to !== opened.from || closed.slid !== animated) log("snap:fail the row's closing: " + JSON.stringify({ opened, closed }));
-      log("caught up ok");`, { map_state: mapState(), snapDone: "caught up ok" }),
+      log("caught up ok");`, { map_state: mapState({ user: { ...mapState().user, tiers: { shell: "interface" } } }), snapDone: "caught up ok" }),
   motion,
   realTime: true,
 });
@@ -158,8 +159,7 @@ export const mapCaughtUp = (motion: "full" | "reduce" = "full"): Fixture => ({
  * "Read the one you have", described by the line naming the two of its three changes the stored one covers.
  */
 export const mapCatchUpOlder = (): Fixture => {
-  const entry = (c: string, pr: number) => ({ commit: c.repeat(40), strength: "thick" as const, pr, why: ["paths"] });
-  const user = mapState().user;
+  const entry = (c: string, pr: number) => ({ commit: c.repeat(40), strength: "thick" as const, pr, why: ["paths"], lines: 1 });
   const outline = { title: "Briefs are written in the background", steps: [{ k: "Where", h: "Understanding writes each brief" }] };
   return mapOpened(`
       document.querySelector("#map .plate[data-id=understanding]").click();
@@ -168,7 +168,7 @@ export const mapCatchUpOlder = (): Fixture => {
       const card = sheet.querySelector(".catch-up-card");
       if (!card) return log("snap:fail no catch-up card");
       const buttons = [...card.querySelectorAll("button")].map((b) => b.textContent);
-      if (buttons.join("|") !== "Catch up|Clear fog|Read the one you have") log("snap:fail the card's buttons: " + buttons.join("|"));
+      if (buttons.join("|") !== "Catch up|Mark as caught up|Read the one you have") log("snap:fail the card's buttons: " + buttons.join("|"));
       if (card.querySelector(".sheet-catch-up-note")?.textContent !== "Checking claims…") log("snap:fail the stage: " + card.querySelector(".sheet-catch-up-note")?.textContent);
       if (card.querySelector(".catch-up-title")) log("snap:fail the older one's outline is on the card");
       const read = card.querySelector(".sheet-catch-up-older");
@@ -178,7 +178,7 @@ export const mapCatchUpOlder = (): Fixture => {
       log("older catch-up ok");`, {
     map_state: mapState({
       fog: { understanding: "thick" },
-      user: { ...user, fog: { first: null, processed: null, reads: {}, parts: { understanding: [entry("e", 598), entry("d", 605), entry("c", 612)] } } },
+      unread: { understanding: { commits: [entry("e", 598), entry("d", 605), entry("c", 612)], lines: 3 } },
       catch_ups: { understanding: { kind: "catch-up", ready: false, writing: true, failed: false, stage: { kind: "checking" }, older: { outline, fog: ["e".repeat(40), "d".repeat(40)] } } },
     }),
     snapDone: "older catch-up ok",
@@ -414,8 +414,7 @@ export const mapZoneSheet = (): Fixture => {
   };
   for (const link of file.links as { id: string }[]) Object.assign(link, said[link.id]);
   file.laws.push({ id: "events-once", on: "core-understanding", backing: "trust", text: "Core hands each event over once." });
-  const entry = (c: string, pr: number) => ({ commit: c.repeat(40), strength: "thick" as const, pr, why: ["paths"] });
-  const user = mapState().user;
+  const entry = (c: string, pr: number) => ({ commit: c.repeat(40), strength: "thick" as const, pr, why: ["paths"], lines: 1 });
   return mapOpened(`
       document.querySelector("#map .plate.zone[data-id=engine] .plate-open").click();
       await wait(300);
@@ -433,7 +432,7 @@ export const mapZoneSheet = (): Fixture => {
       const value = (key) => fold(key).querySelector(".sheet-fold-value").textContent;
       if (words(".sheet-fold-title") !== "Parts|Laws|Talks to|Inside") log("snap:fail the folds: " + words(".sheet-fold-title"));
       if (!fold("parts").open || fold("laws").open || fold("talks").open || fold("inside").open) log("snap:fail only Parts is open at first");
-      if (value("parts") !== "1 fogged · 2") log("snap:fail Parts' value: " + value("parts"));
+      if (value("parts") !== "1 part has changes · 2") log("snap:fail Parts' value: " + value("parts"));
       if (value("laws") !== "7 · 3 tested") log("snap:fail Laws' value: " + value("laws"));
       if (value("talks") !== "4 links" || value("inside") !== "1 link") log("snap:fail link values: " + value("talks") + " / " + value("inside"));
       if (words(".sheet-zone-name") !== "Core|Understanding") log("snap:fail Parts: " + words(".sheet-zone-name"));
@@ -483,7 +482,7 @@ export const mapZoneSheet = (): Fixture => {
     map_state: mapState({
       source: JSON.stringify(file),
       fog: { understanding: "thick" },
-      user: { ...user, fog: { first: null, processed: null, reads: {}, parts: { understanding: [entry("e", 598), entry("d", 605), entry("c", 612)] } } },
+      unread: { understanding: { commits: [entry("e", 598), entry("d", 605), entry("c", 612)], lines: 3 } },
     }),
     motion: "reduce",
     snapDone: "zone sheet ok",
@@ -2840,9 +2839,44 @@ export const mapWeekLive = (mode: "sessions" | "git" | "quiet"): Fixture => {
   });
 };
 
+export const mapWeekMist = (): Fixture => {
+  const clear = { ...savedCheckout, personal: false, next: null };
+  const misted = { ...clear, user: { ...clear.user, tiers: { app: "core" } }, fog: { app: "thin" as const }, next: { part: "app", why: "the most changed since you caught up" } };
+  return mapOpened(`
+    ${draftHarness}
+    const start = () => document.querySelector("#map-week:not([hidden]) button")?.textContent;
+    const landState = async (state) => {
+      answer("map_state", state);
+      __snapEmit("map-landed", "/w/plotkeeper");
+      await wait(300);
+    };
+    const geometry = fixedPlates();
+    if (start() !== "Start with Store: 2 parts depend on it") log("snap:fail missing weekly start");
+    await landState(${JSON.stringify(misted)});
+    if (start() !== "Start with App shell: the most changed since you caught up") log("snap:fail mist did not replace weekly start: " + start());
+    if (!document.querySelector(".plate[data-id=app].fog-next")) log("snap:fail the server's pick has no bright plate");
+    geometry("mist appears");
+    await landState(${JSON.stringify(clear)});
+    if (start() !== "Start with Store: 2 parts depend on it") log("snap:fail clearing mist did not restore weekly start");
+    geometry("mist clears");
+    answer("map_week", ${JSON.stringify(base.map_week)});
+    await landState(${JSON.stringify({ ...clear, commit: "quiet" })});
+    if (start() || !document.getElementById("map-week").hidden) log("snap:fail the head line stayed visible in an empty week");
+    geometry("Start with disappears");
+    await landState(${JSON.stringify({ ...misted, commit: "quiet" })});
+    if (start() !== "Start with App shell: the most changed since you caught up") log("snap:fail mist with an empty week has no starting part");
+    geometry("Start with appears");
+    log("week mist ok");`, {
+    map_state: clear, map_week: { ...base.map_week, start: { part: "lib", lines: 0, dependents: 2 } },
+    motion: "reduce", snapDone: "week mist ok",
+  });
+};
+
 export const mapPersonal = (zoned = false): Fixture => {
   const build = zoned ? zonedDraftOf([...zonedParts, "src-lib"], { groups: zoneGroups("done", "checking") })
     : { ...checkedBuild, ready: false, groups: [group(["app", "cli", "lib"], "checking")], loose: ["new.ts"] };
+  const part = zoned ? "core" : "app";
+  const live = mapState({ ...savedCheckout, source: build.map, user: { ...savedCheckout.user, tiers: { [part]: "core" } }, unread: {} });
   return mapOpened(`
     ${draftHarness}
     const body = document.getElementById("map-body");
@@ -2875,28 +2909,66 @@ export const mapPersonal = (zoned = false): Fixture => {
     if (panel.checkVisibility()) log("snap:fail the panel stayed after leaving the Ready field");
     ready("leaving the Ready field");
     if (document.getElementById("map-ref").textContent !== "Kept on this machine" || !document.getElementById("map-commit").hidden) return log("snap:fail the Personal head needs the saved draft reply");
-    // A Personal map has no fog (#1270): the legend, a part's sheet and a zone's say nothing of it, until the map is tracked with Git.
     const legend = document.getElementById("map-legend");
-    const sheetWords = async () => {
-      const sheet = document.getElementById("map-sheet");
-      document.querySelector(${zoned ? `"#map .plate.zone[data-id=src-lib] .plate-open, #map .zone-frame[data-id=src-lib] .zone-head .plate-open"` : `"#map .plate[data-id=app] .plate-open"`}).click();
-      await wait(300);
-      const card = sheet.querySelector(".sheet");
-      const hints = [...card.querySelectorAll(".sheet-tiers .btn, .sheet-details, .sheet-fold summary")].map(hintText);
-      return [card.textContent, ...hints].join(" ");
-    };
-    if (legend.hidden || /fog/.test(legend.innerText)) return log("snap:fail the Personal legend explains fog");
-    const personal = await sheetWords();
-    if (/caught up|fog|looked/i.test(personal)) return log("snap:fail a Personal sheet speaks of fog: " + personal);
-    answer("map_state", ${JSON.stringify({ ...savedCheckout, source: build.map, personal: false })});
+    const swatches = () => [...legend.querySelectorAll(".mist-swatch")].filter(node => node.checkVisibility());
+    const intro = document.getElementById("map-introduction");
+    if (legend.hidden || swatches().length || intro.textContent) return log("snap:fail mist explained before it arrived");
+    // Let the saved map redraw on its own layout before measuring the mist update.
+    const live = ${JSON.stringify(live)};
+    answer("map_state", live);
     await land(null);
-    if (!/fog, files changed/.test(legend.innerText)) return log("snap:fail the legend's fog did not come back once tracked");
-    const tracked = await sheetWords();
-    if (!/caught up/i.test(tracked)) return log("snap:fail the sheet's fog did not come back once tracked: " + tracked);
+    document.getElementById("fit-map-button").click();
+    await wait(500);
+    const fixed = fixedPlates();
+    const misted = ${JSON.stringify(mapState({
+      ...live, fog: { [part]: "thin" },
+      next: { part, why: "the most changed since you caught up" },
+      catch_ups: { [part]: { kind: "catch-up", ready: false, writing: false, failed: false } },
+      unread: { [part]: { lines: 3, commits: [
+        { commit: "abcdef123", strength: "thin", pr: 42, why: ["1 file"], paths: ["src/app.ts"], lines: 2 },
+        { commit: "987654321", strength: "thin", pr: null, why: ["1 file"], paths: ["src/entry.ts"], lines: 1 },
+      ] } },
+    }))};
+    answer("map_state", misted);
+    await land(null);
+    const mistWords = "Mist marks changes you haven't caught up on yet. Select a misted part to see what changed.";
+    if (swatches().length !== 1 || !legend.innerText.includes("Mist: changes you haven't caught up on")) return log("snap:fail the Personal legend did not show one mist swatch");
+    if (intro.textContent !== mistWords || hintText(swatches()[0]) !== mistWords) return log("snap:fail the first mist did not introduce itself");
+    if (!body.querySelector(".plate.fog-thin") || body.querySelector(".plate.fog-thick")) return log("snap:fail the Personal map did not show thin mist");
+    fixed("the mist introduction");
+    ${zoned ? "" : `
+    for (let i = 0; i < 80 && intro.textContent; i++) await wait(100);
+    if (intro.textContent) return log("snap:fail the seen mist introduction did not clear");
+    fixed("the end of the mist introduction");
+    answer("map_state", { ...misted, note: "Another map update" });
+    await land(null);
+    if (intro.textContent) return log("snap:fail the seen mist introduction repeated");
+    `}
+    const sheet = document.getElementById("map-sheet");
+    ${zoned ? `
+    document.querySelector("#map .plate.zone[data-id=src-lib] .plate-open, #map .zone-frame[data-id=src-lib] .zone-head .plate-open").click();
+    await wait(300);
+    if (hintText(sheet.querySelector('[data-fold="parts"] summary')) !== "Its parts, and which have changes you haven't caught up on.") return log("snap:fail the Personal zone Parts hint");
+    if (!sheet.textContent.includes("Caught up") || !sheet.textContent.includes("1 part has changes") || !sheet.textContent.includes("2 changes")) return log("snap:fail Personal zone rows omitted changes or caught-up state");
+    ` : `
+    document.querySelector("#map .plate[data-id=app] .plate-open").click();
+    await wait(300);
+    const details = sheet.querySelector(".sheet-details");
+    if (!hintText(details)?.includes("what changed")) return log("snap:fail the Personal Details hint");
+    details.click();
+    const catchUp = button(sheet, "Catch up");
+    if (hintText(catchUp) !== "One story of what changed here since you caught up. Reading it to the end takes the mist off.") return log("snap:fail the Personal Catch up hint");
+    const rows = [...sheet.querySelectorAll(".catch-up-source")];
+    if (rows.length !== 2 || !rows[0].textContent.includes("#42") || !rows[0].querySelector(".path-link")?.textContent.includes("src/app.ts") ||
+        !rows[1].textContent.includes("9876543") || !rows[1].querySelector(".path-link")?.textContent.includes("src/entry.ts") ||
+        !sheet.textContent.includes("2 changes since you caught up") || !button(sheet, "Mark as caught up")) return log("snap:fail the Personal sheet omitted changes or catch-up words");
+    `}
     log("personal map ok");`, {
     map_state: mapState({ status: "none", source: null, from: null }),
     map_draft: build,
     budget: 12000,
+    motion: zoned ? "reduce" : "full",
+    realTime: !zoned,
     snapDone: "personal map ok",
   });
 };
@@ -3913,6 +3985,10 @@ export const mapResize = (): Fixture => {
 /** The Map view with fog (#310): thin and thick fog on Core and interface parts, and the part sheet of a thick one open. */
 export const mapFog = () =>
   mapOpened(`
+    const legend = document.getElementById("map-legend");
+    if ([...legend.querySelectorAll(".mist-swatch")].filter(node => node.checkVisibility()).length !== 2 ||
+        !legend.innerText.includes("Mist: changes you haven't caught up on") ||
+        !legend.innerText.includes("Stronger mist: laws, links or flows changed")) log("snap:fail the tracked mist legend");
     const thin = document.querySelectorAll("#map .plate.fog-thin").length;
     const thick = document.querySelectorAll("#map .plate.fog-thick").length;
     if (thin !== 2 || thick !== 2) log("snap:fail expected 2 thin and 2 thick plates, saw " + thin + " and " + thick);
@@ -3925,7 +4001,7 @@ export const mapFog = () =>
     const pressed = [...sheet.querySelectorAll(".sheet-tiers [aria-pressed=true]")].map((b) => b.textContent);
     if (pressed.join() !== "Core") log("snap:fail the tier pressed is " + pressed);
     if (sheet.querySelectorAll(".sheet-law").length !== 2) log("snap:fail expected 2 laws on the sheet");
-    if (![...sheet.querySelectorAll("button")].some((b) => b.textContent === "Clear fog")) log("snap:fail no Clear fog");
+    if (![...sheet.querySelectorAll("button")].some((b) => b.textContent === "Mark as caught up")) log("snap:fail no Mark as caught up");
     document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true }));
     await wait(100);
     if (document.querySelector("#map-sheet .sheet")) log("snap:fail the first Esc did not close the sheet");
@@ -3943,8 +4019,8 @@ export const mapFog = () =>
     log("thin " + thin + ", thick " + thick);`, { map_state: mapState({ fog: { shell: "thick", window: "thick", core: "thin", hook: "thin" } }), map_know: { positions: {}, tiers: {} }, contrast: true });
 /** Full and soft mist under the contrast pass, including the handoff to Window after clearing Shell with reduced motion. */
 export const mapFogPlates = (motion: "full" | "reduce" = "full"): Fixture => {
-  const state = mapState({ fog: { shell: "thick", window: "thick", core: "thin", hook: "thin", understanding: "thin" } });
-  const cleared = { ...state, fog: { window: "thick", core: "thin", hook: "thin", understanding: "thin" } };
+  const state = mapState({ fog: { shell: "thick", window: "thick", core: "thin", hook: "thin", understanding: "thin" }, next: { part: "shell", why: "a law, link or flow changed here" } });
+  const cleared = mapState({ ...state, fog: { window: "thick", core: "thin", hook: "thin", understanding: "thin" }, next: { part: "window", why: "a law, link or flow changed here" } });
   return {
     ...mapOpened(`
       const plate = (id) => document.querySelector("#map .plate[data-id=" + id + "]");
@@ -3965,8 +4041,8 @@ export const mapFogPlates = (motion: "full" | "reduce" = "full"): Fixture => {
       ${motion === "reduce" ? `
         plate("shell").click();
         await wait(300);
-        const clear = [...document.querySelectorAll("#map-sheet button")].find((b) => b.textContent === "Clear fog");
-        if (!clear) return log("snap:fail Shell has no Clear fog button");
+        const clear = [...document.querySelectorAll("#map-sheet button")].find((b) => b.textContent === "Mark as caught up");
+        if (!clear) return log("snap:fail Shell has no Mark as caught up button");
         let clearedShell = false;
         const fetch = window.fetch;
         window.fetch = (url, init) => {
@@ -4473,7 +4549,7 @@ export const mapPlanLight = (): Fixture => {
   latest?.files?.files.push({ ...latest.files.files[0], path: "understanding/src/brief.rs" });
   return {
     ...fixture,
-    map_state: { ...fixture.map_state, fog: { understanding: "thick", core: "thin" } },
+    map_state: { ...fixture.map_state, fog: { understanding: "thick", core: "thin" }, next: { part: "understanding", why: "a law, link or flow changed here" } },
     map_place: { "ui/style.css": ["window"], "ui/list.ts": ["window"], "ui/tests/rows.test.mjs": ["window"], "understanding/src/brief.rs": ["understanding"] },
     snapScript: `
       const wait = (ms) => new Promise((done) => setTimeout(done, ms));

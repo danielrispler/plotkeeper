@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { actorSize, autoPlace, draftPrompt, draftProgress, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, nextToRead, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSource, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, arrangement, crossings, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside, resizeInside } from "../../dist/map-model.js";
+import { actorSize, autoPlace, draftPrompt, draftProgress, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, startWith, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSource, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, arrangement, crossings, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside, resizeInside } from "../../dist/map-model.js";
 import { progressRun } from "../../dist/map-progress.js";
 import { cameraRig, firstCamera, fitCamera, revealPan, zoomAt, zoomBand } from "../../dist/map-camera.js";
 import { sessionBadges } from "../../dist/map-live.js";
@@ -241,26 +241,20 @@ test("Daniel's tier beats the map's, and a part with no choice keeps the map's",
   assert.equal(effectiveTier(part("x"), { x: "not-a-tier" }), "core");
 });
 
-test("next to read ranks fogged parts by density, effective tier, entry count and map order", async (t) => {
-  const parts = [part("first"), part("second", { tier: "interface" })];
-  /** @type {import("../../dist/types.js").FogEntry} */
-  const entry = { commit: "a", strength: "thick", pr: null, why: [] };
-  /** @type {{ name: string; fog: Record<string, import("../../dist/types.js").Fog>; counts: number[]; tiers: Record<string, string>; want?: string }[]} */
+test("Start with follows Next to read as mist appears and clears, even with an empty week", () => {
+  const parts = [part("first", { name: "First" }), part("second", { name: "Second" })];
+  const week = { part: "first", lines: 10, dependents: 1 };
+  const next = { part: "second", why: "a law, link or flow changed here" };
+  /** @type {[string, typeof week | undefined, typeof next | null, string | undefined][]} */
   const rows = [
-    { name: "thick beats thin even with fewer entries and a lower tier", fog: { first: "thin", second: "thick" }, counts: [3, 1], tiers: {}, want: "second" },
-    { name: "Core beats Interface-only at the same density even with fewer entries", fog: { first: "thick", second: "thick" }, counts: [1, 3], tiers: {}, want: "first" },
-    { name: "more entries win with density and tier tied", fog: { first: "thick", second: "thick" }, counts: [1, 3], tiers: { second: "core" }, want: "second" },
-    { name: "map order breaks a complete tie even when fog keys come in reverse order", fog: { second: "thick", first: "thick" }, counts: [1, 1], tiers: { second: "core" }, want: "first" },
-    { name: "chosen tiers reverse the map's Core and Interface-only priority", fog: { first: "thick", second: "thick" }, counts: [1, 1], tiers: { first: "interface", second: "core" }, want: "second" },
-    { name: "clear map parts and entries for absent parts cannot win", fog: { absent: "thick" }, counts: [1, 1], tiers: {} },
+    ["clear", week, null, "Start with First: most of this week's changes, and 1 part depends on it"],
+    ["mist appears", week, next, "Start with Second: a law, link or flow changed here"],
+    ["week is empty", undefined, next, "Start with Second: a law, link or flow changed here"],
+    ["mist clears", week, null, "Start with First: most of this week's changes, and 1 part depends on it"],
+    ["clear and empty", undefined, null, undefined],
   ];
-  for (const { name, fog, counts, tiers, want } of rows) {
-    await t.test(name, () => {
-      const entries = Object.fromEntries(parts.map(({ id }, i) => [id, Array.from({ length: counts[i] ?? 0 }, () => entry)]));
-      assert.equal(nextToRead(parts, {
-        fog, user: { tiers, positions: {}, fog: { first: null, processed: null, reads: {}, parts: entries } },
-      }), want);
-    });
+  for (const [name, start, mist, label] of rows) {
+    assert.equal(startWith(parts, start, mist)?.label, label, name);
   }
 });
 
@@ -346,24 +340,20 @@ test("a sheet says how the part's fog stands and offers to clear the fog only wh
   assert.match(line("interface", undefined).fogLine, /only when/i);
 });
 
-test("the fog card's source line names the newest thick entry's PR and why, the step's law as \"the Must stay true law\" and first", () => {
-  const entry = (commit, strength, pr, why) => ({ commit: commit.repeat(40), strength, pr, why });
-  const thick = entry("1", "thick", 410, ["paths", "law wire-types-agree", "link a-b"]);
-  const thin = entry("2", "thin", 412, ["3 files"]);
-  /** @type {any[][]} */
+test("unread change labels identify the PR or commit and explain what changed", () => {
+  /** @type {import("../../dist/types.js").UnreadCommit} */
+  const thick = { commit: "1".repeat(40), strength: "thick", pr: 410, why: ["paths", "law wire-types-agree", "link a-b"], lines: 3 };
+  /** @type {[string, import("../../dist/types.js").UnreadCommit, string | undefined, string][]} */
   const cases = [
-    ["the newest thick entry, with a PR and its why", [thick, thin], undefined, "Latest thick change: #410 · paths, law wire-types-agree, link a-b"],
-    ["the step's law among the why items: the Must stay true law, first", [thick, thin], "wire-types-agree", "Latest thick change: #410 · the Must stay true law, paths, link a-b"],
-    ["another law than the step's: its id stays", [thick], "other-law", "Latest thick change: #410 · paths, law wire-types-agree, link a-b"],
-    ["no thick entry: the newest, called a change", [entry("1", "thin", 411, ["1 file"]), thin], undefined, "Latest change: #412 · 3 files"],
-    ["a thin entry with no PR: its short commit", [thin, entry("3", "thin", null, ["1 file"])], undefined, "Latest change: 3333333 · 1 file"],
-    ["a thick entry with no PR", [entry("4", "thick", null, ["law x"])], undefined, "Latest thick change: 4444444 · law x"],
-    ["an entry with no why", [entry("5", "thick", 500, [])], "x", "Latest thick change: #500"],
-    // An entry of an older shape, without the fields #495 added.
-    ["an entry filed before marks were recorded: its commit alone", [{ commit: "6".repeat(40), strength: "thin" }], undefined, "Latest change: 6666666"],
-    ["no entry: no line", [], undefined, null],
+    ["thick change", thick, undefined, "Thick change: #410 · paths, law wire-types-agree, link a-b"],
+    ["the step's changed law first", thick, "wire-types-agree", "Thick change: #410 · the Must stay true law, paths, link a-b"],
+    ["another law keeps its id", thick, "other-law", "Thick change: #410 · paths, law wire-types-agree, link a-b"],
+    ["thin change", { ...thick, strength: "thin", pr: 412, why: ["3 files"] }, undefined, "Change: #412 · 3 files"],
+    ["thin commit without a PR or reason", { ...thick, strength: "thin", pr: null, why: [] }, undefined, "Change: 1111111"],
+    ["thick commit without a PR", { ...thick, pr: null, why: ["law x"] }, undefined, "Thick change: 1111111 · law x"],
+    ["thick change without a reason", { ...thick, why: [] }, "x", "Thick change: #410"],
   ];
-  for (const [name, entries, law, line] of cases) assert.equal(fogSource(entries, law), line, name);
+  for (const [name, entry, law, line] of cases) assert.equal(fogSource(entry, law), line, name);
 });
 
 test("a scrub that reads slowly is dropped after Back to now or a later click", () => {

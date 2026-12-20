@@ -334,7 +334,7 @@ export const mapTurnLight = (): Fixture => {
       await hover(at(2));
       log("turn lit " + lit());
       log("panel ok");`, {
-    storage: { "introduced-story": "1" },
+    storage: { "introduced-story": "1", "introduced-mist": "1" },
     sessions,
     select: { __by: "id", values: Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }])) },
     pr_brief: briefOf(storySteps()),

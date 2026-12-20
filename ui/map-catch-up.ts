@@ -1,32 +1,32 @@
 // The part catch-up's pure logic (spec #378, ticket #391; spec #548 Group 4). Split from `map-model.ts` by concern.
 
 import { counted, own } from "./map-model.js";
-import type { BriefStep, CatchUpDraft, CatchUpOffer, CatchUpStage, Fog, FogEntry, FogListEntry, MapState, StoredCatchUp } from "./types.js";
+import type { BriefStep, CatchUpDraft, CatchUpOffer, CatchUpStage, Fog, UnreadCommit, FogListEntry, MapState, StoredCatchUp } from "./types.js";
 
 // ---- The part catch-up (spec #378, ticket #391): what a fogged part's sheet offers, from the server's `catch_ups`.
 
 /**
  * The catch-up card's buttons (#636), the main one first: the part catch-up (or, for a part fogged by one PR whose brief lights it, that
- * chapter), then the quiet "Clear fog". A ready catch-up's says how many steps its outline has. A catch-up being written stays pressable:
+ * chapter), then the quiet "Mark as caught up". A ready catch-up's says how many steps its outline has. A catch-up being written stays pressable:
  * the call that runs now (`stageLabel`) never blocks the sheet or the map.
  */
 export type FogAction = { label: string; title: string; note: string | null; disabled: boolean; open: { kind: "catch-up" } | { kind: "chapter"; pr: number; chapter: number } };
-export function fogActions(fog: Fog | undefined, offer: CatchUpOffer | undefined): { main: FogAction | null; second: "Clear fog" | null } {
+export function fogActions(fog: Fog | undefined, offer: CatchUpOffer | undefined): { main: FogAction | null; second: "Mark as caught up" | null } {
   if (!fog) return { main: null, second: null };
-  if (!offer) return { main: null, second: "Clear fog" };
+  if (!offer) return { main: null, second: "Mark as caught up" };
   const main: FogAction =
     offer.kind === "chapter"
       ? { label: `Read #${offer.pr}'s brief`, title: "Open the chapter of this PR's brief that covers this part", note: null, disabled: false, open: { kind: "chapter", pr: offer.pr, chapter: offer.chapter } }
       : {
           label: offer.outline ? `Catch up · ${counted(offer.outline.steps.length, "step", "steps")}` : "Catch up",
-          title: "One story of everything that landed here since you last caught up; reading it to the end clears this part's fog",
+          title: "One story of what changed here since you caught up. Reading it to the end takes the mist off.",
           note: offer.writing ? stageLabel(offer.stage)
             : offer.failed ? "The last write failed; press to try again"
             : !offer.ready && !offer.older ? "the story starts in a few seconds" : null,
           disabled: false,
           open: { kind: "catch-up" },
         };
-  return { main, second: "Clear fog" };
+  return { main, second: "Mark as caught up" };
 }
 
 /**
@@ -42,14 +42,14 @@ export function awaitedCatchUp(offer: CatchUpOffer | undefined): "open" | "stop"
 /** The catch-up card's count line (#636): how many fog entries landed since Daniel caught up on the part. */
 export const changesLine = (n: number): string => `${counted(n, "change", "changes")} since you caught up`;
 
-/** How many changes a fogged `part` shows on `state`, its fog entries, at least one; the part sheet's card and the zone sheet's Parts say it. */
-export const fogChanges = (state: MapState, part: string): number => Math.max(1, own(state.user.fog?.parts, part)?.length ?? 0);
+/** The commits placed on this part by the same server read that supplies its mist. */
+export const unreadCommits = (state: MapState, part: string): UnreadCommit[] => own(state.unread, part)?.commits ?? [];
 
 /**
  * What "Read the one you have" (#638) says the older catch-up covers, of the part's fog entries (`entries`): how many of them, then each, a PR
  * by its number and a direct push by its short commit, in the catch-up's order.
  */
-export function olderLine(older: { fog: string[] }, entries: FogEntry[]): string {
+export function olderLine(older: { fog: string[] }, entries: Pick<UnreadCommit, "commit" | "pr">[]): string {
   const names = older.fog.map((commit) => {
     const pr = entries.find((e) => e.commit === commit)?.pr;
     return pr == null ? commit.slice(0, 7) : `#${pr}`;

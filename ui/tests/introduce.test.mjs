@@ -39,15 +39,22 @@ test("introductions wait for Seen, show one at a time, stay seen and respect exp
   assert.equal(store.size, 1);
   t.mock.timers.tick(5000);
   assert.equal(line.textContent, "This PR's story is ready: play it to see what changed");
-  explanations(false);
-  assert.equal(line.textContent, "");
-  explanations(true);
-  introduce("story");
-  visible();
-  t.mock.timers.tick(500);
-  t.mock.timers.tick(5000);
-  assert.equal(store.size, 2);
-  introduce("story");
-  introduce("turn");
-  assert.equal(line.textContent, "");
+  for (const [feature, words, count] of /** @type {const} */ ([
+    ["story", "This PR's story is ready: play it to see what changed", 2],
+    ["mist", "Mist marks changes you haven't caught up on yet. Select a misted part to see what changed.", 3],
+  ])) {
+    explanations(false);
+    introduce(feature);
+    assert.equal(line.textContent, "");
+    explanations(true);
+    introduce(feature);
+    assert.equal(line.textContent, words);
+    visible();
+    t.mock.timers.tick(500);
+    t.mock.timers.tick(5000);
+    assert.equal(store.size, count);
+    introduce(feature);
+    introduce("turn");
+    assert.equal(line.textContent, "");
+  }
 });

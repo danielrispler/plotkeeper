@@ -109,7 +109,7 @@ export const mapPreFlight = (): Fixture =>
       const rows = [...box.querySelectorAll(".pre-flight-row")];
       if (rows.length !== 2) return log("snap:fail expected 2 rows, saw " + rows.length);
       if (!rows[0].textContent.includes("On trust: Events apply in order.") || rows[0].textContent.includes("The core reads no file")) log("snap:fail the core's laws: " + rows[0].textContent);
-      if (!rows[1].textContent.includes("fog: laws, links or flows changed")) log("snap:fail the understanding's fog: " + rows[1].textContent);
+      if (!rows[1].textContent.includes("its laws, links or flows changed")) log("snap:fail the understanding's fog: " + rows[1].textContent);
       if (!rows[0].textContent.includes("weeks or more ago")) log("snap:fail the core's staleness band: " + rows[0].textContent);
       log("pre-flight ok");`, {
     map_state: mapState({
@@ -510,8 +510,19 @@ export const mapMicroWorldBuilding = (): Fixture => {
   const f = mapOpened(`
       document.querySelector("#map .plate[data-id=shell]").click();
       await wait(300);
+      // Its one row is its last: once seen, it records the activity and the reload draws the sheet again (#1381), which would close a
+      // hint open then, so the hover waits for that. Seen needs a focused tab, which a fixture run beside others may not be.
+      document.hasFocus = () => true;
+      let recorded = false;
+      const sent = window.fetch;
+      window.fetch = (url, init) => {
+        if (String(url).endsWith("/map_refresher")) recorded = true;
+        return sent(url, init);
+      };
       document.querySelector("#map-sheet .sheet-refresher")?.click();
-      await wait(300);
+      for (let i = 0; i < 50 && !recorded; i++) await wait(100);
+      if (!recorded) return log("snap:fail the refresher's end, in view, was not recorded");
+      await wait(400);
       const row = document.querySelector('#map-sheet .micro-world-row[data-world="flow:turn-writing"]');
       const wait1 = row?.querySelector("button");
       if (!wait1) return log("snap:fail the building row has no button");
@@ -532,7 +543,8 @@ export const mapMicroWorldBuilding = (): Fixture => {
       micro_worlds: { on: true, worlds: { "flow:turn-writing": { phase: "building", page: false, stale: false, line: null, prompt: null } } },
     }),
   });
-  return { ...f, realKeys: true, realPointer: true, snapDone: "building ok" };
+  // The real clock: in virtual time no frame tells that the refresher's end was seen.
+  return { ...f, realKeys: true, realPointer: true, realTime: true, snapDone: "building ok" };
 };
 /**
  * The dark page (#455): the metas, the root's colour scheme, no ::-webkit-scrollbar rule left, and the pre-flight's hand picker,
