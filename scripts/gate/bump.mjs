@@ -11,8 +11,10 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 export const MARKS = "server/gate/claude-code.json";
-// The probes that test Claude Code's permission layer (the gate's header); a failure of any other probe is the shell's.
-const FILE_TOOL = ["read", "glob", "grep", "edit", "write", "project-config", "tools"];
+// The probes that test Claude Code's permission layer (the gate's header), Windows' path forms (`win-*`) included; a failure
+// of any other probe is the shell's.
+const FILE_TOOL = ["read", "glob", "grep", "edit", "write", "project-config", "tools", "bare-repo",
+  "win-read", "win-glob", "win-grep", "win-edit", "win-write"];
 // A failure already filed: its issue is linked from the new one, not filed again as news.
 const KNOWN = { "linux/deny-read-rename": 1306 };
 

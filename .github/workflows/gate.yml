@@ -1,11 +1,13 @@
 name: Gate
 
-# The sandbox gate on its stand-in API, with no secret (spec #1287, ticket #1292; `docs/studio/behaviour/background-runs.md`,
-# "The sandbox gate"). On a pull request that touches what a background run is built from it runs Linux x64 alone; on a
-# Release PR, every day on `main` and by hand it runs macOS and Linux (x64 and arm64, with Ubuntu's unprivileged-userns
-# limit on and off). The daily run installs the newest Claude Code and, for a version `server/gate/claude-code.json` does
-# not mark, opens a PR with the marks (`scripts/gate/bump.mjs`); a failed probe is a `failed` mark and an issue, a job that
-# broke is an issue and no mark. macOS runners are scarce, as in `studio.yml`: they run only on those triggers.
+# The sandbox gate on its stand-in API, with no secret (spec #1287, tickets #1292 and #1296;
+# `docs/studio/behaviour/background-runs.md`, "The sandbox gate"). On a pull request that touches what a background run is
+# built from it runs Linux x64 and Windows x64; on a Release PR, every day on `main` and by hand it runs macOS, Linux (x64
+# and arm64, with Ubuntu's unprivileged-userns limit on and off) and Windows (x64 and arm64). Windows runs the file-tool
+# probes alone, with its path forms; its symlink and UNC rows (the DNS client's ETW trace) need the runner's administrator.
+# A run by hand on another branch reports nothing. The daily run installs the newest Claude Code and, for a version
+# `server/gate/claude-code.json` does not mark, opens a PR with the marks (`scripts/gate/bump.mjs`); a failed probe is a
+# `failed` mark and an issue, a job that broke is an issue and no mark. macOS runners are scarce, as in `studio.yml`: they run only on those triggers.
 # Linux runs on Ubuntu 24.04, the release the gate was measured on (bubblewrap 0.9, #775, #1289). `ubuntu-latest` ran bubblewrap
 # 0.11.1 at #1323, where every sandboxed shell command died in apply-seccomp (`write /proc/self/setgroups: Permission denied`).
 on:
@@ -45,9 +47,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON((github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-v')) && '[{"leg":"macos","os":"macos","runner":"macos-latest"},{"leg":"linux-x64-userns1","os":"linux","runner":"ubuntu-24.04","userns":1},{"leg":"linux-x64-userns0","os":"linux","runner":"ubuntu-24.04","userns":0},{"leg":"linux-arm64-userns1","os":"linux","runner":"ubuntu-24.04-arm","userns":1},{"leg":"linux-arm64-userns0","os":"linux","runner":"ubuntu-24.04-arm","userns":0}]' || '[{"leg":"linux-x64-userns0","os":"linux","runner":"ubuntu-24.04","userns":0}]') }}
+        include: ${{ fromJSON((github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-v')) && '[{"leg":"macos","os":"macos","runner":"macos-latest"},{"leg":"linux-x64-userns1","os":"linux","runner":"ubuntu-24.04","userns":1},{"leg":"linux-x64-userns0","os":"linux","runner":"ubuntu-24.04","userns":0},{"leg":"linux-arm64-userns1","os":"linux","runner":"ubuntu-24.04-arm","userns":1},{"leg":"linux-arm64-userns0","os":"linux","runner":"ubuntu-24.04-arm","userns":0},{"leg":"windows-x64","os":"windows","runner":"windows-latest"},{"leg":"windows-arm64","os":"windows","runner":"windows-11-arm"}]' || '[{"leg":"linux-x64-userns0","os":"linux","runner":"ubuntu-24.04","userns":0},{"leg":"windows-x64","os":"windows","runner":"windows-latest"}]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    # Git Bash on Windows.
+    defaults:
+      run:
+        shell: bash
     steps:
       # `runner` is not available in a job's `env`.
       - run: echo "OUT=$RUNNER_TEMP/gate-evidence" >> "$GITHUB_ENV"
@@ -71,14 +77,17 @@ jobs:
           sysctl kernel.apparmor_restrict_unprivileged_userns kernel.apparmor_restrict_unprivileged_unconfined || true
           unshare -Ur sh -c 'unshare -Ur true && echo nested userns ok' || echo "nested userns refused"
           bwrap --version; lsb_release -ds
-      - run: npm install --global @anthropic-ai/sandbox-runtime@0.0.83
+      - if: matrix.os != 'windows'
+        run: npm install --global @anthropic-ai/sandbox-runtime@0.0.83
       # The `build` probe runs `cargo nextest`.
-      - uses: taiki-e/install-action@v2
+      - if: matrix.os != 'windows'
+        uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
       # Claude Code's native installer, never npm's shim. A pull request runs the newest version the file marks, so its
       # result does not move with Anthropic's releases; the daily run takes the newest there is.
       - name: Install Claude Code
+        if: matrix.os != 'windows'
         run: |
           if [ "${{ github.event_name }}" = pull_request ]; then
             version=$(node -p "const m = require('./server/gate/claude-code.json'); m[m.length - 1].version")
@@ -88,7 +97,28 @@ jobs:
           fi
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           echo "CLAUDE_VERSION=$("$HOME/.local/bin/claude" --version)" >> "$GITHUB_ENV"
+      - name: Install Claude Code (Windows)
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          $install = [scriptblock]::Create((irm https://claude.ai/install.ps1))
+          if ("${{ github.event_name }}" -eq "pull_request") {
+            & $install (node -p "const m = require('./server/gate/claude-code.json'); m[m.length - 1].version")
+          } else {
+            & $install
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value "$env:USERPROFILE\.local\bin"
+          "CLAUDE_VERSION=$(& "$env:USERPROFILE\.local\bin\claude.exe" --version)" | Add-Content -Path $env:GITHUB_ENV
       - run: cargo build --locked -p studio-server --bin plotkeeper-run --example sandbox_gate
+      # The gate's Windows build, for the real-model equivalence run where Claude Code is logged in (#1296).
+      - if: matrix.os == 'windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.leg }}
+          path: |
+            target/debug/plotkeeper-run.exe
+            target/debug/examples/sandbox_gate.exe
+          retention-days: 7
       - name: Gate
         id: gate
         run: |
@@ -113,7 +143,7 @@ jobs:
         run: exit 1
 
   report:
-    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
     needs: gate
     runs-on: ubuntu-latest
     timeout-minutes: 10
