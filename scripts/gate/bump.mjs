@@ -100,7 +100,7 @@ function report(dir, runUrl, dry) {
   // The marks' PR first, so an issue can carry the link that opens it when the PR cannot be made.
   let link = "";
   const version = todo.marks[0]?.version;
-  const branch = branchFor(todo.marks);
+  const branch = version && branchFor(todo.marks);
   if (version && !JSON.parse(gh("pr", "list", "--state", "all", "--head", branch, "--json", "number")).length) {
     writeFileSync(MARKS, render([...marks, ...todo.marks]));
     const marked = todo.marks.map((m) => `${m.os} ${m.mark}`).join(", ");
