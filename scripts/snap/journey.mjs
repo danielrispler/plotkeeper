@@ -432,11 +432,22 @@ function checkShownText(frame) {
   checkVisual(() => assert.deepEqual(frame.undersized, [], `Every shown map text renders at 12 px or more (scale ${frame.scale})`));
 }
 
+async function openBuildPanel() {
+  await click("#build-details");
+  await visibleText(".map-drafting-panel .map-drafting-time", "Reading your code");
+  // Measure the settled panel before releasing any writer.
+  await page(async () => {
+    await Promise.all(document.querySelector(".map-drafting-panel").getAnimations().map(animation => animation.finished));
+    return true;
+  });
+}
+
 async function startBuild() {
   await visibleText(".map-scan .week-line", "Your project changed in 12 areas this week");
   const scan = await page(geometry);
   await click(".map-scan button", "Build my map");
-  await visibleText(".map-drafting-time", "Reading your code");
+  await visibleText("#map-build", "Details");
+  assert(await page(() => !document.querySelector(".map-drafting-panel").checkVisibility()), "Build opened its panel before Details");
   const build = await page(geometry);
   checkVisual(() => boxesStay(scan.plates, build.plates, "Scan to build"));
   checkShownText(await page(firstFrameText));
@@ -467,13 +478,15 @@ async function startOver() {
   assert(!existsSync(join(checkout, "system-map.json")), "Start over left the checkout map in place");
 }
 
-async function finishBuild(writers, reduced) {
+async function finishBuild(writers, reduced, closePanel = false) {
   const initial = await page(geometry);
   for (const writer of writers) await land(writer, initial.plates, reduced);
   const reviews = await until("the fake reviewers", () => {
     const reviewers = requests().filter(({ role }) => role === "reviewer");
     return reviewers.reduce((sum, { ids }) => sum + ids.length, 0) === fixture.length && reviewers;
   });
+  // The failing save must bring back a panel we closed while the reviewers ran.
+  if (closePanel) await click("#build-details");
   for (const review of reviews) answer(review);
   return initial.plates;
 }
@@ -534,6 +547,7 @@ async function scanAndOpenWriter() {
   const firstDraw = (await page(geometry)).plates;
   assert(writers.length >= 3, "The fixture needs two writer landings with a third writer still held");
   await shot("02-build");
+  await openBuildPanel();
 
   step = "03-first-group";
   const first = writers.find(({ ids }) => ids.includes("amber"));
@@ -593,7 +607,7 @@ async function reloadAndStop(waiting) {
     "The reloaded build cut off the first part’s name"));
 
   step = "06-stop";
-  await click(".map-drafting-actions button", "Stop");
+  await click("#map-build button", "Stop");
   const stopped = JSON.parse(await personal());
   assert.equal(stopped.parts.find(({ id }) => id === "amber").purpose, edited);
   assert.equal(stopped.parts.find(({ id }) => id === waiting).purpose, "Not yet described.");
@@ -622,22 +636,24 @@ async function readyBuild() {
   step = "09-reduced-motion";
   await devtools("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   const second = await startBuild();
+  await openBuildPanel();
   const motion = await page(() => {
-    const track = document.querySelector(".map-drafting-bar");
+    const track = document.querySelector(".map-drafting-panel .map-drafting-bar");
     const enabled = (value) => value.split(",").some((duration) => Number.parseFloat(duration) > 0);
     return {
       reduced: matchMedia("(prefers-reduced-motion: reduce)").matches,
-      animates: [getComputedStyle(track), getComputedStyle(track, "::-webkit-progress-value")]
+      animates: [getComputedStyle(track), getComputedStyle(track, "::-webkit-progress-value"), getComputedStyle(document.getElementById("build-bar")), getComputedStyle(document.querySelector(".map-drafting-panel"))]
         .some((style) => enabled(style.transitionDuration) || enabled(style.animationDuration)),
     };
   });
-  checkVisual(() => assert(motion.reduced && !motion.animates, "The build progress bar animated with reduced motion"));
+  checkVisual(() => assert(motion.reduced && !motion.animates, "The panel or progress bar animated with reduced motion"));
   await shot("09-reduced-motion");
 
   step = "10-ready-personal";
   const firstDraw = await finishBuild(second, true);
   const saved = await personal();
   await visibleText("#map-week", "1 by commits your agents co-wrote");
+  await visibleText("#map-ready", "Map ready · took ");
   assert(JSON.parse(saved).parts.every(({ id, purpose: text }) => text === purpose(id)), "Ready did not save all the writer text");
   await shot("10-ready-personal");
   // Report the Ready layout together with the completed recovery checks, even when the camera changes on handoff.
@@ -662,9 +678,10 @@ async function recover(saved) {
   step = "13-save-failed";
   await startOver();
   const third = await startBuild();
+  await openBuildPanel();
   chmodSync(checkout, 0o555);
   try {
-    await finishBuild(third, true);
+    await finishBuild(third, true, true);
     await visibleText(".map-drafting-save", "Could not save your map");
     const reason = await page(() => document.querySelector(".map-drafting-save .map-scan-why").textContent);
     assert.match(reason, /permission denied/i);
