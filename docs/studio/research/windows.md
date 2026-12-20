@@ -640,7 +640,7 @@ Three ways for the spec:
 ## Still open
 
 - From the spike: when Codex's shell is `cmd.exe` rather than PowerShell (round 2 and Phase 2's proofs settled the rest).
-- The Cursor writer on native Windows: parked, its trial waits on a Cursor account under its usage limit (#1239, its branch kept). The README says "no Cursor summaries on Windows yet".
+- The Cursor writer on native Windows: not supported for now (Daniel, 2026-12-20; #1239 closed, follow-up #1361, its branch kept). The README says "no Cursor summaries yet".
 - The agy writer: refused on every platform (#1254, follow-up #1260), as with the writer's flags agy 1.6.1 wrote a file into the home when asked outright; it needs a flag or setting that turns agy's file tools off, proved by the same straight ask.
 - Edge limits of the agents wired in #1247, each in `plugin.md` and filed: Qwen's launcher pid after an API error (#1261, since fixed), a home path holding `$NAME` of a set variable for Qwen (#1262: Qwen has no escape, reported upstream as [QwenLM/qwen-code#21598](https://github.com/QwenLM/qwen-code/issues/21598)), and `%NAME%` of a set variable in a home path for agy on Windows (#1263, since fixed).
 - The sandbox test (#1247's part 5): waits for srt-win's #837 and DNS fence, or Claude Code's own Windows sandbox; the Linux run of the DNS check (#1255) is unrun.
