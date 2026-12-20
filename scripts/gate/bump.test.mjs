@@ -67,3 +67,13 @@ test("report skips legs with no version and ignores refused legs for marks", () 
   const got = plan([leg("a", "linux", "broken", [], "unknown"), leg("b", "linux", "refused"), leg("c", "linux", "passed")], [], "run");
   assert.deepEqual([got.issues.length, got.marks.map((m) => m.mark)], [0, ["passed"]]);
 });
+
+test("a refused leg adds no probe failure and no mark: the OS is judged by its other legs", () => {
+  const refused = leg("u1", "linux", "refused", ["read", "grep", "srt"]);
+  const got = (...legs) => plan([refused, ...legs], [], "run");
+  assert.deepEqual(got(leg("u0", "linux", "passed")).marks.map((m) => [m.mark, m.contract]), [["passed", undefined]]);
+  const failed = got(leg("u0", "linux", "failed", ["deny-read-rename"]));
+  assert.deepEqual(failed.marks.map((m) => [m.mark, m.contract]), [["failed", "shell"]]);
+  assert.match(failed.issues[0].title, /failed deny-read-rename on linux$/);
+  assert.equal(got(leg("u0", "linux", "broken")).marks.length, 0);
+});
