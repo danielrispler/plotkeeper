@@ -205,7 +205,6 @@ const covered = {
   ".subagent-log .log-parent": "log.ts: the breadcrumb's hint holds the parent session's full name, which also scrolls in place",
   ".subagent-log .log-call summary": "log.ts: the summary's title",
   ".map-canvas": "map.ts: the map area is a camera, not a text; it pans and zooms to what it cuts",
-  ".map-scan-canvas": "map-scan.ts: the scan's canvas fits its plates to its size; a plate's hint holds its name, folder and file count",
   ".connection.cut": "main.ts: the connection line is cut text that scrolls in place (cut())",
   "#port-line.cut": "install-hint.ts: the port line is cut text that scrolls in place (cut())",
   "#install-hint > .cut": "install-hint.ts: the install sentence is cut text that scrolls in place (cut())",

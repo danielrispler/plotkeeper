@@ -135,6 +135,7 @@ fn user() -> UserState {
             reads,
         },
         view: Some(View {
+            mode: studio_server::map::CameraMode::Fitted,
             scale: 0.75,
             x: -120.5,
             y: 40.0,

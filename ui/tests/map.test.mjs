@@ -409,7 +409,7 @@ test("a PR brief takes the camera while it plays and closes back to the view it 
   assert.equal(rig.lent(), true);
   assert.equal(rig.move({ scale: 2, x: 0, y: 0 }), false, "a move during the brief is refused");
   assert.deepEqual(rig.giveBack(), found);
-  assert.deepEqual(rig.shown(), { scale: 1.2, x: 10, y: 10 });
+  assert.deepEqual(rig.shown(), { scale: 1.2, x: 10, y: 10, mode: "yours" });
   assert.equal(rig.lent(), false);
 });
 

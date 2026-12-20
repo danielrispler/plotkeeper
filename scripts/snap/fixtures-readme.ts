@@ -174,7 +174,7 @@ const firstRunPage = (): Fixture => {
 };
 const readmeFirstScan = (): Fixture => mapBaseOf(`
   if (![...document.querySelectorAll(".map-scan button")].some((button) => button.textContent === "Build my map" && button.checkVisibility())) log("snap:fail the README scan has no visible Build my map button");
-  if (document.querySelectorAll(".map-scan-canvas .plate").length !== ${firstRunParts.length} || !document.querySelector(".map-scan .week-line")?.textContent.includes("Your project changed in 3 areas this week")) log("snap:fail the README scan is missing its plates or weekly activity");
+  if (document.querySelectorAll(".map-canvas .plate").length !== ${firstRunParts.length} || !document.querySelector(".map-scan .week-line")?.textContent.includes("Your project changed in 3 areas this week")) log("snap:fail the README scan is missing its plates or weekly activity");
   log("base ok");`, firstRunPage());
 
 // The build and the live map are reached as the product reaches them, by Build my map from the scan and Ready from the build, so the three
