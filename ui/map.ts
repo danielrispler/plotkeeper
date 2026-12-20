@@ -33,7 +33,7 @@ import { hasWords } from "./map-progress.js";
 import { logStop, markMap } from "./stop-rules.js";
 import { availability, confirmed, element, failure, held, hint, invoke, isUnavailable, keyed, listen, mark, messageOf, newest, pageStore, patch, pressable, statusLine, svg, text } from "./dom.js";
 import { cameraRig, type CameraRig, type CanvasArea, firstCamera, fitCamera, panTo, revealPan, zoomAt, zoomBand } from "./map-camera.js";
-import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, nextToRead, escapeMap, arrangeInside, resizeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openSpots, openAt, own, points, put, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, organicLayout, placement, plateTitle, type Size, type Sizes, actorSize, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
+import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, arrangeInside, resizeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openSpots, openAt, own, points, put, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, organicLayout, placement, plateTitle, type Size, type Sizes, actorSize, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import { askKeep, drawKeep, startKeep } from "./map-keep.js";
 import { type DraftField, drawDraft, finishBuild, keepDraftEditor, startBuildStrip, forgetBar, startBuildBar, openingWords, replaceAsked } from "./map-draft.js";
@@ -97,8 +97,8 @@ export const onZone = (hook: (context: ZoneContext) => void) => void zoneHooks.p
 export const onZoneClick = (hook: (press: ZonePress) => void) => void zoneClickHooks.push(hook);
 const landedHooks: ((project: string) => void)[] = [];
 export const onMapLanded = (hook: (project: string) => void) => void landedHooks.push(hook);
-const weekHooks: ((view: MapView, week: MapWeek) => void)[] = [];
-export const onWeek = (hook: (view: MapView, week: MapWeek) => void) => void weekHooks.push(hook);
+const weekHooks: ((view: MapView) => void)[] = [];
+export const onWeek = (hook: (view: MapView) => void) => void weekHooks.push(hook);
 export const onDraw = (hook: (view: MapView) => void) => void drawHooks.push(hook);
 const linkHooks: ((layer: Element, view: MapView) => void)[] = [];
 export const onLinks = (hook: (layer: Element, view: MapView) => void) => void linkHooks.push(hook);
@@ -1659,15 +1659,13 @@ function orderedNodes(current: MapView, nodes: Map<string, HTMLElement>) {
 
 function drawLiveWeek(current: MapView) {
   const { state } = current;
-  if (!showsNow(current) || current.diff || !state.source) return;
-  const show = (week: MapWeek) => {
+  const show = (week: MapWeek | null) => {
     if (view !== current) return;
     current.week = week;
-    weekHooks.forEach((hook) => hook(current, week));
+    weekHooks.forEach((hook) => hook(current));
     measureCanvas();
   };
-  const week = readWeek(state, state.source, show);
-  if (week) show(week);
+  show(showsNow(current) && !current.diff && state.source ? readWeek(state, state.source, show) : null);
 }
 
 // A zone was open throughout the build. Keep it open and foldable at Ready.
@@ -1759,7 +1757,7 @@ function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub
   const current: MapView = { week: null, project: state.project, state, doc, positions, sizes, scrub: past, timeline, diff: shown, zoneOf: of, open, inside, exact: new Set(needs.exact), slots };
 
   const nodes = drawnNodes(current, links);
-  const next = showsNow(current) ? nextToRead(doc.parts, state) : undefined;
+  const next = showsNow(current) ? state.next?.part : undefined;
   if (next !== undefined) nodes.get(drawnAs(of, next, open))?.classList.add("fog-next");
   selectionKeys(current, nodes);
   world.append(...orderedNodes(current, nodes));
@@ -2072,7 +2070,6 @@ function draw() {
   const unverifiedSave = !!build && build !== "asking" && (build.save?.state === "saving" || build.save?.state === "failed");
   const body = element("map-body");
   const built = !unverifiedSave && loaded?.from === "checkout" ? body.querySelector<HTMLElement>(".map-drafting .map-canvas") : null;
-  element("map-week").hidden = true;
   drawHead(unverifiedSave ? null : loaded);
   element("map-legend").hidden = unverifiedSave || loaded?.status !== "loaded";
   const past = loaded?.status === "loaded" ? scrub : null;
@@ -2105,6 +2102,7 @@ function draw() {
     if (!past && !shown && loaded.from === "checkout" && doc.parts.length) markMap("live", loaded.project);
     return;
   }
+  element("map-week").hidden = true;
   view = null;
   arrangementControls();
   selection.clear();

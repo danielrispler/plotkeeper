@@ -91,14 +91,14 @@ async function cycle(read) {
 
 test("the mist rolls up to a closed zone and follows the next part to read when its zone opens", async (t) => {
   const rows = [
-    { name: "opening a different zone keeps the strong mist where it is", fog: { server: "thin", sheet: "thick", hook: "thin" },
+    { name: "opening a different zone keeps the strong mist where it is", fog: { server: "thin", sheet: "thick", hook: "thin" }, part: "sheet",
       closed: [["fog-thin", "fog-thick,fog-next"], "", ""], open: [["frame", "fog-thick,fog-next"], "fog-thin", ""] },
-    { name: "opening the next part's zone gives it the strong mist", fog: { server: "thick", sheet: "thick", hook: "thin" },
+    { name: "opening the next part's zone gives it the strong mist", fog: { server: "thick", sheet: "thick", hook: "thin" }, part: "server",
       closed: [["fog-thick,fog-next", "fog-thick"], "", ""], open: [["frame", "fog-thick"], "fog-thick,fog-next", ""] },
   ];
-  for (const { name, fog, closed, open } of rows) {
+  for (const { name, fog, part, closed, open } of rows) {
     await t.test(name, async () => {
-      await show({}, { fog });
+      await show({}, { fog, next: { part, why: "a law, link or flow changed here" } });
       const mist = (node) => classes(node).filter((c) => c.startsWith("fog-")).join();
       const zones = () => ["srv", "win"].map((id) => (frame(id) ? "frame" : mist(zonePlate(id))));
       const marks = await cycle(() => [zones(), mist(plate("server")), mist(frame("srv"))]);

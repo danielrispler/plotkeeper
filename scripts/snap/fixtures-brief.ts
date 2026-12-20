@@ -957,7 +957,7 @@ export const mapCatchUp = (): Fixture => ({
 export const mapCatchUpCard = (): Fixture => {
   const stored = storedCatchUp();
   const outline = { title: stored.brief.title, steps: catchUpSteps().map((s) => ({ k: s.k, h: s.h, ...(s.law ? { law: s.law } : {}) })) };
-  const entry = (c: string, pr: number, why: string[]) => ({ commit: c.repeat(40), strength: "thick" as const, lines: 0, pr, why });
+  const entry = (c: string, pr: number, why: string[]) => ({ commit: c.repeat(40), strength: "thick" as const, pr, why, lines: 1 });
   const file = JSON.parse(mapFile);
   file.parts.find((part: { id: string }) => part.id === "understanding").purpose = "Turns a session's events into cards and a ready PR into its brief, with a sandboxed writer that has no tools, so a turn is written once and a brief lands on the map when its writer is done.";
   return {
@@ -975,8 +975,8 @@ export const mapCatchUpCard = (): Fixture => {
       const said = (selector) => card.querySelector(selector)?.textContent;
       if (said(".catch-up-eyebrow") !== "3 changes since you caught up") log("snap:fail the count: " + said(".catch-up-eyebrow"));
       const details = sheet.querySelector(".sheet-details");
-      const source = sheet.querySelector(".catch-up-source");
-      if (details?.getAttribute("aria-expanded") !== "false" || !source || source.checkVisibility()) return log("snap:fail the source is visible with Details closed");
+      const source = [...sheet.querySelectorAll(".catch-up-source")];
+      if (details?.getAttribute("aria-expanded") !== "false" || source.length !== 3 || source.some((row) => row.checkVisibility())) return log("snap:fail the source is visible with Details closed");
       const controls = [...sheet.querySelectorAll("button, summary")].filter((node) => node.checkVisibility());
       const wanted = controls.filter((node) => node.matches(".sheet-details, .explain-toggle, .sheet-close, .sheet-catch-up, .sheet-know, .sheet-fold-summary"));
       details.focus();
@@ -987,7 +987,8 @@ export const mapCatchUpCard = (): Fixture => {
       const positions = wanted.slice(3).map((node) => node.getBoundingClientRect().top);
       if (positions.some((top, i) => i && top + 1 < positions[i - 1])) log("snap:fail the focus order differs from the visual order");
       details.click();
-      if (!source.checkVisibility() || source.textContent !== "Latest thick change: #612 · the Must stay true law, paths") log("snap:fail the source line: " + source.textContent);
+      const changes = source.map((row) => row.textContent).join("|");
+      if (!source.every((row) => row.checkVisibility()) || changes !== "Thick change: #598 · paths|Thick change: #605 · paths|Thick change: #612 · the Must stay true law, paths") log("snap:fail the unread changes: " + changes);
       details.click();
       details.blur();
       if (said(".catch-up-title") !== ${JSON.stringify(outline.title)}) log("snap:fail the outline's title");
@@ -1002,7 +1003,7 @@ export const mapCatchUpCard = (): Fixture => {
       map_state: mapState({
         source: JSON.stringify(file),
         fog: { understanding: "thick" },
-        unread: { understanding: { commits: [entry("e", 598, ["paths"]), entry("d", 605, ["paths"]), entry("c", 612, ["law understanding-asked", "paths"])], lines: 0 } },
+        unread: { understanding: { commits: [entry("e", 598, ["paths"]), entry("d", 605, ["paths"]), entry("c", 612, ["law understanding-asked", "paths"])], lines: 3 } },
         catch_ups: { understanding: { kind: "catch-up", ready: true, writing: false, failed: false, outline } },
       }),
     }),
@@ -1025,7 +1026,7 @@ export const mapCatchUpUnwritten = (): Fixture => ({
       log("unwritten catch-up ok");`, {
     map_state: mapState({
       fog: { understanding: "thick" },
-      unread: { understanding: { commits: [{ commit: "c".repeat(40), strength: "thick", lines: 0, pr: null, why: ["paths"] }], lines: 0 } },
+      unread: { understanding: { commits: [{ commit: "c".repeat(40), strength: "thick", pr: null, why: ["paths"], lines: 1 }], lines: 1 } },
       catch_ups: { understanding: { kind: "catch-up", ready: false, writing: false, failed: false } },
     }),
   }),

@@ -120,7 +120,7 @@
     },
     {
       "id": "window", "name": "Window", "caption": "Everything you see and press",
-      "purpose": "The page: the Map view as its base, beside the session list. It shows state, sends your actions to the server and says when a restart left it out of date.",
+      "purpose": "The page: the Map view as its base, beside the session list. It shows state, sends your actions to the server and says when a restart left it out of date. The map draws the server’s Next to read and placed unread changes.",
       "holds": [
         { "name": "The Map view", "text": "One camera from scan to Ready, with semantic zoom, Arrange and Undo, live marks, the mist introduction, build strip and draft recovery.", "paths": ["ui/map.ts", "ui/map-*.ts", "ui/stop-rules.ts", "ui/law-draft.ts", "ui/copy-button.ts", "ui/explanations.ts", "ui/overlay-focus.ts", "ui/timeline.ts", "ui/timeline-model.ts"] },
         { "name": "The session list", "text": "A header for every project with a live session and every saved one whose folder is there and not temporary, whose headers switch the map.", "paths": ["ui/list.ts", "ui/list-model.ts", "ui/projects.ts"] },

@@ -888,7 +888,7 @@ pub fn map_know(project: String, part: String) -> Result<UserState, String> {
     crate::fog::clear(&state_file()?, &project, &part)
 }
 
-/// The refresher of `part` was entered: an activity on the part, which clears its staleness band.
+/// The refresher of `part` was seen to its last row (#1381): an activity on the part, which clears its staleness band.
 pub fn map_refresher(project: String, part: String) -> Result<UserState, String> {
     crate::staleness::record(
         &state_file()?,

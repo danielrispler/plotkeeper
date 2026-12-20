@@ -1,7 +1,7 @@
 // The part catch-up's pure logic (spec #378, ticket #391; spec #548 Group 4). Split from `map-model.ts` by concern.
 
 import { counted, own } from "./map-model.js";
-import type { BriefStep, CatchUpDraft, CatchUpOffer, CatchUpStage, Fog, FogEntry, FogListEntry, MapState, StoredCatchUp } from "./types.js";
+import type { BriefStep, CatchUpDraft, CatchUpOffer, CatchUpStage, Fog, UnreadCommit, FogListEntry, MapState, StoredCatchUp } from "./types.js";
 
 // ---- The part catch-up (spec #378, ticket #391): what a fogged part's sheet offers, from the server's `catch_ups`.
 
@@ -42,17 +42,14 @@ export function awaitedCatchUp(offer: CatchUpOffer | undefined): "open" | "stop"
 /** The catch-up card's count line (#636): how many fog entries landed since Daniel caught up on the part. */
 export const changesLine = (n: number): string => `${counted(n, "change", "changes")} since you caught up`;
 
-/** How many changes a fogged `part` shows on `state`, its fog entries, at least one; the part sheet's card and the zone sheet's Parts say it. */
-export const unreadChanges = (state: MapState, part: string) =>
-  own(state.unread, part)?.commits ?? [];
-
-export const fogChanges = (state: MapState, part: string): number => Math.max(1, unreadChanges(state, part).length);
+/** The commits placed on this part by the same server read that supplies its mist. */
+export const unreadCommits = (state: MapState, part: string): UnreadCommit[] => own(state.unread, part)?.commits ?? [];
 
 /**
  * What "Read the one you have" (#638) says the older catch-up covers, of the part's fog entries (`entries`): how many of them, then each, a PR
  * by its number and a direct push by its short commit, in the catch-up's order.
  */
-export function olderLine(older: { fog: string[] }, entries: FogEntry[]): string {
+export function olderLine(older: { fog: string[] }, entries: Pick<UnreadCommit, "commit" | "pr">[]): string {
   const names = older.fog.map((commit) => {
     const pr = entries.find((e) => e.commit === commit)?.pr;
     return pr == null ? commit.slice(0, 7) : `#${pr}`;

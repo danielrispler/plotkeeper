@@ -159,7 +159,7 @@ export const mapCaughtUp = (motion: "full" | "reduce" = "full"): Fixture => ({
  * "Read the one you have", described by the line naming the two of its three changes the stored one covers.
  */
 export const mapCatchUpOlder = (): Fixture => {
-  const entry = (c: string, pr: number) => ({ commit: c.repeat(40), strength: "thick" as const, lines: 0, pr, why: ["paths"] });
+  const entry = (c: string, pr: number) => ({ commit: c.repeat(40), strength: "thick" as const, pr, why: ["paths"], lines: 1 });
   const outline = { title: "Briefs are written in the background", steps: [{ k: "Where", h: "Understanding writes each brief" }] };
   return mapOpened(`
       document.querySelector("#map .plate[data-id=understanding]").click();
@@ -178,7 +178,7 @@ export const mapCatchUpOlder = (): Fixture => {
       log("older catch-up ok");`, {
     map_state: mapState({
       fog: { understanding: "thick" },
-      unread: { understanding: { commits: [entry("e", 598), entry("d", 605), entry("c", 612)], lines: 0 } },
+      unread: { understanding: { commits: [entry("e", 598), entry("d", 605), entry("c", 612)], lines: 3 } },
       catch_ups: { understanding: { kind: "catch-up", ready: false, writing: true, failed: false, stage: { kind: "checking" }, older: { outline, fog: ["e".repeat(40), "d".repeat(40)] } } },
     }),
     snapDone: "older catch-up ok",
@@ -414,7 +414,7 @@ export const mapZoneSheet = (): Fixture => {
   };
   for (const link of file.links as { id: string }[]) Object.assign(link, said[link.id]);
   file.laws.push({ id: "events-once", on: "core-understanding", backing: "trust", text: "Core hands each event over once." });
-  const entry = (c: string, pr: number) => ({ commit: c.repeat(40), strength: "thick" as const, lines: 0, pr, why: ["paths"] });
+  const entry = (c: string, pr: number) => ({ commit: c.repeat(40), strength: "thick" as const, pr, why: ["paths"], lines: 1 });
   return mapOpened(`
       document.querySelector("#map .plate.zone[data-id=engine] .plate-open").click();
       await wait(300);
@@ -482,7 +482,7 @@ export const mapZoneSheet = (): Fixture => {
     map_state: mapState({
       source: JSON.stringify(file),
       fog: { understanding: "thick" },
-      unread: { understanding: { commits: [entry("e", 598), entry("d", 605), entry("c", 612)], lines: 0 } },
+      unread: { understanding: { commits: [entry("e", 598), entry("d", 605), entry("c", 612)], lines: 3 } },
     }),
     motion: "reduce",
     snapDone: "zone sheet ok",
@@ -2741,6 +2741,39 @@ export const mapWeekLive = (mode: "sessions" | "git" | "quiet"): Fixture => {
   });
 };
 
+export const mapWeekMist = (): Fixture => {
+  const clear = { ...savedCheckout, personal: false, next: null };
+  const misted = { ...clear, user: { ...clear.user, tiers: { app: "core" } }, fog: { app: "thin" as const }, next: { part: "app", why: "the most changed since you caught up" } };
+  return mapOpened(`
+    ${draftHarness}
+    const start = () => document.querySelector("#map-week:not([hidden]) button")?.textContent;
+    const landState = async (state) => {
+      answer("map_state", state);
+      __snapEmit("map-landed", "/w/plotkeeper");
+      await wait(300);
+    };
+    const geometry = fixedPlates();
+    if (start() !== "Start with Store: 2 parts depend on it") log("snap:fail missing weekly start");
+    await landState(${JSON.stringify(misted)});
+    if (start() !== "Start with App shell: the most changed since you caught up") log("snap:fail mist did not replace weekly start: " + start());
+    if (!document.querySelector(".plate[data-id=app].fog-next")) log("snap:fail the server's pick has no bright plate");
+    geometry("mist appears");
+    await landState(${JSON.stringify(clear)});
+    if (start() !== "Start with Store: 2 parts depend on it") log("snap:fail clearing mist did not restore weekly start");
+    geometry("mist clears");
+    answer("map_week", ${JSON.stringify(base.map_week)});
+    await landState(${JSON.stringify({ ...clear, commit: "quiet" })});
+    if (start() || !document.getElementById("map-week").hidden) log("snap:fail the head line stayed visible in an empty week");
+    geometry("Start with disappears");
+    await landState(${JSON.stringify({ ...misted, commit: "quiet" })});
+    if (start() !== "Start with App shell: the most changed since you caught up") log("snap:fail mist with an empty week has no starting part");
+    geometry("Start with appears");
+    log("week mist ok");`, {
+    map_state: clear, map_week: { ...base.map_week, start: { part: "lib", lines: 0, dependents: 2 } },
+    motion: "reduce", snapDone: "week mist ok",
+  });
+};
+
 export const mapPersonal = (zoned = false): Fixture => {
   const build = zoned ? zonedDraftOf([...zonedParts, "src-lib"], { groups: zoneGroups("done", "checking") })
     : { ...checkedBuild, ready: false, groups: [group(["app", "cli", "lib"], "checking")], loose: ["new.ts"] };
@@ -2791,6 +2824,7 @@ export const mapPersonal = (zoned = false): Fixture => {
     const fixed = fixedPlates();
     const misted = ${JSON.stringify(mapState({
       ...live, fog: { [part]: "thin" },
+      next: { part, why: "the most changed since you caught up" },
       catch_ups: { [part]: { kind: "catch-up", ready: false, writing: false, failed: false } },
       unread: { [part]: { lines: 3, commits: [
         { commit: "abcdef123", strength: "thin", pr: 42, why: ["1 file"], paths: ["src/app.ts"], lines: 2 },
@@ -2826,7 +2860,9 @@ export const mapPersonal = (zoned = false): Fixture => {
     details.click();
     const catchUp = button(sheet, "Catch up");
     if (hintText(catchUp) !== "One story of what changed here since you caught up. Reading it to the end takes the mist off.") return log("snap:fail the Personal Catch up hint");
-    if (sheet.querySelectorAll(".catch-up-source").length !== 2 || !sheet.textContent.includes("src/entry.ts") ||
+    const rows = [...sheet.querySelectorAll(".catch-up-source")];
+    if (rows.length !== 2 || !rows[0].textContent.includes("#42") || !rows[0].querySelector(".path-link")?.textContent.includes("src/app.ts") ||
+        !rows[1].textContent.includes("9876543") || !rows[1].querySelector(".path-link")?.textContent.includes("src/entry.ts") ||
         !sheet.textContent.includes("2 changes since you caught up") || !button(sheet, "Mark as caught up")) return log("snap:fail the Personal sheet omitted changes or catch-up words");
     `}
     log("personal map ok");`, {
@@ -3885,8 +3921,8 @@ export const mapFog = () =>
     log("thin " + thin + ", thick " + thick);`, { map_state: mapState({ fog: { shell: "thick", window: "thick", core: "thin", hook: "thin" } }), map_know: { positions: {}, tiers: {} }, contrast: true });
 /** Full and soft mist under the contrast pass, including the handoff to Window after clearing Shell with reduced motion. */
 export const mapFogPlates = (motion: "full" | "reduce" = "full"): Fixture => {
-  const state = mapState({ fog: { shell: "thick", window: "thick", core: "thin", hook: "thin", understanding: "thin" } });
-  const cleared = { ...state, fog: { window: "thick", core: "thin", hook: "thin", understanding: "thin" } };
+  const state = mapState({ fog: { shell: "thick", window: "thick", core: "thin", hook: "thin", understanding: "thin" }, next: { part: "shell", why: "a law, link or flow changed here" } });
+  const cleared = mapState({ ...state, fog: { window: "thick", core: "thin", hook: "thin", understanding: "thin" }, next: { part: "window", why: "a law, link or flow changed here" } });
   return {
     ...mapOpened(`
       const plate = (id) => document.querySelector("#map .plate[data-id=" + id + "]");
@@ -4415,7 +4451,7 @@ export const mapPlanLight = (): Fixture => {
   latest?.files?.files.push({ ...latest.files.files[0], path: "understanding/src/brief.rs" });
   return {
     ...fixture,
-    map_state: { ...fixture.map_state, fog: { understanding: "thick", core: "thin" } },
+    map_state: { ...fixture.map_state, fog: { understanding: "thick", core: "thin" }, next: { part: "understanding", why: "a law, link or flow changed here" } },
     map_place: { "ui/style.css": ["window"], "ui/list.ts": ["window"], "ui/tests/rows.test.mjs": ["window"], "understanding/src/brief.rs": ["understanding"] },
     snapScript: `
       const wait = (ms) => new Promise((done) => setTimeout(done, ms));
