@@ -150,7 +150,7 @@ fn restart_saves_ready_once_respecting_existing_ignores_and_reporting_exclude_fa
 
 #[test]
 fn failed_write_sync_read_back_or_backup_keeps_the_build_until_retry() {
-    for case in ["cleanup", "write", "sync", "read", "backup"] {
+    for case in ["cleanup", "write", "sync", "read", "edited", "backup"] {
         let b = ready();
         let backup = b.file.with_extension("backup.json");
         if case == "backup" {
@@ -159,7 +159,7 @@ fn failed_write_sync_read_back_or_backup_keeps_the_build_until_retry() {
         let drafts = MapDrafts::with_checkout(
             Config::in_data(&b.data),
             &b.runner,
-            Fault::new(case, &b.file),
+            Fault::new(if case == "edited" { "read" } else { case }, &b.file),
         );
         drafts.pick_up();
         let root = Path::new(&b.main);
@@ -186,13 +186,13 @@ fn failed_write_sync_read_back_or_backup_keeps_the_build_until_retry() {
             fs::read_to_string(exclude_file(root))
                 .unwrap_or_default()
                 .contains(ENTRY),
-            matches!(case, "read" | "backup"),
+            matches!(case, "read" | "edited" | "backup"),
             "{case}"
         );
         let view = drafts.view(&b.main).unwrap();
         // Plain words and what to do; the technical error goes to the log.
         let why = match case {
-            "read" => {
+            "read" | "edited" => {
                 "The saved map read back differently, so it may not have reached the disk. Try again."
             }
             "backup" => {
@@ -205,12 +205,25 @@ fn failed_write_sync_read_back_or_backup_keeps_the_build_until_retry() {
         assert_eq!(view.save, Some(Save::Failed { why: why.into() }), "{case}");
         assert!(b.file.exists());
         let path = Path::new(&b.main).join("system-map.json");
-        assert_eq!(path.exists(), matches!(case, "read" | "backup"));
+        assert_eq!(path.exists(), matches!(case, "read" | "edited" | "backup"));
         if path.exists() {
             assert!(drafts.keep(&b.main, "app").is_err(), "{case}");
         }
         if case == "backup" {
             fs::remove_dir(&backup).unwrap();
+        }
+        if case == "edited" {
+            // Edited before Retry: the file may be the person's now, so the build ends as when a map appears, and it stays.
+            let edited = fs::read_to_string(&path).unwrap().replace("Runs.", "Mine.");
+            fs::write(&path, &edited).unwrap();
+            // A page reads the view on each notice, the Retry's own included: the reply still says so.
+            let (main, page) = (b.main.clone(), Arc::downgrade(&drafts));
+            drafts.on_change(move |_| drop(page.upgrade().map(|drafts| drafts.view(&main))));
+            let ended = drafts.retry_save(&b.main).unwrap();
+            assert_eq!(ended.save, Some(Save::Appeared));
+            assert_eq!(fs::read_to_string(&path).unwrap(), edited);
+            assert!(!b.file.exists());
+            continue;
         }
         let saved = drafts.retry_save(&b.main).unwrap();
         assert_eq!(

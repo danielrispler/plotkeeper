@@ -1832,9 +1832,11 @@ impl MapDrafts {
             group.why = None;
         }
         self.save(&mut draft)?;
+        // Read before telling: a page's read on the notice would take a one-shot Appeared from this reply.
+        let view = self.view_of(&main);
         drop(guard);
         self.changed.tell(&main);
-        Ok(self.view_of(&main))
+        Ok(view)
     }
 
     /// Discard: every run of the draft's batch is cancelled, the queued ones dropped and the running ones stopped, which frees
@@ -1927,7 +1929,8 @@ impl MapDrafts {
             return Err(appeared.into());
         }
         let read = crate::map::read_map(root);
-        let (map, exclude_failed) = if read.from == Some(crate::map::ReadFrom::Checkout) {
+        let earlier = read.from == Some(crate::map::ReadFrom::Checkout);
+        let (map, exclude_failed) = if earlier {
             draft.published.clone().ok_or(appeared)?
         } else {
             if read.status != crate::map::Status::None {
@@ -1958,6 +1961,8 @@ impl MapDrafts {
             "The saved map read back differently, so it may not have reached the disk. Try again.";
         match self.checkout.read(path) {
             Ok(back) if back == map.as_bytes() => {}
+            // Not the bytes an earlier attempt wrote: the person may have edited them, so they are never overwritten.
+            Ok(_) if earlier => return Err(appeared.into()),
             Ok(_) => return Err(differs.into()),
             Err(e) => {
                 log::warn!("first map: reading back {}: {e}", path.display());
@@ -1991,9 +1996,11 @@ impl MapDrafts {
             return Err("There is no failed save to retry".into());
         }
         self.save_ready(&mut draft);
+        // Read before telling, as Stop does.
+        let view = self.view_of(&main);
         drop(guard);
         self.changed.tell(&main);
-        self.view_of(&main).ok_or("There is no Map draft".into())
+        view.ok_or("There is no Map draft".into())
     }
 
     /// Opens the draft PR of `proposal` from the default branch as it is now, by Back a law's flow: First map's accepted map (the Map
