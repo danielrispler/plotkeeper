@@ -923,12 +923,13 @@ fn a_state_file_from_before_file_entries_reads_and_survives_the_first_walk() {
     std::fs::write(
         rig.file(),
         format!(
-            r#"{{"projects":{{"{}":{{"positions":{{}},"tiers":{{}},
+            r#"{{"projects":{{{}:{{"positions":{{}},"tiers":{{}},
               "fog":{{"first":"{start}","processed":"{start}","reviews_started":true,
                 "parts":{{"c":[{{"commit":"{start}","strength":"thick","pr":3,"why":["law l1"]}}]}},
                 "reads":{{"3":{{"lit":[["c"]],"chapters":{{"0":{{"head":"{start}","at":5}}}}}}}}}},
               "staleness":{{"since":1,"parts":{{"c":{{"at":5,"kind":"know"}}}}}}}}}}}}"#,
-            rig.main
+            // A Windows path's backslashes need JSON escaping.
+            serde_json::to_string(&rig.main).unwrap()
         ),
     )
     .unwrap();
