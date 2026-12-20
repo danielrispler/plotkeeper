@@ -1,4 +1,4 @@
-//! The fog of the Map view (spec danielrispler/plotkeeper#306, ticket #310): what landed on `origin`'s default branch since
+//! The fog of the Map view (spec danielrispler/plotkeeper#306, ticket #310): what landed on the default branch (`walked_ref`, #1377) since
 //! Daniel last caught up, kept per part as a list of commits, each `thin` or `thick`. Never a count: the window shows only the
 //! strongest, and only what Daniel's effective tier lets through.
 //!
@@ -19,7 +19,9 @@ use std::{
     path::Path,
 };
 
-use crate::map::{UserState, default_ref, git, read_user, update_user};
+use studio_workbench::run::{self, RunError, run_until};
+
+use crate::map::{UserState, default_ref, git, read_user, update_user, walked_ref};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -526,12 +528,12 @@ fn text_at(repo: &Path, commit: &str) -> Option<String> {
 /// Walks the commits that landed on the default branch since the last walk and files their fog; the first walk of a project
 /// records the tip as the start when `open` (the view being opened), so every part starts clear, and does nothing otherwise.
 pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<(), String> {
-    let Some((reference, _)) = default_ref(repo) else {
+    let Some(reference) = walked_ref(repo) else {
         return Ok(());
     };
     let head = git(repo, &["rev-parse", &reference])?;
     let fog = read_user(file, project).fog;
-    let Some(done) = fog.processed else {
+    let Some(done) = fog.processed.clone() else {
         if open {
             update_user(file, project, |u| {
                 if u.fog.processed.is_some() {
@@ -547,18 +549,19 @@ pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<()
     if done == head && fog.reviews_started {
         return Ok(());
     }
-    // A tip that no longer descends from the last one (a rewritten branch) starts the walk over from the tip, clear.
+    // A tip that no longer descends from the last one (a rebase, a reset, the walked branch switching sides) walks from their merge
+    // base; what was filed before stays, and `apply` files each commit once. One whose base cannot be found walks nothing.
     let mut found: Found = Vec::new();
     // The map on screen, read only when a brief read before a merge has a no-map commit to place.
     let mut measured: Option<Option<system_map::Map>> = None;
-    if git(repo, &["merge-base", "--is-ancestor", &done, &head]).is_ok() {
+    if let Ok(base) = git(repo, &["merge-base", &done, &head]) {
         let commits = git(
             repo,
             &[
                 "rev-list",
                 "--first-parent",
                 "--reverse",
-                &format!("{done}..{head}"),
+                &format!("{base}..{head}"),
             ],
         )?;
         for commit in commits.lines() {
@@ -613,12 +616,60 @@ pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<()
             found.push((commit.to_string(), pr, filed));
         }
     }
+    let vanished = vanished(repo, &fog);
     update_user(file, project, |u| {
         if u.fog.reviews_started == fog.reviews_started {
             apply(&mut u.fog, &done, head, found);
+            u.fog.parts.retain(|_, entries| {
+                entries.retain(|e| !vanished.contains(&e.commit));
+                !entries.is_empty()
+            });
+            u.fog.files.retain(|commit, _| !vanished.contains(commit));
         }
     })?;
     Ok(())
+}
+
+/// The commits `fog` holds entries of that neither the local default branch nor `origin`'s reaches any more (#1377): a rebased
+/// commit's old copy, one a reset dropped. None when the branches cannot be read.
+fn vanished(repo: &Path, fog: &FogState) -> HashSet<String> {
+    let Some((reference, note)) = default_ref(repo) else {
+        return HashSet::new();
+    };
+    let mut tips = vec![reference.clone()];
+    if note.is_none()
+        && let Some((_, local)) = reference.split_once('/')
+    {
+        tips.push(format!("refs/heads/{local}"));
+    }
+    let tips: Vec<&String> = tips
+        .iter()
+        .filter(|tip| git(repo, &["rev-parse", "--verify", "-q", tip.as_str()]).is_ok())
+        .collect();
+    if tips.is_empty() {
+        return HashSet::new();
+    }
+    let stored: BTreeSet<&String> = fog
+        .parts
+        .values()
+        .flatten()
+        .map(|e| &e.commit)
+        .chain(fog.files.keys())
+        .collect();
+    // Only git's own "not an ancestor" (exit 1) drops an entry: a failed or slow read keeps it, as loss is worse than a duplicate.
+    // shortcut: a commit gc removed reads as an error and keeps its entry until Mark as caught up; check `cat-file -e` if it bites.
+    let unreached = |commit: &str, tip: &str| {
+        let out = run_until(
+            run::git(repo).args(["merge-base", "--is-ancestor", commit, tip]),
+            crate::map::GIT_READ_LIMIT,
+        );
+        matches!(out, Err(RunError::Failed(out)) if out.status.code() == Some(1))
+    };
+    stored
+        .into_iter()
+        .filter(|commit| tips.iter().all(|tip| unreached(commit, tip)))
+        .cloned()
+        .collect()
 }
 
 /// The PR a squash-merge commit came from, read from its subject `Title (#N)`.

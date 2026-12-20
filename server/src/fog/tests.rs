@@ -1044,3 +1044,174 @@ fn next_to_read_is_thick_first_then_unread_lines_then_dependents_then_part_id() 
         assert_eq!(got, want, "{case}");
     }
 }
+
+// ---- Which branch fog walks (#1377): the local default branch when it holds `origin`'s tip, else `origin`'s.
+
+/// A clone `main` of a bare origin (default branch `trunk`) and a second clone `seed` that lands commits on the remote, both holding
+/// `BASE`'s map, with fog opened in `main`.
+struct Remote {
+    o: studio_test_support::Origin,
+    state: tempfile::TempDir,
+}
+impl Remote {
+    fn new() -> Remote {
+        let o = studio_test_support::origin();
+        let rig = Remote {
+            o,
+            state: tempfile::tempdir().unwrap(),
+        };
+        rig.land(&[("system-map.json", BASE), ("a/x", "1"), ("b/x", "1")]);
+        rig.main(&["pull", "-q", "--ff-only"]);
+        refresh(&rig.o.main, &rig.file(), &rig.project(), true).unwrap();
+        rig
+    }
+    fn project(&self) -> String {
+        self.o.main.display().to_string()
+    }
+    fn file(&self) -> std::path::PathBuf {
+        self.state.path().join("map-state.json")
+    }
+    fn main(&self, args: &[&str]) -> String {
+        run(&self.o.main, args)
+    }
+    fn write(dir: &Path, files: &[(&str, &str)]) {
+        for (name, text) in files {
+            let path = dir.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        run(dir, &["add", "-A"]);
+        run(dir, &["commit", "-q", "-m", "change"]);
+    }
+    /// A commit lands on the remote, as a merged PR does.
+    fn land(&self, files: &[(&str, &str)]) {
+        let seed = &self.o.seed;
+        run(seed, &["fetch", "-q"]);
+        run(seed, &["reset", "-q", "--hard", "origin/trunk"]);
+        Self::write(seed, files);
+        run(seed, &["push", "-q", "origin", "trunk"]);
+    }
+    /// A local commit on `main`'s default branch.
+    fn local(&self, files: &[(&str, &str)]) {
+        Self::write(&self.o.main, files);
+    }
+    /// The parts misted, each with its count of stored commits, per-part and file entries alike.
+    fn fog(&self) -> BTreeMap<String, usize> {
+        refresh(&self.o.main, &self.file(), &self.project(), false).unwrap();
+        let user = read_user(&self.file(), &self.project());
+        let source = self.main(&["show", "origin/trunk:system-map.json"]);
+        let placed = placed(&user, &source);
+        effective(&user, &source)
+            .into_keys()
+            .map(|part| {
+                let count = placed[&part].len();
+                (part, count)
+            })
+            .collect()
+    }
+}
+
+fn counts(pairs: &[(&str, usize)]) -> BTreeMap<String, usize> {
+    pairs.iter().map(|(id, n)| (id.to_string(), *n)).collect()
+}
+
+#[test]
+fn fog_walks_local_commits_and_keeps_unread_changes_over_rewritten_history() {
+    // Each case: the steps, each a git action then the fog it leaves (misted parts, each with its stored commits).
+    type Step = (fn(&Remote), &'static [(&'static str, usize)]);
+    let cases: &[(&str, &[Step])] = &[
+        (
+            "a local commit mists before a push and once after it",
+            &[
+                (|r| r.local(&[("a/x", "2")]), &[("a", 1)]),
+                (
+                    |r| {
+                        r.main(&["push", "-q", "origin", "trunk"]);
+                    },
+                    &[("a", 1)],
+                ),
+            ],
+        ),
+        (
+            "pull --rebase over a PR merged on the remote keeps its mist and drops the old copies",
+            &[
+                (|r| r.local(&[("a/x", "2")]), &[("a", 1)]),
+                (|r| r.land(&[("b/x", "2")]), &[("a", 1)]),
+                (
+                    |r| {
+                        r.main(&["pull", "-q", "--rebase"]);
+                    },
+                    &[("a", 1), ("b", 1)],
+                ),
+            ],
+        ),
+        (
+            "a fetch seen before the rebase keeps both sides, then drops the rebased commit's old copy",
+            &[
+                (|r| r.local(&[("a/x", "2")]), &[("a", 1)]),
+                (
+                    |r| {
+                        r.land(&[("b/x", "2")]);
+                        r.main(&["fetch", "-q"]);
+                    },
+                    &[("a", 1), ("b", 1)],
+                ),
+                (
+                    |r| {
+                        r.main(&["rebase", "-q", "origin/trunk"]);
+                    },
+                    &[("a", 1), ("b", 1)],
+                ),
+            ],
+        ),
+        (
+            "a reset that drops a local commit drops its mist",
+            &[
+                (|r| r.local(&[("a/x", "2")]), &[("a", 1)]),
+                (
+                    |r| {
+                        r.main(&["reset", "-q", "--hard", "origin/trunk"]);
+                    },
+                    &[],
+                ),
+            ],
+        ),
+        (
+            "divergence keeps unread changes on both sides until a merge reconciles them",
+            &[
+                (|r| r.local(&[("a/x", "2")]), &[("a", 1)]),
+                (
+                    |r| {
+                        r.land(&[("b/x", "2")]);
+                        r.main(&["fetch", "-q"]);
+                    },
+                    &[("a", 1), ("b", 1)],
+                ),
+                // The merge commit's own diff repeats the remote's change: a duplicate, never a loss.
+                (
+                    |r| {
+                        r.main(&["merge", "-q", "--no-edit", "origin/trunk"]);
+                    },
+                    &[("a", 1), ("b", 2)],
+                ),
+            ],
+        ),
+        (
+            "a branch behind origin's walks origin's",
+            &[(
+                |r| {
+                    r.land(&[("b/x", "2")]);
+                    r.main(&["fetch", "-q"]);
+                },
+                &[("b", 1)],
+            )],
+        ),
+    ];
+    for (case, steps) in cases {
+        let rig = Remote::new();
+        for (i, (step, expected)) in steps.iter().enumerate() {
+            step(&rig);
+            assert_eq!(rig.fog(), counts(expected), "{case}, step {i}");
+        }
+    }
+}

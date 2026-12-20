@@ -299,6 +299,32 @@ pub fn default_ref(repo: &Path) -> Option<(String, Option<String>)> {
     })
 }
 
+/// The ref fog and This week walk (#1377): the local default branch when it holds `origin`'s tip (equal or ahead), so a local
+/// commit counts before its push; `origin`'s when local is behind, has diverged or is missing; the local one when `origin/HEAD`
+/// is unset. The map's text still comes from [`default_ref`] (ADR 0005).
+pub(crate) fn walked_ref(repo: &Path) -> Option<String> {
+    let (reference, note) = default_ref(repo)?;
+    if note.is_some() {
+        return Some(reference);
+    }
+    let local = reference.split_once('/').map_or("", |(_, name)| name);
+    let holds_origin = git(
+        repo,
+        &[
+            "merge-base",
+            "--is-ancestor",
+            &reference,
+            &format!("refs/heads/{local}"),
+        ],
+    )
+    .is_ok();
+    Some(if holds_origin {
+        local.to_string()
+    } else {
+        reference
+    })
+}
+
 /// Reads `repo`'s map, with no user state yet, from the first source that has one (#753, "Reading the map"):
 /// 1. `system-map.json` on the default branch, which wins whenever it is there (spec #306, "Single commit of truth");
 /// 2. else the file in the main checkout's working tree, as the user's own agent wrote it;
