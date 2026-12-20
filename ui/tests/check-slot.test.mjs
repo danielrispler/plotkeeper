@@ -22,7 +22,8 @@ const scratch = () => realpathSync(mkdtempSync(join(tmpdir(), "check-slot-test-"
 
 /** Starts the wrapper on a job from `cwd`; `done` resolves to its exit code, signal and output. */
 const wrap = ({ dir, slots, name, ms = 0, code = 0, cwd = dir, env = {} }) => {
-  const limits = { CHECK_SLOT_DIR: slots, CHECK_SLOT_POLL_MS: "50", CHECK_SLOT_TOUCH_MS: "100", CHECK_SLOT_STALE_MS: "2000", ...env };
+  // MUZZLE_HOLD is cleared: `npm run check` under muzzle runs these tests inside a claim, which would skip the slots.
+  const limits = { MUZZLE_HOLD: "", CHECK_SLOT_DIR: slots, CHECK_SLOT_POLL_MS: "50", CHECK_SLOT_TOUCH_MS: "100", CHECK_SLOT_STALE_MS: "2000", ...env };
   const child = spawn(process.execPath, [script, process.execPath, "-e", job, join(dir, "log.jsonl"), name, String(ms), String(code)], {
     cwd,
     env: { ...process.env, ...limits },
@@ -128,6 +129,17 @@ test("a slot whose file names a dead pid is taken back", async () => {
   const ran = await within(wrap({ dir, slots, name: "a", env: { CHECK_SLOT_STALE_MS: "60000" } }), 5000);
   assert.notEqual(ran, "still waiting");
   assert.equal(ran.status, 0, ran.stderr);
+  assert.equal(ran.stdout, "job a ran\n");
+});
+
+test("under a muzzle claim (MUZZLE_HOLD set) the check takes no slot: it runs at once with both held", async () => {
+  const dir = scratch();
+  const slots = join(dir, "slots");
+  for (const slot of ["1", "2"]) holdSlot(slots, slot, process.pid);
+  const ran = await within(wrap({ dir, slots, name: "a", env: { MUZZLE_HOLD: "2:123:456" } }), 5000);
+  assert.notEqual(ran, "still waiting");
+  assert.equal(ran.status, 0, ran.stderr);
+  assert.equal(ran.stderr, "");
   assert.equal(ran.stdout, "job a ran\n");
 });
 
