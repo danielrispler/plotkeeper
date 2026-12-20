@@ -13,6 +13,16 @@ use crate::{
     App, Sink,
     api::{self, Failure, Page},
 };
+use axum::{
+    body::{Body, Bytes},
+    extract::{Request, State},
+    handler::Handler,
+    http::{Method, StatusCode as Status, header},
+    response::{IntoResponse, Response},
+};
+use http_body_util::{BodyExt, channel::Channel};
+use hyper::server::conn::http1;
+use hyper_util::{rt::TokioIo, service::TowerToHyperService};
 use serde_json::Value;
 use std::{
     io::{self, Read, Write},
@@ -25,7 +35,12 @@ use std::{
     thread::{self, JoinHandle},
     time::Duration,
 };
-use tiny_http::{Header, Method, Request, Response, Server};
+use tokio::{
+    net::TcpListener,
+    runtime::Builder,
+    sync::{Notify, oneshot},
+    time,
+};
 
 /// The built page's files: a published path and its bytes.
 pub type Assets = &'static [(&'static str, &'static [u8])];
@@ -34,8 +49,8 @@ pub type Assets = &'static [(&'static str, &'static [u8])];
 pub const DEFAULT_PORT: u16 = 47800;
 /// 400 days, Chrome's cap on a cookie's life.
 const COOKIE_AGE: u32 = 34_560_000;
-/// A request body past this is refused.
-const BODY_LIMIT: u64 = 8 << 20;
+/// Read at most this much of a command, as with Read::take.
+const BODY_LIMIT: usize = 8 << 20;
 const KEEPALIVE: Duration = Duration::from_secs(15);
 
 /// The cookie's name for the server on `port`: cookies ignore the port, so another plotkeeper on another port (a test run with
@@ -48,6 +63,7 @@ fn cookie_name(port: u16) -> String {
 #[derive(Default)]
 struct Bus {
     subscribers: Mutex<Vec<mpsc::Sender<String>>>,
+    published: Notify,
     focused: AtomicBool,
 }
 
@@ -55,6 +71,8 @@ impl Bus {
     fn publish(&self, frame: String) {
         let mut subscribers = self.subscribers.lock().unwrap();
         subscribers.retain(|s| s.send(frame.clone()).is_ok());
+        drop(subscribers);
+        self.published.notify_waiters();
     }
 
     fn subscribe(&self) -> mpsc::Receiver<String> {
@@ -87,10 +105,10 @@ impl Sink for WebSink {
 
 /// A running server.
 pub struct Web {
-    server: Arc<Server>,
+    stop: oneshot::Sender<()>,
     port: u16,
     bus: Arc<Bus>,
-    thread: Option<JoinHandle<()>>,
+    thread: JoinHandle<()>,
 }
 
 /// 64 hex digits from the OS's random source.
@@ -111,10 +129,19 @@ struct Context {
 impl Web {
     /// Serves `assets` and the commands of `app` on 127.0.0.1, at `preferred` or the next free port after it.
     pub fn start(app: Arc<App>, assets: Assets, token: String, preferred: u16) -> io::Result<Web> {
-        let (server, port) = (preferred..=preferred.saturating_add(100))
-            .find_map(|port| Server::http(("127.0.0.1", port)).ok().map(|s| (s, port)))
+        let listener = (preferred..=preferred.saturating_add(100))
+            .find_map(|port| std::net::TcpListener::bind(("127.0.0.1", port)).ok())
             .ok_or_else(|| io::Error::new(io::ErrorKind::AddrInUse, "no free port"))?;
-        let server = Arc::new(server);
+        let port = listener.local_addr()?.port();
+        listener.set_nonblocking(true)?;
+        let runtime = Builder::new_current_thread()
+            .enable_io()
+            .enable_time()
+            .build()?;
+        let listener = {
+            let _entered = runtime.enter();
+            TcpListener::from_std(listener)?
+        };
         let bus = Arc::new(Bus::default());
         let context = Arc::new(Context {
             app,
@@ -123,18 +150,19 @@ impl Web {
             port,
             bus: bus.clone(),
         });
-        let listening = server.clone();
+        let (stop, stopped) = oneshot::channel();
         let thread = thread::spawn(move || {
-            for request in listening.incoming_requests() {
-                let context = context.clone();
-                thread::spawn(move || handle(&context, request));
-            }
+            runtime.spawn(serve(listener, context));
+            // Dropping Web also closes the channel. Runtime shutdown drops all sockets and stream tasks.
+            runtime.block_on(stopped).ok();
+            // A synchronous command already in progress can finish on its own, without holding the port.
+            runtime.shutdown_timeout(Duration::from_millis(100));
         });
         Ok(Web {
-            server,
+            stop,
             port,
             bus,
-            thread: Some(thread),
+            thread,
         })
     }
 
@@ -147,13 +175,32 @@ impl Web {
         Arc::new(WebSink(self.bus.clone()))
     }
 
-    /// Stops accepting requests.
-    pub fn stop(mut self) {
-        self.server.unblock();
-        if let Some(thread) = self.thread.take() {
-            // A panic in it was already reported by the panic hook.
-            thread.join().ok();
-        }
+    /// Closes the listener and all connections and joins the web thread.
+    pub fn stop(self) {
+        self.stop.send(()).ok();
+        // A panic in it was already reported by the panic hook.
+        self.thread.join().ok();
+        self.bus.subscribers.lock().unwrap().clear();
+    }
+}
+
+async fn serve(listener: TcpListener, context: Arc<Context>) {
+    let service = TowerToHyperService::new(handle.with_state(context));
+    // Use Hyper's HTTP/1 builder to preserve the spelling of headers such as Set-Cookie.
+    let mut http = http1::Builder::new();
+    http.title_case_headers(true);
+    http.timer(hyper_util::rt::TokioTimer::new());
+    loop {
+        let Ok((stream, _)) = listener.accept().await else {
+            // Back off on resource exhaustion, leaving existing connections running.
+            time::sleep(Duration::from_secs(1)).await;
+            continue;
+        };
+        let connection = http.serve_connection(TokioIo::new(stream), service.clone());
+        tokio::spawn(async move {
+            // A client can disconnect before reading its reply.
+            connection.await.ok();
+        });
     }
 }
 
@@ -203,29 +250,18 @@ pub fn call_with(
     serde_json::from_str(body).map_err(|e| e.to_string())
 }
 
-fn header(request: &Request, name: &'static str) -> Option<String> {
-    (request.headers().iter())
-        .find(|h| h.field.equiv(name))
-        .map(|h| h.value.as_str().to_string())
-}
-
 fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
 }
 
-fn refuse(request: Request, status: u16, why: &str) {
-    // The client may have hung up; there is no one left to answer.
-    request
-        .respond(Response::from_string(why).with_status_code(status))
-        .ok();
+fn refuse(status: Status, why: &'static str) -> Response {
+    let headers = [(header::CONTENT_TYPE, "text/plain; charset=UTF-8")];
+    (status, headers, why).into_response()
 }
 
-fn json(request: Request, status: u16, body: &Value) {
-    let response = Response::from_string(body.to_string())
-        .with_status_code(status)
-        .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
-    // The client may have hung up; there is no one left to answer.
-    request.respond(response).ok();
+fn json(status: Status, body: Value) -> Response {
+    let headers = [(header::CONTENT_TYPE, "application/json")];
+    (status, headers, body.to_string()).into_response()
 }
 
 fn content_type(path: &str) -> &'static str {
@@ -242,138 +278,164 @@ fn content_type(path: &str) -> &'static str {
     }
 }
 
-fn handle(context: &Context, mut request: Request) {
+async fn handle(State(context): State<Arc<Context>>, request: Request) -> Response {
+    let (parts, body) = request.into_parts();
+    if parts.uri.authority().is_some() {
+        return refuse(
+            Status::BAD_REQUEST,
+            "Request target must not include an authority",
+        );
+    }
+    let mut supplied = parts.headers.get_all(header::HOST).iter();
+    let host = supplied.next();
+    if supplied.next().is_some() {
+        return refuse(Status::BAD_REQUEST, "Multiple Host headers");
+    }
+    if parts
+        .headers
+        .get_all(header::EXPECT)
+        .iter()
+        .any(|value| !value.as_bytes().eq_ignore_ascii_case(b"100-continue"))
+    {
+        return refuse(Status::EXPECTATION_FAILED, "Expectation failed");
+    }
     let port = context.port;
     let hosts = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
-    if !header(&request, "Host").is_some_and(|h| hosts.contains(&h)) {
-        return refuse(request, 403, "Host not allowed");
+    if !host.is_some_and(|host| hosts.iter().any(|h| host == h)) {
+        return refuse(Status::FORBIDDEN, "Host not allowed");
     }
-    if let Some(origin) = header(&request, "Origin")
-        && !hosts.iter().any(|h| origin == format!("http://{h}"))
+    if let Some(origin) = parts.headers.get(header::ORIGIN)
+        && !hosts.iter().any(|h| *origin == format!("http://{h}"))
     {
-        return refuse(request, 403, "Origin not allowed");
+        return refuse(Status::FORBIDDEN, "Origin not allowed");
     }
-    let url = request.url().to_string();
-    let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+    let path = parts.uri.path();
     let name = format!("{}=", cookie_name(port));
-    let has_cookie = header(&request, "Cookie").is_some_and(|cookies| {
-        (cookies.split(';'))
-            .filter_map(|c| c.trim().strip_prefix(&name).map(str::to_string))
-            .any(|value| same(&value, &context.token))
-    });
-    let given = query
+    let has_cookie = parts
+        .headers
+        .get(header::COOKIE)
+        .and_then(|h| h.to_str().ok())
+        .is_some_and(|cookies| {
+            cookies
+                .split(';')
+                .filter_map(|c| c.trim().strip_prefix(&name))
+                .any(|value| same(value, &context.token))
+        });
+    let given = parts
+        .uri
+        .query()
+        .unwrap_or_default()
         .split('&')
         .find_map(|pair| pair.strip_prefix("token="));
     // A valid token in the link always leaves the URL, whether or not the browser already holds the cookie.
-    if *request.method() == Method::Get
-        && path == "/"
-        && given.is_some_and(|t| same(t, &context.token))
+    if parts.method == Method::GET && path == "/" && given.is_some_and(|t| same(t, &context.token))
     {
-        let response = Response::empty(302)
-            .with_header(Header::from_bytes("Location", "/").unwrap())
-            .with_header(
-                Header::from_bytes(
-                    "Set-Cookie",
-                    format!(
-                        "{name}{}; HttpOnly; SameSite=Strict; Path=/; Max-Age={COOKIE_AGE}",
-                        context.token
-                    ),
-                )
-                .unwrap(),
-            );
-        // The client may have hung up; there is no one left to answer.
-        request.respond(response).ok();
-        return;
+        let cookie = format!(
+            "{name}{}; HttpOnly; SameSite=Strict; Path=/; Max-Age={COOKIE_AGE}",
+            context.token
+        );
+        let headers = [(header::LOCATION, "/"), (header::SET_COOKIE, &cookie)];
+        return (Status::FOUND, headers).into_response();
     }
     // The web app manifest and its icons, which Chrome fetches without credentials, are the only files served without it.
-    let open = *request.method() == Method::Get
+    let open = parts.method == Method::GET
         && (path == "/manifest.webmanifest" || path.starts_with("/icons/"));
     if !has_cookie && !open {
-        return refuse(request, 403, "Open plotkeeper from its own link");
+        return refuse(Status::FORBIDDEN, "Open plotkeeper from its own link");
     }
-    match (request.method().clone(), path) {
-        (Method::Get, "/events") => events(context, request),
-        (Method::Post, command) if command.starts_with("/api/") => {
-            let mut body = String::new();
-            if request
-                .as_reader()
-                .take(BODY_LIMIT)
-                .read_to_string(&mut body)
-                .is_err()
-            {
-                return refuse(request, 400, "Unreadable body");
-            }
-            let args = if body.trim().is_empty() {
-                Value::Null
-            } else {
-                match serde_json::from_str(&body) {
-                    Ok(args) => args,
-                    Err(e) => return json(request, 400, &Value::String(e.to_string())),
-                }
+    match (parts.method, path) {
+        (Method::GET, "/events") => events(context.bus.clone()),
+        (Method::POST, command) if command.starts_with("/api/") => {
+            let Some(bytes) = read_body(body).await else {
+                return refuse(Status::BAD_REQUEST, "Unreadable body");
             };
-            match api::call(&context.app, &*context.bus, &command[5..], args) {
-                Ok(reply) => json(request, 200, &reply),
-                Err(Failure::Unknown) => {
-                    json(request, 404, &Value::String("no such command".into()));
-                }
-                Err(Failure::Bad(why)) => json(request, 400, &Value::String(why)),
-                Err(Failure::Failed(why)) => json(request, 500, &Value::String(why)),
-            }
+            let name = command[5..].to_owned();
+            tokio::task::spawn_blocking(move || call(&context, &name, bytes))
+                .await
+                .expect("command panicked")
         }
-        (Method::Get, file) => {
+        (Method::GET, file) => {
             let file = file.trim_start_matches('/');
             let file = if file.is_empty() { "index.html" } else { file };
             if file.split('/').any(|part| part == ".." || part.is_empty()) {
-                return refuse(request, 404, "Not found");
+                return refuse(Status::NOT_FOUND, "Not found");
             }
             match context.assets.iter().find(|(name, _)| *name == file) {
                 Some((name, bytes)) => {
-                    // No frame of the page loads a URL: a micro-world's `srcdoc` frame, sandboxed to scripts, can still
-                    // navigate itself, and the policy is what keeps it from sending what it read to the network.
-                    let response = Response::from_data(*bytes)
-                        .with_header(
-                            Header::from_bytes("Content-Type", content_type(name)).unwrap(),
-                        )
-                        .with_header(
-                            Header::from_bytes("Content-Security-Policy", "frame-src 'none'")
-                                .unwrap(),
-                        );
-                    // The client may have hung up; there is no one left to answer.
-                    request.respond(response).ok();
+                    // No frame of the page loads a URL: a micro-world's srcdoc frame can still navigate itself.
+                    let headers = [
+                        (header::CONTENT_TYPE, content_type(name)),
+                        (header::CONTENT_SECURITY_POLICY, "frame-src 'none'"),
+                    ];
+                    (headers, *bytes).into_response()
                 }
-                None => refuse(request, 404, "Not found"),
+                None => refuse(Status::NOT_FOUND, "Not found"),
             }
         }
-        _ => refuse(request, 405, "Method not allowed"),
+        _ => refuse(Status::METHOD_NOT_ALLOWED, "Method not allowed"),
     }
 }
 
-/// The event stream: each event as `event: <name>` and `data: <json>`, and a comment every 15 s, which also finds a closed tab.
-fn events(context: &Context, request: Request) {
-    let receiver = context.bus.subscribe();
-    let mut out = request.into_writer();
-    let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n: open\n\n";
-    if out
-        .write_all(head.as_bytes())
-        .and_then(|_| out.flush())
-        .is_err()
-    {
-        return;
-    }
-    loop {
-        let frame = match receiver.recv_timeout(KEEPALIVE) {
-            Ok(frame) => frame,
-            Err(mpsc::RecvTimeoutError::Timeout) => ": keepalive\n\n".to_string(),
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
-        };
-        if out
-            .write_all(frame.as_bytes())
-            .and_then(|_| out.flush())
-            .is_err()
-        {
-            break;
+async fn read_body(mut body: Body) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    while let Some(frame) = body.frame().await {
+        if let Ok(data) = frame.ok()?.into_data() {
+            bytes.extend_from_slice(&data[..data.len().min(BODY_LIMIT - bytes.len())]);
+            if bytes.len() == BODY_LIMIT {
+                break;
+            }
         }
     }
-    // The closed tab may have been the one that said it is focused; the tabs left say so again when their focus changes.
-    context.bus.focused.store(false, Ordering::Release);
+    Some(bytes)
+}
+
+fn call(context: &Context, name: &str, bytes: Vec<u8>) -> Response {
+    let Ok(body) = String::from_utf8(bytes) else {
+        return refuse(Status::BAD_REQUEST, "Unreadable body");
+    };
+    let args = if body.trim().is_empty() {
+        Value::Null
+    } else {
+        match serde_json::from_str(&body) {
+            Ok(args) => args,
+            Err(e) => return json(Status::BAD_REQUEST, Value::String(e.to_string())),
+        }
+    };
+    match api::call(&context.app, &*context.bus, name, args) {
+        Ok(reply) => json(Status::OK, reply),
+        Err(Failure::Unknown) => json(Status::NOT_FOUND, Value::String("no such command".into())),
+        Err(Failure::Bad(why)) => json(Status::BAD_REQUEST, Value::String(why)),
+        Err(Failure::Failed(why)) => json(Status::INTERNAL_SERVER_ERROR, Value::String(why)),
+    }
+}
+
+/// The std channel holds every frame. Notify only wakes the async task, so no thread waits on recv.
+fn events(bus: Arc<Bus>) -> Response {
+    let receiver = bus.subscribe();
+    let (mut out, body) = Channel::<Bytes>::new(1);
+    tokio::spawn(async move {
+        let mut frame = Bytes::from_static(b": open\n\n");
+        while out.send_data(frame).await.is_ok() {
+            frame = loop {
+                // Register before checking the queue so a publish between try_recv and await wakes us.
+                let published = bus.published.notified();
+                match receiver.try_recv() {
+                    Ok(event) => break Bytes::from(event),
+                    Err(mpsc::TryRecvError::Disconnected) => return,
+                    Err(mpsc::TryRecvError::Empty) => {}
+                }
+                if time::timeout(KEEPALIVE, published).await.is_err() {
+                    break Bytes::from_static(b": keepalive\n\n");
+                }
+            };
+        }
+        // The closed tab may have been the one that said it is focused.
+        bus.focus(false);
+    });
+    let headers = [
+        (header::CONTENT_TYPE, "text/event-stream"),
+        (header::CACHE_CONTROL, "no-cache"),
+        (header::CONNECTION, "close"),
+    ];
+    (headers, Body::new(body)).into_response()
 }
