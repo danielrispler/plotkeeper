@@ -194,14 +194,21 @@ pub const SANDBOX_CHECK: [&str; 4] = [
 /// namespace and a fresh `/proc`. A missing tool gets plotkeeper's message naming what to install; a container or
 /// kernel that refuses gets bubblewrap's own words ("No permissions to create new namespace", "Can't mount proc").
 /// Without the check, Claude Code runs commands unsandboxed when either tool is missing. The shape and the texts were
-/// measured in Docker (#704).
+/// measured in Docker (#704). Inside the sandbox it makes the nested user, mount and PID namespaces that Claude Code's
+/// `apply-seccomp` makes before every command: Ubuntu 26.04's AppArmor profile for bubblewrap (`unpriv_bwrap`) lets
+/// bubblewrap start and refuses that step, so every command would fail (#1329). As Claude Code's runtime does, a root caller
+/// keeps `CAP_SETFCAP`, without which a namespace that maps uid 0 cannot be made.
 pub const BWRAP_CHECK: [&str; 3] = [
     "/bin/sh",
     "-c",
     "command -v bwrap >/dev/null 2>&1 || { echo 'bubblewrap (bwrap) is not installed: install bubblewrap' >&2; exit 1; }
 command -v socat >/dev/null 2>&1 || { echo 'socat is not installed: install socat' >&2; exit 1; }
+command -v unshare >/dev/null 2>&1 || { echo 'unshare is not installed: install util-linux' >&2; exit 1; }
+caps=; [ \"$(id -u)\" = 0 ] && caps='--cap-add CAP_SETFCAP'
 exec bwrap --new-session --die-with-parent --unshare-net --ro-bind / / --dev /dev --unshare-pid --unshare-user \
---cap-drop ALL --proc /proc -- /bin/sh -c true",
+--cap-drop ALL $caps --proc /proc -- /bin/sh -c 'unshare -r -m -p -f true 2>/dev/null || { echo \
+\"bubblewrap starts, but a user namespace inside it is refused, and the Claude Code sandbox makes one for every \
+command (Ubuntu 26.04 refuses it with the AppArmor profile unpriv_bwrap)\" >&2; exit 1; }'",
 ];
 
 /// The line every background run refuses with on native Windows (#936, "Refusals").

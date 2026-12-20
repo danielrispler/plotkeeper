@@ -520,22 +520,38 @@ fn a_run_whose_sandbox_cannot_start_fails_before_its_harness_runs() {
         non-privileged user namespaces. See <https://deb.li/bubblewrap> or \
         <file:///usr/share/doc/bubblewrap/README.Debian.gz>.";
     const NO_PROC: &str = "bwrap: Can't mount proc on /newroot/proc: Operation not permitted";
+    // bubblewrap starts, and the nested namespaces Claude Code's apply-seccomp makes are refused (Ubuntu 26.04, #1329).
+    const NO_NESTED: &str = "bubblewrap starts, but a user namespace inside it is refused, and the Claude Code sandbox \
+        makes one for every command (Ubuntu 26.04 refuses it with the AppArmor profile unpriv_bwrap)";
     let dir = tempfile::tempdir().unwrap();
     let _guard = LauncherGuard::new(dir.path().join("runs"));
     settings(dir.path(), r#"{ "checks": { "/p/app": ["cargo test"] } }"#);
     let bin = dir.path().join("bin");
     let (runner, changes) = open(dir.path(), Arc::new(Bwrapped(bin.clone())));
-    for (bwrap, socat, said) in [
+    for (bwrap, socat, unshare, said) in [
         (
             None,
             true,
+            Some(0),
             "bubblewrap (bwrap) is not installed: install bubblewrap",
         ),
-        (Some(0), false, "socat is not installed: install socat"),
-        (Some(1), true, NO_NAMESPACE),
-        (Some(1), true, NO_PROC),
+        (
+            Some(0),
+            false,
+            Some(0),
+            "socat is not installed: install socat",
+        ),
+        (
+            Some(0),
+            true,
+            None,
+            "unshare is not installed: install util-linux",
+        ),
+        (Some(1), true, Some(0), NO_NAMESPACE),
+        (Some(1), true, Some(0), NO_PROC),
+        (Some(0), true, Some(1), NO_NESTED),
     ] {
-        stand_ins(&bin, bwrap.map(|exit| (said, exit)), socat);
+        stand_ins(&bin, bwrap.map(|exit| (said, exit)), socat, unshare);
         let id = submit(&runner, PROJECT, "touch ran");
         until(&runner, &changes, ended(&id));
         let outcome = runner.outcome(&id).unwrap();
@@ -547,9 +563,9 @@ fn a_run_whose_sandbox_cannot_start_fails_before_its_harness_runs() {
         );
     }
 
-    // With both there and a sandbox that starts, the harness runs; bubblewrap was asked for Claude Code's shape, with
-    // the sandbox's own network namespace and a fresh /proc.
-    stand_ins(&bin, Some(("", 0)), true);
+    // With all there and a sandbox that starts, the harness runs; bubblewrap was asked for Claude Code's shape, with
+    // the sandbox's own network namespace and a fresh /proc, and inside it `unshare` for apply-seccomp's namespaces.
+    stand_ins(&bin, Some(("", 0)), true, Some(0));
     let id = submit(&runner, PROJECT, "touch ran");
     until(&runner, &changes, ended(&id));
     assert_eq!(runner.outcome(&id).unwrap().end, End::Done);
@@ -557,7 +573,13 @@ fn a_run_whose_sandbox_cannot_start_fails_before_its_harness_runs() {
     assert_eq!(
         fs::read_to_string(bin.join("bwrap.args")).unwrap().trim(),
         "--new-session --die-with-parent --unshare-net --ro-bind / / --dev /dev --unshare-pid --unshare-user \
-         --cap-drop ALL --proc /proc -- /bin/sh -c true"
+         --cap-drop ALL --proc /proc -- /bin/sh -c unshare -r -m -p -f true 2>/dev/null || { echo \"bubblewrap starts, \
+         but a user namespace inside it is refused, and the Claude Code sandbox makes one for every command (Ubuntu 26.04 \
+         refuses it with the AppArmor profile unpriv_bwrap)\" >&2; exit 1; }"
+    );
+    assert_eq!(
+        fs::read_to_string(bin.join("unshare.args")).unwrap().trim(),
+        "-r -m -p -f true"
     );
 }
 
@@ -576,23 +598,34 @@ impl Harness for Bwrapped {
 }
 
 /// Fills `bin` with a stand-in `bwrap`, if any, that saves its arguments to `bwrap.args`, prints the text on standard
-/// error and exits with the code, and a `socat` if asked.
-fn stand_ins(bin: &Path, bwrap: Option<(&str, i32)>, socat: bool) {
+/// error and exits with the code, or with code 0 runs the command after `--` as a sandbox that started; a `socat` if
+/// asked; and an `unshare`, if any, that saves its arguments to `unshare.args` and exits with the code.
+fn stand_ins(bin: &Path, bwrap: Option<(&str, i32)>, socat: bool, unshare: Option<i32>) {
     use std::os::unix::fs::PermissionsExt;
     drop(fs::remove_dir_all(bin));
     fs::create_dir_all(bin).unwrap();
     let mut tools = Vec::new();
     if let Some((said, exit)) = bwrap {
         let script = format!(
-            "#!/bin/sh\necho \"$*\" > '{}'\nprintf '%s\\n' '{}' >&2\nexit {exit}\n",
+            "#!/bin/sh\necho \"$*\" > '{}'\n[ {exit} = 0 ] || {{ printf '%s\\n' '{}' >&2; exit {exit}; }}\n\
+             while [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n",
             bin.join("bwrap.args").display(),
             said.replace('\'', r"'\''"),
         );
         tools.push(("bwrap", script));
     }
+    if let Some(exit) = unshare {
+        let script = format!(
+            "#!/bin/sh\necho \"$*\" > '{}'\nexit {exit}\n",
+            bin.join("unshare.args").display()
+        );
+        tools.push(("unshare", script));
+    }
     if socat {
         tools.push(("socat", "#!/bin/sh\nexit 0\n".into()));
     }
+    // The check asks `id` whether it runs as root.
+    tools.push(("id", "#!/bin/sh\nexec /usr/bin/id \"$@\"\n".into()));
     for (name, script) in tools {
         fs::write(bin.join(name), script).unwrap();
         fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
