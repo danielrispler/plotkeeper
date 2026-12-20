@@ -1,14 +1,30 @@
 // The part sheet's Decide card follows the description. It gives the change count, title, Must stay true and actions, with the
 // fog source under Details. A clear part has Caught up and the Refresher in its place. Run: npm test.
-import { test } from "node:test";
+import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { El, fakeDocument, tauri } from "./dom.mjs";
+import { El, Live, connect, fakeDocument, tauri } from "./dom.mjs";
 
 tauri([]);
 globalThis.document = fakeDocument({ body: new El("body") });
+// The seen watcher's observers (`seen.ts`), each with the node it watches; covering one reports it in full view.
+const observers = [];
+globalThis.IntersectionObserver = /** @type {any} */ (
+  class {
+    constructor(run) {
+      this.run = run;
+      observers.push(this);
+    }
+    observe(node) {
+      this.node = node;
+    }
+    disconnect() {}
+  }
+);
+const covering = (observer) =>
+  observer.run([{ intersectionRatio: 1, intersectionRect: { width: 100, height: 100 }, rootBounds: { width: 100, height: 100 } }]);
 // The stand-in media query: never reduced motion.
 globalThis.matchMedia = () => /** @type {any} */ ({ matches: false, addEventListener() {} });
-const { sheetCard } = await import("../../dist/map-sheet.js");
+const { closeSheet, sheetCard } = await import("../../dist/map-sheet.js");
 const { studio } = await import("../../dist/state.js");
 const { hintOf } = await import("../../dist/dom.js");
 
@@ -250,17 +266,77 @@ test("an Interface-only part's caught-up row keeps its one line", () => {
   assert.equal(classed(card, "catch-up-line")[0].text, "Fogs only when its laws, links or flows change");
 });
 
-test("the Refresher opens in the row's place, and a redraw keeps it open", () => {
-  explanations(false);
-  const source = JSON.stringify({ parts: [store], links: [], flows: [] });
+// A page for the Refresher's seen watcher: its nodes know whether they are on it, the map shows in a visible, focused tab, and the shell's
+// calls are kept. `opened` draws a clear part's card on the page and presses Refresher; `redrawn` draws it again, as the sheet's redraw does.
+const refresherPage = (t) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const page = globalThis.document;
+  globalThis.document = fakeDocument({ body: new Live("body"), visibilityState: "visible", hasFocus: () => true }, Live);
+  document.body.classList.add("map-open");
+  const calls = [];
+  tauri(calls);
+  t.after(() => {
+    mock.timers.reset();
+    globalThis.document = page;
+    tauri([]);
+  });
+  const server = { id: "server", name: "Server", caption: "", purpose: "", tier: "core", paths: ["server/"], holds: [] };
+  const hop = (text) => ({ link: "server-store", text });
+  const source = JSON.stringify({
+    parts: [store, server],
+    links: [{ id: "server-store", from: "server", to: "store" }],
+    flows: [{ id: "save", name: "Save", hops: [hop("The server saves.")] }, { id: "load", name: "Load", hops: [hop("The server loads.")] }],
+  });
   const v = view({ fogged: false, source, stale: 1 });
-  const { card } = cardOf(v);
-  classed(card, "sheet-refresher")[0].listeners.click();
-  assert.equal(classed(card, "refresher").length, 1, "the refresher is in the card");
-  assert.equal(classed(card, "catch-up-row").length + classed(card, "sheet-refresher").length, 0, "the row goes while it shows");
-  const again = cardOf(v).card;
+  const redrawn = () => connect(cardOf(v).card);
+  return {
+    recorded: () => calls.filter(([command]) => command === "map_refresher"),
+    redrawn,
+    opened: () => {
+      const card = redrawn();
+      classed(card, "sheet-refresher")[0].listeners.click();
+      return card;
+    },
+  };
+};
+const lastRow = (card) => classed(card, "refresher-flow").at(-1);
+
+// Spec #1371: entering it records nothing; its activity is recorded once, when its last row has been seen, through the seen watcher
+// as a brief chapter's last step, across the redraws that rebuild it.
+test("the Refresher opens in the row's place, a redraw keeps it open, and it records its activity once, only after its last row was seen", (t) => {
+  explanations(false);
+  const { recorded, opened, redrawn } = refresherPage(t);
+
+  // Opened and closed before its end: nothing, even when its last row shows afterwards.
+  const closed = opened();
+  assert.equal(classed(closed, "refresher").length, 1, "the refresher is in the card");
+  assert.equal(classed(closed, "catch-up-row").length + classed(closed, "sheet-refresher").length, 0, "the row goes while it shows");
+  assert.equal(observers.at(-1).node, lastRow(closed), "the watcher is on its last row");
+  closeSheet();
+  covering(observers.at(-1));
+  mock.timers.tick(5000);
+  assert.deepEqual(recorded(), [], "entering and closing records nothing");
+
+  // Opened again and redrawn before its end: the new node is watched, the old one no longer.
+  const card = opened();
+  const before = observers.at(-1);
+  const again = redrawn();
   assert.equal(classed(again, "refresher").length, 1);
   assert.equal(classed(again, "catch-up-caught").length, 0);
+  assert.equal(observers.at(-1).node, lastRow(again));
+  assert.notEqual(lastRow(again), lastRow(card));
+  covering(before);
+  mock.timers.tick(5000);
+  assert.deepEqual(recorded(), [], "the node a redraw replaced counts for nothing");
+  covering(observers.at(-1));
+  mock.timers.tick(500);
+  assert.deepEqual(recorded(), [["map_refresher", { project: "/w/app", part: "store" }]], "its end seen: recorded once");
+
+  // Redrawn after its end, the same opening records no second time.
+  redrawn();
+  covering(observers.at(-1));
+  mock.timers.tick(5000);
+  assert.equal(recorded().length, 1, "never twice");
 });
 
 test("a past commit's sheet has no card", () => {
