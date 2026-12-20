@@ -326,14 +326,28 @@ fn track_removes_only_the_marked_pair_and_reports_other_ignores() {
 
 #[test]
 fn restore_offers_the_backup_only_without_a_map_and_never_overwrites() {
-    for case in ["missing", "appeared", "default", "unwritten", "unexcluded"] {
+    for case in [
+        "missing",
+        "appeared",
+        "default",
+        "unwritten",
+        "negated",
+        "unexcluded",
+    ] {
         let b = ready();
         b.drafts.pick_up();
         let root = Path::new(&b.main);
         let drafts = MapDrafts::with_checkout(
             Config::in_data(&b.data),
             &b.runner,
-            Fault::new(if case == "unwritten" { "write" } else { "" }, &b.file),
+            Fault::new(
+                if matches!(case, "unwritten" | "negated") {
+                    "write"
+                } else {
+                    ""
+                },
+                &b.file,
+            ),
         );
         let map = root.join("system-map.json");
         let original = fs::read(&map).unwrap();
@@ -353,6 +367,13 @@ fn restore_offers_the_backup_only_without_a_map_and_never_overwrites() {
             );
             assert_eq!(fs::read(&map).unwrap(), original);
             assert_eq!(shown()["personal"], false);
+        } else if case == "negated" {
+            // An earlier pair the user negated below: the take-back removes the pair this Restore appended, not that one.
+            let before = format!("{ENTRY}!/system-map.json\n");
+            fs::write(exclude_file(root), &before).unwrap();
+            assert!(drafts.restore_map(&b.main).is_err());
+            assert_eq!(fs::read_to_string(exclude_file(root)).unwrap(), before);
+            continue;
         } else if case == "unwritten" {
             assert!(drafts.restore_map(&b.main).is_err());
             assert!(!map.exists());

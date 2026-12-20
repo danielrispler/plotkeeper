@@ -11,7 +11,7 @@ use studio_workbench::run::{self, RunError, run_until};
 const ENTRY: &str =
     "# plotkeeper: Personal map (Track with Git removes these two lines)\n/system-map.json\n";
 
-/// Whether this call added the pair: a write that then does not land takes it back with [`track`].
+/// Whether this call added the pair: a write that then does not land takes it back with [`take_back`].
 pub(crate) fn exclude(root: &Path) -> Result<bool, String> {
     match run_until(
         run::git(root).args(["check-ignore", "-q", "--", system_map::MAP_FILE]),
@@ -38,7 +38,7 @@ pub(crate) fn write_personal<T>(
         Ok(done) => Ok((done, exclude_failed)),
         Err(why) => {
             if added == Ok(true)
-                && let Err(e) = track(root)
+                && let Err(e) = take_back(root)
             {
                 log::warn!("first map: the exclude pair was not taken back: {e}");
             }
@@ -54,10 +54,18 @@ fn exclude_path(root: &Path) -> Result<PathBuf, String> {
     )?))
 }
 
-/// The rule's line number and the byte range of the pair. The rest of the
-/// file need not be UTF-8 or even use the same line endings.
+/// The first pair: its rule's line number and the pair's byte range.
 fn entry(bytes: &[u8]) -> Option<(usize, std::ops::Range<usize>)> {
-    let (marker, rule) = ENTRY.trim_end().split_once('\n')?;
+    entries(bytes).into_iter().next()
+}
+
+/// Each pair's rule line number and byte range, in file order. The rest of
+/// the file need not be UTF-8 or even use the same line endings.
+fn entries(bytes: &[u8]) -> Vec<(usize, std::ops::Range<usize>)> {
+    let Some((marker, rule)) = ENTRY.trim_end().split_once('\n') else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
     let mut start = 0;
     let mut previous = None;
     for (i, line) in bytes.split_inclusive(|&b| b == b'\n').enumerate() {
@@ -67,12 +75,12 @@ fn entry(bytes: &[u8]) -> Option<(usize, std::ops::Range<usize>)> {
         if let Some(begin) = previous
             && line == rule.as_bytes()
         {
-            return Some((i + 1, begin..end));
+            found.push((i + 1, begin..end));
         }
         previous = (line == marker.as_bytes()).then_some(start);
         start = end;
     }
-    None
+    found
 }
 
 /// Whether Git tracks the map at `root`. A checkout or pull of a branch that tracks it overwrites the ignored file, so a tracked map
@@ -106,6 +114,18 @@ pub(crate) fn visibility(root: &Path) -> (bool, Option<String>) {
 }
 
 pub(crate) fn track(root: &Path) -> Result<(), String> {
+    remove(root, entry)
+}
+
+/// Removes the pair [`exclude`] appended: the last one, as an earlier pair may be the user's (negated below it, say).
+fn take_back(root: &Path) -> Result<(), String> {
+    remove(root, |bytes| entries(bytes).pop())
+}
+
+fn remove(
+    root: &Path,
+    pick: impl Fn(&[u8]) -> Option<(usize, std::ops::Range<usize>)>,
+) -> Result<(), String> {
     let path = exclude_path(root)?;
     check_path(&path).map_err(|e| e.to_string())?;
     let mut bytes = match fs::read(&path) {
@@ -113,7 +133,7 @@ pub(crate) fn track(root: &Path) -> Result<(), String> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e.to_string()),
     };
-    if let Some((_, range)) = entry(&bytes) {
+    if let Some((_, range)) = pick(&bytes) {
         bytes.drain(range);
         studio_workbench::write_atomic(&path, &bytes)
             .map_err(|e| format!("{}: {e}", path.display()))?;
