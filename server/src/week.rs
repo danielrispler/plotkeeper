@@ -190,9 +190,11 @@ impl Cache {
             }
         }
         week.areas_changed = week.parts.values().filter(|part| part.lines > 0).count();
+        // A part with no change and no dependents is no place to start.
         week.start = week
             .parts
             .iter()
+            .filter(|(_, part)| part.lines > 0 || part.dependents > 0)
             .max_by_key(|(id, part)| (part.lines, part.dependents, std::cmp::Reverse(*id)))
             .map(|(id, part)| StartingPart {
                 part: id.clone(),
@@ -574,6 +576,8 @@ mod tests {
             {"id":"worker-store","kind":"import","from":"worker","to":"store"},
         ]);
         let map = skeleton.to_string();
+        skeleton["links"] = serde_json::json!([]);
+        let unlinked = skeleton.to_string();
         let turns = [
             turn(
                 &root,
@@ -586,30 +590,42 @@ mod tests {
         ];
 
         let cache = Cache::new(repo);
-        for (case, now, areas, co_written, sessions, start_lines, api, store) in [
+        for (case, now, areas, co_written, sessions, start, api, store) in [
             (
                 "week",
                 CUT + 7 * DAY,
                 2,
                 1,
                 2,
-                2,
+                Some(("store", 2, 2)),
                 vec![&merge, &squash],
                 vec![&plain, &squash],
             ),
-            ("empty", CUT + 14 * DAY, 0, 0, 0, 0, vec![], vec![]),
+            (
+                "empty",
+                CUT + 14 * DAY,
+                0,
+                0,
+                0,
+                Some(("store", 0, 2)),
+                vec![],
+                vec![],
+            ),
+            // With no change and no links, no part is a place to start.
+            ("unlinked", CUT + 14 * DAY, 0, 0, 0, None, vec![], vec![]),
             (
                 "epoch cut",
                 CUT + 4,
                 3,
                 1,
                 3,
-                4,
+                Some(("api", 4, 0)),
                 vec![&merge, &squash, &old],
                 vec![&plain, &squash, &old],
             ),
         ] {
-            let week = cache.activity(repo, &map, &turns, now * 1000).unwrap();
+            let map = if case == "unlinked" { &unlinked } else { &map };
+            let week = cache.activity(repo, map, &turns, now * 1000).unwrap();
             assert_eq!(
                 (
                     week.areas_changed,
@@ -621,10 +637,10 @@ mod tests {
             );
             assert_eq!(
                 week.start,
-                Some(StartingPart {
-                    part: if case == "epoch cut" { "api" } else { "store" }.into(),
-                    lines: start_lines,
-                    dependents: if case == "epoch cut" { 0 } else { 2 },
+                start.map(|(part, lines, dependents)| StartingPart {
+                    part: part.into(),
+                    lines,
+                    dependents,
                 }),
                 "{case}"
             );
