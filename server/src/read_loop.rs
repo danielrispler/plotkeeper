@@ -113,12 +113,12 @@ fn turn_files(state: &Mutex<studio_core::Studio>, kept: &Path) -> (bool, Vec<Out
 const KEPT_FILE: &str = "turn-files.jsonl";
 
 /// The kept turn files beside the log `log`.
-fn kept_file(log: &Path) -> PathBuf {
+pub(crate) fn kept_file(log: &Path) -> PathBuf {
     log.with_file_name(KEPT_FILE)
 }
 
 /// The lines `kept` holds; a missing file has none, and a line that does not parse is passed over.
-fn read_kept(kept: &Path) -> Vec<KeptTurnFiles> {
+pub(crate) fn read_kept(kept: &Path) -> Vec<KeptTurnFiles> {
     let text = std::fs::read_to_string(kept).unwrap_or_default();
     text.lines()
         .filter_map(|line| serde_json::from_str(line).ok())

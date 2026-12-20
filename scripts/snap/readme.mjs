@@ -1,23 +1,36 @@
 // `npm run snap:readme`: draws the README's pictures into docs/studio/assets/readme/, dark, from fixtures, with headless Chrome:
-// hero.png (the whole page, on the `readmeHero` fixture), spotlit.png (`readmeSpotlit`), first-map.png (`readmeFirstMap`) and brief.gif (a PR brief playing on its Map diff, the `readmeBrief` fixture in
-// frame mode: snap keeps a PNG per moment the fixture names, and `ffmpeg` joins them into a looping GIF, each frame held as long as
-// the fixture said). A fixture that finds its content missing logs `snap:fail`, which stops this run. Run `npm run build` first.
-// Needs Chrome and `ffmpeg` (`brew install ffmpeg`). The GIF is over its budget, and the run fails with its size, at more than 1200 px
-// wide or 4 MB (movie.mjs). All four are drawn and checked in a temp folder first, so a run that fails leaves the committed pictures as they were.
+// The three First map stills are stacked from scan to live view. The PR brief is made in frame mode:
+// snap keeps a PNG per moment the fixture names, and ffmpeg joins them into a looping GIF.
+// Run `npm run build` first. Chrome and ffmpeg are required. All pictures are drawn and checked
+// in a temp folder first, so an assertion or GIF budget failure leaves the existing pictures in place.
+import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { makeGif, needFfmpeg, snapAt, Stop } from "./movie.mjs";
 
 const folder = resolve(import.meta.dirname, "../../docs/studio/assets/readme");
-const pictures = ["hero.png", "spotlit.png", "first-map.png", "brief.gif"];
+const stills = {
+  "hero.png": "readmeHero",
+  "spotlit.png": "readmeSpotlit",
+};
+const firstRun = ["readmeFirstScan", "readmeFirstMap", "readmeFirstLive"];
+const pictures = [...Object.keys(stills), "first-map.png", "brief.gif"];
 
 const work = mkdtempSync(join(tmpdir(), "plotkeeper-readme-"));
 try {
   needFfmpeg();
-  snapAt("readmeHero", join(work, "hero.png"));
-  snapAt("readmeSpotlit", join(work, "spotlit.png"));
-  snapAt("readmeFirstMap", join(work, "first-map.png"));
+  for (const [picture, fixture] of Object.entries(stills)) snapAt(fixture, join(work, picture));
+  const stages = firstRun.map((fixture) => {
+    const file = join(work, `${fixture}.png`);
+    snapAt(fixture, file);
+    return file;
+  });
+  const stacked = spawnSync("ffmpeg", [
+    "-loglevel", "error", ...stages.flatMap((file) => ["-i", file]),
+    "-filter_complex", "vstack=inputs=3", "-frames:v", "1", join(work, "first-map.png"),
+  ], { encoding: "utf8" });
+  if (stacked.status !== 0) throw new Stop(`could not stack the First map stills: ${stacked.stderr || stacked.error}`);
   const frames = join(work, "readmeBrief");
   snapAt("readmeBrief", join(work, "last.png"), { SNAP_FRAMES: frames });
   makeGif(frames, join(work, "brief.gif"));

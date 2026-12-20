@@ -1,6 +1,6 @@
-//! First map's Finish and Commit map, on the server (spec #1092, "Finish" and "After writing"; ticket #1098).
+//! Set up your agents and Commit map, on the server (spec #1092, "Finish" and "After writing"; ticket #1098).
 //!
-//! - **Setup targets.** Finish's two boxes write, on the person's opt-in, the agent line and the CI workflow, which the Keep it
+//! - **Setup targets.** The map's menu writes, on the person's opt-in, the agent line and the CI workflow, which the Keep it
 //!   current card shows from the same preview (`ui/map-keep.ts`). The agent file is `CLAUDE.md` when Claude Code is wired, as `plotkeeper install`'s own record
 //!   in the data folder says, never Claude Code's settings (AGENTS.md, Hard rules), or when `CLAUDE.md` exists; else
 //!   `AGENTS.md` when it exists; else `CLAUDE.md`, created. The line is appended only when the file has none. The workflow
@@ -41,7 +41,7 @@ jobs:
       - run: npx -y plotkeeper map check
 ";
 
-/// One file a setup box writes, as Finish shows it (`map_setup`).
+/// One file the setup card previews (`map_setup`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SetupFile {
     /// Its path from the checkout's root.
@@ -54,7 +54,7 @@ pub struct SetupFile {
     pub preview: String,
 }
 
-/// Finish's setup boxes for a checkout (`map_setup`).
+/// The agent setup preview for a checkout (`map_setup`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Setup {
     /// The agent file and its line.
@@ -63,6 +63,8 @@ pub struct Setup {
     pub ci: Option<SetupFile>,
     /// Whether `origin` is on GitHub.
     pub github: bool,
+    /// Git's index holds the map, so the workflow can check it once committed.
+    pub tracked: bool,
 }
 
 /// The setup boxes the person ticked, which Accept and Open a draft PR take; a box left out is not ticked.
@@ -74,7 +76,7 @@ pub struct Ticked {
     pub ci: bool,
 }
 
-/// Finish's setup boxes for the checkout at `root`, the agent file chosen with install's record in `install`
+/// The setup preview for the checkout at `root`, the agent file chosen with install's record in `install`
 /// ([`crate::install::record_folder`]).
 pub fn setup(root: &Path, install: &Path) -> Result<Setup, String> {
     let file = agent_file(root, install);
@@ -95,7 +97,36 @@ pub fn setup(root: &Path, install: &Path) -> Result<Setup, String> {
             preview: CI_WORKFLOW.into(),
         }
     });
-    Ok(Setup { agent, ci, github })
+    let tracked = crate::map::git(
+        root,
+        &["ls-files", "--error-unmatch", "--", system_map::MAP_FILE],
+    )
+    .is_ok();
+    Ok(Setup {
+        agent,
+        ci,
+        github,
+        tracked,
+    })
+}
+
+/// The card writes both eligible files in one press. Recheck Git here even
+/// if a page saw a tracked map when it requested the preview.
+pub(crate) fn setup_agents(root: &Path, install: &Path) -> Result<Setup, String> {
+    if crate::map::read_map(root).status != crate::map::Status::Loaded {
+        return Err("Open a map before setting up your agents".into());
+    }
+    let found = setup(root, install)?;
+    let files = plan(
+        root,
+        Ticked {
+            agent: true,
+            ci: found.tracked,
+        },
+        found,
+    )?;
+    write(root, &files)?;
+    setup(root, install)
 }
 
 /// The agent file of the checkout at `root`: `CLAUDE.md` when install's record in `install` says Claude Code is wired or it
@@ -142,7 +173,10 @@ pub(crate) struct Planned {
 /// What the boxes `ticked` write in the checkout (or the PR's worktree) at `root`: the agent line when its file has none, and
 /// the workflow when `origin` is on GitHub and no file is there. A box whose file has what it adds writes nothing.
 pub(crate) fn planned(root: &Path, install: &Path, ticked: Ticked) -> Result<Vec<Planned>, String> {
-    let found = setup(root, install)?;
+    plan(root, ticked, setup(root, install)?)
+}
+
+fn plan(root: &Path, ticked: Ticked, found: Setup) -> Result<Vec<Planned>, String> {
     let mut planned = Vec::new();
     if ticked.agent && !found.agent.present {
         let before = read(root, &found.agent.file)?.unwrap_or_default();

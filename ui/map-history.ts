@@ -8,7 +8,7 @@
 
 import { logStop } from "./stop-rules.js";
 import { failure, hint, invoke, pressable, statusLine, text } from "./dom.js";
-import { currentMap, currentScrub, onDraw, onUnread, registerLayer, setScrub, type MapView } from "./map.js";
+import { currentMap, currentScrub, onDraw, onUnread, registerLayer, setScrub, trackMap, type MapView } from "./map.js";
 import { closeDrawer, openDrawer } from "./map-drawer.js";
 import { hideAgents } from "./map-agents.js";
 import { type Scrub, briefOffer, commitDrawer, own, scrubBanner, scrubTickets, stripOf } from "./map-model.js";
@@ -42,6 +42,15 @@ export async function scrubTo(commit: string | null) {
 const known = new Map<string, HistoryEntry[]>();
 
 function rows(view: MapView, list: HTMLElement, entries: HistoryEntry[]) {
+  if (!entries.length && view.state.personal && !view.scrub) {
+    const line = text("li", "History starts once the map is tracked with Git", "empty");
+    if (view.state.ignored_by) line.append(text("p", `Ignored by ${view.state.ignored_by}`));
+    else {
+      const track = pressable(text("button", "Track with Git", "btn link small"), null, () => void trackMap(view.project));
+      line.append(" ", hint(track, "Let Git see system-map.json so you can commit it"));
+    }
+    return list.replaceChildren(line);
+  }
   if (!entries.length) return list.replaceChildren(statusLine("empty", "No commits since the map began", null, "li"));
   list.replaceChildren(
     ...stripOf(entries, view.scrub?.commit ?? null).map((row) => {

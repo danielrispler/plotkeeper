@@ -33,11 +33,11 @@ pub use extract::Unsure;
 pub use imports::{Across, Count, Hub, Imports, Inside, Share, imports};
 pub use laws::{LawReport, LawTest, Tag, attribute_brackets, law_tests, tag_id, test_name_after};
 pub use loosen::{loosenings, problems_against_map};
-pub use parts::{convert, convert_value, part_text};
+pub use parts::{PURPOSE_CAP, convert, convert_value, part_text};
 use pattern::Pattern;
 pub use scan::{
     FolderPlacement, IgnoreCandidate, Place, Scan, folder_title, id_words, is_code, is_test,
-    placeholder_part, placements, scan,
+    is_vendor_folder, placeholder_part, placements, scan,
 };
 pub use touched::{PartPaths, Touched, held_reached, touched, touched_for_map};
 

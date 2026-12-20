@@ -15,7 +15,7 @@ type ReadCommand = { [C in Command]: Reply<C> extends void ? (void extends Reply
 // Beside the replies, the harness's own keys: errors for the log and a script that runs once the UI has drawn (page.mjs). `motion`
 // pins `prefers-reduced-motion` for a fixture that tests motion, since the machine's own setting differs (CI's macOS runner asks for reduce).
 // `budget` is the page's virtual time in ms, for a fixture whose script runs past the default 5 s (snap.mjs).
-export type Fixture = { [C in Command]?: Reply<C> | ByArg<Reply<C>> } & { appErrors?: string[]; snapScript?: string; snapDone?: string; realPointer?: boolean; realKeys?: boolean; realTime?: boolean; platform?: Platform; motion?: "full" | "reduce"; contrast?: boolean; budget?: number; portLine?: boolean; storage?: Record<string, string> };
+export type Fixture = { [C in Command]?: Reply<C> | ByArg<Reply<C>> } & { appErrors?: string[]; snapSetup?: string; snapScript?: string; snapDone?: string; realPointer?: boolean; realKeys?: boolean; realTime?: boolean; platform?: Platform; motion?: "full" | "reduce"; contrast?: boolean; budget?: number; portLine?: boolean; storage?: Record<string, string> };
 
 const noSelection: Selection | null = null;
 
@@ -32,6 +32,19 @@ const scanFile = JSON.stringify({
   ignored: [],
   laws: [],
 });
+
+const setup = {
+  tracked: true,
+  agent: { file: "CLAUDE.md", exists: true, present: false, preview: "When you change files, update `system-map.json` and run `npx -y plotkeeper map check` until it passes. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.\n" },
+  ci: {
+    file: ".github/workflows/map-check.yml",
+    exists: false,
+    present: false,
+    preview:
+      "name: Map check\non: [pull_request]\njobs:\n  map:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v7\n        with:\n          fetch-depth: 0\n      - uses: actions/setup-node@v7\n        with:\n          node-version: 22\n      - run: npx -y plotkeeper map check\n",
+  },
+  github: true,
+};
 
 export const base = {
   agent_summary: null,
@@ -58,7 +71,9 @@ export const base = {
   stop_facts: { active_days: 0, merged_prs: 0, engaged_days: 0, scrubs: 0, proofs: 0, knows: 0, dismissed: [], briefs_offered: 0, briefs_opened: 0, chapters_done: 0, counts: {}, began: null, stale_since: null },
   stop_dismiss: null,
   map_proof: [],
+  map_week: { parts: {}, areas_changed: 0, commits_co_written: 0, session_parts_changed: 0, start: null },
   map_scan: {
+    choices: { placed: {}, own: [] },
     map: scanFile,
     files: { app: 12, cli: 1, lib: 30 },
     read_languages: ["TypeScript", "Go"],
@@ -75,30 +90,21 @@ export const base = {
     splits: { lib: ["src/lib/core/", "src/lib/net/"] },
     dissolved: [],
   },
-  map_scan_edit: { map: scanFile, files: { app: 12, cli: 1, lib: 30 }, read_languages: [], unread_languages: [], run_unavailable: null, ignore_candidates: [], loose_files: [], loose_tests: [], placements: [], splits: {}, dissolved: [] },
+  map_scan_edit: { choices: { placed: {}, own: [] }, map: scanFile, files: { app: 12, cli: 1, lib: 30 }, read_languages: [], unread_languages: [], run_unavailable: null, ignore_candidates: [], loose_files: [], loose_tests: [], placements: [], splits: {}, dissolved: [] },
   law_draft_keep: null,
   law_draft_keep_all: null,
   law_draft: { fills: [], laws: [], dropped: 0, gone: 0, all_failed: false, muted: null, muted_parts: {}, estimate: { text: "$0.05–$0.46", measured: null } },
   map_draft: null,
-  map_draft_start: { map: scanFile, groups: [{ parts: ["app", "cli", "lib"], zones: [], state: "writing", why: null, redraft: false, undone: false }], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null },
-  map_draft_retry: { map: scanFile, groups: [{ parts: ["app", "cli", "lib"], zones: [], state: "writing", why: null, redraft: false, undone: false }], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null },
-  map_draft_edit: { map: scanFile, groups: [{ parts: ["app", "cli", "lib"], zones: [], state: "writing", why: null, redraft: false, undone: false }], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null },
-  map_draft_undo: { map: scanFile, groups: [{ parts: ["app", "cli", "lib"], zones: [], state: "writing", why: null, redraft: false, undone: false }], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null },
-  map_draft_keep: { map: scanFile, groups: [{ parts: ["app", "cli", "lib"], zones: [], state: "writing", why: null, redraft: false, undone: false }], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null },
-  map_draft_place: { map: scanFile, groups: [{ parts: ["app", "cli", "lib"], zones: [], state: "writing", why: null, redraft: false, undone: false }], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json", pr_muted: null },
-  map_draft_accept: { kind: "written", path: "/w/plotkeeper/system-map.json" },
-  map_draft_pr: { number: 7, url: "https://github.com/someone/plotkeeper/pull/7" },
-  map_setup: {
-    agent: { file: "CLAUDE.md", exists: true, present: false, preview: "When you change files, update `system-map.json` and run `npx -y plotkeeper map check` until it passes. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.\n" },
-    ci: {
-      file: ".github/workflows/map-check.yml",
-      exists: false,
-      present: false,
-      preview:
-        "name: Map check\non: [pull_request]\njobs:\n  map:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v7\n        with:\n          fetch-depth: 0\n      - uses: actions/setup-node@v7\n        with:\n          node-version: 22\n      - run: npx -y plotkeeper map check\n",
-    },
-    github: true,
-  },
+  map_draft_stop: null,
+  map_draft_start: { map: scanFile, groups: [{ parts: ["app", "cli", "lib"], zones: [], state: "writing", why: null, redraft: false, undone: false }], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json" },
+  map_draft_retry: { map: scanFile, groups: [{ parts: ["app", "cli", "lib"], zones: [], state: "writing", why: null, redraft: false, undone: false }], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json" },
+  map_draft_edit: { map: scanFile, groups: [{ parts: ["app", "cli", "lib"], zones: [], state: "writing", why: null, redraft: false, undone: false }], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json" },
+  map_draft_undo: { map: scanFile, groups: [{ parts: ["app", "cli", "lib"], zones: [], state: "writing", why: null, redraft: false, undone: false }], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json" },
+  map_draft_keep: { map: scanFile, groups: [{ parts: ["app", "cli", "lib"], zones: [], state: "writing", why: null, redraft: false, undone: false }], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json" },
+  map_draft_place: { map: scanFile, groups: [{ parts: ["app", "cli", "lib"], zones: [], state: "writing", why: null, redraft: false, undone: false }], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json" },
+  map_draft_retry_save: { map: scanFile, groups: [{ parts: ["app", "cli", "lib"], zones: [], state: "writing", why: null, redraft: false, undone: false }], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json" },
+  map_setup: setup,
+  map_setup_agents: setup,
   map_git: { in_head: false, changed: true, branch: "main", pushed: false, left_out: [] },
   map_git_commit: { in_head: true, changed: false, branch: "main", pushed: false, left_out: [] },
   map_pending_write: { kind: "written", path: "/w/plotkeeper/system-map.json" },
@@ -106,11 +112,11 @@ export const base = {
   map_edit: { map: scanFile, from: "checkout", created: [], reshaped: [], pending: 0 },
   map_edits_undo: { map: scanFile, from: "checkout", created: [], reshaped: [], pending: 0 },
   map_update_scope: { parts: [], estimate: null, run_unavailable: null, prompt: "", leftover: false },
-  map_update_start: { map: scanFile, groups: [], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: true, path: "/w/plotkeeper/system-map.json", pr_muted: null, update: true, proposals: [] },
+  map_update_start: { map: scanFile, groups: [], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: true, path: "/w/plotkeeper/system-map.json", update: true, proposals: [] },
   map_update_keep: { map: scanFile, from: "checkout", created: [], reshaped: [], pending: 0 },
   map_edits_write: { kind: "written", path: "/w/plotkeeper/system-map.json" },
   map_edits_pr: { number: 9, url: "https://github.com/someone/plotkeeper/pull/9" },
-  map_state: { project: "/w/plotkeeper", status: "none", source: null, from: null, pending: null, problems: [], reference: "origin/main", commit: null, note: null, user: { positions: {}, tiers: {} }, fog: {}, ci: null, ready: [], ratify: [], runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {} },
+  map_state: { project: "/w/plotkeeper", status: "none", source: null, from: null, personal: false, pending: null, problems: [], reference: "origin/main", commit: null, note: null, user: { positions: {}, tiers: {} }, fog: {}, ci: null, ready: [], ratify: [], runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {} },
   open: noSelection,
   pr_brief: null,
   pr_brief_stored: null,
@@ -166,6 +172,7 @@ export const base = {
   about: { version: "0.2.0", start: 1 },
   writer_notice: null,
   store_notice: null,
+  map_restore: { state: "saved", exclude_failed: false },
   writers: { writers: [{ kind: "claude", name: "Claude", found: true, models: ["haiku", "sonnet", "opus", "fable"], efforts: ["", "low", "medium", "high"] }, { kind: "agy", name: "agy", found: false, reason: "agy is refused, as it can write files; pick another writer in Settings", models: ["gemini-4-neon-low"], efforts: [] }], summaries_on: true, briefs: true, keys: [], base_url: null, key_store: "the macOS Keychain" },
   test_writer: { outcome: "passed", line: "Passed: `claude` answered. Summaries are written with it.", settings: null },
 } satisfies { [C in ReadCommand]: Reply<C> };

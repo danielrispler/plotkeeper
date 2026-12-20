@@ -151,6 +151,8 @@ export const stubSource = (fixture, { frames = false } = {}) => `(() => {
   };
   // \`__snapName(node)\`: a node's accessible name, as the accessibility pass reads it (a11y.mjs).
   ${nameSource}
+  // A reload fixture can change the stub before the page makes its first requests.
+  ${fixture.snapSetup ?? ""}
 })();`;
 
 // What runs in the page's head, after the stub: the body's classes (set once the body exists), then the fixture's script once

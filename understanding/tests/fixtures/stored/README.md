@@ -107,6 +107,9 @@ check supported after it, a support given before a first flag, and the receipts 
 and one saved before its verdicts were. `server/tests/map_free_check.rs` loads it; the older marks-only file, which that suite writes
 by hand, reads with no flags.
 
+`map-drift-v2/` adds First map’s `not_verified` marks for a shortened purpose and a reviewer flag (#1279).
+`server/tests/map_free_check.rs` loads both versions.
+
 `background-runs-v2/` holds `background-runs.jsonl` with one First map writer’s record (spec #1243, ticket #1246).
 It has `fallback` set to false and a `fingerprint` with the CLI result and transcript measurements.
 `server/tests/runner.rs` loads its cost beside older lines that lack both fields. `server/tests/map_draft.rs` compares

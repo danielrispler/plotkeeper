@@ -9,7 +9,7 @@ const { runs } = JSON.parse(fs.readFileSync(new URL("./fixtures/draft-timelines.
 
 // Replays `run` as the page sees it: the bar is read at each half-second tick, with the groups as they stood then, until the last step.
 function replay(run) {
-  const bar = progressRun();
+  const bar = progressRun(false);
   const done = run.steps.at(-1).at;
   const seen = [];
   for (let tick = 0; tick <= done * 2; tick++) {
@@ -22,7 +22,7 @@ function replay(run) {
   return { seen, done };
 }
 
-test("the bar replays the recorded drafts: never back, never still for 6 s while a step runs, Ready only at done, and honest past an estimate", () => {
+test("Update map’s bar replays the recorded drafts: never back, never still for 6 s while a step runs, Ready only at done, and honest past an estimate", () => {
   for (const run of runs) {
     const { seen, done } = replay(run);
     seen.slice(1).forEach((now, i) => assert.ok(now.fill >= seen[i].fill, `${run.name}: back from ${seen[i].fill} to ${now.fill} at ${now.at} s`));
@@ -45,7 +45,7 @@ test("the bar replays the recorded drafts: never back, never still for 6 s while
   }
 });
 
-test("the phase line follows the draft: Writing, then Checking, then Fixing flags while a flagged part is rewritten", () => {
+test("Update map’s phase line follows the draft: Writing, then Checking, then Fixing flags while a flagged part is rewritten", () => {
   const phases = (run) => {
     const { seen } = replay(run);
     return seen.map((each) => each.phase).filter((phase, i, all) => phase !== all[i - 1]);
@@ -67,20 +67,20 @@ test("a draft first seen part way, as after a reload, starts its bar from the wo
     ["a still-true check alone, just started", [check], 0, 0.05, "Checking"],
   ];
   for (const [name, groups, least, most, phase] of cases) {
-    const bar = progressRun()(groups, run.files, 0);
+    const bar = progressRun(false)(groups, run.files, 0);
     assert.ok(bar.fill >= least && bar.fill <= most, `${name}: ${bar.fill}`);
     assert.equal(bar.phase, phase, name);
   }
 });
 
-test("a run whose steps are over is Ready and full only when nothing is left to retry: a First map draft's failed group shows its own phase", () => {
+test("a run whose steps are over is Ready and full only when nothing is left to retry: a failed First map group holds Ready", () => {
   const group = (parts, state) => ({ parts, zones: [], state, redraft: false, undone: false });
   // (the case, the groups at the end, whether a failed group has Retry, whether the bar is Ready and full, its phase)
   /** @type {[string, any[], boolean, boolean, string][]} */
   const cases = [
     ["every group done", [group(["a"], "done"), group(["b"], "done")], true, true, "Ready"],
-    ["a reviewer failed, with Retry", [group(["a"], "done"), group(["b"], "reviewer-failed")], true, false, "Checking"],
-    ["a writer failed, with Retry", [group(["a"], "writer-failed"), group(["b"], "done")], true, false, "Writing"],
+    ["a reviewer failed, with Retry", [group(["a"], "done"), group(["b"], "reviewer-failed")], true, false, "Double-checking"],
+    ["a writer failed, with Retry", [group(["a"], "writer-failed"), group(["b"], "done")], true, false, "Double-checking"],
     ["a writer failed, no Retry", [group(["a"], "writer-failed"), group(["b"], "done")], false, true, "Ready"],
     ["a reviewer failed, no Retry", [group(["a"], "done"), group(["b"], "reviewer-failed")], false, true, "Ready"],
     ["a group still checking", [group(["a"], "done"), group(["b"], "checking")], false, false, "Checking"],
@@ -90,6 +90,30 @@ test("a run whose steps are over is Ready and full only when nothing is left to 
     bar([group(["a"], "writing"), group(["b"], "writing")], {}, 0);
     const end = bar(groups, {}, 60_000);
     assert.deepEqual([end.phase === "Ready", end.fill === 1, end.phase], [ready, ready, phase], name);
+  }
+});
+
+test("First map advances on landed work and counts down from the expected build time", () => {
+  const bar = progressRun();
+  const group = (id, state, redraft = false) => ({ parts: [id], zones: [], state, redraft, undone: false });
+  const writing = [group("a", "writing"), group("b", "writing")];
+  const partly = [group("a", "checking"), writing[1]];
+  const checked = [group("a", "done"), group("b", "checking")];
+  const rewriting = [group("a", "done"), group("b", "done"), group("b", "writing", true)];
+  /** @type {[number, any[], string, number, string][]} */
+  const rows = [
+    [0, writing, "Reading your code", 0, "about 1 min left"],
+    [10, writing, "Reading your code", 0, "about 1 min left"],
+    [30, partly, "Writing", 30 / 70, "about 40 s left"],
+    [35, partly, "Writing", 30 / 70, "about 35 s left"],
+    [50, checked, "Double-checking", 50 / 70, "about 20 s left"],
+    [60, rewriting, "Double-checking", 60 / 70, "about 10 s left"],
+    [71, rewriting, "Double-checking", 60 / 70, "taking a little longer than usual"],
+    [75, [group("a", "done"), group("b", "done")], "Ready", 1, ""],
+  ];
+  for (const [seconds, groups, phase, fill, said] of rows) {
+    const result = bar(groups, {}, seconds * 1000, 70000);
+    assert.deepEqual([result.phase, result.fill, result.said], [phase, fill, said], String(seconds));
   }
 });
 
@@ -121,7 +145,7 @@ test("redraws during a draft leave one half-second tick running, and it stops on
   const group = (parts, state) => ({ parts, zones: [], state, why: null, redraft: false, undone: false });
   const draft = (states, ready) => ({ map, groups: [group(["app"], states[0]), group(["cli"], states[1])], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready, path: "/w/app/system-map.json", pr_muted: null });
   const state = /** @type {any} */ ({ project: "/w/app", status: "none", source: null, from: null, pending: null });
-  const acts = { edit() {}, retry() {}, undo() {}, keep() {}, accept() {}, openPr() {}, place() {}, discard() {}, note: null, opening: false };
+  const acts = { edit() {}, retry() {}, retrySave() {}, saving: false, undo() {}, keep() {}, stop() {}, stopping: false, note: null };
   const body = connect(new Live("div"));
   // The stand-in reads no descendant selector; the one the draw asks, for the fields to say the draft's text again, finds none here.
   const all = body.querySelectorAll.bind(body);

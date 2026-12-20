@@ -150,6 +150,81 @@ fn checkout_bench() -> Bench {
     bench_on(repo, main)
 }
 
+#[test]
+fn map_week_follows_the_supplied_map_head_and_github_origin() {
+    let bench = checkout_bench();
+    let week = |map: &str| {
+        let result = api::call(
+            &bench.app,
+            &NoPage,
+            "map_week",
+            json!({"project": bench.project(), "map": map}),
+        );
+        assert!(result.is_ok(), "{result:?}");
+        result.unwrap()
+    };
+    git(
+        &bench.main,
+        &["remote", "add", "origin", "https://example.org/me/app"],
+    );
+    let first = week(MAP);
+    let commit = &first["parts"]["a"]["commits"][0];
+    assert_eq!(commit["files"], json!(["a/x.ts"]));
+    assert_eq!(commit["url"], Value::Null);
+    git(
+        &bench.main,
+        &["remote", "set-url", "origin", "git@github.com:me/app.git"],
+    );
+    let moved = week(&MAP.replace("a/", "d/"));
+    assert_eq!(moved["areas_changed"], 2);
+    assert_eq!(
+        moved["parts"]["b"]["commits"][0]["url"],
+        format!(
+            "https://github.com/me/app/commit/{}",
+            commit["sha"].as_str().unwrap()
+        )
+    );
+    git(&bench.main, &["add", "d/w.ts"]);
+    git(&bench.main, &["commit", "-qm", "new head"]);
+    assert_eq!(week(&MAP.replace("a/", "d/"))["areas_changed"], 3);
+}
+
+#[test]
+fn scan_choices_survive_a_restart_and_can_be_replaced_without_changing_the_scan() {
+    let (repo, main) = studio_test_support::repo();
+    let main = PathBuf::from(main);
+    code(&main);
+    let mut bench = bench_on(repo, main);
+    let scan = bench.call("map_scan", json!({})).unwrap();
+    let empty = json!({"placed": {}, "own": []});
+    assert_eq!(scan["choices"], empty);
+    let choices = json!({
+        "placed": {"": "a"},
+        "own": [{"kind": "merge", "part": "a", "into": "b"}, {"kind": "split", "part": "c"}]
+    });
+    for saved in [choices, empty.clone()] {
+        bench
+            .call("map_scan_save", json!({"choices": saved}))
+            .unwrap();
+        bench.app = Arc::new(open_app(bench._dir.path()));
+        let again = bench.call("map_scan", json!({})).unwrap();
+        assert_eq!(again["choices"], saved);
+        assert_eq!(again["map"], scan["map"]);
+        assert!(!bench.main.join("system-map.json").exists());
+    }
+    // A file that does not read, broken or from a newer plotkeeper, leaves the scan with no choices and is kept as it is.
+    let main = studio_workbench::main_checkout(&bench.main).unwrap();
+    let file = (studio_server::map::pending_file(&main).unwrap())
+        .with_extension("")
+        .with_extension("scan.json");
+    for kept in ["{broken", r#"{"placed": {}, "own": [{"kind": "someday"}]}"#] {
+        fs::write(&file, kept).unwrap();
+        let again = bench.call("map_scan", json!({})).unwrap();
+        assert_eq!(again["choices"], empty);
+        assert_eq!(fs::read_to_string(&file).unwrap(), kept);
+    }
+}
+
 impl Bench {
     fn project(&self) -> String {
         self.main.display().to_string()

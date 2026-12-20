@@ -71,16 +71,16 @@ fn temp_beside(file: &Path) -> PathBuf {
 }
 
 /// Writes `text` to `file` so a reader sees all of it or the file as it was.
-fn write_whole(file: &Path, text: &str) {
+pub fn write_whole(file: &Path, text: &str) {
     let temp = temp_beside(file);
     fs::write(&temp, text).unwrap();
     fs::rename(&temp, file).unwrap();
 }
 
-/// Puts the running test binary at `file`: a hard link, or a copy where a link cannot cross
+/// Puts the running fake-capable binary at `file`: a hard link, or a copy where a link cannot cross
 /// filesystems. Never a symbolic link: on Linux the process's own path would read as the test
 /// binary's.
-fn place(file: &Path) {
+pub fn place(file: &Path) {
     place_with(file, |exe, file| fs::hard_link(exe, file));
 }
 

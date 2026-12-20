@@ -159,12 +159,19 @@ fn under(file: &str, folder: &str) -> bool {
     file.starts_with(folder)
 }
 
+/// A folder name the scan treats as vendored without asking.
+pub fn is_vendor_folder(name: &str) -> bool {
+    ["vendor", "third_party", "third-party"]
+        .iter()
+        .any(|vendor| name.eq_ignore_ascii_case(vendor))
+}
+
 /// The folder a reference copy would be, when `name` says so: `Some(true)` when the scan is sure.
 fn reference_copy(name: &str) -> Option<bool> {
-    let lower = name.to_lowercase();
-    if matches!(lower.as_str(), "vendor" | "third_party" | "third-party") {
+    if is_vendor_folder(name) {
         return Some(true);
     }
+    let lower = name.to_lowercase();
     let named = matches!(lower.as_str(), "external" | "deps")
         || ["copy", "reference", "snapshot"]
             .iter()

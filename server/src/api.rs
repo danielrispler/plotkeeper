@@ -196,12 +196,26 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         "session_calls" => out(crate::session_calls(app, arg(a, "id")?)),
         "agent_summary" => out(crate::agent_summary(app, arg(a, "agent_id")?)),
         "map_state" => res(crate::map_state(arc, arg(a, "project")?, arg(a, "fetch")?)),
-        "map_scan" => res(crate::map_scan::map_scan(&app.runner, arg(a, "project")?)),
+        "map_week" => res(app.week.map_week(arg(a, "project")?, arg(a, "map")?)),
+        "map_scan" => res(crate::map_scan::map_scan(
+            &app.runner,
+            &app.drafts,
+            arg(a, "project")?,
+        )),
+        "map_scan_save" => res(crate::map_scan::map_scan_save(
+            arg(a, "project")?,
+            arg(a, "choices")?,
+        )),
         "map_scan_edit" => res(crate::map_scan::map_scan_edit(
             &app.runner,
+            &app.drafts,
             arg(a, "project")?,
             arg(a, "map")?,
             arg(a, "edit")?,
+        )),
+        "map_keep_text" => res(crate::map_drift::keep_text(
+            &arg::<String>(a, "project")?,
+            &arg::<String>(a, "part")?,
         )),
         "map_edit" => res(crate::map_edits::map_edit(
             arg(a, "project")?,
@@ -267,16 +281,9 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
                 tier: arg(a, "tier")?,
             },
         )),
+        "map_draft_stop" => res(app.drafts.stop(&arg::<String>(a, "project")?)),
         "map_draft_discard" => res(app.drafts.discard(&arg::<String>(a, "project")?)),
-        "map_draft_accept" => res(app.drafts.accept(
-            &arg::<String>(a, "project")?,
-            arg::<Option<String>>(a, "replace")?.as_deref(),
-            arg::<Option<crate::map_setup::Ticked>>(a, "setup")?.unwrap_or_default(),
-        )),
-        "map_draft_pr" => res(app.drafts.open_pr(
-            &arg::<String>(a, "project")?,
-            arg::<Option<crate::map_setup::Ticked>>(a, "setup")?.unwrap_or_default(),
-        )),
+        "map_draft_retry_save" => res(app.drafts.retry_save(&arg::<String>(a, "project")?)),
         "map_update_scope" => res(app
             .drafts
             .update_scope(&arg::<String>(a, "project")?, crate::map_scan::claude_found)),
@@ -287,6 +294,12 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         "map_update_undo" => res(app
             .drafts
             .update_undo(&arg::<String>(a, "project")?, &arg::<String>(a, "part")?)),
+        "map_start_over" => res(app
+            .drafts
+            .start_over(&arg::<String>(a, "project")?, &arg::<String>(a, "source")?)),
+        "map_restore" => res(app.drafts.restore_map(&arg::<String>(a, "project")?)),
+        "map_track" => res(app.drafts.track_map(&arg::<String>(a, "project")?)),
+        "map_setup_agents" => res(app.drafts.setup_agents(&arg::<String>(a, "project")?)),
         "map_setup" => res(app.drafts.setup(&arg::<String>(a, "project")?)),
         "map_git" => res(crate::map_setup::git_state(&arg::<String>(a, "project")?)),
         "map_git_commit" => res(crate::map_setup::commit(&arg::<String>(a, "project")?)),
@@ -475,6 +488,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "project")?,
             arg(a, "day")?,
             arg(a, "pr")?,
+            arg(a, "ms")?,
         )),
         "stop_facts" => res(stop_rules::stop_facts(arg(a, "project")?)),
         "story_bar" => res(crate::story_bar::story_bar(

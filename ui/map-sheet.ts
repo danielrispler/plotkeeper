@@ -13,11 +13,12 @@
 //
 // The sheet's left edge resizes it (#445), and a click on the empty map closes it and its drawer (`map.ts`'s `pan`).
 
-import { logStop } from "./stop-rules.js";
-import { age, closeButton, cut, element, failure, hint, invoke, keyed, pageStore, pressable, prose, statusLine, text, unseenWords } from "./dom.js";
-import { currentMap, lawMark, nameIn, onDraw, onMapLanded, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, sheetLawRow, showsNow, syncSide, type MapView } from "./map.js";
+import { logStop, markMap } from "./stop-rules.js";
+import { age, closeButton, cut, element, failure, hint, invoke, keyed, messageOf, pageStore, patch, pressable, prose, statusLine, text, unseenWords } from "./dom.js";
+import { currentMap, lawMark, nameIn, onDraw, onWeek, onMapLanded, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, sheetLawRow, showsNow, syncSide, type MapView } from "./map.js";
 import { partLawDraft } from "./law-draft.js";
 import { zoneSheetCard } from "./map-zone-sheet.js";
+import { openUpdateEstimate } from "./map-update.js";
 import { editable, partEditActions } from "./map-edits.js";
 import { openDrawer } from "./map-drawer.js";
 import { holdsFocus, keepFocusIn, overlayFocus } from "./overlay-focus.js";
@@ -27,13 +28,14 @@ import { sheetLinkItem, sheetPending, statusWords } from "./ratify.js";
 import { currentPlacement } from "./map-agents.js";
 import { sessionHere } from "./map-live.js";
 import { studio } from "./state.js";
-import type { Session } from "./types.js";
+import type { MapWeek, Session } from "./types.js";
 import { enterRefresher, refresherNode, staleWhy } from "./map-stale.js";
 import { changesLine, fogActions, fogChanges, olderLine } from "./map-catch-up.js";
 import { type Fold, fold, openAsKept, partDetails, partFolds } from "./map-sheet-folds.js";
 import { fillRuled } from "./map-ruled-out.js";
+import { weekList } from "./map-week.js";
 import { pathLink } from "./editor-link.js";
-import { ciDrawer, ciWord, effectiveTier, flagLine, type FoldKey, foldOrder, fogSource, type PanelContent, type Part, own, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetOf, talksTo, type Tier, type Zone } from "./map-model.js";
+import { counted, ciDrawer, ciWord, effectiveTier, flagLine, type FoldKey, foldOrder, fogSource, type PanelContent, type Part, own, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetOf, talksTo, type Tier, type Zone } from "./map-model.js";
 import { openCatchUpOf } from "./map-brief.js";
 import { lawAction, lawActionNodes, patchActs } from "./patch-review.js";
 import { explainedChoice, explainedLinks, explanationsOn, explainToggle, onExplanations, SHEET } from "./explanations.js";
@@ -254,6 +256,7 @@ function showPart(part: Part) {
   refreshing = null;
   open = { project: now.project, part: part.id };
   deps?.besideSheet(part.id);
+  markMap("interact", now.project);
   logStop("map-action", now.project);
   drawSheet(now);
 }
@@ -270,7 +273,8 @@ export function sheetCard(view: MapView, part: Part): { card: HTMLElement; extra
   const actions = text("div", "", "sheet-header-actions");
   const details = pressable(text("button", "Details", "btn quiet sheet-details"), null);
   const toggle = explainToggle(explain);
-  hint(details, "Show or hide the tier, CI, edits and where the fog came from", "start");
+  // A Personal map has no fog (#1270): nothing on its sheet speaks of it.
+  hint(details, view.state.personal ? "Show or hide the tier, CI and edits" : "Show or hide the tier, CI, edits and where the fog came from", "start");
   actions.append(details, toggle, closer);
   header.append(text("h2", sheet.name, "sheet-name"), actions);
   // CI is of now: a past commit shows none.
@@ -295,7 +299,7 @@ export function sheetCard(view: MapView, part: Part): { card: HTMLElement; extra
     : text("p", sheet.caption, "sheet-caption");
   const card = text("div", "", "sheet");
   card.dataset.part = part.id;
-  card.append(header, description, ...driftedNotes(view, part.id), ...(catchUp ? [catchUp] : []), ...(warning ? [warning] : []), folds, content);
+  card.append(header, description, ...verificationNotes(view, part.id), ...driftedNotes(view, part.id), ...(catchUp ? [catchUp] : []), ...(warning ? [warning] : []), folds, content);
 
   bindDetails(details, content, empty);
   const overturned = overturnNote(view.project, (item) =>
@@ -332,6 +336,35 @@ function bindDetails(details: HTMLButtonElement, content: HTMLElement, empty: Fo
   });
 }
 
+function verificationNotes(view: MapView, part: string): HTMLElement[] {
+  const reason = showsNow(view) ? own(view.state.not_verified, part) : undefined;
+  if (reason === undefined) return [];
+  const note = text("div", "", "sheet-verification");
+  const words = text("p", "", "sheet-verification-reason");
+  words.append(text("strong", "Not verified"), " · ", reason);
+  const status = text("p", "", "sheet-verification-reason");
+  status.setAttribute("role", "status");
+  const keep = pressable(text("button", "Keep this text", "btn small"), null, async () => {
+    if (keep.getAttribute("aria-disabled") === "true") return;
+    keep.setAttribute("aria-disabled", "true");
+    status.textContent = "Keeping…";
+    try {
+      await invoke("map_keep_text", { project: view.project, part });
+      await reloadMap();
+    } catch (why) {
+      keep.removeAttribute("aria-disabled");
+      status.textContent = `Could not keep this text. ${messageOf(why)}. Try again.`;
+      failure("map_keep_text")(why);
+    }
+  });
+  hint(keep, "Clear Not verified and leave this purpose as written", "start");
+  const rewrite = pressable(text("button", "Rewrite with Update map", "btn small quiet sheet-rewrite"), null, () => openUpdateEstimate(view.project));
+  rewrite.setAttribute("aria-controls", "map-update");
+  hint(rewrite, "See the parts and estimated cost before starting Update map", "start");
+  note.append(words, keep, rewrite, status);
+  return [note];
+}
+
 function driftedNotes(view: MapView, part: string): HTMLElement[] {
   if (view.scrub || !view.state.drifted?.includes(part)) return [];
   const note = Object.assign(text("p", "Drifted: its text may be out of date. Update map re-checks it.", "sheet-drifted"), { role: "note" });
@@ -352,6 +385,7 @@ function sheetFolds(view: MapView, part: Part, sheet: Sheet, explain: boolean) {
   const here = text("div", "", "sheet-here");
   const extra = text("div", "", "sheet-extra");
   const make: Record<FoldKey, () => Fold> = {
+    week: () => fold(partFolds, "week", "", explain, [text("div", "", "week-commits")]),
     laws: () => fold(partFolds, "laws", glances.laws, explain, lawsBody(view, part.id, sheet, unratified)),
     talks: () => fold(partFolds, "talks", glances.talks, explain, talks.length ? [listOf("sheet-links", talks)] : [statusLine("empty", "No link at this part")]),
     here: () => fold(partFolds, "here", "", explain, [here]),
@@ -360,6 +394,8 @@ function sheetFolds(view: MapView, part: Part, sheet: Sheet, explain: boolean) {
     history: () => fold(partFolds, "history", "", explain, [extra]),
   };
   const drawn = new Map(foldOrder(sheet.holds.length > 0).map((key) => [key, make[key]()]));
+  const week = drawn.get("week");
+  if (week) fillWeek(week.node, view, part.id);
   const herefold = drawn.get("here");
   if (herefold) fillHere(herefold.node, part.id, !view.scrub, explain);
   const ruled = drawn.get("ruled");
@@ -439,15 +475,17 @@ function ciChip(view: MapView, state: NonNullable<ReturnType<typeof sheetCi>>): 
 // The tier buttons, the selected one's meaning under them with the explanations on.
 function tierChoice(view: MapView, part: string, sheet: Sheet, explain: boolean): HTMLElement[] {
   const tiers = text("div", "", "sheet-tiers");
+  // Each tier's meaning is how it fogs, which a Personal map does not.
+  const meaning = (tier: Tier) => (view.state.personal ? SHEET.tier : SHEET.tiers[tier]);
   let selected: HTMLElement | undefined;
   for (const each of sheet.tiers) {
     const button = pressable(text("button", each.label, "btn"), each.pressed, () => setTier(view, part, each.tier).catch(failure("map_set_tier")));
     // Each tier's meaning on hover, so the ones not picked compare without a change.
-    hint(button, SHEET.tiers[each.tier]);
+    hint(button, meaning(each.tier));
     if (each.pressed) selected = button;
     tiers.append(button);
   }
-  return explainedChoice(tiers, selected, SHEET.tiers[sheet.tier], explain);
+  return explainedChoice(tiers, selected, meaning(sheet.tier), explain && !view.state.personal);
 }
 
 // The part's laws, each its mark, text and backing, "See the proof" for one a check backs and Back a law for one on trust, and accept and
@@ -569,7 +607,10 @@ function caughtUp(view: MapView, part: string, sheet: Sheet): HTMLElement {
   }
   const stale = staleWhy(view, part);
   const said = text("p", "", "catch-up-caught");
-  said.append(text("span", "Caught up", "catch-up-word"), ...(stale ? [text("span", ` · ${stale.line}`, "sheet-stale")] : []));
+  // A Personal map has no fog, so it is never "Caught up": its row keeps the staleness and the Refresher, which do not need fog.
+  const personal = view.state.personal;
+  if (personal) said.append(...(stale ? [text("span", stale.line, "sheet-stale")] : []));
+  else said.append(text("span", "Caught up", "catch-up-word"), ...(stale ? [text("span", ` · ${stale.line}`, "sheet-stale")] : []));
   const enter = pressable(text("button", "Refresher", "btn quiet sheet-refresher"), null);
   hint(enter, "The flows through this part, hop by hop");
   // It shows at once in the row's place, drawn from the map; the server records the activity behind it, and the reload, which draws
@@ -582,7 +623,7 @@ function caughtUp(view: MapView, part: string, sheet: Sheet): HTMLElement {
   });
   const row = text("div", "", "catch-up-row");
   row.append(said, enter);
-  card.append(row, ...(sheet.tier !== "core" ? [text("p", sheet.fogLine, "catch-up-line")] : []));
+  card.append(row, ...(sheet.tier !== "core" && !personal ? [text("p", sheet.fogLine, "catch-up-line")] : []));
   return card;
 }
 
@@ -747,6 +788,37 @@ export function heldList(project: string, holds: Sheet["holds"]): HTMLElement {
   return list;
 }
 
+function fillWeek(node: HTMLElement, view: MapView, part: string) {
+  const activity = own(view.week?.parts, part);
+  node.hidden = !activity?.commits.length;
+  if (!activity?.commits.length) return;
+  const value = node.querySelector(".sheet-fold-value");
+  if (value) value.textContent = counted(activity.commits.length, "commit", "commits");
+  const slot = node.querySelector(".week-commits");
+  if (slot) patch(slot, [weekList(view.project, activity.commits)]);
+}
+
+function weekHead(view: MapView, week: MapWeek) {
+  const line = element("map-week");
+  const { session_parts_changed: sessions, areas_changed: areas, commits_co_written: coWritten, start } = week;
+  line.hidden = !start && !sessions && !areas;
+  if (line.hidden) return;
+  const summary = sessions ? `Your agents changed ${counted(sessions, "part", "parts")} this week`
+    : areas ? `${counted(areas, "area", "areas")} changed this week${coWritten ? `, ${coWritten} by commits your agents co-wrote` : ""}`
+    : "";
+  const part = view.doc.parts.find(({ id }) => id === start?.part);
+  const nodes: Node[] = [document.createTextNode(summary)];
+  if (start && part) {
+    const why = start.lines ? "most of this week's changes, and " : "";
+    const depends = counted(start.dependents, "part depends", "parts depend");
+    const label = `Start with ${part.name}: ${why}${depends} on it`;
+    const button = pressable(text("button", label, "link"), null, () => showPart(part));
+    if (summary) nodes.push(document.createTextNode(". "));
+    nodes.push(keyed(hint(button, `Open ${part.name}’s sheet`), part.id));
+  }
+  patch(line, nodes);
+}
+
 /** Hooks the sheet into the map's plate clicks and draws, the explanations switch and Esc's `sheet` layer, with what `given` holds. */
 export function startMapSheet(given: SheetDeps) {
   deps = given;
@@ -755,6 +827,7 @@ export function startMapSheet(given: SheetDeps) {
     openedZone = null;
     open = { project: view.project, part: part.id };
     given.besideSheet(part.id);
+    markMap("interact", view.project);
     logStop("map-action", view.project);
     drawSheet(view);
   });
@@ -767,6 +840,11 @@ export function startMapSheet(given: SheetDeps) {
     drawSheet(view);
   });
   onDraw(drawSheet);
+  onWeek((view, week) => {
+    weekHead(view, week);
+    const node = view.slots.sheet.querySelector<HTMLElement>(".sheet-fold-week");
+    if (node && open) fillWeek(node, view, open.part);
+  });
   onMapLanded((project) => {
     if (lawDraft?.project === project) void lawDraft.refresh();
   });

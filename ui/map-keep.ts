@@ -1,14 +1,9 @@
-// The Keep it current card (#753, "Keep it current"; ticket #766): from a quiet button in the map's head while a map is drawn, and after a
-// closed draft PR's way forward, two snippets to copy so the person's agents and CI keep the map true: a line for AGENTS.md or CLAUDE.md, and
-// a GitHub Actions job, offered with a GitHub `origin`. Their texts are the server's, the same Previews Finish's setup box shows (`map_setup`,
-// `map-finish.ts`, #1101), which writes them on the person's opt-in; the card stays for copying them by hand. `map.ts` hands the head's box
-// and button here on each draw.
-
+// Keep it current (#1282). Each opening asks for a fresh preview: a person may
+// have committed the map or changed their agent instructions since the last one.
 import { copyButton } from "./copy-button.js";
-import { hint, pressable, text } from "./dom.js";
-import { setupFound } from "./map-finish.js";
+import { failure, hint, invoke, messageOf, pressable, text } from "./dom.js";
+import type { MapSetup } from "./types.js";
 
-// The project whose card is open: Accept's (`askKeep`) or the head button's. One project's at a time; a card is shut by its project's change.
 let open: string | null = null;
 
 /** Opens `project`'s card at its next draw: a closed PR's way forward has just put the map in place. */
@@ -16,7 +11,7 @@ export function askKeep(project: string) {
   open = project;
 }
 
-/** Wires the head's button: a press opens the shown project's card, or shuts it, and draws again. */
+/** Wires Set up your agents: a press opens the shown project's card, or shuts it, and draws again. */
 export function startKeep(button: HTMLElement, current: () => string | null, redraw: () => void) {
   button.addEventListener("click", () => {
     const project = current();
@@ -26,50 +21,79 @@ export function startKeep(button: HTMLElement, current: () => string | null, red
   });
 }
 
-const note = "To keep the map out of git, list system-map.json in .git/info/exclude (it is local to your checkout); the check then runs on your machine only.";
-
 function snippet(heading: string, words: string, code: string, label: string): HTMLElement {
   const section = text("section", "", "map-keep-snippet");
   const head = text("div", "", "map-keep-head");
   head.append(text("h3", heading, "map-keep-title"), copyButton(`Copy ${label}`, `Copy ${label} to paste it yourself`, () => code));
-  section.append(head, text("p", words, "map-keep-words"), Object.assign(text("pre", code, "map-keep-code"), { translate: false }));
+  section.append(head, Object.assign(text("p", words, "map-keep-words"), { translate: false }), Object.assign(text("pre", code, "map-keep-code"), { translate: false }));
   return section;
 }
 
-/** Draws the card into `box` and shows `button` while `drawn` (a map is on the page); the card is open only for the project asked. */
-export function drawKeep(box: HTMLElement, button: HTMLElement, project: string | null, drawn: boolean) {
+function previews(agent: MapSetup["agent"], ci: MapSetup["ci"], personal: boolean, github: boolean) {
+  const sections = [snippet("For your agents", agent.file, agent.preview, "the agent line")];
+  if (ci) sections.push(snippet("For CI", ci.file, ci.preview, "the Actions workflow"));
+  // CI is offered only on GitHub: elsewhere the card says nothing of it.
+  else if (github) {
+    const muted = text("section", "", "map-keep-snippet");
+    muted.append(text("h3", "For CI", "map-keep-title"), text("p", personal ? "CI can't see a map kept out of Git" : "Track the map with Git to add the workflow", "map-keep-words"));
+    sections.push(muted);
+  }
+  return sections;
+}
+
+/** Keep a selection in the snippets through redraws and ignore late replies after closing or switching projects. */
+export function drawKeep(box: HTMLElement, button: HTMLElement, project: string | null, drawn: boolean, personal = false) {
   const shown = drawn && project !== null && open === project;
   button.hidden = !drawn;
   button.setAttribute("aria-expanded", String(shown));
   box.hidden = !shown;
   if (!shown) {
+    if (box.dataset.key) box.replaceChildren();
     delete box.dataset.key;
     return;
   }
-  // The server's texts, asked once per project: the card draws again when they come.
-  const { found, why } = setupFound(project, () => {
-    delete box.dataset.key;
-    drawKeep(box, button, project, drawn);
-  });
-  // A draw with the card as it is leaves it alone, so a selection in a snippet survives.
-  const key = `${project} ${found === "asking" ? "asking" : found === null ? "failed" : "found"}`;
+  const key = JSON.stringify([project, personal]);
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   const close = pressable(text("button", "Close", "btn quiet small"), null, () => {
     open = null;
     drawKeep(box, button, project, drawn);
+    document.getElementById("map-more")?.focus();
   });
-  hint(close, "Close this card; the Keep it current button in the map's head opens it again");
+  hint(close, "Close the agent setup card");
   const head = text("div", "", "map-keep-head");
   head.append(text("h2", "Keep it current", "map-keep-heading"), close);
-  const snippets =
-    found === "asking"
-      ? [text("p", "Reading what to add…", "map-keep-words")]
-      : found === null
-        ? [text("p", `The snippets could not be read: ${why ?? "no reason was given"}.`, "map-scan-why")]
-        : [
-            snippet("For your agents", "Add this line to AGENTS.md or CLAUDE.md:", found.agent.preview, "the agent line"),
-            ...(found.ci ? [snippet("For CI", "Save this as a workflow under .github/workflows/, for GitHub Actions:", found.ci.preview, "the Actions workflow")] : []),
-          ];
-  box.replaceChildren(head, ...snippets, text("p", note, "map-keep-note"));
+  const status = text("p", "Reading what to add…", "map-keep-words");
+  status.setAttribute("role", "status");
+  box.replaceChildren(head, status);
+
+  const show = (found: MapSetup) => {
+    if (box.firstElementChild !== head) return;
+    const agent = found.agent;
+    const ci = !personal && found.tracked ? found.ci : null;
+    const sections = previews(agent, ci, personal, found.github);
+    const files = [agent, ...(ci ? [ci] : [])];
+    const present = files.filter((file) => file.present).map((file) => file.file);
+    status.textContent = present.length ? `Already in place · ${present.join(", ")}` : "";
+    if (files.length === present.length) return box.replaceChildren(head, status, ...sections);
+    const label = agent.present ? "Add workflow" : ci && !ci.present ? "Add agent line and workflow" : "Add agent line";
+    const save = pressable(text("button", label, "btn small primary"), null, async () => {
+      save.disabled = true;
+      status.textContent = "Saving…";
+      try {
+        show(await invoke("map_setup_agents", { project }));
+        if (box.firstElementChild === head) close.focus();
+      } catch (why) {
+        failure("map_setup_agents")(why);
+        status.textContent = `Could not finish setup. ${messageOf(why)} Reopen the card to check the files and try again.`;
+        save.disabled = false;
+      }
+    });
+    hint(save, `Write ${files.filter((file) => !file.present).map((file) => file.file).join(" and ")} in your checkout`);
+    box.replaceChildren(head, save, status, ...sections);
+  };
+  invoke("map_setup", { project }).then(show, (why: unknown) => {
+    failure("map_setup")(why);
+    status.textContent = `Could not read the setup files. ${messageOf(why)} Reopen the card to try again.`;
+  });
 }

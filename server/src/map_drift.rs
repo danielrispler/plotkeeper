@@ -91,9 +91,18 @@ pub struct DriftFlag {
     pub changed: bool,
 }
 
+/// Doubt about this exact purpose at First map save. Independent of subsequent drift.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct NotVerified {
+    pub purpose: String,
+    pub reason: String,
+}
+
 /// One part's marks.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Marks {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    not_verified: Option<NotVerified>,
     /// The default-branch commit its last still-true pass read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     passed: Option<String>,
@@ -138,6 +147,53 @@ fn update(folder: &str, change: impl FnOnce(&mut Stored)) -> Result<(), String> 
         studio_workbench::write_atomic(&file, &text)
     })();
     saved.map_err(|e| format!("the drift marks could not be saved: {e}"))
+}
+
+/// A new build replaces the previous build's doubts, including after Start over.
+pub(crate) fn record_build(
+    project: &str,
+    reasons: BTreeMap<String, NotVerified>,
+) -> Result<(), String> {
+    if reasons.is_empty() && file_of(project).is_none_or(|file| !file.exists()) {
+        return Ok(());
+    }
+    update(project, |stored| {
+        for marks in stored.parts.values_mut() {
+            marks.not_verified = None;
+        }
+        for (id, mark) in reasons {
+            stored.parts.entry(id).or_default().not_verified = Some(mark);
+        }
+    })
+}
+
+pub(crate) fn not_verified(project: &str, shown: &str) -> BTreeMap<String, String> {
+    let marks = file_of(project).map(|file| read(&file)).unwrap_or_default();
+    if !marks.parts.values().any(|m| m.not_verified.is_some()) {
+        return BTreeMap::new();
+    }
+    let Ok(map) = system_map::convert_value(shown) else {
+        return BTreeMap::new();
+    };
+    map["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|part| {
+            let id = part["id"].as_str()?;
+            let mark = marks.parts.get(id)?.not_verified.as_ref()?;
+            (part["purpose"] == mark.purpose).then(|| (id.to_string(), mark.reason.clone()))
+        })
+        .collect()
+}
+
+/// Keep this text, or a successful edit of the purpose. Leave any real drift alone.
+pub(crate) fn keep_text(project: &str, part: &str) -> Result<(), String> {
+    update(project, |stored| {
+        if let Some(marks) = stored.parts.get_mut(part) {
+            marks.not_verified = None;
+        }
+    })
 }
 
 /// Keeps a verdict on the item's text-only hash. Dates are Unix seconds.
@@ -438,14 +494,10 @@ pub fn record_passes(
     let map = system_map::parse_lenient(checked)?;
     update(project, |stored| {
         for part in parts {
-            stored.parts.insert(
-                part.clone(),
-                Marks {
-                    passed: Some(commit.to_string()),
-                    paths: map.part_paths(part),
-                    edited: false,
-                },
-            );
+            let marks = stored.parts.entry(part.clone()).or_default();
+            marks.passed = Some(commit.to_string());
+            marks.paths = map.part_paths(part);
+            marks.edited = false;
         }
     })
 }
@@ -466,6 +518,7 @@ pub(crate) fn pass_kept(
             passed: Some(commit.to_string()),
             paths: map.part_paths(part),
             edited: false,
+            not_verified: None,
         };
         if let Some(text) = purpose {
             stored.support_text(
@@ -524,7 +577,7 @@ pub(crate) fn unmark_edited(project: &str, parts: &[String]) -> Result<(), Strin
         for part in parts {
             if let Some(marks) = stored.parts.get_mut(part) {
                 marks.edited = false;
-                if marks.passed.is_none() {
+                if *marks == Marks::default() {
                     stored.parts.remove(part);
                 }
             }

@@ -299,39 +299,9 @@ impl LawDrafts {
             .map_or(Ok(()), Err)
     }
 
-    pub(crate) fn prepare_accept(
-        &self,
-        main: &str,
-        source: &str,
-        merged: Option<(PathBuf, String)>,
-    ) -> Result<Option<PathBuf>, String> {
-        if self.runner.require_sandbox(Kind::LawDraft).is_err() {
-            return Ok(None);
-        }
-        // Journal before the checkout rename. Pickup checks its bytes, and the same atomic
-        // draft save records both the journal id and its groups, so replay cannot fill twice.
-        fs::create_dir_all(&self.store).map_err(|e| e.to_string())?;
-        let mut journal = tempfile::Builder::new()
-            .rand_bytes(16)
-            .suffix(".accept")
-            .tempfile_in(&self.store)
-            .map_err(|e| e.to_string())?;
-        let accept = Accept {
-            main: main.into(),
-            source: source.into(),
-            merged,
-        };
-        serde_json::to_writer(&mut journal, &accept).map_err(|e| e.to_string())?;
-        journal.as_file().sync_all().map_err(|e| e.to_string())?;
-        Ok(Some(journal.keep().map_err(|e| e.to_string())?.1))
-    }
-
-    pub(crate) fn launch_accepted(self: &Arc<Self>, path: PathBuf) {
-        let drafts = self.clone();
-        std::thread::spawn(move || drafts.consume_accept(&path, false));
-    }
-
-    fn consume_accept(self: &Arc<Self>, path: &Path, recovering: bool) {
+    // Only old versions created .accept journals. Finish the work already requested
+    // before an upgrade, without starting a fill for a new save or a newly merged PR.
+    fn consume_accept(self: &Arc<Self>, path: &Path) {
         let result = (|| -> Result<(), String> {
             let _accepting = self
                 .accepting
@@ -346,7 +316,6 @@ impl LawDrafts {
             let snapshot = self.read(&main)?;
             let saved = snapshot.accepted.as_deref() == Some(path);
             let written = saved
-                || !recovering
                 || merged
                     .as_ref()
                     .is_some_and(|(pending, _)| !pending.exists())
@@ -1104,7 +1073,7 @@ impl LawDrafts {
         let drafts = self.clone();
         std::thread::spawn(move || {
             for journal in journals {
-                drafts.consume_accept(&journal, true);
+                drafts.consume_accept(&journal);
             }
             for (project, run) in waiting {
                 drafts.reconcile(&project, &run);

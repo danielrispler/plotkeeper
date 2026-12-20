@@ -70,6 +70,12 @@ pub struct MapState {
     pub source: Option<String>,
     /// Where the map was read from; none when no source has one.
     pub from: Option<ReadFrom>,
+    /// A checkout map kept out of Git by plotkeeper’s marked exclude entry.
+    pub personal: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ignored_by: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backup: Option<&'static str>,
     /// The draft PR a `pending-pr` map waits on.
     pub pending: Option<PendingPr>,
     /// For a `checkout` map that reads, the problems `system-map check` finds in the working tree; empty for the others.
@@ -121,6 +127,9 @@ pub struct MapState {
     /// The parts of the shown map that are drifted (`map_drift.rs`, spec #1092, "Drifted part"), by id in the map's order. Before the
     /// free check, only open flags are known.
     pub drifted: Vec<String>,
+    /// First map's doubts about the shown purposes, independent of drift.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub not_verified: BTreeMap<String, String>,
     /// The shown map’s open flags, one row per affected part and item.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub drift_flags: Vec<crate::map_drift::DriftFlag>,
@@ -318,6 +327,18 @@ pub fn read_shown(repo: &Path) -> MapState {
 /// A default-branch map is drawn with its pending edits (`map_edits::drawn`), its own text kept in `committed`.
 fn read_checked(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapState {
     let mut state = read_from(repo, pending);
+    if state.status == Status::None
+        && let Ok(main) = studio_workbench::main_checkout(repo)
+        && let Some(file) = crate::pr_briefs::project_path("first-map", &main)
+        && let Ok(Some(copy)) =
+            crate::personal_map::read_backup(&crate::personal_map::backup_file(&file))
+    {
+        state.backup = Some(if copy.set_aside {
+            "set-aside"
+        } else {
+            "available"
+        });
+    }
     if state.from == Some(ReadFrom::DefaultBranch)
         && state.status == Status::Loaded
         && let Ok(main) = studio_workbench::main_checkout(repo)
@@ -334,10 +355,16 @@ fn read_checked(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> M
         && let Ok(main) = studio_workbench::main_checkout(repo)
     {
         let root = Path::new(&main);
+        (state.personal, state.ignored_by) = crate::personal_map::visibility(root);
         state.problems = match checkout_files(root) {
             Ok(files) => system_map::check_files(root, files).problems,
             Err(why) => vec![why],
         };
+    }
+    if state.status == Status::Loaded
+        && let Some(shown) = &state.source
+    {
+        state.not_verified = crate::map_drift::not_verified(&state.project, shown);
     }
     state
 }
@@ -414,6 +441,9 @@ fn read_from(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapS
         status: Status::None,
         source: None,
         from: None,
+        personal: false,
+        ignored_by: None,
+        backup: None,
         pending: None,
         problems: Vec::new(),
         reference: None,
@@ -436,6 +466,7 @@ fn read_from(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapS
         committed: None,
         new_files: Vec::new(),
         drifted: Vec::new(),
+        not_verified: BTreeMap::new(),
         drift_flags: Vec::new(),
     };
     let Ok(main) = studio_workbench::main_checkout(repo) else {

@@ -620,6 +620,55 @@ fn legacy_marks(bench: &Bench, tip: &str) -> PathBuf {
 }
 
 #[test]
+fn first_map_marks_survive_reload_without_drift_or_staleness() {
+    let bench = bench();
+    let file = marks_file(&bench);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(
+        &file,
+        include_str!("../../understanding/tests/fixtures/stored/map-drift-v2/map-drift.json"),
+    )
+    .unwrap();
+    bench.state();
+    assert!(bench.focus());
+    let state = bench.state();
+    assert_eq!(
+        state["not_verified"],
+        json!({"a":"Shortened to fit","b":"No evidence for B."})
+    );
+    assert_eq!(state["drifted"], json!([]));
+    assert_eq!(state["stale"], json!({}));
+    // A real ownership change can drift a marked part. Undo removes only that drift.
+    reshaped(&bench);
+    assert_eq!(bench.drifted(), ["b"]);
+    undo(&bench);
+    assert!(bench.drifted().is_empty());
+    assert_eq!(bench.state()["not_verified"], state["not_verified"]);
+    bench.call("map_keep_text", json!({"part":"a"})).unwrap();
+    assert_eq!(
+        bench.state()["not_verified"],
+        json!({"b":"No evidence for B."})
+    );
+    bench
+        .call(
+            "map_edit",
+            json!({"edit":{"kind":"set-text","part":"b","caption":"A different caption"}}),
+        )
+        .unwrap();
+    assert_eq!(bench.state()["not_verified"]["b"], "No evidence for B.");
+    bench
+        .call(
+            "map_edit",
+            json!({"edit":{"kind":"set-text","part":"b","purpose":"Reads files."}}),
+        )
+        .unwrap();
+    assert!(bench.state()["not_verified"].is_null());
+    assert!(bench.drifted().is_empty());
+    undo(&bench);
+    assert!(bench.state()["not_verified"].is_null());
+}
+
+#[test]
 fn the_frozen_drift_file_reads_with_its_passes_its_flags_and_its_receipts() {
     let bench = bench();
     let project = bench.project();

@@ -5,15 +5,17 @@
 // folder with its reason and a choice to change it (Placed for you), and the folders left out; the other holds the copy-prompt for another agent. A plate's press opens its
 // Merge into… and Split by subfolders; a zone (spec #855) is an open frame round its parts' plates, and its header's press opens Back to one
 // part. Each edit goes to the server, which computes the lines again (`map_scan_edit`); its answer redraws the
-// plates and lines and patches the panel in place, so the panel keeps its scroll and its focus. Nothing here is saved: the skeleton is the
-// value `map.ts` holds, the plates are placed afresh on each draw, and the camera only fits them in the canvas. `map-model.ts` holds its words.
+// plates and lines and patches the panel in place, so the panel keeps its scroll and its focus. Only choices are saved. The skeleton is the
+// value `map.ts` holds, the plates are placed afresh on each draw, and large maps scroll at reading size. `map-model.ts` holds its words.
 
+import { paintScanWeek, readWeek, scanWeekLine } from "./map-week.js";
 import { availability, closeButton, hint, isUnavailable, messageOf, patch, pressable, svg, text } from "./dom.js";
+import { UNREACHABLE } from "./transport.js";
 import { fitCamera } from "./map-camera.js";
 import { counted, draftTime, frameSize, ignoredFolders, languagesLine, type MapDoc, openAt, own, parseMap, placement, type Point, type Size, plateSize, rimPoint, rolledLines, scanPrompt, zoneGrid, zoneOf } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
-import { estimateLine } from "./run-cost.js";
-import type { Figure, MapScan, MapState, Placement, ScanEdit } from "./types.js";
+import { buildUsage } from "./run-cost.js";
+import type { Camera, Figure, MapScan, MapState, Placement, ScanEdit } from "./types.js";
 
 type Doc = Extract<MapDoc, { ok: true }>;
 type Part = Doc["parts"][number];
@@ -30,6 +32,7 @@ export type ScanActs = {
   redraw: () => void;
   note: string | null;
   draft: () => void;
+  restore: () => void;
   refused: string | null;
   placed: PlacedRow[];
   targets: string[];
@@ -44,6 +47,19 @@ export type PlacedRow = Placement & { choice: string };
 
 /** The rows of `placements`, each on the scan's own choice. */
 export const placedRows = (placements: Placement[]): PlacedRow[] => placements.map((placement) => ({ ...placement, choice: placement.place }));
+
+/** Restore overrides by folder, keeping today's files and falling back to today's default if the choice disappeared. */
+export function restorePlacements(rows: PlacedRow[], saved: Record<string, string>, targets: string[]): string | null {
+  let dropped: string | null = null;
+  for (const [folder, choice] of Object.entries(saved)) {
+    const row = rows.find((each) => each.folder === folder);
+    const label = folder || "Root files";
+    if (!row) dropped ??= `${label} no longer needs a placement`;
+    else if (choice === "off" || (row.copy ? choice === "keep" : choice === "new" || targets.includes(choice))) row.choice = choice;
+    else dropped ??= `the previous choice for ${label} is no longer available`;
+  }
+  return dropped;
+}
 
 /**
  * The skeleton edits that place `rows` as chosen (#1092, "Placement"): a copy left off is ignored; a folder left off is ignored whole, unless
@@ -73,6 +89,8 @@ export async function replayScan(base: MapScan, rows: PlacedRow[], edits: ScanEd
       scan = await send(scan.map, edit);
       if (i >= placed.length) kept.push(edit);
     } catch (why) {
+      // A lost connection says nothing about which choices still apply. Never prune on that evidence.
+      if (messageOf(why) === UNREACHABLE) throw why;
       failed ??= messageOf(why);
     }
   }
@@ -194,7 +212,14 @@ function layout(doc: Doc) {
   const zones = doc.zones.map((zone) => ({ zone, parts: doc.parts.filter((part) => of[part.id] === zone.id) })).filter((each) => each.parts.length);
   const grids = zones.map(({ zone, parts }) => ({ id: zone.id, parts: parts.map((part) => part.id), inside: zoneGrid(parts.map((part) => part.id)) }));
   const inside = Object.fromEntries(grids.map((grid) => [grid.id, grid.inside]));
-  const { at } = placement(doc.parts, doc.links, {}, [], grids);
+  // Use the compact grid when links join immediate neighbours. Otherwise keep
+  // the link-aware placement so a line doesn't run through another plate.
+  const compact = zoneGrid(doc.parts.map((part) => part.id));
+  const adjacent = doc.links.every(({ from, to }) => {
+    const a = own(compact, from), b = own(compact, to);
+    return a && b && Math.abs(a.x - b.x) < 2 * plateSize.w && Math.abs(a.y - b.y) < 2 * plateSize.h;
+  });
+  const at = !zones.length && adjacent ? compact : placement(doc.parts, doc.links, {}, [], grids).at;
   openAt(at, grids.map((grid) => grid.id), inside);
   const size = (id: string) => {
     const grid = own(inside, id);
@@ -203,9 +228,20 @@ function layout(doc: Doc) {
   return { at, size, zones, of };
 }
 
+const scanPositions = new WeakMap<HTMLElement, Record<string, Point>>();
+
+// Carry the world origin in page coordinates across the change of panel and the live head.
+export function scanCamera(body: HTMLElement) {
+  const world = body.querySelector<HTMLElement>(".map-scan-canvas .map-world");
+  const positions = world && scanPositions.get(world);
+  if (!positions || !world.dataset.scale) return null;
+  const { x, y } = world.getBoundingClientRect();
+  return { x, y, scale: Number(world.dataset.scale), positions };
+}
+
 // Fits `world`'s `boxes` to `canvas` in the task that drew it, once the caller has put it in the page, before any frame or press, and
 // again whenever the canvas changes size, closing `menu`; a resize observer's call for the size it was fitted to does nothing.
-function fitOnDraw(canvas: HTMLElement, world: HTMLElement, boxes: (Point & Size)[], menu: HTMLElement | null) {
+function fitOnDraw(canvas: HTMLElement, world: HTMLElement, boxes: (Point & Size)[], menu: HTMLElement | null, previous: Camera | null) {
   let fitted = "";
   const fit = () => {
     const now = `${canvas.clientWidth}x${canvas.clientHeight}`;
@@ -217,9 +253,23 @@ function fitOnDraw(canvas: HTMLElement, world: HTMLElement, boxes: (Point & Size
       x0: Math.min(...boxes.map((b) => b.x - b.w / 2)), y0: Math.min(...boxes.map((b) => b.y - b.h / 2)),
       x1: Math.max(...boxes.map((b) => b.x + b.w / 2)), y1: Math.max(...boxes.map((b) => b.y + b.h / 2)),
     };
-    const { scale, x, y } = fitCamera(box, { w: canvas.clientWidth, h: canvas.clientHeight }, gutter);
+    // Leave a large map at reading size. Put even negative world coordinates within
+    // native scroll reach, then scroll to the same point the scan was showing.
+    const w = Math.max(canvas.clientWidth, box.x1 - box.x0 + 2 * gutter);
+    const h = Math.max(canvas.clientHeight, box.y1 - box.y0 + 2 * gutter);
+    const fittedCamera = fitCamera(box, { w, h }, gutter);
+    const scale = previous?.scale ?? fittedCamera.scale;
+    const area = canvas.getBoundingClientRect();
+    const left = previous ? previous.x - area.left : fittedCamera.x;
+    const top = previous ? previous.y - area.top : fittedCamera.y;
+    const x = Math.max(left, gutter - box.x0 * scale);
+    const y = Math.max(top, gutter - box.y0 * scale);
+    world.dataset.scale = String(scale);
     world.style.transformOrigin = "0 0";
     world.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+    canvas.scrollLeft = x - left;
+    canvas.scrollTop = y - top;
+    previous = null;
   };
   const resized = new ResizeObserver(() => (canvas.isConnected ? fit() : resized.disconnect()));
   resized.observe(canvas);
@@ -238,11 +288,12 @@ function fitOnDraw(canvas: HTMLElement, world: HTMLElement, boxes: (Point & Size
  * `.zone-frame` this sizes and places, its `data-id` and its `data-key` (`frame <zone id>`) the zone's, so a patch keeps it by zone; it
  * comes before its zone's plates, in its first part's place.
  */
-export function plateCanvas(doc: Doc, plateOf: (part: Part) => HTMLElement, frameOf: (zone: Zone, parts: Part[]) => HTMLElement, menu: HTMLElement | null = null): HTMLElement {
+export function plateCanvas(doc: Doc, plateOf: (part: Part) => HTMLElement, frameOf: (zone: Zone, parts: Part[]) => HTMLElement, menu: HTMLElement | null = null, previous: Camera | null = null): HTMLElement {
   const canvas = text("div", "", "map-scan-canvas");
   const world = text("div", "", "map-world");
   const links = svg("svg", { class: "map-links", "aria-hidden": "true" });
   const { at, size, zones, of } = layout(doc);
+  scanPositions.set(world, at);
   const placed = (node: HTMLElement, id: string) => {
     const spot = at[id];
     if (spot) Object.assign(node.style, { left: `${spot.x}px`, top: `${spot.y}px` });
@@ -278,7 +329,7 @@ export function plateCanvas(doc: Doc, plateOf: (part: Part) => HTMLElement, fram
     const spot = at[id];
     return spot ? [{ ...spot, ...size(id) }] : [];
   });
-  fitOnDraw(canvas, world, boxes, menu);
+  fitOnDraw(canvas, world, boxes, menu, previous);
   return canvas;
 }
 
@@ -313,22 +364,33 @@ function drawCanvas(doc: Doc, scan: MapScan, acts: ScanActs): HTMLElement {
 
 // Draft the map, its time hint, and why it is muted when the run cannot start; it starts the drafting run (#762) with the skeleton
 // (#763), and says why when the server refused it.
-export function draftBlock(parts: number, why: string | null, acts: ScanActs, estimate?: Figure | null, fallback = false): HTMLElement {
+export function draftBlock(expectedMs: number | null | undefined, why: string | null, acts: Pick<ScanActs, "draft" | "refused">, estimate?: Figure | null, restoring = false): HTMLElement {
   const block = text("div", "", "map-scan-draft");
   block.dataset.key = "scan draft";
-  const button = pressable(text("button", "Draft the map and its laws", "btn primary"), null, () => {
+  const button = pressable(text("button", "Build my map", restoring ? "btn" : "btn primary"), null, () => {
     if (!isUnavailable(button)) acts.draft();
   });
   button.dataset.key = "scan draft button";
-  availability(button, "Draft the map with Claude Code on your plan, then draft its laws after you accept the map", why);
+  const { line, share, warning } = buildUsage(estimate, draftTime(expectedMs));
+  availability(button, share ?? "Build and save your map with Claude Code", why);
   block.append(button);
-  if (why === null) block.append(text("p", `Recommended · ${draftTime(parts, fallback).replace(/^About/, "about")}`, "map-scan-time"));
-  // What the run is estimated to cost, redrafts and reviewers included (#1056), under the time hint.
-  const costs = estimateLine(estimate, "map-scan-time");
-  if (why === null && costs) block.append(costs);
+  if (why === null) {
+    const usage = text("p", line, "run-cost map-scan-time");
+    usage.dataset.key = "scan usage";
+    if (warning) {
+      const shareLine = text("span", "", "map-scan-share");
+      for (const phrase of warning.split(/(?<=,) /)) shareLine.append(" ", text("span", phrase));
+      usage.append(shareLine);
+    }
+    if (share) {
+      usage.tabIndex = 0;
+      hint(usage, share);
+    }
+    block.append(usage);
+  }
   if (why !== null) block.append(text("p", why, "map-scan-why"));
   if (acts.refused) {
-    const refused = text("p", `Draft the map and its laws did not start: ${acts.refused}`, "map-scan-why");
+    const refused = text("p", `The build did not start: ${acts.refused}`, "map-scan-why");
     refused.dataset.key = "scan draft refused";
     refused.setAttribute("role", "status");
     block.append(refused);
@@ -361,7 +423,7 @@ function drawer(id: string, title: string, body: Node[]): HTMLElement {
   pane.setAttribute("popover", "auto");
   pane.setAttribute("aria-label", title);
   const head = text("div", "", "map-scan-drawer-head");
-  const close = closeButton("Close this drawer; Draft the map and its laws stays on the card", null, "map-scan-close");
+  const close = closeButton("Close this drawer; Build my map stays on the card", null, "map-scan-close");
   close.dataset.key = `${id} close`;
   close.setAttribute("popovertarget", id);
   close.setAttribute("popovertargetaction", "hide");
@@ -429,7 +491,7 @@ function placedSection(doc: Doc, acts: ScanActs): HTMLElement | null {
     node.append(what, named, pick);
     return node;
   });
-  return section("scan placed", "Placed for you", "Each folder went where it most likely belongs. Change any; nothing is written until you accept the map.", rows);
+  return section("scan placed", "Placed for you", "Each folder went where it most likely belongs. Changes are saved on this machine.", rows);
 }
 
 // "Left out": the folders left out and the copies ticked, each with Undo, which puts its files back among the loose ones; a folder a placed
@@ -458,7 +520,7 @@ function goneSection(scan: MapScan, acts: ScanActs): HTMLElement | null {
 function adjustBody(doc: Doc, scan: MapScan, acts: ScanActs): Node[] {
   const nodes: Node[] = [text("p", acts.placed.length ? "Optional. Everything already has a place." : "Optional. The draft works without this.", "map-scan-sub")];
   if (acts.note) {
-    const note = text("p", `That change did not apply: ${acts.note}. Try it again, or draft the map as it is.`, "map-scan-why");
+    const note = text("p", `That change did not apply because ${acts.note}. Try again or build your map as it is.`, "map-scan-why");
     note.dataset.key = "scan failed";
     note.setAttribute("role", "status");
     nodes.push(note);
@@ -482,7 +544,8 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
   const id = (what: string) => `map-scan-${what}-${state.project.replace(/[^a-z0-9]/gi, "-")}`;
   const lead = text("p", !count ? "The scan found no code to propose parts from" : scan.run_unavailable === null ? `Claude can draft it from these ${count === 1 ? "part" : `${count} parts`}.` : "Give the prompt to your own agent.", "empty");
   lead.dataset.key = "scan lead";
-  const title = text("p", "No map yet", "map-empty-title");
+  const restoring = state.backup === "available";
+  const title = text("p", restoring ? "Your map is missing" : "No map yet", "map-empty-title");
   title.dataset.key = "scan title";
   // The zones the last edit removed (spec #855, "The one-part rule"), in a live region kept across draws, so its new words are read out;
   // the next edit's answer, or its failure, clears it.
@@ -490,13 +553,22 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
   dissolved.dataset.key = "scan dissolved";
   dissolved.setAttribute("aria-live", "polite");
   dissolved.append(...(acts.note ? [] : scan.dissolved).map(({ name, left }) => text("p", `${name} had ${left === 1 ? "one part" : "no parts"} left, so it is no longer a zone.`, "map-scan-why")));
-  panel.append(title, lead, dissolved);
+  panel.append(title);
+  const restore = pressable(text("button", "Restore your map", restoring ? "btn primary map-scan-own" : "btn link map-scan-link"), null, acts.restore);
+  restore.dataset.key = "restore backup";
+  hint(restore, "Put the last saved copy of system-map.json back in this checkout");
+  if (restoring) {
+    lead.textContent = "Bring back the last saved copy or build a new map.";
+    panel.append(lead, restore);
+  } else panel.append(lead);
+  panel.append(scanWeekLine(), dissolved);
   if (acts.note) {
-    const note = text("p", "A change did not apply; the drawer says why.", "map-scan-why");
+    const note = text("p", "A change did not apply. Open Adjust parts to see why.", "map-scan-why");
+    note.setAttribute("role", "status");
     note.dataset.key = "scan failed card";
     panel.append(note);
   }
-  const own = opener(id("own"), "Use your own agent", "Show a prompt to paste into your own agent in the project, instead of Draft the map and its laws", scan.run_unavailable === null ? "btn link map-scan-link" : "btn primary map-scan-own");
+  const own = opener(id("own"), "Use your own agent", "Show a prompt to paste into your own agent in the project, instead of Build my map", scan.run_unavailable === null || restoring ? "btn link map-scan-link" : "btn primary map-scan-own");
   // How many loose files the scan placed, with a press to review them (#1092, story 9).
   const line = placedLine(acts.placed);
   if (line) {
@@ -505,10 +577,11 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
     placed.append(opener(id("adjust"), "Review", "See where each loose folder went, and change it", "btn link map-scan-link"));
     panel.append(placed);
   }
-  const adjust = opener(id("adjust"), "Adjust parts (optional)", "See where the loose files went, and what is left out; Draft the map and its laws needs none of it", "btn link map-scan-link");
+  const adjust = opener(id("adjust"), "Adjust parts (optional)", "See where the loose files went, and what is left out; You can build your map without adjusting parts", "btn link map-scan-link");
   const links = text("div", "", "map-scan-links");
   links.dataset.key = "scan links";
-  const draft = draftBlock(count, scan.run_unavailable, acts, scan.estimate, scan.fallback);
+  if (state.backup === "set-aside") links.append(restore);
+  const draft = draftBlock(scan.expected_ms, scan.run_unavailable, acts, scan.estimate, restoring);
   if (scan.run_unavailable === null) {
     links.append(adjust, own);
     panel.append(draft, links);
@@ -545,6 +618,8 @@ export function drawScan(body: HTMLElement, state: MapState, scan: MapScan, acts
     screen.append(canvas ?? drawCanvas(doc, scan, acts), panel);
     body.replaceChildren(screen);
   }
+  const week = readWeek(state, scan.map, (answer) => paintScanWeek(body, answer));
+  if (week) paintScanWeek(body, week);
   canvasOf.set(body.firstElementChild as HTMLElement, scan);
   // A press that did not apply leaves its control where it was, focused.
   if (acts.note) panelFocus = null;

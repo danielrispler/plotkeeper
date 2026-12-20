@@ -45,7 +45,8 @@ export type Placement = Record<string, string[]>;
 
 // A session's footprint: the parts its turns within the cut changed, Workers' files included; `firm` the now turns', `faint` the rest.
 export type Footprint = { firm: string[]; faint: string[] };
-export function footprint(session: Session, placed: Placement, now: number): Footprint {
+export function footprint(session: Session | null, placed: Placement, now: number, week: string[] = []): Footprint {
+  if (!session) return { firm: [], faint: week };
   const nowTurns = nowIndexes(session, now);
   const firm = new Set<string>();
   const all = new Set<string>();

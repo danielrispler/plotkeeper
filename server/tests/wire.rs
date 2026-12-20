@@ -29,6 +29,8 @@ const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 fn figure(text: &str, share: bool) -> Figure {
     Figure {
         text: text.into(),
+        api: !share,
+        five_hour_high: share.then_some(4.0),
         measured: share.then(|| "2026-12-02".into()),
     }
 }
@@ -235,6 +237,9 @@ fn empty(status: Status) -> MapState {
         status,
         source: None,
         from: None,
+        personal: false,
+        ignored_by: None,
+        backup: None,
         pending: None,
         problems: Vec::new(),
         reference: None,
@@ -257,6 +262,7 @@ fn empty(status: Status) -> MapState {
         committed: None,
         new_files: Vec::new(),
         drifted: Vec::new(),
+        not_verified: BTreeMap::new(),
         drift_flags: Vec::new(),
     }
 }
@@ -435,6 +441,7 @@ fn edited() -> Vec<Sample> {
                     ],
                     // The free check's drifted parts (#1104).
                     drifted: vec!["a".into()],
+                    not_verified: BTreeMap::from([("core".into(), "Shortened to fit".into())]),
                     drift_flags: drift_flags(),
                     ..empty(Status::Loaded)
                 }),
@@ -1445,11 +1452,13 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                     studio_server::map_draft::ScopedPart {
                         id: "b".into(),
                         new: false,
+                        not_verified: true,
                         files: 3,
                     },
                     studio_server::map_draft::ScopedPart {
                         id: "d".into(),
                         new: true,
+                        not_verified: false,
                         files: 1,
                     },
                 ],
@@ -1473,7 +1482,10 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             "MapDraft",
             json(studio_server::map_draft::MapDraftView {
                 ready: true,
-                pr_muted: Some("GitHub's CLI, `gh`, was not found".into()),
+                save: Some(studio_server::map_draft::Save::Saved {
+                    exclude_failed: true,
+                }),
+                expected_ms: Some(60000),
                 cost: Some(figure("$0.70", false)),
                 ..map_draft()
             }),
@@ -1629,6 +1641,11 @@ fn law_draft() -> studio_server::law_draft::View {
 
 fn map_scan(run_unavailable: Option<&'static str>) -> studio_server::map_scan::MapScan {
     studio_server::map_scan::MapScan {
+        expected_ms: Some(60000),
+        choices: studio_server::map_scan::Choices {
+            placed: BTreeMap::from([("src/".into(), "app".into())]),
+            own: vec![studio_server::map_scan::Edit::Split { part: "app".into() }],
+        },
         fallback: false,
         map: r#"{"version":2,"parts":[],"links":[]}"#.into(),
         files: BTreeMap::from([("app".into(), 2)]),
@@ -1914,6 +1931,8 @@ fn map_draft() -> studio_server::map_draft::MapDraftView {
         check: part == "b",
     };
     MapDraftView {
+        save: None,
+        expected_ms: None,
         drift_flags: Vec::new(),
         map: r#"{"version":2,"parts":[],"links":[]}"#.into(),
         groups: vec![
@@ -1970,7 +1989,6 @@ fn map_draft() -> studio_server::map_draft::MapDraftView {
         loose: vec!["README.md".into()],
         ready: false,
         path: "/w/app/system-map.json".into(),
-        pr_muted: None,
         cost: None,
         update: false,
         proposals: Vec::new(),

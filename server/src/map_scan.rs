@@ -1,14 +1,20 @@
 //! The free scan as the Map view shows it (spec #753, "The free scan", ticket #760): a git repository with no map gets the scan's
 //! proposed parts as grey plates, the import links the readers compute between them, and the languages line. It is worked out in
-//! memory on each ask (`system_map::scan`, then `system_map::check_text` on the skeleton), so nothing is written and no token is spent.
+//! memory on each ask (`system_map::scan`, then `system_map::check_text` on the skeleton), so only the person’s choices are saved and no token is spent.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
 
 /// What the scan screen draws for one project (`MapScan` in `ui/types.ts`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MapScan {
+    /// Saved changes for the page to replay over a fresh scan. Empty on an edit reply.
+    pub choices: Choices,
     /// The skeleton: the scan's version 2 map, with the computed edges as `import` links, as text the page parses.
     pub map: String,
     /// The tracked files each part owns, by part id.
@@ -33,8 +39,9 @@ pub struct MapScan {
     pub splits: BTreeMap<String, Vec<String>>,
     /// The zones the edit removed because fewer than two parts were left in them (#855); none for the scan.
     pub dissolved: Vec<Dissolved>,
-    /// What Draft the map is estimated to cost for the skeleton's parts, its reviewers and redrafts included (`run_cost.rs`).
+    /// What Build my map is estimated to cost for the skeleton's parts, its reviewers and redrafts included (`run_cost.rs`).
     pub estimate: Option<crate::run_cost::Figure>,
+    pub expected_ms: Option<u64>,
 }
 
 /// A zone an edit removed (`MapScan.dissolved` in `ui/types.ts`): its name, and how many parts were left in it, one or none.
@@ -86,12 +93,16 @@ pub enum Edit {
 /// `map_scan_edit`: the skeleton `map` the page holds with `edit` made, and the scan screen for it, its lines computed again.
 pub fn map_scan_edit(
     runner: &crate::runner::Runner,
+    drafts: &crate::map_draft::MapDrafts,
     project: String,
     map: String,
     edit: Edit,
 ) -> Result<MapScan, String> {
-    edit_of(Path::new(&project), &map, edit)
-        .map(|scan| with_draft_options(runner, scan, claude_found))
+    edit_of(Path::new(&project), &map, edit).map(|scan| {
+        with_draft_options(runner, scan, claude_found, |project, id| {
+            drafts.unfinished(project, id)
+        })
+    })
 }
 
 /// Whether the login shell finds `claude`, so a run can start; else the copy-prompt leads.
@@ -117,15 +128,18 @@ fn with_draft_options(
     runner: &crate::runner::Runner,
     scan: MapScan,
     find_claude: impl FnOnce() -> bool,
+    unfinished: impl Fn(&str, &str) -> bool,
 ) -> MapScan {
     let parts = u32::try_from(scan.files.len()).unwrap_or(u32::MAX);
+    let costs = runner.costs();
     MapScan {
+        expected_ms: costs.first_map_ms(unfinished),
         run_unavailable: run_unavailable(
             runner,
             find_claude,
             "Needs the claude CLI, which is not on your PATH.",
         ),
-        estimate: Some(runner.costs().map_and_laws(parts)),
+        estimate: Some(costs.estimate(crate::runner::Kind::FirstMap, parts)),
         ..scan
     }
 }
@@ -688,16 +702,69 @@ fn split_of(map: &Value, id: &str, files: &[String]) -> Option<(Vec<String>, Vec
     (folders.len() + usize::from(keeps_code) >= 2).then_some((keep, folders))
 }
 
-/// `map_scan`: the scan of `project`'s main checkout, and its drafting options.
-pub fn map_scan(runner: &crate::runner::Runner, project: String) -> Result<MapScan, String> {
-    scan_of(Path::new(&project)).map(|scan| with_draft_options(runner, scan, claude_found))
+/// Only the person's choices survive the scan (#1277). The page replays them over today's tracked files.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Choices {
+    pub placed: BTreeMap<String, String>,
+    pub own: Vec<Edit>,
+}
+
+fn choices_file(main: &str) -> Result<PathBuf, String> {
+    crate::pr_briefs::project_path("first-map", main)
+        .map(|path| path.with_extension("scan.json"))
+        .ok_or_else(|| "no data folder for scan choices".into())
+}
+
+/// None when the file is missing or does not read, broken or from a newer plotkeeper: the scan opens anyway, and the file is kept.
+fn read_choices(main: &str) -> Result<Choices, String> {
+    let file = choices_file(main)?;
+    let _guard = crate::map_edits::lock();
+    let read = fs::read(&file)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|e| e.to_string()));
+    Ok(read.unwrap_or_else(|why| {
+        if file.exists() {
+            log::warn!("scan choices: {} does not read: {why}", file.display());
+        }
+        Choices::default()
+    }))
+}
+
+/// Keep changes separately from the build, so ending or discarding it leaves them intact.
+pub fn map_scan_save(project: String, choices: Choices) -> Result<(), String> {
+    let main = studio_workbench::main_checkout(Path::new(&project))?;
+    let file = choices_file(&main)?;
+    let _guard = crate::map_edits::lock();
+    fs::create_dir_all(file.parent().expect("first-map folder"))
+        .and_then(|()| studio_workbench::write_atomic(&file, &serde_json::to_vec(&choices)?))
+        .map_err(|e| format!("cannot save scan choices: {e}"))
+}
+
+/// `map_scan`: the fresh scan of `project`'s main checkout, its saved choices and drafting options.
+pub fn map_scan(
+    runner: &crate::runner::Runner,
+    drafts: &crate::map_draft::MapDrafts,
+    project: String,
+) -> Result<MapScan, String> {
+    let main = studio_workbench::main_checkout(Path::new(&project))?;
+    let mut scan = scan_main(Path::new(&main))?;
+    scan.choices = read_choices(&main)?;
+    Ok(with_draft_options(
+        runner,
+        scan,
+        claude_found,
+        |project, id| drafts.unfinished(project, id),
+    ))
 }
 
 /// The scan of the main checkout of `repo`: the skeleton gets the edges `check_text` computes on it as
 /// `import` links, one per pair of parts in the edge's direction, with no reason, as Accept writes them (#753, "The map written").
 pub(crate) fn scan_of(repo: &Path) -> Result<MapScan, String> {
     let main = studio_workbench::main_checkout(repo)?;
-    let root = Path::new(&main);
+    scan_main(Path::new(&main))
+}
+
+fn scan_main(root: &Path) -> Result<MapScan, String> {
     let found = system_map::scan(root)?;
     let files = system_map::tracked_files(root)?;
     let map = found.map.clone();
@@ -775,6 +842,7 @@ fn screen_of(root: &Path, mut map: Value, found: system_map::Scan, files: Vec<St
         .iter()
         .any(|group| system_map::facts::would_fallback(root, &report, group));
     MapScan {
+        choices: Choices::default(),
         fallback,
         files: sizes,
         read_languages: found.read_languages,
@@ -788,6 +856,7 @@ fn screen_of(root: &Path, mut map: Value, found: system_map::Scan, files: Vec<St
         map: map.to_string(),
         dissolved: Vec::new(),
         estimate: None,
+        expected_ms: None,
     }
 }
 
@@ -848,12 +917,17 @@ mod tests {
                 file_tool_runs: false,
                 ..crate::runner::Config::beside(&dir.path().join("events.jsonl"))
             });
-            let scan = with_draft_options(&runner, scan.clone(), || {
-                assert!(supported, "an unsupported runner must skip Claude lookup");
-                found
-            });
+            let scan = with_draft_options(
+                &runner,
+                scan.clone(),
+                || {
+                    assert!(supported, "an unsupported runner must skip Claude lookup");
+                    found
+                },
+                |_, _| false,
+            );
             let answer = serde_json::to_value(scan).unwrap();
-            assert_eq!(answer["estimate"]["text"], "$0.15–$0.47 API price");
+            assert_eq!(answer["estimate"]["text"], "$0.25–$0.29 API price");
             assert_eq!(answer["fallback"], false);
             assert_eq!(
                 answer.get("run_unavailable"),
@@ -881,8 +955,8 @@ mod tests {
         let runner = crate::runner::Runner::new(crate::runner::Config::beside(
             &dir.path().join("events.jsonl"),
         ));
-        let measured = with_draft_options(&runner, scan, || true);
-        assert_eq!(measured.estimate.unwrap().text, "$0.80 API price");
+        let measured = with_draft_options(&runner, scan, || true, |_, _| false);
+        assert_eq!(measured.estimate.unwrap().text, "$10.20 API price");
         write(
             dir.path(),
             "src/app/main.ts",

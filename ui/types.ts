@@ -525,6 +525,18 @@ export type UserMap = {
   open?: string[];
   inside?: Record<string, Record<string, [number, number]>>;
 };
+export type WeekCommit = {
+  sha: string; subject: string; at: number; lines: number; files: string[];
+  pr: number | null; co_wrote: true | null; url: string | null;
+};
+export type MapWeek = {
+  parts: Record<string, { lines: number; commits: WeekCommit[]; dependents: number }>;
+  areas_changed: number;
+  commits_co_written: number;
+  session_parts_changed: number;
+  start: { part: string; lines: number; dependents: number } | null;
+};
+
 export type MapState = {
   project: string;
   // "not-git": the project's folder is in no git repository, so there is no map to read or draft.
@@ -534,6 +546,10 @@ export type MapState = {
   // Where the map was read from (#753): the default branch, else the main checkout's file, else the accepted map waiting on its draft PR;
   // null when no source has one.
   from: "default-branch" | "checkout" | "pending-pr" | null;
+  // The checkout map has plotkeeper’s marked rule in the common Git exclude file.
+  personal: boolean;
+  ignored_by?: string;
+  backup?: "available" | "set-aside";
   // The draft PR a `pending-pr` map waits on, and whether it closed unmerged; once it closed, where Write to `<path>` puts the map and why
   // Open a draft PR is muted (`gh` missing or not logged in), null when it is not (#765).
   pending: { number: number; closed: boolean; path: string; pr_muted: string | null } | null;
@@ -579,6 +595,8 @@ export type MapState = {
   // branch after its text was last written or passed the still-true check, a light edit made or reshaped it, or an item has an open flag.
   // Before the free check only open flags are known.
   drifted?: string[];
+  // First map's reasons for Not verified, by part id.
+  not_verified?: Record<string, string>;
   drift_flags?: DriftFlag[];
 };
 /**
@@ -592,7 +610,7 @@ export type PendingEdits = { count: number; notes: string[]; pr: number | null; 
  * A run cost figure (`run_cost.rs`, spec #1056): its words, such as "about 1% of the 5-hour window, under 1% of the week" or "$0.41 API
  * price", and for a share the day the trial measured the factor it rests on, for its hover; null for dollars.
  */
-export type Figure = { text: string; measured: string | null };
+export type Figure = { text: string; measured: string | null; api?: boolean; five_hour_high?: number | null };
 /** `settings.json`'s `plan` (spec #1056, "The plan"): the plan's kind, and whether Daniel confirmed or picked it rather than detection. */
 export type Plan = { kind: "pro" | "max" | "ultra" | "api" | "unknown"; confirmed: boolean };
 /**
@@ -871,6 +889,8 @@ export type SavedProject = { path: string; gone: boolean; temporary: boolean };
  * scan's placement rule puts each folder of loose files and tests, with why (#1092, "Placement").
  */
 export type MapScan = {
+  expected_ms?: number | null;
+  choices: ScanChoices;
   fallback?: boolean;
   map: string;
   files: Record<string, number>;
@@ -911,6 +931,9 @@ export type ScanEdit =
   | { kind: "rename"; part: string; name: string }
   | { kind: "leave-off"; part: string };
 
+/** Overrides by folder and ordered edits to replay on the next fresh scan (#1277). */
+export type ScanChoices = { placed: Record<string, string>; own: ScanEdit[] };
+
 export type DraftedLaw = { id: string; target: string; sentence: string; files: string[]; flag: string | null; why: string | null };
 export type LawFill = { id: string; part: string } & (
   { state: "running" | "ready" } | { state: "failed"; why: string } | { state: "opened"; number: number; url: string }
@@ -924,8 +947,7 @@ export type LawDraft = { fills: LawFill[]; laws: DraftedLaw[]; dropped: number; 
  * a redraft that failed or that the person undid is `undone`, set aside: the map shows the text from before it. The reviewer's verdict on
  * each part's purpose as `map` shows it, by part id; `rewritten`, the parts whose redraft its reviewer supported, with the purpose before
  * and why it was flagged, for Undo (`map_draft_undo`); `settled`, the parts and zones whose flag the person kept (`map_draft_keep`) or
- * whose purpose they edited; what the writers left out; and `ready`, true once every group is done or set aside, for Accept; `path`, the `system-map.json` Accept writes; and `pr_muted`, why Open a draft PR is muted once Accept
- * unlocks (`gh` missing or not logged in, #765, or `origin` not on GitHub, #1098), null when it is not.
+ * whose purpose they edited. Ready starts the server save. The last five builds supply the expected wall time in milliseconds.
  */
 export type MapDraftState = "waiting" | "writing" | "checking" | "done" | "writer-failed" | "reviewer-failed";
 export type MapDraft = {
@@ -940,7 +962,8 @@ export type MapDraft = {
   loose: string[];
   ready: boolean;
   path: string;
-  pr_muted: string | null;
+  save?: { state: "saving" } | { state: "failed"; why: string } | { state: "saved"; exclude_failed: boolean } | { state: "appeared" } | null;
+  expected_ms?: number | null;
   // What the draft's runs cost together, writers, reviewers, redrafts and retries (#1060); null while none recorded a cost.
   cost?: Figure | null;
   // An Update map run's (#1105): its map is the shown map with the run's text in it, nothing is loose, and Accept is not for it. A past
@@ -967,7 +990,7 @@ export type MapRewrite = { part: string; new: boolean; text: MapPartText; before
  * why its run is unavailable, or null; the copy-prompt for the person's own agent, scoped to the same parts; and `leftover`, a First map draft from
  * before the map still kept, which Update map waits on until it is discarded (`map_draft_discard`).
  */
-export type MapUpdateScope = { parts: { id: string; new: boolean; files: number }[]; estimate: Figure | null; run_unavailable: string | null; prompt: string; leftover: boolean };
+export type MapUpdateScope = { parts: { id: string; new: boolean; not_verified?: boolean; files: number }[]; estimate: Figure | null; run_unavailable: string | null; prompt: string; leftover: boolean };
 /**
  * What Accept's Write did (`Accepted` in `server/src/map_draft.rs`, #764): wrote the map to `path`, uncommitted, or wrote nothing since a file
  * there does not read, for `problem`; Accept again with `replace: seen` replaces that file as it was asked about.
@@ -984,17 +1007,15 @@ export type MapEdit = ScanEdit | { kind: "set-text"; part: string; name?: string
  */
 export type MapEdited = { map: string; from: "checkout" | "default-branch"; created: string[]; reshaped: string[]; pending: number };
 /**
- * One file a box of Finish's setup writes (`SetupFile` in `server/src/map_setup.rs`, #1098): its path from the checkout's root, whether it is
+ * One file the agent setup card writes (`SetupFile` in `server/src/map_setup.rs`, #1098): its path from the checkout's root, whether it is
  * there, whether what the box adds is there already (the agent line, or the workflow file), so it writes nothing, and the text it writes.
  */
 export type MapSetupFile = { file: string; exists: boolean; present: boolean; preview: string };
 /**
- * Finish's setup boxes (`Setup` in `server/src/map_setup.rs`, #1098): the agent file, CLAUDE.md when Claude Code is wired (by plotkeeper install's
+ * The agent setup card (`Setup` in `server/src/map_setup.rs`, #1098): the agent file, CLAUDE.md when Claude Code is wired (by plotkeeper install's
  * record) or CLAUDE.md exists, else AGENTS.md when it exists, else CLAUDE.md to be made; the CI workflow, null when `origin` is not on GitHub.
  */
-export type MapSetup = { agent: MapSetupFile; ci: MapSetupFile | null; github: boolean };
-/** The setup boxes ticked, which Accept and Open a draft PR take (`Ticked` in `server/src/map_setup.rs`); a box left out is not ticked. */
-export type MapSetupTicked = { agent?: boolean; ci?: boolean };
+export type MapSetup = { agent: MapSetupFile; ci: MapSetupFile | null; github: boolean; tracked: boolean };
 /**
  * The checkout map's git state (`MapGit` in `server/src/map_setup.rs`, #1098): whether `HEAD` holds a map, whether the working tree's differs
  * from it, and the branch (null on a detached HEAD). Commit map (`map_git_commit`) answers it as it is after the commit.
@@ -1158,13 +1179,14 @@ export interface Commands {
   map_set_tier: { args: InPart & { tier?: string | null }; reply: UserMap };
   map_set_open: { args: Project & { zone: string; open: boolean }; reply: UserMap };
   map_save_inside: { args: Project & { inside: Record<string, Record<string, [number, number]>> }; reply: UserMap };
+  map_keep_text: { args: InPart; reply: void };
   map_know: { args: InPart; reply: UserMap };
   map_refresher: { args: InPart; reply: UserMap };
   map_history: { args: InPart; reply: HistoryEntry[] };
   map_at: { args: Project & { commit: string }; reply: HistoricalMap };
   map_commit: { args: Project & { commit: string }; reply: CommitFiles };
   map_marks: { args: { projects: string[] }; reply: ProjectMark[] };
-  stop_log: { args: { kind: StopKind; project?: string | null; day: string; pr?: number | null }; reply: null };
+  stop_log: { args: { kind: StopKind; ms?: number; project?: string | null; day: string; pr?: number | null }; reply: null };
   stop_facts: { args: Project; reply: StopFacts };
   stop_dismiss: { args: { projects: string[]; modules: string[]; day: string }; reply: null };
   story_bar: {
@@ -1179,7 +1201,9 @@ export interface Commands {
   };
   map_proof: { args: Project & { law: string }; reply: Proof[] };
   map_state: { args: Project & { fetch: boolean }; reply: MapState };
+  map_week: { args: Project & { map: string }; reply: MapWeek };
   map_scan: { args: Project; reply: MapScan };
+  map_scan_save: { args: Project & { choices: ScanChoices }; reply: void };
   map_scan_edit: { args: Project & { map: string; edit: ScanEdit }; reply: MapScan };
   law_draft: { args: Project; reply: LawDraft };
   law_draft_start: { args: InPart; reply: void };
@@ -1194,9 +1218,13 @@ export interface Commands {
   map_draft_keep: { args: InPart; reply: MapDraft };
   map_draft_place: { args: Project & { rows: { files: string[]; part: string | null; new?: boolean }[] }; reply: MapDraft };
   map_draft_edit: { args: InPart & { name?: string | null; caption?: string | null; purpose?: string | null; tier?: string | null }; reply: MapDraft };
+  map_draft_stop: { args: Project; reply: MapDraft | null };
   map_draft_discard: { args: Project; reply: void };
-  map_draft_accept: { args: Project & { replace?: string | null; setup?: MapSetupTicked | null }; reply: MapAccepted };
-  map_draft_pr: { args: Project & { setup?: MapSetupTicked | null }; reply: MapPrOpened };
+  map_draft_retry_save: { args: Project; reply: MapDraft };
+  map_track: { args: Project; reply: void };
+  map_start_over: { args: Project & { source: string }; reply: void };
+  map_restore: { args: Project; reply: { state: "saved"; exclude_failed: boolean } };
+  map_setup_agents: { args: Project; reply: MapSetup };
   map_setup: { args: Project; reply: MapSetup };
   map_git: { args: Project; reply: MapGit };
   // Commit map (#1098): a local commit of the map and the setup files that changed, never pushed.
@@ -1314,7 +1342,7 @@ export type Args<C extends Command> = Commands[C]["args"];
 export type Reply<C extends Command> = Commands[C]["reply"];
 
 /** What the server counts of Daniel's use (`stop_rules.rs`), one line per event; the page shows none of it. */
-export type StopKind = "session" | "map-open" | "map-action" | "scrub" | "proof" | "know" | "brief-offered" | "brief-opened" | "chapter-done" | "check-answered" | "ratify" | "unconfirmed-seen" | "explain-back-given" | "explain-back-marked" | "refresher-entered" | "stale-entered" | "catch-up-offered" | "catch-up-opened" | "catch-up-done" | "pre-flight-run" | "micro-world-opened" | "back-law-started" | "guard-offered" | "guard-started";
+export type StopKind = "map-scan-clickable" | "map-first-words" | "map-live-clickable" | "map-first-interaction" | "session" | "map-open" | "map-action" | "scrub" | "proof" | "know" | "brief-offered" | "brief-opened" | "chapter-done" | "check-answered" | "ratify" | "unconfirmed-seen" | "explain-back-given" | "explain-back-marked" | "refresher-entered" | "stale-entered" | "catch-up-offered" | "catch-up-opened" | "catch-up-done" | "pre-flight-run" | "micro-world-opened" | "back-law-started" | "guard-offered" | "guard-started";
 export type StopFacts = {
   active_days: number;
   merged_prs: number;

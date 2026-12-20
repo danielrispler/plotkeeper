@@ -2,9 +2,33 @@
 
 import type { Fixture } from "./base.ts";
 import { briefOf, busyPlace, busySessions, mapFile, mapOpened, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, subagent } from "./fixtures-shared.ts";
-import { zonesFile } from "./fixtures-map.ts";
+import { savedCheckout, week, zonesFile } from "./fixtures-map.ts";
 import { planWaiting } from "./rail-fixtures.ts";
 import type { BriefChapter, BriefView, Check, PrPanel, RatifyRow, ReadyPr, Round, Session, SessionCall, Turn, TurnSummary } from "../../ui/types.ts";
+
+export const mapSheetWeek = (): Fixture =>
+  mapOpened(`
+    const opened = [];
+    const real = window.fetch;
+    window.fetch = (url, init) => {
+      if (String(url).endsWith("/api/open_in_editor")) opened.push(JSON.parse(init.body));
+      return real(url, init);
+    };
+    document.querySelector(".map-head .week-line button")?.click();
+    const fold = document.querySelector(".sheet-fold-week");
+    if (!fold || !fold.textContent.includes("This week")) return log("snap:fail no week on the sheet");
+    fold.querySelector("summary").click();
+    await wait(150);
+    if (fold.textContent.split("#42, from the commit message").length !== 2 || fold.querySelectorAll("time[datetime]").length !== 2 ||
+        !fold.textContent.includes("8 lines") || !fold.textContent.includes("4 lines")) log("snap:fail grouping, dates or lines " + fold.textContent);
+    const links = [...fold.querySelectorAll("a")];
+    if (links.length !== 2 || links[0].href !== "https://github.com/example/app/commit/adc1162") log("snap:fail wrong commit links");
+    for (const file of fold.querySelectorAll(".editor-link")) {
+      if (file.scrollWidth > file.clientWidth + 1 || file.getBoundingClientRect().right > fold.getBoundingClientRect().right + 1) log("snap:fail clipped file path " + file.textContent);
+      file.click();
+    }
+    if (opened.some(item => item.project !== "/w/plotkeeper") || opened.map(item => item.path).join() !== "src/lib/records/on-disk/keep-a-backup-before-writing.ts,src/lib/read.ts") log("snap:fail editor " + JSON.stringify(opened));
+    log("week sheet ok");`, { map_state: savedCheckout, map_week: week, snapDone: "week sheet ok", motion: "reduce" });
 
 /** The part sheet with one law not yet ratified (#343): it says so, with Accept and Overturn. */
 export const mapSheetUnratified = (): Fixture =>
@@ -77,7 +101,7 @@ const mapPanel = (check: string, extra: Fixture = {}): Fixture => {
   const selected = Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }]));
   const f = mapOpened(`${panelChecks}
       await wait(300);
-      checkAll("on the bare map");
+      if (document.querySelector("#map .map-canvas")) checkAll("on the bare map");
       ${check}`, {
     map_state: mapState({ fog: { understanding: "thin" }, ready: readyBrief }),
     map_place: busyPlace(),
@@ -88,6 +112,11 @@ const mapPanel = (check: string, extra: Fixture = {}): Fixture => {
   });
   return { ...f, sessions: extra.sessions ?? sessions, selected: null, snapDone: "panel ok" };
 };
+export const mapStoryIntroduction = (): Fixture => mapPanel(`
+      const intro = document.getElementById("map-introduction");
+      if (intro?.textContent !== "This PR's story is ready: play it to see what changed" || !intro.offsetHeight) log("snap:fail no ready story introduction");
+      log("panel ok");`, { budget: 4100 });
+
 // The footprint (#559): hovering #311's row brackets every part its turns of the last 7 days changed beside Understanding's thin fog, firm
 // on its latest turn's parts (Core and Window, and the Shell its Worker changed) and faint on Understanding, from a turn 2 days ago; its
 // 9-day-old turn adds nothing to Daemon. With no hover the open session's footprint shows; a hovered row that leaves the list (its
@@ -253,6 +282,8 @@ export const mapTurnLight = (): Fixture => {
       const camera = world();
       // The 2-day-old turn lights the parts it changed, nothing dims and the camera stays; leaving clears it.
       await hover(at(2));
+      const intro = document.getElementById("map-introduction");
+      if (intro?.getAttribute("aria-live") !== "polite" || intro.textContent !== "Parts your agent works in light up as it works") log("snap:fail no turn introduction");
       if (lit() !== "core,understanding") log("snap:fail the hovered turn lights " + JSON.stringify(lit()));
       const dimmed = [...document.querySelectorAll("#map .plate")].filter((p) => Number(getComputedStyle(p).opacity) < 1).map((p) => p.dataset.id);
       if (dimmed.length) log("snap:fail a turn's hover dimmed " + dimmed.join());
@@ -303,6 +334,7 @@ export const mapTurnLight = (): Fixture => {
       await hover(at(2));
       log("turn lit " + lit());
       log("panel ok");`, {
+    storage: { "introduced-story": "1" },
     sessions,
     select: { __by: "id", values: Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }])) },
     pr_brief: briefOf(storySteps()),
@@ -1681,7 +1713,7 @@ const sessionPanel = (s: Session, check: string, extra: Fixture = {}): Fixture =
       ${check}
       // Nothing the panel holds widens it (#1147): a long line is cut or wraps, and a code block scrolls in itself.
       for (let box = document.getElementById("session-panel"); box && box.id !== "map-panel"; box = box.parentElement) if (box.scrollWidth > box.clientWidth + 1) log("snap:fail " + (box.id || box.className) + " scrolls sideways: " + box.scrollWidth + " in " + box.clientWidth);
-      checkAll("with the session panel open");
+      if (document.querySelector("#map .map-canvas")) checkAll("with the session panel open");
       log("panel ok");`, {
     sessions,
     select: { __by: "id", values: Object.fromEntries(sessions.map((one) => [one.id, { session: one, agent: null }])) },
@@ -2128,6 +2160,16 @@ export const panelTimeline = (s: Session, check: string, extra: Fixture = {}, be
       // The focus leaves the mode's controls, whose hints would reach the bare map the shared check tests.
       document.activeElement?.blur();
       await wait(200);`, { session_calls: timelineCalls(), turn_reply: timelineReply, budget: 9000, ...extra });
+
+export const panelTimelineNoMap = (): Fixture =>
+  panelTimeline(panelSession(), `
+    const title = document.querySelector("#map-body .map-empty-title");
+    const bar = document.getElementById("map-timeline-banner");
+    if (title?.textContent !== "No map yet" || !bar.checkVisibility()) return log("snap:fail the Timeline bar or No map yet is missing");
+    if (bar.getBoundingClientRect().bottom > title.getBoundingClientRect().top) log("snap:fail the Timeline bar covers No map yet");
+    if (!title.checkVisibility()) log("snap:fail No map yet is hidden");`, {
+    map_state: mapState({ status: "none", source: null, from: null }),
+  });
 
 /**
  * ▶ enters at the first unseen turn, turn 4 of 9: the panel shows its card alone, "Turn 4 of 9 · time · ✗ 1 failed", the writer's

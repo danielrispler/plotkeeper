@@ -4,7 +4,7 @@
 
 import { messageOf } from "./dom.js";
 import { isObject } from "./settings.js";
-import type { Ci, CommitFiles, DriftFlag, Fog, FogEntry, HistoricalMap, HistoryEntry, MapDiff, MapTag, MapState, Proof, MapDraft, MapDraftState } from "./types.js";
+import type { Ci, CommitFiles, DriftFlag, Fog, FogEntry, HistoricalMap, HistoryEntry, MapDiff, MapTag, MapState, Proof, MapDraft } from "./types.js";
 
 export type Tier = "core" | "interface" | "black-box";
 export type Point = { x: number; y: number };
@@ -342,7 +342,7 @@ export function escapeMap(layers: Partial<Record<LayerName, Layer>>): LayerName 
 export const draftPrompt =
   "Draft system-map.json at this repository's root, in plain words: its parts, each with the files it owns, a purpose of one or two sentences " +
   "and the named things it holds (each with one sentence and its key files), the outside actors, the links between them, " +
-  "the files that belong to no part on purpose, and the laws that must stay true. Run `system-map check` and fix what it reports until it passes. " +
+  "and the files that belong to no part on purpose. Run `system-map check` and fix what it reports until it passes. " +
   "Add the extractors its `note:` lines suggest to `extractors`.";
 
 // The scan screen (#753, "The free scan"; ticket #760): its words, worked out from the scan the server sends (`MapScan`).
@@ -357,11 +357,10 @@ export function languagesLine(read: string[], unread: string[]): string | null {
   return [`${listed(read)}: links computed`, ...(unread.length ? [`${listed(unread)}: no reader yet`] : [])].join(". ");
 }
 
-/** Groups run together. Only the reading fallback still scales with part count (#1243). */
-export function draftTime(parts: number, fallback = false): string {
-  if (!fallback) return "About a minute for the map and another minute for laws after Accept";
-  const minutes = Math.max(1, Math.ceil(parts / 2));
-  return `About ${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+/** First map's median wall time, or a minute before this machine has a build. */
+export function draftTime(expectedMs?: number | null): string {
+  const seconds = (expectedMs || 60000) / 1000;
+  return seconds < 60 ? `about ${Math.max(1, Math.round(seconds / 5)) * 5} s` : `about ${Math.round(seconds / 60)} min`;
 }
 
 /** One row of the scan's loose list: a folder's own files, or a parent row (#790) over the rows below it, which holds no files to give. */
@@ -402,7 +401,7 @@ export function ignoredFolders(scan: { map: string; ignore_candidates: { path: s
 
 /**
  * The copy-prompt for the user's own agent (#753, story 13): the skeleton, the file to write and the check to pass, so the agent fills the
- * words and drafts the laws; a skeleton with zones (Split, spec #855) asks for each zone's caption and purpose too, written from its parts.
+ * words; a skeleton with zones (Split, spec #855) asks for each zone's caption and purpose too, written from its parts.
  */
 export function scanPrompt(skeleton: string): string {
   const file = JSON.parse(skeleton) as { zones?: unknown };
@@ -412,10 +411,6 @@ export function scanPrompt(skeleton: string): string {
     `proposed from the folders and build manifests. Keep its parts, ${zoned ? "zones, " : ""}paths and import links unless the check asks otherwise. For each part, ` +
     "read its files and write a name, a caption of a few words and a purpose of one or two sentences, saying only what the code shows. " +
     (zoned ? "For each zone, write a caption of a few words and a purpose of one or two sentences from its parts' names and purposes, once theirs are written. " : "") +
-    "Draft 0 to 3 laws per part and 0 or 1 per import link. Skip any part or link where nothing is worth stating. " +
-    "Ground each law in evidence in the code, such as a guard, a lock, one entry point, or shared types. Cite each law's supporting files in your reply. " +
-    "In the map's `laws` array, give each law an `id`, set `on` to its part or import link id, write `text` as one sentence of at most 140 characters, and set `\"backing\": \"trust\"`. " +
-    "Use ids made of lowercase words joined by hyphens, unique across the whole map. " +
     "Then run `npx plotkeeper map check` and fix what it reports until it passes.\n\n" +
     JSON.stringify(file, null, 2)
   );
@@ -583,12 +578,12 @@ export function sheetCi(ci: Ci | null, part: string, backed: boolean): { line: s
  * The part sheet's folds (spec #633, ticket #637; spec #1011), from most to least used: Laws, Talks to, This session here (hidden while no
  * session's story is open beside the sheet), Holds (none when the part holds nothing), Ruled out (spec #1134; hidden until the part has a note) and History. The tier and CI are the status row's.
  */
-export type FoldKey = "laws" | "talks" | "here" | "holds" | "ruled" | "history";
-export const foldTitles: Record<FoldKey, string> = { laws: "Laws", talks: "Talks to", here: "This session here", holds: "Holds", ruled: "Ruled out", history: "History" };
+export type FoldKey = "laws" | "talks" | "here" | "holds" | "ruled" | "history" | "week";
+export const foldTitles: Record<FoldKey, string> = { laws: "Laws", talks: "Talks to", here: "This session here", week: "This week", holds: "Holds", ruled: "Ruled out", history: "History" };
 /** The zone sheet's folds (spec #1029), from the way in to the links: Parts, Laws, Talks to, Inside. */
 export type ZoneFoldKey = "parts" | "laws" | "talks" | "inside";
 export const zoneFoldTitles: Record<ZoneFoldKey, string> = { parts: "Parts", laws: "Laws", talks: "Talks to", inside: "Inside" };
-export const foldOrder = (holds: boolean): FoldKey[] => ["laws", "talks", "here", ...(holds ? (["holds"] as const) : []), "ruled", "history"];
+export const foldOrder = (holds: boolean): FoldKey[] => ["week", "laws", "talks", "here", ...(holds ? (["holds"] as const) : []), "ruled", "history"];
 
 /** `n` and the word for it, `one` or `many`. */
 export const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -973,33 +968,6 @@ export function partStage(draft: MapDraft, id: string): DraftStage {
   if (!group || group.state === "writing") return group?.redraft ? "redrafting" : "writing";
   if (group.state === "done") return own(draft.verdicts, id)?.flagged ? "flagged" : "checked";
   return group.state;
-}
-
-/**
- * The Map draft's step line, under its progress: what runs now ("Now: a reviewer is checking 4 parts against the code"), named for a
- * rewrite by `names`, a part's name by id; once nothing runs, "Ready to write", saying that loose files go where the panel shows them,
- * since Write places them first (#1092, story 13). Null while
- * a failure or the zones' wait holds it, which the panel says already.
- */
-export function draftStep(draft: MapDraft, names: Record<string, string>): string | null {
-  const running = draft.groups.filter((group) => !group.undone && (group.state === "writing" || group.state === "checking"));
-  if (running.length) {
-    const parts = (n: number) => `${n} ${n === 1 ? "part" : "parts"}`;
-    const named = (ids: string[]) => listed(ids.map((id) => own(names, id) ?? id));
-    const count = (state: MapDraftState) => running.filter((group) => group.state === state && !group.redraft && !group.zones.length).reduce((n, group) => n + group.parts.length, 0);
-    const [checking, writing] = [count("checking"), count("writing")];
-    const steps = [
-      checking ? `a reviewer is checking ${parts(checking)} against the code` : "",
-      writing ? `writing ${parts(writing)}` : "",
-      ...running.filter((group) => group.redraft).map((group) => (group.state === "writing" ? `rewriting ${named(group.parts)}, which a reviewer flagged` : `a reviewer is checking the rewrite of ${named(group.parts)}`)),
-      ...running.filter((group) => group.zones.length).map((group) => (group.state === "writing" ? "writing the zones" : "a reviewer is checking the zones")),
-    ];
-    return `Now: ${steps.filter(Boolean).join(" · ")}`;
-  }
-  if (draft.groups.some((group) => !group.undone && group.state !== "done")) return null;
-  const n = draft.loose.length;
-  if (n) return `Ready to write · ${n} ${n === 1 ? "file in no part goes where it shows" : "files in no part go where they show"}`;
-  return draft.ready ? "Ready to write" : null;
 }
 
 /**

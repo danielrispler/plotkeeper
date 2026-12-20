@@ -344,13 +344,36 @@ fn put_back(main: &str, passed: &[Passed]) {
     }
 }
 
+// Keep Undo and Update map's Keep on the same checkout write path as a light edit.
+fn write_edit(path: &Path, edits: &Path, map: &str) -> Result<(), String> {
+    studio_workbench::write_atomic(path, map.as_bytes())
+        .map_err(|e| crate::map_draft::write_failed(path, e))?;
+    let backup = crate::personal_map::backup_file(&edits.with_extension(""));
+    if let Some(root) = path.parent()
+        && crate::personal_map::tracked(root)
+    {
+        return Ok(());
+    }
+    if let Err(why) = crate::personal_map::backup(&backup, map) {
+        // The edit landed. Keep the undo step even when the recovery copy could not be refreshed.
+        log::warn!("map edits: {why}");
+    }
+    Ok(())
+}
+
 fn edit_shown(project: &str, edit: Edit, pass: Option<(&str, &str)>) -> Result<Edited, String> {
     let (main, read) = shown(project)?;
     let root = Path::new(&main);
     let file = edits_file(&main).ok_or("no home folder")?;
     let _guard = lock();
     let mut stored = read_stored(&file);
-    match read.from {
+    let changed = match &edit {
+        Edit::SetText { part, purpose, .. } if pass.is_none() => {
+            purpose.as_ref().map(|_| part.clone())
+        }
+        _ => None,
+    };
+    let result = match read.from {
         Some(ReadFrom::Checkout) => {
             let path = root.join(system_map::MAP_FILE);
             let before = checkout_text(&path)?;
@@ -362,8 +385,7 @@ fn edit_shown(project: &str, edit: Edit, pass: Option<(&str, &str)>) -> Result<E
             if let Some((_, why)) = made.dropped.into_iter().next() {
                 return Err(why);
             }
-            studio_workbench::write_atomic(&path, made.map.as_bytes())
-                .map_err(|e| format!("system-map.json could not be written: {e}"))?;
+            write_edit(&path, &file, &made.map)?;
             let marked = mark_drifted(&main, &made.created, &made.reshaped);
             stored.checkout.push(Step {
                 before,
@@ -377,13 +399,13 @@ fn edit_shown(project: &str, edit: Edit, pass: Option<(&str, &str)>) -> Result<E
             if let Err(why) = write_stored(&file, &stored) {
                 log::warn!("map edits: {why}");
             }
-            Ok(Edited {
+            Edited {
                 map: made.map,
                 from: ReadFrom::Checkout,
                 created: made.created,
                 reshaped: made.reshaped,
                 pending: 0,
-            })
+            }
         }
         _ => {
             let commit = read
@@ -427,15 +449,21 @@ fn edit_shown(project: &str, edit: Edit, pass: Option<(&str, &str)>) -> Result<E
                 put_back(&main, passed.as_slice());
                 return Err(why);
             }
-            Ok(Edited {
+            Edited {
                 map: made.map,
                 from: ReadFrom::DefaultBranch,
                 created: made.created,
                 reshaped: made.reshaped,
                 pending: count,
-            })
+            }
         }
+    };
+    if let Some(part) = changed
+        && let Err(why) = crate::map_drift::keep_text(&main, &part)
+    {
+        log::warn!("map edits: could not clear Not verified for {part}: {why}");
     }
+    Ok(result)
 }
 
 /// Marks the parts an edit `created` or `reshaped` drifted (`map_drift.rs`): the ones it marked anew. The edit is made, so a mark left
@@ -483,8 +511,7 @@ pub fn map_edits_undo(project: String) -> Result<Edited, String> {
                     "system-map.json changed since the edit, so it is not undone over".into(),
                 );
             }
-            studio_workbench::write_atomic(&path, step.before.as_bytes())
-                .map_err(|e| format!("system-map.json could not be written: {e}"))?;
+            write_edit(&path, &file, &step.before)?;
             stored.checkout.pop();
             if let Err(why) = write_stored(&file, &stored) {
                 log::warn!("map edits: {why}");

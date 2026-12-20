@@ -183,10 +183,18 @@ _Avoid_: Command menu, help
 What Daniel has typed into a session's prompt and not sent yet, as the studio follows his keys. The studio types into a terminal only once he has no draft there and has stopped typing for 3 seconds.
 
 **First map**:
-plotkeeper drafting a repository's first system map: a free scan, a few questions, then agents that name and describe the parts, a reviewer, and Daniel's accept (spec #753).
+plotkeeper building a repository's first system map: a free scan, optional changes to its parts, then on **Build my map** agents that name and describe the parts and reviewers that check them (spec #753, #1268). At Ready it saves itself as a **Personal map**, with no press to accept it.
 
 **Map draft**:
-First map's output before it is accepted: kept by plotkeeper, never in the repository; accepting it writes the map, discarding it leaves nothing.
+First map's build before it is saved: kept by plotkeeper in its data folder, never in the repository. Ready saves it as a **Personal map** and deletes it; Stop saves the parts written so far, or leaves nothing when none landed. A map that appears in the project meanwhile wins, and the build ends unsaved.
+
+**Personal map**:
+A `system-map.json` in the main checkout that Git does not track and plotkeeper's two marked lines in Git's common exclude file keep out of Git's view: what First map saves. The head says "Kept on this machine". **Track with Git** removes the two lines; a branch that tracks the file makes it the team's map, never a Personal one. plotkeeper keeps a backup copy in its data folder, which **Restore your map** writes back.
+_Avoid_: Local map, private map, uncommitted map (a map Git sees but no commit holds)
+
+**Not verified**:
+The quiet mark on a live part whose text the build left in doubt: a reviewer flag still open when it was saved, or a purpose shortened to fit. **Keep this text** or an edit of the purpose clears it, and Update map rewrites it. Not the same as a **Drifted part**, whose code moved since its text was written.
+_Avoid_: Unverified part, flagged part
 
 **Law draft**:
 The laws plotkeeper drafted for a map’s parts and links. Plotkeeper keeps each until Daniel keeps or drops it. Keeping a law adds it to the map on trust. On a committed map the drafted laws arrive in one draft PR instead. A _fill_ is one drafting of laws, for one part or for a whole accepted map, by one writer per group of parts; the page never says the word.
@@ -406,7 +414,7 @@ What the default branch changed, since an open PR's merge base, that bears on th
 _Avoid_: Out of date, behind main (a PR's branch count), stale brief (a brief of an older head)
 
 **Background run**:
-A headless agent run with scoped tools that plotkeeper starts on Daniel's click, inside Claude Code's OS sandbox, queued one at a time per project and cancellable from the map. It is not a session and has no terminal. The **Map text review** starts without a click for a PR by Daniel's own login that changes map text, and its folder holds a PR's head, though its prompt holds none of the PR's text. A second automatic start is the **Law draft** once First map is saved to the checkout or its draft PR merges. The earlier **Draft the map and its laws** press covers it. [Background runs](behaviour/background-runs.md) has the rules.
+A headless agent run with scoped tools that plotkeeper starts on Daniel's click, inside Claude Code's OS sandbox, queued one at a time per project and cancellable from the map. It is not a session and has no terminal. The **Map text review** starts without a click for a PR by Daniel's own login that changes map text, and its folder holds a PR's head, though its prompt holds none of the PR's text. [Background runs](behaviour/background-runs.md) has the rules.
 _Avoid_: Session, job, a check sent to the background (a check an agent backgrounds inside its own session)
 
 **Map text review**:

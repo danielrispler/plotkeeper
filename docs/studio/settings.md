@@ -12,7 +12,7 @@ The page has no terminal (danielrispler/plotkeeper#326) and no project list to e
   "checks": { "/path/to/app": ["make verify"] }, // per project folder, the commands that are checks; default: `cargo test` and the like, and `npm run check`. A background run allows only the project's own entry and has no default
   "setup": { "/path/to/app": "npm ci" },         // per project folder, one command a background run runs in its working folder before its agent starts; default: none
   "backgroundRuns": { "harness": "claude", "model": "sonnet" }, // the agent program of a background run (only "claude") and its model; backgroundRuns.model overrides Law draft’s claude-opus-5-5 and the CLI default for other kinds
-  "explanations": true, // the dense panels' one-line explanations under each section (spec #520); default: true. The `?` beside the part sheet's ×, or the palette's `studio::ToggleExplanations`, writes it
+  "explanations": true, // false turns off both the dense panels’ explanations and the map’s one-time feature introductions. Defaults to true. The `?` beside the part sheet's ×, or the palette's `studio::ToggleExplanations`, writes it
   "openFilesIn": "auto", // the editor Open in editor uses: "auto" (the default), "zed", "cursor", "vscode" or "jetbrains"; saved by `set_open_files_in`
   "tips": true, // a Wait tip at the foot of a running session's Intention box (#523, see the rail's doc); false turns them off; default: true
   "microWorlds": { "dshVisual": "~/work/dsh-skills/skills/dsh-visual/scripts" } // the folder holding dsh-visual's build.py and verify.mjs (with `npm install` run in it), which check a micro-world's page; unset: "Explore this" only copies a prompt

@@ -25,31 +25,36 @@
 // - The camera (#383): the map area pans and zooms the world rather than scrolling it. Daniel's view is saved per project (`map_save_view`);
 //   a PR brief borrows the camera with `lendCamera` and `giveCameraBack` shows Daniel's view again (`cameraRig` in `map-camera.ts`).
 
+import { holdsFocus } from "./overlay-focus.js";
+import { forgetWeek, readWeek, refreshWeek } from "./map-week.js";
 import { primary } from "./keys.js";
-import { logStop } from "./stop-rules.js";
+import { clearIntroductions } from "./introduce.js";
+import { hasWords } from "./map-progress.js";
+import { logStop, markMap } from "./stop-rules.js";
 import { availability, confirmed, element, failure, held, hint, invoke, isUnavailable, keyed, listen, mark, messageOf, newest, pageStore, patch, pressable, statusLine, svg, text } from "./dom.js";
 import { cameraRig, type CameraRig, fitCamera, panTo, revealPan, zoomAt } from "./map-camera.js";
 import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, nextToRead, escapeMap, arrangeInside, resizeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openSpots, openAt, own, put, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, arrangement, placement, plateTitle, type Size, type Sizes, actorSize, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import { askKeep, drawKeep, startKeep } from "./map-keep.js";
-import { type DraftField, type DraftPlace, drawDraft, openingWords, replaceAsked } from "./map-draft.js";
+import { type DraftField, drawDraft, forgetBar, startBuildBar, openingWords, replaceAsked } from "./map-draft.js";
 import { askGit, checkoutWords, drawCommit } from "./map-finish.js";
 import { drawEdits } from "./map-edits.js";
 import { drawNewFiles } from "./map-place.js";
 import { mapLawDraft } from "./law-draft.js";
 import { drawUpdate, updateLanded } from "./map-update.js";
-import { drawScan, type PlacedRow, placedRows, replayScan } from "./map-scan.js";
+import { drawScan, scanCamera, type PlacedRow, placedRows, replayScan, restorePlacements } from "./map-scan.js";
 import { recheckSeen } from "./seen.js";
 import { knownProjects, listedProjects, projectGone } from "./projects.js";
 import { studio } from "./state.js";
-import { unsaved } from "./toast.js";
-import type { Camera, MapDiff, MapDraft, MapScan, MapSetupTicked, MapLayout, MapState, MapTag, ScanEdit, UserMap } from "./types.js";
+import { showErrorToast, unsaved } from "./toast.js";
+import type { Camera, MapDiff, MapDraft, MapScan, MapLayout, MapState, MapWeek, MapTag, ScanEdit, UserMap } from "./types.js";
 
 export type LoadedMap = Extract<MapDoc, { ok: true }>;
 /** What the view holds once a map loaded: its payload, the map as parsed, and every id's centre in the world. */
 export type MapView = {
   project: string;
   state: MapState;
+  week: MapWeek | null;
   doc: LoadedMap;
   positions: Record<string, Point>;
   sizes: Sizes;
@@ -91,6 +96,8 @@ export const onZone = (hook: (context: ZoneContext) => void) => void zoneHooks.p
 export const onZoneClick = (hook: (press: ZonePress) => void) => void zoneClickHooks.push(hook);
 const landedHooks: ((project: string) => void)[] = [];
 export const onMapLanded = (hook: (project: string) => void) => void landedHooks.push(hook);
+const weekHooks: ((view: MapView, week: MapWeek) => void)[] = [];
+export const onWeek = (hook: (view: MapView, week: MapWeek) => void) => void weekHooks.push(hook);
 export const onDraw = (hook: (view: MapView) => void) => void drawHooks.push(hook);
 const linkHooks: ((layer: Element, view: MapView) => void)[] = [];
 export const onLinks = (hook: (layer: Element, view: MapView) => void) => void linkHooks.push(hook);
@@ -152,15 +159,24 @@ type Scanned = {
   base: MapScan | null;
   placed: PlacedRow[];
   own: ScanEdit[];
-  scan: MapScan | "asking" | null;
+  scan: MapScan | "asking" | null | undefined;
   note: string | null;
   edits: Promise<void>;
   refused: string | null;
   starting: boolean;
   draft: MapDraft | "asking" | null;
   draftNote: string | null;
+  stopping: boolean;
+  saving: boolean;
 };
 let scanned: Scanned | null = null;
+const scanState = (project: string): Scanned => ({
+  project, base: null, placed: [], own: [], scan: undefined, note: null, edits: Promise.resolve(), refused: null,
+  starting: false, draft: "asking", draftNote: null, stopping: false, saving: false,
+});
+let excludeFailed = false;
+// The map a Restore wrote without its exclude entry, by project: the head says so, as after such a save.
+const restoredUnexcluded = new Map<string, string>();
 // The Map draft's answers, of which only the newest lands, so a slow read never draws over a later press's answer.
 const latestDraft = newest();
 
@@ -200,12 +216,27 @@ export function setBrief(to: MapDiff | null, needs: BriefNeeds | null) {
 
 const latest = newest();
 
+// A quiet writer may send no map-landed for minutes (#1264). Give a failed read one more
+// chance within the same request, so a newer read still supersedes both attempts.
+const readAgainOnFailure = <T>(read: () => Promise<T>) => read().catch(() => read());
+const readDraft = (project: string) => readAgainOnFailure(() => invoke("map_draft", { project }));
+// A map that appeared during the build ended it: the server says so once, on whichever read comes first. Only the project on screen hears it.
+const appearedNotice = (path: string, draft: MapDraft | null | undefined) => {
+  if (draft?.save?.state === "appeared" && path === project && mapShown()) showErrorToast("A map appeared in this project, so your build was not saved");
+};
+
 // Reads the project's map; `fetch` asks `origin` first, within the server's cooldown. A reply for a project no longer shown, or older than the
 // newest, is dropped; one that changes nothing draws nothing.
 async function load(path: string, fetch: boolean): Promise<void> {
   const pending = pendingViews.get(path);
   const writes = layoutWrites.get(path);
-  const state = await latest((writes ?? Promise.resolve()).then(() => invoke("map_state", { project: path, fetch }))).catch((e: unknown) => {
+  const reply = await latest((writes ?? Promise.resolve()).then(async () => {
+    const state = await readAgainOnFailure(() => invoke("map_state", { project: path, fetch }));
+    // A checkout file can exist before the server has verified and backed up the build; a build on screen hears that a map appeared.
+    const build = state.from === "checkout" || (scanned?.project === path && state.status !== "none") ? await readDraft(path) : null;
+    appearedNotice(path, build);
+    return { state, build };
+  })).catch((e: unknown) => {
     // Only a map not yet shown has its place to say it; one on the screen stays, and the failure is logged.
     if (path === project && loaded === null) {
       unread = true;
@@ -213,14 +244,21 @@ async function load(path: string, fetch: boolean): Promise<void> {
     }
     throw e;
   });
-  if (!state || path !== project || !mapShown()) return;
+  if (!reply || path !== project || !mapShown()) return;
+  const { state, build } = reply;
   if (writes !== layoutWrites.get(path)) return load(path, fetch);
+  excludeFailed = (build?.save?.state === "saved" && state.source === build.map && build.save.exclude_failed) || (!!state.source && restoredUnexcluded.get(path) === state.source);
+  if (state.from === "checkout" && (scanned?.project === path || build?.save?.state === "failed" || build?.save?.state === "saving")) {
+    const asked = scanned?.project === path ? scanned : scanState(path);
+    asked.draft = build;
+    scanned = asked;
+  }
   // Where a checkout map stands in git (#1101) is asked with each read, so a commit made in a terminal shows on the next focus.
-  if (state.status === "loaded" && state.from === "checkout") askGit(path, draw);
+  if (state.status === "loaded" && state.from === "checkout" && !state.personal) askGit(path, draw);
   // The read can overlap a debounced save, including one acknowledged before this reply arrives.
   const recent = pendingViews.get(path) ?? pending;
   if (recent) state.user.view = recent;
-  const key = JSON.stringify(state);
+  const key = JSON.stringify([state, build]);
   // A scan screen is kept too, so a focus that changes nothing never resets its panel's scroll (#760).
   if (key === drawn && (view || element("map-body").querySelector(".map-scan"))) return;
   drawn = key;
@@ -275,6 +313,7 @@ function showEnded(shown: boolean) {
 export function openMap(path: string | null) {
   if (path !== project) {
     // A PR brief and the pre-flight belong to the project they opened on; the next may have no map to draw, so they close here, not by a draw.
+    clearIntroductions();
     switchProject(layers);
     selection.clear();
     [scrub, rig, revealed, diff, lit, hovered] = [null, null, null, null, null, null];
@@ -282,12 +321,14 @@ export function openMap(path: string | null) {
     // open after the address's session was read.
     if (project !== null) showEnded(false);
   }
+  forgetWeek();
   project = path;
   loaded = null;
   unread = false;
   view = null;
   drawn = "";
   scanned = null;
+  excludeFailed = false;
   pendingPress = null;
   // A store that throws keeps nothing: the page opens on the first project instead.
   if (path !== null) lastViewed.set(path);
@@ -543,7 +584,7 @@ const name = (path: string) => path.split("/").filter(Boolean).pop() ?? path;
 // What the head says of a map not read from the default branch (#753), with its hint; null for the default branch's.
 function fromWords(state: MapState): [string, string] | null {
   // A checkout map says where it stands in git (#1092, "After writing").
-  if (state.from === "checkout") return checkoutWords(state.project);
+  if (state.status === "loaded" && state.from === "checkout") return checkoutWords(state, excludeFailed);
   if (state.from !== "pending-pr" || !state.pending) return null;
   const pr = `PR #${state.pending.number}`;
   return state.pending.closed
@@ -580,8 +621,17 @@ function drawHead(state: MapState | null) {
   });
   // A folder in no git repository offers no run (#753).
   element("pre-flight-button").hidden = state?.status === "not-git";
-  // Keep it current (#766): its button while a map is drawn, its card after Accept or when the button asked.
-  drawKeep(element("map-keep"), element("keep-current-button"), state?.project ?? project, state?.status === "loaded");
+  const menu = element("map-actions");
+  const more = element("map-more");
+  more.hidden = state?.status !== "loaded" || !!scrub || timeline;
+  if (more.hidden && menu.matches(":popover-open")) menu.hidePopover();
+  element("map-track").hidden = !state?.personal || !!state.ignored_by;
+  const ignored = element("map-ignored");
+  ignored.hidden = !state?.ignored_by;
+  ignored.textContent = state?.ignored_by ? `Ignored by ${state.ignored_by}` : "";
+  availability(element("map-start-over"), "Remove the checkout map and return to the scan",
+    state?.from === "checkout" ? null : state?.from === "default-branch" ? "Your map is in Git: use Update map" : "Only a checkout map can start over");
+  drawKeep(element("map-keep"), element("keep-current-button"), state?.project ?? project, !more.hidden, state?.personal);
 }
 
 // The check's problems over a checkout map (#753): the count, the first three and a copy of them all. A draw with the same problems keeps the
@@ -627,7 +677,7 @@ function drawPending(state: MapState | null) {
   const write = text("button", "", "btn small primary");
   write.append("Write system-map.json to ", Object.assign(text("span", folder, "map-drafting-path"), { translate: false }));
   pressable(write, null, () => {
-    if (!isUnavailable(write)) pressPending(asked, "write", () => writeFile(asked, "map_pending_write"));
+    if (!isUnavailable(write)) pressPending(asked, "write", () => writeFile(asked));
   });
   write.dataset.key = "pending write";
   availability(write, `Write ${closed.path} into your checkout, uncommitted, and drop plotkeeper's copy`, waiting);
@@ -708,35 +758,38 @@ export function linkMark(ids: string[], law: Law, at: Point): SVGElement {
   return mark(diamond, lawWords(law));
 }
 
-// Whether `state`'s project may hold a Map draft: a git repository with no map, or whose checkout system-map.json does not read (#764). The
-// scan is offered only with no map (Q21), but a Map draft already there shows over a broken file, for Write to ask before replacing it.
-const draftable = (state: MapState | null) => state?.status === "none" || (state?.status === "unreadable" && state.from === "checkout");
-
-// The scan screen's scan (#760) for a git repository whose map status is the empty state (no map anywhere): asked the first time it is
-// wanted, with the Map draft, and drawn when it answers; never for a folder in no git repository or a map that does not read, though both
-// are asked for a checkout file that does not read, whose Map draft shows.
+// Only an empty checkout gets a scan. An unreadable file is shown directly unless a failed build is already being shown.
 function scanFor(state: MapState | null): MapScan | "asking" | null {
-  if (!draftable(state) || project === null || projectGone(project)) return null;
-  if (scanned?.project !== project) {
-    const asked: Scanned = { project, base: null, placed: [], own: [], scan: "asking", note: null, edits: Promise.resolve(), refused: null, starting: false, draft: "asking", draftNote: null };
-    scanned = asked;
-    settleDraft(asked, "map_draft", invoke("map_draft", { project }));
+  if (state?.status !== "none" || project === null || projectGone(project)) return null;
+  const asked = scanned?.project === project ? scanned : scanState(project);
+  scanned = asked;
+  if (asked.scan === undefined) {
+    asked.scan = "asking";
+    settleDraft(asked, "map_draft", readDraft(asked.project));
     const done = (scan: MapScan | null) => {
       asked.scan = scan;
       // Every loose folder is placed at once by the scan's rule, so the skeleton has no loose file left to ask about.
-      if (scan?.placements.length) {
+      if (scan) {
         asked.base = scan;
         asked.placed = placedRows(scan.placements);
-        replay(asked);
+        asked.own = scan.choices.own;
+        const dropped = restorePlacements(asked.placed, scan.choices.placed, placedTargets(asked));
+        if (asked.placed.length || asked.own.length || dropped) replay(asked, dropped);
       }
       if (scanned === asked && mapShown()) draw();
     };
-    invoke("map_scan", { project }).then(done, (why: unknown) => {
+    readAgainOnFailure(() => invoke("map_scan", { project: asked.project })).then(done, (why: unknown) => {
       failure("map_scan")(why);
       done(null);
     });
   }
-  return state?.status === "none" ? scanned.scan : null;
+  return asked.scan;
+}
+
+// Only overrides are saved. A new scan supplies today's defaults and files for each folder.
+function saveChoices(asked: Scanned, own = asked.own) {
+  const placed = Object.fromEntries(asked.placed.filter((row) => row.choice !== row.place).map((row) => [row.folder, row.choice]));
+  return invoke("map_scan_save", { project: asked.project, choices: { placed, own } });
 }
 
 // Sends `edit` of the held skeleton to the server, after any edit still on its way, and draws its answer: the plates and lines again, the
@@ -751,8 +804,10 @@ function editScan(edit: ScanEdit) {
     const busy = element("map-body").querySelector(".map-scan");
     busy?.setAttribute("aria-busy", "true");
     try {
-      asked.scan = await invoke("map_scan_edit", { project: asked.project, map: now.map, edit });
-      asked.own.push(edit);
+      const scan = await invoke("map_scan_edit", { project: asked.project, map: now.map, edit });
+      const own = [...asked.own, edit];
+      await saveChoices(asked, own);
+      [asked.scan, asked.own] = [scan, own];
       asked.note = null;
     } catch (why) {
       failure("map_scan_edit")(why);
@@ -765,17 +820,37 @@ function editScan(edit: ScanEdit) {
 
 // The skeleton again from the scan as it came, after any edit still on its way: the rows as placed, then the person's own edits; one of
 // theirs that no longer applies is dropped, and the first edit that failed says why.
-function replay(asked: Scanned) {
+function replay(asked: Scanned, dropped: string | null, change?: { row: PlacedRow; choice: string }) {
   asked.edits = asked.edits.then(async () => {
     const base = asked.base;
     if (!base) return;
     const busy = element("map-body").querySelector(".map-scan");
     busy?.setAttribute("aria-busy", "true");
-    const { scan, kept, failed } = await replayScan(base, asked.placed, asked.own, (map, edit) => invoke("map_scan_edit", { project: asked.project, map, edit }));
-    if (failed) failure("map_scan_edit")(failed);
-    [asked.scan, asked.own, asked.note] = [scan, kept, failed];
-    busy?.removeAttribute("aria-busy");
-    if (scanned === asked && mapShown()) draw();
+    try {
+      // Persist the choice before the potentially long sequence of edits it triggers.
+      if (change) {
+        const before = change.row.choice;
+        change.row.choice = change.choice;
+        try {
+          await saveChoices(asked);
+        } catch (why) {
+          change.row.choice = before;
+          throw why;
+        }
+      }
+      // The replay edits only a supplied skeleton in memory, so a lost reply is safe to retry.
+      const { scan, kept, failed } = await replayScan(base, asked.placed, asked.own, (map, edit) =>
+        readAgainOnFailure(() => invoke("map_scan_edit", { project: asked.project, map, edit })));
+      if (failed) failure("map_scan_edit")(failed);
+      const pruned = dropped || kept.length !== asked.own.length;
+      [asked.scan, asked.own, asked.note] = [scan, kept, dropped ?? failed];
+      if (pruned) await saveChoices(asked).catch(failure("map_scan_save", "error"));
+    } catch (why) {
+      asked.note = messageOf(why);
+    } finally {
+      busy?.removeAttribute("aria-busy");
+      if (scanned === asked && mapShown()) draw();
+    }
   });
 }
 
@@ -783,9 +858,7 @@ function replay(asked: Scanned) {
 function choosePlaced(folder: string, choice: string) {
   const asked = scanned;
   const row = asked?.placed.find((each) => each.folder === folder);
-  if (!asked || !row || row.choice === choice) return;
-  row.choice = choice;
-  replay(asked);
+  if (asked && row) replay(asked, null, { row, choice });
 }
 
 // The parts a placed row may go into: the scan's own, which stand when the placements replay, before the person's edits.
@@ -795,7 +868,13 @@ const placedTargets = (asked: Scanned | null): string[] => {
 };
 
 // The Map draft of a project that may hold one, once `scanFor` asked it.
-const draftFor = (state: MapState | null) => (draftable(state) && scanned?.project === project ? scanned.draft : null);
+function draftFor(state: MapState | null) {
+  const draft = scanned?.project === project ? scanned.draft : null;
+  if (!draft || draft === "asking") return state?.status === "none" ? draft : null;
+  if (draft.save?.state === "saved" || draft.save?.state === "appeared") return null;
+  if (state?.status === "none" || (state?.from === "checkout" && (draft.save?.state === "failed" || draft.save?.state === "saving"))) return draft;
+  return null;
+}
 
 // Draws `request`'s Map draft when it is the newest asked and its project still shows; a first read that failed leaves the scan. Why a press
 // failed shows beside the buttons until a press goes through: a read the page makes on its own, after a group lands, neither sets nor
@@ -818,9 +897,16 @@ function settleDraft(asked: Scanned, command: string, request: Promise<MapDraft 
   }
   latestDraft(request).then(
     (draft) => {
-      if (draft === undefined) return;
+      // A newer read answered first; Stop's and Retry's busy words still go now that their press is over.
+      if (draft === undefined) {
+        if (pressed) drawn();
+        return;
+      }
       asked.draft = draft;
-      drawn();
+      appearedNotice(asked.project, draft);
+      if ((draft?.save?.state === "saved" || draft?.save?.state === "appeared") && scanned === asked && mapShown()) {
+        load(asked.project, false).catch(failure("map"));
+      } else drawn();
     },
     (why: unknown) => {
       failure(command)(why);
@@ -836,6 +922,9 @@ function startDraft() {
   const asked = scanned;
   if (!asked || asked.starting) return;
   asked.starting = true;
+  const start = performance.now();
+  markMap("build", asked.project, start);
+  startBuildBar(asked.project, start);
   asked.edits = asked.edits.then(async () => {
     const now = asked.scan;
     if (now && now !== "asking") {
@@ -846,6 +935,7 @@ function startDraft() {
         if (draft !== undefined) asked.draft = draft;
         asked.refused = null;
       } catch (why) {
+        markMap("cancel", asked.project);
         failure("map_draft_start")(why);
         asked.refused = messageOf(why);
       }
@@ -856,74 +946,58 @@ function startDraft() {
   });
 }
 
-// The Map draft's presses (#763), each answered with the Map draft as it then stands; Discard's answer is none, which returns to the scan.
+// The Map draft's presses (#763), each answered with the Map draft as it then stands; Stop before the first group returns to the scan.
 function draftActs(asked: Scanned) {
   const { project } = asked;
   return {
     edit: (part: string, field: DraftField, value: string) => {
       const fields: Partial<Record<DraftField, string>> = { [field]: value };
-      settleDraft(asked, "map_draft_edit", invoke("map_draft_edit", { project, part, ...fields }));
+      // Leaving a field for Stop commits it. Send that change before asking for the final snapshot.
+      const request = asked.edits.then(() => invoke("map_draft_edit", { project, part, ...fields }));
+      asked.edits = request.then(() => {}, () => {});
+      settleDraft(asked, "map_draft_edit", request);
     },
+    retrySave: () => {
+      if (asked.saving) return;
+      asked.saving = true;
+      draw();
+      const request = invoke("map_draft_retry_save", { project }).finally(() => {
+        asked.saving = false;
+      });
+      settleDraft(asked, "map_draft_retry_save", request);
+    },
+    saving: asked.saving,
     retry: (group: number) => settleDraft(asked, "map_draft_retry", invoke("map_draft_retry", { project, group })),
     undo: (part: string) => settleDraft(asked, "map_draft_undo", invoke("map_draft_undo", { project, part })),
     keep: (part: string) => settleDraft(asked, "map_draft_keep", invoke("map_draft_keep", { project, part })),
-    accept: (rows: DraftPlace[], setup: MapSetupTicked) => {
-      // One Write at a time: a second press while the first is on its way, or its question is open, does nothing.
-      if (writing) return;
-      writing = true;
-      settleDraft(asked, "map_draft_accept", writeMap(project, rows, setup).finally(() => (writing = false)));
-    },
-    openPr: (rows: DraftPlace[], setup: MapSetupTicked) => {
-      // One Accept at a time, as Write's; Finish says a draft PR is being opened until it answers.
-      if (writing) return;
-      [writing, opening] = [true, true];
+    stopping: asked.stopping,
+    stop: async () => {
+      if (asked.stopping) return;
+      asked.stopping = true;
       draw();
-      settleDraft(asked, "map_draft_pr", openPr(project, rows, setup).finally(() => ([writing, opening] = [false, false])));
+      await asked.edits;
+      const request = invoke("map_draft_stop", { project }).then((draft) => {
+        if (!draft) markMap("cancel", project);
+        forgetBar(`draft ${project}`);
+        return draft;
+      }).finally(() => {
+        asked.stopping = false;
+      });
+      settleDraft(asked, "map_draft_stop", request);
     },
-    discard: () => settleDraft(asked, "map_draft_discard", invoke("map_draft_discard", { project }).then(() => null)),
     note: asked.draftNote,
-    opening,
   };
 }
 
-// Whether a Write or an Open a draft PR is on its way, and which.
-let writing = false;
-let opening = false;
-// Write to `<path>` by `command`, Accept's (#764) or a closed PR's (#765): the map goes into the checkout. A file there that does not read is
-// replaced only on a yes, sent with what the server read of it, so a file changed since is asked about again. Accept's carries the setup
-// boxes ticked in Finish (#1101). True once written.
-async function writeFile(project: string, command: "map_draft_accept" | "map_pending_write", setup?: MapSetupTicked): Promise<boolean> {
-  const send = (replace?: string) =>
-    command === "map_draft_accept" ? invoke(command, { project, ...(replace ? { replace } : {}), setup: setup ?? null }) : invoke(command, { project, ...(replace ? { replace } : {}) });
+// A closed PR can still write its map after confirming replacement of an unreadable file.
+async function writeFile(project: string): Promise<boolean> {
+  const send = (replace?: string) => invoke("map_pending_write", { project, ...(replace ? { replace } : {}) });
   let reply = await send();
   while (reply.kind === "replace") {
     if (!(await replaceAsked(reply.problem))) return false;
     reply = await send(reply.seen);
   }
   return true;
-}
-
-// The files in no part placed as the Map draft shows them (#1092, story 13: no Apply), before Write or Open a draft PR.
-async function placeLoose(project: string, rows: DraftPlace[]) {
-  if (rows.length) await invoke("map_draft_place", { project, rows });
-}
-
-// Finish's Save in my checkout: once written, with the setup files ticked, the map is read again and shows from the checkout, and there is no
-// Map draft; on a no, the Map draft as it stands. The Keep it current card stays shut: its button is in the head.
-async function writeMap(project: string, rows: DraftPlace[], setup: MapSetupTicked): Promise<MapDraft | null> {
-  await placeLoose(project, rows);
-  if (!(await writeFile(project, "map_draft_accept", setup))) return invoke("map_draft", { project });
-  await load(project, false);
-  return null;
-}
-
-// Finish's Open a draft PR (#765): the PR carries the setup files ticked; once it is open, the map is read again and shows from plotkeeper's
-// copy, waiting on the PR, and there is no Map draft.
-async function openPr(project: string, rows: DraftPlace[], setup: MapSetupTicked): Promise<MapDraft | null> {
-  await placeLoose(project, rows);
-  await invoke("map_draft_pr", { project, setup });
-  await load(project, false);
-  return null;
 }
 
 // Where `plotkeeper install` is explained.
@@ -1162,7 +1236,7 @@ function measuredSizes(doc: LoadedMap, of: Record<string, string>, widths: UserM
 // is not saved. In a Map diff (#640) an added part's spot is saved too, so it stays put once the PR lands; a ghost, a gone zone's too, keeps
 // the spot it had, or gets one that is not saved. Each zone's parts keep their spots inside it, a part with none placed on its grid and
 // saved (ticket #840); a part in an open zone is drawn in its frame, one in a closed zone as its zone.
-function placeAll(state: MapState, doc: LoadedMap, past: Scrub | null, shown: MapDiff | null, of: Record<string, string>, open: Set<string>) {
+function placeAll(state: MapState, doc: LoadedMap, past: Scrub | null, shown: MapDiff | null, of: Record<string, string>, open: Set<string>, built?: Record<string, Point>) {
   const saved = points(state.user.positions);
   const sizes = measuredSizes(doc, of, state.user.widths);
   const items = [...doc.parts, ...doc.actors];
@@ -1185,6 +1259,14 @@ function placeAll(state: MapState, doc: LoadedMap, past: Scrub | null, shown: Ma
     }
     return { id, parts, inside: at };
   });
+  // Adopt the build’s spots for new plates before older, unrelated positions can displace them.
+  if (built) {
+    for (const { id } of [...doc.parts, ...zones]) {
+      if (own(of, id) || own(saved, id) || !own(built, id)) continue;
+      put(saved, id, built[id]);
+      put(grown, id, built[id]);
+    }
+  }
   const { at, save } = placement(items, doc.links, saved, past ? [...items, ...zones].map((item) => item.id) : ghosts, zones, sizes);
   const positions = pairs({ ...save, ...grown });
   applyLayout(state.user, { positions, inside: added });
@@ -1233,6 +1315,9 @@ function plateNode(part: Part, current: MapView, links: SVGElement): HTMLElement
   const open = pressable(text("button", "", "btn plate-open"), null);
   // The tag's word is the button's first, so the part's name reads after it ("New Install").
   if (tag) open.append(text("span", tagWord(tag), "plate-tag"));
+  if (!tag && showsNow(current) && own(state.not_verified, part.id) !== undefined) {
+    open.append(text("span", "Not verified", "plate-unverified"));
+  }
   open.append(...plateWords(part));
   plate.append(fog, open, marks, chips);
   open.dataset.key = `plate ${part.id}`;
@@ -1501,19 +1586,74 @@ function orderedNodes(current: MapView, nodes: Map<string, HTMLElement>) {
     .flatMap(id => nodes.get(id) ?? []);
 }
 
+function drawLiveWeek(current: MapView, previous: Camera | null) {
+  const { state } = current;
+  if (!showsNow(current) || current.diff || !state.source) return;
+  const initial = rig?.user();
+  const show = (week: MapWeek) => {
+    if (view !== current) return;
+    current.week = week;
+    weekHooks.forEach((hook) => hook(current, week));
+    // The week line adds a row to the head. Keep the build in place unless the user moved it.
+    if (previous && rig && rig.user() === initial) {
+      rig.setUser(relativeCamera(previous, current.slots.canvas));
+      applyCamera(false);
+      previous = null;
+    }
+  };
+  const week = readWeek(state, state.source, show);
+  if (week) show(week);
+}
+
+function relativeCamera(previous: Camera, canvas: HTMLElement): Camera {
+  const { left, top } = canvas.getBoundingClientRect();
+  return { x: previous.x - left, y: previous.y - top, scale: previous.scale };
+}
+
+// A zone was open throughout the build. Keep it open and foldable at Ready.
+function keepBuildZonesOpen(state: MapState, doc: LoadedMap) {
+  state.user.open ??= [];
+  for (const { id } of doc.zones) {
+    if (state.user.open.includes(id)) continue;
+    state.user.open.push(id);
+    invoke("map_set_open", { project: state.project, zone: id, open: true }).catch(unsaved("map_set_open", "The zone's open state was not saved."));
+  }
+}
+
+function startCamera(current: MapView, previous: Camera | null) {
+  if (previous) rig = cameraRig(relativeCamera(previous, current.slots.canvas));
+  if (!rig) {
+    const initial = current.state.user.view ?? fittedCamera(current);
+    if (initial) rig = cameraRig(initial);
+    else {
+      waitingForCanvas = new ResizeObserver(() => {
+        const fitted = fittedCamera(current);
+        if (view !== current || !fitted) return;
+        rig = cameraRig(fitted);
+        waitingForCanvas?.disconnect();
+        waitingForCanvas = null;
+        applyCamera(false);
+      });
+      waitingForCanvas.observe(current.slots.canvas);
+    }
+  }
+  applyCamera(false);
+}
+
 // Draws the parts as plates, the actors as labels and the links between them, placing what has no saved position once.
-function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub | null, shown: MapDiff | null) {
+function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub | null, shown: MapDiff | null, previous: ReturnType<typeof scanCamera>) {
   const of = zoneOf(doc);
   // The zones Daniel opened, and those a playing brief opens for itself, unsaved; a past commit's map draws them closed.
   const needs = lit && !past ? briefZones(doc, of, shown, lit) : { open: [], exact: [] };
+  if (previous) keepBuildZonesOpen(state, doc);
   const open = new Set(past ? [] : [...(state.user.open ?? []), ...needs.open].filter((id) => doc.zones.some((zone) => zone.id === id)));
-  const { at: positions, inside, sizes } = placeAll(state, doc, past, shown, of, open);
+  const { at: positions, inside, sizes } = placeAll(state, doc, past, shown, of, open, previous?.positions);
   const canvas = text("div", "", "map-canvas");
   const world = text("div", "", "map-world");
   const links = svg("svg", { class: "map-links", "aria-hidden": "true", width: "100%", height: "100%" });
   world.append(links);
   const slots = { canvas, side: element("map-side"), notPlaced: element("map-not-placed"), tray: element("map-tray"), runs: element("map-runs"), sheet: element("map-sheet"), drawer: element("map-drawer"), banner: element("map-banner") };
-  const current: MapView = { project: state.project, state, doc, positions, sizes, scrub: past, timeline, diff: shown, zoneOf: of, open, inside, exact: new Set(needs.exact), slots };
+  const current: MapView = { week: null, project: state.project, state, doc, positions, sizes, scrub: past, timeline, diff: shown, zoneOf: of, open, inside, exact: new Set(needs.exact), slots };
 
   const nodes = drawnNodes(current, links);
   const next = showsNow(current) ? nextToRead(doc.parts, state) : undefined;
@@ -1521,7 +1661,8 @@ function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub
   selectionKeys(current, nodes);
   world.append(...orderedNodes(current, nodes));
   canvas.append(world);
-  const onCanvas = document.activeElement === view?.slots.canvas;
+  const active = document.activeElement;
+  const onCanvas = active === view?.slots.canvas || holdsFocus(body.querySelector(".map-drafting"));
   const onHandle = document.activeElement?.matches(".plate-resize");
   const { kept, onBadge } = focusedPart(body);
   body.replaceChildren(canvas);
@@ -1533,25 +1674,11 @@ function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub
   flying = null;
   view = current;
   arrangementControls();
-  if (!rig) {
-    const initial = state.user.view ?? fittedCamera(current);
-    if (initial) rig = cameraRig(initial);
-    else {
-      waitingForCanvas = new ResizeObserver(() => {
-        const fitted = fittedCamera(current);
-        if (view !== current || !fitted) return;
-        rig = cameraRig(fitted);
-        waitingForCanvas?.disconnect();
-        waitingForCanvas = null;
-        applyCamera(false);
-      });
-      waitingForCanvas.observe(canvas);
-    }
-  }
-  applyCamera(false);
+  startCamera(current, previous);
   grab(current, nodes, links);
   pan(current, nodes);
   drawHooks.forEach((hook) => hook(current));
+  drawLiveWeek(current, previous);
   if (kept && onBadge) keepBadgeFocus(nodes.get(kept));
   syncSide(slots);
 }
@@ -1833,13 +1960,19 @@ let lawDraftPanel: ReturnType<typeof mapLawDraft> | null = null;
 function draw() {
   waitingForCanvas?.disconnect();
   waitingForCanvas = null;
-  drawHead(loaded);
-  element("map-legend").hidden = loaded?.status !== "loaded";
+  const build = draftFor(loaded);
+  const unverifiedSave = !!build && build !== "asking" && (build.save?.state === "saving" || build.save?.state === "failed");
   const body = element("map-body");
+  const previous = !unverifiedSave && loaded?.from === "checkout" && body.firstElementChild?.classList.contains("map-drafting") ? scanCamera(body) : null;
+  element("map-week").hidden = true;
+  drawHead(unverifiedSave ? null : loaded);
+  element("map-legend").hidden = unverifiedSave || loaded?.status !== "loaded";
+  // A Personal map has no fog (#1270), so its legend has no fog to explain.
+  element("map-legend").querySelector(".legend-fog")?.toggleAttribute("hidden", !!loaded?.personal);
   const past = loaded?.status === "loaded" ? scrub : null;
   // A Map diff draws its own copy of today's map, with the PR's added and removed items in it; a past commit draws without it.
   const shown = loaded?.status === "loaded" && !past && diff?.source ? diff : null;
-  const doc = loaded?.status === "loaded" && loaded.source !== null ? parseMap(past?.source ?? shown?.source ?? loaded.source) : null;
+  const doc = !unverifiedSave && loaded?.status === "loaded" && loaded.source !== null ? parseMap(past?.source ?? shown?.source ?? loaded.source) : null;
   const laws = element("map-law-draft");
   if ((loaded?.from === "checkout" || loaded?.from === "default-branch") && doc?.ok && !past && !shown && !timeline) {
     if (lawDraftPanel?.project !== loaded.project) lawDraftPanel = mapLawDraft(laws, loaded.project, doc);
@@ -1849,25 +1982,97 @@ function draw() {
     laws.hidden = true;
     laws.replaceChildren();
   }
-  if (loaded && doc?.ok) return drawMap(body, loaded, doc, past, shown);
+  if (loaded && doc?.ok) {
+    drawMap(body, loaded, doc, past, shown, previous);
+    if (!past && !shown && loaded.from === "checkout" && doc.parts.length) markMap("live", loaded.project);
+    return;
+  }
   view = null;
   arrangementControls();
   selection.clear();
   const unreadable = loaded && doc && !doc.ok ? { ...loaded, status: "unreadable" as const, note: doc.why } : loaded;
   const scan = scanFor(unreadable);
   const draft = draftFor(unreadable);
-  // A Map draft shows in the scan's place until it is accepted or discarded (#763); its bar's estimate reads the scan's file count per part.
+  // The build stays until the server verifies the save or Stop returns to the scan.
   const files = scanned?.scan && scanned.scan !== "asking" ? scanned.scan.files : {};
   const drafted = unreadable && scanned && draft && draft !== "asking" && drawDraft(body, unreadable, draft, draftActs(scanned), files);
-  // A scan that failed, or whose map does not read, leaves today's empty screen with its prompt.
-  const acts = { edit: editScan, redraw: draw, note: scanned?.note ?? null, draft: startDraft, refused: scanned?.refused ?? null, placed: scanned?.placed ?? [], targets: placedTargets(scanned), choose: choosePlaced };
-  if (!drafted && (!unreadable || !scan || scan === "asking" || draft === "asking" || !drawScan(body, unreadable, scan, acts))) drawEmpty(body, unreadable);
+  // The empty view explains an unreadable map or offers a prompt when the scan could not run.
+  const acts = { edit: editScan, redraw: draw, note: scanned?.note ?? null, draft: startDraft, restore: restoreMap, refused: scanned?.refused ?? null, placed: scanned?.placed ?? [], targets: placedTargets(scanned), choose: choosePlaced };
+  if (drafted) {
+    if (hasWords(draft.groups)) markMap("words", unreadable.project);
+  } else if (unreadable && scan && scan !== "asking" && draft !== "asking" && drawScan(body, unreadable, scan, acts)) {
+    if (body.querySelector(".plate-open")) markMap("scan", unreadable.project);
+  } else drawEmpty(body, unreadable);
   const slots = { side: element("map-side"), notPlaced: element("map-not-placed"), tray: element("map-tray"), runs: element("map-runs"), sheet: element("map-sheet"), drawer: element("map-drawer"), banner: element("map-banner") };
   // No map is drawn, so nothing of the last one may stay: its banner, sheet and drawer would belong to another project.
   [slots.notPlaced, slots.tray, slots.runs, slots.sheet, slots.drawer, slots.banner].forEach((slot) => slot.replaceChildren());
   syncSide(slots);
   // A scrubbed commit whose map cannot be read still shows the way back to now.
   unreadHooks.forEach((hook) => hook(slots.banner, scrub));
+}
+
+async function restoreMap() {
+  if (!project || !loaded?.backup) return;
+  const path = project;
+  try {
+    const restored = await invoke("map_restore", { project: path });
+    if (path !== project) return;
+    await reloadMap();
+    if (restored.exclude_failed && path === project && loaded?.source) {
+      restoredUnexcluded.set(path, loaded.source);
+      drawn = "";
+      await reloadMap();
+    }
+  } catch (why) {
+    unsaved("map_restore", `Could not restore the map. ${messageOf(why)}`)(why);
+  }
+}
+
+/** The menu and the empty History fold share the same opt-in. */
+export async function trackMap(path: string) {
+  try {
+    await invoke("map_track", { project: path });
+    if (path === project) await reloadMap();
+  } catch (why) {
+    unsaved("map_track", `Could not track the map. ${messageOf(why)}`)(why);
+  }
+}
+
+function startMapMenu() {
+  const more = element("map-more");
+  const menu = element("map-actions");
+  hint(more, "Map actions");
+  hint(element("map-track"), "Let Git see system-map.json so you can commit it", "end");
+  if (!("commandForElement" in more)) more.setAttribute("popovertarget", menu.id);
+  menu.addEventListener("toggle", () => {
+    if (menu.matches(":popover-open")) menu.querySelector<HTMLElement>("button:not([hidden])")?.focus();
+  });
+  element("map-track").addEventListener("click", () => {
+    menu.hidePopover();
+    if (project) void trackMap(project);
+  });
+  const start = element("map-start-over");
+  start.addEventListener("click", async () => {
+    if (isUnavailable(start) || loaded?.from !== "checkout" || !loaded.source) return;
+    const { project: path, source } = loaded;
+    menu.hidePopover();
+    const lost = "This removes system-map.json from your checkout and returns to the scan. Your scan choices and any backup are kept.";
+    if (!(await confirmed({ heading: "Start over?", lost, verb: "Start over" }))) return;
+    try {
+      await invoke("map_start_over", { project: path, source });
+      if (path === project) {
+        scanned = null;
+        await reloadMap();
+      }
+    } catch (why) {
+      unsaved("map_start_over", `Could not start over. ${messageOf(why)}`)(why);
+    }
+  });
+  const setup = element("keep-current-button");
+  hint(setup, "Review the agent instructions and map check");
+  setup.addEventListener("click", () => menu.hidePopover());
+  startKeep(setup, () => project, draw);
+  setup.addEventListener("click", () => element("map-keep").querySelector("button")?.focus());
 }
 
 /** Wires the view: the project menu, the window's focus and a merge the server saw. */
@@ -1877,18 +2082,20 @@ export function startMap(given: MapDeps) {
   hint(element("undo-arrangement-button"), "Restore the prior positions and camera").addEventListener("click", () => arrangeMap(true));
   takeAddress();
   window.addEventListener("hashchange", takeAddress);
-  startKeep(element("keep-current-button"), () => project, draw);
+  startMapMenu();
   element("map-legend").append(
     lawMark({ id: "", on: "", backing: "check", text: "a test stands behind it" }, "legend-check"), " law, backed by a check ",
     lawMark({ id: "", on: "", backing: "trust", text: "nothing checks it" }, "legend-trust"), " law, on trust",
   );
-  element("map-legend").append(
-    " ", text("span", "", "law-broken"), " a test that backs a law failed on main ",
-    text("span", "", "mist-swatch thin"), " fog, files changed ", text("span", "", "mist-swatch thick"), " fog, laws, links or flows changed",
-  );
+  const fog = text("span", "", "legend-fog");
+  fog.append(text("span", "", "mist-swatch thin"), " fog, files changed ", text("span", "", "mist-swatch thick"), " fog, laws, links or flows changed");
+  element("map-legend").append(" ", text("span", "", "law-broken"), " a test that backs a law failed on main ", fog);
   // Never on a timer: the focus and a merge.
   window.addEventListener("focus", () => {
-    if (mapShown() && project !== null && !projectGone(project)) load(project, true).catch(failure("map"));
+    if (mapShown() && project !== null && !projectGone(project)) {
+      refreshWeek();
+      load(project, true).catch(failure("map"));
+    }
   });
   listen<string>("map-landed", (landed) => {
     if (!mapShown() || landed !== project) return;
@@ -1896,7 +2103,7 @@ export function startMap(given: MapDeps) {
     updateLanded(landed);
     if (lawDraftPanel?.project === landed) void lawDraftPanel.refresh();
     landedHooks.forEach((hook) => hook(landed));
-    // A group of the Map draft landed, or a run of it ended (#763): it is read again.
-    if (scanned?.project === landed && scanned.draft !== "asking") settleDraft(scanned, "map_draft", invoke("map_draft", { project: landed }));
+    // Even the first read can already be stale when a group lands (#1264).
+    if (loaded?.status === "none" && scanned?.project === landed) settleDraft(scanned, "map_draft", readDraft(landed));
   });
 }

@@ -35,7 +35,7 @@ pub(crate) struct Zone {
 pub(crate) const ZONE_FIELDS: &[&str] = &["id", "name", "caption", "purpose"];
 
 /// The most characters a purpose holds: one or two sentences.
-const PURPOSE_CAP: usize = 240;
+pub const PURPOSE_CAP: usize = 240;
 /// The most characters a held item's text holds: one sentence.
 const TEXT_CAP: usize = 140;
 /// The most items a part holds.

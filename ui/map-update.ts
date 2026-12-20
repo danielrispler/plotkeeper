@@ -1,5 +1,5 @@
 // Update map in the page (spec danielrispler/plotkeeper#1092, "The free check and the chip", stories 49-53; ticket #1106). The head's chip says
-// "M parts drifted · Update map". Its press asks the server what the run would cover (`map_update_scope`, which starts and spends nothing) and
+// "M parts drifted · Update map" or offers Finish writing when parts still have the scan purpose. Its press asks the server what the run would cover (`map_update_scope`, which starts and spends nothing) and
 // opens an estimate under the head: the parts, a time from the progress model (`map-progress.ts`) and "Uses your Claude Code plan". Only its
 // Start press runs (`map_update_start`). The run is kept by the server as a Map draft that is an update's: the panel then shows its one bar
 // and, once a part's text is written and checked, a card with the text before and after and Keep or Undo (`map_update_keep`,
@@ -16,7 +16,7 @@ import type { MapDraft, MapPartText, MapRewrite, MapState, MapUpdateScope } from
 
 // One project's Update map: whether its panel is open as the estimate, the scope read for it, the run the server holds (an update's Map draft),
 // whether a press is on its way, and why the last one did not go through.
-type Update = { project: string; open: boolean; scope: MapUpdateScope | null; run: MapDraft | null; busy: "scope" | "start" | `part ${string}` | "stop" | "leftover" | null; note: string | null };
+type Update = { project: string; fromSheet?: boolean; open: boolean; scope: MapUpdateScope | null; run: MapDraft | null; busy: "scope" | "start" | `part ${string}` | "stop" | "leftover" | null; note: string | null };
 let update: Update | null = null;
 let last: { chip: HTMLElement; panel: HTMLElement; state: MapState | null; now: boolean; reload: (project: string) => void } | null = null;
 let tick: ReturnType<typeof setInterval> | null = null;
@@ -40,10 +40,11 @@ const stopTick = () => {
 
 /** The words of the time the run is estimated to take, from the progress model before anything runs: "about 2 min". */
 function updateTime(scope: Pick<MapUpdateScope, "parts">): string {
-  // The new parts' writers, and the drifted parts' still-true check, which has no writer.
+  // The new and unverified parts' writers, and the drifted parts' still-true check, which has no writer.
   const group = (parts: string[], check: boolean) => ({ parts, zones: [], state: "waiting" as const, redraft: false, undone: false, check });
   const files = Object.fromEntries(scope.parts.map((part) => [part.id, part.files]));
-  const groups = [group(scope.parts.filter((part) => part.new).map((part) => part.id), false), group(scope.parts.filter((part) => !part.new).map((part) => part.id), true)].filter((each) => each.parts.length);
+  const writes = (part: MapUpdateScope["parts"][number]) => part.new || part.not_verified;
+  const groups = [group(scope.parts.filter(writes).map((part) => part.id), false), group(scope.parts.filter((part) => !writes(part)).map((part) => part.id), true)].filter((each) => each.parts.length);
   return progressRun(false)(groups, files, 0).said.replace(/ left$/, "");
 }
 
@@ -109,7 +110,10 @@ export function drawUpdate(chip: HTMLElement, panel: HTMLElement, state: MapStat
   }
   const drifted = loaded.drifted?.length ?? 0;
   const running = own.run !== null;
-  chip.hidden = drifted === 0 || running;
+  // Match Update map's new parts from the live text, including after a reload or a kept rewrite.
+  const doc = !running && loaded.from === "checkout" && loaded.source ? parseMap(loaded.source) : null;
+  const unwritten = doc?.ok ? doc.parts.filter((part) => part.purpose === "Not yet described.").length : 0;
+  chip.hidden = running || (!drifted && !unwritten);
   if (chip.hidden) chip.replaceChildren();
   else {
     const button = pressable(text("button", "", "btn small map-drifted-chip"), null, onShown(press));
@@ -118,8 +122,13 @@ export function drawUpdate(chip: HTMLElement, panel: HTMLElement, state: MapStat
     button.setAttribute("aria-expanded", String(own.open));
     const dot = text("span", " · ", "map-new-files-dot");
     dot.setAttribute("aria-hidden", "true");
-    button.append(`${counted(drifted, "part", "parts")} drifted`, dot, "Update map");
-    hint(button, "Parts whose files changed since their text was written or checked. Update map writes the new parts and re-checks these, after an estimate");
+    if (unwritten) {
+      button.append(`${counted(unwritten, "part", "parts")} not written yet`, dot, "Finish writing");
+      hint(button, "See the estimate for parts that still need writing or updating");
+    } else {
+      button.append(`${counted(drifted, "part", "parts")} drifted`, dot, "Update map");
+      hint(button, "Parts whose files changed since their text was written or checked. Update map writes the new parts and re-checks these, after an estimate");
+    }
     patch(chip, [button]);
   }
   panel.hidden = !(own.open || running);
@@ -150,7 +159,20 @@ function press(project: string) {
     now.open = false;
     return redraw();
   }
+  openUpdateEstimate(project, false);
+}
+
+// The sheet can open the same estimate even when nothing is drifted and there is no chip.
+export function openUpdateEstimate(project: string, fromSheet = true) {
+  if (shownProject() !== project) return;
+  const now = mine(project);
+  if (now.run || now.busy) {
+    last?.panel.querySelector<HTMLElement>("button")?.focus();
+    return;
+  }
   now.open = true;
+  now.scope = null;
+  now.fromSheet = fromSheet;
   now.busy = "scope";
   now.note = null;
   redraw();
@@ -176,7 +198,8 @@ const closeAction = (label: string) =>
       if (!update || update.busy) return;
       update.open = false;
       redraw();
-      last?.chip.querySelector<HTMLElement>("button")?.focus();
+      const rewrite = update.fromSheet ? document.querySelector<HTMLElement>("#map-sheet .sheet-rewrite") : null;
+      (rewrite ?? last?.chip.querySelector<HTMLElement>("button") ?? document.getElementById("fit-map-button"))?.focus();
     }),
     "Close this; nothing runs",
   );
@@ -207,7 +230,7 @@ function estimateNodes(state: MapState, now: Update): HTMLElement[] {
   }
   const list = text("ul", "", "map-update-parts");
   list.dataset.key = "update parts";
-  list.append(...scope.parts.map((part) => text("li", `${name(part.id)} · ${part.new ? "new" : "drifted"} · ${counted(part.files, "file", "files")}`)));
+  list.append(...scope.parts.map((part) => text("li", `${name(part.id)} · ${part.new ? "new" : part.not_verified ? "Not verified" : "drifted"} · ${counted(part.files, "file", "files")}`)));
   const line = text("p", `${counted(scope.parts.length, "part", "parts")} · ${updateTime(scope)} · Uses your Claude Code plan`, "map-scan-sub map-update-line");
   line.dataset.key = "update line";
   shown.push(list, line);

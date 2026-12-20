@@ -8,7 +8,7 @@ const file = (name, preview) => ({ file: name, exists: false, present: false, pr
 const line = "When you change files, update `system-map.json` and run `npx -y plotkeeper map check` until it passes. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.\n";
 const workflow = "name: Map check\non: [pull_request]\njobs:\n  map:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v7\n        with:\n          fetch-depth: 0\n      - uses: actions/setup-node@v7\n        with:\n          node-version: 22\n      - run: npx -y plotkeeper map check\n";
 tauri([], (command, args) =>
-  command === "map_setup" ? { agent: file("CLAUDE.md", line), ci: args.project === "/w/gitlab" ? null : file(".github/workflows/map-check.yml", workflow), github: args.project !== "/w/gitlab" } : null,
+  command === "map_setup" ? { tracked: true, agent: file("CLAUDE.md", line), ci: args.project === "/w/gitlab" ? null : file(".github/workflows/map-check.yml", workflow), github: args.project !== "/w/gitlab" } : null,
 );
 globalThis.document = fakeDocument({ body: new El("body") });
 const { askKeep, drawKeep, startKeep } = await import("../../dist/map-keep.js");
@@ -17,7 +17,7 @@ const all = (node) => [node, ...node.childNodes.filter((child) => child instance
 const page = () => ({ box: /** @type {any} */ (document.createElement("div")), button: /** @type {any} */ (document.createElement("button")) });
 const project = "/w/app";
 
-test("the Keep it current button shows only while a map is drawn, and the card stays shut until it is asked for", () => {
+test("Set up your agents shows only while a map is drawn, and the card stays shut until it is asked for", () => {
   const { box, button } = page();
   drawKeep(box, button, project, false);
   assert.equal(button.hidden, true, "no map drawn, no button");
@@ -27,7 +27,7 @@ test("the Keep it current button shows only while a map is drawn, and the card s
   assert.equal(box.hidden, true, "the card is not open unasked");
 });
 
-test("the head's button opens the card, and a second press shuts it", () => {
+test("the menu action opens the card, and a second press shuts it", () => {
   const { box, button } = page();
   const redraw = () => drawKeep(box, button, project, true);
   startKeep(button, () => project, redraw);
@@ -39,7 +39,7 @@ test("the head's button opens the card, and a second press shuts it", () => {
   assert.equal(button.getAttribute("aria-expanded"), "false");
 });
 
-test("Accept opens the card for its project, and a map drawn with no card asked for hides it", () => {
+test("A closed PR’s Write opens the card for its project, and a map drawn with no card asked for hides it", () => {
   const { box, button } = page();
   askKeep(project);
   drawKeep(box, button, project, true);
@@ -50,17 +50,20 @@ test("Accept opens the card for its project, and a map drawn with no card asked 
   assert.equal(box.hidden, true, "no map drawn, no card");
 });
 
-test("the card holds the server's agent line and, with a GitHub origin, its Actions workflow, each with Copy, and the exclude note", async () => {
-  // (the project, the snippets the card shows)
-  /** @type {[string, string[]][]} */
+test("the card holds the server's agent line and, with a GitHub origin, its Actions workflow, each with Copy, without the exclude note", async () => {
+  // (the project, whether its map is Personal, the snippets the card shows, what it says of CI in place of the workflow)
+  /** @type {[string, boolean, string[], string | null][]} */
   const rows = [
-    ["/w/github", [line, workflow]],
-    ["/w/gitlab", [line]],
+    ["/w/github", false, [line, workflow], null],
+    ["/w/gitlab", false, [line], null],
+    ["/w/github", true, [line], "CI can't see a map kept out of Git"],
+    // CI is offered only on GitHub, so a Personal map elsewhere hears nothing of it.
+    ["/w/gitlab", true, [line], null],
   ];
-  for (const [asked, shown] of rows) {
+  for (const [asked, personal, shown, ci] of rows) {
     const { box, button } = page();
     askKeep(asked);
-    drawKeep(box, button, asked, true);
+    drawKeep(box, button, asked, true, personal);
     assert.match(box.text, /Reading what to add/, asked);
     // The server answers, and the card draws again with its texts.
     await new Promise((done) => setTimeout(done, 0));
@@ -68,6 +71,8 @@ test("the card holds the server's agent line and, with a GitHub origin, its Acti
     const snippets = nodes.filter((node) => node.tag === "pre").map((node) => node.text);
     assert.deepEqual(snippets, shown, asked);
     assert.equal(nodes.filter((node) => node.getAttribute("aria-label")?.startsWith("Copy")).length, shown.length, asked);
-    assert.match(box.text, /\.git\/info\/exclude/, asked);
+    assert.doesNotMatch(box.text, /\.git\/info\/exclude/, asked);
+    const muted = nodes.find((node) => node.tag === "section" && node.text.startsWith("For CI") && !all(node).some((each) => each.tag === "pre"));
+    assert.equal(muted?.text.slice("For CI".length) ?? null, ci, `${asked}, Personal ${personal}`);
   }
 });

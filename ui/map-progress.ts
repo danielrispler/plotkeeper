@@ -1,16 +1,8 @@
-// The Map draft's one bar (spec danielrispler/plotkeeper#1092, "Progress", stories 16-22; ticket #1097): how far the whole draft is, a phase
-// line and the time left, from the Map draft's group states, when the page saw each change, and the size of each group's parts. The page
-// reads it on each draw and each half-second tick (`map-draft.ts`); this file holds no timer and touches no page, so a test replays a
-// recorded draft through it.
-//
-// Its times come from the repository: a writer's seconds follow the parts it writes and, loosely, how many files they hold; a reviewer's
-// follow the parts alone. The constants below are the prototype's fit as spec #1092 gives it ("Progress": writers over 32 runs, mean miss
-// 3.7 s; reviewers mean miss 5.8 s). The steps finished in this run scale the rest. The bar is time spent over time spent plus the longest path left; it never goes
-// back, leaves room for Fixing flags until every first reviewer answered, and keeps a minimum pace while a step runs.
-
+// First map advances when a writer group or a review lands. The tick only changes the time left.
+// Update map keeps its size-based estimate and phase list (#1097).
 import type { MapDraft } from "./types.js";
 
-export type Phase = "Writing" | "Checking" | "Fixing flags" | "Ready";
+export type Phase = "Reading your code" | "Double-checking" | "Writing" | "Checking" | "Fixing flags" | "Ready";
 /** What the bar shows: its fill from 0 to 1, the phase, the time left in words, and whether a step still runs. */
 export type Bar = { fill: number; phase: Phase; said: string; running: boolean };
 type Group = Pick<MapDraft["groups"][number], "parts" | "zones" | "state" | "redraft" | "undone" | "check">;
@@ -115,18 +107,42 @@ function runningFill(run: Memory, raw: number, top: number, left: number, now: n
   return Math.min(Math.max(next, run.shown + (1 - run.shown) * Math.min(dt / (4 * (left + 10)), 0.05)), 0.97);
 }
 
-/**
- * One draft's bar: each call takes the groups as they stand, the scan's file count per part and the time in ms, and says the bar. It
- * remembers, between calls, when each group's state changed, how the finished steps compared with their estimate, and the fill shown.
- * `retry` says whether a failed group has Retry, as a First map draft's has: it is left to do, so the bar is not Ready. An Update map run has
- * none, so its failed step is over and a run that ends with one reaches Ready.
- */
-export function progressRun(retry = true): (groups: Group[], files: Record<string, number>, now: number) => Bar {
+type Progress = (groups: Group[], files: Record<string, number>, now: number, expectedMs?: number | null) => Bar;
+const written = (group: Group) => group.state === "checking" || group.state === "done" || group.state === "reviewer-failed";
+const original = (group: Group) => live(group) && !group.redraft && group.parts.length > 0;
+export const hasWords = (groups: Group[]) => groups.some((group) => original(group) && written(group));
+
+function firstMap(start?: number): Progress {
+  let shown = 0;
+  let completed = 0;
+  return (groups, _files, now, expectedMs) => {
+    const total = expectedMs || 60000;
+    const active = groups.filter(live);
+    const ready = active.length > 0 && active.every((group) => group.state === "done");
+    const running = stepsRun(active);
+    const phase = ready ? "Ready" : !hasWords(active) ? "Reading your code"
+      : active.some((group) => original(group) && group.state === "writing") ? "Writing" : "Double-checking";
+    const landed = active.reduce((n, group) => n + Number(written(group)) + Number(group.state === "done"), 0);
+    // On reload we only know which steps have finished. Count a writer and a review per group.
+    start ??= now - total * landed / Math.max(1, 2 * active.length);
+    const elapsed = now - start;
+    if (landed > completed) {
+      shown = Math.max(shown, Math.min(0.97, elapsed / total));
+      completed = landed;
+    }
+    const said = !running ? "" : elapsed >= total ? "taking a little longer than usual" : words((total - elapsed) / 1000);
+    return { fill: ready ? 1 : shown, phase, said, running };
+  };
+}
+
+/** First map lets a failed group retry. Update map finishes with any failed groups set aside. */
+export function progressRun(retry = true, start?: number): Progress {
+  if (retry) return firstMap(start);
   const run: Memory = { start: null, at: new Map(), writes: [], checks: [], shown: 0, last: null, anchor: null };
   return (groups, files, now) => {
     run.start ??= now - covered(groups, files) * 1000;
     const { left, over } = secondsLeft(run, groups, files, now);
-    const ready = groups.length > 0 && groups.filter(live).every((group) => group.state === "done" || (!retry && failed(group)));
+    const ready = groups.length > 0 && groups.filter(live).every((group) => group.state === "done" || failed(group));
     const running = stepsRun(groups);
     const elapsed = (now - run.start) / 1000;
     // Until every first reviewer has answered, a flag and its rewrite may still come: the first pass fills to 85% and leaves the rest for

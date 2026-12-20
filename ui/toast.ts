@@ -334,7 +334,8 @@ const hideErrorToast = () => {
 };
 
 /** Shows `words` in the error toast, which stays until dismissed. */
-function showErrorToast(words: string) {
+/** Shows `words` in the error toast, which stays until its ×. */
+export function showErrorToast(words: string) {
   const toast = element("error-toast");
   if (!errorLine) {
     const line = text("p", "", "name");
