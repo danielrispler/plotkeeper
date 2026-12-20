@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { branchFor, legResult, plan, render } from "./bump.mjs";
 
@@ -85,4 +89,12 @@ test("each OS's marks of a version get their own branch", () => {
   assert.equal(branchFor([m("macos")]), "gate/2.1.353-macos");
   assert.equal(branchFor([m("linux")]), "gate/2.1.353-linux");
   assert.equal(branchFor([m("windows"), m("linux")]), "gate/2.1.353-linux-windows");
+});
+
+// #1387: a day whose legs mark nothing (every version already marked) has no branch to name; the report ends quietly, calling no gh.
+test("report with nothing to mark exits 0 and files nothing", () => {
+  const empty = mkdtempSync(join(tmpdir(), "gate-empty-"));
+  const run = spawnSync(process.execPath, [join(import.meta.dirname, "bump.mjs"), "report", empty, "https://example.invalid/run"], { encoding: "utf8", env: { ...process.env, PATH: "" } });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(JSON.parse(run.stdout), { marks: [], issues: [] });
 });
