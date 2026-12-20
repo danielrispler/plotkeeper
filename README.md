@@ -79,14 +79,14 @@ No map yet? [Click **Build my map**](#build-your-first-map).
 - **macOS:** Apple silicon and Intel.
 - **Linux:** x86_64 and arm64. Background runs need `bubblewrap` and `socat`; Back a law needs a gate-passed Claude Code version (#1306); API keys need `libsecret-tools` and a keyring (GNOME Keyring or KWallet). Tried only with Claude Code and Codex, without a keyring.
 - **WSL2** (untried): should work as Linux, without API keys or Windows-side agents.
-- **Windows** (preview): x64 and arm64. Records all eight agents; no Cursor summaries yet. Unsigned: Smart App Control may block it. Background runs work except Back a law (WSL2); Map text review and x64 tried only in CI. No Jump.
+- **Windows** ([preview](docs/studio/research/windows.md#status)): x64 and arm64. Records all eight agents; no Cursor summaries. Unsigned: Smart App Control may block it. Background runs work except Back a law (WSL2); Map text review and x64 untried outside CI. No Jump.
 - **Remote box:** `ssh -L <port>:127.0.0.1:<port> <host>` reaches its page.
 
 ## Local-first & privacy
 
 - **Local only:** serves on `127.0.0.1` with a private token; events stay local, and the writer uses your subscription with no tools.
 - **Consent & credentials:** asks before wiring, never opens `~/.claude/settings.json`, `~/.codex/config.toml` or credential files; `plotkeeper uninstall` reverses everything.
-- **Sandboxed background runs:** never starts sessions unasked. A [background run](docs/studio/behaviour/background-runs.md) runs `claude -p` on a project copy inside Claude Code's OS sandbox (loopback only, no push/`gh`, no credentials), on your click or to check your PR's map text; draft PRs open only on **Open draft PR**.
+- **Sandboxed background runs:** never starts sessions unasked. A [background run](docs/studio/behaviour/background-runs.md) runs `claude -p` on a project copy inside Claude Code's OS sandbox (loopback only, no push/`gh`, no credentials; Windows: file tools, no sandbox), on your click or for your PR's map text; draft PRs only on **Open draft PR**.
 
 ## Why
 
