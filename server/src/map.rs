@@ -821,7 +821,7 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     // The record of runs and the plan, read once for every cost figure the state carries.
     let costs = app.runner.costs();
     state.runs = app.runner.runs_with(&project, &costs);
-    state.catch_ups = crate::part_catch_ups::offers(app, &project, &state.user, &state.fog);
+    state.catch_ups = crate::part_catch_ups::offers(app, &project, &state.unread);
     state.pre_flight = crate::pre_flight::current(&project);
     state.micro_worlds = app.worlds.state(&project, state.commit.as_deref(), &costs);
     state.law_patches = app.laws.patches(&project, &costs);
