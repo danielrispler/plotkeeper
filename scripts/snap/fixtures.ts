@@ -412,6 +412,7 @@ export const fixtures = {
   mapWeekBuild: () => mapWeekScan(true),
   mapScan,
   mapScanBecomesUnreadable,
+  // Ready, the first mist, and reading a Personal map's catch-up to the end.
   mapPersonal,
   mapPersonalZone: () => mapPersonal(true),
   mapUnsaved,

@@ -1,9 +1,9 @@
 // The Map view: its states, fog and marks, the camera, broken laws, the scrubbed history, the base and its projects.
 
-import type { Ci, MapDraft, MapDraftState, MapReviewItem, MapRewrite, MapScan, MapState, MapWeek, RuledOutNote, Session } from "../../ui/types.ts";
+import type { Ci, MapDraft, MapDraftState, MapReviewItem, MapRewrite, MapScan, MapState, MapWeek, RuledOutNote, Session, StoredCatchUp } from "../../ui/types.ts";
 import { base, type Fixture } from "./base.ts";
 import { planWaiting } from "./rail-fixtures.ts";
-import { at, briefOf, busyPlace, busySessions, confirmFirst, mapBrief, mapFile, list, mapOpened, mapScanOf, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, subagent, withSaved } from "./fixtures-shared.ts";
+import { at, brief, briefOf, busyPlace, busySessions, confirmFirst, mapBrief, mapFile, list, mapOpened, mapScanOf, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, subagent, withSaved } from "./fixtures-shared.ts";
 
 // The page opens on pokedex, the last viewed project, whose folder is gone: its header is hidden, as it has no live session (spec #659).
 const goneOpened: Fixture = { selected: null, storage: { project: "/w/pokedex" } };
@@ -2810,20 +2810,23 @@ export const mapWeekLive = (mode: "sessions" | "git" | "quiet"): Fixture => {
       await wait(100);
       const fixedAfterClear = fixedPlates();
       answer("map_state", { ...misted, fog: {}, next: null });
-      button(document.getElementById("map-sheet"), "Clear fog")?.click();
+      button(document.getElementById("map-sheet"), "Mark as caught up")?.click();
       await wait(${mode === "git" ? 1700 : 300});
       if (sentOf("map_know").length !== 1 || document.querySelector(".plate.fog-next, .plate.week-bracket")) log("snap:fail clearing mist kept the rim or restored weekly brackets");
       fixedAfterClear("clearing mist");
       document.querySelector(".sheet-close")?.click();
 
       const { introduce, clearIntroductions } = await import("./introduce.js");
+      clearIntroductions();
       const fixedAfterIntro = fixedPlates();
       const introduction = document.getElementById("map-introduction");
       introduce("turn");
       await wait(100);
-      if (!introduction.textContent) log("snap:fail introduction line did not appear");
+      if (introduction.textContent !== "Parts your agent works in light up as it works") log("snap:fail the turn introduction did not appear");
       fixedAfterIntro("showing the introduction");
-      if (${mode === "git"}) await wait(5500);
+      if (${mode === "git"}) {
+        for (let i = 0; i < 80 && introduction.textContent; i++) await wait(100);
+      }
       else {
         clearIntroductions();
         await wait(100);
@@ -2876,7 +2879,20 @@ export const mapPersonal = (zoned = false): Fixture => {
   const build = zoned ? zonedDraftOf([...zonedParts, "src-lib"], { groups: zoneGroups("done", "checking") })
     : { ...checkedBuild, ready: false, groups: [group(["app", "cli", "lib"], "checking")], loose: ["new.ts"] };
   const part = zoned ? "core" : "app";
-  const live = mapState({ ...savedCheckout, source: build.map, user: { ...savedCheckout.user, tiers: { [part]: "core" } }, unread: {} });
+  const live = mapState({ ...savedCheckout, source: build.map, user: { ...savedCheckout.user, tiers: { [part]: "core" } }, unread: {}, next: null });
+  const firstCommit = { commit: "abcdef123", strength: "thin" as const, pr: 42, why: ["1 file"], paths: ["src/app.ts"], lines: 2 };
+  const secondCommit = { commit: "987654321", strength: "thin" as const, pr: null, why: ["1 file"], paths: ["src/entry.ts"], lines: 1 };
+  const chapters = [{
+    behaviour: "story", parts: [part], title: "The app opens saved records", flags: [],
+    steps: [
+      step("What landed", "The app can open saved records", "The app opens a saved record when it starts.", [part]),
+      step("Also changed", "Startup now uses the saved entry", "The entry tells the app which record to open.", [part]),
+    ],
+  }];
+  const story = {
+    version: 1, part, fog: [firstCommit.commit, secondCommit.commit], written_at: 1, model: "opus", partial: false,
+    brief: brief([], { title: chapters[0].title, chapters }),
+  } satisfies StoredCatchUp;
   return mapOpened(`
     ${draftHarness}
     const body = document.getElementById("map-body");
@@ -2912,7 +2928,11 @@ export const mapPersonal = (zoned = false): Fixture => {
     const legend = document.getElementById("map-legend");
     const swatches = () => [...legend.querySelectorAll(".mist-swatch")].filter(node => node.checkVisibility());
     const intro = document.getElementById("map-introduction");
+    const start = () => document.querySelector("#map-week:not([hidden]) button");
+    const weeklyStart = "Start with Store: most of this week's changes, and 2 parts depend on it";
     if (legend.hidden || swatches().length || intro.textContent) return log("snap:fail mist explained before it arrived");
+    const anyMistOrBand = () => body.querySelector(".plate.fog-thin, .plate.fog-thick, .plate-stale");
+    if (anyMistOrBand()) return log("snap:fail Ready showed mist or a staleness band");
     // Let the saved map redraw on its own layout before measuring the mist update.
     const live = ${JSON.stringify(live)};
     answer("map_state", live);
@@ -2920,22 +2940,28 @@ export const mapPersonal = (zoned = false): Fixture => {
     document.getElementById("fit-map-button").click();
     await wait(500);
     const fixed = fixedPlates();
+    if (!${zoned} && start()?.textContent !== weeklyStart) return log("snap:fail Ready did not show this week's starting part");
     const misted = ${JSON.stringify(mapState({
-      ...live, fog: { [part]: "thin" },
+      ...live, commit: firstCommit.commit,
+      user: { ...live.user, fog: { first: live.commit, processed: firstCommit.commit, parts: {}, reads: {}, misted: true } }, fog: { [part]: "thin" },
       next: { part, why: "the most changed since you caught up" },
       catch_ups: { [part]: { kind: "catch-up", ready: false, writing: false, failed: false } },
-      unread: { [part]: { lines: 3, commits: [
-        { commit: "abcdef123", strength: "thin", pr: 42, why: ["1 file"], paths: ["src/app.ts"], lines: 2 },
-        { commit: "987654321", strength: "thin", pr: null, why: ["1 file"], paths: ["src/entry.ts"], lines: 1 },
-      ] } },
+      unread: { [part]: { lines: 2, commits: [firstCommit] } },
     }))};
     answer("map_state", misted);
     await land(null);
     const mistWords = "Mist marks changes you haven't caught up on yet. Select a misted part to see what changed.";
     if (swatches().length !== 1 || !legend.innerText.includes("Mist: changes you haven't caught up on")) return log("snap:fail the Personal legend did not show one mist swatch");
     if (intro.textContent !== mistWords || hintText(swatches()[0]) !== mistWords) return log("snap:fail the first mist did not introduce itself");
-    if (!body.querySelector(".plate.fog-thin") || body.querySelector(".plate.fog-thick")) return log("snap:fail the Personal map did not show thin mist");
+    const mistedParts = [...body.querySelectorAll(".plate.fog-thin")].map(node => node.dataset.id);
+    if (mistedParts.join() !== ${JSON.stringify(zoned ? "src-lib" : part)} || body.querySelector(".plate.fog-thick")) return log("snap:fail the Personal map misted the wrong plate: " + mistedParts);
+    if (!${zoned} && start()?.textContent !== "Start with App shell: the most changed since you caught up") return log("snap:fail Start with did not name the misted part");
     fixed("the mist introduction");
+    const unreadPart = misted.unread[${JSON.stringify(part)}];
+    unreadPart.commits.push(${JSON.stringify(secondCommit)});
+    unreadPart.lines += ${secondCommit.lines};
+    misted.commit = misted.user.fog.processed = ${JSON.stringify(secondCommit.commit)};
+    await land(null);
     ${zoned ? "" : `
     for (let i = 0; i < 80 && intro.textContent; i++) await wait(100);
     if (intro.textContent) return log("snap:fail the seen mist introduction did not clear");
@@ -2951,7 +2977,7 @@ export const mapPersonal = (zoned = false): Fixture => {
     if (hintText(sheet.querySelector('[data-fold="parts"] summary')) !== "Its parts, and which have changes you haven't caught up on.") return log("snap:fail the Personal zone Parts hint");
     if (!sheet.textContent.includes("Caught up") || !sheet.textContent.includes("1 part has changes") || !sheet.textContent.includes("2 changes")) return log("snap:fail Personal zone rows omitted changes or caught-up state");
     ` : `
-    document.querySelector("#map .plate[data-id=app] .plate-open").click();
+    start().click();
     await wait(300);
     const details = sheet.querySelector(".sheet-details");
     if (!hintText(details)?.includes("what changed")) return log("snap:fail the Personal Details hint");
@@ -2962,9 +2988,31 @@ export const mapPersonal = (zoned = false): Fixture => {
     if (rows.length !== 2 || !rows[0].textContent.includes("#42") || !rows[0].querySelector(".path-link")?.textContent.includes("src/app.ts") ||
         !rows[1].textContent.includes("9876543") || !rows[1].querySelector(".path-link")?.textContent.includes("src/entry.ts") ||
         !sheet.textContent.includes("2 changes since you caught up") || !button(sheet, "Mark as caught up")) return log("snap:fail the Personal sheet omitted changes or catch-up words");
+    answer("part_catch_up", ${JSON.stringify(story)});
+    answer("part_catch_up_done", null);
+    document.hasFocus = () => true;
+    catchUp.click();
+    await wait(750);
+    const next = document.getElementById("brief-next");
+    if (!next?.checkVisibility()) return log("snap:fail Catch up did not open its story");
+    if (sentOf("part_catch_up_done").length) return log("snap:fail opening the catch-up counted as reading it");
+    next.click();
+    for (let i = 0; i < 30 && !sentOf("part_catch_up_done").length; i++) await wait(100);
+    const done = sentOf("part_catch_up_done");
+    if (done.length !== 1 || done[0].part !== "app" || done[0].fog.join() !== "abcdef123,987654321") return log("snap:fail reading the last step did not finish this catch-up");
+    answer("map_state", { ...live, commit: misted.commit, user: misted.user });
+    await land(null);
+    document.getElementById("brief-next").click();
+    await wait(300);
+    if (start()?.textContent !== weeklyStart) return log("snap:fail Start with did not return to this week's part");
+    if (anyMistOrBand()) return log("snap:fail the map kept mist or showed a staleness band");
+    document.querySelector("#map .plate[data-id=app] .plate-open").click();
+    await wait(300);
+    if (sheet.querySelector(".catch-up-caught")?.textContent !== "Caught up" || sheet.querySelector(".sheet-stale")) return log("snap:fail the part did not show Caught up without a band");
     `}
     log("personal map ok");`, {
     map_state: mapState({ status: "none", source: null, from: null }),
+    map_week: week,
     map_draft: build,
     budget: 12000,
     motion: zoned ? "reduce" : "full",
