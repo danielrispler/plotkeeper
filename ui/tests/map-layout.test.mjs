@@ -10,7 +10,6 @@ test("Organic layout is deterministic and keeps parts inside their own frame, cl
   const items = itemsNamed(["a", "b", "c", "d", "e", "loose"]);
   const links = [{ from: "a", to: "d" }, { from: "loose", to: "b" }];
   const open = new Set(["open"]);
-  assert.equal(typeof map.organicLayout, "function", "map-model exports the organic layout");
   const layout = map.organicLayout(items, links, zones, open, canvas);
   assert.deepEqual(map.organicLayout(items, links, zones, open, canvas), layout);
 
@@ -170,10 +169,11 @@ test("The row packer gives the build and Arrange map the same layout of a map wi
 test("Organic layout fits a 100-part map in under 200 ms", (t) => {
   const { items, links, zones } = longNamedMap(100);
   const open = new Set(zones.map(({ id }) => id));
-  assert.equal(typeof map.organicLayout, "function", "map-model exports the organic layout");
-  const start = performance.now();
+  // CPU time, not wall time: other tests running in parallel do not count.
+  const start = process.cpuUsage();
   const { save, inside } = map.organicLayout(items, links, zones, open, canvas);
-  const elapsed = performance.now() - start;
+  const { user, system } = process.cpuUsage(start);
+  const elapsed = (user + system) / 1000;
   t.diagnostic(`100-part layout: ${elapsed.toFixed(2)} ms`);
   assert.equal(Object.keys(save).length - zones.length + Object.values(inside).flatMap(Object.keys).length, 100);
   assert.ok(elapsed < 200, `${elapsed.toFixed(2)} ms exceeds the layout budget`);
