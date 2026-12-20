@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { legResult, plan, render } from "./bump.mjs";
+import { branchFor, legResult, plan, render } from "./bump.mjs";
 
 const leg = (l, os, status, fails = [], version = "2.2.0") => ({ leg: l, os, version, status, fails });
 
@@ -78,4 +78,11 @@ test("a refused leg adds no probe failure and no mark: the OS is judged by its o
   assert.deepEqual(failed.marks.map((m) => [m.mark, m.contract]), [["failed", "shell"]]);
   assert.match(failed.issues[0].title, /failed deny-read-rename on linux$/);
   assert.equal(got(leg("u0", "linux", "broken")).marks.length, 0);
+});
+
+test("each OS's marks of a version get their own branch", () => {
+  const m = (os) => ({ version: "2.1.353", mark: "passed", os });
+  assert.equal(branchFor([m("macos")]), "gate/2.1.353-macos");
+  assert.equal(branchFor([m("linux")]), "gate/2.1.353-linux");
+  assert.equal(branchFor([m("windows"), m("linux")]), "gate/2.1.353-linux-windows");
 });
