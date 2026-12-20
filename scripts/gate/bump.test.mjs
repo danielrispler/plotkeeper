@@ -26,6 +26,7 @@ test("a broken leg files an issue and marks nothing; a marked version is skipped
   assert.deepEqual([broken.marks.length, broken.issues.length], [0, 1]);
   assert.equal(plan([leg("c", "macos", "passed")], [{ version: "2.2.0", os: "all" }], "run").marks.length, 0);
   assert.equal(plan([leg("c", "macos", "failed", ["grep"])], [], "run").marks[0].contract, "file-tool");
+  assert.equal(plan([leg("d", "windows", "failed", ["win-glob"])], [], "run").marks[0].contract, "file-tool");
 });
 
 test("the versions file keeps its one-object-per-line shape", () => {
@@ -40,6 +41,7 @@ test("on a PR a failure covered by a failed mark of the version, OS and contract
     ["linux", "2.2.0", v("deny-read-rename"), 1, "known"],
     ["linux", "2.2.0", v("deny-read-rename", "srt"), 1, "known"],
     ["linux", "2.2.0", v("grep"), 1, "failed"], // a file-tool probe is not the shell contract
+    ["linux", "2.2.0", v("bare-repo"), 1, "failed"],
     ["linux", "2.2.1", v("deny-read-rename"), 1, "failed"],
     ["macos", "2.2.0", v("deny-read-rename"), 1, "failed"],
     ["linux", "2.2.0", "", 1, "broken"],
