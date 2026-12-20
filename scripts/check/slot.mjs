@@ -258,4 +258,5 @@ const run = (mine) => {
   });
 };
 
-run(await hold());
+// Under a muzzle claim (scripts/check/muzzle.sh), muzzle's queue already limits checks, so this takes no slot of its own.
+run(env.MUZZLE_HOLD ? null : await hold());
