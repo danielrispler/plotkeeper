@@ -1151,7 +1151,7 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 /* The map area is a camera (#383): it never scrolls; the world inside it pans and zooms, and the dot grid moves with it. */
 /* Panels, overlays and dialogs keep a wheel at their ends to themselves, as the map does (#462). */
 .list, .list .full, #palette, .ask, .panel-body, .map-pre-flight, .map-patch-review { overscroll-behavior: contain; }
-.map-canvas { position: absolute; inset: 0; overflow: hidden; cursor: grab; touch-action: none; overscroll-behavior: contain;
+.map-canvas { position: absolute; inset: 0; overflow: clip; cursor: grab; touch-action: none; overscroll-behavior: contain;
               background-image: radial-gradient(var(--map-dot) var(--hair), transparent var(--hair));
               background-size: calc(var(--map-grid) * var(--cam-scale, 1)) calc(var(--map-grid) * var(--cam-scale, 1)); background-position: var(--cam-x, 0) var(--cam-y, 0); }
 .layout-selection-ring { position: absolute; inset: calc(-1 * var(--sp-2)); border: var(--mark) dashed var(--map-selection);
@@ -1259,12 +1259,9 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-draft-row { display: flex; align-items: start; gap: var(--sp-2); }
 .map-draft { max-width: var(--dialog); margin: 0; padding: var(--sp-5) var(--sp-5); text-align: start; white-space: pre-wrap; font: var(--size-small)/1.6 var(--mono);
              color: var(--muted); background: var(--chrome); border-radius: var(--radius-pane); }
-/* The scan screen (#760): the grey plates on the dot grid, and the scan's panel beside them on the right; stacked below 1007 px (`narrow`, main.ts). Large maps scroll at reading size. */
-.map-scan { position: absolute; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr) var(--rail); }
-.map-scan-canvas .map-world { width: 0; height: 0; }
-.map-scan-canvas .plate { touch-action: auto; }
-.map-scan-canvas { position: relative; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain;
-                   background-image: radial-gradient(var(--map-dot) var(--hair), transparent var(--hair)); background-size: var(--map-grid) var(--map-grid); }
+/* The canvas fills the stage. Neither the scan bar nor the build panel takes a column. */
+.map-scan { position: absolute; inset: 0; container-type: inline-size; }
+.map-drafting-panel { position: absolute; inset: 0 0 0 auto; width: min(var(--rail), 100%); background: var(--bg); }
 /* Its gutter is kept whether or not it scrolls, so rows never rewrap when a landing makes it start to. */
 .map-scan-panel { display: flex; flex-direction: column; gap: var(--sp-4); min-height: 0; padding: var(--sp-6) var(--map-gutter) var(--sp-6) var(--sp-4); overflow-y: auto; overscroll-behavior: contain;
                   scrollbar-gutter: stable; }
@@ -1298,16 +1295,26 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-scan-note { margin: 0; font-size: var(--size-small); color: var(--muted); }
 .map-scan-label { font-size: var(--size-small); color: var(--muted); }
 .map-scan-pick, .map-scan-placed-pick { min-width: 0; font-size: var(--size-small); }
-/* The card above the plates (#753): centred, in its own row, so it covers no plate; its button the one strong thing on the screen. */
-.map-scan.scan-card { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-.map-scan.scan-card .map-scan-canvas { grid-row: 2; }
-.map-scan-card { grid-row: 1; justify-self: center; margin-block-start: var(--sp-6); width: min(26rem, calc(100% - 2 * var(--sp-5)));
-  align-items: center; gap: var(--sp-3); padding: var(--sp-6); overflow: visible; text-align: center; border-radius: var(--radius);
-  background: var(--surface); border: var(--hair) solid var(--line); box-shadow: var(--shadow); }
-.map-scan-card .map-empty-title { text-wrap: balance; }
+/* Keep the normal scan on one line. Longer notices and recovery actions can
+   wrap. The first fit measures the bar, including its inset, before paint. */
+.map-scan-card { position: absolute; inset: var(--sp-4) 0 auto; margin-inline: auto; width: fit-content;
+  max-width: calc(100% - 2 * var(--sp-4)); flex-flow: row wrap; align-items: center; justify-content: center;
+  gap: var(--sp-2) var(--sp-5); padding: var(--sp-3) var(--sp-5); overflow: visible; scrollbar-gutter: auto; }
+.map-scan-card .map-empty-title { font-size: var(--size); }
+.map-scan-card .empty { padding: 0; font-size: var(--size); color: var(--fg); }
+.map-scan-card .map-scan-draft { flex-flow: row wrap; justify-content: center; gap: var(--sp-4); }
+.map-scan-card .map-scan-links { align-items: center; }
+@container (width < 86em) {
+  .map-scan-card .map-empty-title { display: none; }
+  .map-scan-card .map-scan-time:not(.map-scan-cost) { display: none; }
+}
+@container (width < 60em) {
+  .map-scan-card { gap: var(--sp-2) var(--sp-3); padding-inline: var(--sp-3); }
+  .map-scan-card .map-scan-draft .btn { padding-inline: var(--sp-3); }
+}
 /* The zones the last edit removed: kept on the card while empty, as a live region, taking no room then. */
 .map-scan-dissolved { display: flex; flex-direction: column; gap: var(--sp-1); }
-.map-scan-dissolved:empty { margin-block-start: calc(-1 * var(--sp-3)); }
+.map-scan-dissolved:empty { position: absolute; }
 .map-scan-dissolved p { margin: 0; }
 .map-scan-links { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-2) var(--sp-4); }
 .map-scan-link { background: none; border: 0; color: var(--muted); font-size: var(--size-small); text-decoration: underline; }
@@ -1432,12 +1439,7 @@ textarea.map-drafting-in { field-sizing: content; height: auto; min-block-size: 
 /* Why the last press did not go through, beside the buttons, marked as needing the person. */
 .map-drafting-note { flex: 1 1 100%; padding: var(--sp-3) var(--sp-4); border-inline-start: var(--link-width) solid var(--needs-you); border-radius: var(--radius-small);
                      background: var(--needs-you-bg); color: var(--fg); overflow-wrap: anywhere; }
-/* With the left panel open, the scan takes the room the panel leaves, as the empty map does (#462). */
-body.panel-open .map-scan { inset-inline-start: calc(var(--inset) + var(--panel-w)); }
-body.narrow .map-scan { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
-body.narrow .map-scan-panel { max-block-size: 50vh; padding-inline: var(--map-gutter); }
-body.narrow .map-scan.scan-card { grid-template-rows: auto minmax(0, 1fr); }
-body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); }
+body.narrow .map-drafting-panel { inset: auto 0 0; width: 100%; max-block-size: 50vh; padding-inline: var(--map-gutter); }
 /* A fresh install (#386): one calm line and the install docs, quiet. */
 .map-install { font-size: var(--size-small); color: var(--muted); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: var(--halo); }
 .map-install:hover { color: var(--fg); }

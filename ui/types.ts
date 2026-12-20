@@ -503,7 +503,8 @@ type FogState = {
  */
 export type FogEntry = { commit: string; strength: Fog; pr: number | null; why: string[] };
 /** The map's camera (#383): a world point `p` shows at `p * scale + (x, y)` in the map area. */
-export type Camera = { scale: number; x: number; y: number };
+export type CameraMode = "following" | "fitted" | "yours";
+export type Camera = { mode?: CameraMode; scale: number; x: number; y: number };
 export type MapLayout = {
   positions?: Record<string, [number, number]>;
   inside?: Record<string, Record<string, [number, number]>>;

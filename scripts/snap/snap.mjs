@@ -382,6 +382,9 @@ const chromeArgs = [
   "--headless=new", "--enable-logging=stderr", "--v=0", "--disable-gpu", `--force-device-scale-factor=${scale}`, `--user-data-dir=${profile}`, `--window-size=${width},${height}`,
   ...(realTime ? [] : [`--virtual-time-budget=${budget}`, `--screenshot=${resolve(out)}`]),
   ...(realTime || fixture.realPointer || fixture.realKeys || fixture.contrast || framesFolder ? ["--remote-debugging-port=0"] : []),
+  // Match journey.mjs when a specific scrollbar style is requested.
+  ...(process.env.SNAP_SCROLLBARS === "overlay" ? ["--hide-scrollbars"] : []),
+  ...(process.env.SNAP_SCROLLBARS === "classic" ? ["--disable-features=OverlayScrollbar"] : []),
   ...(fixture.motion ? [fixture.motion === "reduce" ? "--force-prefers-reduced-motion" : "--force-prefers-no-reduced-motion"] : []),
   `http://127.0.0.1:${server.address().port}/index.html`,
 ];

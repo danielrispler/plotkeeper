@@ -293,7 +293,7 @@ function geometry() {
   };
   const caption = document.querySelector("#map-body .plate-caption");
   const regions = [
-    ".map-scan-canvas", ".map-drafting-panel", ".map-drafting-panel .pr-head",
+    ".map-canvas", ".map-drafting-panel", ".map-drafting-panel .pr-head",
     ".map-drafting-panel .week-line", ".map-drafting-meter", ".map-drafting-list", ".map-head",
   ];
   return {
@@ -405,7 +405,7 @@ async function startBuild() {
 
 async function personal() {
   await visibleText("#map-commit, #map-ref", "Kept on this machine");
-  await until("the live map canvas", () => page(() => !!document.querySelector("#map-body .map-canvas .plate")));
+  await until("the live map canvas", () => page(() => !!document.querySelector("#map-body > .map-canvas .plate")));
   const file = join(checkout, "system-map.json");
   assert(existsSync(file), "The checkout has no saved system-map.json");
   assert.equal(git(["status", "--porcelain"]), "", "Saving changed Git status");
@@ -445,10 +445,11 @@ async function scanAndOpenWriter() {
   assert.deepEqual(scan.ids.sort(), fixture.toSorted());
   await shot("01-scan");
   const cut = await page(() => {
-    const area = document.querySelector(".map-scan-canvas").getBoundingClientRect();
+    const area = document.querySelector(".map-canvas").getBoundingClientRect();
+    const bar = document.querySelector(".map-scan-card").getBoundingClientRect();
     return [...document.querySelectorAll(".map-scan .plate")].filter((node) => {
       const box = node.getBoundingClientRect();
-      return box.left < area.left || box.right > area.right || box.top < area.top || box.bottom > area.bottom;
+      return box.left < area.left || box.right > area.right || box.top < bar.bottom || box.top < area.top || box.bottom > area.bottom;
     }).map((node) => node.dataset.id);
   });
   checkVisual(() => assert.deepEqual(cut, [], "The 12-part scan has room for every plate at reading size"));
@@ -513,7 +514,7 @@ async function reloadAndStop(waiting) {
   await visibleText('.map-drafting-part[data-id="amber"] .map-drafting-purpose', edited);
   await shot("05-reload");
   const reloadFrame = await page(geometry);
-  checkVisual(() => assert(reloadFrame.plates.amber.x >= reloadFrame.regions[".map-scan-canvas"].x,
+  checkVisual(() => assert(reloadFrame.plates.amber.x >= reloadFrame.regions[".map-canvas"].x,
     "The reloaded build cut off the first part’s name"));
 
   step = "06-stop";
@@ -595,7 +596,7 @@ async function recover(saved) {
     assert.match(reason, /check .*permissions/i);
     assert.doesNotMatch(reason, /os error|\.system-map\.json\.|at path/i);
     assert(!existsSync(path), "The checkout file appeared despite the save failure");
-    assert.equal(await page(() => !!document.querySelector("#map-body .map-canvas")), false, "The failed save appeared live");
+    assert.equal(await page(() => !!document.querySelector("#map-body > .map-canvas")), false, "The failed save appeared live");
     await shot("13-save-failed");
   } finally {
     chmodSync(checkout, 0o755);

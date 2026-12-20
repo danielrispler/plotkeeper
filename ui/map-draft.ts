@@ -14,7 +14,7 @@ import { paintScanWeek, readWeek, scanWeekLine, weekList } from "./map-week.js";
 import { availability, confirmed, hint, isUnavailable, patch, pressable, text } from "./dom.js";
 import { type Bar, type Phase, progressRun, stepsRun } from "./map-progress.js";
 import { draftProgress, type DraftStage, type MapDoc, own, parseMap, partStage, type Tier, type Zone, zoneOf } from "./map-model.js";
-import { plateCanvas, scanCamera } from "./map-scan.js";
+import { plateCanvas, showWorld } from "./map-scan.js";
 import { estimateLine, spentLine } from "./run-cost.js";
 import type { MapDraft, MapState, MapWeek } from "./types.js";
 
@@ -544,30 +544,26 @@ export function drawDraft(body: HTMLElement, state: MapState, draft: MapDraft, a
   const doc = parseMap(draft.map);
   if (!doc.ok) return false;
   const key = `draft ${state.project}`;
-  // What places the plates and frames: the parts and the zone each is in.
-  const of = zoneOf(doc);
-  const parts = doc.parts.map((part) => (of[part.id] ? `${part.id}@${of[part.id]}` : part.id)).join(" ");
   const drawn = body.firstElementChild;
-  const previous = drawn?.classList.contains("scan-card") ? scanCamera(body) : null;
-  const canvas = plateCanvas(doc, (part) => plateOf(part, draft), (zone) => frameHead(zone, draft), null, previous);
-  canvas.dataset.parts = parts;
+  const canvas = plateCanvas(doc, (part) => plateOf(part, draft), (zone) => frameHead(zone, draft));
+  const kept = drawn?.querySelector<HTMLElement>(".map-canvas");
   const week = readWeek(state, draft.map, () => {
     if (body.firstElementChild?.getAttribute("data-key") === key) redraw();
   });
   last = { body, state, draft, acts, files, week };
   const panel = panelOf(draft, doc, acts, state.project, performance.now(), files);
   if (drawn instanceof HTMLElement && drawn.classList.contains("map-drafting") && drawn.dataset.key === key && body.childElementCount === 1) {
-    const kept = drawn.querySelector<HTMLElement>(".map-scan-canvas");
     const [world, next] = [kept?.querySelector(".map-world"), canvas.querySelector(".map-world")];
     // The same parts in the same zones are placed where they were: their plates and frames are patched, and the camera's fit stays.
-    if (kept?.dataset.parts === parts && world && next) patch(world, [...next.childNodes]);
-    else kept?.replaceWith(canvas);
+    if (kept && kept.dataset.parts === canvas.dataset.parts && world && next) patch(world, [...next.childNodes]);
+    else if (kept) showWorld(kept, canvas);
     const side = drawn.querySelector(".map-drafting-panel");
     if (side) patch(side, [...panel.childNodes]);
   } else {
     const screen = text("div", "", "map-scan map-drafting");
     screen.dataset.key = key;
-    screen.append(canvas, panel);
+    if (kept) showWorld(kept, canvas);
+    screen.append(kept ?? canvas, panel);
     body.replaceChildren(screen);
   }
   if (week) paintScanWeek(body, week);
