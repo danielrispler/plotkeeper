@@ -56,7 +56,7 @@
       <p>These start on their own while plotkeeper runs, when the <code>claude</code> command is installed. They use Claude Code whatever writer you pick, and they need a project with a system map.</p>
       <ul>
       <li><strong>PR briefs.</strong> When a pull request of the project is open and not a draft, whoever wrote it. Sent: its title and description, the issue it closes, its check results, the system map, and up to 64 KB of the diff. Of the PRs already open when plotkeeper starts, it sends only those whose last commit is under 2 hours old, at most 3; the others wait until you open them.</li>
-      <li><strong>Map text reviews.</strong> After a brief of your own PR, when that PR changes map text. Claude Code gets a copy of the project’s files at that PR, with tools that can only read and search files. Not on Windows.</li>
+      <li><strong>Map text reviews.</strong> After a brief of your own PR, when that PR changes map text. Claude Code gets a copy of the project’s files at that PR, with tools that can only read and search files.</li>
       </ul>
       <h3>Off until you turn it on</h3>
       <ul>
@@ -131,7 +131,7 @@
       <li>Windows: <code>%USERPROFILE%\AppData\Local\plotkeeper\</code></li>
       </ul>
       </li>
-      <li><p>Delete the background runs’ folder: <code>~/Library/Caches/plotkeeper/</code> on macOS, <code>~/.cache/plotkeeper/</code> or <code>plotkeeper/</code> in your <code>$XDG_CACHE_HOME</code> on Linux. Windows has none.</p></li>
+      <li><p>Delete the background runs’ folder: <code>~/Library/Caches/plotkeeper/</code> on macOS, <code>~/.cache/plotkeeper/</code> or <code>plotkeeper/</code> in your <code>$XDG_CACHE_HOME</code> on Linux. On Windows they are inside the folder in step 3.</p></li>
       <li><p>In each git repository you worked in, remove the snapshots plotkeeper kept of each turn’s files. They are local refs that a normal <code>git push</code> does not send, but <code>git push --mirror</code> would:</p>
       <pre><code translate="no">git for-each-ref --format=&#39;delete %(refname)&#39; refs/plotkeeper/ | git update-ref --stdin</code></pre></li>
       <li><p>Clear your browser’s data for <code>127.0.0.1</code>.</p></li>
