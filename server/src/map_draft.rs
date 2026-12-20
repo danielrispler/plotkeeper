@@ -635,9 +635,9 @@ impl MapDrafts {
             return Err("The checkout map changed. Open it again before starting over.".into());
         }
         if self.has_draft(&main) {
-            return Err("Finish or stop the current build first".into());
+            return Err("Stop the current build first".into());
         }
-        crate::personal_map::set_aside(&self.file(&main).with_extension("backup.json"))?;
+        crate::personal_map::set_aside(&crate::personal_map::backup_file(&self.file(&main)))?;
         fs::remove_file(path).map_err(|e| format!("Could not remove system-map.json: {e}"))?;
         self.saved
             .lock()
@@ -657,7 +657,7 @@ impl MapDrafts {
         {
             return Err("A map or build is already here".into());
         }
-        let file = self.file(&main).with_extension("backup.json");
+        let file = crate::personal_map::backup_file(&self.file(&main));
         let copy =
             crate::personal_map::read_backup(&file)?.ok_or("There is no backup to restore")?;
         crate::map::readable(&copy.map)?;
@@ -1906,7 +1906,7 @@ impl MapDrafts {
         {
             return Err("The map read back differently after saving".into());
         }
-        crate::personal_map::backup(&self.file(main).with_extension("backup.json"), &map)?;
+        crate::personal_map::backup(&crate::personal_map::backup_file(&self.file(main)), &map)?;
         crate::map_drift::record_build(main, build_marks(draft, &view))?;
         view.map = map;
         let mut saved = self.saved.lock().unwrap_or_else(PoisonError::into_inner);

@@ -331,7 +331,7 @@ fn read_checked(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> M
         && let Ok(main) = studio_workbench::main_checkout(repo)
         && let Some(file) = crate::pr_briefs::project_path("first-map", &main)
         && let Ok(Some(copy)) =
-            crate::personal_map::read_backup(&file.with_extension("backup.json"))
+            crate::personal_map::read_backup(&crate::personal_map::backup_file(&file))
     {
         state.backup = Some(if copy.set_aside {
             "set-aside"

@@ -52,6 +52,16 @@ fn entry(bytes: &[u8]) -> Option<(usize, std::ops::Range<usize>)> {
     None
 }
 
+/// Whether Git tracks the map at `root`. A checkout or pull of a branch that tracks it overwrites the ignored file, so a tracked map
+/// is the team's, never Personal, and never refreshes the backup.
+pub(crate) fn tracked(root: &Path) -> bool {
+    crate::map::git(
+        root,
+        &["ls-files", "--error-unmatch", "--", system_map::MAP_FILE],
+    )
+    .is_ok()
+}
+
 /// Git may name another rule even when our pair is still present.
 pub(crate) fn visibility(root: &Path) -> (bool, Option<String>) {
     let marked = exclude_path(root)
@@ -69,7 +79,7 @@ pub(crate) fn visibility(root: &Path) -> (bool, Option<String>) {
                 source.ends_with(&format!("info/exclude:{line}:/system-map.json"))
             })
         });
-    (marked.is_some(), source)
+    (marked.is_some() && !tracked(root), source)
 }
 
 pub(crate) fn track(root: &Path) -> Result<(), String> {
@@ -118,6 +128,11 @@ fn append(path: &Path) -> io::Result<()> {
     }
     file.write_all(ENTRY.as_bytes())?;
     file.sync_all()
+}
+
+/// The backup beside `beside`, a file of the project in plotkeeper's `first-map` folder (its draft, or the name with no extension).
+pub(crate) fn backup_file(beside: &Path) -> PathBuf {
+    beside.with_extension("backup.json")
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]

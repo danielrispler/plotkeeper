@@ -348,7 +348,12 @@ fn put_back(main: &str, passed: &[Passed]) {
 fn write_edit(path: &Path, edits: &Path, map: &str) -> Result<(), String> {
     studio_workbench::write_atomic(path, map.as_bytes())
         .map_err(|e| format!("system-map.json could not be written: {e}"))?;
-    let backup = edits.with_extension("").with_extension("backup.json");
+    let backup = crate::personal_map::backup_file(&edits.with_extension(""));
+    if let Some(root) = path.parent()
+        && crate::personal_map::tracked(root)
+    {
+        return Ok(());
+    }
     if let Err(why) = crate::personal_map::backup(&backup, map) {
         // The edit landed. Keep the undo step even when the recovery copy could not be refreshed.
         log::warn!("map edits: {why}");

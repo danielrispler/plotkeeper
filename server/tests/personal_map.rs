@@ -388,3 +388,35 @@ fn agent_setup_adds_ci_only_for_a_tracked_map_on_github() {
         }
     }
 }
+
+#[test]
+fn a_tracked_map_is_never_personal_and_never_refreshes_the_backup() {
+    let b = ready();
+    b.drafts.pick_up();
+    let root = Path::new(&b.main);
+    assert!(studio_server::map::read_shown(root).personal);
+    let backup = b.file.with_extension("backup.json");
+    let kept = fs::read(&backup).unwrap();
+    // A branch where the team tracks its own map: Git overwrites the ignored file on checkout.
+    let path = root.join("system-map.json");
+    let team = fs::read_to_string(&path)
+        .unwrap()
+        .replace("Runs.", "The team's.");
+    git(root, &["checkout", "-qb", "team"]);
+    fs::write(&path, team).unwrap();
+    git(root, &["add", "-f", "system-map.json"]);
+    git(root, &["commit", "-qm", "team map"]);
+    let shown = studio_server::map::read_shown(root);
+    assert_eq!(shown.from, Some(studio_server::map::ReadFrom::Checkout));
+    assert!(!shown.personal);
+    studio_server::map_edits::map_edit(
+        b.main.clone(),
+        studio_server::map_scan::Edit::Rename {
+            part: "app".into(),
+            name: "Team".into(),
+        },
+    )
+    .unwrap();
+    assert!(fs::read_to_string(&path).unwrap().contains("Team"));
+    assert_eq!(fs::read(&backup).unwrap(), kept);
+}
