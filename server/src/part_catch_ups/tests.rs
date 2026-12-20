@@ -1,6 +1,6 @@
 use super::*;
 use crate::fog::{Strength, effective, refresh};
-use crate::map::read_user;
+use crate::map::{UserState, read_user};
 use studio_test_support::{git as run, repo};
 
 const MAP: &str = r#"{"version":1,
@@ -133,14 +133,14 @@ fn a_part_fogged_by_one_pr_whose_brief_lights_it_opens_that_chapter() {
 }
 
 #[test]
-fn completing_a_catch_up_clears_the_parts_fog_and_completes_no_brief_and_the_header_dot_goes_out() {
+fn completing_a_catch_up_clears_the_parts_fog_records_its_learning_and_completes_no_brief() {
     let rig = Rig::new();
     rig.commit("Thing (#7)", &[("a/x", "2"), ("b/x", "2")]);
     rig.commit("fix pushed to main", &[("a/x", "3")]);
     let covered: Vec<String> = rig.fog("a").into_iter().map(|e| e.commit).collect();
     assert_eq!(covered.len(), 2);
-    let user = read_user(&rig.file(), &rig.main);
-    assert!(crate::fog::core_fogged(&user, MAP));
+    let misted = |user: &UserState| effective(user, MAP).into_keys().collect::<Vec<_>>();
+    assert_eq!(misted(&read_user(&rig.file(), &rig.main)), ["a", "b"]);
 
     complete(&rig.file(), &rig.main, "a", &covered).unwrap();
     assert!(rig.fog("a").is_empty());
@@ -158,15 +158,11 @@ fn completing_a_catch_up_clears_the_parts_fog_and_completes_no_brief_and_the_hea
         "the PR's brief is not completed"
     );
     assert!(user.fog.reads.is_empty());
-    assert!(crate::fog::core_fogged(&user, MAP), "b is still fogged");
+    assert_eq!(misted(&user), ["b"], "b is still misted");
 
     let b: Vec<String> = rig.fog("b").into_iter().map(|e| e.commit).collect();
     complete(&rig.file(), &rig.main, "b", &b).unwrap();
-    let user = read_user(&rig.file(), &rig.main);
-    assert!(
-        !crate::fog::core_fogged(&user, MAP),
-        "no Core part stays fogged"
-    );
+    assert!(misted(&read_user(&rig.file(), &rig.main)).is_empty());
 }
 
 #[test]
