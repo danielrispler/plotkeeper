@@ -952,3 +952,58 @@ fn showing_the_map_offers_a_catch_up_without_starting_a_write() {
         state.catch_ups
     );
 }
+
+#[test]
+fn a_catch_up_written_over_a_part_s_unread_commits_on_diverged_history_is_offered_ready() {
+    isolated_home::set();
+    // Every commit at one fixed time, so each sha, and with it Git's order of the two sides' commits, is the same on every run.
+    // SAFETY: nextest runs this test in its own process, and it starts no thread before this.
+    unsafe {
+        std::env::set_var("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z");
+        std::env::set_var("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z");
+    }
+    let o = studio_test_support::origin();
+    let state = tempfile::tempdir().unwrap();
+    let file = state.path().join("map-state.json");
+    let project = o.main.display().to_string();
+    let write = |dir: &Path, files: &[(&str, &str)], push: bool| {
+        for (name, text) in files {
+            let path = dir.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        run(dir, &["add", "-A"]);
+        run(dir, &["commit", "-q", "-m", &format!("{files:?}")]);
+        if push {
+            run(dir, &["push", "-q", "origin", "trunk"]);
+        }
+    };
+    write(
+        &o.seed,
+        &[("system-map.json", MAP), ("a/x", "1"), ("b/x", "1")],
+        true,
+    );
+    run(&o.main, &["pull", "-q", "--ff-only"]);
+    refresh(&o.main, &file, &project, true).unwrap();
+    // Local commits to a and b, then the remote's own to both: the fog holds both sides.
+    write(&o.main, &[("a/x", "m")], false);
+    write(&o.main, &[("b/x", "m")], false);
+    refresh(&o.main, &file, &project, false).unwrap();
+    write(&o.seed, &[("a/x", "s")], true);
+    write(&o.seed, &[("b/x", "s")], true);
+    run(&o.main, &["fetch", "-q"]);
+    refresh(&o.main, &file, &project, false).unwrap();
+    let fog = commits(&fog_of(&file, &project, "a"));
+    assert_eq!(fog.len(), 2, "a holds a commit of each side");
+    put_catch_up(
+        &store_of(&project).unwrap(),
+        &fog.iter().map(String::as_str).collect::<Vec<_>>(),
+        "The story",
+    );
+    let unread = crate::fog::unread(&read_user(&file, &project), MAP);
+    let offered = offers(&CatchUps::default(), &project, &unread);
+    assert!(
+        matches!(offered.get("a"), Some(Offer::CatchUp { ready: true, .. })),
+        "{offered:?}"
+    );
+}

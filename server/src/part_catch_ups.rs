@@ -118,10 +118,11 @@ pub fn complete(
     part: &str,
     covered: &[String],
 ) -> Result<crate::map::UserState, String> {
-    let commits = covered.iter().cloned().collect();
-    crate::fog::clear_commits(file, project, &commits, &[part.to_string()].into())?;
+    // The activity first: a failed clear after it leaves the mist and its catch-up to read again, never a clear with no activity.
     let activity = crate::staleness::Activity::CatchUp;
-    crate::staleness::record(file, project, part, activity, crate::ratify::now())
+    crate::staleness::record(file, project, part, activity, crate::ratify::now())?;
+    let commits = covered.iter().cloned().collect();
+    crate::fog::clear_commits(file, project, &commits, &[part.to_string()].into())
 }
 
 /// The catch-up stored for `part` when it covers exactly `fog`, its current fog list; a different list makes it stale.
@@ -320,19 +321,24 @@ pub fn store_of(project: &str) -> Option<CatchUpStore> {
 fn fog_of(file: &Path, project: &str, part: &str) -> Vec<UnreadCommit> {
     let user = crate::map::read_user(file, project);
     let source = crate::map::read_map(Path::new(project)).source;
-    let mut unread = crate::fog::unread(&user, source.as_deref().unwrap_or_default());
-    let mine = unread.remove(part).map(|u| u.commits).unwrap_or_default();
-    oldest_first(Path::new(project), [(part.to_string(), mine)].into())
+    let unread = crate::fog::unread(&user, source.as_deref().unwrap_or_default());
+    oldest_first(Path::new(project), &unread)
         .remove(part)
         .unwrap_or_default()
 }
 
 /// Each part's unread commits oldest first, as the default branch holds them: `gather_catch_up` reads the first as the oldest and
-/// the last as the newest, and file entries are kept by commit id. Git failing leaves them as placed.
+/// the last as the newest, and file entries are kept by commit id. Git failing leaves them as placed. Every part is sorted by one
+/// order of all of them, as `offers` and `fog_of` both need: on diverged history Git orders the two sides by what it is given, so
+/// a part sorted alone could differ from the offer's list and its stored catch-up would never read as current.
 fn oldest_first(
     repo: &Path,
-    mut fog: BTreeMap<String, Vec<UnreadCommit>>,
+    unread: &BTreeMap<String, Unread>,
 ) -> BTreeMap<String, Vec<UnreadCommit>> {
+    let mut fog: BTreeMap<String, Vec<UnreadCommit>> = unread
+        .iter()
+        .map(|(part, u)| (part.clone(), u.commits.clone()))
+        .collect();
     let all: Vec<&str> = (fog.values().flatten().map(|c| c.commit.as_str()))
         .collect::<BTreeSet<_>>()
         .into_iter()
@@ -380,27 +386,20 @@ fn lit_of(project: &str) -> impl Fn(u64) -> Option<Vec<Vec<String>>> {
 
 /// What each part the map shows misted offers on its sheet, over its unread commits (`unread`, the map state's).
 pub fn offers(
-    app: &App,
+    catch_ups: &CatchUps,
     project: &str,
     unread: &BTreeMap<String, Unread>,
 ) -> BTreeMap<String, Offer> {
     let repo = Path::new(project);
-    let catch_ups = store_of(project);
+    let store = store_of(project);
     let lit_of = lit_of(project);
-    let placed = unread
-        .iter()
-        .map(|(part, u)| (part.clone(), u.commits.clone()));
-    oldest_first(repo, placed.collect())
+    oldest_first(repo, unread)
         .into_iter()
         .map(|(part, fog)| {
             let offered = match offer(repo, &fog, &part, &lit_of) {
-                Offer::CatchUp { .. } => catch_up_offer(
-                    catch_ups.as_ref(),
-                    &app.catch_ups,
-                    project,
-                    &part,
-                    &commits(&fog),
-                ),
+                Offer::CatchUp { .. } => {
+                    catch_up_offer(store.as_ref(), catch_ups, project, &part, &commits(&fog))
+                }
                 chapter => chapter,
             };
             (part, offered)

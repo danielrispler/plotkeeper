@@ -120,7 +120,7 @@ export const mapCaughtUp = (motion: "full" | "reduce" = "full"): Fixture => ({
       const card = sheet.querySelector(".catch-up-card");
       if (!card) return log("snap:fail no catch-up card");
       if (card.previousElementSibling !== sheet.querySelector(".sheet-purpose, .sheet-caption")) log("snap:fail the caught-up row does not follow the description");
-      if (card.querySelector(".catch-up-line")?.textContent !== "Shows only when its laws, links or flows change.") log("snap:fail the Interface-only line");
+      if (card.querySelector(".catch-up-line")?.textContent !== "Shows only when its laws, links or flows change") log("snap:fail the Interface-only line");
       if (!card.classList.contains("clear")) log("snap:fail the card is not the clear one");
       if (card.querySelector(".catch-up-caught")?.textContent !== "Caught up") log("snap:fail the row: " + card.querySelector(".catch-up-caught")?.textContent);
       if ([...card.querySelectorAll("button")].map((b) => b.textContent).join("|") !== "Refresher") log("snap:fail the card's buttons");

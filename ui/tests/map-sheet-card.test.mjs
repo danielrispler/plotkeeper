@@ -264,7 +264,7 @@ test("an Interface-only part's caught-up row keeps its one line", () => {
   explanations(false);
   const v = view({ fogged: false });
   for (const [personal, words] of [
-    [false, "Shows only when its laws, links or flows change."],
+    [false, "Shows only when its laws, links or flows change"],
     [true, "Doesn't show changes on a map kept on this machine."],
   ]) {
     const { card } = cardOf({ ...v, state: { ...v.state, personal: personal === true, user: { ...v.state.user, tiers: { store: "interface" } } } });
@@ -281,7 +281,15 @@ const refresherPage = (t) => {
   globalThis.document = fakeDocument({ body: new Live("body"), visibilityState: "visible", hasFocus: () => true }, Live);
   document.body.classList.add("map-open");
   const calls = [];
-  tauri(calls);
+  // How many of the next records fail, as the shell's write failing would.
+  let failing = 0;
+  tauri(calls, (command) => {
+    if (command === "map_refresher" && failing > 0) {
+      failing -= 1;
+      throw new Error("the state file cannot be written");
+    }
+    return null;
+  });
   t.after(() => {
     mock.timers.reset();
     globalThis.document = page;
@@ -298,6 +306,13 @@ const refresherPage = (t) => {
   const redrawn = () => connect(cardOf(v).card);
   return {
     recorded: () => calls.filter(([command]) => command === "map_refresher"),
+    failNext: () => (failing = 1),
+    // The newest watcher's node shows for `ms`, then the shell's answer to what that recorded has come in.
+    shown: async (ms) => {
+      covering(observers.at(-1));
+      mock.timers.tick(ms);
+      await new Promise((resolve) => setImmediate(resolve));
+    },
     redrawn,
     opened: () => {
       const card = redrawn();
@@ -310,9 +325,9 @@ const lastRow = (card) => classed(card, "refresher-flow").at(-1);
 
 // Spec #1371: entering it records nothing; its activity is recorded once, when its last row has been seen, through the seen watcher
 // as a brief chapter's last step, across the redraws that rebuild it.
-test("the Refresher opens in the row's place, a redraw keeps it open, and it records its activity once, only after its last row was seen", (t) => {
+test("the Refresher opens in the row's place, a redraw keeps it open, and it records its activity once, only after its last row was seen", async (t) => {
   explanations(false);
-  const { recorded, opened, redrawn } = refresherPage(t);
+  const { recorded, failNext, shown, opened, redrawn } = refresherPage(t);
 
   // Opened and closed before its end: nothing, even when its last row shows afterwards.
   const closed = opened();
@@ -335,15 +350,26 @@ test("the Refresher opens in the row's place, a redraw keeps it open, and it rec
   covering(before);
   mock.timers.tick(5000);
   assert.deepEqual(recorded(), [], "the node a redraw replaced counts for nothing");
-  covering(observers.at(-1));
-  mock.timers.tick(500);
+  await shown(500);
   assert.deepEqual(recorded(), [["map_refresher", { project: "/w/app", part: "store" }]], "its end seen: recorded once");
 
   // Redrawn after its end, the same opening records no second time.
   redrawn();
-  covering(observers.at(-1));
-  mock.timers.tick(5000);
+  await shown(5000);
   assert.equal(recorded().length, 1, "never twice");
+
+  // A new reading whose record fails: the next sight of its end records again, and once that succeeds, never again.
+  closeSheet();
+  failNext();
+  opened();
+  await shown(500);
+  assert.equal(recorded().length, 2, "its end seen: recorded, and the record failed");
+  redrawn();
+  await shown(500);
+  assert.equal(recorded().length, 3, "seen again after the failure: recorded again");
+  redrawn();
+  await shown(5000);
+  assert.equal(recorded().length, 3, "recorded, it never records again");
 });
 
 test("a past commit's sheet has no card", () => {

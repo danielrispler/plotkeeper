@@ -311,30 +311,28 @@ pub fn default_ref(repo: &Path) -> Option<(String, Option<String>)> {
     })
 }
 
+/// [`default_ref`], with the local branch of the same name when it is `origin`'s (`origin/main`: `refs/heads/main`, which may not
+/// exist).
+pub(crate) fn default_refs(repo: &Path) -> Option<(String, Option<String>)> {
+    let (reference, note) = default_ref(repo)?;
+    let local = note
+        .is_none()
+        .then(|| reference.split_once('/'))
+        .flatten()
+        .map(|(_, name)| format!("refs/heads/{name}"));
+    Some((reference, local))
+}
+
 /// The ref fog and This week walk (#1377): the local default branch when it holds `origin`'s tip (equal or ahead), so a local
 /// commit counts before its push; `origin`'s when local is behind, has diverged or is missing; the local one when `origin/HEAD`
 /// is unset. The map's text still comes from [`default_ref`] (ADR 0005).
 pub(crate) fn walked_ref(repo: &Path) -> Option<String> {
-    let (reference, note) = default_ref(repo)?;
-    if note.is_some() {
+    let (reference, local) = default_refs(repo)?;
+    let Some(local) = local else {
         return Some(reference);
-    }
-    let local = reference.split_once('/').map_or("", |(_, name)| name);
-    let holds_origin = git(
-        repo,
-        &[
-            "merge-base",
-            "--is-ancestor",
-            &reference,
-            &format!("refs/heads/{local}"),
-        ],
-    )
-    .is_ok();
-    Some(if holds_origin {
-        local.to_string()
-    } else {
-        reference
-    })
+    };
+    let holds_origin = git(repo, &["merge-base", "--is-ancestor", &reference, &local]).is_ok();
+    Some(if holds_origin { local } else { reference })
 }
 
 /// Reads `repo`'s map, with no user state yet, from the first source that has one (#753, "Reading the map"):
@@ -861,7 +859,7 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     // The record of runs and the plan, read once for every cost figure the state carries.
     let costs = app.runner.costs();
     state.runs = app.runner.runs_with(&project, &costs);
-    state.catch_ups = crate::part_catch_ups::offers(app, &project, &state.unread);
+    state.catch_ups = crate::part_catch_ups::offers(&app.catch_ups, &project, &state.unread);
     state.pre_flight = crate::pre_flight::current(&project);
     state.micro_worlds = app.worlds.state(&project, state.commit.as_deref(), &costs);
     state.law_patches = app.laws.patches(&project, &costs);

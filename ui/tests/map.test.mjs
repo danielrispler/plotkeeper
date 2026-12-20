@@ -252,6 +252,8 @@ test("Start with follows Next to read as mist appears and clears, even with an e
     ["week is empty", undefined, next, "Start with Second: a law, link or flow changed here"],
     ["mist clears", week, null, "Start with First: most of this week's changes, and 1 part depends on it"],
     ["clear and empty", undefined, null, undefined],
+    // A pending edit removed the misted part from the drawn map: the week's part, not no Start with.
+    ["mist on a part not drawn", week, { ...next, part: "gone" }, "Start with First: most of this week's changes, and 1 part depends on it"],
   ];
   for (const [name, start, mist, label] of rows) {
     assert.equal(startWith(parts, start, mist)?.label, label, name);

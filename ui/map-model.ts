@@ -107,15 +107,15 @@ export const effectiveTier = (part: Part, chosen: Record<string, string>): Tier 
   return mine && tiers.includes(mine) ? mine : part.tier;
 };
 
-/** The head uses the server's mist recommendation when present, or the week's starting part. */
+/** The head uses the server's mist recommendation when its part is drawn (a pending edit can remove it), else the week's starting part. */
 export function startWith(parts: readonly Part[], week: MapWeek["start"] | undefined, next: MapState["next"]) {
-  const starting = next ?? week;
-  if (!starting) return undefined;
-  const part = parts.find(({ id }) => id === starting.part);
-  if (!part) return undefined;
-  if ("why" in starting) return { part, label: `Start with ${part.name}: ${starting.why}` };
-  const why = starting.lines ? "most of this week's changes, and " : "";
-  const depends = counted(starting.dependents, "part depends", "parts depend");
+  const drawn = (id: string) => parts.find((part) => part.id === id);
+  const misted = next && drawn(next.part);
+  if (next && misted) return { part: misted, label: `Start with ${misted.name}: ${next.why}` };
+  const part = week && drawn(week.part);
+  if (!week || !part) return undefined;
+  const why = week.lines ? "most of this week's changes, and " : "";
+  const depends = counted(week.dependents, "part depends", "parts depend");
   return { part, label: `Start with ${part.name}: ${why}${depends} on it` };
 }
 
@@ -436,7 +436,7 @@ export function sheetOf(part: Part, laws: Law[], tier: Tier, fog: Fog | undefine
       : tier === "black-box"
         ? "A black box part never shows changes"
         : tier === "interface"
-          ? "Shows only when its laws, links or flows change."
+          ? "Shows only when its laws, links or flows change"
           : "Clear: nothing has changed since you last looked";
   return {
     name: part.name,

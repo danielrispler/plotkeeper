@@ -36,23 +36,34 @@ export function staleWhy(view: MapView, part: string): { line: string; band: num
 
 // The open Refresher's reading: its activity counts once, when its last row has been seen, as a brief chapter's last step (spec #1371).
 // A redraw rebuilds its node, so each build moves the one watcher to the new last row; pressing Refresher again starts a new reading.
-let reading: { project: string; part: string; gate: Gate } | null = null;
+type Reading = { project: string; part: string; gate: Gate };
+let reading: Reading | null = null;
 let unwatch = () => {};
+
+/** A reading of `part`'s refresher. A record that fails starts it over, so the next sight of its last row records again. */
+function readingOf(project: string, part: string): Reading {
+  const read: Reading = {
+    project,
+    part,
+    gate: chapterGate([], () => {
+      void invoke("map_refresher", { project, part }).then(
+        () => reloadMap().catch(failure("map_refresher")),
+        (e: unknown) => {
+          failure("map_refresher")(e);
+          if (reading === read) reading = readingOf(project, part);
+        },
+      );
+    }),
+  };
+  return read;
+}
 
 /** Enters `part`'s refresher: logged (with "stale-entered" when the part had a band). Its activity waits for its last row to be seen. */
 export function enterRefresher(view: MapView, part: string) {
   const { project } = view;
   logStop("refresher-entered", project);
   if (own(view.state.stale, part)) logStop("stale-entered", project);
-  reading = {
-    project,
-    part,
-    gate: chapterGate([], () => {
-      void invoke("map_refresher", { project, part })
-        .then(reloadMap)
-        .catch(failure("map_refresher"));
-    }),
-  };
+  reading = readingOf(project, part);
 }
 
 /**

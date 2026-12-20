@@ -19,9 +19,9 @@ use std::{
     path::Path,
 };
 
-use studio_workbench::run::{self, RunError, run_until};
+use studio_workbench::run::{self, run_until_with_input};
 
-use crate::map::{UserState, default_ref, git, read_user, update_user, walked_ref};
+use crate::map::{UserState, default_refs, git, read_user, update_user, walked_ref};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -534,7 +534,9 @@ pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<()
     let mut found: Found = Vec::new();
     // The map on screen, read only when a brief read before a merge has a no-map commit to place.
     let mut measured: Option<Option<system_map::Map>> = None;
-    if let Ok(base) = git(repo, &["merge-base", &done, &head]) {
+    // A project with no map yet files nothing, so a map made later starts clear instead of misting every commit since the first open.
+    let mapped = crate::map::read_map(Path::new(project)).source.is_some();
+    if mapped && let Ok(base) = git(repo, &["merge-base", &done, &head]) {
         let commits = git(
             repo,
             &[
@@ -613,18 +615,12 @@ pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<()
 /// The commits `fog` holds entries of that neither the local default branch nor `origin`'s reaches any more (#1377): a rebased
 /// commit's old copy, one a reset dropped. None when the branches cannot be read.
 fn vanished(repo: &Path, fog: &FogState) -> HashSet<String> {
-    let Some((reference, note)) = default_ref(repo) else {
+    let Some((reference, local)) = default_refs(repo) else {
         return HashSet::new();
     };
-    let mut tips = vec![reference.clone()];
-    if note.is_none()
-        && let Some((_, local)) = reference.split_once('/')
-    {
-        tips.push(format!("refs/heads/{local}"));
-    }
-    let tips: Vec<&String> = tips
-        .iter()
-        .filter(|tip| git(repo, &["rev-parse", "--verify", "-q", tip.as_str()]).is_ok())
+    let tips: Vec<String> = std::iter::once(reference)
+        .chain(local)
+        .filter(|tip| git(repo, &["rev-parse", "--verify", "-q", tip]).is_ok())
         .collect();
     if tips.is_empty() {
         return HashSet::new();
@@ -636,18 +632,28 @@ fn vanished(repo: &Path, fog: &FogState) -> HashSet<String> {
         .map(|e| &e.commit)
         .chain(fog.files.keys())
         .collect();
-    // Only git's own "not an ancestor" (exit 1) drops an entry: a failed or slow read keeps it, as loss is worse than a duplicate.
-    // shortcut: a commit gc removed reads as an error and keeps its entry until Mark as caught up; check `cat-file -e` if it bites.
-    let unreached = |commit: &str, tip: &str| {
-        let out = run_until(
-            run::git(repo).args(["merge-base", "--is-ancestor", commit, tip]),
-            crate::map::GIT_READ_LIMIT,
-        );
-        matches!(out, Err(RunError::Failed(out)) if out.status.code() == Some(1))
+    // One read: what the stored commits reach that no tip does, so a stored commit listed is one no tip reaches. A commit gc removed
+    // is skipped (`--ignore-missing`) and keeps its entry until Mark as caught up; a failed or slow read keeps every entry, as loss
+    // is worse than a duplicate.
+    let input: String = (stored.iter().map(|c| c.as_str()))
+        .chain(std::iter::once("--not"))
+        .chain(tips.iter().map(String::as_str))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let Ok(out) = run_until_with_input(
+        run::git(repo).args(["rev-list", "--ignore-missing", "--stdin"]),
+        input.as_bytes(),
+        crate::map::GIT_READ_LIMIT,
+    ) else {
+        return HashSet::new();
     };
+    let unreached: HashSet<&str> = std::str::from_utf8(&out.stdout)
+        .unwrap_or_default()
+        .lines()
+        .collect();
     stored
         .into_iter()
-        .filter(|commit| tips.iter().all(|tip| unreached(commit, tip)))
+        .filter(|commit| unreached.contains(commit.as_str()))
         .cloned()
         .collect()
 }
