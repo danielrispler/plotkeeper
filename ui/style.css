@@ -924,7 +924,7 @@ h1 { margin: 0 0 var(--sp-4); }
 .map-head .week-line { flex-basis: 100%; margin: 0; font-size: var(--size-small); color: var(--muted); overflow-wrap: anywhere; }
 .week-line .link { padding-inline: 0; text-align: start; white-space: normal; text-decoration: underline; text-underline-offset: .18em; }
 .week-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); min-width: 0; font-size: var(--size-small); overflow-wrap: anywhere; }
-.week-list > div { content-visibility: auto; contain-intrinsic-block-size: auto 4rem; }
+.week-list > :is(div, li) { content-visibility: auto; contain-intrinsic-block-size: auto 4rem; }
 .week-list a { color: inherit; text-underline-offset: .18em; }
 .week-list a:is(:hover, :focus-visible) { color: var(--bright); }
 .week-list :is(a, button), .week-line button { touch-action: manipulation; }

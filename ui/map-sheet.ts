@@ -28,14 +28,14 @@ import { sheetLinkItem, sheetPending, statusWords } from "./ratify.js";
 import { currentPlacement } from "./map-agents.js";
 import { sessionHere } from "./map-live.js";
 import { studio } from "./state.js";
-import type { MapWeek, Session } from "./types.js";
+import type { Session } from "./types.js";
 import { enterRefresher, refresherNode, staleWhy } from "./map-stale.js";
-import { changesLine, fogActions, fogChanges, olderLine } from "./map-catch-up.js";
+import { changesLine, fogActions, olderLine, unreadCommits } from "./map-catch-up.js";
 import { type Fold, fold, openAsKept, partDetails, partFolds } from "./map-sheet-folds.js";
 import { fillRuled } from "./map-ruled-out.js";
-import { weekList } from "./map-week.js";
+import { unreadList, weekList } from "./map-week.js";
 import { pathLink } from "./editor-link.js";
-import { counted, ciDrawer, ciWord, effectiveTier, flagLine, type FoldKey, foldOrder, fogSource, type PanelContent, type Part, own, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetOf, talksTo, type Tier, type Zone } from "./map-model.js";
+import { counted, ciDrawer, ciWord, effectiveTier, flagLine, type FoldKey, foldOrder, type PanelContent, type Part, own, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetOf, startWith, talksTo, type Tier, type Zone } from "./map-model.js";
 import { openCatchUpOf } from "./map-brief.js";
 import { lawAction, lawActionNodes, patchActs } from "./patch-review.js";
 import { explainedChoice, explainedLinks, explanationsOn, explainToggle, onExplanations, SHEET } from "./explanations.js";
@@ -273,8 +273,7 @@ export function sheetCard(view: MapView, part: Part): { card: HTMLElement; extra
   const actions = text("div", "", "sheet-header-actions");
   const details = pressable(text("button", "Details", "btn quiet sheet-details"), null);
   const toggle = explainToggle(explain);
-  // A Personal map has no fog (#1270): nothing on its sheet speaks of it.
-  hint(details, view.state.personal ? "Show or hide the tier, CI and edits" : "Show or hide the tier, CI, edits and where the fog came from", "start");
+  hint(details, view.state.personal && !sheet.canClear ? "Show or hide the tier, CI and edits" : "Show or hide the tier, CI, edits and what changed", "start");
   actions.append(details, toggle, closer);
   header.append(text("h2", sheet.name, "sheet-name"), actions);
   // CI is of now: a past commit shows none.
@@ -568,20 +567,18 @@ function catchUpCard(view: MapView, part: string, sheet: Sheet): { catchUp: HTML
   const shown = own(view.state.fog, part);
   if (!shown) return { catchUp: caughtUp(view, part, sheet) };
   const card = text("article", "", `catch-up-card ${shown}`);
-  const entries = own(view.state.user.fog?.parts, part) ?? [];
+  const entries = unreadCommits(view.state, part);
   const offer = own(view.state.catch_ups, part);
   // The outline is the card's middle only once the catch-up is stored for this fog list.
   const outline = offer?.kind === "catch-up" && offer.ready ? offer.outline : undefined;
   const law = outline?.steps.find((step) => step.k === "Must stay true");
-  const source = fogSource(entries, law?.law);
-  card.append(text("p", changesLine(fogChanges(view.state, part)), "catch-up-eyebrow"));
-  // The line names ids (laws, a commit): code tokens, never machine-translated.
-  const sourceLine = source ? Object.assign(text("p", source, "catch-up-source"), { translate: false }) : undefined;
+  card.append(text("p", changesLine(Math.max(1, entries.length)), "catch-up-eyebrow"));
+  const source = entries.length ? unreadList(view.project, entries, law?.law) : undefined;
   if (outline) card.append(text("h3", outline.title, "catch-up-title"), ...(law ? [lawRow(sheet, law)] : []));
   card.append(...catchUpActions(view, part, fogActions(shown, offer)));
   const older = offer?.kind === "catch-up" && !offer.ready ? offer.older : undefined;
   if (older) card.append(olderNodes(view, part, older));
-  return { catchUp: card, source: sourceLine };
+  return { catchUp: card, source };
 }
 
 // The "Must stay true" row: its label always, then the step's headline; the law's own mark (filled when a check backs it, hollow on trust)
@@ -667,7 +664,7 @@ function olderNodes(view: MapView, part: string, older: { fog: string[] }): HTML
   const read = pressable(text("button", "Read the one you have", "btn quiet sheet-catch-up-older"), null);
   hint(read, "Play the catch-up written before the newest change; reading it to the end clears only what it covers");
   read.addEventListener("click", () => void openCatchUpOf(view.project, part, true));
-  const line = text("p", olderLine(older, own(view.state.user.fog?.parts, part) ?? []), "catch-up-older-line");
+  const line = text("p", olderLine(older, unreadCommits(view.state, part)), "catch-up-older-line");
   line.id = `catch-up-older-${++olderLines}`;
   read.setAttribute("aria-describedby", line.id);
   box.append(read, line);
@@ -798,23 +795,20 @@ function fillWeek(node: HTMLElement, view: MapView, part: string) {
   if (slot) patch(slot, [weekList(view.project, activity.commits)]);
 }
 
-function weekHead(view: MapView, week: MapWeek) {
+function weekHead(view: MapView) {
   const line = element("map-week");
-  const { session_parts_changed: sessions, areas_changed: areas, commits_co_written: coWritten, start } = week;
-  line.hidden = !start && !sessions && !areas;
-  if (line.hidden) return;
+  const { session_parts_changed: sessions, areas_changed: areas, commits_co_written: coWritten, start } = view.week ?? {};
+  const starting = startWith(view.doc.parts, start, showsNow(view) ? view.state.next : null);
   const summary = sessions ? `Your agents changed ${counted(sessions, "part", "parts")} this week`
     : areas ? `${counted(areas, "area", "areas")} changed this week${coWritten ? `, ${coWritten} by commits your agents co-wrote` : ""}`
     : "";
-  const part = view.doc.parts.find(({ id }) => id === start?.part);
-  const nodes: Node[] = [document.createTextNode(summary)];
-  if (start && part) {
-    const why = start.lines ? "most of this week's changes, and " : "";
-    const depends = counted(start.dependents, "part depends", "parts depend");
-    const label = `Start with ${part.name}: ${why}${depends} on it`;
+  line.hidden = !summary && !starting;
+  const nodes: Node[] = summary ? [document.createTextNode(summary)] : [];
+  if (starting) {
+    const { part, label } = starting;
     const button = pressable(text("button", label, "link"), null, () => showPart(part));
     if (summary) nodes.push(document.createTextNode(". "));
-    nodes.push(keyed(hint(button, `Open ${part.name}’s sheet`), part.id));
+    nodes.push(hint(keyed(button, `start-with:${part.id}`), `Open ${part.name}’s sheet`));
   }
   patch(line, nodes);
 }
@@ -840,8 +834,8 @@ export function startMapSheet(given: SheetDeps) {
     drawSheet(view);
   });
   onDraw(drawSheet);
-  onWeek((view, week) => {
-    weekHead(view, week);
+  onWeek((view) => {
+    weekHead(view);
     const node = view.slots.sheet.querySelector<HTMLElement>(".sheet-fold-week");
     if (node && open) fillWeek(node, view, open.part);
   });

@@ -158,7 +158,7 @@ export const mapCaughtUp = (motion: "full" | "reduce" = "full"): Fixture => ({
  * "Read the one you have", described by the line naming the two of its three changes the stored one covers.
  */
 export const mapCatchUpOlder = (): Fixture => {
-  const entry = (c: string, pr: number) => ({ commit: c.repeat(40), strength: "thick" as const, pr, why: ["paths"] });
+  const entry = (c: string, pr: number) => ({ commit: c.repeat(40), strength: "thick" as const, pr, why: ["paths"], lines: 1 });
   const user = mapState().user;
   const outline = { title: "Briefs are written in the background", steps: [{ k: "Where", h: "Understanding writes each brief" }] };
   return mapOpened(`
@@ -178,7 +178,8 @@ export const mapCatchUpOlder = (): Fixture => {
       log("older catch-up ok");`, {
     map_state: mapState({
       fog: { understanding: "thick" },
-      user: { ...user, fog: { first: null, processed: null, reads: {}, parts: { understanding: [entry("e", 598), entry("d", 605), entry("c", 612)] } } },
+      user,
+      unread: { understanding: { commits: [entry("e", 598), entry("d", 605), entry("c", 612)], lines: 3 } },
       catch_ups: { understanding: { kind: "catch-up", ready: false, writing: true, failed: false, stage: { kind: "checking" }, older: { outline, fog: ["e".repeat(40), "d".repeat(40)] } } },
     }),
     snapDone: "older catch-up ok",
@@ -414,7 +415,7 @@ export const mapZoneSheet = (): Fixture => {
   };
   for (const link of file.links as { id: string }[]) Object.assign(link, said[link.id]);
   file.laws.push({ id: "events-once", on: "core-understanding", backing: "trust", text: "Core hands each event over once." });
-  const entry = (c: string, pr: number) => ({ commit: c.repeat(40), strength: "thick" as const, pr, why: ["paths"] });
+  const entry = (c: string, pr: number) => ({ commit: c.repeat(40), strength: "thick" as const, pr, why: ["paths"], lines: 1 });
   const user = mapState().user;
   return mapOpened(`
       document.querySelector("#map .plate.zone[data-id=engine] .plate-open").click();
@@ -483,7 +484,8 @@ export const mapZoneSheet = (): Fixture => {
     map_state: mapState({
       source: JSON.stringify(file),
       fog: { understanding: "thick" },
-      user: { ...user, fog: { first: null, processed: null, reads: {}, parts: { understanding: [entry("e", 598), entry("d", 605), entry("c", 612)] } } },
+      user,
+      unread: { understanding: { commits: [entry("e", 598), entry("d", 605), entry("c", 612)], lines: 3 } },
     }),
     motion: "reduce",
     snapDone: "zone sheet ok",
@@ -2742,9 +2744,50 @@ export const mapWeekLive = (mode: "sessions" | "git" | "quiet"): Fixture => {
   });
 };
 
+export const mapWeekMist = (): Fixture => {
+  const clear = { ...savedCheckout, personal: false, next: null };
+  const misted = { ...clear, user: { ...clear.user, tiers: { app: "core" } }, fog: { app: "thin" as const }, next: { part: "app", why: "the most changed since you caught up" } };
+  return mapOpened(`
+    ${draftHarness}
+    const start = () => document.querySelector("#map-week:not([hidden]) button")?.textContent;
+    const landState = async (state) => {
+      answer("map_state", state);
+      __snapEmit("map-landed", "/w/plotkeeper");
+      await wait(300);
+    };
+    const geometry = fixedPlates();
+    if (start() !== "Start with Store: 2 parts depend on it") log("snap:fail missing weekly start");
+    await landState(${JSON.stringify(misted)});
+    if (start() !== "Start with App shell: the most changed since you caught up") log("snap:fail mist did not replace weekly start: " + start());
+    if (!document.querySelector(".plate[data-id=app].fog-next")) log("snap:fail the server's pick has no bright plate");
+    geometry("mist appears");
+    await landState(${JSON.stringify(clear)});
+    if (start() !== "Start with Store: 2 parts depend on it") log("snap:fail clearing mist did not restore weekly start");
+    geometry("mist clears");
+    answer("map_week", ${JSON.stringify(base.map_week)});
+    await landState(${JSON.stringify({ ...clear, commit: "quiet" })});
+    if (start() || !document.getElementById("map-week").hidden) log("snap:fail the head line stayed visible in an empty week");
+    geometry("Start with disappears");
+    await landState(${JSON.stringify({ ...misted, commit: "quiet" })});
+    if (start() !== "Start with App shell: the most changed since you caught up") log("snap:fail mist with an empty week has no starting part");
+    geometry("Start with appears");
+    log("week mist ok");`, {
+    map_state: clear, map_week: { ...base.map_week, start: { part: "lib", lines: 0, dependents: 2 } },
+    motion: "reduce", snapDone: "week mist ok",
+  });
+};
+
 export const mapPersonal = (zoned = false): Fixture => {
   const build = zoned ? zonedDraftOf([...zonedParts, "src-lib"], { groups: zoneGroups("done", "checking") })
     : { ...checkedBuild, ready: false, groups: [group(["app", "cli", "lib"], "checking")], loose: ["new.ts"] };
+  const part = zoned ? "net" : "app";
+  const folder = zoned ? "src/lib/net" : "src/app";
+  const changes = [
+    { commit: "a".repeat(40), strength: "thin", pr: 1370, why: [], paths: [`${folder}/first.ts`], lines: 8 },
+    { commit: "b".repeat(40), strength: "thin", pr: null, why: [], paths: [`${folder}/second.ts`], lines: 3 },
+  ];
+  const misted = { ...savedCheckout, source: build.map, user: { ...savedCheckout.user, tiers: { [part]: "core" } }, fog: { [part]: "thin" },
+    unread: { [part]: { commits: changes, lines: 11 } }, next: { part, why: "the most changed since you caught up" } };
   return mapOpened(`
     ${draftHarness}
     const body = document.getElementById("map-body");
@@ -2795,6 +2838,21 @@ export const mapPersonal = (zoned = false): Fixture => {
     if (!/fog, files changed/.test(legend.innerText)) return log("snap:fail the legend's fog did not come back once tracked");
     const tracked = await sheetWords();
     if (!/caught up/i.test(tracked)) return log("snap:fail the sheet's fog did not come back once tracked: " + tracked);
+    answer("map_state", ${JSON.stringify(misted)});
+    await land(null);
+    const mist = body.querySelector(".plate[data-id=${part}].fog-thin, .plate[data-id=src-lib].fog-thin");
+    if (!mist) log("snap:fail the Personal map is missing its thin mist");
+    await sheetWords();
+    const details = document.querySelector("#map-sheet .sheet-details");
+    details?.click();
+    details?.blur();
+    const unread = document.querySelector("#map-sheet");
+    if (!unread.textContent.includes("2 changes")) log("snap:fail the Personal sheet does not count both placed commits");
+    const rows = [...unread.querySelectorAll(".catch-up-source")].filter((row) => row.checkVisibility());
+    if (rows.length !== 2) log("snap:fail the Personal sheet does not list both placed commits");
+    for (const [row, words] of [[rows[0], ["#1370", ${JSON.stringify(changes[0]?.paths[0])}]], [rows[1], ["bbbbbbb", ${JSON.stringify(changes[1]?.paths[0])}]]]) {
+      for (const word of words) if (!row?.textContent.includes(word)) log("snap:fail the Personal sheet omits " + word);
+    }
     log("personal map ok");`, {
     map_state: mapState({ status: "none", source: null, from: null }),
     map_draft: build,
@@ -3845,8 +3903,8 @@ export const mapFog = () =>
     log("thin " + thin + ", thick " + thick);`, { map_state: mapState({ fog: { shell: "thick", window: "thick", core: "thin", hook: "thin" } }), map_know: { positions: {}, tiers: {} }, contrast: true });
 /** Full and soft mist under the contrast pass, including the handoff to Window after clearing Shell with reduced motion. */
 export const mapFogPlates = (motion: "full" | "reduce" = "full"): Fixture => {
-  const state = mapState({ fog: { shell: "thick", window: "thick", core: "thin", hook: "thin", understanding: "thin" } });
-  const cleared = { ...state, fog: { window: "thick", core: "thin", hook: "thin", understanding: "thin" } };
+  const state = mapState({ fog: { shell: "thick", window: "thick", core: "thin", hook: "thin", understanding: "thin" }, next: { part: "shell", why: "a law, link or flow changed here" } });
+  const cleared = mapState({ ...state, fog: { window: "thick", core: "thin", hook: "thin", understanding: "thin" }, next: { part: "window", why: "a law, link or flow changed here" } });
   return {
     ...mapOpened(`
       const plate = (id) => document.querySelector("#map .plate[data-id=" + id + "]");
@@ -4375,7 +4433,7 @@ export const mapPlanLight = (): Fixture => {
   latest?.files?.files.push({ ...latest.files.files[0], path: "understanding/src/brief.rs" });
   return {
     ...fixture,
-    map_state: { ...fixture.map_state, fog: { understanding: "thick", core: "thin" } },
+    map_state: { ...fixture.map_state, fog: { understanding: "thick", core: "thin" }, next: { part: "understanding", why: "a law, link or flow changed here" } },
     map_place: { "ui/style.css": ["window"], "ui/list.ts": ["window"], "ui/tests/rows.test.mjs": ["window"], "understanding/src/brief.rs": ["understanding"] },
     snapScript: `
       const wait = (ms) => new Promise((done) => setTimeout(done, ms));

@@ -54,7 +54,8 @@ const view = ({ fogged = true, offer = ready, scrub = null, source = null, entri
   doc: { parts: [store], actors: [], links: [], laws },
   state: {
     source,
-    user: { tiers: {}, fog: { parts: fogged ? { store: entries } : {} } },
+    user: { tiers: {} },
+    unread: fogged ? { store: { commits: entries, lines: 0 } } : {},
     ratify: [],
     ci: null,
     fog: fogged ? { store: "thin" } : {},
@@ -112,7 +113,9 @@ test("a fogged part leads with its purpose and changes, keeping the source under
   assert.deepEqual(kids(card).map((each) => each.className.split(" ")[0]), ["catch-up-eyebrow", "catch-up-title", "catch-up-law", "catch-up-actions"]);
   assert.equal(classed(card, "catch-up-eyebrow")[0].text, "3 changes since you caught up");
   assert.equal(classed(sheet, "sheet-details-content")[0].hidden, true);
-  assert.equal(classed(sheet, "catch-up-source")[0].text, "Latest thick change: #602 · the Must stay true law, paths");
+  assert.deepEqual(classed(sheet, "catch-up-source").map((row) => row.textContent), [
+    "Change: #601 · paths", "Thick change: #602 · the Must stay true law, paths", "Change: #603 · paths",
+  ]);
   assert.equal(classed(card, "catch-up-title")[0].text, "Store writes go atomic");
   assert.deepEqual(buttons(card), ["Catch up · 4 steps", "Clear fog"]);
   assert.ok(classed(card, "sheet-catch-up")[0].className.includes("primary"), "the catch-up is the main button");
@@ -127,16 +130,16 @@ test("the Must stay true row's words and mark, over the cases of the step's law 
   const must = (law) => ({ k: "Must stay true", h: "A half-written file is never read", ...(law ? { law } : {}) });
   /** @type {any[][]} */
   const cases = [
-    ["fog from the step's law", fogEntries, [...steps, must("atomic")], "Latest thick change: #602 · the Must stay true law, paths", "Must stay true", "Backed by a check: A write is atomic"],
-    ["fog from another law", fromAnother, [...steps, must("atomic")], "Latest thick change: #601 · law other", "Must stay true", "Backed by a check: A write is atomic"],
-    ["no law changed", noLawFog, [...steps, must("trusted")], "Latest thick change: #601 · paths", "Must stay true", "On trust: Reads see one state"],
-    ["the step names no law", noLawFog, [...steps, must()], "Latest thick change: #601 · paths", "Must stay true", null],
-    ["no Must stay true step", noLawFog, steps, "Latest thick change: #601 · paths", null, null],
-    ["a law of another part", noLawFog, [...steps, must("elsewhere")], "Latest thick change: #601 · paths", "Must stay true", null],
+    ["fog from the step's law", fogEntries, [...steps, must("atomic")], "Thick change: #602 · the Must stay true law, paths", "Must stay true", "Backed by a check: A write is atomic"],
+    ["fog from another law", fromAnother, [...steps, must("atomic")], "Thick change: #601 · law other", "Must stay true", "Backed by a check: A write is atomic"],
+    ["no law changed", noLawFog, [...steps, must("trusted")], "Thick change: #601 · paths", "Must stay true", "On trust: Reads see one state"],
+    ["the step names no law", noLawFog, [...steps, must()], "Thick change: #601 · paths", "Must stay true", null],
+    ["no Must stay true step", noLawFog, steps, "Thick change: #601 · paths", null, null],
+    ["a law of another part", noLawFog, [...steps, must("elsewhere")], "Thick change: #601 · paths", "Must stay true", null],
   ];
   for (const [name, entries, given, source, label, marked] of cases) {
     const { card, sheet } = cardOf(view({ entries, offer: stored(given) }));
-    assert.equal(classed(sheet, "catch-up-source")[0].text, source, name);
+    assert.equal(classed(sheet, "catch-up-source").find((row) => row.textContent.startsWith("Thick change:"))?.textContent, source, name);
     const row = classed(card, "catch-up-law")[0];
     assert.equal(row?.childNodes.find((n) => n.className === "catch-up-law-label")?.text, label ?? undefined, name);
     if (label) assert.equal(classed(row, "catch-up-law-text")[0].text, "A half-written file is never read", name);
@@ -158,7 +161,7 @@ test("a catch-up being written says the call that runs on its card, with no titl
   explanations(false);
   const { card: writing, sheet: writingSheet } = cardOf(view({ offer: { kind: "catch-up", ready: false, writing: true, failed: false, stage: { kind: "checking" } } }));
   assert.equal(classed(writing, "catch-up-eyebrow")[0].text, "3 changes since you caught up");
-  assert.equal(classed(writingSheet, "catch-up-source")[0].text, "Latest thick change: #602 · law atomic, paths");
+  assert.equal(classed(writingSheet, "catch-up-source")[1].textContent, "Thick change: #602 · law atomic, paths");
   assert.equal(classed(writing, "sheet-catch-up-note")[0].text, "Checking claims…");
   assert.equal(classed(writing, "catch-up-title").length + classed(writing, "catch-up-law").length, 0);
   assert.deepEqual(buttons(writing), ["Catch up", "Clear fog"]);
@@ -198,7 +201,7 @@ test("a part fogged by one PR whose brief lights it opens that chapter from the 
   const { card, sheet } = cardOf(view({ offer: { kind: "chapter", pr: 612, chapter: 1 } }));
   assert.deepEqual(buttons(card), ["Read #612's brief", "Clear fog"]);
   assert.equal(classed(card, "catch-up-eyebrow").length, 1);
-  assert.equal(classed(classed(sheet, "sheet-details-content")[0], "catch-up-source").length, 1);
+  assert.equal(classed(classed(sheet, "sheet-details-content")[0], "catch-up-source").length, fogEntries.length);
   assert.equal(classed(card, "catch-up-title").length + classed(card, "catch-up-law").length, 0);
 });
 
@@ -351,7 +354,7 @@ const zoned = /** @type {any} */ ({
 const zview = ({ fog = {}, entries = {}, ci = null, scrub = null, laws = zoned.doc.laws } = {}) => ({
   ...zoned,
   scrub,
-  state: { fog, user: { tiers: {}, fog: { parts: entries } }, ci },
+  state: { fog, user: { tiers: {} }, unread: Object.fromEntries(Object.entries(entries).map(([id, commits]) => [id, { commits, lines: 0 }])), ci },
   doc: { ...zoned.doc, laws },
 });
 /** @type {(view?: any, zone?: any, shown?: string[], opened?: Set<string>, flipped?: (key: string, open: boolean) => void) => any} */
