@@ -13,11 +13,12 @@ All notable changes to plotkeeper's npm package. Newest first; each version's se
 
 ### Added
 
-- Windows: map text reviews, First map and Update map, Law draft and Explore this run in the background. Windows has no OS sandbox, so these runs get no shell, and Claude Code's own permission rules keep their file tools away from your credential folders and plotkeeper's data. Back a law needs a shell and is refused on Windows: run plotkeeper inside WSL2 for it. (#1297, #1298, #1314, #1317, #1321)
+- **Build my map**: one click in a repository without a map ends on a live map, with this week's changes on it. No Finish, laws or setup the first time. The map is kept on your machine and hidden from Git; **Track with Git**, **Start over** and **Restore** are in its ⋯ menu, and **Stop** keeps the parts already written. (#1268, #1305)
+- Windows: map text reviews, Build my map, Update map, Law draft and Explore this run in the background. Windows has no OS sandbox, so these runs get no shell, and Claude Code's own permission rules keep their file tools away from your credential folders and plotkeeper's data. Back a law needs a shell and is refused on Windows: run plotkeeper inside WSL2 for it. (#1297, #1298, #1314, #1317, #1321)
 - Windows records Qwen Code, Cline, agy, OpenCode and Copilot CLI, and Copilot CLI can write summaries. (#1242, #1258)
 - Windows keeps saved API keys in the Credential Manager. (#1230)
 - Open in editor works on Windows. (#1228)
-- First map drafts laws onto a map you have already accepted. (#1227)
+- **Draft laws** proposes laws for one part of a map you have already saved. (#1227)
 
 ### Changed
 
