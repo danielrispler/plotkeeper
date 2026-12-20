@@ -3,7 +3,10 @@ import { element, pageStore } from "./dom.js";
 import { explanationsOn, onExplanations } from "./explanations.js";
 import { watchSeen } from "./seen.js";
 
+export const mistIntroduction = "Mist marks changes you haven't caught up on yet. Select a misted part to see what changed.";
+
 const words = {
+  mist: mistIntroduction,
   turn: "Parts your agent works in light up as it works",
   story: "This PR's story is ready: play it to see what changed",
 };

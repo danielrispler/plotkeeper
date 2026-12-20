@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { actorSize, autoPlace, draftPrompt, draftProgress, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, nextToRead, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSource, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, arrangement, crossings, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside, resizeInside } from "../../dist/map-model.js";
+import { actorSize, autoPlace, draftPrompt, draftProgress, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, nextToRead, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSources, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, arrangement, crossings, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside, resizeInside } from "../../dist/map-model.js";
 import { progressRun } from "../../dist/map-progress.js";
 import { cameraRig, firstCamera, fitCamera, revealPan, zoomAt, zoomBand } from "../../dist/map-camera.js";
 import { sessionBadges } from "../../dist/map-live.js";
@@ -362,7 +362,7 @@ test("the fog card's source line names the newest thick entry's PR and why, the 
     ["an entry filed before marks were recorded: its commit alone", [{ commit: "6".repeat(40), strength: "thin" }], undefined, "Latest change: 6666666"],
     ["no entry: no line", [], undefined, null],
   ];
-  for (const [name, entries, law, line] of cases) assert.equal(fogSource(entries, law), line, name);
+  for (const [name, entries, law, line] of cases) assert.equal(fogSources(entries, law)[0] ?? null, line, name);
 });
 
 test("a scrub that reads slowly is dropped after Back to now or a later click", () => {

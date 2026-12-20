@@ -10,10 +10,11 @@ export const SHEET = {
   holds: "What this part owns: its files, and notes on them.",
   tier: "How much of this part you keep in your head.",
   tiers: {
-    core: "Core: any change here fogs it, so you catch up.",
-    interface: "Interface-only: fogs only when its laws, links or flows change.",
-    "black-box": "Black box: never fogs; you trust it without following it.",
+    core: "Core: shows when anything here changes.",
+    interface: "Shows only when its laws, links or flows change.",
+    "black-box": "Never shows changes; you trust it without following it.",
   } satisfies Record<Tier, string>,
+  personalInterface: "Doesn't show changes on a map kept on this machine.",
   laws: "What must stay true here; a test can stand behind each.",
   talksTo: "Its links to other parts: → it uses them, ← they use it.",
   kinds: {

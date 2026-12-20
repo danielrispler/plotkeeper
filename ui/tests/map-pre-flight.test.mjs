@@ -45,7 +45,7 @@ const texts = (nodes) => nodes.map((node) => node.text).join("\n");
 test("the predicted parts show with their laws on trust, their fog and their staleness band, in the pre-flight's order", () => {
   const stale = { ...state, stale: { hook: 2 } };
   assert.deepEqual(preFlightRows(pre({ parts: ["core", "hook", "gone"] }), doc, stale), [
-    { id: "core", name: "Core", trust: ["Events apply in order."], fog: "fog: laws, links or flows changed", stale: null },
+    { id: "core", name: "Core", trust: ["Events apply in order."], fog: "its laws, links or flows changed", stale: null },
     { id: "hook", name: "Hook", trust: ["A held question blocks the agent."], fog: null, stale: "You last engaged with this part 6 weeks or more ago" },
   ]);
 });

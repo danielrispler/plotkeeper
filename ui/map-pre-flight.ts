@@ -37,7 +37,7 @@ export type PreFlightActs = {
   clear: () => void;
 };
 
-const fogWords: Record<Fog, string> = { thin: "fog: files changed", thick: "fog: laws, links or flows changed" };
+const fogWords: Record<Fog, string> = { thin: "its files changed", thick: "its laws, links or flows changed" };
 
 /**
  * The parts of `pre` on the map `doc`, in the pre-flight's order, each with what Daniel should know before the work starts: a law on trust

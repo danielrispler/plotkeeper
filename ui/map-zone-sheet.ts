@@ -13,9 +13,6 @@ import { type Fold, fold, type FoldFamily, openAsKept } from "./map-sheet-folds.
 
 /** The zone sheet's folds: its own page store, and Parts open the first time. */
 const zoneFolds: FoldFamily<ZoneFoldKey> = { store: "map-zone-sheet-folds", titles: zoneFoldTitles, hints: ZONE_FOLDS, open: ["parts"] };
-// A Personal map's parts have no changes to catch up on (#1270).
-const personalFolds: FoldFamily<ZoneFoldKey> = { ...zoneFolds, hints: { ...ZONE_FOLDS, parts: "Its parts." } };
-
 // A link's verb (spec #1029, "Talks to's model"), by its kind and whether it leaves the zone, in the order the sentences are read.
 const VERBS: readonly (readonly [verb: string, kind: LinkKind, out: boolean])[] = [
   ["Started by", "spawn", false],
@@ -186,8 +183,8 @@ export function zoneSheetCard(view: MapView, zone: Zone, give: { show: (part: Pa
   const header = text("div", "", "sheet-header");
   header.append(closer);
   const parts = zoneParts(view, zone.id);
-  // Each part's fog on today's map, the changes that fog it or 0 for none; a past commit's sheet, or a Personal map's, which has no fog, shows none.
-  const changes = view.scrub || view.state.personal ? undefined : parts.map((part) => (own(view.state.fog, part.id) === undefined ? 0 : fogChanges(view.state, part.id)));
+  // Each part's changes on today's map, or 0 when caught up. Past commits have no change state.
+  const changes = view.scrub ? undefined : parts.map((part) => (own(view.state.fog, part.id) === undefined ? 0 : fogChanges(view.state, part.id)));
   const fogged = changes?.filter((n) => n > 0).length ?? 0;
   const { talks, inside } = zoneVerbs(view, zone.id);
   const card = text("div", "", "sheet zone-sheet");
@@ -200,7 +197,7 @@ export function zoneSheetCard(view: MapView, zone: Zone, give: { show: (part: Pa
   );
   const folds = text("div", "", "sheet-folds");
   folds.append(
-    fold(view.state.personal ? personalFolds : zoneFolds, "parts", `${fogged ? `${fogged} fogged · ` : ""}${parts.length}`, false, [listOf("sheet-zone-parts", parts.map((part, i) => partRow(part, changes?.[i], give.show)))]).node,
+    fold(zoneFolds, "parts", `${fogged ? `${counted(fogged, "part has changes", "parts have changes")} · ` : ""}${parts.length}`, false, [listOf("sheet-zone-parts", parts.map((part, i) => partRow(part, changes?.[i], give.show)))]).node,
     lawsFold(view, zone, parts).node,
     sentencesFold("talks", talks, "No link out of this zone", give),
     sentencesFold("inside", inside, "No link between its parts", give),

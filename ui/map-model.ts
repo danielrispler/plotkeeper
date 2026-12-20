@@ -429,7 +429,7 @@ export type Sheet = {
   tiers: { tier: Tier; label: string; pressed: boolean }[];
   laws: { id: string; text: string; backing: Law["backing"]; label: string }[];
   fogLine: string;
-  // Clear fog shows only while the part shows fog.
+  // Mark as caught up shows only while the part shows fog.
   canClear: boolean;
 };
 export function sheetOf(part: Part, laws: Law[], tier: Tier, fog: Fog | undefined): Sheet {
@@ -438,9 +438,9 @@ export function sheetOf(part: Part, laws: Law[], tier: Tier, fog: Fog | undefine
     : fog === "thin"
       ? "Files in this part changed since you last looked"
       : tier === "black-box"
-        ? "A black box part never fogs"
+        ? "A black box part never shows changes"
         : tier === "interface"
-          ? "Fogs only when its laws, links or flows change"
+          ? "Shows only when its laws, links or flows change."
           : "Clear: nothing has changed since you last looked";
   return {
     name: part.name,
@@ -459,17 +459,24 @@ export function sheetOf(part: Part, laws: Law[], tier: Tier, fog: Fog | undefine
  * The fog card's source line (spec #1011, ticket #1015), from the part's fog entries (filed oldest first) and the law the catch-up's Must
  * stay true step names (`stepLaw`): `Latest thick change: #PR · <why>`, or `Latest change:` when no entry is thick, the newest one of its
  * strength. An entry with no PR gives its short commit; `<why>` is its why list with the step's own law written "the Must stay true law", first.
- * Null where there is no entry. The ids it names are code tokens.
+ * The remaining unread commits follow, newest first. The ids and paths it names are code tokens.
  */
-export function fogSource(entries: FogEntry[], stepLaw?: string): string | null {
-  const newest = [...entries].reverse();
-  const shown = newest.find((entry) => entry.strength === "thick") ?? newest[0];
-  if (!shown) return null;
+type ChangeSource = FogEntry & { paths?: string[] };
+
+function changeSource(shown: ChangeSource, label: string, stepLaw?: string): string {
   const own = `law ${stepLaw}`;
   const why = shown.why ?? [];
   const items = stepLaw && why.includes(own) ? ["the Must stay true law", ...why.filter((item) => item !== own)] : why;
   const from = shown.pr ? `#${shown.pr}` : shown.commit.slice(0, 7);
-  return [`${shown.strength === "thick" ? "Latest thick change" : "Latest change"}: ${from}`, ...(items.length ? [items.join(", ")] : [])].join(" · ");
+  return [`${label}: ${from}`, ...(items.length ? [items.join(", ")] : []), ...(shown.paths ?? [])].join(" · ");
+}
+
+export function fogSources(entries: ChangeSource[], stepLaw?: string): string[] {
+  const newest = [...entries].reverse();
+  const latest = newest.find((entry) => entry.strength === "thick") ?? newest[0];
+  if (!latest) return [];
+  const label = latest.strength === "thick" ? "Latest thick change" : "Latest change";
+  return [changeSource(latest, label, stepLaw), ...newest.filter((entry) => entry !== latest).map((entry) => changeSource(entry, "Change", stepLaw))];
 }
 
 /**

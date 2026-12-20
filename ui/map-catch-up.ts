@@ -7,26 +7,26 @@ import type { BriefStep, CatchUpDraft, CatchUpOffer, CatchUpStage, Fog, FogEntry
 
 /**
  * The catch-up card's buttons (#636), the main one first: the part catch-up (or, for a part fogged by one PR whose brief lights it, that
- * chapter), then the quiet "Clear fog". A ready catch-up's says how many steps its outline has. A catch-up being written stays pressable:
+ * chapter), then the quiet "Mark as caught up". A ready catch-up's says how many steps its outline has. A catch-up being written stays pressable:
  * the call that runs now (`stageLabel`) never blocks the sheet or the map.
  */
 export type FogAction = { label: string; title: string; note: string | null; disabled: boolean; open: { kind: "catch-up" } | { kind: "chapter"; pr: number; chapter: number } };
-export function fogActions(fog: Fog | undefined, offer: CatchUpOffer | undefined): { main: FogAction | null; second: "Clear fog" | null } {
+export function fogActions(fog: Fog | undefined, offer: CatchUpOffer | undefined): { main: FogAction | null; second: "Mark as caught up" | null } {
   if (!fog) return { main: null, second: null };
-  if (!offer) return { main: null, second: "Clear fog" };
+  if (!offer) return { main: null, second: "Mark as caught up" };
   const main: FogAction =
     offer.kind === "chapter"
       ? { label: `Read #${offer.pr}'s brief`, title: "Open the chapter of this PR's brief that covers this part", note: null, disabled: false, open: { kind: "chapter", pr: offer.pr, chapter: offer.chapter } }
       : {
           label: offer.outline ? `Catch up · ${counted(offer.outline.steps.length, "step", "steps")}` : "Catch up",
-          title: "One story of everything that landed here since you last caught up; reading it to the end clears this part's fog",
+          title: "One story of what changed here since you caught up. Reading it to the end takes the mist off.",
           note: offer.writing ? stageLabel(offer.stage)
             : offer.failed ? "The last write failed; press to try again"
             : !offer.ready && !offer.older ? "the story starts in a few seconds" : null,
           disabled: false,
           open: { kind: "catch-up" },
         };
-  return { main, second: "Clear fog" };
+  return { main, second: "Mark as caught up" };
 }
 
 /**
@@ -43,7 +43,10 @@ export function awaitedCatchUp(offer: CatchUpOffer | undefined): "open" | "stop"
 export const changesLine = (n: number): string => `${counted(n, "change", "changes")} since you caught up`;
 
 /** How many changes a fogged `part` shows on `state`, its fog entries, at least one; the part sheet's card and the zone sheet's Parts say it. */
-export const fogChanges = (state: MapState, part: string): number => Math.max(1, own(state.user.fog?.parts, part)?.length ?? 0);
+export const unreadChanges = (state: MapState, part: string) =>
+  own(state.unread, part)?.commits ?? [];
+
+export const fogChanges = (state: MapState, part: string): number => Math.max(1, unreadChanges(state, part).length);
 
 /**
  * What "Read the one you have" (#638) says the older catch-up covers, of the part's fog entries (`entries`): how many of them, then each, a PR

@@ -109,7 +109,7 @@ export const mapPreFlight = (): Fixture =>
       const rows = [...box.querySelectorAll(".pre-flight-row")];
       if (rows.length !== 2) return log("snap:fail expected 2 rows, saw " + rows.length);
       if (!rows[0].textContent.includes("On trust: Events apply in order.") || rows[0].textContent.includes("The core reads no file")) log("snap:fail the core's laws: " + rows[0].textContent);
-      if (!rows[1].textContent.includes("fog: laws, links or flows changed")) log("snap:fail the understanding's fog: " + rows[1].textContent);
+      if (!rows[1].textContent.includes("its laws, links or flows changed")) log("snap:fail the understanding's fog: " + rows[1].textContent);
       if (!rows[0].textContent.includes("weeks or more ago")) log("snap:fail the core's staleness band: " + rows[0].textContent);
       log("pre-flight ok");`, {
     map_state: mapState({

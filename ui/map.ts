@@ -28,7 +28,7 @@
 import { holdsFocus } from "./overlay-focus.js";
 import { forgetWeek, readWeek, refreshWeek } from "./map-week.js";
 import { primary } from "./keys.js";
-import { clearIntroductions } from "./introduce.js";
+import { clearIntroductions, introduce, mistIntroduction } from "./introduce.js";
 import { hasWords } from "./map-progress.js";
 import { logStop, markMap } from "./stop-rules.js";
 import { availability, confirmed, element, failure, held, hint, invoke, isUnavailable, keyed, listen, mark, messageOf, newest, pageStore, patch, pressable, statusLine, svg, text } from "./dom.js";
@@ -2075,12 +2075,14 @@ function draw() {
   element("map-week").hidden = true;
   drawHead(unverifiedSave ? null : loaded);
   element("map-legend").hidden = unverifiedSave || loaded?.status !== "loaded";
-  // A Personal map has no fog (#1270), so its legend has no fog to explain.
-  element("map-legend").querySelector(".legend-fog")?.toggleAttribute("hidden", !!loaded?.personal);
   const past = loaded?.status === "loaded" ? scrub : null;
   // A Map diff draws its own copy of today's map, with the PR's added and removed items in it; a past commit draws without it.
   const shown = loaded?.status === "loaded" && !past && diff?.source ? diff : null;
   const doc = !unverifiedSave && loaded?.status === "loaded" && loaded.source !== null ? parseMap(past?.source ?? shown?.source ?? loaded.source) : null;
+  const misted = doc?.ok && !past && !timeline && doc.parts.some((part) => own(loaded?.fog, part.id));
+  const legend = element("map-legend");
+  legend.querySelector(".legend-mist")?.toggleAttribute("hidden", !!loaded?.personal && !misted);
+  legend.querySelector(".legend-thick")?.toggleAttribute("hidden", !!loaded?.personal);
   const laws = element("map-law-draft");
   if ((loaded?.from === "checkout" || loaded?.from === "default-branch") && doc?.ok && !past && !shown && !timeline) {
     if (lawDraftPanel?.project !== loaded.project) lawDraftPanel = mapLawDraft(laws, loaded.project, doc);
@@ -2093,7 +2095,13 @@ function draw() {
   if (!doc?.ok || loaded?.from !== "checkout") element("map-ready").hidden = true;
   if (loaded && doc?.ok) {
     if (built) finishBuild(loaded.project, scanned?.draft && scanned.draft !== "asking" ? scanned.draft : null);
+    const firstFrame = !rig;
     drawMap(body, loaded, doc, past, shown, built);
+    if (misted) {
+      introduce("mist");
+      // On first open, fit with the introduction already in the head. A live update keeps the current camera.
+      if (firstFrame) measureCanvas(true);
+    }
     if (!past && !shown && loaded.from === "checkout" && doc.parts.length) markMap("live", loaded.project);
     return;
   }
@@ -2216,9 +2224,15 @@ export function startMap(given: MapDeps) {
     lawMark({ id: "", on: "", backing: "check", text: "a test stands behind it" }, "legend-check"), " law, backed by a check ",
     lawMark({ id: "", on: "", backing: "trust", text: "nothing checks it" }, "legend-trust"), " law, on trust",
   );
-  const fog = text("span", "", "legend-fog");
-  fog.append(text("span", "", "mist-swatch thin"), " fog, files changed ", text("span", "", "mist-swatch thick"), " fog, laws, links or flows changed");
-  element("map-legend").append(" ", text("span", "", "law-broken"), " a test that backs a law failed on main ", fog);
+  const mist = text("span", "", "legend-fog legend-mist");
+  const thick = text("span", "", "legend-fog legend-thick");
+  const thinSwatch = text("span", "", "mist-swatch thin");
+  const thickSwatch = text("span", "", "mist-swatch thick");
+  thinSwatch.setAttribute("aria-hidden", "true");
+  thickSwatch.setAttribute("aria-hidden", "true");
+  mist.append(hint(thinSwatch, mistIntroduction), " Mist: changes you haven't caught up on");
+  thick.append(thickSwatch, " Stronger mist: laws, links or flows changed");
+  element("map-legend").append(" ", text("span", "", "law-broken"), " a test that backs a law failed on main ", mist, thick);
   // Never on a timer: the focus and a merge.
   window.addEventListener("focus", () => {
     if (mapShown() && project !== null && !projectGone(project)) {
