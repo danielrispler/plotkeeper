@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use studio_server::{
     back_a_law::{LawPatch, PatchState, Proof},
     ci_laws::{self, Ci},
-    fog::{ChapterRead, Entry, FogState, PrRead, Strength},
+    fog::{ChapterRead, Entry, FileEntry, FogState, PrRead, Strength, Unread, UnreadCommit},
     map::{Layout, MapState, Mark, MarkWhy, PendingPr, ReadFrom, Status, UserState, View},
     map_edits::PendingEdits,
     micro_worlds::{Phase, View as WorldView, WorldsState},
@@ -123,14 +123,23 @@ fn user() -> UserState {
                         strength: Strength::Thick,
                         pr: Some(334),
                         why: vec!["law wire-types-agree".into(), "paths".into()],
+                        lines: 12,
                     },
                     Entry {
                         commit: COMMIT.into(),
                         strength: Strength::Thin,
                         pr: None,
                         why: Vec::new(),
+                        lines: 0,
                     },
                 ],
+            )]),
+            files: BTreeMap::from([(
+                COMMIT.into(),
+                FileEntry {
+                    pr: Some(335),
+                    paths: BTreeMap::from([("server/src/fog.rs".into(), 40)]),
+                },
             )]),
             reads,
         },
@@ -230,6 +239,46 @@ fn ready() -> Vec<Ready> {
     ]
 }
 
+/// What the two misted parts have not caught up on: a per-part entry, and a file entry with the part's paths in it (#1372).
+fn unread() -> BTreeMap<String, Unread> {
+    let commit = |strength, pr, why: &str, paths: Vec<String>, lines| UnreadCommit {
+        commit: COMMIT.into(),
+        strength,
+        pr,
+        why: vec![why.into()],
+        paths,
+        lines,
+    };
+    BTreeMap::from([
+        (
+            "server".into(),
+            Unread {
+                commits: vec![commit(
+                    Strength::Thick,
+                    Some(334),
+                    "law wire-types-agree",
+                    Vec::new(),
+                    12,
+                )],
+                lines: 12,
+            },
+        ),
+        (
+            "core".into(),
+            Unread {
+                commits: vec![commit(
+                    Strength::Thin,
+                    None,
+                    "1 file",
+                    vec!["core/src/lib.rs".into()],
+                    3,
+                )],
+                lines: 3,
+            },
+        ),
+    ])
+}
+
 /// The map left empty: no default branch, so nothing else is known.
 fn empty(status: Status) -> MapState {
     MapState {
@@ -247,6 +296,7 @@ fn empty(status: Status) -> MapState {
         note: None,
         user: UserState::default(),
         fog: BTreeMap::new(),
+        unread: BTreeMap::new(),
         ci: None,
         ready: Vec::new(),
         ratify: Vec::new(),
@@ -491,6 +541,7 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
                     ("server".into(), Strength::Thick),
                     ("core".into(), Strength::Thin),
                 ]),
+                unread: unread(),
                 ci: Some(ci),
                 ready: ready(),
                 ratify: vec![Pending {

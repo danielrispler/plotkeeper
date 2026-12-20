@@ -90,6 +90,8 @@ pub struct MapState {
     pub user: UserState,
     /// How strongly each part shows fog under Daniel's effective tiers (`fog.rs`); a part not listed is clear.
     pub fog: BTreeMap<String, crate::fog::Strength>,
+    /// What each misted part (a part in `fog`) has not been caught up on, placed as its mist is (`fog::unread`, #1372).
+    pub unread: BTreeMap<String, crate::fog::Unread>,
     /// CI on the default branch, as last read through `gh` (`ci_laws.rs`); none until a read has finished.
     pub ci: Option<crate::ci_laws::Ci>,
     /// The PRs ready for review (open, not a draft), as last asked (`prs.rs`); the "Ready for review" tray lists them.
@@ -451,6 +453,7 @@ fn read_from(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapS
         note: None,
         user: UserState::default(),
         fog: BTreeMap::new(),
+        unread: BTreeMap::new(),
         ci: None,
         ready: Vec::new(),
         ratify: Vec::new(),
@@ -802,6 +805,7 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     let measured = state.measured().map(str::to_string);
     if let Some(source) = &measured {
         state.fog = crate::fog::effective(&state.user, source);
+        state.unread = crate::fog::unread(&state.user, source);
         let born = crate::staleness::births(&app.births, repo, state.commit.as_deref(), source);
         let now = crate::ratify::now();
         state.stale = crate::staleness::bands(&state.user, source, &born, now);
@@ -825,17 +829,9 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     Ok(state)
 }
 
-/// "I know this": clears `part`'s fog.
+/// Mark as caught up: clears `part`'s fog. It records no staleness activity: dismissing is not learning (#1372).
 pub fn map_know(project: String, part: String) -> Result<UserState, String> {
-    let file = state_file()?;
-    crate::staleness::record(
-        &file,
-        &project,
-        &part,
-        crate::staleness::Activity::Know,
-        crate::ratify::now(),
-    )?;
-    crate::fog::clear(&file, &project, &part)
+    crate::fog::clear(&state_file()?, &project, &part)
 }
 
 /// The refresher of `part` was entered: an activity on the part, which clears its staleness band.

@@ -295,6 +295,15 @@ fn git_week(repo: &Path, head: String, now: u64) -> Result<History, String> {
     })
 }
 
+/// Each path `sha` changed with its changed lines as This week counts them: whitespace ignored, and lockfiles, vendored folders and
+/// paths `.gitattributes` marks generated, vendored or `-diff` left out (they count 0). Fog's file entries count with it (#1372).
+pub(crate) fn counted_lines(repo: &Path, sha: &str) -> Result<FileLines, String> {
+    let mut lines = changed_lines(repo, sha)?;
+    let excluded = excluded_by_attributes(repo, lines.keys().map(String::as_str))?;
+    lines.retain(|path, _| !excluded.contains(path));
+    Ok(lines)
+}
+
 fn changed_lines(repo: &Path, sha: &str) -> Result<FileLines, String> {
     // Each change is measured against its first parent, or the empty tree for the root.
     let stat = git(

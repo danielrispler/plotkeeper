@@ -907,3 +907,27 @@ fn a_turn_end_that_comes_as_a_check_finishes_is_listed_by_that_check_or_its_own(
         );
     }
 }
+
+#[test]
+fn mark_as_caught_up_takes_the_mist_off_and_records_no_activity() {
+    let home = tempfile::tempdir().unwrap();
+    // SAFETY: nextest runs each test in a process of its own, and this test sets these before it starts any thread.
+    unsafe {
+        std::env::set_var("HOME", home.path());
+        std::env::set_var("USERPROFILE", home.path());
+        std::env::remove_var("XDG_DATA_HOME");
+    }
+    let (dir, main) = repo();
+    let map = r#"{"version":2,"parts":[{"id":"a","name":"A","caption":"c","purpose":"p","holds":[],"tier":"core","paths":["a/"]}],
+      "actors":[],"links":[],"ignored":[],"laws":[]}"#;
+    std::fs::create_dir(dir.path().join("a")).unwrap();
+    commit_file(dir.path(), "system-map.json", map);
+    let file = state_file().unwrap();
+    crate::fog::refresh(Path::new(&main), &file, &main, true).unwrap();
+    commit_file(dir.path(), "a/x", "1");
+    crate::fog::refresh(Path::new(&main), &file, &main, false).unwrap();
+    assert!(crate::fog::effective(&read_user(&file, &main), map).contains_key("a"));
+    let user = map_know(main.clone(), "a".into()).unwrap();
+    assert!(crate::fog::effective(&user, map).is_empty());
+    assert!(user.staleness.parts.is_empty(), "{:?}", user.staleness);
+}

@@ -6,7 +6,8 @@ fn classify(
     new: Option<&str>,
     changed: &[String],
 ) -> BTreeMap<String, Strength> {
-    explain(old, new, changed)
+    explain(old, new, changed, &BTreeMap::new())
+        .unwrap_or_default()
         .into_iter()
         .map(|(id, change)| (id, change.strength))
         .collect()
@@ -197,7 +198,7 @@ fn a_new_caption_description_or_zone_is_thin_and_ignored_and_tier_are_nothing() 
     assert_eq!(rig.fog(), strengths(&[("c", Strength::Thin)]));
     // A part moved into a zone (#838), like its other words.
     let zoned = BASE.replace(r#""paths":["b/"]}"#, r#""paths":["b/"],"zone":"left"}"#);
-    let found = explain(Some(BASE), Some(&zoned), &[]);
+    let found = explain(Some(BASE), Some(&zoned), &[], &BTreeMap::new()).unwrap();
     let got: Vec<(&str, Strength, &[String])> = found
         .iter()
         .map(|(id, change)| (id.as_str(), change.strength, change.why.as_slice()))
@@ -373,6 +374,7 @@ fn a_part_with_no_tier_is_core_for_the_header_dot_as_it_is_for_the_map() {
             strength: Strength::Thin,
             pr: None,
             why: Vec::new(),
+            lines: 0,
         }],
     );
     assert!(effective(&user, source).contains_key("a"));
@@ -385,11 +387,12 @@ fn an_overlapping_walk_files_nothing_twice_and_does_not_undo_a_clear() {
         let thin = Change {
             strength: Strength::Thin,
             why: Vec::new(),
+            lines: 0,
         };
         vec![(
             commit.to_string(),
             None,
-            BTreeMap::from([("a".to_string(), thin)]),
+            Filed::Parts(BTreeMap::from([("a".to_string(), thin)])),
         )]
     };
     let mut fog = FogState {
@@ -670,4 +673,271 @@ fn fog_at_merge_after_a_rebase_carried_over_runs_from_the_new_head() {
     rig.squash();
     // From H1, main's own edit of a/x would fog a again; from H2 nothing changed since the read.
     assert!(rig.fog().is_empty(), "{:?}", rig.fog());
+}
+
+// ---- Commits that hold no readable map (spec #1371, ticket #1372): file entries, placed by the map on screen when fog is read.
+
+impl Rig {
+    /// A repository whose map is Personal: it lives in the checkout, kept out of Git, so no commit holds it.
+    fn personal() -> Rig {
+        let (dir, main) = repo();
+        let rig = Rig {
+            dir,
+            main,
+            state: tempfile::tempdir().unwrap(),
+        };
+        std::fs::write(
+            rig.dir.path().join(".git/info/exclude"),
+            "system-map.json\n",
+        )
+        .unwrap();
+        std::fs::write(rig.dir.path().join("system-map.json"), BASE).unwrap();
+        rig.commit(&[("a/x", "1"), ("b/x", "1"), ("c/x", "1"), ("ign/x", "1")]);
+        rig
+    }
+    /// The fog `map` shows, as the map on screen, after a walk.
+    fn fog_on(&self, map: &str) -> BTreeMap<String, Strength> {
+        refresh(Path::new(&self.main), &self.file(), &self.main, false).unwrap();
+        effective(&read_user(&self.file(), &self.main), map)
+    }
+}
+
+#[test]
+fn a_commit_with_no_readable_map_is_thin_mist_placed_by_the_map_on_screen() {
+    let rig = Rig::personal();
+    rig.open();
+    rig.commit(&[("a/x", "2"), ("ign/x", "2")]);
+    assert_eq!(rig.fog_on(BASE), strengths(&[("a", Strength::Thin)]));
+    // A committed map that does not read, then one that does again: both commits are filed by their paths.
+    let rig = Rig::new();
+    rig.open();
+    rig.commit(&[("system-map.json", "{ not a map"), ("a/x", "2")]);
+    rig.commit(&[("system-map.json", BASE), ("b/x", "2")]);
+    assert_eq!(
+        rig.fog(),
+        strengths(&[("a", Strength::Thin), ("b", Strength::Thin)])
+    );
+}
+
+/// `BASE` with part `id`'s paths set to `paths`.
+fn owning(map: &str, id: &str, paths: &str) -> String {
+    let at = map.find(&format!(r#""id":"{id}""#)).unwrap();
+    let start = at + map[at..].find(r#""paths":"#).unwrap();
+    let end = start + map[start..].find(']').unwrap() + 1;
+    format!("{}\"paths\":{paths}{}", &map[..start], &map[end..])
+}
+
+#[test]
+fn unread_changes_follow_the_map_on_screen_however_it_changed_since() {
+    let rig = Rig::personal();
+    rig.open();
+    rig.commit(&[("a/x", "2"), ("a/y", "1"), ("b/x", "2")]);
+    let d =
+        r#"{"id":"d","name":"D","caption":"c","description":"d","tier":"core","paths":["a/y"]},"#;
+    let rebuilt = r#"{"version":2,"parts":[{"id":"web","name":"Web","caption":"c","purpose":"p","holds":[],"tier":"core","paths":["a/","b/"]}],
+      "actors":[],"links":[],"ignored":[],"laws":[]}"#;
+    let cases: [(&str, String, &[&str]); 7] = [
+        ("as filed", BASE.into(), &["a", "b"]),
+        (
+            "a renamed, its id changed",
+            BASE.replace(r#""id":"a","name":"A""#, r#""id":"front","name":"A""#),
+            &["b", "front"],
+        ),
+        (
+            "a split, a/y to a new part",
+            BASE.replace(r#""parts":["#, &format!(r#""parts":[{d}"#))
+                .replace(r#""paths":["a/"]"#, r#""paths":["a/x"]"#),
+            &["a", "b", "d"],
+        ),
+        (
+            "b merged into a",
+            owning(&owning(BASE, "a", r#"["a/","b/"]"#), "b", "[]"),
+            &["a"],
+        ),
+        (
+            "b's folder reassigned to c",
+            owning(&owning(BASE, "c", r#"["c/","b/"]"#), "b", "[]"),
+            &["a", "c"],
+        ),
+        ("the map rebuilt", rebuilt.into(), &["web"]),
+        // No part owns b/ for a while: its change is kept, unseen, until the folder is placed again.
+        ("b/ owned by no part", owning(BASE, "b", "[]"), &["a"]),
+    ];
+    let again: (&str, String, &[&str]) = ("b/ placed again", BASE.into(), &["a", "b"]);
+    for (case, map, misted) in cases.iter().chain([&again]) {
+        let shown: Vec<String> = rig.fog_on(map).into_keys().collect();
+        assert_eq!(shown, words(misted), "{case}");
+    }
+}
+
+#[test]
+fn the_commit_adding_the_map_and_ignored_paths_mist_nothing() {
+    let rig = Rig::personal();
+    rig.open();
+    rig.commit(&[("ign/x", "2")]);
+    // Track with Git: the map file is committed.
+    run(rig.dir.path(), &["add", "-f", "system-map.json"]);
+    run(rig.dir.path(), &["commit", "-q", "-m", "Track the map"]);
+    assert!(rig.fog().is_empty(), "{:?}", rig.fog());
+    let paths: Vec<String> = rig
+        .raw()
+        .files
+        .into_values()
+        .flat_map(|f| f.paths.into_keys())
+        .collect();
+    assert_eq!(
+        paths,
+        ["ign/x"],
+        "the map file is not kept; an ignored path is"
+    );
+}
+
+#[test]
+fn catching_up_clears_only_the_paths_the_part_owns_in_what_it_covered() {
+    // Mark as caught up on a: b keeps its path of the same commit, and a later change to a mists it again.
+    let rig = Rig::personal();
+    rig.open();
+    rig.commit(&[("a/x", "2"), ("b/x", "2")]);
+    assert_eq!(rig.fog_on(BASE).len(), 2);
+    clear(&rig.file(), &rig.main, "a").unwrap();
+    assert_eq!(rig.fog_on(BASE), strengths(&[("b", Strength::Thin)]));
+    rig.commit(&[("a/x", "3")]);
+    assert_eq!(
+        rig.fog_on(BASE),
+        strengths(&[("a", Strength::Thin), ("b", Strength::Thin)])
+    );
+    // A catch-up of a covered its first commit; one that landed after it was written keeps its mist, and b is untouched.
+    let rig = Rig::personal();
+    rig.open();
+    rig.commit(&[("a/x", "2"), ("b/x", "2")]);
+    let covered = rig.head();
+    rig.commit(&[("a/x", "3")]);
+    let later = rig.head();
+    rig.fog_on(BASE);
+    crate::part_catch_ups::complete(&rig.file(), &rig.main, "a", std::slice::from_ref(&covered))
+        .unwrap();
+    let unread = unread(&read_user(&rig.file(), &rig.main), BASE);
+    let commits = |part: &str| -> Vec<String> {
+        unread[part]
+            .commits
+            .iter()
+            .map(|c| c.commit.clone())
+            .collect()
+    };
+    assert_eq!((commits("a"), commits("b")), (vec![later], vec![covered]));
+    // A brief chapter of PR 7 that lights a, read to its end after the merge: a's paths of that PR go, b's stay.
+    let rig = Rig::personal();
+    rig.open();
+    rig.branch();
+    rig.commit(&[("a/x", "2"), ("b/x", "2")]);
+    let x = rig.head();
+    rig.squash();
+    assert_eq!(rig.fog_on(BASE).len(), 2);
+    let done = rig.read(0, &x, &[&["a"]], 1);
+    clear_pr(Path::new(&rig.main), &rig.file(), &rig.main, 7, &done).unwrap();
+    assert_eq!(rig.fog_on(BASE), strengths(&[("b", Strength::Thin)]));
+}
+
+#[test]
+fn a_brief_read_before_the_merge_of_a_commit_with_no_map_files_only_what_changed_after() {
+    let rig = Rig::personal();
+    rig.open();
+    rig.branch();
+    rig.commit(&[("a/x", "2"), ("b/x", "2"), ("c/x", "2")]);
+    let x = rig.head();
+    // Chapters light a and b; c is in no chapter, so it keeps its change whatever was read.
+    rig.read(0, &x, &[&["a", "b"]], 1);
+    rig.commit(&[("b/x", "3")]);
+    rig.squash();
+    assert_eq!(
+        rig.fog_on(BASE),
+        strengths(&[("b", Strength::Thin), ("c", Strength::Thin)])
+    );
+}
+
+#[test]
+fn the_unread_commits_of_a_part_are_placed_as_its_mist_with_their_lines() {
+    let rig = Rig::new();
+    rig.open();
+    // A tracked commit, then one whose committed map does not read.
+    rig.commit(&[("a/z", "1\n2\n3\n")]);
+    let tracked = rig.head();
+    rig.commit(&[
+        ("system-map.json", "{ not a map"),
+        ("a/y", "1\n2\n"),
+        ("b/x", "  1  "),
+    ]);
+    let unreadable = rig.head();
+    rig.commit(&[("system-map.json", BASE)]);
+    let shown = rig.fog();
+    let user = read_user(&rig.file(), &rig.main);
+    let source = run(rig.dir.path(), &["show", "main:system-map.json"]);
+    let unread = unread(&user, &source);
+    assert_eq!(
+        unread.keys().collect::<Vec<_>>(),
+        shown.keys().collect::<Vec<_>>(),
+        "the same parts"
+    );
+    let row = |c: &UnreadCommit| {
+        (
+            c.commit.clone(),
+            c.pr,
+            c.why.clone(),
+            c.paths.clone(),
+            c.lines,
+        )
+    };
+    assert_eq!(
+        unread["a"].commits.iter().map(row).collect::<Vec<_>>(),
+        [
+            (tracked, None, words(&["1 file"]), vec![], 3),
+            (
+                unreadable.clone(),
+                None,
+                words(&["1 file"]),
+                words(&["a/y"]),
+                2
+            ),
+        ]
+    );
+    assert_eq!(unread["a"].lines, 5);
+    // A change of whitespace only still mists, at 0 lines.
+    assert_eq!(
+        unread["b"].commits.iter().map(row).collect::<Vec<_>>(),
+        [(unreadable, None, words(&["1 file"]), words(&["b/x"]), 0)]
+    );
+    // A Black box part shows no mist, so it has no unread commits either.
+    let mut user = user;
+    user.tiers.insert("a".into(), "black-box".into());
+    assert!(!crate::fog::unread(&user, &source).contains_key("a"));
+}
+
+#[test]
+fn a_state_file_from_before_file_entries_reads_and_survives_the_first_walk() {
+    let rig = Rig::personal();
+    let start = rig.head();
+    std::fs::write(
+        rig.file(),
+        format!(
+            r#"{{"projects":{{"{}":{{"positions":{{}},"tiers":{{}},
+              "fog":{{"first":"{start}","processed":"{start}","reviews_started":true,
+                "parts":{{"c":[{{"commit":"{start}","strength":"thick","pr":3,"why":["law l1"]}}]}},
+                "reads":{{"3":{{"lit":[["c"]],"chapters":{{"0":{{"head":"{start}","at":5}}}}}}}}}},
+              "staleness":{{"since":1,"parts":{{"c":{{"at":5,"kind":"know"}}}}}}}}}}}}"#,
+            rig.main
+        ),
+    )
+    .unwrap();
+    let before = read_user(&rig.file(), &rig.main);
+    assert_eq!(before.fog.parts["c"][0].lines, 0);
+    assert!(before.fog.files.is_empty());
+    rig.commit(&[("a/x", "2")]);
+    assert_eq!(
+        rig.fog_on(BASE),
+        strengths(&[("a", Strength::Thin), ("c", Strength::Thick)])
+    );
+    let after = read_user(&rig.file(), &rig.main);
+    assert_eq!(after.fog.parts, before.fog.parts);
+    assert_eq!(after.fog.reads, before.fog.reads);
+    assert_eq!(after.staleness, before.staleness);
 }
