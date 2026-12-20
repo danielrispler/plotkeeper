@@ -2810,7 +2810,7 @@ export const mapWeekLive = (mode: "sessions" | "git" | "quiet"): Fixture => {
       await wait(100);
       const fixedAfterClear = fixedPlates();
       answer("map_state", { ...misted, fog: {}, next: null });
-      button(document.getElementById("map-sheet"), "Clear fog")?.click();
+      button(document.getElementById("map-sheet"), "Mark as caught up")?.click();
       await wait(${mode === "git" ? 1700 : 300});
       if (sentOf("map_know").length !== 1 || document.querySelector(".plate.fog-next, .plate.week-bracket")) log("snap:fail clearing mist kept the rim or restored weekly brackets");
       fixedAfterClear("clearing mist");
@@ -2821,14 +2821,16 @@ export const mapWeekLive = (mode: "sessions" | "git" | "quiet"): Fixture => {
       const introduction = document.getElementById("map-introduction");
       introduce("turn");
       await wait(100);
-      if (!introduction.textContent) log("snap:fail introduction line did not appear");
+      const shown = introduction.textContent;
+      if (!shown) log("snap:fail introduction line did not appear");
       fixedAfterIntro("showing the introduction");
       if (${mode === "git"}) await wait(5500);
       else {
         clearIntroductions();
         await wait(100);
       }
-      if (introduction.textContent) log("snap:fail introduction line did not clear");
+      // The first mist's own introduction may follow this one (#1379).
+      if (introduction.textContent === shown) log("snap:fail introduction line did not clear");
       fixedAfterIntro("clearing the introduction");
     }
     log("week live ok");`, {
