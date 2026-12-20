@@ -1007,7 +1007,7 @@ function draftActs(asked: Scanned) {
     edit: (target: Part | Zone, field: DraftField, value: string, before: string) => {
       const { buildEdits } = asked;
       const part = target.id;
-      const edit = { project, part, name: target.name, paths: "paths" in target ? target.paths : null, field, value, before, map: null };
+      const edit = { project, part, name: target.name, paths: "paths" in target ? target.paths : null, field, value, before };
       // Register draft requests in order with the other reads. Late writes
       // never settle as a new draft or displace a newer map-landed event.
       const request = asked.edits.then(async () => {

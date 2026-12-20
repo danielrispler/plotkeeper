@@ -2647,19 +2647,22 @@ export const mapUnsaved = (): Fixture => ({
     Object.defineProperty(navigator, "clipboard", { value: { writeText: async value => { copied = value; } } });
     button(review(), "Copy")?.click();
     if (copied !== "My own caption") log("snap:fail Copy lost the original caption");
-    // Replace the file behind the open page, keeping App identical.
+    // Replace the file behind the open page: App now covers other paths.
     const replacement = JSON.parse(saved.source);
-    replacement.parts.find(part => part.id === "lib").name = "Different map";
+    replacement.parts.find(part => part.id === "app").paths = ["elsewhere/"];
     answer("map_state", { ...saved, source: JSON.stringify(replacement) });
     const retry = button(review(), "Try again");
     retry.focus();
     retry.click();
     await wait(300);
-    if (sentOf("map_edit").length || !review().innerText.includes("Map changed or replaced") ||
+    if (sentOf("map_edit").length || !review().innerText.includes("Part replaced") ||
         !review().innerText.includes("My own caption")) return log("snap:fail retried on a replaced map or lost the edit");
     if (document.activeElement !== retry) log("snap:fail a refused retry lost keyboard focus");
-    answer("map_state", saved);
-    const changed = JSON.parse(saved.source);
+    // Another part's change leaves App's caption as it began, so it applies.
+    const unrelated = JSON.parse(saved.source);
+    unrelated.parts.find(part => part.id === "lib").name = "Renamed elsewhere";
+    answer("map_state", { ...saved, source: JSON.stringify(unrelated) });
+    const changed = JSON.parse(JSON.stringify(unrelated));
     changed.parts.find(part => part.id === "app").caption = "My own caption";
     const map = JSON.stringify(changed);
     answer("map_edit", { map, from: "checkout", pending: 0, created: [], reshaped: [] });

@@ -13,20 +13,13 @@ export type FieldEdit = {
   field: DraftField;
   before: string;
   value: string;
-  map: string | null;
 };
 
-// The checkout has no persistent map id. Pin the exact saved bytes without
-// duplicating the repository's entire map in local storage.
-export async function mapIdentity(source: string): Promise<string> {
-  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(source));
-  return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
-}
-
-export async function retryProblem(edit: FieldEdit, state: Pick<MapState, "project" | "from" | "source" | "user">): Promise<string | null> {
+// The target decides, not the rest of the map: an unrelated change, or
+// another held edit applied first, never blocks this one.
+export function retryProblem(edit: FieldEdit, state: Pick<MapState, "project" | "from" | "source" | "user">): string | null {
   if (edit.project !== state.project) return "Different project";
   if (state.from !== "checkout" || !state.source) return "Map changed or replaced";
-  if (!edit.map) return "Cannot verify the saved map";
   const doc = parseMap(state.source);
   if (!doc.ok) return "Cannot read the saved map";
   const part = doc.parts.find(item => item.id === edit.part);
@@ -34,8 +27,7 @@ export async function retryProblem(edit: FieldEdit, state: Pick<MapState, "proje
   if (JSON.stringify(part.paths) !== JSON.stringify(edit.paths)) return "Part replaced";
   if (part.name !== edit.name) return "Part renamed";
   const now = edit.field === "tier" ? effectiveTier(part, state.user.tiers) : part[edit.field];
-  if (now !== edit.before) return `The ${edit.field} changed`;
-  return edit.map === await mapIdentity(state.source) ? null : "Map changed or replaced";
+  return now === edit.before ? null : `The ${edit.field} changed`;
 }
 
 type Held = FieldEdit & { id: string; reason: string };
@@ -90,39 +82,22 @@ async function apply(edit: FieldEdit, refresh: () => Promise<void>) {
     await refresh().catch(failure("map"));
     return;
   }
-  const result = await applyMapEdit(project, { kind: "set-text", part, [field]: value }, [{ id: part, name: edit.name }], refresh);
-  return result.map;
+  await applyMapEdit(project, { kind: "set-text", part, [field]: value }, [{ id: part, name: edit.name }], refresh);
 }
 
-// Only the server's receipt for this build may bind a refusal to a
-// checkout. Never adopt whatever map happens to be open on a later visit.
+// The server's receipt says when this build's draft is gone, so later
+// edits go to the saved map under Try again's rule.
 export class BuildEdits {
-  private saved?: string | null;
-  private waiting = new Set<Held>();
-
-  get finished() { return this.saved !== undefined; }
+  finished = false;
 
   receipt(draft: MapDraft | null) {
-    if (this.finished) return;
-    if (draft?.save?.state === "appeared") this.saved = null;
-    if (draft?.save?.state !== "saved") return;
-    this.saved = draft.map;
-    for (const edit of this.waiting) void this.bind(edit);
-    this.waiting.clear();
-  }
-
-  private async bind(edit: Held) {
-    if (!this.saved) return;
-    edit.map = await mapIdentity(this.saved);
-    persist(edit.project);
+    const state = draft?.save?.state;
+    if (state === "appeared" || state === "saved") this.finished = true;
   }
 
   hold(edit: FieldEdit, reason: string) {
-    const item = { ...edit, id: crypto.randomUUID(), reason };
-    held(edit.project).push(item);
+    held(edit.project).push({ ...edit, id: crypto.randomUUID(), reason });
     persist(edit.project);
-    if (!this.finished) this.waiting.add(item);
-    else void this.bind(item);
   }
 
   async late(edit: FieldEdit, refresh: () => Promise<void>) {
@@ -130,11 +105,9 @@ export class BuildEdits {
     if (reason) return this.hold(edit, reason);
     if (!this.finished) this.receipt(await invoke("map_draft", { project: edit.project }));
     const state = await invoke("map_state", { project: edit.project, fetch: false });
-    if (!this.saved || state.project !== edit.project || state.from !== "checkout" || state.source !== this.saved) {
-      return this.hold(edit, "Map changed or replaced");
-    }
-    const updated = await apply(edit, refresh);
-    if (updated) this.saved = updated;
+    const problem = retryProblem(edit, state);
+    if (problem) return this.hold(edit, problem);
+    await apply(edit, refresh);
   }
 }
 
@@ -147,7 +120,7 @@ async function retry(edit: Held) {
   drawUnsaved(shown);
   try {
     const state = await invoke("map_state", { project: edit.project, fetch: false });
-    const problem = await retryProblem(edit, state);
+    const problem = retryProblem(edit, state);
     if (shown !== edit.project) return;
     if (problem) edit.reason = problem;
     else {
@@ -181,7 +154,7 @@ function rowOf(edit: Held) {
     actions.append(button);
   };
   action("Copy", "Copy your original text to the clipboard", () => copyText(edit.value));
-  if (!unsupported(edit) && edit.map) action("Try again", "Check this field and apply your edit if it is unchanged", () => void retry(edit));
+  if (!unsupported(edit)) action("Try again", "Check this field and apply your edit if it is unchanged", () => void retry(edit));
   action("Dismiss", "Forget this unsaved edit on this machine", () => remove(edit));
   row.append(actions);
   return row;

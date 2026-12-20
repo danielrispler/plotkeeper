@@ -1001,13 +1001,16 @@ test("a failed Map draft group shows its Retry's estimate, and the ready draft's
   assert.deepEqual(costWords(headOf(draft([], true, null), doc, "draft /w/app", 0)), [], "none recorded, none shown");
 });
 
-test("Try again requires the same saved map, project, target and original field", async () => {
-  const { mapIdentity, retryProblem } = await import("../../dist/map-unsaved.js");
+test("Try again requires the same project, target and original field, whatever else in the map changed (#1367)", async () => {
+  const { retryProblem } = await import("../../dist/map-unsaved.js");
   const app = part("app", { name: "App", paths: ["app/"], caption: "Old" });
   const source = (parts = [app]) => JSON.stringify({ parts, actors: [], laws: [], links: [] });
-  const edit = { project: "/p", map: await mapIdentity(source()), part: "app", name: "App", paths: ["app/"],
+  const edit = { project: "/p", part: "app", name: "App", paths: ["app/"],
     field: /** @type {const} */ ("caption"), before: "Old", value: "New" };
   const state = { project: "/p", from: /** @type {const} */ ("checkout"), source: source(), user: { tiers: {}, positions: {} } };
+  // Two edits held on one part: the first one's Try again leaves the second's field as it was.
+  const purpose = { ...edit, field: /** @type {const} */ ("purpose"), before: "", value: "Why" };
+  const afterFirst = { ...state, source: source([{ ...app, caption: "New" }]) };
   const problems = await Promise.all([
     retryProblem(edit, state),
     retryProblem(edit, { ...state, project: "/other" }),
@@ -1017,9 +1020,11 @@ test("Try again requires the same saved map, project, target and original field"
     retryProblem(edit, { ...state, source: source([{ ...app, caption: "Someone else's" }]) }),
     retryProblem(edit, { ...state, source: source([app, part("elsewhere")]) }),
     retryProblem(edit, { ...state, from: "default-branch" }),
-    retryProblem({ ...edit, map: null }, state),
+    retryProblem(edit, { ...state, source: null }),
     retryProblem({ ...edit, field: "tier", before: "core", value: "interface" }, { ...state, user: { ...state.user, tiers: { app: "black-box" } } }),
+    retryProblem(purpose, afterFirst),
+    retryProblem(edit, afterFirst),
   ]);
   assert.deepEqual(problems, [null, "Different project", "Part removed", "Part renamed", "Part replaced", "The caption changed",
-    "Map changed or replaced", "Map changed or replaced", "Cannot verify the saved map", "The tier changed"]);
+    null, "Map changed or replaced", "Map changed or replaced", "The tier changed", null, "The caption changed"]);
 });
