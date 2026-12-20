@@ -620,10 +620,17 @@ async function reloadAndStop(waiting) {
   const stoppedRing = await page(() => !!document.querySelector(".map-canvas:focus-visible"));
   await shot("06-stop");
   checkVisual(() => assert(!stoppedRing, "Stop left a focus ring around the map"));
+  step = "07-finish-writing";
   await click(".map-drifted-chip");
   await visibleText(".map-update-title", "Update map");
   await visibleText(".map-update-parts", "· new ·");
   await shot("07-finish-writing");
+  const offered = await page(geometry);
+  checkVisual(() => {
+    const top = offered.regions[".map-canvas"].y;
+    const covered = Object.keys(stoppedFrame.plates).filter(id => offered.plates[id].y < top);
+    assert.deepEqual(covered, [], "The Update map offer covers plates at the map's top");
+  });
   // Ignore request files from the cancelled build, including reviewers whose results were still held.
   for (const { file } of requests()) consumed.add(file);
 

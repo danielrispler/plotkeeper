@@ -1011,11 +1011,13 @@ test("Try again requires the same project, target and original field, whatever e
   // Two edits held on one part: the first one's Try again leaves the second's field as it was.
   const purpose = { ...edit, field: /** @type {const} */ ("purpose"), before: "", value: "Why" };
   const afterFirst = { ...state, source: source([{ ...app, caption: "New" }]) };
-  const problems = await Promise.all([
+  const rename = { ...edit, field: /** @type {const} */ ("name"), before: "App", value: "App shell" };
+  const afterRename = { ...state, source: source([{ ...app, name: rename.value }]) };
+  const problems = [
     retryProblem(edit, state),
     retryProblem(edit, { ...state, project: "/other" }),
     retryProblem(edit, { ...state, source: source([]) }),
-    retryProblem(edit, { ...state, source: source([{ ...app, name: "Another" }]) }),
+    retryProblem(rename, { ...state, source: source([{ ...app, name: "Another" }]) }),
     retryProblem(edit, { ...state, source: source([{ ...app, paths: ["other/"] }]) }),
     retryProblem(edit, { ...state, source: source([{ ...app, caption: "Someone else's" }]) }),
     retryProblem(edit, { ...state, source: source([app, part("elsewhere")]) }),
@@ -1024,9 +1026,11 @@ test("Try again requires the same project, target and original field, whatever e
     retryProblem({ ...edit, field: "tier", before: "core", value: "interface" }, { ...state, user: { ...state.user, tiers: { app: "black-box" } } }),
     retryProblem(purpose, afterFirst),
     retryProblem(edit, afterFirst),
-  ]);
-  assert.deepEqual(problems, [null, "Different project", "Part removed", "Part renamed", "Part replaced", "The caption changed",
-    null, "Map changed or replaced", "Map changed or replaced", "The tier changed", null, "The caption changed"]);
+    // Journey step 15: the purpose was already being edited when the queued rename landed.
+    [retryProblem(rename, state), retryProblem(purpose, afterRename)],
+  ];
+  assert.deepEqual(problems, [null, "Different project", "Part removed", "The name changed", "Part replaced", "The caption changed",
+    null, "Map changed or replaced", "Map changed or replaced", "The tier changed", null, "The caption changed", [null, null]]);
 });
 
 test("unsaved edits held in two tabs share one stored list, and one dismissed elsewhere stays dismissed (#1367)", async () => {

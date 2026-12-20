@@ -162,10 +162,6 @@ const firstRunScan = mapScanOf({
   files: { hook: 24, "map-engine": 71, understanding: 88, window: 72, core: 57, site: 15 },
   unread_languages: [], loose_files: [], loose_tests: [], placements: [], ignore_candidates: [], splits: {},
 });
-// Headless Chrome's screenshot grows the viewport to the window's size once the script is done, and a canvas refits to a new size only
-// then: the scan would refit there while a build keeps the camera it carried from the scan. The first-run stills lay the page out at the
-// picture's height from the first draw, so the three agree as one window would.
-const pictureHeight = `document.head.append(Object.assign(document.createElement("style"), { textContent: ".app { height: ${readmeSize.split("x")[1]}px !important; }" }));`;
 const firstRunPage = (): Fixture => {
   const { source, week } = firstRun();
   return {
@@ -174,7 +170,8 @@ const firstRunPage = (): Fixture => {
     map_week: week,
     projects: [{ path: "/w/plotkeeper", gone: false, temporary: false }],
     sessions: [],
-    snapSetup: pictureHeight,
+    snapSetup: `
+      if (innerWidth + "x" + innerHeight !== "${readmeSize}") console.log("snap:fail First map viewport is " + innerWidth + "x" + innerHeight + ", expected ${readmeSize} before capture");`,
   };
 };
 const readmeFirstScan = (): Fixture => mapBaseOf(`
@@ -226,7 +223,7 @@ const readmeFirstLive = (): Fixture => {
   const live = mapState({ source: saved.map, from: "checkout", personal: true, user: { tiers: {}, positions: {} } });
   return mapBaseOf(`
     ${buildFromScan}
-    const before = Object.fromEntries([...screen.querySelectorAll(".plate[data-id]")].map((plate) => [plate.dataset.id, plate.getBoundingClientRect()]));
+    const fixed = fixedPlates();
     answer("map_state", ${JSON.stringify(live)});
     await land(${JSON.stringify(saved)});
     await wait(600);
@@ -235,10 +232,7 @@ const readmeFirstLive = (): Fixture => {
     const week = document.querySelector("#map-week");
     if (!week?.textContent.includes("3 areas changed this week") || !week.querySelector("button")?.textContent.startsWith("Start with Map engine")) log("snap:fail the README live map is missing its weekly activity or starting part");
     if (document.querySelectorAll(".map-canvas .plate").length !== ${firstRunParts.length}) log("snap:fail the README live map is missing its plates");
-    for (const [id, box] of Object.entries(before)) {
-      const now = document.querySelector('.map-canvas .plate[data-id="' + id + '"]')?.getBoundingClientRect();
-      if (!now || Math.abs(now.width - box.width) > 2 || Math.abs(now.left - box.left) > 2) log("snap:fail " + id + " moved or changed size at Ready");
-    }
+    fixed("Ready");
     }
     log("base ok");`, firstRunPage());
 };

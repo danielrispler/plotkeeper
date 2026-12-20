@@ -139,7 +139,7 @@ let timeline = false;
 // The camera of `project`, made by the first draw of its map from its saved view; `openMap` of another project drops it.
 let rig: CameraRig | null = null;
 let surface: HTMLElement | null = null;
-let area: CanvasArea | null = null;
+let area: (CanvasArea & { panelHeight: number }) | null = null;
 let observing: ResizeObserver | null = null;
 // The sheet's plate the camera last revealed, so a later draw does not pan Daniel's view back to it.
 let revealed: string | null = null;
@@ -1680,12 +1680,28 @@ function keepBuildZonesOpen(state: MapState, doc: LoadedMap) {
   }
 }
 
+// Reveal the map's top edge on the vertical axis. Even a map taller than
+// the canvas can show that edge. Don't undo a pan made before the panel grew.
+function revealUnderHead(grown: number) {
+  if (!view || !rig || rig.lent()) return;
+  const box = drawnBounds(view);
+  const camera = rig.user();
+  if (!box || box.y0 * camera.scale + camera.y >= 0) return;
+  const band = { left: 0, right: view.slots.canvas.clientHeight };
+  const to = revealPan({ ...camera, x: camera.y }, box.y0, box.y0, band, mapGutter);
+  rig.setUser({ ...camera, y: Math.min(camera.y + grown, to.x) });
+}
+
 // ResizeObserver reports the canvas after layout, including a new row in the
 // head. Only a change of window dimensions asks the rig to resize the view.
 function measureCanvas(partsChanged = false) {
   if (!surface?.clientWidth || !surface.clientHeight) return;
   const { x, y } = surface.getBoundingClientRect();
-  const next = { x, y, w: surface.clientWidth, h: surface.clientHeight, windowWidth: innerWidth, windowHeight: innerHeight };
+  // Update map can grow twice, first while reading the scope and then with
+  // the estimate. The strip, ready and week lines must never trigger a reveal.
+  const panels = document.querySelectorAll<HTMLElement>(".map-head > .map-place:not([hidden])");
+  const panelHeight = [...panels].reduce((sum, panel) => sum + panel.offsetHeight, 0);
+  const next = { x, y, w: surface.clientWidth, h: surface.clientHeight, windowWidth: innerWidth, windowHeight: innerHeight, panelHeight };
   const before = rig?.user();
   const mode = before?.mode ?? savedCamera()?.mode ?? "following";
   const fit = () => fittedCamera(view, mode === "following") ?? unmoved;
@@ -1695,6 +1711,7 @@ function measureCanvas(partsChanged = false) {
     rig.setUser({ ...fit(), mode: "following" });
   } else if (area) {
     rig.resize(area, next, fit);
+    if (panelHeight > area.panelHeight && y > area.y) revealUnderHead(y - area.y);
   }
   area = next;
   if (before !== rig.user()) {

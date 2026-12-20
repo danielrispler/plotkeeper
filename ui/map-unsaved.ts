@@ -15,8 +15,8 @@ export type FieldEdit = {
   value: string;
 };
 
-// The target decides, not the rest of the map: an unrelated change, or
-// another held edit applied first, never blocks this one.
+// The ID and paths identify the part. A rename only conflicts with a
+// name edit, which checks its starting value like every other field.
 export function retryProblem(edit: FieldEdit, state: Pick<MapState, "project" | "from" | "source" | "user">): string | null {
   if (edit.project !== state.project) return "Different project";
   if (state.from !== "checkout" || !state.source) return "Map changed or replaced";
@@ -25,7 +25,6 @@ export function retryProblem(edit: FieldEdit, state: Pick<MapState, "project" | 
   const part = doc.parts.find(item => item.id === edit.part);
   if (!part) return "Part removed";
   if (JSON.stringify(part.paths) !== JSON.stringify(edit.paths)) return "Part replaced";
-  if (part.name !== edit.name) return "Part renamed";
   const now = edit.field === "tier" ? effectiveTier(part, state.user.tiers) : part[edit.field];
   return now === edit.before ? null : `The ${edit.field} changed`;
 }

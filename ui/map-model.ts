@@ -919,6 +919,13 @@ export function arrangement(
   return { at: placement(items, links, best, [], zones, sizes).at, save: best };
 }
 
+function layoutScale(save: Record<string, Point>, footprints: Sizes, canvas: Size) {
+  const boxes = Object.entries(save).map(([id, at]) => ({ ...at, ...sizeOf(footprints, id) }));
+  const width = Math.max(...boxes.map((b) => b.x + b.w / 2)) - Math.min(...boxes.map((b) => b.x - b.w / 2));
+  const height = Math.max(...boxes.map((b) => b.y + b.h / 2)) - Math.min(...boxes.map((b) => b.y - b.h / 2));
+  return boxes.length ? Math.min(canvas.w / width, canvas.h / height) : Infinity;
+}
+
 /** Fresh top-level centres (`save`) and part centres relative to each zone frame's corner (`inside`). */
 export function organicLayout(
   items: { id: string }[],
@@ -932,12 +939,6 @@ export function organicLayout(
   const top = [...items.filter(({ id }) => !(id in of)), ...zones].map(({ id }) => ({ id }));
   const rolled = rolledLines(links.map((link, i) => ({ ...link, id: String(i) })), of);
   const columnOffsets = [0, 0.16, 0.08];
-  const scaleOf = (save: Record<string, Point>, footprints: Sizes) => {
-    const boxes = Object.entries(save).map(([id, at]) => ({ ...at, ...sizeOf(footprints, id) }));
-    const width = Math.max(...boxes.map((b) => b.x + b.w / 2)) - Math.min(...boxes.map((b) => b.x - b.w / 2));
-    const height = Math.max(...boxes.map((b) => b.y + b.h / 2)) - Math.min(...boxes.map((b) => b.y - b.h / 2));
-    return boxes.length ? Math.min(canvas.w / width, canvas.h / height) : Infinity;
-  };
   const candidate = (columns: number) => {
     const inside = Object.fromEntries(zones.map(({ id, parts }) => {
       const grid = zoneGrid(parts, sizes, columns);
@@ -954,7 +955,7 @@ export function organicLayout(
       if (open.has(id)) put(footprints, id, frameSize(grid, sizes));
     }
     const { save } = arrangement(top, rolled, [], footprints);
-    return { save, inside, scale: scaleOf(save, footprints) };
+    return { save, inside, scale: layoutScale(save, footprints, canvas) };
   };
   const largest = Math.max(0, ...zones.map(({ parts }) => parts.length));
   let best = candidate(2);
@@ -971,7 +972,7 @@ export function organicLayout(
   // beside their links, as Ready places the actors a build leaves out, so
   // the build and Arrange map decide and pack alike.
   const plates = top.filter(({ id }) => !own(sizes, id));
-  const linkAware = zones.length || !plates.length ? Infinity : plates.length === top.length ? best.scale : scaleOf(arrangement(plates, rolled).save, {});
+  const linkAware = zones.length || !plates.length ? Infinity : plates.length === top.length ? best.scale : layoutScale(arrangement(plates, rolled).save, {}, canvas);
   if (linkAware < 12 / 12.5) {
     const { w, h } = plateSize;
     let columns = 0;

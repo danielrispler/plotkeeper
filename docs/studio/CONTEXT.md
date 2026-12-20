@@ -211,7 +211,7 @@ The map below the ordinary caption scale: titles, links and live signals only, i
 _Avoid_: Minimap (a second, small map)
 
 **Unsaved edit**:
-A First map field edit the map could not take, kept in the browser for its project with its reason, under "N edits not saved · Review", with Copy, Try again and Dismiss (#1367). Try again applies it only while its part keeps its id, paths and name and the field still holds the text it held when the edit began.
+A First map field edit the map could not take, kept in the browser for its project with its reason, under "N edits not saved · Review", with Copy, Try again and Dismiss (#1367). Try again applies it only while its part keeps its id and paths and the edited field still holds its starting value. A rename blocks only an edit to the name.
 _Avoid_: Draft (Daniel's unsent prompt), lost edit
 
 **Personal map**:
