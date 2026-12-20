@@ -202,7 +202,7 @@ fn scan_choices_survive_a_restart_and_can_be_replaced_without_changing_the_scan(
         "placed": {"": "a"},
         "own": [{"kind": "merge", "part": "a", "into": "b"}, {"kind": "split", "part": "c"}]
     });
-    for saved in [choices, empty] {
+    for saved in [choices, empty.clone()] {
         bench
             .call("map_scan_save", json!({"choices": saved}))
             .unwrap();
@@ -211,6 +211,17 @@ fn scan_choices_survive_a_restart_and_can_be_replaced_without_changing_the_scan(
         assert_eq!(again["choices"], saved);
         assert_eq!(again["map"], scan["map"]);
         assert!(!bench.main.join("system-map.json").exists());
+    }
+    // A file that does not read, broken or from a newer plotkeeper, leaves the scan with no choices and is kept as it is.
+    let main = studio_workbench::main_checkout(&bench.main).unwrap();
+    let file = (studio_server::map::pending_file(&main).unwrap())
+        .with_extension("")
+        .with_extension("scan.json");
+    for kept in ["{broken", r#"{"placed": {}, "own": [{"kind": "someday"}]}"#] {
+        fs::write(&file, kept).unwrap();
+        let again = bench.call("map_scan", json!({})).unwrap();
+        assert_eq!(again["choices"], empty);
+        assert_eq!(fs::read_to_string(&file).unwrap(), kept);
     }
 }
 

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
-    fs, io,
+    fs,
     path::{Path, PathBuf},
 };
 
@@ -715,16 +715,19 @@ fn choices_file(main: &str) -> Result<PathBuf, String> {
         .ok_or_else(|| "no data folder for scan choices".into())
 }
 
+/// None when the file is missing or does not read, broken or from a newer plotkeeper: the scan opens anyway, and the file is kept.
 fn read_choices(main: &str) -> Result<Choices, String> {
     let file = choices_file(main)?;
     let _guard = crate::map_edits::lock();
-    match fs::read(file) {
-        Ok(bytes) => {
-            serde_json::from_slice(&bytes).map_err(|e| format!("cannot read scan choices: {e}"))
+    let read = fs::read(&file)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|e| e.to_string()));
+    Ok(read.unwrap_or_else(|why| {
+        if file.exists() {
+            log::warn!("scan choices: {} does not read: {why}", file.display());
         }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Choices::default()),
-        Err(e) => Err(format!("cannot read scan choices: {e}")),
-    }
+        Choices::default()
+    }))
 }
 
 /// Keep changes separately from the build, so ending or discarding it leaves them intact.
