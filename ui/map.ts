@@ -25,6 +25,7 @@
 // - The camera (#383): the map area pans and zooms the world rather than scrolling it. Daniel's view is saved per project (`map_save_view`);
 //   a PR brief borrows the camera with `lendCamera` and `giveCameraBack` shows Daniel's view again (`cameraRig` in `map-camera.ts`).
 
+import { holdsFocus } from "./overlay-focus.js";
 import { forgetWeek, readWeek, refreshWeek } from "./map-week.js";
 import { primary } from "./keys.js";
 import { clearIntroductions } from "./introduce.js";
@@ -41,7 +42,7 @@ import { drawEdits } from "./map-edits.js";
 import { drawNewFiles } from "./map-place.js";
 import { mapLawDraft } from "./law-draft.js";
 import { drawUpdate, updateLanded } from "./map-update.js";
-import { drawScan, type PlacedRow, placedRows, replayScan, restorePlacements } from "./map-scan.js";
+import { drawScan, scanCamera, type PlacedRow, placedRows, replayScan, restorePlacements } from "./map-scan.js";
 import { recheckSeen } from "./seen.js";
 import { knownProjects, listedProjects, projectGone } from "./projects.js";
 import { studio } from "./state.js";
@@ -1223,7 +1224,7 @@ function measuredSizes(doc: LoadedMap, of: Record<string, string>, widths: UserM
 // is not saved. In a Map diff (#640) an added part's spot is saved too, so it stays put once the PR lands; a ghost, a gone zone's too, keeps
 // the spot it had, or gets one that is not saved. Each zone's parts keep their spots inside it, a part with none placed on its grid and
 // saved (ticket #840); a part in an open zone is drawn in its frame, one in a closed zone as its zone.
-function placeAll(state: MapState, doc: LoadedMap, past: Scrub | null, shown: MapDiff | null, of: Record<string, string>, open: Set<string>) {
+function placeAll(state: MapState, doc: LoadedMap, past: Scrub | null, shown: MapDiff | null, of: Record<string, string>, open: Set<string>, built?: Record<string, Point>) {
   const saved = points(state.user.positions);
   const sizes = measuredSizes(doc, of, state.user.widths);
   const items = [...doc.parts, ...doc.actors];
@@ -1246,6 +1247,14 @@ function placeAll(state: MapState, doc: LoadedMap, past: Scrub | null, shown: Ma
     }
     return { id, parts, inside: at };
   });
+  // Adopt the build’s spots for new plates before older, unrelated positions can displace them.
+  if (built) {
+    for (const { id } of [...doc.parts, ...zones]) {
+      if (own(of, id) || own(saved, id) || !own(built, id)) continue;
+      put(saved, id, built[id]);
+      put(grown, id, built[id]);
+    }
+  }
   const { at, save } = placement(items, doc.links, saved, past ? [...items, ...zones].map((item) => item.id) : ghosts, zones, sizes);
   const positions = pairs({ ...save, ...grown });
   applyLayout(state.user, { positions, inside: added });
@@ -1565,25 +1574,68 @@ function orderedNodes(current: MapView, nodes: Map<string, HTMLElement>) {
     .flatMap(id => nodes.get(id) ?? []);
 }
 
-function drawLiveWeek(current: MapView) {
+function drawLiveWeek(current: MapView, previous: Camera | null) {
   const { state } = current;
   if (!showsNow(current) || current.diff || !state.source) return;
+  const initial = rig?.user();
   const show = (week: MapWeek) => {
     if (view !== current) return;
     current.week = week;
     weekHooks.forEach((hook) => hook(current, week));
+    // The week line adds a row to the head. Keep the build in place unless the user moved it.
+    if (previous && rig && rig.user() === initial) {
+      rig.setUser(relativeCamera(previous, current.slots.canvas));
+      applyCamera(false);
+      previous = null;
+    }
   };
   const week = readWeek(state, state.source, show);
   if (week) show(week);
 }
 
+function relativeCamera(previous: Camera, canvas: HTMLElement): Camera {
+  const { left, top } = canvas.getBoundingClientRect();
+  return { x: previous.x - left, y: previous.y - top, scale: previous.scale };
+}
+
+// A zone was open throughout the build. Keep it open and foldable at Ready.
+function keepBuildZonesOpen(state: MapState, doc: LoadedMap) {
+  state.user.open ??= [];
+  for (const { id } of doc.zones) {
+    if (state.user.open.includes(id)) continue;
+    state.user.open.push(id);
+    invoke("map_set_open", { project: state.project, zone: id, open: true }).catch(unsaved("map_set_open", "The zone's open state was not saved."));
+  }
+}
+
+function startCamera(current: MapView, previous: Camera | null) {
+  if (previous) rig = cameraRig(relativeCamera(previous, current.slots.canvas));
+  if (!rig) {
+    const initial = current.state.user.view ?? fittedCamera(current);
+    if (initial) rig = cameraRig(initial);
+    else {
+      waitingForCanvas = new ResizeObserver(() => {
+        const fitted = fittedCamera(current);
+        if (view !== current || !fitted) return;
+        rig = cameraRig(fitted);
+        waitingForCanvas?.disconnect();
+        waitingForCanvas = null;
+        applyCamera(false);
+      });
+      waitingForCanvas.observe(current.slots.canvas);
+    }
+  }
+  applyCamera(false);
+}
+
 // Draws the parts as plates, the actors as labels and the links between them, placing what has no saved position once.
-function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub | null, shown: MapDiff | null) {
+function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub | null, shown: MapDiff | null, previous: ReturnType<typeof scanCamera>) {
   const of = zoneOf(doc);
   // The zones Daniel opened, and those a playing brief opens for itself, unsaved; a past commit's map draws them closed.
   const needs = lit && !past ? briefZones(doc, of, shown, lit) : { open: [], exact: [] };
+  if (previous) keepBuildZonesOpen(state, doc);
   const open = new Set(past ? [] : [...(state.user.open ?? []), ...needs.open].filter((id) => doc.zones.some((zone) => zone.id === id)));
-  const { at: positions, inside, sizes } = placeAll(state, doc, past, shown, of, open);
+  const { at: positions, inside, sizes } = placeAll(state, doc, past, shown, of, open, previous?.positions);
   const canvas = text("div", "", "map-canvas");
   const world = text("div", "", "map-world");
   const links = svg("svg", { class: "map-links", "aria-hidden": "true", width: "100%", height: "100%" });
@@ -1598,7 +1650,7 @@ function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub
   world.append(...orderedNodes(current, nodes));
   canvas.append(world);
   const active = document.activeElement;
-  const onCanvas = active === view?.slots.canvas || (body.contains(active) && !!active?.closest(".map-drafting"));
+  const onCanvas = active === view?.slots.canvas || holdsFocus(body.querySelector(".map-drafting"));
   const onHandle = document.activeElement?.matches(".plate-resize");
   const { kept, onBadge } = focusedPart(body);
   body.replaceChildren(canvas);
@@ -1610,26 +1662,11 @@ function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub
   flying = null;
   view = current;
   arrangementControls();
-  if (!rig) {
-    const initial = state.user.view ?? fittedCamera(current);
-    if (initial) rig = cameraRig(initial);
-    else {
-      waitingForCanvas = new ResizeObserver(() => {
-        const fitted = fittedCamera(current);
-        if (view !== current || !fitted) return;
-        rig = cameraRig(fitted);
-        waitingForCanvas?.disconnect();
-        waitingForCanvas = null;
-        applyCamera(false);
-      });
-      waitingForCanvas.observe(canvas);
-    }
-  }
-  applyCamera(false);
+  startCamera(current, previous);
   grab(current, nodes, links);
   pan(current, nodes);
   drawHooks.forEach((hook) => hook(current));
-  drawLiveWeek(current);
+  drawLiveWeek(current, previous);
   if (kept && onBadge) keepBadgeFocus(nodes.get(kept));
   syncSide(slots);
 }
@@ -1913,10 +1950,11 @@ function draw() {
   waitingForCanvas = null;
   const build = draftFor(loaded);
   const unverifiedSave = !!build && build !== "asking" && (build.save?.state === "saving" || build.save?.state === "failed");
+  const body = element("map-body");
+  const previous = !unverifiedSave && loaded?.from === "checkout" && body.firstElementChild?.classList.contains("map-drafting") ? scanCamera(body) : null;
   element("map-week").hidden = true;
   drawHead(unverifiedSave ? null : loaded);
   element("map-legend").hidden = unverifiedSave || loaded?.status !== "loaded";
-  const body = element("map-body");
   const past = loaded?.status === "loaded" ? scrub : null;
   // A Map diff draws its own copy of today's map, with the PR's added and removed items in it; a past commit draws without it.
   const shown = loaded?.status === "loaded" && !past && diff?.source ? diff : null;
@@ -1931,7 +1969,7 @@ function draw() {
     laws.replaceChildren();
   }
   if (loaded && doc?.ok) {
-    drawMap(body, loaded, doc, past, shown);
+    drawMap(body, loaded, doc, past, shown, previous);
     if (!past && !shown && loaded.from === "checkout" && doc.parts.length) markMap("live", loaded.project);
     return;
   }
@@ -1984,7 +2022,7 @@ function startMapMenu() {
   const more = element("map-more");
   const menu = element("map-actions");
   hint(more, "Map actions");
-  hint(element("map-track"), "Let Git see system-map.json so you can commit it");
+  hint(element("map-track"), "Let Git see system-map.json so you can commit it", "end");
   if (!("commandForElement" in more)) more.setAttribute("popovertarget", menu.id);
   menu.addEventListener("toggle", () => {
     if (menu.matches(":popover-open")) menu.querySelector<HTMLElement>("button:not([hidden])")?.focus();

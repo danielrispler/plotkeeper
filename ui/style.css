@@ -928,6 +928,8 @@ h1 { margin: 0 0 var(--sp-4); }
 .week-list a { color: inherit; text-underline-offset: .18em; }
 .week-list a:is(:hover, :focus-visible) { color: var(--bright); }
 .week-list :is(a, button), .week-line button { touch-action: manipulation; }
+/* Expanded build details keep their actual height while the surrounding list updates. */
+.map-drafting-body .week-list > div { content-visibility: visible; }
 .map-drafting-body .sheet-fold-title { margin: 0; }
 .week-meta { color: var(--muted); font-variant-numeric: tabular-nums; }
 .week-list .path-link code { white-space: normal; overflow-wrap: anywhere; }
@@ -984,10 +986,8 @@ h1 { margin: 0 0 var(--sp-4); }
 body[data-panel="diff"] .map-stage { --panel-w: min(var(--panel-wide), calc(100% - 2 * var(--inset))); }
 /* The plan view (#899) widens the panel to B3's width (D21), so a step reads without long scrolling and the decision bar is one row. */
 .map-stage:has(.plan-view:not([hidden])) { --panel-w: min(var(--plan-panel), calc(100% - 2 * var(--inset))); }
-.map-introduction { position: absolute; inset-block-start: var(--inset); inset-inline: var(--inset); margin: 0 auto; inline-size: fit-content;
-  max-inline-size: calc(100% - 2 * var(--inset)); box-sizing: border-box; pointer-events: none; z-index: var(--z-overlay);
-  color: var(--fg); background: var(--raised); border-radius: var(--radius); font-size: var(--size-small); text-wrap: balance; text-align: center; }
-.map-introduction:not(:empty) { padding: var(--sp-3) var(--sp-5); box-shadow: inset 0 0 0 var(--hair) var(--edge), var(--shadow); }
+.map-introduction { margin: 0; font-size: var(--size-small); color: var(--fg); text-wrap: balance; }
+.map-introduction:empty { position: absolute; }
 @media (prefers-reduced-motion: no-preference) {
   .map-introduction.seen { animation: introduction-fade .4s 4s forwards; }
 }
@@ -1241,8 +1241,8 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 .btn.plate-open, .btn.plate-open:hover:not(:disabled, [aria-disabled="true"]), .btn.plate-open:active:not(:disabled, [aria-disabled="true"]) { background: none; }
 /* The plate's slots: the mist behind it, the law marks at its top right, and a session badge or the spotlit session's chip along its foot. */
 .plate-fog { position: absolute; inset: calc(-1 * var(--sp-7)); z-index: var(--z-behind); pointer-events: none; }
-.plate-unverified { position: absolute; top: 0; left: var(--sp-4); transform: translateY(-50%); padding-inline: var(--sp-2);
-  background: var(--plate); color: var(--muted); font-size: var(--size-xs); font-weight: 500; border-radius: var(--radius-small); }
+.plate:has(.plate-unverified) { padding-block-start: var(--sp-7); }
+.plate:has(.plate-unverified) .plate-marks { right: auto; left: var(--sp-5); }
 .plate-marks { position: absolute; top: var(--sp-4); right: var(--sp-5); display: flex; gap: var(--sp-3); align-items: center; }
 .plate-chips { position: absolute; left: var(--sp-4); right: var(--sp-4); bottom: calc(-1 * var(--sp-4)); display: flex; gap: var(--sp-2); }
 .law-mark { display: inline-block; flex: none; width: var(--law-mark); height: var(--law-mark); transform: rotate(45deg); }
@@ -1259,16 +1259,18 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-draft-row { display: flex; align-items: start; gap: var(--sp-2); }
 .map-draft { max-width: var(--dialog); margin: 0; padding: var(--sp-5) var(--sp-5); text-align: start; white-space: pre-wrap; font: var(--size-small)/1.6 var(--mono);
              color: var(--muted); background: var(--chrome); border-radius: var(--radius-pane); }
-/* The scan screen (#760): the grey plates on the dot grid, and the scan's panel beside them on the right; stacked below 1007 px (`narrow`, main.ts). Nothing pans:
-   the plates are fitted to the canvas. */
+/* The scan screen (#760): the grey plates on the dot grid, and the scan's panel beside them on the right; stacked below 1007 px (`narrow`, main.ts). Large maps scroll at reading size. */
 .map-scan { position: absolute; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr) var(--rail); }
-.map-scan-canvas { position: relative; min-width: 0; min-height: 0; overflow: hidden;
+.map-scan-canvas .map-world { width: 0; height: 0; }
+.map-scan-canvas .plate { touch-action: auto; }
+.map-scan-canvas { position: relative; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain;
                    background-image: radial-gradient(var(--map-dot) var(--hair), transparent var(--hair)); background-size: var(--map-grid) var(--map-grid); }
 .map-scan-panel { display: flex; flex-direction: column; gap: var(--sp-4); min-height: 0; padding: var(--sp-6) var(--map-gutter) var(--sp-6) var(--sp-4); overflow-y: auto; overscroll-behavior: contain; }
 .map-scan-panel .map-empty-title, .map-scan-panel .empty, .map-scan-languages, .map-scan-time, .map-scan-why { margin: 0; }
 .map-scan-languages, .map-scan-time, .map-scan-why { font-size: var(--size-small); color: var(--muted); }
 .map-scan-draft { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); }
-.map-scan-share { display: block; text-wrap: balance; color: var(--fg); }
+.map-scan-share { display: block; text-wrap: balance; }
+.map-scan-share > span { display: inline-block; }
 .map-scan-draft .btn, .map-scan-own { font-size: var(--size); padding: var(--sp-3) var(--sp-6); }
 .map-scan-prompt { display: flex; flex-direction: column; gap: var(--sp-2); min-height: 0; }
 .map-scan .map-draft-row { min-width: 0; }
@@ -1342,7 +1344,7 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 /* The Map draft (#763): the scan's plates fill in as groups land, their stage at the top right; the panel holds a card a part. */
 .map-drafting .plate.draft { padding-block-start: var(--sp-6); }
 .map-drafting .plate.draft:not(.writing) .plate-caption { font-family: inherit; font-size: var(--size); }
-.plate.draft .plate-state { position: absolute; top: var(--sp-2); right: var(--sp-5); font-size: var(--size-xs); color: var(--faint); }
+.plate-unverified, .plate.draft .plate-state { position: absolute; top: var(--sp-2); right: var(--sp-5); font-size: var(--size-xs); color: var(--faint); }
 .plate.draft.flagged { box-shadow: inset 0 0 0 var(--link-width) var(--muted); }
 .plate.draft.flagged .plate-state, .plate.draft.writer-failed .plate-state, .plate.draft.reviewer-failed .plate-state { color: var(--fg); font-weight: 600; }
 /* A zone's frame header (spec #855) says its stage after its name, as a plate says its own; a flagged zone's frame is marked as a plate is. */
@@ -1351,6 +1353,8 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-drafting .zone-frame:has(.zone-head.flagged) { box-shadow: inset 0 0 0 var(--link-width) var(--muted); }
 /* The Map draft's panel wears the PR panel's head, sections and rows; one bar says how far the draft is, and the rows open their editors. */
 .map-drafting-panel .pr-head { padding-inline-end: 0; }
+/* Counts can take two lines as soon as a group starts checking. */
+.map-drafting-progress { min-block-size: 2lh; }
 /* The step line, its own line under the progress: what runs now and for how long, or what Write waits for. */
 /* The draft's one bar (#1097): a thin track filled by a native progress bar, the phase line and the time left under it. Its fill glides
    between the half-second ticks; under reduced motion it steps. */
@@ -1388,7 +1392,7 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 @media (prefers-reduced-motion: no-preference) { .map-drafting-head::before { transition: rotate var(--motion); } }
 .map-drafting-head:hover { background: var(--hover); }
 .map-drafting-line, .map-drafting-caption { grid-column: 2; min-width: 0; }
-.map-drafting-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-3); }
+.map-drafting-line { min-block-size: 1lh; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-3); }
 .map-drafting-name { font-weight: 600; overflow-wrap: anywhere; }
 code.map-drafting-name { font-family: var(--mono); font-weight: 400; }
 .map-drafting-caption { font-size: var(--size-small); color: var(--muted); }

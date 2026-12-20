@@ -124,7 +124,7 @@ export function drawUpdate(chip: HTMLElement, panel: HTMLElement, state: MapStat
     dot.setAttribute("aria-hidden", "true");
     if (unwritten) {
       button.append(`${counted(unwritten, "part", "parts")} not written yet`, dot, "Finish writing");
-      hint(button, "See the Update map estimate for unwritten and drifted parts before starting");
+      hint(button, "See the estimate for parts that still need writing or updating");
     } else {
       button.append(`${counted(drifted, "part", "parts")} drifted`, dot, "Update map");
       hint(button, "Parts whose files changed since their text was written or checked. Update map writes the new parts and re-checks these, after an estimate");

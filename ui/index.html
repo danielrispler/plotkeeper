@@ -156,6 +156,7 @@
         <p id="map-wiring" class="map-wiring" role="status" hidden></p>
         <!-- An address's session that no live row matches (#879): "That session has ended", with History's link; `map.ts` fills it. -->
         <p id="map-address" class="map-wiring" role="status" hidden></p>
+        <p id="map-introduction" class="map-introduction" aria-live="polite" aria-atomic="true"></p>
         <p id="map-week" class="week-line" aria-live="polite" hidden></p>
         <div id="map-banner" class="map-banner"></div>
         <!-- The ways forward of a map whose draft PR closed unmerged, "Map not in the repo" (#765): `map.ts` fills it. -->
@@ -171,7 +172,6 @@
       </header>
       <div class="map-stage">
         <div id="map-body" class="map-body"></div>
-        <p id="map-introduction" class="map-introduction" aria-live="polite" aria-atomic="true"></p>
         <!-- The PR brief (#339): over the foot of the map body while one plays; `map-brief.ts` fills it. -->
         <section id="map-brief" class="map-brief glass" aria-label="PR brief" hidden></section>
         <!-- The pre-flight (#394): an overlay over the map in the glass, a region (it is not modal, spec #1035), the first layer Esc closes; `map-pre-flight.ts` fills it. -->

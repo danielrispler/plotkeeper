@@ -6,7 +6,7 @@
 // Merge into… and Split by subfolders; a zone (spec #855) is an open frame round its parts' plates, and its header's press opens Back to one
 // part. Each edit goes to the server, which computes the lines again (`map_scan_edit`); its answer redraws the
 // plates and lines and patches the panel in place, so the panel keeps its scroll and its focus. Only choices are saved. The skeleton is the
-// value `map.ts` holds, the plates are placed afresh on each draw, and the camera only fits them in the canvas. `map-model.ts` holds its words.
+// value `map.ts` holds, the plates are placed afresh on each draw, and large maps scroll at reading size. `map-model.ts` holds its words.
 
 import { paintScanWeek, readWeek, scanWeekLine } from "./map-week.js";
 import { availability, closeButton, hint, isUnavailable, messageOf, patch, pressable, svg, text } from "./dom.js";
@@ -15,7 +15,7 @@ import { fitCamera } from "./map-camera.js";
 import { counted, draftTime, frameSize, ignoredFolders, languagesLine, type MapDoc, openAt, own, parseMap, placement, type Point, type Size, plateSize, rimPoint, rolledLines, scanPrompt, zoneGrid, zoneOf } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import { buildUsage } from "./run-cost.js";
-import type { Figure, MapScan, MapState, Placement, ScanEdit } from "./types.js";
+import type { Camera, Figure, MapScan, MapState, Placement, ScanEdit } from "./types.js";
 
 type Doc = Extract<MapDoc, { ok: true }>;
 type Part = Doc["parts"][number];
@@ -56,7 +56,7 @@ export function restorePlacements(rows: PlacedRow[], saved: Record<string, strin
     const label = folder || "Root files";
     if (!row) dropped ??= `${label} no longer needs a placement`;
     else if (choice === "off" || (row.copy ? choice === "keep" : choice === "new" || targets.includes(choice))) row.choice = choice;
-    else dropped ??= `${choice} is no longer available for ${label}`;
+    else dropped ??= `the previous choice for ${label} is no longer available`;
   }
   return dropped;
 }
@@ -212,7 +212,14 @@ function layout(doc: Doc) {
   const zones = doc.zones.map((zone) => ({ zone, parts: doc.parts.filter((part) => of[part.id] === zone.id) })).filter((each) => each.parts.length);
   const grids = zones.map(({ zone, parts }) => ({ id: zone.id, parts: parts.map((part) => part.id), inside: zoneGrid(parts.map((part) => part.id)) }));
   const inside = Object.fromEntries(grids.map((grid) => [grid.id, grid.inside]));
-  const { at } = placement(doc.parts, doc.links, {}, [], grids);
+  // Use the compact grid when links join immediate neighbours. Otherwise keep
+  // the link-aware placement so a line doesn't run through another plate.
+  const compact = zoneGrid(doc.parts.map((part) => part.id));
+  const adjacent = doc.links.every(({ from, to }) => {
+    const a = own(compact, from), b = own(compact, to);
+    return a && b && Math.abs(a.x - b.x) < 2 * plateSize.w && Math.abs(a.y - b.y) < 2 * plateSize.h;
+  });
+  const at = !zones.length && adjacent ? compact : placement(doc.parts, doc.links, {}, [], grids).at;
   openAt(at, grids.map((grid) => grid.id), inside);
   const size = (id: string) => {
     const grid = own(inside, id);
@@ -221,9 +228,20 @@ function layout(doc: Doc) {
   return { at, size, zones, of };
 }
 
+const scanPositions = new WeakMap<HTMLElement, Record<string, Point>>();
+
+// Carry the world origin in page coordinates across the change of panel and the live head.
+export function scanCamera(body: HTMLElement) {
+  const world = body.querySelector<HTMLElement>(".map-scan-canvas .map-world");
+  const positions = world && scanPositions.get(world);
+  if (!positions || !world.dataset.scale) return null;
+  const { x, y } = world.getBoundingClientRect();
+  return { x, y, scale: Number(world.dataset.scale), positions };
+}
+
 // Fits `world`'s `boxes` to `canvas` in the task that drew it, once the caller has put it in the page, before any frame or press, and
 // again whenever the canvas changes size, closing `menu`; a resize observer's call for the size it was fitted to does nothing.
-function fitOnDraw(canvas: HTMLElement, world: HTMLElement, boxes: (Point & Size)[], menu: HTMLElement | null) {
+function fitOnDraw(canvas: HTMLElement, world: HTMLElement, boxes: (Point & Size)[], menu: HTMLElement | null, previous: Camera | null) {
   let fitted = "";
   const fit = () => {
     const now = `${canvas.clientWidth}x${canvas.clientHeight}`;
@@ -235,9 +253,23 @@ function fitOnDraw(canvas: HTMLElement, world: HTMLElement, boxes: (Point & Size
       x0: Math.min(...boxes.map((b) => b.x - b.w / 2)), y0: Math.min(...boxes.map((b) => b.y - b.h / 2)),
       x1: Math.max(...boxes.map((b) => b.x + b.w / 2)), y1: Math.max(...boxes.map((b) => b.y + b.h / 2)),
     };
-    const { scale, x, y } = fitCamera(box, { w: canvas.clientWidth, h: canvas.clientHeight }, gutter);
+    // Leave a large map at reading size. Put even negative world coordinates within
+    // native scroll reach, then scroll to the same point the scan was showing.
+    const w = Math.max(canvas.clientWidth, box.x1 - box.x0 + 2 * gutter);
+    const h = Math.max(canvas.clientHeight, box.y1 - box.y0 + 2 * gutter);
+    const fittedCamera = fitCamera(box, { w, h }, gutter);
+    const scale = previous?.scale ?? fittedCamera.scale;
+    const area = canvas.getBoundingClientRect();
+    const left = previous ? previous.x - area.left : fittedCamera.x;
+    const top = previous ? previous.y - area.top : fittedCamera.y;
+    const x = Math.max(left, gutter - box.x0 * scale);
+    const y = Math.max(top, gutter - box.y0 * scale);
+    world.dataset.scale = String(scale);
     world.style.transformOrigin = "0 0";
     world.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+    canvas.scrollLeft = x - left;
+    canvas.scrollTop = y - top;
+    previous = null;
   };
   const resized = new ResizeObserver(() => (canvas.isConnected ? fit() : resized.disconnect()));
   resized.observe(canvas);
@@ -256,11 +288,12 @@ function fitOnDraw(canvas: HTMLElement, world: HTMLElement, boxes: (Point & Size
  * `.zone-frame` this sizes and places, its `data-id` and its `data-key` (`frame <zone id>`) the zone's, so a patch keeps it by zone; it
  * comes before its zone's plates, in its first part's place.
  */
-export function plateCanvas(doc: Doc, plateOf: (part: Part) => HTMLElement, frameOf: (zone: Zone, parts: Part[]) => HTMLElement, menu: HTMLElement | null = null): HTMLElement {
+export function plateCanvas(doc: Doc, plateOf: (part: Part) => HTMLElement, frameOf: (zone: Zone, parts: Part[]) => HTMLElement, menu: HTMLElement | null = null, previous: Camera | null = null): HTMLElement {
   const canvas = text("div", "", "map-scan-canvas");
   const world = text("div", "", "map-world");
   const links = svg("svg", { class: "map-links", "aria-hidden": "true" });
   const { at, size, zones, of } = layout(doc);
+  scanPositions.set(world, at);
   const placed = (node: HTMLElement, id: string) => {
     const spot = at[id];
     if (spot) Object.assign(node.style, { left: `${spot.x}px`, top: `${spot.y}px` });
@@ -296,7 +329,7 @@ export function plateCanvas(doc: Doc, plateOf: (part: Part) => HTMLElement, fram
     const spot = at[id];
     return spot ? [{ ...spot, ...size(id) }] : [];
   });
-  fitOnDraw(canvas, world, boxes, menu);
+  fitOnDraw(canvas, world, boxes, menu, previous);
   return canvas;
 }
 
@@ -344,7 +377,11 @@ export function draftBlock(expectedMs: number | null | undefined, why: string | 
   if (why === null) {
     const usage = text("p", line, "run-cost map-scan-time");
     usage.dataset.key = "scan usage";
-    if (warning) usage.append(text("span", ` ${warning}`, "map-scan-share"));
+    if (warning) {
+      const shareLine = text("span", "", "map-scan-share");
+      for (const phrase of warning.split(/(?<=,) /)) shareLine.append(" ", text("span", phrase));
+      usage.append(shareLine);
+    }
     if (share) {
       usage.tabIndex = 0;
       hint(usage, share);
@@ -483,7 +520,7 @@ function goneSection(scan: MapScan, acts: ScanActs): HTMLElement | null {
 function adjustBody(doc: Doc, scan: MapScan, acts: ScanActs): Node[] {
   const nodes: Node[] = [text("p", acts.placed.length ? "Optional. Everything already has a place." : "Optional. The draft works without this.", "map-scan-sub")];
   if (acts.note) {
-    const note = text("p", `That change did not apply: ${acts.note}. Try it again, or draft the map as it is.`, "map-scan-why");
+    const note = text("p", `That change did not apply because ${acts.note}. Try again or build your map as it is.`, "map-scan-why");
     note.dataset.key = "scan failed";
     note.setAttribute("role", "status");
     nodes.push(note);

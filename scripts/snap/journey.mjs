@@ -279,11 +279,13 @@ function geometry() {
     const { x, y, width, height } = node.getBoundingClientRect();
     return { x, y, width, height };
   };
+  const caption = document.querySelector("#map-body .plate-caption");
   const regions = [
     ".map-scan-canvas", ".map-drafting-panel", ".map-drafting-panel .pr-head",
     ".map-drafting-panel .week-line", ".map-drafting-meter", ".map-drafting-list", ".map-head",
   ];
   return {
+    captionSize: Number.parseFloat(getComputedStyle(caption).fontSize) * rect(caption).width / caption.offsetWidth,
     plates: Object.fromEntries([...document.querySelectorAll("#map-body .plate[data-id]")].map((node) => [node.dataset.id, rect(node)])),
     regions: Object.fromEntries(regions.flatMap((selector) => {
       const node = document.querySelector(selector);
@@ -357,8 +359,13 @@ function compareUnchangedMap(before, after, arrived) {
 }
 
 async function startBuild() {
+  await visibleText(".map-scan .week-line", "Your project changed in 12 areas this week");
+  const scan = await page(geometry);
   await click(".map-scan button", "Build my map");
   await visibleText(".map-drafting-time", "Reading your code");
+  const build = await page(geometry);
+  checkVisual(() => boxesStay(scan.plates, build.plates, "Scan to build"));
+  checkVisual(() => assert(build.captionSize >= 12, `Plate captions shrank to ${build.captionSize.toFixed(1)} px`));
   return await until("all fixture writer groups holding at the fake CLI", () => {
     const writers = requests().filter(({ role }) => role === "writer");
     return writers.reduce((sum, { ids }) => sum + ids.length, 0) === fixture.length && writers;
@@ -406,6 +413,14 @@ async function scanAndOpenWriter() {
   assert.equal(scan.line, "Your project changed in 12 areas this week");
   assert.deepEqual(scan.ids.sort(), fixture.toSorted());
   await shot("01-scan");
+  const cut = await page(() => {
+    const area = document.querySelector(".map-scan-canvas").getBoundingClientRect();
+    return [...document.querySelectorAll(".map-scan .plate")].filter((node) => {
+      const box = node.getBoundingClientRect();
+      return box.left < area.left || box.right > area.right || box.top < area.top || box.bottom > area.bottom;
+    }).map((node) => node.dataset.id);
+  });
+  checkVisual(() => assert.deepEqual(cut, [], "The 12-part scan has room for every plate at reading size"));
 
   step = "02-build";
   const writers = await startBuild();
@@ -455,6 +470,10 @@ async function editAndStop({ other, waiting, firstDraw }) {
   await click('.map-drafting-part[data-id="amber"] details[open] button', "Done");
   await visibleText('.map-drafting-part[data-id="amber"] .map-drafting-purpose', edited);
 
+  await reloadAndStop(waiting);
+}
+
+async function reloadAndStop(waiting) {
   step = "05-reload";
   await reload();
   await visibleText(`${plate("amber")} .plate-caption`, caption("amber"));
@@ -462,6 +481,9 @@ async function editAndStop({ other, waiting, firstDraw }) {
   await click(`${plate("amber")} .plate-open`);
   await visibleText('.map-drafting-part[data-id="amber"] .map-drafting-purpose', edited);
   await shot("05-reload");
+  const reloadFrame = await page(geometry);
+  checkVisual(() => assert(reloadFrame.plates.amber.x >= reloadFrame.regions[".map-scan-canvas"].x,
+    "The reloaded build cut off the first part’s name"));
 
   step = "06-stop";
   await click(".map-drafting-actions button", "Stop");
@@ -470,7 +492,12 @@ async function editAndStop({ other, waiting, firstDraw }) {
   assert.equal(stopped.parts.find(({ id }) => id === waiting).purpose, "Not yet described.");
   await visibleText(".map-drifted-chip", "not written yet");
   await visibleText(".map-drifted-chip", "Finish writing");
+  await visibleText("#map-week", "1 by commits your agents co-wrote");
+  const stoppedFrame = await page(geometry);
+  checkVisual(() => boxesStay(reloadFrame.plates, stoppedFrame.plates, "Reload to Stop"));
+  const stoppedRing = await page(() => !!document.querySelector(".map-canvas:focus-visible"));
   await shot("06-stop");
+  checkVisual(() => assert(!stoppedRing, "Stop left a focus ring around the map"));
   await click(".map-drifted-chip");
   await visibleText(".map-update-title", "Update map");
   await visibleText(".map-update-parts", "· new ·");
@@ -532,7 +559,10 @@ async function recover(saved) {
   try {
     await finishBuild(third, true);
     await visibleText(".map-drafting-save", "Could not save your map");
-    await visibleText(".map-drafting-save", "Permission denied");
+    const reason = await page(() => document.querySelector(".map-drafting-save .map-scan-why").textContent);
+    assert.match(reason, /permission denied/i);
+    assert.match(reason, /check .*permissions/i);
+    assert.doesNotMatch(reason, /os error|\.system-map\.json\.|at path/i);
     assert(!existsSync(path), "The checkout file appeared despite the save failure");
     assert.equal(await page(() => !!document.querySelector("#map-body .map-canvas")), false, "The failed save appeared live");
     await shot("13-save-failed");
@@ -542,6 +572,7 @@ async function recover(saved) {
   step = "14-retry-saved";
   await click(".map-drafting-save button", "Retry");
   assert.equal(await personal(), saved, "Retry did not save all the written parts");
+  await visibleText("#map-week", "1 by commits your agents co-wrote");
   await shot("14-retry-saved");
 }
 

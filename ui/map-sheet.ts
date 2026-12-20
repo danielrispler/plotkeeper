@@ -799,7 +799,7 @@ function weekHead(view: MapView, week: MapWeek) {
   if (line.hidden) return;
   const summary = sessions ? `Your agents changed ${counted(sessions, "part", "parts")} this week`
     : areas ? `${counted(areas, "area", "areas")} changed this week${coWritten ? `, ${coWritten} by commits your agents co-wrote` : ""}`
-    : "No areas changed this week";
+    : "";
   const part = view.doc.parts.find(({ id }) => id === start?.part);
   const nodes: Node[] = [document.createTextNode(summary)];
   if (start && part) {
@@ -807,7 +807,8 @@ function weekHead(view: MapView, week: MapWeek) {
     const depends = counted(start.dependents, "part depends", "parts depend");
     const label = `Start with ${part.name}: ${why}${depends} on it`;
     const button = pressable(text("button", label, "link"), null, () => showPart(part));
-    nodes.push(document.createTextNode(". "), keyed(hint(button, `Open ${part.name}’s sheet`), part.id));
+    if (summary) nodes.push(document.createTextNode(". "));
+    nodes.push(keyed(hint(button, `Open ${part.name}’s sheet`), part.id));
   }
   patch(line, nodes);
 }

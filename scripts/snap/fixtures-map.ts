@@ -1585,7 +1585,8 @@ export const mapScanReloadChanged = (): Fixture => ({
     const screen = document.querySelector("#map .map-scan");
     const pick = screen.querySelector("[data-key='scan placed tests/'] select");
     if (pick.value !== "new") return log("snap:fail stale placement did not revert to the fresh scan");
-    if (!screen.querySelector("[data-key='scan failed']")?.textContent.includes("gone")) return log("snap:fail no reason for the dropped choice");
+    const reason = screen.querySelector("[data-key='scan failed']")?.textContent;
+    if (!reason?.includes("tests/") || /gone|draft/i.test(reason)) return log("snap:fail dropped choice says " + reason);
     const kept = JSON.parse(sessionStorage.choices ?? "null");
     if (kept?.placed["tests/"] || kept?.placed["reference-copy/"] !== "keep" || kept.own.length !== 1 || kept.own[0].kind !== "merge" || screen.querySelector(".plate[data-id=app]")) return log("snap:fail wrong choices after replay: " + JSON.stringify(kept));
     screen.querySelector("[data-key='scan placed line'] button").click();
@@ -1996,6 +1997,15 @@ const draftHarness = `
     };
     const tierOf = (id) => (openCard(id), card(id)?.querySelector('[aria-pressed="true"][data-tier]')?.dataset.tier);
     const plate = (id) => document.querySelector('#map .map-drafting .plate[data-id="' + id + '"]');
+    const checkReady = () => {
+      const boxes = [...document.querySelectorAll(".map-drafting .plate")].map(node => [node.dataset.id, node.getBoundingClientRect()]);
+      return () => {
+        for (const [id, before] of boxes) {
+          const after = document.querySelector('.map-canvas .plate[data-id="' + id + '"]')?.getBoundingClientRect();
+          if (!after || ["x", "y", "width", "height"].some(key => Math.abs(before[key] - after[key]) > 1)) log("snap:fail " + id + " moved at Ready");
+        }
+      };
+    };
     const button = (root, words) => [...(root?.querySelectorAll("button") ?? [])].find((b) => b.textContent === words);
     const land = async (draft) => {
       answer("map_draft", draft);
@@ -2077,8 +2087,10 @@ export const mapDraftSteps = (): Fixture =>
     card("app").querySelector('[data-tier="core"]').click();
     await wait(300);
     if (JSON.stringify(sentOf("map_draft_edit")[1]) !== JSON.stringify({ project: "/w/plotkeeper", part: "app", tier: "core" })) log("snap:fail the tier's edit sent " + JSON.stringify(sentOf("map_draft_edit")[1]));
+    const ready = checkReady();
     answer("map_state", ${JSON.stringify({ ...savedCheckout, not_verified: { cli: flagged.cli.why } })});
     await land(${JSON.stringify({ ...reviewDraft, save: savedBuild.save })});
+    ready();
     if (body.querySelector(".map-drafting") || !body.querySelector(".plate[data-id=cli]")?.textContent.includes("Not verified")) log("snap:fail a flag at Ready did not go live");
     if (!document.getElementById("map-drifted").hidden) log("snap:fail a fresh map looks drifted");
     body.querySelector(".plate[data-id=cli] .plate-open")?.click();
@@ -2450,7 +2462,7 @@ export const mapWeekScan = (building: boolean): Fixture =>
 export const mapWeekLive = (mode: "sessions" | "git" | "quiet"): Fixture => {
   const quiet = mode === "quiet";
   const summary = mode === "sessions" ? "Your agents changed 3 parts this week"
-    : quiet ? "No areas changed this week" : "2 areas changed this week, 1 by commits your agents co-wrote";
+    : quiet ? "Start with Store" : "2 areas changed this week, 1 by commits your agents co-wrote";
   return mapOpened(`
     const head = document.querySelector(".map-head .week-line");
     const start = head?.querySelector("button");
@@ -2466,15 +2478,19 @@ export const mapWeekLive = (mode: "sessions" | "git" | "quiet"): Fixture => {
   });
 };
 
-export const mapPersonal = (): Fixture =>
-  mapOpened(`
+export const mapPersonal = (zoned = false): Fixture => {
+  const build = zoned ? zonedDraftOf([...zonedParts, "src-lib"], { groups: zoneGroups("done", "checking") })
+    : { ...checkedBuild, ready: false, groups: [group(["app", "cli", "lib"], "checking")], loose: ["new.ts"] };
+  return mapOpened(`
     ${draftHarness}
     const body = document.getElementById("map-body");
     if (!body.querySelector(".map-drafting")) return log("snap:fail the build did not show first");
     if (body.querySelector(".map-drafting-finish, .map-setup, .map-drafting-loose") || document.getElementById("map-finish") ||
         body.textContent.includes("Not in any part")) return log("snap:fail old Finish controls are visible");
-    answer("map_state", ${JSON.stringify(savedCheckout)});
-    await land(${JSON.stringify(savedBuild)});
+    const ready = checkReady();
+    answer("map_state", ${JSON.stringify({ ...savedCheckout, source: build.map })});
+    await land(${JSON.stringify({ ...savedBuild, map: build.map })});
+    ready();
     if (body.querySelector(".map-drafting") || !body.querySelector(".plate[data-id=app]")) return log("snap:fail Ready did not draw the live map");
     if (document.getElementById("map-ref").textContent !== "Kept on this machine" || !document.getElementById("map-commit").hidden) return log("snap:fail the Personal head is missing");
     if (!hintText(document.getElementById("map-ref"))?.includes("out of Git's view")) return log("snap:fail the Personal hint is missing");
@@ -2483,9 +2499,10 @@ export const mapPersonal = (): Fixture =>
     if (document.getElementById("map-ref").textContent !== "Kept on this machine" || !document.getElementById("map-commit").hidden) return log("snap:fail the Personal head needs the saved draft reply");
     log("personal map ok");`, {
     map_state: mapState({ status: "none", source: null, from: null }),
-    map_draft: { ...checkedBuild, ready: false, groups: [group(["app", "cli", "lib"], "checking")], loose: ["new.ts"] },
+    map_draft: build,
     snapDone: "personal map ok",
   });
+};
 
 // Stop after one group saves the map. The head offers the ordinary Update map estimate without starting a run.
 export const mapStopped = (): Fixture => {
@@ -2509,8 +2526,10 @@ export const mapStopped = (): Fixture => {
     answer("map_draft_stop", ${JSON.stringify(stopped)});
     answer("map_draft", ${JSON.stringify(stopped)});
     answer("map_state", ${JSON.stringify(mapState({ from: "checkout", source: stopped.map, personal: true }))});
+    const ready = checkReady();
     stop.click();
     await wait(400);
+    ready();
     const order = sent.map(([command]) => command).filter((c) => c === "map_draft_edit" || c === "map_draft_stop");
     if (order.join() !== "map_draft_edit,map_draft_stop") return log("snap:fail Stop overtook the edit: " + order);
     const chip = document.querySelector("#map-drifted button");
@@ -2544,13 +2563,13 @@ export const mapDraftSaveFailed = (): Fixture =>
     answer("map_draft", ${JSON.stringify(savedBuild)});
     answer("map_state", ${JSON.stringify(savedCheckout)});
     retry.focus();
-    retry.click();
+    await __snapKey("Enter");
     await wait(400);
     if (sentOf("map_draft_retry_save").length !== 1 || body.querySelector(".map-drafting")) return log("snap:fail Retry did not redraw the saved map");
-    if (!document.activeElement?.matches(".map-canvas")) return log("snap:fail Retry lost keyboard focus when the map went live");
+    if (!document.activeElement?.matches(".map-canvas:focus-visible")) return log("snap:fail Retry lost keyboard focus when the map went live");
     await land(${JSON.stringify(saveFailure)});
     if (!body.querySelector(".map-drafting")) return log("snap:fail checkout bytes from a failed save show as a live map");
-    log("save failure ok");`, { map_state: savedCheckout, map_draft: saveFailure, snapDone: "save failure ok" });
+    log("save failure ok");`, { map_state: savedCheckout, map_draft: saveFailure, realKeys: true, snapDone: "save failure ok" });
 
 // The map head’s actions and Start over’s confirmation.
 export const mapMenu = (): Fixture =>

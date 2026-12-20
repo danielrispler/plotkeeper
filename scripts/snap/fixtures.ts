@@ -407,6 +407,7 @@ export const fixtures = {
   mapScan,
   mapScanBecomesUnreadable,
   mapPersonal,
+  mapPersonalZone: () => mapPersonal(true),
   mapStopped,
   mapDraftSaveFailed,
   mapScanNarrow: mapScan,

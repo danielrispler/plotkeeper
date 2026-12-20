@@ -60,8 +60,8 @@ export function scanWeekLine() {
 export function paintScanWeek(body: HTMLElement, week: MapWeek) {
   const line = body.querySelector<HTMLElement>(".week-line");
   if (!line) return;
-  line.textContent = `Your project changed in ${counted(week.areas_changed, "area", "areas")} this week`;
-  line.hidden = false;
+  line.hidden = week.areas_changed === 0;
+  line.textContent = line.hidden ? "" : `Your project changed in ${counted(week.areas_changed, "area", "areas")} this week`;
   for (const plate of body.querySelectorAll<HTMLElement>(".plate[data-id]")) {
     plate.classList.toggle("foot-faint", !!own(week.parts, plate.dataset.id ?? "")?.lines);
   }

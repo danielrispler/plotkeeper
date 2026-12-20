@@ -55,6 +55,18 @@ test("the card's line and the edits follow each choice: a part chosen, a copy ke
   assert.equal(placedLine([]), null);
 });
 
+test("the scan and build show the week line only while areas have changed", async () => {
+  const { paintScanWeek, scanWeekLine } = await import("../../dist/map-week.js");
+  const body = document.createElement("div");
+  const line = scanWeekLine();
+  body.append(line);
+  for (const [areas, words] of [[2, "Your project changed in 2 areas this week"], [0, ""], [1, "Your project changed in 1 area this week"]]) {
+    paintScanWeek(body, { areas_changed: Number(areas), parts: {}, session_parts_changed: 0, commits_co_written: 0, start: null });
+    assert.equal(line.hidden, !words);
+    assert.equal(line.textContent, words);
+  }
+});
+
 // A stand-in for the server's scan-edit command (`map_scan.rs`), enough of each edit for the replay: it keeps the parts' paths and the
 // ignored, and refuses an edit that names a part that is not there, as the server does.
 function server() {

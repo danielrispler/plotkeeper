@@ -3103,16 +3103,28 @@ fn write_checkout(
     let written = || Accepted::Written {
         path: shown.clone(),
     };
+    let write_failed = |error: io::Error| {
+        log::warn!("writing {}: {error}", path.display());
+        match error.kind() {
+            io::ErrorKind::PermissionDenied => {
+                "Permission denied. Check this folder’s write permissions, then try again."
+            }
+            io::ErrorKind::ReadOnlyFilesystem => "This folder is read-only. Make it writable, then try again.",
+            io::ErrorKind::StorageFull => "The disk is full. Free up some space, then try again.",
+            _ => "Could not write system-map.json. Check the folder permissions and available disk space, then try again.",
+        }
+        .to_owned()
+    };
     let temp = || {
         let folder = path.parent().ok_or("The checkout has no folder")?;
         let mut temp = tempfile::Builder::new()
             .prefix(".system-map.json.")
             .tempfile_in(folder)
-            .map_err(|e| format!("system-map.json could not be written: {e}"))?;
+            .map_err(write_failed)?;
         checkout
             .write(temp.as_file_mut(), text.as_bytes())
             .and_then(|()| checkout.sync(temp.as_file()))
-            .map_err(|e| format!("system-map.json could not be written: {e}"))?;
+            .map_err(write_failed)?;
         Ok::<_, String>(temp)
     };
     let found = match fs::symlink_metadata(path) {
@@ -3126,7 +3138,7 @@ fn write_checkout(
                         "A system-map.json came into the checkout meanwhile: accept again"
                             .to_string()
                     }
-                    _ => format!("system-map.json could not be written: {}", e.error),
+                    _ => write_failed(e.error),
                 })?;
             return Ok(written());
         }

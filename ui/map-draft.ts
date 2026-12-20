@@ -14,7 +14,7 @@ import { paintScanWeek, readWeek, scanWeekLine, weekList } from "./map-week.js";
 import { availability, confirmed, hint, isUnavailable, patch, pressable, text } from "./dom.js";
 import { type Bar, type Phase, progressRun, stepsRun } from "./map-progress.js";
 import { draftProgress, type DraftStage, type MapDoc, own, parseMap, partStage, type Tier, type Zone, zoneOf } from "./map-model.js";
-import { plateCanvas } from "./map-scan.js";
+import { plateCanvas, scanCamera } from "./map-scan.js";
 import { estimateLine, spentLine } from "./run-cost.js";
 import type { MapDraft, MapState, MapWeek } from "./types.js";
 
@@ -547,14 +547,15 @@ export function drawDraft(body: HTMLElement, state: MapState, draft: MapDraft, a
   // What places the plates and frames: the parts and the zone each is in.
   const of = zoneOf(doc);
   const parts = doc.parts.map((part) => (of[part.id] ? `${part.id}@${of[part.id]}` : part.id)).join(" ");
-  const canvas = plateCanvas(doc, (part) => plateOf(part, draft), (zone) => frameHead(zone, draft));
+  const drawn = body.firstElementChild;
+  const previous = drawn?.classList.contains("scan-card") ? scanCamera(body) : null;
+  const canvas = plateCanvas(doc, (part) => plateOf(part, draft), (zone) => frameHead(zone, draft), null, previous);
   canvas.dataset.parts = parts;
   const week = readWeek(state, draft.map, () => {
     if (body.firstElementChild?.getAttribute("data-key") === key) redraw();
   });
   last = { body, state, draft, acts, files, week };
   const panel = panelOf(draft, doc, acts, state.project, performance.now(), files);
-  const drawn = body.firstElementChild;
   if (drawn instanceof HTMLElement && drawn.classList.contains("map-drafting") && drawn.dataset.key === key && body.childElementCount === 1) {
     const kept = drawn.querySelector<HTMLElement>(".map-scan-canvas");
     const [world, next] = [kept?.querySelector(".map-world"), canvas.querySelector(".map-world")];
