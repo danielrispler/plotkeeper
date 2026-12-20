@@ -2553,6 +2553,11 @@ export const mapStopped = (): Fixture => {
     answer("map_draft_stop", ${JSON.stringify(stopped)});
     answer("map_draft", ${JSON.stringify(stopped)});
     answer("map_state", ${JSON.stringify(mapState({ from: "checkout", source: stopped.map, personal: true }))});
+    // The story panel closed as the map opened, so the draft is fitted to the wider canvas by now, without waiting for a frame.
+    const area = document.querySelector(".map-drafting .map-scan-canvas").getBoundingClientRect();
+    const plates = [...document.querySelectorAll(".map-drafting .plate")].map((node) => node.getBoundingClientRect());
+    const middle = (Math.min(...plates.map((box) => box.left)) + Math.max(...plates.map((box) => box.right))) / 2;
+    if (Math.abs(middle - (area.left + area.right) / 2) > 1) return log("snap:fail the draft is not fitted to its canvas: " + middle + " in " + area.left + ".." + area.right);
     const ready = checkReady();
     stop.click();
     await wait(400);

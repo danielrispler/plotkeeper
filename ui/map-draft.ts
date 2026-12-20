@@ -14,7 +14,7 @@ import { paintScanWeek, readWeek, scanWeekLine, weekList } from "./map-week.js";
 import { availability, confirmed, hint, isUnavailable, patch, pressable, text } from "./dom.js";
 import { type Bar, type Phase, progressRun, stepsRun } from "./map-progress.js";
 import { draftProgress, type DraftStage, type MapDoc, own, parseMap, partStage, type Tier, type Zone, zoneOf } from "./map-model.js";
-import { plateCanvas, scanCamera } from "./map-scan.js";
+import { plateCanvas, refitCanvas, scanCamera } from "./map-scan.js";
 import { estimateLine, spentLine } from "./run-cost.js";
 import type { MapDraft, MapState, MapWeek } from "./types.js";
 
@@ -560,8 +560,10 @@ export function drawDraft(body: HTMLElement, state: MapState, draft: MapDraft, a
     const kept = drawn.querySelector<HTMLElement>(".map-scan-canvas");
     const [world, next] = [kept?.querySelector(".map-world"), canvas.querySelector(".map-world")];
     // The same parts in the same zones are placed where they were: their plates and frames are patched, and the camera's fit stays.
-    if (kept?.dataset.parts === parts && world && next) patch(world, [...next.childNodes]);
-    else kept?.replaceWith(canvas);
+    if (kept?.dataset.parts === parts && world && next) {
+      patch(world, [...next.childNodes]);
+      refitCanvas(kept);
+    } else kept?.replaceWith(canvas);
     const side = drawn.querySelector(".map-drafting-panel");
     if (side) patch(side, [...panel.childNodes]);
   } else {

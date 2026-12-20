@@ -239,6 +239,12 @@ export function scanCamera(body: HTMLElement) {
   return { x, y, scale: Number(world.dataset.scale), positions };
 }
 
+const refits = new WeakMap<HTMLElement, () => void>();
+
+// Refits a canvas `plateCanvas` made to its size now, in this task. A resize observer waits for a frame, which snap's Chrome may draw late,
+// so a panel that closed since the last fit could otherwise leave the plates where the narrower canvas put them until after the next read.
+export const refitCanvas = (canvas: HTMLElement) => refits.get(canvas)?.();
+
 // Fits `world`'s `boxes` to `canvas` in the task that drew it, once the caller has put it in the page, before any frame or press, and
 // again whenever the canvas changes size, closing `menu`; a resize observer's call for the size it was fitted to does nothing.
 function fitOnDraw(canvas: HTMLElement, world: HTMLElement, boxes: (Point & Size)[], menu: HTMLElement | null, previous: Camera | null) {
@@ -271,6 +277,7 @@ function fitOnDraw(canvas: HTMLElement, world: HTMLElement, boxes: (Point & Size
     canvas.scrollTop = y - top;
     previous = null;
   };
+  refits.set(canvas, fit);
   const resized = new ResizeObserver(() => (canvas.isConnected ? fit() : resized.disconnect()));
   resized.observe(canvas);
   queueMicrotask(() => {
