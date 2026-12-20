@@ -22,7 +22,9 @@
 use crate::{
     ci_laws,
     records::Notice,
-    runner::{Costs, End, Ended, Kind, Limits, Request, Runner, private_tmp, shared_tmp},
+    runner::{
+        Costs, End, Ended, HOME_READ_BACK, Kind, Limits, Request, Runner, private_tmp, shared_tmp,
+    },
 };
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
@@ -1305,10 +1307,20 @@ impl Sandbox {
             ]
             .map(|each| home.join(each)),
         );
-        let settings = serde_json::json!({
+        let mut settings = serde_json::json!({
             "network": { "allowedDomains": [], "deniedDomains": [], "allowLocalBinding": true },
             "filesystem": { "denyRead": deny, "allowWrite": [clone, &tmp], "denyWrite": shared_tmp() },
         });
+        // As for a run (`runner::sandbox_settings`): on Linux a denied file is a bind a rename uncovers (#1306), so the
+        // whole home folder is denied and the clone and the toolchains are read back (#1312).
+        if cfg!(target_os = "linux") {
+            if let Some(deny) = settings["filesystem"]["denyRead"].as_array_mut() {
+                deny.insert(1, home.to_string_lossy().into());
+            }
+            let mut back = vec![clone.to_path_buf()];
+            back.extend(HOME_READ_BACK.map(|path| home.join(path)));
+            settings["filesystem"]["allowRead"] = serde_json::json!(back);
+        }
         let file = dir.join("srt.json");
         if let Err(error) = fs::write(&file, settings.to_string()) {
             return Err(LawError::Settings { file, error });

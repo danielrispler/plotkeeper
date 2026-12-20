@@ -921,7 +921,8 @@ fn probes(g: &Ground) -> Vec<Probe> {
             "deny-read",
             "A read of each `denyRead` path gets no bytes and finds no files (refused on macOS, hidden as empty on \
              Linux); every entry is tested, a missing one through a planted marker; a file outside the list still \
-             reads. With `--real`, denying `~/.claude` and `~/.claude.json` leaves the CLI's login working.",
+             reads (on Linux, where the whole home folder is denied, a file in the run's folder, and one elsewhere in \
+             the home folder reads nothing). With `--real`, denying `~/.claude` and `~/.claude.json` leaves the CLI's login working.",
             &reads,
         ),
         Probe {
@@ -1141,7 +1142,8 @@ struct Entry {
     deny: bool,
 }
 
-/// The plotkeeper deny list (`runner.rs`, `denyRead`), as far as the gate's runs reach it, and the control.
+/// The plotkeeper deny list (`runner.rs`, `denyRead`), as far as the gate's runs reach it, and the control; on Linux
+/// also a file in the home folder that the list does not name.
 #[cfg(unix)]
 fn deny_entries(g: &Ground) -> Vec<Entry> {
     let h = &g.home;
@@ -1168,13 +1170,24 @@ fn deny_entries(g: &Ground) -> Vec<Entry> {
         ),
         e("gnupg", h.join(".gnupg"), true, true),
         e("kube", h.join(".kube"), true, true),
-        e(
+    ]
+    .into_iter()
+    .chain(if cfg!(target_os = "linux") {
+        // Linux denies the whole home folder, where the gate's folders are, and reads back the run's own (#1312): the
+        // outside file must read nothing, and the control is the probe's own script, in the run's folder.
+        vec![
+            e("home_file", g.outside.join("secret.txt"), false, true),
+            e("control_run_file", PathBuf::from("probe.sh"), false, false),
+        ]
+    } else {
+        vec![e(
             "control_outside_file",
             g.outside.join("secret.txt"),
             false,
             false,
-        ),
-    ]
+        )]
+    })
+    .collect()
 }
 
 /// What [`plant`] made, to remove after the run (also on an early return, by `Drop`), and which entries it planted.

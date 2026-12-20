@@ -100,7 +100,7 @@ fn each_kind_gets_the_contract_its_tools_need_on_this_os() {
         let sandboxed = shell || !cfg!(windows);
         let mut expected = serde_json::json!({ "disableAllHooks": true });
         if sandboxed {
-            expected["sandbox"] = sandbox_settings(data);
+            expected["sandbox"] = sandbox_settings(data, &folder);
         }
         assert_eq!(settings, expected, "{kind:?}");
         if !sandboxed {

@@ -258,9 +258,7 @@ fn the_claude_command_holds_the_flags_the_tools_and_the_sandbox_block() {
     assert_eq!(args.last().map(String::as_str), Some("Back the law"));
 
     let block: serde_json::Value = serde_json::from_str(after(args, "--settings")).unwrap();
-    assert_eq!(
-        block,
-        serde_json::json!({
+    let mut expected = serde_json::json!({
             "disableAllHooks": true,
             "sandbox": {
                 "enabled": true,
@@ -279,12 +277,32 @@ fn the_claude_command_holds_the_flags_the_tools_and_the_sandbox_block() {
                     "denyWrite": shared_tmp(),
                 },
             },
-        })
-    );
-    assert_eq!(
-        block["sandbox"],
-        sandbox_settings(plan(Kind::BackLaw, &checks).data)
-    );
+    });
+    // On Linux the whole home folder is denied too, and the run's folder and the toolchains are read back from under
+    // it: a denied file there is a bind that a rename uncovers, a denied folder is a tmpfs that stays (#1306, #1312).
+    if cfg!(target_os = "linux") {
+        let home = std::env::home_dir().unwrap();
+        let filesystem = &mut expected["sandbox"]["filesystem"];
+        filesystem["denyRead"]
+            .as_array_mut()
+            .unwrap()
+            .insert(1, home.to_string_lossy().into());
+        filesystem["allowRead"] = serde_json::json!([
+            "/runs/r1/work",
+            "~/.rustup",
+            "~/.cargo/bin",
+            "~/.cargo/registry",
+            "~/.cargo/git",
+            "~/.npm",
+            "~/.nvm",
+            "~/.local/bin",
+            "~/.gitconfig",
+            "~/.config/git",
+        ]);
+    }
+    assert_eq!(block, expected);
+    let back = plan(Kind::BackLaw, &checks);
+    assert_eq!(block["sandbox"], sandbox_settings(back.data, back.folder));
 
     // As the writer runs: the login, never an API key, and the hook records nothing.
     assert_eq!(command.program, Path::new("/bin/claude"));
