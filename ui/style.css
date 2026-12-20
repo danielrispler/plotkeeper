@@ -1441,6 +1441,7 @@ body.narrow .map-scan-card { max-block-size: none; padding-inline: var(--sp-6); 
 .map-install:hover { color: var(--fg); }
 .map-legend { display: flex; justify-content: flex-end; align-items: center; gap: var(--sp-3); padding: var(--sp-4) var(--map-gutter); font-size: var(--size-xs); color: var(--faint); }
 .map-legend .law-mark { margin-inline: var(--sp-2); }
+.map-legend .legend-fog:not([hidden]) { display: contents; }
 /* Thin and thick mist keep their densities. Only the next plate to read gets the full mist and rim (#1168).
    The mask keeps mist away from the name, caption and marks, even as it drifts (#455). */
 .plate:is(.fog-thin, .fog-thick) .plate-fog {

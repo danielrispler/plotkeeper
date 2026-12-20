@@ -273,7 +273,8 @@ export function sheetCard(view: MapView, part: Part): { card: HTMLElement; extra
   const actions = text("div", "", "sheet-header-actions");
   const details = pressable(text("button", "Details", "btn quiet sheet-details"), null);
   const toggle = explainToggle(explain);
-  hint(details, "Show or hide the tier, CI, edits and where the fog came from", "start");
+  // A Personal map has no fog (#1270): nothing on its sheet speaks of it.
+  hint(details, view.state.personal ? "Show or hide the tier, CI and edits" : "Show or hide the tier, CI, edits and where the fog came from", "start");
   actions.append(details, toggle, closer);
   header.append(text("h2", sheet.name, "sheet-name"), actions);
   // CI is of now: a past commit shows none.
@@ -474,15 +475,17 @@ function ciChip(view: MapView, state: NonNullable<ReturnType<typeof sheetCi>>): 
 // The tier buttons, the selected one's meaning under them with the explanations on.
 function tierChoice(view: MapView, part: string, sheet: Sheet, explain: boolean): HTMLElement[] {
   const tiers = text("div", "", "sheet-tiers");
+  // Each tier's meaning is how it fogs, which a Personal map does not.
+  const meaning = (tier: Tier) => (view.state.personal ? SHEET.tier : SHEET.tiers[tier]);
   let selected: HTMLElement | undefined;
   for (const each of sheet.tiers) {
     const button = pressable(text("button", each.label, "btn"), each.pressed, () => setTier(view, part, each.tier).catch(failure("map_set_tier")));
     // Each tier's meaning on hover, so the ones not picked compare without a change.
-    hint(button, SHEET.tiers[each.tier]);
+    hint(button, meaning(each.tier));
     if (each.pressed) selected = button;
     tiers.append(button);
   }
-  return explainedChoice(tiers, selected, SHEET.tiers[sheet.tier], explain);
+  return explainedChoice(tiers, selected, meaning(sheet.tier), explain && !view.state.personal);
 }
 
 // The part's laws, each its mark, text and backing, "See the proof" for one a check backs and Back a law for one on trust, and accept and
@@ -604,7 +607,10 @@ function caughtUp(view: MapView, part: string, sheet: Sheet): HTMLElement {
   }
   const stale = staleWhy(view, part);
   const said = text("p", "", "catch-up-caught");
-  said.append(text("span", "Caught up", "catch-up-word"), ...(stale ? [text("span", ` · ${stale.line}`, "sheet-stale")] : []));
+  // A Personal map has no fog, so it is never "Caught up": its row keeps the staleness and the Refresher, which do not need fog.
+  const personal = view.state.personal;
+  if (personal) said.append(...(stale ? [text("span", stale.line, "sheet-stale")] : []));
+  else said.append(text("span", "Caught up", "catch-up-word"), ...(stale ? [text("span", ` · ${stale.line}`, "sheet-stale")] : []));
   const enter = pressable(text("button", "Refresher", "btn quiet sheet-refresher"), null);
   hint(enter, "The flows through this part, hop by hop");
   // It shows at once in the row's place, drawn from the map; the server records the activity behind it, and the reload, which draws
@@ -617,7 +623,7 @@ function caughtUp(view: MapView, part: string, sheet: Sheet): HTMLElement {
   });
   const row = text("div", "", "catch-up-row");
   row.append(said, enter);
-  card.append(row, ...(sheet.tier !== "core" ? [text("p", sheet.fogLine, "catch-up-line")] : []));
+  card.append(row, ...(sheet.tier !== "core" && !personal ? [text("p", sheet.fogLine, "catch-up-line")] : []));
   return card;
 }
 

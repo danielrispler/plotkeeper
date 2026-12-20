@@ -1967,6 +1967,8 @@ function draw() {
   element("map-week").hidden = true;
   drawHead(unverifiedSave ? null : loaded);
   element("map-legend").hidden = unverifiedSave || loaded?.status !== "loaded";
+  // A Personal map has no fog (#1270), so its legend has no fog to explain.
+  element("map-legend").querySelector(".legend-fog")?.toggleAttribute("hidden", !!loaded?.personal);
   const past = loaded?.status === "loaded" ? scrub : null;
   // A Map diff draws its own copy of today's map, with the PR's added and removed items in it; a past commit draws without it.
   const shown = loaded?.status === "loaded" && !past && diff?.source ? diff : null;
@@ -2085,10 +2087,9 @@ export function startMap(given: MapDeps) {
     lawMark({ id: "", on: "", backing: "check", text: "a test stands behind it" }, "legend-check"), " law, backed by a check ",
     lawMark({ id: "", on: "", backing: "trust", text: "nothing checks it" }, "legend-trust"), " law, on trust",
   );
-  element("map-legend").append(
-    " ", text("span", "", "law-broken"), " a test that backs a law failed on main ",
-    text("span", "", "mist-swatch thin"), " fog, files changed ", text("span", "", "mist-swatch thick"), " fog, laws, links or flows changed",
-  );
+  const fog = text("span", "", "legend-fog");
+  fog.append(text("span", "", "mist-swatch thin"), " fog, files changed ", text("span", "", "mist-swatch thick"), " fog, laws, links or flows changed");
+  element("map-legend").append(" ", text("span", "", "law-broken"), " a test that backs a law failed on main ", fog);
   // Never on a timer: the focus and a merge.
   window.addEventListener("focus", () => {
     if (mapShown() && project !== null && !projectGone(project)) {

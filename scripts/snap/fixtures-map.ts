@@ -2497,9 +2497,28 @@ export const mapPersonal = (zoned = false): Fixture => {
     if (!document.getElementById("map-law-draft").hidden) return log("snap:fail a Law draft followed the save");
     await land(null);
     if (document.getElementById("map-ref").textContent !== "Kept on this machine" || !document.getElementById("map-commit").hidden) return log("snap:fail the Personal head needs the saved draft reply");
+    // A Personal map has no fog (#1270): the legend, a part's sheet and a zone's say nothing of it, until the map is tracked with Git.
+    const legend = document.getElementById("map-legend");
+    const sheetWords = async () => {
+      const sheet = document.getElementById("map-sheet");
+      document.querySelector(${zoned ? `"#map .plate.zone[data-id=src-lib] .plate-open, #map .zone-frame[data-id=src-lib] .zone-head .plate-open"` : `"#map .plate[data-id=app] .plate-open"`}).click();
+      await wait(300);
+      const card = sheet.querySelector(".sheet");
+      const hints = [...card.querySelectorAll(".sheet-tiers .btn, .sheet-details, .sheet-fold summary")].map(hintText);
+      return [card.textContent, ...hints].join(" ");
+    };
+    if (legend.hidden || /fog/.test(legend.innerText)) return log("snap:fail the Personal legend explains fog");
+    const personal = await sheetWords();
+    if (/caught up|fog|looked/i.test(personal)) return log("snap:fail a Personal sheet speaks of fog: " + personal);
+    answer("map_state", ${JSON.stringify({ ...savedCheckout, source: build.map, personal: false })});
+    await land(null);
+    if (!/fog, files changed/.test(legend.innerText)) return log("snap:fail the legend's fog did not come back once tracked");
+    const tracked = await sheetWords();
+    if (!/caught up/i.test(tracked)) return log("snap:fail the sheet's fog did not come back once tracked: " + tracked);
     log("personal map ok");`, {
     map_state: mapState({ status: "none", source: null, from: null }),
     map_draft: build,
+    budget: 12000,
     snapDone: "personal map ok",
   });
 };
