@@ -574,6 +574,13 @@ impl MapDrafts {
         self.config.store.join(format!("{}.json", file_name(main)))
     }
 
+    pub(crate) fn unfinished(&self, project: &str, id: &str) -> bool {
+        self.file(project).exists()
+            && self
+                .read(project)
+                .is_some_and(|draft| draft.batch.as_deref() == Some(id))
+    }
+
     /// The file of `main`'s Update map run, beside its Map draft's: kept apart, so a build from before Update map, which reads any
     /// `<project>.json` as a First map draft whatever its `version`, never takes the run for one and settles its still-true verdicts as
     /// a reviewer's flags. That build passes over this file.
@@ -900,10 +907,7 @@ impl MapDrafts {
                     if project == main {
                         draft.batch.as_deref() == Some(id)
                     } else {
-                        self.file(project).exists()
-                            && self
-                                .read(project)
-                                .is_some_and(|other| other.batch.as_deref() == Some(id))
+                        self.unfinished(project, id)
                     }
                 })
             }),

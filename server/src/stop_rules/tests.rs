@@ -8,6 +8,7 @@ fn event(day: &str, kind: Kind, project: Option<&str>) -> Event {
         kind,
         project: project.map(String::from),
         pr: None,
+        ms: None,
         module: None,
     }
 }
@@ -80,13 +81,18 @@ fn a_missing_older_or_newer_log_is_tolerated() {
             "{\"at\":1,\"day\":\"2026-11-01\",\"kind\":\"session\"}\n",
             "{\"at\":2,\"day\":\"2026-11-01\",\"kind\":\"pr-brief\",\"project\":\"/p\",\"extra\":1}\n",
             "{\"at\":3,\"day\":\"2026-11-01\",\"kind\":\"scrub\",\"project\":\"/p\",\"later\":true}\n",
+            "{\"at\":4,\"day\":\"2026-11-01\",\"kind\":\"map-first-words\",\"project\":\"/p\",\"ms\":14231}\n",
             "{\"at\":4,\"day\":\"2026-1",
             "\n\n",
         ),
     )
     .unwrap();
     let events = read(&file);
-    assert_eq!(events.len(), 3);
+    assert_eq!(events.len(), 4);
+    let lines = serde_json::to_value(&events).unwrap();
+    assert!(lines[0].get("ms").is_none());
+    assert_eq!(lines[3]["kind"], "map-first-words");
+    assert_eq!(lines[3]["ms"], 14231);
     assert_eq!(events[1].kind, Kind::Other);
     let found = facts(&events, "/p", 0);
     assert_eq!(

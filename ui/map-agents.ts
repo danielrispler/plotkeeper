@@ -6,6 +6,7 @@
 
 import { element, failure, glyphOnly, hint, invoke, keyed, newest, patch, pressable, text, unseenWords } from "./dom.js";
 import { currentMap, onCamera, onDraw, onWeek, registerLayer, revealParts, showsNow, syncSide } from "./map.js";
+import { introduce } from "./introduce.js";
 import { logStop } from "./stop-rules.js";
 import { logo, logoKey } from "./logos.js";
 import { samePath } from "./paths.js";
@@ -296,7 +297,11 @@ export function lightTurn(turn: LitTurn | null, on = true) {
 
 function paintTurn(view: View) {
   const parts = litTurn ? turnLit(litTurn) : [];
-  for (const plate of view.slots.canvas.querySelectorAll<HTMLElement>(".plate[data-id]")) plate.classList.toggle("turn-lit", standsFor(view, plate.dataset.id ?? "").some((part) => parts.includes(part)));
+  for (const plate of view.slots.canvas.querySelectorAll<HTMLElement>(".plate[data-id]")) {
+    const lit = standsFor(view, plate.dataset.id ?? "").some((part) => parts.includes(part));
+    plate.classList.toggle("turn-lit", lit);
+    if (lit) introduce("turn");
+  }
   paintMoment(view);
 }
 

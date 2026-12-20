@@ -22,7 +22,7 @@ import { holdsFocus, overlayFocus } from "./overlay-focus.js";
 import { paint as paintBadges } from "./map-agents.js";
 import { pathLink } from "./editor-link.js";
 import { watchSeen } from "./seen.js";
-import { logStop } from "./stop-rules.js";
+import { logStop, markMap } from "./stop-rules.js";
 import { expectedLine } from "./map-pre-flight.js";
 import { exploreRow } from "./micro-world.js";
 import { guardRow } from "./patch-review.js";
@@ -168,6 +168,7 @@ async function ask<T>(request: () => Promise<T>, slowly: () => void, failed: (e:
 // returns to now, with the PR's Map diff on it when it has one (#640). `opened` tells the stop rules.
 function play(view: MapView, story: Parameters<typeof setPlaying>, opened: () => void, at: { project: string; pr: number; chapter: number; since?: string }, diff: MapDiff | null = null, review: MapReview | null = null) {
   if (briefOpen()) closeBrief();
+  markMap("interact", view.project);
   setPlaying(...story);
   setReview(review);
   hearReviews();

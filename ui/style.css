@@ -984,6 +984,14 @@ h1 { margin: 0 0 var(--sp-4); }
 body[data-panel="diff"] .map-stage { --panel-w: min(var(--panel-wide), calc(100% - 2 * var(--inset))); }
 /* The plan view (#899) widens the panel to B3's width (D21), so a step reads without long scrolling and the decision bar is one row. */
 .map-stage:has(.plan-view:not([hidden])) { --panel-w: min(var(--plan-panel), calc(100% - 2 * var(--inset))); }
+.map-introduction { position: absolute; inset-block-start: var(--inset); inset-inline: var(--inset); margin: 0 auto; inline-size: fit-content;
+  max-inline-size: calc(100% - 2 * var(--inset)); box-sizing: border-box; pointer-events: none; z-index: var(--z-overlay);
+  color: var(--fg); background: var(--raised); border-radius: var(--radius); font-size: var(--size-small); text-wrap: balance; text-align: center; }
+.map-introduction:not(:empty) { padding: var(--sp-3) var(--sp-5); box-shadow: inset 0 0 0 var(--hair) var(--edge), var(--shadow); }
+@media (prefers-reduced-motion: no-preference) {
+  .map-introduction.seen { animation: introduction-fade .4s 4s forwards; }
+}
+@keyframes introduction-fade { to { opacity: 0; } }
 .map-body { position: relative; min-width: 0; min-height: 0; }
 /* One glass recipe (#385) for every card over the map, Treatment C's part sheet: a near-opaque surface, a backdrop blur, a top highlight, a
    faint edge, a deep shadow and a round corner. It never darkens the map under it. */
@@ -1260,6 +1268,7 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-scan-panel .map-empty-title, .map-scan-panel .empty, .map-scan-languages, .map-scan-time, .map-scan-why { margin: 0; }
 .map-scan-languages, .map-scan-time, .map-scan-why { font-size: var(--size-small); color: var(--muted); }
 .map-scan-draft { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); }
+.map-scan-share { display: block; text-wrap: balance; color: var(--fg); }
 .map-scan-draft .btn, .map-scan-own { font-size: var(--size); padding: var(--sp-3) var(--sp-6); }
 .map-scan-prompt { display: flex; flex-direction: column; gap: var(--sp-2); min-height: 0; }
 .map-scan .map-draft-row { min-width: 0; }
@@ -1343,15 +1352,19 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 /* The Map draft's panel wears the PR panel's head, sections and rows; one bar says how far the draft is, and the rows open their editors. */
 .map-drafting-panel .pr-head { padding-inline-end: 0; }
 /* The step line, its own line under the progress: what runs now and for how long, or what Write waits for. */
-.map-drafting-step { flex: 1 1 100%; color: var(--fg); }
 /* The draft's one bar (#1097): a thin track filled by a native progress bar, the phase line and the time left under it. Its fill glides
    between the half-second ticks; under reduced motion it steps. */
 .map-drafting-meter { display: flex; flex-direction: column; gap: var(--sp-3); }
 .map-drafting-bar { appearance: none; border: 0 solid; overflow: clip; inline-size: 100%; block-size: var(--sp-2); border-radius: var(--radius-pane); background: var(--selected); }
 .map-drafting-bar::-webkit-progress-bar { background: transparent; }
-.map-drafting-bar::-webkit-progress-value { background: var(--fg); border-radius: var(--radius-pane); transition: inline-size .5s linear; }
+.map-drafting-bar::-webkit-progress-value { background: var(--fg); border-radius: var(--radius-pane); }
 .map-drafting-bar::-moz-progress-bar { background: var(--fg); border-radius: var(--radius-pane); }
-@media (prefers-reduced-motion: reduce) { .map-drafting-bar::-webkit-progress-value { transition: none; } }
+.map-drafting .map-drafting-bar { block-size: var(--sp-1); }
+@media (prefers-reduced-motion: no-preference) {
+  .map-update .map-drafting-bar::-webkit-progress-value { transition: inline-size .5s linear; }
+  .map-drafting .map-drafting-bar[value="0.0"] { opacity: .65; }
+  .map-drafting .map-drafting-bar { transition: opacity .3s linear; }
+}
 .map-drafting-meter-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: var(--sp-2) var(--sp-5); font-size: var(--size-xs); color: var(--muted); }
 .map-drafting-phases { display: flex; flex-wrap: wrap; gap: var(--sp-5); margin: 0; padding: 0; list-style: none; }
 .map-drafting-phases .done { color: var(--fg); opacity: .6; }

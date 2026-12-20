@@ -13,7 +13,7 @@
 //
 // The sheet's left edge resizes it (#445), and a click on the empty map closes it and its drawer (`map.ts`'s `pan`).
 
-import { logStop } from "./stop-rules.js";
+import { logStop, markMap } from "./stop-rules.js";
 import { age, closeButton, cut, element, failure, hint, invoke, keyed, messageOf, pageStore, patch, pressable, prose, statusLine, text, unseenWords } from "./dom.js";
 import { currentMap, lawMark, nameIn, onDraw, onWeek, onMapLanded, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, sheetLawRow, showsNow, syncSide, type MapView } from "./map.js";
 import { partLawDraft } from "./law-draft.js";
@@ -256,6 +256,7 @@ function showPart(part: Part) {
   refreshing = null;
   open = { project: now.project, part: part.id };
   deps?.besideSheet(part.id);
+  markMap("interact", now.project);
   logStop("map-action", now.project);
   drawSheet(now);
 }
@@ -819,6 +820,7 @@ export function startMapSheet(given: SheetDeps) {
     openedZone = null;
     open = { project: view.project, part: part.id };
     given.besideSheet(part.id);
+    markMap("interact", view.project);
     logStop("map-action", view.project);
     drawSheet(view);
   });

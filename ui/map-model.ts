@@ -4,7 +4,7 @@
 
 import { messageOf } from "./dom.js";
 import { isObject } from "./settings.js";
-import type { Ci, CommitFiles, DriftFlag, Fog, FogEntry, HistoricalMap, HistoryEntry, MapDiff, MapTag, MapState, Proof, MapDraft, MapDraftState } from "./types.js";
+import type { Ci, CommitFiles, DriftFlag, Fog, FogEntry, HistoricalMap, HistoryEntry, MapDiff, MapTag, MapState, Proof, MapDraft } from "./types.js";
 
 export type Tier = "core" | "interface" | "black-box";
 export type Point = { x: number; y: number };
@@ -357,11 +357,10 @@ export function languagesLine(read: string[], unread: string[]): string | null {
   return [`${listed(read)}: links computed`, ...(unread.length ? [`${listed(unread)}: no reader yet`] : [])].join(". ");
 }
 
-/** Groups run together. Only the reading fallback still scales with part count (#1243). */
-export function draftTime(parts: number, fallback = false): string {
-  if (!fallback) return "About a minute";
-  const minutes = Math.max(1, Math.ceil(parts / 2));
-  return `About ${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+/** First map's median wall time, or a minute before this machine has a build. */
+export function draftTime(expectedMs?: number | null): string {
+  const seconds = (expectedMs || 60000) / 1000;
+  return seconds < 60 ? `about ${Math.max(1, Math.round(seconds / 5)) * 5} s` : `about ${Math.round(seconds / 60)} min`;
 }
 
 /** One row of the scan's loose list: a folder's own files, or a parent row (#790) over the rows below it, which holds no files to give. */
@@ -969,29 +968,6 @@ export function partStage(draft: MapDraft, id: string): DraftStage {
   if (!group || group.state === "writing") return group?.redraft ? "redrafting" : "writing";
   if (group.state === "done") return own(draft.verdicts, id)?.flagged ? "flagged" : "checked";
   return group.state;
-}
-
-/**
- * The Map draft's step line, under its progress: what runs now ("Now: a reviewer is checking 4 parts against the code"), named for a
- * rewrite by `names`, a part's name by id. A ready draft can say "Ready to write" until there is save feedback.
- */
-export function draftStep(draft: MapDraft, names: Record<string, string>): string | null {
-  const running = draft.groups.filter((group) => !group.undone && (group.state === "writing" || group.state === "checking"));
-  if (running.length) {
-    const parts = (n: number) => `${n} ${n === 1 ? "part" : "parts"}`;
-    const named = (ids: string[]) => listed(ids.map((id) => own(names, id) ?? id));
-    const count = (state: MapDraftState) => running.filter((group) => group.state === state && !group.redraft && !group.zones.length).reduce((n, group) => n + group.parts.length, 0);
-    const [checking, writing] = [count("checking"), count("writing")];
-    const steps = [
-      checking ? `a reviewer is checking ${parts(checking)} against the code` : "",
-      writing ? `writing ${parts(writing)}` : "",
-      ...running.filter((group) => group.redraft).map((group) => (group.state === "writing" ? `rewriting ${named(group.parts)}, which a reviewer flagged` : `a reviewer is checking the rewrite of ${named(group.parts)}`)),
-      ...running.filter((group) => group.zones.length).map((group) => (group.state === "writing" ? "writing the zones" : "a reviewer is checking the zones")),
-    ];
-    return `Now: ${steps.filter(Boolean).join(" · ")}`;
-  }
-  if (draft.groups.some((group) => !group.undone && group.state !== "done")) return null;
-  return draft.ready ? "Ready to write" : null;
 }
 
 /**

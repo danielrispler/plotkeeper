@@ -14,7 +14,7 @@ import { UNREACHABLE } from "./transport.js";
 import { fitCamera } from "./map-camera.js";
 import { counted, draftTime, frameSize, ignoredFolders, languagesLine, type MapDoc, openAt, own, parseMap, placement, type Point, type Size, plateSize, rimPoint, rolledLines, scanPrompt, zoneGrid, zoneOf } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
-import { estimateLine } from "./run-cost.js";
+import { buildUsage } from "./run-cost.js";
 import type { Figure, MapScan, MapState, Placement, ScanEdit } from "./types.js";
 
 type Doc = Extract<MapDoc, { ok: true }>;
@@ -331,19 +331,26 @@ function drawCanvas(doc: Doc, scan: MapScan, acts: ScanActs): HTMLElement {
 
 // Draft the map, its time hint, and why it is muted when the run cannot start; it starts the drafting run (#762) with the skeleton
 // (#763), and says why when the server refused it.
-export function draftBlock(parts: number, why: string | null, acts: Pick<ScanActs, "draft" | "refused">, estimate?: Figure | null, fallback = false, restoring = false): HTMLElement {
+export function draftBlock(expectedMs: number | null | undefined, why: string | null, acts: Pick<ScanActs, "draft" | "refused">, estimate?: Figure | null, restoring = false): HTMLElement {
   const block = text("div", "", "map-scan-draft");
   block.dataset.key = "scan draft";
   const button = pressable(text("button", "Build my map", restoring ? "btn" : "btn primary"), null, () => {
     if (!isUnavailable(button)) acts.draft();
   });
   button.dataset.key = "scan draft button";
-  availability(button, "Build and save your map with Claude Code on your plan", why);
+  const { line, share, warning } = buildUsage(estimate, draftTime(expectedMs));
+  availability(button, share ?? "Build and save your map with Claude Code", why);
   block.append(button);
-  if (why === null) block.append(text("p", restoring ? draftTime(parts, fallback) : `Recommended · ${draftTime(parts, fallback).replace(/^About/, "about")}`, "map-scan-time"));
-  // What the run is estimated to cost, redrafts and reviewers included (#1056), under the time hint.
-  const costs = estimateLine(estimate, "map-scan-time");
-  if (why === null && costs) block.append(costs);
+  if (why === null) {
+    const usage = text("p", line, "run-cost map-scan-time");
+    usage.dataset.key = "scan usage";
+    if (warning) usage.append(text("span", ` ${warning}`, "map-scan-share"));
+    if (share) {
+      usage.tabIndex = 0;
+      hint(usage, share);
+    }
+    block.append(usage);
+  }
   if (why !== null) block.append(text("p", why, "map-scan-why"));
   if (acts.refused) {
     const refused = text("p", `The build did not start: ${acts.refused}`, "map-scan-why");
@@ -537,7 +544,7 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
   const links = text("div", "", "map-scan-links");
   links.dataset.key = "scan links";
   if (state.backup === "set-aside") links.append(restore);
-  const draft = draftBlock(count, scan.run_unavailable, acts, scan.estimate, scan.fallback, restoring);
+  const draft = draftBlock(scan.expected_ms, scan.run_unavailable, acts, scan.estimate, restoring);
   if (scan.run_unavailable === null) {
     links.append(adjust, own);
     panel.append(draft, links);

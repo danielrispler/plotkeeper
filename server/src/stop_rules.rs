@@ -31,6 +31,11 @@ pub enum Kind {
     Session,
     /// The Map view opened.
     MapOpen,
+    /// First map clocks, local to the page that observed both ends.
+    MapScanClickable,
+    MapFirstWords,
+    MapLiveClickable,
+    MapFirstInteraction,
     /// An entered action on the map with no event of its own: a part's sheet opened, a session badge or a row of its list pressed (once a day).
     MapAction,
     /// A part's history strip was scrubbed to a commit.
@@ -98,6 +103,8 @@ pub struct Event {
     /// The module a `dismissed` event is about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub module: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ms: Option<u64>,
 }
 
 /// What was counted of one project. Counts only; the window shows none of them.
@@ -353,6 +360,7 @@ pub fn stop_log(
     project: Option<String>,
     day: String,
     pr: Option<u64>,
+    ms: Option<u64>,
 ) -> Result<(), String> {
     if matches!(kind, Kind::Other | Kind::Dismissed) {
         return Err("not an event the window logs".into());
@@ -364,6 +372,7 @@ pub fn stop_log(
         project,
         pr,
         module: None,
+        ms,
     };
     let file = log_file()?;
     if matches!(kind, Kind::BriefOffered | Kind::GuardOffered) {
@@ -418,6 +427,7 @@ fn dismiss_in(
                     kind: Kind::Dismissed,
                     project: Some(project.clone()),
                     pr: None,
+                    ms: None,
                     module: Some(module.clone()),
                 },
             )?;

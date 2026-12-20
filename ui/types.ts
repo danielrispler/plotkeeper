@@ -610,7 +610,7 @@ export type PendingEdits = { count: number; notes: string[]; pr: number | null; 
  * A run cost figure (`run_cost.rs`, spec #1056): its words, such as "about 1% of the 5-hour window, under 1% of the week" or "$0.41 API
  * price", and for a share the day the trial measured the factor it rests on, for its hover; null for dollars.
  */
-export type Figure = { text: string; measured: string | null };
+export type Figure = { text: string; measured: string | null; api?: boolean; five_hour_high?: number | null };
 /** `settings.json`'s `plan` (spec #1056, "The plan"): the plan's kind, and whether Daniel confirmed or picked it rather than detection. */
 export type Plan = { kind: "pro" | "max" | "ultra" | "api" | "unknown"; confirmed: boolean };
 /**
@@ -889,6 +889,7 @@ export type SavedProject = { path: string; gone: boolean; temporary: boolean };
  * scan's placement rule puts each folder of loose files and tests, with why (#1092, "Placement").
  */
 export type MapScan = {
+  expected_ms?: number | null;
   choices: ScanChoices;
   fallback?: boolean;
   map: string;
@@ -1185,7 +1186,7 @@ export interface Commands {
   map_at: { args: Project & { commit: string }; reply: HistoricalMap };
   map_commit: { args: Project & { commit: string }; reply: CommitFiles };
   map_marks: { args: { projects: string[] }; reply: ProjectMark[] };
-  stop_log: { args: { kind: StopKind; project?: string | null; day: string; pr?: number | null }; reply: null };
+  stop_log: { args: { kind: StopKind; ms?: number; project?: string | null; day: string; pr?: number | null }; reply: null };
   stop_facts: { args: Project; reply: StopFacts };
   stop_dismiss: { args: { projects: string[]; modules: string[]; day: string }; reply: null };
   story_bar: {
@@ -1341,7 +1342,7 @@ export type Args<C extends Command> = Commands[C]["args"];
 export type Reply<C extends Command> = Commands[C]["reply"];
 
 /** What the server counts of Daniel's use (`stop_rules.rs`), one line per event; the page shows none of it. */
-export type StopKind = "session" | "map-open" | "map-action" | "scrub" | "proof" | "know" | "brief-offered" | "brief-opened" | "chapter-done" | "check-answered" | "ratify" | "unconfirmed-seen" | "explain-back-given" | "explain-back-marked" | "refresher-entered" | "stale-entered" | "catch-up-offered" | "catch-up-opened" | "catch-up-done" | "pre-flight-run" | "micro-world-opened" | "back-law-started" | "guard-offered" | "guard-started";
+export type StopKind = "map-scan-clickable" | "map-first-words" | "map-live-clickable" | "map-first-interaction" | "session" | "map-open" | "map-action" | "scrub" | "proof" | "know" | "brief-offered" | "brief-opened" | "chapter-done" | "check-answered" | "ratify" | "unconfirmed-seen" | "explain-back-given" | "explain-back-marked" | "refresher-entered" | "stale-entered" | "catch-up-offered" | "catch-up-opened" | "catch-up-done" | "pre-flight-run" | "micro-world-opened" | "back-law-started" | "guard-offered" | "guard-started";
 export type StopFacts = {
   active_days: number;
   merged_prs: number;

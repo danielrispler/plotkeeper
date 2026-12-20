@@ -6,6 +6,7 @@ import { hint, pressable, text } from "./dom.js";
 import { mapShown, onDraw, showsNow, syncSide, type MapView } from "./map.js";
 import { briefProblem } from "./map-brief.js";
 import { openPrPanel } from "./pr-panel.js";
+import { introduce } from "./introduce.js";
 import { watchSeen } from "./seen.js";
 import { logStop } from "./stop-rules.js";
 import type { ReadyPr } from "./types.js";
@@ -57,6 +58,8 @@ function paint(view: MapView) {
             const item = pressable(text("button", "", "tray-row row"), null);
             item.dataset.pr = String(row.number);
             const pr = (view.state.ready ?? []).find((each) => each.number === row.number);
+            const brief = pr?.brief;
+            if (brief?.chapters.length && !brief.stale && !brief.writing && !brief.failed && !brief.read && !brief.chapters_read?.length) introduce("story");
             const problem = pr ? briefProblem(pr) : null;
             item.append(text("span", row.title, "tray-title"), text("span", problem ?? row.note, "tray-note"));
             hint(item, "Open this PR's panel");

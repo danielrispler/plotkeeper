@@ -27,13 +27,15 @@
 
 import { forgetWeek, readWeek, refreshWeek } from "./map-week.js";
 import { primary } from "./keys.js";
-import { logStop } from "./stop-rules.js";
+import { clearIntroductions } from "./introduce.js";
+import { hasWords } from "./map-progress.js";
+import { logStop, markMap } from "./stop-rules.js";
 import { availability, confirmed, element, failure, held, hint, invoke, isUnavailable, keyed, listen, mark, messageOf, newest, pageStore, patch, pressable, statusLine, svg, text } from "./dom.js";
 import { cameraRig, type CameraRig, fitCamera, panTo, revealPan, zoomAt } from "./map-camera.js";
 import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, nextToRead, escapeMap, arrangeInside, resizeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openSpots, openAt, own, put, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, arrangement, placement, plateTitle, type Size, type Sizes, actorSize, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import { askKeep, drawKeep, startKeep } from "./map-keep.js";
-import { type DraftField, drawDraft, forgetBar, openingWords, replaceAsked } from "./map-draft.js";
+import { type DraftField, drawDraft, forgetBar, startBuildBar, openingWords, replaceAsked } from "./map-draft.js";
 import { askGit, checkoutWords, drawCommit } from "./map-finish.js";
 import { drawEdits } from "./map-edits.js";
 import { drawNewFiles } from "./map-place.js";
@@ -303,6 +305,7 @@ function showEnded(shown: boolean) {
 export function openMap(path: string | null) {
   if (path !== project) {
     // A PR brief and the pre-flight belong to the project they opened on; the next may have no map to draw, so they close here, not by a draw.
+    clearIntroductions();
     switchProject(layers);
     selection.clear();
     [scrub, rig, revealed, diff, lit, hovered] = [null, null, null, null, null, null];
@@ -906,6 +909,9 @@ function startDraft() {
   const asked = scanned;
   if (!asked || asked.starting) return;
   asked.starting = true;
+  const start = performance.now();
+  markMap("build", asked.project, start);
+  startBuildBar(asked.project, start);
   asked.edits = asked.edits.then(async () => {
     const now = asked.scan;
     if (now && now !== "asking") {
@@ -916,6 +922,7 @@ function startDraft() {
         if (draft !== undefined) asked.draft = draft;
         asked.refused = null;
       } catch (why) {
+        markMap("cancel", asked.project);
         failure("map_draft_start")(why);
         asked.refused = messageOf(why);
       }
@@ -957,6 +964,7 @@ function draftActs(asked: Scanned) {
       draw();
       await asked.edits;
       const request = invoke("map_draft_stop", { project }).then((draft) => {
+        if (!draft) markMap("cancel", project);
         forgetBar(`draft ${project}`);
         return draft;
       }).finally(() => {
@@ -1922,19 +1930,27 @@ function draw() {
     laws.hidden = true;
     laws.replaceChildren();
   }
-  if (loaded && doc?.ok) return drawMap(body, loaded, doc, past, shown);
+  if (loaded && doc?.ok) {
+    drawMap(body, loaded, doc, past, shown);
+    if (!past && !shown && loaded.from === "checkout" && doc.parts.length) markMap("live", loaded.project);
+    return;
+  }
   view = null;
   arrangementControls();
   selection.clear();
   const unreadable = loaded && doc && !doc.ok ? { ...loaded, status: "unreadable" as const, note: doc.why } : loaded;
   const scan = scanFor(unreadable);
   const draft = draftFor(unreadable);
-  // The build stays until the server verifies the save or Stop returns to the scan. Its estimate uses the scan's file counts.
+  // The build stays until the server verifies the save or Stop returns to the scan.
   const files = scanned?.scan && scanned.scan !== "asking" ? scanned.scan.files : {};
   const drafted = unreadable && scanned && draft && draft !== "asking" && drawDraft(body, unreadable, draft, draftActs(scanned), files);
   // The empty view explains an unreadable map or offers a prompt when the scan could not run.
   const acts = { edit: editScan, redraw: draw, note: scanned?.note ?? null, draft: startDraft, restore: restoreMap, refused: scanned?.refused ?? null, placed: scanned?.placed ?? [], targets: placedTargets(scanned), choose: choosePlaced };
-  if (!drafted && (!unreadable || !scan || scan === "asking" || draft === "asking" || !drawScan(body, unreadable, scan, acts))) drawEmpty(body, unreadable);
+  if (drafted) {
+    if (hasWords(draft.groups)) markMap("words", unreadable.project);
+  } else if (unreadable && scan && scan !== "asking" && draft !== "asking" && drawScan(body, unreadable, scan, acts)) {
+    if (body.querySelector(".plate-open")) markMap("scan", unreadable.project);
+  } else drawEmpty(body, unreadable);
   const slots = { side: element("map-side"), notPlaced: element("map-not-placed"), tray: element("map-tray"), runs: element("map-runs"), sheet: element("map-sheet"), drawer: element("map-drawer"), banner: element("map-banner") };
   // No map is drawn, so nothing of the last one may stay: its banner, sheet and drawer would belong to another project.
   [slots.notPlaced, slots.tray, slots.runs, slots.sheet, slots.drawer, slots.banner].forEach((slot) => slot.replaceChildren());

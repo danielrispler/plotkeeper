@@ -49,3 +49,29 @@ test("Guard with a law's offer is told once per PR", () => {
   logStop("guard-started", "/p", 7);
   assert.deepEqual(calls.filter(([c]) => c === "stop_log").map(([, a]) => [a.kind, a.pr]), [["guard-offered", 7], ["guard-offered", 8], ["guard-started", 7], ["guard-started", 7]]);
 });
+
+test("First map logs each interval once on the page that saw it, for its project only", async () => {
+  const { markMap } = await import("../../dist/stop-rules.js");
+  calls.length = 0;
+  markMap("scan", "/a", 302.6);
+  markMap("scan", "/a", 400);
+  markMap("build", "/a", 1000);
+  markMap("words", "/a", 15000);
+  markMap("words", "/a", 16000);
+  markMap("interact", "/a", 17000);
+  markMap("live", "/b", 22000);
+  markMap("live", "/a", 61500);
+  markMap("live", "/a", 63000);
+  markMap("interact", "/b", 64000);
+  markMap("interact", "/a", 64500);
+  markMap("interact", "/a", 65000);
+  markMap("build", "/a", 66000);
+  markMap("cancel", "/a", 67000);
+  markMap("live", "/a", 68000);
+  assert.deepEqual(calls.map(([, { kind, project, ms }]) => [kind, project, ms]), [
+    ["map-scan-clickable", "/a", 303],
+    ["map-first-words", "/a", 14000],
+    ["map-live-clickable", "/a", 60500],
+    ["map-first-interaction", "/a", 3000],
+  ]);
+});

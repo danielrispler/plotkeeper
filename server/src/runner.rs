@@ -713,10 +713,6 @@ impl Costs {
         .into()
     }
 
-    pub(crate) fn map_and_laws(&self, parts: u32) -> Figure {
-        run_cost::map_and_laws(&self.records(), parts, self.plan, self.model.as_deref()).into()
-    }
-
     /// What Update map is estimated to cost for `parts` parts, from its own recorded presses; none when there is none. `reviewer`
     /// when only a writer group's reviewer runs again.
     pub fn update_estimate(&self, parts: u32, reviewer: bool) -> Option<Figure> {

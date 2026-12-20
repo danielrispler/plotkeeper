@@ -1440,7 +1440,7 @@ export const mapFresh = (): Fixture =>
       checkColours("on a fresh install");
       log("base ok");`, { sessions: [], projects: [] });
 
-const draftTimeHint = "Recommended · about a minute";
+const draftTimeHint = "Uses your Claude subscription · about 1 min";
 
 /**
  * A git repository without a map opens on the free scan (#753, ticket #760): its parts as grey plates, each with its folder and file count, no
@@ -1477,6 +1477,8 @@ export const mapScan = (): Fixture =>
       if (/\\blaws?\\b/i.test(screen.querySelector(".map-draft").textContent.split("\\n\\n")[0])) log("snap:fail the prompt asks for laws");
       const time = screen.querySelector(".map-scan-time")?.textContent ?? "";
       if (time !== ${JSON.stringify(draftTimeHint)}) log("snap:fail the time hint says " + JSON.stringify(time));
+      const tip = document.getElementById(draft.getAttribute("aria-describedby"));
+      if (!tip?.textContent.includes("about 2–4% of the 5-hour window")) log("snap:fail no subscription share on the button");
       if (screen.textContent.includes("$")) log("snap:fail the scan screen shows a dollar figure");
       const prompt = screen.querySelector(".map-draft");
       if (!prompt?.textContent.includes('"src/lib/"') || !prompt.textContent.includes("npx plotkeeper map check")) log("snap:fail the copy-prompt lacks the skeleton or the check: " + prompt?.textContent);
@@ -1505,16 +1507,16 @@ export const mapScan = (): Fixture =>
       if (JSON.stringify(gone) !== JSON.stringify(["vendor"])) log("snap:fail the left-out chips: " + JSON.stringify(gone));
       frame("with the Adjust drawer open");
       checkColours("with the Adjust drawer open");
-      log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ placements: [], ignore_candidates: [{ path: "vendor/", ticked: true }] }) });
-/** Draft the map's card shows what the run is estimated to cost under its time hint (spec #1056); without claude it shows none. */
+      log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ placements: [], ignore_candidates: [{ path: "vendor/", ticked: true }], estimate: { text: "about 2–4% of the 5-hour window, under 1% of the week", measured: "2026-12-01", five_hour_high: 4 } }) });
+/** A large share of the five-hour window shows inline. */
 export const mapScanCost = (): Fixture =>
   mapBaseOf(`
       const screen = document.querySelector("#map .map-scan");
       const lines = [...(screen?.querySelectorAll(".map-scan-draft .map-scan-time") ?? [])].map((node) => node.textContent);
-      if (JSON.stringify(lines) !== JSON.stringify([${JSON.stringify(draftTimeHint)}, "Costs about 2–4% of the 5-hour window, under 1% of the week"])) return log("snap:fail the card's lines: " + JSON.stringify(lines));
+      if (JSON.stringify(lines) !== JSON.stringify([${JSON.stringify(draftTimeHint)} + " about 19–28% of the 5-hour window, about 3–4% of the week"])) return log("snap:fail the card's lines: " + JSON.stringify(lines));
       frame("with Draft the map's estimate");
       checkColours("with Draft the map's estimate");
-      log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ placements: [], estimate: { text: "about 2–4% of the 5-hour window, under 1% of the week", measured: "2026-12-01" } }) });
+      log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ placements: [], estimate: { text: "about 19–28% of the 5-hour window, about 3–4% of the week", measured: "2026-12-01", five_hour_high: 28 } }) });
 // The base scan with App merged into Lib: Lib holds both folders, and Cli's line to Lib is the one left.
 const mergedScan = (() => {
   const map = JSON.parse(mapScanOf().map);
@@ -1770,7 +1772,7 @@ const foldedScan = (() => {
  * The scan screen with one zone (spec #855, "The scan screen"): the zone is an open frame, its name and part count on its header and its
  * parts' grey plates inside it, at the Map view's open-frame geometry, and the lines from App and Cli end at the frame, none drawn between
  * its own parts. Split's hint says it makes a zone on a top-level plate and adds parts on a zone's. The header's press opens Back to one
- * part beside it, which sends `fold` and puts the focus on the merged plate. The fallback time hint tracks the drop from five parts to three.
+ * part beside it, which sends `fold` and puts the focus on the merged plate. Folding a zone keeps this machine’s expected time.
  */
 export const mapScanZone = (): Fixture =>
   mapBaseOf(`
@@ -1778,7 +1780,7 @@ export const mapScanZone = (): Fixture =>
     if (!screen) return log("snap:fail no scan screen: " + document.getElementById("map-body").textContent);
     const hintText = (node) => document.getElementById(node?.getAttribute("interestfor") ?? node?.getAttribute("data-hint") ?? "")?.textContent;
     const time = () => screen.querySelector(".map-scan-draft .map-scan-time")?.textContent;
-    if (time() !== "Recommended · about 3 minutes") log("snap:fail the five-part fallback hint says " + JSON.stringify(time()));
+    if (time() !== "Uses your Claude Code login · about 2 min") log("snap:fail the five-part fallback hint says " + JSON.stringify(time()));
     const zoneFrame = screen.querySelector(".zone-frame[data-id='src-lib']");
     if (!zoneFrame) return log("snap:fail the zone is not drawn as a frame");
     const head = zoneFrame.querySelector(".zone-head .plate-open");
@@ -1852,11 +1854,11 @@ export const mapScanZone = (): Fixture =>
     if (sent?.edit?.kind !== "fold" || sent.edit.zone !== "src-lib" || !sent.map?.includes('"src-lib"')) log("snap:fail Back to one part sent " + JSON.stringify(sent));
     if (menu.matches(":popover-open")) log("snap:fail the actions stay open after Back to one part");
     if (screen.querySelector(".zone-frame")) log("snap:fail the frame stays after Back to one part");
-    if (time() !== "Recommended · about 2 minutes") log("snap:fail the three-part fallback hint says " + JSON.stringify(time()));
+    if (time() !== "Uses your Claude Code login · about 2 min") log("snap:fail the three-part fallback hint says " + JSON.stringify(time()));
     const lib = screen.querySelector(".plate[data-id=lib]");
     if (lib?.querySelector(".plate-caption")?.textContent !== "src/lib/index.ts +2 · 30 files") log("snap:fail Lib's plate says " + lib?.textContent);
     if (document.activeElement !== lib?.querySelector(".plate-open")) log("snap:fail focus is not on the merged plate, but on " + document.activeElement?.outerHTML.slice(0, 80));
-    log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: zonedScan({ fallback: true }), map_scan_edit: { ...foldedScan, fallback: true } });
+    log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: zonedScan({ fallback: true, expected_ms: 120000 }), map_scan_edit: { ...foldedScan, fallback: true, expected_ms: 120000 } });
 // Core merged into App out of the zone: Lib's zone keeps Lib and Net. Then Net merged into Cli leaves Lib alone, and the zone goes.
 const zoneOfTwo = JSON.stringify({
   ...zonedSkeleton,
@@ -2025,6 +2027,7 @@ export const mapDraftSteps = (): Fixture =>
     // No writer has answered. Stop returns directly to the same scan, including the placement.
     const panel = body.querySelector(".map-drafting-panel");
     const stop = button(panel, "Stop");
+    if (!panel?.querySelector(".map-drafting-time")?.textContent.startsWith("Reading your code · ")) log("snap:fail wrong first stage");
     if (!stop?.checkVisibility() || button(panel, "Discard")) return log("snap:fail expected Stop in place of Discard");
     answer("map_draft_stop", null);
     stop.click();
@@ -2043,6 +2046,7 @@ export const mapDraftSteps = (): Fixture =>
     const appPlate = plate("app");
     // App's group lands, being checked; Lib's writer failed.
     await land(${JSON.stringify(draftOf(["app"], { groups: [group(["app"], "checking"), group(["cli"], "writing"), group(["lib"], "writer-failed", "The writer timed out after 10 minutes.")] }))});
+    if (!screen.querySelector(".map-drafting-time")?.textContent.startsWith("Writing · ")) log("snap:fail first words did not change the stage");
     if (plate("app") !== appPlate) log("snap:fail App's plate was drawn anew, not patched");
     if (plate("app")?.querySelector(".plate-name")?.textContent !== "App shell" || plate("app")?.querySelector(".plate-caption")?.textContent !== "Draws the window") log("snap:fail App's plate says " + plate("app")?.textContent);
     if (JSON.stringify(states()) !== JSON.stringify(["Being checked", "Being written…", "Writing failed"])) log("snap:fail the plates say " + JSON.stringify(states()));
@@ -2077,6 +2081,10 @@ export const mapDraftSteps = (): Fixture =>
     await land(${JSON.stringify({ ...reviewDraft, save: savedBuild.save })});
     if (body.querySelector(".map-drafting") || !body.querySelector(".plate[data-id=cli]")?.textContent.includes("Not verified")) log("snap:fail a flag at Ready did not go live");
     if (!document.getElementById("map-drifted").hidden) log("snap:fail a fresh map looks drifted");
+    body.querySelector(".plate[data-id=cli] .plate-open")?.click();
+    await wait(100);
+    const timings = sentOf("stop_log").filter((event) => Number.isInteger(event.ms));
+    if (timings.map((event) => event.kind).join() !== "map-first-words,map-live-clickable,map-first-interaction") log("snap:fail build clocks " + JSON.stringify(timings));
     log("draft steps ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan_edit: { __delay: 300, value: mapScanOf({ map: JSON.stringify({ ...JSON.parse(mapScanOf().map), ignored: ["reference-copy/"] }), ignore_candidates: [{ path: "reference-copy/", ticked: true }, { path: "vendor/", ticked: true }] }) } as never, map_draft_start: draftOf([], { groups: [group(["app"], "writing"), group(["cli"], "writing"), group(["lib"], "writing")] }), budget: 11000, snapDone: "draft steps ok" });
 /** #1264: a quiet writer sends no event to rescue a failed first read after a reload. */
 export const mapDraftReload = (): Fixture => ({
@@ -2130,20 +2138,14 @@ export const mapDrafting = (): Fixture =>
     if (!failed?.textContent.includes("Store") && !failed?.textContent.includes("Lib")) log("snap:fail the failed group does not name its part: " + failed?.textContent);
     if (!failed?.textContent.includes("rate limit")) log("snap:fail the failed group does not say why");
     for (const pick of screen.querySelectorAll("input, textarea, select")) if (!pick.labels?.length) log("snap:fail a field has no label: " + pick.name);
-    // The draft's one bar (#1097): its phase line in Checking, Writing behind it, and the time left in words.
     const meter = screen.querySelector(".map-drafting-meter");
-    const phases = [...(meter?.querySelectorAll(".map-drafting-phases li") ?? [])].map((li) => li.className + ":" + li.textContent);
-    if (JSON.stringify(phases) !== JSON.stringify(["done:Writing", "now:Checking", ":Fixing flags", ":Ready"])) log("snap:fail the phase line says " + JSON.stringify(phases));
     const time = meter?.querySelector(".map-drafting-time")?.textContent ?? "";
-    if (!/^(about \\d+ s left|a few seconds left|taking a little longer than usual)$/.test(time)) log("snap:fail the bar's time left says " + JSON.stringify(time));
+    if (!time.startsWith("Double-checking · about ")) log("snap:fail the stage and time left say " + JSON.stringify(time));
     const bar = meter?.querySelector("progress.map-drafting-bar");
     if (bar?.getAttribute("aria-label") !== "Map draft progress" || bar.max !== 100) log("snap:fail the bar is not a named progress bar out of 100");
-    // The step line's time counts up while it runs, and the bar moves between draws, short of the room kept for Fixing flags.
-    const step = () => screen.querySelector(".map-drafting-step")?.textContent;
-    const [stepAt, barAt] = [step(), bar?.value ?? 0];
-    await wait(2200);
-    if (!stepAt?.startsWith("Now: a reviewer is checking 1 part") || step() === stepAt) log("snap:fail the step line does not count: " + JSON.stringify([stepAt, step()]));
-    if (!(bar && bar.value > barAt && bar.value < 85)) log("snap:fail the bar does not move mid-draft: " + JSON.stringify([barAt, bar?.value]));
+    const barAt = bar?.value;
+    await wait(800);
+    if (!(bar && bar.value === barAt && bar.value > 0 && bar.value < 100)) log("snap:fail progress moved without a landing");
     frame("while drafting");
     checkColours("while drafting");
     log("base ok");`, {
@@ -2151,25 +2153,16 @@ export const mapDrafting = (): Fixture =>
     map_draft: draftOf(["app", "cli"], { groups: [group(["app"], "done"), group(["cli"], "checking"), group(["lib"], "writer-failed", "The writer hit the rate limit; it will retry after Resume.")], verdicts: { app: verdict("app") } }),
     budget: 9000,
   });
-/**
- * The draft's one bar in Fixing flags (#1092, story 20; ticket #1097): every first reviewer answered and Cli's flagged purpose is being
- * rewritten, so the phase line stands on Fixing flags, the bar past the first pass's share and still moving, with the time left in words.
- */
+/** Rewrites count as Double-checking. */
 export const mapDraftFlags = (): Fixture =>
   mapBaseOf(`
     const meter = document.querySelector("#map .map-drafting .map-drafting-meter");
-    if (!meter) return log("snap:fail no Map draft bar: " + document.getElementById("map-body").textContent.replace(/\\s+/g, " ").slice(0, 200));
-    const phases = [...meter.querySelectorAll(".map-drafting-phases li")].map((li) => li.className + ":" + li.textContent);
-    if (JSON.stringify(phases) !== JSON.stringify(["done:Writing", "done:Checking", "now:Fixing flags", ":Ready"])) log("snap:fail the phase line says " + JSON.stringify(phases));
-    if (meter.querySelector('[aria-current="step"]')?.textContent !== "Fixing flags") log("snap:fail the current phase is not marked");
-    const time = meter.querySelector(".map-drafting-time")?.textContent ?? "";
-    if (!/^(about \\d+ s left|a few seconds left|taking a little longer than usual)$/.test(time)) log("snap:fail the bar's time left says " + JSON.stringify(time));
-    const bar = meter.querySelector("progress.map-drafting-bar");
-    const barAt = bar?.value ?? 0;
-    await wait(1200);
-    if (!(bar && bar.value > barAt && bar.value < 100)) log("snap:fail the bar does not move in Fixing flags: " + JSON.stringify([barAt, bar?.value]));
-    frame("in Fixing flags");
-    checkColours("in Fixing flags");
+    const time = meter?.querySelector(".map-drafting-time")?.textContent ?? "";
+    if (!time.startsWith("Double-checking · ")) log("snap:fail the rewrite says " + JSON.stringify(time));
+    const bar = meter?.querySelector("progress.map-drafting-bar");
+    if (!(bar && bar.value > 0 && bar.value < 100)) log("snap:fail no progress before the rewrite");
+    frame("in Double-checking");
+    checkColours("in Double-checking");
     log("base ok");`, {
     map_state: mapState({ status: "none", source: null, from: null }),
     map_draft: draftOf(["app", "cli", "lib"], { groups: [group(["app"], "done"), group(["cli"], "done"), group(["lib"], "done"), group(["cli"], "writing", null, true)], verdicts: flagged }),

@@ -2,7 +2,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { actorSize, autoPlace, draftPrompt, draftProgress, draftStep, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, nextToRead, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSource, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, arrangement, crossings, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside, resizeInside } from "../../dist/map-model.js";
+import { actorSize, autoPlace, draftPrompt, draftProgress, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, nextToRead, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSource, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, arrangement, crossings, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside, resizeInside } from "../../dist/map-model.js";
+import { progressRun } from "../../dist/map-progress.js";
 import { cameraRig, fitCamera, revealPan, zoomAt } from "../../dist/map-camera.js";
 import { sessionBadges } from "../../dist/map-live.js";
 import { El, fakeDocument, tauri } from "./dom.mjs";
@@ -508,15 +509,10 @@ test("the languages line names the languages a reader reads, then the ones none 
   for (const [read, unread, line] of cases) assert.equal(languagesLine(read, unread), line, JSON.stringify([read, unread]));
 });
 
-test("Build my map's time hint scales only for a fallback", () => {
-  const warm = "About a minute";
-  /** @type {[number, boolean, string][]} */
-  const cases = [
-    [5, false, warm], [15, false, warm],
-    [1, true, "About 1 minute"], [4, true, "About 2 minutes"],
-    [5, true, "About 3 minutes"], [15, true, "About 8 minutes"],
-  ];
-  for (const [parts, fallback, hint] of cases) assert.equal(draftTime(parts, fallback), hint, String(parts));
+test("Build my map uses the last builds’ time with a one-minute default", () => {
+  /** @type {[number | null, string][]} */
+  const cases = [[null, "about 1 min"], [65000, "about 1 min"], [120000, "about 2 min"], [30000, "about 30 s"]];
+  for (const [ms, hint] of cases) assert.equal(draftTime(ms), hint);
 });
 
 test("a Map draft's part stands where its latest group not set aside does, a zone where the zone group does, and the progress line counts the parts and adds the zones' item", () => {
@@ -550,29 +546,28 @@ test("a Map draft's part stands where its latest group not set aside does, a zon
   }
 });
 
-test("a Map draft's step line says what runs now, then that it is ready to write", () => {
+test("First map keeps rewrites and zones in Double-checking and finishes even with loose files", () => {
   const group = (parts, state, redraft = false, zones = [], undone = false) => ({ parts, zones, state, why: null, redraft, undone });
-  const names = { a: "Alpha", b: "Beta", c: "Gamma" };
   // (groups, loose files, ready, the step line).
   /** @type {[ReturnType<typeof group>[], string[], boolean, string | null][]} */
   const cases = [
-    [[group(["a", "b"], "writing"), group(["c"], "writing")], [], false, "Now: writing 3 parts"],
-    [[group(["a", "b", "c"], "checking")], [], false, "Now: a reviewer is checking 3 parts against the code"],
-    [[group(["a", "b"], "checking"), group(["c"], "writing")], [], false, "Now: a reviewer is checking 2 parts against the code · writing 1 part"],
-    [[group(["a", "b", "c"], "done"), group(["b"], "writing", true)], [], false, "Now: rewriting Beta, which a reviewer flagged"],
-    [[group(["a", "b", "c"], "done"), group(["b"], "checking", true)], [], false, "Now: a reviewer is checking the rewrite of Beta"],
-    [[group(["a", "b", "c"], "done"), group([], "writing", false, ["web"])], [], false, "Now: writing the zones"],
-    [[group(["a", "b", "c"], "done"), group([], "checking", false, ["web"])], [], false, "Now: a reviewer is checking the zones"],
+    [[group(["a", "b"], "writing"), group(["c"], "writing")], [], false, "Reading your code"],
+    [[group(["a", "b", "c"], "checking")], [], false, "Double-checking"],
+    [[group(["a", "b"], "checking"), group(["c"], "writing")], [], false, "Writing"],
+    [[group(["a", "b", "c"], "done"), group(["b"], "writing", true)], [], false, "Double-checking"],
+    [[group(["a", "b", "c"], "done"), group(["b"], "checking", true)], [], false, "Double-checking"],
+    [[group(["a", "b", "c"], "done"), group([], "writing", false, ["web"])], [], false, "Double-checking"],
+    [[group(["a", "b", "c"], "done"), group([], "checking", false, ["web"])], [], false, "Double-checking"],
     // A redraft set aside no longer runs.
-    [[group(["a", "b", "c"], "done"), group(["b"], "writing", true, [], true)], [], true, "Ready to write"],
-    [[group(["a", "b"], "done"), group(["c"], "writer-failed")], [], false, null],
-    [[group(["a", "b", "c"], "done")], ["README.md", "docs/x.md"], true, "Ready to write"],
-    [[group(["a", "b", "c"], "done")], ["README.md"], true, "Ready to write"],
-    [[group(["a", "b", "c"], "done")], [], true, "Ready to write"],
+    [[group(["a", "b", "c"], "done"), group(["b"], "writing", true, [], true)], [], true, "Ready"],
+    [[group(["a", "b"], "done"), group(["c"], "writer-failed")], [], false, "Double-checking"],
+    [[group(["a", "b", "c"], "done")], ["README.md", "docs/x.md"], true, "Ready"],
+    [[group(["a", "b", "c"], "done")], ["README.md"], true, "Ready"],
+    [[group(["a", "b", "c"], "done")], [], true, "Ready"],
   ];
   for (const [groups, loose, ready, line] of cases) {
     const draft = { map: "", groups, verdicts: {}, rewritten: {}, settled: [], not_written: [], loose, ready, path: "/w/app/system-map.json", pr_muted: null };
-    assert.equal(draftStep(draft, names), line, JSON.stringify(groups));
+    assert.equal(progressRun()(draft.groups, {}, 0).phase, line, JSON.stringify(groups));
   }
 });
 
@@ -940,13 +935,32 @@ test("a click closes the open panel unless it lands in the panel or in what work
   for (const [name, panel, moved, inside, closes] of rows) assert.equal(press(panel, moved, ...inside), closes, name);
 });
 
-test("Draft the map shows its estimate under the time hint, or the server’s reason when the run is unavailable (#1056, #1156)", async () => {
+test("Build my map shows usage by plan and warns above 25%, or the server’s reason when the run is unavailable (#1056, #1156)", async () => {
   const { draftBlock } = await import("../../dist/map-scan.js");
   const figure = (words) => ({ text: words, measured: "2026-12-01" });
   const costWords = (node) => node.find("p").filter((each) => /\brun-cost\b/.test(each.className)).map((each) => each.text);
   const acts = { edit() {}, redraw() {}, note: null, draft() {}, refused: null, placed: [], targets: [], choose() {} };
-  assert.deepEqual(costWords(draftBlock(10, null, acts, figure("about 2–4% of the 5-hour window"))), ["Costs about 2–4% of the 5-hour window"]);
-  assert.deepEqual(costWords(draftBlock(10, null, acts)), [], "no estimate, no line");
+  const { hintOf } = await import("../../dist/dom.js");
+  const subscription = "Uses your Claude subscription · about 1 min";
+  const login = "Uses your Claude Code login · about 1 min";
+  const high = "about 20–26% of the 5-hour window";
+  /** @type {[any, string][]} */
+  const cases = [
+    [{ ...figure("about 2–4% of the 5-hour window"), five_hour_high: 4 }, subscription],
+    [{ ...figure("about 10–25% of the 5-hour window"), five_hour_high: 25 }, subscription],
+    [{ ...figure(high), five_hour_high: 25.6 }, `${subscription} ${high}`],
+    [figure("about 30% of the week"), subscription],
+    [{ text: "$0.50 API price", measured: null }, login],
+    [null, login],
+    [{ text: "$0.50–$1.20", api: true, measured: null }, "about $0.50–$1.20 · about 1 min"],
+  ];
+  for (const [cost, line] of cases) {
+    const block = draftBlock(null, null, acts, cost);
+    assert.deepEqual(costWords(block), [line]);
+    const hover = hintOf(block.querySelector("button"))?.textContent ?? "";
+    if (cost?.measured) assert.ok(hover.includes(cost.text), hover);
+    else assert.ok(!hover.includes("$"), hover);
+  }
   for (const reason of ["Needs the claude CLI, which is not on your PATH.", "Background runs need Claude Code's OS sandbox, which native Windows does not have. Inside WSL2 they can run as on Linux."]) {
     const block = draftBlock(10, reason, acts, figure("about 2–4%"));
     assert.deepEqual(Array.from(block.querySelectorAll("p"), (node) => node.textContent), [reason], "the reason replaces the estimate");

@@ -107,6 +107,7 @@ fn bar_in(
             kind,
             project: Some(project.into()),
             pr: about.pr,
+            ms: None,
             module: None,
         },
         chapter: about.chapter,

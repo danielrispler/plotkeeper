@@ -275,28 +275,26 @@ fn on(model: Option<&str>, records: Vec<Record>) -> Vec<Record> {
 #[test]
 fn the_estimate_assumes_the_model_the_runs_will_use() {
     let opus = Some("claude-opus-5-5");
-    let pipeline = |fallback| {
-        let mut records = on(opus, three_drafts());
-        for record in &mut records {
-            record.fallback = fallback;
-        }
-        let laws = records.iter().cloned().map(|r| Record {
-            kind: Kind::LawDraft,
-            ..r
-        });
-        records.iter().cloned().chain(laws).collect::<Vec<_>>()
-    };
-    for (records, model, parts, want) in [
-        (vec![], None, 5, "$0.37–$1.18"),
-        (vec![], opus, 15, "$1.11–$3.54"),
-        (vec![], SONNET, 5, "$0.26–$0.59"),
-        (pipeline(Some(true)), opus, 15, "$1.11–$3.54"),
-        (pipeline(None), opus, 15, "$1.11–$3.54"),
+    // Build my map uses only First map, with the unrounded upper share for its inline warning.
+    for (plan, high, api) in [
+        (PlanKind::Max, Some(1.46 / 0.41), false),
+        (PlanKind::Pro, Some(1.46 / 0.082), false),
+        (PlanKind::Ultra, None, false),
+        (PlanKind::Api, None, true),
+        (PlanKind::Unknown, None, false),
     ] {
-        assert_eq!(
-            studio_server::run_cost::map_and_laws(&records, parts, PlanKind::Api, model).text(),
-            want
-        );
+        let figure =
+            studio_server::run_cost::Figure::from(estimate(&[], Kind::FirstMap, 10, plan, opus));
+        let wire = serde_json::to_value(figure).unwrap();
+        assert_eq!(wire["api"], api);
+        if let Some(percent) = high {
+            assert!((wire["five_hour_high"].as_f64().unwrap() - percent).abs() < 1e-9);
+        } else {
+            assert!(wire["five_hour_high"].is_null());
+        }
+        if api {
+            assert_eq!(wire["text"], "$1.23–$1.46");
+        }
     }
     let reviews = |model, costs: &[f64], from: u64| -> Vec<Record> {
         let records = costs.iter().enumerate();

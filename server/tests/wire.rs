@@ -29,6 +29,8 @@ const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 fn figure(text: &str, share: bool) -> Figure {
     Figure {
         text: text.into(),
+        api: !share,
+        five_hour_high: share.then_some(4.0),
         measured: share.then(|| "2026-12-02".into()),
     }
 }
@@ -1639,6 +1641,7 @@ fn law_draft() -> studio_server::law_draft::View {
 
 fn map_scan(run_unavailable: Option<&'static str>) -> studio_server::map_scan::MapScan {
     studio_server::map_scan::MapScan {
+        expected_ms: Some(60000),
         choices: studio_server::map_scan::Choices {
             placed: BTreeMap::from([("src/".into(), "app".into())]),
             own: vec![studio_server::map_scan::Edit::Split { part: "app".into() }],

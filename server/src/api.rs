@@ -197,13 +197,18 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         "agent_summary" => out(crate::agent_summary(app, arg(a, "agent_id")?)),
         "map_state" => res(crate::map_state(arc, arg(a, "project")?, arg(a, "fetch")?)),
         "map_week" => res(app.week.map_week(arg(a, "project")?, arg(a, "map")?)),
-        "map_scan" => res(crate::map_scan::map_scan(&app.runner, arg(a, "project")?)),
+        "map_scan" => res(crate::map_scan::map_scan(
+            &app.runner,
+            &app.drafts,
+            arg(a, "project")?,
+        )),
         "map_scan_save" => res(crate::map_scan::map_scan_save(
             arg(a, "project")?,
             arg(a, "choices")?,
         )),
         "map_scan_edit" => res(crate::map_scan::map_scan_edit(
             &app.runner,
+            &app.drafts,
             arg(a, "project")?,
             arg(a, "map")?,
             arg(a, "edit")?,
@@ -483,6 +488,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "project")?,
             arg(a, "day")?,
             arg(a, "pr")?,
+            arg(a, "ms")?,
         )),
         "stop_facts" => res(stop_rules::stop_facts(arg(a, "project")?)),
         "story_bar" => res(crate::story_bar::story_bar(

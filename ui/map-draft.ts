@@ -13,10 +13,9 @@
 import { paintScanWeek, readWeek, scanWeekLine, weekList } from "./map-week.js";
 import { availability, confirmed, hint, isUnavailable, patch, pressable, text } from "./dom.js";
 import { type Bar, type Phase, progressRun, stepsRun } from "./map-progress.js";
-import { draftProgress, draftStep, type DraftStage, type MapDoc, own, parseMap, partStage, type Tier, type Zone, zoneOf } from "./map-model.js";
+import { draftProgress, type DraftStage, type MapDoc, own, parseMap, partStage, type Tier, type Zone, zoneOf } from "./map-model.js";
 import { plateCanvas } from "./map-scan.js";
 import { estimateLine, spentLine } from "./run-cost.js";
-import { counts, duration } from "./times.js";
 import type { MapDraft, MapState, MapWeek } from "./types.js";
 
 type Doc = Extract<MapDoc, { ok: true }>;
@@ -131,6 +130,9 @@ const open = (id: string, on: boolean) => {
 // The draft's one bar (#1097), by the draft's key: what its model saw and the fill it showed, kept across draws until Stop or Ready. `retry`
 // says whether a failed group has Retry (`progressRun`).
 const bars = new Map<string, ReturnType<typeof progressRun>>();
+export function startBuildBar(project: string, now: number) {
+  bars.set(`draft ${project}`, progressRun(true, now));
+}
 export function barOf(key: string, retry = true) {
   const bar = bars.get(key) ?? progressRun(retry);
   bars.set(key, bar);
@@ -157,22 +159,26 @@ export function paintMeter(meter: Element, bar: Bar) {
     else step.removeAttribute("aria-current");
   });
   const left = meter.querySelector(".map-drafting-time");
-  if (left && left.textContent !== bar.said) left.textContent = bar.said;
+  const words = meter.querySelector(".map-drafting-phases") ? bar.said : [bar.phase, bar.said].filter(Boolean).join(" · ");
+  if (left && left.textContent !== words) left.textContent = words;
 }
 
 // The bar under the panel's head: the draft's progress, the phase it is in and the time left. Its words are not announced as they change,
 // each few seconds; the status line above says the draft's progress.
-export function meterOf(bar: Bar): HTMLElement {
+export function meterOf(bar: Bar, first = false): HTMLElement {
   const meter = text("div", "", "map-drafting-meter");
   meter.dataset.key = "draft meter";
   const track = text("progress", "", "map-drafting-bar");
   track.setAttribute("max", "100");
   track.setAttribute("aria-label", "Map draft progress");
   const row = text("div", "", "map-drafting-meter-row");
-  const steps = text("ol", "", "map-drafting-phases");
-  steps.setAttribute("aria-label", "Phase");
-  steps.append(...phases.map((phase) => text("li", phase)));
-  row.append(steps, text("span", "", "map-drafting-time"));
+  if (!first) {
+    const steps = text("ol", "", "map-drafting-phases");
+    steps.setAttribute("aria-label", "Phase");
+    steps.append(...phases.map((phase) => text("li", phase)));
+    row.append(steps);
+  }
+  row.append(text("span", "", "map-drafting-time"));
   meter.append(track, row);
   paintMeter(meter, bar);
   return meter;
@@ -182,7 +188,7 @@ export function meterOf(bar: Bar): HTMLElement {
 function moveBar() {
   const meter = last?.body.querySelector(".map-drafting-meter");
   if (!last || !meter?.isConnected) return stopBar();
-  const bar = barOf(`draft ${last.state.project}`)(last.draft.groups, last.files, Date.now());
+  const bar = barOf(`draft ${last.state.project}`)(last.draft.groups, last.files, performance.now(), last.draft.expected_ms);
   paintMeter(meter, bar);
   if (!bar.running) stopBar();
 }
@@ -334,30 +340,6 @@ function sectionOf(title: string, count: string, ...content: Node[]): HTMLElemen
   return section;
 }
 
-// When each Map draft's step line last changed, by the draft's key: a running step counts up from then. The page sees the change when it
-// draws, so after a reload a step counts from the reload.
-const stepSince = new Map<string, [string, number]>();
-
-// The step line: what runs now and for how long ("Now: a reviewer is checking 4 parts against the code · 23s"), else what Write waits for.
-function stepOf(draft: MapDraft, doc: Doc, key: string, now: number): HTMLElement | null {
-  if (draft.save) return null;
-  const words = draftStep(draft, Object.fromEntries(doc.parts.map((part) => [part.id, part.name])));
-  if (words === null) return null;
-  const before = stepSince.get(key);
-  const since = before?.[0] === words ? before[1] : now;
-  stepSince.set(key, [words, since]);
-  const line = text("span", words, "map-drafting-step");
-  line.dataset.key = "draft step";
-  if (!words.startsWith("Now:")) return line;
-  // The time ticks each second: kept out of the status line's announcements, which say the step once when it changes.
-  const time = text("span", "");
-  time.setAttribute("aria-hidden", "true");
-  line.append(counts(time, (at) => ` · ${duration(at - since)}`, `${key} step`));
-  return line;
-}
-
-// The panel's head, as the PR panel's: the folder's name, the status line, and the draft's one bar, its estimate from `files`, the scan's
-// file count per part.
 export function headOf(draft: MapDraft, doc: Doc, key: string, now: number, files: Record<string, number> = {}): HTMLElement[] {
   const folder = draft.path.slice(0, draft.path.lastIndexOf("/")) || draft.path;
   const head = text("div", "", "pr-head");
@@ -367,18 +349,16 @@ export function headOf(draft: MapDraft, doc: Doc, key: string, now: number, file
   const progress = text("span", draftProgress(draft, doc.parts.map((part) => part.id)), "map-drafting-progress");
   progress.dataset.key = "draft progress";
   status.append(progress);
-  const step = stepOf(draft, doc, key, now);
-  if (step) status.append(step);
   // What its runs took together, once the draft is ready (#1056).
   const took = draft.ready ? spentLine(draft.cost, "map-drafting-cost", "span") : null;
   if (took) status.append(took);
   const title = text("h2", folder.slice(folder.lastIndexOf("/") + 1) || folder, "pr-title");
   title.setAttribute("translate", "no");
   head.append(text("p", "Map draft", "pr-eyebrow"), title, status);
-  const bar = barOf(key)(draft.groups, files, now);
+  const bar = barOf(key)(draft.groups, files, now, draft.expected_ms);
   // A ready draft's bar starts afresh, as a new draft after it would.
   if (bar.phase === "Ready") bars.delete(key);
-  return [head, meterOf(bar)];
+  return [head, meterOf(bar, true)];
 }
 
 // A part's or a zone's header: its name, or its folder while it is written, with "● Needs review" or "Rewritten after check"; then its caption,
@@ -573,7 +553,7 @@ export function drawDraft(body: HTMLElement, state: MapState, draft: MapDraft, a
     if (body.firstElementChild?.getAttribute("data-key") === key) redraw();
   });
   last = { body, state, draft, acts, files, week };
-  const panel = panelOf(draft, doc, acts, state.project, Date.now(), files);
+  const panel = panelOf(draft, doc, acts, state.project, performance.now(), files);
   const drawn = body.firstElementChild;
   if (drawn instanceof HTMLElement && drawn.classList.contains("map-drafting") && drawn.dataset.key === key && body.childElementCount === 1) {
     const kept = drawn.querySelector<HTMLElement>(".map-scan-canvas");

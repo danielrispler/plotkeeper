@@ -220,6 +220,8 @@ fn expected_ms_uses_the_last_five_finished_builds_across_projects() {
     writeln!(runs, "{running}").unwrap();
     fs::write(log, runs).unwrap();
     assert_eq!(estimate(), 30000);
+    let scan = studio_server::map_scan::map_scan(&b.runner, &b.drafts, b.main.clone()).unwrap();
+    assert_eq!(serde_json::to_value(scan).unwrap()["expected_ms"], 30000);
 }
 
 #[test]

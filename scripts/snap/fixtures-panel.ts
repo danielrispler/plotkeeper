@@ -112,6 +112,11 @@ const mapPanel = (check: string, extra: Fixture = {}): Fixture => {
   });
   return { ...f, sessions: extra.sessions ?? sessions, selected: null, snapDone: "panel ok" };
 };
+export const mapStoryIntroduction = (): Fixture => mapPanel(`
+      const intro = document.getElementById("map-introduction");
+      if (intro?.textContent !== "This PR's story is ready: play it to see what changed" || !intro.offsetHeight) log("snap:fail no ready story introduction");
+      log("panel ok");`, { budget: 4100 });
+
 // The footprint (#559): hovering #311's row brackets every part its turns of the last 7 days changed beside Understanding's thin fog, firm
 // on its latest turn's parts (Core and Window, and the Shell its Worker changed) and faint on Understanding, from a turn 2 days ago; its
 // 9-day-old turn adds nothing to Daemon. With no hover the open session's footprint shows; a hovered row that leaves the list (its
@@ -277,6 +282,8 @@ export const mapTurnLight = (): Fixture => {
       const camera = world();
       // The 2-day-old turn lights the parts it changed, nothing dims and the camera stays; leaving clears it.
       await hover(at(2));
+      const intro = document.getElementById("map-introduction");
+      if (intro?.getAttribute("aria-live") !== "polite" || intro.textContent !== "Parts your agent works in light up as it works") log("snap:fail no turn introduction");
       if (lit() !== "core,understanding") log("snap:fail the hovered turn lights " + JSON.stringify(lit()));
       const dimmed = [...document.querySelectorAll("#map .plate")].filter((p) => Number(getComputedStyle(p).opacity) < 1).map((p) => p.dataset.id);
       if (dimmed.length) log("snap:fail a turn's hover dimmed " + dimmed.join());
@@ -327,6 +334,7 @@ export const mapTurnLight = (): Fixture => {
       await hover(at(2));
       log("turn lit " + lit());
       log("panel ok");`, {
+    storage: { "introduced-story": "1" },
     sessions,
     select: { __by: "id", values: Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }])) },
     pr_brief: briefOf(storySteps()),

@@ -1486,7 +1486,9 @@ fn stop_before_the_first_group_returns_to_the_scan_with_its_choices() {
             .contains("/system-map.json")
     );
     assert_eq!(
-        map_scan(&bench.runner, bench.project()).unwrap().choices,
+        map_scan(&bench.runner, &bench.drafts, bench.project())
+            .unwrap()
+            .choices,
         choices
     );
 }

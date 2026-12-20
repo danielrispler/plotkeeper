@@ -24,3 +24,11 @@ export const estimateLine = (figure: Figure | null | undefined, className = "", 
 
 /** What a run took: "Took about 2% of the 5-hour window". */
 export const spentLine = (figure: Figure | null | undefined, className = "", tag: "p" | "span" = "p") => costLine(figure, "Took", className, tag);
+
+/** Only Build my map replaces the price of an unknown plan with the login it uses. */
+export function buildUsage(figure: Figure | null | undefined, time: string) {
+  const plan = figure?.measured ? "Uses your Claude subscription" : figure?.api ? `about ${figure.text}` : "Uses your Claude Code login";
+  const warning = figure && (figure.five_hour_high ?? 0) > 25 ? figure.text : null;
+  const share = figure?.measured ? `${figure.text}. ${costHover(figure)}` : null;
+  return { line: `${plan} · ${time}`, share, warning };
+}
