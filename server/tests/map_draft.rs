@@ -100,7 +100,8 @@ impl Harness for Stub {
             .append(true)
             .open(self.root.join("asked.jsonl"))
             .unwrap();
-        writeln!(log, "{line}").unwrap();
+        // One write call: `writeln!` of a Value is many small writes, which concurrent runs interleave.
+        log.write_all(format!("{line}\n").as_bytes()).unwrap();
         if key == "law-writer-a" && self.root.join("refuse-law-a").exists() {
             return Err("cannot prepare writer a".into());
         }
