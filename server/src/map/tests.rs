@@ -922,3 +922,72 @@ fn a_turn_end_that_comes_as_a_check_finishes_is_listed_by_that_check_or_its_own(
         );
     }
 }
+
+#[test]
+fn mark_as_caught_up_takes_the_mist_off_and_records_no_activity() {
+    let home = tempfile::tempdir().unwrap();
+    // SAFETY: nextest runs each test in a process of its own, and this test sets these before it starts any thread.
+    unsafe {
+        std::env::set_var("HOME", home.path());
+        std::env::set_var("USERPROFILE", home.path());
+        std::env::remove_var("XDG_DATA_HOME");
+    }
+    let (dir, main) = repo();
+    let map = r#"{"version":2,"parts":[{"id":"a","name":"A","caption":"c","purpose":"p","holds":[],"tier":"core","paths":["a/"]}],
+      "actors":[],"links":[],"ignored":[],"laws":[]}"#;
+    std::fs::create_dir(dir.path().join("a")).unwrap();
+    commit_file(dir.path(), "system-map.json", map);
+    let file = state_file().unwrap();
+    crate::fog::refresh(Path::new(&main), &file, &main, true).unwrap();
+    commit_file(dir.path(), "a/x", "1");
+    crate::fog::refresh(Path::new(&main), &file, &main, false).unwrap();
+    assert!(crate::fog::effective(&read_user(&file, &main), map).contains_key("a"));
+    let user = map_know(main.clone(), "a".into()).unwrap();
+    assert!(crate::fog::effective(&user, map).is_empty());
+    assert!(user.staleness.parts.is_empty(), "{:?}", user.staleness);
+}
+
+#[test]
+fn the_first_mist_shown_sets_the_misted_flag_for_good_and_names_next_to_read() {
+    let home = tempfile::tempdir().unwrap();
+    // SAFETY: nextest runs each test in a process of its own, and this test sets these before it starts any thread.
+    unsafe {
+        std::env::set_var("HOME", home.path());
+        std::env::set_var("USERPROFILE", home.path());
+        std::env::remove_var("XDG_DATA_HOME");
+    }
+    let (dir, main) = repo();
+    let map = r#"{"version":2,"parts":[
+        {"id":"a","name":"A","caption":"c","purpose":"p","holds":[],"tier":"core","paths":["a/"]},
+        {"id":"b","name":"B","caption":"c","purpose":"p","holds":[],"tier":"interface","paths":["b/"]}],
+      "actors":[],"links":[],"ignored":[],"laws":[]}"#;
+    std::fs::create_dir(dir.path().join("a")).unwrap();
+    std::fs::create_dir(dir.path().join("b")).unwrap();
+    commit_file(dir.path(), "system-map.json", map);
+    let file = state_file().unwrap();
+    let repo = Path::new(&main);
+    crate::fog::refresh(repo, &file, &main, true).unwrap();
+    let shown = |commit: Option<&str>| {
+        if let Some(name) = commit {
+            commit_file(dir.path(), name, name);
+        }
+        crate::fog::refresh(repo, &file, &main, false).unwrap();
+        let mut state = read_map(repo);
+        state.user = read_user(&file, &main);
+        measure_fog(&mut state, &file, &main, map);
+        let misted = read_user(&file, &main).fog.misted;
+        (
+            state.next.map(|next| next.part),
+            misted,
+            state.user.fog.misted,
+        )
+    };
+    // An Interface-only part mists only for a thick change: the tiers leave no mist, so the flag stays unset.
+    assert_eq!(shown(Some("b/x")), (None, false, false));
+    // The first mist shown, from fog already filed, sets it in the file and in the state sent.
+    assert_eq!(shown(Some("a/x")), (Some("a".into()), true, true));
+    // Every part cleared: no mist, and the flag stays.
+    crate::fog::clear(&file, &main, "a").unwrap();
+    crate::fog::clear(&file, &main, "b").unwrap();
+    assert_eq!(shown(None), (None, true, true));
+}

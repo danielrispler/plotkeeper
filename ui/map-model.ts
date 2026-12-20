@@ -4,7 +4,7 @@
 
 import { messageOf } from "./dom.js";
 import { isObject } from "./settings.js";
-import type { Ci, CommitFiles, DriftFlag, Fog, FogEntry, HistoricalMap, HistoryEntry, MapDiff, MapTag, MapState, Proof, MapDraft } from "./types.js";
+import type { Ci, CommitFiles, DriftFlag, Fog, UnreadCommit, HistoricalMap, HistoryEntry, MapDiff, MapTag, MapState, MapWeek, Proof, MapDraft } from "./types.js";
 
 export type Tier = "core" | "interface" | "black-box";
 export type Point = { x: number; y: number };
@@ -107,20 +107,16 @@ export const effectiveTier = (part: Part, chosen: Record<string, string>): Tier 
   return mine && tiers.includes(mine) ? mine : part.tier;
 };
 
-/** The next fogged part to read. A stable sort leaves complete ties in the map's order. */
-export function nextToRead(parts: readonly Part[], state: Pick<MapState, "fog" | "user">): string | undefined {
-  const fogged = parts.flatMap((part) => {
-    const fog = own(state.fog, part.id);
-    if (!fog) return [];
-    return [{
-      id: part.id,
-      thick: Number(fog === "thick"),
-      core: Number(effectiveTier(part, state.user.tiers) === "core"),
-      count: own(state.user.fog?.parts, part.id)?.length ?? 0,
-    }];
-  });
-  fogged.sort((a, b) => b.thick - a.thick || b.core - a.core || b.count - a.count);
-  return fogged[0]?.id;
+/** The head uses the server's mist recommendation when its part is drawn (a pending edit can remove it), else the week's starting part. */
+export function startWith(parts: readonly Part[], week: MapWeek["start"] | undefined, next: MapState["next"]) {
+  const drawn = (id: string) => parts.find((part) => part.id === id);
+  const misted = next && drawn(next.part);
+  if (next && misted) return { part: misted, label: `Start with ${misted.name}: ${next.why}` };
+  const part = week && drawn(week.part);
+  if (!week || !part) return undefined;
+  const why = week.lines ? "most of this week's changes, and " : "";
+  const depends = counted(week.dependents, "part depends", "parts depend");
+  return { part, label: `Start with ${part.name}: ${why}${depends} on it` };
 }
 
 // The gap kept between top-level items (spec #834, "Geometry": 52 px, tuned on the prototype), and where the world starts placing.
@@ -429,7 +425,7 @@ export type Sheet = {
   tiers: { tier: Tier; label: string; pressed: boolean }[];
   laws: { id: string; text: string; backing: Law["backing"]; label: string }[];
   fogLine: string;
-  // Clear fog shows only while the part shows fog.
+  // Mark as caught up shows only while the part shows fog.
   canClear: boolean;
 };
 export function sheetOf(part: Part, laws: Law[], tier: Tier, fog: Fog | undefined): Sheet {
@@ -438,9 +434,9 @@ export function sheetOf(part: Part, laws: Law[], tier: Tier, fog: Fog | undefine
     : fog === "thin"
       ? "Files in this part changed since you last looked"
       : tier === "black-box"
-        ? "A black box part never fogs"
+        ? "A black box part never shows changes"
         : tier === "interface"
-          ? "Fogs only when its laws, links or flows change"
+          ? "Shows only when its laws, links or flows change"
           : "Clear: nothing has changed since you last looked";
   return {
     name: part.name,
@@ -455,21 +451,12 @@ export function sheetOf(part: Part, laws: Law[], tier: Tier, fog: Fog | undefine
   };
 }
 
-/**
- * The fog card's source line (spec #1011, ticket #1015), from the part's fog entries (filed oldest first) and the law the catch-up's Must
- * stay true step names (`stepLaw`): `Latest thick change: #PR · <why>`, or `Latest change:` when no entry is thick, the newest one of its
- * strength. An entry with no PR gives its short commit; `<why>` is its why list with the step's own law written "the Must stay true law", first.
- * Null where there is no entry. The ids it names are code tokens.
- */
-export function fogSource(entries: FogEntry[], stepLaw?: string): string | null {
-  const newest = [...entries].reverse();
-  const shown = newest.find((entry) => entry.strength === "thick") ?? newest[0];
-  if (!shown) return null;
-  const own = `law ${stepLaw}`;
-  const why = shown.why ?? [];
-  const items = stepLaw && why.includes(own) ? ["the Must stay true law", ...why.filter((item) => item !== own)] : why;
-  const from = shown.pr ? `#${shown.pr}` : shown.commit.slice(0, 7);
-  return [`${shown.strength === "thick" ? "Latest thick change" : "Latest change"}: ${from}`, ...(items.length ? [items.join(", ")] : [])].join(" · ");
+/** One unread change, identified by its PR or short commit, with the catch-up's law named first when it changed. */
+export function fogSource(entry: UnreadCommit, stepLaw?: string): string {
+  const law = `law ${stepLaw}`;
+  const why = stepLaw && entry.why.includes(law) ? ["the Must stay true law", ...entry.why.filter((item) => item !== law)] : entry.why;
+  const from = entry.pr === null ? entry.commit.slice(0, 7) : `#${entry.pr}`;
+  return [`${entry.strength === "thick" ? "Thick change" : "Change"}: ${from}`, ...(why.length ? [why.join(", ")] : [])].join(" · ");
 }
 
 /**

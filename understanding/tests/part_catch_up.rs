@@ -869,7 +869,7 @@ fn gathering_reads_each_entrys_text_and_files_from_git() {
     let merge = git(path, &["rev-parse", "HEAD"]).trim().to_string();
 
     let fog = [first.clone(), merge.clone()];
-    let source = gather_catch_up(std::path::Path::new(&main), "alpha", &fog).unwrap();
+    let source = gather_catch_up(std::path::Path::new(&main), "alpha", &fog, None).unwrap();
     let entry = |commit: &str, pr, title: &str, body: &str, file: &str, lines| FogEntry {
         commit: commit.into(),
         pr,
@@ -894,4 +894,48 @@ fn gathering_reads_each_entrys_text_and_files_from_git() {
     );
     assert_eq!(source.map_before.trim(), MAP);
     assert!(source.map_text.contains("\"C\""));
+}
+
+/// A repository that never committed a map (a Personal map's): the map the server passes in places the catch-up, and as the map
+/// before too, so the facts tell no map change (#1373, as PR briefs do for a map not committed, #753).
+#[test]
+fn gathering_places_a_catch_up_by_the_passed_map_when_the_repository_never_committed_one() {
+    use studio_test_support::{git, repo};
+    let (dir, main) = repo();
+    let path = dir.path();
+    let commit = |file: &str, text: &str| {
+        let file = path.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+        git(path, &["add", "-A"]);
+        git(path, &["commit", "-q", "-m", "Alpha grows"]);
+        git(path, &["rev-parse", "HEAD"]).trim().to_string()
+    };
+    commit("alpha/a.rs", "1\n");
+    let fog = [commit("alpha/a.rs", "1\n2\n"), commit("alpha/b.rs", "1\n")];
+    let repo = std::path::Path::new(&main);
+
+    // With no map in the repository and none passed in, there is nothing to place the catch-up by.
+    assert!(gather_catch_up(repo, "alpha", &fog, None).is_err());
+
+    let source = gather_catch_up(repo, "alpha", &fog, Some(MAP));
+    assert!(
+        source.is_ok(),
+        "the passed map was refused: {:?}",
+        source.err()
+    );
+    let source = source.unwrap();
+    assert_eq!(source.map_text, MAP);
+    assert_eq!(source.map_before, MAP, "a passed map has no diff");
+    let files: Vec<_> = source.entries.iter().map(|e| e.files.clone()).collect();
+    assert_eq!(
+        files,
+        [
+            vec![("alpha/a.rs".into(), 1)],
+            vec![("alpha/b.rs".into(), 1)]
+        ]
+    );
+    let facts = build_catch_up_facts(&source).unwrap();
+    assert_eq!(facts.shape.required, ["alpha"]);
+    assert!(facts.shape.flows_changed.is_empty());
 }

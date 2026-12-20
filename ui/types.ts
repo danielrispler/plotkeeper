@@ -492,16 +492,25 @@ export type Work = {
 // What landed since Daniel caught up and what he has read of each PR's brief (`fog.rs`); `UserMap.fog`, which the window does not read.
 type FogState = {
   reviews_started?: boolean;
+  // A map state of this project has shown mist; it never goes back (#1376). Once set, the live map draws no weekly brackets.
+  misted?: boolean;
   first: string | null;
   processed: string | null;
   parts: Record<string, FogEntry[]>;
+  // Commits that held no readable map, by commit (#1372): the PR its subject names and each changed path with its changed lines.
+  files?: Record<string, { pr: number | null; paths: Record<string, number> }>;
   reads: Record<string, { lit: string[][]; chapters: Record<string, { head: string; at: number }> }>;
 };
 /**
  * One commit Daniel has not caught up on, on one part: the PR its subject names, and why it fogs the part (`fog::Change`: "added",
  * "paths", `law <id>`, `link <id>`, `flow <id>`, a changed word such as "caption", and `N files`); an entry filed before #495 has neither.
  */
-export type FogEntry = { commit: string; strength: Fog; pr: number | null; why: string[] };
+export type FogEntry = { commit: string; strength: Fog; pr: number | null; why: string[]; lines?: number };
+/**
+ * One commit a misted part has not been caught up on, placed by the server (`fog::UnreadCommit`, #1372): a per-part entry, or a commit
+ * that held no readable map with the part's changed paths in it (`paths`); `lines`: the part's changed lines in it.
+ */
+export type UnreadCommit = { commit: string; strength: Fog; pr: number | null; why: string[]; paths?: string[]; lines: number };
 /** The map's camera (#383): a world point `p` shows at `p * scale + (x, y)` in the map area. */
 export type CameraMode = "following" | "fitted" | "yours";
 export type Camera = { mode?: CameraMode; scale: number; x: number; y: number };
@@ -562,6 +571,10 @@ export type MapState = {
   user: UserMap;
   // How strongly each part shows fog under Daniel's effective tiers; a part not listed is clear.
   fog: Record<string, Fog>;
+  // What each misted part has not been caught up on, placed as its mist is (`fog::unread`, #1372): its unread commits and changed lines.
+  unread?: Record<string, { commits: UnreadCommit[]; lines: number }>;
+  // The misted part to read first, with why (`fog::next`, #1376): thick, then unread changed lines, then dependents, then part id; null while nothing is misted.
+  next?: { part: string; why: string } | null;
   // CI on the default branch as last read through `gh` (`ci_laws.rs`); null until a read has finished.
   ci: Ci | null;
   // The PRs ready for review (open, not a draft), as last asked (`prs.rs`); the Map view's tray lists them.
@@ -1032,8 +1045,8 @@ export type MapGit = { in_head: boolean; changed: boolean; branch: string | null
  * time in Unix ms, which the page reads again when its stream reopens to tell a restart from a drop (#909).
  */
 export type About = { version: string; start: number };
-/** Why a project header's quiet dot lights (`map.rs`, #386): fog on a Core part, a broken law, a PR brief waiting. */
-export type MarkWhy = "fog" | "broken" | "brief";
+/** Why a project header's quiet dot lights (`map.rs`, #386): a broken law, a PR brief waiting. Mist never lights it (#1376). */
+export type MarkWhy = "broken" | "brief";
 export type ProjectMark = { project: string; why: MarkWhy[] };
 
 /**

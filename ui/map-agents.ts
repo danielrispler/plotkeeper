@@ -12,6 +12,7 @@ import { logo, logoKey } from "./logos.js";
 import { samePath } from "./paths.js";
 import { sidebarOrder } from "./projects.js";
 import { type Badge, type BadgeRow, footprint, rollBadge, footprintNote, spotlightView, nowParts, askingOf, notPlacedLine, notPlacedTarget, placeGroups, type Placement, sessionBadges, spotlit, turnLight } from "./map-live.js";
+import { liveWeekParts } from "./map-week.js";
 import type { Mark } from "./timeline-model.js";
 import { stateLabels, type Session, type Subagent, type Turn } from "./types.js";
 
@@ -266,14 +267,15 @@ export const standsFor = (view: View, id: string): string[] =>
 
 // Corner brackets around the spotlit session's plates (#559): firm on its latest turn's parts, faint on the rest within the cut.
 function paintFootprint(view: View, spot: Session | null) {
-  const week = !spot && !hidden && !deps.briefOpen() && view.week
-    ? Object.entries(view.week.parts).flatMap(([id, part]) => part.lines ? [id] : []) : [];
+  const week = !spot && !hidden && !deps.briefOpen() ? liveWeekParts(view.state, view.week) : [];
   const { firm, faint } = footprint(spot, placed, Date.now(), week);
   for (const plate of view.slots.canvas.querySelectorAll<HTMLElement>(".plate[data-id]")) {
     const held = standsFor(view, plate.dataset.id ?? "");
     const hard = held.some((part) => firm.includes(part));
     plate.classList.toggle("foot-firm", hard);
-    plate.classList.toggle("foot-faint", !hard && held.some((part) => faint.includes(part)));
+    const soft = !hard && held.some((part) => faint.includes(part));
+    plate.classList.toggle("foot-faint", spot !== null && soft);
+    plate.classList.toggle("week-bracket", spot === null && soft);
   }
   paintTurn(view);
 }

@@ -11,7 +11,9 @@ use std::collections::BTreeMap;
 use studio_server::{
     back_a_law::{LawPatch, PatchState, Proof},
     ci_laws::{self, Ci},
-    fog::{ChapterRead, Entry, FogState, PrRead, Strength},
+    fog::{
+        ChapterRead, Entry, FileEntry, FogState, NextToRead, PrRead, Strength, Unread, UnreadCommit,
+    },
     map::{Layout, MapState, Mark, MarkWhy, PendingPr, ReadFrom, Status, UserState, View},
     map_edits::PendingEdits,
     micro_worlds::{Phase, View as WorldView, WorldsState},
@@ -113,6 +115,7 @@ fn user() -> UserState {
         tiers: BTreeMap::from([("core".into(), "core".into())]),
         fog: FogState {
             reviews_started: true,
+            misted: true,
             first: Some(COMMIT.into()),
             processed: Some(COMMIT.into()),
             parts: BTreeMap::from([(
@@ -123,14 +126,23 @@ fn user() -> UserState {
                         strength: Strength::Thick,
                         pr: Some(334),
                         why: vec!["law wire-types-agree".into(), "paths".into()],
+                        lines: 12,
                     },
                     Entry {
                         commit: COMMIT.into(),
                         strength: Strength::Thin,
                         pr: None,
                         why: Vec::new(),
+                        lines: 0,
                     },
                 ],
+            )]),
+            files: BTreeMap::from([(
+                COMMIT.into(),
+                FileEntry {
+                    pr: Some(335),
+                    paths: BTreeMap::from([("server/src/fog.rs".into(), 40)]),
+                },
             )]),
             reads,
         },
@@ -231,6 +243,62 @@ fn ready() -> Vec<Ready> {
     ]
 }
 
+/// What the two misted parts have not caught up on: a per-part entry, and a file entry with the part's paths in it (#1372).
+fn unread() -> BTreeMap<String, Unread> {
+    let commit = |strength, pr, why: &str, paths: Vec<String>, lines| UnreadCommit {
+        commit: COMMIT.into(),
+        strength,
+        pr,
+        why: vec![why.into()],
+        paths,
+        lines,
+    };
+    BTreeMap::from([
+        (
+            "server".into(),
+            Unread {
+                commits: vec![commit(
+                    Strength::Thick,
+                    Some(334),
+                    "law wire-types-agree",
+                    Vec::new(),
+                    12,
+                )],
+                lines: 12,
+            },
+        ),
+        (
+            "core".into(),
+            Unread {
+                commits: vec![commit(
+                    Strength::Thin,
+                    None,
+                    "1 file",
+                    vec!["core/src/lib.rs".into()],
+                    3,
+                )],
+                lines: 3,
+            },
+        ),
+    ])
+}
+
+/// A loaded map with two misted parts, what they have not caught up on, and Next to read (#1376).
+fn misted() -> MapState {
+    MapState {
+        fog: BTreeMap::from([
+            ("server".into(), Strength::Thick),
+            ("core".into(), Strength::Thin),
+        ]),
+        unread: unread(),
+        next: Some(NextToRead {
+            part: "server".into(),
+            why: "a law, link or flow changed here".into(),
+        }),
+        ..empty(Status::Loaded)
+    }
+}
+
 /// The map left empty: no default branch, so nothing else is known.
 fn empty(status: Status) -> MapState {
     MapState {
@@ -248,6 +316,8 @@ fn empty(status: Status) -> MapState {
         note: None,
         user: UserState::default(),
         fog: BTreeMap::new(),
+        unread: BTreeMap::new(),
+        next: None,
         ci: None,
         ready: Vec::new(),
         ratify: Vec::new(),
@@ -488,10 +558,6 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
                 commit: Some(COMMIT.into()),
                 note: Some("origin/HEAD is not set, so this is the local main".into()),
                 user: user(),
-                fog: BTreeMap::from([
-                    ("server".into(), Strength::Thick),
-                    ("core".into(), Strength::Thin),
-                ]),
                 ci: Some(ci),
                 ready: ready(),
                 ratify: vec![Pending {
@@ -516,7 +582,7 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
                 micro_worlds: worlds(),
                 law_patches: law_patches(),
                 law_estimate: Some(figure("$0.32–$0.39 API price", false)),
-                ..empty(Status::Loaded)
+                ..misted()
             }),
         ));
     }
@@ -558,7 +624,7 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
         "ProjectMark",
         json(Mark {
             project: "/repo".into(),
-            why: vec![MarkWhy::Fog, MarkWhy::Broken, MarkWhy::Brief],
+            why: vec![MarkWhy::Broken, MarkWhy::Brief],
         }),
     ));
     write(

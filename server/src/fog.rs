@@ -1,4 +1,4 @@
-//! The fog of the Map view (spec danielrispler/plotkeeper#306, ticket #310): what landed on `origin`'s default branch since
+//! The fog of the Map view (spec danielrispler/plotkeeper#306, ticket #310): what landed on the default branch (`walked_ref`, #1377) since
 //! Daniel last caught up, kept per part as a list of commits, each `thin` or `thick`. Never a count: the window shows only the
 //! strongest, and only what Daniel's effective tier lets through.
 //!
@@ -7,6 +7,10 @@
 //! much: thick when a law on the part, a link at it, a flow through it or its `paths` changed, or it was added; thin when
 //! files it owns changed or only its `name`, `caption`, `purpose`, `holds` or `zone` did (a version 1 map's `description` read as
 //! its `purpose`); nothing for `ignored` or `tier`.
+//!
+//! A commit whose map or parent's map is missing or does not read (a Personal map's, or a tracked map's from before it was committed)
+//! is filed by its paths instead, a file entry (#1372): always thin, and placed on parts by the map on screen each time fog is read,
+//! so a renamed, split, merged or rebuilt map, or a folder placed later, keeps every unread change on the part that owns it now.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -15,7 +19,9 @@ use std::{
     path::Path,
 };
 
-use crate::map::{UserState, default_ref, git, read_user, update_user};
+use studio_workbench::run::{self, run_until_with_input};
+
+use crate::map::{UserState, default_refs, git, read_user, update_user, walked_ref};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -34,6 +40,19 @@ pub struct Entry {
     pub pr: Option<u64>,
     #[serde(default)]
     pub why: Vec<String>,
+    /// The part's changed lines in the commit, as This week counts them; 0 for an entry filed before #1372.
+    #[serde(default)]
+    pub lines: u64,
+}
+
+/// A commit that holds no readable map, or whose parent holds none, and that Daniel has not caught up on (#1372): the PR its subject
+/// names and each of its changed paths with its changed lines. A path leaves when a part that owns it is caught up on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileEntry {
+    #[serde(default)]
+    pub pr: Option<u64>,
+    #[serde(default)]
+    pub paths: BTreeMap<String, u64>,
 }
 
 /// A project's fog, in `map-state.json`: the commit of the first open, the last commit walked, and each part's entries.
@@ -46,8 +65,15 @@ pub struct FogState {
     /// The first walk with merged review support has established its baseline.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reviews_started: bool,
+    /// A map state of this project has shown mist (after tier filtering); it never goes back (#1376). Once set, the live map draws
+    /// no weekly brackets.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub misted: bool,
     #[serde(default)]
     pub parts: BTreeMap<String, Vec<Entry>>,
+    /// The file entries, by commit (#1372).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub files: BTreeMap<String, FileEntry>,
     /// What Daniel has read of each PR's brief, by PR number (spec #334, ticket #342).
     #[serde(default)]
     pub reads: BTreeMap<u64, PrRead>,
@@ -108,12 +134,147 @@ impl PrRead {
     }
 }
 
+/// One commit Daniel has not caught up on, placed on a part: a per-part entry, or a file entry with the part's paths in it (`paths`,
+/// empty for a per-part entry), and the part's changed lines in it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct UnreadCommit {
+    pub commit: String,
+    pub strength: Strength,
+    pub pr: Option<u64>,
+    pub why: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
+    pub lines: u64,
+}
+
+/// What a misted part has not been caught up on: its unread commits and their changed lines in all.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Unread {
+    pub commits: Vec<UnreadCommit>,
+    pub lines: u64,
+}
+
+/// The part of `map` that owns each of `paths`; a path no part owns, an ignored one and the map file are left out.
+fn owners<'a>(
+    map: &system_map::Map,
+    paths: impl Iterator<Item = &'a String>,
+) -> BTreeMap<String, String> {
+    let paths: Vec<String> = paths.cloned().collect();
+    system_map::touched_for_map(map, &paths)
+        .parts
+        .into_iter()
+        .flat_map(|part| {
+            let id = part.id;
+            part.files.into_iter().map(move |file| (file, id.clone()))
+        })
+        .collect()
+}
+
+/// "3 files": the count `Change::why` ends with.
+fn files_word(count: usize) -> String {
+    format!("{count} file{}", if count == 1 { "" } else { "s" })
+}
+
+/// Every unread commit by the part it is on: each part's per-part entries, then the file entries whose paths `source`, the map on
+/// screen, places on it.
+fn placed(user: &UserState, source: &str) -> BTreeMap<String, Vec<UnreadCommit>> {
+    let mut placed: BTreeMap<String, Vec<UnreadCommit>> = user
+        .fog
+        .parts
+        .iter()
+        .map(|(part, entries)| {
+            let commits = entries.iter().map(|e| UnreadCommit {
+                commit: e.commit.clone(),
+                strength: e.strength,
+                pr: e.pr,
+                why: e.why.clone(),
+                paths: Vec::new(),
+                lines: e.lines,
+            });
+            (part.clone(), commits.collect())
+        })
+        .collect();
+    let Ok(map) = system_map::parse_lenient(source) else {
+        return placed;
+    };
+    let owner = owners(&map, user.fog.files.values().flat_map(|f| f.paths.keys()));
+    for (commit, file) in &user.fog.files {
+        let mut by_part: BTreeMap<&String, Vec<String>> = BTreeMap::new();
+        for path in file.paths.keys() {
+            if let Some(part) = owner.get(path) {
+                by_part.entry(part).or_default().push(path.clone());
+            }
+        }
+        for (part, paths) in by_part {
+            placed.entry(part.clone()).or_default().push(UnreadCommit {
+                commit: commit.clone(),
+                strength: Strength::Thin,
+                pr: file.pr,
+                why: vec![files_word(paths.len())],
+                lines: paths.iter().map(|p| file.paths[p]).sum(),
+                paths,
+            });
+        }
+    }
+    placed
+}
+
+/// What each part `effective` shows misted has not been caught up on, placed as the mist is.
+pub fn unread(user: &UserState, source: &str) -> BTreeMap<String, Unread> {
+    let shown = effective(user, source);
+    placed(user, source)
+        .into_iter()
+        .filter(|(part, _)| shown.contains_key(part))
+        .map(|(part, commits)| {
+            let lines = commits.iter().map(|c| c.lines).sum();
+            (part, Unread { commits, lines })
+        })
+        .collect()
+}
+
+/// The misted part to read first, and why (#1376): the map state sends it, so Start with and the plate never disagree.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NextToRead {
+    pub part: String,
+    pub why: String,
+}
+
+/// Next to read among the misted parts (`unread`, as `unread` places them on `source`): thick first, then the most unread changed
+/// lines, then the most distinct dependent parts, then the first part id, as This week's starting part counts and breaks ties. No
+/// tier: tiers already decide what can mist.
+pub fn next(unread: &BTreeMap<String, Unread>, source: &str) -> Option<NextToRead> {
+    let map = system_map::parse_lenient(source).ok()?;
+    let dependents: BTreeMap<&str, usize> = map.part_dependents().collect();
+    let (part, strength, _, dependents) = unread
+        .iter()
+        .map(|(part, unread)| {
+            // A misted part's strongest unread commit is the strength it shows: an Interface-only part mists only for a thick one.
+            let strength = unread.commits.iter().map(|c| c.strength).max();
+            let dependents = dependents.get(part.as_str()).copied().unwrap_or(0);
+            (part, strength, unread.lines, dependents)
+        })
+        .max_by_key(|&(part, strength, lines, dependents)| {
+            (strength, lines, dependents, std::cmp::Reverse(part))
+        })?;
+    let why = match (strength, dependents) {
+        (Some(Strength::Thick), _) => "a law, link or flow changed here".to_string(),
+        (_, 0) => "the most changed since you caught up".to_string(),
+        (_, 1) => "the most changed since you caught up, and 1 part depends on it".to_string(),
+        (_, n) => format!("the most changed since you caught up, and {n} parts depend on it"),
+    };
+    Some(NextToRead {
+        part: part.clone(),
+        why,
+    })
+}
+
 /// How strongly each part of `source` shows fog under Daniel's effective tiers: black box never, interface only for thick.
 /// A part that is no longer in the map shows nothing.
 pub fn effective(user: &UserState, source: &str) -> BTreeMap<String, Strength> {
     let Ok(map) = serde_json::from_str::<Value>(source) else {
         return BTreeMap::new();
     };
+    let placed = placed(user, source);
     let mut shown = BTreeMap::new();
     for part in map["parts"].as_array().into_iter().flatten() {
         let Some(id) = part["id"].as_str() else {
@@ -125,7 +286,7 @@ pub fn effective(user: &UserState, source: &str) -> BTreeMap<String, Strength> {
             .map(String::as_str)
             .or(part["tier"].as_str())
             .unwrap_or("core");
-        let own = user.fog.parts.get(id).into_iter().flatten();
+        let own = placed.get(id).into_iter().flatten();
         let strength = match tier {
             "black-box" => None,
             "interface" => own
@@ -139,24 +300,6 @@ pub fn effective(user: &UserState, source: &str) -> BTreeMap<String, Strength> {
         }
     }
     shown
-}
-
-/// Whether a part whose effective tier is Core shows fog: the project header's quiet dot.
-pub fn core_fogged(user: &UserState, source: &str) -> bool {
-    let shown = effective(user, source);
-    let Ok(map) = serde_json::from_str::<Value>(source) else {
-        return false;
-    };
-    items(&map, "parts").into_iter().any(|part| {
-        let id = part["id"].as_str().unwrap_or_default();
-        let tier = user
-            .tiers
-            .get(id)
-            .map(String::as_str)
-            .or(part["tier"].as_str())
-            .unwrap_or("core");
-        shown.contains_key(id) && tier == "core"
-    })
 }
 
 /// The items of `map[key]` as a list, empty when the key is missing.
@@ -217,11 +360,13 @@ fn structure(map: &Value, part: &str) -> (Vec<Value>, Vec<Value>, Vec<Value>) {
 
 /// What a commit did to a part: its strength, and why, in the order the sheet tells it (#495): "added", "paths", each law, link and flow
 /// whose say on the part changed (`law <id>`, `link <id>`, `flow <id>`; a link's kind or reason too), each of the part's own words that
-/// changed (`name`, `caption`, `purpose`, `holds`, `zone`), and the count of its files changed (`3 files`).
+/// changed (`name`, `caption`, `purpose`, `holds`, `zone`), and the count of its files changed (`3 files`); and the changed lines of
+/// those files.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Change {
     pub strength: Strength,
     pub why: Vec<String>,
+    pub lines: u64,
 }
 
 /// The ids, each with its kind's word, of the items whose value differs between `old` and `new`, in `new`'s order, then the removed.
@@ -239,30 +384,26 @@ fn changed_ids(kind: &str, old: &[Value], new: &[Value]) -> Vec<String> {
     ids.into_iter().map(|key| format!("{kind} {key}")).collect()
 }
 
-/// The strength each live part of `new` gets from a commit that changed `changed`, against the map `old` of its parent, with why.
-/// A side whose map is missing or does not read gives no fog: nothing can be told apart.
+/// The strength each live part of `new` gets from a commit that changed `changed` (each path's changed lines in `lines`), against
+/// the map `old` of its parent, with why. `None` when a side's map is missing or does not read: nothing can be told apart, so the
+/// commit is filed by its paths.
 pub fn explain(
     old: Option<&str>,
     new: Option<&str>,
     changed: &[String],
-) -> BTreeMap<String, Change> {
+    lines: &BTreeMap<String, u64>,
+) -> Option<BTreeMap<String, Change>> {
     let mut found = BTreeMap::new();
-    let (Some(old), Some(new)) = (old, new) else {
-        return found;
-    };
+    let (old, new) = (old?, new?);
     // Both sides as version 2, so a version 1 map's `description` is compared as its `purpose`.
-    let (Ok(old_map), Ok(new_map)) = (
-        system_map::parse_lenient(old),
-        system_map::parse_lenient(new),
-    ) else {
-        return found;
-    };
-    let (Ok(old), Ok(new)) = (
-        system_map::convert_value(old),
-        system_map::convert_value(new),
-    ) else {
-        return found;
-    };
+    let (old_map, new_map) = (
+        system_map::parse_lenient(old).ok()?,
+        system_map::parse_lenient(new).ok()?,
+    );
+    let (old, new) = (
+        system_map::convert_value(old).ok()?,
+        system_map::convert_value(new).ok()?,
+    );
     // The union of both maps places the paths, so a file that changed hands touches both parts.
     let mut files: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for map in [&old_map, &new_map] {
@@ -320,14 +461,41 @@ pub fn explain(
             }
         };
         if let Some(strength) = strength {
-            if let Some(count) = files.get(id).map(BTreeSet::len) {
-                why.push(format!("{count} file{}", if count == 1 { "" } else { "s" }));
+            let own = files.get(id);
+            if let Some(files) = own {
+                why.push(files_word(files.len()));
             }
-            found.insert(id.to_string(), Change { strength, why });
+            let lines = own
+                .into_iter()
+                .flatten()
+                .map(|f| lines.get(f).copied().unwrap_or(0))
+                .sum();
+            found.insert(
+                id.to_string(),
+                Change {
+                    strength,
+                    why,
+                    lines,
+                },
+            );
         }
     }
-    found
+    Some(found)
 }
+
+/// The map `project` shows and fog measures (ADR 0005), parsed; none when it has none that reads.
+fn measured_map(project: &str) -> Option<system_map::Map> {
+    let source = crate::map::read_map(Path::new(project)).source?;
+    system_map::parse_lenient(&source).ok()
+}
+
+/// What a walked commit files: per-part entries, or its paths when it or its parent holds no readable map.
+enum Filed {
+    Parts(BTreeMap<String, Change>),
+    Files(BTreeMap<String, u64>),
+}
+
+type Found = Vec<(String, Option<u64>, Filed)>;
 
 fn text_at(repo: &Path, commit: &str) -> Option<String> {
     git(
@@ -340,12 +508,12 @@ fn text_at(repo: &Path, commit: &str) -> Option<String> {
 /// Walks the commits that landed on the default branch since the last walk and files their fog; the first walk of a project
 /// records the tip as the start when `open` (the view being opened), so every part starts clear, and does nothing otherwise.
 pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<(), String> {
-    let Some((reference, _)) = default_ref(repo) else {
+    let Some(reference) = walked_ref(repo) else {
         return Ok(());
     };
     let head = git(repo, &["rev-parse", &reference])?;
     let fog = read_user(file, project).fog;
-    let Some(done) = fog.processed else {
+    let Some(done) = fog.processed.clone() else {
         if open {
             update_user(file, project, |u| {
                 if u.fog.processed.is_some() {
@@ -361,16 +529,21 @@ pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<()
     if done == head && fog.reviews_started {
         return Ok(());
     }
-    // A tip that no longer descends from the last one (a rewritten branch) starts the walk over from the tip, clear.
-    let mut found: Vec<(String, Option<u64>, BTreeMap<String, Change>)> = Vec::new();
-    if git(repo, &["merge-base", "--is-ancestor", &done, &head]).is_ok() {
+    // A tip that no longer descends from the last one (a rebase, a reset, the walked branch switching sides) walks from their merge
+    // base; what was filed before stays, and `apply` files each commit once. One whose base cannot be found walks nothing.
+    let mut found: Found = Vec::new();
+    // The map on screen, read only when a brief read before a merge has a no-map commit to place.
+    let mut measured: Option<Option<system_map::Map>> = None;
+    // A project with no map yet files nothing, so a map made later starts clear instead of misting every commit since the first open.
+    let mapped = crate::map::read_map(Path::new(project)).source.is_some();
+    if mapped && let Ok(base) = git(repo, &["merge-base", &done, &head]) {
         let commits = git(
             repo,
             &[
                 "rev-list",
                 "--first-parent",
                 "--reverse",
-                &format!("{done}..{head}"),
+                &format!("{base}..{head}"),
             ],
         )?;
         for commit in commits.lines() {
@@ -382,11 +555,14 @@ pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<()
                 continue;
             };
             let changed: Vec<String> = changed.lines().map(String::from).collect();
+            // A count that fails leaves every path at 0 lines: the change still fogs.
+            let lines = crate::week::counted_lines(repo, commit).unwrap_or_default();
             let landed = text_at(repo, commit);
-            let mut changes = explain(
+            let explained = explain(
                 text_at(repo, &parent).as_deref(),
                 landed.as_deref(),
                 &changed,
+                &lines,
             );
             let pr = subject_pr(repo, commit);
             if fog.reviews_started
@@ -396,18 +572,90 @@ pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<()
                 crate::map_drift::record_merge(data, project, pr, landed.as_deref())?;
             }
             // A PR whose brief was read before it merged files only what changed since.
-            if let Some(read) = pr.and_then(|pr| fog.reads.get(&pr)) {
-                after_reading(repo, commit, &changed, read, &mut changes);
-            }
-            found.push((commit.to_string(), pr, changes));
+            let read = pr.and_then(|pr| fog.reads.get(&pr));
+            let filed = match explained {
+                Some(mut changes) => {
+                    if let Some(read) = read {
+                        after_reading(repo, commit, &changed, &lines, read, &mut changes);
+                    }
+                    Filed::Parts(changes)
+                }
+                None => {
+                    // The map file is never a part's, whichever map is on screen.
+                    let mut paths: BTreeMap<String, u64> = changed
+                        .iter()
+                        .filter(|path| *path != system_map::MAP_FILE)
+                        .map(|path| (path.clone(), lines.get(path).copied().unwrap_or(0)))
+                        .collect();
+                    if let Some(read) = read
+                        && let Some(map) = measured.get_or_insert_with(|| measured_map(project))
+                    {
+                        files_after_reading(repo, commit, read, map, &mut paths);
+                    }
+                    Filed::Files(paths)
+                }
+            };
+            found.push((commit.to_string(), pr, filed));
         }
     }
+    let vanished = vanished(repo, &fog);
     update_user(file, project, |u| {
         if u.fog.reviews_started == fog.reviews_started {
             apply(&mut u.fog, &done, head, found);
+            u.fog.parts.retain(|_, entries| {
+                entries.retain(|e| !vanished.contains(&e.commit));
+                !entries.is_empty()
+            });
+            u.fog.files.retain(|commit, _| !vanished.contains(commit));
         }
     })?;
     Ok(())
+}
+
+/// The commits `fog` holds entries of that neither the local default branch nor `origin`'s reaches any more (#1377): a rebased
+/// commit's old copy, one a reset dropped. None when the branches cannot be read.
+fn vanished(repo: &Path, fog: &FogState) -> HashSet<String> {
+    let Some((reference, local)) = default_refs(repo) else {
+        return HashSet::new();
+    };
+    let tips: Vec<String> = std::iter::once(reference)
+        .chain(local)
+        .filter(|tip| git(repo, &["rev-parse", "--verify", "-q", tip]).is_ok())
+        .collect();
+    if tips.is_empty() {
+        return HashSet::new();
+    }
+    let stored: BTreeSet<&String> = fog
+        .parts
+        .values()
+        .flatten()
+        .map(|e| &e.commit)
+        .chain(fog.files.keys())
+        .collect();
+    // One read: what the stored commits reach that no tip does, so a stored commit listed is one no tip reaches. A commit gc removed
+    // is skipped (`--ignore-missing`) and keeps its entry until Mark as caught up; a failed or slow read keeps every entry, as loss
+    // is worse than a duplicate.
+    let input: String = (stored.iter().map(|c| c.as_str()))
+        .chain(std::iter::once("--not"))
+        .chain(tips.iter().map(String::as_str))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let Ok(out) = run_until_with_input(
+        run::git(repo).args(["rev-list", "--ignore-missing", "--stdin"]),
+        input.as_bytes(),
+        crate::map::GIT_READ_LIMIT,
+    ) else {
+        return HashSet::new();
+    };
+    let unreached: HashSet<&str> = std::str::from_utf8(&out.stdout)
+        .unwrap_or_default()
+        .lines()
+        .collect();
+    stored
+        .into_iter()
+        .filter(|commit| unreached.contains(commit.as_str()))
+        .cloned()
+        .collect()
 }
 
 /// The PR a squash-merge commit came from, read from its subject `Title (#N)`.
@@ -424,6 +672,7 @@ fn late_fog(
     x: &str,
     squash: &str,
     squash_paths: &[String],
+    lines: &BTreeMap<String, u64>,
 ) -> Option<BTreeMap<String, Change>> {
     let old = text_at(repo, x)?;
     let since = git(repo, &["diff", "--no-renames", "--name-only", x, squash]).ok()?;
@@ -433,11 +682,16 @@ fn late_fog(
         .filter(|path| squash_paths.iter().any(|p| p == path))
         .map(String::from)
         .collect();
-    Some(explain(
-        Some(&old),
-        text_at(repo, squash).as_deref(),
-        &changed,
-    ))
+    // The squash commit's own lines stand for the paths' lines since the read.
+    Some(
+        explain(
+            Some(&old),
+            text_at(repo, squash).as_deref(),
+            &changed,
+            lines,
+        )
+        .unwrap_or_default(),
+    )
 }
 
 /// Replaces, for each part whose brief chapters were all read, the squash commit's strength by what changed after the read.
@@ -445,6 +699,7 @@ fn after_reading(
     repo: &Path,
     squash: &str,
     squash_paths: &[String],
+    lines: &BTreeMap<String, u64>,
     read: &PrRead,
     strengths: &mut BTreeMap<String, Change>,
 ) {
@@ -455,7 +710,7 @@ fn after_reading(
         };
         let since = late
             .entry(head.to_string())
-            .or_insert_with(|| late_fog(repo, head, squash, squash_paths));
+            .or_insert_with(|| late_fog(repo, head, squash, squash_paths, lines));
         match since.as_ref().map(|s| s.get(&part)) {
             Some(Some(change)) => {
                 strengths.insert(part, change.clone());
@@ -468,41 +723,97 @@ fn after_reading(
     }
 }
 
+/// Keeps, of a no-map squash commit's `paths`, each one a part whose brief chapters were all read owns (placed by `map`, the map on
+/// screen) only when it changed after that read, as `after_reading` does for parts. A head that cannot be diffed keeps them all.
+fn files_after_reading(
+    repo: &Path,
+    squash: &str,
+    read: &PrRead,
+    map: &system_map::Map,
+    paths: &mut BTreeMap<String, u64>,
+) {
+    let complete = read.complete_parts();
+    let owner = owners(map, paths.keys());
+    let mut since: BTreeMap<String, Option<BTreeSet<String>>> = BTreeMap::new();
+    paths.retain(|path, _| {
+        let Some(head) = owner
+            .get(path)
+            .filter(|part| complete.contains(*part))
+            .and_then(|part| read.read_head(part))
+        else {
+            return true;
+        };
+        since
+            .entry(head.to_string())
+            .or_insert_with(|| {
+                git(repo, &["diff", "--no-renames", "--name-only", head, squash])
+                    .ok()
+                    .map(|diff| diff.lines().map(String::from).collect())
+            })
+            .as_ref()
+            .is_none_or(|changed| changed.contains(path))
+    });
+}
+
 /// Files a finished walk from `done` to `head`, unless the stored walk has moved since (an overlapping refresh filed it first,
 /// or "I know this" cleared in between): then the result is dropped, so nothing is filed twice or brought back.
-fn apply(
-    fog: &mut FogState,
-    done: &str,
-    head: String,
-    found: Vec<(String, Option<u64>, BTreeMap<String, Change>)>,
-) {
+fn apply(fog: &mut FogState, done: &str, head: String, found: Found) {
     if fog.processed.as_deref() != Some(done) {
         return;
     }
-    for (commit, pr, changes) in found {
-        for (part, change) in changes {
-            let entries = fog.parts.entry(part).or_default();
-            if !entries.iter().any(|e| e.commit == commit) {
-                entries.push(Entry {
-                    commit: commit.clone(),
-                    strength: change.strength,
-                    pr,
-                    why: change.why,
-                });
+    for (commit, pr, filed) in found {
+        match filed {
+            Filed::Parts(changes) => {
+                for (part, change) in changes {
+                    let entries = fog.parts.entry(part).or_default();
+                    if !entries.iter().any(|e| e.commit == commit) {
+                        entries.push(Entry {
+                            commit: commit.clone(),
+                            strength: change.strength,
+                            pr,
+                            why: change.why,
+                            lines: change.lines,
+                        });
+                    }
+                }
             }
+            Filed::Files(paths) if !paths.is_empty() => {
+                fog.files.entry(commit).or_insert(FileEntry { pr, paths });
+            }
+            Filed::Files(_) => {}
         }
     }
     fog.reviews_started = true;
     fog.processed = Some(head);
 }
 
-/// Clears the entries of `commits` from `parts`.
+/// Drops from the file entries (only `commits`' when given) every path a part of `parts` owns in `map`, the map on screen; an entry
+/// left with no path goes.
+fn drop_paths(
+    fog: &mut FogState,
+    map: Option<&system_map::Map>,
+    parts: &BTreeSet<String>,
+    commits: Option<&HashSet<String>>,
+) {
+    let Some(map) = map else { return };
+    let owner = owners(map, fog.files.values().flat_map(|f| f.paths.keys()));
+    fog.files.retain(|commit, file| {
+        if commits.is_none_or(|commits| commits.contains(commit)) {
+            file.paths
+                .retain(|path, _| !owner.get(path).is_some_and(|part| parts.contains(part)));
+        }
+        !file.paths.is_empty()
+    });
+}
+
+/// Clears the entries of `commits` from `parts`: their per-part entries, and the paths they own now in those commits' file entries.
 pub fn clear_commits(
     file: &Path,
     project: &str,
     commits: &HashSet<String>,
     parts: &BTreeSet<String>,
 ) -> Result<UserState, String> {
+    let map = measured_map(project);
     update_user(file, project, |u| {
         for part in parts {
             if let Some(entries) = u.fog.parts.get_mut(part) {
@@ -512,6 +823,7 @@ pub fn clear_commits(
                 }
             }
         }
+        drop_paths(&mut u.fog, map.as_ref(), parts, Some(commits));
     })
 }
 
@@ -579,6 +891,12 @@ pub fn clear_pr(
         .collect::<HashSet<_>>()
         .into_iter()
         .filter(|commit| subject_pr(repo, commit) == Some(pr))
+        .chain(
+            fog.files
+                .iter()
+                .filter(|(_, entry)| entry.pr == Some(pr))
+                .map(|(commit, _)| commit.clone()),
+        )
         .collect();
     clear_commits(file, project, &commits, parts)
 }
@@ -608,10 +926,12 @@ pub fn chapters_read_at(user: &UserState, pr: u64, head: &str) -> Vec<usize> {
         .collect()
 }
 
-/// "I know this": clears every entry of `part`.
+/// Mark as caught up: clears every entry of `part`, and from every file entry the paths it owns now.
 pub fn clear(file: &Path, project: &str, part: &str) -> Result<UserState, String> {
+    let map = measured_map(project);
     update_user(file, project, |u| {
         u.fog.parts.remove(part);
+        drop_paths(&mut u.fog, map.as_ref(), &[part.to_string()].into(), None);
     })
 }
 

@@ -745,7 +745,7 @@ function summaryInto(node: HTMLElement) {
   const words = node.querySelector(".brief-txt");
   if (!summary || !words) return;
   const list = text("details", "", "brief-cites brief-fog-list");
-  const open = text("summary", summary.line ? `The full fog list (${summary.entries.length})` : `All ${summary.entries.length} changes`);
+  const open = text("summary", summary.line ? `All the changes (${summary.entries.length})` : `All ${summary.entries.length} changes`);
   hint(keyed(open, "fog-list"), "Show every PR and push this catch-up covers");
   list.append(open);
   for (const line of fogListLines(summary.entries)) list.append(text("p", line, "brief-cite"));

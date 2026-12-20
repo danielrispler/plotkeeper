@@ -1395,8 +1395,14 @@ fn split_subject(subject: &str) -> (Option<u64>, String) {
 }
 
 /// What `git` gives for the catch-up of `part` over `fog` (its fog entries' commits, oldest first) in `repo`: the map at the
-/// newest and before the oldest, the whole diff between them, the tagged tests, and each entry's text and files.
-pub fn gather_catch_up(repo: &Path, part: &str, fog: &[String]) -> Result<CatchUpSource, String> {
+/// newest and before the oldest, the whole diff between them, the tagged tests, and each entry's text and files. `passed_map` is
+/// the map the server measures, which places the catch-up in a repository that never committed one (a Personal map, #1373).
+pub fn gather_catch_up(
+    repo: &Path,
+    part: &str,
+    fog: &[String],
+    passed_map: Option<&str>,
+) -> Result<CatchUpSource, String> {
     let (Some(oldest), Some(newest)) = (fog.first(), fog.last()) else {
         return Err("the part has no fog".into());
     };
@@ -1405,13 +1411,15 @@ pub fn gather_catch_up(repo: &Path, part: &str, fog: &[String]) -> Result<CatchU
         .or_else(|_| git(repo, &["hash-object", "-t", "tree", "--stdin"], ""))?
         .trim()
         .to_string();
-    let pr = gather(repo, &base, newest, PrMeta::default(), None)?;
-    // No map before the oldest entry: everything on the part is new.
+    let pr = gather(repo, &base, newest, PrMeta::default(), passed_map)?;
+    // No map before the oldest entry: everything on the part is new. A passed map placed it: it has no diff, as in a PR brief.
     let map_before = git(
         repo,
         &["show", &format!("{base}:{}", system_map::MAP_FILE)],
         "",
     )
+    .ok()
+    .or_else(|| passed_map.filter(|m| *m == pr.map_text).map(String::from))
     .unwrap_or_default();
     // One read for every entry: a long fog list took over a second with two reads each. A merge commit is read against its first
     // parent, as the fog walks it.

@@ -9,7 +9,7 @@ use std::{
 use studio_core::KeptTurnFiles;
 use studio_workbench::run;
 
-use crate::map::{GIT_READ_LIMIT, default_ref, git};
+use crate::map::{GIT_READ_LIMIT, git, walked_ref};
 use crate::stop_rules::merge_number;
 
 #[derive(Debug, Default, Serialize)]
@@ -92,7 +92,8 @@ impl Cache {
     }
 
     fn changes(&self, repo: &Path, now: u64) -> Result<Arc<Changes>, String> {
-        let Some((reference, _)) = default_ref(repo) else {
+        // The ref fog walks (#1377), so a local commit counts before its push.
+        let Some(reference) = walked_ref(repo) else {
             return Ok(Arc::default());
         };
         let project = self
@@ -293,6 +294,15 @@ fn git_week(repo: &Path, head: String, now: u64) -> Result<History, String> {
         expires,
         changes: Arc::new(week),
     })
+}
+
+/// Each path `sha` changed with its changed lines as This week counts them: whitespace ignored, and lockfiles, vendored folders and
+/// paths `.gitattributes` marks generated, vendored or `-diff` left out (they count 0). Fog's file entries count with it (#1372).
+pub(crate) fn counted_lines(repo: &Path, sha: &str) -> Result<FileLines, String> {
+    let mut lines = changed_lines(repo, sha)?;
+    let excluded = excluded_by_attributes(repo, lines.keys().map(String::as_str))?;
+    lines.retain(|path, _| !excluded.contains(path));
+    Ok(lines)
 }
 
 fn changed_lines(repo: &Path, sha: &str) -> Result<FileLines, String> {
@@ -658,6 +668,36 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn this_week_walks_the_ref_fog_walks() {
+        let o = studio_test_support::origin();
+        let map = r#"{"version":2,"parts":[{"id":"api","name":"Api","caption":"","purpose":"","holds":[],"tier":"core","paths":["api/"]}],
+            "actors":[],"links":[],"ignored":[],"laws":[]}"#;
+        let now = 2_000_000_000;
+        let shas = |week: &Week| -> Vec<String> {
+            week.parts["api"]
+                .commits
+                .iter()
+                .map(|c| c.sha.clone())
+                .collect()
+        };
+        // A local commit counts before its push.
+        let local = commit(&o.main, now - DAY, "Local", &[("api/a.rs", "fn a() {}\n")]);
+        let week = Cache::new(&o.main)
+            .activity(&o.main, map, &[], now * 1000)
+            .unwrap();
+        assert_eq!(shas(&week), [local]);
+        // Behind `origin`, the remote's commit counts.
+        git(&o.main, &["reset", "-q", "--hard", "origin/trunk"]);
+        let landed = commit(&o.seed, now - DAY, "Landed", &[("api/b.rs", "fn b() {}\n")]);
+        git(&o.seed, &["push", "-q", "origin", "trunk"]);
+        git(&o.main, &["fetch", "-q"]);
+        let week = Cache::new(&o.main)
+            .activity(&o.main, map, &[], now * 1000)
+            .unwrap();
+        assert_eq!(shas(&week), [landed]);
     }
 
     fn assert_commit(commit: &Commit, part: &str, [squash, merge, plain, old]: [&str; 4]) {

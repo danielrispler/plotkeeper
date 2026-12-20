@@ -76,7 +76,8 @@ fn main() {
             result["target"] = json!(format!("{part}@{}", &fog.last().unwrap()[..9]));
             result["fog_entries"] = json!(fog.len());
             let started = std::time::Instant::now();
-            let mut source = gather_catch_up(&repo, &part, &fog).expect("the catch-up's source");
+            let mut source =
+                gather_catch_up(&repo, &part, &fog, None).expect("the catch-up's source");
             let known: Vec<Value> = (opts.get("entries")).map_or(vec![], |file| {
                 let text = std::fs::read(file).expect("entries=<json>");
                 serde_json::from_slice(&text).expect("a list of fog entries")

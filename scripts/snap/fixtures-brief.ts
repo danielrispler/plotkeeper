@@ -899,7 +899,7 @@ export const mapBriefWriting = (): Fixture => ({
   snapDone: "writing ok",
 });
 // A part catch-up (#391): Understanding was fogged by two PRs and a direct push, so its sheet offers the part catch-up as the main button, with
-// "Clear fog" quiet beside it; pressing it plays one story of the part in the brief's reader, with no "See the code" and no PR number.
+// "Mark as caught up" quiet beside it; pressing it plays one story of the part in the brief's reader, with no "See the code" and no PR number.
 export const catchUpSteps = (): BriefStep[] => [
   step("Where", "Understanding writes what each turn and PR changed", "It turns a session's events into cards and a ready PR into its brief, with a sandboxed writer that has no tools.", ["understanding"], {
     cites: [{ from: "ENTRIES", quote: "writes the PR brief in the background" }],
@@ -926,7 +926,7 @@ export const mapCatchUp = (): Fixture => ({
       document.querySelector("#map .plate[data-id=understanding]").click();
       await wait(150);
       const buttons = [...document.querySelectorAll(".sheet .catch-up-card button")].map((b) => b.textContent);
-      if (buttons.join("|") !== "Catch up|Clear fog") return log("snap:fail the catch-up card's buttons: " + buttons.join("|"));
+      if (buttons.join("|") !== "Catch up|Mark as caught up") return log("snap:fail the catch-up card's buttons: " + buttons.join("|"));
       if (!document.querySelector(".sheet .sheet-catch-up").classList.contains("primary")) log("snap:fail the part catch-up is not the main button");
       document.querySelector(".sheet .sheet-catch-up").click();
       await wait(350);
@@ -957,8 +957,7 @@ export const mapCatchUp = (): Fixture => ({
 export const mapCatchUpCard = (): Fixture => {
   const stored = storedCatchUp();
   const outline = { title: stored.brief.title, steps: catchUpSteps().map((s) => ({ k: s.k, h: s.h, ...(s.law ? { law: s.law } : {}) })) };
-  const entry = (c: string, pr: number, why: string[]) => ({ commit: c.repeat(40), strength: "thick" as const, pr, why });
-  const user = mapState().user;
+  const entry = (c: string, pr: number, why: string[]) => ({ commit: c.repeat(40), strength: "thick" as const, pr, why, lines: 1 });
   const file = JSON.parse(mapFile);
   file.parts.find((part: { id: string }) => part.id === "understanding").purpose = "Turns a session's events into cards and a ready PR into its brief, with a sandboxed writer that has no tools, so a turn is written once and a brief lands on the map when its writer is done.";
   return {
@@ -976,8 +975,8 @@ export const mapCatchUpCard = (): Fixture => {
       const said = (selector) => card.querySelector(selector)?.textContent;
       if (said(".catch-up-eyebrow") !== "3 changes since you caught up") log("snap:fail the count: " + said(".catch-up-eyebrow"));
       const details = sheet.querySelector(".sheet-details");
-      const source = sheet.querySelector(".catch-up-source");
-      if (details?.getAttribute("aria-expanded") !== "false" || !source || source.checkVisibility()) return log("snap:fail the source is visible with Details closed");
+      const source = [...sheet.querySelectorAll(".catch-up-source")];
+      if (details?.getAttribute("aria-expanded") !== "false" || source.length !== 3 || source.some((row) => row.checkVisibility())) return log("snap:fail the source is visible with Details closed");
       const controls = [...sheet.querySelectorAll("button, summary")].filter((node) => node.checkVisibility());
       const wanted = controls.filter((node) => node.matches(".sheet-details, .explain-toggle, .sheet-close, .sheet-catch-up, .sheet-know, .sheet-fold-summary"));
       details.focus();
@@ -988,14 +987,15 @@ export const mapCatchUpCard = (): Fixture => {
       const positions = wanted.slice(3).map((node) => node.getBoundingClientRect().top);
       if (positions.some((top, i) => i && top + 1 < positions[i - 1])) log("snap:fail the focus order differs from the visual order");
       details.click();
-      if (!source.checkVisibility() || source.textContent !== "Latest thick change: #612 · the Must stay true law, paths") log("snap:fail the source line: " + source.textContent);
+      const changes = source.map((row) => row.textContent).join("|");
+      if (!source.every((row) => row.checkVisibility()) || changes !== "Thick change: #598 · paths|Thick change: #605 · paths|Thick change: #612 · the Must stay true law, paths") log("snap:fail the unread changes: " + changes);
       details.click();
       details.blur();
       if (said(".catch-up-title") !== ${JSON.stringify(outline.title)}) log("snap:fail the outline's title");
       if (!said(".catch-up-law").startsWith("Must stay true")) log("snap:fail the law row: " + said(".catch-up-law"));
       if (card.querySelector(".catch-up-steps")) log("snap:fail the card still lists the steps");
       const buttons = [...card.querySelectorAll("button")].map((b) => b.textContent);
-      if (buttons.join("|") !== "Catch up · 4 steps|Clear fog") log("snap:fail the card's buttons: " + buttons.join("|"));
+      if (buttons.join("|") !== "Catch up · 4 steps|Mark as caught up") log("snap:fail the card's buttons: " + buttons.join("|"));
       const purpose = sheet.querySelector(".sheet-purpose");
       if (!purpose || purpose.classList.contains("clamped") || sheet.querySelector(".sheet-more")) log("snap:fail the purpose is not whole");
       if (card.getBoundingClientRect().right > sheet.getBoundingClientRect().right + 1) log("snap:fail the card overflows the sheet");
@@ -1003,7 +1003,7 @@ export const mapCatchUpCard = (): Fixture => {
       map_state: mapState({
         source: JSON.stringify(file),
         fog: { understanding: "thick" },
-        user: { ...user, fog: { first: null, processed: null, reads: {}, parts: { understanding: [entry("e", 598, ["paths"]), entry("d", 605, ["paths"]), entry("c", 612, ["law understanding-asked", "paths"])] } } },
+        unread: { understanding: { commits: [entry("e", 598, ["paths"]), entry("d", 605, ["paths"]), entry("c", 612, ["law understanding-asked", "paths"])], lines: 3 } },
         catch_ups: { understanding: { kind: "catch-up", ready: true, writing: false, failed: false, outline } },
       }),
     }),
@@ -1026,7 +1026,7 @@ export const mapCatchUpUnwritten = (): Fixture => ({
       log("unwritten catch-up ok");`, {
     map_state: mapState({
       fog: { understanding: "thick" },
-      user: { ...mapState().user, fog: { first: null, processed: null, reads: {}, parts: { understanding: [{ commit: "c".repeat(40), strength: "thick", pr: null, why: ["paths"] }] } } },
+      unread: { understanding: { commits: [{ commit: "c".repeat(40), strength: "thick", pr: null, why: ["paths"], lines: 1 }], lines: 1 } },
       catch_ups: { understanding: { kind: "catch-up", ready: false, writing: false, failed: false } },
     }),
   }),
@@ -1044,8 +1044,9 @@ export const mapCatchUpSummarising = (): Fixture => ({
       await wait(350);
       const panel = document.getElementById("map-brief");
       if (panel.hidden || !panel.classList.contains("open")) return log("snap:fail the part catch-up did not open");
-      if (!panel.querySelector(".brief-summarises")?.textContent.includes("summarises the main shifts of 9 fog entries")) return log("snap:fail no summarising line");
+      if (!panel.querySelector(".brief-summarises")?.textContent.includes("summarises the main shifts of 9 changes")) return log("snap:fail no summarising line");
       const list = panel.querySelector(".brief-fog-list");
+      if (list.querySelector("summary").textContent !== "All the changes (9)") log("snap:fail unexpected changes list label");
       list.open = true;
       if (list.querySelectorAll(".brief-cite").length !== 9) log("snap:fail the full fog list does not hold 9 entries");
       await wait(150);
@@ -1055,7 +1056,7 @@ export const mapCatchUpSummarising = (): Fixture => ({
       ...storedCatchUp(),
       fog: [..."abcdefghi"].map((c) => c.repeat(40)),
       summary: {
-        line: "This catch-up summarises the main shifts of 9 fog entries; the full list is below.",
+        line: "This catch-up summarises the main shifts of 9 changes; the full list is below.",
         entries: [..."abcdefghi"].map((c, i) => (i % 3 === 2 ? { commit: c.repeat(40), pr: null, title: "fix pushed straight to main" } : { commit: c.repeat(40), pr: 380 + i, title: `Briefs: change number ${i + 1}` })),
       },
     },

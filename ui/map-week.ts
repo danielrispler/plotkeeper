@@ -3,8 +3,8 @@
 // draw only, so Git never holds up a plate or a group of words.
 import { pathLink } from "./editor-link.js";
 import { failure, hint, invoke, keyed, text } from "./dom.js";
-import { counted, own, type Part } from "./map-model.js";
-import type { MapState, MapWeek, WeekCommit } from "./types.js";
+import { counted, fogSource, own, type Part } from "./map-model.js";
+import type { MapState, MapWeek, UnreadCommit, WeekCommit } from "./types.js";
 
 type Reading = {
   head: string | null;
@@ -49,6 +49,10 @@ export function readWeek(state: MapState, map: string, paint: Reading["paint"]) 
   return reading.week;
 }
 
+export function liveWeekParts(state: Pick<MapState, "user">, week: MapWeek | null): string[] {
+  return week && !state.user.fog?.misted ? Object.entries(week.parts).flatMap(([id, part]) => part.lines ? [id] : []) : [];
+}
+
 export function scanWeekLine() {
   const line = text("p", "", "map-scan-sub week-line");
   line.dataset.key = "week";
@@ -63,7 +67,7 @@ export function paintScanWeek(body: HTMLElement, week: MapWeek) {
   line.hidden = week.areas_changed === 0;
   line.textContent = line.hidden ? "" : `Your project changed in ${counted(week.areas_changed, "area", "areas")} this week`;
   for (const plate of body.querySelectorAll<HTMLElement>(".plate[data-id]")) {
-    plate.classList.toggle("foot-faint", !!own(week.parts, plate.dataset.id ?? "")?.lines);
+    plate.classList.toggle("week-bracket", !!own(week.parts, plate.dataset.id ?? "")?.lines);
   }
 }
 
@@ -109,4 +113,16 @@ function commitRow(project: string, commit: WeekCommit) {
   row.append(meta);
   for (const path of commit.files) row.append(keyed(pathLink(project, path), path));
   return row;
+}
+
+export function unreadList(project: string, entries: UnreadCommit[], stepLaw?: string): HTMLOListElement {
+  const list = text("ol", "", "week-list");
+  list.setAttribute("role", "list");
+  for (const entry of entries) {
+    const row = keyed(text("li", "", "catch-up-source"), entry.commit);
+    row.append(Object.assign(text("span", fogSource(entry, stepLaw)), { translate: false }));
+    for (const path of entry.paths ?? []) row.append(keyed(pathLink(project, path), path));
+    list.append(row);
+  }
+  return list;
 }

@@ -1,14 +1,30 @@
 // The part sheet's Decide card follows the description. It gives the change count, title, Must stay true and actions, with the
 // fog source under Details. A clear part has Caught up and the Refresher in its place. Run: npm test.
-import { test } from "node:test";
+import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { El, fakeDocument, tauri } from "./dom.mjs";
+import { El, Live, connect, fakeDocument, tauri } from "./dom.mjs";
 
 tauri([]);
 globalThis.document = fakeDocument({ body: new El("body") });
+// The seen watcher's observers (`seen.ts`), each with the node it watches; covering one reports it in full view.
+const observers = [];
+globalThis.IntersectionObserver = /** @type {any} */ (
+  class {
+    constructor(run) {
+      this.run = run;
+      observers.push(this);
+    }
+    observe(node) {
+      this.node = node;
+    }
+    disconnect() {}
+  }
+);
+const covering = (observer) =>
+  observer.run([{ intersectionRatio: 1, intersectionRect: { width: 100, height: 100 }, rootBounds: { width: 100, height: 100 } }]);
 // The stand-in media query: never reduced motion.
 globalThis.matchMedia = () => /** @type {any} */ ({ matches: false, addEventListener() {} });
-const { sheetCard } = await import("../../dist/map-sheet.js");
+const { closeSheet, sheetCard } = await import("../../dist/map-sheet.js");
 const { studio } = await import("../../dist/state.js");
 const { hintOf } = await import("../../dist/dom.js");
 
@@ -54,7 +70,8 @@ const view = ({ fogged = true, offer = ready, scrub = null, source = null, entri
   doc: { parts: [store], actors: [], links: [], laws },
   state: {
     source,
-    user: { tiers: {}, fog: { parts: fogged ? { store: entries } : {} } },
+    user: { tiers: {} },
+    unread: fogged ? { store: { commits: entries, lines: 0 } } : {},
     ratify: [],
     ci: null,
     fog: fogged ? { store: "thin" } : {},
@@ -112,9 +129,11 @@ test("a fogged part leads with its purpose and changes, keeping the source under
   assert.deepEqual(kids(card).map((each) => each.className.split(" ")[0]), ["catch-up-eyebrow", "catch-up-title", "catch-up-law", "catch-up-actions"]);
   assert.equal(classed(card, "catch-up-eyebrow")[0].text, "3 changes since you caught up");
   assert.equal(classed(sheet, "sheet-details-content")[0].hidden, true);
-  assert.equal(classed(sheet, "catch-up-source")[0].text, "Latest thick change: #602 · the Must stay true law, paths");
+  assert.deepEqual(classed(sheet, "catch-up-source").map((row) => row.textContent), [
+    "Change: #601 · paths", "Thick change: #602 · the Must stay true law, paths", "Change: #603 · paths",
+  ]);
   assert.equal(classed(card, "catch-up-title")[0].text, "Store writes go atomic");
-  assert.deepEqual(buttons(card), ["Catch up · 4 steps", "Clear fog"]);
+  assert.deepEqual(buttons(card), ["Catch up · 4 steps", "Mark as caught up"]);
   assert.ok(classed(card, "sheet-catch-up")[0].className.includes("primary"), "the catch-up is the main button");
   // Before, Now and Where are the reader's, and the card shows no gist or step body.
   for (const left of ["The store keeps", "Writes went straight", "temp file"]) assert.ok(!card.textContent.includes(left), left);
@@ -127,16 +146,16 @@ test("the Must stay true row's words and mark, over the cases of the step's law 
   const must = (law) => ({ k: "Must stay true", h: "A half-written file is never read", ...(law ? { law } : {}) });
   /** @type {any[][]} */
   const cases = [
-    ["fog from the step's law", fogEntries, [...steps, must("atomic")], "Latest thick change: #602 · the Must stay true law, paths", "Must stay true", "Backed by a check: A write is atomic"],
-    ["fog from another law", fromAnother, [...steps, must("atomic")], "Latest thick change: #601 · law other", "Must stay true", "Backed by a check: A write is atomic"],
-    ["no law changed", noLawFog, [...steps, must("trusted")], "Latest thick change: #601 · paths", "Must stay true", "On trust: Reads see one state"],
-    ["the step names no law", noLawFog, [...steps, must()], "Latest thick change: #601 · paths", "Must stay true", null],
-    ["no Must stay true step", noLawFog, steps, "Latest thick change: #601 · paths", null, null],
-    ["a law of another part", noLawFog, [...steps, must("elsewhere")], "Latest thick change: #601 · paths", "Must stay true", null],
+    ["fog from the step's law", fogEntries, [...steps, must("atomic")], "Thick change: #602 · the Must stay true law, paths", "Must stay true", "Backed by a check: A write is atomic"],
+    ["fog from another law", fromAnother, [...steps, must("atomic")], "Thick change: #601 · law other", "Must stay true", "Backed by a check: A write is atomic"],
+    ["no law changed", noLawFog, [...steps, must("trusted")], "Thick change: #601 · paths", "Must stay true", "On trust: Reads see one state"],
+    ["the step names no law", noLawFog, [...steps, must()], "Thick change: #601 · paths", "Must stay true", null],
+    ["no Must stay true step", noLawFog, steps, "Thick change: #601 · paths", null, null],
+    ["a law of another part", noLawFog, [...steps, must("elsewhere")], "Thick change: #601 · paths", "Must stay true", null],
   ];
   for (const [name, entries, given, source, label, marked] of cases) {
     const { card, sheet } = cardOf(view({ entries, offer: stored(given) }));
-    assert.equal(classed(sheet, "catch-up-source")[0].text, source, name);
+    assert.equal(classed(sheet, "catch-up-source").find((row) => row.textContent.startsWith("Thick change:"))?.textContent, source, name);
     const row = classed(card, "catch-up-law")[0];
     assert.equal(row?.childNodes.find((n) => n.className === "catch-up-law-label")?.text, label ?? undefined, name);
     if (label) assert.equal(classed(row, "catch-up-law-text")[0].text, "A half-written file is never read", name);
@@ -158,13 +177,13 @@ test("a catch-up being written says the call that runs on its card, with no titl
   explanations(false);
   const { card: writing, sheet: writingSheet } = cardOf(view({ offer: { kind: "catch-up", ready: false, writing: true, failed: false, stage: { kind: "checking" } } }));
   assert.equal(classed(writing, "catch-up-eyebrow")[0].text, "3 changes since you caught up");
-  assert.equal(classed(writingSheet, "catch-up-source")[0].text, "Latest thick change: #602 · law atomic, paths");
+  assert.equal(classed(writingSheet, "catch-up-source")[1].textContent, "Thick change: #602 · law atomic, paths");
   assert.equal(classed(writing, "sheet-catch-up-note")[0].text, "Checking claims…");
   assert.equal(classed(writing, "catch-up-title").length + classed(writing, "catch-up-law").length, 0);
-  assert.deepEqual(buttons(writing), ["Catch up", "Clear fog"]);
+  assert.deepEqual(buttons(writing), ["Catch up", "Mark as caught up"]);
   const failed = cardOf(view({ offer: { kind: "catch-up", ready: false, writing: false, failed: true } })).card;
   assert.equal(classed(failed, "sheet-catch-up-note")[0].text, "The last write failed; press to try again");
-  assert.deepEqual(buttons(failed), ["Catch up", "Clear fog"]);
+  assert.deepEqual(buttons(failed), ["Catch up", "Mark as caught up"]);
 });
 
 test("while a newer catch-up is written, the card offers the one Daniel has, saying what it covers, and pressing it asks for that one", async () => {
@@ -172,7 +191,7 @@ test("while a newer catch-up is written, the card offers the one Daniel has, say
   const older = { outline, fog: [entry(1).commit, entry(2).commit] };
   const writing = { kind: "catch-up", ready: false, writing: true, failed: false, older };
   const { card } = cardOf(view({ offer: writing }));
-  assert.deepEqual(buttons(card), ["Catch up", "Clear fog", "Read the one you have"]);
+  assert.deepEqual(buttons(card), ["Catch up", "Mark as caught up", "Read the one you have"]);
   const read = all(card).find((each) => each.tag === "button" && each.text === "Read the one you have");
   const line = byId(card, read.getAttribute("aria-describedby"));
   assert.equal(line?.text, "Covers 2 of 3 changes: #601, #602");
@@ -190,19 +209,19 @@ test("while a newer catch-up is written, the card offers the one Daniel has, say
   tauri([]);
   // No older one stored: no such button.
   const alone = cardOf(view({ offer: { ...writing, older: undefined } })).card;
-  assert.deepEqual(buttons(alone), ["Catch up", "Clear fog"]);
+  assert.deepEqual(buttons(alone), ["Catch up", "Mark as caught up"]);
 });
 
 test("a part fogged by one PR whose brief lights it opens that chapter from the card, with the count but no title and the source under Details", () => {
   explanations(false);
-  const { card, sheet } = cardOf(view({ offer: { kind: "chapter", pr: 612, chapter: 1 } }));
-  assert.deepEqual(buttons(card), ["Read #612's brief", "Clear fog"]);
+  const { card, sheet } = cardOf(view({ entries: [entry(12)], offer: { kind: "chapter", pr: 612, chapter: 1 } }));
+  assert.deepEqual(buttons(card), ["Read #612's brief", "Mark as caught up"]);
   assert.equal(classed(card, "catch-up-eyebrow").length, 1);
   assert.equal(classed(classed(sheet, "sheet-details-content")[0], "catch-up-source").length, 1);
   assert.equal(classed(card, "catch-up-title").length + classed(card, "catch-up-law").length, 0);
 });
 
-test("the unwritten catch-up card gives the time estimate and the Clear fog hint works with explanations on or off", () => {
+test("the unwritten catch-up card gives the time estimate and the Mark as caught up hint works with explanations on or off", () => {
   /** @type {[string, any, string?][]} */
   const offers = [
     ["ready", ready],
@@ -219,8 +238,8 @@ test("the unwritten catch-up card gives the time estimate and the Clear fog hint
       const { card } = cardOf(view({ offer }));
       assert.deepEqual(classed(card, "sheet-catch-up-note").map((line) => line.text), note ? [note] : [], name);
       const clear = classed(card, "sheet-know")[0];
-      assert.equal(clear.text, "Clear fog", name);
-      assert.equal(hintOf(clear)?.textContent, "Clears this part's fog without reading what changed", name);
+      assert.equal(clear.text, "Mark as caught up", name);
+      assert.equal(hintOf(clear)?.textContent, "Takes the mist off without reading what changed. Your code is untouched.", name);
       assert.equal(classed(card, "explain").length, 0, `${name}: no explanation line in the card`);
       assert.deepEqual(all(card).filter(explainedBy).map((each) => each.text), offer?.older ? ["Read the one you have"] : [], name);
       assert.ok(!card.textContent.includes("just clears it"), name);
@@ -243,21 +262,114 @@ test("a part with no fog is one row: Caught up, the staleness words only when it
 
 test("an Interface-only part's caught-up row keeps its one line", () => {
   explanations(false);
-  const { card } = cardOf({ ...view({ fogged: false }), state: { ...view({ fogged: false }).state, user: { tiers: { store: "interface" }, fog: { parts: {} } } } });
-  assert.equal(classed(card, "catch-up-line")[0].text, "Fogs only when its laws, links or flows change");
+  const v = view({ fogged: false });
+  for (const [personal, words] of [
+    [false, "Shows only when its laws, links or flows change"],
+    [true, "Doesn't show changes on a map kept on this machine."],
+  ]) {
+    const { card } = cardOf({ ...v, state: { ...v.state, personal: personal === true, user: { ...v.state.user, tiers: { store: "interface" } } } });
+    assert.equal(classed(card, "catch-up-caught")[0].textContent, "Caught up");
+    assert.equal(classed(card, "catch-up-line")[0].text, words);
+  }
 });
 
-test("the Refresher opens in the row's place, and a redraw keeps it open", () => {
-  explanations(false);
-  const source = JSON.stringify({ parts: [store], links: [], flows: [] });
+// A page for the Refresher's seen watcher: its nodes know whether they are on it, the map shows in a visible, focused tab, and the shell's
+// calls are kept. `opened` draws a clear part's card on the page and presses Refresher; `redrawn` draws it again, as the sheet's redraw does.
+const refresherPage = (t) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const page = globalThis.document;
+  globalThis.document = fakeDocument({ body: new Live("body"), visibilityState: "visible", hasFocus: () => true }, Live);
+  document.body.classList.add("map-open");
+  const calls = [];
+  // How many of the next records fail, as the shell's write failing would.
+  let failing = 0;
+  tauri(calls, (command) => {
+    if (command === "map_refresher" && failing > 0) {
+      failing -= 1;
+      throw new Error("the state file cannot be written");
+    }
+    return null;
+  });
+  t.after(() => {
+    mock.timers.reset();
+    globalThis.document = page;
+    tauri([]);
+  });
+  const server = { id: "server", name: "Server", caption: "", purpose: "", tier: "core", paths: ["server/"], holds: [] };
+  const hop = (text) => ({ link: "server-store", text });
+  const source = JSON.stringify({
+    parts: [store, server],
+    links: [{ id: "server-store", from: "server", to: "store" }],
+    flows: [{ id: "save", name: "Save", hops: [hop("The server saves.")] }, { id: "load", name: "Load", hops: [hop("The server loads.")] }],
+  });
   const v = view({ fogged: false, source, stale: 1 });
-  const { card } = cardOf(v);
-  classed(card, "sheet-refresher")[0].listeners.click();
-  assert.equal(classed(card, "refresher").length, 1, "the refresher is in the card");
-  assert.equal(classed(card, "catch-up-row").length + classed(card, "sheet-refresher").length, 0, "the row goes while it shows");
-  const again = cardOf(v).card;
+  const redrawn = () => connect(cardOf(v).card);
+  return {
+    recorded: () => calls.filter(([command]) => command === "map_refresher"),
+    failNext: () => (failing = 1),
+    // The newest watcher's node shows for `ms`, then the shell's answer to what that recorded has come in.
+    shown: async (ms) => {
+      covering(observers.at(-1));
+      mock.timers.tick(ms);
+      await new Promise((resolve) => setImmediate(resolve));
+    },
+    redrawn,
+    opened: () => {
+      const card = redrawn();
+      classed(card, "sheet-refresher")[0].listeners.click();
+      return card;
+    },
+  };
+};
+const lastRow = (card) => classed(card, "refresher-flow").at(-1);
+
+// Spec #1371: entering it records nothing; its activity is recorded once, when its last row has been seen, through the seen watcher
+// as a brief chapter's last step, across the redraws that rebuild it.
+test("the Refresher opens in the row's place, a redraw keeps it open, and it records its activity once, only after its last row was seen", async (t) => {
+  explanations(false);
+  const { recorded, failNext, shown, opened, redrawn } = refresherPage(t);
+
+  // Opened and closed before its end: nothing, even when its last row shows afterwards.
+  const closed = opened();
+  assert.equal(classed(closed, "refresher").length, 1, "the refresher is in the card");
+  assert.equal(classed(closed, "catch-up-row").length + classed(closed, "sheet-refresher").length, 0, "the row goes while it shows");
+  assert.equal(observers.at(-1).node, lastRow(closed), "the watcher is on its last row");
+  closeSheet();
+  covering(observers.at(-1));
+  mock.timers.tick(5000);
+  assert.deepEqual(recorded(), [], "entering and closing records nothing");
+
+  // Opened again and redrawn before its end: the new node is watched, the old one no longer.
+  const card = opened();
+  const before = observers.at(-1);
+  const again = redrawn();
   assert.equal(classed(again, "refresher").length, 1);
   assert.equal(classed(again, "catch-up-caught").length, 0);
+  assert.equal(observers.at(-1).node, lastRow(again));
+  assert.notEqual(lastRow(again), lastRow(card));
+  covering(before);
+  mock.timers.tick(5000);
+  assert.deepEqual(recorded(), [], "the node a redraw replaced counts for nothing");
+  await shown(500);
+  assert.deepEqual(recorded(), [["map_refresher", { project: "/w/app", part: "store" }]], "its end seen: recorded once");
+
+  // Redrawn after its end, the same opening records no second time.
+  redrawn();
+  await shown(5000);
+  assert.equal(recorded().length, 1, "never twice");
+
+  // A new reading whose record fails: the next sight of its end records again, and once that succeeds, never again.
+  closeSheet();
+  failNext();
+  opened();
+  await shown(500);
+  assert.equal(recorded().length, 2, "its end seen: recorded, and the record failed");
+  redrawn();
+  await shown(500);
+  assert.equal(recorded().length, 3, "seen again after the failure: recorded again");
+  redrawn();
+  await shown(5000);
+  assert.equal(recorded().length, 3, "recorded, it never records again");
 });
 
 test("a past commit's sheet has no card", () => {
@@ -351,7 +463,7 @@ const zoned = /** @type {any} */ ({
 const zview = ({ fog = {}, entries = {}, ci = null, scrub = null, laws = zoned.doc.laws } = {}) => ({
   ...zoned,
   scrub,
-  state: { fog, user: { tiers: {}, fog: { parts: entries } }, ci },
+  state: { fog, user: { tiers: {} }, unread: Object.fromEntries(Object.entries(entries).map(([id, commits]) => [id, { commits, lines: 0 }])), ci },
   doc: { ...zoned.doc, laws },
 });
 /** @type {(view?: any, zone?: any, shown?: string[], opened?: Set<string>, flipped?: (key: string, open: boolean) => void) => any} */
@@ -389,9 +501,9 @@ test("the zone's sheet: name, caption, the purpose whole and muted, then Parts, 
 test("Parts: each row its name, caption and fog, \"N changes\" or \"Caught up\", no state on a past commit, and a press opens the part's sheet", () => {
   const three = [entry(1), entry(2), entry(3)];
   const rows = [
-    { name: "fogged thick", view: zview({ fog: { core: "thick" }, entries: { core: three } }), states: ["3 changes", "Caught up"], value: "1 fogged · 2" },
-    { name: "fogged thin", view: zview({ fog: { store: "thin" }, entries: { store: [entry(1)] } }), states: ["Caught up", "1 change"], value: "1 fogged · 2" },
-    { name: "fogged with no entries counts one", view: zview({ fog: { core: "thin" } }), states: ["1 change", "Caught up"], value: "1 fogged · 2" },
+    { name: "fogged thick", view: zview({ fog: { core: "thick" }, entries: { core: three } }), states: ["3 changes", "Caught up"], value: "1 part has changes · 2" },
+    { name: "fogged thin", view: zview({ fog: { store: "thin" }, entries: { store: [entry(1)] } }), states: ["Caught up", "1 change"], value: "1 part has changes · 2" },
+    { name: "fogged with no entries counts one", view: zview({ fog: { core: "thin" } }), states: ["1 change", "Caught up"], value: "1 part has changes · 2" },
     { name: "caught up", view: zview(), states: ["Caught up", "Caught up"], value: "2" },
     { name: "a past commit", view: zview({ fog: { core: "thick" }, entries: { core: three }, scrub: { commit: "abc" } }), states: [undefined, undefined], value: "2" },
   ];

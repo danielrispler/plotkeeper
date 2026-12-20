@@ -320,6 +320,10 @@ fn import(from: &str, to: &str) -> (String, String, String) {
 )]
 fn on_a_checkout_map_each_edit_rewrites_the_file_and_undo_restores_it_byte_for_byte() {
     let bench = checkout_bench();
+    let saved = MAP
+        .replacen(r#""tier": "core""#, r#""tier": "interface""#, 1)
+        .replacen(r#""tier": "core""#, r#""tier": "black-box""#, 1);
+    write(&bench.main, "system-map.json", &saved);
     let (a, b, c) = (
         part("a", "A", "Does a", &["a/"]),
         part("b", "B", "Does b", &["b/"]),
@@ -430,25 +434,35 @@ fn on_a_checkout_map_each_edit_rewrites_the_file_and_undo_restores_it_byte_for_b
         );
         assert_eq!(edited["pending"], 0, "{name}");
         assert_eq!(parts_of(&file), parts, "{name}");
+        let map: Value = serde_json::from_str(&file).unwrap();
+        for part in map["parts"].as_array().unwrap() {
+            let id = part["id"].as_str().unwrap();
+            let tier = match id {
+                "a" => "interface",
+                "b" => "black-box",
+                _ => "core",
+            };
+            assert_eq!(part["tier"], tier, "{name}: tier of {id}");
+        }
         assert_eq!(links_of(&file), links, "{name}");
         assert_eq!(edited["created"], json!(created), "{name}");
         assert_eq!(edited["reshaped"], json!(reshaped), "{name}");
         if changed.is_some() {
-            assert_eq!(lines_changed(MAP, &file), changed, "{name}");
+            assert_eq!(lines_changed(&saved, &file), changed, "{name}");
         }
         let undone = bench.undo().unwrap();
         assert_eq!(
             bench.checkout(),
-            MAP,
+            saved,
             "{name}: undo restores the file byte for byte"
         );
-        assert_eq!(undone["map"], MAP, "{name}");
+        assert_eq!(undone["map"], saved, "{name}");
     }
     // Nothing left to undo; an edit that does not apply writes nothing.
     assert!(bench.undo().is_err());
     let refused = bench.edit(json!({ "kind": "rename", "part": "nothing", "name": "X" }));
     assert!(refused.is_err(), "{refused:?}");
-    assert_eq!(bench.checkout(), MAP);
+    assert_eq!(bench.checkout(), saved);
     // A file changed by hand since the edit is not undone over.
     bench
         .edit(json!({ "kind": "rename", "part": "a", "name": "Front end" }))

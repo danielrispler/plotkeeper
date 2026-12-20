@@ -1,6 +1,6 @@
 //! Staleness bands (spec danielrispler/plotkeeper#378, ticket #392): how long since Daniel last engaged with each Core part. Not since
 //! the last commit: a quiet part he read last week is not stale. An entered activity on a part (a brief chapter that lights it, a part
-//! catch-up, the refresher, "I know this") resets it; bands start at 3, 6 and 12 weeks.
+//! catch-up, the refresher, or a stored "I know this") starts or resets it; bands start at 3, 6 and 12 weeks.
 //!
 //! A part's baseline is the project's first map with this build (`start`), so nothing is stale on day one, or, when later, the commit
 //! time at which its id first entered the map on the default branch (`births`), so a part added to an old project starts fresh too;
@@ -28,9 +28,9 @@ pub const WEEK: u64 = 7 * 24 * 60 * 60;
 pub enum Activity {
     /// "I know this" cleared the part's fog.
     Know,
-    /// The part's refresher was entered.
+    /// The part's refresher was seen to its last row (#1381); one stored before, when it was entered, still counts.
     Refresher,
-    /// A part catch-up on the part was entered (#391).
+    /// A part catch-up on the part was read to its end (#391; entered, before #1373).
     CatchUp,
     /// A brief chapter that lights the part was read to its end. Fog keeps the read too, but drops it when the brief is rewritten to
     /// light its parts differently, so its time is kept here as well.
@@ -85,11 +85,10 @@ pub fn touch(u: &mut UserState, part: &str, kind: Activity, at: u64) {
     }
 }
 
-/// A stale part: its band, when tracking it began (the baseline, or its birth when later), and its last engagement after that, if any.
+/// A stale part: its band and its last engagement.
 struct Stale {
     band: u8,
-    began: u64,
-    engaged: Option<u64>,
+    engaged: u64,
 }
 
 /// Each stale part of `source` whose effective tier is Core, at `now`.
@@ -119,31 +118,24 @@ fn stale(
         if tier != "core" {
             continue;
         }
-        let began = born.get(id).copied().map_or(since, |at| at.max(since));
-        let engaged = [
+        let Some(engaged) = [
             chapter_read(user, id),
             user.staleness.parts.get(id).map(|t| t.at),
         ]
         .into_iter()
         .flatten()
         .max()
-        .filter(|at| *at > began);
-        let last = engaged.unwrap_or(began);
-        let weeks = now.saturating_sub(last) / WEEK;
+        .filter(|at| born.get(id).is_none_or(|birth| at >= birth)) else {
+            continue;
+        };
+        let weeks = now.saturating_sub(engaged.max(since)) / WEEK;
         let band = match weeks {
             12.. => 3,
             6.. => 2,
             3.. => 1,
             _ => continue,
         };
-        stale.insert(
-            id.to_string(),
-            Stale {
-                band,
-                began,
-                engaged,
-            },
-        );
+        stale.insert(id.to_string(), Stale { band, engaged });
     }
     stale
 }
@@ -161,8 +153,7 @@ pub fn bands(
         .collect()
 }
 
-/// What each stale part's sheet says (#495): its band, and the UTC date Daniel last engaged with it, or that he has not since tracking
-/// began.
+/// What each stale part's sheet says (#495): its band and the UTC date Daniel last engaged with it.
 pub fn lines(
     user: &UserState,
     source: &str,
@@ -178,16 +169,10 @@ pub fn lines(
                 2 => 6,
                 _ => 3,
             };
-            let line = match found.engaged {
-                Some(at) => format!(
-                    "{weeks} weeks or more since you last engaged with this part, on {}",
-                    date(at)
-                ),
-                None => format!(
-                    "{weeks} weeks or more: not engaged since tracking began on {}",
-                    date(found.began)
-                ),
-            };
+            let line = format!(
+                "{weeks} weeks or more since you last engaged with this part, on {}",
+                date(found.engaged)
+            );
             (id, line)
         })
         .collect()

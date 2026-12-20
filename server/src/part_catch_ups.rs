@@ -2,12 +2,11 @@
 //! Pressing Catch up writes it. A part fogged by exactly one PR whose brief lights it opens that chapter instead.
 
 use crate::App;
-use crate::fog::Entry;
-use crate::map::UserState;
+use crate::fog::{Unread, UnreadCommit};
 use serde::Serialize;
 use serde_json::json;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::Path,
     sync::{Arc, Mutex},
 };
@@ -82,11 +81,11 @@ fn outline(stored: &StoredCatchUp) -> Outline {
     }
 }
 
-/// What `part`'s fog (`fog`, its entries) offers. `lit_of(pr)` is what each chapter of PR `pr`'s stored brief lights, `None` with
+/// What `part`'s fog (`fog`, its unread commits) offers. `lit_of(pr)` is what each chapter of PR `pr`'s stored brief lights, `None` with
 /// no brief stored.
 pub fn offer(
     repo: &Path,
-    fog: &[Entry],
+    fog: &[UnreadCommit],
     part: &str,
     lit_of: &dyn Fn(u64) -> Option<Vec<Vec<String>>>,
 ) -> Offer {
@@ -110,14 +109,18 @@ pub fn offer(
     })
 }
 
-/// Reading `part`'s catch-up to its end: the fog entries it covered (`covered`, its fog list) leave the part. No PR brief is marked
-/// read, so each stays to be entered on its own.
+/// Reading `part`'s catch-up to its end: the fog entries it covered (`covered`, its fog list) leave the part, and it is a learning
+/// activity on the part, which starts or resets its staleness (#1373; opening it is not). No PR brief is marked read, so each
+/// stays to be entered on its own.
 pub fn complete(
     file: &Path,
     project: &str,
     part: &str,
     covered: &[String],
 ) -> Result<crate::map::UserState, String> {
+    // The activity first: a failed clear after it leaves the mist and its catch-up to read again, never a clear with no activity.
+    let activity = crate::staleness::Activity::CatchUp;
+    crate::staleness::record(file, project, part, activity, crate::ratify::now())?;
     let commits = covered.iter().cloned().collect();
     crate::fog::clear_commits(file, project, &commits, &[part.to_string()].into())
 }
@@ -313,11 +316,62 @@ pub fn store_of(project: &str) -> Option<CatchUpStore> {
     .ok()
 }
 
-fn fog_of(user: &UserState, part: &str) -> Vec<Entry> {
-    user.fog.parts.get(part).cloned().unwrap_or_default()
+/// What `part` of `project` has not been caught up on, placed as the map state places it (`fog::unread`, #1372), oldest first;
+/// none when it shows no mist.
+fn fog_of(file: &Path, project: &str, part: &str) -> Vec<UnreadCommit> {
+    let user = crate::map::read_user(file, project);
+    let source = crate::map::read_map(Path::new(project)).source;
+    let unread = crate::fog::unread(&user, source.as_deref().unwrap_or_default());
+    oldest_first(Path::new(project), &unread)
+        .remove(part)
+        .unwrap_or_default()
 }
 
-fn commits(fog: &[Entry]) -> Vec<String> {
+/// Each part's unread commits oldest first, as the default branch holds them: `gather_catch_up` reads the first as the oldest and
+/// the last as the newest, and file entries are kept by commit id. Git failing leaves them as placed. Every part is sorted by one
+/// order of all of them, as `offers` and `fog_of` both need: on diverged history Git orders the two sides by what it is given, so
+/// a part sorted alone could differ from the offer's list and its stored catch-up would never read as current.
+fn oldest_first(
+    repo: &Path,
+    unread: &BTreeMap<String, Unread>,
+) -> BTreeMap<String, Vec<UnreadCommit>> {
+    let mut fog: BTreeMap<String, Vec<UnreadCommit>> = unread
+        .iter()
+        .map(|(part, u)| (part.clone(), u.commits.clone()))
+        .collect();
+    let all: Vec<&str> = (fog.values().flatten().map(|c| c.commit.as_str()))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if all.len() < 2 {
+        return fog;
+    }
+    // Commits share their dates often (a rebased stack lands in one second): history orders them, from their common ancestor.
+    let rank: HashMap<String, usize> =
+        crate::map::git(repo, &[&["merge-base", "--octopus"], &all[..]].concat())
+            .and_then(|base| {
+                let not = format!("^{base}");
+                let args = [
+                    &["rev-list", "--topo-order", "--reverse"],
+                    &all[..],
+                    &[&not],
+                ]
+                .concat();
+                let walk = crate::map::git(repo, &args)?;
+                Ok(std::iter::once(base.as_str())
+                    .chain(walk.lines())
+                    .enumerate()
+                    .map(|(at, commit)| (commit.to_string(), at))
+                    .collect())
+            })
+            .unwrap_or_default();
+    for commits in fog.values_mut() {
+        commits.sort_by_key(|c| rank.get(&c.commit).copied().unwrap_or(usize::MAX));
+    }
+    fog
+}
+
+fn commits(fog: &[UnreadCommit]) -> Vec<String> {
     fog.iter().map(|e| e.commit.clone()).collect()
 }
 
@@ -330,31 +384,25 @@ fn lit_of(project: &str) -> impl Fn(u64) -> Option<Vec<Vec<String>>> {
     }
 }
 
-/// What each part the map shows fogged (`shown`, `fog.rs`'s effective fog) offers on its sheet.
+/// What each part the map shows misted offers on its sheet, over its unread commits (`unread`, the map state's).
 pub fn offers(
-    app: &App,
+    catch_ups: &CatchUps,
     project: &str,
-    user: &UserState,
-    shown: &BTreeMap<String, crate::fog::Strength>,
+    unread: &BTreeMap<String, Unread>,
 ) -> BTreeMap<String, Offer> {
     let repo = Path::new(project);
-    let catch_ups = store_of(project);
+    let store = store_of(project);
     let lit_of = lit_of(project);
-    shown
-        .keys()
-        .map(|part| {
-            let fog = fog_of(user, part);
-            let offered = match offer(repo, &fog, part, &lit_of) {
-                Offer::CatchUp { .. } => catch_up_offer(
-                    catch_ups.as_ref(),
-                    &app.catch_ups,
-                    project,
-                    part,
-                    &commits(&fog),
-                ),
+    oldest_first(repo, unread)
+        .into_iter()
+        .map(|(part, fog)| {
+            let offered = match offer(repo, &fog, &part, &lit_of) {
+                Offer::CatchUp { .. } => {
+                    catch_up_offer(store.as_ref(), catch_ups, project, &part, &commits(&fog))
+                }
                 chapter => chapter,
             };
-            (part.clone(), offered)
+            (part, offered)
         })
         .collect()
 }
@@ -406,7 +454,7 @@ type Know = Box<dyn Fn(&mut CatchUpSource) + Send>;
 fn know(file: &Path, project: &str) -> Know {
     let (file, project) = (file.to_path_buf(), project.to_string());
     Box::new(move |source| {
-        let fog = fog_of(&crate::map::read_user(&file, &project), &source.part);
+        let fog = fog_of(&file, &project, &source.part);
         let briefs = crate::pr_briefs::store_of(&project);
         for entry in &mut source.entries {
             if let Some(known) = fog.iter().find(|e| e.commit == entry.commit) {
@@ -455,8 +503,10 @@ fn start(
             }
         };
         loop {
-            let written =
-                gather_catch_up(Path::new(&project), &part, &fog).and_then(|mut source| {
+            // A Personal map, or one not committed yet, places it as it places a PR brief (#753, #1373).
+            let passed = crate::map::uncommitted_map(Path::new(&project));
+            let written = gather_catch_up(Path::new(&project), &part, &fog, passed.as_deref())
+                .and_then(|mut source| {
                     know(&mut source);
                     write_part_catch_up(
                         writer.as_ref(),
@@ -598,7 +648,7 @@ pub fn part_catch_up(
     older: bool,
 ) -> Result<Option<Opened>, String> {
     let file = crate::map::state_file()?;
-    let fog = commits(&fog_of(&crate::map::read_user(&file, &project), &part));
+    let fog = commits(&fog_of(&file, &project, &part));
     if fog.is_empty() {
         return Ok(None);
     }
@@ -617,9 +667,6 @@ pub fn part_catch_up(
         store,
         move || events.emit("map-landed", serde_json::json!(landed)),
     )?;
-    // Opening it is an entered activity on the part, stored or read while it is written: its staleness band clears (#392).
-    let activity = crate::staleness::Activity::CatchUp;
-    crate::staleness::record(&file, &project, &part, activity, crate::ratify::now())?;
     if let Opened::Writing { .. } = &opened {
         // The sheet says it is being written.
         app.events.emit("map-landed", serde_json::json!(project));
