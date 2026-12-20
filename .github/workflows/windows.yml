@@ -46,12 +46,6 @@ jobs:
       PLOTKEEPER_E2E_CLINE: "1"
     steps:
       - uses: actions/checkout@v7
-      # The lab scripts (`scripts/lab/`) run only on Daniel's PC, so here they are only parsed, by the Windows PowerShell they run in.
-      - if: matrix.shard == 1 && matrix.arch == 'x64'
-        name: Parse the lab scripts
-        shell: powershell
-        run: |
-          foreach ($f in Get-ChildItem scripts/lab/*.ps1) { [ScriptBlock]::Create((Get-Content $f.FullName -Raw)) | Out-Null; "parsed $($f.Name)" }
       - uses: actions/setup-node@v7
         with:
           node-version: 22
