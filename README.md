@@ -79,7 +79,7 @@ No map yet? [Click **Build my map**](#build-your-first-map).
 - **macOS:** Apple silicon and Intel.
 - **Linux:** x86_64 and arm64. Background runs need `bubblewrap` and `socat`; Back a law needs a gate-passed Claude Code version (#1306); API keys need `libsecret-tools` and a keyring (GNOME Keyring or KWallet). Tried only with Claude Code and Codex, without a keyring.
 - **WSL2** (untried): should work as Linux, without API keys or Windows-side agents.
-- **Windows** (preview): x64 and arm64. Records all eight agents; no Cursor summaries yet. Unsigned, so Smart App Control may block it. Background runs work, except Back a law (use WSL2); x64 tried only in CI. No Jump.
+- **Windows** (preview): x64 and arm64. Records all eight agents; no Cursor summaries yet. Unsigned: Smart App Control may block it. Background runs work except Back a law (WSL2); Map text review and x64 tried only in CI. No Jump.
 - **Remote box:** `ssh -L <port>:127.0.0.1:<port> <host>` reaches its page.
 
 ## Local-first & privacy
