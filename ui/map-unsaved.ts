@@ -31,27 +31,28 @@ export function retryProblem(edit: FieldEdit, state: Pick<MapState, "project" | 
 }
 
 type Held = FieldEdit & { id: string; reason: string };
-const byProject = new Map<string, Held[]>();
+// The list while browser storage cannot be used: this tab's alone.
+const memory = new Map<string, Held[]>();
 const temporary = new Set<string>();
 const key = (project: string) => "plotkeeper.map.unsaved." + project;
 let shown: string | null = null;
 
+// Read from storage each time: another tab may have held or dismissed edits.
 function held(project: string): Held[] {
-  const known = byProject.get(project);
-  if (known) return known;
-  let edits: Held[] = [];
-  try {
-    const stored = JSON.parse(localStorage.getItem(key(project)) ?? "[]");
-    if (Array.isArray(stored)) edits = stored.filter(edit => edit?.project === project && typeof edit.value === "string");
-  } catch {
-    temporary.add(project);
+  if (!temporary.has(project)) {
+    try {
+      const stored = JSON.parse(localStorage.getItem(key(project)) ?? "[]");
+      return Array.isArray(stored) ? stored.filter(edit => edit?.project === project && typeof edit.value === "string") : [];
+    } catch {
+      temporary.add(project);
+    }
   }
-  byProject.set(project, edits);
-  return edits;
+  return memory.get(project) ?? [];
 }
 
-function persist(project: string) {
-  const edits = held(project);
+function change(project: string, edit: (edits: Held[]) => Held[]) {
+  const edits = edit(held(project));
+  memory.set(project, edits);
   try {
     if (edits.length) localStorage.setItem(key(project), JSON.stringify(edits));
     else localStorage.removeItem(key(project));
@@ -62,12 +63,11 @@ function persist(project: string) {
   if (project === shown) drawUnsaved(project);
 }
 
-function remove(edit: Held) {
-  const edits = held(edit.project);
-  const index = edits.indexOf(edit);
-  if (index >= 0) edits.splice(index, 1);
-  persist(edit.project);
-}
+const remove = (edit: Held) => change(edit.project, edits => edits.filter(each => each.id !== edit.id));
+
+globalThis.addEventListener?.("storage", event => {
+  if (shown && event.key === key(shown)) drawUnsaved(shown);
+});
 
 function unsupported(edit: FieldEdit) {
   if (!edit.paths) return "Zone text cannot be edited after the map is saved.";
@@ -96,8 +96,7 @@ export class BuildEdits {
   }
 
   hold(edit: FieldEdit, reason: string) {
-    held(edit.project).push({ ...edit, id: crypto.randomUUID(), reason });
-    persist(edit.project);
+    change(edit.project, edits => [...edits, { ...edit, id: crypto.randomUUID(), reason }]);
   }
 
   async late(edit: FieldEdit, refresh: () => Promise<void>) {
@@ -112,27 +111,28 @@ export class BuildEdits {
 }
 
 let reload: () => Promise<void>;
-const busy = new Set<Held>();
+const busy = new Set<string>();
 
 async function retry(edit: Held) {
-  if (busy.has(edit) || shown !== edit.project) return;
-  busy.add(edit);
+  if (busy.has(edit.id) || shown !== edit.project) return;
+  busy.add(edit.id);
   drawUnsaved(shown);
+  let reason: string | null = null;
   try {
     const state = await invoke("map_state", { project: edit.project, fetch: false });
     const problem = retryProblem(edit, state);
     if (shown !== edit.project) return;
-    if (problem) edit.reason = problem;
+    if (problem) reason = problem;
     else {
       await apply(edit, reload);
       remove(edit);
       return;
     }
   } catch (error) {
-    edit.reason = messageOf(error);
+    reason = messageOf(error);
   } finally {
-    busy.delete(edit);
-    persist(edit.project);
+    busy.delete(edit.id);
+    change(edit.project, edits => edits.map(each => (each.id === edit.id && reason ? { ...each, reason } : each)));
   }
 }
 
@@ -150,7 +150,7 @@ function rowOf(edit: Held) {
       if (!isUnavailable(button)) run();
     });
     button.dataset.key = "unsaved " + edit.id + label;
-    availability(button, tip, label !== "Copy" && busy.has(edit) ? "Checking this edit…" : null);
+    availability(button, tip, label !== "Copy" && busy.has(edit.id) ? "Checking this edit…" : null);
     actions.append(button);
   };
   action("Copy", "Copy your original text to the clipboard", () => copyText(edit.value));

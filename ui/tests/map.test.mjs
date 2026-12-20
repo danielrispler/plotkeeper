@@ -1028,3 +1028,22 @@ test("Try again requires the same project, target and original field, whatever e
   assert.deepEqual(problems, [null, "Different project", "Part removed", "Part renamed", "Part replaced", "The caption changed",
     null, "Map changed or replaced", "Map changed or replaced", "The tier changed", null, "The caption changed"]);
 });
+
+test("unsaved edits held in two tabs share one stored list, and one dismissed elsewhere stays dismissed (#1367)", async () => {
+  const stored = new Map();
+  globalThis.localStorage = /** @type {any} */ ({ getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, String(v)), removeItem: (k) => stored.delete(k) });
+  const tab = async (name) => new (await import(`../../dist/map-unsaved.js?tab=${name}`)).BuildEdits();
+  const [a, b] = [await tab("a"), await tab("b")];
+  const key = "plotkeeper.map.unsaved./tabs";
+  const edit = (value) => ({ project: "/tabs", part: "app", name: "App", paths: ["app/"], field: /** @type {const} */ ("caption"), before: "", value });
+  const values = () => JSON.parse(stored.get(key) ?? "[]").map((each) => each.value);
+  a.hold(edit("one"), "refused");
+  b.hold(edit("two"), "refused");
+  a.hold(edit("three"), "refused");
+  assert.deepEqual(values(), ["one", "two", "three"]);
+  // Another tab dismisses "one": its write leaves the rest.
+  stored.set(key, JSON.stringify(JSON.parse(stored.get(key)).filter((each) => each.value !== "one")));
+  b.hold(edit("four"), "refused");
+  assert.deepEqual(values(), ["two", "three", "four"]);
+  delete globalThis.localStorage;
+});
