@@ -28,7 +28,7 @@ pub const WEEK: u64 = 7 * 24 * 60 * 60;
 pub enum Activity {
     /// "I know this" cleared the part's fog.
     Know,
-    /// The part's refresher was entered.
+    /// The part's refresher was seen to its last row (#1381); one stored before, when it was entered, still counts.
     Refresher,
     /// A part catch-up on the part was read to its end (#391; entered, before #1373).
     CatchUp,

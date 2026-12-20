@@ -600,7 +600,8 @@ function lawRow(sheet: Sheet, step: { h: string; law?: string }): HTMLElement {
 // (A fogged part shows no staleness: catching up or clearing the fog clears the band.)
 function caughtUp(view: MapView, part: string, sheet: Sheet): HTMLElement {
   const card = text("article", "", "catch-up-card clear");
-  const refresher = refreshing === part ? refresherNode(view, part) : null;
+  const showing = () => refreshing === part;
+  const refresher = showing() ? refresherNode(view, part, showing) : null;
   if (refresher) {
     card.append(refresher);
     return card;
@@ -613,13 +614,13 @@ function caughtUp(view: MapView, part: string, sheet: Sheet): HTMLElement {
   else said.append(text("span", "Caught up", "catch-up-word"), ...(stale ? [text("span", ` · ${stale.line}`, "sheet-stale")] : []));
   const enter = pressable(text("button", "Refresher", "btn quiet sheet-refresher"), null);
   hint(enter, "The flows through this part, hop by hop");
-  // It shows at once in the row's place, drawn from the map; the server records the activity behind it, and the reload, which draws
-  // the sheet again with it open, drops the band.
+  // It shows at once in the row's place, drawn from the map; once its last row has been seen, the server records the activity, and the
+  // reload, which draws the sheet again with it open, drops the band.
   enter.addEventListener("click", () => {
     refreshing = part;
-    const opened = refresherNode(view, part);
+    enterRefresher(view, part);
+    const opened = refresherNode(view, part, showing);
     if (opened) card.replaceChildren(opened);
-    enterRefresher(view, part).catch(failure("map_refresher"));
   });
   const row = text("div", "", "catch-up-row");
   row.append(said, enter);

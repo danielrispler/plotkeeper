@@ -511,7 +511,8 @@ export const mapMicroWorldBuilding = (): Fixture => {
       document.querySelector("#map .plate[data-id=shell]").click();
       await wait(300);
       document.querySelector("#map-sheet .sheet-refresher")?.click();
-      await wait(300);
+      // Its one row is its last: seen after 500 ms, it records the activity and the reload draws the sheet again (#1381), so hover after.
+      await wait(1200);
       const row = document.querySelector('#map-sheet .micro-world-row[data-world="flow:turn-writing"]');
       const wait1 = row?.querySelector("button");
       if (!wait1) return log("snap:fail the building row has no button");
