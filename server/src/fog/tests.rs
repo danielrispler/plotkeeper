@@ -319,16 +319,11 @@ fn daniels_tier_wins_and_black_box_and_interface_filter() {
     user.tiers.insert("a".into(), "black-box".into());
     user.tiers.insert("b".into(), "interface".into());
     assert!(effective(&user, &source).is_empty());
-    assert!(!core_fogged(&user, &source));
     // Interface shows a thick entry.
     user.tiers.insert("a".into(), "interface".into());
     assert_eq!(
         effective(&user, &source),
         strengths(&[("a", Strength::Thick)])
-    );
-    assert!(
-        !core_fogged(&user, &source),
-        "an interface part is not Core"
     );
     // Daniel's core over the map's own black box.
     let black = source.replace(
@@ -345,7 +340,6 @@ fn daniels_tier_wins_and_black_box_and_interface_filter() {
         effective(&user, &black),
         strengths(&[("a", Strength::Thick), ("b", Strength::Thin)])
     );
-    assert!(core_fogged(&user, &black));
 }
 
 #[test]
@@ -364,7 +358,7 @@ fn i_know_this_clears_a_part_and_the_clear_persists() {
 }
 
 #[test]
-fn a_part_with_no_tier_is_core_for_the_header_dot_as_it_is_for_the_map() {
+fn a_part_with_no_tier_is_core() {
     let source = r#"{"parts":[{"id":"a","name":"A","paths":[]}]}"#;
     let mut user = UserState::default();
     user.fog.parts.insert(
@@ -378,7 +372,6 @@ fn a_part_with_no_tier_is_core_for_the_header_dot_as_it_is_for_the_map() {
         }],
     );
     assert!(effective(&user, source).contains_key("a"));
-    assert!(core_fogged(&user, source));
 }
 
 #[test]
@@ -940,4 +933,114 @@ fn a_state_file_from_before_file_entries_reads_and_survives_the_first_walk() {
     assert_eq!(after.fog.parts, before.fog.parts);
     assert_eq!(after.fog.reads, before.fog.reads);
     assert_eq!(after.staleness, before.staleness);
+}
+
+// Next to read's map. Dependents: d and e on b; d on c; on a only c, however many links reach it (an actor's, its own and a
+// duplicate don't count).
+const NEXT_MAP: &str = r#"{"version":2,
+      "parts":[
+        {"id":"a","name":"A","caption":"c","purpose":"p","holds":[],"tier":"interface","paths":["a/"]},
+        {"id":"b","name":"B","caption":"c","purpose":"p","holds":[],"tier":"core","paths":["b/"]},
+        {"id":"c","name":"C","caption":"c","purpose":"p","holds":[],"tier":"core","paths":["c/"]},
+        {"id":"d","name":"D","caption":"c","purpose":"p","holds":[],"tier":"core","paths":["d/"]},
+        {"id":"e","name":"E","caption":"c","purpose":"p","holds":[],"tier":"core","paths":["e/"]}],
+      "actors":[{"id":"u","name":"U"}],
+      "links":[{"id":"u-a","from":"u","to":"a"},{"id":"a-a","from":"a","to":"a"},{"id":"c-a","from":"c","to":"a"},
+        {"id":"c-a2","from":"c","to":"a"},{"id":"d-b","from":"d","to":"b"},{"id":"e-b","from":"e","to":"b"},
+        {"id":"d-c","from":"d","to":"c"}],
+      "ignored":[],"laws":[]}"#;
+
+#[test]
+fn next_to_read_is_thick_first_then_unread_lines_then_dependents_then_part_id() {
+    let source = NEXT_MAP;
+    let thick = |lines| (Strength::Thick, lines);
+    let thin = |lines| (Strength::Thin, lines);
+    const THICK: &str = "a law, link or flow changed here";
+    const LINES: &str = "the most changed since you caught up";
+    // Each case: the per-part entries by part, one file entry's paths with their lines, and Next to read with its reason.
+    type Case<'a> = (
+        &'a str,
+        Vec<(&'a str, Vec<(Strength, u64)>)>,
+        Vec<(&'a str, u64)>,
+        Option<(&'a str, &'a str)>,
+    );
+    let cases: Vec<Case> = vec![
+        ("nothing misted", vec![], vec![], None),
+        (
+            "a 3-line thick change beats a 600-line thin one",
+            vec![("c", vec![thick(3)]), ("b", vec![thin(600)])],
+            vec![],
+            Some(("c", THICK)),
+        ),
+        (
+            "15 small commits lose to one large change",
+            vec![("c", vec![thin(1); 15])],
+            vec![("d/x", 40)],
+            Some(("d", LINES)),
+        ),
+        (
+            "equal lines go to more dependents",
+            vec![("a", vec![thick(5)]), ("b", vec![thick(5)])],
+            vec![],
+            Some(("b", THICK)),
+        ),
+        (
+            "the reason names two dependents",
+            vec![("b", vec![thin(9)]), ("c", vec![thin(2)])],
+            vec![],
+            Some((
+                "b",
+                "the most changed since you caught up, and 2 parts depend on it",
+            )),
+        ),
+        (
+            "the reason names one dependent",
+            vec![("c", vec![thin(2), thin(1)]), ("d", vec![thin(2)])],
+            vec![],
+            Some((
+                "c",
+                "the most changed since you caught up, and 1 part depends on it",
+            )),
+        ),
+        (
+            "Interface-only and Core thick tie on lines, not tier",
+            vec![("c", vec![thick(5)]), ("a", vec![thick(5)])],
+            vec![],
+            Some(("a", THICK)),
+        ),
+        (
+            "equal lines and dependents go to the first part id",
+            vec![("e", vec![thin(4)]), ("d", vec![thin(4)])],
+            vec![],
+            Some(("d", LINES)),
+        ),
+    ];
+    for (case, parts, files, want) in cases {
+        let mut user = UserState::default();
+        for (part, entries) in parts {
+            let entries = entries
+                .into_iter()
+                .enumerate()
+                .map(|(i, (strength, lines))| Entry {
+                    commit: format!("{part}{i}"),
+                    strength,
+                    pr: None,
+                    why: Vec::new(),
+                    lines,
+                });
+            user.fog.parts.insert(part.into(), entries.collect());
+        }
+        if !files.is_empty() {
+            let paths = files.into_iter().map(|(p, l)| (p.to_string(), l)).collect();
+            user.fog
+                .files
+                .insert("f".into(), FileEntry { pr: None, paths });
+        }
+        let got = next(&unread(&user, source), source);
+        let want = want.map(|(part, why)| NextToRead {
+            part: part.into(),
+            why: why.into(),
+        });
+        assert_eq!(got, want, "{case}");
+    }
 }
