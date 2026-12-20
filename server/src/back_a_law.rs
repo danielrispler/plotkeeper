@@ -332,6 +332,10 @@ pub enum Opened {
     OutOfDate,
 }
 
+/// The refusal of a map the default branch lacks, whose clone would have no map to read (#1357). Native Windows' sandbox
+/// refusal comes before it: tracking the map would not let the run start there.
+const NOT_IN_GIT: &str = "Back a law reads the map from the default branch, which has no system-map.json yet: use Track with Git in the map's ⋯ menu, then commit and push the map";
+
 /// What a click on Back a law did: a run started, or one refused with the prompt to copy instead.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case", tag = "kind")]
@@ -494,11 +498,17 @@ impl LawRuns {
                 &format!("{reference}^{{commit}}"),
             ],
         )?;
-        let source = crate::map::git(
+        let committed = crate::map::git(
             repo,
             &["show", &format!("{commit}:{}", system_map::MAP_FILE)],
-        )
-        .map_err(|e| format!("the default branch has no system-map.json: {e}"))?;
+        );
+        // A map only in the checkout (a Personal map, or one not committed yet) still gives the prompt to copy (#1357).
+        let source = match &committed {
+            Ok(source) => source.clone(),
+            Err(e) => fs::read_to_string(repo.join(system_map::MAP_FILE))
+                .ok()
+                .ok_or_else(|| format!("the default branch has no system-map.json: {e}"))?,
+        };
         let source = system_map::convert(&source)?;
         let (prompt, law, new) = match target {
             Target::Back(law) => (prompt(&source, &law)?, law, None),
@@ -513,6 +523,9 @@ impl LawRuns {
         };
         if let Err(line) = self.runner.require_sandbox(Kind::BackLaw) {
             return refuse(line.into());
+        }
+        if committed.is_err() {
+            return refuse(NOT_IN_GIT.into());
         }
         if self.sandbox().is_none() {
             return refuse("`srt` was not found, so plotkeeper cannot prove a patch: install it with `npm install -g @anthropic-ai/sandbox-runtime`".into());

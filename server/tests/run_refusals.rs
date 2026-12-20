@@ -12,6 +12,8 @@ use studio_test_support::{Behaviour, calls, fake, git, repo};
 
 const BACK_LAW_LINE: &str = "Back a law needs Claude Code's OS sandbox, which native Windows doesn't have yet. Run plotkeeper inside WSL2 to use it.";
 
+const NOT_IN_GIT_LINE: &str = "Back a law reads the map from the default branch, which has no system-map.json yet: use Track with Git in the map's ⋯ menu, then commit and push the map";
+
 const LINE: &str = "Background runs need Claude Code's OS sandbox, which native Windows does not have. Inside WSL2 they can run as on Linux.";
 
 const MAP: &str = r#"{
@@ -198,6 +200,36 @@ fn each_kind_refuses_in_its_existing_state_without_creating_a_run() {
             }
         }
         assert!(!root.join("runs").exists(), "{kind:?} created a run folder");
+    }
+}
+
+// #1357: a map only in the checkout (a Personal map, or one not yet committed) has nothing on the default branch for the
+// run's clone to read. Native Windows' sandbox refusal comes first, since tracking the map would not let the run start there.
+#[test]
+fn back_a_law_on_a_map_not_on_the_default_branch_refuses_with_a_line() {
+    let (checkout, project) = repo();
+    fs::write(checkout.path().join("system-map.json"), MAP).unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    for (supported, expected) in [(false, BACK_LAW_LINE), (true, NOT_IN_GIT_LINE)] {
+        let runner = runner::Runner::new(runner::Config {
+            runs_supported: supported,
+            file_tool_runs: false,
+            ..config(scratch.path())
+        });
+        let laws = back_a_law::LawRuns::new(
+            runner.clone(),
+            back_a_law::Config::beside(&scratch.path().join("events.jsonl")),
+        );
+        let started = laws.start(&project, "one-app").unwrap();
+        let back_a_law::Started::Refused { line, prompt } = started else {
+            panic!("Back a law started: {started:?}");
+        };
+        assert_eq!(line, expected, "supported: {supported}");
+        assert!(prompt.contains("One app runs."), "{prompt}");
+        assert!(
+            !scratch.path().join("runs").exists(),
+            "a run folder was made"
+        );
     }
 }
 
