@@ -833,8 +833,10 @@ pub fn host_check(
     let built = out.join("built.html");
     // Windows' Python installers name it `python`; there `python3` is the Store's stub unless the Store's Python is there.
     let mut build = Command::new(if cfg!(windows) { "python" } else { "python3" });
+    // UTF-8 mode: Windows' default for `read_text` is the ANSI code page, which fails on the model's UTF-8 (#1391). Not
+    // `PYTHONUTF8`, which `-I` ignores.
     build
-        .arg("-I")
+        .args(["-X", "utf8", "-I"])
         .arg(scripts.join("build.py"))
         .arg(&out)
         .arg(&built)
