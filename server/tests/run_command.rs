@@ -7,9 +7,9 @@ use std::{
     time::Duration,
 };
 use studio_server::runner::{
-    BACK_A_LAW_NEEDS_A_SANDBOX, Config, Harness, HarnessCommand, Kind, Limits,
-    MICRO_WORLD_NEEDS_A_SANDBOX, Plan, RUNS_NEED_A_SANDBOX, Request, Runner, allowed_tools,
-    claude_command, private_tmp, sandbox_settings,
+    BACK_A_LAW_NEEDS_A_SANDBOX, Config, Harness, HarnessCommand, Kind, Limits, Plan,
+    RUNS_NEED_A_SANDBOX, Request, Runner, allowed_tools, claude_command, private_tmp,
+    sandbox_settings,
 };
 
 /// A run's working folder: a drive path on Windows.
@@ -215,7 +215,6 @@ fn without_the_os_sandbox_only_the_gates_switch_lets_the_file_tool_kinds_start()
                 match kind {
                     _ if !sandbox && !switch => RUNS_NEED_A_SANDBOX,
                     Kind::BackLaw => BACK_A_LAW_NEEDS_A_SANDBOX,
-                    Kind::MicroWorld => MICRO_WORLD_NEEDS_A_SANDBOX,
                     _ => RUNS_NEED_A_SANDBOX,
                 }
             };

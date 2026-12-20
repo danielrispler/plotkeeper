@@ -428,12 +428,6 @@ impl MicroWorlds {
         {
             return copy(line.into());
         }
-        // The gate's file-tool switch covers Micro-world, which stays refused without the OS sandbox until #1298.
-        if let Some(runner) = self.runner.upgrade()
-            && !runner.sandboxed()
-        {
-            return copy(crate::runner::MICRO_WORLD_NEEDS_A_SANDBOX.into());
-        }
         if self.scripts().is_none() {
             return copy("Set microWorlds.dshVisual for a run to build it".into());
         }
@@ -803,6 +797,25 @@ fn last_lines(text: &str, n: usize) -> String {
         .join("\n")
 }
 
+/// `path` as a `file:` URL: `--import` takes a URL or a module name, and on Windows reads `C:\…` as a URL of scheme `c:`.
+fn file_url(path: &Path) -> String {
+    let path = path.to_string_lossy().replace('\\', "/");
+    let path = path.strip_prefix("//?/").unwrap_or(&path);
+    let mut url = String::from(if path.starts_with('/') {
+        "file://"
+    } else {
+        "file:///"
+    });
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~/:".contains(&byte) {
+            url.push(char::from(byte));
+        } else {
+            write!(url, "%{byte:02X}").unwrap();
+        }
+    }
+    url
+}
+
 /// The host checks of the page a run wrote in `folder` (its working folder): dsh-visual's `build.py` in `scripts`, resolving its
 /// references against `repo` at `commit`; the policy put first; then `verify.mjs` under the network guard. The checked page, or
 /// what failed.
@@ -818,7 +831,8 @@ pub fn host_check(
     }
     let logs = folder.parent().unwrap_or(folder);
     let built = out.join("built.html");
-    let mut build = Command::new("python3");
+    // Windows' Python installers name it `python`; there `python3` is the Store's stub unless the Store's Python is there.
+    let mut build = Command::new(if cfg!(windows) { "python" } else { "python3" });
     build
         .arg("-I")
         .arg(scripts.join("build.py"))
@@ -846,7 +860,7 @@ pub fn host_check(
     let mut verify = Command::new("node");
     verify
         .arg("--import")
-        .arg(&guard)
+        .arg(file_url(&guard))
         .arg(scripts.join("verify.mjs"))
         .arg(&world)
         .current_dir(&out);
@@ -871,6 +885,27 @@ pub fn host_check(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_reads_as_its_file_url() {
+        for (path, url) in [
+            (
+                "/tmp/runs/a b/verify-guard.mjs",
+                "file:///tmp/runs/a%20b/verify-guard.mjs",
+            ),
+            (
+                r"C:\Users\a\#1\verify-guard.mjs",
+                "file:///C:/Users/a/%231/verify-guard.mjs",
+            ),
+            (
+                r"\\?\C:\Users\a\verify-guard.mjs",
+                "file:///C:/Users/a/verify-guard.mjs",
+            ),
+            ("/tmp/é", "file:///tmp/%C3%A9"),
+        ] {
+            assert_eq!(file_url(Path::new(path)), url, "{path}");
+        }
+    }
 
     #[test]
     fn the_policy_is_the_first_element_whatever_the_page_starts_with() {

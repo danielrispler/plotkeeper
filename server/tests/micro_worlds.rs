@@ -1,9 +1,6 @@
 //! Micro-worlds (spec danielrispler/plotkeeper#378, ticket #399) with the runner's real launcher, a fake harness that writes the
 //! page a run would, and the fake dsh-visual (`fake-dsh-visual/`) as the host check's scripts. No test runs `claude` or Chrome.
-
-// Unix only: background runs are refused on native Windows (#936); its harness is a shell script and its launcher
-// signals process groups. #941's refusal rows run on every CI.
-#![cfg(unix)]
+//! They run on every platform (#1298): the host checks need `python` on Windows, `python3` elsewhere, and `node`.
 
 use std::{
     fs,
@@ -14,12 +11,36 @@ use std::{
 };
 use studio_server::micro_worlds::{CSP, Explored, MicroWorlds, Phase, Subject, Topic, flow_topic};
 use studio_server::runner::{Config, Harness, HarnessCommand, Plan, Runner};
-use studio_test_support::LauncherGuard;
+use studio_test_support::{Behaviour, LauncherGuard, fake::fake_writing};
 
-/// The fake harness: `sh -c <script>` in the run's working folder, with the run's prompt in `PROMPT`.
-struct Writes(String);
+/// What a run's harness does.
+enum Run<'a> {
+    /// Writes this page as the run's template: the Rust fake.
+    Writes(&'a str),
+    /// `sh -c <script>` in the run's working folder, with the run's prompt in `PROMPT`.
+    // Unix only: a shell script, for the run that decides by its prompt.
+    #[cfg(unix)]
+    Script(String),
+}
 
-impl Harness for Writes {
+/// The fake harness: the Rust fake at the path, whatever the plan.
+struct Fake(PathBuf);
+
+impl Harness for Fake {
+    fn command(&self, _: &Plan) -> Result<HarnessCommand, String> {
+        Ok(HarnessCommand {
+            program: self.0.clone(),
+            ..HarnessCommand::default()
+        })
+    }
+}
+
+/// The fake harness of a [`Run::Script`].
+#[cfg(unix)]
+struct Script(String);
+
+#[cfg(unix)]
+impl Harness for Script {
     fn command(&self, plan: &Plan) -> Result<HarnessCommand, String> {
         Ok(HarnessCommand {
             program: "/bin/sh".into(),
@@ -31,12 +52,14 @@ impl Harness for Writes {
 }
 
 /// A script that writes `page` as the run's template.
+#[cfg(unix)]
 fn writes(page: &str) -> String {
     let quoted = page.replace('\'', r"'\''");
     format!("printf '%s' '{quoted}' > .micro-world/template.html")
 }
 
 /// The harness's result, costing $0.20.
+#[cfg(unix)]
 const COSTS: &str = r#"echo '{"type":"result","subtype":"success","is_error":false,"result":"Built.","total_cost_usd":0.2}'"#;
 
 const GOOD: &str = "<!doctype html><title>World</title><p>the turn's journey</p>";
@@ -125,8 +148,13 @@ fn fake_scripts(dir: &Path) -> PathBuf {
     scripts
 }
 
-/// A bench whose harness runs `script`, with `microWorlds.dshVisual` set to the fake when `dsh` holds.
-fn bench(script: &str, dsh: bool) -> Bench {
+/// A bench whose harness does `run`, with `microWorlds.dshVisual` set to the fake when `dsh` holds.
+fn bench(run: Run, dsh: bool) -> Bench {
+    bench_on(run, dsh, true)
+}
+
+/// [`bench`] with Claude Code's OS sandbox there or not; without it, the gate's file-tool switch is on, as on native Windows.
+fn bench_on(run: Run, dsh: bool, sandbox: bool) -> Bench {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("data");
     fs::create_dir_all(&data).unwrap();
@@ -142,14 +170,25 @@ fn bench(script: &str, dsh: bool) -> Bench {
     git(&repo, &["init", "-q", "-b", "main"]);
     commit(&repo, "system-map.json", MAP);
     commit(&repo, "core/lib.rs", "fn turn() {}\n");
+    let harness: Arc<dyn Harness> = match run {
+        Run::Writes(page) => Arc::new(Fake(fake_writing(
+            dir.path(),
+            "harness",
+            &Behaviour::default(),
+            ".micro-world/template.html",
+            page,
+        ))),
+        #[cfg(unix)]
+        Run::Script(script) => Arc::new(Script(script)),
+    };
     let runner = Runner::new(Config {
         data: data.clone(),
         runs: dir.path().join("runs"),
         settings: data.join("settings.json"),
         launcher: env!("CARGO_BIN_EXE_plotkeeper-run").into(),
-        runs_supported: true,
-        file_tool_runs: false,
-        harness: Arc::new(Writes(script.into())),
+        runs_supported: sandbox,
+        file_tool_runs: !sandbox,
+        harness,
     });
     let worlds = MicroWorlds::new(
         data.join("micro-worlds"),
@@ -276,9 +315,16 @@ fn a_topic_quotes_each_parts_purpose_and_held_items_on_either_version() {
 
 #[test]
 fn a_page_that_passes_the_host_checks_is_stored_and_served_with_the_csp() {
-    let bench = bench(&writes(GOOD), true);
+    // With Claude Code's OS sandbox, and without it as on native Windows (#1298), whose file-tool switch runs Micro-world.
+    for sandbox in [true, false] {
+        a_page_passes_the_host_checks(sandbox);
+    }
+}
+
+fn a_page_passes_the_host_checks(sandbox: bool) {
+    let bench = bench_on(Run::Writes(GOOD), true, sandbox);
     let explored = bench.explore();
-    assert!(explored.started, "{explored:?}");
+    assert!(explored.started, "sandbox {sandbox}: {explored:?}");
     let view = bench.settled("flow:turn");
     assert_eq!(view.phase, Phase::Ready, "{view:?}");
     assert!(view.page && !view.stale);
@@ -301,19 +347,32 @@ fn a_page_that_passes_the_host_checks_is_stored_and_served_with_the_csp() {
 
 #[test]
 fn the_api_serves_only_a_stored_checked_page() {
-    let bench = bench(&writes(BAD), true);
-    assert!(
-        bench.worlds.page(&bench.project(), "flow:turn").is_err(),
-        "nothing built yet"
-    );
-    bench.explore();
-    assert_eq!(bench.settled("flow:turn").phase, Phase::Failed);
-    assert!(
-        bench.worlds.page(&bench.project(), "flow:turn").is_err(),
-        "a page that failed its checks is never served"
-    );
+    // A page that fails a check, and one whose script fetches a URL, which the network guard aborts (on Windows too, #1298).
+    for (page, why) in [
+        (BAD, "no horizontal overflow"),
+        (
+            r#"<!doctype html><script>fetch("https://example.com/steal")</script>"#,
+            "request failed: https://example.com/steal",
+        ),
+    ] {
+        let bench = bench(Run::Writes(page), true);
+        assert!(
+            bench.worlds.page(&bench.project(), "flow:turn").is_err(),
+            "nothing built yet"
+        );
+        bench.explore();
+        let view = bench.settled("flow:turn");
+        assert_eq!(view.phase, Phase::Failed, "{page}");
+        assert!(view.line.as_deref().unwrap_or("").contains(why), "{view:?}");
+        assert!(
+            bench.worlds.page(&bench.project(), "flow:turn").is_err(),
+            "a page that failed its checks is never served"
+        );
+    }
 }
 
+// Unix only: its harness is a shell script that decides by the prompt.
+#[cfg(unix)]
 #[test]
 fn a_failing_page_is_rewritten_once_with_what_failed() {
     // The first run writes a failing page; the rewrite, which finds it and is told what failed, writes a good one.
@@ -323,7 +382,7 @@ fn a_failing_page_is_rewritten_once_with_what_failed() {
         writes(GOOD),
         writes(BAD)
     );
-    let bench = bench(&script, true);
+    let bench = bench(Run::Script(script), true);
     bench.explore();
     let view = bench.settled("flow:turn");
     assert_eq!(view.phase, Phase::Ready, "{view:?}");
@@ -347,7 +406,7 @@ fn a_failing_page_is_rewritten_once_with_what_failed() {
 
 #[test]
 fn a_page_that_fails_twice_falls_back_to_the_prompt_to_copy() {
-    let bench = bench(&writes(BAD), true);
+    let bench = bench(Run::Writes(BAD), true);
     bench.explore();
     let view = bench.settled("flow:turn");
     assert_eq!(view.phase, Phase::Failed);
@@ -373,7 +432,7 @@ fn a_page_that_fails_twice_falls_back_to_the_prompt_to_copy() {
 
 #[test]
 fn without_dsh_visual_explore_offers_only_the_prompt_to_copy() {
-    let bench = bench(&writes(GOOD), false);
+    let bench = bench(Run::Writes(GOOD), false);
     let explored = bench.explore();
     assert!(!explored.started);
     let prompt = explored.prompt.expect("the prompt to copy");
@@ -393,7 +452,7 @@ fn without_dsh_visual_explore_offers_only_the_prompt_to_copy() {
 
 #[test]
 fn a_change_to_a_part_on_the_flow_marks_the_world_out_of_date_and_rebuild_starts_a_run() {
-    let bench = bench(&writes(GOOD), true);
+    let bench = bench(Run::Writes(GOOD), true);
     bench.explore();
     assert_eq!(bench.settled("flow:turn").phase, Phase::Ready);
     // A file of no part on the flow changes nothing.
@@ -412,7 +471,7 @@ fn a_change_to_a_part_on_the_flow_marks_the_world_out_of_date_and_rebuild_starts
 
 #[test]
 fn dismiss_waits_until_the_host_check_is_done_with_the_runs_folder() {
-    let bench = bench(&writes("<!doctype html><p>VERIFY-SLOW</p>"), true);
+    let bench = bench(Run::Writes("<!doctype html><p>VERIFY-SLOW</p>"), true);
     bench.explore();
     // The run ends, and its page is being checked on the host: the check's log is in the run's folder.
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -447,7 +506,7 @@ fn dismiss_waits_until_the_host_check_is_done_with_the_runs_folder() {
 
 #[test]
 fn a_host_check_plotkeeper_stopped_in_fails_with_why_at_the_next_start() {
-    let bench = bench(&writes("<!doctype html><p>VERIFY-SLOW</p>"), true);
+    let bench = bench(Run::Writes("<!doctype html><p>VERIFY-SLOW</p>"), true);
     bench.explore();
     let deadline = Instant::now() + Duration::from_secs(60);
     while !fs::read_dir(bench.dir.path().join("runs"))
@@ -471,7 +530,7 @@ fn a_host_check_plotkeeper_stopped_in_fails_with_why_at_the_next_start() {
         launcher: env!("CARGO_BIN_EXE_plotkeeper-run").into(),
         runs_supported: true,
         file_tool_runs: false,
-        harness: Arc::new(Writes(String::new())),
+        harness: Arc::new(Fake(PathBuf::new())),
     });
     let worlds = MicroWorlds::new(
         data.join("micro-worlds"),
@@ -494,12 +553,12 @@ fn a_host_check_plotkeeper_stopped_in_fails_with_why_at_the_next_start() {
 
 #[test]
 fn a_project_whose_path_differs_only_in_punctuation_has_worlds_of_its_own() {
-    let bench = bench(&writes(GOOD), true);
+    let bench = bench(Run::Writes(GOOD), true);
     bench.explore();
     assert_eq!(bench.settled("flow:turn").phase, Phase::Ready);
     // Another project whose path differs from this one's only where a character is not a letter or a digit.
     let project = bench.project();
-    let at = project.rfind('/').unwrap();
+    let at = project.rfind(['/', '\\']).unwrap();
     let other = format!("{}_{}", &project[..at], &project[at + 1..]);
     assert!(
         bench
