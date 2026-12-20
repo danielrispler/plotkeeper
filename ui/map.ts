@@ -46,7 +46,7 @@ import { drawScan, scanCamera, type PlacedRow, placedRows, replayScan, restorePl
 import { recheckSeen } from "./seen.js";
 import { knownProjects, listedProjects, projectGone } from "./projects.js";
 import { studio } from "./state.js";
-import { unsaved } from "./toast.js";
+import { showErrorToast, unsaved } from "./toast.js";
 import type { Camera, MapDiff, MapDraft, MapScan, MapLayout, MapState, MapWeek, MapTag, ScanEdit, UserMap } from "./types.js";
 
 export type LoadedMap = Extract<MapDoc, { ok: true }>;
@@ -220,6 +220,10 @@ const latest = newest();
 // chance within the same request, so a newer read still supersedes both attempts.
 const readAgainOnFailure = <T>(read: () => Promise<T>) => read().catch(() => read());
 const readDraft = (project: string) => readAgainOnFailure(() => invoke("map_draft", { project }));
+// A map that appeared during the build ended it: the server says so once, on whichever read comes first.
+const appearedNotice = (draft: MapDraft | null | undefined) => {
+  if (draft?.save?.state === "appeared") showErrorToast("A map appeared in this project, so your build was not saved");
+};
 
 // Reads the project's map; `fetch` asks `origin` first, within the server's cooldown. A reply for a project no longer shown, or older than the
 // newest, is dropped; one that changes nothing draws nothing.
@@ -228,8 +232,9 @@ async function load(path: string, fetch: boolean): Promise<void> {
   const writes = layoutWrites.get(path);
   const reply = await latest((writes ?? Promise.resolve()).then(async () => {
     const state = await readAgainOnFailure(() => invoke("map_state", { project: path, fetch }));
-    // A checkout file can exist before the server has verified and backed up the build.
-    const build = state.from === "checkout" ? await readDraft(path) : null;
+    // A checkout file can exist before the server has verified and backed up the build; a build on screen hears that a map appeared.
+    const build = state.from === "checkout" || (scanned?.project === path && state.status !== "none") ? await readDraft(path) : null;
+    appearedNotice(build);
     return { state, build };
   })).catch((e: unknown) => {
     // Only a map not yet shown has its place to say it; one on the screen stays, and the failure is logged.
@@ -866,7 +871,7 @@ const placedTargets = (asked: Scanned | null): string[] => {
 function draftFor(state: MapState | null) {
   const draft = scanned?.project === project ? scanned.draft : null;
   if (!draft || draft === "asking") return state?.status === "none" ? draft : null;
-  if (draft.save?.state === "saved") return null;
+  if (draft.save?.state === "saved" || draft.save?.state === "appeared") return null;
   if (state?.status === "none" || (state?.from === "checkout" && (draft.save?.state === "failed" || draft.save?.state === "saving"))) return draft;
   return null;
 }
@@ -894,7 +899,8 @@ function settleDraft(asked: Scanned, command: string, request: Promise<MapDraft 
     (draft) => {
       if (draft === undefined) return;
       asked.draft = draft;
-      if (draft?.save?.state === "saved" && scanned === asked && mapShown()) {
+      appearedNotice(draft);
+      if ((draft?.save?.state === "saved" || draft?.save?.state === "appeared") && scanned === asked && mapShown()) {
         load(asked.project, false).catch(failure("map"));
       } else drawn();
     },

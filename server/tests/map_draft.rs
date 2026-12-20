@@ -396,6 +396,7 @@ impl Bench {
                         Some(
                             studio_server::map_draft::Save::Saved { .. }
                                 | studio_server::map_draft::Save::Failed { .. }
+                                | studio_server::map_draft::Save::Appeared
                         )
                     ))
                 && what(&view)
@@ -2102,12 +2103,14 @@ fn existing_maps_refuse_the_build_and_maps_that_appear_win() {
             } else {
                 bench.release("reviewer-zones");
                 let view = bench.until(|v| v.ready);
-                assert!(
-                    matches!(view.save,Some(studio_server::map_draft::Save::Failed {ref why}) if why.contains("A map appeared")),
-                    "{case}: {:?}",
-                    view.save
+                // The build ends: its draft goes, and the view says so once.
+                assert_eq!(
+                    view.save,
+                    Some(studio_server::map_draft::Save::Appeared),
+                    "{case}"
                 );
-                assert!(bench.file().exists());
+                assert!(!bench.file().exists(), "{case}");
+                assert!(bench.view().is_none(), "{case}");
             }
             assert_eq!(fs::read(&path).ok(), kept, "{case}");
             if matches!(case, "symlink" | "dangling") {

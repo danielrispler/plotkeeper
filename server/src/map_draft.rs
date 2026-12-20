@@ -67,6 +67,8 @@ const NO_UPDATE: &str = "There is no Update map run";
 const LEFTOVER: &str =
     "A First map draft from before this map is still kept: discard it, then start Update map";
 /// Why a First map command is refused on an Update map run.
+/// Why a build's save was refused: a map came into the project meanwhile, and it wins.
+const APPEARED: &str = "A map appeared in this project, so your build was not saved";
 const IS_UPDATE: &str = "This is an Update map run: keep or undo each text it wrote";
 /// The tiers a part may be set to.
 const TIERS: [&str; 3] = ["core", "interface", "black-box"];
@@ -322,8 +324,15 @@ pub struct Rewritten {
 #[serde(tag = "state", rename_all = "lowercase")]
 pub enum Save {
     Saving,
-    Saved { exclude_failed: bool },
-    Failed { why: String },
+    Saved {
+        exclude_failed: bool,
+    },
+    Failed {
+        why: String,
+    },
+    /// A map appeared in the project before the save: the build ended, its draft removed, and nothing replaces that map. The view
+    /// says so once.
+    Appeared,
 }
 
 /// A project's Map draft as the page shows it (`map_draft`).
@@ -838,6 +847,9 @@ impl MapDrafts {
         let Some(view) = saved.get(main) else {
             return draft;
         };
+        if view.save == Some(Save::Appeared) {
+            return saved.remove(main);
+        }
         if Path::new(&view.path).is_symlink()
             || fs::read_to_string(&view.path).ok().as_ref() != Some(&view.map)
         {
@@ -1864,11 +1876,37 @@ impl MapDrafts {
         draft.save = Some(Save::Saving);
         self.write(draft)?;
         self.changed.tell(&draft.project);
-        if let Err(why) = self.save_personal(draft) {
-            draft.save = Some(Save::Failed { why });
-            self.write(draft).ok();
+        match self.save_personal(draft) {
+            Ok(()) => {}
+            Err(why) if why == APPEARED => self.end_appeared(draft),
+            Err(why) => {
+                draft.save = Some(Save::Failed { why });
+                self.write(draft).ok();
+            }
         }
         Ok(())
+    }
+
+    /// A map that appeared wins: the build ends with its draft removed, and its view says so once (`view_of`). A draft that cannot be
+    /// removed stays failed, as before.
+    fn end_appeared(&self, draft: &mut Draft) {
+        let main = draft.project.clone();
+        let view = self.read_view(&main);
+        if let Err(e) = fs::remove_file(self.file(&main)) {
+            log::warn!("first map: the draft of {main} was not removed after a map appeared: {e}");
+            draft.save = Some(Save::Failed {
+                why: APPEARED.into(),
+            });
+            self.write(draft).ok();
+            return;
+        }
+        if let Some(mut view) = view {
+            view.save = Some(Save::Appeared);
+            self.saved
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(main, view);
+        }
     }
 
     fn save_personal(&self, draft: &mut Draft) -> Result<(), String> {
@@ -1879,7 +1917,7 @@ impl MapDrafts {
             .ok_or("The Map draft could not be read")?;
         let path = Path::new(&view.path);
         let _checkout = crate::map_edits::lock();
-        let appeared = "A map appeared in this project, so your build was not saved";
+        let appeared = APPEARED;
         if path.is_symlink() || self.pending(main).exists() {
             return Err(appeared.into());
         }

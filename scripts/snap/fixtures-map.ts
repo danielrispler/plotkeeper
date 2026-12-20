@@ -2571,6 +2571,29 @@ export const mapDraftSaveFailed = (): Fixture =>
     if (!body.querySelector(".map-drafting")) return log("snap:fail checkout bytes from a failed save show as a live map");
     log("save failure ok");`, { map_state: savedCheckout, map_draft: saveFailure, realKeys: true, snapDone: "save failure ok" });
 
+/**
+ * A map that appears during the build wins (#1268): the server ends the build and says so once. The page draws the map that appeared, says
+ * why the build was not saved, once, and offers nothing that would replace that map.
+ */
+const savingBuild = { ...checkedBuild, save: { state: "saving" } } satisfies MapDraft;
+const theirs = mapState({ from: "checkout" });
+export const mapDraftAppeared = (): Fixture =>
+  mapOpened(`
+    ${draftHarness}
+    const body = document.getElementById("map-body");
+    const notice = document.getElementById("error-toast");
+    if (!body.querySelector(".map-drafting")) return log("snap:fail the build is not shown while it saves");
+    answer("map_state", ${JSON.stringify(theirs)});
+    await land(${JSON.stringify({ ...checkedBuild, save: { state: "appeared" } })});
+    if (body.querySelector(".map-drafting")) return log("snap:fail the build stays after a map appeared");
+    if (!body.querySelector(".map-canvas .plate[data-id=shell]")) return log("snap:fail the map that appeared is not drawn");
+    const said = "A map appeared in this project, so your build was not saved";
+    if (notice.hidden || !notice.textContent.startsWith(said)) return log("snap:fail the notice is missing: " + notice.textContent);
+    if (button(body, "Retry") || button(body, "Restore your map") || button(body, "Discard")) return log("snap:fail something offers to replace the map");
+    await land(null);
+    if (notice.hidden || notice.querySelector(".name")?.textContent !== said) return log("snap:fail the notice repeats or goes: " + notice.textContent);
+    log("appeared ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_draft: savingBuild, snapDone: "appeared ok" });
+
 // The map head’s actions and Start over’s confirmation.
 export const mapMenu = (): Fixture =>
   mapBaseOf(`
