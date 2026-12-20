@@ -2,7 +2,7 @@
 
 ## Status
 
-This section is the one source of truth for what native Windows does today, how each part was checked, and what remains. The rest of this note is the research of November and December 2026, kept as it was written; where it disagrees with this section, this section wins. Last checked 2026-12-20, at v0.11.1. The README's Windows line summarises it.
+This section is the one source of truth for what native Windows does today, how each part was checked, and what remains. The rest of this note is the research of November and December 2026, kept as it was written; where it disagrees with this section, this section wins. Last checked 2026-12-20, at v0.11.1 and main after #1391. The README's Windows line summarises it.
 
 ### What works, and how it was checked
 
@@ -15,7 +15,7 @@ This section is the one source of truth for what native Windows does today, how 
 | Summaries | every writer but Cursor (refused, "not on native Windows yet", #1361) and agy (refused on every OS, #1260) | `server/tests/writer.rs` on CI |
 | API keys, in the Credential Manager | works | #1210, CI |
 | Open in editor | works | #1209 ("Open in editor: where each editor's `.exe` is") |
-| First map, Law draft, Map text review, Micro-world | run with file tools only, no shell, no OS sandbox (`background-runs.md`) | the file-tool gate in CI on x64 and arm64 (`gate.yml` run 50625514106); real model and stand-in agree in the VM (#1296); First map and Law draft `done` through the product in the VM (#1297); Micro-world's runs `done` in the VM, its world stopped at the host check for want of Python (#1298) |
+| First map, Law draft, Map text review, Micro-world | run with file tools only, no shell, no OS sandbox (`background-runs.md`) | the file-tool gate in CI on x64 and arm64 (`gate.yml` run 50625514106); real model and stand-in agree in the VM (#1296); First map and Law draft `done` through the product in the VM (#1297); Map text review `done` on a real PR in the VM (published 0.11.1, 2026-12-20); a Micro-world's world built and checked (`ready`, `verify.mjs` 15 checks) in the VM once `build.py` ran in Python's UTF-8 mode (#1391; before it, Windows' cp1252 refused the model's UTF-8) |
 | Back a law | refused with the WSL2 line | `server/tests/run_refusals.rs` on CI; seen in the VM (#1297) |
 | Jump | macOS only | out of scope (#1287, "Out of Scope"); Linux has none either |
 | Signing | unsigned; Smart App Control may block the programs | #1193 |
@@ -27,7 +27,7 @@ The rule (#1300): "Preview" comes off once #1345's acceptance 4 and 7 pass. Ever
 - **#1345, on the x64 PC:** First map, Law draft, Map text review and Micro-world end `done` through the product with a real model, and Back a law is refused; the file-tool gate's real-model run matches the stand-in; WSL2's five steps (install, record Claude Code, the Linux gate, one real Back a law, the page from Windows), which also give spec #1287's Linux real-model equivalence; the real-machine checks (a real profile's ACL, SmartScreen on a file with no mark, the packages outside CI).
 - **#1300:** then the README, `site/index.html` and this section drop "preview" and name the limits: Back a law (WSL2), unsigned (#1193), no Cursor summaries (#1361), no Jump.
 
-Not needed for it, though spec #1287 lists them: a real Map text review run on arm64 (the VM has no `gh`, and its Parallels trial ends 2026-12-22), and Micro-world's world built on arm64 (needs Python in the VM). x64 covers both kinds on a real machine, and CI covers arm64.
+On arm64 every kind has run through the product with a real model (the table above), Micro-world's world included since #1391. The x64 runs are #1345's.
 
 ### What remains for macOS parity
 
