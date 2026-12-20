@@ -2,6 +2,13 @@
 
 All notable changes to plotkeeper's npm package. Newest first; each version's section is the notes of its GitHub Release.
 
+## 0.11.2
+
+### Fixed
+
+- **Explore this** on Windows builds its micro-world. The page check read the page, the project's code and its own log as the Windows code page instead of UTF-8, and failed on common characters such as ” or ␣, or on a home folder whose name holds one. (#1391)
+- **Explore this** fails less often on a quoted passage of code: the run is told that a passage ends on a later line than it starts, and that one line is cited on its own. (#1394)
+
 ## 0.11.1
 
 ### Fixed
