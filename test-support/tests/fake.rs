@@ -91,6 +91,28 @@ fn a_fake_waits_when_told() {
 }
 
 #[test]
+fn a_fake_holds_until_its_file_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let hold = dir.path().join("hold");
+    std::fs::write(&hold, "").unwrap();
+    let held = fake(
+        dir.path(),
+        "held",
+        &Behaviour {
+            hold_while: Some(hold.clone()),
+            ..Behaviour::default()
+        },
+    );
+
+    let mut child = Command::new(&held).spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(child.try_wait().unwrap().is_none(), "it ended while held");
+    std::fs::remove_file(&hold).unwrap();
+
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
 fn a_rewrite_changes_what_the_next_call_does() {
     let dir = tempfile::tempdir().unwrap();
     let first = fake(
