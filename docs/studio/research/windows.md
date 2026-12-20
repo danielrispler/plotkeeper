@@ -1,5 +1,45 @@
 # Windows: what it would take
 
+## Status
+
+This section is the one source of truth for what native Windows does today, how each part was checked, and what remains. The rest of this note is the research of November and December 2026, kept as it was written; where it disagrees with this section, this section wins. Last checked 2026-12-20, at v0.11.1. The README's Windows line summarises it.
+
+### What works, and how it was checked
+
+"CI" means GitHub's `windows-latest` (x64) and `windows-11-arm` (arm64) runners, with no model and no login. "The VM" means the Windows 11 arm64 VM in Parallels on Daniel's Mac, with real agents on his login. Nothing has run on a real x64 PC yet (#1345).
+
+| Part | State on native Windows | Checked by |
+|---|---|---|
+| Install, npm packages for x64 and arm64 | works | `release.yml` packs and smokes both on every Release PR (run 50627011722); `plotkeeper@0.11.0` installed from npm in the VM (#1345, first comment) |
+| Recording, all eight agents | works | CI tests on the Rust fake; each agent's real session in the VM ("Cursor's trial in the VM", "OpenCode and Copilot in the VM", #1247) |
+| Summaries | every writer but Cursor (refused, "not on native Windows yet", #1361) and agy (refused on every OS, #1260) | `server/tests/writer.rs` on CI |
+| API keys, in the Credential Manager | works | #1210, CI |
+| Open in editor | works | #1209 ("Open in editor: where each editor's `.exe` is") |
+| First map, Law draft, Map text review, Micro-world | run with file tools only, no shell, no OS sandbox (`background-runs.md`) | the file-tool gate in CI on x64 and arm64 (`gate.yml` run 50625514106); real model and stand-in agree in the VM (#1296); First map and Law draft `done` through the product in the VM (#1297); Micro-world's runs `done` in the VM, its world stopped at the host check for want of Python (#1298) |
+| Back a law | refused with the WSL2 line | `server/tests/run_refusals.rs` on CI; seen in the VM (#1297) |
+| Jump | macOS only | out of scope (#1287, "Out of Scope"); Linux has none either |
+| Signing | unsigned; Smart App Control may block the programs | #1193 |
+
+### Before "Preview" comes off
+
+The rule (#1300): "Preview" comes off once #1345's acceptance 4 and 7 pass. Everything left is **verification**; no feature is missing for it.
+
+- **#1345, on the x64 PC:** First map, Law draft, Map text review and Micro-world end `done` through the product with a real model, and Back a law is refused; the file-tool gate's real-model run matches the stand-in; WSL2's five steps (install, record Claude Code, the Linux gate, one real Back a law, the page from Windows), which also give spec #1287's Linux real-model equivalence; the real-machine checks (a real profile's ACL, SmartScreen on a file with no mark, the packages outside CI).
+- **#1300:** then the README, `site/index.html` and this section drop "preview" and name the limits: Back a law (WSL2), unsigned (#1193), no Cursor summaries (#1361), no Jump.
+
+Not needed for it, though spec #1287 lists them: a real Map text review run on arm64 (the VM has no `gh`, and its Parallels trial ends 2026-12-22), and Micro-world's world built on arm64 (needs Python in the VM). x64 covers both kinds on a real machine, and CI covers arm64.
+
+### What remains for macOS parity
+
+**Missing features**, each waiting on something outside this repository or on Daniel:
+
+- **Back a law on native Windows** (#1346): needs a Windows OS sandbox plotkeeper trusts: Claude Code's own, or srt-win out of alpha with DNS fenced. Until then WSL2 runs it.
+- **The Cursor writer** (#1361): Daniel chose not to support it for now (2026-12-20); the flip is on a kept branch.
+- **Signed programs** (#1193): SignPath Foundation declined (2026-12-17); Daniel waits to apply again.
+- **Jump**: macOS only; Linux has none either. No ticket: deferred by Daniel (#1287, "Out of Scope").
+
+**Missing verification**, apart from #1345's: none planned. The research questions under "Still open" below are answered only if a feature needs them.
+
 > **Answer:** Native Windows is a real port, but a smaller one in elapsed time than the first round said, and "wait for demand" no longer pays. Linux was estimated at 5.5 to 9 agent-assisted days and merged about 10 hours after its tickets were cut (48 hours after its spec), so this note's day counts are effort units, not calendar time. A core native v1 (Claude Code, Codex and Cursor; no background runs, micro-worlds or back a law; API keys refused; unsigned binaries) is about 13 to 23 effort days, foundations included, which I expect to land in **1 to 2.5 weeks of wall clock**. The bottleneck is not coding: it is a Windows CI round per fix (no local Windows build), a Windows machine for the few trials CI cannot do, and Daniel's review. Most of the "unverified" platform questions can be settled by one GitHub Actions spike (drafted, about 20 to 30 minutes, free here). Background runs are not "blocked": srt has an alpha Windows backend, Codex has a native sandbox and a `codex sandbox` command, and Microsoft says Claude Code will adopt its MXC containers. They are still risky and stay refused in v1. Workspace facts are unchanged: 60 compile errors in shipping code and 107 in tests (133 at `52936fa6b`, "Compile errors, measured"), and four designs that need rethinking (process trees, locks, hook commands, agent paths).
 > **Options** (effort in agent-assisted work days, a judgement; wall clock calibrated on #510): **(a) WSL2 only**, documented: 1 to 2 days; its own trial needs a real PC or CI, since WSL2 does not run in a Windows VM on Daniel's Apple-silicon Mac. **(c) Native core v1** (above): 13 to 23 days, 1 to 2.5 weeks of wall clock. **(c+) all eight harnesses**: (c) plus 3 to 6 days (agy's redesign, Qwen, Cline, Copilot, OpenCode). **(b) Full parity**: (c) plus 5 to 14 days, through srt's Windows backend or Codex's sandbox, both alpha or new; no wall-clock guess, as it waits on a security trial on a real Windows machine. **Recommended:** now, with no Windows code, do the five cheap foundation changes (`.gitattributes`, reserving the two npm names, Claude Code's exec-form hooks, a separate `events.lock`, and a Rust fake helper so that no new `#!/bin/sh` fakes are added), and run the CI spike once. Then write (c) as a spec when Daniel chooses, not on a demand signal. Keep runs refused on native Windows and point to WSL2.
 > **Evidence:** Strong for the code (cited at `3d44062aa` through `git show`. Main has moved to `e6034bfd5` since, and `server/src/runner.rs`, `back_a_law.rs`, `web.rs`, `read_loop.rs`, `lib.rs`, `bin/plotkeeper.rs` and `understanding/src/part_catch_up.rs` changed, so line numbers there may have shifted), for #510's history (`gh issue`, `gh pr`, `git log`), for CI timings (`gh run view`, 12 runs) and for signing (Authenticode blocks read from 8 published npm packages). Platform and vendor facts come from Microsoft Learn and support pages, vendor docs, and vendor source at pinned commits, all read on 2026-11-28. **Unverified:** anything run on Windows (still nothing), Microsoft's documented default ACL of `%LOCALAPPDATA%` (none found), whether SmartScreen checks an exe that has no Mark of the Web, and every effort and wall-clock number.
