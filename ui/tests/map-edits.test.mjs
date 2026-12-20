@@ -16,6 +16,7 @@ const parts = [
 test("each edit says what it did, by the names the person sees", () => {
   /** @type {[any, string][]} */
   const rows = [
+    [{ kind: "set-text", part: "core", caption: "A new caption" }, "Updated the caption for Core"],
     [{ kind: "rename", part: "core", name: "Engine" }, "Renamed Core to Engine"],
     [{ kind: "merge", part: "shell", into: "core" }, "Merged Shell into Core"],
     [{ kind: "split", part: "core" }, "Split Core by its subfolders"],

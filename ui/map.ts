@@ -38,6 +38,7 @@ import { copyButton } from "./copy-button.js";
 import { askKeep, drawKeep, startKeep } from "./map-keep.js";
 import { type DraftField, drawDraft, finishBuild, keepDraftEditor, startBuildStrip, forgetBar, startBuildBar, openingWords, replaceAsked } from "./map-draft.js";
 import { askGit, checkoutWords, drawCommit } from "./map-finish.js";
+import { BuildEdits, drawUnsaved } from "./map-unsaved.js";
 import { drawEdits } from "./map-edits.js";
 import { drawNewFiles } from "./map-place.js";
 import { mapLawDraft } from "./law-draft.js";
@@ -169,6 +170,7 @@ type Scanned = {
   refused: string | null;
   starting: boolean;
   draft: MapDraft | "asking" | null;
+  buildEdits: BuildEdits;
   draftNote: string | null;
   stopping: boolean;
   saving: boolean;
@@ -176,7 +178,7 @@ type Scanned = {
 let scanned: Scanned | null = null;
 const scanState = (project: string): Scanned => ({
   project, base: null, placed: [], own: [], scan: undefined, note: null, edits: Promise.resolve(), refused: null,
-  starting: false, draft: "asking", draftNote: null, stopping: false, saving: false,
+  starting: false, draft: "asking", buildEdits: new BuildEdits(), draftNote: null, stopping: false, saving: false,
 });
 let excludeFailed = false;
 // The map a Restore wrote without its exclude entry, by project: the head says so, as after such a save.
@@ -254,6 +256,7 @@ async function load(path: string, fetch: boolean): Promise<void> {
   excludeFailed = (build?.save?.state === "saved" && state.source === build.map && build.save.exclude_failed) || (!!state.source && restoredUnexcluded.get(path) === state.source);
   if (state.from === "checkout" && (scanned?.project === path || build?.save?.state === "failed" || build?.save?.state === "saving")) {
     const asked = scanned?.project === path ? scanned : scanState(path);
+    asked.buildEdits.receipt(build);
     asked.draft = build;
     scanned = asked;
   }
@@ -315,6 +318,8 @@ function showEnded(shown: boolean) {
 
 /** Shows `path`'s map. */
 export function openMap(path: string | null) {
+  const field = document.activeElement;
+  if (field?.classList.contains("map-drafting-in") && field instanceof HTMLElement) field.blur();
   if (path !== project) {
     element("map-ready").hidden = true;
     // A PR brief and the pre-flight belong to the project they opened on; the next may have no map to draw, so they close here, not by a draw.
@@ -637,6 +642,7 @@ function fromWords(state: MapState): [string, string] | null {
 // The head: where the map was read from, the ref for the default branch; the project's name is in the top bar (#386). Then a checkout map's
 // Commit map (#1101), the free check's chip with its Place rows (#1102) and the check's problems (#753).
 function drawHead(state: MapState | null) {
+  drawUnsaved(project, reloadMap);
   const ref = element("map-ref");
   const from = state ? fromWords(state) : null;
   if (from) {
@@ -922,7 +928,7 @@ function draftFor(state: MapState | null) {
 // failed shows beside the buttons until a press goes through: a read the page makes on its own, after a group lands, neither sets nor
 // clears it, and a press that goes through clears it even when such a read, asked after it, is the answer drawn (the server tells of the
 // change before it answers).
-function settleDraft(asked: Scanned, command: string, request: Promise<MapDraft | null>) {
+function settleDraft(asked: Scanned, command: string, request: Promise<MapDraft | null | undefined>) {
   const pressed = command !== "map_draft";
   const drawn = () => {
     if (scanned === asked && mapShown()) draw();
@@ -944,6 +950,7 @@ function settleDraft(asked: Scanned, command: string, request: Promise<MapDraft 
         if (pressed) drawn();
         return;
       }
+      asked.buildEdits.receipt(draft);
       asked.draft = draft;
       appearedNotice(asked.project, draft);
       if ((draft?.save?.state === "saved" || draft?.save?.state === "appeared") && scanned === asked && mapShown()) {
@@ -951,6 +958,7 @@ function settleDraft(asked: Scanned, command: string, request: Promise<MapDraft 
       } else drawn();
     },
     (why: unknown) => {
+      if (command === "map_draft_edit") return; // Held locally, never sent to the log.
       failure(command)(why);
       if (asked.draft === "asking") asked.draft = null;
       else if (pressed) asked.draftNote = messageOf(why);
@@ -996,12 +1004,25 @@ function draftActs(asked: Scanned) {
   const { project } = asked;
   return {
     reveal: (id: string) => revealOnCanvas([id]),
-    edit: (part: string, field: DraftField, value: string) => {
-      const fields: Partial<Record<DraftField, string>> = { [field]: value };
-      // Leaving a field for Stop commits it. Send that change before asking for the final snapshot.
-      const request = asked.edits.then(() => invoke("map_draft_edit", { project, part, ...fields }));
-      asked.edits = request.then(() => {}, () => {});
-      settleDraft(asked, "map_draft_edit", request);
+    edit: (target: Part | Zone, field: DraftField, value: string, before: string) => {
+      const { buildEdits } = asked;
+      const part = target.id;
+      const edit = { project, part, name: target.name, paths: "paths" in target ? target.paths : null, field, value, before, map: null };
+      // Register draft requests in order with the other reads. Late writes
+      // never settle as a new draft or displace a newer map-landed event.
+      const request = asked.edits.then(async () => {
+        if (!buildEdits.finished) {
+          try {
+            return await invoke("map_draft_edit", { project, part, [field]: value });
+          } catch (why) {
+            if (messageOf(why) !== "There is no Map draft") throw why;
+          }
+        }
+        await buildEdits.late(edit, reloadMap);
+        return undefined;
+      });
+      asked.edits = request.then(() => {}, why => buildEdits.hold(edit, messageOf(why)));
+      if (!buildEdits.finished) settleDraft(asked, "map_draft_edit", request);
     },
     retrySave: () => {
       if (asked.saving) return;

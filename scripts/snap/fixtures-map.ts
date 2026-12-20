@@ -2488,10 +2488,34 @@ export const mapDraftZoneSteps = (): Fixture =>
     document.activeElement?.blur();
     zoneCard().scrollIntoView({ block: "start" });
     const saved = ${JSON.stringify(zonedDraftOf([...zonedParts, "src-lib"], { groups: zoneGroups("done", "done"), ready: true }, { "src-lib": { caption: "The records and their sync" } }))};
+    // A tier refused just as the save lands uses the live tier control.
+    // A zone name still in the editor has no live equivalent.
+    let releaseTier;
+    const fetchDraft = window.fetch;
+    window.fetch = async (url, init) => {
+      if (url === "/api/map_draft_edit") await new Promise(resolve => { releaseTier = resolve; });
+      return fetchDraft(url, init);
+    };
+    answer("map_draft_edit", { refuse: "There is no Map draft" });
+    openCard("app");
+    card("app").querySelector('[data-tier="core"]').click();
+    const name = field("src-lib", "name");
+    name.focus();
+    name.value = "Records and sync";
     answer("map_state", { ...${JSON.stringify(savedCheckout)}, source: saved.map });
     await land({ ...saved, save: { state: "saved", exclude_failed: false } });
     if (!document.querySelector("#map-body > .map-canvas .zone-frame")) return log("snap:fail no open frame at Ready");
     fixed("zoned Ready");
+    if (document.activeElement !== name) return log("snap:fail zone name lost focus at Ready");
+    releaseTier();
+    name.blur();
+    await wait(400);
+    const tier = sentOf("map_set_tier");
+    if (tier.length !== 1 || tier[0].part !== "app" || tier[0].tier !== "core") log("snap:fail missing late tier");
+    document.getElementById("map-unsaved").click();
+    const held = document.getElementById("map-review");
+    if (sentOf("map_edit").length || !held.checkVisibility() || !held.innerText.includes("Records and sync") ||
+        !held.innerText.includes("Zone") || button(held, "Try again")) log("snap:fail missing late zone name or unsafe retry");
     log("draft zone steps ok");`, {
     map_state: mapState({ status: "none", source: null, from: null }),
     map_draft: zonedDraftOf([], { groups: zoneGroups("writing", "waiting") }),
@@ -2563,6 +2587,101 @@ export const mapScanBecomesUnreadable = (): Fixture =>
 const checkedBuild = draftOf(["app", "cli", "lib"], { groups: [group(["app", "cli", "lib"], "done")], ready: true });
 const savedBuild = { ...checkedBuild, save: { state: "saved", exclude_failed: false } } satisfies MapDraft;
 export const savedCheckout = mapState({ from: "checkout", source: savedBuild.map, personal: true });
+
+// #1367 F: a verified save whose draft could not be deleted refuses the
+// in-flight edit. Leave a second field blank across the same Ready.
+export const mapUnsaved = (): Fixture => ({
+  ...mapBaseOf(`{
+    ${draftHarness}
+    const saved = ${JSON.stringify(savedCheckout)};
+    const refusal = "Retry the save before editing the map";
+    const note = () => document.querySelector("#map-unsaved");
+    const review = () => document.querySelector("#map-review");
+    const check = (when) => {
+      if (!note()?.checkVisibility() || !note().innerText.includes("2 edits not saved")) return log("snap:fail missing edits " + when);
+      if (!review()?.checkVisibility()) note().click();
+      for (const words of ["App shell", "caption", "My own caption", refusal, "purpose", "blank", "Copy", "Try again", "Dismiss"]) {
+        if (!review()?.innerText.includes(words)) log("snap:fail missing " + words + " " + when);
+      }
+    };
+    if (!location.search) {
+      document.getElementById("build-details").click();
+      answer("map_draft_edit", { refuse: refusal });
+      const caption = field("app", "caption");
+      caption.focus();
+      caption.value = "My own caption";
+      caption.dispatchEvent(new Event("change"));
+      await wait(150);
+      if (sentOf("map_draft_edit")[0]?.caption !== "My own caption") return log("snap:fail case F did not send");
+      if (!note()?.checkVisibility() || !note().innerText.includes("1 edit not saved")) return log("snap:fail F refusal silently lost");
+      const purpose = field("app", "purpose");
+      purpose.focus();
+      purpose.select();
+      document.execCommand("insertText", false, "  ");
+      answer("map_state", saved);
+      await land(${JSON.stringify(savedBuild)});
+      if (document.activeElement !== purpose) return log("snap:fail lost focus at Ready");
+      purpose.blur();
+      await wait(200);
+      check("after Ready");
+      answer("map_state", { ...saved, note: "redraw" });
+      await land(null);
+      check("after redraw");
+      const visit = async (name, state) => {
+        answer("map_state", state);
+        document.querySelector('#groups .project-head[data-project="/w/' + name + '"] .project-toggle').click();
+        await wait(350);
+        if (document.getElementById("bar-project").textContent !== name) log("snap:fail did not switch to " + name);
+      };
+      await visit("falinks", { ...saved, project: "/w/falinks" });
+      if (note()?.checkVisibility() || review()?.checkVisibility()) log("snap:fail another project shows these edits");
+      await visit("plotkeeper", saved);
+      check("after returning");
+      location.search = "?reload";
+      return;
+    }
+    answer("map_state", saved);
+    await land(null);
+    check("after reload");
+    let copied;
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async value => { copied = value; } } });
+    button(review(), "Copy")?.click();
+    if (copied !== "My own caption") log("snap:fail Copy lost the original caption");
+    // Replace the file behind the open page, keeping App identical.
+    const replacement = JSON.parse(saved.source);
+    replacement.parts.find(part => part.id === "lib").name = "Different map";
+    answer("map_state", { ...saved, source: JSON.stringify(replacement) });
+    const retry = button(review(), "Try again");
+    retry.focus();
+    retry.click();
+    await wait(300);
+    if (sentOf("map_edit").length || !review().innerText.includes("Map changed or replaced") ||
+        !review().innerText.includes("My own caption")) return log("snap:fail retried on a replaced map or lost the edit");
+    if (document.activeElement !== retry) log("snap:fail a refused retry lost keyboard focus");
+    answer("map_state", saved);
+    const changed = JSON.parse(saved.source);
+    changed.parts.find(part => part.id === "app").caption = "My own caption";
+    const map = JSON.stringify(changed);
+    answer("map_edit", { map, from: "checkout", pending: 0, created: [], reshaped: [] });
+    const send = window.fetch;
+    window.fetch = (url, init) => {
+      if (url === "/api/map_edit") answer("map_state", { ...saved, source: map });
+      return send(url, init);
+    };
+    button(review(), "Try again")?.click();
+    await wait(300);
+    const edits = sentOf("map_edit");
+    if (edits.length !== 1 || edits[0].project !== saved.project || edits[0].edit.kind !== "set-text" ||
+        edits[0].edit.part !== "app" || edits[0].edit.caption !== "My own caption" ||
+        !note()?.innerText.includes("1 edit not saved") || review()?.innerText.includes("My own caption")) log("snap:fail retry did not apply just the caption");
+    button(review(), "Dismiss")?.click();
+    if (note()?.checkVisibility() || review()?.checkVisibility()) log("snap:fail Dismiss left the blank edit");
+    log("unsaved edits ok"); }`, {
+    map_state: mapState({ status: "none", source: null, from: null }),
+    map_draft: draftOf(["app"], { groups: [group(["app"], "done"), group(["cli", "lib"], "writing")] }),
+  }),
+  snapDone: "unsaved edits ok", realTime: true,
+});
 
 const weekCommit = {
   sha: "adc1162", subject: "Keep a backup (#42)", at: 1797624000, lines: 8, pr: 42,

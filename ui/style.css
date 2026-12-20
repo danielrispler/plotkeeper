@@ -1494,6 +1494,14 @@ textarea.map-drafting-in { field-sizing: content; height: auto; min-block-size: 
 .map-drafting-note { flex: 1 1 100%; padding: var(--sp-3) var(--sp-4); border-inline-start: var(--link-width) solid var(--needs-you); border-radius: var(--radius-small);
                      background: var(--needs-you-bg); color: var(--fg); overflow-wrap: anywhere; }
 /* The space left by the other head controls decides which progress details fit. */
+.map-head > div:has(> #map-unsaved[hidden]), .map-head:has(#map-unsaved:not([hidden])) #map-ready { display: none; }
+#map-review { position-area: block-end span-inline-start; position-try-fallbacks: flip-inline; margin-block: var(--sp-2);
+              width: min(var(--popover), 90vw); max-height: 60dvh; overflow: auto; overscroll-behavior: contain; }
+.unsaved-edit { padding: var(--sp-3); overflow-wrap: anywhere; font-size: var(--size-small); }
+.unsaved-edit + .unsaved-edit { border-block-start: var(--hair) solid var(--line); }
+.unsaved-edit p { margin: var(--sp-2) 0; color: var(--muted); }
+.unsaved-edit .unsaved-value { white-space: pre-wrap; color: var(--fg); user-select: text; }
+#map-unsaved, #map-review .btn { touch-action: manipulation; }
 #map-ready { display: flex; align-items: center; gap: var(--sp-3); margin-inline-start: auto; font-size: var(--size-small); white-space: nowrap; min-width: 0; }
 #map-ready span { overflow: hidden; text-overflow: ellipsis; }
 #map-build { flex: 1 1 22em; min-width: 0; container: build / inline-size; display: flex; gap: var(--sp-3);

@@ -167,6 +167,8 @@
           <button id="build-details" class="btn small quiet" type="button" aria-expanded="false" aria-controls="map-drafting-panel">Details</button>
           <button id="build-stop" class="btn small build-stop" type="button">Stop</button>
         </section>
+        <div role="status"><button id="map-unsaved" class="btn small" type="button" commandfor="map-review" command="toggle-popover" hidden></button></div>
+        <section id="map-review" class="menu" popover aria-label="Unsaved map edits"></section>
         <div id="map-ready" hidden></div>
         <p id="map-week" class="week-line" aria-live="polite" hidden></p>
         <div id="map-banner" class="map-banner"></div>
