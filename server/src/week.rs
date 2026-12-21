@@ -671,6 +671,46 @@ mod tests {
     }
 
     #[test]
+    fn a_new_root_file_shows_under_root_files_only_in_a_language_it_holds() {
+        let (dir, _root) = repo();
+        let repo = dir.path();
+        commit(
+            repo,
+            OLD,
+            "Start",
+            &[
+                ("main.go", "package main\n"),
+                ("cmd/a.rs", "fn a() {}\n"),
+                ("cmd/b.rs", "fn b() {}\n"),
+            ],
+        );
+        let skeleton = system_map::scan(repo).unwrap().map;
+        assert_eq!(skeleton["parts"][0]["id"], "root-files");
+        let map = skeleton.to_string();
+        let added = commit(
+            repo,
+            CUT,
+            "Add",
+            &[
+                ("extra.go", "package main\n"),
+                ("extra.rs", "fn x() {}\n"),
+                ("cmd/c.go", "package c\n"),
+            ],
+        );
+        let week = Cache::new(repo)
+            .activity(repo, &map, &[], (CUT + 7 * DAY) * 1000)
+            .unwrap();
+        // extra.go is Root files'; cmd/c.go is its folder's; extra.rs is in no language Root files holds.
+        let root = &week.parts["root-files"];
+        assert_eq!(
+            root.commits.iter().map(|c| &c.sha).collect::<Vec<_>>(),
+            [&added]
+        );
+        assert_eq!(root.commits[0].files, ["extra.go"]);
+        assert_eq!(week.parts["cmd"].commits[0].files, ["cmd/c.go"]);
+    }
+
+    #[test]
     fn this_week_walks_the_ref_fog_walks() {
         let o = studio_test_support::origin();
         let map = r#"{"version":2,"parts":[{"id":"api","name":"Api","caption":"","purpose":"","holds":[],"tier":"core","paths":["api/"]}],

@@ -1,8 +1,8 @@
 //! The free scan over small repositories (spec #753, "The free scan"): what it proposes from folders and manifests.
 
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use studio_test_support::git;
 
 use crate::common::{folder, write};
@@ -42,6 +42,7 @@ fn strings(list: &[String]) -> Vec<&str> {
 /// What a scan of a repository of `files` found: part paths, loose files and tests, candidates, read and unread languages, extractors and ignored folders.
 struct Found {
     parts: Vec<String>,
+    ids: Vec<String>,
     loose: Vec<String>,
     tests: Vec<String>,
     candidates: Vec<(String, bool)>,
@@ -64,6 +65,12 @@ fn found(files: &[(String, &str)]) -> Found {
     };
     Found {
         parts: paths_of(&scan.map),
+        ids: scan.map["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|part| part["id"].as_str().unwrap().to_string())
+            .collect(),
         loose: scan.loose_files,
         tests: scan.loose_tests,
         candidates: scan
@@ -91,17 +98,17 @@ type Case = (
 );
 
 #[test]
-fn parts_come_from_the_folder_that_holds_most_of_the_code() {
+fn parts_come_from_the_folders_of_code_split_by_size() {
     // (name, files, parts, loose files)
     let cases: Vec<Case> = vec![
         (
-            "steps into src/ and reports its loose file",
+            "src/ is split once: src/a/, and what is left keeps src/'s name with its own file",
             files(&[code("src/a", 2), code("src/b", 2), code("src", 1)]),
-            vec!["src/a/", "src/b/"],
-            vec!["src/f0.ts"],
+            vec!["src/a/", "src/b/", "src/f0.ts"],
+            vec![],
         ),
         (
-            "stops at the root when no folder holds 80%",
+            "two folders are two parts",
             files(&[code("a", 3), code("b", 2)]),
             vec!["a/", "b/"],
             vec![],
@@ -134,7 +141,7 @@ fn a_tracked_workspace_manifest_makes_each_member_a_part() {
     let members = files(&[
         code("crates/one", 1),
         code("crates/two", 1),
-        code("tools", 1),
+        code("extras", 1),
     ]);
     let with = |file: &'static str, text: &'static str, more: &[&str]| {
         let mut all = members.clone();
@@ -152,9 +159,13 @@ fn a_tracked_workspace_manifest_makes_each_member_a_part() {
         }
         all
     };
-    let all: &[&str] = &["crates/one/", "crates/two/", "tools/"];
+    let all: &[&str] = &["crates/one/", "crates/two/", "extras/"];
     /// A case: its name, the files, and the parts' paths.
     type Case<'a> = (&'a str, Vec<(String, &'a str)>, &'a [&'a str]);
+    // A folder the pnpm pattern excludes, or that holds no manifest, is no member: its code is still a part, of the top-level
+    // folder's name (`crates`), where a member's is its own (`two`).
+    let (not_a_member, member): (&[&str], &[&str]) =
+        (&["one", "crates", "extras"], &["one", "two", "extras"]);
     let cases: Vec<Case> = vec![
         (
             "cargo",
@@ -182,7 +193,7 @@ fn a_tracked_workspace_manifest_makes_each_member_a_part() {
                 "packages:\n  - 'crates/*'\n  - '!crates/two'\n",
                 &[],
             ),
-            &["crates/one/", "tools/"],
+            &["crates/one/", "crates/two/", "extras/"],
         ),
         (
             "go",
@@ -200,7 +211,7 @@ fn a_tracked_workspace_manifest_makes_each_member_a_part() {
                 "{\"workspaces\": [\"crates/*\"]}",
                 &["crates/café"],
             ),
-            &["crates/café/", "crates/one/", "crates/two/", "tools/"],
+            &["crates/café/", "crates/one/", "crates/two/", "extras/"],
         ),
         (
             "a pattern with two stars",
@@ -209,7 +220,7 @@ fn a_tracked_workspace_manifest_makes_each_member_a_part() {
                 "{\"workspaces\": [\"crates/*o*\"]}",
                 &["crates/o"],
             ),
-            &["crates/o/", "crates/one/", "crates/two/", "tools/"],
+            &["crates/o/", "crates/one/", "crates/two/", "extras/"],
         ),
         (
             "a Cargo member without its Cargo.toml is no member",
@@ -218,7 +229,7 @@ fn a_tracked_workspace_manifest_makes_each_member_a_part() {
                 t.retain(|(f, _)| f != "crates/two/Cargo.toml");
                 t
             },
-            &["crates/one/", "tools/"],
+            &["crates/one/", "crates/two/", "extras/"],
         ),
         (
             "a go.work member without its go.mod is no member",
@@ -227,22 +238,28 @@ fn a_tracked_workspace_manifest_makes_each_member_a_part() {
                 t.retain(|(f, _)| f != "crates/two/go.mod");
                 t
             },
-            &["crates/one/", "tools/"],
+            &["crates/one/", "crates/two/", "extras/"],
         ),
         (
-            "umami's shape: '**' with no member manifest makes no member, so the code descends into src/",
+            "umami's shape: '**' with no member manifest makes no member: src/ is split by size, other/ stays its own part",
             files(&[
                 code("src/a", 2),
                 code("src/b", 2),
                 code("other", 1),
                 vec![("pnpm-workspace.yaml".to_string(), "packages:\n  - '**'\n")],
             ]),
-            &["src/a/", "src/b/"],
+            &["other/", "src/a/", "src/b/"],
         ),
     ];
     for (name, tree, expected) in cases {
         let f = found(&tree);
         assert_eq!(strings(&f.parts), expected, "{name}");
+        // Which rows leave a folder out of the members, by the id its part gets.
+        if name.contains("is no member") || name.starts_with("pnpm") {
+            assert_eq!(strings(&f.ids), not_a_member, "{name}: ids");
+        } else if name == "cargo" || name == "go" {
+            assert_eq!(strings(&f.ids), member, "{name}: ids");
+        }
     }
 }
 
@@ -430,7 +447,7 @@ fn reference_copies_are_listed_ticked_only_when_sure_and_only_a_ticked_one_is_ig
 }
 
 #[test]
-fn observability_sdks_shape_keeps_its_loose_files_and_its_tests_apart() {
+fn observability_sdks_shape_keeps_its_files_and_tests_with_the_part_that_is_left() {
     let mut tree: Vec<(String, &str)> = [
         "src/index.ts",
         "src/logger.ts",
@@ -449,42 +466,26 @@ fn observability_sdks_shape_keeps_its_loose_files_and_its_tests_apart() {
     .collect();
     tree.push(("package.json".into(), "{}"));
     let f = found(&tree);
-    assert_eq!(strings(&f.parts), ["src/example/", "src/fastify/"]);
+    // src/fastify/ is the one subfolder of two code files, so it is split off; src/ keeps its name, its files, its tests and the
+    // subfolder of one.
     assert_eq!(
-        strings(&f.loose),
+        strings(&f.parts),
         [
-            "package.json",
-            "scripts/check-node.cjs",
+            "src/__tests__/",
             "src/config.type.ts",
+            "src/example/",
             "src/global-registry.ts",
             "src/index.ts",
             "src/logger.ts",
-            "src/node-version.ts"
+            "src/node-version.ts",
+            "src/fastify/"
         ]
     );
     assert_eq!(
-        strings(&f.tests),
-        ["src/__tests__/a.test.ts", "src/__tests__/b.test.ts"]
+        strings(&f.loose),
+        ["package.json", "scripts/check-node.cjs"]
     );
-}
-
-#[test]
-fn more_than_fifteen_parts_fold_the_deepest_siblings_into_their_parent() {
-    let mut tree = Vec::new();
-    for i in 0..10 {
-        tree.extend(code(&format!("x/a{i}"), 1));
-        tree.extend(code(&format!("y/b{i}"), 2));
-        tree.push((format!("x/a{i}/package.json"), "{}\n"));
-        tree.push((format!("y/b{i}/package.json"), "{}\n"));
-    }
-    tree.push((
-        "pnpm-workspace.yaml".into(),
-        "packages:\n  - 'x/*'\n  - 'y/*'\n",
-    ));
-    let f = found(&tree);
-    let mut expected = vec!["x/".to_string()];
-    expected.extend((0..10).map(|i| format!("y/b{i}/")));
-    assert_eq!(f.parts, expected);
+    assert!(f.tests.is_empty());
 }
 
 #[test]
@@ -691,10 +692,21 @@ fn each_loose_folder_is_placed_by_the_rule_with_its_reason() {
     type Case = (&'static str, Vec<(String, &'static str)>, Vec<Row>);
     let cases: Vec<Case> = vec![
         (
-            "skill-truce's shape: bench/'s leftover beside its parts and plugins/ are new parts, though bench/ is named like tooling and \
-             plugins/'s files sit in subfolders; root files, .claude-plugin/, .github/ and docs/ are off",
+            "skill-truce's shape: bench/'s leftover beside its declared members is a new part, though bench/ is named like tooling; \
+             plugins/ is a part of the scan's own, so it places nothing; root files, .claude-plugin/, .github/ and docs/ are off",
             with(
-                &[code("bench/real-pairs", 5), code("bench/skillclash", 5)],
+                &[
+                    code("bench/real-pairs", 5),
+                    code("bench/skillclash", 5),
+                    vec![
+                        (
+                            "pnpm-workspace.yaml".to_string(),
+                            "packages:\n  - 'bench/*'\n",
+                        ),
+                        ("bench/real-pairs/package.json".to_string(), "{}\n"),
+                        ("bench/skillclash/package.json".to_string(), "{}\n"),
+                    ],
+                ],
                 &[
                     "bench/run.ts",
                     "bench/report.ts",
@@ -713,7 +725,7 @@ fn each_loose_folder_is_placed_by_the_rule_with_its_reason() {
                     "",
                     Off,
                     "Config files at the root",
-                    vec![".gitignore", "README.md"],
+                    vec![".gitignore", "README.md", "pnpm-workspace.yaml"],
                     true,
                     false,
                 ),
@@ -742,18 +754,10 @@ fn each_loose_folder_is_placed_by_the_rule_with_its_reason() {
                     false,
                 ),
                 ("docs/", Off, "No code", vec!["docs/guide.md"], false, false),
-                (
-                    "plugins/",
-                    New,
-                    "Code no part holds, so its own part",
-                    vec!["plugins/truce/hooks/h.ts", "plugins/truce/main.ts"],
-                    false,
-                    false,
-                ),
             ],
         ),
         (
-            "a hidden folder of code, a tooling folder of code, and a folder holding parts whose leftover is no code",
+            "a hidden folder of code and a tooling folder of code; a file of src/ that is no code stays with the part that is left",
             with(
                 &[code("src/a", 4), code("src/b", 4)],
                 &["src/notes.md", "scripts/build.ts", ".husky/pre-commit.sh"],
@@ -775,45 +779,27 @@ fn each_loose_folder_is_placed_by_the_rule_with_its_reason() {
                     false,
                     false,
                 ),
-                ("src/", Off, "No code", vec!["src/notes.md"], true, false),
             ],
         ),
         (
-            "hidden code keeps its reason beside parts, and code only in a hidden subfolder is no code: the folder goes off with no new part",
+            "hidden code keeps its reason beside parts, and code only in a hidden subfolder is no code: the subfolder stays with the part that is left",
             with(
                 &[code("src/a", 4), code("src/b", 4)],
                 &[".claude/hook.ts", "src/y/.claude/h.ts"],
             ),
-            vec![
-                (
-                    ".claude/",
-                    Off,
-                    "Hidden folder, not the running system",
-                    vec![".claude/hook.ts"],
-                    false,
-                    false,
-                ),
-                (
-                    "src/",
-                    Off,
-                    "No code",
-                    vec!["src/y/.claude/h.ts"],
-                    true,
-                    false,
-                ),
-            ],
+            vec![(
+                ".claude/",
+                Off,
+                "Hidden folder, not the running system",
+                vec![".claude/hook.ts"],
+                false,
+                false,
+            )],
         ),
         (
-            "a copy the scan asks about goes off by its own row, its loose files with it",
+            "a copy the scan asks about is a part until it is left off, and goes off by its own row",
             files(&[code("src/a", 4), code("src/b", 4), code("deps", 1)]),
-            vec![(
-                "deps/",
-                Off,
-                "Looks like a copy",
-                vec!["deps/f0.ts"],
-                false,
-                true,
-            )],
+            vec![("deps/", Off, "Looks like a copy", vec![], true, true)],
         ),
     ];
     for (name, tree, want) in cases {
@@ -922,6 +908,465 @@ fn a_scan_that_proposes_no_part_names_what_it_did_not_recognise() {
             want.is_empty() || paths_of(&scan.map).is_empty(),
             "{name}: a part"
         );
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Top-level folders the scan places off by name: their code is no part's unless a declared boundary holds it.
+const OFF: &[&str] = &[
+    "bench",
+    "benchmark",
+    "benchmarks",
+    "example",
+    "examples",
+    "demo",
+    "demos",
+    "fixture",
+    "fixtures",
+    "sample",
+    "samples",
+    "doc",
+    "docs",
+    "script",
+    "scripts",
+    "tool",
+    "tools",
+];
+
+/// The scan of a repository tracking `tree`, with the invariants of the part budget checked on it (#1403, "Stage 2"), each path of
+/// each part read as the map reads it, by the check run on each part alone:
+/// 1. every code file the scan counts, tests included, outside hidden folders, folders placed off by name and ticked copies, is
+///    owned by exactly one part, and no file by two;
+/// 2. no part owns no code;
+/// 3. the same files listed the other way round give the same map;
+/// 4. the scan never proposes more than 40 parts, and no part's folder holds another part's path.
+///
+/// (Each split adding one part and each merge lowering the count are `debug_assert`s of the rule itself.)
+fn proposed(name: &str, tree: &[(String, &'static str)]) -> (system_map::Scan, Vec<String>) {
+    let mut problems: Vec<String> = Vec::new();
+    let listed: Vec<(&str, &str)> = tree.iter().map(|(f, t)| (f.as_str(), *t)).collect();
+    let (_dir, root) = tracked(&listed);
+    let scan = system_map::scan(Path::new(&root)).unwrap();
+    let files = system_map::tracked_files(Path::new(&root)).unwrap();
+    let map = &scan.map;
+    let parts = map["parts"].as_array().unwrap();
+    let mut owners: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for part in parts {
+        let alone = json!({
+            "version": 2, "extractors": [], "parts": [part], "actors": [], "links": [],
+            "ignored": map["ignored"], "laws": []
+        });
+        let report = system_map::check_text(Path::new(&root), files.clone(), &alone.to_string());
+        for file in &report.parts[0].files {
+            owners
+                .entry(file.clone())
+                .or_default()
+                .push(part["id"].as_str().unwrap().to_string());
+        }
+    }
+    let ticked: Vec<&str> = scan
+        .ignore_candidates
+        .iter()
+        .filter(|c| c.ticked)
+        .map(|c| c.path.as_str())
+        .collect();
+    for file in &files {
+        let held = owners.get(file).map_or(&[][..], Vec::as_slice);
+        if held.len() > 1 {
+            problems.push(format!("{name}: {file} is owned by {held:?}"));
+        }
+        let top = file.split_once('/').map_or("", |(top, _)| top);
+        let counted = system_map::is_code(file)
+            && !ticked.iter().any(|t| file.starts_with(t))
+            && !OFF.contains(&top.to_lowercase().as_str());
+        if counted && held.is_empty() {
+            problems.push(format!("{name}: {file} is code and no part owns it"));
+        }
+    }
+    for part in parts {
+        let id = part["id"].as_str().unwrap();
+        if !owners
+            .iter()
+            .any(|(file, held)| system_map::is_code(file) && held.iter().any(|h| h == id))
+        {
+            problems.push(format!("{name}: {id} owns no code"));
+        }
+    }
+    let mut again: Vec<(String, &'static str)> = tree.to_vec();
+    again.reverse();
+    let listed: Vec<(&str, &str)> = again.iter().map(|(f, t)| (f.as_str(), *t)).collect();
+    let (_other, other_root) = tracked(&listed);
+    let reversed = system_map::scan(Path::new(&other_root)).unwrap();
+    if reversed.map != scan.map {
+        problems.push(format!("{name}: the order of the files changes the map"));
+    }
+    if parts.len() > 40 {
+        problems.push(format!("{name}: {} parts", parts.len()));
+    }
+    let all: Vec<(&str, &str)> = parts
+        .iter()
+        .flat_map(|part| {
+            part["paths"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(move |path| (part["id"].as_str().unwrap(), path.as_str().unwrap()))
+        })
+        .collect();
+    for (id, folder) in all.iter().filter(|(_, path)| path.ends_with('/')) {
+        for (other, path) in &all {
+            if id != other && path.starts_with(folder) {
+                problems.push(format!(
+                    "{name}: {path} of {other} is inside {folder} of {id}"
+                ));
+            }
+        }
+    }
+    (scan, problems)
+}
+
+/// A part as the scan names it and as it lists its paths.
+fn cut(scan: &system_map::Scan) -> Vec<(String, Vec<String>)> {
+    scan.map["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|part| {
+            let paths = part["paths"].as_array().unwrap();
+            (
+                part["name"].as_str().unwrap().to_string(),
+                paths
+                    .iter()
+                    .map(|p| p.as_str().unwrap().to_string())
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+/// `n` Go files `<folder>/g<i>.go` of the package `pkg`.
+fn go(folder: &str, n: usize, pkg: &str) -> Vec<(String, &'static str)> {
+    let text: &'static str = Box::leak(format!("package {pkg}\n").into_boxed_str());
+    let at = if folder.is_empty() {
+        String::new()
+    } else {
+        format!("{folder}/")
+    };
+    (0..n).map(|i| (format!("{at}g{i}.go"), text)).collect()
+}
+
+fn named(name: &str, folders: &[&str]) -> (String, Vec<String>) {
+    (
+        name.to_string(),
+        folders.iter().map(ToString::to_string).collect(),
+    )
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "a table test: each row a repository shape and the cut the scan proposes for it"
+)]
+fn the_part_budget_cuts_each_repository_shape() {
+    /// A row: its name, its files, and the parts as (name, paths), in order.
+    type Row = (
+        &'static str,
+        Vec<(String, &'static str)>,
+        Vec<(String, Vec<String>)>,
+    );
+    let manifest = |dir: &str| (format!("{dir}/package.json"), "{}\n");
+    let main_go = |dir: &str| (format!("{dir}/main.go"), "package main\n");
+    let many = |n: usize,
+                f: &dyn Fn(usize) -> Vec<(String, &'static str)>|
+     -> Vec<(String, &'static str)> { (0..n).flat_map(f).collect() };
+    let mut rows: Vec<Row> = Vec::new();
+
+    // chery's shape: Go programs and a front end declared, library packages beside them, an app's leftover that was one part.
+    let mut chery = files(&[
+        code("apps/web/src", 4),
+        go("apps/api/internal/db", 2, "db"),
+        go("apps/api/internal/auth", 3, "auth"),
+        go("apps/jobs/internal/queue", 2, "queue"),
+        go("apps/jobs/internal/store", 2, "store"),
+    ]);
+    chery.extend([
+        manifest("apps/web"),
+        main_go("apps/api/cmd/server"),
+        main_go("apps/jobs/cmd/run"),
+        ("go.mod".to_string(), "module x\n"),
+        (
+            "pnpm-workspace.yaml".to_string(),
+            "packages:\n  - 'apps/web'\n",
+        ),
+    ]);
+    rows.push((
+        "chery's shape: each program, the front end and the packages beside them are parts, the remainders keep their folders' names",
+        chery,
+        vec![
+            named("Server", &["apps/api/cmd/server/"]),
+            named("Auth", &["apps/api/internal/auth/"]),
+            named("Db", &["apps/api/internal/db/"]),
+            named("Run", &["apps/jobs/cmd/run/"]),
+            named("Queue", &["apps/jobs/internal/queue/"]),
+            named("Store", &["apps/jobs/internal/store/"]),
+            named("Web", &["apps/web/"]),
+        ],
+    ));
+
+    // go-task's shape: the core package at the root, packages under internal/, `package main` fixtures under testdata/.
+    let task = files(&[
+        // The core package names internal/, as go-task's imports do, so internal/ is not taken for an unbuilt copy.
+        go("", 3, "task // internal"),
+        go("internal/x", 2, "x"),
+        go("internal/y", 2, "y"),
+        go("internal/z", 2, "z"),
+        vec![
+            ("go.mod".to_string(), "module x\n"),
+            ("testdata/a/main.go".to_string(), "package main\n"),
+            ("testdata/b/main.go".to_string(), "package main\n"),
+        ],
+    ]);
+    rows.push((
+        "go-task's shape: root code is the part Root files, internal/ is split by package, testdata/ mains seed nothing",
+        task,
+        vec![
+            named("Root files", &["*.go"]),
+            named("X", &["internal/x/"]),
+            named("Y", &["internal/y/"]),
+            named("Z", &["internal/z/"]),
+            named("Testdata", &["testdata/"]),
+        ],
+    ));
+
+    // A large declared app beside small undeclared folders that have subfolders of two files: the app splits first, since a
+    // declared boundary counts half its size, and the target leaves room for one split.
+    let mut big = files(&[
+        code("apps/big/src/m", 4),
+        code("apps/big/src/n", 4),
+        code("apps/big/src/o", 4),
+    ]);
+    big.push(manifest("apps/big"));
+    big.push(("pnpm-workspace.yaml".into(), "packages:\n  - 'apps/big'\n"));
+    big.extend(many(13, &|i| {
+        [
+            code(&format!("s{i:02}/p"), 2),
+            code(&format!("s{i:02}/q"), 2),
+        ]
+        .concat()
+    }));
+    let mut want = vec![
+        named(
+            "Big",
+            &[
+                "apps/big/package.json",
+                "apps/big/src/n/",
+                "apps/big/src/o/",
+            ],
+        ),
+        named("M", &["apps/big/src/m/"]),
+    ];
+    want.extend((0..13).map(|i| named(&format!("S{i:02}"), &[&format!("s{i:02}/")])));
+    rows.push((
+        "a large declared app beside small undeclared folders with subfolders: the app is split, the folders are not",
+        big,
+        want,
+    ));
+
+    // A flat repository: forty one-file folders join one part, 20 more stay.
+    let mut flat = many(40, &|i| code(&format!("d{i:02}"), 1));
+    flat.extend(many(20, &|i| code(&format!("e{i:02}"), 3)));
+    let mut want = vec![named(
+        "40 small folders",
+        &(0..40)
+            .map(|i| format!("d{i:02}/"))
+            .collect::<Vec<_>>()
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+    )];
+    want.extend((0..20).map(|i| named(&format!("E{i:02}"), &[&format!("e{i:02}/")])));
+    rows.push((
+        "a flat repository: one-file folders are gathered above the target",
+        flat,
+        want,
+    ));
+
+    // Sixty folders of two files or more: the smallest are gathered until the count is 40.
+    let sixty = many(60, &|i| code(&format!("d{i:02}"), 2 + i / 20));
+    let mut want = vec![named(
+        "21 small folders",
+        &(0..21)
+            .map(|i| format!("d{i:02}/"))
+            .collect::<Vec<_>>()
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+    )];
+    want.extend((21..60).map(|i| named(&format!("D{i:02}"), &[&format!("d{i:02}/")])));
+    rows.push((
+        "sixty folders: the smallest 21 join one part, so the ceiling holds",
+        sixty,
+        want,
+    ));
+
+    // 45 workspace members under one parent: the two smallest siblings merge into a part named after the parent, then pairs.
+    let mut members = many(45, &|i| code(&format!("packages/p{i:02}"), 2));
+    members.extend(many(45, &|i| vec![manifest(&format!("packages/p{i:02}"))]));
+    members.push((
+        "pnpm-workspace.yaml".into(),
+        "packages:\n  - 'packages/*'\n",
+    ));
+    let mut want = vec![named(
+        "Packages",
+        &(0..6)
+            .map(|i| format!("packages/p{i:02}/"))
+            .collect::<Vec<_>>()
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+    )];
+    want.extend((6..45).map(|i| named(&format!("P{i:02}"), &[&format!("packages/p{i:02}/")])));
+    rows.push((
+        "45 members under one parent merge into a part named after it",
+        members,
+        want,
+    ));
+
+    // 45 members at the root: siblings at the root merge into "N top-level parts".
+    let mut crates = many(45, &|i| code(&format!("c{i:02}"), 2));
+    crates.extend(many(45, &|i| vec![(format!("c{i:02}/Cargo.toml"), "x\n")]));
+    crates.push(("Cargo.toml".into(), "[workspace]\nmembers = [\"c*\"]\n"));
+    let mut want = vec![named(
+        "6 top-level parts",
+        &(0..6)
+            .map(|i| format!("c{i:02}/"))
+            .collect::<Vec<_>>()
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+    )];
+    want.extend((6..45).map(|i| named(&format!("C{i:02}"), &[&format!("c{i:02}/")])));
+    rows.push((
+        "45 members at the root merge into top-level parts",
+        crates,
+        want,
+    ));
+
+    // An unticked copy candidate never splits and does not count toward the target: with it counted the target would be met.
+    let mut copy = many(13, &|i| code(&format!("t{i:02}"), 2));
+    copy.extend(files(&[
+        code("big/x", 3),
+        code("big/y", 3),
+        code("old-copy/x", 3),
+        code("old-copy/y", 3),
+    ]));
+    let mut want: Vec<_> = (0..13)
+        .map(|i| named(&format!("T{i:02}"), &[&format!("t{i:02}/")]))
+        .collect();
+    want.extend([
+        named("X", &["big/x/"]),
+        named("Y", &["big/y/"]),
+        named("Old Copy", &["old-copy/"]),
+    ]);
+    want.sort_by(|a, b| a.1.cmp(&b.1));
+    rows.push((
+        "an unticked copy is never split and is not counted toward the target",
+        copy,
+        want,
+    ));
+
+    // A wrapper chain: everything in src/main/java/com/acme/, in two folders.
+    let chain = files(&[
+        code("src/main/java/com/acme/api", 2),
+        code("src/main/java/com/acme/db", 2),
+    ]);
+    rows.push((
+        "a wrapper chain is stepped through to split by its folders",
+        chain,
+        vec![
+            named("Api", &["src/main/java/com/acme/api/"]),
+            named("Db", &["src/main/java/com/acme/db/"]),
+        ],
+    ));
+    rows.push((
+        "a wrapper chain with one folder of code is one part, named after src/",
+        files(&[code("src/main/java/com/acme", 3)]),
+        vec![named("Src", &["src/"])],
+    ));
+
+    // Small repositories.
+    rows.push((
+        "one code file at the root",
+        vec![("main.go".into(), "package main\n")],
+        vec![named("Root files", &["*.go"])],
+    ));
+    rows.push((
+        "root files of two languages, and a nested file of the same extension stays with its folder",
+        vec![
+            ("a.go".into(), "package a\n"),
+            ("a_test.go".into(), "package a\n"),
+            ("run.sh".into(), "x\n"),
+            ("cmd/b.go".into(), "package b\n"),
+        ],
+        vec![
+            named("Root files", &["*.go", "*.sh"]),
+            named("Cmd", &["cmd/"]),
+        ],
+    ));
+    rows.push((
+        "one code file in a nested folder",
+        vec![("a/b/c.ts".into(), "x\n")],
+        vec![named("A", &["a/"])],
+    ));
+    rows.push((
+        "a tests-only repository",
+        vec![
+            ("tests/a.test.ts".into(), "x\n"),
+            ("tests/b.test.ts".into(), "x\n"),
+        ],
+        vec![named("Tests", &["tests/"])],
+    ));
+    rows.push((
+        "docs/ and examples/ with code beside a library are placed off, as before",
+        vec![
+            ("lib/a.ts".into(), "x\n"),
+            ("lib/b.ts".into(), "x\n"),
+            ("docs/x.ts".into(), "x\n"),
+            ("examples/e.ts".into(), "x\n"),
+        ],
+        vec![named("Lib", &["lib/"])],
+    ));
+    rows.push((
+        "a hidden folder of code beside a part",
+        vec![(".tools/x.ts".into(), "x\n"), ("lib/a.ts".into(), "x\n")],
+        vec![named("Lib", &["lib/"])],
+    ));
+    rows.push((
+        "a newly recognised language gives parts",
+        vec![("lib/a.ex".into(), "x\n"), ("lib/b.exs".into(), "x\n")],
+        vec![named("Lib", &["lib/"])],
+    ));
+    rows.push((
+        ".mts and .cts are code",
+        vec![("src/a.mts".into(), "x\n"), ("src/b.cts".into(), "x\n")],
+        vec![named("Src", &["src/"])],
+    ));
+    rows.push((
+        "an unrecognised extension at the root and in a folder gives no part",
+        vec![("main.xyz".into(), "x\n"), ("lib/a.xyz".into(), "x\n")],
+        vec![],
+    ));
+    let mut wrong = Vec::new();
+    for (name, tree, want) in rows {
+        let (scan, broken) = proposed(name, &tree);
+        wrong.extend(broken);
+        let got = cut(&scan);
+        if got != want {
+            wrong.push(format!("{name}:\n  got  {got:?}\n  want {want:?}"));
+        }
+        if scan.unrecognised.is_empty() != !want.is_empty() {
+            wrong.push(format!("{name}: unrecognised {:?}", scan.unrecognised));
+        }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

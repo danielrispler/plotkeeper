@@ -87,3 +87,15 @@ fn segment_matches(pattern: &str, name: &str) -> bool {
     }
     rest.ends_with(last)
 }
+
+/// Whether the map path `pattern` covers `path`: a folder with a trailing `/` owns what is under it, a path with a `*` is matched as
+/// the map matches it, and any other names one file. The paths with no `*` need no pattern built.
+pub fn covers(pattern: &str, path: &str) -> bool {
+    if pattern.contains('*') {
+        Pattern::new(pattern).matches(path)
+    } else if pattern.ends_with('/') {
+        path.starts_with(pattern)
+    } else {
+        path == pattern
+    }
+}

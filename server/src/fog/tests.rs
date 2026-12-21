@@ -166,6 +166,29 @@ fn a_file_moved_without_changing_the_map_fogs_its_source_and_destination() {
 }
 
 #[test]
+fn a_new_root_file_fogs_root_files_only_in_a_language_it_holds() {
+    let map = r#"{"version":2,
+      "parts":[
+        {"id":"root-files","name":"Root files","caption":"c","purpose":"d","holds":[],"tier":"core","paths":["*.go","*.sh"]},
+        {"id":"cmd","name":"Cmd","caption":"c","purpose":"d","holds":[],"tier":"core","paths":["cmd/"]}],
+      "actors":[],"links":[],"ignored":[],"laws":[]}"#;
+    let changed =
+        |files: &[&str]| -> Vec<String> { files.iter().map(ToString::to_string).collect() };
+    for (file, want) in [
+        ("new.go", strengths(&[("root-files", Strength::Thin)])),
+        ("run.sh", strengths(&[("root-files", Strength::Thin)])),
+        ("cmd/new.go", strengths(&[("cmd", Strength::Thin)])),
+        ("new.rs", strengths(&[])),
+    ] {
+        assert_eq!(
+            classify(Some(map), Some(map), &changed(&[file])),
+            want,
+            "{file}"
+        );
+    }
+}
+
+#[test]
 fn a_part_added_is_thick_and_one_removed_drops_out() {
     let rig = Rig::new();
     rig.open();
