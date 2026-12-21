@@ -30,6 +30,10 @@ impl Extractor for DartImports {
         directives(repo, file).is_none()
     }
 
+    fn skips_test(&self, repo: &Repo, file: &str) -> bool {
+        is_test_file(repo, file)
+    }
+
     fn extract(&self, repo: &Repo) -> Output {
         let (packages, problems) = Packages::read(repo);
         let mut found = Output {

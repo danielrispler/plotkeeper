@@ -28,6 +28,10 @@ impl Extractor for PhpImports {
         skips_path(repo, file) || reading(repo, file).is_none()
     }
 
+    fn skips_test(&self, _repo: &Repo, file: &str) -> bool {
+        in_test_folder(file)
+    }
+
     fn extract(&self, repo: &Repo) -> Output {
         let mut found = Output {
             problems: repo.autoload().problems.clone(),

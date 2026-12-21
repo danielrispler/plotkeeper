@@ -30,7 +30,7 @@ impl Extractor for GoImports {
     /// A test file, `*_test.go`, or one whose head says the build never compiles it (`skipped`). Only the head is
     /// parsed.
     fn skips(&self, repo: &Repo, file: &str) -> bool {
-        file.ends_with("_test.go")
+        self.skips_test(repo, file)
             || repo
                 .read(file)
                 .is_some_and(|text| skipped(&text, &head_only(&text)))
@@ -41,6 +41,10 @@ impl Extractor for GoImports {
     /// an extractor that would report its missing config (spec #569, "Detection").
     fn detect(&self, repo: &Repo) -> bool {
         !Modules::read(repo).0.paths.is_empty()
+    }
+
+    fn skips_test(&self, _repo: &Repo, file: &str) -> bool {
+        file.ends_with("_test.go")
     }
 
     fn extract(&self, repo: &Repo) -> Output {
