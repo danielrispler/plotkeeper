@@ -102,7 +102,8 @@ fn agy_writes_with_its_own_model_when_the_setting_names_another_writers() {
 }
 
 // agy has no flag that turns its tools off, nor a read-only mode that answers plainly (`--mode plan` writes a plan
-// instead), and these flags left it a file tool (#1254): it is refused, and the command is kept for a proved lockout.
+// instead): its lockout is the deny rules, one for every action type, which refused each write asked for (#1260).
+// @law: writer-has-no-tools
 #[test]
 fn the_agy_command_takes_the_schema_runs_in_its_own_folder_and_is_marked_internal() {
     let (command, stdin) = build_command(
@@ -126,6 +127,8 @@ fn the_agy_command_takes_the_schema_runs_in_its_own_folder_and_is_marked_interna
             "gemini-4-neon-medium",
             "--effort",
             "low",
+            "--settings",
+            r#"{"permissions":{"deny":["write_file(*)","read_file(*)","command(*)","mcp(*)","read_url(*)","execute_url(*)"]}}"#,
             "--sandbox",
             "--disable-slash-commands",
             "--print-timeout",
@@ -793,7 +796,6 @@ fn the_writers_found_are_the_ones_command_v_finds_in_their_order() {
             .collect::<Vec<_>>()
     };
     use WriterKind::{Agy, Anthropic, Claude, Codex, Copilot, Cursor, OpenAI};
-    // agy is refused (#1254): installed, it is still not found, so the page never presets it.
     assert_eq!(
         found(&["agy"]),
         [
@@ -801,7 +803,7 @@ fn the_writers_found_are_the_ones_command_v_finds_in_their_order() {
             (OpenAI, false),
             (Claude, false),
             (Codex, false),
-            (Agy, false),
+            (Agy, true),
             (Copilot, false),
             (Cursor, false)
         ]
@@ -813,7 +815,7 @@ fn the_writers_found_are_the_ones_command_v_finds_in_their_order() {
             (OpenAI, false),
             (Claude, true),
             (Codex, false),
-            (Agy, false),
+            (Agy, true),
             (Copilot, false),
             (Cursor, false)
         ]
@@ -872,10 +874,7 @@ fn the_writers_found_are_the_ones_command_v_finds_in_their_order() {
     assert!(writers[3].models.contains(&"gpt-6-luna"));
     assert_eq!(writers[3].efforts, ["", "low", "medium", "high"]);
     assert_eq!(writers[4].name, "agy");
-    assert_eq!(
-        writers[4].reason,
-        Some("agy is refused, as it can write files; pick another writer in Settings")
-    );
+    assert_eq!(writers[4].reason, None);
     assert!(
         writers[4].efforts.is_empty(),
         "agy's effort is part of its model id"
