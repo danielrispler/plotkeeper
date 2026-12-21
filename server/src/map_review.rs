@@ -1038,7 +1038,7 @@ impl MapReviews {
             .store
             .write(&record.project, &record.pr.to_string(), record);
         if let Err(e) = saved {
-            log::error!("save the map text review of PR #{}: {e}", record.pr);
+            log::error!(target: crate::SAVE_TARGET, "save the map text review of PR #{}: {e}", record.pr);
         }
     }
 

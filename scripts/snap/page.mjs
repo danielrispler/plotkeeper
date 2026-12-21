@@ -105,7 +105,7 @@ export const stubSource = (fixture, { frames = false } = {}) => `(() => {
     }
     addEventListener(name, handler) {
       (listeners[name] ??= []).push(handler);
-      if (name === "server-error") for (const message of fixture.appErrors ?? []) setTimeout(() => handler({ data: JSON.stringify(message) }));
+      if (name === "server-error") for (const error of fixture.appErrors ?? []) setTimeout(() => handler({ data: JSON.stringify(error) }));
     }
     removeEventListener(name, handler) {
       listeners[name] = (listeners[name] ?? []).filter((h) => h !== handler);

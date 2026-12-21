@@ -15,11 +15,11 @@
 ## Commands and events
 
 - A command is `POST /api/<command>` with its arguments as JSON, in the camel case the page writes. The reply is the command's JSON reply. A refused command answers 500 with its reason as a JSON string, a missing or mistyped argument 400, a command the page does not have 404. The commands are the learning-layer and session-view ones, answered by the function of the same name in the `server` crate; terminals, projects, branches, skills and usage are not served.
-- `GET /events` is one server-sent event stream: `event: <name>` and `data: <json>`, the events the window used to receive (`sessions`, `cards`, `selected`, `notice`, `writer-notice`, `map-landed`, and the rest), and a comment every 15 seconds.
+- `GET /events` is one server-sent event stream: `event: <name>` and `data: <json>`, the events the window used to receive (`sessions`, `cards`, `selected`, `server-error`, `writer-notice`, `map-landed`, and the rest), and a comment every 15 seconds.
 - The page tells the server whether its tab is visible and focused (`page_focus`); the read loop treats that as the window's focus. With no tab listening, nothing is focused.
 - `POST /api/log` puts the page's log line in plotkeeper's log (stderr).
 - `settings-files` carries the text of `settings.json` and `keymap.json`, as the `settings_files` command answers it. The read loop sends it when either file's text differs from what it last sent (#550), so a hand edit reaches every open page ([settings](../settings.md)).
-- `server-error` carries the message of an error plotkeeper logged, which is also on stderr (#550). The page shows it in the notice line until it is dismissed. Warnings stay on stderr only, the HTTP client's lines are never logged, and a page's own log lines are not sent back, since the page that logged an error already shows it. An error logged while no page is open is on stderr only.
+- `server-error` carries `{ message, save }` for an error plotkeeper logged to stderr (#550, #1441). `save` is true only when data could not be saved. The page shows `message` in the notice line until it is dismissed. Warnings stay on stderr, including the notices to re-record fixtures when Claude Code or agy changes version. The HTTP client's lines are never logged. A page's own log lines are never sent back, since the page that logged an error already shows it. An error logged while no page is open is on stderr only.
 - A failed `writer_notice`, `store_notice` or `wired` at the page's start is a warning in the log, not shown.
 
 ## A tab across a restart or a drop

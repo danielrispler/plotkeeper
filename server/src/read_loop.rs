@@ -51,7 +51,7 @@ impl Sent {
         let looked = crate::projects::Seen::of(&app.core().sessions());
         let seen = app.projects.see(&looked);
         if let Err(e) = seen {
-            log::error!("save the project list: {e}");
+            log::error!(target: crate::SAVE_TARGET, "save the project list: {e}");
         }
         let projects = app.projects.list();
         if self.projects.as_ref() != Some(&projects) {
@@ -193,7 +193,7 @@ impl Effects for ServerEffects {
             "studio_received_ms": millis(),
         });
         if let Err(e) = crate::append(&[line]) {
-            log::error!("save the name of {session_id}: {e}");
+            log::error!(target: crate::SAVE_TARGET, "save the name of {session_id}: {e}");
         }
     }
 
@@ -218,7 +218,7 @@ impl Effects for ServerEffects {
             "studio_received_ms": millis(),
         });
         if let Err(e) = crate::append(&[line]) {
-            log::error!("save the round of {turn}: {e}");
+            log::error!(target: crate::SAVE_TARGET, "save the round of {turn}: {e}");
         }
     }
 }
@@ -563,10 +563,7 @@ impl Follower {
                         .agy_versions
                         .check(&version, AGY_FIXTURE_VERSION, millis())
                     {
-                        Ok(Some(notice)) => {
-                            log::warn!("{notice}");
-                            app.events.emit("notice", notice.into());
-                        }
+                        Ok(Some(notice)) => log::warn!("{notice}"),
                         Ok(None) => {}
                         Err(e) => log::warn!("keep agy's version: {e}"),
                     }
@@ -576,10 +573,7 @@ impl Follower {
             // Reads the transcript's lines and nothing else (`AGENTS.md`).
             Output::Version { transcript_path } => {
                 match self.versions.check(Path::new(&transcript_path), millis()) {
-                    Ok(Some(notice)) => {
-                        log::warn!("{notice}");
-                        app.events.emit("notice", notice.into());
-                    }
+                    Ok(Some(notice)) => log::warn!("{notice}"),
                     Ok(None) => {}
                     Err(e) => log::warn!("keep Claude Code's version: {e}"),
                 }
