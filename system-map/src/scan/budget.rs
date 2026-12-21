@@ -14,7 +14,7 @@ use std::{
 use super::{OFF_NAMES, folder_title, is_test};
 
 /// The count of parts the scan splits up to.
-const TARGET_PARTS: usize = 12;
+const TARGET_PARTS: usize = 15;
 /// The most parts the scan proposes: it keeps the page's layout of hugo's map, about 180 links, under 300 ms (#1409).
 const CEILING_PARTS: usize = 28;
 /// The fewest code files a subfolder holds to become a unit of its own.

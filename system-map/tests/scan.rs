@@ -1230,7 +1230,7 @@ fn the_part_budget_cuts_each_repository_shape() {
     ]);
     big.push(manifest("apps/big"));
     big.push(("pnpm-workspace.yaml".into(), "packages:\n  - 'apps/big'\n"));
-    big.extend(many(10, &|i| {
+    big.extend(many(13, &|i| {
         [
             code(&format!("s{i:02}/p"), 2),
             code(&format!("s{i:02}/q"), 2),
@@ -1248,7 +1248,7 @@ fn the_part_budget_cuts_each_repository_shape() {
         ),
         named("M", &["apps/big/src/m/"]),
     ];
-    want.extend((0..10).map(|i| named(&format!("S{i:02}"), &[&format!("s{i:02}/")])));
+    want.extend((0..13).map(|i| named(&format!("S{i:02}"), &[&format!("s{i:02}/")])));
     rows.push((
         "a large declared app beside small undeclared folders with subfolders: the app is split, the folders are not",
         big,
@@ -1336,14 +1336,14 @@ fn the_part_budget_cuts_each_repository_shape() {
     ));
 
     // An unticked copy candidate never splits and does not count toward the target: with it counted the target would be met.
-    let mut copy = many(10, &|i| code(&format!("t{i:02}"), 2));
+    let mut copy = many(13, &|i| code(&format!("t{i:02}"), 2));
     copy.extend(files(&[
         code("big/x", 3),
         code("big/y", 3),
         code("old-copy/x", 3),
         code("old-copy/y", 3),
     ]));
-    let mut want: Vec<_> = (0..10)
+    let mut want: Vec<_> = (0..13)
         .map(|i| named(&format!("T{i:02}"), &[&format!("t{i:02}/")]))
         .collect();
     want.extend([
