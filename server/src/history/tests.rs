@@ -290,6 +290,21 @@ fn a_commits_files_come_with_their_diffs_and_a_github_link() {
 }
 
 #[test]
+fn a_file_named_like_a_pattern_comes_with_its_own_diff_alone() {
+    let rig = Rig::new();
+    rig.commit("One", &[("a/[id].ts", "one\n"), ("a/i.ts", "other one\n")]);
+    let second = rig.commit("Two", &[("a/[id].ts", "two\n"), ("a/i.ts", "other two\n")]);
+    let found = commit_files(Path::new(&rig.main), &second).unwrap();
+    assert_eq!(found.files[0].path, "a/[id].ts");
+    assert!(found.files[0].diff.contains("+two"));
+    assert!(
+        !found.files[0].diff.contains("other"),
+        "{}",
+        found.files[0].diff
+    );
+}
+
+#[test]
 fn a_prs_files_are_what_its_head_changed_since_it_left_the_default_branch() {
     let rig = Rig::new();
     rig.commit("The map", &[("system-map.json", MAP), ("a/x", "one\n")]);

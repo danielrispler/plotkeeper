@@ -753,15 +753,18 @@ pub(crate) fn fill(repo: &Path, commit: &str, folder: &Path) -> Result<(), Strin
         .map_err(|e| format!("the output folder {MICRO_WORLD_OUT}: {e}"))
 }
 
-/// Whether a path of `paths` differs between `built` and `current` in `repo`; a commit git no longer has counts as changed.
+/// Whether a file under one of the map paths `paths` differs between `built` and `current` in `repo`; a commit git no longer has counts
+/// as changed. The map reads its own paths: as a git pathspec, `*.go` is every nested Go file too.
 fn changed(repo: &Path, built: &str, current: &str, paths: &[String]) -> bool {
     if built == current || paths.is_empty() {
         return false;
     }
-    let mut diff = studio_workbench::run::git(repo);
-    diff.args(["diff", "--quiet", built, current, "--"])
-        .args(paths);
-    studio_workbench::run::run_until(&mut diff, crate::map::GIT_READ_LIMIT).is_err()
+    let args = ["diff", "--name-only", "-z", "--no-renames", built, current];
+    crate::map::git(repo, &args).map_or(true, |names| {
+        names
+            .split_terminator('\0')
+            .any(|file| paths.iter().any(|path| system_map::path_covers(path, file)))
+    })
 }
 
 /// Runs `command` through the one process runner with its output in `log`, its process group killed past `limit`:
