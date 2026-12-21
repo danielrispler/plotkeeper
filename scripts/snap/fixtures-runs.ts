@@ -341,7 +341,7 @@ export const mapBackLaw = (): Fixture =>
     snapDone: "back a law ok",
   });
 /**
- * Back a law on a Claude Code the sandbox gate failed (#1291): the server refuses the run, so no row is made, and the notice line says why
+ * Back a law on a Claude Code the sandbox gate failed (#1291): the server refuses the run, so no row is made, and the reply toast says why
  * while the prompt goes to the clipboard.
  */
 export const mapBackLawRefused = (): Fixture =>
@@ -353,11 +353,15 @@ export const mapBackLawRefused = (): Fixture =>
       if (!back) return log("snap:fail Hook's law on trust has no Back a law");
       back.click();
       await wait(300);
-      const notice = document.getElementById("notice")?.textContent ?? "";
+      const toast = document.getElementById("reply-toast");
+      if (!toast.matches(":popover-open") || document.body.dataset.panel === "story") log("snap:fail no refusal toast on the main page");
+      const notice = toast.querySelector("p")?.textContent ?? "";
       if (!notice.includes("The run did not start: Claude Code 2.1.360 failed plotkeeper's safety check; update or downgrade Claude Code")) log("snap:fail the refusal notice: " + notice);
+      if (!notice.includes("Prompt copied, paste it into your agent")) log("snap:fail no copy confirmation");
       if (window.__copied !== "Write a test tagged @law: hook-held.") log("snap:fail the prompt was not copied: " + window.__copied);
       if (document.querySelectorAll("#map-runs .run-row").length !== 0) log("snap:fail a refused run made a row");
       log("back a law refused ok");`, {
+    selected: null,
     map_state: mapState({}),
     back_a_law: { kind: "refused", line: "Claude Code 2.1.360 failed plotkeeper's safety check; update or downgrade Claude Code", prompt: "Write a test tagged @law: hook-held." },
     snapDone: "back a law refused ok",

@@ -51,7 +51,7 @@ export const writersList = () =>
     if (picks.join() !== "Claude,agy (agy is refused, as it can write files; pick another writer in Settings)!") log("snap:fail the writers listed: " + picks.join());
     if (document.getElementById("writer-pick").value !== "claude") log("snap:fail the preset is not Claude");
     if (document.getElementById("writer-model").value !== "haiku") log("snap:fail the preset model is not haiku");
-    if (!document.getElementById("notice").textContent.startsWith("Summaries are off: ")) log("snap:fail the gate's notice is not shown");`);
+    if (!document.querySelector("#writer-toast p")?.textContent.startsWith("Summaries are off: ")) log("snap:fail the gate's notice is not shown");`);
 /** A passed Test of Codex, the only writer found (agy is listed, refused). */
 export const writersPassed = () =>
   writersOpen({
@@ -216,3 +216,28 @@ export const writersPlanConfirmed = () =>
     await wait(300);
     if (sent.length !== 1 || sent[0].kind !== "max") log("snap:fail Change sent " + JSON.stringify(sent));
     if (state() !== "Plan: Max, confirmed.") log("snap:fail Change did not turn the row to Max: " + state());`);
+
+/** The gate is visible on the main page and its Settings action opens the writer section. */
+export const summariesOff = (): Fixture => ({
+  ...list(),
+  selected: null,
+  map_state: mapState(),
+  writers: { writers: [claudeWriter], summaries_on: false, briefs: true, keys: [], base_url: null, key_store: "the macOS Keychain" },
+  snapScript: `
+    const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+    await wait(200);
+    const toast = document.getElementById("writer-toast");
+    if (!toast.matches(":popover-open") || !toast.querySelector("p")?.textContent.startsWith("Summaries are off")) return log("snap:fail no writer toast");
+    const settings = toast.querySelector(".message-body button");
+    if (settings?.textContent !== "Settings") return log("snap:fail no Settings action");
+    settings.click();
+    await wait(200);
+    if (!document.querySelector("#map-panel:not([hidden]) #writers")) return log("snap:fail the toast did not open Settings");
+    document.getElementById("panel-close").click();
+    await wait(100);
+    if (!toast.matches(":popover-open") || document.body.dataset.panel === "story") log("snap:fail the writer toast did not stay on the main page");
+    const box = toast.getBoundingClientRect();
+    if (box.left < 0 || box.right > innerWidth || box.bottom > innerHeight) log("snap:fail the writer toast is clipped");
+    log("summaries off ok");`,
+  snapDone: "summaries off ok",
+});

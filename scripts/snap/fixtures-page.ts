@@ -536,27 +536,55 @@ export const logos = () => {
   const snapScript = `[...document.querySelectorAll("summary, button")].find((el) => /^Idle/.test(el.textContent.trim()))?.click();`;
   return { ...base, sessions, selected: { session: sessions[1], agent: null }, snapScript };
 };
-/** Errors in the notice line (#191): two errors and the dismiss control, beside a settings error. */
-export const noticeErrors = () => {
-  const snapScript = `
-    await new Promise((r) => setTimeout(r, 100));
-    const notice = document.getElementById("notice");
-    const box = notice.getBoundingClientRect();
-    const button = document.getElementById("notice-dismiss").getBoundingClientRect();
-    if (notice.hidden || notice.textContent.split("\\n").length !== 3) log("snap:fail the notice line does not hold the settings error and the two errors");
-    if (button.right > innerWidth || box.right > button.left) log("snap:fail the notice line or its dismiss control is clipped");`;
-  const appErrors = [
-    { message: "save_cards: the card store did not save (No space left on device)", save: true },
-    { message: "delete_session: could not remove the worktree /w/plotkeeper/.claude/worktrees/issue-191-notice-errors-with-a-very-long-name", save: false },
-  ];
-  return { ...list(), settings_files: { settings: "{ bad", keymap: null }, appErrors, snapScript };
+/** The main-page settings and server toasts, with the session rail closed. */
+export const noticeErrors = (): Fixture => ({
+  ...list(),
+  selected: null,
+  settings_files: { settings: "{ bad", keymap: "{ bad" },
+  appErrors: [{ message: "session metadata could not be read", save: false }],
+  snapScript: `
+    await new Promise((r) => setTimeout(r, 200));
+    const settings = document.getElementById("settings-toast");
+    const server = document.getElementById("server-toast");
+    if (!settings.matches(":popover-open") || !settings.textContent.includes("settings.json: ") || !settings.textContent.includes("keymap.json: ")) log("snap:fail missing settings or keymap error");
+    if (!server.matches(":popover-open") || server.querySelector("p")?.textContent !== "Something went wrong in plotkeeper.") log("snap:fail missing server error");
+    if (server.querySelector("pre")?.textContent !== "session metadata could not be read") log("snap:fail missing diagnostic");
+    log("notice errors ok");`,
+  snapDone: "notice errors ok",
+});
+
+/** One failed save, toggling its native disclosure for the Details picture. */
+export const failedSave = (open: boolean): Fixture => {
+  const error = { message: "save_cards: the card store did not save\nNo space left on device (os error 28)", save: true };
+  return {
+    ...list(),
+    selected: null,
+    map_state: mapState(),
+    appErrors: [error],
+    snapScript: `
+      const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+      await wait(200);
+      const toast = document.getElementById("server-toast");
+      const details = toast.querySelector("details");
+      if (!toast.matches(":popover-open") || toast.querySelector("p")?.textContent !== "plotkeeper could not save some data. Check disk space and folder permissions.") return log("snap:fail missing failed save");
+      if (details.open || details.querySelector("pre").textContent !== ${JSON.stringify(error.message)}) return log("snap:fail wrong failed-save details");
+      ${open ? 'details.querySelector("summary").click();' : ""}
+      __snapEmit("server-error", ${JSON.stringify(error)});
+      await wait(50);
+      if (details.open !== ${open} || toast.querySelectorAll("details").length !== 1) log("snap:fail a repeat changed the disclosure");
+      if (document.body.dataset.panel === "story") log("snap:fail the story is open");
+      const box = toast.getBoundingClientRect();
+      if (box.left < 0 || box.right > innerWidth || box.bottom > innerHeight) log("snap:fail the failed save is clipped");
+      log("failed save ok");`,
+    snapDone: "failed save ok",
+  };
 };
-/** A store file did not read at the start (#912): the page asks for the notice at load and shows it in the notice line, beside Dismiss. */
+/** A store file did not read at the start (#912): the page asks for the notice at load and shows it in the reply toast. */
 export const storeMoved = () => {
   const notice = "plotkeeper could not read a store file and started with it empty. It is kept as /Users/daniel/Library/Application Support/plotkeeper/summaries.unreadable-1764424800000.json: to restore it, stop plotkeeper, mend it and take `.unreadable-<ms>` out of its name.";
   const snapScript = `
     await new Promise((r) => setTimeout(r, 100));
-    const line = document.getElementById("notice");
+    const line = document.querySelector("#reply-toast p");
     if (!line.checkVisibility() || line.textContent !== ${JSON.stringify(notice)}) log("snap:fail the store notice: " + line.textContent);
     log("store moved ok");`;
   return { ...list(), store_notice: notice, snapScript, snapDone: "store moved ok" };
@@ -675,18 +703,19 @@ export const listEmpty = (): Fixture => ({
 export const streamRetrying = (): Fixture => ({
   ...list(),
   store_notice: "plotkeeper could not read a store file and started with it empty.",
+  select: { __throw: "plotkeeper is not reachable" } as never,
   snapScript: streamScript(`
     await wait(100);
     if (line.textContent !== "") log("snap:fail the first open left the retrying line: " + line.textContent);
     const unread = reads.filter((c) => !asked.includes(c));
     if (unread.length) log("snap:fail the first open did not read " + unread.join(", "));
-    const notice = document.getElementById("notice");
+    const notice = document.getElementById("reply-toast");
     if (notice.hidden) log("snap:fail no store notice at the load");
-    document.getElementById("notice-dismiss").click();
+    notice.querySelector('button[aria-label="Dismiss"]').click();
     // An unreachable error drawn before the line showed goes once the connection changes (#1046), and stays gone after the reopen.
-    __snapEmit("server-error", { message: "select: plotkeeper is not reachable", save: false });
+    document.querySelector('#groups .session-row[data-key="s2 "]').click();
     await wait(50);
-    if (notice.textContent !== "select: plotkeeper is not reachable") log("snap:fail the unreachable error before the drop: " + notice.textContent);
+    if (notice.querySelector("p")?.textContent !== "select: plotkeeper is not reachable") log("snap:fail the unreachable error before the drop: " + notice.textContent);
     __snapStream("error");
     if (notice.textContent.includes("not reachable")) log("snap:fail the unreachable error stays beside the retrying line: " + notice.textContent);
     if (!line.checkVisibility() || line.textContent !== "Lost connection to plotkeeper — retrying") log("snap:fail the retrying line: " + line.textContent);

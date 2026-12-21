@@ -81,7 +81,7 @@ body[data-layout="focus"] .list { visibility: hidden; }
 .bar-project { font-size: var(--size-small); font-weight: 600; color: var(--fg); overflow: hidden; text-overflow: ellipsis; }
 /* The top bar's buttons never shrink (danielrispler/plotkeeper#127), and its text gives way to them (#1047): the project name, the install
    hint's sentence, the connection line and the port line (cut text, `cut()` in dom.ts) shrink to nothing and end in "…", so every button stays inside the window. The
-   spacer takes the rest. The connection line gives way last: while it shows it quiets the notice line's unreachable error (#1046), so it is
+   spacer takes the rest. The connection line gives way last: while it shows it quiets the reply toast's unreachable error (#1046), so it is
    the one message that must stay readable. The other text shrinks first, each to nothing, before it does; in a phone-width window the bar's
    gaps tighten, so it keeps "Lost connection…" beside the buttons. */
 .top > :not(.sp):not(.menu) { flex: none; }
@@ -296,13 +296,20 @@ h1 { margin: 0 0 var(--sp-4); }
 .toast.copy .ratify-prompt { margin-top: 0; resize: vertical; }
 .toast.copy > .btn.small:not(.quiet) { margin: var(--sp-3) 0 0; }
 
-/* The rail (danielrispler/Falinks#574): a header of two lines (#444), the notice line, the open question docked under it, then the story:
-   "now" and the feed of turns, or the plan view in its place (#899). Each has its row, so a row left empty takes no room and the story or
-   the plan view always has the rest. It shows in the left panel over the map (#385, #386). */
-.rail { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); }
-.rail > .notice-row { grid-row: 2; }
-.rail > .dock { grid-row: 3; }
-.rail > :is(.story, .plan-view) { grid-row: 4; }
+/* Main-page messages share the quiet toasts, with wrapping text and a native disclosure for server diagnostics. */
+.toast.message { max-width: min(var(--toast), calc(100vw - 2 * var(--sp-5))); }
+.message-body { min-width: 0; max-height: 35vh; overflow: auto; display: grid; gap: var(--sp-2);
+                padding: var(--sp-4) var(--sp-2) var(--sp-4) var(--sp-5); overflow-wrap: anywhere; }
+.message-body p, .message-body pre { margin: 0; white-space: pre-wrap; }
+.message-body pre { margin-top: var(--sp-2); color: var(--muted); }
+.message-body summary { cursor: pointer; }
+.message-body summary:focus-visible { outline-offset: calc(-1 * var(--mark)); }
+.message-body > button { justify-self: start; }
+
+/* The rail: the session header, docked questions and the story or plan view. */
+.rail { display: grid; grid-template-rows: auto auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); }
+.rail > .dock { grid-row: 2; }
+.rail > :is(.story, .plan-view) { grid-row: 3; }
 .rail-h { display: flex; align-items: flex-start; gap: var(--sp-4); padding: var(--sp-4) var(--sp-5); min-height: var(--sp-7); }
 /* Two lines (#444). Line 1 the agent's mark and the session's name, on one line: a name too long for the rail ends in a CSS ellipsis,
    never a cut in script, with its full text in the page and on hover. Line 2, muted, one line too: the verdict, the block's kind, the
@@ -346,10 +353,6 @@ h1 { margin: 0 0 var(--sp-4); }
 .story { overflow-y: auto; padding: var(--sp-4) var(--sp-5) var(--sp-5); }
 /* The rail with no session picked (#526): its line, then what will show there. */
 .rail-empty { display: grid; gap: var(--sp-3); }
-.notice-row { display: flex; align-items: flex-start; gap: var(--sp-3); margin: 0; padding: var(--sp-3) var(--sp-5); }
-.notice-row:has(#notice[hidden]) { display: none; }
-#notice { flex: 1; min-width: 0; margin: 0; color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; }
-.notice-row .btn { flex: none; }
 /* Colour only on "needs you" (danielrispler/Falinks#328, module 3; danielrispler/Falinks#565, decision 1): "your turn" stays as neutral as "running". */
 .state { font-size: var(--size); font-weight: 600; margin: 0 0 var(--sp-3); }
 .line-2 > .state { margin: 0; font-size: var(--size-small); }
@@ -462,8 +465,7 @@ h1 { margin: 0 0 var(--sp-4); }
 /* A wait that ended (#892): plain words, as colour is only for "needs you", and the Jump beside them. */
 .timed-out { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-3); }
 
-/* The plan view (#899, B3 of spec #892's prototype, D21): in place of the story while a plan waits, under the session's header, the notice
-   line and the dock, which holds the session's other asks (story 7) and is kept short so the plan has the room. "Back to the story", then the column
+/* The plan view (#899, B3 of spec #892's prototype, D21): in place of the story while a plan waits, under the session's header and the dock, which holds the session's other asks (story 7) and is kept short so the plan has the room. "Back to the story", then the column
    of step numbers on the panel's left edge beside the current step, which scrolls on its own, and the decision bar at the foot. The
    current number is filled in the brief's light, a seen one ringed; a line joins them. */
 .rail:has(> .plan-view:not([hidden])) > .story { display: none; }

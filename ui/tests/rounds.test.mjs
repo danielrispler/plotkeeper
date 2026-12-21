@@ -489,12 +489,12 @@ test("a redraw while the full-size view is open keeps it open, its form, the foc
   assert.deepEqual(lines().map((line) => line[2]), ["In memory", "pk"], "closed, the form is the minimized view's");
 });
 
-test("while the full-size view is open, a refused send says why on its status line, not on the inert notice line", async () => {
+test("while the full-size view is open, a refused send says why on its status line, not in a toast", async () => {
   replies.send_guard = () => ({ passes: true, reason: null });
   replies.round_send = () => {
     throw new Error("The agent is busy");
   };
-  const notice = byId("notice");
+  const notice = byId("reply-toast");
   notice.textContent = "";
   await draw(sessionOf({ id: "e1", resume_id: "e1", terminal: herdr }), [roundOf({ session_id: "e1" })]);
   openFull();
@@ -503,7 +503,7 @@ test("while the full-size view is open, a refused send says why on its status li
   await later();
   assert.equal(dialog().open, true, "the round stays open");
   assert.equal(dialog().querySelector(".plan-status")?.text, "Not sent: The agent is busy");
-  assert.equal(notice.text, "", "the notice line holds nothing");
+  assert.equal(notice.text, "", "no reply toast text");
   delete replies.round_send;
 });
 

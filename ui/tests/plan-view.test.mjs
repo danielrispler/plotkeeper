@@ -576,7 +576,7 @@ test("a plan the view shows stays read-only once it is answered, here or in the 
     assert.equal(lineOf(view), now, `${name}: at once`);
     assert.equal(view.querySelector(".answer-buttons"), null, `${name}: no answers`);
     assert.equal(document.activeElement, view.querySelector(".plan-answered"), `${name}: the focus is on the line`);
-    if (refused) assert.match(byId("notice").text, /Answered in the terminal/, `${name}: the refusal is on the notice line`);
+    if (refused) assert.match(byId("reply-toast").text, /Answered in the terminal/, `${name}: the refusal is in the reply toast`);
     showCards(cardsOf([planDecision(NOW + n, `Answered ${n}`, { input: { plan: text }, ...decision })]));
     assert.equal(lineOf(view), decided, `${name}: from its decision`);
   }

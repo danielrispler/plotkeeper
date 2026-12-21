@@ -83,11 +83,6 @@
           <button id="session-details" class="btn quiet small" type="button" aria-expanded="false" aria-controls="session-meta session-panel">Details</button>
         </div>
       </div>
-      <!-- The notice line, above the dock and the plan view, so an error or a refusal from either shows while the story is hidden (#892). -->
-      <div class="notice-row">
-        <p id="notice" role="status" hidden></p>
-        <button id="notice-dismiss" class="btn small" type="button">Dismiss</button>
-      </div>
       <!-- "Now" starts with the open question, docked so it never scrolls away; above the plan view too, for the session's other asks. -->
       <div id="dock" class="dock" hidden></div>
       <!-- The plan view (#899): a waiting plan, step by step, in place of the story, with "Back to the story". With no plan, the planning
@@ -225,6 +220,7 @@
            under that the what's-new toast (#527), after an update, and the Clear toast in the bottom-left corner. While the side area shows, the
            first four stand against its left edge instead (#666). -->
       <section id="toasts" class="toasts" aria-label="Notifications">
+        <div id="toast-status" class="visually-hidden" role="status"></div>
         <div id="toast" class="toast" popover="manual" hidden></div>
         <div id="note-toast" class="toast note" popover="manual" hidden></div>
         <div id="copy-toast" class="toast note copy" popover="manual" hidden></div>
@@ -232,6 +228,10 @@
         <div id="edit-toast" class="toast note edit" popover="manual" hidden></div>
         <div id="pr-toast" class="toast note" popover="manual" hidden></div>
         <div id="error-toast" class="toast note error" popover="manual" hidden></div>
+        <div id="reply-toast" class="toast note message" popover="manual" hidden></div>
+        <div id="settings-toast" class="toast note message" popover="manual" hidden></div>
+        <div id="server-toast" class="toast note message" popover="manual" hidden></div>
+        <div id="writer-toast" class="toast note message" popover="manual" hidden></div>
         <div id="clear-toast" class="toast start clear" popover="manual" hidden></div>
       </section>
     </main>
