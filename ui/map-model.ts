@@ -637,18 +637,19 @@ export function ciDrawer(ci: Ci): Drawer {
 export type Scrub = Pick<HistoricalMap, "commit" | "short" | "label"> & { source: string };
 export type StripRow = HistoryEntry & { current: boolean; title: string };
 
-/** What a commit of the history strip offers of its PR's stored brief: a quiet "Brief" button, none when the PR has none. */
-export const briefOffer = (row: Pick<HistoryEntry, "brief" | "short">): { number: number; label: string; title: string } | null => {
-  if (row.brief === null) return null;
-  return { number: row.brief, label: "Brief", title: `Play the brief of #${row.brief}, which this commit merged` };
+/** A landed PR opens even when no brief was stored. */
+export const prOffer = (row: Pick<HistoryEntry, "pr" | "short">): { number: number; label: string; title: string } | null => {
+  if (row.pr === null) return null;
+  return { number: row.pr, label: "Open PR", title: `Open PR #${row.pr} at ${row.short}` };
 };
 
-export const stripOf = (entries: HistoryEntry[], viewing: string | null): StripRow[] =>
-  entries.map((entry) => ({
-    ...entry,
-    current: entry.commit === viewing,
-    title: `${entry.short}${entry.fogged ? " · you have not caught up on this" : ""}\nShow the map as of this commit`,
-  }));
+export const stripOf = (entries: HistoryEntry[], viewing: string | null, unread?: ReadonlySet<string>): StripRow[] =>
+  entries.map((entry) => {
+    const current = entry.commit === viewing;
+    const fogged = unread?.has(entry.commit) ?? entry.fogged;
+    const title = `${entry.short}${fogged ? " · you have not caught up on this" : ""}\n${current ? "Back to now" : "Show this commit on the map"}`;
+    return { ...entry, current, fogged, title };
+  });
 
 /** The quiet banner while a past commit is shown: what it says and the word of the way back. */
 export const scrubBanner = (scrub: Pick<Scrub, "short">): { text: string; back: string } => ({ text: `Viewing ${scrub.short}`, back: "Back to now" });

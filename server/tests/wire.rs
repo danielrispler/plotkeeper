@@ -913,7 +913,8 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
     use studio_understanding::part_catch_up::{Draft, FogEntry, StoredCatchUp, Summary};
     use studio_understanding::pr_brief_check::Stage;
     let fold = serde_json::json!({ "kind": "fold", "zone": "web" });
-    let entry = |fogged, brief| HistoryEntry {
+    let entry = |fogged, pr, brief| HistoryEntry {
+        pr,
         commit: COMMIT.into(),
         short: "0123456".into(),
         label: "#334 PR briefs".into(),
@@ -1070,8 +1071,8 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         catch_up: catch_up(None),
     };
     let mut samples: Vec<Sample> = vec![
-        ("HistoryEntry", json(entry(true, Some(334)))),
-        ("HistoryEntry", json(entry(false, None))),
+        ("HistoryEntry", json(entry(true, Some(334), Some(334)))),
+        ("HistoryEntry", json(entry(false, None, None))),
         ("HistoryPage", json(Page::default())),
         (
             "HistoryPage",
@@ -1080,7 +1081,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                     head: COMMIT.into(),
                     map_hash: "abc".into(),
                 }),
-                entries: vec![entry(true, None)],
+                entries: vec![entry(true, Some(334), None)],
                 cursor: Some(2000),
                 stop: Stop::Limit,
                 reached: Some(1800000000),

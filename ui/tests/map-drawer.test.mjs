@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { showBanner } from "../../dist/map-history.js";
 import { Field, fakeDocument } from "./dom.mjs";
 import { hintOf } from "../../dist/dom.js";
-import { briefOffer, brokenParts, brokenText, ciDrawer, ciLine, commitDrawer, proofDrawer, scrubBanner, sheetCi, stripOf } from "../../dist/map-model.js";
+import { prOffer, brokenParts, brokenText, ciDrawer, ciLine, commitDrawer, proofDrawer, scrubBanner, sheetCi, stripOf } from "../../dist/map-model.js";
 
 // CI as the server sends it; `at` is not read here.
 /** @param {import("../../dist/types.js").Ci["status"]} status */
@@ -73,9 +73,9 @@ test("the broken-law drill-down shows the log's tail and opens the run on GitHub
   assert.equal(ciDrawer(ci("unreadable", { run_url: null })).jumps.length, 0);
 });
 
-const entry = (commit, extra = {}) => ({ commit, short: commit.slice(0, 7), label: `change ${commit}`, fogged: false, brief: null, placement: /** @type {const} */ ("own"), ...extra });
+const entry = (commit, extra = {}) => ({ commit, short: commit.slice(0, 7), label: `change ${commit}`, fogged: false, pr: null, brief: null, placement: /** @type {const} */ ("own"), ...extra });
 
-test("the strip marks the commit being viewed and the ones Daniel has not caught up on, oldest first", () => {
+test("the strip marks the commit being viewed and the ones Daniel has not caught up on, newest first", () => {
   const rows = stripOf([entry("aaaaaaaa"), entry("bbbbbbbb", { fogged: true }), entry("cccccccc", { fogged: true })], "bbbbbbbb");
   assert.deepEqual(rows.map((row) => [row.commit, row.current, row.fogged]), [["aaaaaaaa", false, false], ["bbbbbbbb", true, true], ["cccccccc", false, true]]);
   assert.ok(stripOf([entry("aaaaaaaa")], null).every((row) => !row.current));
@@ -112,14 +112,15 @@ test("the banner offers the way back to now while a commit is scrubbed, also whe
   assert.equal(banner.textContent, "");
 });
 
-test("a commit whose PR has a stored brief offers it, and one whose PR has none offers nothing", () => {
-  assert.equal(briefOffer(entry("aaaaaaaa")), null);
-  const offer = briefOffer(entry("bbbbbbbb", { brief: 12 }));
-  assert.equal(offer.number, 12);
-  assert.equal(offer.label, "Brief");
-  assert.match(offer.title, /#12/);
-  const rows = stripOf([entry("aaaaaaaa"), entry("bbbbbbbb", { brief: 12 })], null);
-  assert.deepEqual(rows.map((r) => r.brief), [null, 12]);
+test("Open PR follows the landing whether or not a brief was stored", () => {
+  assert.equal(prOffer(entry("aaaaaaaa")), null);
+  for (const brief of [null, 12]) {
+    const offer = prOffer(entry("bbbbbbbb", { pr: 12, brief }));
+    assert.ok(offer);
+    assert.equal(offer.number, 12);
+    assert.equal(offer.label, "Open PR");
+    assert.match(offer.title, /#12/);
+  }
 });
 
 // #548: a jump's address comes from the server's data (a CI run, a commit). Only an `https:` one is linked, as the patch review's

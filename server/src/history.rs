@@ -36,6 +36,7 @@ pub struct Entry {
     pub short: String,
     pub label: String,
     pub fogged: bool,
+    pub pr: Option<u64>,
     pub placement: Placement,
     /// The PR whose stored brief this commit offers (`map_history` fills it).
     pub brief: Option<u64>,
@@ -483,6 +484,7 @@ pub fn part_history(
                 commit: change.commit.clone(),
                 label: change.label.clone(),
                 placement,
+                pr: change.number,
                 brief: newest,
             });
         }

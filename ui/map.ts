@@ -2171,8 +2171,7 @@ async function restoreMap() {
   }
 }
 
-/** The menu and the empty History fold share the same opt-in. */
-export async function trackMap(path: string) {
+async function trackMap(path: string) {
   try {
     await invoke("map_track", { project: path });
     if (path === project) await reloadMap();

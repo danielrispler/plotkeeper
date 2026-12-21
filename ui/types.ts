@@ -887,7 +887,7 @@ export type Proof = { file: string; line: number; test: string | null; first: nu
  * One commit of a part's history strip, newest first; `fogged` is a commit Daniel has not caught up on.
  * `brief`: the PR whose stored brief this commit offers (`pr_briefs.rs`), when it has one.
  */
-export type HistoryEntry = { placement: "own" | "today"; commit: string; short: string; label: string; fogged: boolean; brief: number | null };
+export type HistoryEntry = { placement: "own" | "today"; commit: string; short: string; label: string; fogged: boolean; pr: number | null; brief: number | null };
 export type HistoryPage = {
   history: HistoryVersion | null;
   entries: HistoryEntry[];

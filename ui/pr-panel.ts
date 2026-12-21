@@ -16,7 +16,7 @@
 import { code, failure, held, hint, invoke, keyed, listen, messageOf, patch, pressable, text } from "./dom.js";
 import { pathLink } from "./editor-link.js";
 import { explained, explanationsOn, explainToggle, onExplanations, PR_PANEL, pressToggle } from "./explanations.js";
-import { currentMap, nameIn, onDraw, reloadMap } from "./map.js";
+import { currentMap, nameIn, onDraw, reloadMap, shownProject } from "./map.js";
 import { openBriefOf, playStoredBrief, waitingCard } from "./map-brief.js";
 import { latestRequest, prTarget, RATIFY_ALONE, unconfirmedReasons } from "./map-brief-model.js";
 import { player, playingBrief } from "./map-brief-player.js";
@@ -392,7 +392,9 @@ let pending: { project: string; number: number; chapter: number | undefined; lan
  * a "Since you read" story), the panel staying open beside it. The one open the ways into a PR call.
  */
 export function openPrPanel(project: string, number: number, chapter?: number, landed?: string) {
-  if (currentMap()?.project !== project) {
+  // This week is available during First map. Reading a landed PR needs no live map to play on.
+  const here = landed && chapter === undefined ? shownProject() : currentMap()?.project;
+  if (here !== project) {
     pending = { project, number, chapter, landed };
     return;
   }
