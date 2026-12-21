@@ -7,6 +7,7 @@
 //! copies.
 
 use std::{
+    cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
     fs,
     path::Path,
@@ -39,6 +40,19 @@ pub struct Scan {
     /// Where each loose folder goes, and why (spec #1092, "Placement"): one per top-level folder of loose files and tests, the
     /// root's own files as `""`, then one per copy the scan asks about.
     pub placements: Vec<FolderPlacement>,
+    /// What the scan saw and did not recognise when it proposes no part, the most files first (#1403, "No part"); else empty.
+    pub unrecognised: Vec<Unrecognised>,
+}
+
+/// A folder of files the scan does not recognise as code.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Unrecognised {
+    /// The top-level folder with its trailing slash, `""` for the root's own files: a [`FolderPlacement`]'s.
+    pub folder: String,
+    /// The extension most of them have, with no dot.
+    pub extension: String,
+    /// How many files have it.
+    pub count: usize,
 }
 
 /// Where the placement rule puts a folder of loose files (`placements` in [`Scan`]).
@@ -164,6 +178,25 @@ const LANGUAGES: &[(&str, &str)] = &[
 fn language(file: &str) -> Option<&'static str> {
     let ext = file.rsplit_once('.')?.1;
     LANGUAGES.iter().find(|(e, _)| *e == ext).map(|(_, l)| *l)
+}
+
+/// Extensions, lowercased, of text, data, images and lockfiles: a folder of these alone is not code in an unknown language.
+const NOT_CODE: &[&str] = &[
+    "md", "mdx", "markdown", "rst", "adoc", "txt", "text", "json", "jsonc", "json5", "jsonl",
+    "yaml", "yml", "toml", "png", "jpg", "jpeg", "gif", "webp", "avif", "svg", "ico", "bmp",
+    "lock", "lockb", "sum",
+];
+
+/// The extension of a file that may be code in a language the scan does not know: none for a hidden file, a file with no
+/// extension, code the scan knows, and [`NOT_CODE`].
+fn unknown_extension(file: &str) -> Option<&str> {
+    if is_hidden(file) || language(file).is_some() {
+        return None;
+    }
+    let name = file.rsplit('/').next()?;
+    let (_, extension) = name.rsplit_once('.')?;
+    (!extension.is_empty() && !NOT_CODE.contains(&extension.to_lowercase().as_str()))
+        .then_some(extension)
 }
 
 fn is_hidden(file: &str) -> bool {
@@ -574,9 +607,8 @@ fn scan_files(root: &Path, files: &[String]) -> Scan {
     parts.sort();
     fold(&mut parts, &code);
 
-    for folder in unbuilt_unimported(root, files, &code, &candidates) {
-        candidates.insert(folder, false);
-    }
+    let unbuilt = unbuilt_unimported(root, files, &code, &candidates);
+    candidates.extend(unbuilt.into_iter().map(|folder| (folder, false)));
 
     // Every tracked file no part owns and no ignored folder holds, code or not, hidden or not: the check asks a home for each,
     // the map file apart, which it ignores with no entry for it.
@@ -599,8 +631,10 @@ fn scan_files(root: &Path, files: &[String]) -> Scan {
         .map(|(path, ticked)| IgnoreCandidate { path, ticked })
         .collect();
     let loose = [loose_files.as_slice(), &loose_tests].concat();
+    let placements = placements(&map, &loose, &ignore_candidates);
     Scan {
-        placements: placements(&map, &loose, &ignore_candidates),
+        unrecognised: unrecognised(&parts, &placements),
+        placements,
         map,
         ignore_candidates,
         loose_files,
@@ -717,6 +751,35 @@ pub fn placements(
         }
     }));
     rows
+}
+
+/// With no part in `parts` or placed, the folders of `placements` that hold files the scan does not recognise, each with its most
+/// common extension (the first of two as common) and its count, the most files first. A copy's row can take no part of its own,
+/// so it is left out.
+fn unrecognised(parts: &[String], placements: &[FolderPlacement]) -> Vec<Unrecognised> {
+    if !parts.is_empty() || placements.iter().any(|row| row.place == Place::New) {
+        return Vec::new();
+    }
+    let mut found: Vec<Unrecognised> = placements
+        .iter()
+        .filter(|row| !row.copy)
+        .filter_map(|row| {
+            let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+            for extension in row.files.iter().filter_map(|f| unknown_extension(f)) {
+                *counts.entry(extension).or_default() += 1;
+            }
+            let (extension, count) = counts
+                .into_iter()
+                .max_by_key(|(extension, n)| (*n, Reverse(*extension)))?;
+            Some(Unrecognised {
+                folder: row.folder.clone(),
+                extension: extension.to_string(),
+                count,
+            })
+        })
+        .collect();
+    found.sort_by_key(|each| Reverse(each.count));
+    found
 }
 
 /// The version 2 map for `parts`, each a folder, ignoring the `ignored` folders.

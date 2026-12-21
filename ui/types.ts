@@ -897,7 +897,9 @@ export type SavedProject = { path: string; gone: boolean; temporary: boolean };
 
 /**
  * The free scan of a git repository with no map (`server/src/map_scan.rs`, #753): the skeleton map with the computed edges as `import` links, as
- * text; each part's tracked file count; the languages a reader reads and those none reads yet; why drafting is unavailable, or null; the folders that
+ * text; each part's tracked file count; the languages a reader reads and those none reads yet; what the scan did not recognise when it proposes no
+ * part (`folder` as a placement's, its most common extension with no dot, and how many files have it), the most files first, else empty, as the
+ * scan found it whatever parts were made since; why drafting is unavailable, or null; the folders that
  * look like copies, each ticked while the skeleton ignores it; the code files and tests no part owns; the subfolders each part that can
  * split would split into (#761); the zones the edit removed, each with how many parts were left in it, one or none (#855); and where the
  * scan's placement rule puts each folder of loose files and tests, with why (#1092, "Placement").
@@ -910,6 +912,7 @@ export type MapScan = {
   files: Record<string, number>;
   read_languages: string[];
   unread_languages: string[];
+  unrecognised: { folder: string; extension: string; count: number }[];
   run_unavailable: string | null;
   ignore_candidates: { path: string; ticked: boolean }[];
   loose_files: string[];

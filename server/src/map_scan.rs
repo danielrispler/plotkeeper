@@ -25,6 +25,8 @@ pub struct MapScan {
     pub read_languages: Vec<String>,
     /// The languages of the code that no reader reads yet.
     pub unread_languages: Vec<String>,
+    /// What the scan did not recognise when it proposes no part, else empty: the scan's own, so parts made since leave it.
+    pub unrecognised: Vec<system_map::Unrecognised>,
     /// Why Draft the map cannot run, or none when it can.
     pub run_unavailable: Option<&'static str>,
     /// The folders that look like copies or vendored code, each ticked while the skeleton ignores it.
@@ -847,6 +849,7 @@ fn screen_of(root: &Path, mut map: Value, found: system_map::Scan, files: Vec<St
         files: sizes,
         read_languages: found.read_languages,
         unread_languages: found.unread_languages,
+        unrecognised: found.unrecognised,
         run_unavailable: None,
         ignore_candidates,
         loose_files,
@@ -1755,6 +1758,37 @@ mod tests {
                 .collect();
             assert!(zoned.is_empty(), "{name}: {zoned:?}");
         }
+    }
+
+    #[test]
+    fn a_scan_with_no_part_says_what_it_did_not_recognise_and_its_folders_can_become_parts() {
+        let (dir, _main) = repo();
+        for file in ["lib/a.xyz", "lib/deep/b.xyz", "lib/notes.md", "main.xyz"] {
+            write(dir.path(), file, "x\n");
+        }
+        git(dir.path(), &["add", "-A"]);
+        git(dir.path(), &["commit", "-q", "-m", "Code"]);
+        let mut scan = scan_of(dir.path()).unwrap();
+        let saw = serde_json::json!([
+            { "folder": "lib/", "extension": "xyz", "count": 2 },
+            { "folder": "", "extension": "xyz", "count": 1 },
+        ]);
+        assert_eq!(serde_json::to_value(&scan.unrecognised).unwrap(), saw);
+        assert_eq!(seen(&scan).0, []);
+        // As the page replays the rows set to Its own part, over the skeleton with nothing ignored.
+        for row in scan.placements.clone() {
+            let home = Edit::Home {
+                files: row.files,
+                part: None,
+            };
+            scan = edit_of(dir.path(), &scan.map, home).unwrap();
+            assert_eq!(serde_json::to_value(&scan.unrecognised).unwrap(), saw);
+        }
+        let paths: Vec<Vec<String>> = seen(&scan).0.into_iter().map(|part| part.2).collect();
+        assert_eq!(paths.len(), 2);
+        assert!(paths[0].contains(&"main.xyz".to_string()), "{paths:?}");
+        assert_eq!(paths[1], ["lib/"]);
+        assert_eq!(scan.loose_files, Vec::<String>::new());
     }
 
     #[test]

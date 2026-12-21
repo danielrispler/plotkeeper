@@ -838,3 +838,90 @@ fn each_loose_folder_is_placed_by_the_rule_with_its_reason() {
         assert_eq!(got, want, "{name}");
     }
 }
+
+/// A folder the scan did not recognise: its path, its most common extension and how many files have it.
+type Saw = (&'static str, &'static str, usize);
+
+#[test]
+fn a_scan_that_proposes_no_part_names_what_it_did_not_recognise() {
+    // (name, files, [(folder, extension, count)])
+    let cases: Vec<(&str, Vec<&str>, Vec<Saw>)> = vec![
+        (
+            "in lib/ and at the root, each by its most common extension, the most files first",
+            vec![
+                "README.md",
+                "main.xyz",
+                "lib/a.xyz",
+                "lib/deep/b.xyz",
+                "lib/c.abc",
+                "lib/notes.md",
+            ],
+            vec![("lib/", "xyz", 2), ("", "xyz", 1)],
+        ),
+        (
+            "a tie goes to the first extension, and to the first folder",
+            vec!["b/x.xyz", "b/x.abc", "a/x.xyz"],
+            vec![("a/", "xyz", 1), ("b/", "abc", 1)],
+        ),
+        (
+            "tests in the unknown language count",
+            vec!["test/a_test.xyz"],
+            vec![("test/", "xyz", 1)],
+        ),
+        (
+            "a repository with parts leaves it empty",
+            vec!["src/a/a.ts", "src/b/b.ts", "lib/a.xyz", "main.xyz"],
+            vec![],
+        ),
+        (
+            "so does one whose only part is placed, a folder of tests",
+            vec!["tests/a.ts", "lib/a.xyz"],
+            vec![],
+        ),
+        (
+            "text, data, images and lockfiles are not code, whatever their case, nor is a file with no extension",
+            vec![
+                "README.MD",
+                "Cargo.lock",
+                "LICENSE",
+                "docs/a.txt",
+                "docs/a.png",
+                "data/a.json",
+                "data/a.yaml",
+                "data/a.toml",
+                "v1.2/Makefile",
+            ],
+            vec![],
+        ),
+        (
+            "hidden files and copies are left out: no press makes a part of them",
+            vec![
+                ".tool/a.xyz",
+                "lib/.cache/a.xyz",
+                "lib/.b.xyz",
+                "vendor/a.xyz",
+                "deps/a.xyz",
+            ],
+            vec![],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, list, want) in cases {
+        let listed: Vec<(&str, &str)> = list.iter().map(|f| (*f, "x\n")).collect();
+        let (_dir, root) = tracked(&listed);
+        let scan = system_map::scan(Path::new(&root)).unwrap();
+        let got: Vec<(&str, &str, usize)> = scan
+            .unrecognised
+            .iter()
+            .map(|u| (u.folder.as_str(), u.extension.as_str(), u.count))
+            .collect();
+        if got != want {
+            wrong.push(format!("{name}: {got:?}, not {want:?}"));
+        }
+        assert!(
+            want.is_empty() || paths_of(&scan.map).is_empty(),
+            "{name}: a part"
+        );
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

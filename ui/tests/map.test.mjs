@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { actorSize, autoPlace, draftPrompt, draftProgress, draftTime, partStage, languagesLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, startWith, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSource, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, arrangement, crossings, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside, resizeInside } from "../../dist/map-model.js";
+import { actorSize, autoPlace, draftPrompt, draftProgress, draftTime, partStage, languagesLine, unrecognisedLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, startWith, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSource, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, arrangement, crossings, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside, resizeInside } from "../../dist/map-model.js";
 import { progressRun } from "../../dist/map-progress.js";
 import { cameraRig, firstCamera, fitCamera, revealPan, zoomAt, zoomBand } from "../../dist/map-camera.js";
 import { sessionBadges } from "../../dist/map-live.js";
@@ -537,6 +537,21 @@ test("the languages line names only unread languages that have imports", () => {
     [[], null],
   ];
   for (const [unread, line] of cases) assert.equal(languagesLine(unread), line, JSON.stringify(unread));
+});
+
+test("a scan with no part names the folders it did not recognise, two at most", () => {
+  const saw = (folder, extension, count) => ({ folder, extension, count });
+  const lib = saw("lib/", "xyz", 42);
+  /** @type {[ReturnType<typeof saw>[], string | null][]} (unrecognised, line) */
+  const cases = [
+    [[], null],
+    [[lib], "The scan found no code it recognises: `lib/` holds 42 `.xyz` files"],
+    [[lib, saw("", "abc", 1)], "The scan found no code it recognises: `lib/` holds 42 `.xyz` files and the root holds 1 `.abc` file"],
+    [[lib, saw("src/", "abc", 3), saw("web/", "abc", 1)], "The scan found no code it recognises: `lib/` holds 42 `.xyz` files, `src/` holds 3 `.abc` files and 1 more folder holds others"],
+    [[lib, saw("src/", "abc", 3), saw("web/", "abc", 1), saw("", "abc", 1)], "The scan found no code it recognises: `lib/` holds 42 `.xyz` files, `src/` holds 3 `.abc` files and 2 more folders hold others"],
+  ];
+  const wrong = cases.map(([seen, line]) => [unrecognisedLine(seen), line]).filter(([got, line]) => got !== line);
+  assert.deepEqual(wrong, []);
 });
 
 test("Build my map uses the last builds’ time with a one-minute default", () => {

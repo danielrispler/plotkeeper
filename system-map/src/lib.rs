@@ -36,8 +36,8 @@ pub use loosen::{loosenings, problems_against_map};
 pub use parts::{PURPOSE_CAP, convert, convert_value, part_text};
 use pattern::Pattern;
 pub use scan::{
-    FolderPlacement, IgnoreCandidate, Place, Scan, folder_title, id_words, is_code, is_test,
-    is_vendor_folder, placeholder_part, placements, scan,
+    FolderPlacement, IgnoreCandidate, Place, Scan, Unrecognised, folder_title, id_words, is_code,
+    is_test, is_vendor_folder, placeholder_part, placements, scan,
 };
 pub use touched::{PartPaths, Touched, held_reached, touched, touched_for_map};
 

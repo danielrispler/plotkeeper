@@ -4,7 +4,7 @@
 
 import { messageOf } from "./dom.js";
 import { isObject } from "./settings.js";
-import type { Ci, CommitFiles, DriftFlag, Fog, UnreadCommit, HistoricalMap, HistoryEntry, MapDiff, MapTag, MapState, MapWeek, Proof, MapDraft } from "./types.js";
+import type { Ci, CommitFiles, DriftFlag, Fog, UnreadCommit, HistoricalMap, HistoryEntry, MapDiff, MapTag, MapState, MapWeek, Proof, MapDraft, MapScan } from "./types.js";
 
 export type Tier = "core" | "interface" | "black-box";
 export type Point = { x: number; y: number };
@@ -353,6 +353,15 @@ const noImports = new Set(["HTML", "CSS", "SQL", "Shell", "Protobuf"]);
 export function languagesLine(unread: string[]): string | null {
   const named = unread.filter((language) => !noImports.has(language));
   return named.length ? `${listed(named)}: parts only, no links yet.` : null;
+}
+
+/** What the scan saw in place of code, its folders and extensions in backticks: the first two folders, and how many more; null with none. */
+export function unrecognisedLine(seen: MapScan["unrecognised"]): string | null {
+  if (!seen.length) return null;
+  const named = seen.slice(0, 2).map(({ folder, extension, count }) => `${folder ? `\`${folder}\`` : "the root"} holds ${count} \`.${extension}\` ${count === 1 ? "file" : "files"}`);
+  const more = seen.length - named.length;
+  if (more) named.push(more === 1 ? "1 more folder holds others" : `${more} more folders hold others`);
+  return `The scan found no code it recognises: ${listed(named)}`;
 }
 
 /** First map's median wall time, or a minute before this machine has a build. */

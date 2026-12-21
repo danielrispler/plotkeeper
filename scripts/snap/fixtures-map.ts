@@ -1598,6 +1598,99 @@ export const mapScanReloadChanged = (): Fixture => ({
 });
 
 /**
+ * A scan with no part (#1403, "No part"): the bar names what it did not recognise and Build my map waits. One press sets those folders'
+ * placement rows to Its own part and replays, no ignore before them (the stub refuses a file already left off, as the server does); with the
+ * parts taken back Build my map waits again, and the parts made are still there after a reload.
+ */
+export const mapScanNoPart = (): Fixture => ({
+  ...mapBaseOf("", {
+    map_state: mapState({ status: "none", source: null, from: null }),
+    map_scan: mapScanOf({
+      map: JSON.stringify({ version: 2, extractors: [], parts: [], actors: [], links: [], ignored: [], laws: [] }),
+      files: {}, read_languages: [], unread_languages: [], ignore_candidates: [], loose_tests: [], splits: {},
+      loose_files: ["README.md", "main.abc", "docs/guide.md", "lib/a.xyz", "lib/b.xyz"],
+      unrecognised: [{ folder: "lib/", extension: "xyz", count: 2 }, { folder: "", extension: "abc", count: 1 }],
+      placements: [
+        { folder: "", files: ["README.md", "main.abc"], place: "off", reason: "Config files at the root", holds_parts: false, copy: false },
+        { folder: "docs/", files: ["docs/guide.md"], place: "off", reason: "No code", holds_parts: false, copy: false },
+        { folder: "lib/", files: ["lib/a.xyz", "lib/b.xyz"], place: "off", reason: "No code", holds_parts: false, copy: false },
+      ],
+    }),
+  }),
+  budget: 10000,
+  snapSetup: `
+    const read = window.fetch;
+    const saved = JSON.parse(sessionStorage.choices ?? "null");
+    if (saved) fixture.map_scan.choices = saved;
+    window.__edits = [];
+    window.fetch = async (url, init) => {
+      if (url === "/api/map_scan_save") sessionStorage.choices = JSON.stringify(JSON.parse(init.body).choices);
+      if (url !== "/api/map_scan_edit") return read(url, init);
+      const { map, edit } = JSON.parse(init.body);
+      const doc = JSON.parse(map);
+      window.__edits.push(edit);
+      if (edit.kind === "home") {
+        const off = edit.files.find((file) => doc.ignored.some((path) => file.startsWith(path)));
+        if (off) return { ok: false, json: async () => off + " is not a loose file" };
+        const id = edit.files[0].includes("/") ? edit.files[0].split("/")[0] : "root";
+        doc.parts.push({ id, name: id[0].toUpperCase() + id.slice(1), caption: "Not yet described", purpose: "Not yet described.", holds: [], tier: "core", paths: id === "root" ? edit.files : [id + "/"] });
+      } else doc.ignored.push(...(edit.kind === "off-files" ? edit.files : [edit.folder]));
+      const files = Object.fromEntries(doc.parts.map((part) => [part.id, 2]));
+      return { ok: true, json: async () => ({ ...fixture.map_scan, map: JSON.stringify(doc), files }) };
+    };`,
+  snapScript: `
+    const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+    const screen = document.querySelector("#map .map-scan");
+    if (!screen) return log("snap:fail no scan screen");
+    const button = (words) => [...screen.querySelectorAll(".map-scan-card button")].find((b) => b.textContent === words && b.checkVisibility());
+    const press = () => button("Make parts from these folders");
+    const seen = () => ({
+      lead: screen.querySelector("[data-key='scan lead']").textContent,
+      plates: [...screen.querySelectorAll(".plate")].map((plate) => plate.dataset.id),
+      press: !!press(),
+      muted: button("Build my map").getAttribute("aria-disabled") === "true",
+      why: screen.querySelector(".map-scan-draft .map-scan-why")?.textContent ?? null,
+    });
+    const check = (when, want) => {
+      if (JSON.stringify(seen()) !== JSON.stringify(want)) log("snap:fail " + when + ": " + JSON.stringify(seen()));
+    };
+    const none = { lead: "The scan found no code it recognises: lib/ holds 2 .xyz files and the root holds 1 .abc file", plates: [], press: true, muted: true, why: "No parts yet" };
+    const made = { lead: "2 parts found", plates: ["root", "lib"], press: false, muted: false, why: null };
+    const pick = (folder) => screen.querySelector("[data-key='scan placed " + folder + "'] select");
+    const set = async (folder, choice) => {
+      pick(folder).value = choice;
+      pick(folder).dispatchEvent(new Event("change"));
+      await wait(100);
+    };
+    if (sessionStorage.reloaded) {
+      check("after a reload", made);
+      if (["", "docs/", "lib/"].map((folder) => pick(folder).value).join() !== "new,off,new") log("snap:fail the placed rows after a reload");
+      return log("parts kept");
+    }
+    check("before the press", none);
+    const words = [...screen.querySelectorAll("[data-key='scan lead'] code")].map((code) => code.textContent);
+    if (words.join() !== "lib/,.xyz,.abc" || screen.querySelector("[data-key='scan lead'] code:not([translate=no])")) log("snap:fail the folders and extensions are not in code: " + words);
+    window.__edits.length = 0;
+    press()?.click();
+    await wait(200);
+    check("after the press", made);
+    const sent = window.__edits.map((edit) => [edit.kind, edit.folder ?? edit.files.length].join(" "));
+    if (sent.join() !== "home 2,ignore-folder docs/,home 2") log("snap:fail the press replayed " + JSON.stringify(sent));
+    if (!document.activeElement?.closest(".plate")) log("snap:fail focus left the page's new plates for " + document.activeElement?.outerHTML.slice(0, 80));
+    await set("", "off");
+    check("with one part taken back", { ...made, lead: "1 part found", plates: ["lib"] });
+    await set("lib/", "off");
+    check("with both taken back", none);
+    press()?.click();
+    await wait(200);
+    check("after a second press", made);
+    if (sessionStorage.choices !== JSON.stringify({ placed: { "": "new", "lib/": "new" }, own: [] })) log("snap:fail the choices saved: " + sessionStorage.choices);
+    sessionStorage.reloaded = "yes";
+    location.reload();`,
+  snapDone: "parts kept",
+});
+
+/**
  * Merge into… on a scan's plate (#753, story 9; ticket #761): App's press opens its actions beside it, with the other parts to merge into and
  * Split by subfolders muted, as its folder has none. Merging it into Lib sends the held skeleton and the edit; the answer redraws the plates
  * and lines (Cli's line to Lib alone) while the card stays, the same node, and focus lands on Lib's plate.
@@ -1704,6 +1797,8 @@ export const mapScanPlaced = (): Fixture =>
     if (!drawer) return log("snap:fail Review opens no drawer");
     const section = drawer.querySelector(".map-scan-sec[data-key='scan placed']");
     if (section?.querySelector(".map-scan-h")?.textContent !== "Placed for you") return log("snap:fail the drawer has no Placed for you list");
+    const off = [...section.querySelectorAll(":scope > .map-scan-sub")].filter((each) => each.textContent === "Off the map: no part, and its changes don't show.");
+    if (off.length !== 1) log("snap:fail the list says what Off the map means " + off.length + " times");
     const rows = () => [...section.querySelectorAll(".map-scan-row")].map((row) => [row.querySelector(".map-scan-name").textContent, row.querySelector(".map-scan-count").textContent, row.querySelector(".map-scan-placed-why").textContent, row.querySelector("select").value]);
     const placed = [["src", "2 files", "Code beside src's parts, so its own part", "new"], ["tests", "1 file", "Code no part holds, so its own part", "new"], ["reference-copy", "copy", "Looks like a copy", "off"]];
     if (JSON.stringify(rows()) !== JSON.stringify(placed)) log("snap:fail the placed rows: " + JSON.stringify(rows()));
@@ -1738,17 +1833,21 @@ const runsRefused = "Background runs need Claude Code's OS sandbox, which native
 /** Either reason mutes Draft the map and puts the copy-prompt first. */
 export const mapScanNoClaude = () => scanUnavailable("Needs the claude CLI, which is not on your PATH.");
 export const mapScanRunsRefused = () => scanUnavailable(runsRefused);
-const scanUnavailable = (reason: string): Fixture =>
+/** With no part, Build my map gives that reason first, then why it could not run anyway. */
+export const mapScanNoPartNoClaude = () => scanUnavailable("Needs the claude CLI, which is not on your PATH.", "No parts yet. Needs the claude CLI, which is not on your PATH.", {
+  map: JSON.stringify({ version: 2, parts: [], actors: [], links: [], ignored: [], laws: [] }), files: {}, splits: {},
+});
+const scanUnavailable = (reason: string, shown = reason, scan: Partial<MapScan> = {}): Fixture =>
   mapOpened(`
     const screen = document.querySelector("#map .map-scan");
     if (!screen) return log("snap:fail no scan screen");
     const draft = [...screen.querySelectorAll("button")].find((b) => b.textContent === "Build my map");
     if (draft?.getAttribute("aria-disabled") !== "true") return log("snap:fail Build my map is missing or not muted");
     const why = screen.querySelector(".map-scan-why")?.textContent ?? "";
-    if (why !== ${JSON.stringify(reason)}) log("snap:fail the muted button gives no reason: " + JSON.stringify(why));
+    if (why !== ${JSON.stringify(shown)}) log("snap:fail the muted button gives no reason: " + JSON.stringify(why));
     const own = screen.querySelector(".map-scan-own");
     if (own?.textContent !== "Use your own agent" || !(draft.compareDocumentPosition(own) & Node.DOCUMENT_POSITION_PRECEDING)) log("snap:fail the copy-prompt's opener does not lead");
-    log("copy-prompt leads");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ run_unavailable: reason, placements: [] }) });
+    log("copy-prompt leads");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ run_unavailable: reason, placements: [], ...scan }) });
 /**
  * The layout follows the payload while the Map view stays open (#760): a repository with no map shows a quiet line while its scan runs, then the
  * scan screen; once a map appears (the user's agent wrote it into the checkout), the window's focus draws the map, and the scan is gone.
