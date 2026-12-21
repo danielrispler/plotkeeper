@@ -1,103 +1,84 @@
-// Errors in the notice line (danielrispler/plotkeeper#191): one line per distinct message, a dismiss, and the settings errors beside them. Run: `npm test`.
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { Live, fakeDocument } from "./dom.mjs";
 
-const line = { textContent: "", hidden: true };
-const connection = { textContent: "" };
+const elements = new Map();
+const get = (id) => {
+  if (!elements.has(id)) elements.set(id, Object.assign(new Live("div"), { id, hidden: true }));
+  return elements.get(id);
+};
+const connection = get("connection");
 let present = true;
-// The stand-in page: the notice line alone, and a log that keeps its lines.
-globalThis.document = /** @type {any} */ ({ getElementById: (id) => (id === "connection" ? connection : present ? line : null) });
+globalThis.document = fakeDocument({
+  getElementById: (id) => present ? get(id) : null,
+}, Live);
 const logged = [];
 globalThis.window = /** @type {any} */ ({ __TAURI__: { log: { warn: async (m) => logged.push(["warn", m]), error: async (m) => logged.push(["error", m]) } } });
-const { notRecording, showError, dismissNotice, dropUnreachable, setSettingsErrors, showNotice } = await import("../../dist/notice.js");
+const { notRecording, showError, dropUnreachable, setSettingsErrors, showNotice, showServerError } = await import("../../dist/notice.js");
 const { failure, logLine } = await import("../../dist/dom.js");
-// What the page does with a `server-error` event (`main.ts`), after extracting its message.
-const serverError = showError;
-const lines = () => line.textContent.split("\n").filter(Boolean);
+const reply = get("reply-toast");
+const words = (toast) => toast.querySelector("p")?.textContent ?? "";
+const dismiss = (toast) => toast.querySelector('[aria-label="Dismiss"]')?.click();
 
 beforeEach(() => {
-  dismissNotice();
-  line.textContent = "";
-  line.hidden = true;
+  dismiss(reply);
+  setSettingsErrors([]);
   connection.textContent = "";
 });
 
-test("a server error shows in the notice line", () => {
-  assert.equal(line.hidden, true);
-  serverError("cards did not save");
-  assert.deepEqual(lines(), ["cards did not save"]);
-  assert.equal(line.hidden, false);
+test("server errors show one summary and keep the original text under Details", () => {
+  const toast = get("server-toast");
+  for (const [save, summary] of /** @type {const} */ ([
+    [true, "plotkeeper could not save some data. Check disk space and folder permissions."],
+    [false, "Something went wrong in plotkeeper."],
+  ])) {
+    const error = { message: "store: <unavailable>\nhint: try again", save };
+    showServerError(error);
+    assert.equal(toast.popoverOpen, true);
+    assert.equal(words(toast), summary);
+    const details = toast.querySelector("details");
+    assert.equal(details?.querySelector("summary")?.textContent, "Details");
+    assert.equal(details?.querySelector("pre")?.textContent, error.message);
+    assert.equal(details?.hasAttribute("open"), false);
+    details?.setAttribute("open", "");
+    showServerError(error);
+    assert.deepEqual(toast.querySelectorAll("details"), [details]);
+    assert.equal(details?.hasAttribute("open"), true);
+    dismiss(toast);
+    assert.equal(toast.popoverOpen, false);
+  }
 });
 
 test("an error-level failure from the UI helper shows, and a warn-level one does not", () => {
   failure("sounds")(new Error("no sound"));
-  assert.equal(line.hidden, true);
+  assert.equal(reply.popoverOpen, false);
   failure("delete_session", "error")(new Error("gone"));
-  assert.deepEqual(lines(), ["delete_session: gone"]);
-});
-
-test("the same message from the server shows once, beside the UI's own error", () => {
-  serverError("cards did not save");
-  serverError("cards did not save");
+  assert.equal(reply.popoverOpen, true);
+  assert.equal(words(reply), "delete_session: gone");
   logLine("error", "delete_session: gone");
-  assert.deepEqual(lines(), ["cards did not save", "delete_session: gone"]);
-});
-
-test("a message of several lines, as git's stderr is, shows as one line, once, and a dismiss removes it", () => {
-  serverError("branch kept:\nhint: it is not merged\n");
-  serverError("branch kept:\nhint: it is not merged\n");
-  assert.deepEqual(lines(), ["branch kept: hint: it is not merged"]);
-  dismissNotice();
-  assert.deepEqual(lines(), []);
-  assert.equal(line.hidden, true);
-});
-
-test("dismissing hides the line and clears its errors, and a later error shows it again", () => {
-  serverError("cards did not save");
-  dismissNotice();
-  assert.equal(line.hidden, true);
-  assert.deepEqual(lines(), []);
-  serverError("cards did not save");
-  assert.equal(line.hidden, false);
-  assert.deepEqual(lines(), ["cards did not save"]);
-});
-
-test("settings errors share the line with errors, and clearing them keeps the errors", () => {
-  line.textContent = "Review PR opened.";
-  line.hidden = false;
-  setSettingsErrors(["settings.json: bad"]);
-  serverError("cards did not save");
-  assert.deepEqual(lines(), ["Review PR opened.", "settings.json: bad", "cards did not save"]);
-  setSettingsErrors([]);
-  assert.deepEqual(lines(), ["Review PR opened.", "cards did not save"]);
-  assert.equal(line.hidden, false);
-});
-
-test("clearing the settings errors hides a line that holds nothing else", () => {
-  setSettingsErrors(["keymap.json: bad"]);
-  assert.equal(line.hidden, false);
-  setSettingsErrors([]);
-  assert.equal(line.hidden, true);
-});
-
-test("dismissing removes the errors and keeps the plain and writer notices beside them", () => {
   showNotice("Review PR opened.");
-  line.textContent += "\nSummaries are off: no writer";
-  serverError("cards did not save");
-  dismissNotice();
-  assert.deepEqual(lines(), ["Review PR opened.", "Summaries are off: no writer"]);
-  assert.equal(line.hidden, false);
+  assert.equal(words(reply), "delete_session: gone\nReview PR opened.");
+  dismiss(reply);
+  assert.equal(reply.popoverOpen, false);
+  logLine("error", "delete_session: gone");
+  assert.equal(reply.popoverOpen, true);
+  assert.equal(words(reply), "delete_session: gone");
 });
 
-test("a plain notice keeps the errors and settings lines shown beside it", () => {
-  setSettingsErrors(["settings.json: bad"]);
-  serverError("cards did not save");
+test("settings and keymap errors show on the main page in their original words", () => {
+  const toast = get("settings-toast");
   showNotice("Review PR opened.");
-  assert.deepEqual(lines(), ["settings.json: bad", "cards did not save", "Review PR opened."]);
-  assert.equal(line.hidden, false);
+  for (const messages of [["settings.json: bad"], ["keymap.json: bad"], ["settings.json: bad", "keymap.json: bad"]]) {
+    setSettingsErrors(messages);
+    assert.equal(toast.popoverOpen, true);
+    assert.equal(words(toast), messages.join("\n"));
+  }
+  setSettingsErrors([]);
+  assert.equal(toast.popoverOpen, false);
+  assert.equal(words(reply), "Review PR opened.");
 });
 
-test("an error with no notice element in the page is still sent to the log, and nothing throws", () => {
+test("an error with no toast in the page is still sent to the log, and nothing throws", () => {
   present = false;
   try {
     logged.length = 0;
@@ -112,37 +93,31 @@ test("an unreachable error draws nothing while the connection line shows, and dr
   const unreachable = "select: plotkeeper is not reachable";
   connection.textContent = "Lost connection to plotkeeper — retrying";
   failure("select", "error")(new Error("plotkeeper is not reachable"));
-  assert.deepEqual(lines(), []);
-  assert.equal(line.hidden, true);
-  assert.deepEqual(logged.at(-1), ["error", "select: plotkeeper is not reachable"]);
+  assert.equal(reply.popoverOpen, false);
+  assert.deepEqual(logged.at(-1), ["error", unreachable]);
   failure("rename", "error")(new Error("not a session id"));
-  assert.deepEqual(lines(), ["rename: not a session id"]);
-  dismissNotice();
+  assert.equal(words(reply), "rename: not a session id");
+  dismiss(reply);
   connection.textContent = "";
   failure("select", "error")(new Error("plotkeeper is not reachable"));
-  assert.deepEqual(lines(), [unreachable]);
+  assert.equal(words(reply), unreachable);
   connection.textContent = "plotkeeper restarted — this tab is out of date";
-  dismissNotice();
-  serverError(unreachable);
-  assert.deepEqual(lines(), []);
+  dismiss(reply);
+  showError(unreachable);
+  assert.equal(reply.popoverOpen, false);
 });
 
-// An unreachable error drawn before the connection line showed is stale once the connection changes (#1046): the line says it, or
-// plotkeeper is back. The page drops it whenever the stream's state changes (`main.ts`); the other lines stay.
 test("a drawn unreachable error goes when the connection changes, and the other lines stay", () => {
   showNotice("Review PR opened.");
-  serverError("rename: not a session id");
-  serverError("select: plotkeeper is not reachable");
+  showError("rename: not a session id");
+  showError("select: plotkeeper is not reachable");
   dropUnreachable();
-  assert.deepEqual(lines(), ["Review PR opened.", "rename: not a session id"]);
-  assert.equal(line.hidden, false);
-  dismissNotice();
-  assert.deepEqual(lines(), ["Review PR opened."], "a dismiss still removes the error that stayed");
-  line.textContent = "";
-  serverError("select: plotkeeper is not reachable");
+  assert.equal(words(reply), "Review PR opened.\nrename: not a session id");
+  assert.equal(reply.popoverOpen, true);
+  dismiss(reply);
+  showError("select: plotkeeper is not reachable");
   dropUnreachable();
-  assert.deepEqual(lines(), []);
-  assert.equal(line.hidden, true, "a line left empty hides");
+  assert.equal(reply.popoverOpen, false);
 });
 
 test("the recording status shows a Windows refusal for either wiring answer", () => {

@@ -1,18 +1,35 @@
-// The notice that no card writer can run (danielrispler/plotkeeper#51): one line of the notice line, beside the others.
+import { hint, pressable, text } from "./dom.js";
+import { messageToast } from "./toast-stack.js";
 
-const WRITER = /^Summaries are off: /;
+const GATE = "Summaries are off: pick a writer in Settings and press Test.";
 
-// The notice line's text with the writer's line set to `notice`, or removed when it is null.
-export function withWriterNotice(text: string, notice: string | null): string {
-  const others = text.split("\n").filter((line) => line && !WRITER.test(line));
-  return (notice === null ? others : [...others, notice]).join("\n");
-}
-
-// The writer's line while summaries wait for a Test (spec #320); it starts as a failure notice does, so a later one replaces it.
-export const GATE = "Summaries are off: pick a writer in Settings, under the gear at the top of the page, and press Test.";
-
-// The notice line's text with the gate shown, or, when `gated` is false, without it: a writer's failure notice stays.
-export function withGateNotice(text: string, gated: boolean): string {
-  if (gated) return withWriterNotice(text, GATE);
-  return text.split("\n").filter((line) => line && line !== GATE).join("\n");
+/** A writer failure can explain the same condition more specifically than the gate. */
+export function writerNotices(openSettings: () => void) {
+  let gated = false;
+  let failure: string | null = null;
+  let shown = "";
+  const draw = () => {
+    const words = failure ?? (gated ? GATE : "");
+    if (words === shown) return;
+    shown = words;
+    messageToast("writer-toast", words, {
+      content: (body) => {
+        if (body.querySelector("button")) return;
+        const settings = pressable(text("button", "Settings", "btn small"), null);
+        hint(settings, "Choose or test the writer for summaries");
+        settings.addEventListener("click", openSettings);
+        body.append(settings);
+      },
+    });
+  };
+  return {
+    gate: (off: boolean) => {
+      gated = off;
+      draw();
+    },
+    report: (notice: string | null) => {
+      failure = notice;
+      draw();
+    },
+  };
 }
