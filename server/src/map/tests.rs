@@ -268,6 +268,7 @@ fn see_the_code_of_a_step_keeps_its_parts_files_before_the_cap_of_80() {
     let head = git(&o.main, &["rev-parse", "HEAD"]);
     let diff = |parts: Option<&[&str]>| {
         let found = pr_diff(PrDiffArgs {
+            landed: None,
             project: o.main.display().to_string(),
             number: 7,
             head: head.clone(),
@@ -286,6 +287,7 @@ fn see_the_code_of_a_step_keeps_its_parts_files_before_the_cap_of_80() {
     assert_eq!(diff(None).len(), 80);
     // An Also touched group's files (#492), by path, before the cap too; a path the PR did not change is not shown.
     let found = pr_diff(PrDiffArgs {
+        landed: None,
         project: o.main.display().to_string(),
         number: 7,
         head: head.clone(),
@@ -329,6 +331,7 @@ fn see_the_code_of_a_step_places_files_by_the_map_at_the_prs_head() {
     let head = git(&o.main, &["rev-parse", "HEAD"]);
     let diff = |part: &str| {
         pr_diff(PrDiffArgs {
+            landed: None,
             project: o.main.display().to_string(),
             number: 7,
             head: head.clone(),
@@ -362,6 +365,7 @@ fn see_the_code_of_a_step_places_files_by_the_default_branchs_map_when_the_head_
     commit_file(&o.main, "a/one.rs", "x\n");
     let head = git(&o.main, &["rev-parse", "HEAD"]);
     let found = pr_diff(PrDiffArgs {
+        landed: None,
         project: o.main.display().to_string(),
         number: 7,
         head,
@@ -392,6 +396,7 @@ fn see_the_code_of_a_since_story_runs_from_the_head_it_was_read_at() {
     let head = git(&o.main, &["rev-parse", "HEAD"]);
     let diff = |base: Option<&str>| {
         pr_diff(PrDiffArgs {
+            landed: None,
             project: o.main.display().to_string(),
             number: 7,
             head: head.clone(),

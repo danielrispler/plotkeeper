@@ -1077,6 +1077,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         (
             "PrDiffArgs",
             json(studio_server::map::PrDiffArgs {
+                landed: None,
                 project: "/repo".into(),
                 number: 334,
                 head: COMMIT.into(),
@@ -1089,6 +1090,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         (
             "PrDiffArgs",
             json(studio_server::map::PrDiffArgs {
+                landed: None,
                 project: "/repo".into(),
                 number: 334,
                 head: COMMIT.into(),
@@ -1101,6 +1103,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         (
             "PrDiffArgs",
             json(studio_server::map::PrDiffArgs {
+                landed: Some(COMMIT.into()),
                 project: "/repo".into(),
                 number: 334,
                 head: COMMIT.into(),
@@ -1113,6 +1116,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         (
             "PrDiffArgs",
             json(studio_server::map::PrDiffArgs {
+                landed: None,
                 project: "/repo".into(),
                 number: 334,
                 head: COMMIT.into(),
@@ -2140,6 +2144,7 @@ fn command_arguments() -> Vec<(String, Vec<String>)> {
         .find("match name {")
         .expect("api::call matches on the name")..];
     let whole: Vec<String> = match json(studio_server::map::PrDiffArgs {
+        landed: Some(String::new()),
         project: String::new(),
         number: 0,
         head: String::new(),

@@ -698,7 +698,12 @@ pub(crate) struct Landed {
 }
 
 /// The first-parent commits of `reference`, newest first.
-pub(crate) fn first_parents(repo: &Path, reference: &str, max: usize) -> Vec<Landed> {
+pub(crate) fn first_parents(
+    repo: &Path,
+    reference: &str,
+    max: usize,
+    number: fn(&str) -> Option<u64>,
+) -> Vec<Landed> {
     let max_count = format!("--max-count={max}");
     let Ok(log) = git(
         repo,
@@ -718,7 +723,7 @@ pub(crate) fn first_parents(repo: &Path, reference: &str, max: usize) -> Vec<Lan
             Some(Landed {
                 commit: parts.next()?.into(),
                 at: parts.next()?.parse().ok()?,
-                pr: pr_of(parts.next()?),
+                pr: number(parts.next()?),
             })
         })
         .collect()
@@ -911,7 +916,7 @@ fn changes_of_in(
     found
 }
 
-/// What the brief of PR `number` offers from the map: when the PR has landed, its squash commit's changes and when it landed;
+/// What the brief of PR `number` offers from the map: when the PR has landed, its landed commit's changes and when it landed;
 /// while it is open, the change from where its head left the default branch to its head, landing never.
 pub(crate) fn pr_changes(
     cache: &ChangesCache,
@@ -941,7 +946,7 @@ fn pr_changes_in(
             .unwrap_or_default();
         return (items, None);
     }
-    let log = first_parents(repo, &reference, walk);
+    let log = first_parents(repo, &reference, walk, crate::stop_rules::merge_number);
     let cut_short = log.len() >= walk;
     match log.into_iter().find(|l| l.pr == Some(number)) {
         Some(l) => {
@@ -976,7 +981,8 @@ pub(crate) fn pending(cache: &ChangesCache, repo: &Path, project: &Project) -> V
         }
     }
     if let Some((reference, _)) = default_ref(repo) {
-        for landed in first_parents(repo, &reference, WALK) {
+        // Keep the sheet's squash-only rule. Reading an old merge must not create pending items.
+        for landed in first_parents(repo, &reference, WALK, pr_of) {
             // Commit times do not only grow along the first-parent line (a rebase or a backdated commit), so an old one is passed
             // over, not the end of the walk.
             if landed.at <= project.since {
@@ -1107,7 +1113,12 @@ pub fn ratify_site(
 }
 
 /// The items the brief of PR `number` offers for accept or overturn, with where each stands.
-pub fn pr_ratify(app: &crate::App, project: String, number: u64) -> Result<Vec<Row>, String> {
+pub fn pr_ratify(
+    app: &crate::App,
+    project: String,
+    number: u64,
+    landed: Option<String>,
+) -> Result<Vec<Row>, String> {
     let prs = &app.prs;
     let repo = Path::new(&project);
     let mine = start(&file()?, &project, now())?;
@@ -1116,8 +1127,43 @@ pub fn pr_ratify(app: &crate::App, project: String, number: u64) -> Result<Vec<R
         .into_iter()
         .find(|r| r.number == number)
         .map(|r| r.head);
-    let (map, landed) = pr_changes(&app.changes, repo, number, open.as_deref());
     let stored = crate::pr_briefs::store_of(&project).and_then(|store| store.latest(number));
+    pr_rows(
+        &app.changes,
+        repo,
+        mine,
+        number,
+        open.as_deref(),
+        landed.as_deref(),
+        stored,
+    )
+}
+
+pub(crate) fn pr_rows(
+    cache: &ChangesCache,
+    repo: &Path,
+    mut mine: Project,
+    number: u64,
+    open: Option<&str>,
+    commit: Option<&str>,
+    mut stored: Option<studio_understanding::pr_brief::StoredBrief>,
+) -> Result<Vec<Row>, String> {
+    let (map, landed) = if let Some(commit) = commit {
+        let (_, at) = crate::history::landed(repo, number, commit)?;
+        // Decisions, like briefs, were stored by number. An older PR must
+        // neither inherit a decision nor resurrect its row from the record.
+        if (stored.is_some() || mine.records.iter().any(|r| r.pr == number))
+            && (open.is_some() || !crate::history::newest(repo, number, commit))
+        {
+            stored = None;
+            mine.records.clear();
+        }
+        let items = changes_of(cache, repo, commit);
+        cache.save();
+        (items, Some(at))
+    } else {
+        pr_changes(cache, repo, number, open)
+    };
     let decisions: Vec<(String, String)> = stored
         .iter()
         .flat_map(|stored| &stored.brief.decisions)
@@ -1125,12 +1171,7 @@ pub fn pr_ratify(app: &crate::App, project: String, number: u64) -> Result<Vec<R
         .collect();
     let mut found = rows(&mine, number, &map, &decisions, landed);
     if let Some(stored) = &stored {
-        with_evidence(
-            &mut found,
-            open.as_deref(),
-            &stored.head,
-            &stored.link_evidence,
-        );
+        with_evidence(&mut found, open, &stored.head, &stored.link_evidence);
     }
     Ok(found)
 }
@@ -1140,6 +1181,7 @@ pub fn pr_map_diff(
     app: &crate::App,
     project: String,
     number: u64,
+    landed: Option<String>,
 ) -> Result<Option<crate::map_diff::MapDiff>, String> {
     let open = app
         .prs
@@ -1151,6 +1193,7 @@ pub fn pr_map_diff(
         Path::new(&project),
         number,
         open.as_deref(),
+        landed.as_deref(),
     ))
 }
 

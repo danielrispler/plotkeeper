@@ -18,8 +18,8 @@ import { pathLink } from "./editor-link.js";
 import { explained, explanationsOn, explainToggle, onExplanations, PR_PANEL, pressToggle } from "./explanations.js";
 import { currentMap, nameIn, onDraw, reloadMap } from "./map.js";
 import { openBriefOf, playStoredBrief, waitingCard } from "./map-brief.js";
-import { latestRequest, RATIFY_ALONE, unconfirmedReasons } from "./map-brief-model.js";
-import { player } from "./map-brief-player.js";
+import { latestRequest, prTarget, RATIFY_ALONE, unconfirmedReasons } from "./map-brief-model.js";
+import { player, playingBrief } from "./map-brief-player.js";
 import { openDrawer } from "./map-drawer.js";
 import { commitDrawer } from "./map-model.js";
 import { panelShown, showPanel } from "./panel.js";
@@ -32,20 +32,22 @@ type Got = { panel: PrPanel; brief: BriefView | null; rows: RatifyRow[]; review:
 // link said, and its `?`, kept across draws so a press keeps the focus. `asking`: the write it asked for, from the ask until the map's
 // state read after its answer, which shows that write or how it ended. `played`: the brief played this PR at the map's last draw.
 type Shown = {
-  box: HTMLElement; project: string; number: number; got: Got | null; problem: string | null; said: string; toggle: HTMLElement; asking: boolean; played: boolean;
+  box: HTMLElement; landed: string | undefined; project: string; number: number; got: Got | null; problem: string | null; said: string; toggle: HTMLElement; asking: boolean; played: boolean;
 };
 let shown: Shown | null = null;
 const latest = latestRequest();
 
+const landedOf = (at: Shown) => at.landed ?? (at.got?.panel.merged ? at.got.panel.head : undefined);
+
 const isShown = (at: Shown) => {
   const now = panelShown();
-  return shown === at && now?.kind === "pr" && now.project === at.project && now.number === at.number;
+  return shown === at && now?.kind === "pr" && now.project === at.project && now.number === at.number && now.landed === at.landed;
 };
 
 /** Draws PR `number` of `project` into `box`, the left panel's `pr` kind (`panel.ts`), and reads it; opening it writes its brief when due. */
-export function prPanelIn(box: HTMLElement, project: string, number: number) {
-  const same = shown?.project === project && shown.number === number ? shown : null;
-  shown = { box, project, number, got: same?.got ?? null, problem: null, said: "", toggle: same?.toggle ?? explainToggle(explanationsOn()), asking: false, played: same?.played ?? false };
+export function prPanelIn(box: HTMLElement, project: string, number: number, landed?: string) {
+  const same = shown?.project === project && shown.number === number && landedOf(shown) === landed ? shown : null;
+  shown = { box, project, number, landed, got: same?.got ?? null, problem: null, said: "", toggle: same?.toggle ?? explainToggle(explanationsOn()), asking: false, played: same?.played ?? false };
   hear();
   if (writesOnOpen(infoOf(shown), briefsWritten())) void write(shown);
   draw();
@@ -55,7 +57,7 @@ export function prPanelIn(box: HTMLElement, project: string, number: number) {
 // The PR's brief info in its map's state, null once merged or gone.
 function infoOf(at: Shown): BriefInfo | null {
   const view = currentMap();
-  return view?.project === at.project ? briefInfoOf(view.state.ready ?? [], at.number) : null;
+  return !landedOf(at) && view?.project === at.project ? briefInfoOf(view.state.ready ?? [], at.number) : null;
 }
 
 // Writes the PR's full brief in the background, as the brief's own open does, but plays nothing when it lands: the panel fills in. The
@@ -82,24 +84,26 @@ async function read() {
   if (!at) return;
   const wanted = latest.begin();
   const { project, number } = at;
+  const landed = landedOf(at);
+  const target = prTarget(project, number, landed);
   try {
     const [panel, brief, rows, review] = await Promise.all([
-      invoke("pr_panel", { project, number }),
-      invoke("pr_brief_stored", { project, number }).catch((e: unknown) => {
+      invoke("pr_panel", target),
+      invoke("pr_brief_stored", target).catch((e: unknown) => {
         failure("pr_brief_stored")(e);
         return null;
       }),
-      invoke("pr_ratify", { project, number }).catch((e: unknown): RatifyRow[] => {
+      invoke("pr_ratify", target).catch((e: unknown): RatifyRow[] => {
         failure("pr_ratify")(e);
         return [];
       }),
-      invoke("pr_map_review", { project, number }).catch((e: unknown): MapReview | null => {
+      landed ? null : invoke("pr_map_review", { project, number }).catch((e: unknown): MapReview | null => {
         failure("pr_map_review")(e);
         return null;
       }),
     ]);
     if (!wanted() || shown !== at) return;
-    at.got = { panel, brief, rows, review };
+    at.got = { panel, brief: brief && panel.merged ? { ...brief, landed: panel.head } : brief, rows, review };
     at.problem = null;
   } catch (e) {
     if (!wanted() || shown !== at) return;
@@ -111,7 +115,7 @@ async function read() {
 // What the brief plays now, when it plays this PR.
 function playingOf(at: Shown): PrPlaying {
   const now = player.current();
-  if (!now || now.project !== at.project || now.pr !== at.number) return null;
+  if (!now || now.project !== at.project || now.pr !== at.number || playingBrief()?.landed !== at.got?.brief?.landed) return null;
   return { chapter: now.chapter, since: now.story !== "" };
 }
 
@@ -328,10 +332,10 @@ function alsoNodes(at: Shown, sections: PrPanelView, panel: PrPanel): HTMLElemen
 }
 
 // See the code: the whole PR's diff in the drawer (its 80-file cap kept), from where it left the default branch, or, once merged, from
-// its squash commit's parent.
+// its landed commit's first parent.
 function diffOf(at: Shown, panel: PrPanel): PrDiffArgs {
   const ask = { project: at.project, number: panel.number, head: panel.head, title: panel.title };
-  return panel.merged ? { ...ask, base: `${panel.head}^` } : ask;
+  return panel.merged ? { ...ask, landed: panel.head } : ask;
 }
 
 function filesNode(at: Shown, sections: PrPanelView, panel: PrPanel): HTMLElement {
@@ -381,20 +385,20 @@ onDraw(() => {
 onExplanations(() => draw());
 
 // The PR asked to open once its project's map is drawn, and the chapter to play then.
-let pending: { project: string; number: number; chapter: number | undefined } | null = null;
+let pending: { project: string; number: number; chapter: number | undefined; landed: string | undefined } | null = null;
 
 /**
  * Opens PR `number` of `project` in the PR panel once the project's map is drawn, and plays `chapter` of its full brief when given (past
  * a "Since you read" story), the panel staying open beside it. The one open the ways into a PR call.
  */
-export function openPrPanel(project: string, number: number, chapter?: number) {
+export function openPrPanel(project: string, number: number, chapter?: number, landed?: string) {
   if (currentMap()?.project !== project) {
-    pending = { project, number, chapter };
+    pending = { project, number, chapter, landed };
     return;
   }
   pending = null;
-  showPanel({ kind: "pr", project, number });
-  if (chapter !== undefined) void playChapter(project, number, chapter);
+  showPanel({ kind: "pr", ...prTarget(project, number, landed) });
+  if (chapter !== undefined) void playChapter(project, number, chapter, null, landed);
 }
 
 /**
@@ -402,22 +406,22 @@ export function openPrPanel(project: string, number: number, chapter?: number) {
  * brief's as stored (`stored`, the brief read already, else read now), so the press writes nothing and nothing waits on the rewrite that
  * opening the panel starts: when that lands the panel fills in and nothing plays. Every chapter the panel or a way in plays comes here.
  */
-async function playChapter(project: string, number: number, chapter: number, stored: BriefView | null = null) {
+async function playChapter(project: string, number: number, chapter: number, stored: BriefView | null = null, landed = stored?.landed) {
   const view = currentMap();
   const info = view?.project === project ? briefInfoOf(view.state.ready ?? [], number) : null;
-  if (!info?.stale) return openBriefOf(project, number, chapter, true);
+  if (!landed && !info?.stale) return openBriefOf(project, number, chapter, true);
   const brief =
     stored ??
-    (await invoke("pr_brief_stored", { project, number }).catch((e: unknown) => {
+    (await invoke("pr_brief_stored", prTarget(project, number, landed)).catch((e: unknown) => {
       failure("pr_brief_stored")(e);
       return null;
     }));
-  if (brief) await playStoredBrief(project, number, chapter, brief);
+  if (brief) await playStoredBrief(project, number, chapter, landed ? { ...brief, landed } : brief);
 }
 onDraw((view) => {
   if (!pending || pending.project !== view.project || view.scrub) return;
-  const { project, number, chapter } = pending;
-  openPrPanel(project, number, chapter);
+  const { project, number, chapter, landed } = pending;
+  openPrPanel(project, number, chapter, landed);
 });
 
 /**

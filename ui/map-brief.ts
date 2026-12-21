@@ -30,7 +30,7 @@ import { branchOf, lightsMark, looseningMark, mapCheckNode, mapReviewNode, overt
 import { reviewFlags, reviewLine, statusWords, stillTrueFlags } from "./ratify.js";
 import { copyButton, type Prompt } from "./copy-button.js";
 import { type Bar, explainsBack, storyBar } from "./story-bar.js";
-import { agentPrompt, alsoAt, diffArgs, type AlsoRow, awaitedWrite, citeDrawer, figureMax, figureShapes, figureSize, latestReplies, latestRequest, partialFactsLines, RATIFY_ALONE, storySteps, type Shape, stepCode, unconfirmed, unconfirmedReasons } from "./map-brief-model.js";
+import { agentPrompt, alsoAt, diffArgs, type AlsoRow, awaitedWrite, citeDrawer, figureMax, figureShapes, figureSize, latestReplies, latestRequest, partialFactsLines, prTarget, RATIFY_ALONE, storySteps, type Shape, stepCode, unconfirmed, unconfirmedReasons } from "./map-brief-model.js";
 import { awaitedCatchUp, endWords, finishStream, fogListLines, growStream, markWords, sawStep, stageLabel, streamLine, streamOf, type Stream, takeBetter } from "./map-catch-up.js";
 import { effectiveTier, commitDrawer, own } from "./map-model.js";
 import type { BriefFigure, BriefStep, BriefView, CatchUpDraft, CatchUpEnded, CatchUpOffer, CommitFiles, MapDiff, MapReview, PrBrief, RatifyRow, ReadyPr, StaleBase, StoredCatchUp } from "./types.js";
@@ -121,7 +121,7 @@ function filesOf(view: MapView, step: BriefStep): Files {
   if (!playing || !parts.length) return { done: [], wait: Promise.resolve([]) };
   const { pr, head } = playing.brief;
   // A since story shares its full brief's head, but not its diff.
-  const key = `${view.project}|${pr}|${playing.since ?? ""}|${head}|${parts.join(",")}`;
+  const key = `${view.project}|${pr}|${playing.since ?? ""}|${playing.landed ?? head}|${parts.join(",")}`;
   let found = litFiles.get(key);
   if (!found) {
     const files: Files = { done: null, wait: invoke("pr_diff", { ...diffArgs(view.project, playing), parts }).then((got) => got.files.map((file) => file.path), () => []) };
@@ -239,16 +239,17 @@ export async function playStoredBrief(project: string, number: number, chapter: 
 async function playBrief(view: MapView, project: string, number: number, chapter: number, got: BriefView, wanted: () => boolean) {
   // The PR's Map diff (#640): the brief plays on it for its whole length; none when the PR changed nothing on the map, or it cannot be read.
   // Its Map text review (#645), for Ratify's rows and head; none when its head changed no map text.
+  const target = prTarget(project, number, got.landed);
   const [rows, diff, review] = await Promise.all([
-    invoke("pr_ratify", { project, number }).catch((e: unknown): RatifyRow[] => {
+    invoke("pr_ratify", target).catch((e: unknown): RatifyRow[] => {
       failure("pr_ratify")(e);
       return [];
     }),
-    invoke("pr_map_diff", { project, number }).catch((e: unknown): MapDiff | null => {
+    invoke("pr_map_diff", target).catch((e: unknown): MapDiff | null => {
       failure("pr_map_diff")(e);
       return null;
     }),
-    readReview(project, number),
+    got.landed ? null : readReview(project, number),
   ]);
   if (!wanted()) return;
   play(view, [got, null, rows], () => logStop("brief-opened", project, number), { project, pr: number, chapter, since: got.since ?? "" }, diff, review);
@@ -558,7 +559,7 @@ export function stepNode(view: MapView, step: BriefStep, pr: number, also: PrBri
     if (guard && pr > 0 && !view.scrub) words.append(guardRow(view, pr, guard, () => {
       const now = currentMap();
       if (now) show(now, true);
-    }));
+    }, playing.landed));
   }
   if (unconfirmed(step)) words.append(unconfirmedMark(view, pr, step.flags, "step", pr > 0 ? stepPrompt(view, step, pr) : null));
   if (also.length) {
@@ -1088,7 +1089,7 @@ function hearReviews() {
   hearing = true;
   listen<string>("map-landed", (landed) => {
     const now = player.current();
-    if (!now || now.pr <= 0 || now.project !== landed) return;
+    if (!now || now.pr <= 0 || playingBrief()?.landed || now.project !== landed) return;
     const { project, pr } = now;
     void reviewReply(readReview(project, pr), (got) => reviewed(project, pr, got));
   });

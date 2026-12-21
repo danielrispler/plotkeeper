@@ -365,7 +365,7 @@ The stepped plain-language explanation of one pull request on the system map, wr
 _Avoid_: Brief (alone — that is the session-resume brief), lesson
 
 **PR panel**:
-The whole of one pull request, open or merged, in the left panel beside the map: its title, number, branch and head, What's new since you read, its **Chapter**s with read marks and Continue reading, Map changes with Ratify, the decisions, **Also touched** and All files. Every way into a **PR brief** opens it (the tray's row, the rail's row, the session row's mark, the history strip's Brief, a part sheet's chapter), and a chapter plays on the map beside it. Distinct from a brief's overview steps.
+The whole of one pull request, open or merged, in the left panel beside the map: its title, number, branch and head, What's new since you read, its **Chapter**s with read marks and Continue reading, Map changes with Ratify, the decisions, **Also touched** and All files. The landed commit identifies a merged PR even when two PRs share a number. Every way into a **PR brief** opens it (the tray's row, the rail's row, the session row's mark, the history strip's Brief, a part sheet's chapter), and a chapter plays on the map beside it. Distinct from a brief's overview steps.
 _Avoid_: Overview (a brief's own first steps), review mode
 
 **Chapter**:

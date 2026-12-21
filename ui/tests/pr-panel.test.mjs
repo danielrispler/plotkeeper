@@ -162,6 +162,17 @@ test("openPrPanel opens the PR panel once the project's map is drawn, and plays 
   await later();
   assert.deepEqual(asked("pr_brief"), [{ project: "/p", number: 7, full: true }], "the chapter plays through the brief's own open, past a since story");
 
+  // A panel open across the merge learns the landed commit. Later reads stay there.
+  const landed = "a".repeat(40);
+  reply = (name, args) => name === "pr_panel" ? answer({ number: 7, merged: true, branch: null, head: landed }) : answers(name, args);
+  for (const run of heard["map-landed"] ?? []) run({ payload: "/p" });
+  await later();
+  calls.length = 0;
+  for (const run of heard["map-landed"] ?? []) run({ payload: "/p" });
+  await later();
+  assert.deepEqual(asked("pr_panel"), [{ project: "/p", number: 7, landed }]);
+  reply = answers;
+
   // Another project's PR waits for its map: it opens, and its chapter plays, once that map is drawn.
   calls.length = 0;
   openPrPanel("/q", 9, 0);
@@ -201,14 +212,17 @@ const waysIn = [
   { name: "a tray row", start: "/r", ready: [{ number: 6, title: "Fog", head: "a".repeat(40), brief: info({ chapters: ["Fog"] }) }], act: () => /** @type {any} */ (els.get("map-tray").querySelectorAll(".tray-row")[0]).listeners.click(), panel: { kind: "pr", project: "/r", number: 6 }, briefs: [], playing: null },
   { name: "a part sheet's chapter plays it, past a since story", start: "/r", act: (tools) => sheetChapter(tools, 7, 2), panel: { kind: "pr", project: "/r", number: 7 }, briefs: [{ project: "/r", number: 7, full: true }], playing: { pr: 7, chapter: 2 } },
   { name: "a part sheet's chapter of a stale brief plays it as stored", start: "/r", ready: staleReady, replies: { pr_brief: { writing: true } }, act: (tools) => sheetChapter(tools, 7, 2), panel: { kind: "pr", project: "/r", number: 7 }, briefs: [{ project: "/r", number: 7, full: true }], playing: { pr: 7, chapter: 2 } },
-  { name: "the history strip's Brief on a merged PR, playing no chapter", start: "/r", act: async (tools) => {
+  { name: "the history strip's Brief on a merged PR, playing no chapter", start: "/r",
+    ready: [{ ...staleReady[0], number: 8 }],
+    replies: { pr_panel: answer({ merged: true, branch: null, head: "2".repeat(40), number: 8 }), pr_brief_stored: stored({}, { pr: 8, guard: { parts: ["hook"] } }), guard_draft: { on: "hook", id: "law", text: "A law." } },
+    act: async (tools) => {
     const slot = new El("div");
     // The first draw reads the history and keeps it; the second draws its rows.
     tools.drawStrip(tools.currentMap(), "hook", slot);
     await later();
     tools.drawStrip(tools.currentMap(), "hook", slot);
     /** @type {any} */ (find(slot).find((each) => (each.className ?? "").split(" ").includes("hist-brief"))).listeners.click();
-  }, panel: { kind: "pr", project: "/r", number: 8 }, briefs: [], playing: null },
+  }, panel: { kind: "pr", project: "/r", number: 8, landed: "2".repeat(40) }, briefs: [], playing: null },
 ];
 const ways = (async () => {
   await page;
@@ -242,6 +256,26 @@ for (const way of waysIn) {
     assert.deepEqual(asked("pr_brief"), way.briefs);
     const playing = player.current();
     assert.deepEqual(playing && { pr: playing.pr, chapter: playing.chapter }, way.playing);
+    const panel = panelShown();
+    if (panel?.kind === "pr" && panel.landed) {
+      const target = { project: "/r", number: 8, landed: "2".repeat(40) };
+      for (const name of ["pr_panel", "pr_brief_stored", "pr_ratify"]) assert.deepEqual(asked(name), [target]);
+      const { box } = await page;
+      box().querySelector(".pr-continue").click();
+      await later();
+      assert.deepEqual(asked("pr_brief"), [], "a merged chapter plays the stored brief");
+      assert.deepEqual(asked("pr_map_diff"), [target]);
+      assert.deepEqual(asked("pr_ratify").at(-1), target);
+      const { gateOf } = await import("../../dist/map-brief-player.js");
+      gateOf()?.sawLast();
+      assert.deepEqual(asked("brief_chapter_done"), [{ ...target, chapter: 0, head: "h2" }]);
+      player.close();
+      box().querySelector(".pr-ratify").click();
+      await later();
+      const add = find(els.get("map-brief")).find((node) => node.textContent === "Add a new law");
+      add.click();
+      assert.deepEqual(asked("guard_draft"), [target]);
+    }
     player.close();
   });
 }

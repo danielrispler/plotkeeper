@@ -17,7 +17,7 @@ import type { HistoryEntry } from "./types.js";
 const tickets = scrubTickets();
 
 /** What the strip asks of the brief, which imports this module: a merged PR's panel, opened. Given by `startMapHistory`. */
-type HistoryDeps = { openPrPanel(project: string, number: number): void };
+type HistoryDeps = { openPrPanel(project: string, number: number, chapter: undefined, landed: string): void };
 let deps: HistoryDeps = { openPrPanel: () => {} };
 
 /** Shows the map as of `commit` read-only, or now again with null. */
@@ -74,7 +74,7 @@ function rows(view: MapView, list: HTMLElement, entries: HistoryEntry[]) {
       if (offer) {
         const brief = pressable(text("button", offer.label, "btn quiet hist-brief"), null);
         hint(brief, offer.title);
-        brief.addEventListener("click", () => deps.openPrPanel(view.project, offer.number));
+        brief.addEventListener("click", () => deps.openPrPanel(view.project, offer.number, undefined, row.commit));
         actions.append(brief);
       }
       actions.append(files);

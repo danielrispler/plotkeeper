@@ -48,9 +48,9 @@ pub struct BriefInfo {
 pub struct PrPanel {
     pub number: u64,
     pub title: String,
-    /// The PR's branch while it is open; none once it merged, since its squash commit names none.
+    /// The PR's branch while it is open; none once it merged, since its landed commit names none.
     pub branch: Option<String>,
-    /// The commit the PR is read at: its head while open, its squash commit on the default branch once merged.
+    /// The commit the PR is read at: its head while open, its landed commit on the default branch once merged.
     pub head: String,
     pub merged: bool,
     /// The head of the latest stored brief, the one Daniel can see, stale or not; none when no brief is stored.

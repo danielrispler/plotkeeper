@@ -10,7 +10,7 @@ use crate::prs::Ready;
 use serde::Serialize;
 use std::{path::Path, sync::Arc};
 use studio_understanding::pr_brief::{
-    BriefStore, BriefWriter, PrMeta, PrSource, fetch_meta, gather,
+    BriefStore, BriefWriter, PrMeta, PrSource, StoredBrief, fetch_meta, gather,
 };
 
 /// The numbers of the ready PRs a brief is waiting for: the brief is stored and Daniel has not read all of it at the PR's current
@@ -230,7 +230,9 @@ pub fn pr_brief(
         .find(|r| r.number == number)
         .map(|r| r.head);
     let Some(head) = head else {
-        return Ok(stored_view(&project, &store, number, false).map(|v| Opened::Brief(Box::new(v))));
+        return Ok(
+            stored_view(&project, &store, number, false, None).map(|v| Opened::Brief(Box::new(v)))
+        );
     };
     if !full && let Some((from, story)) = store.since(number, &head) {
         return Ok(Some(Opened::Brief(Box::new(since_view(from, story)))));
@@ -320,10 +322,38 @@ pub fn pr_brief_stored(
     app: &App,
     project: String,
     number: u64,
+    landed: Option<String>,
 ) -> Result<Option<BriefView>, String> {
     let store = store_of(&project).ok_or("no data folder")?;
     let open = app.prs.ready(&project).iter().any(|r| r.number == number);
-    Ok(stored_view(&project, &store, number, open))
+    if let Some(commit) = &landed {
+        crate::history::landed(Path::new(&project), number, commit)?;
+    }
+    Ok(stored_view(
+        &project,
+        &store,
+        number,
+        open,
+        landed.as_deref(),
+    ))
+}
+
+/// A brief written while open follows its PR to the newest landing of that
+/// number. A still-open PR of the same number owns its brief itself.
+pub(crate) fn stored_for(
+    repo: &Path,
+    store: &BriefStore,
+    number: u64,
+    open: bool,
+    landed: Option<&str>,
+) -> Option<StoredBrief> {
+    let brief = store.latest(number)?;
+    if let Some(commit) = landed
+        && (open || !crate::history::newest(repo, number, commit))
+    {
+        return None;
+    }
+    Some(brief)
 }
 
 /// `pr_brief_stored` with the store in hand; `open` while the PR is ready, which gives the view its stale-base line.
@@ -332,13 +362,19 @@ pub(super) fn stored_view(
     store: &BriefStore,
     number: u64,
     open: bool,
+    landed: Option<&str>,
 ) -> Option<BriefView> {
-    let stored = store.latest(number)?;
+    let stored = stored_for(Path::new(project), store, number, open, landed)?;
     Some(view_of(project, store, stored, open))
 }
 
 /// What the PR panel shows of PR `number` beyond its stored brief (spec #957), open or merged. It writes nothing and starts no writer.
-pub fn pr_panel(app: &App, project: String, number: u64) -> Result<PrPanel, String> {
+pub fn pr_panel(
+    app: &App,
+    project: String,
+    number: u64,
+    landed: Option<String>,
+) -> Result<PrPanel, String> {
     let store = store_of(&project).ok_or("no data folder")?;
     let open = app
         .prs
@@ -351,10 +387,11 @@ pub fn pr_panel(app: &App, project: String, number: u64) -> Result<PrPanel, Stri
         user_of(&project).as_ref(),
         open.as_ref(),
         number,
+        landed.as_deref(),
     )
 }
 
-/// `pr_panel` with the store, Daniel's state and the PR while it is ready in hand. A PR not ready is read at its squash commit on the
+/// `pr_panel` with the store, Daniel's state and the PR while it is ready in hand. A PR not ready is read at its landed commit on the
 /// default branch; one that is neither is an error.
 pub(super) fn panel_of(
     repo: &Path,
@@ -362,22 +399,18 @@ pub(super) fn panel_of(
     user: Option<&crate::map::UserState>,
     open: Option<&Ready>,
     number: u64,
+    landed: Option<&str>,
 ) -> Result<PrPanel, String> {
-    // Compared as the Map diff compares: from the merge base while open, from the squash commit's parent once merged.
-    let (base, head) = crate::map_diff::compared(repo, number, open.map(|pr| pr.head.as_str()))
-        .ok_or_else(|| format!("#{number} is neither open nor on the default branch"))?;
+    let ready = open.is_some();
+    let open = open.filter(|_| landed.is_none());
+    let (base, head) =
+        crate::map_diff::compared(repo, number, open.map(|pr| pr.head.as_str()), landed)
+            .ok_or_else(|| format!("#{number} is neither open nor on the default branch"))?;
     let (title, branch) = match open {
         Some(pr) => (pr.title.clone(), Some(pr.branch.clone())),
-        None => {
-            let subject = crate::map::git(repo, &["show", "-s", "--format=%s", &head])?;
-            let title = subject
-                .strip_suffix(&format!(" (#{number})"))
-                .unwrap_or(&subject)
-                .to_string();
-            (title, None)
-        }
+        None => (crate::history::landed(repo, number, &head)?.0, None),
     };
-    let brief_head = store.latest(number).map(|b| b.head);
+    let brief_head = stored_for(repo, store, number, ready, landed).map(|b| b.head);
     let chapters_read = chapters_read(user, number, brief_head.as_deref());
     let since_chapters = open
         .and_then(|pr| store.since(number, &pr.head))
@@ -424,13 +457,19 @@ pub fn guard_draft(
     app: &App,
     project: String,
     number: u64,
+    landed: Option<String>,
 ) -> Result<crate::back_a_law::NewLaw, String> {
     let writer = app
         .briefs
         .writer()
         .ok_or("no writer: plotkeeper found no `claude` to ask")?;
+    let open = app.prs.ready(&project).iter().any(|r| r.number == number);
+    let repo = Path::new(&project);
+    if let Some(commit) = &landed {
+        crate::history::landed(repo, number, commit)?;
+    }
     let brief = store_of(&project)
-        .and_then(|store| store.latest(number))
+        .and_then(|store| stored_for(repo, &store, number, open, landed.as_deref()))
         .filter(|brief| brief.guard.is_some())
         .ok_or("that brief offers no Guard with a law")?;
     let map_text = crate::map::read_map(Path::new(&project))
@@ -466,15 +505,38 @@ pub fn brief_chapter_done(
     number: u64,
     chapter: usize,
     head: String,
+    landed: Option<String>,
 ) -> Result<(), String> {
-    let stored = store_of(&project)
-        .and_then(|store| store.get(number, &head))
-        .ok_or("that brief is not stored")?;
+    let store = store_of(&project).ok_or("no data folder")?;
+    let stored = if let Some(commit) = &landed {
+        let repo = Path::new(&project);
+        crate::history::landed(repo, number, commit)?;
+        let open = app.prs.ready(&project).iter().any(|r| r.number == number);
+        stored_for(repo, &store, number, open, Some(commit)).filter(|brief| brief.head == head)
+    } else {
+        store.get(number, &head)
+    }
+    .ok_or("that brief is not stored")?;
     let lit = lit_parts(&stored.brief);
     let file = crate::map::state_file()?;
     let at = studio_workbench::clock::now_ms() / 1000;
     let done = crate::fog::mark_read(&file, &project, number, chapter, &head, lit, at)?;
-    crate::fog::clear_pr(Path::new(&project), &file, &project, number, &done)?;
+    clear_read(&file, &project, number, landed, &done)?;
     app.events.emit("map-landed", serde_json::json!(project));
+    Ok(())
+}
+
+pub(super) fn clear_read(
+    file: &Path,
+    project: &str,
+    number: u64,
+    landed: Option<String>,
+    done: &std::collections::BTreeSet<String>,
+) -> Result<(), String> {
+    if let Some(commit) = landed {
+        crate::fog::clear_commits(file, project, &[commit].into(), done)?;
+    } else {
+        crate::fog::clear_pr(Path::new(project), file, project, number, done)?;
+    }
     Ok(())
 }

@@ -687,7 +687,7 @@ export type PanelContent =
   // A worker's or helper's log (#386): it had the centre column, which the map replaced.
   | { kind: "log"; session: string; agent: string }
   // The PR panel (spec #957): PR `number` of `project`, the whole PR beside the chapter playing on the map (`pr-panel.ts`).
-  | { kind: "pr"; project: string; number: number };
+  | { kind: "pr"; project: string; number: number; landed?: string };
 export type Overlays = { panel: PanelContent | null; sheet: string | null };
 /** Below this window width only one overlay is open at a time (user story 52). */
 export const narrowBelow = 1007;

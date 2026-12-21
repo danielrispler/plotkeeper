@@ -13,6 +13,7 @@
 import { confirmed, failure, hint, invoke, messageOf, pressable, promptBox, scrollingPre, text, type Confirm } from "./dom.js";
 import { diffLines } from "./diff.js";
 import { currentMap, onDraw, registerLayer, reloadMap, shownProject } from "./map.js";
+import { prTarget } from "./map-brief-model.js";
 import { copyOverturn, overturnReport } from "./ratify.js";
 import { showNotice } from "./notice.js";
 import { logStop } from "./stop-rules.js";
@@ -332,13 +333,13 @@ export function confirmNodes(draft: NewLaw | null, parts: { id: string; name: st
 }
 
 // The new law being confirmed, by project and PR: its draft (null while the writer drafts) and why there is none.
-let confirming: { project: string; pr: number; draft: NewLaw | null; line: string | null } | null = null;
+let confirming: { project: string; pr: number; landed: string | undefined; draft: NewLaw | null; line: string | null } | null = null;
 
 /** The guard's row on PR `pr`'s brief in `view`; `redraw` draws the brief again after a change of the confirm step. */
-export function guardRow(view: MapView, pr: number, guard: Guard, redraw: () => void): HTMLElement {
+export function guardRow(view: MapView, pr: number, guard: Guard, redraw: () => void, landed?: string): HTMLElement {
   const project = view.project;
   logStop("guard-offered", project, pr);
-  const mine = () => confirming?.project === project && confirming.pr === pr;
+  const mine = () => confirming?.project === project && confirming.pr === pr && confirming.landed === landed;
   const started = (started: BackLawStarted) => afterStart(started, () => logStop("guard-started", project, pr));
   const act: GuardActs = {
     review: acts.review,
@@ -348,10 +349,10 @@ export function guardRow(view: MapView, pr: number, guard: Guard, redraw: () => 
       invoke("back_a_law", { project, law, guards: pr }).then(started).catch(failure("back_a_law", "error"));
     },
     add: () => {
-      const asked: NonNullable<typeof confirming> = { project, pr, draft: null, line: null };
+      const asked: NonNullable<typeof confirming> = { project, pr, landed, draft: null, line: null };
       confirming = asked;
       redraw();
-      invoke("guard_draft", { project, number: pr })
+      invoke("guard_draft", prTarget(project, pr, landed))
         .then((draft) => (asked.draft = draft))
         .catch((e) => Object.assign(asked, { draft: { id: "", on: guard.parts[0] ?? "", text: "" }, line: messageOf(e) }))
         .finally(() => confirming === asked && redraw());
