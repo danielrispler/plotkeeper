@@ -117,7 +117,7 @@ test("First map advances on landed work and counts down from the expected build 
   }
 });
 
-test("redraws during a draft leave one half-second tick running, and it stops once the draft is ready or leaves the page", async () => {
+async function buildPage() {
   // The page's timers, held here: each tick runs when the test says.
   const timers = new Set();
   globalThis.setInterval = /** @type {any} */ (
@@ -129,9 +129,16 @@ test("redraws during a draft leave one half-second tick running, and it stops on
   );
   globalThis.clearInterval = (timer) => timers.delete(timer);
   const ticks = () => [...timers].filter((timer) => timer.ms === 500);
-  globalThis.document = fakeDocument({ createElementNS: (_ns, tag) => new Live(tag) }, Live);
+  const strip = new Map();
+  const byId = (id) => {
+    if (!strip.has(id)) strip.set(id, new Live(id === "build-resume" ? "button" : "span"));
+    return strip.get(id);
+  };
+  byId("build-resume").hidden = true;
+  globalThis.document = fakeDocument({ getElementById: byId, createElementNS: (_ns, tag) => new Live(tag) }, Live);
   globalThis.HTMLElement = Live;
-  tauri([]); // The panel's setup box asks the server what it would write (#1101).
+  const calls = [];
+  tauri(calls); // The panel's setup box asks the server what it would write (#1101).
   // The canvas watches its size, which the stand-in page never changes.
   globalThis.ResizeObserver = /** @type {any} */ (
     class {
@@ -139,7 +146,9 @@ test("redraws during a draft leave one half-second tick running, and it stops on
       disconnect() {}
     }
   );
-  const { drawDraft } = await import("../../dist/map-draft.js");
+  const { drawDraft, startBuildStrip } = await import("../../dist/map-draft.js");
+  const { resumeRuns } = await import("../../dist/map.js");
+  startBuildStrip(resumeRuns);
   const part = (id) => ({ id, name: id, caption: "", purpose: "", holds: [], tier: "interface", paths: [`${id}/`] });
   const map = JSON.stringify({ version: 2, parts: [part("app"), part("cli")], actors: [], links: [], laws: [], zones: [] });
   const group = (parts, state) => ({ parts, zones: [], state, why: null, redraft: false, undone: false });
@@ -153,10 +162,45 @@ test("redraws during a draft leave one half-second tick running, and it stops on
   const files = { app: 12, cli: 3 };
   const fill = () => body.querySelector(".map-drafting-bar")?.getAttribute("value");
 
+  return { drawDraft, body, state, draft, acts, files, fill, ticks, byId, calls };
+}
+
+function checkPause({ drawDraft, body, state, draft, acts, files, ticks, byId, calls }) {
+  // The same build stays on screen as the pause starts, changes, and ends.
+  const building = draft(["done", "writing"], false);
+  Object.assign(building.groups[1], { run: "mine" });
+  for (const [reason, id, held] of [
+    ["Claude is not logged in", "other", false],
+    ["Claude is not logged in", "mine", true],
+    ["Claude hit its usage or rate limit", "mine", true],
+    [null, "mine", false],
+  ]) {
+    const runs = { paused: reason, queued: 3, runs: [{ id, state: reason ? "queued" : "running", held: !!reason }] };
+    drawDraft(body, { ...state, runs }, building, acts, files);
+    const resume = byId("build-resume");
+    assert.equal(!!resume.hidden, !held, String(reason));
+    assert.equal(ticks().length, held ? 0 : 1);
+    if (held) {
+      assert.equal(byId("build-status").textContent, reason);
+      assert.equal(resume.textContent, "Resume 3 queued runs");
+      assert.doesNotMatch(body.textContent, /being written/i);
+      assert.match(body.textContent, /Paused/);
+      resume.onclick();
+      assert.equal(calls.at(-1)[0], "runs_resume");
+    } else {
+      assert.match(byId("build-status").textContent, /being written/i);
+    }
+  }
+}
+
+test("a draft redraw keeps one tick, shows Resume while its own run is held and stops ticking on pause, Ready or leaving", async () => {
+  const page = await buildPage();
+  const { drawDraft, body, state, draft, acts, files, fill, ticks } = page;
   for (const states of [["writing", "writing"], ["checking", "writing"], ["checking", "writing"], ["done", "checking"]]) {
     assert.ok(drawDraft(body, state, draft(states, false), acts, files));
     assert.equal(ticks().length, 1, `after a draw at ${states}`);
   }
+  checkPause(page);
   const before = fill();
   ticks()[0].run();
   assert.equal(ticks().length, 1, "a tick while the draft runs keeps the tick");

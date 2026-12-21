@@ -367,12 +367,13 @@ export const mapRunsPaused = (): Fixture =>
   mapOpened(`
       const paused = document.querySelectorAll("#map-runs .runs-paused");
       if (paused.length !== 1 || !paused[0].textContent.includes("Background runs are paused")) return log("snap:fail the pause's indicator: " + paused.length);
-      if (paused[0].querySelector("button")?.textContent !== "Resume") log("snap:fail the indicator has no Resume");
+      if (paused[0].querySelector("button")?.textContent !== "Resume 1 queued run") log("snap:fail the indicator has no Resume");
       const rows = [...document.querySelectorAll("#map-runs .run-row")];
       if (!rows[1]?.textContent.includes("Queued, paused")) log("snap:fail the waiting run: " + rows[1]?.textContent);
       log("paused ok");`, {
     map_state: mapState({
       runs: {
+        queued: 1,
         paused: "Claude is not logged in: run `claude` in a terminal and log in with /login",
         runs: [
           { id: "19a2f-1", kind: "back-law", state: "ended", at: runAt, outcome: "not-logged-in", line: "Claude is not logged in: run `claude` in a terminal and log in with /login", denials: [], prompt: "Write a test tagged @law: core-order." },
@@ -444,7 +445,7 @@ export const mapRunsAnnounced = (): Fixture => ({
       if (line.hasAttribute("role") || line.hasAttribute("aria-live")) log("snap:fail the copy's note is live itself");
       if (said.length !== 2 || said[0] !== "" || said[1] !== "Prompt copied, paste it into your agent") log("snap:fail the action region said " + JSON.stringify(said) + ", not empty then the copy's line");
       const region = action();
-      [...runs.querySelectorAll(".runs-paused button")].find((b) => b.textContent === "Resume").click();
+      [...runs.querySelectorAll(".runs-paused button")].find((b) => b.textContent === "Resume 1 queued run").click();
       await wait(400);
       const now = [...runs.children].filter((node) => node.getAttribute("role") === "status");
       if (now.length !== 1 || now[0] !== live[0] || left) log("snap:fail the runs' region did not stay in the area across the redraw");

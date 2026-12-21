@@ -2340,6 +2340,23 @@ export const mapDraftReload = (): Fixture => ({
   snapDone: "build restored",
 });
 
+/** After a restart the paused build has lost its pass. */
+export const mapBuildPaused = (): Fixture =>
+  mapBaseOf(`
+    const strip = document.getElementById("map-build");
+    const resume = strip.querySelector("#build-resume");
+    if (!resume?.checkVisibility() || resume.innerText !== "Resume 3 queued runs" ||
+        !strip.innerText.includes("Claude hit its usage or rate limit") || strip.scrollWidth > strip.clientWidth)
+      return log("snap:fail held build strip " + strip.innerText);
+    if (document.querySelector("#map-body").innerText.includes("Being written")) log("snap:fail paused writer looks active");
+    log("base ok");`, {
+    map_state: mapState({ status: "none", source: null, from: null, runs: {
+      paused: "Claude hit its usage or rate limit", queued: 3,
+      runs: [{ id: "writer", kind: "first-map", state: "queued", held: true, at: 1, outcome: null, line: null, denials: [], prompt: null }],
+    } }),
+    map_draft: draftOf([], { groups: [{ ...group(["app", "cli", "lib"], "writing"), run: "writer" }] }),
+  });
+
 /**
  * Drafting (#753, stories 14-16): App's group in and checked, Cli's being checked, Lib's writer failed with why and Retry, Accept locked;
  * the progress line counts the parts.
@@ -2390,7 +2407,7 @@ export const mapDrafting = (): Fixture =>
     checkColours("while drafting");
     log("base ok");`, {
     map_state: mapState({ status: "none", source: null, from: null }),
-    map_draft: draftOf(["app", "cli"], { groups: [group(["app"], "done"), group(["cli"], "checking"), group(["lib"], "writer-failed", "The writer hit the rate limit; it will retry after Resume.")], verdicts: { app: verdict("app") } }),
+    map_draft: draftOf(["app", "cli"], { groups: [group(["app"], "done"), group(["cli"], "checking"), group(["lib"], "writer-failed", "Claude hit its usage or rate limit. Wait for the limit to reset, then Retry.")], verdicts: { app: verdict("app") } }),
     budget: 9000,
   });
 /** Rewrites count as Double-checking. */

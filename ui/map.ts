@@ -382,6 +382,10 @@ export function projectsChanged() {
 /** Reads the map again, for a change the view itself made (a tier, Clear fog); the payload decides whether it draws. */
 export const reloadMap = () => (project === null ? Promise.resolve() : load(project, false));
 
+export function resumeRuns() {
+  void invoke("runs_resume").then(reloadMap).catch(failure("runs_resume", "error"));
+}
+
 // The gutter around the plates when the camera reveals or fits them: `--map-gutter` in tokens.css.
 const mapGutter = 32;
 // An empty map has no bounds to frame.
@@ -2222,7 +2226,7 @@ function startMapMenu() {
 /** Wires the view: the project menu, the window's focus and a merge the server saw. */
 export function startMap(given: MapDeps) {
   deps = given;
-  startBuildStrip();
+  startBuildStrip(resumeRuns);
   window.addEventListener("resize", () => measureCanvas());
   hint(element("arrange-map-button"), "Arrange the whole map and fit it in view").addEventListener("click", () => arrangeMap(false));
   hint(element("undo-arrangement-button"), "Restore the prior positions and camera").addEventListener("click", () => arrangeMap(true));
