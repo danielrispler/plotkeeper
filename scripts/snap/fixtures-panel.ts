@@ -112,6 +112,38 @@ const mapPanel = (check: string, extra: Fixture = {}): Fixture => {
   });
   return { ...f, sessions: extra.sessions ?? sessions, selected: null, snapDone: "panel ok" };
 };
+const manyPrs = (expanded: boolean): Fixture => mapPanel(`
+      const tray = document.getElementById("map-tray");
+      const toggle = () => tray.querySelector(".tray-toggle");
+      if (toggle()?.textContent !== "Show all (98)" || tray.querySelectorAll(".tray-row").length !== 3)
+        return log("snap:fail expected three rows and Show all (98)");
+      if (${expanded}) {
+        toggle().click();
+        const list = tray.querySelector(".tray-list");
+        if (toggle().textContent !== "Show fewer" || list.querySelectorAll(".tray-row").length !== 98)
+          return log("snap:fail expected the full tray");
+        list.scrollTop = list.scrollHeight;
+        if (!list.scrollTop || list.lastElementChild.getBoundingClientRect().bottom > list.getBoundingClientRect().bottom + 1)
+          log("snap:fail cannot scroll to the last PR");
+        list.scrollTop = 0;
+      }
+      const box = tray.getBoundingClientRect();
+      if (!box.height || box.top < 0 || box.left < 0 || box.bottom > innerHeight || box.right > innerWidth)
+        log("snap:fail tray outside the window");
+      log("panel ok");`, {
+    map_state: mapState({ ready: Array.from({ length: 98 }, (_, i) => ({
+      number: 400 + i, title: ["Keep the selected chapter in view", "Show changes to the map", "Restore the last session"][i % 3],
+      head: "b".repeat(40), brief: null,
+    })) }),
+  });
+
+export const trayFixtures = {
+  mapTrayClosed1280: () => manyPrs(false),
+  mapTrayClosed1440: () => manyPrs(false),
+  mapTrayOpen1280: () => manyPrs(true),
+  mapTrayOpen1440: () => manyPrs(true),
+};
+
 export const mapStoryIntroduction = (): Fixture => mapPanel(`
       const intro = document.getElementById("map-introduction");
       if (intro?.textContent !== "This PR's story is ready: play it to see what changed" || !intro.offsetHeight) log("snap:fail no ready story introduction");

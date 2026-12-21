@@ -9,7 +9,7 @@ import { modelLine, reports } from "./capabilities.js";
 import { logo, logoKey, noContextNote } from "./logos.js";
 import { age, availability, code, cut, element, failure, glyphOnly, hint, invoke, isUnavailable, keepOnly, keyed, patch, pressable, prose, revealsOnOpen, stamp, text, unhint, unseenWords } from "./dom.js";
 import { askAnchor, asked, openAsk } from "./ask.js";
-import { askFor, openDecisions, timedOut, timedOutPlans } from "./answer.js";
+import { askFor, openDecisions, permissionInTerminal, timedOut, timedOutPlans } from "./answer.js";
 import { rendered, renderedInline } from "./markdown.js";
 import { drawSidebar } from "./list.js";
 import { agentState, sessionName, showsLanded } from "./list-model.js";
@@ -1070,6 +1070,19 @@ function drawDock({ session, agent: id }: Selection) {
   showQuestions(reports(session, "asks") ? session.questions.filter((question) => question.agent === (agent?.id ?? null)) : []);
 }
 
+// A permission can precede its ask or outlast it (#1434).
+function permissionHint(session: Session | undefined): string {
+  if (!session || !permissionInTerminal(session)) return "";
+  switch (session.capabilities.agent) {
+    case "claude":
+      return "Answer in the terminal. Keep this session open to answer its next request here.";
+    case "codex":
+      return "Answer in Codex's terminal.";
+    default:
+      return "Answer in the agent's terminal.";
+  }
+}
+
 // The open question of the viewed agent, docked at the top of the rail, newest first; every plan or
 // permission the answer hook waits on docks too, whichever agent asks (danielrispler/Falinks#478, #892). A plan, waiting or timed
 // out, docks as one row that opens the plan view (D34). A question never answered shows in its turn; an answered one is in the
@@ -1083,11 +1096,17 @@ function showQuestions(questions: Question[]) {
   const session = studio.selection?.session.id ?? "";
   const selected = studio.selection;
   const own = selected && selected.agent === null ? selected.session : null;
-  const shown = JSON.stringify([session, decisions, stopped, open.map((question) => [question, askFor(question), timedOut(question)]), own && roundRowState(own)]);
+  const where = permissionHint(selected?.session);
+  const shown = JSON.stringify([session, decisions, stopped, where, open.map((question) => [question, askFor(question), timedOut(question)]), own && roundRowState(own)]);
   if (shown === docked) return;
   const plans = [...decisions.filter((ask) => askKind(ask.tool_name) === "plan").map((ask) => ask.tool_input.plan), ...stopped.map((call) => call.input.plan)];
   const permissions = decisions.filter((ask) => askKind(ask.tool_name) !== "plan");
   const nodes = [...plans.map((plan) => planRow(session, String(plan ?? ""))), ...(own ? roundRows(own) : []), ...permissions.map(decisionElement), ...open.map(questionElement)];
+  if (where) {
+    const line = text("div", where);
+    line.setAttribute("role", "status");
+    nodes.push(line);
+  }
   element("dock").replaceChildren(...nodes);
   element("dock").hidden = nodes.length === 0;
   docked = shown;

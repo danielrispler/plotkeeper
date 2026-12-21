@@ -381,6 +381,43 @@ fn started() -> Studio {
 const W1: Option<&str> = Some("w1");
 
 #[test]
+fn the_asker_says_what_the_session_waits_on_and_gives_only_question_text() {
+    use serde_json::json;
+    let questions = json!({"tool_name": "AskUserQuestion", "tool_use_id": "q",
+        "tool_input": {"questions": [{"question": "Which base?", "header": "Base"}, {"question": "Which head?"}]}});
+    let question = ev("PreToolUse", 3, None, questions);
+    let text = Some("Which base?\nWhich head?");
+    let plan = call("PreToolUse", 3, None, "p", "ExitPlanMode", "");
+    let denied = ev(
+        "PermissionDenied",
+        2,
+        None,
+        json!({"tool_name": "Bash", "tool_input": {"command": "ls"}, "tool_use_id":"d"}),
+    );
+    for (lines, on, text) in [
+        (vec![request(2, None, "Bash", "ls")], "permission", None),
+        (vec![notification(2)], "permission", None),
+        (vec![question.clone()], "question", text),
+        (vec![plan.clone()], "other", None),
+        (vec![ev("Elicitation", 2, None, json!({}))], "other", None),
+        (vec![denied], "other", None),
+        (vec![stop_asking(10), round(12, 10)], "other", None),
+        // The notification can land before the call that tells us what the prompt is for.
+        (vec![notification(2), question], "question", text),
+        (vec![notification(2), plan], "other", None),
+    ] {
+        let studio = Studio::replayed(std::iter::once(prompt(1)).chain(lines.iter().cloned()));
+        let asker = serde_json::to_value(&studio.session("s1").unwrap().asker).unwrap();
+        assert_eq!(asker["on"], on, "{lines:?}");
+        assert_eq!(
+            asker.get("text"),
+            text.map(|t| json!(t)).as_ref(),
+            "{lines:?}"
+        );
+    }
+}
+
+#[test]
 fn a_notice_that_could_be_several_agents_names_none_and_clears_when_all_their_calls_resolve() {
     let mut studio = started();
     let lines = [

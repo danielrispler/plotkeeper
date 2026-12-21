@@ -166,13 +166,13 @@ for (const [name, opened, focused, order] of focusedEscapes) {
   });
 }
 
-test("a project switch closes the PR brief and its popover, the pre-flight, the patch review, a micro-world and a badge's list, and leaves the other layers, Timeline mode among them", () => {
+test("a project switch closes the expanded tray, the PR brief and its popover, the pre-flight, the patch review, a micro-world and a badge's list, and leaves the other layers, Timeline mode among them", () => {
   const open = Object.fromEntries(layerOrder.map((name) => [name, true]));
   const layers = Object.fromEntries(layerOrder.map((name) => [name, { open: () => open[name], close: () => {
     open[name] = false;
   } }]));
   switchProject(layers);
-  assert.deepEqual(open, { "micro-world": false, "pre-flight": false, "patch-review": false, badges: false, drawer: true, popover: false, brief: false, scrubbed: true, timeline: true, sheet: true, panel: true });
+  assert.deepEqual(open, { "micro-world": false, "pre-flight": false, "patch-review": false, badges: false, drawer: true, popover: false, brief: false, scrubbed: true, timeline: true, sheet: true, panel: true, tray: false });
 });
 
 // The left panel and the part's sheet (#385): what opens where.

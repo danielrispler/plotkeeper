@@ -740,6 +740,12 @@ fn an_agy_question_or_permission_tool_needs_you_until_its_call_ends() {
             "{tool}, beside: {running_beside}"
         );
         assert!(session_asking.questions.is_empty(), "{tool}");
+        if tool == "ask_permission" {
+            assert_eq!(
+                session_asking.asker.as_ref().unwrap().on,
+                studio_core::WaitingOn::Permission
+            );
+        }
         log.push(rename(3));
         let moved = Studio::replayed(&log);
         assert_ne!(

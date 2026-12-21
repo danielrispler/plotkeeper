@@ -371,6 +371,16 @@ fn a_permission_request_needs_you_until_its_call_ends() {
             let asking = replayed(n);
             let asking = asking.session(session).unwrap();
             assert_eq!(asking.state, State::NeedsYou, "{agent}: after {n} lines");
+            let expected = match asking.capabilities.agent {
+                "cline" => studio_core::WaitingOn::Question {
+                    text: Some("Which word should I put in a.txt in place of \"hello\"?".into()),
+                },
+                "agy" => studio_core::WaitingOn::Question {
+                    text: Some("Which word should I put in a.txt?".into()),
+                },
+                _ => studio_core::WaitingOn::Permission,
+            };
+            assert_eq!(asking.asker.as_ref().unwrap().on, expected, "{agent}");
             assert!(asking.capabilities.asks, "{agent}");
             assert!(
                 asking.questions.is_empty(),
