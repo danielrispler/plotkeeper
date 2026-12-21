@@ -2557,7 +2557,7 @@ impl Runner {
             file.write_all(format!("{line}\n").as_bytes())
         });
         if let Err(e) = appended {
-            log::error!("save the record of background run {}: {e}", stored.id);
+            log::error!(target: crate::SAVE_TARGET, "save the record of background run {}: {e}", stored.id);
         }
     }
 

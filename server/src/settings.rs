@@ -324,7 +324,7 @@ pub fn summaries_open(data: &Path) -> bool {
                 .join(studio_understanding::WriterKind::Claude.folder())
                 .is_dir();
             if let Err(e) = save(&gate, &serde_json::json!({ "open": open }).to_string()) {
-                log::error!("save {GATE}: {e}");
+                log::error!(target: crate::SAVE_TARGET, "save {GATE}: {e}");
             }
             open
         }

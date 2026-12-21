@@ -774,7 +774,7 @@ impl MapDrafts {
             studio_workbench::write_atomic(&self.file_of(draft), &text)
         });
         saved.map_err(|e| {
-            log::error!("save the Map draft of {}: {e}", draft.project);
+            log::error!(target: crate::SAVE_TARGET, "save the Map draft of {}: {e}", draft.project);
             format!("the Map draft could not be saved: {e}")
         })
     }
@@ -2175,7 +2175,7 @@ impl MapDrafts {
             studio_workbench::write_atomic(&self.pending(main), &text)
         });
         saved.map_err(|e| {
-            log::error!(
+            log::error!(target: crate::SAVE_TARGET,
                 "first map: the map waiting on PR #{} of {main} was not saved: {e}",
                 opened.number
             );
