@@ -1603,16 +1603,52 @@ fn the_part_budget_cuts_each_repository_shape() {
         ],
     ));
     rows.push((
-        "the example of a package name is no example folder",
+        "what is left when only an example folder's code stays is one part too, whatever the name's case",
         files(&[
-            code("app/com/example/ui/a", 2),
-            code("app/com/example/ui/b", 2),
-            code("app/com/example/data", 2),
+            code("src/lib", 5),
+            code("src/Demos/a", 2),
+            code("src/Demos/b", 2),
         ]),
         vec![
-            named("Data", &["app/com/example/data/"]),
-            named("A", &["app/com/example/ui/a/"]),
-            named("B", &["app/com/example/ui/b/"]),
+            named("Demos", &["src/Demos/"]),
+            named("Lib", &["src/lib/"]),
+        ],
+    ));
+    let mut spring = files(&[
+        code("src/main/java/com/example/demo/data", 2),
+        code("src/main/java/com/example/demo/web", 3),
+        code("src/com/sample/a", 2),
+        code("src/com/sample/b", 2),
+    ]);
+    spring.push(("src/test/java/com/example/demo/DemoTest.java".into(), "x\n"));
+    rows.push((
+        "the names of a package are no example folder: Spring's starter app, and a package with no java/ above it",
+        spring,
+        vec![
+            named("A", &["src/com/sample/a/"]),
+            named("B", &["src/com/sample/b/"]),
+            named("Data", &["src/main/java/com/example/demo/data/"]),
+            named("Web", &["src/main/java/com/example/demo/web/"]),
+            named("Test", &["src/test/"]),
+        ],
+    ));
+    rows.push((
+        "a Spring repository of several modules: each module's packages are parts, though all sit in com.example.demo",
+        many(2, &|i| {
+            let module = format!("services/{}", ["orders", "users"][i]);
+            files(&[
+                code(&format!("{module}/src/main/java/com/example/demo/data"), 2),
+                code(&format!("{module}/src/main/java/com/example/demo/web"), 3),
+                code(&format!("{module}/src/test/java/com/example/demo"), 1),
+            ])
+        }),
+        vec![
+            named("Data", &["services/orders/src/main/java/com/example/demo/data/"]),
+            named("Web", &["services/orders/src/main/java/com/example/demo/web/"]),
+            named("Test", &["services/orders/src/test/"]),
+            named("Data", &["services/users/src/main/java/com/example/demo/data/"]),
+            named("Web", &["services/users/src/main/java/com/example/demo/web/"]),
+            named("Test", &["services/users/src/test/"]),
         ],
     ));
     rows.push((
