@@ -200,17 +200,21 @@ fn segment_matches(pattern: &str, segment: &str) -> bool {
     }
 }
 
-/// The workspace member patterns the root manifests tracked in `files` list, and the patterns they exclude.
-fn workspace_patterns(root: &Path, files: &[String]) -> (Vec<String>, Vec<String>) {
+/// The workspace member patterns the root manifests tracked in `files` list, each with the manifest a member must hold, and
+/// the patterns they exclude.
+fn workspace_patterns(
+    root: &Path,
+    files: &[String],
+) -> (Vec<(String, &'static str)>, Vec<String>) {
     let (mut include, mut exclude) = (Vec::new(), Vec::new());
-    let mut add = |pattern: &str| {
+    let mut add = |pattern: &str, manifest: &'static str| {
         let pattern = pattern
             .trim()
             .trim_start_matches("./")
             .trim_end_matches('/');
         match pattern.strip_prefix('!') {
             Some(rest) => exclude.push(rest.trim_start_matches("./").trim_end_matches('/').into()),
-            None if !pattern.is_empty() => include.push(pattern.to_string()),
+            None if !pattern.is_empty() => include.push((pattern.to_string(), manifest)),
             None => {}
         }
     };
@@ -225,7 +229,7 @@ fn workspace_patterns(root: &Path, files: &[String]) -> (Vec<String>, Vec<String
             _ => None,
         };
         for pattern in list.into_iter().flatten().filter_map(Value::as_str) {
-            add(pattern);
+            add(pattern, "package.json");
         }
     }
     if has("pnpm-workspace.yaml")
@@ -238,7 +242,7 @@ fn workspace_patterns(root: &Path, files: &[String]) -> (Vec<String>, Vec<String
             } else if in_packages {
                 let item = line.trim_start().strip_prefix('-');
                 match item {
-                    Some(item) => add(item.trim().trim_matches(['\'', '"'])),
+                    Some(item) => add(item.trim().trim_matches(['\'', '"']), "package.json"),
                     None if line.starts_with(char::is_whitespace) || line.trim().is_empty() => {}
                     None => in_packages = false,
                 }
@@ -254,14 +258,14 @@ fn workspace_patterns(root: &Path, files: &[String]) -> (Vec<String>, Vec<String
                 if line == ")" {
                     in_block = false;
                 } else {
-                    add(line);
+                    add(line, "go.mod");
                 }
             } else if let Some(rest) = line.strip_prefix("use") {
                 let rest = rest.trim();
                 if rest == "(" {
                     in_block = true;
                 } else {
-                    add(rest);
+                    add(rest, "go.mod");
                 }
             }
         }
@@ -273,7 +277,7 @@ fn workspace_patterns(root: &Path, files: &[String]) -> (Vec<String>, Vec<String
         let members = toml.get("workspace").and_then(|w| w.get("members"));
         for pattern in members.and_then(|m| m.as_array()).into_iter().flatten() {
             if let Some(pattern) = pattern.as_str() {
-                add(pattern);
+                add(pattern, "Cargo.toml");
             }
         }
     }
@@ -320,6 +324,13 @@ fn children<'a>(prefix: &str, files: impl Iterator<Item = &'a str>) -> BTreeMap<
     found
 }
 
+/// Whether the Go tool leaves `file`'s folder out: a `testdata` or `vendor` folder, or one starting with `_` or `.`, as
+/// `go-imports` does.
+fn go_looks_away(file: &str) -> bool {
+    file.split('/')
+        .any(|e| e == "testdata" || e == "vendor" || e.starts_with(['_', '.']))
+}
+
 /// The seeds of the parts: the members of a tracked workspace manifest and the folders of Go `main` packages, none inside
 /// another.
 fn seeds_of(root: &Path, files: &[String], pool: &[&str]) -> Vec<String> {
@@ -328,11 +339,16 @@ fn seeds_of(root: &Path, files: &[String], pool: &[&str]) -> Vec<String> {
     let excluded: BTreeSet<String> = exclude.iter().flat_map(|p| matching(&dirs, p)).collect();
     let mut seeds: BTreeSet<String> = include
         .iter()
-        .flat_map(|p| matching(&dirs, p))
+        .flat_map(|(p, manifest)| {
+            matching(&dirs, p)
+                .into_iter()
+                .filter(move |d| files.iter().any(|f| f == &format!("{d}{manifest}")))
+        })
         .filter(|d| !excluded.contains(d))
         .collect();
     for file in pool {
         if file.ends_with(".go")
+            && !go_looks_away(file)
             && let Some((dir, _)) = file.rsplit_once('/')
             && read_regular(root, file).is_some_and(|text| {
                 text.lines()
@@ -583,14 +599,14 @@ const OFF_NAMES: &[&str] = &[
 /// the root's own files as `""`, in folder order, then one per unticked copy among `candidates`, which takes the loose files inside
 /// it. The first rule that fits a row places it:
 /// 1. the root's own files go off;
-/// 2. a folder with no code goes off;
-/// 3. a folder that holds a part's path has its leftover code made a new part, whatever its name;
-/// 4. a hidden folder goes off;
+/// 2. a hidden folder goes off;
+/// 3. a folder with no code goes off;
+/// 4. a folder that holds a part's path has its leftover code made a new part, whatever its name;
 /// 5. a folder named like tooling or examples ([`OFF_NAMES`]) goes off;
 /// 6. any other code becomes a new part;
 /// 7. a copy the scan asks about goes off.
 ///
-/// Code here is any file in a language the scan knows, hidden or a test too.
+/// Code here is what the scan counts as code ([`is_code`]): a test too, a hidden file not.
 #[must_use]
 pub fn placements(
     map: &Value,
@@ -624,15 +640,15 @@ pub fn placements(
             let holds = holds_parts(&folder);
             let (place, reason) = if folder.is_empty() {
                 (Place::Off, "Config files at the root".to_string())
-            } else if !files.iter().any(|f| language(f).is_some()) {
+            } else if name.starts_with('.') {
+                (Place::Off, "Hidden folder, not the running system".into())
+            } else if !files.iter().any(|f| is_code(f)) {
                 (Place::Off, "No code".into())
             } else if holds {
                 (
                     Place::New,
                     format!("Code beside {name}'s parts, so its own part"),
                 )
-            } else if name.starts_with('.') {
-                (Place::Off, "Hidden folder, not the running system".into())
             } else if OFF_NAMES.contains(&name.to_lowercase().as_str()) {
                 (Place::Off, "Not part of the system".into())
             } else {

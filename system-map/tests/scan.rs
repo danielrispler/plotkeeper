@@ -30,7 +30,8 @@ fn paths_of(map: &Value) -> Vec<String> {
         .as_array()
         .unwrap()
         .iter()
-        .map(|part| part["paths"][0].as_str().unwrap().to_string())
+        .flat_map(|part| part["paths"].as_array().unwrap())
+        .map(|path| path.as_str().unwrap().to_string())
         .collect()
 }
 
@@ -138,6 +139,14 @@ fn a_tracked_workspace_manifest_makes_each_member_a_part() {
     let with = |file: &'static str, text: &'static str, more: &[&str]| {
         let mut all = members.clone();
         all.push((file.to_string(), text));
+        let manifest = match file {
+            "Cargo.toml" => "Cargo.toml",
+            "go.work" => "go.mod",
+            _ => "package.json",
+        };
+        for folder in ["crates/one", "crates/two"].iter().chain(more) {
+            all.push((format!("{folder}/{manifest}"), "x\n"));
+        }
         for folder in more {
             all.extend(code(folder, 1));
         }
@@ -202,6 +211,34 @@ fn a_tracked_workspace_manifest_makes_each_member_a_part() {
             ),
             &["crates/o/", "crates/one/", "crates/two/", "tools/"],
         ),
+        (
+            "a Cargo member without its Cargo.toml is no member",
+            {
+                let mut t = with("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n", &[]);
+                t.retain(|(f, _)| f != "crates/two/Cargo.toml");
+                t
+            },
+            &["crates/one/", "tools/"],
+        ),
+        (
+            "a go.work member without its go.mod is no member",
+            {
+                let mut t = with("go.work", "use (\n\t./crates/one\n\t./crates/two\n)\n", &[]);
+                t.retain(|(f, _)| f != "crates/two/go.mod");
+                t
+            },
+            &["crates/one/", "tools/"],
+        ),
+        (
+            "umami's shape: '**' with no member manifest makes no member, so the code descends into src/",
+            files(&[
+                code("src/a", 2),
+                code("src/b", 2),
+                code("other", 1),
+                vec![("pnpm-workspace.yaml".to_string(), "packages:\n  - '**'\n")],
+            ]),
+            &["src/a/", "src/b/"],
+        ),
     ];
     for (name, tree, expected) in cases {
         let f = found(&tree);
@@ -220,6 +257,25 @@ fn each_folder_holding_a_go_main_package_is_a_part() {
     tree.push(("README.md".to_string(), "x\n"));
     let f = found(&tree);
     assert_eq!(strings(&f.parts), ["cmd/api/", "cmd/worker/", "internal/"]);
+}
+
+#[test]
+fn go_main_files_where_the_go_tool_looks_away_seed_nothing() {
+    let tree = vec![
+        ("go.mod".to_string(), "module x\n"),
+        ("cmd/api/main.go".to_string(), "package main\n"),
+        ("testdata/a/main.go".to_string(), "package main\n"),
+        ("testdata/b/main.go".to_string(), "package main\n"),
+        ("_tools/a/main.go".to_string(), "package main\n"),
+        ("_tools/b/main.go".to_string(), "package main\n"),
+        ("internal/db/db.go".to_string(), "package db\n"),
+        ("internal/db/more.go".to_string(), "package db\n"),
+    ];
+    let f = found(&tree);
+    assert_eq!(
+        strings(&f.parts),
+        ["_tools/", "cmd/api/", "internal/", "testdata/"]
+    );
 }
 
 #[test]
@@ -418,6 +474,8 @@ fn more_than_fifteen_parts_fold_the_deepest_siblings_into_their_parent() {
     for i in 0..10 {
         tree.extend(code(&format!("x/a{i}"), 1));
         tree.extend(code(&format!("y/b{i}"), 2));
+        tree.push((format!("x/a{i}/package.json"), "{}\n"));
+        tree.push((format!("y/b{i}/package.json"), "{}\n"));
     }
     tree.push((
         "pnpm-workspace.yaml".into(),
@@ -432,6 +490,8 @@ fn more_than_fifteen_parts_fold_the_deepest_siblings_into_their_parent() {
 #[test]
 fn parts_with_the_same_last_folder_take_their_parents_into_the_id() {
     let mut tree = files(&[code("apps/web", 1), code("packages/web", 1)]);
+    tree.push(("apps/web/package.json".into(), "{}\n"));
+    tree.push(("packages/web/package.json".into(), "{}\n"));
     tree.push((
         "pnpm-workspace.yaml".into(),
         "packages:\n  - 'apps/*'\n  - 'packages/*'\n",
@@ -609,7 +669,7 @@ fn each_loose_folder_is_placed_by_the_rule_with_its_reason() {
                 (
                     ".claude-plugin/",
                     Off,
-                    "No code",
+                    "Hidden folder, not the running system",
                     vec![".claude-plugin/plugin.json"],
                     false,
                     false,
@@ -617,7 +677,7 @@ fn each_loose_folder_is_placed_by_the_rule_with_its_reason() {
                 (
                     ".github/",
                     Off,
-                    "No code",
+                    "Hidden folder, not the running system",
                     vec![".github/workflows/ci.yml"],
                     false,
                     false,
@@ -665,6 +725,31 @@ fn each_loose_folder_is_placed_by_the_rule_with_its_reason() {
                     false,
                 ),
                 ("src/", Off, "No code", vec!["src/notes.md"], true, false),
+            ],
+        ),
+        (
+            "hidden code keeps its reason beside parts, and code only in a hidden subfolder is no code: the folder goes off with no new part",
+            with(
+                &[code("src/a", 4), code("src/b", 4)],
+                &[".claude/hook.ts", "src/y/.claude/h.ts"],
+            ),
+            vec![
+                (
+                    ".claude/",
+                    Off,
+                    "Hidden folder, not the running system",
+                    vec![".claude/hook.ts"],
+                    false,
+                    false,
+                ),
+                (
+                    "src/",
+                    Off,
+                    "No code",
+                    vec!["src/y/.claude/h.ts"],
+                    true,
+                    false,
+                ),
             ],
         ),
         (
