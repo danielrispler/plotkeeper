@@ -112,7 +112,7 @@ The view in the left panel over the **Map view** that holds the ended sessions, 
 _Avoid_: Archive
 
 **History strip**:
-The commits that changed a part, in its sheet’s History fold. The server reads them newest first, and the strip shows the first page oldest first. A press shows the commit’s map when it has one, otherwise today’s.
+The commits that changed a part, newest first, in its sheet’s History fold. Show older reads another page. A press shows the commit’s map when it has one, otherwise today’s.
 _Avoid_: History (alone, the view of ended sessions), timeline
 
 **Workspaces** (retired):
@@ -373,7 +373,7 @@ A **PR brief** written after its PR merged, only when asked. It tells the landed
 _Avoid_: Recap, retro
 
 **PR panel**:
-The whole of one pull request, open or merged, in the left panel beside the map: its title, number, branch and head, What's new since you read, its **Chapter**s with read marks and Continue reading, Map changes with Ratify, the decisions, **Also touched** and All files. The landed commit identifies a merged PR even when two PRs share a number. Every way into a **PR brief** opens it (the tray's row, the rail's row, the session row's mark, the history strip's Brief, a part sheet's chapter), and a chapter plays on the map beside it. Distinct from a brief's overview steps.
+The whole of one pull request, open or merged, in the left panel beside the map: its title, number, branch and head, What's new since you read, its **Chapter**s with read marks and Continue reading, Map changes with Ratify, the decisions, **Also touched** and All files. The landed commit identifies a merged PR even when two PRs share a number. Every way into a **PR brief** opens it (the tray's row, the rail's row, the session row's mark, the history strip’s Open PR, a This week PR heading, a part sheet’s chapter), and a chapter plays on the map beside it. Distinct from a brief's overview steps.
 _Avoid_: Overview (a brief's own first steps), review mode
 
 **Chapter**:

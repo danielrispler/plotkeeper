@@ -538,6 +538,7 @@ fn pages_stop_at_twenty_rows_or_two_thousand_commits_and_reach_the_root() {
     assert_eq!(last.entries.len(), 2);
     assert_eq!(last.entries[0].label, "#7 Older");
     assert_eq!(last.entries[0].brief, None);
+    assert_eq!(serde_json::to_value(&last.entries[0]).unwrap()["pr"], 7);
     assert_eq!(last.entries[1].label, "The map");
     let root = run(repo, &["log", "--max-parents=0", "--format=%ct"]);
     assert_eq!(last.reached, Some(root.parse().unwrap()));
