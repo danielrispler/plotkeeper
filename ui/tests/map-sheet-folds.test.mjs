@@ -620,7 +620,7 @@ test("the strip shows newest first and follows a local commit and a Personal map
     v.state.history = { head, map_hash: hash };
     page = {
       history: v.state.history, stop: "rows", cursor: 20, reached: 100,
-      entries: [label, "Older"].map((name) => ({ commit: name, short: name, label: name, placement: "today", fogged: false, brief: null, pr: null })),
+      entries: [label, "Older"].map((name) => ({ commit: name, short: name, label: name, placement: "today", fogged: false, pr: null })),
     };
     drawStrip(v, "store", slot);
     await new Promise((done) => setTimeout(done, 0));
@@ -638,7 +638,7 @@ test("the strip shows newest first and follows a local commit and a Personal map
 });
 
 const stripRow = (n, placement = "own") => ({
-  commit: String(n), short: String(n), label: "Change " + n, placement, fogged: false, brief: null, pr: null,
+  commit: String(n), short: String(n), label: "Change " + n, placement, fogged: false, pr: null,
 });
 const settled = () => new Promise((done) => setTimeout(done, 0));
 

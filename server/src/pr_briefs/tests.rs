@@ -2062,6 +2062,10 @@ fn the_landed_commit_distinguishes_two_prs_with_one_number() {
                 .collect::<Vec<_>>(),
             [if merge_first { "beta" } else { "alpha" }]
         );
+        let decided: Project = serde_json::from_value(serde_json::json!({
+            "records": [{ "pr": 7, "kind": "decision", "id": "d1", "state": "accepted" }]
+        }))
+        .unwrap();
         // A panel opened before merge may still know only the number.
         let latest = panel_of(repo, &store, None, None, 7, None).unwrap();
         assert_eq!(latest.head, cases[1].commit);
@@ -2124,7 +2128,7 @@ fn the_landed_commit_distinguishes_two_prs_with_one_number() {
             let rows = ratify::pr_rows(
                 &cache,
                 &project,
-                mine.clone(),
+                decided.clone(),
                 7,
                 None,
                 Some((&commit, &data.path().join("map-state.json"))),
@@ -2134,7 +2138,8 @@ fn the_landed_commit_distinguishes_two_prs_with_one_number() {
             .unwrap();
             assert_eq!(
                 rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
-                [part]
+                if newest { vec![part, "d1"] } else { vec![part] },
+                "a decision kept by number is the newest landing's alone"
             );
         }
     }
@@ -3172,13 +3177,6 @@ fn a_past_story_supplies_landed_decisions_but_no_number_based_offer() {
     let mut tray = [ready(7)];
     briefs.annotate_with(&project, &store, None, &mut tray);
     assert!(tray[0].brief.is_none());
-    let strip = crate::history::part_history(dir.path(), "beta", None, &Default::default(), |n| {
-        store.latest(n).is_some()
-    })
-    .unwrap()
-    .entries;
-    assert!(strip.iter().any(|entry| entry.commit == pair[1].commit));
-    assert!(strip.iter().all(|entry| entry.brief.is_none()));
     let fog = crate::fog::UnreadCommit {
         commit: pair[0].commit.clone(),
         pr: Some(7),

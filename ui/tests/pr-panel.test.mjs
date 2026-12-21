@@ -142,7 +142,7 @@ const trayReady = [];
 /** @type {(command: string, args: any) => unknown} */
 const answers = (command, args) =>
   command === "map_state" ? state(args.project, trayReady) : command === "pr_panel" ? answer({ number: args.number }) : command === "pr_ratify" ? [] : command === "map_history" ? { history: null, cursor: null, stop: "start", reached: 100, entries: [{ placement: "own", commit: "2".repeat(40), short: "2222222", label: "Merge #8", fogged: false, pr: 8, brief: 8 },
-    { placement: "today", commit: "1".repeat(40), short: "1111111", label: "#8 Earlier", fogged: false, pr: 8, brief: null }] } : null;
+    { placement: "today", commit: "1".repeat(40), short: "1111111", label: "#8 Earlier", fogged: false, pr: 8 }] } : null;
 const find = (node) => [node, ...(node.childNodes ?? []).flatMap(find)];
 const page = (async () => {
   const get = (id) => {
@@ -577,7 +577,7 @@ test("three pages, the focused Files action and both scroll positions survive a 
     return { history, cursor: from === 40 ? null : from + 20, stop: from === 40 ? "start" : "rows", reached: 100,
       entries: Array.from({ length: 20 }, (_, i) => {
         const commit = String(1000000 - from - i);
-        return { commit, short: commit, label: "Edit " + commit, placement: "own", pr: null, brief: null, fogged: commit === "1000000" };
+        return { commit, short: commit, label: "Edit " + commit, placement: "own", pr: null, fogged: commit === "1000000" };
       }) };
   };
   els.set("map-sheet", connect(new Live("div")));

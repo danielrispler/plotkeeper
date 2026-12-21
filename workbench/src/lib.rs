@@ -1,7 +1,7 @@
 //! Workbench git (danielrispler/Falinks#328, module 7; danielrispler/Falinks#461, decision 8): a folder's main
 //! checkout, `origin`'s fetch and what removing a task's worktree would lose, with no call passing git's force
-//! option; the `gh` to run; the agy plugin; and the one atomic write of a whole stored file (#728). What
-//! only its own tests used is in `archive/workbench/` (#415), with the `claude` command and status line wrapper
+//! option; the PR a landed commit names; the `gh` to run; the agy plugin; and the one atomic write of a whole stored
+//! file (#728). What only its own tests used is in `archive/workbench/` (#415), with the `claude` command and status line wrapper
 //! a studio terminal ran and the context window its snapshots held (#416).
 
 // Spec #548, Group 3: these two crates document their public API.
@@ -34,6 +34,27 @@ pub fn write_atomic(file: &Path, contents: &[u8]) -> io::Result<()> {
     temp.as_file().sync_all()?;
     temp.persist(file)?;
     Ok(())
+}
+
+/// The number and title GitHub left on a squash (`Title (#N)`) or a merge commit (`Merge pull request #N …`), whose title is
+/// the first line of its body, else its subject.
+pub fn landed_pr<'a>(subject: &'a str, body: &'a str) -> Option<(u64, &'a str)> {
+    let subject = subject.trim();
+    let (number, title) = if let Some(rest) = subject.strip_prefix("Merge pull request #") {
+        let title = body
+            .lines()
+            .next()
+            .filter(|line| !line.is_empty())
+            .unwrap_or(subject);
+        (rest.split(' ').next()?, title)
+    } else {
+        let (title, number) = subject.strip_suffix(')')?.rsplit_once(" (#")?;
+        (number, title)
+    };
+    if !number.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((number.parse().ok()?, title))
 }
 
 /// The main checkout of the repository that holds `folder`, which may be any of its worktrees: the parent

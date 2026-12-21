@@ -10,7 +10,7 @@ import { busyPlace, busySessions, mapFile, mapOpened, mapState } from "./fixture
 const past = JSON.parse(mapFile);
 past.parts = past.parts.filter((part: { id: string }) => part.id !== "workbench");
 past.links = past.links.filter((link: { from: string; to: string }) => link.from !== "workbench" && link.to !== "workbench");
-const strip = (n: number, label: string, fogged: boolean, pr: number) => ({ commit: `${n}`.repeat(40), short: `${n}`.repeat(7), label, fogged, pr, brief: pr === 306 ? pr : null, placement: "own" as const });
+const strip = (n: number, label: string, fogged: boolean, pr: number) => ({ commit: `${n}`.repeat(40), short: `${n}`.repeat(7), label, fogged, pr, placement: "own" as const });
 export const mapScrubbed = (): Fixture => {
   const esc = `document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true }));
       await wait(100);`;
@@ -235,7 +235,7 @@ export const historyFixtures = {
   mapHistoryShowOlder: () => historyFold(Array.from({ length: 20 }, (_, i) => {
     const short = (0xcbf9231 - 7319 * i).toString(16);
     const pr = 306 - i;
-    return { ...recent, commit: short.padEnd(40, "0"), short, fogged: i === 0, pr, brief: null,
+    return { ...recent, commit: short.padEnd(40, "0"), short, fogged: i === 0, pr,
       label: `#${pr} ${["Read agent events", "Show the session on the map", "Keep the last turn"][i % 3]}` };
   }), "rows"),
   mapHistoryLookFurther: () => historyFold([], "limit"),
