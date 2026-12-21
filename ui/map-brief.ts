@@ -1022,7 +1022,7 @@ function staleBaseLine(stale: StaleBase | undefined): HTMLElement | null {
 // panel, so it stays open across steps. None when nothing was missing.
 function factsChip(): HTMLElement | null {
   const playing = playingBrief();
-  const lines = partialFactsLines(playing?.brief.partial_facts, playing?.partial ?? false);
+  const lines = partialFactsLines(playing?.brief.partial_facts, playing?.partial ?? false, playing?.brief.pr);
   if (!lines.length) return null;
   const chip = text("details", "", "brief-facts");
   const summary = text("summary", `Partial facts · ${lines.length}`);

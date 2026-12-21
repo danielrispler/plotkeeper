@@ -20,15 +20,15 @@ const decided = (id, status) => ({ pr: 955, kind: "decision", id, text: id, chan
 // `info`: the ready PR's brief info from the map's state, null once merged; `briefs`: whether `claude` writes briefs; `asking`: the
 // panel asked for a write the map has not shown yet.
 // `review`: the PR's Map text review, null when its head changed no map text.
-const view = ({ panel = answer(), brief = stored(), rows = [], review = null, playing = null, info = null, briefs = true, asking = false } = {}) => prPanelView({ panel, brief, rows, review, playing, nameOf, info, briefs, asking });
+const view = ({ panel = answer(), brief = stored(), rows = [], review = null, playing = null, info = null, briefs = true, asking = false, gh = null } = {}) => prPanelView({ panel, brief, rows, review, playing, nameOf, info, briefs, asking, gh });
 const info = (extra = {}) => ({ stale: false, writing: false, chapters: [], quiet: false, ...extra });
 const titles = three.map((c) => c.title);
 const chapters = (got) => got.chapters.map((c) => [c.title, c.read, c.playing]);
 
 /** @type {[string, Parameters<typeof view>[0], (got: ReturnType<typeof view>) => unknown, unknown][]} */
 const cases = [
-  ["an open PR's header: its number, title, branch and short head", {}, (got) => got.header, { number: 955, title: "Windows prep", line: "issue-937-windows · head abcdef0", merged: false }],
-  ["a merged PR's header says merged, with its squash commit", { panel: answer({ merged: true, branch: null }) }, (got) => got.header, { number: 955, title: "Windows prep", line: "merged · abcdef0", merged: true }],
+  ["an open PR's header: its number, title, branch and short head", {}, (got) => got.header, { number: 955, title: "Windows prep", line: "issue-937-windows · head abcdef0", merged: false, note: null }],
+  ["a merged PR's header says merged, with its squash commit", { panel: answer({ merged: true, branch: null }) }, (got) => got.header, { number: 955, title: "Windows prep", line: "merged · abcdef0", merged: true, note: null }],
   ["each chapter's steps and the parts its steps light, by name, in order", {}, (got) => got.chapters.map((c) => [c.index, c.steps, c.lights]), [[0, "2 steps", "Hook, Server"], [1, "1 step", "Platform"], [2, "3 steps", "API keys, Platform"]]],
   ["none read: no read mark, Continue reading from the first", {}, (got) => [chapters(got), got.read, got.next], [[["Hook reads names as text", false, false], ["Linux code named Linux", false, false], ["Keys over rustls", false, false]], "0 of 3 read", { chapter: 0, label: "Continue reading" }]],
   ["some read: their marks, and Continue reading from the first unread", { panel: answer({ chapters_read: [0, 2] }) }, (got) => [got.chapters.map((c) => c.read), got.read, got.next], [[true, false, true], "2 of 3 read", { chapter: 1, label: "Continue reading" }]],
@@ -68,6 +68,43 @@ const cases = [
   ["a quiet PR has no brief, and says why", { brief: null, panel: answer({ brief_head: null }), info: info({ quiet: true }) }, (got) => got.wait, { kind: "none", line: "Nothing you track changed in this PR, so it has no brief." }],
   ["no stored brief: no chapters and nothing to continue, its files and map still shown", { brief: null, panel: answer({ brief_head: null, files: [{ path: "a.rs", added: 1, removed: 0 }] }) }, (got) => [got.chapters, got.read, got.next, got.decisions, got.files.total], [[], null, null, [], "1 file · +1 −0"]],
 ];
+
+// #1422: a merged PR's story button, from the server's `past` offer and what `past_story_gh` said.
+const figure = { text: "1–3% of the 5-hour window", measured: "2026-12-01" };
+const offer = (extra = {}) => ({ reason: null, rewrite_with_gh: false, estimate: figure, median_ms: null, state: "ready", ...extra });
+const merged = (past, brief = null) => ({ brief, panel: answer({ merged: true, branch: null, brief_head: null, past }) });
+const WRITE = "Write this PR's story";
+const button = (extra = {}) => ({ kind: "button", label: WRITE, why: null, note: null, again: false, cost: { figure, ms: null }, ...extra });
+const withCommitOnly = (commit_only) => stored({}, { partial_facts: { commit_only } });
+/** @type {[string, any, (got: any) => unknown, unknown][]} */
+const storyCases = [
+  ["a merged PR with no story: the button, its cost and no waiting line", { ...merged(offer()) }, (got) => [got.story, got.wait], [button(), null]],
+  ["the button's time is the median of the same runs", { ...merged(offer({ median_ms: 90000 })) }, (got) => got.story?.cost, { figure, ms: 90000 }],
+  ["an open PR has no story button", { panel: answer({ past: offer() }) }, (got) => got.story, null],
+  ["gh is not installed: said before the press, the button still works", { ...merged(offer()), gh: "missing" }, (got) => got.story, button({ note: "From the commit and diff only: gh isn't installed" })],
+  ["gh has no account: said before the press", { ...merged(offer()), gh: "installed" }, (got) => got.story?.note, "From the commit and diff only: gh isn't signed in"],
+  ["gh has an account: nothing said", { ...merged(offer()), gh: "account" }, (got) => got.story?.note, null],
+  ["gh could not be asked: nothing claimed about it", { ...merged(offer()), gh: "failed" }, (got) => got.story?.note, null],
+  ...[["no-claude", "Stories need Claude Code"], ["no-part", "None of its files belong to a part on today's map"], ["untracked", "It changed nothing you track"], ["map-only", "Only the map changed, see Map changes"], ["moved", "Most files have moved since this PR"]].map(([reason, why]) => /** @type {any} */ ([
+    `muted, never hidden, for ${reason}: its reason beside it, no cost, nothing said of gh`, { ...merged(offer({ reason })), gh: "missing" }, (got) => got.story, button({ why, cost: null }),
+  ])),
+  ["writing: the waiting card, the stage's words", { ...merged(offer({ state: "writing", stage: { kind: "writing" } })) }, (got) => [got.story, got.wait], [{ kind: "writing", line: "Writing the story…" }, null]],
+  ["checking claims", { ...merged(offer({ state: "writing", stage: { kind: "checking" } })) }, (got) => got.story?.line, "Checking claims…"],
+  ["fixing problems", { ...merged(offer({ state: "writing", stage: { kind: "fixing", claims: 2 } })) }, (got) => got.story?.line, "Fixing 2 problems…"],
+  ["a press the server has not answered yet waits at once", { ...merged(offer()), asking: true }, (got) => got.story, { kind: "writing", line: "Writing the story…" }],
+  ["failed: it says so, to try again, claiming nothing about gh", { ...merged(offer({ state: "failed" })), gh: "missing" }, (got) => got.story, { kind: "failed", line: "The story could not be written." }],
+  ["a stored story offers nothing", { ...merged(offer({ state: "stored" }), stored()) }, (got) => got.story, null],
+  ["a commit-only story with an account: Write it again with the PR's description, the same cost", { ...merged(offer({ state: "stored", rewrite_with_gh: true, median_ms: 30000 }), withCommitOnly("no_gh")), gh: "account" }, (got) => got.story, button({ label: "Write it again with the PR's description", again: true, cost: { figure, ms: 30000 } })],
+  ["a commit-only story waits for an account answer before offering it again", { ...merged(offer({ state: "stored", rewrite_with_gh: true }), withCommitOnly("no_gh")), gh: "installed" }, (got) => got.story, null],
+  ["no account answer yet: no rewrite offered", { ...merged(offer({ state: "stored", rewrite_with_gh: true }), withCommitOnly("no_gh")) }, (got) => got.story, null],
+  ["a story with the description is not offered again", { ...merged(offer({ state: "stored" }), stored()), gh: "account" }, (got) => got.story, null],
+  ["no commit-only story: no line under its title", { ...merged(offer({ state: "stored" }), stored()) }, (got) => got.header.note, null],
+  ["no_gh: the line under the title", { ...merged(offer({ state: "stored" }), withCommitOnly("no_gh")) }, (got) => got.header.note, "Written from the commit and diff only, without the PR's description or linked issue"],
+  ["no_account: the same line", { ...merged(offer({ state: "stored" }), withCommitOnly("no_account")) }, (got) => got.header.note, "Written from the commit and diff only, without the PR's description or linked issue"],
+  ["no_pr: GitHub has no such PR", { ...merged(offer({ state: "stored" }), withCommitOnly("no_pr")) }, (got) => got.header.note, "Written from the commit and diff only: GitHub has no PR #955 in this repository"],
+  ["different_pr: that number is another PR", { ...merged(offer({ state: "stored" }), withCommitOnly("different_pr")) }, (got) => got.header.note, "Written from the commit and diff only: GitHub's #955 is another PR"],
+];
+for (const [name, input, pick, want] of storyCases) test(`the PR panel's story button: ${name}`, () => assert.deepEqual(pick(view(input)), want));
 
 for (const [name, input, pick, want] of cases) test(`the PR panel: ${name}`, () => assert.deepEqual(pick(view(input)), want));
 
@@ -614,4 +651,131 @@ test("a past story and its panel keep the opening Ratify offer until the reader 
   await later();
   assert.equal(steps().some((s) => s.k === "Ratify"), false);
   els.get("map-brief").querySelector(".brief-leave").click();
+});
+
+// #1422: a merged PR's panel, drawn on the small DOM. `past` is the server's offer; `gh` what `past_story_gh` answers.
+const SHA = "c".repeat(40);
+/** @param {number} number @param {any} [opts] */
+const pastPage = (number, { past, gh = "account", brief = null, ghFails = false } = /** @type {any} */ ({})) => {
+  reply = (command, args) => {
+    if (command === "map_state") return state(args.project);
+    if (command === "pr_panel") return answer({ number, merged: true, branch: null, head: SHA, brief_head: brief ? SHA : null, past: typeof past === "function" ? past() : past });
+    if (command === "pr_brief_stored") return brief;
+    if (command === "pr_ratify") return [];
+    if (command === "past_story_gh") return ghFails ? Promise.reject(new Error("offline")) : gh;
+    if (command === "write_past_story") return { kind: "started" };
+    return null;
+  };
+};
+const pastOffer = (extra = {}) => offer(extra);
+const open = async (project, number) => {
+  const { openMap, openPrPanel } = await page;
+  calls.length = 0;
+  openMap(project);
+  await later();
+  openPrPanel(project, number, undefined, SHA);
+  await later();
+};
+const story = (parent) => find(parent).find((node) => node.className?.includes?.("pr-story-button"));
+
+test("opening five merged PRs' panels sends no write command", async () => {
+  const { box } = await page;
+  for (const n of [1, 2, 3, 4, 5]) {
+    pastPage(n, { past: pastOffer() });
+    await open("/five", n);
+    assert.ok(story(box()), `PR ${n} offers the button`);
+  }
+  assert.deepEqual([asked("write_past_story"), asked("pr_brief")], [[], []]);
+});
+
+test("the story button writes only when pressed, with the landed commit, and the waiting card takes its place with the focus on Chapters", async () => {
+  const { box } = await page;
+  let state_ = "ready";
+  pastPage(310, { past: () => pastOffer({ state: state_, ...(state_ === "writing" ? { stage: { kind: "writing" } } : {}) }) });
+  await open("/p1", 310);
+  const heading = box().querySelector(".pr-chapters").querySelector(".pr-section-title");
+  let focused = null;
+  heading.focus = () => (focused = heading);
+  story(box()).click();
+  state_ = "writing";
+  await later();
+  assert.deepEqual(asked("write_past_story"), [{ project: "/p1", number: 310, landed: SHA }]);
+  assert.equal(box().querySelector(".brief-writing-stage")?.textContent, "Writing the story…");
+  assert.equal(story(box()), undefined, "the card replaces the button");
+  assert.equal(focused, heading);
+  state_ = "failed";
+  for (const run of heard["map-landed"] ?? []) run({ payload: "/p1" });
+  await later();
+  const retry = story(box());
+  assert.equal(retry?.textContent, "Try again", "a failure offers Try again");
+  retry.click();
+  await later();
+  assert.equal(asked("write_past_story").length, 2, "Try again writes it again");
+});
+
+test("a muted story button stays focusable, says why for a screen reader, and presses nothing", async () => {
+  const { box } = await page;
+  pastPage(311, { past: pastOffer({ reason: "no-part" }) });
+  await open("/p2", 311);
+  const button = story(box());
+  assert.equal(button.getAttribute("aria-disabled"), "true");
+  assert.equal(button.hasAttribute("disabled"), false, "aria-disabled, not disabled: it takes the focus");
+  const why = box().querySelector(".pr-story-why");
+  assert.equal(why.textContent, "None of its files belong to a part on today's map");
+  assert.ok(button.getAttribute("aria-describedby"), "its reason is its description");
+  button.click();
+  await later();
+  assert.deepEqual(asked("write_past_story"), []);
+  assert.equal(asked("past_story_gh").length, 0, "no gh question for a muted button");
+});
+
+test("gh is asked after the panel drew, its answer says so before the press, and the focused button is kept through the redraw", async () => {
+  const { box } = await page;
+  pastPage(312, { past: pastOffer(), gh: "installed" });
+  const { openMap, openPrPanel } = await page;
+  calls.length = 0;
+  openMap("/p3");
+  await later();
+  openPrPanel("/p3", 312, undefined, SHA);
+  await later();
+  assert.deepEqual(asked("past_story_gh"), [{ project: "/p3" }]);
+  assert.equal(box().querySelector(".pr-story-note").textContent, "From the commit and diff only: gh isn't signed in");
+  const before = story(box());
+  for (const run of heard["map-landed"] ?? []) run({ payload: "/p3" });
+  await later();
+  assert.equal(story(box()), before, "the same button node, so the focus stays");
+});
+
+test("when gh cannot be asked the button stays usable and claims nothing about gh", async () => {
+  const { box } = await page;
+  pastPage(313, { past: pastOffer(), ghFails: true });
+  await open("/p4", 313);
+  assert.equal(story(box()).getAttribute("aria-disabled"), null);
+  assert.equal(box().querySelector(".pr-story-note"), null);
+});
+
+// The cost line is Build my map's (`buildUsage`): subscription share, API estimate or the plain login.
+for (const [name, estimate, want, share] of [
+  ["a subscription", { text: "1–3% of the 5-hour window", measured: "2026-12-01" }, "Uses your Claude subscription · about 2 min", true],
+  ["an API key", { text: "$0.19–$0.34", measured: null, api: true }, "about $0.19–$0.34 · about 2 min", false],
+  ["a plain login", { text: "", measured: null }, "Uses your Claude Code login · about 2 min", false],
+]) test(`the story button's cost line, ${name}`, async () => {
+  const { box } = await page;
+  pastPage(314, { past: pastOffer({ estimate, median_ms: 120000 }) });
+  await open("/p5", 314);
+  const line = box().querySelector(".pr-story-cost");
+  assert.equal(line.textContent, want);
+  assert.equal(line.getAttribute("tabindex") === "0", share, "a share is reachable by focus for its hover");
+});
+
+test("a story from the commit only says so under its title, and offers Write it again once gh has an account", async () => {
+  const { box } = await page;
+  pastPage(315, { past: pastOffer({ state: "stored", rewrite_with_gh: true }), brief: { ...stored({}, { partial_facts: { commit_only: "no_pr" } }), partial: false } });
+  await open("/p6", 315);
+  assert.equal(box().querySelector(".pr-source").textContent, "Written from the commit and diff only: GitHub has no PR #315 in this repository");
+  const again = story(box());
+  assert.equal(again.textContent, "Write it again with the PR's description");
+  again.click();
+  await later();
+  assert.deepEqual(asked("write_past_story"), [{ project: "/p6", number: 315, landed: SHA }]);
 });
