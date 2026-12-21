@@ -70,6 +70,7 @@ function paint(view: MapView, expanded = false) {
   if (rows.length > limit) {
     const toggle = pressable(text("button", expanded ? "Show fewer" : `Show all (${rows.length})`, "tray-toggle"), null);
     toggle.setAttribute("aria-expanded", String(expanded));
+    hint(toggle, expanded ? "Show only the first three PRs" : "Show every PR ready for review");
     toggle.addEventListener("click", () => {
       paint(view, !expanded);
       tray.querySelector<HTMLButtonElement>(".tray-toggle")?.focus();
