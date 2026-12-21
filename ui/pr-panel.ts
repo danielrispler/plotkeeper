@@ -13,7 +13,7 @@
 // Map changes' Ratify and a decision's press play the Ratify step alone (#963) from the stored brief, writing nothing; when the brief closes
 // the panel reads the PR again, so what was ratified shows.
 
-import { code, failure, held, hint, invoke, keyed, listen, messageOf, patch, pressable, text } from "./dom.js";
+import { availability, code, failure, held, hint, invoke, isUnavailable, keyed, listen, messageOf, patch, pressable, text } from "./dom.js";
 import { pathLink } from "./editor-link.js";
 import { explained, explanationsOn, explainToggle, onExplanations, PR_PANEL, pressToggle } from "./explanations.js";
 import { currentMap, nameIn, onDraw, reloadMap, shownProject } from "./map.js";
@@ -21,10 +21,11 @@ import { openBriefOf, playStoredBrief, waitingCard } from "./map-brief.js";
 import { latestRequest, prTarget, RATIFY_ALONE, unconfirmedReasons } from "./map-brief-model.js";
 import { player, playingBrief, readingRatify } from "./map-brief-player.js";
 import { openDrawer } from "./map-drawer.js";
-import { commitDrawer } from "./map-model.js";
+import { commitDrawer, draftTime } from "./map-model.js";
 import { panelShown, showPanel } from "./panel.js";
 import { briefInfoOf, type PrPanelView, type PrPlaying, prPanelView, writesOnOpen } from "./pr-panel-model.js";
-import type { BriefInfo, BriefView, MapReview, PrDiffArgs, PrPanel, RatifyRow } from "./types.js";
+import { buildUsage } from "./run-cost.js";
+import type { BriefInfo, BriefView, MapReview, PastGh, PrDiffArgs, PrPanel, RatifyRow } from "./types.js";
 import { briefsWritten } from "./writers.js";
 
 type Got = { panel: PrPanel; brief: BriefView | null; rows: RatifyRow[] | null; review: MapReview | null };
@@ -32,7 +33,7 @@ type Got = { panel: PrPanel; brief: BriefView | null; rows: RatifyRow[] | null; 
 // link said, and its `?`, kept across draws so a press keeps the focus. `asking`: the write it asked for, from the ask until the map's
 // state read after its answer, which shows that write or how it ended. `played`: the brief played this PR at the map's last draw.
 type Shown = {
-  box: HTMLElement; landed: string | undefined; project: string; number: number; got: Got | null; problem: string | null; said: string; toggle: HTMLElement; asking: boolean; played: boolean;
+  box: HTMLElement; landed: string | undefined; project: string; number: number; got: Got | null; problem: string | null; said: string; toggle: HTMLElement; asking: boolean; played: boolean; gh: PastGh | "failed" | null; ghAsking: boolean;
 };
 let shown: Shown | null = null;
 const latest = latestRequest();
@@ -47,7 +48,7 @@ const isShown = (at: Shown) => {
 /** Draws PR `number` of `project` into `box`, the left panel's `pr` kind (`panel.ts`), and reads it; opening it writes its brief when due. */
 export function prPanelIn(box: HTMLElement, project: string, number: number, landed?: string) {
   const same = shown?.project === project && shown.number === number && landedOf(shown) === landed ? shown : null;
-  shown = { box, project, number, landed, got: same?.got ?? null, problem: null, said: "", toggle: same?.toggle ?? explainToggle(explanationsOn()), asking: false, played: same?.played ?? false };
+  shown = { box, project, number, landed, got: same?.got ?? null, problem: null, said: "", toggle: same?.toggle ?? explainToggle(explanationsOn()), asking: false, played: same?.played ?? false, gh: same?.gh ?? null, ghAsking: false };
   hear();
   if (writesOnOpen(infoOf(shown), briefsWritten())) void write(shown);
   draw();
@@ -111,6 +112,36 @@ async function read() {
     at.problem = messageOf(e);
   }
   draw();
+  void askGh(at);
+}
+
+// Whether gh holds an account decides two of the story's words (#1422), so it is asked after the panel drew, and only when the offer shows
+// them: a button to press, or a commit-only story that could be written again. A failed question leaves the button as it is.
+async function askGh(at: Shown) {
+  const past = at.got?.panel.past;
+  if (at.ghAsking || !past || !at.got?.panel.merged || !((past.state === "ready" && !past.reason) || (past.state === "stored" && past.rewrite_with_gh))) return;
+  at.ghAsking = true;
+  at.gh = await invoke("past_story_gh", { project: at.project }).catch((e: unknown) => {
+    failure("past_story_gh")(e);
+    return "failed" as const;
+  });
+  at.ghAsking = false;
+  draw();
+}
+
+// Writes the merged PR's story, from a press only (`write_past_story`): the waiting card from the press until the PR is read again.
+async function writeStory(at: Shown) {
+  at.asking = true;
+  draw();
+  at.box.querySelector(".pr-chapters")?.querySelector<HTMLElement>(".pr-section-title")?.focus();
+  try {
+    await invoke("write_past_story", { project: at.project, number: at.number, landed: landedOf(at) ?? "" });
+  } catch (e) {
+    failure("write_past_story")(e);
+  }
+  await read();
+  at.asking = false;
+  draw();
 }
 
 // What the brief plays now, when it plays this PR.
@@ -135,7 +166,7 @@ function draw() {
   }
   const got = at.got;
   const reading = readingRatify(at.project, got.brief);
-  const sections = prPanelView({ ...got, rows: reading === undefined ? got.rows : reading, playing: playingOf(at), nameOf, info: infoOf(at), briefs: briefsWritten(), asking: at.asking });
+  const sections = prPanelView({ ...got, rows: reading === undefined ? got.rows : reading, playing: playingOf(at), nameOf, info: infoOf(at), briefs: briefsWritten(), asking: at.asking, gh: at.gh });
   head.append(...headerNodes(sections));
   // Ratify alone plays the stored brief as it is, whatever its head: it writes nothing. A press reads the brief at press time, as every
   // listener here does: `patch` keeps a keyed button and its listener from the draw that made it, and a brief may have landed since.
@@ -144,12 +175,12 @@ function draw() {
 }
 
 function headerNodes(sections: PrPanelView): HTMLElement[] {
-  const { number, title, line, merged } = sections.header;
+  const { number, title, line, merged, note } = sections.header;
   const meta = text("p", "", "pr-meta");
   const where = text("span", line);
   where.translate = false;
   meta.append(where, text("span", merged ? "Merged" : "Open", "tag"));
-  return [text("p", `PR #${number}`, "pr-eyebrow"), text("h2", title || `PR #${number}`, "pr-title"), meta];
+  return [text("p", `PR #${number}`, "pr-eyebrow"), text("h2", title || `PR #${number}`, "pr-title"), ...(note ? [text("p", note, "pr-quiet pr-source")] : []), meta];
 }
 
 // A section: its heading, with a note beside it, and its explanation line under it while explanations show.
@@ -229,12 +260,53 @@ function waitNodes(at: Shown, sections: PrPanelView): HTMLElement[] {
   return [keyed(text("p", wait.line, "pr-quiet"), `wait-${wait.kind}`)];
 }
 
+// A merged PR's story (#1422): its button with the cost line under it, muted with its reason beside it, never hidden; or the waiting card, or the
+// failure with Try again. The button is one keyed node whatever it says, so a redraw keeps its focus.
+function storyNodes(at: Shown, sections: PrPanelView): HTMLElement[] {
+  const story = sections.story;
+  if (!story) return [];
+  if (story.kind === "writing") {
+    const host = keyed(text("div", "", "pr-wait"), "wait");
+    waitingCard(host, story.line, "Writing the story");
+    return explained(host, PR_PANEL.writing, explanationsOn());
+  }
+  const press = () => {
+    if (!isUnavailable(again)) void writeStory(at);
+  };
+  const again = keyed(pressable(text("button", story.kind === "failed" ? "Try again" : story.label, "primary pr-story-button"), null, press), "story-button");
+  if (story.kind === "failed") {
+    const row = keyed(text("div", "", "pr-failed"), "failed");
+    availability(again, "Write this PR's story again");
+    row.append(text("p", story.line, "pr-line"), again);
+    return explained(row, PR_PANEL.failed, explanationsOn());
+  }
+  const block = keyed(text("div", "", "pr-story"), "story");
+  const { line, share } = story.cost ? buildUsage(story.cost.figure, draftTime(story.cost.ms)) : { line: "", share: null };
+  availability(again, share ?? "Write this PR's story with Claude Code", story.why);
+  block.append(again);
+  if (story.why) block.append(text("p", story.why, "pr-quiet pr-story-why"));
+  if (story.cost) {
+    const usage = text("p", line, "run-cost pr-story-cost");
+    if (share) {
+      usage.setAttribute("tabindex", "0");
+      hint(usage, share);
+    }
+    block.append(usage);
+  }
+  if (story.note) block.append(text("p", story.note, "pr-quiet pr-story-note"));
+  return [block];
+}
+
 function chaptersNode(at: Shown, sections: PrPanelView, got: Got): HTMLElement {
   const box = section("chapters", "Chapters", PR_PANEL.chapters, sections.read ?? "");
   // Focusable by code alone, for Try again's press.
   box.querySelector(".pr-section-title")?.setAttribute("tabindex", "-1");
   box.append(...waitNodes(at, sections));
-  if (!got.brief || !sections.chapters.length) return box;
+  const story = storyNodes(at, sections);
+  if (!got.brief || !sections.chapters.length) {
+    box.append(...story);
+    return box;
+  }
   // The brief read last, at press time (see `draw`).
   const play = (chapter: number) => playChapter(at.project, at.number, chapter, at.got?.brief ?? null);
   const list = listOf();
@@ -252,6 +324,7 @@ function chaptersNode(at: Shown, sections: PrPanelView, got: Got): HTMLElement {
     hint(button, next.label === "Read again" ? "Play the brief again from its first chapter" : "Play the first chapter you haven't read");
     box.append(button);
   }
+  box.append(...story);
   return box;
 }
 

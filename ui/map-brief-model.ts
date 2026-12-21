@@ -241,8 +241,16 @@ export const unconfirmedReasons = (flags: string[]): string[] => flags.filter((f
  */
 export type PartialLine = { line: string; files: string[] };
 const kib = (bytes: number) => (bytes < 1024 ? `${bytes}\u00a0B` : `${Math.round(bytes / 1024)}\u00a0KiB`);
-export function partialFactsLines(facts: PartialFacts | undefined, partial: boolean): PartialLine[] {
+/** The line of a story written from its landed commit only (spec #1271, "Without gh"); `pr` is the number GitHub was asked for. */
+export function commitOnlyLine(kind: NonNullable<PartialFacts["commit_only"]>, pr: number): string {
+  const lead = "Written from the commit and diff only";
+  if (kind === "no_pr") return `${lead}: GitHub has no PR #${pr} in this repository`;
+  if (kind === "different_pr") return `${lead}: GitHub's #${pr} is another PR`;
+  return `${lead}, without the PR's description or linked issue`;
+}
+export function partialFactsLines(facts: PartialFacts | undefined, partial: boolean, pr = 0): PartialLine[] {
   const lines: PartialLine[] = [];
+  if (facts?.commit_only) lines.push({ line: commitOnlyLine(facts.commit_only, pr), files: [] });
   const cut = facts?.cut;
   if (cut) lines.push({ line: `The diff was cut: ${kib(cut.bytes_sent)} sent, ${kib(cut.bytes_cut)} not`, files: [...cut.files_cut, ...cut.files_partial.map((path) => `${path} (in part)`)] });
   else if (partial) lines.push({ line: "The diff was cut", files: [] });

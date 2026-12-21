@@ -229,6 +229,14 @@ test("the Partial facts lines come from the stored facts, one per input, and non
   assert.deepEqual(partialFactsLines({ claim_error: "no answer" }, false), [{ line: "The claim check failed: no answer", files: [] }]);
 });
 
+test("the Partial facts chip says a story was written from the commit only, and why, first", () => {
+  const lead = "Written from the commit and diff only";
+  /** @type {[any, string, number?][]} */
+  const kinds = [["no_gh", `${lead}, without the PR's description or linked issue`], ["no_account", `${lead}, without the PR's description or linked issue`], ["no_pr", `${lead}: GitHub has no PR #310 in this repository`, 310], ["different_pr", `${lead}: GitHub's #476 is another PR`, 476]];
+  for (const [kind, line, pr] of kinds)
+    assert.deepEqual(partialFactsLines({ commit_only: kind, claim_error: "x" }, false, pr).map((l) => l.line), [line, "The claim check failed: x"], kind);
+});
+
 test("See the code opens what the step quoted, with its source and no jump, as a quote has no file position", async () => {
   const { citeDrawer } = await import("../../dist/map-brief-model.js");
   const drawer = citeDrawer(step("Now", { h: "Delete keeps a live terminal", cites: [{ from: "ui/map.ts", quote: "const a = 1;" }, { from: "the PR body", quote: "Closes #5" }] }));
