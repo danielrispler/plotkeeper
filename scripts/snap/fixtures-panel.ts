@@ -4,7 +4,7 @@ import type { Fixture } from "./base.ts";
 import { briefOf, busyPlace, busySessions, mapFile, mapOpened, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, subagent } from "./fixtures-shared.ts";
 import { savedCheckout, week, zonesFile } from "./fixtures-map.ts";
 import { planWaiting } from "./rail-fixtures.ts";
-import type { BriefChapter, BriefView, Check, PrPanel, RatifyRow, ReadyPr, Round, Session, SessionCall, Turn, TurnSummary } from "../../ui/types.ts";
+import type { BriefChapter, BriefView, PrPanel, RatifyRow, ReadyPr, Round, Session, SessionCall, Turn, TurnCheck, TurnSummary } from "../../ui/types.ts";
 
 export const mapSheetWeek = (): Fixture =>
   mapOpened(`
@@ -1682,7 +1682,7 @@ const panelTurn = (minutes: number, prompt: string, paths: string[], extra: Part
   started_at: Date.now() - (minutes + 2) * panelMin, ended_at: Date.now() - minutes * panelMin, prompt, id: `pt${minutes}`, message: null, checks: [], listed: [],
   files: paths.length ? { files: paths.map((path) => ({ root: "/w/plotkeeper", path, from: null, added: 3, removed: 1, agent: null })) as NonNullable<Turn["files"]>["files"], merged: 0 } : null, ...extra,
 });
-const parserCheck: Check = { suite: "cargo test", worktree: "/w/plotkeeper", foreign: false, status: "failed", retries: 0, runs: [] };
+const parserCheck: TurnCheck = { suite: "cargo test", worktree: "/w/plotkeeper", foreign: false, status: "failed", retries: 0, runs: [] };
 const panelTurns = (): Turn[] => [
   panelTurn(90, "Plan the session panel", ["docs/notes.md", "hook/src/main.rs"]),
   panelTurn(80, "Build the panel's model", ["ui/map.ts"]),

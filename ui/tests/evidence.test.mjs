@@ -20,7 +20,7 @@ const fileRow = (...args) => drawFileRow(...args);
 // A file and a check as the core sends them, less the fields the line never reads.
 const file = (path, added, removed, extra = {}) => /** @type {import("../../dist/types.js").TurnFile} */ ({ root: "/r", path, from: null, added, removed, ...extra });
 /** @param {CheckStatus} status @returns {Check["runs"][number]} */
-const run = (status, call, exit_code = null) => /** @type {Check["runs"][number]} */ ({ command: "cargo test", status, exit_code, call, agent: null });
+const run = (status, call, exit_code = null, agent = null) => /** @type {Check["runs"][number]} */ ({ command: "cargo test", status, exit_code, call, agent });
 /** @param {string} suite @param {CheckStatus} status @returns {Check} */
 const check = (suite, status, retries = 0, runs = [run(status, `c-${suite}`, status === "failed" ? 101 : 0)], worktree = "/r", foreign = false) => ({ suite, worktree, foreign, status, retries, runs });
 // The session a line is drawn for: its id and its project.
@@ -91,6 +91,33 @@ test("opened: each file with its line counts and its agent, each check with its 
   // A file's row names its agent when the core found one, and none otherwise.
   const named = evidenceRows({ files: files([file("a", 1, 0, { agent: "claude" }), file("b", 1, 0, { agent: null })]), checks: [] });
   assert.deepEqual(named.map((r) => r.agent ?? null), ["claude", null]);
+});
+
+test("a turn's checks, trimmed to the last run's call and worker, draw and read as full ones do, and one with no run is still listed (#1436)", () => {
+  const full = [
+    check("cargo test", "failed", 1, [run("failed", "c1", 101, "w1"), run("failed", "c2", 101, "w2")]),
+    check("npm run check", "passed", 1, [run("failed", "c3", 1), run("passed", "c4", 0, "w1")]),
+    check("go test", "failed", 0, [], "/w/other", true),
+  ];
+  // As the server sends them.
+  /** @type {import("../../dist/types.js").TurnCheck[]} */
+  const trimmed = [
+    { ...full[0], runs: [{ call: "c2", agent: "w2" }] },
+    { ...full[1], runs: [{ call: "c4", agent: "w1" }] },
+    { ...full[2], runs: [] },
+  ];
+  for (const [name, checks] of Object.entries({ full, trimmed })) {
+    assert.equal(evidenceLine({ files: null, checks }), "1 check passed · ✗ cargo test failed · ✗ go test in other failed", name);
+    assert.deepEqual(evidenceRows({ files: null, checks }), [
+      { kind: "check", label: "cargo test failed after 1 retry", call: "c2", agent: "w2" },
+      { kind: "check", label: "npm run check passed after 1 retry", agent: "w1" },
+      { kind: "check", label: "go test in other failed" },
+    ], name);
+    const calls = [];
+    tauri(calls, () => null);
+    evidenceElement(at(`trim-${name}`), 0, { ended_at: null, files: null, checks }, { only: "all" });
+    assert.deepEqual(calls, [["check_output", { session: `trim-${name}`, agent: "w2", call: "c2" }]], name);
+  }
 });
 
 test("no line for an agy session, or a turn with no files and no checks", () => {

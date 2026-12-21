@@ -133,7 +133,13 @@ fn the_wire_samples_of_the_core_are_written_for_tsc() {
             .collect();
         for id in &ids {
             let session = studio.session(id).unwrap();
-            samples.push(("Session", json(session)));
+            let sent = json(session);
+            // A turn's check, with its last run's two fields, and the same check as stored facts hold it, whole (#1436).
+            for turn in sent["turns"].as_array().unwrap() {
+                let checks = turn["checks"].as_array().unwrap();
+                samples.extend(checks.iter().map(|c| ("TurnCheck", c.clone())));
+            }
+            samples.push(("Session", sent));
             for check in session.turns.iter().flat_map(|t| &t.checks) {
                 samples.push(("Check", json(check)));
             }
@@ -183,6 +189,7 @@ fn the_wire_samples_of_the_core_are_written_for_tsc() {
         "Session",
         "Selection",
         "Check",
+        "TurnCheck",
         "SubagentLog",
         "CheckOutput",
         "Facts",

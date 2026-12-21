@@ -7,7 +7,7 @@
 import { code, failure, glyphOnly, hint, invoke, keyed, messageOf, pressable, scrollingPre, statusRegion, text } from "./dom.js";
 import { askAnchor, hunkText } from "./ask.js";
 import { diffRequest } from "./diff.js";
-import type { Capabilities, Check, CheckOutput, Hunk, Session, Turn, TurnFile } from "./types.js";
+import type { Capabilities, CheckOutput, Hunk, Session, Turn, TurnCheck, TurnFile } from "./types.js";
 import { HOVERS } from "./hovers.js";
 import { pathLink } from "./editor-link.js";
 import { samePath } from "./paths.js";
@@ -23,13 +23,13 @@ export type EvidenceRow = { kind: "file" | "check" | "merged"; label: string; ca
 const mergedLabel = (n: number) => `+${n} merged`;
 
 // A check's name: its suite, and its worktree's folder name when it ran outside the session's own worktree.
-const named = (c: Check) => {
+const named = (c: TurnCheck) => {
   const tree = c.worktree.replace(/\/+$/, "").split("/").pop();
   return c.foreign && tree ? `${c.suite} in ${tree}` : c.suite;
 };
 
 // A check is listed once it has ended: a running one is not passed, failed or ran.
-const ended = (c: Check) => c.status !== "running";
+const ended = (c: TurnCheck) => c.status !== "running";
 
 /**
  * The top level: "3 files · +2 merged · 2 checks passed". A check's status is its last run's, so only one that ended failed is named;
@@ -37,9 +37,9 @@ const ended = (c: Check) => c.status !== "running";
  * `words` gives a failed check's name in plain words once it is known (`failed_check_name`); until then, and for a check it does
  * not know, the check is named by its suite.
  */
-export function evidenceLine({ files, checks: all }: Facts, words: (check: Check) => string | undefined = () => undefined): string {
+export function evidenceLine({ files, checks: all }: Facts, words: (check: TurnCheck) => string | undefined = () => undefined): string {
   const checks = all.filter(ended);
-  const count = (status: Check["status"]) => checks.filter((c) => c.status === status).length;
+  const count = (status: TurnCheck["status"]) => checks.filter((c) => c.status === status).length;
   const [passed, ran] = [count("passed"), count("ran")];
   return [
     ...(files?.files.length ? [plural(files.files.length, "file")] : []),
@@ -82,7 +82,7 @@ const outputs = new Map<string, string>();
 // A failed check's plain words by its last run (session, agent, call), kept once read: the failing tests and their part, or the
 // step that failed (danielrispler/plotkeeper#345).
 const failedWords = new Map<string, string>();
-const wordsKey = (session: string, c: Check) => {
+const wordsKey = (session: string, c: TurnCheck) => {
   const last = c.runs.at(-1);
   return last ? `${session} ${last.agent ?? ""} ${last.call}` : null;
 };
@@ -284,7 +284,7 @@ function lineInto(node: HTMLElement, line: string) {
 export function evidenceElement(at: At, index: number, turn: Facts & Ended, { only }: { only: "all" | "failed" }): HTMLElement | null {
   const session = at.id;
   const facts: Facts = only === "failed" ? { files: null, checks: turn.checks.filter((c) => c.status === "failed") } : turn;
-  const words = (c: Check) => {
+  const words = (c: TurnCheck) => {
     const key = wordsKey(session, c);
     return key ? failedWords.get(key) : undefined;
   };
