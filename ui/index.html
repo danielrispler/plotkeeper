@@ -140,7 +140,7 @@
         <!-- Drifted parts (#1106): "M parts drifted · Update map", opening the estimate below; `map-update.ts` fills both. -->
         <div id="map-drifted" class="map-new-files" hidden></div>
         <!-- Pre-flight (#394): the parts a piece of work will likely cross; the palette's `studio::PreFlight` opens it too. -->
-        <button id="pre-flight-button" class="btn quiet small" type="button">Pre-flight</button>
+        <button id="pre-flight-button" class="btn quiet small" type="button" hidden>Pre-flight</button>
         <!-- Fit (#669): the whole map back in view, as the palette's `studio::FitMap` and its key do. -->
         <button id="fit-map-button" class="btn quiet small" type="button">Fit</button>
         <button id="arrange-map-button" class="btn quiet small" type="button" hidden>Arrange map</button>
@@ -163,6 +163,7 @@
           <span id="build-count" class="build-count"></span><span id="build-short" class="build-short"></span>
           <progress id="build-bar" class="map-drafting-bar" max="100" aria-label="Map draft progress"></progress>
           <span id="build-time" class="build-time"></span>
+          <button id="build-resume" class="btn small" type="button" hidden>Resume</button>
           <button id="build-attention" class="btn small build-attention" type="button" hidden></button>
           <button id="build-details" class="btn small quiet" type="button" aria-expanded="false" aria-controls="map-drafting-panel">Details</button>
           <button id="build-stop" class="btn small build-stop" type="button">Stop</button>

@@ -13,7 +13,7 @@
 import { paintScanWeek, readWeek, scanWeekLine, weekList } from "./map-week.js";
 import { availability, closeButton, confirmed, element, hint, isUnavailable, patch, pressable, text } from "./dom.js";
 import { type Bar, type Phase, progressRun, stepsRun } from "./map-progress.js";
-import { draftProgress, type DraftStage, type MapDoc, own, parseMap, partStage, type Tier, type Zone, zoneOf } from "./map-model.js";
+import { draftProgress, resumeWords, type DraftStage, type MapDoc, own, parseMap, partStage, type Tier, type Zone, zoneOf } from "./map-model.js";
 import { plateCanvas, showWorld } from "./map-scan.js";
 import { costHover, estimateLine, spentLine } from "./run-cost.js";
 import type { MapDraft, MapState, MapWeek } from "./types.js";
@@ -50,7 +50,18 @@ const writing = (stage: DraftStage) => stage === "waiting" || stage === "writing
 // "a, b and c".
 const listed = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
 
-function stageWords(stage: DraftStage, draft: MapDraft, id: string): string {
+// Map state and draft answers can arrive separately. Only a matching run can hold this step.
+type ShownDraft = MapDraft & { pause?: string; held?: Set<string> };
+
+function shownDraft(draft: MapDraft, { runs }: MapState): ShownDraft {
+  if (!runs?.paused) return draft;
+  const held = draft.groups.filter(group => !group.undone && runs.runs.some(run => run.id === group.run && run.held));
+  if (!held.length) return draft;
+  return { ...draft, pause: runs.paused, held: new Set(held.flatMap(group => [...group.parts, ...group.zones])) };
+}
+
+function stageWords(stage: DraftStage, draft: ShownDraft, id: string): string {
+  if (draft.held?.has(id)) return "Paused";
   const words: Record<DraftStage, string> = {
     waiting: "Waits for its parts",
     writing: "Being written…",
@@ -369,12 +380,12 @@ function sectionOf(title: string, count: string, ...content: Node[]): HTMLElemen
   return section;
 }
 
-export function headOf(draft: MapDraft, doc: Doc, key: string, now: number, files: Record<string, number> = {}, bar = barOf(key)(draft.groups, files, now, draft.expected_ms)): HTMLElement[] {
+export function headOf(draft: ShownDraft, doc: Doc, key: string, now: number, files: Record<string, number> = {}, bar = barOf(key)(draft.groups, files, now, draft.expected_ms)): HTMLElement[] {
   const folder = draft.path.slice(0, draft.path.lastIndexOf("/")) || draft.path;
   const head = text("div", "", "pr-head");
   const status = text("p", "", "pr-meta");
   status.dataset.key = "draft status";
-  const progress = text("span", draftProgress(draft, doc.parts.map((part) => part.id)), "map-drafting-progress");
+  const progress = text("span", draft.pause ?? draftProgress(draft, doc.parts.map((part) => part.id)), "map-drafting-progress");
   progress.dataset.key = "draft progress";
   status.append(progress);
   // What its runs took together, once the draft is ready (#1056).
@@ -385,7 +396,7 @@ export function headOf(draft: MapDraft, doc: Doc, key: string, now: number, file
   head.append(text("p", "Map draft", "pr-eyebrow"), title, status);
   // A ready draft's bar starts afresh, as a new draft after it would.
   if (bar.phase === "Ready") bars.delete(key);
-  return [head, meterOf(bar, true)];
+  return draft.pause ? [head] : [head, meterOf(bar, true)];
 }
 
 // A part's or a zone's header: its name, or its folder while it is written, with "● Needs review" or "Rewritten after check"; then its caption,
@@ -478,7 +489,10 @@ function partsOf(draft: MapDraft, doc: Doc, acts: DraftActs, key: string): HTMLE
 // work continues announces it, but only a stall consumes its one automatic open.
 const problems = new Map<string, { announced: Set<string>; opened: Set<string> }>();
 
-export function startBuildStrip() {
+export function startBuildStrip(resumeRuns: () => void) {
+  const resume = element("build-resume");
+  hint(resume, "Resume background runs in all projects");
+  resume.onclick = resumeRuns;
   const chip = element("build-attention");
   hint(chip, "Show what needs your attention");
   chip.onclick = () => {
@@ -560,13 +574,17 @@ function paintStrip(bar: Bar) {
   if (time.textContent !== bar.said) time.textContent = bar.said;
 }
 
-function drawStrip(project: string, draft: MapDraft, doc: Doc, acts: DraftActs, bar: Bar) {
+function drawStrip({ project, runs }: MapState, draft: ShownDraft, doc: Doc, acts: DraftActs, bar: Bar) {
   const strip = element("map-build");
   strip.hidden = false;
   const ids = doc.parts.map(part => part.id);
   const done = ids.filter(id => ["checked", "flagged"].includes(partStage(draft, id))).length;
-  const progress = draftProgress(draft, ids);
+  const progress = draft.pause ?? draftProgress(draft, ids);
+  const resume = element("build-resume");
+  resume.hidden = !draft.pause;
+  if (draft.pause) resume.textContent = resumeWords(runs);
   const status = element("build-status");
+  status.classList.toggle("visually-hidden", !draft.pause);
   if (status.textContent !== progress) status.textContent = progress;
   element("build-count").textContent = `${done} of ${ids.length} checked`;
   element("build-short").textContent = `${done}/${ids.length}`;
@@ -575,7 +593,7 @@ function drawStrip(project: string, draft: MapDraft, doc: Doc, acts: DraftActs, 
   const save = draft.save?.state === "failed";
   const key = [...failed, ...(save ? ["save"] : [])].join(",");
   const stalled = !!key && !bar.running && !acts.saving;
-  strip.classList.toggle("stalled", stalled);
+  strip.classList.toggle("stalled", stalled || !!draft.pause);
   const chip = element("build-attention");
   chip.hidden = !key;
   const why = save ? "your map was not saved" : `${failed.length} group${failed.length === 1 ? "" : "s"} failed`;
@@ -715,7 +733,8 @@ function sayDraft(screen: Element) {
  * Draws `draft`, `state`'s project's Map draft, into `body`; a draft whose map does not read draws nothing and says false. A screen already
  * drawn for the project is patched, its plates and its panel, so their nodes, the panel's scroll and the focus stay.
  */
-export function drawDraft(body: HTMLElement, state: MapState, draft: MapDraft, acts: DraftActs, files: Record<string, number>): boolean {
+export function drawDraft(body: HTMLElement, state: MapState, source: MapDraft, acts: DraftActs, files: Record<string, number>): boolean {
+  const draft = shownDraft(source, state);
   const doc = parseMap(draft.map);
   if (!doc.ok) return false;
   const key = `draft ${state.project}`;
@@ -725,7 +744,7 @@ export function drawDraft(body: HTMLElement, state: MapState, draft: MapDraft, a
   const week = readWeek(state, draft.map, () => {
     if (body.firstElementChild?.getAttribute("data-key") === key) redraw();
   });
-  last = { body, state, draft, acts, files, week };
+  last = { body, state, draft: source, acts, files, week };
   const now = performance.now();
   const bar = barOf(key)(draft.groups, files, now, draft.expected_ms);
   const panel = panelOf(draft, doc, acts, state.project, now, files, bar);
@@ -744,11 +763,11 @@ export function drawDraft(body: HTMLElement, state: MapState, draft: MapDraft, a
     screen.append(kept ?? canvas, panel);
     body.replaceChildren(screen);
   }
-  drawStrip(state.project, draft, doc, acts, bar);
+  drawStrip(state, draft, doc, acts, bar);
   if (week) paintScanWeek(body, week);
   sayDraft(body);
   // The bar moves between draws while a step runs; a redraw never starts a second tick.
-  if (stepsRun(draft.groups)) tick ??= setInterval(moveBar, 500);
+  if (!draft.pause && stepsRun(draft.groups)) tick ??= setInterval(moveBar, 500);
   else stopBar();
   return true;
 }

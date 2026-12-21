@@ -1456,6 +1456,32 @@ fn limited() -> String {
 }
 
 #[test]
+fn a_new_limit_in_another_project_stops_a_build_pass() {
+    let bench = bench();
+    let first = bench.run(&limited());
+    bench.until(ended(&first));
+    let writer = |project, script: &str| Request {
+        kind: Kind::FirstMap,
+        limits: Limits::of(Kind::FirstMap),
+        ..bench.request(project, script)
+    };
+    let batch = bench
+        .runner
+        .submit_batch(vec![writer(PROJECT, &waits("writing"))])
+        .unwrap();
+    let other = bench
+        .runner
+        .submit_batch(vec![writer("/p/other", &limited())])
+        .unwrap();
+    bench.until(ended(&other[0]));
+    let reviewer = bench
+        .runner
+        .join(&batch[0], writer(PROJECT, &waits("reviewing")))
+        .unwrap();
+    assert_eq!(bench.state(&reviewer), Some(RunState::Queued));
+}
+
+#[test]
 fn a_limit_failure_mid_batch_pauses_the_queues_and_keeps_the_batchs_ended_runs() {
     let bench = bench();
     let batch = bench
@@ -2041,6 +2067,10 @@ fn an_auth_or_rate_limit_failure_pauses_the_queue_until_resumed() {
         assert_eq!(bench.state(&waiting), Some(RunState::Queued));
         assert_eq!(bench.state(&other), Some(RunState::Queued));
 
+        for project in [PROJECT, "/p/other"] {
+            assert_eq!(bench.runner.runs(project).queued, 2);
+        }
+
         // The pause outlives a restart.
         let Bench {
             dir,
@@ -2060,8 +2090,16 @@ fn an_auth_or_rate_limit_failure_pauses_the_queue_until_resumed() {
         assert!(runner.runs(PROJECT).paused.is_some());
         assert_eq!(state(&runner, &waiting), Some(RunState::Queued));
 
+        assert_eq!(runner.runs(PROJECT).queued, 2);
+        if runs_supported {
+            let third = submit(&runner, "/p/other", "echo third");
+            assert!(changes.try_iter().any(|project| project == PROJECT));
+            runner.cancel(&third).unwrap();
+            assert!(changes.try_iter().any(|project| project == PROJECT));
+        }
         runner.resume();
         assert_eq!(runner.runs(PROJECT).paused, None);
+        assert_eq!(runner.runs(PROJECT).queued, 0);
         if runs_supported {
             until(&runner, &changes, |r| {
                 ended(&waiting)(r) && ended(&other)(r)

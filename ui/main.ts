@@ -15,7 +15,7 @@ import { cut, element, failure, hint, invoke, listen, logUncaught, stopEvents, w
 import { type Actions, dismiss, newestUnseen, nextNeedsYou, paletteEntries, run, stepLine, stepSession, titled, windowBinding } from "./keys.js";
 import { hover, realClock } from "./hover.js";
 import { arrange, listOverlaid, type LayoutMode } from "./layout.js";
-import { currentMap, fitMap, listRead, mapEscape, onDraw, openMap, projectsChanged, shownProject, startMap } from "./map.js";
+import { currentMap, fitMap, listRead, mapEscape, onDraw, onUnread, openMap, projectsChanged, shownProject, startMap } from "./map.js";
 import { startMapHistory } from "./map-history.js";
 import { startMapSheet } from "./map-sheet.js";
 import { startRuledOut } from "./map-ruled-out.js";
@@ -210,11 +210,14 @@ const named: Record<string, (arg?: string) => void> = {
   // The page's explanations on or off (#522), as the `?` beside an explained panel's × does.
   "studio::ToggleExplanations": () => toggleExplanations(),
   "studio::Palette": () => {
-    showPalette(paletteEntries(studio.files.keymap, [...actions.keys()]), (binding) => run(actions, binding));
+    updatePalette = showPalette(paletteEntries(studio.files.keymap, [...actions.keys()]), (binding) => run(actions, binding), !!currentMap());
   },
 };
 // Looked up by the name `keymap.json` gives, so a Map (`keys.ts`, `Actions`).
 const actions: Actions = new Map(Object.entries(named));
+let updatePalette: ReturnType<typeof showPalette>;
+onDraw(() => updatePalette?.(true));
+onUnread(() => updatePalette?.(false));
 // Esc in a modal dialog (rename, delete, confirm) is the dialog's, as the palette's is (#458): it closes the dialog, and the window's Esc,
 // which peels the map's layers, does not see it (#452's outside review).
 for (const dialog of document.querySelectorAll("dialog")) {
