@@ -1132,7 +1132,8 @@ impl Take<'_> {
         // ends; remember ended calls if auto-denied calls (danielrispler/Falinks#322) show it.
         if let Some(id) = &call.id {
             let unbound = session.blocks.iter_mut();
-            let unbound = unbound.filter(|w| w.calls.is_empty() && w.takes(&call));
+            let unbound = unbound
+                .filter(|w| w.calls.is_empty() && w.takes(&call, session.capabilities.agent));
             unbound.for_each(|w| w.calls.push((id.clone(), call.agent.clone())));
         }
         let asks = tool.asks();

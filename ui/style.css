@@ -738,6 +738,11 @@ h1 { margin: 0 0 var(--sp-4); }
 .diff-file summary { cursor: pointer; font: var(--size-small)/var(--term-line) var(--mono); padding: var(--sp-2) 0; overflow-wrap: anywhere; }
 .diff-body { margin-top: var(--sp-2); overflow-x: auto; background: var(--surface); border-radius: var(--radius-small); padding: var(--sp-3) 0; }
 .diff-line { margin: 0; padding: 0 var(--sp-4); font: var(--size-small)/var(--term-line) var(--mono); white-space: pre; width: max-content; min-width: 100%; box-sizing: border-box; }
+.permission-diff { font: var(--size-small)/var(--term-line) var(--mono); }
+.decision .permission-diff { max-height: 12lh; overflow-y: auto; overscroll-behavior: contain; }
+.permission-diff .diff-line { white-space: break-spaces; overflow-wrap: anywhere; width: auto; }
+.permission-diff .diff-note { margin: 0; padding: 0 var(--sp-4); }
+.diff-replacement + .diff-replacement { margin-top: var(--sp-2); }
 /* Monochrome (spec #380's approved call, #385): an added line bright, a removed one faint and struck through, so colour still means "needs you". */
 .diff-line.ctx { color: var(--muted); }
 .diff-line.add { color: var(--fg); background: var(--hover); }
