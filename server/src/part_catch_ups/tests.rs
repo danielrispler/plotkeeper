@@ -880,15 +880,12 @@ fn many_turn_ends_within_the_cooldown_fetch_once() {
     assert_eq!(rig.ci_reads.get(), 1);
 }
 
-#[path = "../../tests/isolated_home/mod.rs"]
-mod isolated_home;
-
 #[test]
 fn showing_the_map_offers_a_catch_up_without_starting_a_write() {
     use studio_test_support::fake::{Behaviour, fake};
     use studio_understanding::{CardStore, FakeWriter, RiskNotes};
 
-    isolated_home::set();
+    crate::isolated_home::set();
     let rig = Rig::new();
     let gh = fake(
         rig.state.path(),
@@ -955,7 +952,7 @@ fn showing_the_map_offers_a_catch_up_without_starting_a_write() {
 
 #[test]
 fn a_catch_up_written_over_a_part_s_unread_commits_on_diverged_history_is_offered_ready() {
-    isolated_home::set();
+    crate::isolated_home::set();
     // Every commit at one fixed time, so each sha, and with it Git's order of the two sides' commits, is the same on every run.
     // SAFETY: nextest runs this test in its own process, and it starts no thread before this.
     unsafe {

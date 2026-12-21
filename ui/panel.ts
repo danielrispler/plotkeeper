@@ -24,7 +24,7 @@ export type PanelDeps = {
   // A worker's or helper's log (#386); `follow` reads it on from where it was.
   log: (box: HTMLElement, session: string, agent: string, follow: boolean) => Promise<void>;
   // The PR panel (spec #957, `pr-panel.ts`): one PR, its chapters playing on the map beside it.
-  pr: (box: HTMLElement, project: string, number: number) => void;
+  pr: (box: HTMLElement, project: string, number: number, landed?: string) => void;
   deselect: () => void;
 };
 let deps: PanelDeps;
@@ -77,7 +77,7 @@ function draw() {
   } else if (content?.kind === "pr") {
     const box = text("div", "", "panel-view pr-panel");
     body.replaceChildren(box);
-    deps.pr(box, content.project, content.number);
+    deps.pr(box, content.project, content.number, content.landed);
   } else if (content === null) {
     body.replaceChildren();
   }

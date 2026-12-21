@@ -649,3 +649,60 @@ fn the_total_sums_the_last_seven_days() {
         assert_eq!(total(&week, now, plan).unwrap().text(), text, "{plan:?}");
     }
 }
+
+#[test]
+fn past_story_estimates_use_one_recent_sample_for_cost_and_time() {
+    use studio_understanding::pr_brief::{
+        BriefKind::{Full, Past, Since},
+        BriefRecord, CallUsage,
+    };
+    let record = |kind, at, model: &str| BriefRecord {
+        kind,
+        at,
+        calls: vec![
+            CallUsage {
+                model: model.into(),
+                cost_usd: at as f64,
+                duration_ms: at * 1000,
+                ..Default::default()
+            },
+            CallUsage {
+                cost_usd: 0.5,
+                duration_ms: 100,
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let mut records = vec![
+        record(Some(Since), 55, "opus"),
+        record(Some(Past), 99, "sonnet"),
+        record(None, 7, "opus"),
+        record(Some(Full), 8, "opus"),
+    ];
+    for i in 1..=2 {
+        records.push(record(Some(Past), i, "claude-opus-4-1"));
+    }
+    for (extra, low, high, time) in [
+        (vec![], 0.19, 0.34, None),
+        (vec![record(Some(Full), 9, "opus")], 7.5, 9.5, Some(8100)),
+        (vec![record(Some(Past), 3, "opus")], 1.5, 3.5, Some(2100)),
+        (
+            (4..=21).map(|i| record(Some(Past), i, "opus")).collect(),
+            6.75,
+            17.25,
+            Some(11600),
+        ),
+    ] {
+        records.extend(extra);
+        let (cost, ms) = studio_server::run_cost::past_story(&records, PlanKind::Api, "opus");
+        assert_eq!(
+            (cost.low, cost.high, ms),
+            (
+                convert(PlanKind::Api, low),
+                convert(PlanKind::Api, high),
+                time
+            )
+        );
+    }
+}

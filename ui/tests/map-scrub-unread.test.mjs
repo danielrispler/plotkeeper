@@ -18,12 +18,12 @@ test("Esc and Back to now leave a scrubbed commit whose map cannot be read", asy
   tauri([]);
   const { setScrub, currentScrub, currentMap, mapEscape } = await import("../../dist/map.js");
   const { scrubTo } = await import("../../dist/map-history.js");
-  setScrub({ commit: "abc", short: "abc", label: "x", source: "not a map" });
+  setScrub({ commit: "abc", short: "abc", label: "x", pr: null, placement: "own", parts: [], removed: 0, unowned: 0, source: "not a map" });
   assert.equal(currentMap(), null, "no map could be drawn");
   assert.notEqual(currentScrub(), null);
   mapEscape();
   assert.equal(currentScrub(), null, "Esc returns to now");
-  setScrub({ commit: "abc", short: "abc", label: "x", source: "not a map" });
+  setScrub({ commit: "abc", short: "abc", label: "x", pr: null, placement: "own", parts: [], removed: 0, unowned: 0, source: "not a map" });
   await scrubTo(null);
   assert.equal(currentScrub(), null, "Back to now returns to now");
 });

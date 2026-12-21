@@ -144,7 +144,7 @@ impl Reading for GitReading {
         source.map_problems = full.map_problems.clone();
         source.loosenings = full.loosenings.clone();
         source.loosening_base_map = full.loosening_base_map.clone();
-        source.since = Some(from.to_string());
+        source.story = studio_understanding::pr_brief::Story::Since(from.to_string());
         Ok(source)
     }
 

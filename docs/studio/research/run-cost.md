@@ -147,6 +147,7 @@ The estimate first picks a model (#1111): `backgroundRuns.model` when set, other
 | `map-review` | a run | $0.35–0.82 | the 26 costed `map-review` lines in Daniel's `background-runs.jsonl` (median $0.41; model not recorded, mostly the Opus-default era) |
 | `back-law` | a run | $0.32–0.39 | no run of the kind recorded; the lowest and highest of this trial's three chery reviewer runs, a read-heavy single run, as a stand-in (unverified as Back a law's cost) |
 | `micro-world` | a run | $0.32–0.39 | no run of the kind recorded; the same stand-in (unverified) |
+| a past PR's story | a story | $0.19–0.34 on Opus | #1416's trial, the quartiles of five stories only ($0.19, $0.19, $0.28, $0.34, $0.34; two calls each, no retry) |
 
 The quartiles of `first-map` are of the five per-part figures (0.025, 0.042, 0.043, 0.043, 0.059) by the exclusive method (Python's `statistics.quantiles` default). Daniel's 20 costed `first-map` lines (quartiles $0.11–0.23 per run, all on `dsh`) have no `units`, so they give no per-part figure.
 

@@ -1,5 +1,5 @@
 //! The Map diff (spec #634, ticket #640): one picture of what a PR changed on the system map, drawn on today's map of the default
-//! branch. It compares as `ratify::pr_changes` does (the merge base with the head while the PR is open, its squash commit with the
+//! branch. It compares as `ratify::pr_changes` does (the merge base with the head while the PR is open, its landed commit with the first
 //! parent once it has landed) and adds to today's map each part, zone, actor, link and law the PR adds (from the head) and each it
 //! removes (from the base, kept as a ghost), each tagged `added`, `removed` or `edited`:
 //! - a part is `edited` only when its own `name`, `purpose`, `caption` or `zone` changed: held items and paths alone tag nothing;
@@ -52,8 +52,13 @@ pub struct MapDiff {
 
 /// The Map diff of PR `number` in `repo`, at `open_head` while it is open; none when the PR changed nothing on the map, or git
 /// cannot give the maps.
-pub fn of(repo: &Path, number: u64, open_head: Option<&str>) -> Option<MapDiff> {
-    let (base, head) = compared(repo, number, open_head)?;
+pub fn of(
+    repo: &Path,
+    number: u64,
+    open_head: Option<&str>,
+    landed: Option<&str>,
+) -> Option<MapDiff> {
+    let (base, head) = compared(repo, number, open_head, landed)?;
     between(repo, number, base, head).map(|(diff, _)| diff)
 }
 
@@ -139,19 +144,24 @@ fn count(diff: &MapDiff, items: &[crate::ratify::MapItem], old: &Value, new: &Va
     counts
 }
 
-/// The two commits `ratify::pr_changes` compares for PR `number`: the merge base and the head while it is open, else its squash
+/// The two commits `ratify::pr_changes` compares for PR `number`: the merge base and the head while it is open, else its landed
 /// commit's parent and the commit.
 pub(crate) fn compared(
     repo: &Path,
     number: u64,
     open_head: Option<&str>,
+    landed: Option<&str>,
 ) -> Option<(String, String)> {
+    if let Some(commit) = landed {
+        crate::history::landed(repo, number, commit).ok()?;
+        return Some((crate::history::parent_of(repo, commit), commit.to_string()));
+    }
     let (reference, _) = default_ref(repo)?;
     if let Some(head) = open_head {
         let base = git(repo, &["merge-base", &reference, head]).ok()?;
         return Some((base, head.to_string()));
     }
-    let landed = first_parents(repo, &reference, WALK)
+    let landed = first_parents(repo, &reference, WALK, crate::stop_rules::merge_number)
         .into_iter()
         .find(|l| l.pr == Some(number))?;
     let parent = git(repo, &["rev-parse", &format!("{}^", landed.commit)]).ok()?;

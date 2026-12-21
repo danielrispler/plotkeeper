@@ -4,7 +4,7 @@ import type { Fixture } from "./base.ts";
 import { briefOf, busyPlace, busySessions, mapFile, mapOpened, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, subagent } from "./fixtures-shared.ts";
 import { savedCheckout, week, zonesFile } from "./fixtures-map.ts";
 import { planWaiting } from "./rail-fixtures.ts";
-import type { BriefChapter, BriefView, PrPanel, RatifyRow, ReadyPr, Round, Session, SessionCall, Turn, TurnCheck, TurnSummary } from "../../ui/types.ts";
+import type { BriefChapter, BriefView, PastGh, PastOffer, PrPanel, RatifyRow, ReadyPr, Round, Session, SessionCall, Turn, TurnCheck, TurnSummary } from "../../ui/types.ts";
 
 export const mapSheetWeek = (): Fixture =>
   mapOpened(`
@@ -1671,6 +1671,80 @@ const mapPrPanelWritingOf = (stale: boolean): Fixture =>
   });
 export const mapPrPanelWriting = (): Fixture => mapPrPanelWritingOf(false);
 export const mapPrPanelRewriting = (): Fixture => mapPrPanelWritingOf(true);
+
+// ---- A merged PR's story button (spec #1271, ticket #1422): the PR panel of a landed PR, from the server's `past` offer.
+const pastOffer = (extra: Partial<PastOffer> = {}): PastOffer =>
+  ({ reason: null, rewrite_with_gh: false, state: "ready", median_ms: null, estimate: { text: "1–3% of the 5-hour window", measured: "2026-12-01" }, ...extra }) as PastOffer;
+/** `check` runs once the landed PR's panel is drawn; the button is focused by keyboard first, to see its ring and its reason read. */
+const pastStoryOf = (past: PastOffer, gh: PastGh, check: string, story: BriefView | null = null): Fixture => ({
+  ...mapOpened(`
+      const calm = document.createElement("style");
+      calm.textContent = "*, *::before, *::after { transition: none !important; animation: none !important; }";
+      document.head.append(calm);
+      await (await import("./pr-panel.js")).openPrPanel("/w/plotkeeper", 955, undefined, "${prHead}");
+      await wait(500);
+      if (document.body.dataset.panel !== "pr") return log("snap:fail the PR panel did not open");
+      const button = document.querySelector(".pr-chapters .pr-story-button");
+      ${check}
+      log("past story ok");`, {
+    map_state: mapState({ fog: {}, ready: [] }),
+    pr_panel: { ...prAnswer(), merged: true, branch: null, head: prHead, brief_head: story ? prHead : null, chapters_read: [], since_chapters: [], past },
+    pr_brief_stored: story,
+    pr_ratify: [],
+    past_story_gh: gh,
+    write_past_story: { kind: "started" },
+    snapDone: "past story ok",
+  }),
+  contrast: true,
+});
+const focusButton = `
+      button.focus();
+      if (document.activeElement !== button) log("snap:fail the story button does not take the keyboard focus");
+      const ring = getComputedStyle(button);
+      if (ring.outlineStyle === "none" && ring.boxShadow === "none") log("snap:fail the story button shows no focus ring");`;
+/** The button with its cost line, gh holding an account. */
+export const mapPastStoryButton = (): Fixture => pastStoryOf(pastOffer({ median_ms: 65000 }), "account", `
+      if (button?.textContent !== "Write this PR's story" || button.getAttribute("aria-disabled")) log("snap:fail the button: " + button?.textContent);
+      if (!document.querySelector(".pr-story-cost")?.textContent.includes("about 1 min")) log("snap:fail the cost line: " + document.querySelector(".pr-story-cost")?.textContent);
+      if (document.querySelector(".pr-story-note")) log("snap:fail a gh note with an account");
+      ${focusButton}`);
+/** Muted, with its reason beside it. */
+export const mapPastStoryMuted = (): Fixture => pastStoryOf(pastOffer({ reason: "moved" }), "account", `
+      if (button?.getAttribute("aria-disabled") !== "true" || button.hasAttribute("disabled")) log("snap:fail the muted button must be aria-disabled and focusable");
+      const why = document.querySelector(".pr-story-why");
+      if (why?.textContent !== "Most files have moved since this PR") log("snap:fail the reason: " + why?.textContent);
+      if (!button.getAttribute("aria-describedby")) log("snap:fail the reason is not the button's description");
+      ${focusButton}`);
+/** Without gh: said before the press. */
+export const mapPastStoryNoGh = (): Fixture => pastStoryOf(pastOffer(), "installed", `
+      const note = document.querySelector(".pr-story-note")?.textContent;
+      if (note !== "From the commit and diff only: gh isn't signed in") log("snap:fail the gh note: " + note);
+      if (button.getAttribute("aria-disabled")) log("snap:fail gh missing mutes the button");
+      ${focusButton}`);
+export const mapPastStoryWriting = (): Fixture => pastStoryOf(pastOffer({ state: "writing", stage: { kind: "checking" } }), "account", `
+      if (document.querySelector(".pr-chapters .brief-writing-stage")?.textContent !== "Checking claims…") log("snap:fail the stage");
+      if (button) log("snap:fail the button stays beside the waiting card");`);
+export const mapPastStoryFailed = (): Fixture => pastStoryOf(pastOffer({ state: "failed" }), "account", `
+      if (!document.querySelector(".pr-failed")?.textContent.includes("The story could not be written.") || button?.textContent !== "Try again") log("snap:fail the failure");
+      // Its focus hint would cover the explanation line under it, so the focus is checked on the other states.
+      `);
+/** Failed, and a reason came to hold since: Try again is muted with it. */
+export const mapPastStoryFailedMuted = (): Fixture => pastStoryOf(pastOffer({ state: "failed", reason: "moved" }), "account", `
+      if (button?.textContent !== "Try again" || button.getAttribute("aria-disabled") !== "true") log("snap:fail the muted Try again");
+      const why = document.querySelector(".pr-failed .pr-story-why");
+      if (why?.textContent !== "Most files have moved since this PR") log("snap:fail the reason: " + why?.textContent);`);
+// A story written from the commit alone: its line under the title, and in the facts chip when the story plays.
+const commitOnly = (commit_only: "no_pr" | "no_account"): BriefView => ({ ...prStored(), brief: { ...prStored().brief, partial_facts: { commit_only } } });
+/** GitHub has no such PR: no account could give it a description. */
+export const mapPastStoryCommitOnly = (): Fixture => pastStoryOf(pastOffer({ state: "stored" }), "account", `
+      const line = document.querySelector(".pr-source")?.textContent;
+      if (line !== "Written from the commit and diff only: GitHub has no PR #955 in this repository") log("snap:fail the line under the title: " + line);
+      if (button) log("snap:fail Write it again with no PR to read");`, commitOnly("no_pr"));
+/** Once gh holds an account: Write it again with the PR's description. */
+export const mapPastStoryAgain = (): Fixture => pastStoryOf(pastOffer({ state: "stored", rewrite_with_gh: true }), "account", `
+      if (button?.textContent !== "Write it again with the PR's description") log("snap:fail Write it again: " + button?.textContent);
+      if (!document.querySelector(".pr-story-cost")) log("snap:fail no cost line under Write it again");
+      ${focusButton}`, commitOnly("no_account"));
 
 // ---- The session panel (spec #1019, ticket #1023): the rail's Context mode as a card and a "since you looked" timeline, over the map.
 
