@@ -347,7 +347,9 @@ export const mapBackLaw = (): Fixture =>
 export const mapBackLawRefused = (): Fixture =>
   mapOpened(`
       Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (words) => void (window.__copied = words) } });
-      document.querySelector("#map .plate[data-id=hook]").click();
+      const hook = document.querySelector("#map .plate[data-id=hook]");
+      if (!hook) return log("snap:fail the project map has no Hook plate");
+      hook.click();
       await wait(300);
       const back = [...document.querySelectorAll('#map-sheet .sheet-law[data-law="hook-held"] button')].find((b) => b.textContent === "Back a law");
       if (!back) return log("snap:fail Hook's law on trust has no Back a law");
@@ -362,6 +364,7 @@ export const mapBackLawRefused = (): Fixture =>
       if (document.querySelectorAll("#map-runs .run-row").length !== 0) log("snap:fail a refused run made a row");
       log("back a law refused ok");`, {
     selected: null,
+    projects: [{ path: "/w/plotkeeper", gone: false, temporary: false }],
     map_state: mapState({}),
     back_a_law: { kind: "refused", line: "Claude Code 2.1.360 failed plotkeeper's safety check; update or downgrade Claude Code", prompt: "Write a test tagged @law: hook-held." },
     snapDone: "back a law refused ok",
