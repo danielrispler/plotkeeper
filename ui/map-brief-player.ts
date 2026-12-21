@@ -35,7 +35,7 @@ export const ratifyRows = (pr: number): RatifyRow[] | null => ratifying && [...r
 /** A past story keeps its opening answer across chapter changes and panel refreshes, even after the last chapter clears the mist. */
 export function readingRatify(project: string, brief: BriefView | null) {
   const now = player.current();
-  if (brief?.landed && brief.landed === brief.brief.head && playing?.landed === brief.landed && now?.project === project && now.pr === brief.brief.pr) return ratifying;
+  if (brief?.landed && brief.landed === brief.brief.head && playing?.landed === brief.landed && playing.brief.written_at === brief.brief.written_at && now?.project === project && now.pr === brief.brief.pr) return ratifying;
   return undefined;
 }
 /** Daniel decided the Still true? row `id` while the brief plays. */
@@ -126,12 +126,12 @@ export function gateOf(): Gate | null {
   const now = player.current();
   // Ratify alone is no chapter: it reads none.
   if (!now || !playing || now.chapter === RATIFY_ALONE) return null;
-  const story = `${now.project}|${now.pr}|${playing.brief.head}|${playing.landed ?? ""}|${now.story}`;
+  const story = `${now.project}|${now.pr}|${playing.brief.head}|${now.story}|${now.version}`;
   const key = `${story}|${now.chapter}`;
   let gate = gates.get(key);
   if (!gate) {
     const { project, pr, chapter } = now;
-    const head = playing.brief.head;
+    const { head, written_at: writtenAt } = playing.brief;
     const target = prTarget(project, pr, playing.landed);
     const caught = catchUp;
     const chapters = playing.since ? playing.brief.brief.chapters.length : 0;
@@ -152,7 +152,7 @@ export function gateOf(): Gate | null {
         return;
       }
       logStop("chapter-done", project, pr);
-      void invoke("brief_chapter_done", { ...target, chapter, head }).catch(failure("brief_chapter_done"));
+      void invoke("brief_chapter_done", { ...target, chapter, head, writtenAt }).catch(failure("brief_chapter_done"));
     });
     gates.set(key, gate);
   }

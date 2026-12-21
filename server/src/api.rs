@@ -365,6 +365,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "chapter")?,
             arg(a, "head")?,
             arg(a, "landed")?,
+            arg(a, "written_at")?,
         )),
         "part_catch_up" => res(crate::part_catch_ups::part_catch_up(
             arc,

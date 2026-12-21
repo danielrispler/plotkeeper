@@ -693,7 +693,7 @@ fn pr_of(subject: &str) -> Option<u64> {
 
 pub(crate) struct Landed {
     pub(crate) commit: String,
-    at: u64,
+    pub(crate) at: u64,
     pub(crate) pr: Option<u64>,
 }
 

@@ -1307,7 +1307,7 @@ export interface Commands {
   pre_flight_clear: { args: Project; reply: null };
   micro_world_explore: { args: Project & { subject: { kind: "flow"; id: string } | { kind: "figure"; pr: number; chapter: number; step: number } }; reply: Explored };
   micro_world_page: { args: Project & { key: string }; reply: string };
-  brief_chapter_done: { args: PrTarget & { chapter: number; head: string }; reply: void };
+  brief_chapter_done: { args: PrTarget & { chapter: number; head: string; writtenAt: number }; reply: void };
   brief_since_done: { args: InPr & { head: string }; reply: void };
   briefs_waiting: { args: { project: string }; reply: WaitingBriefs | null };
   // null withholds Ratify altogether for a past story. An empty list still allows Guard and head lines.

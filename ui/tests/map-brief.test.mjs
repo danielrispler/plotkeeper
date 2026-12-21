@@ -120,6 +120,17 @@ test("a brief reopens at the step left, and finishing it starts it over", () => 
   assert.equal(player.current(), null);
   player.open("/p", 7, 0);
   assert.equal(player.current().step, 0, "a finished brief starts over");
+  player.go(1, 4);
+  for (const story of ["a@1", "b@1", "a@2"]) {
+    player.open("/p", 7, 0, "", story);
+    assert.deepEqual([player.current().step, player.current().overview], [0, true], `${story} is a story of its own`);
+    player.go(1, 4);
+  }
+  player.open("/p", 7, 0, "", "a@1");
+  assert.equal(player.current().step, 1, "each story keeps its own place");
+  player.forget("/p", 7);
+  player.open("/p", 7, 0, "", "b@1");
+  assert.equal(player.current().step, 0, "forgetting a PR forgets every story of it");
 });
 
 test("opening a brief while the map is scrubbed returns it to now first", () => {

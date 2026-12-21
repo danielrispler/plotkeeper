@@ -357,7 +357,7 @@ for (const way of waysIn) {
     if (panel?.kind === "pr" && panel.landed && playing) {
       const { gateOf } = await import("../../dist/map-brief-player.js");
       gateOf()?.sawLast();
-      assert.deepEqual(asked("brief_chapter_done"), [{ project: "/r", number: 7, chapter: 0, head: "h2", landed: "1".repeat(40) }]);
+      assert.deepEqual(asked("brief_chapter_done"), [{ project: "/r", number: 7, chapter: 0, head: "h2", landed: "1".repeat(40), writtenAt: 1 }]);
     } else if (panel?.kind === "pr" && panel.landed && way.replies?.guard_draft) {
       const target = { project: "/r", number: 8, landed: "2".repeat(40) };
       for (const name of ["pr_panel", "pr_brief_stored", "pr_ratify"]) assert.deepEqual(asked(name), [target]);
@@ -369,7 +369,7 @@ for (const way of waysIn) {
       assert.deepEqual(asked("pr_ratify").at(-1), target);
       const { gateOf } = await import("../../dist/map-brief-player.js");
       gateOf()?.sawLast();
-      assert.deepEqual(asked("brief_chapter_done"), [{ ...target, chapter: 0, head: "h2" }]);
+      assert.deepEqual(asked("brief_chapter_done"), [{ ...target, chapter: 0, head: "h2", writtenAt: 1 }]);
       player.close();
       box().querySelector(".pr-ratify").click();
       await later();
@@ -680,6 +680,40 @@ const story = (parent) => find(parent).find((node) => node.className?.includes?.
 
 test("opening five merged PRs' panels sends no write command", async () => {
   const { box } = await page;
+test("a rewritten story is read on its own, with its own Ratify rows, while the older one plays", async () => {
+  const { openMap, openPrPanel, box } = await page;
+  const { gateOf, player, ratifyRows } = await import("../../dist/map-brief-player.js");
+  let written_at = 1;
+  reply = (command, args) => {
+    if (command === "map_state") return state(args.project);
+    if (command === "pr_panel") return answer({ merged: true, branch: null, head: SHA, brief_head: SHA });
+    if (command === "pr_brief_stored") return stored({ chapters: [three[0]] }, { head: SHA, written_at });
+    if (command === "pr_ratify") return [decided("d" + written_at, "not-yet")];
+    return null;
+  };
+  openMap("/rewritten");
+  await later();
+  openPrPanel("/rewritten", 955, undefined, SHA);
+  await later();
+  const play = async () => {
+    box().querySelector(".pr-continue").click();
+    await later();
+  };
+  await play();
+  gateOf()?.sawLast();
+  const reads = () => asked("brief_chapter_done").filter((args) => args.project === "/rewritten").map((args) => args.writtenAt);
+  assert.deepEqual(reads(), [1]);
+  written_at = 2;
+  for (const run of heard["map-landed"] ?? []) run({ payload: "/rewritten" });
+  await later();
+  calls.length = 0;
+  await play();
+  assert.deepEqual(ratifyRows(955)?.map((row) => row.id), ["d2"], "the older story's rows are not the new one's");
+  gateOf()?.sawLast();
+  assert.deepEqual(reads(), [2]);
+  player.close();
+});
+
   for (const n of [1, 2, 3, 4, 5]) {
     pastPage(n, { past: pastOffer() });
     await open("/five", n);

@@ -3320,6 +3320,156 @@ fn past_story_offer_counts_placed_and_unowned_files_on_todays_map() {
             "{placed}/{unowned}/{ignored} {tier}"
         );
         assert_eq!(panel["past"]["state"], "ready");
+/// The page sends what it played: the story may have been rewritten, or its PR merged, since it opened.
+#[test]
+#[allow(clippy::too_many_lines, reason = "a table of cases, one per row")]
+fn a_finished_chapter_counts_for_the_story_played_and_its_landing() {
+    use crate::prs::{Looked, Trigger};
+    use serde_json::json;
+    use studio_test_support::{git, repo};
+    let app = std::sync::Arc::new(story_app());
+    let later = studio_understanding::millis() + 3_600_000;
+    let open = r#"{"number":7,"isDraft":false,"state":"OPEN","headRefOid":"open"}"#;
+    for (name, subject, past, written_at, ready, sent, want) in [
+        (
+            "merged since",
+            "Work (#7)",
+            false,
+            5,
+            false,
+            Some(0),
+            "landing",
+        ),
+        (
+            "an older page",
+            "Work (#7)",
+            false,
+            5,
+            false,
+            None,
+            "landing",
+        ),
+        (
+            "an older landing",
+            "Work (#7)",
+            false,
+            later,
+            false,
+            Some(0),
+            "number",
+        ),
+        ("not landed", "Work", false, 5, false, Some(0), "number"),
+        ("still open", "Work (#7)", false, 5, true, Some(0), "number"),
+        (
+            "open, rewritten",
+            "Work (#7)",
+            false,
+            5,
+            false,
+            Some(1),
+            "nothing",
+        ),
+        ("past", "Work (#7)", true, 0, false, Some(0), "landing"),
+        (
+            "past, an older page",
+            "Work (#7)",
+            true,
+            0,
+            false,
+            None,
+            "landing",
+        ),
+        (
+            "past, rewritten",
+            "Work (#7)",
+            true,
+            0,
+            false,
+            Some(1),
+            "nothing",
+        ),
+    ] {
+        let (dir, project) = repo();
+        put(dir.path(), "system-map.json", MAP);
+        put(dir.path(), "alpha/a.rs", "work");
+        git(dir.path(), &["add", "-A"]);
+        git(dir.path(), &["commit", "-qm", subject]);
+        let commit = git(dir.path(), &["rev-parse", "HEAD"]);
+        let store = store_of(&project).unwrap();
+        // Two chapters light alpha, and the first was read while the PR was open.
+        let story = if past {
+            app.briefs
+                .write_past(&project, &commit, None, &store, None)
+                .unwrap()
+        } else {
+            let reply = Fake::new().write("opus", "").unwrap().text;
+            let mut brief = studio_understanding::pr_brief::parse_reply(&reply).unwrap();
+            brief.chapters.push(brief.chapters[0].clone());
+            let brief = StoredBrief {
+                pr: 7,
+                head: "open".into(),
+                written_at,
+                brief,
+                ..Default::default()
+            };
+            store.put(&brief).unwrap();
+            brief
+        };
+        let chapter = story.brief.chapters.len() - 1;
+        let file = crate::map::state_file().unwrap();
+        let before = crate::map::update_user(&file, &project, |u| {
+            u.fog
+                .reads
+                .entry(7)
+                .or_default()
+                .mark(0, "open", lit_parts(&story.brief), 1);
+            let entry = crate::fog::Entry {
+                commit: commit.clone(),
+                pr: Some(7),
+                strength: crate::fog::Strength::Thin,
+                why: vec![],
+                lines: 1,
+            };
+            u.fog.parts.insert("alpha".into(), vec![entry]);
+        })
+        .unwrap();
+        if ready {
+            let view = |_: &str| Looked::Found(open.into());
+            let now = std::time::Instant::now();
+            app.prs.ask(
+                &project,
+                Trigger::TurnEnd,
+                now,
+                &["pr".into()],
+                view,
+                || None,
+            );
+        }
+        let mut args =
+            json!({"project": project, "number": 7, "chapter": chapter, "head": story.head});
+        if past {
+            args["landed"] = commit.clone().into();
+        }
+        if let Some(newer) = sent {
+            args["writtenAt"] = (story.written_at - newer).into();
+        }
+        let reply = crate::api::call(&app, &NoPage, "brief_chapter_done", args);
+        assert!(reply.is_ok(), "{name}: {reply:?}");
+        let after = crate::map::read_user(&file, &project);
+        let got = if after == before {
+            "nothing"
+        } else if after.fog.reads != before.fog.reads {
+            assert_eq!(after.fog.parts, before.fog.parts, "{name}");
+            "number"
+        } else {
+            assert!(after.fog.past_reads.contains_key(&commit), "{name}");
+            assert!(after.fog.parts.is_empty(), "{name}: the mist stays");
+            "landing"
+        };
+        assert_eq!(got, want, "{name}");
+    }
+}
+
         assert!(
             panel["past"]["estimate"]["text"]
                 .as_str()
