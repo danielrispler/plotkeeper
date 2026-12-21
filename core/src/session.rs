@@ -1715,7 +1715,10 @@ impl Session {
             denied: None,
             stopped: false,
         };
-        let mut calls = self.running.iter().filter(|c| block.takes(c));
+        let mut calls = self
+            .running
+            .iter()
+            .filter(|c| block.takes(c, self.capabilities.agent));
         let calls: Vec<&Call> = if named {
             calls.next_back().into_iter().collect()
         } else {
@@ -1744,7 +1747,10 @@ impl Session {
             denied: None,
             stopped: false,
         };
-        let mut calls = self.running.iter().filter(|c| block.takes(c));
+        let mut calls = self
+            .running
+            .iter()
+            .filter(|c| block.takes(c, self.capabilities.agent));
         let call = match id {
             Some(id) => calls.find(|c| c.id.as_deref() == Some(id)),
             None => calls.next_back(),
@@ -1866,11 +1872,20 @@ impl Block {
     /// Whether it waits on tool call `call`: a permission request on the call it names, of its own
     /// agent; an MCP server's request for input on an MCP tool; a permission notice on any call
     /// but an open spawn, which asks for no permission while its subagent runs.
-    pub(crate) fn takes(&self, call: &Call) -> bool {
+    pub(crate) fn takes(&self, call: &Call, harness: &str) -> bool {
         let tool = match self.cause {
             Cause::Elicitation => call.kind == ToolKind::External,
             Cause::Notice => call.kind != ToolKind::Spawn,
-            Cause::Call => self.tool == call.tool && self.input == call.input,
+            Cause::Call => {
+                // Codex adds description and sandbox_permissions only to the request (#1430).
+                let input_matches = match (harness, self.input["command"].as_str()) {
+                    (crate::codex::CODEX, Some(command)) => {
+                        call.input["command"].as_str() == Some(command)
+                    }
+                    _ => self.input == call.input,
+                };
+                self.tool == call.tool && input_matches
+            }
             // The denied call never ran, and a round asks in a reply, so no call is theirs.
             Cause::Denied | Cause::Round => false,
         };
