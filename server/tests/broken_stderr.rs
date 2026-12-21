@@ -41,7 +41,8 @@ fn a_line_logged_to_a_closed_stderr_is_lost_without_a_panic() {
     };
     let logged = std::panic::catch_unwind(|| {
         log::warn!("prune the event log: busy");
-        log::error!("save the cards: disk full");
+        studio_server::report("save the cards: disk full".into());
+        log::error!("save command unavailable");
     });
     // SAFETY: as above.
     unsafe {
@@ -53,9 +54,15 @@ fn a_line_logged_to_a_closed_stderr_is_lost_without_a_panic() {
     let sent = page.0.lock().unwrap().clone();
     assert_eq!(
         sent,
-        [(
-            "server-error".to_string(),
-            serde_json::json!("save the cards: disk full")
-        )]
+        [
+            (
+                "server-error".to_string(),
+                serde_json::json!({"message": "save the cards: disk full", "save": true})
+            ),
+            (
+                "server-error".to_string(),
+                serde_json::json!({"message": "save command unavailable", "save": false})
+            )
+        ]
     );
 }

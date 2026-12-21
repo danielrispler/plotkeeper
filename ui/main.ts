@@ -4,7 +4,7 @@
 // server's events to the regions and lays the list out by the width rule in `layout.ts`.
 
 import "./transport.js";
-import { dismissNotice, dropUnreachable, notRecording, setSettingsErrors, showError, showNotice } from "./notice.js";
+import { dismissNotice, dropUnreachable, notRecording, setSettingsErrors, showError } from "./notice.js";
 import { withGateNotice, withWriterNotice } from "./writer-notice.js";
 import { startWatching } from "./answer.js";
 import { forgetAsks } from "./ask.js";
@@ -425,14 +425,12 @@ const showCardsOf = (cards: SessionCards) => {
   else showCards(cards);
 };
 listen<SessionCards>("cards", showCardsOf);
-// Claude Code's version changed: re-record the subagent fixture.
-listen<string>("notice", showNotice);
 // A notice the server found due while no tab was focused (#331): the browser notification. The permission is asked once, on the first press.
 listen<Alert>("notification", (alert) => notifyIfAway(alert, select));
 window.addEventListener("pointerdown", () => void askOnce(), { once: true });
 window.addEventListener("keydown", () => void askOnce(), { once: true });
 // An error the server logged, by its message (`notice.ts`).
-listen<string>("server-error", showError);
+listen<{ message: string; save: boolean }>("server-error", ({ message }) => showError(message));
 element("notice-dismiss").addEventListener("click", dismissNotice);
 // No card writer can run, or one can again (danielrispler/plotkeeper#51).
 const editNotice = (edit: (text: string) => string) => {

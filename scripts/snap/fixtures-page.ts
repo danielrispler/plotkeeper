@@ -546,8 +546,8 @@ export const noticeErrors = () => {
     if (notice.hidden || notice.textContent.split("\\n").length !== 3) log("snap:fail the notice line does not hold the settings error and the two errors");
     if (button.right > innerWidth || box.right > button.left) log("snap:fail the notice line or its dismiss control is clipped");`;
   const appErrors = [
-    "save_cards: the card store did not save (No space left on device)",
-    "delete_session: could not remove the worktree /w/plotkeeper/.claude/worktrees/issue-191-notice-errors-with-a-very-long-name",
+    { message: "save_cards: the card store did not save (No space left on device)", save: true },
+    { message: "delete_session: could not remove the worktree /w/plotkeeper/.claude/worktrees/issue-191-notice-errors-with-a-very-long-name", save: false },
   ];
   return { ...list(), settings_files: { settings: "{ bad", keymap: null }, appErrors, snapScript };
 };
@@ -684,7 +684,7 @@ export const streamRetrying = (): Fixture => ({
     if (notice.hidden) log("snap:fail no store notice at the load");
     document.getElementById("notice-dismiss").click();
     // An unreachable error drawn before the line showed goes once the connection changes (#1046), and stays gone after the reopen.
-    __snapEmit("server-error", "select: plotkeeper is not reachable");
+    __snapEmit("server-error", { message: "select: plotkeeper is not reachable", save: false });
     await wait(50);
     if (notice.textContent !== "select: plotkeeper is not reachable") log("snap:fail the unreachable error before the drop: " + notice.textContent);
     __snapStream("error");

@@ -901,6 +901,59 @@ fn pickup_settles_a_writer_whose_end_the_draft_missed() {
 }
 
 #[test]
+fn only_a_failed_write_during_law_draft_pickup_is_a_save_error() {
+    use std::{os::unix::fs::PermissionsExt, sync::mpsc};
+
+    struct Page(mpsc::Sender<Value>);
+    impl studio_server::Sink for Page {
+        fn emit(&self, name: &str, payload: Value) {
+            if name == "server-error" {
+                self.0.send(payload).unwrap();
+            }
+        }
+        fn focused(&self) -> bool {
+            false
+        }
+        fn replayed(&self) {}
+    }
+    let (send, errors) = mpsc::channel();
+    log::set_logger(&studio_server::LOGGER).unwrap();
+    log::set_max_level(log::LevelFilter::Warn);
+    studio_server::LOGGER.send_errors_to(Arc::new(Page(send)));
+
+    let b = Bench::new();
+    let store = b.dir.path().join("drafts");
+    fs::create_dir_all(&store).unwrap();
+    let journal = store.join("interrupted.accept");
+    let map = fs::read_to_string(Path::new(&b.main).join("system-map.json")).unwrap();
+    for (contents, save) in [
+        ("broken".to_owned(), false),
+        (json!({"main": b.main, "source": map}).to_string(), true),
+    ] {
+        fs::write(&journal, contents).unwrap();
+        // Both errors have the same context. The second journal reads, but its draft cannot be saved.
+        fs::set_permissions(&store, fs::Permissions::from_mode(0o500)).unwrap();
+        // A privileged user can still write here and would start a real fill.
+        if save && tempfile::tempfile_in(&store).is_ok() {
+            fs::set_permissions(&store, fs::Permissions::from_mode(0o700)).unwrap();
+            continue;
+        }
+        b.drafts.pick_up();
+        let event = errors.recv_timeout(Duration::from_secs(10));
+        fs::set_permissions(&store, fs::Permissions::from_mode(0o700)).unwrap();
+        let event = event.unwrap();
+        assert!(
+            event["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("accepted map law draft:"),
+            "{event}"
+        );
+        assert_eq!(event["save"], save, "{event}");
+    }
+}
+
+#[test]
 fn pickup_finishes_the_accept_handoff_on_either_side_of_the_fill_save() {
     for saved in [false, true] {
         let b = Bench::new();
