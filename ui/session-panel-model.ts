@@ -20,7 +20,10 @@ const MAX_PARTS = 3;
 
 // Markdown and path noise out of a line: links keep their text, code marks and emphasis go.
 const plain = (words: string) =>
-  withoutAgentSays(words).replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[`*_]+/g, "").replace(/^#+\s*/, "").replace(/\s+/g, " ").trim();
+  withoutAgentSays(words)
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/(?<![\p{L}\p{M}\p{N}_])(_{1,2})([^\s_](?:[^_\n]*[^\s_])?)\1(?![\p{L}\p{M}\p{N}_])/gu, "$2")
+    .replace(/[`*]+/g, "").replace(/^#+\s*/, "").replace(/\s+/g, " ").trim();
 
 // A group: a turn of Daniel's and the wake-up turns after it, which fold under it. The first of `indexes` leads even as a wake-up.
 export function groupsOf(turns: Pick<Turn, "wake_up">[], indexes: number[]): Group[] {

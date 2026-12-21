@@ -94,6 +94,9 @@ fn a_childs_question_is_its_own_and_names_it_on_its_sessions_line() {
     let wait = Asker {
         agent: Some(HELPER.into()),
         since: 1_793_490_009_000,
+        on: studio_core::WaitingOn::Question {
+            text: Some("Which README section should I fix?".into()),
+        },
     };
     assert_eq!(
         (session.state, &session.asker),

@@ -258,15 +258,19 @@ impl Adapter {
         if hook == Hook::PreToolUse {
             if !conversation.done.contains(&step) {
                 conversation.open.insert(step.clone());
-                let asks = ASKING_TOOLS.contains(&name);
                 event.happened.push(Happened::ToolStart {
                     tool,
                     id: step.clone(),
                 });
                 // Its question and permission tools wait on Daniel until their own `PostToolUse` (#862).
-                if asks {
-                    event.happened.push(Happened::CallNotice(Some(step)));
-                }
+                let on = match name {
+                    "ask_question" => crate::WaitingOn::questions(&call["args"]["questions"]),
+                    "ask_permission" => crate::WaitingOn::Permission,
+                    _ => return,
+                };
+                event
+                    .happened
+                    .push(Happened::CallNotice { id: Some(step), on });
             }
         } else {
             conversation.open.remove(&step);
@@ -439,9 +443,6 @@ pub(crate) fn kind(name: &str) -> ToolKind {
         _ => ToolKind::Other,
     }
 }
-
-/// agy's tools that wait on Daniel.
-const ASKING_TOOLS: [&str; 2] = ["ask_question", "ask_permission"];
 
 pub(crate) fn tool_of(name: &str, args: &Value) -> Tool {
     let kind = kind(name);

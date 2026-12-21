@@ -651,3 +651,45 @@ test("another ask in the same session docks above the plan view; the keys stay o
   await later();
   assert.deepEqual(answers(), [{ session: "d1", nonce: "b1", answers: null, decision: "allow", mode: null, message: null }]);
 });
+
+test("only a permission without buttons says where to answer, as the open session and its asks change", async () => {
+  const dock = byId("dock");
+  const asker = { agent: null, since: NOW };
+  const permission = { ...asker, on: "permission" };
+  const line = "Answer in the terminal. Keep this session open to answer its next request here.";
+  for (const [agent, expected] of [
+    ["codex", "Answer in Codex's terminal."],
+    ["agy", "Answer in the agent's terminal."],
+    ["claude", line],
+  ]) {
+    draw(sessionOf({ id: agent, resume_id: agent, capabilities: { agent, asks: true }, asker: permission }));
+    sendAsks([]);
+    assert.equal(dock.hidden, false, agent);
+    assert.equal(dock.text, expected, agent);
+    assert.deepEqual(buttons(dock), [], agent);
+  }
+  const update = (asker) => draw(sessionOf({ id: "claude", resume_id: "claude", asker }));
+  const bash = { nonce: "permission", hook_event_name: "PermissionRequest", tool_name: "Bash", tool_input: { command: "ls" }, agent_id: null, asked_ms: NOW };
+  sendAsks([bash]);
+  assert.ok(named(dock, "Allow"));
+  assert.ok(named(dock, "Deny"));
+  assert.doesNotMatch(dock.text, /Answer in/);
+  sendAsks([]);
+  assert.equal(dock.text, line, "the hook timed out");
+  update(null);
+  assert.equal(dock.hidden, true, "answered in the terminal");
+  update(permission);
+  assert.equal(dock.text, line, "another permission in the same session");
+  for (const other of [asker, { ...asker, on: "other" }, { ...asker, on: "question", text: "Which base?" }]) {
+    update(other);
+    assert.equal(dock.hidden, true, JSON.stringify(other));
+  }
+  update(permission);
+  sendAsks([{ ...bash, nonce: "answered" }]);
+  named(dock, "Allow").click();
+  await later();
+  assert.equal(dock.hidden, true, "no terminal advice after answering on the page, even before the next session update");
+  sendAsks([]);
+  update({ ...permission, since: NOW + 1 });
+  assert.equal(dock.text, line, "the next request has its own wait");
+});

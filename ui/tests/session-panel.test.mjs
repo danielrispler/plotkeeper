@@ -131,6 +131,8 @@ test("the row line: headline, a wake-up's came back, Changed parts, then the pro
   const base = { headline: null, prompt: "Fix\nmore", wake: false, back: [], parts: [], files: 0 };
   for (const [given, want] of rows([
     [{ ...base, headline: "**Fixed** the `parser`." , parts: ["core"], files: 2 }, { words: "Fixed the parser.", made: false }],
+    [{ ...base, headline: "Set SEND_FILE_MAX_AGE for _static files_ and __uploads__." }, { words: "Set SEND_FILE_MAX_AGE for static files and uploads.", made: false }],
+    [{ ...base, headline: "Keep the _cache prefix." }, { words: "Keep the _cache prefix.", made: false }],
     [{ ...base, wake: true, back: ["Fix it ×2", "1 background command"] }, { words: "Fix it ×2, 1 background command came back", made: true }],
     [{ ...base, wake: true, back: ["Fix it"], parts: ["core", "ui"], files: 3 }, { words: "Fix it came back · changed core, ui", made: true }],
     [{ ...base, parts: ["core", "ui"], files: 3 }, { words: "Changed core, ui · 3 files", made: true }],

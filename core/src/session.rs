@@ -3,7 +3,7 @@
 use crate::paths;
 use crate::{
     Asker, Capabilities, CardRequest, Change, Check, CheckStatus, Facts, Ledger, Listed, Output,
-    SummaryRequest, Transcript, TurnFiles, Work, checks, claude,
+    SummaryRequest, Transcript, TurnFiles, WaitingOn, Work, checks, claude,
     event::{self, Event, Happened, ToolKind},
     output::{Call, step_detail},
     studio::Roots,
@@ -97,7 +97,7 @@ pub struct Session {
     /// The slash command Daniel typed whose forked child is not yet seen, by its prompt id.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub(crate) typed_skill: Option<(String, String)>,
-    /// Who asks Daniel, and since when, while it needs him.
+    /// Who asks Daniel, for what and since when, while it needs him.
     pub asker: Option<Asker>,
     /// Its prompts, oldest first, each marked with who sent it (danielrispler/Falinks#369, decision 7).
     pub prompts: Vec<Prompt>,
@@ -1727,6 +1727,7 @@ impl Session {
     pub(crate) fn block(
         &mut self,
         cause: Cause,
+        on: WaitingOn,
         tool: String,
         input: Value,
         agent: Option<String>,
@@ -1735,6 +1736,7 @@ impl Session {
         let named = agent.is_some() || cause == Cause::Call;
         let mut block = Block {
             cause,
+            on,
             tool,
             input,
             agent,
@@ -1764,9 +1766,16 @@ impl Session {
     /// Adds a notice by `agent` on one running call alone, so that only its end clears it: call `id`,
     /// or with none the latest started. With no such call, the next call to start takes it (the
     /// hooks are async); otherwise it lasts until its turn ends.
-    pub(crate) fn notice_on(&mut self, id: Option<&str>, agent: Option<String>, at: u64) {
+    pub(crate) fn notice_on(
+        &mut self,
+        id: Option<&str>,
+        on: WaitingOn,
+        agent: Option<String>,
+        at: u64,
+    ) {
         let mut block = Block {
             cause: Cause::Notice,
+            on,
             tool: String::new(),
             input: Value::Null,
             named: agent.is_some(),
@@ -1803,6 +1812,7 @@ impl Session {
         self.blocks.retain(|b| b.cause != Cause::Round);
         self.blocks.push(Block {
             cause: Cause::Round,
+            on: WaitingOn::Other,
             tool: String::new(),
             input: Value::Null,
             agent: None,
@@ -1833,6 +1843,7 @@ impl Session {
         self.asker = self.blocks.first().map(|block| Asker {
             agent: block.asker(),
             since: block.at,
+            on: block.on.clone(),
         });
     }
 
@@ -1860,6 +1871,7 @@ impl Session {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Block {
     pub(crate) cause: Cause,
+    pub(crate) on: WaitingOn,
     /// The tool it asks for, when its cause is a call.
     pub(crate) tool: String,
     pub(crate) input: Value,
@@ -1887,7 +1899,7 @@ pub(crate) struct Block {
 pub(crate) enum Cause {
     /// A tool call that asks, or a permission request for one.
     Call,
-    /// A notice that a permission waits, which names no call.
+    /// A permission notice or a notice on one call (#862).
     Notice,
     /// An external server's request for input.
     Elicitation,
