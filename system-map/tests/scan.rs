@@ -977,7 +977,7 @@ const OFF: &[&str] = &[
 ///    owned by exactly one part, and no file by two;
 /// 2. no part owns no code;
 /// 3. the same files given to the scan in other orders give the same map;
-/// 4. the scan never proposes more than 40 parts, and no part's folder holds another part's path.
+/// 4. the scan never proposes more than 28 parts, and no part's folder holds another part's path.
 ///
 /// (Each split adding one part and each merge lowering the count are `debug_assert`s of the rule itself.)
 fn proposed(name: &str, tree: &[(String, &'static str)]) -> (system_map::Scan, Vec<String>) {
@@ -1040,7 +1040,7 @@ fn proposed(name: &str, tree: &[(String, &'static str)]) -> (system_map::Scan, V
             break;
         }
     }
-    if parts.len() > 40 {
+    if parts.len() > 28 {
         problems.push(format!("{name}: {} parts", parts.len()));
     }
     for row in scan
@@ -1274,20 +1274,20 @@ fn the_part_budget_cuts_each_repository_shape() {
         want,
     ));
 
-    // Sixty folders of two files or more: the smallest are gathered until the count is 40.
+    // Sixty folders of two files or more: the smallest are gathered until the count is 28.
     let sixty = many(60, &|i| code(&format!("d{i:02}"), 2 + i / 20));
     let mut want = vec![named(
-        "21 small folders",
-        &(0..21)
+        "33 small folders",
+        &(0..33)
             .map(|i| format!("d{i:02}/"))
             .collect::<Vec<_>>()
             .iter()
             .map(String::as_str)
             .collect::<Vec<_>>(),
     )];
-    want.extend((21..60).map(|i| named(&format!("D{i:02}"), &[&format!("d{i:02}/")])));
+    want.extend((33..60).map(|i| named(&format!("D{i:02}"), &[&format!("d{i:02}/")])));
     rows.push((
-        "sixty folders: the smallest 21 join one part, so the ceiling holds",
+        "sixty folders: the smallest 33 join one part, so the ceiling holds",
         sixty,
         want,
     ));
@@ -1301,14 +1301,14 @@ fn the_part_budget_cuts_each_repository_shape() {
     ));
     let mut want = vec![named(
         "Packages",
-        &(0..6)
+        &(0..18)
             .map(|i| format!("packages/p{i:02}/"))
             .collect::<Vec<_>>()
             .iter()
             .map(String::as_str)
             .collect::<Vec<_>>(),
     )];
-    want.extend((6..45).map(|i| named(&format!("P{i:02}"), &[&format!("packages/p{i:02}/")])));
+    want.extend((18..45).map(|i| named(&format!("P{i:02}"), &[&format!("packages/p{i:02}/")])));
     rows.push((
         "45 members under one parent merge into a part named after it",
         members,
@@ -1320,15 +1320,15 @@ fn the_part_budget_cuts_each_repository_shape() {
     crates.extend(many(45, &|i| vec![(format!("c{i:02}/Cargo.toml"), "x\n")]));
     crates.push(("Cargo.toml".into(), "[workspace]\nmembers = [\"c*\"]\n"));
     let mut want = vec![named(
-        "6 top-level parts",
-        &(0..6)
+        "18 top-level parts",
+        &(0..18)
             .map(|i| format!("c{i:02}/"))
             .collect::<Vec<_>>()
             .iter()
             .map(String::as_str)
             .collect::<Vec<_>>(),
     )];
-    want.extend((6..45).map(|i| named(&format!("C{i:02}"), &[&format!("c{i:02}/")])));
+    want.extend((18..45).map(|i| named(&format!("C{i:02}"), &[&format!("c{i:02}/")])));
     rows.push((
         "45 members at the root merge into top-level parts",
         crates,
@@ -1665,7 +1665,7 @@ fn a_nested_copy_counts_toward_the_ceiling_and_the_ceiling_still_holds() {
         scan.ignore_candidates
     );
     let parts = cut(&scan);
-    assert!(parts.len() <= 40, "{} parts", parts.len());
+    assert!(parts.len() <= 28, "{} parts", parts.len());
     assert!(
         parts
             .iter()
