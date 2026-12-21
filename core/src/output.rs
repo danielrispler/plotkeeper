@@ -315,6 +315,34 @@ pub(crate) struct Call {
 pub struct Asker {
     pub agent: Option<String>,
     pub since: u64,
+    #[serde(flatten)]
+    pub on: WaitingOn,
+}
+
+/// What the oldest block asks for (#1434). Only a question carries text to the page.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "on", rename_all = "snake_case")]
+pub enum WaitingOn {
+    Permission,
+    Question {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+    Other,
+}
+
+impl WaitingOn {
+    pub(crate) fn questions(questions: &Value) -> Self {
+        let lines: Vec<_> = questions
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|q| q["question"].as_str())
+            .collect();
+        Self::Question {
+            text: (!lines.is_empty()).then(|| lines.join("\n")),
+        }
+    }
 }
 
 /// The event the shell appends to the log when Daniel renames a session (danielrispler/Falinks#469). The log is what a

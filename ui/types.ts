@@ -135,7 +135,7 @@ export type Subagent = {
 };
 // Who a session that needs Daniel waits on, and since when: the subagent who asks, or null for its
 // own agent.
-type Asker = { agent: string | null; since: number };
+type Asker = { agent: string | null; since: number; on?: "permission" | "question" | "other"; text?: string };
 // Who sent a prompt: Daniel, a wake-up naming the task that returned, or a known task id in markup
 // the studio does not know, which counts as Daniel's.
 type Sender = "daniel" | { wake_up: string } | { unrecognised: string };

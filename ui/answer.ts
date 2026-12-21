@@ -35,6 +35,8 @@ const sent = new Set<string>();
 // The answer sent last, so the plan view can say how a plan it showed was answered before its decision comes (#892); dropped when the
 // server refuses it.
 let lastSent: { nonce: string; reply: Reply } | null = null;
+// The permission answered for the session's oldest block. Another agent may answer before the block clears.
+let answeredPermission: { nonce: string; session: string; agent: string | null; since: number } | null = null;
 
 /** The answer the page sent last to request `nonce`, null if it was not the last one sent. */
 export const sentTo = (nonce: string): Reply | null => (lastSent?.nonce === nonce ? lastSent.reply : null);
@@ -74,6 +76,20 @@ export const asksKnown = (session: Pick<Session, "id" | "resume_id">) =>
 
 // Whether `session` is Claude Code's, the one agent whose answer hook waits for the page (D24).
 const answersHere = (session: Pick<Session, "capabilities"> | undefined) => session?.capabilities.agent === "claude";
+
+const permissionFor = (ask: Ask, agent: string | null) => askKind(ask.tool_name) === "permission" && (ask.agent_id ?? null) === agent;
+
+/** Only direct a permission to the terminal once the asks are known. A press drops the buttons before the session
+ * update clears the block, so remember that answer for this wait alone (#1434). */
+export function permissionInTerminal(session: Session): boolean {
+  const asker = session.asker;
+  if (asker?.on !== "permission") return false;
+  if (!answersHere(session)) return true;
+  if (!asksKnown(session)) return false;
+  const answered = answeredPermission;
+  if (answered?.session === (session.resume_id || session.id) && answered.agent === asker.agent && answered.since === asker.since) return false;
+  return !here().some((ask) => permissionFor(ask, asker.agent));
+}
 
 // The shown session's calls whose answer hook stopped waiting for the page (#892), none for another agent's. A session from
 // before #894 holds no list.
@@ -148,6 +164,10 @@ export async function sendAnswer(ask: Ask, reply: Reply) {
   const { session } = current;
   sent.add(ask.nonce);
   lastSent = { nonce: ask.nonce, reply };
+  const asker = studio.selection?.session.asker;
+  if (asker?.on === "permission" && permissionFor(ask, asker.agent)) {
+    answeredPermission = { nonce: ask.nonce, session, agent: asker.agent, since: asker.since };
+  }
   // An answer is an act in the view: the rail's mode is decided again (ticket #977), and its session is seen (#1019, "The read point"), by
   // its row's id.
   releaseMode();
@@ -159,6 +179,7 @@ export async function sendAnswer(ask: Ask, reply: Reply) {
   await invoke("answer", args).catch((e: unknown) => {
     // Refused (answered in the terminal first, or the hook stopped waiting): the page did not answer it.
     if (lastSent?.nonce === ask.nonce) lastSent = null;
+    if (answeredPermission?.nonce === ask.nonce) answeredPermission = null;
     redraw();
     failure("answer", "error")(e);
   });
