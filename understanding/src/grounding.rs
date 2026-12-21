@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
-use studio_core::{CheckStatus, Facts, SummaryRequest};
+use studio_core::{Answered, CheckStatus, Facts, SummaryRequest};
 
 /// A hunk's lines in the writer's input; the whole hunk still counts as material.
 const HUNK_LINES: usize = 40;
@@ -63,13 +63,35 @@ pub(crate) fn facts_text(facts: &Facts) -> String {
     text + "Hunks:\n" + &hunks[..end]
 }
 
+/// The turn's answered questions as the writer's input holds them, settled, with what it must never say of them (spec #1428);
+/// empty when there are none.
+pub(crate) fn answers_text(answers: &[Answered]) -> String {
+    if answers.is_empty() {
+        return String::new();
+    }
+    let answers: String = (answers.iter())
+        .map(|a| {
+            format!(
+                "<question>\n{}\n</question>\n<answer>\n{}\n</answer>\n",
+                a.question, a.reply
+            )
+        })
+        .collect();
+    format!(
+        "Questions the agent asked the developer in the turn, each with the answer he gave. The answers are settled facts, even \
+         when a response does not mention them. Never say that one of these questions was not asked or not answered, never list \
+         one as open, and never suggest an option other than the one he chose:\n{answers}\n"
+    )
+}
+
 /// Everything a number or id in the reply may come from: the writer's input, the turn's whole
 /// hunks, its line counts and its check facts.
 pub(crate) fn material(request: &SummaryRequest, earlier: &str) -> String {
     let mut text = format!(
-        "{}\n{}\n{}\n{earlier}\n",
+        "{}\n{}\n{}\n{}\n{earlier}\n",
         request.prompt,
         request.responses.join("\n"),
+        answers_text(&request.answers),
         request.intentions.join("\n")
     );
     let facts = &request.facts;

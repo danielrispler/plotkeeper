@@ -434,6 +434,33 @@ impl Decision {
     }
 }
 
+/// A question the agent asked, with Daniel's reply.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Answered {
+    pub question: String,
+    pub reply: String,
+}
+
+/// Each question of `decisions` with Daniel's reply, in the order asked; plans and permissions are left out.
+pub fn answered<'a>(decisions: impl IntoIterator<Item = &'a Decision>) -> Vec<Answered> {
+    let asked = decisions
+        .into_iter()
+        .filter(|d| d.tool == crate::claude::QUESTION_TOOL)
+        .filter_map(|d| Some((d.input["questions"].as_array()?, d.answer.as_object()?)));
+    asked
+        .flat_map(|(questions, replies)| {
+            questions.iter().filter_map(|asked| {
+                let question = asked["question"].as_str()?;
+                let reply = replies.get(question)?.as_str()?;
+                Some(Answered {
+                    question: question.into(),
+                    reply: reply.into(),
+                })
+            })
+        })
+        .collect()
+}
+
 /// A Bash command auto mode blocked, as a card on its session's view (danielrispler/plotkeeper#170).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BlockedCommand {
@@ -1397,11 +1424,14 @@ impl Session {
         turn.ended = true;
         let daniels = self.prompts.iter().rfind(|p| p.sender.is_daniels());
         let woken = self.turns.last().is_some_and(|t| t.wake_up);
+        // A session with no recorded turn is still in its first: every answer is that one's.
+        let started = self.turns.last().map_or(0, |t| t.started_at);
         SummaryRequest {
             handback: turn.handback.take().filter(|_| woken),
             session_id: self.agent.id.clone(),
             id,
             prompt: daniels.map(|p| p.text.clone()).unwrap_or_default(),
+            answers: answered(self.decisions.iter().filter(|d| d.at >= started)),
             intentions: turn.intentions(),
             responses: turn.responses,
             card,
