@@ -45,10 +45,11 @@ impl fmt::Display for RunError {
 impl std::error::Error for RunError {}
 
 /// `git` in `dir`, to add arguments to. It takes no optional locks, so a read never holds `index.lock` against an
-/// agent's commit (#27), and it fails where it would ask for a password or a passphrase.
+/// agent's commit (#27), and it fails where it would ask for a password or a passphrase. The user's `log.showSignature`
+/// is off, since it prints lines a `--format` did not ask for.
 pub fn git(dir: &Path) -> Command {
     let mut command = quiet(Command::new("git"), dir);
-    command.arg("--no-optional-locks");
+    command.args(["--no-optional-locks", "-c", "log.showSignature=false"]);
     command
 }
 

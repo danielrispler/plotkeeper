@@ -61,9 +61,21 @@ pub struct LooseningOwner {
     pub id: String,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BriefKind {
+    #[default]
+    Full,
+    Since,
+    Past,
+}
+
 /// One line per brief written, for tuning prompts, caps and models from real data.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct BriefRecord {
+    /// Present on new PR records. Part catch-ups share the format and leave this unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<BriefKind>,
     pub pr: u64,
     pub head: String,
     pub at: u64,
@@ -92,6 +104,13 @@ pub struct BriefRecord {
     /// The writer's call, the claim check's and the retry's, in that order, each when it was made.
     #[serde(default)]
     pub calls: Vec<CallUsage>,
+}
+
+impl BriefRecord {
+    /// A PR record written before kinds were recorded counts as a full brief.
+    pub fn kind(&self) -> BriefKind {
+        self.kind.unwrap_or_default()
+    }
 }
 
 /// The briefs and their records in the studio's data folder.
@@ -129,6 +148,23 @@ impl BriefStore {
             })
             .filter(|b| b.pr == pr)
             .max_by_key(|b| b.written_at)
+    }
+
+    /// Landed commits never participate in a number's latest brief.
+    pub fn past(&self, pr: u64, commit: &str) -> Option<StoredBrief> {
+        let past = Self {
+            dir: self.dir.join("past"),
+        };
+        past.get(pr, commit)
+            .filter(|b| b.pr == pr && b.head == commit)
+    }
+
+    pub(super) fn put_past(&self, brief: &StoredBrief) -> std::io::Result<()> {
+        let past = Self {
+            dir: self.dir.join("past"),
+        };
+        std::fs::create_dir_all(&past.dir)?;
+        past.put(brief)
     }
 
     /// The "Since you read" stories (#497) live in `since/`, one per `{pr}-{from}-{to}.json`, so `latest` only ever finds a full brief.
@@ -198,6 +234,21 @@ impl BriefStore {
             .append(true)
             .open(self.dir.join("pr-brief-records.jsonl"))?
             .write_all(line.as_bytes())
+    }
+
+    /// Read across projects without creating a store in a catch-up-only folder.
+    pub fn project_records(root: &Path) -> Vec<BriefRecord> {
+        std::fs::read_dir(root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .flat_map(|entry| {
+                Self {
+                    dir: entry.path().join("pr-briefs"),
+                }
+                .records()
+            })
+            .collect()
     }
 
     /// The records written so far, oldest first.

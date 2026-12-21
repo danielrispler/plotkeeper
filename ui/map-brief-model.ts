@@ -51,7 +51,7 @@ export function alsoRows(groups: AlsoGroup[]): AlsoRow[] {
 // `overview`: this chapter plays the brief's overview first. It is the first chapter opened, and keeps it until it is finished, so it plays once.
 // `story`: a "Since you read" story's head it runs from (#497), played apart from the full brief of the same PR; "" for a brief.
 // `chapter` is `RATIFY_ALONE` while the Ratify step plays on its own.
-type Playing = { project: string; pr: number; chapter: number; step: number; overview: boolean; story: string };
+type Playing = { project: string; pr: number; chapter: number; step: number; overview: boolean; story: string; version: string };
 
 /**
  * A chapter is complete when its last step was seen and its check answered, right or wrong, when it holds one (#342). Leaving
@@ -83,7 +83,7 @@ export function chapterGate(list: Pick<BriefStep, "check">[], fire: () => void):
 
 export type Player = {
   current: () => Playing | null;
-  open: (project: string, pr: number, chapter: number, story?: string) => void;
+  open: (project: string, pr: number, chapter: number, story?: string, version?: string) => void;
   // Moves by `by` steps within `length`; "done" past the last one, which closes the brief and starts it over next time.
   go: (by: number, length: number) => "moved" | "done";
   // Leaves the brief where it is; the next `open` of it continues from there.
@@ -106,16 +106,16 @@ export function briefPlayer(deps: { scrubbed: () => boolean; backToNow: () => vo
   // Per brief: the chapter that carries the overview (the first opened), and whether it has been played to its end.
   const carrier = new Map<string, number>();
   const played = new Set<string>();
-  const briefKey = (p: { project: string; pr: number; story: string }) => `${p.project}|${p.pr}|${p.story}`;
-  const key = (p: { project: string; pr: number; story: string; chapter: number }) => `${briefKey(p)}|${p.chapter}`;
+  const briefKey = (p: { project: string; pr: number; story: string; version: string }) => `${p.project}|${p.pr}|${p.story}|${p.version}`;
+  const key = (p: { project: string; pr: number; story: string; version: string; chapter: number }) => `${briefKey(p)}|${p.chapter}`;
   let now: Playing | null = null;
   return {
     current: () => now,
-    open(project, pr, chapter, story = "") {
+    open(project, pr, chapter, story = "", version = "") {
       if (deps.scrubbed()) deps.backToNow();
       // Opening over a brief that is open leaves that one where it is.
       if (now) left.set(key(now), now.step);
-      const at = { project, pr, chapter, step: 0, story };
+      const at = { project, pr, chapter, step: 0, story, version };
       const brief = briefKey(at);
       if (chapter !== RATIFY_ALONE && !played.has(brief) && !carrier.has(brief)) carrier.set(brief, chapter);
       now = { ...at, step: left.get(key(at)) ?? 0, overview: !played.has(brief) && carrier.get(brief) === chapter };
@@ -241,8 +241,16 @@ export const unconfirmedReasons = (flags: string[]): string[] => flags.filter((f
  */
 export type PartialLine = { line: string; files: string[] };
 const kib = (bytes: number) => (bytes < 1024 ? `${bytes}\u00a0B` : `${Math.round(bytes / 1024)}\u00a0KiB`);
-export function partialFactsLines(facts: PartialFacts | undefined, partial: boolean): PartialLine[] {
+/** The line of a story written from its landed commit only (spec #1271, "Without gh"); `pr` is the number GitHub was asked for. */
+export function commitOnlyLine(kind: NonNullable<PartialFacts["commit_only"]>, pr: number): string {
+  const lead = "Written from the commit and diff only";
+  if (kind === "no_pr") return `${lead}: GitHub has no PR #${pr} in this repository`;
+  if (kind === "different_pr") return `${lead}: GitHub's #${pr} is another PR`;
+  return `${lead}, without the PR's description or linked issue`;
+}
+export function partialFactsLines(facts: PartialFacts | undefined, partial: boolean, pr = 0): PartialLine[] {
   const lines: PartialLine[] = [];
+  if (facts?.commit_only) lines.push({ line: commitOnlyLine(facts.commit_only, pr), files: [] });
   const cut = facts?.cut;
   if (cut) lines.push({ line: `The diff was cut: ${kib(cut.bytes_sent)} sent, ${kib(cut.bytes_cut)} not`, files: [...cut.files_cut, ...cut.files_partial.map((path) => `${path} (in part)`)] });
   else if (partial) lines.push({ line: "The diff was cut", files: [] });
@@ -251,12 +259,16 @@ export function partialFactsLines(facts: PartialFacts | undefined, partial: bool
   return lines;
 }
 
+/** Open PRs keep their number-only requests. A merged PR travels with its landed commit. */
+export const prTarget = (project: string, number: number, landed?: string) =>
+  landed ? { project, number, landed } : { project, number };
+
 /**
  * What every `pr_diff` of the brief played in `project` asks; a caller adds the files it wants (`parts` or `paths`). A "Since you read"
- * story's diff runs from the head it was read at (#497), the full brief's from where the PR left the default branch.
+ * story's diff runs from the head it was read at (#497), an open PR's from the merge base and a merged PR's from its first parent.
  */
 export function diffArgs(project: string, view: BriefView): PrDiffArgs {
-  const ask: PrDiffArgs = { project, number: view.brief.pr, head: view.brief.head, title: view.brief.brief.title };
+  const ask: PrDiffArgs = { ...prTarget(project, view.brief.pr, view.landed), head: view.brief.head, title: view.brief.brief.title };
   return view.since ? { ...ask, base: view.since } : ask;
 }
 

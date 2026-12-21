@@ -4,10 +4,10 @@
 // `claude`, or none; a stale brief's chapters stay readable (`pr-panel.ts` plays them as stored). Map changes and a decision play the Ratify step alone (#963),
 // offered while it has something to show.
 
-import { type AlsoRow, alsoRows, RATIFY_ALONE } from "./map-brief-model.js";
+import { type AlsoRow, alsoRows, commitOnlyLine, RATIFY_ALONE } from "./map-brief-model.js";
 import { counted } from "./map-model.js";
 import { briefRatify, statusWords, stillTrueRows } from "./ratify.js";
-import type { BriefInfo, BriefView, MapReview, PrPanel, RatifyRow, ReadyPr } from "./types.js";
+import type { BriefInfo, BriefView, Figure, MapReview, PastGh, PastReason, PrPanel, RatifyRow, ReadyPr } from "./types.js";
 
 /**
  * What the brief plays now, when it is this PR's: a chapter of the full brief, or of the "Since you read" story (`since`); `chapter` is
@@ -20,13 +20,45 @@ export type PrPlaying = { chapter: number; since: boolean } | null;
  * does not show yet.
  */
 export type PrPanelInput = {
-  panel: PrPanel; brief: BriefView | null; rows: RatifyRow[]; review: MapReview | null; playing: PrPlaying; nameOf: (id: string) => string; info: BriefInfo | null; briefs: boolean; asking: boolean;
+  panel: PrPanel; brief: BriefView | null; rows: RatifyRow[] | null; review: MapReview | null; playing: PrPlaying; nameOf: (id: string) => string; info: BriefInfo | null; briefs: boolean; asking: boolean; gh?: PastGh | "failed" | null;
 };
 /**
  * Why there is no current brief to read: `writing` shows the waiting card, its words the stage; `failed` offers Try again; `behind` marks a
  * stale brief that cannot be rewritten without `claude`; `needs-claude` and `none` say why there is none. Null with a current brief.
  */
 type PrWait = { kind: "writing" | "failed" | "behind" | "needs-claude" | "none"; line: string } | null;
+
+/**
+ * A merged PR's story (#1422): the button, muted with `why` or not, and `note` of gh before the press (null once it has an account or
+ * could not be asked); `cost` is what the line under it says (null while muted); `again` rewrites a commit-only story. Or the write's
+ * waiting card, or its failure, whose Try again is muted with `why` too.
+ */
+type PrStory =
+  | { kind: "button"; label: string; why: string | null; note: string | null; again: boolean; cost: { figure: Figure; ms: number | null } | null }
+  | { kind: "writing"; line: string }
+  | { kind: "failed"; line: string; why: string | null }
+  | null;
+const WHY: Record<PastReason, string> = {
+  "no-claude": "Stories need Claude Code",
+  "no-part": "None of its files belong to a part on today's map",
+  untracked: "It changed nothing you track",
+  "map-only": "Only the map changed, see Map changes",
+  moved: "Most files have moved since this PR",
+};
+const GH_NOTE = { missing: "From the commit and diff only: gh isn't installed", installed: "From the commit and diff only: gh isn't signed in" };
+
+function storyOf(panel: PrPanel, brief: BriefView | null, asking: boolean, gh: PrPanelInput["gh"]): PrStory {
+  const past = panel.past;
+  if (!panel.merged || !past) return null;
+  if (past.state === "writing") return { kind: "writing", line: past.stage.kind === "checking" ? "Checking claims…" : past.stage.kind === "fixing" ? `Fixing ${past.stage.claims} ${past.stage.claims === 1 ? "problem" : "problems"}…` : "Writing the story…" };
+  if (asking) return { kind: "writing", line: "Writing the story…" };
+  const why = past.reason && WHY[past.reason];
+  if (past.state === "failed") return { kind: "failed", line: "The story could not be written.", why };
+  const cost = why ? null : { figure: past.estimate, ms: past.median_ms };
+  if (past.state === "stored") return past.rewrite_with_gh && gh === "account" ? { kind: "button", label: "Write it again with the PR's description", why, note: null, again: true, cost } : null;
+  if (brief) return null;
+  return { kind: "button", label: "Write this PR's story", why, note: why || !gh || gh === "account" || gh === "failed" ? null : GH_NOTE[gh], again: false, cost };
+}
 
 /** A chapter of the stored brief: its step count, the parts its steps light by name, whether it was read at the brief's head, and whether it plays. */
 type ChapterRow = { index: number; title: string; steps: string; lights: string; read: boolean; playing: boolean };
@@ -39,7 +71,8 @@ type NewRow = { index: number; title: string; playing: boolean };
 type DecisionRow = { text: string; status: string | null; flags: string[]; ratify: boolean };
 type FileRow = { path: string; lines: string };
 export type PrPanelView = {
-  header: { number: number; title: string; line: string; merged: boolean };
+  header: { number: number; title: string; line: string; merged: boolean; note: string | null };
+  story: PrStory;
   whatsNew: NewRow[];
   chapters: ChapterRow[];
   // "N of M read", null with no stored brief.
@@ -82,8 +115,10 @@ function waitOf(info: BriefInfo | null, briefs: boolean, asking: boolean, stored
   return { kind: "none", line: "No brief is stored for this PR" };
 }
 
-export function prPanelView({ panel, brief, rows, review, playing, nameOf, info, briefs, asking }: PrPanelInput): PrPanelView {
-  const header = { number: panel.number, title: panel.title, line: panel.merged ? `merged · ${short(panel.head)}` : `${panel.branch ?? ""} · head ${short(panel.head)}`, merged: panel.merged };
+export function prPanelView({ panel, brief, rows, review, playing, nameOf, info, briefs, asking, gh = null }: PrPanelInput): PrPanelView {
+  const commitOnly = brief?.brief.partial_facts?.commit_only;
+  const story = storyOf(panel, brief, asking, gh);
+  const header = { number: panel.number, title: panel.title, line: panel.merged ? `merged · ${short(panel.head)}` : `${panel.branch ?? ""} · head ${short(panel.head)}`, merged: panel.merged, note: commitOnly ? commitOnlyLine(commitOnly, panel.number) : null };
   const whatsNew = panel.since_chapters.map((title, index) => ({ index, title, playing: !!playing?.since && playing.chapter === index }));
   // Reads count at the stored brief's head only: `pr_panel` keeps them for the latest stored brief, the one read here.
   const read = new Set(brief && panel.brief_head === brief.brief.head ? panel.chapters_read : []);
@@ -98,10 +133,10 @@ export function prPanelView({ panel, brief, rows, review, playing, nameOf, info,
   const unread = chapters.find((chapter) => !chapter.read);
   const next = !chapters.length ? null : unread ? { chapter: unread.index, label: "Continue reading" as const } : { chapter: 0, label: "Read again" as const };
   // The Ratify step as the brief player would show it alone, with its review's Still true? rows.
-  const offered = !!brief && briefRatify(brief.brief, [...rows, ...stillTrueRows(review, panel.number)], review, []) !== null;
+  const offered = !!brief && briefRatify(brief.brief, rows && [...rows, ...stillTrueRows(review, panel.number)], review, []) !== null;
   const ratify = { offered, playing: playing?.chapter === RATIFY_ALONE };
   const decisions = (brief?.brief.brief.decisions ?? []).map((decision) => {
-    const row = decision.id === null ? undefined : rows.find((each) => each.kind === "decision" && each.id === decision.id);
+    const row = decision.id === null ? undefined : rows?.find((each) => each.kind === "decision" && each.id === decision.id);
     return { text: decision.text, status: row ? statusWords[row.status] : null, flags: decision.flags, ratify: offered && !!row && row.status !== "ratified" };
   });
   const also = { groups: alsoRows(brief?.brief.brief.also_groups ?? []), lines: (brief?.brief.brief.also ?? []).map((line) => line.line) };
@@ -112,6 +147,7 @@ export function prPanelView({ panel, brief, rows, review, playing, nameOf, info,
   };
   return {
     header,
+    story,
     whatsNew,
     chapters,
     read: brief ? `${chapters.filter((chapter) => chapter.read).length} of ${chapters.length} read` : null,
@@ -122,6 +158,7 @@ export function prPanelView({ panel, brief, rows, review, playing, nameOf, info,
     decisions,
     also,
     files,
-    wait: waitOf(info, briefs, asking, brief !== null),
+    // A merged PR with an offer is told by its story; the brief's own waiting words are for open PRs.
+    wait: panel.merged && panel.past ? null : waitOf(info, briefs, asking, brief !== null),
   };
 }

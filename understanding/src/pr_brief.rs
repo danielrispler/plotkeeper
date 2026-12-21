@@ -111,7 +111,7 @@ Checks (at most one per brief; omit when none fits):
 - A change inside one part: {"kind": "pick", "q": "a concrete case to predict", "opts": [ "...", "..." ], "key": index, "yes": "...", "no": "...", "test": "the exact name of a test this PR added or changed that decides the answer"}. Only when such a test is in the diff.
 "#;
 
-/// Writes the brief of `source`'s PR at its head (a "Since you read" story when `source.since` is set, stored apart): builds the facts, asks the writer once, parses and checks the
+/// Writes the brief of `source`'s PR at its head (since and past stories stored apart): builds the facts, asks the writer once, parses and checks the
 /// reply, runs the claim check and the one retry (`pr_brief_check`), stores the brief and appends its one
 /// record line. `log` hears one line per problem that does not stop the write.
 pub fn write_pr_brief(
@@ -119,7 +119,19 @@ pub fn write_pr_brief(
     model: &str,
     source: &PrSource,
     store: &BriefStore,
+    log: impl FnMut(String),
+) -> Result<StoredBrief, String> {
+    write_pr_brief_staged(writer, model, source, store, log, |_| {})
+}
+
+/// As `write_pr_brief`, reporting each subsequent call as the writer moves on.
+pub fn write_pr_brief_staged(
+    writer: &(impl BriefWriter + ?Sized),
+    model: &str,
+    source: &PrSource,
+    store: &BriefStore,
     mut log: impl FnMut(String),
+    mut stage: impl FnMut(crate::pr_brief_check::Stage),
 ) -> Result<StoredBrief, String> {
     let facts = build_facts(source)?;
     let reply = timed_write_facts(
@@ -134,6 +146,11 @@ pub fn write_pr_brief(
     check_brief(&mut brief, &facts.context);
     let code_flags = brief.all_flags();
     let mut record = BriefRecord {
+        kind: Some(match source.story {
+            Story::Full => BriefKind::Full,
+            Story::Since(_) => BriefKind::Since,
+            Story::Past(_) => BriefKind::Past,
+        }),
         pr: source.meta.number,
         head: source.meta.head.clone(),
         at: millis(),
@@ -153,7 +170,7 @@ pub fn write_pr_brief(
         &mut brief,
         &mut record,
         &mut log,
-        &mut |_| {},
+        &mut stage,
     );
     let stored = StoredBrief {
         version: STORED_VERSION,
@@ -174,9 +191,10 @@ pub fn write_pr_brief(
         loosenings: source.loosenings.clone(),
         short: false,
     };
-    match &source.since {
-        Some(from) => store.put_since(from, &stored),
-        None => store.put(&stored),
+    match &source.story {
+        Story::Since(from) => store.put_since(from, &stored),
+        Story::Past(_) => store.put_past(&stored),
+        Story::Full => store.put(&stored),
     }
     .map_err(|e| format!("keep the brief of #{}: {e}", stored.pr))?;
     record.at = stored.written_at;
