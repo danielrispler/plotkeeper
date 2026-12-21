@@ -116,18 +116,23 @@ pub(super) fn gathered(project: &str, meta: PrMeta, trusted: bool) -> Result<PrS
     // the gather gives it no map diff (#753, "PR briefs while the map is not committed").
     let passed = crate::map::uncommitted_map(repo);
     let mut source = gather(repo, &base, &head, meta, passed.as_deref())?;
+    check_source(repo, &base, &mut source, trusted);
+    Ok(source)
+}
+
+fn check_source(repo: &Path, base: &str, source: &mut PrSource, trusted: bool) {
+    let head = &source.meta.head;
     // Read from the head when the brief is written, never live in Ratify (#499, #641).
-    let check = crate::ratify::head_check(repo, &base, &head, trusted);
+    let check = crate::ratify::head_check(repo, base, head, trusted);
     source.link_evidence = check.link_evidence;
     source.map_problems = check.map_problems;
     source.loosenings = check.loosenings;
     if source.loosenings.iter().any(|l| !l.owners.is_empty()) {
-        source.loosening_base_map = crate::ratify::map_at(repo, &base)
+        source.loosening_base_map = crate::ratify::map_at(repo, base)
             .text()
             .and_then(|text| serde_json::from_str(text).ok());
     }
-    source.map_counts = crate::map_diff::counts(repo, &base, &head);
-    Ok(source)
+    source.map_counts = crate::map_diff::counts(repo, base, head);
 }
 
 /// Whether a brief of `pr`'s head is stored and not stale.
@@ -316,8 +321,8 @@ pub fn pr_brief(
     Ok(Some(opened))
 }
 
-/// PR `number`'s latest stored brief as it is stored, stale or not, and never a "Since you read" story: the PR panel reads it while a
-/// newer head is rewritten (spec #957). It starts no write.
+/// Read the specified landing's story or the brief written while open, even if stale.
+/// The PR panel starts no write here and never gets a "Since you read" story.
 pub fn pr_brief_stored(
     app: &App,
     project: String,
@@ -338,8 +343,8 @@ pub fn pr_brief_stored(
     ))
 }
 
-/// A brief written while open follows its PR to the newest landing of that
-/// number. A still-open PR of the same number owns its brief itself.
+/// A landing's own story wins. Only the newest landing may inherit a brief
+/// written while open, and only if no still-open PR owns that number.
 pub(crate) fn stored_for(
     repo: &Path,
     store: &BriefStore,
@@ -347,6 +352,9 @@ pub(crate) fn stored_for(
     open: bool,
     landed: Option<&str>,
 ) -> Option<StoredBrief> {
+    if let Some(story) = landed.and_then(|commit| store.past(number, commit)) {
+        return Some(story);
+    }
     let brief = store.latest(number)?;
     if let Some(commit) = landed
         && (open || !crate::history::newest(repo, number, commit))
@@ -365,7 +373,10 @@ pub(super) fn stored_view(
     landed: Option<&str>,
 ) -> Option<BriefView> {
     let stored = stored_for(Path::new(project), store, number, open, landed)?;
-    Some(view_of(project, store, stored, open))
+    if landed == Some(stored.head.as_str()) {
+        return Some(super::story_view(None, stored));
+    }
+    Some(view_of(project, store, stored, open && landed.is_none()))
 }
 
 /// What the PR panel shows of PR `number` beyond its stored brief (spec #957), open or merged. It writes nothing and starts no writer.
@@ -411,7 +422,19 @@ pub(super) fn panel_of(
         None => (crate::history::landed(repo, number, &head)?.0, None),
     };
     let brief_head = stored_for(repo, store, number, ready, landed).map(|b| b.head);
-    let chapters_read = chapters_read(user, number, brief_head.as_deref());
+    let mut chapters_read = if brief_head.as_ref() == Some(&head) && open.is_none() {
+        vec![]
+    } else {
+        chapters_read(user, number, brief_head.as_deref())
+    };
+    if open.is_none()
+        && let Some(read) = user.and_then(|u| u.fog.past_reads.get(&head))
+        && let Some(brief) = &brief_head
+    {
+        chapters_read.extend(read.chapters_at(brief));
+        chapters_read.sort_unstable();
+        chapters_read.dedup();
+    }
     let since_chapters = open
         .and_then(|pr| store.since(number, &pr.head))
         .map(|(_, story)| chapter_titles(&story.brief))
@@ -497,8 +520,8 @@ pub fn brief_since_done(
     Ok(())
 }
 
-/// Chapter `chapter` of PR `number`'s brief was read to its end (the page saw its last step, focused, and the check was answered): the
-/// read is kept as "read at head", and the fog the PR's merged commits filed leaves every part whose chapters are all read.
+/// The page saw the last step while focused and the check was answered.
+/// A finish after merge marks the chapter for this landing alone.
 pub fn brief_chapter_done(
     app: &App,
     project: String,
@@ -517,26 +540,96 @@ pub fn brief_chapter_done(
         store.get(number, &head)
     }
     .ok_or("that brief is not stored")?;
-    let lit = lit_parts(&stored.brief);
-    let file = crate::map::state_file()?;
-    let at = studio_workbench::clock::now_ms() / 1000;
-    let done = crate::fog::mark_read(&file, &project, number, chapter, &head, lit, at)?;
-    clear_read(&file, &project, number, landed, &done)?;
+    finish_chapter(
+        &crate::map::state_file()?,
+        &project,
+        &stored,
+        chapter,
+        landed,
+    )?;
     app.events.emit("map-landed", serde_json::json!(project));
     Ok(())
 }
 
-pub(super) fn clear_read(
+pub(super) fn finish_chapter(
     file: &Path,
     project: &str,
-    number: u64,
+    stored: &StoredBrief,
+    chapter: usize,
     landed: Option<String>,
-    done: &std::collections::BTreeSet<String>,
 ) -> Result<(), String> {
+    let lit = lit_parts(&stored.brief);
+    let at = studio_workbench::clock::now_ms() / 1000;
     if let Some(commit) = landed {
-        crate::fog::clear_commits(file, project, &[commit].into(), done)?;
-    } else {
-        crate::fog::clear_pr(Path::new(project), file, project, number, done)?;
+        crate::map::update_user(file, project, |user| {
+            user.fog
+                .past_reads
+                .entry(commit)
+                .or_default()
+                .mark(chapter, &stored.head, lit, at);
+        })?;
+        return Ok(());
     }
+    let done = crate::fog::mark_read(file, project, stored.pr, chapter, &stored.head, lit, at)?;
+    crate::fog::clear_pr(Path::new(project), file, project, stored.pr, &done)?;
     Ok(())
+}
+
+impl super::PrBriefs {
+    /// Write on request. The trial has its own store and no state file, so it reads
+    /// the project's tier overrides without changing the user's read marks.
+    pub fn write_past(
+        &self,
+        project: &str,
+        commit: &str,
+        gh: Option<&str>,
+        store: &BriefStore,
+        state: Option<&Path>,
+    ) -> Result<StoredBrief, String> {
+        use studio_understanding::pr_brief::{gather_past, past_meta};
+        let repo = Path::new(project);
+        let _claim = self
+            .claim_past(project, commit)
+            .ok_or("this story is already being written")?;
+        let landing = crate::history::landing(repo, commit)?;
+        let base = crate::history::parent_of(repo, commit);
+        let today = crate::map::read_map(repo)
+            .source
+            .ok_or("this project has no map")?;
+        let meta = PrMeta {
+            number: landing.number,
+            head: commit.into(),
+            merged_at: landing.date,
+            title: landing.subject,
+            body: landing.body,
+            ..Default::default()
+        };
+        let (meta, reason) = past_meta(repo, gh, meta)?;
+        let mut source = gather_past(repo, &base, meta, today, reason)?;
+        // The landing may predate the current repository or have no verified author.
+        check_source(repo, &base, &mut source, false);
+        source.tier_overrides = match state {
+            Some(file) => crate::map::read_user(file, project),
+            None => user_of(project).unwrap_or_default(),
+        }
+        .tiers;
+        if let Some(old) = store.past(landing.number, commit) {
+            source.earlier_decisions = old.brief.decisions;
+        }
+        let with = Writing {
+            writer: self.writer.as_deref().map(|w| w as &dyn BriefWriter),
+            model: &self.model(),
+            store,
+            reading: None,
+        };
+        let story = super::write_brief(&with, &source, |line| {
+            log::warn!("past PR at {commit}: {line}");
+        })?;
+        if let Some(file) = state {
+            crate::map::update_user(file, project, |u| {
+                u.fog.past_reads.remove(commit);
+            })?;
+        }
+        Ok(story)
+    }
 }

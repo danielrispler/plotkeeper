@@ -26,8 +26,13 @@ enum Claim {
     Asked,
 }
 
-/// The PRs being written, by project and number, each with who its write is for.
-type Busy = HashMap<(String, u64), Claim>;
+#[derive(Clone, Hash, PartialEq, Eq)]
+enum Target {
+    Open(u64),
+    Past(String),
+}
+
+type Busy = HashMap<(String, Target), Claim>;
 
 /// The shell's PR briefs: the writer, the "PR briefs" model, and what is being written.
 pub struct PrBriefs {
@@ -154,7 +159,7 @@ impl PrBriefs {
         ready: &mut [Ready],
     ) {
         let busy = self.busy.lock().unwrap().clone();
-        let key = |pr: u64| (project.to_string(), pr);
+        let key = |pr: u64| (project.to_string(), Target::Open(pr));
         let seen = self.seen_of(project);
         let (quiet, failed) = {
             let seen = seen.lock().unwrap();
@@ -223,7 +228,15 @@ impl PrBriefs {
     /// Claims `pr` of `project` as being written ahead: `None` when it already is. The claim ends when the guard drops, a panic of the
     /// write included, so a dead write never leaves the PR busy.
     pub(super) fn claim(&self, project: &str, pr: u64) -> Option<BusyGuard> {
-        let key = (project.to_string(), pr);
+        self.claim_target(project, Target::Open(pr))
+    }
+
+    pub(super) fn claim_past(&self, project: &str, commit: &str) -> Option<BusyGuard> {
+        self.claim_target(project, Target::Past(commit.into()))
+    }
+
+    fn claim_target(&self, project: &str, target: Target) -> Option<BusyGuard> {
+        let key = (project.to_string(), target);
         match self.busy.lock().unwrap().entry(key.clone()) {
             Entry::Occupied(_) => return None,
             Entry::Vacant(free) => free.insert(Claim::Ahead),
@@ -234,7 +247,7 @@ impl PrBriefs {
     /// Claims `pr` of `project` as being written because Daniel opened it: as `claim`, and the tray says the write was asked for.
     /// When the PR is being written already, that write is marked asked, since Daniel has now asked for it, and the answer is `None`.
     pub(super) fn claim_asked(&self, project: &str, pr: u64) -> Option<BusyGuard> {
-        let key = (project.to_string(), pr);
+        let key = (project.to_string(), Target::Open(pr));
         match self.busy.lock().unwrap().entry(key.clone()) {
             Entry::Occupied(mut held) => {
                 held.insert(Claim::Asked);
@@ -245,7 +258,7 @@ impl PrBriefs {
         Some(self.guard(key))
     }
 
-    fn guard(&self, key: (String, u64)) -> BusyGuard {
+    fn guard(&self, key: (String, Target)) -> BusyGuard {
         BusyGuard {
             busy: self.busy.clone(),
             key: Some(key),
@@ -309,7 +322,7 @@ pub(super) fn end_lookup(claim: BusyGuard, did: Did, open: impl FnOnce(), landed
 pub(super) struct BusyGuard {
     busy: Arc<Mutex<Busy>>,
     /// `None` once released.
-    key: Option<(String, u64)>,
+    key: Option<(String, Target)>,
 }
 
 impl BusyGuard {

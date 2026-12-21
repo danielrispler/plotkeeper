@@ -1969,8 +1969,8 @@ fn advance_main(repo: &Path) {
     git(repo, &["merge", "--ff-only", "later"]);
 }
 
-fn check_chapter(file: &Path, project: &str, cases: &[Landing]) {
-    // Both commits fog the same part. Reading the newer brief clears just its entry.
+fn check_chapter(file: &Path, project: &str, cases: &[Landing], store: &BriefStore) {
+    // Both commits fog the same part. Reading after merge leaves both entries.
     crate::map::update_user(file, project, |user| {
         user.fog.parts.insert(
             "beta".into(),
@@ -1987,17 +1987,34 @@ fn check_chapter(file: &Path, project: &str, cases: &[Landing]) {
         );
     })
     .unwrap();
-    let done =
-        crate::fog::mark_read(file, project, 7, 0, "head", vec![vec!["beta".into()]], 1).unwrap();
-    clear_read(file, project, 7, Some(cases[1].commit.clone()), &done).unwrap();
-    let fog = crate::map::read_user(file, project).fog;
+    let mut brief = store.latest(7).unwrap();
+    brief.brief =
+        studio_understanding::pr_brief::parse_reply(&Fake::new().write("opus", "").unwrap().text)
+            .unwrap();
+    brief.brief.chapters.push(brief.brief.chapters[0].clone());
+    store.put(&brief).unwrap();
+    let before = crate::map::update_user(file, project, |u| {
+        u.fog.reads = read_at(1, &brief.head).fog.reads;
+    })
+    .unwrap();
+    let commit = &cases[1].commit;
+    finish_chapter(file, project, &brief, 1, Some(commit.clone())).unwrap();
+    let user = crate::map::read_user(file, project);
+    let panel = panel_of(
+        Path::new(project),
+        store,
+        Some(&user),
+        None,
+        7,
+        Some(commit),
+    )
+    .unwrap();
+    assert_eq!(panel.chapters_read, [0, 1]);
     assert_eq!(
-        fog.parts["beta"]
-            .iter()
-            .map(|e| &e.commit)
-            .collect::<Vec<_>>(),
-        [&cases[0].commit]
+        user.fog.reads, before.fog.reads,
+        "a late finish must not change the number's reads"
     );
+    assert_eq!(user.fog.parts["beta"].len(), 2);
 }
 
 /// Two repositories' #7s in one first-parent history, in either order.
@@ -2026,7 +2043,12 @@ fn the_landed_commit_distinguishes_two_prs_with_one_number() {
         assert_eq!(latest.head, cases[1].commit);
         assert_eq!(latest.title, "beta");
         advance_main(repo);
-        check_chapter(&data.path().join("map-state.json"), &project, &cases);
+        check_chapter(
+            &data.path().join("map-state.json"),
+            &project,
+            &cases,
+            &store,
+        );
         for Landing {
             part,
             path,
@@ -2082,7 +2104,7 @@ fn the_landed_commit_distinguishes_two_prs_with_one_number() {
                 7,
                 None,
                 Some(&commit),
-                store.latest(7),
+                Some(&store),
             )
             .unwrap();
             assert_eq!(
@@ -2595,4 +2617,493 @@ fn a_short_brief_read_in_full_is_carried_over_a_quiet_push_and_counts_the_new_he
 /// The map in `repo`'s working tree.
 fn store_map(repo: &Path) -> String {
     std::fs::read_to_string(repo.join("system-map.json")).unwrap()
+}
+
+#[derive(Default)]
+struct StoryWriter(Mutex<Vec<String>>);
+
+impl BriefWriter for StoryWriter {
+    fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, String> {
+        self.0.lock().unwrap().push(prompt.to_string());
+        let mut reply = Fake::new().write(model, prompt)?;
+        let mut story: serde_json::Value = serde_json::from_str(&reply.text).unwrap();
+        story["decisions"] = serde_json::json!([{"text":"Keep the order"}]);
+        reply.text = story.to_string();
+        Ok(reply)
+    }
+}
+
+#[test]
+fn a_past_story_uses_todays_parts_and_the_landings_own_diff() {
+    use studio_test_support::{git, repo};
+    let (dir, project) = repo();
+    let repo = dir.path();
+    let data = tempfile::tempdir().unwrap();
+    let file = data.path().join("map-state.json");
+    let store = BriefStore::open(data.path()).unwrap();
+    let pair = land_pair(repo, &store, true);
+    git(repo, &["branch", "-d", "topic"]);
+    let full = store.latest(7);
+    let mut today: serde_json::Value = serde_json::from_str(MAP).unwrap();
+    today["parts"][0]["paths"] = serde_json::json!(["alpha/", "beta/"]);
+    today["parts"][0]["tier"] = "black-box".into();
+    put(repo, "system-map.json", &today.to_string());
+    git(repo, &["commit", "-qam", "Today"]);
+    advance_main(repo);
+    crate::map::update_user(&file, &project, |user| {
+        user.tiers.insert("alpha".into(), "core".into());
+    })
+    .unwrap();
+    let writer = std::sync::Arc::new(StoryWriter::default());
+    let briefs = PrBriefs::new(Some(writer.clone()));
+    for case in &pair {
+        writer.0.lock().unwrap().clear();
+        let result = briefs.write_past(&project, &case.commit, None, &store, Some(&file));
+        assert!(result.is_ok(), "{result:?}");
+        let story = result.unwrap();
+        assert_eq!(story.head, case.commit);
+        assert_eq!(story.shape.required, ["alpha"]);
+        let calls = writer.0.lock().unwrap().clone();
+        let facts = &calls[0];
+        assert!(facts.contains("today's map"));
+        assert!(facts.contains(&git(repo, &["show", "-s", "--format=%cI", &case.commit])));
+        assert!(facts.contains(&format!("New {}", case.part)));
+        assert_eq!(
+            serde_json::to_value(store.records().last().unwrap()).unwrap()["kind"],
+            "past"
+        );
+        assert_eq!(store.latest(7), full);
+        assert_eq!(
+            stored_for(repo, &store, 7, true, Some(&case.commit)),
+            Some(story)
+        );
+        let panel = panel_of(repo, &store, None, None, 7, Some(&case.commit)).unwrap();
+        assert_eq!(panel.brief_head.as_ref(), Some(&case.commit));
+        let code = crate::map::pr_diff(crate::map::PrDiffArgs {
+            landed: Some(case.commit.clone()),
+            project: project.clone(),
+            number: 7,
+            head: case.commit.clone(),
+            title: case.part.into(),
+            parts: Some(vec!["alpha".into()]),
+            paths: None,
+            base: None,
+        })
+        .unwrap();
+        assert_eq!(
+            code.files.iter().map(|f| &f.path).collect::<Vec<_>>(),
+            [&case.path]
+        );
+    }
+    for case in &pair {
+        assert_eq!(
+            stored_view(&project, &store, 7, false, Some(&case.commit))
+                .unwrap()
+                .brief
+                .head,
+            case.commit
+        );
+    }
+}
+
+fn gh_cases(
+    commit: &str,
+) -> Vec<(
+    &'static str,
+    studio_test_support::fake::Behaviour,
+    studio_test_support::fake::Behaviour,
+    &'static str,
+)> {
+    use studio_test_support::fake::Behaviour;
+    let ok = |text: &str| Behaviour {
+        stdout: text.into(),
+        ..Default::default()
+    };
+    let fail = |text: &str| Behaviour {
+        stderr: text.into(),
+        code: 1,
+        ..Default::default()
+    };
+    let signed_in = || ok(r#"{"hosts":{"github.com":[{"state":"success"}]}}"#);
+    let linked = |sha: &str, issues: &[u64]| {
+        let closing: Vec<_> = issues
+            .iter()
+            .map(|n| serde_json::json!({"number":n}))
+            .collect();
+        ok(&serde_json::json!({
+            "title":"Remote title", "body":"Remote body", "mergeCommit":{"oid":sha},
+            "closingIssuesReferences":closing, "statusCheckRollup":[]
+        })
+        .to_string())
+    };
+    let reply = |sha: &str| linked(sha, &[3]);
+    vec![
+        ("missing", signed_in(), reply(commit), "no_gh"),
+        (
+            "signed out",
+            ok(r#"{"hosts":{"elsewhere":[{"state":"success"}]}}"#),
+            reply(commit),
+            "no_account",
+        ),
+        // gh reports only the first unsupported flag in the auth status arguments.
+        (
+            "old",
+            fail("unknown flag: --no-refresh"),
+            reply(commit),
+            "remote",
+        ),
+        (
+            "no JSON support",
+            fail("unknown flag: --json"),
+            reply(commit),
+            "remote",
+        ),
+        (
+            "no PR",
+            signed_in(),
+            fail(
+                "GraphQL: Could not resolve to a PullRequest with the number of 7. (repository.pullRequest)",
+            ),
+            "no_pr",
+        ),
+        (
+            "reused",
+            signed_in(),
+            reply(&"b".repeat(40)),
+            "different_pr",
+        ),
+        ("matched", signed_in(), reply(commit), "remote"),
+        (
+            "missing second issue",
+            signed_in(),
+            linked(commit, &[2, 999_999]),
+            "remote without bug label",
+        ),
+        (
+            "missing issue",
+            signed_in(),
+            linked(commit, &[999_999]),
+            "remote without issue",
+        ),
+        ("issue offline", signed_in(), linked(commit, &[4]), "error"),
+        ("labels offline", signed_in(), linked(commit, &[5]), "error"),
+        (
+            "offline",
+            ok(r#"{"hosts":{"github.com":[{"state":"error"}]}}"#),
+            reply(commit),
+            "error",
+        ),
+        (
+            "network",
+            signed_in(),
+            fail("error connecting to api.github.com"),
+            "error",
+        ),
+        ("broken auth", fail("auth failed"), reply(commit), "error"),
+        ("broken lookup", signed_in(), ok("{}"), "error"),
+        ("bad oid", signed_in(), reply(""), "error"),
+    ]
+}
+
+fn past_gh(
+    dir: &Path,
+    auth: studio_test_support::fake::Behaviour,
+    lookup: &studio_test_support::fake::Behaviour,
+) -> std::path::PathBuf {
+    use studio_test_support::fake::{Behaviour, fake_by_args};
+    let issue = Behaviour {
+        stdout: r#"{"title":"Linked issue","body":"Fix the order"}"#.into(),
+        ..Default::default()
+    };
+    let bug = Behaviour {
+        stdout: r#"{"labels":[{"name":"bug"}]}"#.into(),
+        ..Default::default()
+    };
+    let missing = Behaviour {
+        stderr: "GraphQL: Could not resolve to an issue or pull request with the number of 999999. (repository.issue)\n".into(),
+        code: 1,
+        ..Default::default()
+    };
+    let offline = Behaviour {
+        stderr: "error connecting to api.github.com".into(),
+        code: 1,
+        ..Default::default()
+    };
+    let text = "title,body,createdAt";
+    fake_by_args(
+        dir,
+        "gh",
+        lookup,
+        &[
+            (&["auth", "status", "--no-refresh", "--json", "hosts"], auth),
+            (&["issue", "view", "2", "--json", text], issue.clone()),
+            (
+                &["issue", "view", "2", "--json", "labels"],
+                Behaviour {
+                    stdout: r#"{"labels":[]}"#.into(),
+                    ..Default::default()
+                },
+            ),
+            (&["issue", "view", "3", "--json", text], issue.clone()),
+            (&["issue", "view", "3", "--json", "labels"], bug),
+            (
+                &["issue", "view", "999999", "--json", text],
+                missing.clone(),
+            ),
+            (&["issue", "view", "999999", "--json", "labels"], missing),
+            (&["issue", "view", "4", "--json", text], offline.clone()),
+            (&["issue", "view", "5", "--json", text], issue),
+            (&["issue", "view", "5", "--json", "labels"], offline),
+        ],
+    )
+}
+
+#[test]
+fn a_past_story_only_uses_gh_text_for_the_same_landing() {
+    use studio_test_support::{git, repo};
+    let (dir, project) = repo();
+    let repo = dir.path();
+    git(
+        repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "git@github.com:owner/project.git",
+        ],
+    );
+    put(repo, "alpha/a.rs", "first");
+    git(repo, &["add", "-A"]);
+    git(
+        repo,
+        &["commit", "-qm", "Local title (#7)", "-m", "Local body"],
+    );
+    let commit = git(repo, &["rev-parse", "HEAD"]);
+    put(repo, "system-map.json", MAP);
+    git(repo, &["add", "-A"]);
+    git(repo, &["commit", "-qm", "Map"]);
+    for (name, auth, lookup, want) in gh_cases(&commit) {
+        let data = tempfile::tempdir().unwrap();
+        let gh = if name == "missing" {
+            data.path().join("missing")
+        } else {
+            past_gh(data.path(), auth, &lookup)
+        };
+        let store = BriefStore::open(data.path()).unwrap();
+        let writer = std::sync::Arc::new(StoryWriter::default());
+        let briefs = PrBriefs::new(Some(writer.clone()));
+        let result = briefs.write_past(&project, &commit, gh.to_str(), &store, None);
+        let calls = writer.0.lock().unwrap().clone();
+        let got = match result {
+            Err(_)
+                if calls.is_empty()
+                    && store.records().is_empty()
+                    && stored_for(repo, &store, 7, false, Some(&commit)).is_none() =>
+            {
+                "error".to_string()
+            }
+            Err(e) => panic!("{name}: {e}"),
+            Ok(b) => {
+                assert_eq!(b.shape.required, ["alpha"]);
+                let facts = &calls[0];
+                if let Some(reason) = b.partial_facts.commit_only {
+                    assert!(
+                        facts.contains("Local title (#7)")
+                            && facts.contains("Local body")
+                            && !facts.contains("Remote body")
+                    );
+                    serde_json::to_value(reason)
+                        .unwrap()
+                        .as_str()
+                        .unwrap()
+                        .into()
+                } else {
+                    assert!(facts.contains("Remote title") && facts.contains("Remote body"));
+                    let story = stored_for(repo, &store, 7, false, Some(&commit)).unwrap();
+                    if facts.contains("=== SPEC ===\nnone") {
+                        assert!(story.guard.is_none());
+                        "remote without issue".into()
+                    } else {
+                        assert!(facts.contains("Linked issue"));
+                        if let Some(guard) = story.guard {
+                            assert_eq!(guard.parts, ["alpha"]);
+                            "remote".into()
+                        } else {
+                            "remote without bug label".into()
+                        }
+                    }
+                }
+            }
+        };
+        assert_eq!(got, want, "{name}");
+    }
+}
+
+#[test]
+fn a_past_story_claim_blocks_only_the_same_landing() {
+    use std::sync::{Arc, mpsc::channel};
+    use std::time::Duration;
+    let (dir, project) = studio_test_support::repo();
+    let data = tempfile::tempdir().unwrap();
+    let store = BriefStore::open(data.path()).unwrap();
+    let pair = land_pair(dir.path(), &store, false);
+    let (started, writing) = channel();
+    let (release, wait) = channel();
+    let briefs = PrBriefs::new(Some(Arc::new(Blocking {
+        started: Mutex::new(started),
+        release: Mutex::new(wait),
+    })));
+    let write = |i: usize| briefs.write_past(&project, &pair[i].commit, None, &store, None);
+    let (send, done) = channel();
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| write(0));
+        let started = writing.recv_timeout(Duration::from_secs(10));
+        let other = scope.spawn(|| write(1));
+        let again = writing.recv_timeout(Duration::from_secs(10));
+        scope.spawn(|| send.send(write(0)).unwrap());
+        let duplicate = done.recv_timeout(Duration::from_secs(2));
+        drop(release);
+        started.unwrap();
+        again.unwrap();
+        assert!(
+            duplicate.is_ok_and(|result| result.is_err()),
+            "duplicate ask started another write"
+        );
+        first.join().unwrap().unwrap();
+        other.join().unwrap().unwrap();
+    });
+    assert_eq!(store.records().len(), 2);
+}
+
+// @law: old-stored-files-load
+#[test]
+fn frozen_map_state_keeps_both_kinds_of_chapter_reads() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../understanding/tests/fixtures/stored/map-state-v1/map-state.json");
+    let user = crate::map::read_user(&path, "/example");
+    let commit = "cafe4880".repeat(5);
+    assert_eq!(user.fog.past_reads[&commit].chapters[&0].at, 1795200000);
+    assert_eq!(crate::fog::chapters_read_at(&user, 488, "open"), [0]);
+}
+
+#[test]
+fn a_past_story_read_survives_restart_without_moving_mist_or_bands() {
+    let (dir, project) = studio_test_support::repo();
+    let data = tempfile::tempdir().unwrap();
+    let file = data.path().join("map-state.json");
+    let store = BriefStore::open(data.path()).unwrap();
+    let pair = land_pair(dir.path(), &store, true);
+    let briefs = PrBriefs::new(Some(std::sync::Arc::new(StoryWriter::default())));
+    let write = |i: usize| {
+        briefs
+            .write_past(&project, &pair[i].commit, None, &store, Some(&file))
+            .unwrap()
+    };
+    let first = write(0);
+    let second = write(1);
+    let before = crate::map::update_user(&file, &project, |u| {
+        u.staleness.since = Some(1);
+        u.fog.reads = read_at(1, "open").fog.reads;
+        u.fog.files.insert(
+            first.head.clone(),
+            crate::fog::FileEntry {
+                pr: Some(7),
+                paths: [("alpha/work.rs".into(), 1)].into(),
+            },
+        );
+    })
+    .unwrap();
+    let bands = |u: &crate::map::UserState| {
+        crate::staleness::bands(u, MAP, &Default::default(), 10_000_000)
+    };
+    assert_eq!(bands(&before)["alpha"], 3);
+    let marks = |commit: &str| {
+        let store = BriefStore::open(data.path()).unwrap();
+        let user = crate::map::read_user(&file, &project);
+        panel_of(dir.path(), &store, Some(&user), None, 7, Some(commit))
+            .unwrap()
+            .chapters_read
+    };
+    finish_chapter(&file, &project, &first, 0, Some(first.head.clone())).unwrap();
+    let after = crate::map::read_user(&file, &project);
+    assert_eq!(after.fog.reads, before.fog.reads);
+    assert_eq!(after.fog.files, before.fog.files);
+    assert_eq!(bands(&after), bands(&before));
+    assert_eq!(marks(&first.head), [0]);
+    assert!(marks(&second.head).is_empty());
+    write(0);
+    assert!(marks(&first.head).is_empty());
+}
+
+#[test]
+fn a_past_story_supplies_landed_decisions_but_no_number_based_offer() {
+    use crate::part_catch_ups::{Offer, offer};
+    use crate::ratify::{self, ChangesCache, Project};
+    let (dir, project) = studio_test_support::repo();
+    let setup = tempfile::tempdir().unwrap();
+    let pair = land_pair(dir.path(), &BriefStore::open(setup.path()).unwrap(), false);
+    let data = tempfile::tempdir().unwrap();
+    let store = BriefStore::open(data.path()).unwrap();
+    let briefs = PrBriefs::new(Some(std::sync::Arc::new(StoryWriter::default())));
+    for case in &pair {
+        briefs
+            .write_past(&project, &case.commit, None, &store, None)
+            .unwrap();
+    }
+    assert!(store.latest(7).is_none());
+    let mut tray = [ready(7)];
+    briefs.annotate_with(&project, &store, None, &mut tray);
+    assert!(tray[0].brief.is_none());
+    let strip = crate::history::part_history(dir.path(), "beta", &Default::default(), |n| {
+        store.latest(n).is_some()
+    });
+    assert!(strip.iter().any(|entry| entry.commit == pair[1].commit));
+    assert!(strip.iter().all(|entry| entry.brief.is_none()));
+    let fog = crate::fog::UnreadCommit {
+        commit: pair[0].commit.clone(),
+        pr: Some(7),
+        strength: crate::fog::Strength::Thin,
+        lines: 1,
+        why: vec![],
+        paths: vec![],
+    };
+    assert!(matches!(
+        offer(dir.path(), &[fog], "alpha", &|pr| Some(lit_parts(
+            &store.latest(pr)?.brief
+        ))),
+        Offer::CatchUp { .. }
+    ));
+    let commit = &pair[0].commit;
+    let rows = ratify::pr_rows(
+        &ChangesCache::default(),
+        dir.path(),
+        Project::default(),
+        7,
+        None,
+        Some(commit),
+        Some(&store),
+    )
+    .unwrap();
+    assert!(rows.iter().any(|row| row.text == "Keep the order"));
+}
+
+// @law: old-stored-files-load
+// Uses only the readers and fields available at the merge base so this test can run there too.
+#[test]
+fn past_story_samples_keep_the_fields_older_builds_read() {
+    use studio_understanding::pr_brief::{BriefRecord, StoredBrief};
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../understanding/tests/fixtures/stored");
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    let story: StoredBrief =
+        serde_json::from_str(&read("pr-brief-v13/stored-brief-past.json")).unwrap();
+    let record: BriefRecord =
+        serde_json::from_str(&read("pr-brief-v13/pr-brief-records.jsonl")).unwrap();
+    let user = crate::map::read_user(&dir.join("map-state-v1/map-state.json"), "/example");
+    assert_eq!(story.pr, 488);
+    assert_eq!(story.brief.chapters.len(), 1);
+    assert_eq!(story.brief.chapters[0].parts, ["alpha"]);
+    assert_eq!(record.head, story.head);
+    assert_eq!(record.calls.len(), 2);
+    assert_eq!(crate::fog::chapters_read_at(&user, 488, "open"), [0]);
 }

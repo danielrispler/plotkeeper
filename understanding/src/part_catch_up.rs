@@ -1396,7 +1396,7 @@ fn split_subject(subject: &str) -> (Option<u64>, String) {
 
 /// What `git` gives for the catch-up of `part` over `fog` (its fog entries' commits, oldest first) in `repo`: the map at the
 /// newest and before the oldest, the whole diff between them, the tagged tests, and each entry's text and files. `passed_map` is
-/// the map the server measures, which places the catch-up in a repository that never committed one (a Personal map, #1373).
+/// the map the server measures, which places the catch-up when its newest entry has no map.
 pub fn gather_catch_up(
     repo: &Path,
     part: &str,
@@ -1419,7 +1419,11 @@ pub fn gather_catch_up(
         "",
     )
     .ok()
-    .or_else(|| passed_map.filter(|m| *m == pr.map_text).map(String::from))
+    .or_else(|| {
+        passed_map
+            .filter(|_| pr.map_note.is_some())
+            .map(String::from)
+    })
     .unwrap_or_default();
     // One read for every entry: a long fog list took over a second with two reads each. A merge commit is read against its first
     // parent, as the fog walks it.
