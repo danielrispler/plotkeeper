@@ -6,6 +6,12 @@ import type { Camera, CameraMode } from "./types.js";
 // ---- The map's camera (spec #380, ticket #383): pan and zoom applied to the world, in place of a scrolling box. A point `p` of the world
 // lands at `p * scale + (x, y)` in the map area, as with `briefCamera`.
 
+// A manual view (including one saved before modes) is stored relative to the top of the Map view.
+// Add the head height on save and subtract it on restore. Fit and following always reframe on open.
+export function offsetManualView(camera: Camera, dy: number): Camera {
+  return camera.mode === "fitted" || camera.mode === "following" ? camera : { ...camera, y: camera.y + dy };
+}
+
 const zoomLimits = { min: 0.4, max: 2 };
 /** Zooms `camera` by `factor` around the area's point (px, py), which keeps the world point under it; the scale is held to `zoomLimits`. */
 export function zoomAt(camera: Camera, factor: number, px: number, py: number): Camera {

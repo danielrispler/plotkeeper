@@ -429,3 +429,26 @@ test("the palette shows Ctrl on Linux and the macOS glyphs on macOS", () => {
   assert.equal(titled(linux, "Map", "studio::ShowMap", "linux"), "Map (Ctrl+Shift+L)");
   assert.deepEqual(paletteEntries(defaultsFor("mac").keymap, ["studio::Palette"], "mac")[0].keys, ["⇧⌘P"]);
 });
+
+test("Pre-flight follows the map even in an open, filtered palette", async () => {
+  const { El, fakeDocument } = await import("./dom.mjs");
+  const { showPalette } = await import("../../dist/palette.js");
+  const palette = new El("div");
+  globalThis.document = fakeDocument({
+    getElementById: () => palette,
+    createElement: tag => Object.assign(new El(tag), { value: "" }),
+  });
+  const { keymap } = reload(initial, { settings: null, keymap: '[{ "bindings": { "cmd-l": "studio::PreFlight" } }]' });
+  const entries = paletteEntries(keymap, ["studio::FitMap", "studio::PreFlight"]);
+  const setMap = showPalette(entries, () => {}, false);
+  const titles = () => palette.querySelectorAll(".name").map(node => node.textContent);
+  assert.deepEqual(titles(), ["Fit map"]);
+  const field = palette.querySelector("input");
+  field.value = "flight";
+  field.listeners.input();
+  for (const hasMap of [true, false]) {
+    setMap(hasMap);
+    assert.deepEqual(titles(), hasMap ? ["Pre flight"] : []);
+    assert.equal(field.hasAttribute("aria-activedescendant"), hasMap);
+  }
+});
