@@ -2,7 +2,7 @@
 
 import type { LogEntry, Session } from "../../ui/types.ts";
 import { base, type Fixture } from "./base.ts";
-import { list, session, subagent, withSaved } from "./fixtures-shared.ts";
+import { list, mapState, session, subagent, withSaved } from "./fixtures-shared.ts";
 
 /** A subagent's log pane: the subagent's line selected, its log from the stubbed `subagent_log`. */
 export const logFixture = (status: string): Fixture => {
@@ -887,6 +887,7 @@ export const projectChevron = () =>
  */
 export const hints = (): Fixture => ({
   ...list(),
+  map_state: mapState(),
   snapScript: `
       const wait = (ms) => new Promise((done) => setTimeout(done, ms));
       const open = (hint) => hint.matches(":popover-open");
@@ -1002,6 +1003,7 @@ export const hints = (): Fixture => ({
  */
 export const listHints = (): Fixture => ({
   ...list(),
+  map_state: mapState(),
   snapScript: `
       const wait = (ms) => new Promise((done) => setTimeout(done, ms));
       const hintOf = (node) => document.getElementById(node.getAttribute("interestfor"));
