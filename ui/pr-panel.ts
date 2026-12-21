@@ -19,7 +19,7 @@ import { explained, explanationsOn, explainToggle, onExplanations, PR_PANEL, pre
 import { currentMap, nameIn, onDraw, reloadMap, shownProject } from "./map.js";
 import { openBriefOf, playStoredBrief, waitingCard } from "./map-brief.js";
 import { latestRequest, prTarget, RATIFY_ALONE, unconfirmedReasons } from "./map-brief-model.js";
-import { player, playingBrief } from "./map-brief-player.js";
+import { player, playingBrief, readingRatify } from "./map-brief-player.js";
 import { openDrawer } from "./map-drawer.js";
 import { commitDrawer } from "./map-model.js";
 import { panelShown, showPanel } from "./panel.js";
@@ -27,7 +27,7 @@ import { briefInfoOf, type PrPanelView, type PrPlaying, prPanelView, writesOnOpe
 import type { BriefInfo, BriefView, MapReview, PrDiffArgs, PrPanel, RatifyRow } from "./types.js";
 import { briefsWritten } from "./writers.js";
 
-type Got = { panel: PrPanel; brief: BriefView | null; rows: RatifyRow[]; review: MapReview | null };
+type Got = { panel: PrPanel; brief: BriefView | null; rows: RatifyRow[] | null; review: MapReview | null };
 // The panel shown: its box (made anew by each draw of the left panel), the PR, what was read of it, why a read failed, the line an editor
 // link said, and its `?`, kept across draws so a press keeps the focus. `asking`: the write it asked for, from the ask until the map's
 // state read after its answer, which shows that write or how it ended. `played`: the brief played this PR at the map's last draw.
@@ -93,9 +93,9 @@ async function read() {
         failure("pr_brief_stored")(e);
         return null;
       }),
-      invoke("pr_ratify", target).catch((e: unknown): RatifyRow[] => {
+      invoke("pr_ratify", target).catch((e: unknown) => {
         failure("pr_ratify")(e);
-        return [];
+        return undefined;
       }),
       landed ? null : invoke("pr_map_review", { project, number }).catch((e: unknown): MapReview | null => {
         failure("pr_map_review")(e);
@@ -103,7 +103,8 @@ async function read() {
       }),
     ]);
     if (!wanted() || shown !== at) return;
-    at.got = { panel, brief: brief && panel.merged ? { ...brief, landed: panel.head } : brief, rows, review };
+    const offer = rows === undefined ? (panel.merged && brief?.brief.head === panel.head ? null : []) : rows;
+    at.got = { panel, brief: brief && panel.merged ? { ...brief, landed: panel.head } : brief, rows: offer, review };
     at.problem = null;
   } catch (e) {
     if (!wanted() || shown !== at) return;
@@ -133,7 +134,8 @@ function draw() {
     return patch(at.box, nodes);
   }
   const got = at.got;
-  const sections = prPanelView({ ...got, playing: playingOf(at), nameOf, info: infoOf(at), briefs: briefsWritten(), asking: at.asking });
+  const reading = readingRatify(at.project, got.brief);
+  const sections = prPanelView({ ...got, rows: reading === undefined ? got.rows : reading, playing: playingOf(at), nameOf, info: infoOf(at), briefs: briefsWritten(), asking: at.asking });
   head.append(...headerNodes(sections));
   // Ratify alone plays the stored brief as it is, whatever its head: it writes nothing. A press reads the brief at press time, as every
   // listener here does: `patch` keeps a keyed button and its listener from the draw that made it, and a brief may have landed since.

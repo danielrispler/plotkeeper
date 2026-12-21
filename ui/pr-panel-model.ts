@@ -20,7 +20,7 @@ export type PrPlaying = { chapter: number; since: boolean } | null;
  * does not show yet.
  */
 export type PrPanelInput = {
-  panel: PrPanel; brief: BriefView | null; rows: RatifyRow[]; review: MapReview | null; playing: PrPlaying; nameOf: (id: string) => string; info: BriefInfo | null; briefs: boolean; asking: boolean;
+  panel: PrPanel; brief: BriefView | null; rows: RatifyRow[] | null; review: MapReview | null; playing: PrPlaying; nameOf: (id: string) => string; info: BriefInfo | null; briefs: boolean; asking: boolean;
 };
 /**
  * Why there is no current brief to read: `writing` shows the waiting card, its words the stage; `failed` offers Try again; `behind` marks a
@@ -98,10 +98,10 @@ export function prPanelView({ panel, brief, rows, review, playing, nameOf, info,
   const unread = chapters.find((chapter) => !chapter.read);
   const next = !chapters.length ? null : unread ? { chapter: unread.index, label: "Continue reading" as const } : { chapter: 0, label: "Read again" as const };
   // The Ratify step as the brief player would show it alone, with its review's Still true? rows.
-  const offered = !!brief && briefRatify(brief.brief, [...rows, ...stillTrueRows(review, panel.number)], review, []) !== null;
+  const offered = !!brief && briefRatify(brief.brief, rows && [...rows, ...stillTrueRows(review, panel.number)], review, []) !== null;
   const ratify = { offered, playing: playing?.chapter === RATIFY_ALONE };
   const decisions = (brief?.brief.brief.decisions ?? []).map((decision) => {
-    const row = decision.id === null ? undefined : rows.find((each) => each.kind === "decision" && each.id === decision.id);
+    const row = decision.id === null ? undefined : rows?.find((each) => each.kind === "decision" && each.id === decision.id);
     return { text: decision.text, status: row ? statusWords[row.status] : null, flags: decision.flags, ratify: offered && !!row && row.status !== "ratified" };
   });
   const also = { groups: alsoRows(brief?.brief.brief.also_groups ?? []), lines: (brief?.brief.brief.also ?? []).map((line) => line.line) };

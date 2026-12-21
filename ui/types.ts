@@ -1297,7 +1297,8 @@ export interface Commands {
   brief_chapter_done: { args: PrTarget & { chapter: number; head: string }; reply: void };
   brief_since_done: { args: InPr & { head: string }; reply: void };
   briefs_waiting: { args: { project: string }; reply: WaitingBriefs | null };
-  pr_ratify: { args: PrTarget; reply: RatifyRow[] };
+  // null withholds Ratify altogether for a past story. An empty list still allows Guard and head lines.
+  pr_ratify: { args: PrTarget; reply: RatifyRow[] | null };
   pr_map_review: { args: InPr; reply: MapReview | null };
   map_review_start: { args: InPr; reply: MapReview | null };
   pr_map_diff: { args: PrTarget; reply: MapDiff | null };

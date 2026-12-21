@@ -1970,7 +1970,7 @@ fn advance_main(repo: &Path) {
 }
 
 fn check_chapter(file: &Path, project: &str, cases: &[Landing], store: &BriefStore) {
-    // Both commits fog the same part. Reading after merge leaves both entries.
+    // Both commits fog beta. Only the newer one belongs to this brief.
     crate::map::update_user(file, project, |user| {
         user.fog.parts.insert(
             "beta".into(),
@@ -1992,9 +1992,16 @@ fn check_chapter(file: &Path, project: &str, cases: &[Landing], store: &BriefSto
         studio_understanding::pr_brief::parse_reply(&Fake::new().write("opus", "").unwrap().text)
             .unwrap();
     brief.brief.chapters.push(brief.brief.chapters[0].clone());
+    brief.brief.chapters[0].steps[0].on.push("beta".into());
+    brief.brief.chapters[1].steps[0].on = names(&["beta"]);
     store.put(&brief).unwrap();
     let before = crate::map::update_user(file, project, |u| {
-        u.fog.reads = read_at(1, &brief.head).fog.reads;
+        u.staleness.since = Some(1);
+        u.fog
+            .reads
+            .entry(7)
+            .or_default()
+            .mark(0, &brief.head, lit_parts(&brief.brief), 1);
     })
     .unwrap();
     let commit = &cases[1].commit;
@@ -2014,7 +2021,24 @@ fn check_chapter(file: &Path, project: &str, cases: &[Landing], store: &BriefSto
         user.fog.reads, before.fog.reads,
         "a late finish must not change the number's reads"
     );
-    assert_eq!(user.fog.parts["beta"].len(), 2);
+    assert_eq!(user.fog.parts["beta"].len(), 1);
+    assert_eq!(user.fog.parts["beta"][0].commit, cases[0].commit);
+    // Rereading chapter 0 once both parts are clear preserves the original learning time,
+    // even for an old state with no separate staleness touch.
+    finish_chapter(file, project, &brief, 0, Some(commit.clone())).unwrap();
+    let reread = crate::map::read_user(file, project);
+    assert_eq!(reread.staleness, user.staleness);
+    let bands = crate::staleness::bands(&reread, MAP, &Default::default(), 10_000_000);
+    assert_eq!(bands["alpha"], 3);
+
+    // A new, open #7 has no landing of its own to clear.
+    brief.head = "new-open".into();
+    finish_chapter(file, project, &brief, 1, None).unwrap();
+    finish_chapter(file, project, &brief, 0, None).unwrap();
+    let open = crate::map::read_user(file, project);
+    assert_eq!(open.fog.parts, reread.fog.parts);
+    assert!(open.staleness.parts.contains_key("alpha"));
+    assert!(crate::fog::fully_read_at(&open, 7, "new-open"));
 }
 
 /// Two repositories' #7s in one first-parent history, in either order.
@@ -2099,13 +2123,14 @@ fn the_landed_commit_distinguishes_two_prs_with_one_number() {
             );
             let rows = ratify::pr_rows(
                 &cache,
-                repo,
+                &project,
                 mine.clone(),
                 7,
                 None,
-                Some(&commit),
+                Some((&commit, &data.path().join("map-state.json"))),
                 Some(&store),
             )
+            .unwrap()
             .unwrap();
             assert_eq!(
                 rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
@@ -2987,7 +3012,95 @@ fn frozen_map_state_keeps_both_kinds_of_chapter_reads() {
 }
 
 #[test]
-fn a_past_story_read_survives_restart_without_moving_mist_or_bands() {
+fn a_merged_chapter_counts_only_on_parts_still_unread_from_its_landing() {
+    use crate::{fog, map, staleness};
+    for (merge, written_open) in [(false, false), (true, false), (false, true), (true, true)] {
+        let (dir, project) = studio_test_support::repo();
+        let data = tempfile::tempdir().unwrap();
+        let file = data.path().join("map-state.json");
+        let store = BriefStore::open(data.path()).unwrap();
+        let pair = land_pair(dir.path(), &store, !merge);
+        let commit = &pair[1].commit;
+        let mut brief = store.latest(7).unwrap();
+        if !written_open {
+            brief.head = commit.clone();
+        }
+        brief.brief = studio_understanding::pr_brief::parse_reply(
+            &Fake::new().write("opus", "").unwrap().text,
+        )
+        .unwrap();
+        let lit = names(&["alpha", "beta", "gamma"]);
+        brief.brief.chapters[0].steps[0].on = lit.clone();
+        // An older build walked this merge but didn't recognise the subject.
+        let pr = (!merge).then_some(7);
+        let entry = |commit: &str, pr| fog::Entry {
+            commit: commit.into(),
+            pr,
+            strength: fog::Strength::Thin,
+            why: vec![],
+            lines: 1,
+        };
+        let others = vec![entry(&pair[0].commit, Some(7)), entry("other", Some(8))];
+        let before = map::update_user(&file, &project, |u| {
+            u.staleness.since = Some(1);
+            u.fog.processed = Some(commit.clone());
+            u.fog.reviews_started = true;
+            u.fog
+                .reads
+                .entry(8)
+                .or_default()
+                .mark(0, "old", vec![lit], 1);
+            u.fog.parts.insert("alpha".into(), others.clone());
+            if written_open {
+                for part in ["alpha", "beta"] {
+                    u.fog
+                        .parts
+                        .entry(part.into())
+                        .or_default()
+                        .push(entry(commit, pr));
+                }
+            } else {
+                u.fog.files.insert(
+                    commit.clone(),
+                    fog::FileEntry {
+                        pr,
+                        paths: [
+                            ("alpha/a".into(), 1),
+                            ("beta/b".into(), 2),
+                            ("unowned".into(), 3),
+                        ]
+                        .into(),
+                    },
+                );
+            }
+        })
+        .unwrap();
+        let source = store_map(dir.path());
+        let bands =
+            |u: &map::UserState| staleness::bands(u, &source, &Default::default(), 10_000_000);
+        assert_eq!(bands(&before).len(), 3);
+        finish_chapter(&file, &project, &brief, 0, Some(commit.clone())).unwrap();
+        fog::refresh(dir.path(), &file, &project, true).unwrap();
+        let after = map::read_user(&file, &project);
+        assert_eq!(after.fog.parts, [("alpha".into(), others)].into());
+        if !written_open {
+            assert_eq!(
+                after.fog.files[commit].paths,
+                [("unowned".into(), 3)].into()
+            );
+        }
+        assert_eq!(bands(&after), [("gamma".into(), 3)].into());
+        for part in ["alpha", "beta"] {
+            assert_eq!(
+                after.staleness.parts[part].kind,
+                staleness::Activity::Chapter
+            );
+        }
+    }
+}
+
+#[test]
+fn a_past_story_read_survives_restart_without_moving_another_landings_mist_or_bands() {
     let (dir, project) = studio_test_support::repo();
     let data = tempfile::tempdir().unwrap();
     let file = data.path().join("map-state.json");
@@ -3005,7 +3118,7 @@ fn a_past_story_read_survives_restart_without_moving_mist_or_bands() {
         u.staleness.since = Some(1);
         u.fog.reads = read_at(1, "open").fog.reads;
         u.fog.files.insert(
-            first.head.clone(),
+            second.head.clone(),
             crate::fog::FileEntry {
                 pr: Some(7),
                 paths: [("alpha/work.rs".into(), 1)].into(),
@@ -3075,18 +3188,43 @@ fn a_past_story_supplies_landed_decisions_but_no_number_based_offer() {
         ))),
         Offer::CatchUp { .. }
     ));
+    let file = data.path().join("map-state.json");
+    let cache = ChangesCache::default();
+    let rows = |commit: &str| {
+        ratify::pr_rows(
+            &cache,
+            &project,
+            Project::default(),
+            7,
+            None,
+            Some((commit, &file)),
+            Some(&store),
+        )
+        .unwrap()
+    };
     let commit = &pair[0].commit;
-    let rows = ratify::pr_rows(
-        &ChangesCache::default(),
-        dir.path(),
-        Project::default(),
-        7,
-        None,
-        Some(commit),
-        Some(&store),
-    )
+    crate::map::update_user(&file, &project, |u| {
+        u.fog.files.insert(
+            commit.clone(),
+            crate::fog::FileEntry {
+                pr: None,
+                paths: [("alpha/work.rs".into(), 1)].into(),
+            },
+        );
+    })
     .unwrap();
-    assert!(rows.iter().any(|row| row.text == "Keep the order"));
+    assert!(
+        rows(&pair[1].commit).is_none(),
+        "only the other #7 is unread"
+    );
+    let opened = rows(commit).unwrap();
+    let story = store.past(7, commit).unwrap();
+    finish_chapter(&file, &project, &story, 0, Some(commit.clone())).unwrap();
+    assert!(opened.iter().any(|row| row.text == "Keep the order"));
+    assert!(
+        rows(commit).is_none(),
+        "the next opening has nothing to ratify"
+    );
 }
 
 // @law: old-stored-files-load
