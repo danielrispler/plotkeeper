@@ -1,7 +1,7 @@
 //! The part budget of the free scan (#1403, "Stage 2"): the scan's code is cut into **units**, which become the parts. Declared
 //! boundaries, the code of each top-level folder and the root's code start as units; the biggest unit with a subfolder of code gives
-//! that subfolder its own unit while there are fewer than [`TARGET_PARTS`], an example folder staying whole; above the target the one-file folders gather in one unit;
-//! past [`CEILING_PARTS`] the smallest gather until the count is held.
+//! that subfolder its own unit while there are fewer than [`TARGET_PARTS`], an example folder staying whole; above the target the
+//! one-file folders gather in one unit; past [`CEILING_PARTS`] the smallest gather until the count is held.
 //!
 //! A unit owns code files (tests included). Its parts' paths are worked out last, from who owns the code in each folder, so no two
 //! parts' paths overlap and no code file is left out.
@@ -218,13 +218,18 @@ const EXAMPLES: &[&str] = &[
     "example", "examples", "demo", "demos", "sample", "samples", "fixture", "fixtures",
 ];
 
-/// Whether `folder` is, or is inside, a folder of examples below the top level (`src/example/`). The names of a Java or Kotlin
-/// package say nothing: Spring's starter puts a whole app in `com/example/demo/`.
+/// Whether `folder` is, or is inside, a folder of examples below the top level (`src/example/`). The names of a JVM package, below
+/// `com`, `org` or a source root such as `src/main/java`, say nothing: Spring's starter puts a whole app in `com/example/demo/`.
 fn in_examples(folder: &str) -> bool {
+    let mut in_src = false;
     folder
         .split('/')
         .map(str::to_lowercase)
-        .take_while(|name| !["java", "kotlin", "com", "org"].contains(&name.as_str()))
+        .take_while(|name| {
+            in_src |= name == "src";
+            let root = in_src && ["java", "kotlin", "scala", "groovy"].contains(&name.as_str());
+            !root && name != "com" && name != "org"
+        })
         .skip(1)
         .any(|name| EXAMPLES.contains(&name.as_str()))
 }

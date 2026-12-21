@@ -1651,6 +1651,55 @@ fn the_part_budget_cuts_each_repository_shape() {
             named("Test", &["services/users/src/test/"]),
         ],
     ));
+    // Each row's package folder names one guard of the rule, so dropping any one of them fails here.
+    for package in [
+        "src/main/java/dev/example",
+        "src/main/kotlin/io/demo",
+        "src/main/scala/example",
+        "src/main/groovy/samples",
+        "src/com/sample",
+        "src/org/demo",
+    ] {
+        let [a, b] = ["a", "b"].map(|part| format!("app/{package}/{part}/"));
+        rows.push((
+            "a package's names are no example folder, whatever the language's source root",
+            files(&[
+                code(a.trim_end_matches('/'), 2),
+                code(b.trim_end_matches('/'), 2),
+                code("app/lib", 2),
+            ]),
+            vec![
+                named("Lib", &["app/lib/"]),
+                named("A", &[&a]),
+                named("B", &[&b]),
+            ],
+        ));
+    }
+    rows.push((
+        "an example folder beside a language's folder is one, with no src/ above it",
+        files(&[
+            code("sdks/java/examples/a", 2),
+            code("sdks/java/examples/b", 2),
+            code("sdks/java/lib", 5),
+        ]),
+        vec![
+            named("Examples", &["sdks/java/examples/"]),
+            named("Lib", &["sdks/java/lib/"]),
+        ],
+    ));
+    rows.push((
+        "a top-level folder of examples that is all the code there is splits as any other",
+        files(&[
+            code("examples/a/x", 2),
+            code("examples/a/y", 2),
+            code("examples/b", 2),
+        ]),
+        vec![
+            named("X", &["examples/a/x/"]),
+            named("Y", &["examples/a/y/"]),
+            named("B", &["examples/b/"]),
+        ],
+    ));
     rows.push((
         "a repository whose code all sits in an example folder is still split",
         files(&[code("src/demos/a", 2), code("src/demos/b", 3)]),
