@@ -92,9 +92,11 @@ const storyCases = [
   ["checking claims", { ...merged(offer({ state: "writing", stage: { kind: "checking" } })) }, (got) => got.story?.line, "Checking claims…"],
   ["fixing problems", { ...merged(offer({ state: "writing", stage: { kind: "fixing", claims: 2 } })) }, (got) => got.story?.line, "Fixing 2 problems…"],
   ["a press the server has not answered yet waits at once", { ...merged(offer()), asking: true }, (got) => got.story, { kind: "writing", line: "Writing the story…" }],
-  ["failed: it says so, to try again, claiming nothing about gh", { ...merged(offer({ state: "failed" })), gh: "missing" }, (got) => got.story, { kind: "failed", line: "The story could not be written." }],
+  ["failed: it says so, to try again, claiming nothing about gh", { ...merged(offer({ state: "failed" })), gh: "missing" }, (got) => got.story, { kind: "failed", line: "The story could not be written.", why: null }],
+  ["failed, and a reason holds now: Try again is muted with it", merged(offer({ state: "failed", reason: "untracked" })), (got) => got.story, { kind: "failed", line: "The story could not be written.", why: "It changed nothing you track" }],
   ["a stored story offers nothing", { ...merged(offer({ state: "stored" }), stored()) }, (got) => got.story, null],
   ["a commit-only story with an account: Write it again with the PR's description, the same cost", { ...merged(offer({ state: "stored", rewrite_with_gh: true, median_ms: 30000 }), withCommitOnly("no_gh")), gh: "account" }, (got) => got.story, button({ label: "Write it again with the PR's description", again: true, cost: { figure, ms: 30000 } })],
+  ["a reason holds now: Write it again is muted with it, no cost", { ...merged(offer({ state: "stored", rewrite_with_gh: true, reason: "moved" }), withCommitOnly("no_gh")), gh: "account" }, (got) => got.story, button({ label: "Write it again with the PR's description", again: true, why: "Most files have moved since this PR", cost: null })],
   ["a commit-only story waits for an account answer before offering it again", { ...merged(offer({ state: "stored", rewrite_with_gh: true }), withCommitOnly("no_gh")), gh: "installed" }, (got) => got.story, null],
   ["no account answer yet: no rewrite offered", { ...merged(offer({ state: "stored", rewrite_with_gh: true }), withCommitOnly("no_gh")) }, (got) => got.story, null],
   ["a story with the description is not offered again", { ...merged(offer({ state: "stored" }), stored()), gh: "account" }, (got) => got.story, null],
@@ -678,8 +680,6 @@ const open = async (project, number) => {
 };
 const story = (parent) => find(parent).find((node) => node.className?.includes?.("pr-story-button"));
 
-test("opening five merged PRs' panels sends no write command", async () => {
-  const { box } = await page;
 test("a rewritten story is read on its own, with its own Ratify rows, while the older one plays", async () => {
   const { openMap, openPrPanel, box } = await page;
   const { gateOf, player, ratifyRows } = await import("../../dist/map-brief-player.js");
@@ -714,6 +714,8 @@ test("a rewritten story is read on its own, with its own Ratify rows, while the 
   player.close();
 });
 
+test("opening five merged PRs' panels sends no write command", async () => {
+  const { box } = await page;
   for (const n of [1, 2, 3, 4, 5]) {
     pastPage(n, { past: pastOffer() });
     await open("/five", n);
@@ -747,10 +749,14 @@ test("the story button writes only when pressed, with the landed commit, and the
   assert.equal(asked("write_past_story").length, 2, "Try again writes it again");
 });
 
-test("a muted story button stays focusable, says why for a screen reader, and presses nothing", async () => {
+for (const [name, extra, brief] of /** @type {const} */ ([
+  ["the first write", {}, null],
+  ["Write it again", { state: "stored", rewrite_with_gh: true }, stored({}, { partial_facts: { commit_only: "no_gh" } })],
+  ["Try again", { state: "failed" }, null],
+])) test(`a muted story button stays focusable, says why for a screen reader, and presses nothing: ${name}`, async () => {
   const { box } = await page;
-  pastPage(311, { past: pastOffer({ reason: "no-part" }) });
-  await open("/p2", 311);
+  pastPage(311, { past: pastOffer({ reason: "no-part", ...extra }), brief });
+  await open("/p2" + name, 311);
   const button = story(box());
   assert.equal(button.getAttribute("aria-disabled"), "true");
   assert.equal(button.hasAttribute("disabled"), false, "aria-disabled, not disabled: it takes the focus");
@@ -760,7 +766,7 @@ test("a muted story button stays focusable, says why for a screen reader, and pr
   button.click();
   await later();
   assert.deepEqual(asked("write_past_story"), []);
-  assert.equal(asked("past_story_gh").length, 0, "no gh question for a muted button");
+  assert.equal(asked("past_story_gh").length, brief ? 1 : 0, "gh is asked only to know whether to offer Write it again");
 });
 
 test("gh is asked after the panel drew, its answer says so before the press, and the focused button is kept through the redraw", async () => {
@@ -804,9 +810,9 @@ for (const [name, estimate, want, share] of [
 
 test("a story from the commit only says so under its title, and offers Write it again once gh has an account", async () => {
   const { box } = await page;
-  pastPage(315, { past: pastOffer({ state: "stored", rewrite_with_gh: true }), brief: { ...stored({}, { partial_facts: { commit_only: "no_pr" } }), partial: false } });
+  pastPage(315, { past: pastOffer({ state: "stored", rewrite_with_gh: true }), brief: { ...stored({}, { partial_facts: { commit_only: "no_account" } }), partial: false } });
   await open("/p6", 315);
-  assert.equal(box().querySelector(".pr-source").textContent, "Written from the commit and diff only: GitHub has no PR #315 in this repository");
+  assert.equal(box().querySelector(".pr-source").textContent, "Written from the commit and diff only, without the PR's description or linked issue");
   const again = story(box());
   assert.equal(again.textContent, "Write it again with the PR's description");
   again.click();

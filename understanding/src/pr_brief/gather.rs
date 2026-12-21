@@ -302,7 +302,8 @@ pub fn gh_accounts(repo: &Path, gh: &str) -> Result<GhAccounts, String> {
 }
 
 impl GhAccounts {
-    /// An offline account is not a sign-out. Older gh versions need the PR lookup.
+    /// An offline account is not a sign-out. Older gh versions need the PR lookup, and so does a host gh does not list while it
+    /// has an account on another: gh resolves an SSH alias and GitHub's other SSH host itself.
     pub fn account(&self, repo: &Path) -> Result<Option<CommitOnly>, String> {
         let hosts = match self {
             Self::Missing => return Ok(Some(CommitOnly::NoGh)),
@@ -325,10 +326,10 @@ impl GhAccounts {
             .next()
             .filter(|h| !h.is_empty())
             .unwrap_or("github.com");
-        let accounts = hosts
-            .get(&host.to_ascii_lowercase())
-            .map(Vec::as_slice)
-            .unwrap_or_default();
+        let Some(accounts) = hosts.get(&host.to_ascii_lowercase()) else {
+            let signed_in = hosts.values().any(|accounts| !accounts.is_empty());
+            return Ok((!signed_in).then_some(CommitOnly::NoAccount));
+        };
         if accounts.is_empty() {
             Ok(Some(CommitOnly::NoAccount))
         } else if accounts.iter().any(|a| a == "success") {
@@ -368,8 +369,14 @@ pub fn past_meta(
                 "Could not resolve to a PullRequest with the number of {}.",
                 local.number
             )) || message.trim_start().starts_with("no pull requests found")
+                || message.contains("no git remotes found")
+                || message.contains("none of the git remotes configured for this repository point to a known GitHub host")
             {
                 return Ok((local, Some(CommitOnly::NoPr)));
+            }
+            // Only gh's own "gh auth login" page exits so (`gh help exit-codes`); a login GitHub refuses names it too, and exits 1.
+            if out.status.code() == Some(4) {
+                return Ok((local, Some(CommitOnly::NoAccount)));
             }
             return Err(format!("gh pr view failed: {message}"));
         }

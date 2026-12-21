@@ -1728,17 +1728,23 @@ export const mapPastStoryFailed = (): Fixture => pastStoryOf(pastOffer({ state: 
       if (!document.querySelector(".pr-failed")?.textContent.includes("The story could not be written.") || button?.textContent !== "Try again") log("snap:fail the failure");
       // Its focus hint would cover the explanation line under it, so the focus is checked on the other states.
       `);
+/** Failed, and a reason came to hold since: Try again is muted with it. */
+export const mapPastStoryFailedMuted = (): Fixture => pastStoryOf(pastOffer({ state: "failed", reason: "moved" }), "account", `
+      if (button?.textContent !== "Try again" || button.getAttribute("aria-disabled") !== "true") log("snap:fail the muted Try again");
+      const why = document.querySelector(".pr-failed .pr-story-why");
+      if (why?.textContent !== "Most files have moved since this PR") log("snap:fail the reason: " + why?.textContent);`);
 // A story written from the commit alone: its line under the title, and in the facts chip when the story plays.
-const commitOnly = (): BriefView => ({ ...prStored(), brief: { ...prStored().brief, partial_facts: { commit_only: "no_pr" } } });
-export const mapPastStoryCommitOnly = (): Fixture => pastStoryOf(pastOffer({ state: "stored", rewrite_with_gh: true }), "installed", `
+const commitOnly = (commit_only: "no_pr" | "no_account"): BriefView => ({ ...prStored(), brief: { ...prStored().brief, partial_facts: { commit_only } } });
+/** GitHub has no such PR: no account could give it a description. */
+export const mapPastStoryCommitOnly = (): Fixture => pastStoryOf(pastOffer({ state: "stored" }), "account", `
       const line = document.querySelector(".pr-source")?.textContent;
       if (line !== "Written from the commit and diff only: GitHub has no PR #955 in this repository") log("snap:fail the line under the title: " + line);
-      if (button) log("snap:fail Write it again without an account");`, commitOnly());
+      if (button) log("snap:fail Write it again with no PR to read");`, commitOnly("no_pr"));
 /** Once gh holds an account: Write it again with the PR's description. */
 export const mapPastStoryAgain = (): Fixture => pastStoryOf(pastOffer({ state: "stored", rewrite_with_gh: true }), "account", `
       if (button?.textContent !== "Write it again with the PR's description") log("snap:fail Write it again: " + button?.textContent);
       if (!document.querySelector(".pr-story-cost")) log("snap:fail no cost line under Write it again");
-      ${focusButton}`, commitOnly());
+      ${focusButton}`, commitOnly("no_account"));
 
 // ---- The session panel (spec #1019, ticket #1023): the rail's Context mode as a card and a "since you looked" timeline, over the map.
 
