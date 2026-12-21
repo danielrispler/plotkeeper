@@ -8,7 +8,7 @@ import { scrubTo } from "./map-history.js";
 import { watchSeen } from "./seen.js";
 import { logStop } from "./stop-rules.js";
 import { briefRatify, stillTrueRows } from "./ratify.js";
-import { briefPlayer, chapterGate, type Gate, playlist, RATIFY_ALONE, storySteps } from "./map-brief-model.js";
+import { briefPlayer, chapterGate, type Gate, playlist, prTarget, RATIFY_ALONE, storySteps } from "./map-brief-model.js";
 import { catchUpIds, type Stream, streamSettled } from "./map-catch-up.js";
 import type { BriefStep, BriefView, MapReview, RatifyRow, StoredCatchUp } from "./types.js";
 
@@ -120,12 +120,13 @@ export function gateOf(): Gate | null {
   const now = player.current();
   // Ratify alone is no chapter: it reads none.
   if (!now || !playing || now.chapter === RATIFY_ALONE) return null;
-  const story = `${now.project}|${now.pr}|${playing.brief.head}|${now.story}`;
+  const story = `${now.project}|${now.pr}|${playing.brief.head}|${playing.landed ?? ""}|${now.story}`;
   const key = `${story}|${now.chapter}`;
   let gate = gates.get(key);
   if (!gate) {
     const { project, pr, chapter } = now;
     const head = playing.brief.head;
+    const target = prTarget(project, pr, playing.landed);
     const caught = catchUp;
     const chapters = playing.since ? playing.brief.brief.chapters.length : 0;
     gate = chapterGate(storySteps(steps()), () => {
@@ -145,7 +146,7 @@ export function gateOf(): Gate | null {
         return;
       }
       logStop("chapter-done", project, pr);
-      void invoke("brief_chapter_done", { project, number: pr, chapter, head }).catch(failure("brief_chapter_done"));
+      void invoke("brief_chapter_done", { ...target, chapter, head }).catch(failure("brief_chapter_done"));
     });
     gates.set(key, gate);
   }

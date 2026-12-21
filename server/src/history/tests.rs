@@ -27,7 +27,7 @@ impl Rig {
         run(self.dir.path(), &["rev-parse", "HEAD"])
     }
     fn history(&self, part: &str) -> Vec<Entry> {
-        part_history(Path::new(&self.main), part, &HashSet::new())
+        part_history(Path::new(&self.main), part, &HashSet::new(), |_| false)
     }
     fn labels(&self, part: &str) -> Vec<String> {
         self.history(part).into_iter().map(|e| e.label).collect()
@@ -35,22 +35,41 @@ impl Rig {
 }
 
 #[test]
-fn a_strip_label_names_its_pr_only_when_it_is_a_squash_merge_label() {
-    assert_eq!(pr_of_label("#310 Studio: fog engine"), Some(310));
-    assert_eq!(pr_of_label("#7"), Some(7));
-    assert_eq!(pr_of_label("Revert (#9) of a thing"), None);
-    assert_eq!(pr_of_label("#x thing"), None);
-    assert_eq!(pr_of_label("Add a thing"), None);
+fn the_strip_offers_a_stored_brief_only_for_the_newest_landing_across_all_parts() {
+    let rig = Rig::new();
+    rig.commit("The map", &[("system-map.json", MAP)]);
+    rig.commit("Older (#7)", &[("a/file", "a")]);
+    rig.commit(
+        "Merge pull request #7 from a/b\n\nNewer",
+        &[("b/file", "b")],
+    );
+    rig.commit("#7 plain subject", &[("a/file", "also a")]);
+    let offers = |part: &str| {
+        part_history(rig.dir.path(), part, &HashSet::new(), |n| n == 7)
+            .into_iter()
+            .filter_map(|row| row.brief)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(offers("a"), Vec::<u64>::new());
+    assert_eq!(offers("b"), [7]);
 }
 
 #[test]
-fn a_squash_merge_subject_shows_its_pr_number_and_title_else_the_summary() {
-    assert_eq!(
-        label("Studio: fog engine (#310)"),
-        "#310 Studio: fog engine"
-    );
-    assert_eq!(label("Fix the thing"), "Fix the thing");
-    assert_eq!(label("Revert (#9) of a thing"), "Revert (#9) of a thing");
+fn a_strip_label_and_pr_number_come_from_the_commit_message() {
+    for (message, title, number) in [
+        (
+            "Studio: fog engine (#310)",
+            "#310 Studio: fog engine",
+            Some(310),
+        ),
+        ("Fix the thing", "Fix the thing", None),
+        ("Revert (#9) of a thing", "Revert (#9) of a thing", None),
+        ("#7", "#7", None),
+        ("#x thing", "#x thing", None),
+        ("Add a thing", "Add a thing", None),
+    ] {
+        assert_eq!(label(message), (title.to_string(), number));
+    }
 }
 
 #[test]
@@ -93,6 +112,15 @@ fn history_follows_first_parents_only() {
         &["merge", "-q", "--no-ff", "-m", "Merge side (#5)", "side"],
     );
     assert_eq!(rig.labels("a"), ["The map", "#5 Merge side"]);
+    let sha = rig.commit(
+        "Merge pull request #6 from a/b\n\nAdd a file\nMore",
+        &[("a/x", "1")],
+    );
+    assert_eq!(
+        rig.labels("a"),
+        ["The map", "#5 Merge side", "#6 Add a file"]
+    );
+    assert_eq!(at(rig.dir.path(), &sha).unwrap().label, "#6 Add a file");
 }
 
 #[test]
@@ -112,7 +140,12 @@ fn caught_up_commits_are_told_from_fogged_ones() {
     let rig = Rig::new();
     rig.commit("The map", &[("system-map.json", MAP)]);
     let newer = rig.commit("Touch a", &[("a/x", "1")]);
-    let found = part_history(Path::new(&rig.main), "a", &HashSet::from([newer.clone()]));
+    let found = part_history(
+        Path::new(&rig.main),
+        "a",
+        &HashSet::from([newer.clone()]),
+        |_| false,
+    );
     assert_eq!(
         found.iter().map(|e| e.fogged).collect::<Vec<_>>(),
         [false, true]

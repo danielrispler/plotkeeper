@@ -330,7 +330,7 @@ fn the_stored_brief_read_returns_a_stale_brief_as_stored_and_writes_nothing() {
     };
     store.put_since("aaa", &story).unwrap();
     let calls = fake.0.get();
-    let view = stored_view("/p", &store, 7, false).expect("the stale brief is read");
+    let view = stored_view("/p", &store, 7, false, None).expect("the stale brief is read");
     assert_eq!(
         (
             view.brief.head.as_str(),
@@ -346,7 +346,7 @@ fn the_stored_brief_read_returns_a_stale_brief_as_stored_and_writes_nothing() {
         "nothing is written at the new head"
     );
     assert_eq!(
-        stored_view("/p", &store, 8, false).map(|v| v.brief.pr),
+        stored_view("/p", &store, 8, false, None).map(|v| v.brief.pr),
         None,
         "a PR with none"
     );
@@ -1876,6 +1876,223 @@ fn map_only_pr(
     (dir, source)
 }
 
+struct Landing {
+    part: &'static str,
+    path: String,
+    base: String,
+    commit: String,
+}
+
+/// Land two #7s. Only the newer PR had a brief written while it was open.
+fn land_pair(repo: &Path, store: &BriefStore, merge_first: bool) -> Vec<Landing> {
+    use studio_test_support::git;
+    let mut map = stale_map();
+    put(repo, "system-map.json", &map.to_string());
+    git(repo, &["add", "-A"]);
+    git(repo, &["commit", "-qm", "Map"]);
+    let mut cases = vec![];
+    for (index, part) in ["alpha", "beta"].into_iter().enumerate() {
+        let base = git(repo, &["rev-parse", "HEAD"]);
+        let merge = (index == 0) == merge_first;
+        if merge {
+            git(repo, &["checkout", "-qb", "topic"]);
+        }
+        map["parts"][index]["name"] = format!("New {part}").into();
+        put(repo, "system-map.json", &map.to_string());
+        let path = format!("{part}/work.rs");
+        put(repo, &path, part);
+        git(repo, &["add", "-A"]);
+        git(repo, &["commit", "-qm", &format!("{part} (#7)")]);
+        let head = git(repo, &["rev-parse", "HEAD"]);
+        if merge {
+            git(repo, &["checkout", "-q", "main"]);
+            git(
+                repo,
+                &[
+                    "merge",
+                    "--no-ff",
+                    "-qm",
+                    "Merge pull request #7 from a/topic",
+                    "-m",
+                    &format!("{part}\nMore"),
+                    "topic",
+                ],
+            );
+        }
+        let commit = git(repo, &["rev-parse", "HEAD"]);
+        cases.push(Landing {
+            part,
+            path,
+            base,
+            commit,
+        });
+        if index == 1 {
+            store
+                .put(&StoredBrief {
+                    pr: 7,
+                    head: if merge { head } else { "before-squash".into() },
+                    guard: Some(studio_understanding::pr_brief::Guard {
+                        parts: vec![part.into()],
+                    }),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+    }
+    cases
+}
+
+/// Put both landings beyond the 500 commits of the number-only fallback.
+fn advance_main(repo: &Path) {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    use studio_test_support::git;
+    let mut import = Command::new("git")
+        .current_dir(repo)
+        .args(["fast-import", "--quiet"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = import.stdin.take().unwrap();
+    for i in 0..501 {
+        writeln!(
+            input,
+            "commit refs/heads/later\ncommitter S <s@example.com> 1800000000 +0000\ndata 4\nNext"
+        )
+        .unwrap();
+        if i == 0 {
+            writeln!(input, "from refs/heads/main").unwrap();
+        }
+    }
+    drop(input);
+    assert!(import.wait().unwrap().success());
+    git(repo, &["merge", "--ff-only", "later"]);
+}
+
+fn check_chapter(file: &Path, project: &str, cases: &[Landing]) {
+    // Both commits fog the same part. Reading the newer brief clears just its entry.
+    crate::map::update_user(file, project, |user| {
+        user.fog.parts.insert(
+            "beta".into(),
+            cases
+                .iter()
+                .map(|landing| crate::fog::Entry {
+                    commit: landing.commit.clone(),
+                    pr: Some(7),
+                    strength: crate::fog::Strength::Thin,
+                    why: vec![],
+                    lines: 1,
+                })
+                .collect(),
+        );
+    })
+    .unwrap();
+    let done =
+        crate::fog::mark_read(file, project, 7, 0, "head", vec![vec!["beta".into()]], 1).unwrap();
+    clear_read(file, project, 7, Some(cases[1].commit.clone()), &done).unwrap();
+    let fog = crate::map::read_user(file, project).fog;
+    assert_eq!(
+        fog.parts["beta"]
+            .iter()
+            .map(|e| &e.commit)
+            .collect::<Vec<_>>(),
+        [&cases[0].commit]
+    );
+}
+
+/// Two repositories' #7s in one first-parent history, in either order.
+#[test]
+fn the_landed_commit_distinguishes_two_prs_with_one_number() {
+    use studio_test_support::repo;
+    for merge_first in [false, true] {
+        let (dir, project) = repo();
+        let repo = dir.path();
+        let data = tempfile::tempdir().unwrap();
+        let store = BriefStore::open(data.path()).unwrap();
+        let cases = land_pair(repo, &store, merge_first);
+        use crate::ratify::{self, ChangesCache, Project};
+        let cache = ChangesCache::default();
+        let mine = Project::default();
+        let pending = ratify::pending(&cache, repo, &mine);
+        assert_eq!(
+            pending
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
+            [if merge_first { "beta" } else { "alpha" }]
+        );
+        // A panel opened before merge may still know only the number.
+        let latest = panel_of(repo, &store, None, None, 7, None).unwrap();
+        assert_eq!(latest.head, cases[1].commit);
+        assert_eq!(latest.title, "beta");
+        advance_main(repo);
+        check_chapter(&data.path().join("map-state.json"), &project, &cases);
+        for Landing {
+            part,
+            path,
+            base,
+            commit,
+        } in cases
+        {
+            let panel = panel_of(repo, &store, None, None, 7, Some(&commit)).unwrap();
+            assert_eq!(panel.head, commit);
+            assert_eq!(panel.title, part);
+            assert_eq!(
+                panel
+                    .files
+                    .iter()
+                    .map(|file| file.path.as_str())
+                    .collect::<Vec<_>>(),
+                [path.as_str(), "system-map.json"]
+            );
+            let newest = part == "beta";
+            assert_eq!(panel.brief_head.is_some(), newest);
+            let brief = stored_view(&project, &store, 7, false, Some(&commit));
+            assert_eq!(brief.and_then(|v| v.brief.guard).is_some(), newest);
+            let guard = stored_for(repo, &store, 7, false, Some(&commit)).and_then(|b| b.guard);
+            assert_eq!(
+                guard.map(|g| g.parts),
+                newest.then(|| vec!["beta".to_string()])
+            );
+            let diff = crate::map_diff::of(repo, 7, None, Some(&commit));
+            assert_eq!(
+                diff.as_ref().map(|d| (&d.base, &d.head)),
+                Some((&base, &commit))
+            );
+            assert_eq!(diff.unwrap().parts.keys().collect::<Vec<_>>(), [part]);
+            let code = crate::map::pr_diff(crate::map::PrDiffArgs {
+                landed: Some(commit.clone()),
+                project: project.clone(),
+                number: 7,
+                head: store.latest(7).unwrap().head,
+                title: part.into(),
+                parts: Some(vec![part.into()]),
+                paths: None,
+                base: None,
+            })
+            .unwrap();
+            assert_eq!(
+                code.files.iter().map(|f| &f.path).collect::<Vec<_>>(),
+                [&path]
+            );
+            let rows = ratify::pr_rows(
+                &cache,
+                repo,
+                mine.clone(),
+                7,
+                None,
+                Some(&commit),
+                store.latest(7),
+            )
+            .unwrap();
+            assert_eq!(
+                rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+                [part]
+            );
+        }
+    }
+}
+
 /// The PR panel (spec #957) of a PR that adds part beta and 81 files to it and edits alpha's file: open, then squash-merged. Its brief is
 /// stored at the head with two chapters, the first read at the head and the second at an older one, and a two-chapter story is stored
 /// for the head.
@@ -1932,7 +2149,7 @@ fn the_pr_panel_answers_for_an_open_and_a_merged_pr_with_every_file_and_its_line
     let mut ready = ready_pr(7, &head);
     ready.title = "Add beta".into();
     ready.branch = "pr".into();
-    let open = panel_of(repo, &store, Some(&user), Some(&ready), 7).unwrap();
+    let open = panel_of(repo, &store, Some(&user), Some(&ready), 7, None).unwrap();
     assert_eq!(
         (
             open.title.as_str(),
@@ -1962,7 +2179,7 @@ fn the_pr_panel_answers_for_an_open_and_a_merged_pr_with_every_file_and_its_line
     git(repo, &["merge", "-q", "--squash", "pr"]);
     git(repo, &["commit", "-q", "-m", "Add beta (#7)"]);
     let squash = git(repo, &["rev-parse", "HEAD"]);
-    let merged = panel_of(repo, &store, Some(&user), None, 7).unwrap();
+    let merged = panel_of(repo, &store, Some(&user), None, 7, None).unwrap();
     assert_eq!(
         (
             merged.title.as_str(),
@@ -1985,7 +2202,7 @@ fn the_pr_panel_answers_for_an_open_and_a_merged_pr_with_every_file_and_its_line
     assert_eq!(lines(&merged, "alpha/a.rs"), Some((Some(1), Some(1))));
 
     // Neither open nor landed.
-    assert!(panel_of(repo, &store, Some(&user), None, 9).is_err());
+    assert!(panel_of(repo, &store, Some(&user), None, 9, None).is_err());
 }
 
 #[test]

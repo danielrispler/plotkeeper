@@ -251,12 +251,16 @@ export function partialFactsLines(facts: PartialFacts | undefined, partial: bool
   return lines;
 }
 
+/** Open PRs keep their number-only requests. A merged PR travels with its landed commit. */
+export const prTarget = (project: string, number: number, landed?: string) =>
+  landed ? { project, number, landed } : { project, number };
+
 /**
  * What every `pr_diff` of the brief played in `project` asks; a caller adds the files it wants (`parts` or `paths`). A "Since you read"
- * story's diff runs from the head it was read at (#497), the full brief's from where the PR left the default branch.
+ * story's diff runs from the head it was read at (#497), an open PR's from the merge base and a merged PR's from its first parent.
  */
 export function diffArgs(project: string, view: BriefView): PrDiffArgs {
-  const ask: PrDiffArgs = { project, number: view.brief.pr, head: view.brief.head, title: view.brief.brief.title };
+  const ask: PrDiffArgs = { ...prTarget(project, view.brief.pr, view.landed), head: view.brief.head, title: view.brief.brief.title };
   return view.since ? { ...ask, base: view.since } : ask;
 }
 

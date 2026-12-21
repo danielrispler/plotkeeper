@@ -24,11 +24,6 @@ pub struct Entry {
     pub brief: Option<u64>,
 }
 
-/// The PR number a strip label names: `12` for `#12 Title`, none for any other label.
-pub fn pr_of_label(label: &str) -> Option<u64> {
-    label.strip_prefix('#')?.split(' ').next()?.parse().ok()
-}
-
 /// The map as of a commit: its text as the window parses it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct At {
@@ -55,18 +50,57 @@ pub struct Commit {
     pub files: Vec<File>,
 }
 
-/// A commit subject as the strip shows it: `#12 Title` for a squash-merge subject `Title (#12)`, else the subject.
-pub fn label(subject: &str) -> String {
-    let subject = subject.trim();
-    if let Some(rest) = subject.strip_suffix(')')
-        && let Some((title, number)) = rest.rsplit_once(" (#")
-        && !title.is_empty()
-        && !number.is_empty()
-        && number.bytes().all(|b| b.is_ascii_digit())
-    {
-        return format!("#{number} {title}");
+/// A Git subject and body (`%s%n%b`) as the strip shows them.
+fn label(message: &str) -> (String, Option<u64>) {
+    let (subject, body) = message.split_once('\n').unwrap_or((message, ""));
+    match crate::stop_rules::landed_pr(subject, body) {
+        Some((number, title)) => (format!("#{number} {title}"), Some(number)),
+        None => (subject.trim().to_string(), None),
     }
-    subject.to_string()
+}
+
+/// Read a specific landed commit directly. A number from another PR must never
+/// be used to join this commit to a brief or its decisions.
+pub(crate) fn landed(repo: &Path, number: u64, commit: &str) -> Result<(String, u64), String> {
+    if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("expected a full landed commit id".into());
+    }
+    let message = git(repo, &["show", "-s", "--format=%ct%n%s%n%b", commit, "--"])?;
+    let mut lines = message.splitn(3, '\n');
+    let at = lines
+        .next()
+        .and_then(|s| s.parse().ok())
+        .ok_or("missing commit time")?;
+    let (_, title) = crate::stop_rules::landed_pr(
+        lines.next().unwrap_or_default(),
+        lines.next().unwrap_or_default(),
+    )
+    .filter(|(pr, _)| *pr == number)
+    .ok_or_else(|| format!("{commit} did not land #{number}"))?;
+    Ok((title.to_string(), at))
+}
+
+/// Only a number-keyed record needs this check. Look for a later use of
+/// the number, never for the requested commit itself.
+pub(crate) fn newest(repo: &Path, number: u64, commit: &str) -> bool {
+    let Some(reference) = crate::map::walked_ref(repo) else {
+        return false;
+    };
+    git(
+        repo,
+        &[
+            "log",
+            "--first-parent",
+            "--format=%s",
+            &format!("{commit}..{reference}"),
+            "--",
+        ],
+    )
+    .is_ok_and(|later| {
+        !later
+            .lines()
+            .any(|s| crate::stop_rules::merge_number(s) == Some(number))
+    })
 }
 
 /// `https://github.com/<owner>/<repo>/commit/<sha>` for a GitHub remote url, in either of its spellings.
@@ -88,7 +122,7 @@ pub(crate) fn github_repo(remote: &str) -> Option<&str> {
 /// The empty tree, which the first commit of a repository is diffed against.
 const NOTHING: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
-fn parent_of(repo: &Path, commit: &str) -> String {
+pub(crate) fn parent_of(repo: &Path, commit: &str) -> String {
     let parent = format!("{commit}^");
     git(repo, &["rev-parse", "--verify", "-q", &parent]).unwrap_or_else(|_| NOTHING.to_string())
 }
@@ -139,7 +173,12 @@ fn touches(repo: &Path, commit: &str, part: &str) -> bool {
 
 /// The first-parent commits of `repo`'s default branch that touched `part`, oldest to newest, from the commit that introduced
 /// `system-map.json`; `fogged` holds the commits Daniel has not caught up on.
-pub fn part_history(repo: &Path, part: &str, fogged: &HashSet<String>) -> Vec<Entry> {
+pub fn part_history(
+    repo: &Path,
+    part: &str,
+    fogged: &HashSet<String>,
+    has_brief: impl Fn(u64) -> bool,
+) -> Vec<Entry> {
     let Some((reference, _)) = default_ref(repo) else {
         return Vec::new();
     };
@@ -164,25 +203,35 @@ pub fn part_history(repo: &Path, part: &str, fogged: &HashSet<String>) -> Vec<En
         &[
             "log",
             "--first-parent",
-            "--reverse",
-            "--format=%H%x1f%s",
+            "-z",
+            "--format=%H%x1f%s%n%b",
             &reference,
         ],
     ) else {
         return Vec::new();
     };
-    log.lines()
-        .skip_while(|line| !line.starts_with(born))
-        .filter_map(|line| line.split_once('\u{1f}'))
-        .filter(|(commit, _)| touches(repo, commit, part))
-        .map(|(commit, subject)| Entry {
-            commit: commit.to_string(),
-            short: commit.chars().take(7).collect(),
-            label: label(subject),
-            fogged: fogged.contains(commit),
-            brief: None,
-        })
-        .collect()
+    // Check for a newer use of the number before filtering by part. The
+    // newer PR may have touched entirely different files.
+    let mut seen = HashSet::new();
+    let mut entries = Vec::new();
+    for (commit, message) in log.split('\0').filter_map(|line| line.split_once('\u{1f}')) {
+        let (label, number) = label(message);
+        let newest = number.filter(|n| seen.insert(*n));
+        if touches(repo, commit, part) {
+            entries.push(Entry {
+                commit: commit.to_string(),
+                short: commit.chars().take(7).collect(),
+                label,
+                fogged: fogged.contains(commit),
+                brief: newest.filter(|n| has_brief(*n)),
+            });
+        }
+        if commit == born {
+            break;
+        }
+    }
+    entries.reverse();
+    entries
 }
 
 /// When each part id of `wanted` first appeared in `system-map.json` on `repo`'s default branch: the committer time (unix seconds) of
@@ -233,8 +282,8 @@ fn subject_of(repo: &Path, commit: &str) -> Result<(String, String), String> {
         repo,
         &["rev-parse", "--verify", &format!("{commit}^{{commit}}")],
     )?;
-    let subject = git(repo, &["show", "-s", "--format=%s", &full])?;
-    Ok((full, label(&subject)))
+    let subject = git(repo, &["show", "-s", "--format=%s%n%b", &full])?;
+    Ok((full, label(&subject).0))
 }
 
 /// The map as of `commit`, read leniently. This is the one place a scrub reaches the shell.
@@ -332,6 +381,7 @@ pub fn pr_files(
         &["rev-parse", "--verify", &format!("{head}^{{commit}}")],
     )?;
     let base = match since {
+        Some(NOTHING) => NOTHING.to_string(),
         Some(since) => git(
             repo,
             &["rev-parse", "--verify", &format!("{since}^{{commit}}")],

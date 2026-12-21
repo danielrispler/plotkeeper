@@ -418,8 +418,20 @@ fn chapters_done_are_counted_per_project_beside_knows() {
 
 #[test]
 fn a_merge_subject_names_its_pr() {
-    assert_eq!(merge_number("Studio: a thing (#12)"), Some(12));
-    assert_eq!(merge_number("Merge pull request #13 from a/b"), Some(13));
-    assert_eq!(merge_number("A plain commit"), None);
-    assert_eq!(merge_number("Ends in a word (#x)"), None);
+    let merge = "Merge pull request #13 from a/b";
+    for (subject, body, expected) in [
+        (
+            "Studio: a thing (#12)",
+            "More",
+            Some((12, "Studio: a thing")),
+        ),
+        (merge, "A title\nMore", Some((13, "A title"))),
+        (merge, "", Some((13, merge))),
+        ("A plain commit", "", None),
+        (r#"Revert "A change (#9)""#, "", None),
+        ("Ends in a word (#x)", "", None),
+    ] {
+        let actual = landed_pr(subject, body);
+        assert_eq!(actual, expected, "{subject}");
+    }
 }

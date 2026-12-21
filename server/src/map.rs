@@ -907,16 +907,16 @@ pub fn map_history(project: String, part: String) -> Result<Vec<crate::history::
         .get(&part)
         .map(|entries| entries.iter().map(|e| e.commit.clone()).collect())
         .unwrap_or_default();
-    let mut entries = crate::history::part_history(Path::new(&project), &part, &fogged);
-    // A commit whose PR has a stored brief offers it.
-    for entry in &mut entries {
-        entry.brief = crate::history::pr_of_label(&entry.label).filter(|n| {
+    Ok(crate::history::part_history(
+        Path::new(&project),
+        &part,
+        &fogged,
+        |n| {
             briefs
                 .as_ref()
-                .is_some_and(|store| store.latest(*n).is_some())
-        });
-    }
-    Ok(entries)
+                .is_some_and(|store| store.latest(n).is_some())
+        },
+    ))
 }
 
 /// The map as of `commit`: what one scrub of the history strip asks the shell for. A later ticket that records scrubs hooks here.
@@ -934,6 +934,9 @@ pub fn map_commit(project: String, commit: String) -> Result<crate::history::Com
 /// files when both are absent.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct PrDiffArgs {
+    /// Once merged, compare this commit to its first parent even for a brief of an earlier head.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landed: Option<String>,
     pub project: String,
     pub number: u64,
     pub head: String,
@@ -951,6 +954,7 @@ pub struct PrDiffArgs {
 /// "See the code" of a PR's brief: the files its head changed since it left the default branch, with their diffs, for the drawer.
 pub fn pr_diff(args: PrDiffArgs) -> Result<crate::history::Commit, String> {
     let PrDiffArgs {
+        landed,
         project,
         number,
         head,
@@ -960,6 +964,13 @@ pub fn pr_diff(args: PrDiffArgs) -> Result<crate::history::Commit, String> {
         base,
     } = args;
     let repo = Path::new(&project);
+    let (head, base) = if let Some(commit) = landed {
+        crate::history::landed(repo, number, &commit)?;
+        let parent = crate::history::parent_of(repo, &commit);
+        (commit, Some(parent))
+    } else {
+        (head, base)
+    };
     // The map at the PR's head, as its brief's chapters light parts by it; the default branch's when the head has none.
     let map = parts.as_ref().and_then(|_| {
         crate::history::at(repo, &head)

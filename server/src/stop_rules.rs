@@ -334,19 +334,27 @@ pub fn merged_numbers_since(repo: &Path, since: u64) -> Vec<u64> {
 
 /// The PR a squash (`... (#N)`) or merge (`Merge pull request #N ...`) subject lands.
 pub(crate) fn merge_number(subject: &str) -> Option<u64> {
-    let digits = |n: &str| {
-        (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| n.parse().ok())
-            .flatten()
+    landed_pr(subject, "").map(|(number, _)| number)
+}
+
+/// The number and title GitHub left on a squash or a merge commit.
+pub(crate) fn landed_pr<'a>(subject: &'a str, body: &'a str) -> Option<(u64, &'a str)> {
+    let subject = subject.trim();
+    let (number, title) = if let Some(rest) = subject.strip_prefix("Merge pull request #") {
+        let title = body
+            .lines()
+            .next()
+            .filter(|line| !line.is_empty())
+            .unwrap_or(subject);
+        (rest.split(' ').next()?, title)
+    } else {
+        let (title, number) = subject.strip_suffix(')')?.rsplit_once(" (#")?;
+        (number, title)
     };
-    let squash = subject
-        .strip_suffix(')')
-        .and_then(|rest| rest.rsplit_once("(#"))
-        .and_then(|(_, n)| digits(n));
-    squash.or_else(|| {
-        let rest = subject.strip_prefix("Merge pull request #")?;
-        digits(rest.split(' ').next().unwrap_or(""))
-    })
+    if !number.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((number.parse().ok()?, title))
 }
 
 /// Now, in Unix seconds, as the stop rules' log keeps time.

@@ -489,6 +489,7 @@ test("a not-confirmed decision and the No part group copy as prompts too", () =>
 test("See the code of a Since you read story asks for the diff from the head it was read at, the full brief's from the PR's base (#497)", () => {
   const brief = /** @type {import("../../dist/types.js").BriefView["brief"]} */ ({ version: 1, pr: 7, head: "bbb", written_at: 1, stale: false, model: "opus", brief: { title: "Fog", overview: [], chapters: [], also: [] } });
   assert.deepEqual(diffArgs("/p", { brief, partial: false }), { project: "/p", number: 7, head: "bbb", title: "Fog" });
+  assert.deepEqual(diffArgs("/p", { brief, partial: false, landed: "ccc" }), { project: "/p", number: 7, head: "bbb", title: "Fog", landed: "ccc" });
   assert.deepEqual(diffArgs("/p", { brief, partial: false, since: "aaa" }), { project: "/p", number: 7, head: "bbb", title: "Fog", base: "aaa" });
 });
 

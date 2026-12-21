@@ -836,14 +836,15 @@ export type NewLaw = { id: string; on: string; text: string };
  * `paths` changed, and changed files of lit parts and root build manifests.
  */
 export type StaleBase = { laws: string[]; links: string[]; flows: string[]; paths: string[]; files: string[] };
-export type BriefView = { brief: StoredBrief; partial: boolean; expected?: Expected; stale_base?: StaleBase; since?: string };
+// The panel adds `landed` for playback. The stored brief keeps the head it was written at.
+export type BriefView = { landed?: string; brief: StoredBrief; partial: boolean; expected?: Expected; stale_base?: StaleBase; since?: string };
 /** What `pr_brief` answers: the brief, or that its write has started (it comes through `map-landed`). */
 export type BriefOpened = BriefView | { writing: true };
 /** A file a PR changed, with its lines added and removed; null of both for a binary file. */
 export type ChangedFile = { path: string; added: number | null; removed: number | null };
 /**
  * What `pr_panel` answers (`PrPanel` in `server/src/pr_briefs/view.rs`, spec #957): what the PR panel shows beyond the stored brief, for an open or a
- * merged PR. `branch`: null once merged. `head`: the PR's head while open, its squash commit on the default branch once merged. `brief_head`: the
+ * merged PR. `branch`: null once merged. `head`: the PR's head while open, its landed commit once merged. `brief_head`: the
  * latest stored brief's head, stale or not, null with none stored; `chapters_read`: the indices of its chapters read to their end at that head.
  * `since_chapters`: the chapter titles of the "Since you read" story stored for the open PR's head (the story's own title for a single one), empty
  * when there is none. `map_changes`: what the PR's Map diff marks, in the short brief's words (`MapCounts::sentence`), null when the map did
@@ -887,7 +888,7 @@ export type CommitFiles = { commit: string; short: string; label: string; url: s
 /**
  * What `pr_diff` is asked (`map.rs`): `parts`, only the files these parts own; `paths`, only these files; every file the PR changed when both are absent; `base`, a since story's head, which the diff runs from (#497).
  */
-export type PrDiffArgs = { project: string; number: number; head: string; title: string; parts?: string[]; paths?: string[]; base?: string };
+export type PrDiffArgs = PrTarget & { head: string; title: string; parts?: string[]; paths?: string[]; base?: string };
 
 /**
  * A project of the saved list (`server/src/projects.rs`): its main checkout, whether its folder was moved or deleted, and whether it is
@@ -1082,6 +1083,7 @@ type None = Record<string, never>;
 type Project = { project: string };
 type InPart = { project: string; part: string };
 type InPr = { project: string; number: number };
+type PrTarget = InPr & { landed?: string };
 type Expecting = { expected?: string | null };
 // The editor Open in editor uses, `openFilesIn` in `settings.json` (spec #873, "Settings"): `auto` picks the one that runs.
 export type OpenFilesIn = "auto" | "zed" | "cursor" | "vscode" | "jetbrains";
@@ -1265,8 +1267,8 @@ export interface Commands {
   map_update_undo: { args: InPart; reply: void };
   pr_brief: { args: InPr & { full?: boolean | null }; reply: BriefOpened | null };
   // The latest stored brief as stored, stale or not, never a since story; it starts no write (spec #957).
-  pr_brief_stored: { args: InPr; reply: BriefView | null };
-  pr_panel: { args: InPr; reply: PrPanel };
+  pr_brief_stored: { args: PrTarget; reply: BriefView | null };
+  pr_panel: { args: PrTarget; reply: PrPanel };
   // `older` (#638): "Read the one you have", the stored catch-up of an earlier fog list while it still holds.
   part_catch_up: { args: InPart & { older?: boolean | null }; reply: CatchUpOpened | null };
   part_catch_up_done: { args: InPart & { fog: string[] }; reply: void };
@@ -1277,13 +1279,13 @@ export interface Commands {
   pre_flight_clear: { args: Project; reply: null };
   micro_world_explore: { args: Project & { subject: { kind: "flow"; id: string } | { kind: "figure"; pr: number; chapter: number; step: number } }; reply: Explored };
   micro_world_page: { args: Project & { key: string }; reply: string };
-  brief_chapter_done: { args: InPr & { chapter: number; head: string }; reply: void };
+  brief_chapter_done: { args: PrTarget & { chapter: number; head: string }; reply: void };
   brief_since_done: { args: InPr & { head: string }; reply: void };
   briefs_waiting: { args: { project: string }; reply: WaitingBriefs | null };
-  pr_ratify: { args: InPr; reply: RatifyRow[] };
+  pr_ratify: { args: PrTarget; reply: RatifyRow[] };
   pr_map_review: { args: InPr; reply: MapReview | null };
   map_review_start: { args: InPr; reply: MapReview | null };
-  pr_map_diff: { args: InPr; reply: MapDiff | null };
+  pr_map_diff: { args: PrTarget; reply: MapDiff | null };
   ratify_site: { args: Project & { head: string; file: string; line?: number | null }; reply: SiteSnippet };
   projects: { args: None; reply: SavedProject[] };
   remove_project: { args: { path: string }; reply: SavedProject[] };
@@ -1324,7 +1326,7 @@ export interface Commands {
   law_patch_discard: { args: Project & { id: string }; reply: void };
   law_patch_open: { args: Project & { id: string }; reply: LawPatchOpened };
   new_law: { args: Project & { law: NewLaw; guards?: number | null }; reply: BackLawStarted };
-  guard_draft: { args: InPr; reply: NewLaw };
+  guard_draft: { args: PrTarget; reply: NewLaw };
   runs_resume: { args: None; reply: void };
   select: { args: { id: string | null }; reply: Selection | null };
   selected: { args: None; reply: Selection | null };
