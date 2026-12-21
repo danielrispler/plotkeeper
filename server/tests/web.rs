@@ -769,7 +769,13 @@ fn only_an_error_of_the_servers_own_reaches_the_page_as_server_error() {
     studio_server::LOGGER.send_errors_to(f.web.sink());
     let stream = open_stream(f.web.port());
 
-    log::error!("save the cards: disk full");
+    studio_server::unsaved(Err(std::io::Error::other("disk full")));
+    // A file in place of the data folder forces both writes to fail on every OS.
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let log = file.path().join("events");
+    studio_server::save_state(&log, b"state");
+    studio_server::save_roots(&log, &Default::default());
+    log::error!("no answer on s: writer unavailable");
     log::warn!("prune the event log: busy");
     log::error!(target: "ureq::unit", "x-api-key: secret");
     // The page shows its own errors itself, so they are not sent back to it.
@@ -781,7 +787,20 @@ fn only_an_error_of_the_servers_own_reaches_the_page_as_server_error() {
         .filter(|(name, _)| name == "server-error")
         .map(|(_, data)| data)
         .collect();
-    assert_eq!(sent, [serde_json::json!("save the cards: disk full")]);
+    let expected = [
+        ("save the card store: disk full", true),
+        ("keep the replayed state: ", true),
+        ("keep the worktree roots: ", true),
+        ("no answer on s: writer unavailable", false),
+    ];
+    assert_eq!(sent.len(), expected.len(), "{sent:?}");
+    for (event, (prefix, save)) in sent.iter().zip(expected) {
+        assert_eq!(event["save"], save, "{event}");
+        assert!(
+            event["message"].as_str().unwrap().starts_with(prefix),
+            "{event}"
+        );
+    }
 }
 
 /// Start-up registration (spec #753, "Projects"): the folder plotkeeper starts in adds its git root's project, in process for a first

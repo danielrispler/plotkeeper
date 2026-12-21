@@ -1,6 +1,6 @@
 // The notice line's error lines (danielrispler/plotkeeper#191). An `error` line of the Studio log shows here, from the server
 // as a `server-error` event (`main.ts`) and from the UI's own helper (`logLine` in dom.ts), once per distinct message
-// until Daniel dismisses it. Settings errors and the Claude Code version notice share the line and keep their rules.
+// until Daniel dismisses it. Settings errors and plain notices share the line and keep their rules.
 
 import type { Wired } from "./types.js";
 import { UNREACHABLE } from "./transport.js";
@@ -50,7 +50,7 @@ export function dropUnreachable() {
   notice.hidden = !rest.length;
 }
 
-// A plain notice, such as Claude Code's version changing: it joins the line and no dismiss removes it.
+// A plain notice, such as a review PR opening: it joins the line and no dismiss removes it.
 export const showNotice = (message: string) => void add(message);
 
 export function dismissNotice() {

@@ -11,7 +11,7 @@ const logged = [];
 globalThis.window = /** @type {any} */ ({ __TAURI__: { log: { warn: async (m) => logged.push(["warn", m]), error: async (m) => logged.push(["error", m]) } } });
 const { notRecording, showError, dismissNotice, dropUnreachable, setSettingsErrors, showNotice } = await import("../../dist/notice.js");
 const { failure, logLine } = await import("../../dist/dom.js");
-// What the page does with a `server-error` event (`main.ts`), whose payload is the error's message.
+// What the page does with a `server-error` event (`main.ts`), after extracting its message.
 const serverError = showError;
 const lines = () => line.textContent.split("\n").filter(Boolean);
 
@@ -63,13 +63,13 @@ test("dismissing hides the line and clears its errors, and a later error shows i
 });
 
 test("settings errors share the line with errors, and clearing them keeps the errors", () => {
-  line.textContent = "Claude Code 3 changed.";
+  line.textContent = "Review PR opened.";
   line.hidden = false;
   setSettingsErrors(["settings.json: bad"]);
   serverError("cards did not save");
-  assert.deepEqual(lines(), ["Claude Code 3 changed.", "settings.json: bad", "cards did not save"]);
+  assert.deepEqual(lines(), ["Review PR opened.", "settings.json: bad", "cards did not save"]);
   setSettingsErrors([]);
-  assert.deepEqual(lines(), ["Claude Code 3 changed.", "cards did not save"]);
+  assert.deepEqual(lines(), ["Review PR opened.", "cards did not save"]);
   assert.equal(line.hidden, false);
 });
 
@@ -80,20 +80,20 @@ test("clearing the settings errors hides a line that holds nothing else", () => 
   assert.equal(line.hidden, true);
 });
 
-test("dismissing removes the errors and keeps the version and writer notices beside them", () => {
-  showNotice("Claude Code 3 changed.");
+test("dismissing removes the errors and keeps the plain and writer notices beside them", () => {
+  showNotice("Review PR opened.");
   line.textContent += "\nSummaries are off: no writer";
   serverError("cards did not save");
   dismissNotice();
-  assert.deepEqual(lines(), ["Claude Code 3 changed.", "Summaries are off: no writer"]);
+  assert.deepEqual(lines(), ["Review PR opened.", "Summaries are off: no writer"]);
   assert.equal(line.hidden, false);
 });
 
-test("the version notice keeps the errors and settings lines shown beside it", () => {
+test("a plain notice keeps the errors and settings lines shown beside it", () => {
   setSettingsErrors(["settings.json: bad"]);
   serverError("cards did not save");
-  showNotice("Claude Code 3 changed.");
-  assert.deepEqual(lines(), ["settings.json: bad", "cards did not save", "Claude Code 3 changed."]);
+  showNotice("Review PR opened.");
+  assert.deepEqual(lines(), ["settings.json: bad", "cards did not save", "Review PR opened."]);
   assert.equal(line.hidden, false);
 });
 
@@ -130,14 +130,14 @@ test("an unreachable error draws nothing while the connection line shows, and dr
 // An unreachable error drawn before the connection line showed is stale once the connection changes (#1046): the line says it, or
 // plotkeeper is back. The page drops it whenever the stream's state changes (`main.ts`); the other lines stay.
 test("a drawn unreachable error goes when the connection changes, and the other lines stay", () => {
-  showNotice("Claude Code 3 changed.");
+  showNotice("Review PR opened.");
   serverError("rename: not a session id");
   serverError("select: plotkeeper is not reachable");
   dropUnreachable();
-  assert.deepEqual(lines(), ["Claude Code 3 changed.", "rename: not a session id"]);
+  assert.deepEqual(lines(), ["Review PR opened.", "rename: not a session id"]);
   assert.equal(line.hidden, false);
   dismissNotice();
-  assert.deepEqual(lines(), ["Claude Code 3 changed."], "a dismiss still removes the error that stayed");
+  assert.deepEqual(lines(), ["Review PR opened."], "a dismiss still removes the error that stayed");
   line.textContent = "";
   serverError("select: plotkeeper is not reachable");
   dropUnreachable();

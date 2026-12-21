@@ -134,6 +134,45 @@ pub struct LawDrafts {
     pub(crate) reviews: Arc<map_review::MapReviews>,
 }
 
+/// The same background step can fail to read, save or open a PR. Keep the cause
+/// until it is logged. Commands still return the original reason to the caller.
+struct DraftError {
+    message: String,
+    save: bool,
+}
+
+impl DraftError {
+    fn log(self, context: &str) {
+        let target = if self.save {
+            crate::SAVE_TARGET
+        } else {
+            module_path!()
+        };
+        log::error!(target: target, "{context}: {}", self.message);
+    }
+}
+
+impl From<String> for DraftError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            save: false,
+        }
+    }
+}
+
+impl From<&str> for DraftError {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+
+impl From<DraftError> for String {
+    fn from(error: DraftError) -> Self {
+        error.message
+    }
+}
+
 impl LawDrafts {
     pub fn new(store: PathBuf, runner: &Arc<Runner>) -> Arc<Self> {
         Self::with_gh(store, runner, Arc::default())
@@ -168,7 +207,7 @@ impl LawDrafts {
                 && let Some(drafts) = me.upgrade()
                 && let Err(why) = drafts.settle(&end)
             {
-                log::error!("law draft: {why}");
+                why.log("law draft");
             }
         });
         drafts
@@ -192,11 +231,17 @@ impl LawDrafts {
             Err(e) => Err(e.to_string()),
         }
     }
-    fn save(&self, draft: &Draft) -> Result<(), String> {
-        let bytes = serde_json::to_vec(draft).map_err(|e| e.to_string())?;
-        fs::create_dir_all(&self.store)
-            .and_then(|()| studio_workbench::write_atomic(&self.file(&draft.project), &bytes))
-            .map_err(|e| e.to_string())
+    fn save(&self, draft: &Draft) -> Result<(), DraftError> {
+        serde_json::to_vec(draft)
+            .map_err(io::Error::other)
+            .and_then(|bytes| {
+                fs::create_dir_all(&self.store)?;
+                studio_workbench::write_atomic(&self.file(&draft.project), &bytes)
+            })
+            .map_err(|e| DraftError {
+                message: e.to_string(),
+                save: true,
+            })
     }
 
     /// [`source`], refused on the default branch's map while no PR can open for its laws.
@@ -278,7 +323,7 @@ impl LawDrafts {
         }) {
             let id = delivery.id.clone();
             drop(guard);
-            return self.deliver(&main, &id).map(drop);
+            return self.deliver(&main, &id).map(drop).map_err(String::from);
         }
         if draft
             .fills
@@ -302,7 +347,7 @@ impl LawDrafts {
     // Only old versions created .accept journals. Finish the work already requested
     // before an upgrade, without starting a fill for a new save or a newly merged PR.
     fn consume_accept(self: &Arc<Self>, path: &Path) {
-        let result = (|| -> Result<(), String> {
+        let result = (|| -> Result<(), DraftError> {
             let _accepting = self
                 .accepting
                 .lock()
@@ -388,7 +433,7 @@ impl LawDrafts {
             Ok(())
         })();
         if let Err(why) = result {
-            log::error!("accepted map law draft: {why}");
+            why.log("accepted map law draft");
         }
     }
 
@@ -418,7 +463,7 @@ impl LawDrafts {
         groups: Vec<Vec<String>>,
         mut batch: Option<String>,
         commit: Option<&str>,
-    ) -> Result<(Vec<LawRun>, Option<String>), String> {
+    ) -> Result<(Vec<LawRun>, Option<String>), DraftError> {
         if !groups.is_empty()
             && draft.laws.is_empty()
             && !draft
@@ -508,7 +553,7 @@ impl LawDrafts {
         commit: Option<&str>,
         requests: Vec<LawRun>,
         mut failure: Option<String>,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Option<String>, DraftError> {
         for LawRun {
             mut request,
             writer_parts,
@@ -549,7 +594,7 @@ impl LawDrafts {
         Ok(failure)
     }
 
-    fn fail_run(self: &Arc<Self>, main: &str, id: &str, why: String) -> Result<(), String> {
+    fn fail_run(self: &Arc<Self>, main: &str, id: &str, why: String) -> Result<(), DraftError> {
         let guard = self.lock();
         let mut draft = self.read(main)?;
         let Some(fill) = draft
@@ -571,7 +616,7 @@ impl LawDrafts {
         Ok(())
     }
 
-    fn settle(self: &Arc<Self>, end: &Ended) -> Result<(), String> {
+    fn settle(self: &Arc<Self>, end: &Ended) -> Result<(), DraftError> {
         let route = source(&end.project);
         let snapshot = self.read(&end.project)?;
         let writer_files = snapshot
@@ -624,7 +669,7 @@ impl LawDrafts {
         if let Some((request, source)) = review
             && let Err(why) = self.submit_runs(&end.project, &source, None, vec![request], None)
         {
-            log::warn!("law reviewer: {why}");
+            log::warn!("law reviewer: {}", why.message);
         }
         if let Some(hold) = hold {
             drop(hold);
@@ -744,7 +789,7 @@ impl LawDrafts {
         let (drafts, main, id) = (self.clone(), main.to_owned(), id.to_owned());
         std::thread::spawn(move || {
             if let Err(why) = drafts.deliver(&main, &id) {
-                log::error!("law draft: {why}");
+                why.log("law draft");
             }
         });
     }
@@ -753,13 +798,17 @@ impl LawDrafts {
         self.opening.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn deliver(&self, main: &str, id: &str) -> Result<Option<map_draft::OpenedPr>, String> {
+    fn deliver(&self, main: &str, id: &str) -> Result<Option<map_draft::OpenedPr>, DraftError> {
         let _opening = self.one_opening();
         self.deliver_held(main, id)
     }
 
     /// [`LawDrafts::deliver`] for a caller that holds `opening`.
-    fn deliver_held(&self, main: &str, id: &str) -> Result<Option<map_draft::OpenedPr>, String> {
+    fn deliver_held(
+        &self,
+        main: &str,
+        id: &str,
+    ) -> Result<Option<map_draft::OpenedPr>, DraftError> {
         let delivery = {
             let _guard = self.lock();
             self.read(main)?.deliveries.into_iter().find(|d| d.id == id)
@@ -781,7 +830,9 @@ impl LawDrafts {
                     for d in draft.deliveries.iter_mut().filter(|d| d.id == id) {
                         d.failed = true;
                     }
-                    State::Failed { why: why.clone() }
+                    State::Failed {
+                        why: why.message.clone(),
+                    }
                 }
             };
             for fill in &mut draft.fills {
@@ -827,7 +878,7 @@ impl LawDrafts {
         &self,
         main: &str,
         delivery: &Delivery,
-    ) -> Result<(Option<map_draft::OpenedPr>, usize), String> {
+    ) -> Result<(Option<map_draft::OpenedPr>, usize), DraftError> {
         let repo = Path::new(main);
         let reference = back_a_law::default_branch_now(repo)?;
         let mut gone = delivery.attempted.unwrap_or_default();
@@ -836,6 +887,8 @@ impl LawDrafts {
         {
             return Ok((Some(pr), gone));
         }
+        // open_draft returns the callback's error as a string. Keep its kind across that boundary.
+        let mut save = false;
         let url = back_a_law::open_draft(
             &back_a_law::DraftPr {
                 repo,
@@ -861,7 +914,10 @@ impl LawDrafts {
                 if !problems.is_empty() {
                     return Err(problems.join("\n"));
                 }
-                fs::write(path, text).map_err(|e| e.to_string())?;
+                fs::write(path, text).map_err(|e| {
+                    save = true;
+                    e.to_string()
+                })?;
                 map::git(work, &["add", "--", system_map::MAP_FILE])?;
                 self.change(main, |draft| {
                     draft
@@ -871,6 +927,10 @@ impl LawDrafts {
                         .ok_or("The law draft is gone")?
                         .attempted = Some(gone);
                     Ok(())
+                })
+                .map_err(|error| {
+                    save = error.save;
+                    error.message
                 })?;
                 let mut body = String::from("These laws are on trust.\n");
                 for law in added {
@@ -890,7 +950,8 @@ impl LawDrafts {
                 }
                 Ok(Some(body))
             },
-        )?;
+        )
+        .map_err(|message| DraftError { message, save })?;
         Ok((url.as_deref().map(opened_pr).transpose()?, gone))
     }
 
@@ -912,7 +973,7 @@ impl LawDrafts {
         &self,
         project: &str,
         apply: impl FnOnce(&mut Draft) -> Result<(), String>,
-    ) -> Result<(), String> {
+    ) -> Result<(), DraftError> {
         let main = studio_workbench::main_checkout(Path::new(project))?;
         let guard = self.lock();
         let mut draft = self.read(&main)?;
@@ -940,6 +1001,7 @@ impl LawDrafts {
                     .ok_or("This sentence does not pass the law answer check")?;
             Ok(())
         })
+        .map_err(String::from)
     }
     pub fn drop_law(&self, project: &str, id: &str) -> Result<(), String> {
         self.change(project, |draft| {
@@ -947,6 +1009,7 @@ impl LawDrafts {
             draft.laws.remove(at);
             Ok(())
         })
+        .map_err(String::from)
     }
 
     pub fn keep(
@@ -987,7 +1050,7 @@ impl LawDrafts {
             self.save(&draft)?;
             id
         };
-        self.deliver_held(&main, &delivery_id)
+        self.deliver_held(&main, &delivery_id).map_err(String::from)
     }
 
     /// Clears away the Keeps that stopped short. One whose PR did open, its reply lost, takes its laws out of the draft: the PR,
@@ -1089,7 +1152,7 @@ impl LawDrafts {
             Err(why) => self.fail_run(project, run, why),
         };
         if let Err(why) = result {
-            log::error!("law draft pickup: {why}");
+            why.log("law draft pickup");
         }
     }
 }
