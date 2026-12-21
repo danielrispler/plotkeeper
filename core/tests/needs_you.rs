@@ -86,6 +86,97 @@ fn a_permission_notification_that_lands_before_its_request_gives_one_notice() {
     assert_eq!(live(&log), [notice(PROBE)]);
 }
 
+type PermissionCase = (&'static str, String, &'static str, Vec<State>);
+
+fn permission_input_cases() -> [PermissionCase; 5] {
+    use serde_json::json;
+    // #1430: Codex adds fields to the request that neither call event carries.
+    let command = json!({"command":"cargo test"});
+    let ask = json!({
+        "command": "cargo test",
+        "description": "Run tests",
+        "sandbox_permissions": "require_escalated",
+    });
+    let permission =
+        |agent: &str, tool: &str, input: &serde_json::Value, requested: &serde_json::Value| {
+            let fields =
+                json!({"studio_agent":agent,"tool_name":tool,"tool_input":input,"tool_use_id":"a"});
+            [
+                ev(
+                    "UserPromptSubmit",
+                    1,
+                    None,
+                    json!({"studio_agent":agent,"prompt":"Go"}),
+                ),
+                ev("PreToolUse", 2, None, fields.clone()),
+                ev(
+                    "PermissionRequest",
+                    3,
+                    None,
+                    json!({"studio_agent":agent,"tool_name":tool,"tool_input":requested}),
+                ),
+                ev("PostToolUse", 4, None, fields),
+            ]
+            .join("\n")
+        };
+    let codex = permission("codex", "Bash", &command, &ask);
+    let bash = |id: &str, command: &str| {
+        json!({
+            "studio_agent": "codex", "tool_name": "Bash",
+            "tool_input": {"command": command}, "tool_use_id": id,
+        })
+    };
+    let other = bash("b", "cargo check");
+    let mut concurrent: Vec<_> = codex.lines().map(String::from).collect();
+    concurrent.insert(2, ev("PreToolUse", 2, None, other.clone()));
+    concurrent.insert(4, ev("PostToolUse", 3, None, other));
+    concurrent.push(ev("PreToolUse", 5, None, bash("c", "cargo build")));
+    [
+        (
+            "Codex MCP with different input",
+            permission(
+                "codex",
+                "mcp__files__read",
+                &json!({"path":"a"}),
+                &json!({"path":"b"}),
+            ),
+            "s1",
+            vec![Running, Running, NeedsYou, NeedsYou],
+        ),
+        (
+            "Codex MCP with identical input",
+            permission(
+                "codex",
+                "mcp__files__read",
+                &json!({"path":"a"}),
+                &json!({"path":"a"}),
+            ),
+            "s1",
+            vec![Running, Running, NeedsYou, Running],
+        ),
+        (
+            "Claude Code with different input",
+            permission("claude", "Bash", &command, &ask),
+            "s1",
+            vec![Running, Running, NeedsYou, NeedsYou],
+        ),
+        (
+            "Codex concurrent commands and a later command",
+            concurrent.join("\n"),
+            "s1",
+            vec![
+                Running, Running, Running, NeedsYou, NeedsYou, Running, Running,
+            ],
+        ),
+        (
+            "Codex request first",
+            reordered(&codex, &[0, 2, 1, 3]),
+            "s1",
+            vec![Running, NeedsYou, NeedsYou, Running],
+        ),
+    ]
+}
+
 /// A session's state after each line of a log: it needs Daniel from its request for input until its
 /// tool, or the turn, ends.
 #[test]
@@ -194,7 +285,7 @@ fn a_request_for_input_needs_you_until_its_tool_ends() {
         ),
     ];
 
-    for (name, log, session, expected) in cases {
+    for (name, log, session, expected) in cases.into_iter().chain(permission_input_cases()) {
         let expected: Vec<Option<State>> = expected.into_iter().map(Some).collect();
         assert_eq!(states(&log, session), expected, "{name}");
     }

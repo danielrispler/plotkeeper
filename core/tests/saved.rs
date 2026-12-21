@@ -184,7 +184,8 @@ fn saved_state_of_another_format_or_beside_a_shorter_or_missing_day_file_is_igno
     // Format 10 is the build's before #824, whose turns kept a pasted prompt's tag as their line; 12 the build's
     // before spec #967, with no planning state and Herdr's tags in its turns' lines; 13 the build's before #974, whose
     // replay opened no block for a round's line; 14 the build's before the day files (spec #1072), whose positions were
-    // offsets in the one log file; 15 kept the agent’s spelling of Windows paths.
+    // offsets in the one log file; 15 kept the agent’s spelling of Windows paths. Format 16 could keep a
+    // Codex permission open after its command ended (#1430).
     let len = Some(log.len() as u64);
     for format in [
         "studio-state 0",
@@ -193,6 +194,7 @@ fn saved_state_of_another_format_or_beside_a_shorter_or_missing_day_file_is_igno
         "studio-state 13",
         "studio-state 14",
         "studio-state 15",
+        "studio-state 16",
     ] {
         let mut other_format = format.as_bytes().to_vec();
         other_format.extend(&saved[newline..]);
