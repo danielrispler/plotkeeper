@@ -422,6 +422,7 @@ fn runs() -> Runs {
         id: "19a2f-4d2-0".into(),
         kind,
         state,
+        held: state == RunState::Queued,
         at: 1_761_743_990_000,
         outcome,
         line: outcome.map(|_| "Finished, but 1 tool call was denied".into()),
@@ -457,6 +458,7 @@ fn runs() -> Runs {
         }),
     );
     Runs {
+        queued: 3,
         paused: Some("Claude hit its usage or rate limit".into()),
         runs: list,
         total: Some(figure("about 4% of the week", true)),
@@ -1991,6 +1993,7 @@ fn rounds() -> Vec<studio_understanding::Round> {
 fn map_draft() -> studio_server::map_draft::MapDraftView {
     use studio_server::map_draft::{GroupState, GroupView, MapDraftView, NotWritten, Rewritten};
     let group = |part: &str, state, why: Option<&str>, redraft| GroupView {
+        run: (state == GroupState::Writing).then(|| "19a2f-4d2-0".into()),
         parts: vec![part.into()],
         zones: Vec::new(),
         state,
@@ -2028,6 +2031,7 @@ fn map_draft() -> studio_server::map_draft::MapDraftView {
                 true,
             ),
             GroupView {
+                run: None,
                 parts: Vec::new(),
                 zones: vec!["web".into()],
                 state: GroupState::Waiting,

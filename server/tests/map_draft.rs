@@ -1670,76 +1670,256 @@ fn stop_racing_a_writer_end_publishes_the_landed_text_once() {
     }
 }
 
-/// Claude Code's result on a usage limit, which the runner reads as a rate limit.
-fn limited() -> String {
-    serde_json::json!({
-        "type": "result", "subtype": "success", "is_error": true,
-        "result": "Claude usage limit reached. Your limit will reset at 5pm.", "total_cost_usd": 0,
-    })
-    .to_string()
+fn fail_run(bench: &Bench, key: &str, reason: &str) {
+    let answer = serde_json::json!({
+        "type":"result", "subtype":"success", "is_error":true,
+        "result": if reason == "not-logged-in" { "Invalid API key · Please run /login" } else { "Claude usage limit reached. Your limit will reset at 5pm." },
+        "total_cost_usd":0,
+    });
+    write(
+        bench.root(),
+        &format!("answers/{key}.json"),
+        &answer.to_string(),
+    );
+    write(bench.root(), &format!("fail-{key}"), "");
+}
+
+fn paused_build(reason: &str) -> Bench {
+    let bench = bench();
+    write(
+        bench.root(),
+        "runs/paused.json",
+        &serde_json::json!({"end": reason}).to_string(),
+    );
+    let bench = bench.restarted(&[], || {});
+    queue_laws(&bench);
+    bench
+}
+
+fn queue_laws(bench: &Bench) {
+    for project in ["other", &bench.main()] {
+        bench
+            .runner
+            .submit(Request {
+                kind: Kind::LawDraft,
+                project: project.into(),
+                folder: bench.runner.new_folder().unwrap(),
+                prompt: "waiting".into(),
+                limits: Limits::of(Kind::LawDraft),
+                model: None,
+                units: None,
+                update: false,
+                subject: None,
+            })
+            .unwrap();
+    }
+}
+
+fn still_paused(bench: &Bench) {
+    for project in ["other", &bench.main()] {
+        let runs = bench.runner.runs(project);
+        assert!(runs.paused.is_some());
+        assert!(
+            runs.runs
+                .iter()
+                .any(|run| run.kind == Kind::LawDraft && run.state == RunState::Queued)
+        );
+    }
 }
 
 #[test]
-fn a_limit_mid_batch_pauses_the_queues_keeps_the_landed_groups_and_retries_after_resume() {
-    let bench = bench();
-    bench.answer("writer-b", &wrote(&["b", "c"]));
-    bench.answer(
-        "reviewer-b",
-        &judged(&[("b", "supported"), ("c", "supported")]),
-    );
-    fs::write(bench.root().join("answers/writer-a.json"), limited()).unwrap();
-    fs::write(bench.root().join("fail-writer-a"), "").unwrap();
-    bench.hold("writer-a");
-    bench.start();
-    bench.until(|view| view.groups[1].state == GroupState::Done);
-    bench.release("writer-a");
-    let view = bench.until(|view| view.groups[0].state == GroupState::WriterFailed);
-    assert!(
-        view.groups[0]
-            .why
-            .as_deref()
-            .unwrap()
-            .contains("usage or rate limit"),
-        "{:?}",
-        view.groups[0].why
-    );
-    assert!(bench.runner.runs(&bench.main()).paused.is_some());
-    assert_eq!(purpose_of(&view, "b"), "b does its job.");
+fn a_pressed_build_passes_the_pause_through_review_and_redraft() {
+    for reason in ["not-logged-in", "rate-limited"] {
+        let bench = paused_build(reason);
+        bench.hold("writer-a");
+        bench.answer("writer-a", &wrote(&["a"]));
+        bench.answer("writer-b", &wrote(&["b", "c"]));
+        bench.answer("reviewer-a", &judged(&[("a", "overreach")]));
+        bench.answer("redraft-a", &wrote(&["a"]));
+        bench.answer(
+            "reviewer-b",
+            &judged(&[("b", "supported"), ("c", "supported")]),
+        );
+        bench.start();
+        assert!(
+            bench
+                .runner
+                .runs(&bench.main())
+                .runs
+                .iter()
+                .any(|run| run.state == RunState::Running)
+        );
+        bench.release("writer-a");
+        let view = bench.until(|view| view.ready);
+        assert!(
+            view.groups
+                .iter()
+                .any(|group| group.redraft && group.state == GroupState::Done)
+        );
+        assert_eq!(bench.asked_of("reviewer-a").len(), 2);
+        still_paused(&bench);
+    }
+}
 
-    // A retry while paused waits for Resume.
-    fs::remove_file(bench.root().join("fail-writer-a")).unwrap();
-    bench.answer("writer-a", &wrote(&["a"]));
-    bench.answer("reviewer-a", &judged(&[("a", "supported")]));
-    let view = bench.drafts.retry(&bench.project(), 0).unwrap();
-    assert_eq!(view.groups[0].state, GroupState::Writing);
-    let runs = bench.runner.runs(&bench.main()).runs;
-    assert_eq!(
-        runs.iter().map(|run| run.state).collect::<Vec<_>>(),
-        [RunState::Queued]
-    );
-    // The zone run waits for that writer, through the pause, then hits the limit itself: the queues pause again, and its
-    // retry waits for Resume too.
-    assert_eq!(view.groups[2].state, GroupState::Waiting);
-    fs::write(bench.root().join("answers/zones.json"), limited()).unwrap();
-    fs::write(bench.root().join("fail-zones"), "").unwrap();
-    bench.runner.resume();
-    let view = bench.until(|view| view.groups[2].state == GroupState::WriterFailed);
-    assert_eq!(purpose_of(&view, "a"), "a does its job.");
-    let why = view.groups[2].why.clone().unwrap_or_default();
-    assert!(why.contains("usage or rate limit"), "{why}");
-    assert!(bench.runner.runs(&bench.main()).paused.is_some());
-    fs::remove_file(bench.root().join("fail-zones")).unwrap();
-    bench.answer("zones", &zone_text("Serves b and c", "Y holds b and c."));
-    let view = bench.drafts.retry(&bench.project(), 2).unwrap();
-    assert_eq!(view.groups[2].state, GroupState::Writing);
-    let queued = bench.runner.runs(&bench.main()).runs;
-    assert_eq!(
-        queued.iter().map(|run| run.state).collect::<Vec<_>>(),
-        [RunState::Queued]
-    );
-    bench.runner.resume();
-    bench.until(|view| view.ready);
-    assert_eq!(bench.asked_of("zones").len(), 2);
+#[test]
+fn retry_keeps_the_landed_groups_and_passes_the_pause_again() {
+    for (reason, why) in [
+        (
+            "not-logged-in",
+            "Claude is not logged in. Log in, then Retry.",
+        ),
+        (
+            "rate-limited",
+            "Claude hit its usage or rate limit. Wait for the limit to reset, then Retry.",
+        ),
+    ] {
+        let bench = bench();
+        bench.answer("writer-b", &wrote(&["b", "c"]));
+        bench.answer(
+            "reviewer-b",
+            &judged(&[("b", "supported"), ("c", "supported")]),
+        );
+        fail_run(&bench, "writer-a", reason);
+        bench.hold("writer-a");
+        bench.start();
+        bench.until(|view| view.groups[1].state == GroupState::Done);
+        bench.release("writer-a");
+        let view = bench.until(|view| view.groups[0].state == GroupState::WriterFailed);
+        assert_eq!(view.groups[0].why.as_deref(), Some(why));
+        queue_laws(&bench);
+        still_paused(&bench);
+        assert_eq!(purpose_of(&view, "b"), "b does its job.");
+
+        fs::remove_file(bench.root().join("fail-writer-a")).unwrap();
+        bench.answer("writer-a", &wrote(&["a"]));
+        bench.answer("reviewer-a", &judged(&[("a", "overreach")]));
+        bench.answer("redraft-a", &wrote(&["a"]));
+        bench.hold("writer-a");
+        let view = bench.drafts.retry(&bench.project(), 0).unwrap();
+        assert_eq!(view.groups[0].state, GroupState::Writing);
+        assert_eq!(view.groups[2].state, GroupState::Waiting);
+        assert!(
+            bench
+                .runner
+                .runs(&bench.main())
+                .runs
+                .iter()
+                .any(|run| run.state == RunState::Running)
+        );
+        fail_run(&bench, "zones", reason);
+        bench.release("writer-a");
+        let view = bench.until(|view| view.groups[2].state == GroupState::WriterFailed);
+        assert_eq!(view.groups[2].why.as_deref(), Some(why));
+        assert_eq!(purpose_of(&view, "a"), "a does its job.");
+        still_paused(&bench);
+        fs::remove_file(bench.root().join("fail-zones")).unwrap();
+        bench.answer("zones", &zone_text("Serves b and c", "Y holds b and c."));
+        bench.drafts.retry(&bench.project(), 2).unwrap();
+        let view = bench.until(|view| view.ready);
+        assert!(
+            view.groups
+                .iter()
+                .any(|group| group.redraft && group.state == GroupState::Done)
+        );
+        assert_eq!(bench.asked_of("zones").len(), 2);
+        still_paused(&bench);
+    }
+}
+
+#[test]
+fn only_a_failure_started_since_the_press_holds_the_next_reviewer() {
+    for (reason, late, paused) in [
+        ("not-logged-in", false, true),
+        ("rate-limited", false, true),
+        ("not-logged-in", true, true),
+        ("rate-limited", true, true),
+        ("not-logged-in", true, false),
+    ] {
+        let bench = if paused {
+            paused_build(reason)
+        } else {
+            bench()
+        };
+        if paused {
+            fail_run(&bench, "writer-a", reason);
+        } else {
+            // A normal writer failure leaves Retry available before the sibling pauses the queue.
+            write(bench.root(), "fail-writer-a", "");
+        }
+        bench.hold("writer-b");
+        bench.answer("writer-b", &wrote(&["b", "c"]));
+        bench.answer(
+            "reviewer-b",
+            &judged(&[("b", "supported"), ("c", "supported")]),
+        );
+        if late {
+            fail_run(&bench, "writer-b", reason);
+        }
+        bench.start();
+        bench.until(|view| view.groups[0].state == GroupState::WriterFailed);
+        fs::remove_file(bench.root().join("fail-writer-a")).unwrap();
+        bench.answer("writer-a", &wrote(&["a"]));
+        bench.answer("reviewer-a", &judged(&[("a", "supported")]));
+        if late {
+            bench.hold("writer-a");
+            bench.drafts.retry(&bench.project(), 0).unwrap();
+            bench.release("writer-b");
+            bench.until(|view| view.groups[1].state == GroupState::WriterFailed);
+            if !paused {
+                queue_laws(&bench);
+            }
+            bench.answer("reviewer-a", &judged(&[("a", "overreach")]));
+            bench.answer("redraft-a", &wrote(&["a"]));
+            bench.hold("reviewer-a");
+            bench.release("writer-a");
+            bench.until(|view| view.groups[0].state == GroupState::Checking);
+        } else {
+            bench.hold("reviewer-b");
+            bench.release("writer-b");
+            bench.until(|view| view.groups[1].state == GroupState::Checking);
+        }
+        let runs = bench.runner.runs(&bench.main());
+        let reviewer = runs
+            .runs
+            .iter()
+            .find(|run| run.kind == Kind::FirstMap && run.state != RunState::Ended)
+            .unwrap();
+        assert_eq!(
+            reviewer.state,
+            if late {
+                RunState::Running
+            } else {
+                RunState::Queued
+            },
+            "{reason} late={late} paused={paused}"
+        );
+        still_paused(&bench);
+        if late {
+            // While stopped, the reviewer finishes. Its redraft must wait for a fresh press.
+            let root = bench.root().to_path_buf();
+            let written = serde_json::from_slice(&fs::read(bench.file()).unwrap()).unwrap();
+            let pid = bench.pid_of(0, &written);
+            let bench = bench.restarted(&[pid], || {
+                fs::remove_file(root.join("hold-reviewer-a")).unwrap();
+            });
+            still_paused(&bench);
+            let view = bench.until(|view| view.groups.len() == 4);
+            let runs = bench.runner.runs(&bench.main());
+            let held = runs
+                .runs
+                .iter()
+                .find(|run| run.kind == Kind::FirstMap)
+                .unwrap();
+            assert_eq!(held.state, RunState::Queued);
+            assert!(held.held);
+            assert_eq!(view.groups[3].run.as_ref(), Some(&held.id));
+            fs::remove_file(root.join("fail-writer-b")).unwrap();
+            bench.answer("writer-b", &wrote(&["b", "c"]));
+            bench.drafts.retry(&bench.project(), 1).unwrap();
+            bench.until(|view| view.ready);
+            still_paused(&bench);
+        }
+    }
 }
 
 /// Kills the process group `pid` leads.

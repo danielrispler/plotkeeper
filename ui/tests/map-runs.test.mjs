@@ -34,7 +34,6 @@ const acts = (calls, copy = async () => "copied", yes = true) => ({
 });
 // The buttons of a node, by their words.
 const button = (node, words) => node.find("button").find((each) => each.text === words);
-const texts = (nodes) => nodes.map((node) => node.text).join("\n");
 
 test("the queue shows in order: the running run first as it was asked for, then the ones that wait", () => {
   const rows = runRows({ paused: null, runs: [run("a", "running"), run("b", "queued"), run("c", "queued", { kind: "micro-world" }), run("d", "queued", { kind: "first-map" }), run("e", "queued", { kind: "law-draft" })] });
@@ -135,18 +134,21 @@ test("when the clipboard refuses, the prompt shows in a box to copy by hand", as
 });
 
 test("a pause shows one indicator with Resume, whatever the runs", () => {
-  const calls = [];
   const paused = "Claude is not logged in: run `claude` in a terminal and log in with /login";
-  const nodes = runsNodes({ paused, runs: [ended("f", "not-logged-in", paused), run("b", "queued")] }, acts(calls));
-  const indicators = nodes.filter((node) => node.className.includes("runs-paused"));
-  assert.equal(indicators.length, 1);
-  assert.match(indicators[0].text, /Background runs are paused/);
-  assert.match(indicators[0].text, /Claude is not logged in/);
-  button(indicators[0], "Resume").listeners.click();
-  assert.deepEqual(calls, [["resume"]]);
+  for (const { queued, label } of [{ queued: 3, label: "Resume 3 queued runs" }, { queued: 1, label: "Resume 1 queued run" }, { queued: 0, label: "Resume" }]) {
+    const calls = [];
+    const runs = queued ? [ended("f", "not-logged-in", paused), run("b", "queued")] : [];
+    const nodes = runsNodes({ paused, queued, runs }, acts(calls));
+    const indicators = nodes.filter((node) => node.className.includes("runs-paused"));
+    assert.equal(indicators.length, 1);
+    assert.match(indicators[0].text, /Background runs are paused/);
+    assert.match(indicators[0].text, /Claude is not logged in/);
+    const resume = button(indicators[0], label);
+    assert.ok(resume, label);
+    resume.listeners.click();
+    assert.deepEqual(calls, [["resume"]]);
+  }
   assert.equal(runRows({ paused, runs: [run("b", "queued")] })[0].note, "Queued, paused");
-  // The indicator shows with no run of this project too: the pause holds every project's queue.
-  assert.equal(texts(runsNodes({ paused, runs: [] }, acts([]))).includes("Resume"), true);
 });
 
 test("the note of a copied prompt is drawn again with its row, so a redraw of the map keeps it", () => {

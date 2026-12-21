@@ -16,7 +16,7 @@
 //! - **The limits.** One run at a time per project, or one batch of runs that hold the project's slot together
 //!   ([`Runner::submit_batch`]), the others queued in the order they were asked for; a time limit the launcher keeps; a
 //!   third of the cores for builds; and a failure on the login or a rate limit pauses every queue until
-//!   [`Runner::resume`].
+//!   [`Runner::resume`], except for a First map batch with a pass from Build my map or Retry.
 
 use crate::records::Notice;
 use crate::run_cost::{self, Figure, PlanKind};
@@ -661,6 +661,8 @@ pub struct RunView {
     pub id: String,
     pub kind: Kind,
     pub state: RunState,
+    /// Queued behind the login or limit pause, as opposed to waiting for the project slot.
+    pub held: bool,
     /// When it was asked for, started or ended, by its state; Unix milliseconds.
     pub at: u64,
     /// How an ended run ended, and one line on it.
@@ -679,6 +681,8 @@ pub struct RunView {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Runs {
     pub paused: Option<String>,
+    /// Resume covers every project.
+    pub queued: usize,
     pub runs: Vec<RunView>,
     /// What every run of the last 7 days cost, all projects, dismissed runs included; none when that is nothing.
     pub total: Option<Figure>,
@@ -1816,6 +1820,16 @@ struct Run {
 }
 
 impl Run {
+    fn held_by_pause(&self, paused: Option<Pause>, passes: &BTreeMap<String, Vec<String>>) -> bool {
+        paused.is_some()
+            && matches!(self.phase, Phase::Queued)
+            && !self
+                .stored
+                .batch
+                .as_ref()
+                .is_some_and(|batch| passes.contains_key(batch))
+    }
+
     fn queued(stored: Stored) -> Self {
         Self {
             stored,
@@ -1831,6 +1845,9 @@ struct State {
     runs: Vec<Run>,
     /// Why the queues are paused, until Daniel resumes them.
     paused: Option<Pause>,
+    /// Each First map batch allowed through a pause, with the runs already going at its latest press.
+    /// Take that snapshot under the queue lock, so start order never depends on the wall clock.
+    passes: BTreeMap<String, Vec<String>>,
     /// The ended runs whose folder a module is still reading, by id, with how many holds each has ([`Runner::hold`]).
     held: BTreeMap<String, usize>,
     /// The batches whose run's end is being told, by project and batch, once per end: each holds its project's slot as a
@@ -1996,7 +2013,7 @@ impl Runner {
     /// that builds no command.
     pub fn submit(&self, request: Request) -> Result<String, Refusal> {
         let stored = self.prepare(&request, None)?;
-        Ok(self.queue(vec![stored]).remove(0))
+        Ok(self.queue(vec![stored], false).remove(0))
     }
 
     /// Queues `requests` as one batch, which holds its project's slot together: its runs start together, each with its own
@@ -2032,7 +2049,10 @@ impl Runner {
                 }
             }
         }
-        Ok(self.queue(prepared))
+        let build = prepared
+            .first()
+            .is_some_and(|run| run.kind == Kind::FirstMap && !run.update);
+        Ok(self.queue(prepared, build))
     }
 
     /// Queues `request` in `batch`: while a run of that batch is running it starts at once, as a reviewer or a retry of a
@@ -2040,23 +2060,42 @@ impl Runner {
     /// [`Runner::submit`] refuses.
     pub fn join(&self, batch: &str, request: Request) -> Result<String, Refusal> {
         let stored = self.prepare(&request, Some(batch.to_string()))?;
-        Ok(self.queue(vec![stored]).remove(0))
+        Ok(self.queue(vec![stored], false).remove(0))
+    }
+
+    /// A press of Retry lets this First map batch through the pause again, including its queued siblings.
+    pub(crate) fn retry_build(&self, batch: &str, request: Request) -> Result<String, Refusal> {
+        let stored = self.prepare(&request, Some(batch.to_string()))?;
+        Ok(self.queue(vec![stored], true).remove(0))
     }
 
     /// Queues the prepared runs and starts what may start: their ids.
-    fn queue(&self, runs: Vec<Stored>) -> Vec<String> {
+    fn queue(&self, runs: Vec<Stored>, pressed: bool) -> Vec<String> {
         let ids: Vec<String> = runs.iter().map(|stored| stored.id.clone()).collect();
         let mut projects: Vec<String> = runs.iter().map(|stored| stored.project.clone()).collect();
         projects.dedup();
         let mut state = self.state();
         let was_idle = !Self::any_unended(&state);
+        if pressed && let Some(batch) = runs.first().and_then(|run| run.batch.clone()) {
+            let older = state
+                .runs
+                .iter()
+                .filter(|run| matches!(run.phase, Phase::Running { .. }))
+                .map(|run| run.stored.id.clone())
+                .collect();
+            state.passes.insert(batch, older);
+        }
         state.runs.extend(runs.into_iter().map(Run::queued));
         self.advance(&mut state);
+        // All open queues show the same count on Resume.
+        let told = state.paused.map(|_| Self::projects(&state));
         drop(state);
         if let (true, Some(project)) = (was_idle, projects.first()) {
             self.went_busy.tell(project);
         }
-        projects.iter().for_each(|project| self.tell(project));
+        told.unwrap_or(projects)
+            .iter()
+            .for_each(|project| self.tell(project));
         ids
     }
 
@@ -2152,14 +2191,19 @@ impl Runner {
             .then(|| dir.to_path_buf())
     }
 
-    /// Starts the first queued run of each project that has none going, unless the queues are paused, and with it every
+    /// Starts the first eligible queued run of each free project (only batches with a pass while paused), and with it every
     /// other queued run of its batch. A project is busy while any of its runs is running, wherever that run sits in the
     /// order, or while the end of a batch's run is told; while that run is a batch's, a queued run of the same batch joins
     /// it and starts.
     fn advance(&self, state: &mut State) {
-        if state.paused.is_some() {
-            return;
-        }
+        // Keep the pass through end listeners: they may join a reviewer after dismissing its writer.
+        state.passes.retain(|batch, _| {
+            state.telling.iter().any(|(_, id)| id == batch)
+                || state.runs.iter().any(|run| {
+                    run.stored.batch.as_ref() == Some(batch)
+                        && !matches!(run.phase, Phase::Ended { .. })
+                })
+        });
         // Each project that is busy, with the batch that holds it: none for a run on its own.
         let running = state
             .runs
@@ -2173,6 +2217,9 @@ impl Runner {
         let mut unstarted = Vec::new();
         for run in &mut state.runs {
             let stored = &run.stored;
+            if run.held_by_pause(state.paused, &state.passes) {
+                continue;
+            }
             let free = !busy.iter().any(|(project, _)| *project == stored.project);
             let joins = stored.batch.is_some()
                 && busy.contains(&(stored.project.clone(), stored.batch.clone()));
@@ -2183,7 +2230,7 @@ impl Runner {
             // A run that could not start ended at once, and the next in its queue has its turn.
             match &run.phase {
                 Phase::Running { .. } => {
-                    busy.push((run.stored.project.clone(), run.stored.batch.clone()));
+                    busy.push((stored.project.clone(), stored.batch.clone()));
                 }
                 Phase::Ended { outcome, .. } => {
                     unstarted.push(Self::ended_of(run, outcome.end));
@@ -2321,13 +2368,10 @@ impl Runner {
         let end = self.finish(run, fingerprint);
         let ended = Self::ended_of(run, end);
         let telling = Self::telling(&mut state, &ended.id);
-        let pause = end.pause();
-        if pause.is_some() {
-            self.pause(&mut state, pause);
-        }
+        self.pause_after(&mut state, id, end);
         self.advance(&mut state);
         // A pause holds every project's queue, so each project with runs draws again.
-        let told = Self::told(&state, pause, &project);
+        let told = Self::told(&state, &project);
         drop(state);
         self.tell_ends(vec![ended], telling);
         told.iter().for_each(|project| self.tell(project));
@@ -2517,6 +2561,14 @@ impl Runner {
         }
     }
 
+    fn pause_after(&self, state: &mut State, id: &str, end: End) {
+        let Some(why) = end.pause() else { return };
+        state
+            .passes
+            .retain(|_, older| older.iter().any(|run| run == id));
+        self.pause(state, Some(why));
+    }
+
     /// Pauses the queues for `why`, or resumes them with none, and keeps that for the next start.
     fn pause(&self, state: &mut State, why: Option<Pause>) {
         state.paused = why;
@@ -2536,6 +2588,7 @@ impl Runner {
     /// Daniel resumed the queues after a login or limit failure.
     pub fn resume(&self) {
         let mut state = self.state();
+        state.passes.clear();
         self.pause(&mut state, None);
         self.advance(&mut state);
         let projects = Self::projects(&state);
@@ -2585,7 +2638,6 @@ impl Runner {
             );
         }
         let dir = self.dir(id);
-        let mut pause = None;
         // How the run ended, to tell: cancelled, or as it ended on its own at this moment; none for an ended run, told already.
         let mut end = match state.runs[at].phase {
             Phase::Ended { .. } => None,
@@ -2610,10 +2662,7 @@ impl Runner {
             // It ended on its own: a login or limit failure still pauses.
             let ended = self.finish(&mut state.runs[at], fingerprint.take());
             end = Some(ended);
-            pause = ended.pause();
-            if pause.is_some() {
-                self.pause(&mut state, pause);
-            }
+            self.pause_after(&mut state, id, ended);
         }
         let run = state.runs.remove(at);
         if !matches!(run.phase, Phase::Ended { .. }) {
@@ -2634,7 +2683,7 @@ impl Runner {
             log::warn!("background run {id}: its folder was not removed: {e}");
         }
         self.advance(&mut state);
-        let told = Self::told(&state, pause, &run.stored.project);
+        let told = Self::told(&state, &run.stored.project);
         drop(state);
         if let Some(end) = end {
             self.tell_soon(Self::ended_of(&run, end), None);
@@ -2715,10 +2764,10 @@ impl Runner {
         Err(refused)
     }
 
-    /// The projects to tell of a change in `project`: itself, and every project with runs when the change paused the
-    /// queues. `project` is always told, also once its last run is gone.
-    fn told(state: &State, pause: Option<Pause>, project: &str) -> Vec<String> {
-        let mut told = match pause {
+    /// The projects to tell of a change in `project`: itself, and every project with runs while paused (the count may
+    /// have changed). `project` is always told, also once its last run is gone.
+    fn told(state: &State, project: &str) -> Vec<String> {
+        let mut told = match state.paused {
             Some(_) => Self::projects(state),
             None => Vec::new(),
         };
@@ -2826,6 +2875,7 @@ impl Runner {
             .filter(|run| run.stored.project == project)
             .map(|run| {
                 let stored = &run.stored;
+                let held = run.held_by_pause(state.paused, &state.passes);
                 let (state, at, outcome) = match &run.phase {
                     Phase::Queued => (RunState::Queued, stored.created_ms, None),
                     Phase::Running { since_ms } => (RunState::Running, *since_ms, None),
@@ -2834,6 +2884,7 @@ impl Runner {
                 RunView {
                     id: stored.id.clone(),
                     kind: stored.kind,
+                    held,
                     state,
                     at,
                     outcome: outcome.map(|outcome| outcome.end),
@@ -2849,6 +2900,11 @@ impl Runner {
                 }
             });
         Runs {
+            queued: state
+                .runs
+                .iter()
+                .filter(|run| matches!(run.phase, Phase::Queued))
+                .count(),
             paused: state.paused.map(|why| why.line().to_string()),
             runs: runs.collect(),
             total: costs.total(),

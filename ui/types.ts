@@ -731,9 +731,9 @@ export type Expected = { expected: string[]; touched: string[] };
 // it was asked for, started or ended, by its state. An ended run says how it ended in `line`, lists the tool calls it was denied, and
 // carries its `prompt` to copy on every end but a clean one. `paused` is why every queue waits, null while they run.
 type RunEnd = "done" | "denied" | "failed" | "timed-out" | "died" | "setup-failed" | "not-logged-in" | "rate-limited";
-export type RunView = { id: string; kind: "back-law" | "micro-world" | "map-review" | "first-map" | "law-draft"; state: "queued" | "running" | "ended"; at: number; outcome: RunEnd | null; line: string | null; warning?: string | null; denials: string[]; prompt: string | null; cost?: Figure | null };
+export type RunView = { id: string; held?: boolean; kind: "back-law" | "micro-world" | "map-review" | "first-map" | "law-draft"; state: "queued" | "running" | "ended"; at: number; outcome: RunEnd | null; line: string | null; warning?: string | null; denials: string[]; prompt: string | null; cost?: Figure | null };
 // `total`: what every run of the last 7 days cost, all projects, dismissed runs included; null when that is nothing (#1060).
-export type Runs = { paused: string | null; runs: RunView[]; total?: Figure | null };
+export type Runs = { queued?: number; paused: string | null; runs: RunView[]; total?: Figure | null };
 /** Ratifying (`ratify.rs`): an item of a PR is a map change (kind part, zone, actor, link, law or flow) or a decision the agent declared. */
 export type PendingItem = { pr: number; kind: string; id: string };
 // `evidence` (#499): on a link the PR adds, the import sites behind it, stored on its brief when it was written, read at `head`.
@@ -973,7 +973,7 @@ export type MapDraft = {
   map: string;
   // `estimate`: what a failed group's Retry is estimated to cost (#1060). `check`: Update map's still-true check, a group with no writer
   // (#1105); a past payload has none.
-  groups: { parts: string[]; zones: string[]; state: MapDraftState; why: string | null; redraft: boolean; undone: boolean; estimate?: Figure | null; check?: boolean }[];
+  groups: { run?: string | null; parts: string[]; zones: string[]; state: MapDraftState; why: string | null; redraft: boolean; undone: boolean; estimate?: Figure | null; check?: boolean }[];
   verdicts: Record<string, MapReviewItem>;
   rewritten: Record<string, { before: string; why: string; summary: string | null }>;
   settled: string[];
