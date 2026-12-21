@@ -73,7 +73,7 @@ test("the broken-law drill-down shows the log's tail and opens the run on GitHub
   assert.equal(ciDrawer(ci("unreadable", { run_url: null })).jumps.length, 0);
 });
 
-const entry = (commit, extra = {}) => ({ commit, short: commit.slice(0, 7), label: `change ${commit}`, fogged: false, brief: null, ...extra });
+const entry = (commit, extra = {}) => ({ commit, short: commit.slice(0, 7), label: `change ${commit}`, fogged: false, brief: null, placement: /** @type {const} */ ("own"), ...extra });
 
 test("the strip marks the commit being viewed and the ones Daniel has not caught up on, oldest first", () => {
   const rows = stripOf([entry("aaaaaaaa"), entry("bbbbbbbb", { fogged: true }), entry("cccccccc", { fogged: true })], "bbbbbbbb");

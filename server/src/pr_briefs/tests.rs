@@ -3167,9 +3167,11 @@ fn a_past_story_supplies_landed_decisions_but_no_number_based_offer() {
     let mut tray = [ready(7)];
     briefs.annotate_with(&project, &store, None, &mut tray);
     assert!(tray[0].brief.is_none());
-    let strip = crate::history::part_history(dir.path(), "beta", &Default::default(), |n| {
+    let strip = crate::history::part_history(dir.path(), "beta", None, &Default::default(), |n| {
         store.latest(n).is_some()
-    });
+    })
+    .unwrap()
+    .entries;
     assert!(strip.iter().any(|entry| entry.commit == pair[1].commit));
     assert!(strip.iter().all(|entry| entry.brief.is_none()));
     let fog = crate::fog::UnreadCommit {

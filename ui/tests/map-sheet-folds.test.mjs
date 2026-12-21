@@ -3,7 +3,7 @@
 // each on its own, ordered Laws, Talks to, This session here, Holds, History. Run: `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { El, fakeDocument, tauri } from "./dom.mjs";
+import { El, Live, connect, fakeDocument, tauri } from "./dom.mjs";
 
 // The part's ruled-out notes (spec #1134) as the server holds them: dismiss and restore flip `dismissed_at`.
 /** @type {any[]} */
@@ -12,8 +12,10 @@ const ruledCalls = [];
 // While set, a dismiss or restore is saved only once it settles.
 /** @type {Promise<void> | null} */
 let held = null;
+/** @type {import("../../dist/types.js").HistoryPage} */
+let page = { history: null, entries: [], cursor: null, stop: "start", reached: null };
 tauri(ruledCalls, (command, args) => {
-  if (command === "map_history") return [];
+  if (command === "map_history") return page;
   if (command === "ruled_out") return ruledNotes.filter((note) => note.parts.includes(args.part)).map((note) => ({ ...note }));
   if (command === "ruled_out_dismiss" || command === "ruled_out_restore") {
     const save = () => {
@@ -604,4 +606,28 @@ test("Copy for agent copies the spec's text: live notes only, You said first, ne
   );
   const many = Array.from({ length: 12 }, (_, i) => mk(`n${i}`, { text: `Ruled out ${i}.`, at: at + i * day }));
   assert.equal(ruledCopy("Hook", many).split("\n").length, 11);
+});
+
+test("the strip shows the first page oldest first and follows both the walked head and the measured map", async () => {
+  const v = view({ project: "/personal" });
+  const slot = connect(new Live("div"));
+  const original = document;
+  globalThis.document = fakeDocument({}, Live);
+  for (const [head, hash, label] of [["one", "a", "First"], ["two", "a", "Local"], ["two", "b", "Edited"]]) {
+    v.state.history = { head, map_hash: hash };
+    page = {
+      history: v.state.history, stop: "rows", cursor: 20, reached: 100,
+      entries: [label, "Older"].map((name) => ({ commit: name, short: name, label: name, placement: "today", fogged: false, brief: null })),
+    };
+    drawStrip(v, "store", slot);
+    await new Promise((done) => setTimeout(done, 0));
+    assert.deepEqual(classed(slot, "hist-commit").map((button) => button.text), ["Older", label]);
+  }
+  v.state.personal = true;
+  v.state.history = { head: "two", map_hash: "c" };
+  page = { history: v.state.history, entries: [], cursor: 2000, stop: "limit", reached: 100 };
+  drawStrip(v, "store", slot);
+  await new Promise((done) => setTimeout(done, 0));
+  assert.match(slot.textContent, /No commits for this part on this page/);
+  globalThis.document = original;
 });
