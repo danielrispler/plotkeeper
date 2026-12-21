@@ -189,3 +189,22 @@ test("issues that could not be read say so with the reason, and the text box and
   button(nodes, "Pick parts by hand").listeners.click();
   assert.deepEqual(calls, [["predict", null, "Make it faster"], ["byHand"]]);
 });
+
+test("the Pre-flight button appears when the open project gets a readable map", async () => {
+  const { openPage } = await import("./address-page.mjs");
+  const { mapState } = await import("../../scripts/snap/fixtures-shared.ts");
+  const { map, settle } = await openPage("");
+  const button = document.getElementById("pre-flight-button");
+  const live = mapState({ project: "/w/a" });
+  const empty = { ...live, status: "none", from: null, source: null };
+  let reply = empty;
+  /** @type {any} */ (window).__TAURI__.core.invoke = command => Promise.resolve(command === "map_state" ? reply : null);
+  map.openMap(live.project);
+  await settle();
+  assert.equal(button.hidden, true, "before the first map");
+  for (const [state, hidden] of /** @type {const} */ ([[live, false], [{ ...live, source: "{" }, true], [empty, true]])) {
+    reply = state;
+    await map.reloadMap();
+    assert.equal(button.hidden, hidden, state.status);
+  }
+});

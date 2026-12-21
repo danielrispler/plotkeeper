@@ -10,7 +10,7 @@ import type { Binding } from "./settings.js";
 // close it, and a close returns the focus to where it was before it opened, as no button opened it for the browser to go back to; a click
 // outside on something that takes the focus, such as a text field, keeps the focus there.
 // biome-ignore lint/complexity/noExcessiveLinesPerFunction: ratcheted at #554; split it rather than grow it
-export function showPalette(entries: Entry[], run: (binding: Binding) => void) {
+export function showPalette(entries: Entry[], run: (binding: Binding) => void, hasMap = true) {
   const picker = element("palette");
   if (picker.matches(":popover-open")) {
     picker.hidePopover();
@@ -35,7 +35,10 @@ export function showPalette(entries: Entry[], run: (binding: Binding) => void) {
     field.setAttribute(name, value),
   );
   form.append(field, close);
-  const shown = () => entries.filter((entry) => entry.title.toLowerCase().includes(field.value.trim().toLowerCase()));
+  const shown = () => entries.filter(({ binding, title }) => {
+    const action = typeof binding === "string" ? binding : binding[0];
+    return (hasMap || action !== "studio::PreFlight") && title.toLowerCase().includes(field.value.trim().toLowerCase());
+  });
   let highlighted = 0;
   const draw = () => {
     rows.replaceChildren(
@@ -90,4 +93,12 @@ export function showPalette(entries: Entry[], run: (binding: Binding) => void) {
   };
   picker.showPopover();
   field.focus();
+  // The first map can arrive while the palette is open. Keep the filter and the highlighted action.
+  return (available: boolean) => {
+    if (available === hasMap || !picker.matches(":popover-open")) return;
+    const active = shown()[highlighted];
+    hasMap = available;
+    highlighted = active ? Math.max(0, shown().indexOf(active)) : 0;
+    draw();
+  };
 }
