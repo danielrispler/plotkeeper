@@ -1,11 +1,14 @@
 //! The `typescript-imports` extractor: the import specifiers of script files, read from a token stream that leaves out
-//! comments, strings and the text of template literals, resolved to tracked files: a relative specifier to the file it
-//! names, a bare one to the `package.json` of the workspace package it names.
+//! comments, strings and the text of template literals, resolved to tracked files: a relative specifier and a path alias
+//! (`aliases`) to the file they name, a bare one to the `package.json` of the workspace package it names.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Extractor, Output, Pair, Repo};
 use crate::pattern::Pattern;
+use aliases::Aliases;
+
+mod aliases;
 
 pub(crate) struct TypescriptImports;
 
@@ -514,7 +517,13 @@ fn resolve_import(from: &str, spec: &str, tracked: &BTreeSet<&str>) -> Option<St
         return None;
     }
     let target = crate::extract::folders::join(crate::extract::folder_of(from), spec)?;
-    let mut candidates = vec![target.clone()];
+    script_at(&target, tracked)
+}
+
+/// The tracked file an import of the path `target` reads, if one exists: the path itself, the source a `.js` name stands
+/// for, the path with a script's extension, or the folder's `index`.
+fn script_at(target: &str, tracked: &BTreeSet<&str>) -> Option<String> {
+    let mut candidates = vec![target.to_string()];
     for (written, real) in [
         (".js", ".ts"),
         (".js", ".tsx"),
@@ -698,14 +707,20 @@ fn follow<'a>(
     }
 }
 
-/// Each script file paired with the tracked files its relative imports name and the `package.json` of each workspace
+/// Each script file paired with the tracked files its relative and alias imports name and the `package.json` of each workspace
 /// package it imports, and with the file behind each pure barrel it imports that exports what it takes; and the problems
 /// of the workspace's packages.
 fn typescript_imports(repo: &Repo) -> (Vec<Pair>, Vec<String>) {
     let tracked = repo.files();
     let (packages, problems) = workspace_packages(repo);
-    let resolve = |file: &str, spec: &str| {
-        resolve_import(file, spec, tracked).or_else(|| packages.get(package_name(spec)?).cloned())
+    let mut aliases = Aliases::new(repo);
+    let mut resolve = |file: &str, spec: &str| {
+        resolve_import(file, spec, tracked)
+            .or_else(|| {
+                let targets = aliases.targets(file, spec);
+                targets.iter().find_map(|target| script_at(target, tracked))
+            })
+            .or_else(|| packages.get(package_name(spec)?).cloned())
     };
     let mut imports = Vec::new();
     let mut barrels: BTreeMap<String, Barrel<String>> = BTreeMap::new();
