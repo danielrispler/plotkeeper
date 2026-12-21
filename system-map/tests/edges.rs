@@ -1185,8 +1185,422 @@ fn without_a_workspace_config_a_bare_specifier_gives_no_edge_and_no_problem() {
     assert_eq!(found, (vec![], vec![]));
 }
 
+/// Each case of a table of alias imports: its name, the repository's files and the edges `barrel_report` finds.
+type AliasCase<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a [&'a str]);
+
+fn assert_alias_edges(cases: &[AliasCase]) {
+    for (name, files, want) in cases {
+        assert_eq!(barrel_edges(files), *want, "{name}");
+    }
+}
+
+const ONE: (&str, &str) = ("one/a.ts", "export const A = 1;\n");
+const TWO: (&str, &str) = ("two/a.ts", "export const A = 2;\n");
+
+#[test]
+fn an_import_through_a_paths_alias_is_an_edge_to_the_file_it_names() {
+    let star = (
+        "tsconfig.json",
+        r#"{ "compilerOptions": { "paths": { "@/*": ["./*"] } } }"#,
+    );
+    assert_alias_edges(&[
+        (
+            "a suffix is tried",
+            &[star, ("app/x.ts", "import { A } from '@/one/a';\n"), ONE],
+            &["app>one"],
+        ),
+        (
+            ".js names the .ts",
+            &[star, ("app/x.ts", "import { A } from '@/one/a.js';\n"), ONE],
+            &["app>one"],
+        ),
+        (
+            "a folder is its index",
+            &[
+                star,
+                ("app/x.ts", "import { A } from '@/one';\n"),
+                ("one/index.ts", "export const A = 1;\n"),
+            ],
+            &["app>one"],
+        ),
+        (
+            "an alias that names no tracked file",
+            &[star, ("app/x.ts", "import { A } from '@/one/gone';\n"), ONE],
+            &[],
+        ),
+        (
+            "an exact pattern beats a star, and the longest prefix wins among stars",
+            &[
+                (
+                    "tsconfig.json",
+                    r#"{ "compilerOptions": { "paths": {
+                        "*": ["./three/*"], "@/lib": ["./one/a"], "@/*": ["./two/*"], "@/lib/*": ["./one/*"]
+                    } } }"#,
+                ),
+                (
+                    "app/x.ts",
+                    "import { A } from '@/lib';\nimport { B } from '@/lib/b';\n",
+                ),
+                ONE,
+                ("one/b.ts", ""),
+                ("two/lib.ts", ""),
+                ("two/lib/b.ts", ""),
+                ("three/@/lib.ts", ""),
+            ],
+            &["app>one"],
+        ),
+        (
+            "text after the star must match too",
+            &[
+                (
+                    "tsconfig.json",
+                    r#"{ "compilerOptions": { "paths": { "@/*/api": ["./*/a"] } } }"#,
+                ),
+                (
+                    "app/x.ts",
+                    "import { A } from '@/one/api';\nimport { B } from '@/two/other';\n",
+                ),
+                ONE,
+                TWO,
+            ],
+            &["app>one"],
+        ),
+        (
+            "targets are tried in order",
+            &[
+                (
+                    "tsconfig.json",
+                    r#"{ "compilerOptions": { "paths": { "@/*": ["./gone/*", "./one/*", "./two/*"] } } }"#,
+                ),
+                ("app/x.ts", "import { A } from '@/a';\n"),
+                ONE,
+                TWO,
+            ],
+            &["app>one"],
+        ),
+        (
+            "a relative import never goes through an alias",
+            &[
+                (
+                    "tsconfig.json",
+                    r#"{ "compilerOptions": { "paths": { "*": ["./one/a"] } } }"#,
+                ),
+                ("app/x.ts", "import { A } from '../two/a';\nimport '..';\n"),
+                ONE,
+                TWO,
+            ],
+            &["app>two"],
+        ),
+        (
+            "a barrel imported through an alias, whose re-exports use one",
+            &[
+                star,
+                ("app/x.ts", "import { A } from '@/entry';\n"),
+                (
+                    "entry/index.ts",
+                    "export { A } from '@/one/a';\nexport { B } from '@/two/a';\n",
+                ),
+                ONE,
+                TWO,
+            ],
+            &["app>entry", "app>one", "entry>one", "entry>two"],
+        ),
+    ]);
+}
+
+#[test]
+fn a_config_is_read_as_typescript_reads_it() {
+    let import = ("app/x.ts", "import { A } from '@/one/a';\n");
+    assert_alias_edges(&[
+        (
+            "comments and trailing commas, after a byte order mark",
+            &[
+                (
+                    "tsconfig.json",
+                    "\u{feff}{\n  // The aliases.\n  \"compilerOptions\": {\n    /* ours */ \"paths\": { \"@/*\": [\"./*\",], },\n  },\n}\n",
+                ),
+                import,
+                ONE,
+            ],
+            &["app>one"],
+        ),
+        (
+            "a config that does not parse gives no alias and no problem",
+            &[("tsconfig.json", "{ \"compilerOptions\": "), import, ONE],
+            &[],
+        ),
+        (
+            "an empty config",
+            &[("tsconfig.json", ""), import, ONE],
+            &[],
+        ),
+    ]);
+}
+
+#[test]
+fn a_file_uses_the_nearest_config_and_jsconfig_only_where_there_is_no_tsconfig() {
+    let to_one = r#"{ "compilerOptions": { "paths": { "@/*": ["./one/*"] } } }"#;
+    let import = "import { A } from '@/a';\n";
+    assert_alias_edges(&[
+        (
+            "the nearest folder's config",
+            &[
+                ("tsconfig.json", to_one),
+                (
+                    "entry/tsconfig.json",
+                    r#"{ "compilerOptions": { "paths": { "@/*": ["../two/*"] } } }"#,
+                ),
+                ("app/x.ts", import),
+                ("entry/src/y.ts", import),
+                ONE,
+                TWO,
+            ],
+            &["app>one", "entry>two"],
+        ),
+        (
+            "a nearer config without paths hides the one above",
+            &[
+                ("tsconfig.json", to_one),
+                ("app/tsconfig.json", "{}"),
+                ("app/x.ts", import),
+                ONE,
+            ],
+            &[],
+        ),
+        (
+            "jsconfig.json alone",
+            &[("jsconfig.json", to_one), ("app/x.js", import), ONE],
+            &["app>one"],
+        ),
+        (
+            "tsconfig.json beside a jsconfig.json",
+            &[
+                ("jsconfig.json", to_one),
+                ("tsconfig.json", "{}"),
+                ("app/x.ts", import),
+                ONE,
+            ],
+            &[],
+        ),
+    ]);
+}
+
+#[test]
+fn base_url_resolves_paths_targets_and_bare_imports() {
+    let import = ("app/x.ts", "import { A } from '@/a';\n");
+    let bare = ("app/x.ts", "import { A } from 'one/a';\n");
+    assert_alias_edges(&[
+        (
+            "paths targets start from baseUrl",
+            &[
+                (
+                    "app/tsconfig.json",
+                    r#"{ "compilerOptions": { "baseUrl": "..", "paths": { "@/*": ["one/*"] } } }"#,
+                ),
+                import,
+                ONE,
+                ("app/one/a.ts", ""),
+            ],
+            &["app>one"],
+        ),
+        (
+            "baseUrl alone",
+            &[
+                (
+                    "tsconfig.json",
+                    r#"{ "compilerOptions": { "baseUrl": "." } }"#,
+                ),
+                bare,
+                ONE,
+            ],
+            &["app>one"],
+        ),
+        (
+            "a bare import no pattern matches",
+            &[
+                (
+                    "tsconfig.json",
+                    r#"{ "compilerOptions": { "baseUrl": "./", "paths": { "@/*": ["two/*"] } } }"#,
+                ),
+                bare,
+                ONE,
+            ],
+            &["app>one"],
+        ),
+        (
+            "a pattern that matches and finds nothing does not fall back to baseUrl",
+            &[
+                (
+                    "tsconfig.json",
+                    r#"{ "compilerOptions": { "baseUrl": ".", "paths": { "one/*": ["gone/*"] } } }"#,
+                ),
+                bare,
+                ONE,
+            ],
+            &[],
+        ),
+        (
+            "a baseUrl outside the repository",
+            &[
+                (
+                    "tsconfig.json",
+                    r#"{ "compilerOptions": { "baseUrl": "..", "paths": { "@/*": ["one/*"] } } }"#,
+                ),
+                import,
+                ONE,
+            ],
+            &[],
+        ),
+    ]);
+}
+
+#[test]
+fn aliases_are_inherited_through_extends() {
+    let import = ("app/x.ts", "import { A } from '@/a';\n");
+    let to = |target: &str| {
+        format!(r#"{{ "compilerOptions": {{ "paths": {{ "@/*": ["{target}"] }} }} }}"#)
+    };
+    let (one, two) = (to("../one/*"), to("../two/*"));
+    assert_alias_edges(&[
+        (
+            "a path without .json; paths start from the config that declares them",
+            &[
+                ("tsconfig.json", r#"{ "extends": "./entry/base" }"#),
+                ("entry/base.json", &one),
+                import,
+                ONE,
+            ],
+            &["app>one"],
+        ),
+        (
+            "two levels",
+            &[
+                ("app/tsconfig.json", r#"{ "extends": "../tsconfig.json" }"#),
+                ("tsconfig.json", r#"{ "extends": "./entry/base.json" }"#),
+                ("entry/base.json", &one),
+                import,
+                ONE,
+            ],
+            &["app>one"],
+        ),
+        (
+            "a later entry of a list wins",
+            &[
+                (
+                    "tsconfig.json",
+                    r#"{ "extends": ["./entry/two.json", "./entry/one.json"] }"#,
+                ),
+                ("entry/one.json", &one),
+                ("entry/two.json", &two),
+                import,
+                ONE,
+                TWO,
+            ],
+            &["app>one"],
+        ),
+        (
+            "a config's own paths replace the inherited ones whole",
+            &[
+                (
+                    "tsconfig.json",
+                    r#"{ "extends": "./entry/base.json", "compilerOptions": { "paths": { "~/*": ["./two/*"] } } }"#,
+                ),
+                ("entry/base.json", &one),
+                (
+                    "app/x.ts",
+                    "import { A } from '@/a';\nimport { B } from '~/a';\n",
+                ),
+                ONE,
+                TWO,
+            ],
+            &["app>two"],
+        ),
+        (
+            "an inherited baseUrl starts from the config that declares it",
+            &[
+                (
+                    "app/tsconfig.json",
+                    r#"{ "extends": "../entry/base.json", "compilerOptions": { "paths": { "@/*": ["./*"] } } }"#,
+                ),
+                (
+                    "entry/base.json",
+                    r#"{ "compilerOptions": { "baseUrl": "../one" } }"#,
+                ),
+                import,
+                ONE,
+                ("app/a.ts", ""),
+            ],
+            &["app>one"],
+        ),
+        (
+            "a cycle ends",
+            &[
+                ("tsconfig.json", r#"{ "extends": "./entry/base.json" }"#),
+                (
+                    "entry/base.json",
+                    r#"{ "extends": "../tsconfig.json", "compilerOptions": { "paths": { "@/*": ["../one/*"] } } }"#,
+                ),
+                import,
+                ONE,
+            ],
+            &["app>one"],
+        ),
+        (
+            "a package's config is skipped, and the rest of the list still counts",
+            &[
+                (
+                    "tsconfig.json",
+                    r#"{ "extends": ["./entry/one.json", "@tsconfig/node20/tsconfig.json", "./gone.json"] }"#,
+                ),
+                ("entry/one.json", &one),
+                import,
+                ONE,
+            ],
+            &["app>one"],
+        ),
+    ]);
+}
+
+#[test]
+fn an_alias_that_reaches_a_file_wins_over_a_workspace_package_of_its_name() {
+    let package = ("package.json", r#"{ "workspaces": ["one"] }"#);
+    let manifest = ("one/package.json", r#"{ "name": "@repo/one" }"#);
+    let import = ("app/x.ts", "import { A } from '@repo/one';\n");
+    assert_alias_edges(&[
+        (
+            "the alias's file",
+            &[
+                package,
+                manifest,
+                (
+                    "tsconfig.json",
+                    r#"{ "compilerOptions": { "paths": { "@repo/one": ["./two/a.ts"] } } }"#,
+                ),
+                import,
+                TWO,
+                ONE,
+            ],
+            &["app>two"],
+        ),
+        (
+            "the package when the alias names no tracked file",
+            &[
+                package,
+                manifest,
+                (
+                    "tsconfig.json",
+                    r#"{ "compilerOptions": { "baseUrl": ".", "paths": { "@repo/*": ["./dist/*"] } } }"#,
+                ),
+                import,
+                ONE,
+            ],
+            &["app>one"],
+        ),
+    ]);
+}
+
 /// The report of a repository holding `files` and a map naming `typescript-imports` with `links`, with each of `app/`,
-/// `entry/`, `one/`, `two/` and `three/` that holds a file a part, and the root's `package.json` ignored.
+/// `entry/`, `one/`, `two/` and `three/` that holds a file a part, and the root's own files ignored.
 fn barrel_report(files: &[(&str, &str)], links: Value) -> system_map::Report {
     let mut map = map(&["typescript-imports"], links);
     let template = map["parts"][0].clone();
@@ -1207,9 +1621,9 @@ fn barrel_report(files: &[(&str, &str)], links: Value) -> system_map::Report {
         .collect();
     map["laws"][0]["on"] = json!("app");
     map["ignored"] = json!(["system-map.json"]);
-    if files.iter().any(|(file, _)| *file == "package.json") {
-        map["ignored"] = json!(["system-map.json", "package.json"]);
-    }
+    let root_files = files.iter().map(|(file, _)| *file);
+    let root_files = root_files.filter(|file| !file.contains('/'));
+    map["ignored"] = root_files.chain(["system-map.json"]).collect();
     let (_dir, root) = tree(&map, files);
     report(&root)
 }
