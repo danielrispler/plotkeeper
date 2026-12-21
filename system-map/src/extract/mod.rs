@@ -43,6 +43,12 @@ pub(crate) trait Extractor {
         false
     }
 
+    /// Whether this reader skips the file as a test. Readers with other reasons to skip
+    /// source files narrow this so a failed parse or build constraint never suffices.
+    fn skips_test(&self, repo: &Repo, file: &str) -> bool {
+        self.skips(repo, file)
+    }
+
     /// Whether the repository holds a file it would read: a tracked, non-ignored file it reads and does not skip.
     fn detect(&self, repo: &Repo) -> bool {
         repo.files()
