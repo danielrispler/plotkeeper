@@ -300,7 +300,7 @@ export type Decision = {
   call: string;
   agent: string | null;
   tool: string;
-  input: { questions?: Asked[]; plan?: string; command?: string; file_path?: string; url?: string };
+  input: Record<string, unknown> & { questions?: Asked[]; plan?: string; command?: string; file_path?: string; url?: string };
   answer: Record<string, string> | "allow" | "deny";
   at: number;
   source: "card" | "terminal";

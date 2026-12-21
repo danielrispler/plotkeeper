@@ -3,6 +3,7 @@
 // with the cards, from the store; the markers come with the selection. A plan is read in the plan view (#901): the latest through the
 // header's "Plan" link, the earlier ones under "Earlier plans" here, so the list itself holds no plan.
 
+import { permissionDiff } from "./diff.js";
 import { code, element, hint, pressable, text } from "./dom.js";
 import { askKind, riskLevels, type Decision, type RiskView } from "./types.js";
 
@@ -135,6 +136,8 @@ function entry(decision: Decision): HTMLElement {
   // What the call does: a command, a path or a link; otherwise its whole input.
   const detail = input.command ?? input.file_path ?? input.url ?? JSON.stringify(input);
   item.append(code(String(detail)));
+  const change = permissionDiff(decision.tool, input);
+  if (change) item.append(change);
   item.append(text("p", `Answer: ${answerText(decision)}`, "answer"));
   const risk = riskText(decision, notes);
   if (risk !== null) item.append(text("p", risk, "risk"));
