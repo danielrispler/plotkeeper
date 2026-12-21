@@ -1589,6 +1589,38 @@ fn the_part_budget_cuts_each_repository_shape() {
         vec![named("Src", &["src/"])],
     ));
     rows.push((
+        "an example folder below the top level is one part, however many folders it holds",
+        files(&[
+            code("src", 1),
+            code("src/lib", 3),
+            code("src/example/a", 2),
+            code("src/example/b", 2),
+        ]),
+        vec![
+            named("Example", &["src/example/"]),
+            named("Src", &["src/f0.ts"]),
+            named("Lib", &["src/lib/"]),
+        ],
+    ));
+    rows.push((
+        "the example of a package name is no example folder",
+        files(&[
+            code("app/com/example/ui/a", 2),
+            code("app/com/example/ui/b", 2),
+            code("app/com/example/data", 2),
+        ]),
+        vec![
+            named("Data", &["app/com/example/data/"]),
+            named("A", &["app/com/example/ui/a/"]),
+            named("B", &["app/com/example/ui/b/"]),
+        ],
+    ));
+    rows.push((
+        "a repository whose code all sits in an example folder is still split",
+        files(&[code("src/demos/a", 2), code("src/demos/b", 3)]),
+        vec![named("A", &["src/demos/a/"]), named("B", &["src/demos/b/"])],
+    ));
+    rows.push((
         "an unrecognised extension at the root and in a folder gives no part",
         vec![("main.xyz".into(), "x\n"), ("lib/a.xyz".into(), "x\n")],
         vec![],

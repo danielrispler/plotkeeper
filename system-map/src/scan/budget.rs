@@ -50,6 +50,8 @@ struct Unit<'a> {
     declared: bool,
     /// An unticked reference copy: never split, and not counted toward the target.
     copy: bool,
+    /// Split off as an example folder ([`in_examples`]): never split further.
+    example: bool,
     /// The folders it gathers.
     members: usize,
 }
@@ -72,6 +74,7 @@ impl<'a> Unit<'a> {
             kind: Kind::Folder,
             declared,
             copy,
+            example: false,
             members: 1,
         };
         unit.descend();
@@ -100,6 +103,9 @@ impl<'a> Unit<'a> {
 
     /// Its largest subfolder of at least [`MIN_PART_FILES`] code files, tests apart, ties by path.
     fn biggest_child(&self) -> Option<String> {
+        if self.example {
+            return None;
+        }
         let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
         for file in self.files.iter().filter(|f| !is_test(f)) {
             if let Some((child, _)) = file.strip_prefix(self.base.as_str())?.split_once('/') {
@@ -129,8 +135,11 @@ impl<'a> Unit<'a> {
             self.title.clone_from(&next);
             self.base = next;
             self.descend();
+            self.example = in_examples(&self.base);
         }
-        Unit::of_folder(child, inside, self.declared, false)
+        let mut unit = Unit::of_folder(child, inside, self.declared, false);
+        unit.example = in_examples(&unit.base);
+        unit
     }
 
     fn absorb(&mut self, other: Unit<'a>) {
@@ -202,6 +211,21 @@ fn top_folders<'a>(paths: impl Iterator<Item = &'a str>) -> usize {
         .map(|(top, _)| top)
         .collect();
     tops.len()
+}
+
+/// Folder names below the top level that say demo code; [`OFF_NAMES`] places the top-level ones.
+const EXAMPLES: &[&str] = &[
+    "example", "examples", "demo", "demos", "sample", "samples", "fixture", "fixtures",
+];
+
+/// Whether `folder` is, or is inside, a folder of examples below the top level (`src/example/`). The `example` of a Java or Kotlin
+/// package (`com/example/`) is none.
+fn in_examples(folder: &str) -> bool {
+    let names: Vec<String> = folder.split('/').map(str::to_lowercase).collect();
+    names.windows(2).any(|pair| {
+        EXAMPLES.contains(&pair[1].as_str())
+            && !(pair[1] == "example" && ["com", "org", "net"].contains(&pair[0].as_str()))
+    })
 }
 
 /// How many of `files` are no tests.
@@ -320,6 +344,7 @@ fn start_without<'a>(
             kind: Kind::Root,
             declared: false,
             copy: false,
+            example: false,
             members: 1,
         });
     }
@@ -364,6 +389,7 @@ fn fresh<'a>(kind: Kind, title: String) -> Unit<'a> {
         kind,
         declared: false,
         copy: false,
+        example: false,
         members: 0,
     }
 }
