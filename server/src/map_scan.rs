@@ -1089,8 +1089,8 @@ mod tests {
             ("src/lib/core/deep/d.ts", "export const d = 1;\n"),
             ("src/lib/edge/e.ts", "export const e = 1;\n"),
             (
-                "snapshot-copy/s.ts",
-                "import { b } from \"../src/lib/b\";\n",
+                "src/snapshot-copy/s.ts",
+                "import { b } from \"../lib/b\";\n",
             ),
             ("src/index.ts", "import { b } from \"./lib/b\";\n"),
             ("docs/guide.md", "# Guide\n"),
@@ -1112,7 +1112,7 @@ mod tests {
         let mut skeleton = found.map.clone();
         skeleton["parts"] = ["app", "lib", "snapshot-copy"]
             .iter()
-            .zip(["src/app/", "src/lib/", "snapshot-copy/"])
+            .zip(["src/app/", "src/lib/", "src/snapshot-copy/"])
             .map(|(id, path)| {
                 system_map::placeholder_part(id, &system_map::folder_title(id), vec![path.into()])
             })
@@ -1130,7 +1130,7 @@ mod tests {
         let (app, lib, copy) = (
             part("app", &["src/app/"]),
             part("lib", &["src/lib/"]),
-            part("snapshot-copy", &["snapshot-copy/"]),
+            part("snapshot-copy", &["src/snapshot-copy/"]),
         );
         let first_links = vec![link("app", "lib"), link("snapshot-copy", "lib")];
         let zone =
@@ -1174,7 +1174,7 @@ mod tests {
             (
                 "ignoring a candidate drops its part and its line",
                 vec![Edit::Ignore {
-                    folder: "snapshot-copy/".into(),
+                    folder: "src/snapshot-copy/".into(),
                     ignored: true,
                 }],
                 (
@@ -1182,7 +1182,7 @@ mod tests {
                     vec![link("app", "lib")],
                     loose.clone(),
                     s(&["tests/b.test.ts"]),
-                    s(&["snapshot-copy/", "vendor/"]),
+                    s(&["src/snapshot-copy/", "vendor/"]),
                     lib_splits.clone(),
                     flat(),
                 ),
@@ -1685,7 +1685,7 @@ mod tests {
                     vec![link("app", "lib")],
                     loose.clone(),
                     s(&["tests/b.test.ts"]),
-                    s(&["snapshot-copy/", "vendor/"]),
+                    s(&["src/snapshot-copy/", "vendor/"]),
                     lib_splits.clone(),
                     flat(),
                 ),
@@ -1735,7 +1735,7 @@ mod tests {
                     "Code no part holds, so its own part"
                 ),
                 (
-                    "snapshot-copy/",
+                    "src/snapshot-copy/",
                     system_map::Place::Off,
                     "Looks like a copy"
                 ),
@@ -1879,6 +1879,89 @@ mod tests {
         );
         assert_eq!(got, [("lib", &a), ("q", &q), ("r", &r)]);
         assert_eq!(zones, [("lib-2".to_string(), "Lib".to_string())]);
+    }
+
+    #[test]
+    fn a_tooling_folder_that_holds_a_part_goes_off_by_its_leftover_files_and_keeps_the_part() {
+        let dir = committed(&[
+            ("lib/a.go", "package lib\n"),
+            ("lib/b.go", "package lib\n"),
+            ("scripts/gen/main.go", "package main\n"),
+            ("scripts/util.go", "package scripts\n"),
+            ("scripts/notes.md", "# Notes\n"),
+        ]);
+        let scan = scan_of(dir.path()).unwrap();
+        let row = scan
+            .placements
+            .iter()
+            .find(|row| row.folder == "scripts/")
+            .unwrap();
+        assert_eq!(
+            (row.place, row.holds_parts),
+            (system_map::Place::Off, true),
+            "{row:?}"
+        );
+        // The page leaves a folder that holds parts off by `off-files`: the part stays, the leftover is ignored by its own paths.
+        let off = edit_of(
+            dir.path(),
+            &scan.map,
+            Edit::OffFiles {
+                files: row.files.clone(),
+            },
+        )
+        .unwrap();
+        let (parts, _) = cut_of(&off);
+        let paths: Vec<&Vec<String>> = parts.iter().map(|(_, _, paths)| paths).collect();
+        assert!(
+            paths.iter().any(|p| p.as_slice() == ["scripts/gen/"]),
+            "{parts:?}"
+        );
+        assert!(off.loose_files.is_empty(), "{:?}", off.loose_files);
+        let map: serde_json::Value = serde_json::from_str(&off.map).unwrap();
+        assert_eq!(
+            map["ignored"],
+            serde_json::json!(["scripts/notes.md", "scripts/util.go"])
+        );
+        assert!(off.placements.iter().all(|row| row.folder != "scripts/"));
+    }
+
+    #[test]
+    fn a_copy_gathered_at_the_ceiling_leaves_its_part_when_ignored_and_the_rest_stays() {
+        let mut files: Vec<(String, &str)> = (0..45)
+            .flat_map(|i| {
+                (0..2).map(move |n| (format!("d{i:02}/f{n}.ts"), "export const x = 1;\n"))
+            })
+            .collect();
+        files.push(("old-copy/c.ts".into(), "export const c = 1;\n"));
+        let listed: Vec<(&str, &str)> = files.iter().map(|(f, t)| (f.as_str(), *t)).collect();
+        let dir = committed(&listed);
+        let scan = scan_of(dir.path()).unwrap();
+        let (parts, _) = cut_of(&scan);
+        let small = parts
+            .iter()
+            .find(|(id, _, _)| id == "small-folders")
+            .expect("the smallest folders are gathered");
+        assert!(small.2.contains(&"old-copy/".to_string()), "{small:?}");
+        let before = small.2.len();
+        let ignored = edit_of(
+            dir.path(),
+            &scan.map,
+            Edit::Ignore {
+                folder: "old-copy/".into(),
+                ignored: true,
+            },
+        )
+        .unwrap();
+        let (parts, _) = cut_of(&ignored);
+        let small = parts
+            .iter()
+            .find(|(id, _, _)| id == "small-folders")
+            .unwrap();
+        assert_eq!(small.2.len(), before - 1, "{small:?}");
+        assert!(!small.2.contains(&"old-copy/".to_string()), "{small:?}");
+        assert_eq!(parts.len(), cut_of(&scan).0.len(), "the part stays");
+        assert_eq!(ignored.files["small-folders"], (before - 1) * 2);
+        assert!(ignored.loose_files.is_empty(), "{:?}", ignored.loose_files);
     }
 
     #[test]

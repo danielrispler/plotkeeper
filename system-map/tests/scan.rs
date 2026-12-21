@@ -1,6 +1,9 @@
 //! The free scan over small repositories (spec #753, "The free scan"): what it proposes from folders and manifests.
 
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 use serde_json::{Value, json};
 use studio_test_support::git;
@@ -417,6 +420,41 @@ fn reference_copies_are_listed_ticked_only_when_sure_and_only_a_ticked_one_is_ig
         parts: vec![],
         not_parts: vec![],
     });
+    // A copy below the top level, as the old descent found it: where one folder holds four fifths of the code, its folders are asked
+    // about too, and a repository with a declared boundary is asked about its top level only.
+    cases.push(Case {
+        name: "a nested copy by name: ticked when sure, a part until ignored otherwise",
+        files: own(files(&[
+            code("src/a", 3),
+            code("src/b", 3),
+            code("src/vendor", 2),
+            code("src/snapshot-copy", 2),
+        ])),
+        candidates: vec![("src/snapshot-copy/", false), ("src/vendor/", true)],
+        ignored: vec!["src/vendor/"],
+        parts: vec!["src/snapshot-copy/"],
+        not_parts: vec!["src/vendor/"],
+    });
+    let mut declared = own(files(&[
+        code("src/a", 3),
+        code("src/b", 3),
+        code("src/vendor", 2),
+        code("apps/web", 4),
+    ]));
+    declared.push((
+        "pnpm-workspace.yaml".into(),
+        "packages:\n  - apps/web\n".into(),
+    ));
+    declared.push(("apps/web/package.json".into(), "{}".into()));
+    declared.push(("src/package.json".into(), "{}".into()));
+    cases.push(Case {
+        name: "a repository with a declared boundary is asked about its top-level copies only",
+        files: declared,
+        candidates: vec![],
+        ignored: vec![],
+        parts: vec![],
+        not_parts: vec![],
+    });
     for case in cases {
         let name = case.name;
         let tree: Vec<(String, &str)> = case
@@ -673,7 +711,7 @@ fn the_proposed_map_fails_the_check_only_on_the_loose_files_and_tests() {
     reason = "a table test: each case a fixture repository and every placement it gets"
 )]
 fn each_loose_folder_is_placed_by_the_rule_with_its_reason() {
-    use system_map::Place::{New, Off};
+    use system_map::Place::Off;
     /// A placement as (folder, place, reason, files, holds parts, copy).
     type Row = (
         &'static str,
@@ -692,8 +730,8 @@ fn each_loose_folder_is_placed_by_the_rule_with_its_reason() {
     type Case = (&'static str, Vec<(String, &'static str)>, Vec<Row>);
     let cases: Vec<Case> = vec![
         (
-            "skill-truce's shape: bench/'s leftover beside its declared members is a new part, though bench/ is named like tooling; \
-             plugins/ is a part of the scan's own, so it places nothing; root files, .claude-plugin/, .github/ and docs/ are off",
+            "skill-truce's shape: bench/'s leftover beside its declared members goes off by its own files, since bench/ is named like tooling \
+             and the members it holds stay parts; plugins/ is a part of the scan's own, so it places nothing; root files, .claude-plugin/, .github/ and docs/ are off",
             with(
                 &[
                     code("bench/real-pairs", 5),
@@ -747,8 +785,8 @@ fn each_loose_folder_is_placed_by_the_rule_with_its_reason() {
                 ),
                 (
                     "bench/",
-                    New,
-                    "Code beside bench's parts, so its own part",
+                    Off,
+                    "Not part of the system",
                     vec!["bench/README.md", "bench/report.ts", "bench/run.ts"],
                     true,
                     false,
@@ -1002,6 +1040,17 @@ fn proposed(name: &str, tree: &[(String, &'static str)]) -> (system_map::Scan, V
     }
     if parts.len() > 40 {
         problems.push(format!("{name}: {} parts", parts.len()));
+    }
+    for row in scan
+        .placements
+        .iter()
+        .filter(|r| r.place == system_map::Place::New)
+    {
+        problems.push(format!("{name}: {} is placed as a new part", row.folder));
+    }
+    let ids: BTreeSet<&str> = parts.iter().map(|p| p["id"].as_str().unwrap()).collect();
+    if ids.len() != parts.len() {
+        problems.push(format!("{name}: two parts share an id"));
     }
     let all: Vec<(&str, &str)> = parts
         .iter()
@@ -1337,6 +1386,92 @@ fn the_part_budget_cuts_each_repository_shape() {
         vec![named("Lib", &["lib/"])],
     ));
     rows.push((
+        "a tooling folder that holds a declared program: the program is a part and the folder's leftover code is off, never a new part",
+        files(&[
+            go("scripts/gen", 1, "main"),
+            go("scripts", 2, "util"),
+            go("lib", 2, "lib"),
+        ]),
+        vec![
+            named("Lib", &["lib/"]),
+            named("Gen", &["scripts/gen/"]),
+        ],
+    ));
+    rows.push((
+        "a workspace member with a manifest and no code, one with only tests: no part without code, no test file lost",
+        {
+            let mut tree = files(&[code("packages/a", 2), code("lib", 2)]);
+            tree.extend([
+                manifest("packages/a"),
+                manifest("packages/docs"),
+                manifest("packages/t"),
+                ("packages/docs/readme.md".to_string(), "x\n"),
+                ("packages/t/a.test.ts".to_string(), "x\n"),
+                (
+                    "pnpm-workspace.yaml".to_string(),
+                    "packages:\n  - 'packages/*'\n",
+                ),
+            ]);
+            tree
+        },
+        vec![
+            named("Lib", &["lib/"]),
+            named("A", &["packages/a/"]),
+            named("Packages", &["packages/docs/", "packages/t/"]),
+        ],
+    ));
+    rows.push((
+        "folders named like the fixed-name parts keep ids apart",
+        {
+            let mut tree = go("", 2, "main");
+            tree.extend(go("root-files", 3, "x"));
+            tree.extend(go("small-folders", 3, "y"));
+            tree.extend(many(14, &|i| code(&format!("one{i:02}"), 1)));
+            tree
+        },
+        {
+            let mut want = vec![
+                named("Root files", &["*.go"]),
+                named("Root Files", &["root-files/"]),
+                named("Small Folders", &["small-folders/"]),
+                named(
+                    "14 small folders",
+                    &(0..14)
+                        .map(|i| format!("one{i:02}/"))
+                        .collect::<Vec<_>>()
+                        .iter()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>(),
+                ),
+            ];
+            want.sort_by(|a, b| a.1.cmp(&b.1));
+            want
+        },
+    ));
+    rows.push((
+        "a nested ticked copy is out of play: its code is no part's",
+        {
+            let mut tree = files(&[code("src/a", 3), code("src/b", 3), code("src/vendor", 2)]);
+            tree.push(("package.json".to_string(), "{}\n"));
+            tree
+        },
+        vec![named("A", &["src/a/"]), named("B", &["src/b/"])],
+    ));
+    rows.push((
+        "a nested unticked copy is a part of its own that never splits, and its files are no other part's",
+        files(&[
+            code("src/a", 3),
+            code("src/b", 3),
+            code("src/old-copy/x", 2),
+            code("src/old-copy/y", 2),
+        ]),
+        vec![
+            named("A", &["src/a/"]),
+            named("B", &["src/b/"]),
+            named("Old Copy", &["src/old-copy/"]),
+        ],
+    ));
+    rows.push((
         "a hidden folder of code beside a part",
         vec![(".tools/x.ts".into(), "x\n"), ("lib/a.ts".into(), "x\n")],
         vec![named("Lib", &["lib/"])],
@@ -1369,4 +1504,37 @@ fn the_part_budget_cuts_each_repository_shape() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_nested_copy_counts_toward_the_ceiling_and_the_ceiling_still_holds() {
+    // `src/` holds four fifths of the code, so its folders are asked about; 45 small folders beside it pass the ceiling.
+    let mut tree = files(&[
+        code("src/a", 100),
+        code("src/b", 100),
+        code("src/old-copy", 60),
+    ]);
+    tree.extend(
+        (0..45)
+            .flat_map(|i| code(&format!("t{i:02}"), 2))
+            .collect::<Vec<_>>(),
+    );
+    tree.extend(code("src/c", 100));
+    let (scan, problems) = proposed("a nested copy at the ceiling", &tree);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    assert!(
+        scan.ignore_candidates
+            .iter()
+            .any(|c| c.path == "src/old-copy/" && !c.ticked),
+        "{:?}",
+        scan.ignore_candidates
+    );
+    let parts = cut(&scan);
+    assert!(parts.len() <= 40, "{} parts", parts.len());
+    assert!(
+        parts
+            .iter()
+            .any(|(_, paths)| paths.iter().any(|p| p == "src/old-copy/")),
+        "{parts:?}"
+    );
 }

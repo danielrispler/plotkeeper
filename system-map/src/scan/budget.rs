@@ -208,16 +208,35 @@ pub(super) fn parts(
 /// The units to start from: each declared boundary; each top-level folder's code outside them, but not a folder placed off by name;
 /// the root's code.
 fn start<'a>(code: &[&'a str], declared: &[String], copies: &BTreeSet<String>) -> Vec<Unit<'a>> {
-    let mut units: Vec<Unit> = declared
-        .iter()
-        .map(|folder| {
-            let held = code
-                .iter()
-                .copied()
-                .filter(|f| f.starts_with(folder.as_str()));
-            Unit::of_folder(folder, held.collect(), true, false)
-        })
-        .collect();
+    // A copy below the top level is a unit of its own, which takes its code from whoever would own it. The outermost counts, and
+    // one in a folder placed off by name stays with it.
+    let mut nested: Vec<&String> = Vec::new();
+    for copy in copies.iter().filter(|c| !is_top_level(c)) {
+        let top = copy.split('/').next().unwrap_or("").to_lowercase();
+        if !OFF_NAMES.contains(&top.as_str())
+            && !nested.iter().any(|n| copy.starts_with(n.as_str()))
+        {
+            nested.push(copy);
+        }
+    }
+    let mut units: Vec<Unit> = Vec::new();
+    let mut rest: Vec<&'a str> = code.to_vec();
+    for copy in nested {
+        let (held, others): (Vec<&str>, Vec<&str>) =
+            rest.iter().partition(|f| f.starts_with(copy.as_str()));
+        rest = others;
+        if !held.is_empty() {
+            units.push(Unit::of_folder(copy, held, false, true));
+        }
+    }
+    let code = rest.as_slice();
+    units.extend(declared.iter().map(|folder| {
+        let held = code
+            .iter()
+            .copied()
+            .filter(|f| f.starts_with(folder.as_str()));
+        Unit::of_folder(folder, held.collect(), true, false)
+    }));
     let mut by_folder: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     let mut root: Vec<&str> = Vec::new();
     for file in code

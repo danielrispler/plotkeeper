@@ -434,6 +434,56 @@ fn seeds_of(root: &Path, files: &[String], pool: &[&str]) -> Vec<String> {
 }
 
 /// The build manifests that mark a folder as built on its own.
+/// Notes the reference copies among the child folders of `prefix`: each is a candidate, and ticked when the scan is sure.
+fn note_copies(
+    prefix: &str,
+    all: &[&str],
+    candidates: &mut BTreeMap<String, bool>,
+    ticked: &mut Vec<String>,
+) {
+    for folder in children(prefix, all.iter().copied()).into_keys() {
+        let name = folder
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or("");
+        if let Some(sure) = reference_copy(name)
+            && candidates.insert(folder.clone(), sure).is_none()
+            && sure
+        {
+            ticked.push(folder);
+        }
+    }
+}
+
+/// Walks down the folder that holds four fifths of the `pool`'s code (the scan's old descent), noting the reference copies among
+/// the folders of each step. It only finds copies, never chooses parts.
+fn look_for_nested_copies(
+    mut pool: Vec<&str>,
+    all: &[&str],
+    candidates: &mut BTreeMap<String, bool>,
+    ticked: &mut Vec<String>,
+) {
+    let mut prefix = String::new();
+    loop {
+        let counts = children(&prefix, pool.iter().copied());
+        let top = counts
+            .iter()
+            .max_by_key(|(path, n)| (**n, Reverse((*path).clone())));
+        let Some((path, n)) = top else { return };
+        if n * 5 < pool.len() * 4 {
+            return;
+        }
+        prefix.clone_from(path);
+        pool.retain(|f| under(f, &prefix));
+        note_copies(&prefix, all, candidates, ticked);
+        pool.retain(|f| !ticked.iter().any(|t| under(f, t)));
+        if children(&prefix, pool.iter().copied()).is_empty() {
+            return;
+        }
+    }
+}
+
 const MANIFESTS: &[&str] = &[
     "package.json",
     "go.mod",
@@ -543,27 +593,27 @@ fn scan_files(root: &Path, files: &[String]) -> Scan {
         .filter(|f| !is_hidden(f))
         .collect();
 
-    // Reference copies, among the top-level folders.
+    // Reference copies, among the top-level folders and, with no declared boundary, at each step of the walk below.
     let mut candidates: BTreeMap<String, bool> = BTreeMap::new();
     let mut ticked: Vec<String> = Vec::new();
-    for folder in children("", all.iter().copied()).into_keys() {
-        let name = folder.trim_end_matches('/');
-        if let Some(sure) = reference_copy(name) {
-            candidates.insert(folder.clone(), sure);
-            if sure {
-                ticked.push(folder);
-            }
-        }
-    }
+    note_copies("", &all, &mut candidates, &mut ticked);
 
     let in_play = |file: &str, ticked: &[String]| !ticked.iter().any(|t| under(file, t));
-    let playing: Vec<&str> = code
-        .iter()
-        .copied()
-        .filter(|f| in_play(f, &ticked))
+    let playing_now = |ticked: &[String]| -> Vec<&str> {
+        code.iter()
+            .copied()
+            .filter(|f| in_play(f, ticked))
+            .collect()
+    };
+    let pool: Vec<&str> = playing_now(&ticked)
+        .into_iter()
+        .filter(|f| !is_test(f))
         .collect();
-    let pool: Vec<&str> = playing.iter().copied().filter(|f| !is_test(f)).collect();
     let seeds = seeds_of(root, files, &pool);
+    if seeds.is_empty() {
+        look_for_nested_copies(pool, &all, &mut candidates, &mut ticked);
+    }
+    let playing = playing_now(&ticked);
 
     let unbuilt = unbuilt_unimported(root, files, &code, &candidates);
     candidates.extend(unbuilt.into_iter().map(|folder| (folder, false)));
@@ -572,7 +622,13 @@ fn scan_files(root: &Path, files: &[String]) -> Scan {
         .filter(|(_, sure)| !**sure)
         .map(|(folder, _)| folder.clone())
         .collect();
-    let parts = budget::parts(files, &playing, &seeds, &copies);
+    // A ticked folder's files are no part's, the ones that are no code included.
+    let in_play_files: Vec<String> = files
+        .iter()
+        .filter(|f| in_play(f, &ticked))
+        .cloned()
+        .collect();
+    let parts = budget::parts(&in_play_files, &playing, &seeds, &copies);
 
     // Every tracked file no part owns and no ignored folder holds, code or not, hidden or not: the check asks a home for each,
     // the map file apart, which it ignores with no entry for it.
@@ -612,7 +668,7 @@ fn scan_files(root: &Path, files: &[String]) -> Scan {
     }
 }
 
-/// The top-level folder names that say tooling or examples, not the running system (rule 5 of [`placements`]).
+/// The top-level folder names that say tooling or examples, not the running system (rule 4 of [`placements`]).
 const OFF_NAMES: &[&str] = &[
     "bench",
     "benchmark",
@@ -639,8 +695,9 @@ const OFF_NAMES: &[&str] = &[
 /// 1. the root's own files go off;
 /// 2. a hidden folder goes off;
 /// 3. a folder with no code goes off;
-/// 4. a folder that holds a part's path has its leftover code made a new part, whatever its name;
-/// 5. a folder named like tooling or examples ([`OFF_NAMES`]) goes off;
+/// 4. a folder named like tooling or examples ([`OFF_NAMES`]) goes off, even when it holds a part's path: its leftover files are
+///    left off by their own paths, `holds_parts` says so;
+/// 5. any other folder that holds a part's path has its leftover code made a new part;
 /// 6. any other code becomes a new part;
 /// 7. a copy the scan asks about goes off.
 ///
@@ -682,13 +739,13 @@ pub fn placements(
                 (Place::Off, "Hidden folder, not the running system".into())
             } else if !files.iter().any(|f| is_code(f)) {
                 (Place::Off, "No code".into())
+            } else if OFF_NAMES.contains(&name.to_lowercase().as_str()) {
+                (Place::Off, "Not part of the system".into())
             } else if holds {
                 (
                     Place::New,
                     format!("Code beside {name}'s parts, so its own part"),
                 )
-            } else if OFF_NAMES.contains(&name.to_lowercase().as_str()) {
-                (Place::Off, "Not part of the system".into())
             } else {
                 (Place::New, "Code no part holds, so its own part".into())
             };
