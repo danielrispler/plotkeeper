@@ -365,6 +365,8 @@ type SummaryRequest = {
   card: string | null;
   facts: { files: TurnFile[]; checks: Check[]; external: number };
   wanted: boolean;
+  // The questions he answered in the turn (spec #1428).
+  answers: { question: string; reply: string }[];
 };
 export type TurnSummary = {
   request?: SummaryRequest;

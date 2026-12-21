@@ -1,6 +1,6 @@
 //! What the studio asks the shell to do, and what the shell tells it back.
 
-use crate::{Check, TurnFile, event::ToolKind};
+use crate::{Answered, Check, TurnFile, event::ToolKind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -143,6 +143,10 @@ pub struct SummaryRequest {
     /// agent's text (spec #1134); `None` for any other turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handback: Option<String>,
+    /// The questions Daniel answered in the turn, on the page or in the terminal, from its session's decision history: settled
+    /// facts for the writer (spec #1428). Empty in a request stored before them.
+    #[serde(default)]
+    pub answers: Vec<Answered>,
 }
 
 fn wanted() -> bool {

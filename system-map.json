@@ -50,6 +50,7 @@
         { "name": "Settings and projects", "text": "Settings and saved projects use the core's path rule. API keys: macOS Keychain, Linux Secret Service, Windows Credential Manager.", "paths": ["server/src/settings.rs", "server/src/settings/", "server/src/projects.rs", "server/src/projects/"] },
         { "name": "The switchboard", "text": "Jump raises a terminal; Open in editor opens a file inside its checkout; Send types into a Herdr.app session past a guard. Fixed programs.", "paths": ["server/src/switchboard.rs", "server/src/open_url.rs"] },
         { "name": "Run cost and the plan", "text": "Prices runs in plan units from `plotkeeper statusline` or `/usage` and estimates First map separately from Law draft.", "paths": ["server/src/run_cost.rs", "server/src/statusline.rs", "server/src/plan.rs"] },
+        { "name": "Saved diffs at uninstall", "text": "Checks current and removed projects and recorded worktrees, then asks once before deleting saved diffs.", "paths": ["server/src/bin/plotkeeper.rs", "server/src/projects.rs"] },
         { "name": "The programs", "text": "`plotkeeper`, which starts the server, adds its folder's repository and opens the page on it, and `plotkeeper-run`, one run's launcher.", "paths": ["server/src/bin/plotkeeper.rs", "server/src/bin/plotkeeper-run.rs"] }
       ],
       "tier": "core", "zone": "server-crate", "paths": ["server/"]
@@ -109,6 +110,7 @@
       "id": "understanding", "name": "Understanding", "caption": "Writes what you read, and keeps it",
       "purpose": "Decides what a change is worth telling you, asks the writer for it and stores what comes back.",
       "holds": [
+        { "name": "Turn trees", "text": "Keeps saved diffs under `refs/plotkeeper/turns/` and deletes those refs on request at uninstall.", "paths": ["understanding/src/turn_trees.rs"] },
         { "name": "Worktree fingerprints", "text": "Track changes by Git worktree, matching Windows drive paths to the roots Git lists.", "paths": ["understanding/src/fingerprint.rs"] },
         { "name": "The writer contract", "text": "One call shape for every writer, run as a program or, for an API-key writer, over HTTP.", "paths": ["understanding/src/writer.rs", "understanding/src/http_writer.rs"] },
         { "name": "Turn writing", "text": "A turn's summary, brief, round and ruled-out notes, held to the facts; at Your turn, each changed part's behaviour line.", "paths": ["understanding/src/turn_writing.rs", "understanding/src/part_lines.rs", "understanding/src/summary.rs", "understanding/src/brief.rs", "understanding/src/grounding.rs", "understanding/src/rounds.rs", "understanding/src/ruled_out.rs"] },

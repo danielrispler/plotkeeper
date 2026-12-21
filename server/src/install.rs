@@ -1810,7 +1810,26 @@ impl HookFile {
 /// recorded step runs: one that fails, such as a harness's CLI no longer on the PATH, is said and stays recorded, with
 /// everything in the data folder kept, so running uninstall again retries only the steps that failed.
 pub fn uninstall(home: &Path, path: Option<&OsStr>, out: &mut dyn Write) -> Result<(), String> {
-    unwire(home, path, cfg!(windows), out)
+    uninstall_with(home, path, out, || 0)
+}
+
+/// Count the command's saved-diff failures alongside the wiring failures. Only a wiring
+/// failure needs the install backups, and neither step prevents the other from running.
+pub fn uninstall_with(
+    home: &Path,
+    path: Option<&OsStr>,
+    out: &mut dyn Write,
+    diffs: impl FnOnce() -> usize,
+) -> Result<(), String> {
+    let wiring = unwire(home, path, cfg!(windows), out);
+    let failed = diffs() + wiring?;
+    if failed == 0 {
+        Ok(())
+    } else {
+        Err(format!(
+            "{failed} step(s) failed, said above. Run `plotkeeper uninstall` again to retry them"
+        ))
+    }
 }
 
 /// [`uninstall`] for entries rendered for native Windows, or not.
@@ -1819,10 +1838,10 @@ fn unwire(
     path: Option<&OsStr>,
     windows: bool,
     out: &mut dyn Write,
-) -> Result<(), String> {
+) -> Result<usize, String> {
     let Some(mut state) = load(home)? else {
-        say(out, "plotkeeper install has not run here; nothing to undo");
-        return Ok(());
+        say(out, "no agent wiring to undo");
+        return Ok(0);
     };
     // Every answer is forgotten, so the next start asks again as on a first run.
     state.harnesses.clear();
@@ -1857,9 +1876,7 @@ fn unwire(
     if failed > 0 {
         // The hooks of a harness not undone still run the binaries, and a rerun needs the backups.
         save(home, &state)?;
-        return Err(format!(
-            "{failed} step(s) failed, said above; everything else was undone. Run `plotkeeper uninstall` again to retry them"
-        ));
+        return Ok(failed);
     }
     let mut gone = vec![bin, plugins_dir(home)];
     if state.zshrc.is_some() || state.zshrc_edits.is_some() {
@@ -1910,7 +1927,7 @@ fn unwire(
         out,
         "if you installed plotkeeper with npm i -g, remove it with: npm uninstall -g plotkeeper",
     );
-    Ok(())
+    Ok(0)
 }
 
 /// One uninstall's steps: each undoes one thing the record holds and clears it from `state` once
