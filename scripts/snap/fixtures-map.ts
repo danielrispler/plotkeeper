@@ -1241,7 +1241,7 @@ export const mapBroken = (open: "none" | "sheet" | "proof" | "log"): Fixture => 
 const past = JSON.parse(mapFile);
 past.parts = past.parts.filter((part: { id: string }) => part.id !== "workbench");
 past.links = past.links.filter((link: { from: string; to: string }) => link.from !== "workbench" && link.to !== "workbench");
-const strip = (n: number, label: string, fogged: boolean, brief: number | null = null) => ({ commit: `${n}`.repeat(40), short: `${n}`.repeat(7), label, fogged, brief });
+const strip = (n: number, label: string, fogged: boolean, brief: number | null = null) => ({ commit: `${n}`.repeat(40), short: `${n}`.repeat(7), label, fogged, brief, placement: "own" as const });
 export const mapScrubbed = (): Fixture => {
   const esc = `document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true }));
       await wait(100);`;
@@ -1302,8 +1302,9 @@ export const mapScrubbed = (): Fixture => {
       log("scrubbed ok");`, {
     map_state: mapState({ ci: brokenCi, fog: { shell: "thick", core: "thin" } }),
     map_place: busyPlace(),
-    map_history: [strip(1, "#101 Map first drawn", false), strip(2, "#150 Plates and links", false), strip(3, "#210 Fog engine", true), strip(4, "#306 Live agents on the map", true, 306)],
-    map_at: { commit: "2".repeat(40), short: "2222222", label: "#150 Plates and links", source: JSON.stringify(past) },
+    map_history: { history: mapState().history, stop: "start", cursor: null, reached: 1800000000,
+      entries: [strip(4, "#306 Live agents on the map", true, 306), strip(3, "#210 Fog engine", true), strip(2, "#150 Plates and links", false), strip(1, "#101 Map first drawn", false)] },
+    map_at: { placement: "own", parts: ["shell"], removed: 0, unowned: 0, commit: "2".repeat(40), short: "2222222", label: "#150 Plates and links", source: JSON.stringify(past) },
     // History was left open in this browser (#637), so the strip shows.
     storage: { "map-sheet-folds": JSON.stringify(["history"]) },
     map_commit: { commit: "2".repeat(40), short: "2222222", label: "#150 Plates and links", url: "https://github.com/danielrispler/plotkeeper/commit/" + "2".repeat(40), files: [{ path: "src-tauri/src/map.rs", diff: "@@ -1,2 +1,2 @@\n-one\n+two" }, { path: "ui/map.ts", diff: "@@ -1 +1,2 @@\n+three" }] },
@@ -3542,11 +3543,11 @@ export const mapPersonalHistory = (): Fixture =>
     await wait(200);
     const history = document.querySelector("#map-sheet .hist");
     const track = button(history, "Track with Git");
-    if (!track || !history.textContent.includes("History starts once the map is tracked with Git")) return log("snap:fail no Track with Git in empty History");
+    if (!track || !history.textContent.includes("No commits for this part on this page")) return log("snap:fail no Track with Git in empty History");
     track.scrollIntoView({ block: "nearest" });
     }
     log("base ok");`, { map_state: mapState({ status: "none", from: null, source: null, backup: "available" }),
-      map_history: [], storage: { "map-sheet-folds": JSON.stringify(["history"]) } });
+      map_history: base.map_history, storage: { "map-sheet-folds": JSON.stringify(["history"]) } });
 
 export const mapKeepCurrent = (personal = false): Fixture =>
   mapBaseOf(`

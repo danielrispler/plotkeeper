@@ -316,7 +316,11 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "project")?,
             arg(a, "part")?,
         )),
-        "map_history" => res(crate::map::map_history(arg(a, "project")?, arg(a, "part")?)),
+        "map_history" => res(crate::map::map_history(
+            arg(a, "project")?,
+            arg(a, "part")?,
+            arg(a, "cursor")?,
+        )),
         "map_at" => res(crate::map::map_at(arg(a, "project")?, arg(a, "commit")?)),
         "map_commit" => res(crate::map::map_commit(
             arg(a, "project")?,

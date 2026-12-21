@@ -111,6 +111,10 @@ _Avoid_: Home for the page as it is now (it is the Map view), start page, dashbo
 The view in the left panel over the **Map view** that holds the ended sessions, newest first by their last event, opened from the session list's "History · N" link or the palette's "Show history". One search box filters by session name, project name and branch, as a case-insensitive substring. Clicking a row selects the session, with its story as in the list; each row has a Delete, which opens the delete dialog. A session that starts again under its id is no longer ended and leaves History by itself. It adds no colour.
 _Avoid_: Archive
 
+**History strip**:
+The commits that changed a part, in its sheet’s History fold. The server reads them newest first, and the strip shows the first page oldest first. A press shows the commit’s map when it has one, otherwise today’s.
+_Avoid_: History (alone, the view of ended sessions), timeline
+
 **Workspaces** (retired):
 Retired from the page (danielrispler/plotkeeper#335); its code is in `archive/workbench/` (#415). The rows under each project's sessions in its **Session list** group, the home of tasks: one row per workspace of that project, each on one line: its name, then its **upstream** and **main distance**, its uncommitted files and its number of sessions. A task's branch shows only when it differs from the task's name; the main checkout's row keeps its branch and, when its default branch is behind `origin`, carries **Pull main**'s button "Pull ↓N". Clicking a workspace offers a new session there and, for a task, Remove; tasks are created here too. The sessions themselves show only in their project's group.
 _Formerly_: Places

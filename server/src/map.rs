@@ -84,6 +84,8 @@ pub struct MapState {
     pub reference: Option<String>,
     /// The commit that ref was at.
     pub commit: Option<String>,
+    /// The walked head and hash of the measured map, before pending edits.
+    pub history: Option<crate::history::Version>,
     /// A quiet note: the fallback to the local default branch, or why the file does not read.
     pub note: Option<String>,
     /// Daniel's positions and tiers.
@@ -367,6 +369,10 @@ pub fn read_shown(repo: &Path) -> MapState {
 /// A default-branch map is drawn with its pending edits (`map_edits::drawn`), its own text kept in `committed`.
 fn read_checked(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapState {
     let mut state = read_from(repo, pending);
+    state.history = state
+        .source
+        .as_deref()
+        .and_then(|text| crate::history::Version::read(repo, text));
     if state.status == Status::None
         && let Ok(main) = studio_workbench::main_checkout(repo)
         && let Some(file) = crate::pr_briefs::project_path("first-map", &main)
@@ -488,6 +494,7 @@ fn read_from(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapS
         problems: Vec::new(),
         reference: None,
         commit: None,
+        history: None,
         note: None,
         user: UserState::default(),
         fog: BTreeMap::new(),
@@ -897,26 +904,24 @@ pub fn map_refresher(project: String, part: String) -> Result<UserState, String>
     )
 }
 
-/// A part's history strip: its first-parent commits on the default branch from the map's birth, oldest to newest, the ones Daniel
-/// has not caught up on marked.
-pub fn map_history(project: String, part: String) -> Result<Vec<crate::history::Entry>, String> {
+/// One page of commits that touched a part on the ref fog walks.
+pub fn map_history(
+    project: String,
+    part: String,
+    cursor: Option<usize>,
+) -> Result<crate::history::Page, String> {
     let briefs = crate::pr_briefs::store_of(&project);
-    let fogged = read_user(&state_file()?, &project)
-        .fog
-        .parts
-        .get(&part)
-        .map(|entries| entries.iter().map(|e| e.commit.clone()).collect())
-        .unwrap_or_default();
-    Ok(crate::history::part_history(
+    crate::history::part_history(
         Path::new(&project),
         &part,
-        &fogged,
+        cursor,
+        &read_user(&state_file()?, &project),
         |n| {
             briefs
                 .as_ref()
                 .is_some_and(|store| store.latest(n).is_some())
         },
-    ))
+    )
 }
 
 /// The map as of `commit`: what one scrub of the history strip asks the shell for. A later ticket that records scrubs hooks here.
