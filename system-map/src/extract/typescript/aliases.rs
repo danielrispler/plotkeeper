@@ -4,7 +4,7 @@
 
 use std::{collections::BTreeMap, rc::Rc};
 
-use serde_json::Value;
+use jsonc_parser::ast::Value;
 
 use crate::extract::{
     Repo,
@@ -13,6 +13,10 @@ use crate::extract::{
 
 /// How many configs an `extends` chain may hold: far past any real one, and short of a stack overflow.
 const DEEPEST: usize = 64;
+
+// shortcut: a pattern's targets past the 64th are not tried, so an untrusted commit's config cannot stall the check;
+// raise it when a real config lists more.
+const MOST_TARGETS: usize = 64;
 
 /// Each pattern of a `paths`, with its targets.
 type Patterns = Vec<(String, Vec<String>)>;
@@ -49,6 +53,7 @@ impl<'a> Aliases<'a> {
             return Vec::new();
         };
         let config = self.config(&file, 0);
+        // None without a `baseUrl`; none inside when it lies outside the repository.
         let base = config
             .base
             .as_ref()
@@ -61,6 +66,7 @@ impl<'a> Aliases<'a> {
             };
             return targets
                 .iter()
+                .take(MOST_TARGETS)
                 .filter_map(|target| within(&folder, &target.replacen('*', star, 1)))
                 .collect();
         }
@@ -86,21 +92,23 @@ impl<'a> Aliases<'a> {
         }
         // Stands in while the configs it extends are read, so a cycle ends.
         self.configs.insert(file.to_string(), Rc::default());
-        let json = self.repo.read(file).and_then(|text| {
+        let text = self.repo.read(file).unwrap_or_default();
+        let parsed = jsonc_parser::parse_to_ast(
             // A UTF-8 byte order mark, which some editors write, is not JSON.
-            let text = text.trim_start_matches('\u{feff}');
-            jsonc_parser::parse_to_serde_value::<Value>(
-                text,
-                &jsonc_parser::ParseOptions::default(),
-            )
-            .ok()
-        });
-        let json = json.unwrap_or_default();
+            text.trim_start_matches('\u{feff}'),
+            &jsonc_parser::CollectOptions::default(),
+            &jsonc_parser::ParseOptions::default(),
+        );
+        let json = parsed.ok().and_then(|parsed| parsed.value);
+        let json = json.as_ref().and_then(Value::as_object);
         let folder = folder_of(file);
         let mut config = Config::default();
-        let extends = match &json["extends"] {
-            Value::String(one) => vec![one.clone()],
-            list => strings(list),
+        let extends = match json.and_then(|json| json.get("extends")) {
+            Some(extends) => match &extends.value {
+                Value::StringLit(one) => vec![one.value.to_string()],
+                list => strings(list),
+            },
+            None => Vec::new(),
         };
         for spec in extends {
             let Some(parent) = self.extended(folder, &spec).filter(|_| depth < DEEPEST) else {
@@ -110,24 +118,31 @@ impl<'a> Aliases<'a> {
             config.base = parent.base.clone().or(config.base);
             config.paths = parent.paths.clone().or(config.paths);
         }
-        if let Some(url) = json["compilerOptions"]["baseUrl"].as_str() {
-            config.base = Some((folder.to_string(), url.to_string()));
+        // An option of its own replaces the inherited one, and `null` clears it.
+        let options = json.and_then(|json| json.get_object("compilerOptions"));
+        let option = |name: &str| options.and_then(|options| options.get(name));
+        if let Some(url) = option("baseUrl") {
+            let url = url.value.as_string_lit();
+            config.base = url.map(|url| (folder.to_string(), url.value.to_string()));
         }
-        if let Some(paths) = json["compilerOptions"]["paths"].as_object() {
-            let paths = paths
-                .iter()
-                .map(|(pattern, targets)| (pattern.clone(), strings(targets)))
-                .collect();
-            config.paths = Some((folder.to_string(), paths));
+        if let Some(paths) = option("paths") {
+            config.paths = paths.value.as_object().map(|paths| {
+                let paths = paths.properties.iter();
+                let paths = paths.map(|p| (p.name.as_str().to_string(), strings(&p.value)));
+                (folder.to_string(), paths.collect())
+            });
         }
         let config = Rc::new(config);
         self.configs.insert(file.to_string(), config.clone());
         config
     }
 
-    /// The tracked config the `extends` entry `spec` names from `folder`, its `.json` written or not; none for a
-    /// package's.
+    /// The tracked config the `extends` entry `spec` names from `folder`: a file, its `.json` written or not, or the
+    /// `tsconfig.json` of `.` or `..`; none for a package's.
     fn extended(&self, folder: &str, spec: &str) -> Option<String> {
+        if matches!(spec, "." | "..") {
+            return self.extended(folder, &format!("{spec}/tsconfig.json"));
+        }
         if !spec.starts_with("./") && !spec.starts_with("../") {
             return None;
         }
@@ -140,17 +155,17 @@ impl<'a> Aliases<'a> {
 
 /// The strings of a JSON list; none for any other value.
 fn strings(value: &Value) -> Vec<String> {
-    let list = value.as_array().into_iter().flatten();
-    list.filter_map(|v| v.as_str().map(str::to_string))
+    let list = value.as_array().into_iter().flat_map(|list| &list.elements);
+    list.filter_map(|v| Some(v.as_string_lit()?.value.to_string()))
         .collect()
 }
 
-/// `path` joined to `folder`, or none when it leaves the repository.
+/// `path`, its separators `/` or `\`, joined to `folder`, or none when it leaves the repository.
 fn within(folder: &str, path: &str) -> Option<String> {
     if path.starts_with('/') {
         return None;
     }
-    join(folder, path)
+    join(folder, &path.replace('\\', "/"))
 }
 
 /// The targets of the pattern `spec` matches, with the text its `*` stands for: an exact pattern first, then the one
@@ -169,6 +184,8 @@ fn matching<'p, 's>(
             let star = spec.strip_prefix(before)?.strip_suffix(after)?;
             Some((before.len(), targets.as_slice(), star))
         })
+        // The last of equals wins below, and TypeScript takes the first.
+        .rev()
         .max_by_key(|(before, ..)| *before)
         .map(|(_, targets, star)| (targets, star))
 }

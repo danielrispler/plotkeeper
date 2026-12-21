@@ -15,7 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 # Reads `tsconfig.json`, which allows comments and trailing commas.
-jsonc-parser = { version = "0.34", features = ["serde"] }
+jsonc-parser = "0.34"
 # Reads the XML of .NET project files.
 quick-xml = "0.42"
 serde = { version = "1", features = ["derive"] }
