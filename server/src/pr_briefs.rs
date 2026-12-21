@@ -1,7 +1,7 @@
-//! PR briefs for open PRs and, on request, past PR stories by landed commit (#1415).
-//! The PR briefs of ready PRs (spec danielrispler/plotkeeper#334, ticket #339). When a PR becomes ready the server writes its
-//! brief and stores it per PR and head; a new head marks it stale, and it is rewritten when opened or once two consecutive
-//! lookups see the same head. The lookups are `prs.rs`'s (Landed's triggers, never a timer).
+//! The PR briefs of ready PRs (spec danielrispler/plotkeeper#334, ticket #339) and, on request alone, the stories of merged ones
+//! (#1415). When a PR becomes ready the server writes its brief and stores it per PR and head; a new head marks it stale, and it
+//! is rewritten when opened or once two consecutive lookups see the same head. The lookups are `prs.rs`'s (Landed's triggers,
+//! never a timer). A past story is stored per landed commit.
 //!
 //! Open and past writes share the understanding crate's claim check and retry.
 //! Past writes also report each stage to the panel.
