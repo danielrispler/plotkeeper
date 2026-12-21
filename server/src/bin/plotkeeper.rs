@@ -21,8 +21,10 @@
 //! `PLOTKEEPER_NO_BROWSER=1` leaves the browser closed (the URL is printed either way), for tests.
 
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     io::IsTerminal,
+    path::Path,
     process::ExitCode,
     sync::{Arc, mpsc},
     thread,
@@ -254,7 +256,7 @@ fn wire(verb: &str, home: &std::path::Path) -> ExitCode {
             .map_err(|e| format!("could not find its own executable ({e})"))
             .and_then(|beside| install::install(home, &beside, path.as_deref(), &mut out))
     } else {
-        install::uninstall(home, path.as_deref(), &mut out)
+        install::uninstall_with(home, path.as_deref(), &mut out, || uninstall_diffs(home))
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,
@@ -263,6 +265,107 @@ fn wire(verb: &str, home: &std::path::Path) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Resume as at startup, then replay only complete lines after the saved position.
+/// Uninstall must neither prune the log nor start the live reader (which anchors trees).
+fn recorded_turn_roots(log: &Path) -> std::io::Result<BTreeSet<String>> {
+    use std::io::{BufRead, BufReader, Seek, SeekFrom};
+
+    let core = std::sync::Mutex::new(studio_core::Studio::default());
+    let at = studio_server::resume(&core, log);
+    let mut core = core.into_inner().unwrap();
+    let days = studio_hook::day_files(log)?;
+    let first = at
+        .as_ref()
+        .and_then(|pos| days.iter().position(|day| day.ends_with(&pos.file)))
+        .unwrap_or(0);
+    for day in &days[first..] {
+        let name = day.file_name().unwrap().to_str().unwrap();
+        let mut file = std::fs::File::open(day)?;
+        if let Some(pos) = &at
+            && pos.file == name
+        {
+            file.seek(SeekFrom::Start(pos.offset))?;
+        } else {
+            core.next_file(name);
+        }
+        let mut reader = BufReader::new(file);
+        let mut line = Vec::new();
+        while reader.read_until(b'\n', &mut line)? > 0 && line.ends_with(b"\n") {
+            core.replay(&String::from_utf8_lossy(&line));
+            line.clear();
+        }
+    }
+    Ok(core.turn_roots().map(str::to_owned).collect())
+}
+
+/// Saved diffs outlive the install record, so look for them on every uninstall.
+fn uninstall_diffs(home: &Path) -> usize {
+    let mut failed = 0;
+    let log = studio_hook::event_log(home);
+    let mut repositories = BTreeMap::new();
+    let mut roots = match recorded_turn_roots(&log) {
+        Ok(roots) => roots,
+        Err(e) => {
+            println!("  failed: could not read turns in {}: {e}", log.display());
+            failed += 1;
+            BTreeSet::new()
+        }
+    };
+    roots.extend(studio_server::projects::recorded_projects(&log));
+    for root in roots {
+        let path = Path::new(&root);
+        if let Ok(false) = path.try_exists() {
+            println!("  skipped {root} (folder no longer exists)");
+            continue;
+        }
+        match studio_understanding::SavedDiffs::find(path) {
+            Ok(Some(diffs)) => {
+                repositories
+                    .entry(diffs.repository().to_owned())
+                    .or_insert((root, diffs));
+            }
+            Ok(None) => {}
+            Err(e) => {
+                println!("  failed: could not check {root} for saved diffs: {e}");
+                failed += 1;
+            }
+        }
+    }
+    let count = repositories.len();
+    if count == 0 {
+        return failed;
+    }
+    let noun = if count == 1 {
+        "repository"
+    } else {
+        "repositories"
+    };
+    let stdin = std::io::stdin();
+    let mut answer = String::new();
+    if stdin.is_terminal() {
+        eprint!(
+            "Also delete plotkeeper's saved diffs from {count} {noun}? Old sessions will lose their diffs. Your Git commits and branches are not touched. [y/N] "
+        );
+        if stdin.read_line(&mut answer).is_err() {
+            answer.clear();
+        }
+    }
+    if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+        println!("  kept plotkeeper's saved diffs in {count} {noun}");
+        return failed;
+    }
+    for (root, diffs) in repositories.into_values() {
+        match diffs.delete() {
+            Ok(()) => println!("  deleted plotkeeper's saved diffs from {root}"),
+            Err(e) => {
+                println!("  failed: {root}: {e}");
+                failed += 1;
+            }
+        }
+    }
+    failed
 }
 
 /// The first start's wiring step (#434): rewires the wired harnesses whose fingerprint changed (#438), then asks in the

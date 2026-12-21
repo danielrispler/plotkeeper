@@ -62,8 +62,8 @@ pub use summary::{
     write_name, write_summary,
 };
 pub use turn_trees::{
-    Hunk, MAX_TURN_FILES, add_hunks, anchor, diff_turn, found_files, hunk, hunk_view, numstat,
-    parse_numstat, turn_diffs, turn_facts, turn_hunk,
+    Hunk, MAX_TURN_FILES, SavedDiffs, add_hunks, anchor, diff_turn, found_files, hunk, hunk_view,
+    numstat, parse_numstat, turn_diffs, turn_facts, turn_hunk,
 };
 pub use turn_writing::{Core, Effects, TurnWriting, Writer};
 pub use writer::{

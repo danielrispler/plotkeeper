@@ -343,6 +343,12 @@ fn read(file: &Path) -> Saved {
     saved
 }
 
+/// All project folders uninstall should check for saved diffs, including removed projects.
+pub fn recorded_projects(log: &Path) -> impl Iterator<Item = String> {
+    let saved = read(&log.with_file_name(FILE));
+    saved.projects.into_iter().chain(saved.removed.into_keys())
+}
+
 /// Writes the list by a temporary file and a rename.
 fn write(file: &Path, saved: &Saved) -> Result<(), String> {
     Ok(crate::json_file::write_json(file, "projects.json", saved)?)
