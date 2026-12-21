@@ -38,8 +38,7 @@ mod turn_trees;
 mod turn_writing;
 mod writer;
 pub use brief::{
-    Answered, DesignLine, OpenItem, OpenKind, answered, design_lines, design_sources, open_items,
-    write_design,
+    DesignLine, OpenItem, OpenKind, design_lines, design_sources, open_items, write_design,
 };
 pub use drift::{AGY_FIXTURE_VERSION, AgyVersions, Drift, Versions, drift, dropped_events};
 pub use fingerprint::{Fingerprints, fingerprint_changes, live_roots, worktree_root};

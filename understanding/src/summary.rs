@@ -3,7 +3,7 @@
 //! summaries. It writes no Quiz since danielrispler/plotkeeper#347.
 
 use crate::grounding::{
-    HEADLINE_WORDS, agent_says, bare, facts_text, grounded, material, quoted, words,
+    HEADLINE_WORDS, agent_says, answers_text, bare, facts_text, grounded, material, quoted, words,
 };
 use crate::{CardStore, CardWriter, ClaudeWriter, MAX_CHANGE, Quiz, WriterRequest};
 use serde::{Deserialize, Serialize};
@@ -347,12 +347,13 @@ impl ClaudeWriter {
             Some(SUMMARY),
             &format!(
                 "The developer's prompt:\n<prompt>\n{}\n</prompt>\n\n\
-                 The agent's responses in the turn, oldest first:\n{responses}\n\
+                 The agent's responses in the turn, oldest first:\n{responses}\n{settled}\
                  The turn's intentions, oldest first:\n{intentions}\n\
                  What the hooks and git recorded of the turn:\n{facts}\n\
                  The session's latest turn summaries, oldest first:\n\
                  {earlier}",
                 request.prompt,
+                settled = answers_text(&request.answers),
                 facts = facts_text(&request.facts)
             ),
         )
@@ -456,7 +457,7 @@ Reply with one JSON object and nothing else:
 const SUMMARY: &str = concat!(
     r#"You write the turn summary of one turn of a coding agent's session, for the developer who runs it and wants to check what happened instead of reading its raw output: a headline and up to three lines.
 
-Answer from the input: his prompt, the agent's responses in the turn, its intentions, what the hooks and git recorded of the turn (its files with their line counts, its checks and its hunks), and the session's latest turn summaries. Connect to those earlier turns where it helps. Use only this input: do not use tools or read files.
+Answer from the input: his prompt, the agent's responses in the turn, the questions he answered in it, its intentions, what the hooks and git recorded of the turn (its files with their line counts, its checks and its hunks), and the session's latest turn summaries. Connect to those earlier turns where it helps. Use only this input: do not use tools or read files.
 
 The studio shows the recorded files and checks itself, next to your headline. Do not restate them: no file lists, no line counts, no check results. Write what they cannot say. Never write a number, an issue or PR id or a commit SHA that the input does not hold; say "one" or "a few" in words instead. Say "fixed", "passes" or "verified" only when a check in the recorded facts ended passed; otherwise attribute the claim to the agent.
 
