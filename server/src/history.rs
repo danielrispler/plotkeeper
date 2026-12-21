@@ -62,22 +62,48 @@ fn label(message: &str) -> (String, Option<u64>) {
 /// Read a specific landed commit directly. A number from another PR must never
 /// be used to join this commit to a brief or its decisions.
 pub(crate) fn landed(repo: &Path, number: u64, commit: &str) -> Result<(String, u64), String> {
+    let landing = landing(repo, commit)?;
+    if landing.number != number {
+        return Err(format!("{commit} did not land #{number}"));
+    }
+    Ok((landing.title, landing.at))
+}
+
+pub(crate) struct Landing {
+    pub number: u64,
+    title: String,
+    at: u64,
+    pub date: String,
+    pub subject: String,
+    pub body: String,
+}
+
+pub(crate) fn landing(repo: &Path, commit: &str) -> Result<Landing, String> {
     if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("expected a full landed commit id".into());
     }
-    let message = git(repo, &["show", "-s", "--format=%ct%n%s%n%b", commit, "--"])?;
-    let mut lines = message.splitn(3, '\n');
+    let message = git(
+        repo,
+        &["show", "-s", "--format=%ct%n%cI%n%s%n%b", commit, "--"],
+    )?;
+    let mut lines = message.splitn(4, '\n');
     let at = lines
         .next()
         .and_then(|s| s.parse().ok())
         .ok_or("missing commit time")?;
-    let (_, title) = crate::stop_rules::landed_pr(
-        lines.next().unwrap_or_default(),
-        lines.next().unwrap_or_default(),
-    )
-    .filter(|(pr, _)| *pr == number)
-    .ok_or_else(|| format!("{commit} did not land #{number}"))?;
-    Ok((title.to_string(), at))
+    let date = lines.next().ok_or("missing commit date")?;
+    let subject = lines.next().unwrap_or_default();
+    let body = lines.next().unwrap_or_default();
+    let (number, title) = crate::stop_rules::landed_pr(subject, body)
+        .ok_or_else(|| format!("{commit} did not land a PR"))?;
+    Ok(Landing {
+        number,
+        title: title.into(),
+        at,
+        date: date.into(),
+        subject: subject.into(),
+        body: body.into(),
+    })
 }
 
 /// Only a number-keyed record needs this check. Look for a later use of

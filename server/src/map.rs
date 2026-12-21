@@ -964,6 +964,7 @@ pub fn pr_diff(args: PrDiffArgs) -> Result<crate::history::Commit, String> {
         base,
     } = args;
     let repo = Path::new(&project);
+    let past = landed.as_ref() == Some(&head);
     let (head, base) = if let Some(commit) = landed {
         crate::history::landed(repo, number, &commit)?;
         let parent = crate::history::parent_of(repo, &commit);
@@ -971,11 +972,11 @@ pub fn pr_diff(args: PrDiffArgs) -> Result<crate::history::Commit, String> {
     } else {
         (head, base)
     };
-    // The map at the PR's head, as its brief's chapters light parts by it; the default branch's when the head has none.
+    // A story written at the landing lights today's parts. Earlier briefs still use the head map.
     let map = parts.as_ref().and_then(|_| {
-        crate::history::at(repo, &head)
-            .map(|at| at.source)
-            .ok()
+        (!past)
+            .then(|| crate::history::at(repo, &head).ok().map(|at| at.source))
+            .flatten()
             .or_else(|| read_map(repo).source)
             .and_then(|text| system_map::parse_lenient(&text).ok())
     });

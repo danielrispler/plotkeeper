@@ -144,6 +144,7 @@ fn user() -> UserState {
                     paths: BTreeMap::from([("server/src/fog.rs".into(), 40)]),
                 },
             )]),
+            past_reads: BTreeMap::from([(COMMIT.into(), reads[&334].clone())]),
             reads,
         },
         view: Some(View {
@@ -841,6 +842,7 @@ fn brief() -> studio_understanding::pr_brief::StoredBrief {
         }),
         // The page reads it with the Partial facts chip (#491).
         partial_facts: PartialFacts {
+            commit_only: Some(studio_understanding::pr_brief::CommitOnly::NoAccount),
             cut: Some(DiffCut {
                 files_cut: vec!["ui/map.ts".into()],
                 files_partial: vec!["server/src/map.rs".into()],

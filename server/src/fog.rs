@@ -77,6 +77,9 @@ pub struct FogState {
     /// What Daniel has read of each PR's brief, by PR number (spec #334, ticket #342).
     #[serde(default)]
     pub reads: BTreeMap<u64, PrRead>,
+    /// Chapters finished after merge. Kept out of learning and the pre-merge fog calculation.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub past_reads: BTreeMap<String, PrRead>,
 }
 
 /// A chapter read to its end: the PR head the brief was written for, and when.
@@ -96,6 +99,27 @@ pub struct PrRead {
 }
 
 impl PrRead {
+    pub(crate) fn mark(&mut self, chapter: usize, head: &str, lit: Vec<Vec<String>>, at: u64) {
+        if self.lit != lit {
+            self.chapters.clear();
+            self.lit = lit;
+        }
+        self.chapters.insert(
+            chapter,
+            ChapterRead {
+                head: head.into(),
+                at,
+            },
+        );
+    }
+
+    pub(crate) fn chapters_at(&self, head: &str) -> impl Iterator<Item = usize> {
+        self.chapters
+            .iter()
+            .filter(move |(_, read)| read.head == head)
+            .map(|(&i, _)| i)
+    }
+
     /// The parts whose every lighting chapter is read; a part no chapter lights is never in it.
     pub fn complete_parts(&self) -> BTreeSet<String> {
         let parts: BTreeSet<&String> = self.lit.iter().flatten().collect();
@@ -839,23 +863,15 @@ pub fn mark_read(
     at: u64,
 ) -> Result<BTreeSet<String>, String> {
     let user = update_user(file, project, |u| {
-        let read = u.fog.reads.entry(pr).or_default();
-        if read.lit != lit {
-            read.chapters.clear();
-            read.lit = lit;
+        // Staleness keeps the time even when a rewrite clears the chapter reads.
+        for part in lit.get(chapter).into_iter().flatten() {
+            crate::staleness::touch(u, part, crate::staleness::Activity::Chapter, at);
         }
-        // Staleness keeps the read's time too, which a rewritten brief's cleared reads would lose (#392).
-        for part in read.lit.get(chapter).cloned().unwrap_or_default() {
-            crate::staleness::touch(u, &part, crate::staleness::Activity::Chapter, at);
-        }
-        let read = u.fog.reads.entry(pr).or_default();
-        read.chapters.insert(
-            chapter,
-            ChapterRead {
-                head: head.to_string(),
-                at,
-            },
-        );
+        u.fog
+            .reads
+            .entry(pr)
+            .or_default()
+            .mark(chapter, head, lit, at);
     })?;
     Ok(user.fog.reads[&pr].complete_parts())
 }
@@ -920,9 +936,7 @@ pub fn chapters_read_at(user: &UserState, pr: u64, head: &str) -> Vec<usize> {
         .reads
         .get(&pr)
         .into_iter()
-        .flat_map(|read| &read.chapters)
-        .filter(|(_, read)| read.head == head)
-        .map(|(chapter, _)| *chapter)
+        .flat_map(|read| read.chapters_at(head))
         .collect()
 }
 

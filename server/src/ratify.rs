@@ -1127,7 +1127,7 @@ pub fn pr_ratify(
         .into_iter()
         .find(|r| r.number == number)
         .map(|r| r.head);
-    let stored = crate::pr_briefs::store_of(&project).and_then(|store| store.latest(number));
+    let store = crate::pr_briefs::store_of(&project);
     pr_rows(
         &app.changes,
         repo,
@@ -1135,7 +1135,7 @@ pub fn pr_ratify(
         number,
         open.as_deref(),
         landed.as_deref(),
-        stored,
+        store.as_ref(),
     )
 }
 
@@ -1146,16 +1146,15 @@ pub(crate) fn pr_rows(
     number: u64,
     open: Option<&str>,
     commit: Option<&str>,
-    mut stored: Option<studio_understanding::pr_brief::StoredBrief>,
+    store: Option<&studio_understanding::pr_brief::BriefStore>,
 ) -> Result<Vec<Row>, String> {
     let (map, landed) = if let Some(commit) = commit {
         let (_, at) = crate::history::landed(repo, number, commit)?;
         // Decisions, like briefs, were stored by number. An older PR must
         // neither inherit a decision nor resurrect its row from the record.
-        if (stored.is_some() || mine.records.iter().any(|r| r.pr == number))
+        if mine.records.iter().any(|r| r.pr == number)
             && (open.is_some() || !crate::history::newest(repo, number, commit))
         {
-            stored = None;
             mine.records.clear();
         }
         let items = changes_of(cache, repo, commit);
@@ -1164,6 +1163,9 @@ pub(crate) fn pr_rows(
     } else {
         pr_changes(cache, repo, number, open)
     };
+    let stored = store.and_then(|store| {
+        crate::pr_briefs::stored_for(repo, store, number, open.is_some(), commit)
+    });
     let decisions: Vec<(String, String)> = stored
         .iter()
         .flat_map(|stored| &stored.brief.decisions)

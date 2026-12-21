@@ -1,6 +1,6 @@
 //! Gathering: git and gh fill a `PrSource`.
 
-use super::{PrMeta, PrSource, Spec, TaggedTest, ids};
+use super::{CommitOnly, PrMeta, PrSource, Spec, TaggedTest, ids};
 use std::{collections::BTreeSet, path::Path, time::Duration};
 use studio_workbench::run::{self as runner, RunError, run_until};
 /// The longest one `git` read or `gh` lookup of the gathering may take.
@@ -44,9 +44,8 @@ fn tagged_test_name(body: &str, n: usize) -> String {
         .unwrap_or(test)
 }
 
-/// The map text, its diff and its note for the PR from `base` to `head` in `repo`: the head's map, else the map as of its birth
-/// for a PR older than the map, else `passed_map`, the map the server read from a checkout or a pending PR in a repository that
-/// never committed one. A passed map has no diff to give the brief a map-diff chapter.
+/// The map text, its diff and its note for the PR from `base` to `head` in `repo`: the head's map, else the passed map
+/// (today's for a catch-up), else the map as of its birth. A passed map has no diff to give the brief a map-diff chapter.
 fn map_of(
     repo: &Path,
     base: &str,
@@ -76,6 +75,13 @@ fn map_of(
         )?;
         return Ok((text, diff, None));
     }
+    if let Some(text) = passed_map {
+        return Ok((
+            text.to_string(),
+            String::new(),
+            Some("none: the map is not in the repository yet".into()),
+        ));
+    }
     let birth = run(
         "git",
         repo,
@@ -90,16 +96,7 @@ fn map_of(
     )?;
     let birth = birth.trim();
     if birth.is_empty() {
-        // A repository that never committed a map: the server's passed-in map (from the checkout or a pending PR) places the
-        // brief, and there is no map diff to give it a chapter of its own (#753, "PR briefs while the map is not committed").
-        let Some(text) = passed_map else {
-            return Err("the repository has no system map".into());
-        };
-        return Ok((
-            text.to_string(),
-            String::new(),
-            Some("none: the map is not in the repository yet".into()),
-        ));
+        return Err("the repository has no system map".into());
     }
     let text = run(
         "git",
@@ -113,9 +110,8 @@ fn map_of(
     Ok((text, String::new(), Some(note)))
 }
 
-/// What `git` gives for the PR whose changes run from `base` to `head` in `repo`: the map as of `head` (or its
-/// birth for a PR older than the map), its diff, the whole diff and the tagged tests. `meta` is `fetch_meta`'s.
-/// `passed_map` is the map the server read from the checkout or a pending PR, for a repository that never committed one.
+/// The map, both diffs and tagged tests for the comparison. When the head has no map,
+/// use the map supplied by the caller (today's for catch-ups), else the first tracked map.
 pub fn gather(
     repo: &Path,
     base: &str,
@@ -124,6 +120,41 @@ pub fn gather(
     passed_map: Option<&str>,
 ) -> Result<PrSource, String> {
     let (map_text, map_diff, map_note) = map_of(repo, base, head, passed_map)?;
+    gather_on(repo, base, head, meta, map_text, map_diff, map_note)
+}
+
+/// The landed diff and its own map changes, placed on today's map even when the commit holds a map.
+pub fn gather_past(
+    repo: &Path,
+    base: &str,
+    meta: PrMeta,
+    today: String,
+    reason: Option<CommitOnly>,
+) -> Result<PrSource, String> {
+    let head = meta.head.clone();
+    let diff = run(
+        "git",
+        repo,
+        &["diff", base, &head, "--", system_map::MAP_FILE],
+    )?;
+    let note = format!(
+        "Use today's map to place the changes. This PR landed {}.",
+        meta.merged_at
+    );
+    let mut source = gather_on(repo, base, &head, meta, today, diff, Some(note))?;
+    source.story = super::Story::Past(reason);
+    Ok(source)
+}
+
+fn gather_on(
+    repo: &Path,
+    base: &str,
+    head: &str,
+    meta: PrMeta,
+    map_text: String,
+    map_diff: String,
+    map_note: Option<String>,
+) -> Result<PrSource, String> {
     let diff = run("git", repo, &["diff", "-M", base, head])?;
     let laws: BTreeSet<String> = serde_json::from_str::<serde_json::Value>(&map_text)
         .map(|m| ids(&m, "laws"))
@@ -211,6 +242,176 @@ pub fn fetch_meta(repo: &Path, number: u64) -> Result<PrMeta, String> {
         "--json",
         "title,body,headRefOid,mergedAt,createdAt,statusCheckRollup,closingIssuesReferences",
     ])?;
+    metadata(
+        number,
+        &v,
+        |i, fields| json(&["issue", "view", &i.to_string(), "--json", fields]).map(Some),
+        false,
+    )
+}
+
+/// Read only the account states. In particular, an offline account is still an account.
+fn account(repo: &Path, gh: &str) -> Result<Option<CommitOnly>, String> {
+    #[derive(serde::Deserialize)]
+    struct Status {
+        hosts: std::collections::BTreeMap<String, Vec<Account>>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Account {
+        state: String,
+    }
+    let mut cmd = runner::gh_at(gh, repo);
+    let out = match run_until(
+        cmd.args(["auth", "status", "--no-refresh", "--json", "hosts"]),
+        GATHER_LIMIT,
+    ) {
+        Ok(out) => out,
+        Err(RunError::Start(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Some(CommitOnly::NoGh));
+        }
+        Err(RunError::Failed(out))
+            if String::from_utf8_lossy(&out.stderr).lines().any(|line| {
+                matches!(
+                    line.trim(),
+                    "unknown flag: --no-refresh" | "unknown flag: --json"
+                )
+            }) =>
+        {
+            return Ok(None);
+        }
+        Err(_) => return Err("gh auth status failed".into()),
+    };
+    let status: Status =
+        serde_json::from_slice(&out.stdout).map_err(|_invalid| "invalid gh auth status")?;
+    let origin = run("git", repo, &["remote", "get-url", "origin"]).unwrap_or_default();
+    let remote = origin
+        .trim()
+        .split_once("://")
+        .map_or(origin.trim(), |(_, url)| url);
+    let host = remote
+        .split('/')
+        .next()
+        .unwrap_or_default()
+        .rsplit('@')
+        .next()
+        .unwrap_or_default()
+        .split(':')
+        .next()
+        .filter(|h| !h.is_empty())
+        .unwrap_or("github.com");
+    let accounts = status
+        .hosts
+        .get(&host.to_ascii_lowercase())
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    if accounts.is_empty() {
+        Ok(Some(CommitOnly::NoAccount))
+    } else if accounts.iter().any(|a| a.state == "success") {
+        Ok(None)
+    } else {
+        Err("gh could not verify the account".into())
+    }
+}
+
+/// Only a matching merge commit lets GitHub supply the text, checks and linked issue.
+/// Keep the landing as the head even if the topic branch still exists.
+pub fn past_meta(
+    repo: &Path,
+    gh: Option<&str>,
+    local: PrMeta,
+) -> Result<(PrMeta, Option<CommitOnly>), String> {
+    let Some(gh) = gh else {
+        return Ok((local, Some(CommitOnly::NoGh)));
+    };
+    if let Some(reason) = account(repo, gh)? {
+        return Ok((local, Some(reason)));
+    }
+    let mut cmd = runner::gh_at(gh, repo);
+    let args = [
+        "pr",
+        "view",
+        &local.number.to_string(),
+        "--json",
+        "title,body,mergeCommit,createdAt,statusCheckRollup,closingIssuesReferences",
+    ];
+    let out = match run_until(cmd.args(args), GATHER_LIMIT) {
+        Ok(out) => out,
+        Err(RunError::Failed(out)) => {
+            let message = String::from_utf8_lossy(&out.stderr);
+            if message.contains(&format!(
+                "Could not resolve to a PullRequest with the number of {}.",
+                local.number
+            )) || message.trim_start().starts_with("no pull requests found")
+            {
+                return Ok((local, Some(CommitOnly::NoPr)));
+            }
+            return Err(format!("gh pr view failed: {message}"));
+        }
+        Err(e) => return Err(format!("gh pr view {e}")),
+    };
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .map_err(|e| format!("invalid gh pr view response: {e}"))?;
+    match v.get("mergeCommit") {
+        Some(serde_json::Value::Null) => return Ok((local, Some(CommitOnly::DifferentPr))),
+        Some(merge) => {
+            let oid = merge["oid"]
+                .as_str()
+                .filter(|id| {
+                    matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit())
+                })
+                .ok_or("gh pr view returned an invalid merge commit")?;
+            if oid != local.head {
+                return Ok((local, Some(CommitOnly::DifferentPr)));
+            }
+        }
+        _ => return Err("gh pr view omitted the merge commit".into()),
+    }
+    if !v["title"].is_string() || !v["body"].is_string() {
+        return Err("gh pr view omitted the PR text".into());
+    }
+    let mut meta = metadata(
+        local.number,
+        &v,
+        |i, fields| past_issue(repo, gh, i, fields),
+        true,
+    )?;
+    meta.head = local.head;
+    meta.merged_at = local.merged_at;
+    Ok((meta, None))
+}
+
+/// A historical closing reference may no longer resolve in this repository.
+/// Only GitHub's answer for the requested issue means it is absent.
+fn past_issue(
+    repo: &Path,
+    gh: &str,
+    number: u64,
+    fields: &str,
+) -> Result<Option<serde_json::Value>, String> {
+    let mut cmd = runner::gh_at(gh, repo);
+    let args = ["issue", "view", &number.to_string(), "--json", fields];
+    match run_until(cmd.args(args), GATHER_LIMIT) {
+        Ok(out) => serde_json::from_slice(&out.stdout)
+            .map(Some)
+            .map_err(|e| format!("gh printed no JSON: {e}")),
+        Err(RunError::Failed(out))
+            if String::from_utf8_lossy(&out.stderr).trim()
+                == format!(
+                    "GraphQL: Could not resolve to an issue or pull request with the number of {number}. (repository.issue)"
+                ) =>
+        {
+            Ok(None)
+        }
+        Err(e) => Err(format!("gh issue view {number} {e}")),
+    }
+}
+
+fn metadata(
+    number: u64,
+    v: &serde_json::Value,
+    issue: impl Fn(u64, &str) -> Result<Option<serde_json::Value>, String>,
+    strict: bool,
+) -> Result<PrMeta, String> {
     let checks = v["statusCheckRollup"]
         .as_array()
         .into_iter()
@@ -224,27 +425,30 @@ pub fn fetch_meta(repo: &Path, number: u64) -> Result<PrMeta, String> {
         })
         .filter(|c| !c.ends_with("SKIPPED"))
         .collect();
-    let spec = match v["closingIssuesReferences"]
-        .as_array()
-        .and_then(|a| a.iter().filter_map(|i| i["number"].as_u64()).min())
-    {
-        Some(i) => {
-            let s = json(&[
-                "issue",
-                "view",
-                &i.to_string(),
-                "--json",
-                "title,body,createdAt",
-            ])?;
-            Some(Spec {
+    let closing = closing_numbers(v);
+    let mut spec = None;
+    let mut bug = false;
+    for (index, &i) in closing.iter().enumerate() {
+        if index == 0 {
+            let Some(s) = issue(i, "title,body,createdAt")? else {
+                continue;
+            };
+            spec = Some(Spec {
                 number: i,
                 title: s["title"].as_str().unwrap_or("").into(),
                 created_at: s["createdAt"].as_str().unwrap_or("").into(),
                 body: s["body"].as_str().unwrap_or("").into(),
-            })
+            });
         }
-        None => None,
-    };
+        match issue(i, "labels") {
+            Ok(Some(labels)) if labelled_bug(&labels) => {
+                bug = true;
+                break;
+            }
+            Err(e) if strict => return Err(e),
+            _ => {}
+        }
+    }
     Ok(PrMeta {
         number,
         title: v["title"].as_str().unwrap_or("").into(),
@@ -254,11 +458,8 @@ pub fn fetch_meta(repo: &Path, number: u64) -> Result<PrMeta, String> {
         created_at: v["createdAt"].as_str().unwrap_or("").into(),
         checks,
         spec,
-        bug: closing_numbers(&v).iter().any(|i| {
-            json(&["issue", "view", &i.to_string(), "--json", "labels"])
-                .is_ok_and(|issue| labelled_bug(&issue))
-        }),
-        closing: closing_numbers(&v),
+        bug,
+        closing,
     })
 }
 

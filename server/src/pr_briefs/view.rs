@@ -180,11 +180,15 @@ pub(super) fn view_of(
 /// A "Since you read" story as the window plays it (#497): its own Partial facts (its `partial` flag from them alone, since its record
 /// shares the full brief's head), and the head it runs from. No stale-base line or pre-flight: those are the full brief's.
 pub(super) fn since_view(from: String, story: StoredBrief) -> BriefView {
+    story_view(Some(from), story)
+}
+
+pub(super) fn story_view(since: Option<String>, story: StoredBrief) -> BriefView {
     BriefView {
         partial: story.partial_facts.cut.is_some(),
         brief: story,
         expected: None,
         stale_base: None,
-        since: Some(from),
+        since,
     }
 }

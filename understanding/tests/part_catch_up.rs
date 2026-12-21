@@ -593,6 +593,13 @@ fn a_claim_that_fails_gets_one_rewrite_and_its_step_is_named_while_it_runs() {
     let records = store.records();
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].claim_flags_before.len(), 1);
+    assert!(
+        serde_json::to_value(&records[0])
+            .unwrap()
+            .get("kind")
+            .is_none(),
+        "a part catch-up is not a full PR brief"
+    );
 
     // A retry that gives nothing leaves the step as it was, with its mark and its reason.
     let writer = Canned::new(vec![reply().to_string(), verdict("step 2"), "no".into()]);
@@ -899,7 +906,7 @@ fn gathering_reads_each_entrys_text_and_files_from_git() {
 /// A repository that never committed a map (a Personal map's): the map the server passes in places the catch-up, and as the map
 /// before too, so the facts tell no map change (#1373, as PR briefs do for a map not committed, #753).
 #[test]
-fn gathering_places_a_catch_up_by_the_passed_map_when_the_repository_never_committed_one() {
+fn gathering_places_a_catch_up_by_todays_map_before_the_first_tracked_map() {
     use studio_test_support::{git, repo};
     let (dir, main) = repo();
     let path = dir.path();
@@ -918,24 +925,30 @@ fn gathering_places_a_catch_up_by_the_passed_map_when_the_repository_never_commi
     // With no map in the repository and none passed in, there is nothing to place the catch-up by.
     assert!(gather_catch_up(repo, "alpha", &fog, None).is_err());
 
-    let source = gather_catch_up(repo, "alpha", &fog, Some(MAP));
-    assert!(
-        source.is_ok(),
-        "the passed map was refused: {:?}",
-        source.err()
-    );
-    let source = source.unwrap();
-    assert_eq!(source.map_text, MAP);
-    assert_eq!(source.map_before, MAP, "a passed map has no diff");
-    let files: Vec<_> = source.entries.iter().map(|e| e.files.clone()).collect();
-    assert_eq!(
-        files,
-        [
-            vec![("alpha/a.rs".into(), 1)],
-            vec![("alpha/b.rs".into(), 1)]
-        ]
-    );
-    let facts = build_catch_up_facts(&source).unwrap();
-    assert_eq!(facts.shape.required, ["alpha"]);
-    assert!(facts.shape.flows_changed.is_empty());
+    for tracked in [false, true] {
+        if tracked {
+            commit("system-map.json", &MAP.replace("alpha", "former"));
+            commit("system-map.json", MAP);
+        }
+        let source = gather_catch_up(repo, "alpha", &fog, Some(MAP));
+        assert!(
+            source.is_ok(),
+            "the passed map was refused: {:?}",
+            source.err()
+        );
+        let source = source.unwrap();
+        assert_eq!(source.map_text, MAP);
+        assert_eq!(source.map_before, MAP, "a passed map has no diff");
+        let files: Vec<_> = source.entries.iter().map(|e| e.files.clone()).collect();
+        assert_eq!(
+            files,
+            [
+                vec![("alpha/a.rs".into(), 1)],
+                vec![("alpha/b.rs".into(), 1)]
+            ]
+        );
+        let facts = build_catch_up_facts(&source).unwrap();
+        assert_eq!(facts.shape.required, ["alpha"]);
+        assert!(facts.shape.flows_changed.is_empty());
+    }
 }

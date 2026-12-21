@@ -361,8 +361,12 @@ The one card that floats over the **Map view**'s left side (#385), in the part s
 _Avoid_: Sidebar, centre column (retired with Home, #386)
 
 **PR brief**:
-The stepped plain-language explanation of one pull request on the system map, written when the PR becomes **Ready for review** and kept waiting. A PR that would fog at most two parts is told as a single story; a bigger one in two to four **chapters**. It ends with at most one prediction (the check) when the change alters a flow or adds a tagged test. Distinct from **Brief** (the session-resume brief in the story rail). Daniel opens it through its **PR panel**.
+The stepped plain-language explanation of one pull request on the system map, normally written when the PR becomes **Ready for review** and kept waiting. A PR that would fog at most two parts is told as a single story; a bigger one in two to four **chapters**. It ends with at most one prediction (the check) when the change alters a flow or adds a tagged test. Distinct from **Brief** (the session-resume brief in the story rail). Daniel opens it through its **PR panel**.
 _Avoid_: Brief (alone — that is the session-resume brief), lesson
+
+**Past PR story**:
+A **PR brief** written after its PR merged, only when asked. It tells the landed commit’s changes on today’s **System map**.
+_Avoid_: Recap, retro
 
 **PR panel**:
 The whole of one pull request, open or merged, in the left panel beside the map: its title, number, branch and head, What's new since you read, its **Chapter**s with read marks and Continue reading, Map changes with Ratify, the decisions, **Also touched** and All files. The landed commit identifies a merged PR even when two PRs share a number. Every way into a **PR brief** opens it (the tray's row, the rail's row, the session row's mark, the history strip's Brief, a part sheet's chapter), and a chapter plays on the map beside it. Distinct from a brief's overview steps.
@@ -425,7 +429,7 @@ The second sandboxed call that checks each claim of a **PR brief** against the s
 _Avoid_: Fact check, verification
 
 **Partial facts**:
-The mark on a **PR brief** written from less than its full facts: its diff was cut, the **Claim check** did not run, or a language in it has no extractor. One mark with a count, opening to one line per missing fact.
+The mark on a **PR brief** written from less than its full facts: its diff was cut, the **Claim check** did not run, or a language in it has no extractor. One mark with a count, opening to one line per missing fact. A **Past PR story** also keeps why it had only the commit and diff when the PR description was unavailable.
 _Avoid_: Partial checks (a **Check** is a command run in a worktree), not the full picture
 
 **Also touched**:

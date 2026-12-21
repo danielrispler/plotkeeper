@@ -19,12 +19,17 @@ pub fn build_facts(source: &PrSource) -> Result<Facts, String> {
     let files = split_diff(&source.diff);
     let paths: Vec<String> = files.iter().map(|f| f.path.clone()).collect();
     let touched = system_map::touched_for_map(&map, &paths);
-    let map_diff = if !source.map_diff.is_empty() {
-        source.map_diff.clone()
-    } else {
-        source.map_note.clone().unwrap_or_else(|| "none".into())
+    let map_diff = match (&source.map_note, source.map_diff.is_empty()) {
+        (Some(note), false) => format!("{note}\n{}", source.map_diff),
+        (Some(note), true) => note.clone(),
+        (None, false) => source.map_diff.clone(),
+        (None, true) => "none".into(),
     };
-    let loosened = source.loosened_parts(&mj);
+    let mut loosened = source.loosened_parts(&mj);
+    if matches!(source.story, super::Story::Past(_)) && !loosened.is_empty() {
+        let today = ids(&mj, "parts");
+        loosened.retain(|id| today.contains(id));
+    }
     let pr = Pr {
         source,
         mj: &mj,
@@ -50,6 +55,10 @@ pub fn build_facts(source: &PrSource) -> Result<Facts, String> {
     diff_cut.bytes_sent = diff_text.len();
     diff_cut.bytes_cut = source.diff.len().saturating_sub(diff_text.len());
     let partial_facts = PartialFacts {
+        commit_only: match source.story {
+            super::Story::Past(reason) => reason,
+            _ => None,
+        },
         cut: (!cut.is_empty()).then_some(diff_cut),
         no_extractor: no_extractor(&source.map_text, &paths)?,
         ..PartialFacts::default()
@@ -439,7 +448,7 @@ impl Pr<'_> {
             );
             sections.push(("LOOSENINGS".into(), lines.join("\n")));
         }
-        if let Some(from) = &source.since {
+        if let super::Story::Since(from) = &source.story {
             sections.push((
                 "SINCE YOU READ".into(),
                 format!(

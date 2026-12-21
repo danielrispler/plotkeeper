@@ -490,6 +490,7 @@ export type Work = {
 // positions and tiers for it. A feature of the view adds its field here and in `MapState` there; `server/tests/wire.rs` holds
 // the two to agree (#333).
 // What landed since Daniel caught up and what he has read of each PR's brief (`fog.rs`); `UserMap.fog`, which the window does not read.
+type PrRead = { lit: string[][]; chapters: Record<string, { head: string; at: number }> };
 type FogState = {
   reviews_started?: boolean;
   // A map state of this project has shown mist; it never goes back (#1376). Once set, the live map draws no weekly brackets.
@@ -499,7 +500,8 @@ type FogState = {
   parts: Record<string, FogEntry[]>;
   // Commits that held no readable map, by commit (#1372): the PR its subject names and each changed path with its changed lines.
   files?: Record<string, { pr: number | null; paths: Record<string, number> }>;
-  reads: Record<string, { lit: string[][]; chapters: Record<string, { head: string; at: number }> }>;
+  reads: Record<string, PrRead>;
+  past_reads?: Record<string, PrRead>;
 };
 /**
  * One commit Daniel has not caught up on, on one part: the PR its subject names, and why it fogs the part (`fog::Change`: "added",
@@ -824,7 +826,10 @@ type StoredBrief = {
 // The cut diff's files none of whose hunks were sent and those sent in part, with its bytes sent and not sent; the claim check's error; the
 // extensions of the diff's source languages no extractor of the map reads (`understanding/src/pr_brief.rs`, `PartialFacts`).
 type DiffCut = { files_cut: string[]; files_partial: string[]; bytes_sent: number; bytes_cut: number };
-export type PartialFacts = { cut?: DiffCut; claim_error?: string; no_extractor?: string[] };
+export type PartialFacts = {
+  cut?: DiffCut; claim_error?: string; no_extractor?: string[];
+  commit_only?: "no_gh" | "no_account" | "no_pr" | "different_pr";
+};
 export type Guard = { parts: string[] };
 /** A new law (#401): drafted by the writer from a PR's facts, confirmed or edited by Daniel, then added with its test by a run. */
 export type NewLaw = { id: string; on: string; text: string };
