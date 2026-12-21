@@ -6,7 +6,7 @@ use super::{Roots, Studio};
 use crate::{
     Agent, Answer, BlockedCommand, BlockedStatus, Change, CheckLists, Decision, Fingerprint, Kind,
     NameRequest, Output, PlanMode, Prompt, Purpose, Question, RoundRequest, Sender, Session,
-    Source, Span, State, Step, Stopped, Transcript, Turn, agy,
+    Source, Span, State, Step, Stopped, Transcript, Turn, WaitingOn, agy,
     checks::{self, matched},
     claude,
     event::{Event, Happened, Origin, Start, Tool, ToolKind, TranscriptFormat},
@@ -617,17 +617,25 @@ impl Take<'_> {
                         .passes(tool, &event.cwd, event.agent_id.as_deref()) =>
             {
                 let (name, input) = (tool.name.clone(), tool.input.clone());
-                (self.session).block(Cause::Call, name, input, event.agent_id.clone(), self.at);
+                (self.session).block(
+                    Cause::Call,
+                    WaitingOn::Permission,
+                    name,
+                    input,
+                    event.agent_id.clone(),
+                    self.at,
+                );
             }
             Happened::PermissionNotice => self.permission_notice(),
-            Happened::CallNotice(call) => {
+            Happened::CallNotice { id, on } => {
                 let agent = event.agent_id.clone();
-                (self.session).notice_on(call.as_deref(), agent, self.at);
+                (self.session).notice_on(id.as_deref(), on.clone(), agent, self.at);
             }
             Happened::ElicitationAsked => {
                 let agent = event.agent_id.clone();
                 (self.session).block(
                     Cause::Elicitation,
+                    WaitingOn::Other,
                     String::new(),
                     Value::Null,
                     agent,
@@ -718,6 +726,7 @@ impl Take<'_> {
         let agent = event.agent_id.clone();
         session.block(
             Cause::Denied,
+            WaitingOn::Other,
             tool.name.clone(),
             tool.input.clone(),
             agent,
@@ -1127,6 +1136,10 @@ impl Take<'_> {
                 turn: session.current_turn(),
             });
         }
+        let asks = tool.asks().then(|| match tool.kind {
+            ToolKind::Question => WaitingOn::questions(&tool.input["questions"]),
+            _ => WaitingOn::Other,
+        });
         // The hooks are async, so a block on this call may have landed first.
         // shortcut: a block whose call ended before the block landed stays until the turn
         // ends; remember ended calls if auto-denied calls (danielrispler/Falinks#322) show it.
@@ -1134,13 +1147,26 @@ impl Take<'_> {
             let unbound = session.blocks.iter_mut();
             let unbound = unbound
                 .filter(|w| w.calls.is_empty() && w.takes(&call, session.capabilities.agent));
-            unbound.for_each(|w| w.calls.push((id.clone(), call.agent.clone())));
+            for block in unbound {
+                block.calls.push((id.clone(), call.agent.clone()));
+                // A permission prompt can be the notice of this question or plan (#1434).
+                if block.cause == Cause::Notice
+                    && let Some(on) = &asks
+                {
+                    block.on.clone_from(on);
+                }
+            }
         }
-        let asks = tool.asks();
-        let (tool, input, agent) = (call.tool.clone(), call.input.clone(), call.agent.clone());
         session.running.push(call);
-        if asks {
-            session.block(Cause::Call, tool, input, agent, at);
+        if let Some(on) = asks {
+            session.block(
+                Cause::Call,
+                on,
+                tool.name.clone(),
+                tool.input.clone(),
+                event.agent_id.clone(),
+                at,
+            );
         }
     }
 
@@ -1158,6 +1184,7 @@ impl Take<'_> {
             Some(block) => block.noticed = true,
             None => session.block(
                 Cause::Notice,
+                WaitingOn::Permission,
                 String::new(),
                 Value::Null,
                 agent.clone(),

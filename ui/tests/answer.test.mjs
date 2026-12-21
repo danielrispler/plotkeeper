@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { askFor, cardShown, openDecisions, sendAnswer, startWatching, timedOutPlans } from "../../dist/answer.js";
+import { askFor, cardShown, openDecisions, permissionInTerminal, sendAnswer, startWatching, timedOutPlans } from "../../dist/answer.js";
 import { decisionElement, questionElement } from "../../dist/questions.js";
 import { studio } from "../../dist/state.js";
 import { askKind } from "../../dist/types.js";
@@ -111,6 +111,20 @@ const claude = (fields = {}) => ({ id: "s", resume_id: "s", capabilities: { agen
 const labels = (card) => card.find("button").map((button) => button.text);
 const later = () => new Promise((done) => setTimeout(done, 1));
 const questions = [{ question: "Which base?", header: "Base", multiSelect: false, options: [{ label: "main", description: null }] }];
+
+test("another agent's ask and answer do not change where a permission is answered", async () => {
+  const session = /** @type {any} */ (claude({ asker: { agent: null, since: 42, on: "permission" } }));
+  const page = await served(session);
+  const own = ask("Bash", null, { command: "ls" }, "own");
+  const other = ask("Bash", "helper", { command: "pwd" }, "other");
+  page.asks([other]);
+  assert.equal(permissionInTerminal(session), true);
+  page.asks([own, other]);
+  assert.equal(permissionInTerminal(session), false);
+  await sendAnswer(own, { decision: "allow" });
+  await sendAnswer(other, { decision: "deny" });
+  assert.equal(permissionInTerminal(session), false, "the page already answered this permission");
+});
 
 test("no card has an Answer in the terminal button", async () => {
   const asked = ask("AskUserQuestion", null, { questions }, "q1");

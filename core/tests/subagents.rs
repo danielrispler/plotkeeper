@@ -298,6 +298,7 @@ fn a_childs_permission_request_makes_its_session_need_you_until_its_step_resolve
     let explore = Some(Asker {
         agent: Some(TREE_EXPLORE.into()),
         since: 1_793_480_012_050,
+        on: studio_core::WaitingOn::Permission,
     });
     let mut expected = vec![(YourTurn, None)];
     expected.extend(vec![(Running, None); 11]);

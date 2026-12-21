@@ -333,11 +333,19 @@ fn a_copilot_notification_needs_you_when_it_asks_and_changes_nothing_when_idle()
         log.push(line.to_string());
         Studio::replayed(&log)
     };
-    for kind in ["permission_prompt", "elicitation_dialog"] {
+    for (kind, on) in [
+        ("permission_prompt", "permission"),
+        ("elicitation_dialog", "question"),
+    ] {
         let studio = notified(kind);
         let session = studio.session(id).unwrap();
         assert!(session.capabilities.asks);
         assert_eq!(session.state, State::NeedsYou, "{kind}");
+        assert_eq!(
+            serde_json::to_value(&session.asker).unwrap()["on"],
+            on,
+            "{kind}"
+        );
         assert!(session.questions.is_empty(), "{kind}");
     }
     let idle = notified("agent_idle");
