@@ -1090,6 +1090,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         (
             "HistoricalMap",
             json(At {
+                pr: Some(334),
                 placement: Placement::Own,
                 parts: vec!["a".into()],
                 removed: 1,

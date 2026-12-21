@@ -112,7 +112,7 @@ The view in the left panel over the **Map view** that holds the ended sessions, 
 _Avoid_: Archive
 
 **History strip**:
-The commits that changed a part, newest first, in its sheet’s History fold. Show older reads another page. A press shows the commit’s map when it has one, otherwise today’s.
+The commits that changed a part, newest first, in its sheet’s History fold. Show older reads another page. A press brackets the parts the commit changed on its own map when it has one, otherwise on today’s.
 _Avoid_: History (alone, the view of ended sessions), timeline
 
 **Workspaces** (retired):

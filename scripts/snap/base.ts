@@ -64,7 +64,7 @@ export const base = {
   map_know: { positions: {}, tiers: {} },
   map_refresher: { positions: {}, tiers: {} },
   map_history: { history: null, entries: [], cursor: null, stop: "start", reached: null },
-  map_at: { placement: "own", parts: [], removed: 0, unowned: 0, commit: "", short: "", label: "", source: "" },
+  map_at: { pr: null, placement: "own", parts: [], removed: 0, unowned: 0, commit: "", short: "", label: "", source: "" },
   map_commit: { commit: "", short: "", label: "", url: null, files: [] },
   map_marks: [],
   stop_log: null,

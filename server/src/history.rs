@@ -45,6 +45,7 @@ pub struct Entry {
 /// The map as of a commit: its text as the window parses it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct At {
+    pub pr: Option<u64>,
     pub commit: String,
     pub short: String,
     pub label: String,
@@ -593,6 +594,7 @@ pub fn at(repo: &Path, commit: &str) -> Result<At, String> {
     };
     let effect = change.effect(&shown.map, parent.as_ref().map(|s| &s.map), placement);
     Ok(At {
+        pr: change.number,
         short: full.chars().take(7).collect(),
         commit: full,
         label: change.label,

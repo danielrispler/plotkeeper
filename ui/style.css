@@ -951,7 +951,7 @@ h1 { margin: 0 0 var(--sp-4); }
 .map-place-rows { display: grid; gap: var(--sp-3); }
 /* Not recording (#437): a quiet line in the map head. */
 .map-wiring { overflow-wrap: anywhere; margin: 0 0 0 var(--sp-5); min-width: 0; font-size: var(--size-small); color: var(--muted); }
-.map-banner:not(:empty) { margin-inline-start: auto; font-size: var(--size-small); color: var(--muted); }
+.map-banner:has(.banner-back) { margin-inline-start: auto; min-inline-size: 0; overflow-wrap: anywhere; font-size: var(--size-small); color: var(--muted); }
 /* The check's problems of a checkout map (#753): a full-width line under the head's row, in the muted text, never a colour of its own. */
 .map-pending { flex-basis: 100%; min-width: 0; font-size: var(--size-small); color: var(--muted); }
 .sheet-edits { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
@@ -1549,7 +1549,7 @@ textarea.map-drafting-in { field-sizing: content; height: auto; min-block-size: 
 @keyframes mist-lift { to { opacity: 0; transform: translateY(calc(-1 * var(--sp-6))); } }
 .plate.open { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), var(--shadow); }
 /* Corner brackets share a decorative layer. A spotlit session's footprint (#559) is firm on its latest turn's parts and faint on the rest. */
-.plate.foot-firm::after, .plate.foot-faint::after,
+.plate.foot-firm::after, .plate.foot-faint::after, .plate.commit-bracket::after,
 :where(.map-world:not([data-zoom-band^="overview"])) .plate.week-bracket::after {
   content: ""; position: absolute; inset: calc(-1 * var(--foot-gap)); pointer-events: none; --c: var(--foot-faint);
   background: linear-gradient(var(--c), var(--c)) 0 0 / var(--foot-arm) var(--mark), linear-gradient(var(--c), var(--c)) 0 0 / var(--mark) var(--foot-arm),

@@ -112,6 +112,9 @@ const page = (async () => {
     if (!els.has(id)) els.set(id, Object.assign(new El("div"), { hidden: false }));
     return els.get(id);
   };
+  for (const className of ["banner-text", "banner-actions"]) {
+    get("map-banner").append(Object.assign(new El("span"), { className }));
+  }
   const rail = new El("aside");
   const body = Object.assign(new El("body"), { dataset: {} });
   body.classList.add("map-open");
@@ -236,10 +239,10 @@ const waysIn = [
   { name: "a part sheet's merged chapter follows the one unread landing", start: "/r",
     replies: { pr_panel: answer({ merged: true, branch: null, head: "1".repeat(40), number: 7 }), pr_brief_stored: stored({}, { pr: 7 }) },
     act: (tools) => sheetChapter(tools, 7, 0, "1".repeat(40)), panel: { kind: "pr", project: "/r", number: 7, landed: "1".repeat(40) }, briefs: [], playing: { pr: 7, chapter: 0 } },
-  { name: "the history strip's Open PR on a merged PR, playing no chapter", start: "/r",
+  { name: "the history strip and banner open the PR by landing, playing no chapter", start: "/r",
     ready: [{ ...staleReady[0], number: 8 }],
     replies: {
-      map_at: { commit: "1".repeat(40), short: "1111111", label: "#8 Earlier", source: state("/r").source },
+      map_at: { pr: 8, placement: "own", parts: ["hook"], removed: 0, unowned: 0, commit: "1".repeat(40), short: "1111111", label: "#8 Earlier", source: state("/r").source },
       map_commit: { commit: "1".repeat(40), short: "1111111", label: "#8 Earlier", files: [{ path: "hook.rs", diff: "+older" }] },
       pr_panel: answer({ merged: true, branch: null, head: "2".repeat(40), number: 8 }), pr_brief_stored: stored({}, { pr: 8, guard: { parts: ["hook"] } }), guard_draft: { on: "hook", id: "law", text: "A law." } },
     act: async (tools) => {
@@ -271,10 +274,8 @@ const waysIn = [
       await later();
       assert.deepEqual(asked("map_at"), [target]);
       assert.equal(tools.currentMap().scrub.commit, target.commit);
-      const { scrubTo } = await import("../../dist/map-history.js");
-      await scrubTo(null);
       const earlier = { project: "/r", number: 8, landed: "1".repeat(40) };
-      rows[1].querySelector(".hist-pr").click();
+      tools.currentMap().slots.banner.querySelector(".banner-actions").querySelector("button").click();
       await later();
       assert.deepEqual((await page).panelShown(), { kind: "pr", ...earlier });
       assert.deepEqual(asked("pr_panel"), [earlier]);
