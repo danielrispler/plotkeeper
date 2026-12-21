@@ -40,7 +40,8 @@ let failure;
 const render = (name) =>
   new Promise((done) => {
     const editWidth = /^mapPermissionEdit(?:Short|Long)(1280|1440)$/.exec(name)?.[1];
-    const size = editWidth ? `${editWidth}x900` : sizeOf(name);
+    const trayWidth = /^mapTray(?:Closed|Open)(1280|1440)$/.exec(name)?.[1];
+    const size = trayWidth ? (trayWidth === "1280" ? "1280x720" : "1440x900") : editWidth ? `${editWidth}x900` : sizeOf(name);
     const child = spawn(process.execPath, [snap, name, join(folder, `${name}.png`)], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...(size && { SNAP_SIZE: size }) } });
     let output = "";
     child.stdout.on("data", (chunk) => (output += chunk));

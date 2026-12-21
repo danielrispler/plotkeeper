@@ -1141,7 +1141,10 @@ body.brief-open .map-panel > *, body.brief-open .map-side > :not(#map-drawer) > 
 /* An open left panel hides the tray at every width (#666), so it never lands in the middle of the map; below 1007 px (`narrow`, main.ts)
    it hides the legend too, in every layout mode (focus too). They show again when it closes. */
 body.panel-open #map-tray, body.narrow.panel-open .map-legend { display: none; }
-#map-tray:not(:empty) { display: flex; flex-direction: column; gap: var(--sp-2); }
+.tray-list { display: grid; gap: var(--sp-2); overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
+.tray-row:focus-visible { outline-offset: calc(-1 * var(--mark)); }
+.tray-toggle.btn { align-self: flex-start; font-size: var(--size-small); touch-action: manipulation; }
+#map-tray:not(:empty) { max-height: calc(100% - 2 * var(--sp-7)); display: flex; flex-direction: column; gap: var(--sp-2); }
 #map-tray .side-title { margin: 0; font-size: var(--size-xs); font-weight: 400; letter-spacing: .12em; text-transform: uppercase; color: var(--faint); }
 .tray-row { padding: var(--sp-3); border-radius: var(--radius); }
 button.tray-row { display: block; width: 100%; font: inherit; color: inherit; text-align: start; background: none; border: 0; cursor: pointer; }
