@@ -187,3 +187,41 @@ test("sending an answer sees its session", async () => {
     ],
   );
 });
+
+test("the permission card shows the requested file change under its path", () => {
+  globalThis.document = fakeDocument();
+  const card = decisionElement(ask("Edit", null, {
+    file_path: "/repo/flags.txt",
+    old_string: "-- old\nkeep spacing  ",
+    new_string: "++ new\n  <literal>",
+  }));
+  assert.equal(card.querySelector("code")?.textContent, "/repo/flags.txt");
+  assert.deepEqual(Array.from(card.querySelectorAll(".diff-line.del"), (line) => line.textContent), ["--- old", "-keep spacing  "]);
+  assert.deepEqual(Array.from(card.querySelectorAll(".diff-line.add"), (line) => line.textContent), ["+++ new", "+  <literal>"]);
+});
+
+test("a multi-edit shows every replacement in request order and identifies edits of every match", () => {
+  globalThis.document = fakeDocument();
+  const edits = [
+    { old_string: "first", new_string: "updated", replace_all: true },
+    { old_string: "delete me", new_string: "" },
+    { old_string: "", new_string: "append me\n\n" },
+  ];
+  const unknownInput = { edits };
+  const unknown = decisionElement(ask("Other", null, unknownInput));
+  assert.equal(unknown.querySelector("code")?.textContent, JSON.stringify(unknownInput));
+  const malformed = decisionElement(ask("MultiEdit", null, { file_path: "/repo/flags.txt", edits: [...edits, null] }));
+  assert.equal(malformed.querySelector("code")?.textContent, "/repo/flags.txt");
+  assert.equal(malformed.querySelector(".diff-line"), null);
+  const card = decisionElement(ask("MultiEdit", null, { file_path: "/repo/flags.txt", edits }));
+  assert.match(card.textContent, /Replace every match/);
+  assert.deepEqual(Array.from(card.querySelectorAll(".diff-line"), (line) => line.textContent),
+    ["-first", "+updated", "-delete me", "+append me", "+"]);
+});
+
+test("a whole-file write labels the replacement and shows the whole content", () => {
+  globalThis.document = fakeDocument();
+  const card = decisionElement(ask("Write", null, { file_path: "/repo/flags.txt", content: "new\n\nlast\n" }));
+  assert.match(card.textContent, /Whole file: replaces it if it exists/);
+  assert.deepEqual(Array.from(card.querySelectorAll(".diff-line.add"), (line) => line.textContent), ["+new", "+", "+last"]);
+});

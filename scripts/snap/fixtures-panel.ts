@@ -2084,6 +2084,52 @@ export const panelNeedsYou = (): Fixture => {
       if (headed !== "Needs you | question") log("snap:fail the closed header says " + headed);`);
 };
 
+// The full permission diff wraps inside the dock and only the long preview scrolls.
+function permissionEdit(long: boolean): Fixture {
+  const s = panelSession({ name: "Update the example configuration", state: "needs_you", turns: [] });
+  const oldString = "mode: draft";
+  const newString = long
+    ? ["mode: ready", "example: " + "x".repeat(300), ...Array.from({ length: 24 }, (_, i) => `option_${i + 1}: true`)].join("\n")
+    : "mode: ready\nshow_preview: true";
+  const expectedLines = ["-" + oldString, ...newString.split("\n").map((line) => "+" + line)];
+  return mapPanel(`
+      await press(row("p1"));
+      await wait(500);
+      const dock = document.getElementById("dock");
+      const card = dock.querySelector(".decision");
+      const box = card?.querySelector(".permission-diff");
+      if (!box?.checkVisibility()) return log("snap:fail the edit preview is missing");
+      if (card.querySelector("code")?.textContent !== "/w/plotkeeper/example.yml") log("snap:fail the edit path is missing");
+      const lines = [...box.querySelectorAll(".diff-line")].map((line) => line.textContent);
+      if (JSON.stringify(lines) !== ${JSON.stringify(JSON.stringify(expectedLines))}) log("snap:fail the preview lost lines");
+      if (box.scrollWidth > box.clientWidth + 1) log("snap:fail the preview scrolls sideways");
+      if ((box.scrollHeight > box.clientHeight + 1) !== ${long}) log("snap:fail the preview has the wrong vertical scroll");
+      const buttons = [...card.querySelectorAll(".answer-buttons button")];
+      if (buttons.map((button) => button.textContent).join("/") !== "Allow/Deny") log("snap:fail the edit answers are missing");
+      if (${long}) {
+        box.scrollTop = box.scrollHeight;
+        if (box.scrollTop === 0 || box.lastElementChild.lastElementChild.getBoundingClientRect().bottom > box.getBoundingClientRect().bottom + 1) log("snap:fail the end of the preview cannot be reached");
+      }
+      for (const button of buttons) {
+        const bounds = button.getBoundingClientRect();
+        if (!button.checkVisibility() || bounds.top < box.getBoundingClientRect().bottom - 1 || bounds.bottom > Math.min(dock.getBoundingClientRect().bottom, innerHeight) + 1) log("snap:fail " + button.textContent + " is outside the visible dock");
+      }
+      box.scrollTop = 0;
+      log("panel ok");`, {
+    sessions: [s],
+    select: { __by: "id", values: { p1: { session: s, agent: null } } },
+    watch: [{ nonce: "edit", hook_event_name: "PermissionRequest", tool_name: "Edit", agent_id: null, asked_ms: Date.now(),
+      tool_input: { file_path: "/w/plotkeeper/example.yml", old_string: oldString, new_string: newString } }],
+  });
+}
+
+export const permissionEditFixtures = {
+  mapPermissionEditShort1280: () => permissionEdit(false),
+  mapPermissionEditShort1440: () => permissionEdit(false),
+  mapPermissionEditLong1280: () => permissionEdit(true),
+  mapPermissionEditLong1440: () => permissionEdit(true),
+};
+
 /**
  * `[why?]` open (#1025): a press on Shell's row asks the writer once, with Shell's anchor over the one turn that changed it and the part's
  * question, and opens under the row "Why Shell?", the answer and the part's files; the row's why? reads "close".
