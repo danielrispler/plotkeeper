@@ -166,3 +166,15 @@ test("the review's line shows what its run took, and Review map text and Run aga
   assert.deepEqual(costWords(failed), ["Costs about 1% of the 5-hour window"], "Run again, and a missing cost shows nothing");
   assert.deepEqual(costWords(/** @type {any} */ (mapReviewNode(review("idle"), async () => {}))), [], "no figures, no lines");
 });
+
+test("a withheld Ratify step leaves out Guard with a law and both head lines, even when stored", async () => {
+  const { briefRatify } = await import("../../dist/ratify.js");
+  for (const stored of [
+    { guard: { parts: ["hook"] } },
+    { map_problems: ["The map check failed"] },
+    { loosenings: [{ problem: "Unowned path", owners: [] }] },
+  ]) {
+    assert.ok(briefRatify(stored, [], null, []), "an eligible brief with no rows");
+    assert.equal(briefRatify(stored, null, null, []), null);
+  }
+});

@@ -172,6 +172,12 @@ fn the_plan_uses_effective_tiers_and_fogs_loosened_parts_even_without_touched_fi
                 .flat_map(|s| s.flags.clone())
                 .collect();
             assert!(!flags.iter().any(|f| f.contains("`gone`")), "{flags:?}");
+
+            // A past story still explains the loosening but may light only today's parts.
+            s.story = Story::Past(None);
+            let past = build_facts(&s).unwrap();
+            assert!(past.text.contains(section));
+            assert_eq!(past.shape.required, ["alpha", "box", "face"]);
         }
     }
 }
@@ -1739,6 +1745,7 @@ fn a_stored_brief_reads_with_its_partial_facts_and_older_ones_with_nothing_missi
     assert_eq!(
         partial.partial_facts,
         PartialFacts {
+            commit_only: None,
             cut: Some(DiffCut {
                 files_cut: vec!["gamma/c.rs".into()],
                 files_partial: vec!["alpha/a.rs".into()],
@@ -2583,7 +2590,7 @@ fn a_since_story_is_written_from_its_own_facts_and_stored_apart_from_the_full_br
             head: "def456".into(),
             ..source(&[]).meta
         },
-        since: Some("abc123".into()),
+        story: Story::Since("abc123".into()),
         ..source(&["alpha/a.rs"])
     };
     let facts = build_facts(&since).unwrap();
@@ -2593,6 +2600,9 @@ fn a_since_story_is_written_from_its_own_facts_and_stored_apart_from_the_full_br
     );
     let writer = Canned::new(vec![Ok(single_story().to_string()), Ok(none_unsupported())]);
     let story = write_pr_brief(&writer, "opus", &since, &store, |_| {}).unwrap();
+    let records = serde_json::to_value(store.records()).unwrap();
+    assert_eq!(records[0]["kind"], "full");
+    assert_eq!(records[1]["kind"], "since");
     assert_eq!(story.head, "def456");
     assert_eq!(
         store.since(7, "def456"),
@@ -2607,4 +2617,29 @@ fn a_since_story_is_written_from_its_own_facts_and_stored_apart_from_the_full_br
         2,
         "the story's write is recorded too"
     );
+}
+
+// @law: old-stored-files-load
+#[test]
+fn stored_past_story_keeps_the_reason_and_record_kind() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stored");
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    let brief: StoredBrief =
+        serde_json::from_str(&read("pr-brief-v13/stored-brief-past.json")).unwrap();
+    let record: BriefRecord =
+        serde_json::from_str(&read("pr-brief-v13/pr-brief-records.jsonl")).unwrap();
+    assert_eq!(record.head, brief.head);
+    assert_eq!(
+        serde_json::to_value(brief).unwrap()["partial_facts"]["commit_only"],
+        "no_account"
+    );
+    assert_eq!(serde_json::to_value(record).unwrap()["kind"], "past");
+    let old: BriefRecord = serde_json::from_str(
+        read("pr-brief-v6/pr-brief-records.jsonl")
+            .lines()
+            .next()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(old.kind(), BriefKind::Full);
 }

@@ -186,6 +186,10 @@ function drawSheet(view: MapView) {
   // The `?` keeps the focus across a draw (a click on it draws the sheet again with or without the explanations): the new one takes it.
   const focused = document.activeElement;
   const keepFocus = focused instanceof HTMLElement && focused.classList.contains("explain-toggle") && slot.contains(focused);
+  const previous = slot.querySelector<HTMLElement>(".sheet");
+  const samePart = previous?.dataset.part === part.id;
+  const top = view.slots.side.scrollTop;
+  const stripTop = samePart ? previous.querySelector(".hist")?.scrollTop : 0;
   const refocus = keepFocusIn("sheet", slot, `part ${part.id}`);
   const { card, extra, toggle } = sheetCard(view, part);
   const lawFocus = appendLawDraft(card, view, part, focused);
@@ -198,9 +202,10 @@ function drawSheet(view: MapView) {
   slot.append(card);
   lawFocus?.focus({ preventScroll: true });
   if (keepFocus) toggle.focus();
-  drawStrip(view, part.id, extra);
+  drawStrip(view, part.id, extra, stripTop);
   refocus();
   syncSide(view.slots);
+  if (samePart) view.slots.side.scrollTop = top;
   overlayFocus("sheet", slot, `part ${part.id}`);
 }
 
@@ -630,7 +635,7 @@ function catchUpActions(view: MapView, part: string, actions: ReturnType<typeof 
     const main = pressable(text("button", label, "btn primary light sheet-catch-up"), null);
     hint(main, title);
     main.addEventListener("click", () => {
-      if (opens.kind === "chapter") return deps?.openPrPanel(view.project, opens.pr, opens.chapter);
+      if (opens.kind === "chapter") return deps?.openPrPanel(view.project, opens.pr, opens.chapter, unreadCommits(view.state, part)[0]?.commit);
       void openCatchUpOf(view.project, part);
     });
     buttons.push(main);
@@ -688,7 +693,7 @@ export type SheetDeps = {
   panelShown: () => PanelContent | null;
   headline: (session: Session, index: number) => string | null;
   show: (index: number) => void;
-  openPrPanel: (project: string, number: number, chapter?: number) => void;
+  openPrPanel: (project: string, number: number, chapter?: number, landed?: string) => void;
 };
 let deps: SheetDeps | null = null;
 

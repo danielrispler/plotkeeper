@@ -11,6 +11,11 @@ use crate::logic_file::{is_logic, is_test};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+/// Whether a touched part at this effective tier calls for a story.
+pub fn tracks(tier: &str, id: &str, map_diff: &str) -> bool {
+    tier == "core" || (tier == "interface" && map_diff.contains(&format!(r#""{id}""#)))
+}
+
 /// Assembles the writer's facts: structure first, then the diff hunk by hunk inside `BUDGET`.
 pub fn build_facts(source: &PrSource) -> Result<Facts, String> {
     let map = system_map::parse_lenient(&source.map_text)?;
@@ -19,12 +24,17 @@ pub fn build_facts(source: &PrSource) -> Result<Facts, String> {
     let files = split_diff(&source.diff);
     let paths: Vec<String> = files.iter().map(|f| f.path.clone()).collect();
     let touched = system_map::touched_for_map(&map, &paths);
-    let map_diff = if !source.map_diff.is_empty() {
-        source.map_diff.clone()
-    } else {
-        source.map_note.clone().unwrap_or_else(|| "none".into())
+    let map_diff = match (&source.map_note, source.map_diff.is_empty()) {
+        (Some(note), false) => format!("{note}\n{}", source.map_diff),
+        (Some(note), true) => note.clone(),
+        (None, false) => source.map_diff.clone(),
+        (None, true) => "none".into(),
     };
-    let loosened = source.loosened_parts(&mj);
+    let mut loosened = source.loosened_parts(&mj);
+    if matches!(source.story, super::Story::Past(_)) && !loosened.is_empty() {
+        let today = ids(&mj, "parts");
+        loosened.retain(|id| today.contains(id));
+    }
     let pr = Pr {
         source,
         mj: &mj,
@@ -50,6 +60,10 @@ pub fn build_facts(source: &PrSource) -> Result<Facts, String> {
     diff_cut.bytes_sent = diff_text.len();
     diff_cut.bytes_cut = source.diff.len().saturating_sub(diff_text.len());
     let partial_facts = PartialFacts {
+        commit_only: match source.story {
+            super::Story::Past(reason) => reason,
+            _ => None,
+        },
         cut: (!cut.is_empty()).then_some(diff_cut),
         no_extractor: no_extractor(&source.map_text, &paths)?,
         ..PartialFacts::default()
@@ -215,14 +229,13 @@ impl Pr<'_> {
                 .get(&p.id)
                 .cloned()
                 .unwrap_or_else(|| pj["tier"].as_str().unwrap_or("").to_string());
-            let named = self.map_diff.contains(&format!("\"{}\"", p.id));
             let logic: usize = p
                 .files
                 .iter()
                 .filter(|f| kind(f) == "core")
                 .map(|f| self.size(f))
                 .sum();
-            if self.loosened.contains(&p.id) || tier == "core" || (tier == "interface" && named) {
+            if self.loosened.contains(&p.id) || tracks(&tier, &p.id, self.map_diff) {
                 fogging.push((p.id.clone(), logic));
             } else {
                 quiet.push(p.id.clone());
@@ -439,7 +452,7 @@ impl Pr<'_> {
             );
             sections.push(("LOOSENINGS".into(), lines.join("\n")));
         }
-        if let Some(from) = &source.since {
+        if let super::Story::Since(from) = &source.story {
             sections.push((
                 "SINCE YOU READ".into(),
                 format!(

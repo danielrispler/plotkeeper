@@ -2,7 +2,7 @@
 // don't change ownership. Keep one request and give its answer to the latest
 // draw only, so Git never holds up a plate or a group of words.
 import { pathLink } from "./editor-link.js";
-import { failure, hint, invoke, keyed, text } from "./dom.js";
+import { failure, hint, invoke, keyed, pressable, text } from "./dom.js";
 import { counted, fogSource, own, type Part } from "./map-model.js";
 import type { MapState, MapWeek, UnreadCommit, WeekCommit } from "./types.js";
 
@@ -73,6 +73,12 @@ export function paintScanWeek(body: HTMLElement, week: MapWeek) {
 
 const date = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
 
+// Both build details and the live sheet use the same landed PR panel as the history strip.
+let openPr: (project: string, number: number, landed: string) => void;
+export function onWeekPr(open: typeof openPr) {
+  openPr = open;
+}
+
 // PR numbers come only from subjects. Leave ungrouped commits in log order.
 export function weekList(project: string, commits: WeekCommit[]) {
   const list = text("div", "", "week-list");
@@ -88,7 +94,10 @@ export function weekList(project: string, commits: WeekCommit[]) {
     else {
       const group = groups.get(commit.pr);
       if (group?.[0] !== commit) continue;
-      list.append(text("div", `#${commit.pr}, from the commit message`, "week-meta"));
+      const number = commit.pr;
+      const button = pressable(text("button", `#${number}, from the commit message`, "link week-pr"), null,
+        () => openPr(project, number, commit.sha));
+      list.append(hint(keyed(button, `pr:${project}:${commit.sha}`), `Open PR #${number} at ${commit.sha.slice(0, 7)}`));
       for (const member of group) list.append(commitRow(project, member));
     }
   }

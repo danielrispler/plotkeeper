@@ -948,7 +948,8 @@ fn fog_and_history_read_the_default_branch_while_edits_are_pending() {
         state["fog"]
     );
     let history = bench.call("map_history", json!({ "part": "b" })).unwrap();
-    let labels: Vec<&str> = (history.as_array().unwrap().iter())
+    assert_eq!(state["history"], history["history"]);
+    let labels: Vec<&str> = (history["entries"].as_array().unwrap().iter())
         .filter_map(|entry| entry["label"].as_str())
         .collect();
     assert!(

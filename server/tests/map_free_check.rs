@@ -1116,6 +1116,18 @@ fn a_merged_prs_flag_is_kept_when_it_is_on_a_parts_text() {
             || studio_server::fog::refresh(&bench.main, &fog, &bench.project(), true).unwrap();
         refresh();
         merged_review(&bench, 7, item, &text_hash(text), "overreach", 3);
+        if item == "part:a/name" {
+            git(
+                &bench.main,
+                &[
+                    "commit",
+                    "--amend",
+                    "--allow-empty",
+                    "-qm",
+                    "Merge pull request #7 from a/topic",
+                ],
+            );
+        }
         refresh();
         let state = bench.state();
         assert_eq!(state["drift_flags"][0]["name"].as_str(), name, "{item}");
@@ -1129,6 +1141,7 @@ fn a_merged_prs_flag_is_kept_when_it_is_on_a_parts_text() {
             "{item}"
         );
         let stored: Value = serde_json::from_slice(&fs::read(marks_file(&bench)).unwrap()).unwrap();
+        assert_eq!(stored["merged_reviews"]["7"], "reviewed");
         assert_eq!(
             stored["flags"].is_array(),
             name.is_some(),

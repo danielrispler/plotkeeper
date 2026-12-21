@@ -77,6 +77,9 @@ pub struct FogState {
     /// What Daniel has read of each PR's brief, by PR number (spec #334, ticket #342).
     #[serde(default)]
     pub reads: BTreeMap<u64, PrRead>,
+    /// Chapters finished after merge. Only the per-part touches count for staleness.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub past_reads: BTreeMap<String, PrRead>,
 }
 
 /// A chapter read to its end: the PR head the brief was written for, and when.
@@ -96,8 +99,33 @@ pub struct PrRead {
 }
 
 impl PrRead {
+    pub(crate) fn mark(&mut self, chapter: usize, head: &str, lit: Vec<Vec<String>>, at: u64) {
+        if self.lit != lit {
+            self.chapters.clear();
+            self.lit = lit;
+        }
+        self.chapters.insert(
+            chapter,
+            ChapterRead {
+                head: head.into(),
+                at,
+            },
+        );
+    }
+
+    pub(crate) fn chapters_at(&self, head: &str) -> impl Iterator<Item = usize> {
+        self.chapters
+            .iter()
+            .filter(move |(_, read)| read.head == head)
+            .map(|(&i, _)| i)
+    }
+
     /// The parts whose every lighting chapter is read; a part no chapter lights is never in it.
     pub fn complete_parts(&self) -> BTreeSet<String> {
+        self.complete_when(|i| self.chapters.contains_key(&i))
+    }
+
+    fn complete_when(&self, read: impl Fn(usize) -> bool) -> BTreeSet<String> {
         let parts: BTreeSet<&String> = self.lit.iter().flatten().collect();
         parts
             .into_iter()
@@ -106,7 +134,7 @@ impl PrRead {
                     .iter()
                     .enumerate()
                     .filter(|(_, lit)| lit.contains(part))
-                    .all(|(i, _)| self.chapters.contains_key(&i))
+                    .all(|(i, _)| read(i))
             })
             .cloned()
             .collect()
@@ -177,7 +205,7 @@ fn files_word(count: usize) -> String {
 
 /// Every unread commit by the part it is on: each part's per-part entries, then the file entries whose paths `source`, the map on
 /// screen, places on it.
-fn placed(user: &UserState, source: &str) -> BTreeMap<String, Vec<UnreadCommit>> {
+pub(crate) fn placed(user: &UserState, source: &str) -> BTreeMap<String, Vec<UnreadCommit>> {
     let mut placed: BTreeMap<String, Vec<UnreadCommit>> = user
         .fog
         .parts
@@ -532,11 +560,12 @@ pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<()
     // A tip that no longer descends from the last one (a rebase, a reset, the walked branch switching sides) walks from their merge
     // base; what was filed before stays, and `apply` files each commit once. One whose base cannot be found walks nothing.
     let mut found: Found = Vec::new();
-    // The map on screen, read only when a brief read before a merge has a no-map commit to place.
-    let mut measured: Option<Option<system_map::Map>> = None;
     // A project with no map yet files nothing, so a map made later starts clear instead of misting every commit since the first open.
-    let mapped = crate::map::read_map(Path::new(project)).source.is_some();
-    if mapped && let Ok(base) = git(repo, &["merge-base", &done, &head]) {
+    let source = crate::map::read_map(Path::new(project)).source;
+    let mut measured = None;
+    if let Some(source) = &source
+        && let Ok(base) = git(repo, &["merge-base", &done, &head])
+    {
         let commits = git(
             repo,
             &[
@@ -588,7 +617,8 @@ pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<()
                         .map(|path| (path.clone(), lines.get(path).copied().unwrap_or(0)))
                         .collect();
                     if let Some(read) = read
-                        && let Some(map) = measured.get_or_insert_with(|| measured_map(project))
+                        && let Some(map) =
+                            measured.get_or_insert_with(|| system_map::parse_lenient(source).ok())
                     {
                         files_after_reading(repo, commit, read, map, &mut paths);
                     }
@@ -599,9 +629,10 @@ pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<()
         }
     }
     let vanished = vanished(repo, &fog);
+    let source = source.as_deref().unwrap_or_default();
     update_user(file, project, |u| {
         if u.fog.reviews_started == fog.reviews_started {
-            apply(&mut u.fog, &done, head, found);
+            apply(&mut u.fog, &done, head, found, source);
             u.fog.parts.retain(|_, entries| {
                 entries.retain(|e| !vanished.contains(&e.commit));
                 !entries.is_empty()
@@ -658,11 +689,10 @@ fn vanished(repo: &Path, fog: &FogState) -> HashSet<String> {
         .collect()
 }
 
-/// The PR a squash-merge commit came from, read from its subject `Title (#N)`.
+/// The PR a squash or merge commit came from.
 pub(crate) fn subject_pr(repo: &Path, commit: &str) -> Option<u64> {
     let subject = git(repo, &["log", "-1", "--format=%s", commit]).ok()?;
-    let (_, number) = subject.trim_end().strip_suffix(')')?.rsplit_once(" (#")?;
-    number.parse().ok()
+    crate::stop_rules::merge_number(&subject)
 }
 
 /// What changed in `squash`'s paths since the head `x` a brief was read at, with the strength that diff earns. `None` when `x`
@@ -757,7 +787,7 @@ fn files_after_reading(
 
 /// Files a finished walk from `done` to `head`, unless the stored walk has moved since (an overlapping refresh filed it first,
 /// or "I know this" cleared in between): then the result is dropped, so nothing is filed twice or brought back.
-fn apply(fog: &mut FogState, done: &str, head: String, found: Found) {
+fn apply(fog: &mut FogState, done: &str, head: String, found: Found, source: &str) {
     if fog.processed.as_deref() != Some(done) {
         return;
     }
@@ -778,9 +808,20 @@ fn apply(fog: &mut FogState, done: &str, head: String, found: Found) {
                 }
             }
             Filed::Files(paths) if !paths.is_empty() => {
-                fog.files.entry(commit).or_insert(FileEntry { pr, paths });
+                fog.files
+                    .entry(commit.clone())
+                    .or_insert(FileEntry { pr, paths });
             }
             Filed::Files(_) => {}
+        }
+        // A chapter can finish before this walk files its landing. Honour its
+        // read marks without crediting learning for the later walk.
+        if let Some(pr) = pr
+            && let Some(read) = fog.past_reads.get(&commit)
+            && let Some(chapter) = read.chapters.values().next()
+        {
+            let brief = chapter.head.clone();
+            clear_finished(fog, source, commit, pr, &brief);
         }
     }
     fog.reviews_started = true;
@@ -815,16 +856,78 @@ pub fn clear_commits(
 ) -> Result<UserState, String> {
     let map = measured_map(project);
     update_user(file, project, |u| {
-        for part in parts {
-            if let Some(entries) = u.fog.parts.get_mut(part) {
-                entries.retain(|e| !commits.contains(&e.commit));
-                if entries.is_empty() {
-                    u.fog.parts.remove(part);
-                }
+        clear_in(&mut u.fog, map.as_ref(), commits, parts);
+    })
+}
+
+fn clear_in(
+    fog: &mut FogState,
+    map: Option<&system_map::Map>,
+    commits: &HashSet<String>,
+    parts: &BTreeSet<String>,
+) {
+    for part in parts {
+        if let Some(entries) = fog.parts.get_mut(part) {
+            entries.retain(|e| !commits.contains(&e.commit));
+            if entries.is_empty() {
+                fog.parts.remove(part);
             }
         }
-        drop_paths(&mut u.fog, map.as_ref(), parts, Some(commits));
-    })
+    }
+    drop_paths(fog, map, parts, Some(commits));
+}
+
+/// The same chapter marks drive the panel and clearing. A past story has no
+/// pre-merge chapters, even if another PR had its number.
+pub(crate) fn merged_chapters(
+    fog: &FogState,
+    pr: u64,
+    commit: &str,
+    head: &str,
+) -> BTreeSet<usize> {
+    fog.past_reads
+        .get(commit)
+        .into_iter()
+        .chain(fog.reads.get(&pr).filter(|_| head != commit))
+        .flat_map(|read| read.chapters_at(head))
+        .collect()
+}
+
+/// The caller has read the landing's subject even for entries filed without a PR.
+/// Match by that exact commit, since a number can recur in one history.
+pub(crate) fn unread_parts(user: &UserState, source: &str, commit: &str) -> BTreeSet<String> {
+    unread(user, source)
+        .into_iter()
+        .filter(|(_, u)| u.commits.iter().any(|c| c.commit == commit))
+        .map(|(part, _)| part)
+        .collect()
+}
+
+pub(crate) fn mark_past(
+    user: &mut UserState,
+    source: &str,
+    commit: String,
+    chapter: usize,
+    brief: &studio_understanding::pr_brief::StoredBrief,
+    lit: Vec<Vec<String>>,
+    at: u64,
+) {
+    let unread = unread_parts(user, source, &commit);
+    for part in lit.get(chapter).into_iter().flatten() {
+        if unread.contains(part) {
+            crate::staleness::touch(user, part, crate::staleness::Activity::Chapter, at);
+        }
+    }
+    let read = user.fog.past_reads.entry(commit.clone()).or_default();
+    read.mark(chapter, &brief.head, lit, at);
+    clear_finished(&mut user.fog, source, commit, brief.pr, &brief.head);
+}
+
+fn clear_finished(fog: &mut FogState, source: &str, commit: String, pr: u64, head: &str) {
+    let chapters = merged_chapters(fog, pr, &commit, head);
+    let done = fog.past_reads[&commit].complete_when(|i| chapters.contains(&i));
+    let map = system_map::parse_lenient(source).ok();
+    clear_in(fog, map.as_ref(), &[commit].into(), &done);
 }
 
 /// Chapter `chapter` of PR `pr`'s brief, written for `head`, was read to its end; `lit` is the parts each chapter of that brief
@@ -839,23 +942,15 @@ pub fn mark_read(
     at: u64,
 ) -> Result<BTreeSet<String>, String> {
     let user = update_user(file, project, |u| {
-        let read = u.fog.reads.entry(pr).or_default();
-        if read.lit != lit {
-            read.chapters.clear();
-            read.lit = lit;
+        // Staleness keeps the time even when a rewrite clears the chapter reads.
+        for part in lit.get(chapter).into_iter().flatten() {
+            crate::staleness::touch(u, part, crate::staleness::Activity::Chapter, at);
         }
-        // Staleness keeps the read's time too, which a rewritten brief's cleared reads would lose (#392).
-        for part in read.lit.get(chapter).cloned().unwrap_or_default() {
-            crate::staleness::touch(u, &part, crate::staleness::Activity::Chapter, at);
-        }
-        let read = u.fog.reads.entry(pr).or_default();
-        read.chapters.insert(
-            chapter,
-            ChapterRead {
-                head: head.to_string(),
-                at,
-            },
-        );
+        u.fog
+            .reads
+            .entry(pr)
+            .or_default()
+            .mark(chapter, head, lit, at);
     })?;
     Ok(user.fog.reads[&pr].complete_parts())
 }
@@ -872,33 +967,6 @@ pub fn carry_read(file: &Path, project: &str, pr: u64, from: &str, to: &str) -> 
         }
     })
     .map(|_| ())
-}
-
-/// Reading finished a PR's chapters that light `parts`: the fog the PR's merged commits filed on them leaves at once.
-pub fn clear_pr(
-    repo: &Path,
-    file: &Path,
-    project: &str,
-    pr: u64,
-    parts: &BTreeSet<String>,
-) -> Result<UserState, String> {
-    let fog = read_user(file, project).fog;
-    let commits: HashSet<String> = parts
-        .iter()
-        .filter_map(|part| fog.parts.get(part))
-        .flatten()
-        .map(|e| e.commit.clone())
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .filter(|commit| subject_pr(repo, commit) == Some(pr))
-        .chain(
-            fog.files
-                .iter()
-                .filter(|(_, entry)| entry.pr == Some(pr))
-                .map(|(commit, _)| commit.clone()),
-        )
-        .collect();
-    clear_commits(file, project, &commits, parts)
 }
 
 /// Whether every chapter of PR `pr`'s brief is read.
@@ -920,9 +988,7 @@ pub fn chapters_read_at(user: &UserState, pr: u64, head: &str) -> Vec<usize> {
         .reads
         .get(&pr)
         .into_iter()
-        .flat_map(|read| &read.chapters)
-        .filter(|(_, read)| read.head == head)
-        .map(|(chapter, _)| *chapter)
+        .flat_map(|read| read.chapters_at(head))
         .collect()
 }
 

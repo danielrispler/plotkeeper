@@ -931,6 +931,7 @@ h1 { margin: 0 0 var(--sp-4); }
 /* Expanded build details keep their actual height while the surrounding list updates. */
 .map-drafting-body .week-list > div { content-visibility: visible; }
 .map-drafting-body .sheet-fold-title { margin: 0; }
+.week-pr { justify-self: start; min-block-size: var(--control); padding-inline: 0; color: var(--muted); text-decoration: underline; text-underline-offset: .18em; }
 .week-meta { color: var(--muted); font-variant-numeric: tabular-nums; }
 .week-list .path-link code { white-space: normal; overflow-wrap: anywhere; }
 .week-list .path-link { display: block; max-width: 100%; white-space: normal; }
@@ -950,7 +951,7 @@ h1 { margin: 0 0 var(--sp-4); }
 .map-place-rows { display: grid; gap: var(--sp-3); }
 /* Not recording (#437): a quiet line in the map head. */
 .map-wiring { overflow-wrap: anywhere; margin: 0 0 0 var(--sp-5); min-width: 0; font-size: var(--size-small); color: var(--muted); }
-.map-banner:not(:empty) { margin-inline-start: auto; font-size: var(--size-small); color: var(--muted); }
+.map-banner:has(.banner-back) { margin-inline-start: auto; min-inline-size: 0; overflow-wrap: anywhere; font-size: var(--size-small); color: var(--muted); }
 /* The check's problems of a checkout map (#753): a full-width line under the head's row, in the muted text, never a colour of its own. */
 .map-pending { flex-basis: 100%; min-width: 0; font-size: var(--size-small); color: var(--muted); }
 .sheet-edits { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
@@ -960,7 +961,7 @@ h1 { margin: 0 0 var(--sp-4); }
 .map-pending-line { margin: 0; text-wrap: pretty; }
 .map-pending-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin-top: var(--sp-3); }
 #map-more:has(+ :popover-open) { background: var(--raised); }
-#map-more, #map-actions .btn, .map-keep .btn, .hist .link, .map-scan-card .btn { touch-action: manipulation; }
+#map-more, #map-actions .btn, .map-keep .btn, .hist .btn, .map-scan-card .btn { touch-action: manipulation; }
 #map-actions { min-inline-size: 0; width: max-content; max-width: min(var(--popover), calc(100vw - 2 * var(--sp-5))); }
 #map-ignored { margin: var(--sp-2); color: var(--muted); font-size: var(--size-small); overflow-wrap: anywhere; }
 .map-keep { flex-basis: 100%; max-block-size: 55dvh; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-2); min-width: 0; font-size: var(--size-small); color: var(--muted); display: grid; gap: var(--sp-4); }
@@ -1068,6 +1069,10 @@ body.resizing { -webkit-user-select: none; user-select: none; cursor: col-resize
 .pr-line, .pr-quiet { margin: 0; font-size: var(--size-small); }
 .pr-line { color: var(--muted); }
 .pr-quiet { color: var(--faint); }
+/* The story button's reason, its gh note and a commit-only story's line are what the reader acts on: muted, not faint. */
+.pr-story { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); }
+.pr-story .pr-quiet, .pr-story-why, .pr-source { color: var(--muted); overflow-wrap: anywhere; }
+.pr-story .run-cost { font-size: var(--size-small); }
 .pr-decision-text { margin: 0; }
 /* A decision Ratify shows is a row's button (#963): its text lines up with the decisions that are not, its hover reaching past them. */
 .btn.pr-decision-open { text-align: start; margin-inline: calc(var(--sp-4) * -1); width: calc(100% + var(--sp-4) * 2); }
@@ -1548,7 +1553,7 @@ textarea.map-drafting-in { field-sizing: content; height: auto; min-block-size: 
 @keyframes mist-lift { to { opacity: 0; transform: translateY(calc(-1 * var(--sp-6))); } }
 .plate.open { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), var(--shadow); }
 /* Corner brackets share a decorative layer. A spotlit session's footprint (#559) is firm on its latest turn's parts and faint on the rest. */
-.plate.foot-firm::after, .plate.foot-faint::after,
+.plate.foot-firm::after, .plate.foot-faint::after, .plate.commit-bracket::after,
 :where(.map-world:not([data-zoom-band^="overview"])) .plate.week-bracket::after {
   content: ""; position: absolute; inset: calc(-1 * var(--foot-gap)); pointer-events: none; --c: var(--foot-faint);
   background: linear-gradient(var(--c), var(--c)) 0 0 / var(--foot-arm) var(--mark), linear-gradient(var(--c), var(--c)) 0 0 / var(--mark) var(--foot-arm),
@@ -1812,10 +1817,13 @@ summary.sheet-link-line:is(:hover, :focus-visible) { background: var(--hover); }
 /* "Read the one you have" (#638), while a newer catch-up is written: the older one's button and the changes it covers. */
 .catch-up-older { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); padding-top: var(--sp-4); border-top: var(--hair) solid var(--edge); }
 .catch-up-older-line { margin: 0; font-size: var(--size-small); color: var(--muted); overflow-wrap: anywhere; }
-/* The history strip (#313): a commit per row, oldest first. A commit Daniel has not caught up on has a filled mist dot; an older one a
+/* The history strip (#313): a commit per row, newest first. A commit Daniel has not caught up on has a filled mist dot; an older one a
    hollow dot. The one being viewed is raised. The strip scrolls; its labels wrap, so none is cut. */
 .hist .empty { overflow-wrap: anywhere; text-wrap: pretty; }
-.hist .link { display: block; text-decoration: underline; text-underline-offset: .18em; padding-inline: 0; }
+.hist-end { padding: var(--sp-2) var(--sp-3); display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+.hist-divider { border-block-start: var(--hair) solid var(--edge); padding-block-start: var(--sp-3); }
+.hist button { min-block-size: var(--control); }
+.hist-placement { color: var(--muted); font-size: var(--size-small); }
 .hist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); max-height: var(--strip-height); overflow-y: auto; }
 .hist-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: var(--sp-4); align-items: baseline; padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-small); font-size: var(--size-small); }
 .hist-row.current { background: var(--raised); }
@@ -1823,7 +1831,7 @@ summary.sheet-link-line:is(:hover, :focus-visible) { background: var(--hover); }
 .hist-row.fogged .hist-dot { background: var(--mist); box-shadow: none; }
 .hist-commit { text-align: start; padding: 0; color: var(--fg); overflow-wrap: anywhere; }
 .hist-row.fogged .hist-commit:not(:hover, :focus-visible, :active) { color: var(--mist); }
-.hist-sha { grid-column: 3; font: var(--size-xs) var(--mono); color: var(--faint); }
+.hist-sha { grid-column: 3; font: var(--size-xs) var(--mono); color: var(--muted); }
 .hist-actions { grid-column: 2 / 4; justify-self: start; display: flex; gap: var(--sp-3); }
 .banner-text { color: var(--fg); }
 /* A broken law (#312): a loud red dot at the plate's top right, the colour that sits beside Needs you's orange and nowhere else. */

@@ -1,0 +1,51 @@
+{
+  "projects": {
+    "/example": {
+      "positions": {},
+      "widths": {},
+      "tiers": {},
+      "view": null,
+      "staleness": {
+        "since": 1,
+        "parts": {}
+      },
+      "open": [],
+      "inside": {},
+      "fog": {
+        "first": null,
+        "processed": null,
+        "parts": {},
+        "reads": {
+          "488": {
+            "lit": [
+              [
+                "alpha"
+              ]
+            ],
+            "chapters": {
+              "0": {
+                "head": "open",
+                "at": 100
+              }
+            }
+          }
+        },
+        "past_reads": {
+          "cafe4880cafe4880cafe4880cafe4880cafe4880": {
+            "lit": [
+              [
+                "alpha"
+              ]
+            ],
+            "chapters": {
+              "0": {
+                "head": "cafe4880cafe4880cafe4880cafe4880cafe4880",
+                "at": 1795200000
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

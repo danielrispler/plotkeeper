@@ -120,6 +120,17 @@ test("a brief reopens at the step left, and finishing it starts it over", () => 
   assert.equal(player.current(), null);
   player.open("/p", 7, 0);
   assert.equal(player.current().step, 0, "a finished brief starts over");
+  player.go(1, 4);
+  for (const story of ["a@1", "b@1", "a@2"]) {
+    player.open("/p", 7, 0, "", story);
+    assert.deepEqual([player.current().step, player.current().overview], [0, true], `${story} is a story of its own`);
+    player.go(1, 4);
+  }
+  player.open("/p", 7, 0, "", "a@1");
+  assert.equal(player.current().step, 1, "each story keeps its own place");
+  player.forget("/p", 7);
+  player.open("/p", 7, 0, "", "b@1");
+  assert.equal(player.current().step, 0, "forgetting a PR forgets every story of it");
 });
 
 test("opening a brief while the map is scrubbed returns it to now first", () => {
@@ -227,6 +238,14 @@ test("the Partial facts lines come from the stored facts, one per input, and non
   ]);
   assert.deepEqual(partialFactsLines(undefined, true), [{ line: "The diff was cut", files: [] }], "an older brief has only its flag");
   assert.deepEqual(partialFactsLines({ claim_error: "no answer" }, false), [{ line: "The claim check failed: no answer", files: [] }]);
+});
+
+test("the Partial facts chip says a story was written from the commit only, and why, first", () => {
+  const lead = "Written from the commit and diff only";
+  /** @type {[any, string, number?][]} */
+  const kinds = [["no_gh", `${lead}, without the PR's description or linked issue`], ["no_account", `${lead}, without the PR's description or linked issue`], ["no_pr", `${lead}: GitHub has no PR #310 in this repository`, 310], ["different_pr", `${lead}: GitHub's #476 is another PR`, 476]];
+  for (const [kind, line, pr] of kinds)
+    assert.deepEqual(partialFactsLines({ commit_only: kind, claim_error: "x" }, false, pr).map((l) => l.line), [line, "The claim check failed: x"], kind);
 });
 
 test("See the code opens what the step quoted, with its source and no jump, as a quote has no file position", async () => {
@@ -489,6 +508,7 @@ test("a not-confirmed decision and the No part group copy as prompts too", () =>
 test("See the code of a Since you read story asks for the diff from the head it was read at, the full brief's from the PR's base (#497)", () => {
   const brief = /** @type {import("../../dist/types.js").BriefView["brief"]} */ ({ version: 1, pr: 7, head: "bbb", written_at: 1, stale: false, model: "opus", brief: { title: "Fog", overview: [], chapters: [], also: [] } });
   assert.deepEqual(diffArgs("/p", { brief, partial: false }), { project: "/p", number: 7, head: "bbb", title: "Fog" });
+  assert.deepEqual(diffArgs("/p", { brief, partial: false, landed: "ccc" }), { project: "/p", number: 7, head: "bbb", title: "Fog", landed: "ccc" });
   assert.deepEqual(diffArgs("/p", { brief, partial: false, since: "aaa" }), { project: "/p", number: 7, head: "bbb", title: "Fog", base: "aaa" });
 });
 

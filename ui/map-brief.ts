@@ -30,12 +30,12 @@ import { branchOf, lightsMark, looseningMark, mapCheckNode, mapReviewNode, overt
 import { reviewFlags, reviewLine, statusWords, stillTrueFlags } from "./ratify.js";
 import { copyButton, type Prompt } from "./copy-button.js";
 import { type Bar, explainsBack, storyBar } from "./story-bar.js";
-import { agentPrompt, alsoAt, diffArgs, type AlsoRow, awaitedWrite, citeDrawer, figureMax, figureShapes, figureSize, latestReplies, latestRequest, partialFactsLines, RATIFY_ALONE, storySteps, type Shape, stepCode, unconfirmed, unconfirmedReasons } from "./map-brief-model.js";
+import { agentPrompt, alsoAt, diffArgs, type AlsoRow, awaitedWrite, citeDrawer, figureMax, figureShapes, figureSize, latestReplies, latestRequest, partialFactsLines, prTarget, RATIFY_ALONE, storySteps, type Shape, stepCode, unconfirmed, unconfirmedReasons } from "./map-brief-model.js";
 import { awaitedCatchUp, endWords, finishStream, fogListLines, growStream, markWords, sawStep, stageLabel, streamLine, streamOf, type Stream, takeBetter } from "./map-catch-up.js";
 import { effectiveTier, commitDrawer, own } from "./map-model.js";
 import type { BriefFigure, BriefStep, BriefView, CatchUpDraft, CatchUpEnded, CatchUpOffer, CommitFiles, MapDiff, MapReview, PrBrief, RatifyRow, ReadyPr, StaleBase, StoredCatchUp } from "./types.js";
 import { BRIEF, explained, explainLine, explanationsOn, explainToggle, onExplanations, pressToggle, RATIFY, stepLine } from "./explanations.js";
-import { briefOpen, catchUpId, clearPlaying, decidedStillTrue, endCounts, mapReview, nextToCome, panel, player, playingBrief, playingCatchUp, prOf, ratifyRows, setPlaying, setReview, steps, stopWatching, streamNow, streams, watchLast } from "./map-brief-player.js";
+import { briefOpen, catchUpId, clearPlaying, decidedStillTrue, endCounts, mapReview, nextToCome, panel, player, playingBrief, playingCatchUp, prOf, ratifyRows, readingRatify, setPlaying, setReview, steps, stopWatching, streamNow, streams, watchLast } from "./map-brief-player.js";
 import { aim, light, reduced, stopLight, unlight } from "./map-brief-light.js";
 import { checkNode, checkWaits, grade, paintOrder, runOf, syncNext, wireTaps } from "./map-brief-check.js";
 
@@ -121,7 +121,7 @@ function filesOf(view: MapView, step: BriefStep): Files {
   if (!playing || !parts.length) return { done: [], wait: Promise.resolve([]) };
   const { pr, head } = playing.brief;
   // A since story shares its full brief's head, but not its diff.
-  const key = `${view.project}|${pr}|${playing.since ?? ""}|${head}|${parts.join(",")}`;
+  const key = `${view.project}|${pr}|${playing.since ?? ""}|${playing.landed ?? head}|${parts.join(",")}`;
   let found = litFiles.get(key);
   if (!found) {
     const files: Files = { done: null, wait: invoke("pr_diff", { ...diffArgs(view.project, playing), parts }).then((got) => got.files.map((file) => file.path), () => []) };
@@ -166,7 +166,7 @@ async function ask<T>(request: () => Promise<T>, slowly: () => void, failed: (e:
 
 // Plays `brief` from its step `at`, its panel built afresh: another brief or chapter open is left first (it keeps its step), and the map
 // returns to now, with the PR's Map diff on it when it has one (#640). `opened` tells the stop rules.
-function play(view: MapView, story: Parameters<typeof setPlaying>, opened: () => void, at: { project: string; pr: number; chapter: number; since?: string }, diff: MapDiff | null = null, review: MapReview | null = null) {
+function play(view: MapView, story: Parameters<typeof setPlaying>, opened: () => void, at: { project: string; pr: number; chapter: number; since?: string; version?: string }, diff: MapDiff | null = null, review: MapReview | null = null) {
   if (briefOpen()) closeBrief();
   markMap("interact", view.project);
   setPlaying(...story);
@@ -178,10 +178,10 @@ function play(view: MapView, story: Parameters<typeof setPlaying>, opened: () =>
     addEventListener("resize", onResize);
   }
   closeDrawer();
-  player.open(at.project, at.pr, at.chapter, at.since);
+  player.open(at.project, at.pr, at.chapter, at.since, at.version);
   // Both draw the map again, so the step is shown on the view they leave. The zones holding what the brief lights open for it, and its
   // hops' links are drawn exactly (spec #834), before the camera frames.
-  setBrief(diff, { ...litBy(steps()), marks: story[2].flatMap((row) => (row.mark ? [row.mark] : [])) });
+  setBrief(diff, { ...litBy(steps()), marks: (story[2] ?? []).flatMap((row) => (row.mark ? [row.mark] : [])) });
   show(currentMap() ?? view, false);
 }
 
@@ -239,19 +239,22 @@ export async function playStoredBrief(project: string, number: number, chapter: 
 async function playBrief(view: MapView, project: string, number: number, chapter: number, got: BriefView, wanted: () => boolean) {
   // The PR's Map diff (#640): the brief plays on it for its whole length; none when the PR changed nothing on the map, or it cannot be read.
   // Its Map text review (#645), for Ratify's rows and head; none when its head changed no map text.
+  const target = prTarget(project, number, got.landed);
+  const held = readingRatify(project, got);
   const [rows, diff, review] = await Promise.all([
-    invoke("pr_ratify", { project, number }).catch((e: unknown): RatifyRow[] => {
+    held !== undefined ? held : invoke("pr_ratify", target).catch((e: unknown): RatifyRow[] | null => {
       failure("pr_ratify")(e);
-      return [];
+      return got.landed === got.brief.head ? null : [];
     }),
-    invoke("pr_map_diff", { project, number }).catch((e: unknown): MapDiff | null => {
+    invoke("pr_map_diff", target).catch((e: unknown): MapDiff | null => {
       failure("pr_map_diff")(e);
       return null;
     }),
-    readReview(project, number),
+    got.landed ? null : readReview(project, number),
   ]);
   if (!wanted()) return;
-  play(view, [got, null, rows], () => logStop("brief-opened", project, number), { project, pr: number, chapter, since: got.since ?? "" }, diff, review);
+  if (chapter === RATIFY_ALONE && rows === null) return;
+  play(view, [got, null, rows], () => logStop("brief-opened", project, number), { project, pr: number, chapter, since: got.since ?? "", version: `${got.landed ?? ""}@${got.brief.written_at}` }, diff, review);
 }
 
 /**
@@ -553,12 +556,12 @@ export function stepNode(view: MapView, step: BriefStep, pr: number, also: PrBri
     const check = playing && pr > 0 ? mapCheckNode(`${view.project}|${pr}|${playing.brief.head}`, playing.brief.map_problems ?? []) : null;
     const head = ratifyHead([review, check].filter((line): line is HTMLElement => line !== null), playing?.brief.loosenings);
     if (head) words.append(head);
-    words.append(ratifyNode(view, ratifyRows(pr)));
+    words.append(ratifyNode(view, ratifyRows(pr) ?? []));
     const guard = playing?.brief.guard;
     if (guard && pr > 0 && !view.scrub) words.append(guardRow(view, pr, guard, () => {
       const now = currentMap();
       if (now) show(now, true);
-    }));
+    }, playing.landed));
   }
   if (unconfirmed(step)) words.append(unconfirmedMark(view, pr, step.flags, "step", pr > 0 ? stepPrompt(view, step, pr) : null));
   if (also.length) {
@@ -1019,7 +1022,7 @@ function staleBaseLine(stale: StaleBase | undefined): HTMLElement | null {
 // panel, so it stays open across steps. None when nothing was missing.
 function factsChip(): HTMLElement | null {
   const playing = playingBrief();
-  const lines = partialFactsLines(playing?.brief.partial_facts, playing?.partial ?? false);
+  const lines = partialFactsLines(playing?.brief.partial_facts, playing?.partial ?? false, playing?.brief.pr);
   if (!lines.length) return null;
   const chip = text("details", "", "brief-facts");
   const summary = text("summary", `Partial facts · ${lines.length}`);
@@ -1088,7 +1091,7 @@ function hearReviews() {
   hearing = true;
   listen<string>("map-landed", (landed) => {
     const now = player.current();
-    if (!now || now.pr <= 0 || now.project !== landed) return;
+    if (!now || now.pr <= 0 || playingBrief()?.landed || now.project !== landed) return;
     const { project, pr } = now;
     void reviewReply(readReview(project, pr), (got) => reviewed(project, pr, got));
   });

@@ -490,6 +490,7 @@ export type Work = {
 // positions and tiers for it. A feature of the view adds its field here and in `MapState` there; `server/tests/wire.rs` holds
 // the two to agree (#333).
 // What landed since Daniel caught up and what he has read of each PR's brief (`fog.rs`); `UserMap.fog`, which the window does not read.
+type PrRead = { lit: string[][]; chapters: Record<string, { head: string; at: number }> };
 type FogState = {
   reviews_started?: boolean;
   // A map state of this project has shown mist; it never goes back (#1376). Once set, the live map draws no weekly brackets.
@@ -499,7 +500,8 @@ type FogState = {
   parts: Record<string, FogEntry[]>;
   // Commits that held no readable map, by commit (#1372): the PR its subject names and each changed path with its changed lines.
   files?: Record<string, { pr: number | null; paths: Record<string, number> }>;
-  reads: Record<string, { lit: string[][]; chapters: Record<string, { head: string; at: number }> }>;
+  reads: Record<string, PrRead>;
+  past_reads?: Record<string, PrRead>;
 };
 /**
  * One commit Daniel has not caught up on, on one part: the PR its subject names, and why it fogs the part (`fog::Change`: "added",
@@ -547,7 +549,10 @@ export type MapWeek = {
   start: { part: string; lines: number; dependents: number } | null;
 };
 
+type HistoryVersion = { head: string; map_hash: string };
+
 export type MapState = {
+  history: HistoryVersion | null;
   project: string;
   // "not-git": the project's folder is in no git repository, so there is no map to read or draft.
   status: "loaded" | "none" | "unreadable" | "not-git";
@@ -824,7 +829,10 @@ type StoredBrief = {
 // The cut diff's files none of whose hunks were sent and those sent in part, with its bytes sent and not sent; the claim check's error; the
 // extensions of the diff's source languages no extractor of the map reads (`understanding/src/pr_brief.rs`, `PartialFacts`).
 type DiffCut = { files_cut: string[]; files_partial: string[]; bytes_sent: number; bytes_cut: number };
-export type PartialFacts = { cut?: DiffCut; claim_error?: string; no_extractor?: string[] };
+export type PartialFacts = {
+  cut?: DiffCut; claim_error?: string; no_extractor?: string[];
+  commit_only?: "no_gh" | "no_account" | "no_pr" | "different_pr";
+};
 export type Guard = { parts: string[] };
 /** A new law (#401): drafted by the writer from a PR's facts, confirmed or edited by Daniel, then added with its test by a run. */
 export type NewLaw = { id: string; on: string; text: string };
@@ -836,20 +844,32 @@ export type NewLaw = { id: string; on: string; text: string };
  * `paths` changed, and changed files of lit parts and root build manifests.
  */
 export type StaleBase = { laws: string[]; links: string[]; flows: string[]; paths: string[]; files: string[] };
-export type BriefView = { brief: StoredBrief; partial: boolean; expected?: Expected; stale_base?: StaleBase; since?: string };
+// The panel adds `landed` for playback. The stored brief keeps the head it was written at.
+export type BriefView = { landed?: string; brief: StoredBrief; partial: boolean; expected?: Expected; stale_base?: StaleBase; since?: string };
 /** What `pr_brief` answers: the brief, or that its write has started (it comes through `map-landed`). */
 export type BriefOpened = BriefView | { writing: true };
 /** A file a PR changed, with its lines added and removed; null of both for a binary file. */
 export type ChangedFile = { path: string; added: number | null; removed: number | null };
+export type PastGh = "missing" | "installed" | "account";
+export type PastReason = "no-claude" | "map-only" | "no-part" | "moved" | "untracked";
+export type PastStart = { kind: "started" | "writing" | "stored" } | { kind: "refused"; reason: PastReason };
+export type PastOffer = {
+  reason: PastReason | null;
+  /** A stored commit-only story can be rewritten when past_story_gh answers account. */
+  rewrite_with_gh: boolean;
+  estimate: Figure;
+  median_ms: number | null;
+} & ({ state: "ready" | "stored" | "failed" } | { state: "writing"; stage: CatchUpStage });
 /**
  * What `pr_panel` answers (`PrPanel` in `server/src/pr_briefs/view.rs`, spec #957): what the PR panel shows beyond the stored brief, for an open or a
- * merged PR. `branch`: null once merged. `head`: the PR's head while open, its squash commit on the default branch once merged. `brief_head`: the
+ * merged PR. `branch`: null once merged. `head`: the PR's head while open, its landed commit once merged. `brief_head`: the
  * latest stored brief's head, stale or not, null with none stored; `chapters_read`: the indices of its chapters read to their end at that head.
  * `since_chapters`: the chapter titles of the "Since you read" story stored for the open PR's head (the story's own title for a single one), empty
  * when there is none. `map_changes`: what the PR's Map diff marks, in the short brief's words (`MapCounts::sentence`), null when the map did
  * not change. `files`: every file the PR changed, uncapped.
  */
 export type PrPanel = {
+  past?: PastOffer;
   number: number; title: string; branch: string | null; head: string; merged: boolean; brief_head: string | null; chapters_read: number[];
   since_chapters: string[]; map_changes: string | null; files: ChangedFile[];
 };
@@ -875,19 +895,25 @@ export type Ci = {
 export type Proof = { file: string; line: number; test: string | null; first: number; snippet: string };
 
 /**
- * One commit of a part's history strip, oldest first; `fogged` is a commit Daniel has not caught up on.
- * `brief`: the PR whose stored brief this commit offers (`pr_briefs.rs`), when it has one.
+ * One commit of a part's history strip, newest first; `fogged` is a commit Daniel has not caught up on.
  */
-export type HistoryEntry = { commit: string; short: string; label: string; fogged: boolean; brief: number | null };
+export type HistoryEntry = { placement: "own" | "today"; commit: string; short: string; label: string; fogged: boolean; pr: number | null };
+export type HistoryPage = {
+  history: HistoryVersion | null;
+  entries: HistoryEntry[];
+  cursor: number | null;
+  stop: "rows" | "limit" | "start";
+  reached: number | null; // Oldest inspected commit's time in Unix seconds.
+};
 /** The ready PRs of a session's project that a brief waits for (`briefs_waiting`). */
 export type WaitingBriefs = { project: string; numbers: number[] };
 /** The map as of a commit (a scrub), and a commit's files with their diffs (the drill-down). */
-export type HistoricalMap = { commit: string; short: string; label: string; source: string };
+export type HistoricalMap = { pr: number | null; placement: "own" | "today"; parts: string[]; removed: number; unowned: number; commit: string; short: string; label: string; source: string };
 export type CommitFiles = { commit: string; short: string; label: string; url: string | null; files: { path: string; diff: string }[] };
 /**
  * What `pr_diff` is asked (`map.rs`): `parts`, only the files these parts own; `paths`, only these files; every file the PR changed when both are absent; `base`, a since story's head, which the diff runs from (#497).
  */
-export type PrDiffArgs = { project: string; number: number; head: string; title: string; parts?: string[]; paths?: string[]; base?: string };
+export type PrDiffArgs = PrTarget & { head: string; title: string; parts?: string[]; paths?: string[]; base?: string };
 
 /**
  * A project of the saved list (`server/src/projects.rs`): its main checkout, whether its folder was moved or deleted, and whether it is
@@ -1082,6 +1108,7 @@ type None = Record<string, never>;
 type Project = { project: string };
 type InPart = { project: string; part: string };
 type InPr = { project: string; number: number };
+type PrTarget = InPr & { landed?: string };
 type Expecting = { expected?: string | null };
 // The editor Open in editor uses, `openFilesIn` in `settings.json` (spec #873, "Settings"): `auto` picks the one that runs.
 export type OpenFilesIn = "auto" | "zed" | "cursor" | "vscode" | "jetbrains";
@@ -1201,7 +1228,7 @@ export interface Commands {
   map_keep_text: { args: InPart; reply: void };
   map_know: { args: InPart; reply: UserMap };
   map_refresher: { args: InPart; reply: UserMap };
-  map_history: { args: InPart; reply: HistoryEntry[] };
+  map_history: { args: InPart & { cursor?: number | null }; reply: HistoryPage };
   map_at: { args: Project & { commit: string }; reply: HistoricalMap };
   map_commit: { args: Project & { commit: string }; reply: CommitFiles };
   map_marks: { args: { projects: string[] }; reply: ProjectMark[] };
@@ -1265,8 +1292,10 @@ export interface Commands {
   map_update_undo: { args: InPart; reply: void };
   pr_brief: { args: InPr & { full?: boolean | null }; reply: BriefOpened | null };
   // The latest stored brief as stored, stale or not, never a since story; it starts no write (spec #957).
-  pr_brief_stored: { args: InPr; reply: BriefView | null };
-  pr_panel: { args: InPr; reply: PrPanel };
+  pr_brief_stored: { args: PrTarget; reply: BriefView | null };
+  past_story_gh: { args: Project; reply: PastGh };
+  write_past_story: { args: InPr & { landed: string }; reply: PastStart };
+  pr_panel: { args: PrTarget; reply: PrPanel };
   // `older` (#638): "Read the one you have", the stored catch-up of an earlier fog list while it still holds.
   part_catch_up: { args: InPart & { older?: boolean | null }; reply: CatchUpOpened | null };
   part_catch_up_done: { args: InPart & { fog: string[] }; reply: void };
@@ -1277,13 +1306,14 @@ export interface Commands {
   pre_flight_clear: { args: Project; reply: null };
   micro_world_explore: { args: Project & { subject: { kind: "flow"; id: string } | { kind: "figure"; pr: number; chapter: number; step: number } }; reply: Explored };
   micro_world_page: { args: Project & { key: string }; reply: string };
-  brief_chapter_done: { args: InPr & { chapter: number; head: string }; reply: void };
+  brief_chapter_done: { args: PrTarget & { chapter: number; head: string; writtenAt: number }; reply: void };
   brief_since_done: { args: InPr & { head: string }; reply: void };
   briefs_waiting: { args: { project: string }; reply: WaitingBriefs | null };
-  pr_ratify: { args: InPr; reply: RatifyRow[] };
+  // null withholds Ratify altogether for a past story. An empty list still allows Guard and head lines.
+  pr_ratify: { args: PrTarget; reply: RatifyRow[] | null };
   pr_map_review: { args: InPr; reply: MapReview | null };
   map_review_start: { args: InPr; reply: MapReview | null };
-  pr_map_diff: { args: InPr; reply: MapDiff | null };
+  pr_map_diff: { args: PrTarget; reply: MapDiff | null };
   ratify_site: { args: Project & { head: string; file: string; line?: number | null }; reply: SiteSnippet };
   projects: { args: None; reply: SavedProject[] };
   remove_project: { args: { path: string }; reply: SavedProject[] };
@@ -1324,7 +1354,7 @@ export interface Commands {
   law_patch_discard: { args: Project & { id: string }; reply: void };
   law_patch_open: { args: Project & { id: string }; reply: LawPatchOpened };
   new_law: { args: Project & { law: NewLaw; guards?: number | null }; reply: BackLawStarted };
-  guard_draft: { args: InPr; reply: NewLaw };
+  guard_draft: { args: PrTarget; reply: NewLaw };
   runs_resume: { args: None; reply: void };
   select: { args: { id: string | null }; reply: Selection | null };
   selected: { args: None; reply: Selection | null };
