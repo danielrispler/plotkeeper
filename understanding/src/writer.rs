@@ -62,14 +62,14 @@ impl WriterKind {
         matches!(self, WriterKind::Anthropic | WriterKind::OpenAI)
     }
 
-    /// Why this writer cannot run here. On native Windows Cursor is not ported yet, and agy's writer has not been tried
-    /// there with its deny rules (#1260). Claude Code can run there when its native executable is found, Codex
-    /// because its read-only mode stops every write there (`server/tests/e2e_codex.rs`), Copilot because its allow-list
-    /// naming no tool leaves it none to write with there (`server/tests/e2e_copilot.rs`, and the VM trial, #1240), and an
-    /// API-key writer runs no program.
+    /// Why this writer cannot run here. On native Windows Cursor is not ported yet. Claude Code can run there when its
+    /// native executable is found, Codex because its read-only mode stops every write there
+    /// (`server/tests/e2e_codex.rs`), Copilot because its allow-list naming no tool leaves it none to write with there
+    /// (`server/tests/e2e_copilot.rs`, and the VM trial, #1240), agy because its deny rules refuse every write there as
+    /// elsewhere (#1260), and an API-key writer runs no program.
     pub fn refusal(self, native_windows: bool) -> Option<&'static str> {
         match self {
-            Self::Agy | Self::Cursor if native_windows => Some(CLI_UNAVAILABLE_ON_WINDOWS),
+            Self::Cursor if native_windows => Some(CLI_UNAVAILABLE_ON_WINDOWS),
             _ => None,
         }
     }

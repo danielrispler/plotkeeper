@@ -388,7 +388,7 @@ fn native_windows_lists_claude_exe_and_codex_and_explains_refusals() {
                 claude_found,
                 (!claude_found).then_some("Install Claude Code's native build (claude.exe)."),
             ),
-            (Agy, false, Some("not on native Windows yet")),
+            (Agy, true, None),
             (Codex, true, None),
             (Copilot, true, None),
             (Cursor, false, Some("not on native Windows yet")),
@@ -409,20 +409,21 @@ fn native_windows_lists_claude_exe_and_codex_and_explains_refusals() {
     assert!(elsewhere.iter().all(|writer| writer.reason.is_none()));
 }
 
-/// The way a start on native Windows with no `claude.exe` goes: Codex and Copilot are found on the PATH, and their Tests
-/// pass and save the choice, while every writer not allowed there yet says so.
+/// The way a start on native Windows with no `claude.exe` goes: agy, Codex and Copilot are found on the PATH, and their
+/// Tests pass and save the choice, while Cursor, not ported yet, still says so.
 // Windows only: elsewhere a login shell finds the programs, and no writer is refused.
 #[cfg(windows)]
 #[test]
-fn with_no_claude_exe_codexs_and_copilots_tests_pass_and_save_the_choice() {
+fn with_no_claude_exe_the_other_writers_tests_pass_and_save_the_choice() {
     isolated_home::set();
     let dir = tempfile::tempdir().unwrap();
     let reply = r#"{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}"#;
     let cursor = r#"{"type":"result","is_error":false,"result":"ok"}"#;
     let copilot = r#"{"type":"assistant.message","data":{"content":"ok"}}"#;
+    let agy = r#"{"status":"SUCCESS","response":"ok"}"#;
     for (name, reply) in [
         ("codex", reply),
-        ("agy", reply),
+        ("agy", agy),
         ("copilot", copilot),
         ("agent", cursor),
     ] {
@@ -444,9 +445,8 @@ fn with_no_claude_exe_codexs_and_copilots_tests_pass_and_save_the_choice() {
         studio_server::api::call(&app, &NoPage, "test_writer", args).unwrap()
     };
 
-    let lines = ["agy", "cursor"].map(|writer| test(writer)["line"].clone());
-    assert_eq!(lines, ["not on native Windows yet"; 2]);
-    for writer in ["copilot", "codex"] {
+    assert_eq!(test("cursor")["line"], "not on native Windows yet");
+    for writer in ["agy", "copilot", "codex"] {
         let passed = test(writer);
         assert_eq!(passed["outcome"], "passed", "{passed}");
         let saved: serde_json::Value =
