@@ -90,6 +90,8 @@ pub fn scan(root: &Path) -> Result<Scan, String> {
 const LANGUAGES: &[(&str, &str)] = &[
     ("ts", "TypeScript"),
     ("tsx", "TypeScript"),
+    ("mts", "TypeScript"),
+    ("cts", "TypeScript"),
     ("js", "JavaScript"),
     ("jsx", "JavaScript"),
     ("mjs", "JavaScript"),
@@ -124,6 +126,39 @@ const LANGUAGES: &[(&str, &str)] = &[
     ("css", "CSS"),
     ("vue", "Vue"),
     ("svelte", "Svelte"),
+    ("scala", "Scala"),
+    ("ex", "Elixir"),
+    ("exs", "Elixir"),
+    ("erl", "Erlang"),
+    ("hrl", "Erlang"),
+    ("lua", "Lua"),
+    ("zig", "Zig"),
+    ("hs", "Haskell"),
+    ("ml", "OCaml"),
+    ("mli", "OCaml"),
+    ("clj", "Clojure"),
+    ("cljs", "Clojure"),
+    ("cljc", "Clojure"),
+    ("fs", "F#"),
+    ("fsi", "F#"),
+    ("fsx", "F#"),
+    ("groovy", "Groovy"),
+    ("pl", "Perl"),
+    ("pm", "Perl"),
+    ("r", "R"),
+    ("R", "R"),
+    ("jl", "Julia"),
+    ("nim", "Nim"),
+    ("cr", "Crystal"),
+    ("gleam", "Gleam"),
+    ("elm", "Elm"),
+    ("m", "Objective-C"),
+    ("mm", "Objective-C"),
+    ("vb", "Visual Basic"),
+    ("ps1", "PowerShell"),
+    ("psm1", "PowerShell"),
+    ("sol", "Solidity"),
+    ("astro", "Astro"),
 ];
 
 fn language(file: &str) -> Option<&'static str> {
@@ -431,21 +466,25 @@ fn readers(
 ) -> (Vec<&'static str>, Languages) {
     let ignored = |f: &str| ticked.iter().any(|t| under(f, t));
     let repo = Repo::new(root, files, ignored);
-    let extractors = EXTRACTORS
+    let extractors: Vec<&'static str> = EXTRACTORS
         .iter()
         .filter(|e| e.detect(&repo))
         .map(|e| e.name())
         .collect();
-    let (mut read, mut unread) = (BTreeSet::new(), BTreeSet::new());
+    // A language is read when an extractor reads any of its files, or `dotnet-projects` reads a project file; else unread.
+    let dotnet = extractors.contains(&"dotnet-projects");
+    let (mut read, mut seen) = (BTreeSet::new(), BTreeSet::new());
     for file in code.iter().filter(|f| !is_test(f) && !ignored(f)) {
         if let Some(language) = language(file) {
-            if EXTRACTORS.iter().any(|e| e.reads(file)) {
+            seen.insert(language);
+            if EXTRACTORS.iter().any(|e| e.reads(file))
+                || (dotnet && matches!(language, "C#" | "F#" | "Visual Basic"))
+            {
                 read.insert(language);
-            } else {
-                unread.insert(language);
             }
         }
     }
+    let unread: BTreeSet<&str> = seen.difference(&read).copied().collect();
     let list = |set: BTreeSet<&str>| set.into_iter().map(String::from).collect();
     (
         extractors,

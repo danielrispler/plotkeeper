@@ -1315,6 +1315,7 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
                   scrollbar-gutter: stable; }
 .map-scan-panel .map-empty-title, .map-scan-panel .empty, .map-scan-languages, .map-scan-time, .map-scan-why { margin: 0; }
 .map-scan-languages, .map-scan-time, .map-scan-why { font-size: var(--size-small); color: var(--muted); }
+.map-scan-draft .map-scan-languages::before { content: "· "; }
 .map-scan-draft { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); }
 .map-scan-share { display: block; text-wrap: balance; }
 .map-scan-share > span { display: inline-block; }

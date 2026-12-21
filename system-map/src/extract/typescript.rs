@@ -71,9 +71,9 @@ impl Extractor for TypescriptImports {
 }
 
 /// The extensions of the script files `typescript-imports` reads.
-const SCRIPTS: [&str; 7] = ["ts", "tsx", "js", "mjs", "jsx", "mts", "cjs"];
+const SCRIPTS: [&str; 8] = ["ts", "tsx", "js", "mjs", "jsx", "mts", "cjs", "cts"];
 
-const TS_SUFFIXES: [&str; 7] = [".ts", ".tsx", ".js", ".mjs", ".jsx", ".mts", ".cjs"];
+const TS_SUFFIXES: [&str; 8] = [".ts", ".tsx", ".js", ".mjs", ".jsx", ".mts", ".cjs", ".cts"];
 
 /// One token of script source that matters to the import scan.
 #[derive(Debug, PartialEq)]

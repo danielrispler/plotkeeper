@@ -1468,7 +1468,7 @@ export const mapScan = (): Fixture =>
         if (box.left < area.left - 1 || box.right > area.right + 1 || box.top < area.top - 1 || box.bottom > area.bottom + 1) log("snap:fail " + plate.dataset.id + "'s plate is cut by the canvas's edge");
       }
       const languages = screen.querySelector(".map-scan-languages")?.textContent;
-      if (languages !== "TypeScript and Go: links computed. Ruby: no reader yet") log("snap:fail the languages line says " + languages);
+      if (languages !== "Ruby: parts only, no links yet.") log("snap:fail the languages line says " + languages);
       const lead = screen.querySelector(".map-empty-title + .empty")?.textContent;
       if (lead !== "3 parts found") log("snap:fail the lead line says " + JSON.stringify(lead));
       const draft = [...screen.querySelectorAll("button")].find((b) => b.textContent === "Build my map");

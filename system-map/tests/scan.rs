@@ -557,8 +557,59 @@ fn a_language_no_extractor_reads_is_detected_and_named() {
             vec!["c-includes"],
         ));
     }
+    // Languages recognised since #1406, and a language counted once, read or unread.
+    for (name, tree, read, unread, extractors) in [
+        (
+            "an Elixir repository",
+            vec![
+                ("lib/a.ex".to_string(), "x\n"),
+                ("lib/b.exs".to_string(), "x\n"),
+            ],
+            vec![],
+            vec!["Elixir"],
+            vec![],
+        ),
+        (
+            ".mts is TypeScript code",
+            vec![("src/a.mts".to_string(), "x\n")],
+            vec!["TypeScript"],
+            vec![],
+            vec!["typescript-imports"],
+        ),
+        (
+            ".cts is TypeScript code",
+            vec![("src/a.cts".to_string(), "x\n")],
+            vec!["TypeScript"],
+            vec![],
+            vec!["typescript-imports"],
+        ),
+        (
+            "Go with a testdata Go file is read only",
+            vec![
+                ("go.mod".to_string(), "module m\n"),
+                ("a.go".to_string(), "package a\n"),
+                ("testdata/x.go".to_string(), "package x\n"),
+            ],
+            vec!["Go"],
+            vec![],
+            vec!["go-imports"],
+        ),
+        (
+            "a .csproj with .cs files reads C#",
+            vec![
+                ("App/App.csproj".to_string(), "<Project/>\n"),
+                ("App/A.cs".to_string(), "class A {}\n"),
+            ],
+            vec!["C#"],
+            vec![],
+            vec!["dotnet-projects"],
+        ),
+    ] {
+        cases.push((name, tree, read, unread, extractors));
+    }
     for (name, tree, read, unread, extractors) in cases {
         let f = found(&tree);
+        assert!(!f.parts.is_empty(), "{name}: no part");
         assert_eq!(strings(&f.read), read, "{name}");
         assert_eq!(strings(&f.unread), unread, "{name}");
         assert_eq!(strings(&f.extractors), extractors, "{name}");

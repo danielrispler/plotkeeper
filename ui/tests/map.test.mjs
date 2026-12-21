@@ -526,16 +526,17 @@ test("a Map diff's line is found by its two ends either way round, and its parts
 });
 
 // The scan screen's words (#753, "The free scan"; ticket #760).
-test("the languages line names the languages a reader reads, then the ones none reads yet", () => {
-  /** @type {[string[], string[], string | null][]} (read, unread, line) */
+test("the languages line names only unread languages that have imports", () => {
+  /** @type {[string[], string | null][]} (unread, line) */
   const cases = [
-    [["TypeScript", "Go"], ["Ruby"], "TypeScript and Go: links computed. Ruby: no reader yet"],
-    [["Rust"], [], "Rust: links computed"],
-    [["Go", "Python", "TypeScript"], ["Kotlin", "Ruby"], "Go, Python and TypeScript: links computed. Kotlin and Ruby: no reader yet"],
-    [[], ["Ruby"], "Ruby: no reader yet, so no links are drawn"],
-    [[], [], null],
+    [["Kotlin"], "Kotlin: parts only, no links yet."],
+    [["Kotlin", "Ruby"], "Kotlin and Ruby: parts only, no links yet."],
+    [["HTML", "Shell"], null],
+    [["CSS", "SQL", "Protobuf"], null],
+    [["HTML", "Kotlin", "Shell"], "Kotlin: parts only, no links yet."],
+    [[], null],
   ];
-  for (const [read, unread, line] of cases) assert.equal(languagesLine(read, unread), line, JSON.stringify([read, unread]));
+  for (const [unread, line] of cases) assert.equal(languagesLine(unread), line, JSON.stringify(unread));
 });
 
 test("Build my map uses the last builds’ time with a one-minute default", () => {

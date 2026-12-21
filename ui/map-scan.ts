@@ -376,6 +376,15 @@ export function draftBlock(expectedMs: number | null | undefined, why: string | 
   return block;
 }
 
+// The languages line under Build my map: no element when every unread language has no imports (or none is unread).
+function languagesNote(scan: MapScan): HTMLElement[] {
+  const line = languagesLine(scan.unread_languages);
+  if (!line) return [];
+  const note = text("p", line, "map-scan-languages");
+  note.dataset.key = "scan languages";
+  return [note];
+}
+
 // The copy-prompt for another agent: the skeleton, where to write the map and the check to pass. The copy reads the prompt as drawn, so a
 // panel kept across an edit copies the edited skeleton.
 function promptBlock(skeleton: string, leads: boolean): HTMLElement {
@@ -504,11 +513,9 @@ function adjustBody(doc: Doc, scan: MapScan, acts: ScanActs): Node[] {
     nodes.push(note);
   }
   nodes.push(...[placedSection(doc, acts), goneSection(scan, acts)].filter((node) => node !== null));
-  const languages = languagesLine(scan.read_languages, scan.unread_languages);
   const foot = text("div", "", "map-scan-foot");
   foot.dataset.key = "scan foot";
   if (doc.parts.length) foot.append(text("p", "Tip: press a part on the map to merge or split it.", "map-scan-sub"));
-  if (languages) foot.append(text("p", languages, "map-scan-languages"));
   if (foot.childElementCount) nodes.push(foot);
   return nodes;
 }
@@ -560,6 +567,7 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
   links.dataset.key = "scan links";
   if (state.backup === "set-aside") links.append(restore);
   const draft = draftBlock(scan.expected_ms, scan.run_unavailable, acts, scan.estimate, restoring);
+  draft.append(...languagesNote(scan));
   if (scan.run_unavailable === null) {
     links.append(adjust, own);
     panel.append(draft, links);

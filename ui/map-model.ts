@@ -346,11 +346,13 @@ export const draftPrompt =
 // "A, B and C".
 const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
-/** The languages line: those a reader reads, whose links are drawn, then those none reads yet; null when the scan found no code it knows. */
-export function languagesLine(read: string[], unread: string[]): string | null {
-  if (!read.length && !unread.length) return null;
-  if (!read.length) return `${listed(unread)}: no reader yet, so no links are drawn`;
-  return [`${listed(read)}: links computed`, ...(unread.length ? [`${listed(unread)}: no reader yet`] : [])].join(". ");
+// Languages whose code has no imports to draw links from: they never trigger the languages line.
+const noImports = new Set(["HTML", "CSS", "SQL", "Shell", "Protobuf"]);
+
+/** The languages line beside Build my map: the unread languages that have imports, which get parts but no links; null when there are none. */
+export function languagesLine(unread: string[]): string | null {
+  const named = unread.filter((language) => !noImports.has(language));
+  return named.length ? `${listed(named)}: parts only, no links yet.` : null;
 }
 
 /** First map's median wall time, or a minute before this machine has a build. */
@@ -362,7 +364,7 @@ export function draftTime(expectedMs?: number | null): string {
 /** One row of the scan's loose list: a folder's own files, or a parent row (#790) over the rows below it, which holds no files to give. */
 // The files a reader could read: a folder holding none of them is suggested to leave out of the map.
 // The scan's list (`system-map/src/scan.rs`, `is_code`), hidden folders left out as it leaves them.
-const codeFile = /\.(ts|tsx|js|jsx|mjs|cjs|go|py|rs|dart|java|kt|php|cs|rb|swift|c|h|cpp|cc|hpp|cxx|c\+\+|hh|hxx|h\+\+|inl|ipp|tcc|sql|sh|proto|html|css|vue|svelte)$/;
+const codeFile = /\.(ts|tsx|js|jsx|mjs|cjs|go|py|rs|dart|java|kt|php|cs|rb|swift|c|h|cpp|cc|hpp|cxx|c\+\+|hh|hxx|h\+\+|inl|ipp|tcc|sql|sh|proto|html|css|vue|svelte|scala|ex|exs|erl|hrl|lua|zig|hs|ml|mli|clj|cljs|cljc|fs|fsi|fsx|groovy|pl|pm|r|R|jl|nim|cr|gleam|elm|m|mm|vb|ps1|psm1|sol|astro|mts|cts)$/;
 const isCode = (file: string) => codeFile.test(file) && !file.split("/").slice(0, -1).some((folder) => folder.startsWith("."));
 
 export type LooseArea = { folder: string; label: string; files: string[]; code: number; muted: string | null; leave: boolean };
