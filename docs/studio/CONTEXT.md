@@ -373,7 +373,7 @@ The whole of one pull request, open or merged, in the left panel beside the map:
 _Avoid_: Overview (a brief's own first steps), review mode
 
 **Chapter**:
-One behaviour of a chaptered **PR brief**, the kind Daniel would name ("Fog", "Broken laws"), told in three or four steps. It lights every part its behaviour crosses; finishing it clears their fog.
+One behaviour of a chaptered **PR brief**, the kind Daniel would name ("Fog", "Broken laws"), told in three or four steps. It lights every part its behaviour crosses. The landed commit’s fog leaves a part once every chapter lighting it is read.
 _Avoid_: Section, step (a step is one line of a chapter)
 
 **Read point**:
@@ -393,7 +393,7 @@ A pull request that is open and not a draft. The shell learns it from `gh pr vie
 _Avoid_: Open PR (a draft is open too), review requested
 
 **Ratify**:
-To accept or overturn a change the agent made to the system map or a law, or a decision it declared, offered in the **PR brief**. A map change nobody has decided on is **not yet ratified**; it is in effect all the same, since ratifying never blocks. Overturning copies a prompt that quotes the item to the clipboard, for Daniel to paste into his agent.
+To accept or overturn a change the agent made to the system map or a law, or a decision it declared, offered in the **PR brief**. A **Past PR story** offers it only when some part still has unread changes from that commit at opening. A map change nobody has decided on is **not yet ratified**; it is in effect all the same, since ratifying never blocks. Overturning copies a prompt that quotes the item to the clipboard, for Daniel to paste into his agent.
 _Avoid_: Approve (that is the PR review), sign off
 
 **Map diff**:
@@ -413,7 +413,7 @@ The current map’s flows through a part, hop by hop, offered beside **Caught up
 _Avoid_: Recap, summary, catch-up (a **Part catch-up** tells what changed)
 
 **Staleness band**:
-A muted mark along the foot of a Core part Daniel has learned. The mark gets firmer after 3, 6 and 12 weeks since his last completed brief chapter, **Part catch-up** or **Refresher** on the part. Previously stored `know` activity also counts. Parts Daniel has never learned have no band. **Mark as caught up** clears **Fog** and leaves the learning clock alone.
+A muted mark along the foot of a Core part Daniel has learned. The mark gets firmer after 3, 6 and 12 weeks since his last completed brief chapter, **Part catch-up** or **Refresher** on the part. After merge, a chapter counts only on lit parts still holding unread changes from that landing. Previously stored `know` activity also counts. Parts Daniel has never learned have no band. **Mark as caught up** clears **Fog** and leaves the learning clock alone.
 _Avoid_: Stale fog, age (**Fog** is what changed unseen; a band is what went unvisited)
 
 **Gist**:
