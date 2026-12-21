@@ -579,6 +579,19 @@ const LAW_FIELDS: &[&str] = &["id", "on", "backing", "text"];
 const FLOW_FIELDS: &[&str] = &["id", "name", "hops"];
 const HOP_FIELDS: &[&str] = &["link", "text"];
 
+impl Map {
+    /// Whether a named extractor covers this file's language, including .NET coverage through project references.
+    /// This checks file types without reading the repository or applying extractors' test-file exclusions.
+    pub fn extractor_reads_source(&self, file: &str) -> bool {
+        let names = self.extractors.as_deref().unwrap_or_default();
+        let named = |name: &str| names.iter().any(|n| n == name);
+        extract::registry::EXTRACTORS
+            .iter()
+            .any(|e| named(e.name()) && e.reads(file))
+            || extract::dotnet_reads_source(file, named)
+    }
+}
+
 /// Parses the text of a historical `system-map.json` read from git: a version 1 map is converted
 /// first, and fields this reader does not know are ignored, so a later schema addition never
 /// breaks a walk through old commits. Fails only when the text is not JSON or lacks a field the

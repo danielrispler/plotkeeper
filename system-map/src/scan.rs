@@ -20,7 +20,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::{
-    extract::{Repo, registry::EXTRACTORS},
+    extract::{Repo, dotnet_reads_source, registry::EXTRACTORS},
     pattern::covers,
 };
 
@@ -561,7 +561,6 @@ fn readers(
         .map(|e| e.name())
         .collect();
     // A language is read when an extractor reads any of its files, or `dotnet-projects` reads a project file; else unread.
-    let dotnet = extractors.contains(&"dotnet-projects");
     let (mut read, mut seen) = (BTreeSet::new(), BTreeSet::new());
     for file in code.iter().filter(|f| !is_test(f) && !ignored(f)) {
         if let Some(language) = language(file) {
@@ -569,7 +568,7 @@ fn readers(
                 seen.insert(language);
             }
             if EXTRACTORS.iter().any(|e| e.reads(file))
-                || (dotnet && matches!(language, "C#" | "F#" | "Visual Basic"))
+                || dotnet_reads_source(file, |name| extractors.contains(&name))
             {
                 read.insert(language);
             }
