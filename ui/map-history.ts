@@ -1,5 +1,5 @@
 // The part history strip and time travel of the Map view (spec danielrispler/plotkeeper#306, ticket #313). A part's sheet lists the
-// first-parent commits on the default branch that touched it, from the map's birth; a click on one shows the map as of that commit,
+// first page of commits that touched it, oldest first. A click shows the commit's map or today's,
 // read-only: no fog, no broken-law mark, no live agents, and a quiet banner "Viewing <commit> · Back to now". A commit's "Files" opens
 // its changed files and diffs in the drawer. Esc returns to now (the `scrubbed` layer), after a drawer and before the sheet.
 //
@@ -12,7 +12,7 @@ import { currentMap, currentScrub, onDraw, onUnread, registerLayer, setScrub, tr
 import { closeDrawer, openDrawer } from "./map-drawer.js";
 import { hideAgents } from "./map-agents.js";
 import { type Scrub, briefOffer, commitDrawer, own, scrubBanner, scrubTickets, stripOf } from "./map-model.js";
-import type { HistoryEntry } from "./types.js";
+import type { HistoryEntry, HistoryPage } from "./types.js";
 
 const tickets = scrubTickets();
 
@@ -39,11 +39,11 @@ export async function scrubTo(commit: string | null) {
 }
 
 // The history of a part, as last read, so a redraw of the sheet asks nothing again; it is read again when the branch moves or the part's fog changes.
-const known = new Map<string, HistoryEntry[]>();
+const known = new Map<string, { version: string; entries: HistoryEntry[] }>();
 
 function rows(view: MapView, list: HTMLElement, entries: HistoryEntry[]) {
   if (!entries.length && view.state.personal && !view.scrub) {
-    const line = text("li", "History starts once the map is tracked with Git", "empty");
+    const line = text("li", "No commits for this part on this page", "empty");
     if (view.state.ignored_by) line.append(text("p", `Ignored by ${view.state.ignored_by}`));
     else {
       const track = pressable(text("button", "Track with Git", "btn link small"), null, () => void trackMap(view.project));
@@ -51,9 +51,9 @@ function rows(view: MapView, list: HTMLElement, entries: HistoryEntry[]) {
     }
     return list.replaceChildren(line);
   }
-  if (!entries.length) return list.replaceChildren(statusLine("empty", "No commits since the map began", null, "li"));
+  if (!entries.length) return list.replaceChildren(statusLine("empty", "No commits for this part on this page", null, "li"));
   list.replaceChildren(
-    ...stripOf(entries, view.scrub?.commit ?? null).map((row) => {
+    ...stripOf(entries, view.scrub?.commit ?? null).reverse().map((row) => {
       const item = text("li", "", `hist-row${row.fogged ? " fogged" : ""}${row.current ? " current" : ""}`);
       item.dataset.commit = row.commit;
       const scrub = pressable(text("button", row.label, "btn quiet hist-commit"), null);
@@ -86,19 +86,23 @@ function rows(view: MapView, list: HTMLElement, entries: HistoryEntry[]) {
 
 /** Fills `slot` (the body of the sheet's History fold, whose summary is its heading, #637) with the strip of `part`. */
 export function drawStrip(view: MapView, part: string, slot: HTMLElement) {
-  const key = `${view.project}|${part}|${view.state.commit}|${own(view.state.fog, part) ?? ""}`;
+  const key = JSON.stringify([view.project, part]);
+  const version = (history: HistoryPage["history"]) => JSON.stringify([
+    history?.head, history?.map_hash, own(view.state.fog, part), own(view.state.unread, part)?.commits.map((c) => c.commit),
+  ]);
   const list = text("ul", "", "hist");
   slot.replaceChildren(list);
   const found = known.get(key);
-  if (found) {
-    rows(view, list, found);
+  if (found?.version === version(view.state.history)) {
+    rows(view, list, found.entries);
     list.scrollTop = list.scrollHeight;
     return;
   }
   list.append(statusLine("loading", "Reading the history…", null, "li"));
   invoke("map_history", { project: view.project, part })
-    .then((entries) => {
-      known.set(key, entries);
+    .then((page) => {
+      const entries = page.entries;
+      known.set(key, { version: version(page.history), entries });
       if (!list.isConnected) return;
       rows(view, list, entries);
       list.scrollTop = list.scrollHeight;

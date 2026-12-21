@@ -549,7 +549,10 @@ export type MapWeek = {
   start: { part: string; lines: number; dependents: number } | null;
 };
 
+type HistoryVersion = { head: string; map_hash: string };
+
 export type MapState = {
+  history: HistoryVersion | null;
   project: string;
   // "not-git": the project's folder is in no git repository, so there is no map to read or draft.
   status: "loaded" | "none" | "unreadable" | "not-git";
@@ -881,14 +884,21 @@ export type Ci = {
 export type Proof = { file: string; line: number; test: string | null; first: number; snippet: string };
 
 /**
- * One commit of a part's history strip, oldest first; `fogged` is a commit Daniel has not caught up on.
+ * One commit of a part's history strip, newest first; `fogged` is a commit Daniel has not caught up on.
  * `brief`: the PR whose stored brief this commit offers (`pr_briefs.rs`), when it has one.
  */
-export type HistoryEntry = { commit: string; short: string; label: string; fogged: boolean; brief: number | null };
+export type HistoryEntry = { placement: "own" | "today"; commit: string; short: string; label: string; fogged: boolean; brief: number | null };
+export type HistoryPage = {
+  history: HistoryVersion | null;
+  entries: HistoryEntry[];
+  cursor: number | null;
+  stop: "rows" | "limit" | "start";
+  reached: number | null; // Oldest inspected commit's time in Unix seconds.
+};
 /** The ready PRs of a session's project that a brief waits for (`briefs_waiting`). */
 export type WaitingBriefs = { project: string; numbers: number[] };
 /** The map as of a commit (a scrub), and a commit's files with their diffs (the drill-down). */
-export type HistoricalMap = { commit: string; short: string; label: string; source: string };
+export type HistoricalMap = { placement: "own" | "today"; parts: string[]; removed: number; unowned: number; commit: string; short: string; label: string; source: string };
 export type CommitFiles = { commit: string; short: string; label: string; url: string | null; files: { path: string; diff: string }[] };
 /**
  * What `pr_diff` is asked (`map.rs`): `parts`, only the files these parts own; `paths`, only these files; every file the PR changed when both are absent; `base`, a since story's head, which the diff runs from (#497).
@@ -1208,7 +1218,7 @@ export interface Commands {
   map_keep_text: { args: InPart; reply: void };
   map_know: { args: InPart; reply: UserMap };
   map_refresher: { args: InPart; reply: UserMap };
-  map_history: { args: InPart; reply: HistoryEntry[] };
+  map_history: { args: InPart & { cursor?: number | null }; reply: HistoryPage };
   map_at: { args: Project & { commit: string }; reply: HistoricalMap };
   map_commit: { args: Project & { commit: string }; reply: CommitFiles };
   map_marks: { args: { projects: string[] }; reply: ProjectMark[] };

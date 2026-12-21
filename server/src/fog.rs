@@ -201,7 +201,7 @@ fn files_word(count: usize) -> String {
 
 /// Every unread commit by the part it is on: each part's per-part entries, then the file entries whose paths `source`, the map on
 /// screen, places on it.
-fn placed(user: &UserState, source: &str) -> BTreeMap<String, Vec<UnreadCommit>> {
+pub(crate) fn placed(user: &UserState, source: &str) -> BTreeMap<String, Vec<UnreadCommit>> {
     let mut placed: BTreeMap<String, Vec<UnreadCommit>> = user
         .fog
         .parts

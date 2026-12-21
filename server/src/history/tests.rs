@@ -27,7 +27,15 @@ impl Rig {
         run(self.dir.path(), &["rev-parse", "HEAD"])
     }
     fn history(&self, part: &str) -> Vec<Entry> {
-        part_history(Path::new(&self.main), part, &HashSet::new(), |_| false)
+        part_history(
+            Path::new(&self.main),
+            part,
+            None,
+            &Default::default(),
+            |_| false,
+        )
+        .unwrap()
+        .entries
     }
     fn labels(&self, part: &str) -> Vec<String> {
         self.history(part).into_iter().map(|e| e.label).collect()
@@ -45,7 +53,9 @@ fn the_strip_offers_a_stored_brief_only_for_the_newest_landing_across_all_parts(
     );
     rig.commit("#7 plain subject", &[("a/file", "also a")]);
     let offers = |part: &str| {
-        part_history(rig.dir.path(), part, &HashSet::new(), |n| n == 7)
+        part_history(rig.dir.path(), part, None, &Default::default(), |n| n == 7)
+            .unwrap()
+            .entries
             .into_iter()
             .filter_map(|row| row.brief)
             .collect::<Vec<_>>()
@@ -81,20 +91,29 @@ fn a_github_remote_gives_the_commit_url_in_either_spelling() {
 }
 
 #[test]
-fn history_lists_only_commits_from_the_maps_birth_that_touched_the_part() {
+fn history_lists_touches_before_and_after_tracking_newest_first() {
     let rig = Rig::new();
     rig.commit("Before the map", &[("a/old", "1")]);
+    crate::personal_map::exclude(rig.dir.path()).unwrap();
+    std::fs::write(rig.dir.path().join("system-map.json"), MAP).unwrap();
+    assert_eq!(rig.labels("a"), ["Before the map"]);
+    crate::personal_map::track(rig.dir.path()).unwrap();
     rig.commit("The map is born (#1)", &[("system-map.json", MAP)]);
     rig.commit("Touch b", &[("b/x", "1")]);
     rig.commit("Touch a (#2)", &[("a/x", "1")]);
     rig.commit("Touch a again", &[("a/x", "2"), ("b/y", "1")]);
     assert_eq!(
         rig.labels("a"),
-        ["#1 The map is born", "#2 Touch a", "Touch a again"]
+        [
+            "Touch a again",
+            "#2 Touch a",
+            "#1 The map is born",
+            "Before the map"
+        ]
     );
     assert_eq!(
         rig.labels("b"),
-        ["#1 The map is born", "Touch b", "Touch a again"]
+        ["Touch a again", "Touch b", "#1 The map is born"]
     );
     assert!(rig.labels("nobody").is_empty());
 }
@@ -111,14 +130,14 @@ fn history_follows_first_parents_only() {
         rig.dir.path(),
         &["merge", "-q", "--no-ff", "-m", "Merge side (#5)", "side"],
     );
-    assert_eq!(rig.labels("a"), ["The map", "#5 Merge side"]);
+    assert_eq!(rig.labels("a"), ["#5 Merge side", "The map"]);
     let sha = rig.commit(
         "Merge pull request #6 from a/b\n\nAdd a file\nMore",
         &[("a/x", "1")],
     );
     assert_eq!(
         rig.labels("a"),
-        ["The map", "#5 Merge side", "#6 Add a file"]
+        ["#6 Add a file", "#5 Merge side", "The map"]
     );
     assert_eq!(at(rig.dir.path(), &sha).unwrap().label, "#6 Add a file");
 }
@@ -130,28 +149,46 @@ fn a_part_that_moved_paths_is_touched_by_the_union_of_the_maps() {
     let moved = MAP
         .replace(r#""paths":["a/"]"#, r#""paths":[]"#)
         .replace(r#""paths":["b/"]"#, r#""paths":["b/","a/"]"#);
-    rig.commit("Hand a/ to b", &[("system-map.json", &moved), ("a/x", "1")]);
-    assert_eq!(rig.labels("a"), ["The map", "Hand a/ to b"]);
-    assert_eq!(rig.labels("b"), ["The map", "Hand a/ to b"]);
+    let moved = rig.commit("Hand a/ to b", &[("system-map.json", &moved), ("a/x", "1")]);
+    let effect = serde_json::to_value(at(rig.dir.path(), &moved).unwrap()).unwrap();
+    assert_eq!(effect["parts"], serde_json::json!(["a", "b"]));
+    assert_eq!(effect["placement"], "own");
+    assert_eq!(
+        serde_json::to_value(&rig.history("a")[0]).unwrap()["placement"],
+        "own"
+    );
+    assert_eq!(rig.labels("a"), ["Hand a/ to b", "The map"]);
+    assert_eq!(rig.labels("b"), ["Hand a/ to b", "The map"]);
 }
 
 #[test]
 fn caught_up_commits_are_told_from_fogged_ones() {
-    let rig = Rig::new();
-    rig.commit("The map", &[("system-map.json", MAP)]);
-    let newer = rig.commit("Touch a", &[("a/x", "1")]);
-    let found = part_history(
-        Path::new(&rig.main),
-        "a",
-        &HashSet::from([newer.clone()]),
-        |_| false,
-    );
-    assert_eq!(
-        found.iter().map(|e| e.fogged).collect::<Vec<_>>(),
-        [false, true]
-    );
-    assert_eq!(found[1].commit, newer);
-    assert_eq!(found[1].short, newer[..7]);
+    for tracked in [true, false] {
+        let rig = Rig::new();
+        let repo = rig.dir.path();
+        if tracked {
+            rig.commit("The map", &[("system-map.json", MAP)]);
+        } else {
+            crate::personal_map::exclude(repo).unwrap();
+            std::fs::write(repo.join("system-map.json"), MAP).unwrap();
+            rig.commit("Before", &[("a/x", "0")]);
+        }
+        let data = tempfile::tempdir().unwrap();
+        let file = data.path().join("map-state.json");
+        crate::fog::refresh(rig.dir.path(), &file, &rig.main, true).unwrap();
+        let newer = rig.commit("Touch a", &[("a/x", "1")]);
+        crate::fog::refresh(rig.dir.path(), &file, &rig.main, false).unwrap();
+        let user = crate::map::read_user(&file, &rig.main);
+        let found = part_history(Path::new(&rig.main), "a", None, &user, |_| false)
+            .unwrap()
+            .entries;
+        assert_eq!(
+            found.iter().map(|e| e.fogged).collect::<Vec<_>>(),
+            [true, false]
+        );
+        assert_eq!(found[0].commit, newer);
+        assert_eq!(found[0].short, newer[..7]);
+    }
 }
 
 #[test]
@@ -182,7 +219,12 @@ fn a_historical_map_with_fields_this_build_does_not_know_loads_and_a_deleted_par
     {"id":"b","name":"B","caption":"c","description":"d","tier":"core","paths":["b/"]}"#,
         "",
     );
-    rig.commit("Drop b", &[("system-map.json", &without)]);
+    let dropped = rig.commit("Drop b", &[("system-map.json", &without)]);
+    let effect = serde_json::to_value(at(rig.dir.path(), &dropped).unwrap()).unwrap();
+    assert_eq!(effect["removed"], 1);
+    assert_eq!(effect["parts"], serde_json::json!([]));
+    assert_eq!(effect["unowned"], 0);
+    assert_eq!(rig.labels("b"), ["Drop b", "The map"]);
     let then = at(Path::new(&rig.main), &born).unwrap();
     assert!(
         then.source.contains(r#""id":"b""#),
@@ -355,4 +397,148 @@ fn a_prs_files_are_what_its_head_changed_since_it_left_the_default_branch() {
     assert_eq!(paths, ["a/x", "b/new"]);
     assert!(found.files[0].diff.contains("-one") && found.files[0].diff.contains("+two"));
     assert!(pr_files(Path::new(&rig.main), "deadbeef", None, "x", |all| all).is_err());
+}
+
+#[test]
+fn history_tracks_personal_paths_and_local_commits_while_origin_stands_still() {
+    let rig = Rig::new();
+    let repo = rig.dir.path();
+    let tip = rig.commit("First", &[("a/x", "a")]);
+    run(repo, &["update-ref", "refs/remotes/origin/main", &tip]);
+    run(
+        repo,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
+    crate::personal_map::exclude(repo).unwrap();
+    let write = |text: &str| std::fs::write(repo.join("system-map.json"), text).unwrap();
+    let state = || serde_json::to_value(crate::map::read_shown(repo)).unwrap();
+    write(MAP);
+    let first = state();
+    assert_eq!(first["personal"], true);
+    assert_eq!(first["history"]["head"], tip);
+    assert_eq!(rig.labels("a"), ["First"]);
+    write(&MAP.replace("a/", "c/"));
+    let edited = state();
+    assert_ne!(first["history"]["map_hash"], edited["history"]["map_hash"]);
+    assert_eq!(edited["history"]["head"], tip);
+    assert!(rig.labels("a").is_empty());
+    let local = rig.commit("Local", &[("c/y", "y")]);
+    let moved = state();
+    assert_eq!(moved["commit"], tip);
+    assert_eq!(moved["history"]["head"], local);
+    assert_eq!(moved["history"]["map_hash"], edited["history"]["map_hash"]);
+    assert_eq!(rig.labels("a"), ["Local"]);
+    run(repo, &["commit", "--amend", "-qm", "Replacement"]);
+    assert_eq!(rig.labels("a"), ["Replacement"]);
+}
+
+#[test]
+fn a_commit_without_a_readable_map_shows_its_effect_on_todays_map() {
+    let rig = Rig::new();
+    let repo = rig.dir.path();
+    rig.commit("File", &[("a/deleted", "gone")]);
+    run(repo, &["rm", "a/deleted"]);
+    let before = rig.commit("Delete", &[("loose", "1"), ("skip", "1")]);
+    let broken = rig.commit(
+        "Broken",
+        &[
+            ("system-map.json", "{"),
+            ("b/x", "1"),
+            ("loose", "2"),
+            ("skip", "2"),
+        ],
+    );
+    rig.commit(
+        "Today",
+        &[(
+            "system-map.json",
+            &MAP.replace(r#""ignored":[]"#, r#""ignored":["skip"]"#),
+        )],
+    );
+    for (commit, part) in [(before, "a"), (broken, "b")] {
+        let found = at(repo, &commit);
+        assert!(found.is_ok(), "{found:?}");
+        let effect = serde_json::to_value(found.unwrap()).unwrap();
+        assert_eq!(effect["source"], crate::map::read_map(repo).source.unwrap());
+        assert_eq!(effect["placement"], "today");
+        assert_eq!(effect["parts"], serde_json::json!([part]));
+        assert_eq!(effect["removed"], 0);
+        assert_eq!(effect["unowned"], 1);
+        let row = rig
+            .history(part)
+            .into_iter()
+            .find(|row| row.commit == commit)
+            .unwrap();
+        assert_eq!(serde_json::to_value(row).unwrap()["placement"], "today");
+    }
+}
+
+#[test]
+fn pages_stop_at_twenty_rows_or_two_thousand_commits_and_reach_the_root() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let rig = Rig::new();
+    let repo = rig.dir.path();
+    rig.commit("The map", &[("system-map.json", MAP)]);
+    rig.commit("Older (#7)", &[("a/old", "old")]);
+    let mut import = Command::new("git")
+        .current_dir(repo)
+        .args(["fast-import", "--quiet"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = import.stdin.take().unwrap();
+    for i in 0..2020 {
+        let title = if i == 0 {
+            "Newer (#7)".to_string()
+        } else {
+            format!("Next {i}")
+        };
+        writeln!(
+            input,
+            "commit refs/heads/later\ncommitter S <s@example.com> {} +0000\ndata {}\n{title}",
+            1800000000 + i,
+            title.len()
+        )
+        .unwrap();
+        if i == 0 {
+            writeln!(
+                input,
+                "from refs/heads/main\nM 100644 inline b/file\ndata 1\nb"
+            )
+            .unwrap();
+        } else if i >= 2000 {
+            writeln!(input, "M 100644 inline a/{i}\ndata 1\na").unwrap();
+        }
+    }
+    drop(input);
+    assert!(import.wait().unwrap().success());
+    run(repo, &["merge", "--ff-only", "later"]);
+    let read = |cursor| part_history(repo, "a", cursor, &Default::default(), |n| n == 7).unwrap();
+    let first = read(None);
+    assert_eq!(first.stop, Stop::Rows);
+    assert_eq!(first.entries.len(), 20);
+    assert_eq!(first.entries[0].label, "Next 2019");
+    assert_eq!(first.entries[19].label, "Next 2000");
+    assert_eq!(first.reached, Some(1800002000));
+    assert_eq!(first.history, crate::map::read_shown(repo).history);
+    assert!(first.cursor.is_some());
+    let sparse = read(first.cursor);
+    assert_eq!(sparse.stop, Stop::Limit);
+    assert!(sparse.entries.is_empty());
+    assert_eq!(sparse.reached, Some(1800000000));
+    assert!(sparse.cursor.is_some());
+    let last = read(sparse.cursor);
+    assert_eq!(last.stop, Stop::Start);
+    assert_eq!(last.cursor, None);
+    assert_eq!(last.entries.len(), 2);
+    assert_eq!(last.entries[0].label, "#7 Older");
+    assert_eq!(last.entries[0].brief, None);
+    assert_eq!(last.entries[1].label, "The map");
+    let root = run(repo, &["log", "--max-parents=0", "--format=%ct"]);
+    assert_eq!(last.reached, Some(root.parse().unwrap()));
 }

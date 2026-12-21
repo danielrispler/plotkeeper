@@ -312,6 +312,7 @@ fn empty(status: Status) -> MapState {
         backup: None,
         pending: None,
         problems: Vec::new(),
+        history: None,
         reference: None,
         commit: None,
         note: None,
@@ -555,6 +556,10 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
             "MapState",
             json(MapState {
                 source: Some("{ \"parts\": [] }".into()),
+                history: Some(studio_server::history::Version {
+                    head: COMMIT.into(),
+                    map_hash: "abc".into(),
+                }),
                 reference: Some("main".into()),
                 commit: Some(COMMIT.into()),
                 note: Some("origin/HEAD is not set, so this is the local main".into()),
@@ -890,7 +895,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
     use studio_server::{
         back_a_law::{NewLaw, Opened as LawOpened, Started},
         ci_laws::Proof as TaggedTest,
-        history::{At, Commit, Entry as HistoryEntry, File},
+        history::{At, Commit, Entry as HistoryEntry, File, Page, Placement, Stop, Version},
         map::{PlanFile, PlanFiles, PlanPlace},
         map_diff::Tag as MapTag,
         map_review::{Judged, ReviewState, ReviewView, StillTrueFlag},
@@ -913,6 +918,11 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         short: "0123456".into(),
         label: "#334 PR briefs".into(),
         fogged,
+        placement: if fogged {
+            Placement::Today
+        } else {
+            Placement::Own
+        },
         brief,
     };
     let commit = |url: Option<&str>| Commit {
@@ -1062,9 +1072,27 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
     let mut samples: Vec<Sample> = vec![
         ("HistoryEntry", json(entry(true, Some(334)))),
         ("HistoryEntry", json(entry(false, None))),
+        ("HistoryPage", json(Page::default())),
+        (
+            "HistoryPage",
+            json(Page {
+                history: Some(Version {
+                    head: COMMIT.into(),
+                    map_hash: "abc".into(),
+                }),
+                entries: vec![entry(true, None)],
+                cursor: Some(2000),
+                stop: Stop::Limit,
+                reached: Some(1800000000),
+            }),
+        ),
         (
             "HistoricalMap",
             json(At {
+                placement: Placement::Own,
+                parts: vec!["a".into()],
+                removed: 1,
+                unowned: 2,
                 commit: COMMIT.into(),
                 short: "0123456".into(),
                 label: "#334 PR briefs".into(),
@@ -1631,6 +1659,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         &[
             "About",
             "HistoryEntry",
+            "HistoryPage",
             "HistoricalMap",
             "CommitFiles",
             "PrDiffArgs",
