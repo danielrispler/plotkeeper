@@ -202,10 +202,7 @@ fn segment_matches(pattern: &str, segment: &str) -> bool {
 
 /// The workspace member patterns the root manifests tracked in `files` list, each with the manifest a member must hold, and
 /// the patterns they exclude.
-fn workspace_patterns(
-    root: &Path,
-    files: &[String],
-) -> (Vec<(String, &'static str)>, Vec<String>) {
+fn workspace_patterns(root: &Path, files: &[String]) -> (Vec<(String, &'static str)>, Vec<String>) {
     let (mut include, mut exclude) = (Vec::new(), Vec::new());
     let mut add = |pattern: &str, manifest: &'static str| {
         let pattern = pattern
