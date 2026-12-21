@@ -271,8 +271,17 @@ fn files_between(
         .iter()
         .take(FILES)
         .map(|path| {
-            let diff =
-                git(repo, &["diff", "--no-renames", from, to, "--", path]).unwrap_or_default();
+            // `app/[id].ts` names one file, and is no pattern.
+            let args = [
+                "--literal-pathspecs",
+                "diff",
+                "--no-renames",
+                from,
+                to,
+                "--",
+                path,
+            ];
+            let diff = git(repo, &args).unwrap_or_default();
             let lines: Vec<&str> = diff.lines().collect();
             let diff = if lines.len() > DIFF_LINES {
                 format!(

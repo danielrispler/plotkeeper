@@ -2069,6 +2069,36 @@ fn ready_saves_a_personal_map_with_import_links_and_no_setup_or_law_draft() {
 }
 
 #[test]
+fn root_files_of_the_scan_keep_their_patterns_in_the_saved_map_and_own_a_later_root_file() {
+    let bench = bench();
+    write(&bench.work, "main.go", "package main\n");
+    git(&bench.work, &["add", "-A"]);
+    git(&bench.work, &["commit", "-qm", "root code"]);
+    bench.answer("writer-root-files", &wrote(&["root-files", "a", "b", "c"]));
+    let supported = ["root-files", "a", "b", "c"].map(|part| (part, "supported"));
+    bench.answer("reviewer-root-files", &judged(&supported));
+    // The build of the scan as the page has it, saved at Ready and read back from the checkout's file.
+    bench.drafts.start(&bench.project(), None, None).unwrap();
+    bench.until(|view| view.ready);
+    let paths_and_problems = || {
+        let state = studio_server::map::read_shown(Path::new(&bench.main()));
+        let map: serde_json::Value = serde_json::from_str(&state.source.unwrap()).unwrap();
+        let mut parts = map["parts"].as_array().unwrap().iter();
+        let root = parts.find(|part| part["id"] == "root-files").unwrap();
+        (root["paths"].clone(), state.problems)
+    };
+    assert_eq!(paths_and_problems(), (serde_json::json!(["*.go"]), vec![]));
+    // A later root file of a language it holds is its own; one of another language has no home.
+    write(&bench.work, "later.go", "package main\n");
+    write(&bench.work, "other.rs", "fn main() {}\n");
+    git(&bench.work, &["add", "later.go", "other.rs"]);
+    let (paths, problems) = paths_and_problems();
+    assert_eq!(paths, serde_json::json!(["*.go"]));
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].starts_with("other.rs: "), "{problems:?}");
+}
+
+#[test]
 fn loose_files_show_as_problems_after_ready() {
     let (bench, _origin) = bench_with_origin();
     // Files no part owns, as the scan calls loose; `vendor/` is ignored already. `tools/run.ts` is untracked: the free check, and so

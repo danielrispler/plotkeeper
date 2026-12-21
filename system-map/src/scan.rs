@@ -1,13 +1,17 @@
 //! The free scan: a repository's first map proposed from its folders and build manifests, with no model (spec #753,
 //! "The free scan"). It lists the tracked files and reads only manifests and Go files, never an import.
 //!
-//! The rule is the lean rule of 2026-11-24 with four additions: step into the folder that holds most of the code (80% of
-//! its parent's code files); take the members of a tracked workspace manifest, and each folder holding a Go `package
-//! main`, as parts; report the loose files (code or not) and tests no part owns; list the folders that look like reference
-//! copies.
+//! The rule is the part budget (`budget.rs`, #1403): declared boundaries (the members of a tracked workspace manifest and each
+//! folder holding a Go `package main`), the code of each top-level folder and the root's code are cut into parts by size; the scan
+//! reports the loose files (code or not) and tests no part owns, and lists the folders that look like reference copies.
+
+mod budget;
+
+pub use budget::recounted;
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet, HashSet},
     fs,
     path::Path,
 };
@@ -15,10 +19,10 @@ use std::{
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::extract::{Repo, registry::EXTRACTORS};
-
-/// The most parts a scan proposes.
-const MAX_PARTS: usize = 15;
+use crate::{
+    extract::{Repo, registry::EXTRACTORS},
+    pattern::covers,
+};
 
 /// What the scan proposes.
 #[derive(Debug, Serialize)]
@@ -34,11 +38,24 @@ pub struct Scan {
     pub loose_tests: Vec<String>,
     /// Languages of the code (tests apart) that an extractor reads, so the scan's links cover them.
     pub read_languages: Vec<String>,
-    /// Languages of the code that no extractor reads.
+    /// Languages of the parts' code that no extractor reads.
     pub unread_languages: Vec<String>,
     /// Where each loose folder goes, and why (spec #1092, "Placement"): one per top-level folder of loose files and tests, the
     /// root's own files as `""`, then one per copy the scan asks about.
     pub placements: Vec<FolderPlacement>,
+    /// What the scan saw and did not recognise when it proposes no part, the most files first (#1403, "No part"); else empty.
+    pub unrecognised: Vec<Unrecognised>,
+}
+
+/// A folder of files the scan does not recognise as code.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Unrecognised {
+    /// The top-level folder with its trailing slash, `""` for the root's own files: a [`FolderPlacement`]'s.
+    pub folder: String,
+    /// The extension most of them have, with no dot.
+    pub extension: String,
+    /// How many files have it.
+    pub count: usize,
 }
 
 /// Where the placement rule puts a folder of loose files (`placements` in [`Scan`]).
@@ -90,6 +107,8 @@ pub fn scan(root: &Path) -> Result<Scan, String> {
 const LANGUAGES: &[(&str, &str)] = &[
     ("ts", "TypeScript"),
     ("tsx", "TypeScript"),
+    ("mts", "TypeScript"),
+    ("cts", "TypeScript"),
     ("js", "JavaScript"),
     ("jsx", "JavaScript"),
     ("mjs", "JavaScript"),
@@ -124,11 +143,63 @@ const LANGUAGES: &[(&str, &str)] = &[
     ("css", "CSS"),
     ("vue", "Vue"),
     ("svelte", "Svelte"),
+    ("scala", "Scala"),
+    ("ex", "Elixir"),
+    ("exs", "Elixir"),
+    ("erl", "Erlang"),
+    ("hrl", "Erlang"),
+    ("lua", "Lua"),
+    ("zig", "Zig"),
+    ("hs", "Haskell"),
+    ("ml", "OCaml"),
+    ("mli", "OCaml"),
+    ("clj", "Clojure"),
+    ("cljs", "Clojure"),
+    ("cljc", "Clojure"),
+    ("fs", "F#"),
+    ("fsi", "F#"),
+    ("fsx", "F#"),
+    ("groovy", "Groovy"),
+    ("pl", "Perl"),
+    ("pm", "Perl"),
+    ("r", "R"),
+    ("R", "R"),
+    ("jl", "Julia"),
+    ("nim", "Nim"),
+    ("cr", "Crystal"),
+    ("gleam", "Gleam"),
+    ("elm", "Elm"),
+    ("m", "Objective-C"),
+    ("mm", "Objective-C"),
+    ("vb", "Visual Basic"),
+    ("ps1", "PowerShell"),
+    ("psm1", "PowerShell"),
+    ("sol", "Solidity"),
+    ("astro", "Astro"),
 ];
 
 fn language(file: &str) -> Option<&'static str> {
     let ext = file.rsplit_once('.')?.1;
     LANGUAGES.iter().find(|(e, _)| *e == ext).map(|(_, l)| *l)
+}
+
+/// Extensions, lowercased, of text, data, images and lockfiles: a folder of these alone is not code in an unknown language.
+const NOT_CODE: &[&str] = &[
+    "md", "mdx", "markdown", "rst", "adoc", "txt", "text", "json", "jsonc", "json5", "jsonl",
+    "yaml", "yml", "toml", "png", "jpg", "jpeg", "gif", "webp", "avif", "svg", "ico", "bmp",
+    "lock", "lockb", "sum",
+];
+
+/// The extension of a file that may be code in a language the scan does not know: none for a hidden file, a file with no
+/// extension, code the scan knows, and [`NOT_CODE`].
+fn unknown_extension(file: &str) -> Option<&str> {
+    if is_hidden(file) || language(file).is_some() {
+        return None;
+    }
+    let name = file.rsplit('/').next()?;
+    let (_, extension) = name.rsplit_once('.')?;
+    (!extension.is_empty() && !NOT_CODE.contains(&extension.to_lowercase().as_str()))
+        .then_some(extension)
 }
 
 fn is_hidden(file: &str) -> bool {
@@ -200,17 +271,18 @@ fn segment_matches(pattern: &str, segment: &str) -> bool {
     }
 }
 
-/// The workspace member patterns the root manifests tracked in `files` list, and the patterns they exclude.
-fn workspace_patterns(root: &Path, files: &[String]) -> (Vec<String>, Vec<String>) {
+/// The workspace member patterns the root manifests tracked in `files` list, each with the manifest a member must hold, and
+/// the patterns they exclude.
+fn workspace_patterns(root: &Path, files: &[String]) -> (Vec<(String, &'static str)>, Vec<String>) {
     let (mut include, mut exclude) = (Vec::new(), Vec::new());
-    let mut add = |pattern: &str| {
+    let mut add = |pattern: &str, manifest: &'static str| {
         let pattern = pattern
             .trim()
             .trim_start_matches("./")
             .trim_end_matches('/');
         match pattern.strip_prefix('!') {
             Some(rest) => exclude.push(rest.trim_start_matches("./").trim_end_matches('/').into()),
-            None if !pattern.is_empty() => include.push(pattern.to_string()),
+            None if !pattern.is_empty() => include.push((pattern.to_string(), manifest)),
             None => {}
         }
     };
@@ -225,7 +297,7 @@ fn workspace_patterns(root: &Path, files: &[String]) -> (Vec<String>, Vec<String
             _ => None,
         };
         for pattern in list.into_iter().flatten().filter_map(Value::as_str) {
-            add(pattern);
+            add(pattern, "package.json");
         }
     }
     if has("pnpm-workspace.yaml")
@@ -238,7 +310,7 @@ fn workspace_patterns(root: &Path, files: &[String]) -> (Vec<String>, Vec<String
             } else if in_packages {
                 let item = line.trim_start().strip_prefix('-');
                 match item {
-                    Some(item) => add(item.trim().trim_matches(['\'', '"'])),
+                    Some(item) => add(item.trim().trim_matches(['\'', '"']), "package.json"),
                     None if line.starts_with(char::is_whitespace) || line.trim().is_empty() => {}
                     None => in_packages = false,
                 }
@@ -254,14 +326,14 @@ fn workspace_patterns(root: &Path, files: &[String]) -> (Vec<String>, Vec<String
                 if line == ")" {
                     in_block = false;
                 } else {
-                    add(line);
+                    add(line, "go.mod");
                 }
             } else if let Some(rest) = line.strip_prefix("use") {
                 let rest = rest.trim();
                 if rest == "(" {
                     in_block = true;
                 } else {
-                    add(rest);
+                    add(rest, "go.mod");
                 }
             }
         }
@@ -273,7 +345,7 @@ fn workspace_patterns(root: &Path, files: &[String]) -> (Vec<String>, Vec<String
         let members = toml.get("workspace").and_then(|w| w.get("members"));
         for pattern in members.and_then(|m| m.as_array()).into_iter().flatten() {
             if let Some(pattern) = pattern.as_str() {
-                add(pattern);
+                add(pattern, "Cargo.toml");
             }
         }
     }
@@ -320,33 +392,96 @@ fn children<'a>(prefix: &str, files: impl Iterator<Item = &'a str>) -> BTreeMap<
     found
 }
 
-/// The seeds of the parts: the members of a tracked workspace manifest and the folders of Go `main` packages, none inside
+/// Whether the Go tool leaves `file`'s folder out: a `testdata` or `vendor` folder, or one starting with `_` or `.`, as
+/// `go-imports` does.
+fn go_looks_away(file: &str) -> bool {
+    file.split('/')
+        .any(|e| e == "testdata" || e == "vendor" || e.starts_with(['_', '.']))
+}
+
+/// The declared boundaries: the members of a tracked workspace manifest and the folders of Go `main` packages, none inside
 /// another.
-fn seeds_of(root: &Path, files: &[String], pool: &[&str]) -> Vec<String> {
+fn boundaries_of(root: &Path, files: &[String], pool: &[&str]) -> Vec<String> {
     let (include, exclude) = workspace_patterns(root, files);
     let dirs = folders_of(pool.iter().copied());
     let excluded: BTreeSet<String> = exclude.iter().flat_map(|p| matching(&dirs, p)).collect();
-    let mut seeds: BTreeSet<String> = include
+    let tracked: &HashSet<&str> = &files.iter().map(String::as_str).collect();
+    let mut declared: BTreeSet<String> = include
         .iter()
-        .flat_map(|p| matching(&dirs, p))
+        .flat_map(|(p, manifest)| {
+            matching(&dirs, p)
+                .into_iter()
+                .filter(move |d| tracked.contains(format!("{d}{manifest}").as_str()))
+        })
         .filter(|d| !excluded.contains(d))
         .collect();
     for file in pool {
         if file.ends_with(".go")
+            && !go_looks_away(file)
             && let Some((dir, _)) = file.rsplit_once('/')
             && read_regular(root, file).is_some_and(|text| {
                 text.lines()
                     .any(|l| l.trim() == "package main" || l.starts_with("package main "))
             })
         {
-            seeds.insert(format!("{dir}/"));
+            declared.insert(format!("{dir}/"));
         }
     }
-    seeds
+    declared
         .iter()
-        .filter(|s| !seeds.iter().any(|o| o != *s && under(s, o)))
+        .filter(|d| !declared.iter().any(|o| o != *d && under(d, o)))
         .cloned()
         .collect()
+}
+
+/// Notes the reference copies among the child folders of `prefix`: each is a candidate, and ticked when the scan is sure.
+fn note_copies(
+    prefix: &str,
+    all: &[&str],
+    candidates: &mut BTreeMap<String, bool>,
+    ticked: &mut Vec<String>,
+) {
+    for folder in children(prefix, all.iter().copied()).into_keys() {
+        let name = folder
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or("");
+        if let Some(sure) = reference_copy(name)
+            && candidates.insert(folder.clone(), sure).is_none()
+            && sure
+        {
+            ticked.push(folder);
+        }
+    }
+}
+
+/// Walks down the folder that holds four fifths of the `pool`'s code (the scan's old descent), noting the reference copies among
+/// the folders of each step. It only finds copies, never chooses parts.
+fn look_for_nested_copies(
+    mut pool: Vec<&str>,
+    all: &[&str],
+    candidates: &mut BTreeMap<String, bool>,
+    ticked: &mut Vec<String>,
+) {
+    let mut prefix = String::new();
+    loop {
+        let counts = children(&prefix, pool.iter().copied());
+        let top = counts
+            .iter()
+            .max_by_key(|(path, n)| (**n, Reverse((*path).clone())));
+        let Some((path, n)) = top else { return };
+        if n * 5 < pool.len() * 4 {
+            return;
+        }
+        prefix.clone_from(path);
+        pool.retain(|f| under(f, &prefix));
+        note_copies(&prefix, all, candidates, ticked);
+        pool.retain(|f| !ticked.iter().any(|t| under(f, t)));
+        if children(&prefix, pool.iter().copied()).is_empty() {
+            return;
+        }
+    }
 }
 
 /// The build manifests that mark a folder as built on its own.
@@ -409,30 +544,38 @@ struct Languages {
     unread: Vec<String>,
 }
 
-/// The extractors that detect a file they read, and the languages of the code (tests apart), read and not.
+/// The extractors that detect a file they read, and the languages of the code (tests apart), read and not: an unread one only when a
+/// part owns a file of it (`owned`), since what is off the map is not missing its links.
 fn readers(
     root: &Path,
     files: &[String],
     code: &[&str],
     ticked: &[String],
+    owned: impl Fn(&str) -> bool,
 ) -> (Vec<&'static str>, Languages) {
     let ignored = |f: &str| ticked.iter().any(|t| under(f, t));
     let repo = Repo::new(root, files, ignored);
-    let extractors = EXTRACTORS
+    let extractors: Vec<&'static str> = EXTRACTORS
         .iter()
         .filter(|e| e.detect(&repo))
         .map(|e| e.name())
         .collect();
-    let (mut read, mut unread) = (BTreeSet::new(), BTreeSet::new());
+    // A language is read when an extractor reads any of its files, or `dotnet-projects` reads a project file; else unread.
+    let dotnet = extractors.contains(&"dotnet-projects");
+    let (mut read, mut seen) = (BTreeSet::new(), BTreeSet::new());
     for file in code.iter().filter(|f| !is_test(f) && !ignored(f)) {
         if let Some(language) = language(file) {
-            if EXTRACTORS.iter().any(|e| e.reads(file)) {
+            if !seen.contains(language) && owned(file) {
+                seen.insert(language);
+            }
+            if EXTRACTORS.iter().any(|e| e.reads(file))
+                || (dotnet && matches!(language, "C#" | "F#" | "Visual Basic"))
+            {
                 read.insert(language);
-            } else {
-                unread.insert(language);
             }
         }
     }
+    let unread: BTreeSet<&str> = seen.difference(&read).copied().collect();
     let list = |set: BTreeSet<&str>| set.into_iter().map(String::from).collect();
     (
         extractors,
@@ -443,7 +586,8 @@ fn readers(
     )
 }
 
-fn scan_files(root: &Path, files: &[String]) -> Scan {
+/// The scan of the repository at `root` whose tracked files are `files`, in any order.
+pub fn scan_files(root: &Path, files: &[String]) -> Scan {
     let code: Vec<&str> = files
         .iter()
         .map(String::as_str)
@@ -455,80 +599,50 @@ fn scan_files(root: &Path, files: &[String]) -> Scan {
         .filter(|f| !is_hidden(f))
         .collect();
 
-    // Reference copies: among the top-level folders, and at each step of the descent.
+    // Reference copies, among the top-level folders and, with no declared boundary, at each step of the walk below.
     let mut candidates: BTreeMap<String, bool> = BTreeMap::new();
     let mut ticked: Vec<String> = Vec::new();
-    let note = |prefix: &str, candidates: &mut BTreeMap<String, bool>, ticked: &mut Vec<String>| {
-        for folder in children(prefix, all.iter().copied()).into_keys() {
-            let name = folder
-                .trim_end_matches('/')
-                .rsplit('/')
-                .next()
-                .unwrap_or("");
-            if let Some(sure) = reference_copy(name)
-                && candidates.insert(folder.clone(), sure).is_none()
-                && sure
-            {
-                ticked.push(folder);
-            }
-        }
-    };
-    note("", &mut candidates, &mut ticked);
+    note_copies("", &all, &mut candidates, &mut ticked);
 
     let in_play = |file: &str, ticked: &[String]| !ticked.iter().any(|t| under(file, t));
-    let mut pool: Vec<&str> = code
-        .iter()
-        .copied()
-        .filter(|f| !is_test(f) && in_play(f, &ticked))
-        .collect();
-
-    let seeds = seeds_of(root, files, &pool);
-
-    let mut parts: Vec<String> = if seeds.is_empty() {
-        let mut prefix = String::new();
-        loop {
-            let counts = children(&prefix, pool.iter().copied());
-            let top = counts
-                .iter()
-                .max_by_key(|(path, n)| (**n, std::cmp::Reverse((*path).clone())));
-            match top {
-                Some((path, n)) if n * 5 >= pool.len() * 4 => {
-                    prefix.clone_from(path);
-                    pool.retain(|f| under(f, &prefix));
-                    note(&prefix, &mut candidates, &mut ticked);
-                    pool.retain(|f| in_play(f, &ticked));
-                    // A folder with no folder of code in it is a part itself, not a frontier with only loose files.
-                    if children(&prefix, pool.iter().copied()).is_empty() {
-                        break vec![prefix];
-                    }
-                }
-                _ => break counts.into_keys().collect(),
-            }
-        }
-    } else {
-        let rest = pool
-            .iter()
+    let playing_now = |ticked: &[String]| -> Vec<&str> {
+        code.iter()
             .copied()
-            .filter(|f| !seeds.iter().any(|s| under(f, s)));
-        // A folder that holds a seed is left to its loose files, so no two parts overlap.
-        let mut parts: Vec<String> = children("", rest)
-            .into_keys()
-            .filter(|folder| !seeds.iter().any(|s| under(s, folder)))
-            .collect();
-        parts.extend(seeds);
-        parts.sort();
-        parts
+            .filter(|f| in_play(f, ticked))
+            .collect()
     };
-    parts.sort();
-    fold(&mut parts, &code);
-
-    for folder in unbuilt_unimported(root, files, &code, &candidates) {
-        candidates.insert(folder, false);
+    let pool: Vec<&str> = playing_now(&ticked)
+        .into_iter()
+        .filter(|f| !is_test(f))
+        .collect();
+    let declared = boundaries_of(root, files, &pool);
+    if declared.is_empty() {
+        look_for_nested_copies(pool, &all, &mut candidates, &mut ticked);
     }
+    let playing = playing_now(&ticked);
+
+    let unbuilt = unbuilt_unimported(root, files, &code, &candidates);
+    candidates.extend(unbuilt.into_iter().map(|folder| (folder, false)));
+    let copies: BTreeSet<String> = candidates
+        .iter()
+        .filter(|(_, sure)| !**sure)
+        .map(|(folder, _)| folder.clone())
+        .collect();
+    // A ticked folder's files are no part's, the ones that are no code included.
+    let in_play_files: Vec<String> = files
+        .iter()
+        .filter(|f| in_play(f, &ticked))
+        .cloned()
+        .collect();
+    let parts = budget::parts(&in_play_files, &playing, &declared, &copies);
 
     // Every tracked file no part owns and no ignored folder holds, code or not, hidden or not: the check asks a home for each,
     // the map file apart, which it ignores with no entry for it.
-    let owned = |file: &str| file == crate::MAP_FILE || parts.iter().any(|p| under(file, p));
+    let paths: Vec<&str> = parts
+        .iter()
+        .flat_map(|part| part.paths.iter().map(String::as_str))
+        .collect();
+    let owned = |file: &str| file == crate::MAP_FILE || paths.iter().any(|p| covers(p, file));
     let loose = |tests: bool| -> Vec<String> {
         files
             .iter()
@@ -539,7 +653,7 @@ fn scan_files(root: &Path, files: &[String]) -> Scan {
     let (loose_files, loose_tests) = (loose(false), loose(true));
 
     ticked.sort();
-    let (extractors, languages) = readers(root, files, &code, &ticked);
+    let (extractors, languages) = readers(root, files, &code, &ticked, owned);
 
     let map = draft_map(&extractors, &parts, &ticked);
     let ignore_candidates: Vec<IgnoreCandidate> = candidates
@@ -547,8 +661,10 @@ fn scan_files(root: &Path, files: &[String]) -> Scan {
         .map(|(path, ticked)| IgnoreCandidate { path, ticked })
         .collect();
     let loose = [loose_files.as_slice(), &loose_tests].concat();
+    let placements = placements(&map, &loose, &ignore_candidates);
     Scan {
-        placements: placements(&map, &loose, &ignore_candidates),
+        unrecognised: unrecognised(!parts.is_empty(), &placements),
+        placements,
         map,
         ignore_candidates,
         loose_files,
@@ -558,7 +674,7 @@ fn scan_files(root: &Path, files: &[String]) -> Scan {
     }
 }
 
-/// The top-level folder names that say tooling or examples, not the running system (rule 5 of [`placements`]).
+/// The top-level folder names that say tooling or examples, not the running system (rule 4 of [`placements`]).
 const OFF_NAMES: &[&str] = &[
     "bench",
     "benchmark",
@@ -583,14 +699,15 @@ const OFF_NAMES: &[&str] = &[
 /// the root's own files as `""`, in folder order, then one per unticked copy among `candidates`, which takes the loose files inside
 /// it. The first rule that fits a row places it:
 /// 1. the root's own files go off;
-/// 2. a folder with no code goes off;
-/// 3. a folder that holds a part's path has its leftover code made a new part, whatever its name;
-/// 4. a hidden folder goes off;
-/// 5. a folder named like tooling or examples ([`OFF_NAMES`]) goes off;
+/// 2. a hidden folder goes off;
+/// 3. a folder with no code goes off;
+/// 4. a folder named like tooling or examples ([`OFF_NAMES`]) goes off, even when it holds a part's path: its leftover files are
+///    left off by their own paths, `holds_parts` says so;
+/// 5. any other folder that holds a part's path has its leftover code made a new part;
 /// 6. any other code becomes a new part;
 /// 7. a copy the scan asks about goes off.
 ///
-/// Code here is any file in a language the scan knows, hidden or a test too.
+/// Code here is what the scan counts as code ([`is_code`]): a test too, a hidden file not.
 #[must_use]
 pub fn placements(
     map: &Value,
@@ -624,17 +741,17 @@ pub fn placements(
             let holds = holds_parts(&folder);
             let (place, reason) = if folder.is_empty() {
                 (Place::Off, "Config files at the root".to_string())
-            } else if !files.iter().any(|f| language(f).is_some()) {
+            } else if name.starts_with('.') {
+                (Place::Off, "Hidden folder, not the running system".into())
+            } else if !files.iter().any(|f| is_code(f)) {
                 (Place::Off, "No code".into())
+            } else if OFF_NAMES.contains(&name.to_lowercase().as_str()) {
+                (Place::Off, "Not part of the system".into())
             } else if holds {
                 (
                     Place::New,
                     format!("Code beside {name}'s parts, so its own part"),
                 )
-            } else if name.starts_with('.') {
-                (Place::Off, "Hidden folder, not the running system".into())
-            } else if OFF_NAMES.contains(&name.to_lowercase().as_str()) {
-                (Place::Off, "Not part of the system".into())
             } else {
                 (Place::New, "Code no part holds, so its own part".into())
             };
@@ -667,54 +784,50 @@ pub fn placements(
     rows
 }
 
-/// The version 2 map for `parts`, each a folder, ignoring the `ignored` folders.
-fn draft_map(extractors: &[&str], parts: &[String], ignored: &[String]) -> Value {
-    let ids = ids_of(parts);
+/// With no part, the folders of `placements` that hold files the scan does not recognise, each with its most common extension (the
+/// first of two as common) and its count, the most files first. A copy's row can take no part of its own, so it is left out.
+fn unrecognised(has_part: bool, placements: &[FolderPlacement]) -> Vec<Unrecognised> {
+    if has_part {
+        return Vec::new();
+    }
+    let mut found: Vec<Unrecognised> = placements
+        .iter()
+        .filter(|row| !row.copy)
+        .filter_map(|row| {
+            let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+            for extension in row.files.iter().filter_map(|f| unknown_extension(f)) {
+                *counts.entry(extension).or_default() += 1;
+            }
+            let (extension, count) = counts
+                .into_iter()
+                .max_by_key(|(extension, n)| (*n, Reverse(*extension)))?;
+            Some(Unrecognised {
+                folder: row.folder.clone(),
+                extension: extension.to_string(),
+                count,
+            })
+        })
+        .collect();
+    found.sort_by_key(|each| Reverse(each.count));
+    found
+}
+
+/// The version 2 map for `parts`, ignoring the `ignored` folders.
+fn draft_map(extractors: &[&str], parts: &[budget::Part], ignored: &[String]) -> Value {
+    let ids = ids_of(&parts.iter().map(|p| p.id_from.clone()).collect::<Vec<_>>());
     json!({
         "version": 2,
         "extractors": extractors,
         "parts": parts
             .iter()
             .zip(&ids)
-            .map(|(path, id)| placeholder_part(id, &folder_title(path), vec![path.clone()]))
+            .map(|(part, id)| placeholder_part(id, &part.name, part.paths.clone()))
             .collect::<Vec<_>>(),
         "actors": [],
         "links": [],
         "ignored": ignored,
         "laws": [],
     })
-}
-
-fn depth(path: &str) -> usize {
-    path.trim_end_matches('/').split('/').count()
-}
-
-/// While there are more than [`MAX_PARTS`] parts, folds the deepest level's sibling folders into their parent folder's
-/// part, the parent with the fewest code files first. Parts at the top level cannot fold further.
-fn fold(parts: &mut Vec<String>, code: &[&str]) {
-    while parts.len() > MAX_PARTS {
-        let deepest = parts.iter().map(|p| depth(p)).max().unwrap_or(0);
-        if deepest <= 1 {
-            return;
-        }
-        let parents: BTreeSet<String> = parts
-            .iter()
-            .filter(|p| depth(p) == deepest)
-            .filter_map(|p| p.trim_end_matches('/').rsplit_once('/'))
-            .map(|(parent, _)| format!("{parent}/"))
-            .collect();
-        let Some(parent) = parents.into_iter().min_by_key(|parent| {
-            (
-                code.iter().filter(|f| under(f, parent)).count(),
-                parent.clone(),
-            )
-        }) else {
-            return;
-        };
-        parts.retain(|p| !under(p, &parent));
-        parts.push(parent);
-        parts.sort();
-    }
 }
 
 /// A part as the scan drafts one, `id` and `name` owning `paths`: tier Core, no held items, and the placeholder caption and

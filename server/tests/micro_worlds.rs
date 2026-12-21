@@ -475,6 +475,44 @@ fn a_change_to_a_part_on_the_flow_marks_the_world_out_of_date_and_rebuild_starts
 }
 
 #[test]
+fn a_world_goes_out_of_date_by_its_parts_paths_as_the_map_reads_them() {
+    let bench = bench(Run::Writes(GOOD), true);
+    // (a part's path, whether one of the changes below is its part's)
+    let cases = [
+        ("*.go", false),
+        ("*.ts", true),
+        ("cmd/*.go", false),
+        ("app/[id].ts", false),
+        ("app/[slug].ts", true),
+        (":!odd.ts", false),
+        ("lib/", true),
+        ("lib/x/y.ts", true),
+    ];
+    let head = bench.head();
+    for (path, _) in cases {
+        let topic = Topic {
+            key: path.into(),
+            paths: vec![path.into()],
+            ..bench.turn()
+        };
+        bench.worlds.explore(&bench.project(), topic, &head);
+        let view = bench.settled(path);
+        assert!(view.phase == Phase::Ready && !view.stale, "{path}");
+    }
+    for file in [
+        "cmd/deep/a.go",
+        "main.ts",
+        "app/i.ts",
+        "app/[slug].ts",
+        "lib/x/y.ts",
+    ] {
+        commit(&bench.repo, file, "x\n");
+    }
+    let got = cases.map(|(path, _)| (path, bench.settled(path).stale));
+    assert_eq!(got, cases);
+}
+
+#[test]
 fn dismiss_waits_until_the_host_check_is_done_with_the_runs_folder() {
     let bench = bench(Run::Writes("<!doctype html><p>VERIFY-SLOW</p>"), true);
     bench.explore();

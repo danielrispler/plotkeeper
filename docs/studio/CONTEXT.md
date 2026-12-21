@@ -185,6 +185,15 @@ What Daniel has typed into a session's prompt and not sent yet, as the studio fo
 **First map**:
 plotkeeper building a repository's first system map: a free scan, optional changes to its parts, then on **Build my map** agents that name and describe the parts and reviewers that check them (spec #753, #1268). At Ready it saves itself as a **Personal map**, with no press to accept it.
 
+**Part budget**:
+What the free scan spends cutting a repository into parts (#1403): split up to a target of 15 parts by size, gather the one-file folders above it, never pass a ceiling of 40. Its units are the declared boundaries, each top-level folder's code and the root's code.
+
+**Declared boundary**:
+A part a workspace manifest or a Go `main` folder declares: each keeps a part, splits only after other folders of similar size (it counts half its size), and gathers last.
+
+**Remainder**:
+A part made of what is left in a folder after its subfolders took parts; it keeps the folder's name ("chery-graph").
+
 **Map draft**:
 First map's build before it is saved: kept by plotkeeper in its data folder, never in the repository. Ready saves it as a **Personal map** and deletes it; Stop saves the parts written so far, or leaves nothing when none landed. A map that appears in the project meanwhile wins, and the build ends unsaved.
 

@@ -292,6 +292,21 @@ fn run_scan(root: &Path, json: bool) -> Result<ExitCode, String> {
     if !found.unread_languages.is_empty() {
         println!("no reader for: {}", found.unread_languages.join(", "));
     }
+    if !found.unrecognised.is_empty() {
+        let seen: Vec<String> = found
+            .unrecognised
+            .iter()
+            .map(|each| {
+                let folder = if each.folder.is_empty() {
+                    "the root"
+                } else {
+                    &each.folder
+                };
+                format!("{folder} ({} .{})", each.count, each.extension)
+            })
+            .collect();
+        println!("not recognised: {}", seen.join(", "));
+    }
     Ok(ExitCode::SUCCESS)
 }
 

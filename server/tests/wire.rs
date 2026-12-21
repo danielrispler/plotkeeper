@@ -1718,6 +1718,11 @@ fn map_scan(run_unavailable: Option<&'static str>) -> studio_server::map_scan::M
         files: BTreeMap::from([("app".into(), 2)]),
         read_languages: vec!["TypeScript".into()],
         unread_languages: vec!["Ruby".into()],
+        unrecognised: vec![system_map::Unrecognised {
+            folder: "lib/".into(),
+            extension: "xyz".into(),
+            count: 42,
+        }],
         run_unavailable,
         ignore_candidates: vec![system_map::IgnoreCandidate {
             path: "vendor/".into(),

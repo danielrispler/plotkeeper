@@ -62,7 +62,7 @@ Turn summaries come from the writer you pick in Settings: `claude -p` (the defau
 
 ## Map languages
 
-The map proves its links from imports in Rust, TypeScript and JavaScript, Go, Python, Java, PHP, Dart, C and C++, and .NET projects (C#, F#, Visual Basic). Other languages get parts with unproven links.
+The map proves its links from imports in Rust, TypeScript and JavaScript, Go, Python, Java, PHP, Dart, C and C++, and .NET projects (C#, F#, Visual Basic). Other recognised languages (Kotlin, say) get parts with unproven links, flagged beside Build my map.
 
 ## Quick start
 

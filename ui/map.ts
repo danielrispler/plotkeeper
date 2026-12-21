@@ -870,7 +870,7 @@ function editScan(edit: ScanEdit) {
 
 // The skeleton again from the scan as it came, after any edit still on its way: the rows as placed, then the person's own edits; one of
 // theirs that no longer applies is dropped, and the first edit that failed says why.
-function replay(asked: Scanned, dropped: string | null, change?: { row: PlacedRow; choice: string }) {
+function replay(asked: Scanned, dropped: string | null, change?: { rows: PlacedRow[]; choice: string }) {
   asked.edits = asked.edits.then(async () => {
     const base = asked.base;
     if (!base) return;
@@ -879,12 +879,12 @@ function replay(asked: Scanned, dropped: string | null, change?: { row: PlacedRo
     try {
       // Persist the choice before the potentially long sequence of edits it triggers.
       if (change) {
-        const before = change.row.choice;
-        change.row.choice = change.choice;
+        const before = change.rows.map((row) => row.choice);
+        for (const row of change.rows) row.choice = change.choice;
         try {
           await saveChoices(asked);
         } catch (why) {
-          change.row.choice = before;
+          change.rows.forEach((row, i) => (row.choice = before[i] ?? row.choice));
           throw why;
         }
       }
@@ -908,7 +908,16 @@ function replay(asked: Scanned, dropped: string | null, change?: { row: PlacedRo
 function choosePlaced(folder: string, choice: string) {
   const asked = scanned;
   const row = asked?.placed.find((each) => each.folder === folder);
-  if (asked && row) replay(asked, null, { row, choice });
+  if (asked && row) replay(asked, null, { rows: [row], choice });
+}
+
+// Make parts from these folders (#1403): the rows of the folders the scan did not recognise go to Its own part together, so one replay from
+// the scan as it came makes the parts before anything ignores the folders, and the choices saved bring them back after a reload.
+function makeParts() {
+  const asked = scanned;
+  const folders = new Set(asked?.base?.unrecognised.map((each) => each.folder));
+  const rows = asked?.placed.filter((row) => folders.has(row.folder)) ?? [];
+  if (asked && rows.length) replay(asked, null, { rows, choice: "new" });
 }
 
 // The parts a placed row may go into: the scan's own, which stand when the placements replay, before the person's edits.
@@ -2121,7 +2130,7 @@ function drawFirstMap(body: HTMLElement, unreadable: MapState | null) {
   const files = scanned?.scan && scanned.scan !== "asking" ? scanned.scan.files : {};
   const drafted = unreadable && scanned && draft && draft !== "asking" && drawDraft(body, unreadable, draft, draftActs(scanned), files);
   // The empty view explains an unreadable map or offers a prompt when the scan could not run.
-  const acts = { edit: editScan, redraw: draw, note: scanned?.note ?? null, draft: startDraft, restore: restoreMap, refused: scanned?.refused ?? null, placed: scanned?.placed ?? [], targets: placedTargets(scanned), choose: choosePlaced };
+  const acts = { edit: editScan, redraw: draw, note: scanned?.note ?? null, draft: startDraft, restore: restoreMap, refused: scanned?.refused ?? null, placed: scanned?.placed ?? [], targets: placedTargets(scanned), choose: choosePlaced, makeParts };
   if (drafted) {
     if (hasWords(draft.groups)) markMap("words", unreadable.project);
   } else if (unreadable && scan && scan !== "asking" && draft !== "asking" && drawScan(body, unreadable, scan, acts)) {

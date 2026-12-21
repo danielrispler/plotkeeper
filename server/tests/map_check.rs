@@ -159,6 +159,29 @@ fn scan_prints_the_free_scan_as_text_or_json_and_exits_zero() {
             "copy": false,
         }])
     );
+    // With parts, nothing is named as not recognised; with none, both outputs name it (#1403, "No part").
+    assert_eq!(value["unrecognised"], serde_json::json!([]));
+    assert!(!text.contains("not recognised"), "{text}");
+    let (dir, root) = studio_test_support::repo();
+    std::fs::create_dir(dir.path().join("lib")).unwrap();
+    for file in ["lib/a.xyz", "lib/b.xyz", "main.xyz"] {
+        std::fs::write(dir.path().join(file), "x\n").unwrap();
+    }
+    studio_test_support::git(dir.path(), &["add", "-A"]);
+    let text = String::from_utf8(plotkeeper(&["map", "scan", "--root", &root]).stdout).unwrap();
+    assert!(
+        text.ends_with("\nnot recognised: lib/ (2 .xyz), the root (1 .xyz)\n"),
+        "{text}"
+    );
+    let json = plotkeeper(&["map", "scan", "--json", "--root", &root]);
+    let value: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(
+        value["unrecognised"],
+        serde_json::json!([
+            { "folder": "lib/", "extension": "xyz", "count": 2 },
+            { "folder": "", "extension": "xyz", "count": 1 },
+        ])
+    );
 }
 
 /// A tag line for the law `id`, the marker spliced in so that no line of this file is itself a tag line.

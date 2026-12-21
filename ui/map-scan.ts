@@ -9,9 +9,9 @@
 // value `map.ts` holds, the first draw chooses the layout, and the map camera frames them. `map-model.ts` holds its words.
 
 import { paintScanWeek, readWeek, scanWeekLine } from "./map-week.js";
-import { availability, closeButton, hint, isUnavailable, messageOf, patch, pressable, svg, text } from "./dom.js";
+import { availability, closeButton, hint, isUnavailable, messageOf, patch, pressable, prose, svg, text } from "./dom.js";
 import { UNREACHABLE } from "./transport.js";
-import { counted, draftTime, frameSize, insideSpots, ignoredFolders, languagesLine, type MapDoc, openAt, own, parseMap, placement, type Point, plateSize, rimPoint, rolledLines, scanPrompt, organicLayout, points, put, zoneOf } from "./map-model.js";
+import { counted, draftTime, frameSize, insideSpots, ignoredFolders, languagesLine, type MapDoc, openAt, own, parseMap, placement, type Point, plateSize, rimPoint, rolledLines, scanPrompt, organicLayout, unrecognisedLine, points, put, zoneOf } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import { buildUsage } from "./run-cost.js";
 import type { Figure, MapDraft, MapScan, MapState, Placement, ScanEdit } from "./types.js";
@@ -24,7 +24,7 @@ type Zone = Doc["zones"][number];
  * last edit did not apply, or null; `draft`
  * starts the drafting run from the skeleton as the edits leave it (#763), and `refused` is why the last start was refused, or null.
  * `placed` is the loose files as placed for the person, `targets` the parts a row may go into (the scan's own, still on the map), and
- * `choose` moves a row (by its folder) to a choice of `PlacedRow`.
+ * `choose` moves a row (by its folder) to a choice of `PlacedRow`; `makeParts` gives each folder the scan did not recognise its own part.
  */
 export type ScanActs = {
   edit: (edit: ScanEdit) => void;
@@ -36,6 +36,7 @@ export type ScanActs = {
   placed: PlacedRow[];
   targets: string[];
   choose: (folder: string, choice: string) => void;
+  makeParts: () => void;
 };
 
 /**
@@ -376,6 +377,15 @@ export function draftBlock(expectedMs: number | null | undefined, why: string | 
   return block;
 }
 
+// The languages line under Build my map: no element when every unread language has no imports (or none is unread).
+function languagesNote(scan: MapScan): HTMLElement[] {
+  const line = languagesLine(scan.unread_languages);
+  if (!line) return [];
+  const note = text("p", line, "map-scan-languages");
+  note.dataset.key = "scan languages";
+  return [note];
+}
+
 // The copy-prompt for another agent: the skeleton, where to write the map and the check to pass. The copy reads the prompt as drawn, so a
 // panel kept across an edit copies the edited skeleton.
 function promptBlock(skeleton: string, leads: boolean): HTMLElement {
@@ -469,7 +479,8 @@ function placedSection(doc: Doc, acts: ScanActs): HTMLElement | null {
     node.append(what, named, pick);
     return node;
   });
-  return section("scan placed", "Placed for you", "Each folder went where it most likely belongs. Changes are saved on this machine.", rows);
+  const off = text("p", "Off the map: no part, and its changes don't show.", "map-scan-sub");
+  return section("scan placed", "Placed for you", "Each folder went where it most likely belongs. Changes are saved on this machine.", [off, ...rows]);
 }
 
 // "Left out": the folders left out and the copies ticked, each with Undo, which puts its files back among the loose ones; a folder a placed
@@ -504,13 +515,38 @@ function adjustBody(doc: Doc, scan: MapScan, acts: ScanActs): Node[] {
     nodes.push(note);
   }
   nodes.push(...[placedSection(doc, acts), goneSection(scan, acts)].filter((node) => node !== null));
-  const languages = languagesLine(scan.read_languages, scan.unread_languages);
   const foot = text("div", "", "map-scan-foot");
   foot.dataset.key = "scan foot";
   if (doc.parts.length) foot.append(text("p", "Tip: press a part on the map to merge or split it.", "map-scan-sub"));
-  if (languages) foot.append(text("p", languages, "map-scan-languages"));
   if (foot.childElementCount) nodes.push(foot);
   return nodes;
+}
+
+// A line about what the scan proposes: its folders and extensions, in backticks, are code a page translator leaves as they are.
+function proposed(words: string, className: string, key: string): HTMLElement {
+  const line = prose("p", words);
+  line.className = className;
+  line.dataset.key = key;
+  for (const code of line.querySelectorAll("code")) code.setAttribute("translate", "no");
+  return line;
+}
+
+// The card's lead: how many parts were found, or Restore's, with its button `restore`, when a lost map has a copy. With no part, what the scan
+// saw instead of code, and one press to make parts of it (#1403, "No part").
+function leadOf(count: number, scan: MapScan, acts: ScanActs, restore: HTMLElement | null): HTMLElement[] {
+  const unseen = count ? null : unrecognisedLine(scan.unrecognised);
+  const found = count ? `${counted(count, "part", "parts")} found` : (unseen ?? "The scan found no code to propose parts from");
+  const nodes = restore ? [proposed("Bring back the last saved copy or build a new map.", "empty", "scan lead"), restore] : [proposed(found, "empty", "scan lead")];
+  if (!unseen) return nodes;
+  if (restore) nodes.push(proposed(unseen, "map-scan-sub", "scan unrecognised"));
+  const make = pressable(text("button", "Make parts from these folders", restore || scan.run_unavailable !== null ? "btn map-scan-own" : "btn primary map-scan-own"), null, () => {
+    // The press goes with the message, so the focus goes to the first part made.
+    focusAfter = "";
+    acts.makeParts();
+  });
+  make.dataset.key = "scan make parts";
+  hint(make, "Give each of these folders its own part; Adjust parts can change it");
+  return [...nodes, make];
 }
 
 // The card above the plates (#753): the title, one line, Draft the map with its recommendation, and the two drawers' openers; when the run
@@ -520,8 +556,6 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
   panel.setAttribute("aria-label", "Free scan");
   const count = doc.parts.length;
   const id = (what: string) => `map-scan-${what}-${state.project.replace(/[^a-z0-9]/gi, "-")}`;
-  const lead = text("p", !count ? "The scan found no code to propose parts from" : `${counted(count, "part", "parts")} found`, "empty");
-  lead.dataset.key = "scan lead";
   const restoring = state.backup === "available";
   const title = text("p", restoring ? "Your map is missing" : "No map yet", "map-empty-title");
   title.dataset.key = "scan title";
@@ -535,10 +569,7 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
   const restore = pressable(text("button", "Restore your map", restoring ? "btn primary map-scan-own" : "btn link map-scan-link"), null, acts.restore);
   restore.dataset.key = "restore backup";
   hint(restore, "Put the last saved copy of system-map.json back in this checkout");
-  if (restoring) {
-    lead.textContent = "Bring back the last saved copy or build a new map.";
-    panel.append(lead, restore);
-  } else panel.append(lead);
+  panel.append(...leadOf(count, scan, acts, restoring ? restore : null));
   panel.append(scanWeekLine(), dissolved);
   if (acts.note) {
     const note = text("p", "A change did not apply. Open Adjust parts to see why.", "map-scan-why");
@@ -559,7 +590,9 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
   const links = text("div", "", "map-scan-links");
   links.dataset.key = "scan links";
   if (state.backup === "set-aside") links.append(restore);
-  const draft = draftBlock(scan.expected_ms, scan.run_unavailable, acts, scan.estimate, restoring);
+  const why = count ? scan.run_unavailable : ["No parts yet", scan.run_unavailable].filter((each) => each !== null).join(". ");
+  const draft = draftBlock(scan.expected_ms, why, acts, scan.estimate, restoring);
+  draft.append(...languagesNote(scan));
   if (scan.run_unavailable === null) {
     links.append(adjust, own);
     panel.append(draft, links);
