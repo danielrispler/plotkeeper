@@ -3,7 +3,7 @@
 import type { Fixture } from "./base.ts";
 import { confirmFirst, list, mapState } from "./fixtures-shared.ts";
 
-// The writer section (#363) in the Settings panel (#387), opened by the top bar's gear: Claude and agy; `check` runs
+// The writer section (#363) in the Settings panel (#387), opened by the top bar's gear: Claude and agy, plus Cursor refused in `writersList`; `check` runs
 // after it has drawn, and a script that presses Test waits for its outcome. The four the ticket names run at 1000x800 too (`…Narrow`).
 const claudeWriter = { kind: "claude" as const, name: "Claude", found: true, models: ["haiku", "sonnet", "opus", "fable"], efforts: ["", "low", "medium", "high"] };
 const agyWriter = { kind: "agy" as const, name: "agy", found: true, models: ["gemini-4-neon-low"], efforts: [] };
@@ -47,7 +47,7 @@ const writersOpen = (extra: Partial<Fixture>, check: string, press = false): Fix
 
 /** Unconfigured, with Claude and agy found and Cursor refused: preset to Claude, summaries off until a Test passes. */
 export const writersList = () =>
-  writersOpen({ writers: { writers: [claudeWriter, agyWriter, cursorWriter], summaries_on: false, briefs: true, keys: [], base_url: null, key_store: "the macOS Keychain" } }, `
+  writersOpen({ writers: { writers: [claudeWriter, agyWriter, cursorWriter], summaries_on: false, briefs: true, keys: [], base_url: null, key_store: "the Windows Credential Manager" } }, `
     const picks = [...document.querySelectorAll("#writer-pick option")].map((o) => o.textContent + (o.disabled ? "!" : ""));
     if (picks.join() !== "Claude,agy,Cursor (not on native Windows yet)!") log("snap:fail the writers listed: " + picks.join());
     if (document.getElementById("writer-pick").value !== "claude") log("snap:fail the preset is not Claude");

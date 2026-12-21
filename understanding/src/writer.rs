@@ -65,8 +65,8 @@ impl WriterKind {
     /// Why this writer cannot run here. On native Windows Cursor is not ported yet. Claude Code can run there when its
     /// native executable is found, Codex because its read-only mode stops every write there
     /// (`server/tests/e2e_codex.rs`), Copilot because its allow-list naming no tool leaves it none to write with there
-    /// (`server/tests/e2e_copilot.rs`, and the VM trial, #1240), agy because its deny rules refuse every write there as
-    /// elsewhere (#1260), and an API-key writer runs no program.
+    /// (`server/tests/e2e_copilot.rs`, and the VM trial, #1240), agy because its deny rules refused every write asked for
+    /// there as elsewhere (#1260), and an API-key writer runs no program.
     pub fn refusal(self, native_windows: bool) -> Option<&'static str> {
         match self {
             Self::Cursor if native_windows => Some(CLI_UNAVAILABLE_ON_WINDOWS),
@@ -464,7 +464,6 @@ pub fn build_command(
             if let Some(effort) = effort.filter(|_| known) {
                 command.args(["--effort", effort]);
             }
-            // `agy` has no system prompt flag and takes the prompt as an argument, not on standard input.
             let minutes = request.timeout.as_secs().div_ceil(60).max(1);
             command
                 // No flag turns `agy`'s tools off, and `--mode plan` writes a plan instead of the reply: its lockout is the
@@ -472,9 +471,10 @@ pub fn build_command(
                 // generation, whose pictures stay in agy's own folder.
                 .args(["--settings", AGY_SETTINGS])
                 .args(["--sandbox", "--disable-slash-commands"])
-                .args(["--print-timeout", &format!("{minutes}m"), "-p"])
-                .arg(lead(request));
-            String::new()
+                .args(["--print-timeout", &format!("{minutes}m")]);
+            // `agy` has no system prompt flag. With no `-p` it reads the prompt from standard input, which has no length
+            // limit: a turn's text can pass what Windows takes as a command line and Linux as one argument.
+            lead(request)
         }
         WriterKind::Codex => {
             // No flag turns Codex's tools off: its lockout is the read-only sandbox, without the user's config (and so

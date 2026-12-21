@@ -58,7 +58,7 @@ Cursor and Copilot in VS Code have no hook while they wait on you; both report a
 
 ## Writers and models
 
-Turn summaries come from the writer you pick in Settings: `claude -p` (the default, Haiku), `codex exec` (GPT models), agy (Gemini models), Copilot CLI, Cursor CLI, an Anthropic API key, or an OpenAI-compatible API such as local Ollama. PR briefs (Opus), First map and background runs use Claude Code.
+Turn summaries come from the writer you pick in Settings: `claude -p` (the default, Haiku), `codex exec` (GPT models), agy (Gemini models), Copilot CLI, Cursor CLI, an Anthropic API key, or an OpenAI-compatible API such as local Ollama. The writer can't touch your files; agy can still search the web and make an image in its own folder. PR briefs (Opus), First map and background runs use Claude Code.
 
 ## Map languages
 

@@ -1488,7 +1488,7 @@ mod call_tests {
         );
     }
 
-    /// A writer that cannot run here is refused even when it would answer: by Test, and by a call of the writer that
+    /// A writer that cannot run here is refused, Cursor even when it would answer: by Test, and by a call of the writer that
     /// writes now, which says so on the page.
     // @law: writer-has-no-tools
     #[test]
@@ -1500,6 +1500,11 @@ mod call_tests {
         // SAFETY: nextest runs each test in its own process, so no other thread reads the environment. The scratch PATH
         // hides a `claude.exe` the machine has.
         unsafe { std::env::set_var("PATH", dir.path()) };
+        let cursor = Behaviour {
+            stdout: r#"{"type":"result","is_error":false,"result":"ok"}"#.into(),
+            ..Default::default()
+        };
+        let cursor = fake(dir.path(), "agent", &cursor);
         for (kind, reason) in [
             (
                 WriterKind::Claude,
@@ -1510,6 +1515,7 @@ mod call_tests {
             let told = Arc::new(Mutex::new(None));
             let heard = told.clone();
             let mut writer = ClaudeWriter::new("claude".into(), dir.path().into())
+                .with_cursor(cursor.clone(), dir.path().into())
                 .with_kind(kind)
                 .on_availability(move |notice| *heard.lock().unwrap() = notice);
             writer.native_windows = true;

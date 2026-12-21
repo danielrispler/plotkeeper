@@ -133,12 +133,11 @@ fn the_agy_command_takes_the_schema_runs_in_its_own_folder_and_is_marked_interna
             "--disable-slash-commands",
             "--print-timeout",
             "3m",
-            "-p",
-            // No system prompt flag: the system prompt leads the prompt, which is an argument.
-            "You write cards.\n\nThe change."
         ]
     );
-    assert_eq!(stdin, "");
+    // No system prompt flag: the system prompt leads the prompt. It is on standard input, as Windows takes no command line
+    // over 32,767 characters and Linux no argument over 128 KiB.
+    assert_eq!(stdin, "You write cards.\n\nThe change.");
     assert_eq!(
         env(&command),
         [(OsStr::new("PLOTKEEPER_INTERNAL"), Some(OsStr::new("1")))]
@@ -390,7 +389,7 @@ fn a_writer_set_to_agy_builds_agy_commands_for_every_call_and_back() {
         command.get_current_dir(),
         Some(Path::new("/w/card-writer-agy"))
     );
-    assert!(args(&command).contains(&"-p"));
+    assert!(args(&command).contains(&"--settings"));
     writer.use_writer(WriterKind::Claude);
     let (command, _) = writer.goal_command(&["a prompt"]);
     assert_eq!(command.get_program(), "/bin/claude");
