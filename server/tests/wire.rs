@@ -332,6 +332,7 @@ fn empty(status: Status) -> MapState {
         edits: None,
         committed: None,
         new_files: Vec::new(),
+        skipped_test_parts: Vec::new(),
         drifted: Vec::new(),
         not_verified: BTreeMap::new(),
         drift_flags: Vec::new(),
@@ -494,6 +495,7 @@ fn edited() -> Vec<Sample> {
                     }),
                     committed: Some("{ \"parts\": [] }".into()),
                     // The free check's new files (#1102): a folder made a new part, and the root's own files left off.
+                    skipped_test_parts: vec!["tests".into()],
                     new_files: vec![
                         system_map::FolderPlacement {
                             folder: "plugins/".into(),

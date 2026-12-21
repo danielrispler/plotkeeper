@@ -580,6 +580,38 @@ const FLOW_FIELDS: &[&str] = &["id", "name", "hops"];
 const HOP_FIELDS: &[&str] = &["link", "text"];
 
 impl Map {
+    /// Parts whose code consists entirely of tests skipped by their named extractors.
+    /// Uses the same ownership as the free check, without extracting any imports.
+    pub fn skipped_test_parts(
+        &self,
+        root: &Path,
+        files: &[String],
+        touched: &Touched,
+    ) -> Vec<String> {
+        let names = self.extractors.as_deref().unwrap_or_default();
+        let named: Vec<_> = extract::registry::EXTRACTORS
+            .iter()
+            .filter(|e| names.iter().any(|n| n == e.name()))
+            .collect();
+        let repo = std::cell::LazyCell::new(|| {
+            let ignored: HashSet<_> = touched.ignored.iter().map(String::as_str).collect();
+            extract::Repo::new(root, files, |path| ignored.contains(path))
+        });
+        let skipped = |file: &str| {
+            let mut readers = named.iter().filter(|e| e.reads(file)).peekable();
+            readers.peek().is_some() && readers.all(|e| e.skips_test(&repo, file))
+        };
+        touched
+            .parts
+            .iter()
+            .filter(|part| {
+                let mut code = part.files.iter().filter(|file| is_code(file)).peekable();
+                code.peek().is_some() && code.all(|file| skipped(file))
+            })
+            .map(|part| part.id.clone())
+            .collect()
+    }
+
     /// Whether a named extractor covers this file's language, including .NET coverage through project references.
     /// This checks file types without reading the repository or applying extractors' test-file exclusions.
     pub fn extractor_reads_source(&self, file: &str) -> bool {

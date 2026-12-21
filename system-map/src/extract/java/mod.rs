@@ -33,6 +33,10 @@ impl Extractor for JavaImports {
         Unit::read(&text).is_none_or(|unit| outside_production(file, unit.package.as_deref()))
     }
 
+    fn skips_test(&self, repo: &Repo, file: &str) -> bool {
+        crate::is_test(file) && self.skips(repo, file)
+    }
+
     fn extract(&self, repo: &Repo) -> Output {
         java_imports(repo)
     }
