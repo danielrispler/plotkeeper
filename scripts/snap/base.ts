@@ -121,6 +121,8 @@ export const base = {
   open: noSelection,
   pr_brief: null,
   pr_brief_stored: null,
+  past_story_gh: "missing",
+  write_past_story: { kind: "started" },
   pr_panel: { number: 0, title: "", branch: null, head: "", merged: false, brief_head: null, chapters_read: [], since_chapters: [], map_changes: null, files: [] },
   part_catch_up: null,
   pr_diff: { commit: "", short: "", label: "", url: null, files: [] },

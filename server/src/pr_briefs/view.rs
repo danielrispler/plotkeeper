@@ -53,6 +53,8 @@ pub struct PrPanel {
     /// The commit the PR is read at: its head while open, its landed commit on the default branch once merged.
     pub head: String,
     pub merged: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub past: Option<PastOffer>,
     /// The head of the latest stored brief, the one Daniel can see, stale or not; none when no brief is stored.
     pub brief_head: Option<String>,
     /// The chapters of that brief read to their end at its head, by index in the brief's order.
@@ -65,6 +67,45 @@ pub struct PrPanel {
     pub map_changes: Option<String>,
     /// Every file the PR changed, with its lines, uncapped: "See the code"'s drawer keeps its own cap.
     pub files: Vec<ChangedFile>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PastGh {
+    Missing,
+    Installed,
+    Account,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PastOffer {
+    pub reason: Option<PastReason>,
+    #[serde(flatten)]
+    pub state: PastState,
+    pub rewrite_with_gh: bool,
+    pub estimate: crate::run_cost::Figure,
+    pub median_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PastReason {
+    NoClaude,
+    MapOnly,
+    NoPart,
+    Moved,
+    Untracked,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum PastState {
+    Ready,
+    Stored,
+    Failed,
+    Writing {
+        stage: studio_understanding::pr_brief_check::Stage,
+    },
 }
 
 /// A file a PR changed, with its lines added and removed; none of either for a binary file, which git counts no lines of.

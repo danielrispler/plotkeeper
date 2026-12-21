@@ -1,9 +1,9 @@
 //! The commands and lookups the server answers about briefs, by project.
 
 use super::{
-    BriefView, BusyGuard, ChangedFile, Did, GitReading, Opened, PrPanel, Reading, Writing,
-    chapter_titles, chapters_read, end_lookup, lit_parts, on_lookup, on_open, on_open_since,
-    since_read, since_view, view_of,
+    BriefView, BusyGuard, ChangedFile, Did, GitReading, Opened, PastOffer, PastReason, PastState,
+    PrPanel, Reading, Writing, chapter_titles, chapters_read, end_lookup, lit_parts, on_lookup,
+    on_open, on_open_since, since_read, since_view, view_of,
 };
 use crate::App;
 use crate::prs::Ready;
@@ -379,6 +379,75 @@ pub(super) fn stored_view(
     Some(view_of(project, store, stored, open && landed.is_none()))
 }
 
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum PastStart {
+    Started,
+    Stored,
+    Writing,
+    Refused { reason: PastReason },
+}
+
+/// Only an explicit request for a landing may start a past story.
+pub fn write_past_story(
+    app: &Arc<App>,
+    project: String,
+    number: u64,
+    landed: String,
+) -> Result<PastStart, String> {
+    let landed = landed.to_ascii_lowercase();
+    let repo = Path::new(&project);
+    crate::history::landed(repo, number, &landed)?;
+    let store = store_of(&project).ok_or("no data folder")?;
+    let state = crate::map::state_file()?;
+    let user = crate::map::read_user(&state, &project);
+    let base = crate::history::parent_of(repo, &landed);
+    let files = changed_files(repo, &base, &landed)?;
+    if let Some(reason) = past_reason(&app.briefs, repo, &user, &landed, &files)? {
+        return Ok(PastStart::Refused { reason });
+    }
+    let Some(claim) = app.briefs.claim_past(&project, &landed) else {
+        return Ok(PastStart::Writing);
+    };
+    // Check under the claim, even if the page saw no story. Another tab may have finished one.
+    let open = app.prs.ready(&project).iter().any(|r| r.number == number);
+    let stored = stored_for(repo, &store, number, open, Some(&landed));
+    if stored
+        .as_ref()
+        .is_some_and(|b| b.partial_facts.commit_only.is_none())
+    {
+        return Ok(PastStart::Stored);
+    }
+    let rewrite = stored.is_some();
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let changed = || app.events.emit("map-landed", serde_json::json!(project));
+        changed();
+        let result = app.briefs.write_claimed(
+            &project,
+            &landed,
+            Some(app.briefs.gh_path()),
+            &store,
+            Some(&state),
+            PastWrite::Panel {
+                rewrite,
+                report: &|stage| {
+                    claim.stage(stage);
+                    changed();
+                },
+            },
+        );
+        if let Err(error) = result {
+            log::warn!("past PR at {landed}: {error}");
+            claim.failed();
+        } else {
+            drop(claim);
+        }
+        changed();
+    });
+    Ok(PastStart::Started)
+}
+
 /// What the PR panel shows of PR `number` beyond its stored brief (spec #957), open or merged. It writes nothing and starts no writer.
 pub fn pr_panel(
     app: &App,
@@ -386,20 +455,108 @@ pub fn pr_panel(
     number: u64,
     landed: Option<String>,
 ) -> Result<PrPanel, String> {
+    let landed = landed.map(|id| id.to_ascii_lowercase());
     let store = store_of(&project).ok_or("no data folder")?;
     let open = app
         .prs
         .ready(&project)
         .into_iter()
         .find(|r| r.number == number);
-    panel_of(
+    let user = user_of(&project).unwrap_or_default();
+    let mut panel = panel_of(
         Path::new(&project),
         &store,
-        user_of(&project).as_ref(),
+        Some(&user),
         open.as_ref(),
         number,
         landed.as_deref(),
-    )
+    )?;
+    if panel.merged {
+        let (estimate, median_ms) = app.runner.past_story_estimate(&app.briefs.model());
+        // Read the claim before the story. A write that finished during the Git
+        // reads must leave the panel either writing or stored, never ready again.
+        let state = app.briefs.past_state(&project, &panel.head);
+        let story = store.past(number, &panel.head);
+        if story.is_some() && panel.brief_head.is_none() {
+            panel.brief_head = Some(panel.head.clone());
+        }
+        panel.past = Some(PastOffer {
+            reason: past_reason(
+                &app.briefs,
+                Path::new(&project),
+                &user,
+                &panel.head,
+                &panel.files,
+            )?,
+            state: state.unwrap_or(if panel.brief_head.is_some() {
+                PastState::Stored
+            } else {
+                PastState::Ready
+            }),
+            rewrite_with_gh: story.is_some_and(|story| story.partial_facts.commit_only.is_some()),
+            estimate,
+            median_ms,
+        });
+    }
+    Ok(panel)
+}
+
+fn past_reason(
+    briefs: &super::PrBriefs,
+    repo: &Path,
+    user: &crate::map::UserState,
+    head: &str,
+    files: &[ChangedFile],
+) -> Result<Option<PastReason>, String> {
+    if !briefs.writes() {
+        return Ok(Some(PastReason::NoClaude));
+    }
+    let paths: Vec<_> = files.iter().map(|f| f.path.clone()).collect();
+    if paths == [system_map::MAP_FILE] {
+        return Ok(Some(PastReason::MapOnly));
+    }
+    let Some(today) = crate::map::read_map(repo).source else {
+        return Ok(Some(PastReason::NoPart));
+    };
+    let map = system_map::parse_lenient(&today)?;
+    let found = system_map::touched_for_map(&map, &paths);
+    let changes_map = paths.iter().any(|p| p == system_map::MAP_FILE);
+    if changes_map && found.parts.is_empty() && found.unowned.is_empty() {
+        return Ok(Some(PastReason::MapOnly));
+    }
+    if found.parts.is_empty() {
+        return Ok(Some(PastReason::NoPart));
+    }
+    if found.unowned.len() > found.parts.iter().map(|p| p.files.len()).sum::<usize>() {
+        return Ok(Some(PastReason::Moved));
+    }
+    let diff = if changes_map {
+        crate::map::git(
+            repo,
+            &[
+                "diff",
+                &crate::history::parent_of(repo, head),
+                head,
+                "--",
+                system_map::MAP_FILE,
+            ],
+        )?
+    } else {
+        String::new()
+    };
+    let json: serde_json::Value = serde_json::from_str(&today).map_err(|e| e.to_string())?;
+    let tracked = json["parts"].as_array().into_iter().flatten().any(|part| {
+        let id = part["id"].as_str().unwrap_or_default();
+        let tier = user
+            .tiers
+            .get(id)
+            .map(String::as_str)
+            .or(part["tier"].as_str())
+            .unwrap_or_default();
+        found.parts.iter().any(|p| p.id == id)
+            && studio_understanding::pr_brief::tracks(tier, id, &diff)
+    });
+    Ok((!tracked).then_some(PastReason::Untracked))
 }
 
 /// `pr_panel` with the store, Daniel's state and the PR while it is ready in hand. A PR not ready is read at its landed commit on the
@@ -421,7 +578,8 @@ pub(super) fn panel_of(
         Some(pr) => (pr.title.clone(), Some(pr.branch.clone())),
         None => (crate::history::landed(repo, number, &head)?.0, None),
     };
-    let brief_head = stored_for(repo, store, number, ready, landed).map(|b| b.head);
+    let landing = open.is_none().then_some(head.as_str());
+    let brief_head = stored_for(repo, store, number, ready, landing).map(|b| b.head);
     let chapters_read = match (open, user, brief_head.as_deref()) {
         (None, Some(user), Some(brief)) => {
             crate::fog::merged_chapters(&user.fog, number, &head, brief)
@@ -438,6 +596,7 @@ pub(super) fn panel_of(
         number,
         title,
         merged: open.is_none(),
+        past: None,
         branch,
         brief_head,
         chapters_read,
@@ -569,6 +728,14 @@ pub(super) fn finish_chapter(
     Ok(())
 }
 
+enum PastWrite<'a> {
+    Trial,
+    Panel {
+        rewrite: bool,
+        report: &'a dyn Fn(studio_understanding::pr_brief_check::Stage),
+    },
+}
+
 impl super::PrBriefs {
     /// Write on request. The trial has its own store and no state file, so it reads
     /// the project's tier overrides without changing the user's read marks.
@@ -580,11 +747,23 @@ impl super::PrBriefs {
         store: &BriefStore,
         state: Option<&Path>,
     ) -> Result<StoredBrief, String> {
-        use studio_understanding::pr_brief::{gather_past, past_meta};
-        let repo = Path::new(project);
         let _claim = self
             .claim_past(project, commit)
             .ok_or("this story is already being written")?;
+        self.write_claimed(project, commit, gh, store, state, PastWrite::Trial)
+    }
+
+    fn write_claimed(
+        &self,
+        project: &str,
+        commit: &str,
+        gh: Option<&str>,
+        store: &BriefStore,
+        state: Option<&Path>,
+        request: PastWrite<'_>,
+    ) -> Result<StoredBrief, String> {
+        use studio_understanding::pr_brief::{gather_past, past_meta, write_pr_brief_staged};
+        let repo = Path::new(project);
         let landing = crate::history::landing(repo, commit)?;
         let base = crate::history::parent_of(repo, commit);
         let today = crate::map::read_map(repo)
@@ -599,6 +778,10 @@ impl super::PrBriefs {
             ..Default::default()
         };
         let (meta, reason) = past_meta(repo, gh, meta)?;
+        // Never spend another write on the same commit-only facts.
+        if matches!(request, PastWrite::Panel { rewrite: true, .. }) && reason.is_some() {
+            return Err("the PR description is still unavailable".into());
+        }
         let mut source = gather_past(repo, &base, meta, today, reason)?;
         // The landing may predate the current repository or have no verified author.
         check_source(repo, &base, &mut source, false);
@@ -610,15 +793,19 @@ impl super::PrBriefs {
         if let Some(old) = store.past(landing.number, commit) {
             source.earlier_decisions = old.brief.decisions;
         }
-        let with = Writing {
-            writer: self.writer.as_deref().map(|w| w as &dyn BriefWriter),
-            model: &self.model(),
+        let writer = self.writer.as_deref().ok_or("no brief writer")?;
+        let story = write_pr_brief_staged(
+            writer,
+            &self.model(),
+            &source,
             store,
-            reading: None,
-        };
-        let story = super::write_brief(&with, &source, |line| {
-            log::warn!("past PR at {commit}: {line}");
-        })?;
+            |line| log::warn!("past PR at {commit}: {line}"),
+            |stage| {
+                if let PastWrite::Panel { report, .. } = request {
+                    report(stage);
+                }
+            },
+        )?;
         if let Some(file) = state {
             crate::map::update_user(file, project, |u| {
                 u.fog.past_reads.remove(commit);

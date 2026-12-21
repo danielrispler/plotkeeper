@@ -8,6 +8,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use studio_understanding::pr_brief::{BriefStore, BriefWriter};
+use studio_understanding::pr_brief_check::Stage;
 
 /// What opening a brief answers: the brief, or that it is being written (it comes through `map-landed`).
 #[derive(Debug, Clone, Serialize)]
@@ -20,10 +21,12 @@ pub enum Opened {
 type SharedWriter = Arc<dyn BriefWriter + Send + Sync>;
 
 /// Who a write is for: written ahead by a lookup, or asked for by an open of Daniel's (spec #957), which the tray says.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 enum Claim {
     Ahead,
     Asked,
+    Past(Stage),
+    Failed,
 }
 
 #[derive(Clone, Hash, PartialEq, Eq)]
@@ -32,10 +35,16 @@ enum Target {
     Past(String),
 }
 
+type AccountProbe = (
+    std::time::Instant,
+    Result<studio_understanding::pr_brief::GhAccounts, String>,
+);
 type Busy = HashMap<(String, Target), Claim>;
 
 /// The shell's PR briefs: the writer, the "PR briefs" model, and what is being written.
 pub struct PrBriefs {
+    accounts: Mutex<Option<AccountProbe>>,
+    pub(super) gh: std::sync::OnceLock<String>,
     /// `None` when the writer is the fake of the checks, which writes no brief.
     pub(super) writer: Option<SharedWriter>,
     seen: Mutex<HashMap<String, Arc<Mutex<Seen>>>>,
@@ -118,10 +127,37 @@ impl PrBriefs {
     pub fn new(writer: Option<SharedWriter>) -> Self {
         Self {
             writer,
+            accounts: Default::default(),
+            gh: Default::default(),
             seen: Mutex::default(),
             busy: Arc::default(),
             startup: Mutex::default(),
         }
+    }
+
+    pub(super) fn gh_path(&self) -> &str {
+        self.gh.get_or_init(|| studio_workbench::gh_path().into())
+    }
+
+    /// Hold only the probe's own lock while asking, so concurrent panels share one query.
+    pub fn past_story_gh(&self, project: String) -> Result<super::PastGh, String> {
+        use std::time::{Duration, Instant};
+        use studio_understanding::pr_brief::{CommitOnly, gh_accounts};
+        let repo = std::path::Path::new(&project);
+        let mut cache = self.accounts.lock().unwrap();
+        let (_, status) = match cache.as_ref() {
+            Some(hit) if hit.0.elapsed() < Duration::from_secs(60) => hit,
+            _ => {
+                let result = gh_accounts(repo, self.gh_path());
+                cache.insert((Instant::now(), result))
+            }
+        };
+        let account = status.as_ref().map_err(Clone::clone)?.account(repo)?;
+        Ok(match account {
+            Some(CommitOnly::NoGh) => super::PastGh::Missing,
+            Some(_) => super::PastGh::Installed,
+            None => super::PastGh::Account,
+        })
     }
 
     /// Whether briefs are written: not without the `claude` program, or with the fake writer of the checks.
@@ -167,7 +203,7 @@ impl PrBriefs {
         };
         for pr in ready {
             let latest = store.latest(pr.number);
-            let claim = busy.get(&key(pr.number)).copied();
+            let claim = busy.get(&key(pr.number)).cloned();
             let (writing, asked) = (claim.is_some(), claim == Some(Claim::Asked));
             let failed = !writing && failed.get(&pr.number) == Some(&pr.head);
             if latest.is_none() && !writing && !failed {
@@ -228,18 +264,39 @@ impl PrBriefs {
     /// Claims `pr` of `project` as being written ahead: `None` when it already is. The claim ends when the guard drops, a panic of the
     /// write included, so a dead write never leaves the PR busy.
     pub(super) fn claim(&self, project: &str, pr: u64) -> Option<BusyGuard> {
-        self.claim_target(project, Target::Open(pr))
+        self.claim_target(project, Target::Open(pr), Claim::Ahead)
     }
 
     pub(super) fn claim_past(&self, project: &str, commit: &str) -> Option<BusyGuard> {
-        self.claim_target(project, Target::Past(commit.into()))
+        self.claim_target(
+            project,
+            Target::Past(commit.into()),
+            Claim::Past(Stage::Writing),
+        )
     }
 
-    fn claim_target(&self, project: &str, target: Target) -> Option<BusyGuard> {
+    pub(super) fn past_state(&self, project: &str, commit: &str) -> Option<super::PastState> {
+        use super::PastState;
+        let key = (project.to_owned(), Target::Past(commit.into()));
+        match self.busy.lock().unwrap().get(&key) {
+            Some(Claim::Past(stage)) => Some(PastState::Writing {
+                stage: stage.clone(),
+            }),
+            Some(Claim::Failed) => Some(PastState::Failed),
+            _ => None,
+        }
+    }
+
+    fn claim_target(&self, project: &str, target: Target, claim: Claim) -> Option<BusyGuard> {
         let key = (project.to_string(), target);
         match self.busy.lock().unwrap().entry(key.clone()) {
+            Entry::Occupied(mut previous) if *previous.get() == Claim::Failed => {
+                previous.insert(claim);
+            }
             Entry::Occupied(_) => return None,
-            Entry::Vacant(free) => free.insert(Claim::Ahead),
+            Entry::Vacant(free) => {
+                free.insert(claim);
+            }
         };
         Some(self.guard(key))
     }
@@ -326,6 +383,22 @@ pub(super) struct BusyGuard {
 }
 
 impl BusyGuard {
+    pub(super) fn stage(&self, stage: Stage) {
+        if let Some(key) = &self.key {
+            self.busy
+                .lock()
+                .unwrap()
+                .insert(key.clone(), Claim::Past(stage));
+        }
+    }
+
+    /// Replace the claim atomically. A retry can take it immediately.
+    pub(super) fn failed(mut self) {
+        if let Some(key) = self.key.take() {
+            self.busy.lock().unwrap().insert(key, Claim::Failed);
+        }
+    }
+
     /// Ends the claim: true when an open of Daniel's asked for the write while it was held.
     pub(super) fn release(mut self) -> bool {
         let key = self.key.take();

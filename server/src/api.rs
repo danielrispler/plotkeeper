@@ -339,6 +339,13 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "number")?,
             arg(a, "landed")?,
         )),
+        "write_past_story" => res(crate::pr_briefs::write_past_story(
+            arc,
+            arg(a, "project")?,
+            arg(a, "number")?,
+            arg(a, "landed")?,
+        )),
+        "past_story_gh" => res(app.briefs.past_story_gh(arg(a, "project")?)),
         "pr_panel" => res(crate::pr_briefs::pr_panel(
             app,
             arg(a, "project")?,

@@ -901,7 +901,10 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         map_review::{Judged, ReviewState, ReviewView, StillTrueFlag},
         micro_worlds::Explored,
         part_catch_ups::Opened as CatchUpOpened,
-        pr_briefs::{BriefView, ChangedFile, Opened as BriefOpened, PrPanel, StaleBase, Waiting},
+        pr_briefs::{
+            BriefView, ChangedFile, Opened as BriefOpened, PastGh, PastOffer, PastReason,
+            PastStart, PastState, PrPanel, StaleBase, Waiting,
+        },
         pre_flight::OpenIssue,
         projects::Project,
         ratify::{
@@ -1201,6 +1204,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             "PrPanel",
             // An open PR's panel (spec #957): its brief partly read, a two-chapter story since the read, the map changed, and a binary file.
             json(PrPanel {
+                past: None,
                 number: 334,
                 title: "PR briefs".into(),
                 branch: Some("issue-334-pr-briefs".into()),
@@ -1230,6 +1234,15 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             "PrPanel",
             // A merged PR's, with no brief stored and the map unchanged.
             json(PrPanel {
+                past: Some(PastOffer {
+                    state: PastState::Writing {
+                        stage: Stage::Checking,
+                    },
+                    reason: None,
+                    rewrite_with_gh: false,
+                    estimate: figure("$0.19–$0.34", false),
+                    median_ms: Some(42000),
+                }),
                 number: 336,
                 title: "Ready for review tray".into(),
                 branch: None,
@@ -1247,6 +1260,14 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             json(Waiting {
                 project: "/repo".into(),
                 numbers: vec![334, 336],
+            }),
+        ),
+        ("PastGh", json(PastGh::Account)),
+        ("PastStart", json(PastStart::Started)),
+        (
+            "PastStart",
+            json(PastStart::Refused {
+                reason: PastReason::Moved,
             }),
         ),
         ("RatifyRow", json(row(Ratified::Ratified, "added"))),
@@ -1668,6 +1689,8 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             "Proof",
             "BriefView",
             "PrPanel",
+            "PastGh",
+            "PastStart",
             "WaitingBriefs",
             "RatifyRow",
             "MapReview",
