@@ -51,7 +51,7 @@ export function alsoRows(groups: AlsoGroup[]): AlsoRow[] {
 // `overview`: this chapter plays the brief's overview first. It is the first chapter opened, and keeps it until it is finished, so it plays once.
 // `story`: a "Since you read" story's head it runs from (#497), played apart from the full brief of the same PR; "" for a brief.
 // `chapter` is `RATIFY_ALONE` while the Ratify step plays on its own.
-type Playing = { project: string; pr: number; chapter: number; step: number; overview: boolean; story: string };
+type Playing = { project: string; pr: number; chapter: number; step: number; overview: boolean; story: string; version: string };
 
 /**
  * A chapter is complete when its last step was seen and its check answered, right or wrong, when it holds one (#342). Leaving
@@ -83,7 +83,7 @@ export function chapterGate(list: Pick<BriefStep, "check">[], fire: () => void):
 
 export type Player = {
   current: () => Playing | null;
-  open: (project: string, pr: number, chapter: number, story?: string) => void;
+  open: (project: string, pr: number, chapter: number, story?: string, version?: string) => void;
   // Moves by `by` steps within `length`; "done" past the last one, which closes the brief and starts it over next time.
   go: (by: number, length: number) => "moved" | "done";
   // Leaves the brief where it is; the next `open` of it continues from there.
@@ -106,16 +106,16 @@ export function briefPlayer(deps: { scrubbed: () => boolean; backToNow: () => vo
   // Per brief: the chapter that carries the overview (the first opened), and whether it has been played to its end.
   const carrier = new Map<string, number>();
   const played = new Set<string>();
-  const briefKey = (p: { project: string; pr: number; story: string }) => `${p.project}|${p.pr}|${p.story}`;
-  const key = (p: { project: string; pr: number; story: string; chapter: number }) => `${briefKey(p)}|${p.chapter}`;
+  const briefKey = (p: { project: string; pr: number; story: string; version: string }) => `${p.project}|${p.pr}|${p.story}|${p.version}`;
+  const key = (p: { project: string; pr: number; story: string; version: string; chapter: number }) => `${briefKey(p)}|${p.chapter}`;
   let now: Playing | null = null;
   return {
     current: () => now,
-    open(project, pr, chapter, story = "") {
+    open(project, pr, chapter, story = "", version = "") {
       if (deps.scrubbed()) deps.backToNow();
       // Opening over a brief that is open leaves that one where it is.
       if (now) left.set(key(now), now.step);
-      const at = { project, pr, chapter, step: 0, story };
+      const at = { project, pr, chapter, step: 0, story, version };
       const brief = briefKey(at);
       if (chapter !== RATIFY_ALONE && !played.has(brief) && !carrier.has(brief)) carrier.set(brief, chapter);
       now = { ...at, step: left.get(key(at)) ?? 0, overview: !played.has(brief) && carrier.get(brief) === chapter };

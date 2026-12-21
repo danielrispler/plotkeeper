@@ -910,17 +910,11 @@ pub fn map_history(
     part: String,
     cursor: Option<usize>,
 ) -> Result<crate::history::Page, String> {
-    let briefs = crate::pr_briefs::store_of(&project);
     crate::history::part_history(
         Path::new(&project),
         &part,
         cursor,
         &read_user(&state_file()?, &project),
-        |n| {
-            briefs
-                .as_ref()
-                .is_some_and(|store| store.latest(n).is_some())
-        },
     )
 }
 

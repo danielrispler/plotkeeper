@@ -2062,6 +2062,10 @@ fn the_landed_commit_distinguishes_two_prs_with_one_number() {
                 .collect::<Vec<_>>(),
             [if merge_first { "beta" } else { "alpha" }]
         );
+        let decided: Project = serde_json::from_value(serde_json::json!({
+            "records": [{ "pr": 7, "kind": "decision", "id": "d1", "state": "accepted" }]
+        }))
+        .unwrap();
         // A panel opened before merge may still know only the number.
         let latest = panel_of(repo, &store, None, None, 7, None).unwrap();
         assert_eq!(latest.head, cases[1].commit);
@@ -2124,7 +2128,7 @@ fn the_landed_commit_distinguishes_two_prs_with_one_number() {
             let rows = ratify::pr_rows(
                 &cache,
                 &project,
-                mine.clone(),
+                decided.clone(),
                 7,
                 None,
                 Some((&commit, &data.path().join("map-state.json"))),
@@ -2134,7 +2138,8 @@ fn the_landed_commit_distinguishes_two_prs_with_one_number() {
             .unwrap();
             assert_eq!(
                 rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
-                [part]
+                if newest { vec![part, "d1"] } else { vec![part] },
+                "a decision kept by number is the newest landing's alone"
             );
         }
     }
@@ -2731,6 +2736,7 @@ fn a_past_story_uses_todays_parts_and_the_landings_own_diff() {
     }
 }
 
+#[allow(clippy::too_many_lines, reason = "a table of cases, one per row")]
 fn gh_cases(
     commit: &str,
 ) -> Vec<(
@@ -2750,6 +2756,13 @@ fn gh_cases(
         ..Default::default()
     };
     let signed_in = || ok(r#"{"hosts":{"github.com":[{"state":"success"}]}}"#);
+    let old_gh = || fail("unknown flag: --no-refresh");
+    // As gh 2.108.0 prints it, and its source since 2.0.0.
+    let unknown_host = || {
+        fail(
+            "none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`\n",
+        )
+    };
     let linked = |sha: &str, issues: &[u64]| {
         let closing: Vec<_> = issues
             .iter()
@@ -2766,16 +2779,52 @@ fn gh_cases(
         ("missing", signed_in(), reply(commit), "no_gh"),
         (
             "signed out",
-            ok(r#"{"hosts":{"elsewhere":[{"state":"success"}]}}"#),
+            ok(r#"{"hosts":{}}"#),
             reply(commit),
             "no_account",
         ),
-        // gh reports only the first unsupported flag in the auth status arguments.
         (
-            "old",
-            fail("unknown flag: --no-refresh"),
+            "signed in elsewhere",
+            ok(r#"{"hosts":{"github.com":[],"elsewhere":[{"state":"success"}]}}"#),
             reply(commit),
-            "remote",
+            "no_account",
+        ),
+        ("ssh alias", signed_in(), reply(commit), "remote"),
+        ("ssh over https", signed_in(), reply(commit), "remote"),
+        (
+            "no origin",
+            signed_in(),
+            fail("no git remotes found\n"),
+            "no_pr",
+        ),
+        ("unknown host", signed_in(), unknown_host(), "no_pr"),
+        // gh reports only the first unsupported flag in the auth status arguments.
+        ("old", old_gh(), reply(commit), "remote"),
+        ("old, unknown host", old_gh(), unknown_host(), "no_pr"),
+        (
+            "old, signed out",
+            old_gh(),
+            Behaviour {
+                code: 4,
+                ..fail(
+                    "To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.\n",
+                )
+            },
+            "no_account",
+        ),
+        (
+            "old, login refused",
+            old_gh(),
+            fail(
+                "HTTP 401: Bad credentials (https://api.github.com/graphql)\nTry authenticating with:  gh auth login\n",
+            ),
+            "error",
+        ),
+        (
+            "old, offline",
+            old_gh(),
+            fail("error connecting to api.github.com"),
+            "error",
         ),
         (
             "no JSON support",
@@ -2888,15 +2937,6 @@ fn a_past_story_only_uses_gh_text_for_the_same_landing() {
     use studio_test_support::{git, repo};
     let (dir, project) = repo();
     let repo = dir.path();
-    git(
-        repo,
-        &[
-            "remote",
-            "add",
-            "origin",
-            "git@github.com:owner/project.git",
-        ],
-    );
     put(repo, "alpha/a.rs", "first");
     git(repo, &["add", "-A"]);
     git(
@@ -2908,6 +2948,16 @@ fn a_past_story_only_uses_gh_text_for_the_same_landing() {
     git(repo, &["add", "-A"]);
     git(repo, &["commit", "-qm", "Map"]);
     for (name, auth, lookup, want) in gh_cases(&commit) {
+        let origin = match name {
+            "ssh alias" => "git@github-work:owner/project.git",
+            "ssh over https" => "ssh://git@ssh.github.com:443/owner/project.git",
+            "unknown host" | "old, unknown host" => "git@elsewhere:owner/project.git",
+            _ => "git@github.com:owner/project.git",
+        };
+        git(repo, &["config", "remote.origin.url", origin]);
+        if name == "no origin" {
+            git(repo, &["remote", "remove", "origin"]);
+        }
         let data = tempfile::tempdir().unwrap();
         let gh = if name == "missing" {
             data.path().join("missing")
@@ -3172,13 +3222,6 @@ fn a_past_story_supplies_landed_decisions_but_no_number_based_offer() {
     let mut tray = [ready(7)];
     briefs.annotate_with(&project, &store, None, &mut tray);
     assert!(tray[0].brief.is_none());
-    let strip = crate::history::part_history(dir.path(), "beta", None, &Default::default(), |n| {
-        store.latest(n).is_some()
-    })
-    .unwrap()
-    .entries;
-    assert!(strip.iter().any(|entry| entry.commit == pair[1].commit));
-    assert!(strip.iter().all(|entry| entry.brief.is_none()));
     let fog = crate::fog::UnreadCommit {
         commit: pair[0].commit.clone(),
         pr: Some(7),
@@ -3275,6 +3318,156 @@ fn story_app() -> crate::App {
     .unwrap();
     app.briefs = PrBriefs::new(Some(Arc::new(StoryWriter::default())));
     app
+}
+
+/// The page sends what it played: the story may have been rewritten, or its PR merged, since it opened.
+#[test]
+#[allow(clippy::too_many_lines, reason = "a table of cases, one per row")]
+fn a_finished_chapter_counts_for_the_story_played_and_its_landing() {
+    use crate::prs::{Looked, Trigger};
+    use serde_json::json;
+    use studio_test_support::{git, repo};
+    let app = std::sync::Arc::new(story_app());
+    let later = studio_understanding::millis() + 3_600_000;
+    let open = r#"{"number":7,"isDraft":false,"state":"OPEN","headRefOid":"open"}"#;
+    for (name, subject, past, written_at, ready, sent, want) in [
+        (
+            "merged since",
+            "Work (#7)",
+            false,
+            5,
+            false,
+            Some(0),
+            "landing",
+        ),
+        (
+            "an older page",
+            "Work (#7)",
+            false,
+            5,
+            false,
+            None,
+            "landing",
+        ),
+        (
+            "an older landing",
+            "Work (#7)",
+            false,
+            later,
+            false,
+            Some(0),
+            "number",
+        ),
+        ("not landed", "Work", false, 5, false, Some(0), "number"),
+        ("still open", "Work (#7)", false, 5, true, Some(0), "number"),
+        (
+            "open, rewritten",
+            "Work (#7)",
+            false,
+            5,
+            false,
+            Some(1),
+            "nothing",
+        ),
+        ("past", "Work (#7)", true, 0, false, Some(0), "landing"),
+        (
+            "past, an older page",
+            "Work (#7)",
+            true,
+            0,
+            false,
+            None,
+            "landing",
+        ),
+        (
+            "past, rewritten",
+            "Work (#7)",
+            true,
+            0,
+            false,
+            Some(1),
+            "nothing",
+        ),
+    ] {
+        let (dir, project) = repo();
+        put(dir.path(), "system-map.json", MAP);
+        put(dir.path(), "alpha/a.rs", "work");
+        git(dir.path(), &["add", "-A"]);
+        git(dir.path(), &["commit", "-qm", subject]);
+        let commit = git(dir.path(), &["rev-parse", "HEAD"]);
+        let store = store_of(&project).unwrap();
+        // Two chapters light alpha, and the first was read while the PR was open.
+        let story = if past {
+            app.briefs
+                .write_past(&project, &commit, None, &store, None)
+                .unwrap()
+        } else {
+            let reply = Fake::new().write("opus", "").unwrap().text;
+            let mut brief = studio_understanding::pr_brief::parse_reply(&reply).unwrap();
+            brief.chapters.push(brief.chapters[0].clone());
+            let brief = StoredBrief {
+                pr: 7,
+                head: "open".into(),
+                written_at,
+                brief,
+                ..Default::default()
+            };
+            store.put(&brief).unwrap();
+            brief
+        };
+        let chapter = story.brief.chapters.len() - 1;
+        let file = crate::map::state_file().unwrap();
+        let before = crate::map::update_user(&file, &project, |u| {
+            u.fog
+                .reads
+                .entry(7)
+                .or_default()
+                .mark(0, "open", lit_parts(&story.brief), 1);
+            let entry = crate::fog::Entry {
+                commit: commit.clone(),
+                pr: Some(7),
+                strength: crate::fog::Strength::Thin,
+                why: vec![],
+                lines: 1,
+            };
+            u.fog.parts.insert("alpha".into(), vec![entry]);
+        })
+        .unwrap();
+        if ready {
+            let view = |_: &str| Looked::Found(open.into());
+            let now = std::time::Instant::now();
+            app.prs.ask(
+                &project,
+                Trigger::TurnEnd,
+                now,
+                &["pr".into()],
+                view,
+                || None,
+            );
+        }
+        let mut args =
+            json!({"project": project, "number": 7, "chapter": chapter, "head": story.head});
+        if past {
+            args["landed"] = commit.clone().into();
+        }
+        if let Some(newer) = sent {
+            args["writtenAt"] = (story.written_at - newer).into();
+        }
+        let reply = crate::api::call(&app, &NoPage, "brief_chapter_done", args);
+        assert!(reply.is_ok(), "{name}: {reply:?}");
+        let after = crate::map::read_user(&file, &project);
+        let got = if after == before {
+            "nothing"
+        } else if after.fog.reads != before.fog.reads {
+            assert_eq!(after.fog.parts, before.fog.parts, "{name}");
+            "number"
+        } else {
+            assert!(after.fog.past_reads.contains_key(&commit), "{name}");
+            assert!(after.fog.parts.is_empty(), "{name}: the mist stays");
+            "landing"
+        };
+        assert_eq!(got, want, "{name}");
+    }
 }
 
 #[test]
@@ -3403,6 +3596,19 @@ fn past_story_gh_is_separate_and_caches_every_answer() {
     }
 }
 
+struct Changes(std::sync::mpsc::Sender<()>);
+impl crate::Sink for Changes {
+    fn emit(&self, name: &str, _: serde_json::Value) {
+        if name == "map-landed" {
+            self.0.send(()).ok();
+        }
+    }
+    fn focused(&self) -> bool {
+        true
+    }
+    fn replayed(&self) {}
+}
+
 #[test]
 fn past_story_command_reports_progress_failure_retry_and_storage() {
     use serde_json::json;
@@ -3411,25 +3617,15 @@ fn past_story_command_reports_progress_failure_retry_and_storage() {
         time::Duration,
     };
     use studio_test_support::{git, repo};
-    struct Changes(std::sync::mpsc::Sender<()>);
-    impl crate::Sink for Changes {
-        fn emit(&self, name: &str, _: serde_json::Value) {
-            if name == "map-landed" {
-                self.0.send(()).ok();
-            }
-        }
-        fn focused(&self) -> bool {
-            true
-        }
-        fn replayed(&self) {}
-    }
     let mut app = story_app();
     let (dir, project) = repo();
     let repo = dir.path();
-    put(repo, "alpha/a.rs", "work");
-    git(repo, &["add", "-A"]);
-    git(repo, &["commit", "-qm", "Work (#7)"]);
-    let commit = git(repo, &["rev-parse", "HEAD"]);
+    let [commit, unknown, reused] = [7, 8, 9].map(|number| {
+        put(repo, &format!("alpha/{number}.rs"), "work");
+        git(repo, &["add", "-A"]);
+        git(repo, &["commit", "-qm", &format!("Work (#{number})")]);
+        git(repo, &["rev-parse", "HEAD"])
+    });
     put(repo, "system-map.json", MAP);
     let data = tempfile::tempdir().unwrap();
     let configure = |case| {
@@ -3452,27 +3648,32 @@ fn past_story_command_reports_progress_failure_retry_and_storage() {
         .set(configure("network").to_str().unwrap().into())
         .unwrap();
     let app = Arc::new(app);
-    let press = || {
+    let press_on = |number: u64, commit: &str| {
         let result = crate::api::call(
             &app,
             &NoPage,
             "write_past_story",
-            json!({"project":project,"number":7,"landed":commit}),
+            json!({"project":project,"number":number,"landed":commit}),
         );
         assert!(result.is_ok(), "{result:?}");
         result.unwrap()
     };
-    let panel = || json!(pr_panel(&app, project.clone(), 7, Some(commit.clone())).unwrap());
-    let until = |state: &str| {
+    let press = || press_on(7, &commit);
+    let panel_at = |number, commit: &str| {
+        json!(pr_panel(&app, project.clone(), number, Some(commit.into())).unwrap())
+    };
+    let panel = || panel_at(7, &commit);
+    let until_on = |number, commit: &str, state: &str| {
         for _ in 0..10 {
             changed.recv_timeout(Duration::from_secs(10)).unwrap();
-            let reply = panel();
+            let reply = panel_at(number, commit);
             if reply["past"]["state"] == state {
                 return reply;
             }
         }
         panic!("never saw {state}");
     };
+    let until = |state: &str| until_on(7, &commit, state);
     assert_eq!(press()["kind"], "started");
     assert_eq!(until("failed")["brief_head"], json!(null));
     configure("signed out");
@@ -3493,4 +3694,17 @@ fn past_story_command_reports_progress_failure_retry_and_storage() {
     assert_eq!(until("stored")["past"]["rewrite_with_gh"], false);
     assert_eq!(press()["kind"], "stored");
     assert_eq!(store_of(&project).unwrap().records().len(), 2);
+    // GitHub has no description to add to these two, whoever is signed in.
+    for (number, landed, case, reason) in [
+        (8, &unknown, "no origin", "no_pr"),
+        (9, &reused, "reused", "different_pr"),
+    ] {
+        configure(case);
+        assert_eq!(press_on(number, landed)["kind"], "started");
+        let stored = until_on(number, landed, "stored");
+        let story = store_of(&project).unwrap().past(number, landed).unwrap();
+        assert_eq!(json!(story.partial_facts.commit_only), reason);
+        assert_eq!(stored["past"]["rewrite_with_gh"], false, "{case}");
+        assert_eq!(press_on(number, landed)["kind"], "stored", "{case}");
+    }
 }

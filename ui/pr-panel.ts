@@ -273,18 +273,18 @@ function storyNodes(at: Shown, sections: PrPanelView): HTMLElement[] {
   const press = () => {
     if (!isUnavailable(again)) void writeStory(at);
   };
+  const why = story.why ? [text("p", story.why, "pr-quiet pr-story-why")] : [];
   const again = keyed(pressable(text("button", story.kind === "failed" ? "Try again" : story.label, "primary pr-story-button"), null, press), "story-button");
   if (story.kind === "failed") {
     const row = keyed(text("div", "", "pr-failed"), "failed");
-    availability(again, "Write this PR's story again");
-    row.append(text("p", story.line, "pr-line"), again);
+    availability(again, "Write this PR's story again", story.why);
+    row.append(text("p", story.line, "pr-line"), again, ...why);
     return explained(row, PR_PANEL.failed, explanationsOn());
   }
   const block = keyed(text("div", "", "pr-story"), "story");
   const { line, share } = story.cost ? buildUsage(story.cost.figure, draftTime(story.cost.ms)) : { line: "", share: null };
   availability(again, share ?? "Write this PR's story with Claude Code", story.why);
-  block.append(again);
-  if (story.why) block.append(text("p", story.why, "pr-quiet pr-story-why"));
+  block.append(again, ...why);
   if (story.cost) {
     const usage = text("p", line, "run-cost pr-story-cost");
     if (share) {

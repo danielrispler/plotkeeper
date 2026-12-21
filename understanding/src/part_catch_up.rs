@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 /// The stored catch-up's format version; a reader ignores fields it does not know.
 pub const STORED_VERSION: u32 = 1;
 
-/// One fog entry of the part: a commit, with its PR's title and body when it came from one (a squash merge carries them), else
+/// One fog entry of the part: a commit, with its PR's title and body when it came from one (its landed commit carries them), else
 /// its subject.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct FogEntry {
@@ -1384,16 +1384,6 @@ fn git(repo: &Path, args: &[&str], input: &str) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// The PR a squash-merge subject `Title (#N)` came from, and the title without it.
-fn split_subject(subject: &str) -> (Option<u64>, String) {
-    let subject = subject.trim_end();
-    subject
-        .strip_suffix(')')
-        .and_then(|s| s.rsplit_once(" (#"))
-        .and_then(|(title, n)| Some((Some(n.parse().ok()?), title.to_string())))
-        .unwrap_or((None, subject.to_string()))
-}
-
 /// What `git` gives for the catch-up of `part` over `fog` (its fog entries' commits, oldest first) in `repo`: the map at the
 /// newest and before the oldest, the whole diff between them, the tagged tests, and each entry's text and files. `passed_map` is
 /// the map the server measures, which places the catch-up when its newest entry has no map.
@@ -1466,7 +1456,8 @@ fn read_entry(record: &str) -> Option<(&str, FogEntry)> {
     let (head, files) = record.split_once('\u{3}')?;
     let mut head = head.splitn(3, '\u{2}');
     let (commit, subject, body) = (head.next()?, head.next()?, head.next()?);
-    let (pr, title) = split_subject(subject);
+    let (pr, title) = studio_workbench::landed_pr(subject, body)
+        .map_or((None, subject), |(number, title)| (Some(number), title));
     let files = files.split('\0').filter_map(|line| {
         let mut line = line.trim_start().splitn(3, '\t');
         let lines = |n: &str| n.parse::<usize>().unwrap_or(0); // A binary file's is "-".
@@ -1478,25 +1469,10 @@ fn read_entry(record: &str) -> Option<(&str, FogEntry)> {
         FogEntry {
             commit: commit.into(),
             pr,
-            title,
+            title: title.trim_end().into(),
             body: body.trim_end().into(),
             files: files.collect(),
             ..FogEntry::default()
         },
     ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::split_subject;
-
-    #[test]
-    fn a_squash_subject_names_its_pr_and_a_plain_one_does_not() {
-        assert_eq!(
-            split_subject("Studio: thing (#12)\n"),
-            (Some(12), "Studio: thing".to_string())
-        );
-        assert_eq!(split_subject("fix typo"), (None, "fix typo".to_string()));
-        assert_eq!(split_subject("odd (#x)"), (None, "odd (#x)".to_string()));
-    }
 }

@@ -10,7 +10,7 @@ use crate::prs::Ready;
 use serde::Serialize;
 use std::{path::Path, sync::Arc};
 use studio_understanding::pr_brief::{
-    BriefStore, BriefWriter, PrMeta, PrSource, StoredBrief, fetch_meta, gather,
+    BriefStore, BriefWriter, CommitOnly, PrMeta, PrSource, StoredBrief, fetch_meta, gather,
 };
 
 /// The numbers of the ready PRs a brief is waiting for: the brief is stored and Daniel has not read all of it at the PR's current
@@ -388,6 +388,15 @@ pub enum PastStart {
     Refused { reason: PastReason },
 }
 
+/// Whether signing in to `gh` could give `story` the PR's description. GitHub has none for a PR it does not know here, or that is
+/// another PR.
+fn wants_gh(story: &StoredBrief) -> bool {
+    matches!(
+        story.partial_facts.commit_only,
+        Some(CommitOnly::NoGh | CommitOnly::NoAccount)
+    )
+}
+
 /// Only an explicit request for a landing may start a past story.
 pub fn write_past_story(
     app: &Arc<App>,
@@ -412,13 +421,10 @@ pub fn write_past_story(
     // Check under the claim, even if the page saw no story. Another tab may have finished one.
     let open = app.prs.ready(&project).iter().any(|r| r.number == number);
     let stored = stored_for(repo, &store, number, open, Some(&landed));
-    if stored
-        .as_ref()
-        .is_some_and(|b| b.partial_facts.commit_only.is_none())
-    {
+    let rewrite = stored.as_ref().is_some_and(wants_gh);
+    if stored.is_some() && !rewrite {
         return Ok(PastStart::Stored);
     }
-    let rewrite = stored.is_some();
     let app = app.clone();
     std::thread::spawn(move || {
         let changed = || app.events.emit("map-landed", serde_json::json!(project));
@@ -493,7 +499,7 @@ pub fn pr_panel(
             } else {
                 PastState::Ready
             }),
-            rewrite_with_gh: story.is_some_and(|story| story.partial_facts.commit_only.is_some()),
+            rewrite_with_gh: story.as_ref().is_some_and(wants_gh),
             estimate,
             median_ms,
         });
@@ -675,7 +681,8 @@ pub fn brief_since_done(
 }
 
 /// The page saw the last step while focused and the check was answered.
-/// A finish after merge marks the chapter for this landing alone.
+/// A finish after merge marks the chapter for this landing alone, also when the page opened the brief before the merge. `written_at`
+/// is the played story's: a finish of one rewritten since counts for nothing.
 pub fn brief_chapter_done(
     app: &App,
     project: String,
@@ -683,17 +690,25 @@ pub fn brief_chapter_done(
     chapter: usize,
     head: String,
     landed: Option<String>,
+    written_at: Option<u64>,
 ) -> Result<(), String> {
     let store = store_of(&project).ok_or("no data folder")?;
+    let repo = Path::new(&project);
+    let open = app.prs.ready(&project).iter().any(|r| r.number == number);
     let stored = if let Some(commit) = &landed {
-        let repo = Path::new(&project);
         crate::history::landed(repo, number, commit)?;
-        let open = app.prs.ready(&project).iter().any(|r| r.number == number);
         stored_for(repo, &store, number, open, Some(commit)).filter(|brief| brief.head == head)
     } else {
         store.get(number, &head)
     }
     .ok_or("that brief is not stored")?;
+    if written_at.is_some_and(|at| at != stored.written_at) {
+        return Ok(());
+    }
+    let landed = match landed {
+        None if !open => landed_since(repo, number, stored.written_at),
+        landed => landed,
+    };
     finish_chapter(
         &crate::map::state_file()?,
         &project,
@@ -703,6 +718,18 @@ pub fn brief_chapter_done(
     )?;
     app.events.emit("map-landed", serde_json::json!(project));
     Ok(())
+}
+
+/// The newest landing of PR `number`, when it is no older than a brief of `written_at`. An older one is another PR's, from before the
+/// number was used again: this PR may still be open and only missing from the ready ones.
+fn landed_since(repo: &Path, number: u64, written_at: u64) -> Option<String> {
+    use crate::ratify::{WALK, first_parents};
+    let reference = crate::map::walked_ref(repo)?;
+    first_parents(repo, &reference, WALK, crate::stop_rules::merge_number)
+        .into_iter()
+        .find(|landing| landing.pr == Some(number))
+        .filter(|landing| landing.at * 1000 >= written_at)
+        .map(|landing| landing.commit)
 }
 
 pub(super) fn finish_chapter(
@@ -723,7 +750,7 @@ pub(super) fn finish_chapter(
         })?;
         return Ok(());
     }
-    // An open PR has no landing to clear. Its number may belong to an older landing too.
+    // An open PR has no landing to clear.
     crate::fog::mark_read(file, project, stored.pr, chapter, &stored.head, lit, at)?;
     Ok(())
 }

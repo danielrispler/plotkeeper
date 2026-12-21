@@ -874,8 +874,14 @@ fn gathering_reads_each_entrys_text_and_files_from_git() {
         &["merge", "-q", "--no-ff", "-m", "Merge the side", "side"],
     );
     let merge = git(path, &["rev-parse", "HEAD"]).trim().to_string();
+    git(path, &["checkout", "-q", "-b", "topic"]);
+    commit("alpha/topic.rs", "1\n", "on the topic");
+    git(path, &["checkout", "-q", "main"]);
+    let message = "Merge pull request #8 from o/topic\n\nAlpha merges\n\nWhy.";
+    git(path, &["merge", "-q", "--no-ff", "-m", message, "topic"]);
+    let landed = git(path, &["rev-parse", "HEAD"]).trim().to_string();
 
-    let fog = [first.clone(), merge.clone()];
+    let fog = [first.clone(), merge.clone(), landed.clone()];
     let source = gather_catch_up(std::path::Path::new(&main), "alpha", &fog, None).unwrap();
     let entry = |commit: &str, pr, title: &str, body: &str, file: &str, lines| FogEntry {
         commit: commit.into(),
@@ -897,6 +903,14 @@ fn gathering_reads_each_entrys_text_and_files_from_git() {
                 2
             ),
             entry(&merge, None, "Merge the side", "", "alpha/side.rs", 1),
+            entry(
+                &landed,
+                Some(8),
+                "Alpha merges",
+                "Alpha merges\n\nWhy.",
+                "alpha/topic.rs",
+                1
+            ),
         ]
     );
     assert_eq!(source.map_before.trim(), MAP);

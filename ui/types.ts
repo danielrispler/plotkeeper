@@ -896,9 +896,8 @@ export type Proof = { file: string; line: number; test: string | null; first: nu
 
 /**
  * One commit of a part's history strip, newest first; `fogged` is a commit Daniel has not caught up on.
- * `brief`: the PR whose stored brief this commit offers (`pr_briefs.rs`), when it has one.
  */
-export type HistoryEntry = { placement: "own" | "today"; commit: string; short: string; label: string; fogged: boolean; pr: number | null; brief: number | null };
+export type HistoryEntry = { placement: "own" | "today"; commit: string; short: string; label: string; fogged: boolean; pr: number | null };
 export type HistoryPage = {
   history: HistoryVersion | null;
   entries: HistoryEntry[];
@@ -1307,7 +1306,7 @@ export interface Commands {
   pre_flight_clear: { args: Project; reply: null };
   micro_world_explore: { args: Project & { subject: { kind: "flow"; id: string } | { kind: "figure"; pr: number; chapter: number; step: number } }; reply: Explored };
   micro_world_page: { args: Project & { key: string }; reply: string };
-  brief_chapter_done: { args: PrTarget & { chapter: number; head: string }; reply: void };
+  brief_chapter_done: { args: PrTarget & { chapter: number; head: string; writtenAt: number }; reply: void };
   brief_since_done: { args: InPr & { head: string }; reply: void };
   briefs_waiting: { args: { project: string }; reply: WaitingBriefs | null };
   // null withholds Ratify altogether for a past story. An empty list still allows Guard and head lines.

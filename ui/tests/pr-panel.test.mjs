@@ -92,9 +92,11 @@ const storyCases = [
   ["checking claims", { ...merged(offer({ state: "writing", stage: { kind: "checking" } })) }, (got) => got.story?.line, "Checking claims…"],
   ["fixing problems", { ...merged(offer({ state: "writing", stage: { kind: "fixing", claims: 2 } })) }, (got) => got.story?.line, "Fixing 2 problems…"],
   ["a press the server has not answered yet waits at once", { ...merged(offer()), asking: true }, (got) => got.story, { kind: "writing", line: "Writing the story…" }],
-  ["failed: it says so, to try again, claiming nothing about gh", { ...merged(offer({ state: "failed" })), gh: "missing" }, (got) => got.story, { kind: "failed", line: "The story could not be written." }],
+  ["failed: it says so, to try again, claiming nothing about gh", { ...merged(offer({ state: "failed" })), gh: "missing" }, (got) => got.story, { kind: "failed", line: "The story could not be written.", why: null }],
+  ["failed, and a reason holds now: Try again is muted with it", merged(offer({ state: "failed", reason: "untracked" })), (got) => got.story, { kind: "failed", line: "The story could not be written.", why: "It changed nothing you track" }],
   ["a stored story offers nothing", { ...merged(offer({ state: "stored" }), stored()) }, (got) => got.story, null],
   ["a commit-only story with an account: Write it again with the PR's description, the same cost", { ...merged(offer({ state: "stored", rewrite_with_gh: true, median_ms: 30000 }), withCommitOnly("no_gh")), gh: "account" }, (got) => got.story, button({ label: "Write it again with the PR's description", again: true, cost: { figure, ms: 30000 } })],
+  ["a reason holds now: Write it again is muted with it, no cost", { ...merged(offer({ state: "stored", rewrite_with_gh: true, reason: "moved" }), withCommitOnly("no_gh")), gh: "account" }, (got) => got.story, button({ label: "Write it again with the PR's description", again: true, why: "Most files have moved since this PR", cost: null })],
   ["a commit-only story waits for an account answer before offering it again", { ...merged(offer({ state: "stored", rewrite_with_gh: true }), withCommitOnly("no_gh")), gh: "installed" }, (got) => got.story, null],
   ["no account answer yet: no rewrite offered", { ...merged(offer({ state: "stored", rewrite_with_gh: true }), withCommitOnly("no_gh")) }, (got) => got.story, null],
   ["a story with the description is not offered again", { ...merged(offer({ state: "stored" }), stored()), gh: "account" }, (got) => got.story, null],
@@ -142,7 +144,7 @@ const trayReady = [];
 /** @type {(command: string, args: any) => unknown} */
 const answers = (command, args) =>
   command === "map_state" ? state(args.project, trayReady) : command === "pr_panel" ? answer({ number: args.number }) : command === "pr_ratify" ? [] : command === "map_history" ? { history: null, cursor: null, stop: "start", reached: 100, entries: [{ placement: "own", commit: "2".repeat(40), short: "2222222", label: "Merge #8", fogged: false, pr: 8, brief: 8 },
-    { placement: "today", commit: "1".repeat(40), short: "1111111", label: "#8 Earlier", fogged: false, pr: 8, brief: null }] } : null;
+    { placement: "today", commit: "1".repeat(40), short: "1111111", label: "#8 Earlier", fogged: false, pr: 8 }] } : null;
 const find = (node) => [node, ...(node.childNodes ?? []).flatMap(find)];
 const page = (async () => {
   const get = (id) => {
@@ -357,7 +359,7 @@ for (const way of waysIn) {
     if (panel?.kind === "pr" && panel.landed && playing) {
       const { gateOf } = await import("../../dist/map-brief-player.js");
       gateOf()?.sawLast();
-      assert.deepEqual(asked("brief_chapter_done"), [{ project: "/r", number: 7, chapter: 0, head: "h2", landed: "1".repeat(40) }]);
+      assert.deepEqual(asked("brief_chapter_done"), [{ project: "/r", number: 7, chapter: 0, head: "h2", landed: "1".repeat(40), writtenAt: 1 }]);
     } else if (panel?.kind === "pr" && panel.landed && way.replies?.guard_draft) {
       const target = { project: "/r", number: 8, landed: "2".repeat(40) };
       for (const name of ["pr_panel", "pr_brief_stored", "pr_ratify"]) assert.deepEqual(asked(name), [target]);
@@ -369,7 +371,7 @@ for (const way of waysIn) {
       assert.deepEqual(asked("pr_ratify").at(-1), target);
       const { gateOf } = await import("../../dist/map-brief-player.js");
       gateOf()?.sawLast();
-      assert.deepEqual(asked("brief_chapter_done"), [{ ...target, chapter: 0, head: "h2" }]);
+      assert.deepEqual(asked("brief_chapter_done"), [{ ...target, chapter: 0, head: "h2", writtenAt: 1 }]);
       player.close();
       box().querySelector(".pr-ratify").click();
       await later();
@@ -577,7 +579,7 @@ test("three pages, the focused Files action and both scroll positions survive a 
     return { history, cursor: from === 40 ? null : from + 20, stop: from === 40 ? "start" : "rows", reached: 100,
       entries: Array.from({ length: 20 }, (_, i) => {
         const commit = String(1000000 - from - i);
-        return { commit, short: commit, label: "Edit " + commit, placement: "own", pr: null, brief: null, fogged: commit === "1000000" };
+        return { commit, short: commit, label: "Edit " + commit, placement: "own", pr: null, fogged: commit === "1000000" };
       }) };
   };
   els.set("map-sheet", connect(new Live("div")));
@@ -678,6 +680,40 @@ const open = async (project, number) => {
 };
 const story = (parent) => find(parent).find((node) => node.className?.includes?.("pr-story-button"));
 
+test("a rewritten story is read on its own, with its own Ratify rows, while the older one plays", async () => {
+  const { openMap, openPrPanel, box } = await page;
+  const { gateOf, player, ratifyRows } = await import("../../dist/map-brief-player.js");
+  let written_at = 1;
+  reply = (command, args) => {
+    if (command === "map_state") return state(args.project);
+    if (command === "pr_panel") return answer({ merged: true, branch: null, head: SHA, brief_head: SHA });
+    if (command === "pr_brief_stored") return stored({ chapters: [three[0]] }, { head: SHA, written_at });
+    if (command === "pr_ratify") return [decided("d" + written_at, "not-yet")];
+    return null;
+  };
+  openMap("/rewritten");
+  await later();
+  openPrPanel("/rewritten", 955, undefined, SHA);
+  await later();
+  const play = async () => {
+    box().querySelector(".pr-continue").click();
+    await later();
+  };
+  await play();
+  gateOf()?.sawLast();
+  const reads = () => asked("brief_chapter_done").filter((args) => args.project === "/rewritten").map((args) => args.writtenAt);
+  assert.deepEqual(reads(), [1]);
+  written_at = 2;
+  for (const run of heard["map-landed"] ?? []) run({ payload: "/rewritten" });
+  await later();
+  calls.length = 0;
+  await play();
+  assert.deepEqual(ratifyRows(955)?.map((row) => row.id), ["d2"], "the older story's rows are not the new one's");
+  gateOf()?.sawLast();
+  assert.deepEqual(reads(), [2]);
+  player.close();
+});
+
 test("opening five merged PRs' panels sends no write command", async () => {
   const { box } = await page;
   for (const n of [1, 2, 3, 4, 5]) {
@@ -713,10 +749,14 @@ test("the story button writes only when pressed, with the landed commit, and the
   assert.equal(asked("write_past_story").length, 2, "Try again writes it again");
 });
 
-test("a muted story button stays focusable, says why for a screen reader, and presses nothing", async () => {
+for (const [name, extra, brief] of /** @type {const} */ ([
+  ["the first write", {}, null],
+  ["Write it again", { state: "stored", rewrite_with_gh: true }, stored({}, { partial_facts: { commit_only: "no_gh" } })],
+  ["Try again", { state: "failed" }, null],
+])) test(`a muted story button stays focusable, says why for a screen reader, and presses nothing: ${name}`, async () => {
   const { box } = await page;
-  pastPage(311, { past: pastOffer({ reason: "no-part" }) });
-  await open("/p2", 311);
+  pastPage(311, { past: pastOffer({ reason: "no-part", ...extra }), brief });
+  await open("/p2" + name, 311);
   const button = story(box());
   assert.equal(button.getAttribute("aria-disabled"), "true");
   assert.equal(button.hasAttribute("disabled"), false, "aria-disabled, not disabled: it takes the focus");
@@ -726,7 +766,7 @@ test("a muted story button stays focusable, says why for a screen reader, and pr
   button.click();
   await later();
   assert.deepEqual(asked("write_past_story"), []);
-  assert.equal(asked("past_story_gh").length, 0, "no gh question for a muted button");
+  assert.equal(asked("past_story_gh").length, brief ? 1 : 0, "gh is asked only to know whether to offer Write it again");
 });
 
 test("gh is asked after the panel drew, its answer says so before the press, and the focused button is kept through the redraw", async () => {
@@ -770,9 +810,9 @@ for (const [name, estimate, want, share] of [
 
 test("a story from the commit only says so under its title, and offers Write it again once gh has an account", async () => {
   const { box } = await page;
-  pastPage(315, { past: pastOffer({ state: "stored", rewrite_with_gh: true }), brief: { ...stored({}, { partial_facts: { commit_only: "no_pr" } }), partial: false } });
+  pastPage(315, { past: pastOffer({ state: "stored", rewrite_with_gh: true }), brief: { ...stored({}, { partial_facts: { commit_only: "no_account" } }), partial: false } });
   await open("/p6", 315);
-  assert.equal(box().querySelector(".pr-source").textContent, "Written from the commit and diff only: GitHub has no PR #315 in this repository");
+  assert.equal(box().querySelector(".pr-source").textContent, "Written from the commit and diff only, without the PR's description or linked issue");
   const again = story(box());
   assert.equal(again.textContent, "Write it again with the PR's description");
   again.click();

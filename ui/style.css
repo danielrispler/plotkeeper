@@ -1071,7 +1071,7 @@ body.resizing { -webkit-user-select: none; user-select: none; cursor: col-resize
 .pr-quiet { color: var(--faint); }
 /* The story button's reason, its gh note and a commit-only story's line are what the reader acts on: muted, not faint. */
 .pr-story { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); }
-.pr-story .pr-quiet, .pr-source { color: var(--muted); overflow-wrap: anywhere; }
+.pr-story .pr-quiet, .pr-story-why, .pr-source { color: var(--muted); overflow-wrap: anywhere; }
 .pr-story .run-cost { font-size: var(--size-small); }
 .pr-decision-text { margin: 0; }
 /* A decision Ratify shows is a row's button (#963): its text lines up with the decisions that are not, its hover reaching past them. */

@@ -31,12 +31,12 @@ type PrWait = { kind: "writing" | "failed" | "behind" | "needs-claude" | "none";
 /**
  * A merged PR's story (#1422): the button, muted with `why` or not, and `note` of gh before the press (null once it has an account or
  * could not be asked); `cost` is what the line under it says (null while muted); `again` rewrites a commit-only story. Or the write's
- * waiting card or its failure.
+ * waiting card, or its failure, whose Try again is muted with `why` too.
  */
 type PrStory =
   | { kind: "button"; label: string; why: string | null; note: string | null; again: boolean; cost: { figure: Figure; ms: number | null } | null }
   | { kind: "writing"; line: string }
-  | { kind: "failed"; line: string }
+  | { kind: "failed"; line: string; why: string | null }
   | null;
 const WHY: Record<PastReason, string> = {
   "no-claude": "Stories need Claude Code",
@@ -52,12 +52,12 @@ function storyOf(panel: PrPanel, brief: BriefView | null, asking: boolean, gh: P
   if (!panel.merged || !past) return null;
   if (past.state === "writing") return { kind: "writing", line: past.stage.kind === "checking" ? "Checking claims…" : past.stage.kind === "fixing" ? `Fixing ${past.stage.claims} ${past.stage.claims === 1 ? "problem" : "problems"}…` : "Writing the story…" };
   if (asking) return { kind: "writing", line: "Writing the story…" };
-  if (past.state === "failed") return { kind: "failed", line: "The story could not be written." };
-  const cost = { figure: past.estimate, ms: past.median_ms };
-  if (past.state === "stored") return past.rewrite_with_gh && gh === "account" ? { kind: "button", label: "Write it again with the PR's description", why: null, note: null, again: true, cost } : null;
-  if (brief) return null;
   const why = past.reason && WHY[past.reason];
-  return { kind: "button", label: "Write this PR's story", why, note: why || !gh || gh === "account" || gh === "failed" ? null : GH_NOTE[gh], again: false, cost: why ? null : cost };
+  if (past.state === "failed") return { kind: "failed", line: "The story could not be written.", why };
+  const cost = why ? null : { figure: past.estimate, ms: past.median_ms };
+  if (past.state === "stored") return past.rewrite_with_gh && gh === "account" ? { kind: "button", label: "Write it again with the PR's description", why, note: null, again: true, cost } : null;
+  if (brief) return null;
+  return { kind: "button", label: "Write this PR's story", why, note: why || !gh || gh === "account" || gh === "failed" ? null : GH_NOTE[gh], again: false, cost };
 }
 
 /** A chapter of the stored brief: its step count, the parts its steps light by name, whether it was read at the brief's head, and whether it plays. */

@@ -27,41 +27,13 @@ impl Rig {
         run(self.dir.path(), &["rev-parse", "HEAD"])
     }
     fn history(&self, part: &str) -> Vec<Entry> {
-        part_history(
-            Path::new(&self.main),
-            part,
-            None,
-            &Default::default(),
-            |_| false,
-        )
-        .unwrap()
-        .entries
+        part_history(Path::new(&self.main), part, None, &Default::default())
+            .unwrap()
+            .entries
     }
     fn labels(&self, part: &str) -> Vec<String> {
         self.history(part).into_iter().map(|e| e.label).collect()
     }
-}
-
-#[test]
-fn the_strip_offers_a_stored_brief_only_for_the_newest_landing_across_all_parts() {
-    let rig = Rig::new();
-    rig.commit("The map", &[("system-map.json", MAP)]);
-    rig.commit("Older (#7)", &[("a/file", "a")]);
-    rig.commit(
-        "Merge pull request #7 from a/b\n\nNewer",
-        &[("b/file", "b")],
-    );
-    rig.commit("#7 plain subject", &[("a/file", "also a")]);
-    let offers = |part: &str| {
-        part_history(rig.dir.path(), part, None, &Default::default(), |n| n == 7)
-            .unwrap()
-            .entries
-            .into_iter()
-            .filter_map(|row| row.brief)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(offers("a"), Vec::<u64>::new());
-    assert_eq!(offers("b"), [7]);
 }
 
 #[test]
@@ -80,6 +52,35 @@ fn a_strip_label_and_pr_number_come_from_the_commit_message() {
     ] {
         assert_eq!(label(message), (title.to_string(), number));
     }
+}
+
+/// Git prints its verdict on a signature before the format, on every command that shows a commit.
+#[test]
+fn a_signed_landing_reads_the_same_with_signatures_shown() {
+    let rig = Rig::new();
+    let repo = rig.dir.path();
+    let plain = rig.commit(
+        "Studio: a thing (#7)",
+        &[("system-map.json", MAP), ("a/x", "1")],
+    );
+    let object = run(repo, &["cat-file", "commit", &plain]);
+    let (headers, message) = object.split_once("\n\n").unwrap();
+    let file = rig.dir.path().join(".git/signed");
+    // Nothing can verify it, so git needs neither gpg nor ssh-keygen here.
+    let signature = "gpgsig -----BEGIN SSH SIGNATURE-----\n AAAA\n -----END SSH SIGNATURE-----";
+    std::fs::write(&file, format!("{headers}\n{signature}\n\n{message}\n")).unwrap();
+    let signed = run(repo, &["hash-object", "-w", "-t", "commit", ".git/signed"]);
+    run(repo, &["reset", "-q", "--hard", &signed]);
+    run(repo, &["config", "log.showSignature", "true"]);
+    assert_eq!(
+        landed(repo, 7, &signed).map(|l| l.0),
+        Ok("Studio: a thing".into())
+    );
+    assert_eq!(
+        commit_files(repo, &signed).unwrap().label,
+        "#7 Studio: a thing"
+    );
+    assert_eq!(rig.labels("a"), ["#7 Studio: a thing"]);
 }
 
 #[test]
@@ -181,7 +182,7 @@ fn caught_up_commits_are_told_from_fogged_ones() {
         let newer = rig.commit("Touch a", &[("a/x", "1")]);
         crate::fog::refresh(rig.dir.path(), &file, &rig.main, false).unwrap();
         let user = crate::map::read_user(&file, &rig.main);
-        let found = part_history(Path::new(&rig.main), "a", None, &user, |_| false)
+        let found = part_history(Path::new(&rig.main), "a", None, &user)
             .unwrap()
             .entries;
         assert_eq!(
@@ -221,11 +222,15 @@ fn a_historical_map_with_fields_this_build_does_not_know_loads_and_a_deleted_par
     {"id":"b","name":"B","caption":"c","description":"d","tier":"core","paths":["b/"]}"#,
         "",
     );
-    let dropped = rig.commit("Drop b", &[("system-map.json", &without)]);
+    let dropped = rig.commit("Drop b", &[("system-map.json", &without), ("b/x", "1")]);
     let effect = serde_json::to_value(at(rig.dir.path(), &dropped).unwrap()).unwrap();
     assert_eq!(effect["removed"], 1);
-    assert_eq!(effect["parts"], serde_json::json!([]));
-    assert_eq!(effect["unowned"], 0);
+    assert_eq!(
+        effect["parts"],
+        serde_json::json!([]),
+        "a part the map no longer has is removed, not changed"
+    );
+    assert_eq!(effect["unowned"], 1);
     assert_eq!(rig.labels("b"), ["Drop b", "The map"]);
     let then = at(Path::new(&rig.main), &born).unwrap();
     assert!(
@@ -520,7 +525,7 @@ fn pages_stop_at_twenty_rows_or_two_thousand_commits_and_reach_the_root() {
     drop(input);
     assert!(import.wait().unwrap().success());
     run(repo, &["merge", "--ff-only", "later"]);
-    let read = |cursor| part_history(repo, "a", cursor, &Default::default(), |n| n == 7).unwrap();
+    let read = |cursor| part_history(repo, "a", cursor, &Default::default()).unwrap();
     let first = read(None);
     assert_eq!(first.stop, Stop::Rows);
     assert_eq!(first.entries.len(), 20);
@@ -539,7 +544,6 @@ fn pages_stop_at_twenty_rows_or_two_thousand_commits_and_reach_the_root() {
     assert_eq!(last.cursor, None);
     assert_eq!(last.entries.len(), 2);
     assert_eq!(last.entries[0].label, "#7 Older");
-    assert_eq!(last.entries[0].brief, None);
     assert_eq!(serde_json::to_value(&last.entries[0]).unwrap()["pr"], 7);
     assert_eq!(last.entries[1].label, "The map");
     let root = run(repo, &["log", "--max-parents=0", "--format=%ct"]);

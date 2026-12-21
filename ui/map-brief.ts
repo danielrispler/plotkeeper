@@ -166,7 +166,7 @@ async function ask<T>(request: () => Promise<T>, slowly: () => void, failed: (e:
 
 // Plays `brief` from its step `at`, its panel built afresh: another brief or chapter open is left first (it keeps its step), and the map
 // returns to now, with the PR's Map diff on it when it has one (#640). `opened` tells the stop rules.
-function play(view: MapView, story: Parameters<typeof setPlaying>, opened: () => void, at: { project: string; pr: number; chapter: number; since?: string }, diff: MapDiff | null = null, review: MapReview | null = null) {
+function play(view: MapView, story: Parameters<typeof setPlaying>, opened: () => void, at: { project: string; pr: number; chapter: number; since?: string; version?: string }, diff: MapDiff | null = null, review: MapReview | null = null) {
   if (briefOpen()) closeBrief();
   markMap("interact", view.project);
   setPlaying(...story);
@@ -178,7 +178,7 @@ function play(view: MapView, story: Parameters<typeof setPlaying>, opened: () =>
     addEventListener("resize", onResize);
   }
   closeDrawer();
-  player.open(at.project, at.pr, at.chapter, at.since);
+  player.open(at.project, at.pr, at.chapter, at.since, at.version);
   // Both draw the map again, so the step is shown on the view they leave. The zones holding what the brief lights open for it, and its
   // hops' links are drawn exactly (spec #834), before the camera frames.
   setBrief(diff, { ...litBy(steps()), marks: (story[2] ?? []).flatMap((row) => (row.mark ? [row.mark] : [])) });
@@ -254,7 +254,7 @@ async function playBrief(view: MapView, project: string, number: number, chapter
   ]);
   if (!wanted()) return;
   if (chapter === RATIFY_ALONE && rows === null) return;
-  play(view, [got, null, rows], () => logStop("brief-opened", project, number), { project, pr: number, chapter, since: got.since ?? "" }, diff, review);
+  play(view, [got, null, rows], () => logStop("brief-opened", project, number), { project, pr: number, chapter, since: got.since ?? "", version: `${got.landed ?? ""}@${got.brief.written_at}` }, diff, review);
 }
 
 /**

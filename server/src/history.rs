@@ -38,8 +38,6 @@ pub struct Entry {
     pub fogged: bool,
     pub pr: Option<u64>,
     pub placement: Placement,
-    /// The PR whose stored brief this commit offers (`map_history` fills it).
-    pub brief: Option<u64>,
 }
 
 /// The map as of a commit: its text as the window parses it.
@@ -76,7 +74,7 @@ pub struct Commit {
 /// A Git subject and body (`%s%n%b`) as the strip shows them.
 fn label(message: &str) -> (String, Option<u64>) {
     let (subject, body) = message.split_once('\n').unwrap_or((message, ""));
-    match crate::stop_rules::landed_pr(subject, body) {
+    match studio_workbench::landed_pr(subject, body) {
         Some((number, title)) => (format!("#{number} {title}"), Some(number)),
         None => (subject.trim().to_string(), None),
     }
@@ -117,7 +115,7 @@ pub(crate) fn landing(repo: &Path, commit: &str) -> Result<Landing, String> {
     let date = lines.next().ok_or("missing commit date")?;
     let subject = lines.next().unwrap_or_default();
     let body = lines.next().unwrap_or_default();
-    let (number, title) = crate::stop_rules::landed_pr(subject, body)
+    let (number, title) = studio_workbench::landed_pr(subject, body)
         .ok_or_else(|| format!("{commit} did not land a PR"))?;
     Ok(Landing {
         number,
@@ -208,7 +206,6 @@ fn batch(repo: &Path, head: &str, limit: usize) -> Result<Vec<Change>, String> {
         &[
             "log",
             "--first-parent",
-            "--no-show-signature",
             "--root",
             "--no-renames",
             "--name-only",
@@ -404,13 +401,11 @@ impl Log {
 }
 
 /// The cursor counts commits inspected, including commits on other parts.
-/// All newer subjects count towards the newest use of a PR number.
 pub fn part_history(
     repo: &Path,
     part: &str,
     cursor: Option<usize>,
     user: &crate::map::UserState,
-    has_brief: impl Fn(u64) -> bool,
 ) -> Result<Page, String> {
     let state = crate::map::read_map(repo);
     let Some(today) = state.source else {
@@ -449,10 +444,6 @@ pub fn part_history(
     {
         return Err("history cursor expired".into());
     }
-    let mut seen: HashSet<_> = log.changes[..start]
-        .iter()
-        .filter_map(|c| c.number)
-        .collect();
     let mut entries = Vec::new();
     let mut own = None;
     let mut index = start;
@@ -464,7 +455,6 @@ pub fn part_history(
         if index == start {
             own = read(&change.commit);
         }
-        let newest = change.number.filter(|n| seen.insert(*n));
         let parent = if change.changes_map() {
             change.parent.as_deref().and_then(read)
         } else {
@@ -486,7 +476,6 @@ pub fn part_history(
                 label: change.label.clone(),
                 placement,
                 pr: change.number,
-                brief: newest,
             });
         }
         index += 1;
@@ -502,10 +491,6 @@ pub fn part_history(
         let reached = Some(change.time);
         let cursor = change.parent.as_ref().map(|_| index);
         drop(log);
-        // Reading the brief store need not hold up another part's walk.
-        for entry in &mut entries {
-            entry.brief = entry.brief.filter(|n| has_brief(*n));
-        }
         return Ok(Page {
             history: Some(version),
             entries,
