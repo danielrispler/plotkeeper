@@ -883,7 +883,7 @@ pub(crate) fn prompt(items: &[ReviewItem], wording: Wording) -> String {
     let mut prompt = INSTRUCTIONS.replace("{folder}", wording.folder);
     prompt.push_str("\n\n");
     prompt.push_str(VERDICT_INSTRUCTIONS);
-    if items.iter().any(|item| item.id.starts_with("law:")) && wording == Wording::REVIEW {
+    if items.iter().any(|item| item.id.starts_with("law:")) {
         prompt.push_str(crate::law_answer::EXCEPTIONS);
     }
     for (kind, heading) in [
@@ -1630,11 +1630,26 @@ mod tests {
             let prompt = prompt(&items, wording);
             assert!(prompt.contains(folder), "{prompt}");
             assert!(prompt.contains(heading), "{prompt}");
-            // Both wordings flag a universal claim an edge case breaks as `overreach` (#1342).
+            // Both wordings flag a claim some path breaks as `overreach` (#1342).
             assert!(
                 prompt.contains(
                     "or a claim stated without a condition that some path breaks (a guard, an early return, a value unset \
                      on some path, a check only some callers run);"
+                ),
+                "{prompt}"
+            );
+        }
+        // A law keeps its own bar for exceptions beside that rule, in Update map's check too (#1342).
+        for wording in [Wording::REVIEW, Wording::UPDATE] {
+            let law = ReviewItem {
+                id: "law:one-writer/text".into(),
+                hash: "h3".into(),
+                kind: ItemKind::StillTrue,
+            };
+            let prompt = prompt(&[law], wording);
+            assert!(
+                prompt.contains(
+                    "A law whose only exception is on a failure or race path is right as written."
                 ),
                 "{prompt}"
             );
