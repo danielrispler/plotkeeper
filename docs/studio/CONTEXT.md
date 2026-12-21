@@ -111,6 +111,10 @@ _Avoid_: Home for the page as it is now (it is the Map view), start page, dashbo
 The view in the left panel over the **Map view** that holds the ended sessions, newest first by their last event, opened from the session list's "History · N" link or the palette's "Show history". One search box filters by session name, project name and branch, as a case-insensitive substring. Clicking a row selects the session, with its story as in the list; each row has a Delete, which opens the delete dialog. A session that starts again under its id is no longer ended and leaves History by itself. It adds no colour.
 _Avoid_: Archive
 
+**History strip**:
+The commits that changed a part, newest first, in its sheet’s History fold. Show older reads another page. A press brackets the parts the commit changed on its own map when it has one, otherwise on today’s.
+_Avoid_: History (alone, the view of ended sessions), timeline
+
 **Workspaces** (retired):
 Retired from the page (danielrispler/plotkeeper#335); its code is in `archive/workbench/` (#415). The rows under each project's sessions in its **Session list** group, the home of tasks: one row per workspace of that project, each on one line: its name, then its **upstream** and **main distance**, its uncommitted files and its number of sessions. A task's branch shows only when it differs from the task's name; the main checkout's row keeps its branch and, when its default branch is behind `origin`, carries **Pull main**'s button "Pull ↓N". Clicking a workspace offers a new session there and, for a task, Remove; tasks are created here too. The sessions themselves show only in their project's group.
 _Formerly_: Places
@@ -369,11 +373,11 @@ A **PR brief** written after its PR merged, only when asked. It tells the landed
 _Avoid_: Recap, retro
 
 **PR panel**:
-The whole of one pull request, open or merged, in the left panel beside the map: its title, number, branch and head, What's new since you read, its **Chapter**s with read marks and Continue reading, Map changes with Ratify, the decisions, **Also touched** and All files. The landed commit identifies a merged PR even when two PRs share a number. Every way into a **PR brief** opens it (the tray's row, the rail's row, the session row's mark, the history strip's Brief, a part sheet's chapter), and a chapter plays on the map beside it. Distinct from a brief's overview steps.
+The whole of one pull request, open or merged, in the left panel beside the map: its title, number, branch and head, What's new since you read, its **Chapter**s with read marks and Continue reading, Map changes with Ratify, the decisions, **Also touched** and All files. The landed commit identifies a merged PR even when two PRs share a number. Every way into a **PR brief** opens it (the tray's row, the rail's row, the session row's mark, the history strip’s Open PR, a This week PR heading, a part sheet’s chapter), and a chapter plays on the map beside it. Distinct from a brief's overview steps.
 _Avoid_: Overview (a brief's own first steps), review mode
 
 **Chapter**:
-One behaviour of a chaptered **PR brief**, the kind Daniel would name ("Fog", "Broken laws"), told in three or four steps. It lights every part its behaviour crosses; finishing it clears their fog.
+One behaviour of a chaptered **PR brief**, the kind Daniel would name ("Fog", "Broken laws"), told in three or four steps. It lights every part its behaviour crosses. The landed commit’s fog leaves a part once every chapter lighting it is read.
 _Avoid_: Section, step (a step is one line of a chapter)
 
 **Read point**:
@@ -393,7 +397,7 @@ A pull request that is open and not a draft. The shell learns it from `gh pr vie
 _Avoid_: Open PR (a draft is open too), review requested
 
 **Ratify**:
-To accept or overturn a change the agent made to the system map or a law, or a decision it declared, offered in the **PR brief**. A map change nobody has decided on is **not yet ratified**; it is in effect all the same, since ratifying never blocks. Overturning copies a prompt that quotes the item to the clipboard, for Daniel to paste into his agent.
+To accept or overturn a change the agent made to the system map or a law, or a decision it declared, offered in the **PR brief**. A **Past PR story** offers it only when some part still has unread changes from that commit at opening. A map change nobody has decided on is **not yet ratified**; it is in effect all the same, since ratifying never blocks. Overturning copies a prompt that quotes the item to the clipboard, for Daniel to paste into his agent.
 _Avoid_: Approve (that is the PR review), sign off
 
 **Map diff**:
@@ -413,7 +417,7 @@ The current map’s flows through a part, hop by hop, offered beside **Caught up
 _Avoid_: Recap, summary, catch-up (a **Part catch-up** tells what changed)
 
 **Staleness band**:
-A muted mark along the foot of a Core part Daniel has learned. The mark gets firmer after 3, 6 and 12 weeks since his last completed brief chapter, **Part catch-up** or **Refresher** on the part. Previously stored `know` activity also counts. Parts Daniel has never learned have no band. **Mark as caught up** clears **Fog** and leaves the learning clock alone.
+A muted mark along the foot of a Core part Daniel has learned. The mark gets firmer after 3, 6 and 12 weeks since his last completed brief chapter, **Part catch-up** or **Refresher** on the part. After merge, a chapter counts only on lit parts still holding unread changes from that landing. Previously stored `know` activity also counts. Parts Daniel has never learned have no band. **Mark as caught up** clears **Fog** and leaves the learning clock alone.
 _Avoid_: Stale fog, age (**Fog** is what changed unseen; a band is what went unvisited)
 
 **Gist**:

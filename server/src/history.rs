@@ -1,17 +1,33 @@
-//! A part's history on the Map view (spec danielrispler/plotkeeper#306, ticket #313): the first-parent commits on the default
-//! branch, from the one that introduced `system-map.json` onward, that touched the part; the map as of any such commit, read
-//! leniently so a field of another time never breaks it; and a commit's files and diff for the drawer.
-//!
-//! Scrubbing is the window's `scrubTo` (`ui/map-history.ts`); the shell side of one scrub is `map_at` (`at`), the one place a
-//! later ticket hooks to see that Daniel looked back.
+//! A part's first-parent history on the ref fog walks. Keep only commits and paths:
+//! a Personal map edit can change placement even when the branch hasn't moved.
+//! One scrub reads the same change against the same maps as the strip.
 
 use serde::Serialize;
 use std::{
-    collections::{BTreeMap, HashSet},
-    path::Path,
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::{Arc, LazyLock, Mutex},
 };
 
 use crate::map::{default_ref, git};
+
+/// The two inputs that can independently change a strip, even with origin still.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Version {
+    pub head: String,
+    pub map_hash: String,
+}
+
+impl Version {
+    pub(crate) fn read(repo: &Path, source: &str) -> Option<Self> {
+        let reference = crate::map::walked_ref(repo)?;
+        Some(Self {
+            head: git(repo, &["rev-parse", "--verify", &reference]).ok()?,
+            map_hash: crate::map_review::hash(source),
+        })
+    }
+}
 
 /// One commit of a part's history. `fogged` marks a commit Daniel has not caught up on (fog), so the strip shows it apart.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -20,6 +36,8 @@ pub struct Entry {
     pub short: String,
     pub label: String,
     pub fogged: bool,
+    pub pr: Option<u64>,
+    pub placement: Placement,
     /// The PR whose stored brief this commit offers (`map_history` fills it).
     pub brief: Option<u64>,
 }
@@ -27,10 +45,15 @@ pub struct Entry {
 /// The map as of a commit: its text as the window parses it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct At {
+    pub pr: Option<u64>,
     pub commit: String,
     pub short: String,
     pub label: String,
     pub source: String,
+    pub placement: Placement,
+    pub parts: Vec<String>,
+    pub removed: usize,
+    pub unowned: usize,
 }
 
 /// One file of a commit with its diff.
@@ -161,103 +184,336 @@ fn map_text(repo: &Path, commit: &str) -> Option<String> {
     .ok()
 }
 
-fn has_part(text: Option<&str>, part: &str) -> bool {
-    text.and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
-        .is_some_and(|map| {
-            map["parts"]
-                .as_array()
-                .is_some_and(|parts| parts.iter().any(|p| p["id"] == part))
-        })
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Placement {
+    Own,
+    Today,
 }
 
-/// Whether `commit` touched `part`: a file the part owns in either the map before or the map after changed, or the part was
-/// added or removed in the map.
-fn touches(repo: &Path, commit: &str, part: &str) -> bool {
-    let parent = parent_of(repo, commit);
-    let (old, new) = (map_text(repo, &parent), map_text(repo, commit));
-    if has_part(old.as_deref(), part) != has_part(new.as_deref(), part) {
-        return true;
-    }
-    let Ok(changed) = git(
-        repo,
-        &["diff", "--no-renames", "--name-only", &parent, commit],
-    ) else {
-        return false;
-    };
-    let changed: Vec<String> = changed.lines().map(String::from).collect();
-    [old, new]
-        .iter()
-        .flatten()
-        .filter_map(|text| system_map::parse_lenient(text).ok())
-        .any(|map| {
-            system_map::touched_for_map(&map, &changed)
-                .parts
-                .iter()
-                .any(|p| p.id == part)
-        })
+struct Change {
+    commit: String,
+    parent: Option<String>,
+    time: u64,
+    label: String,
+    number: Option<u64>,
+    paths: Vec<String>,
 }
 
-/// The first-parent commits of `repo`'s default branch that touched `part`, oldest to newest, from the commit that introduced
-/// `system-map.json`; `fogged` holds the commits Daniel has not caught up on.
-pub fn part_history(
-    repo: &Path,
-    part: &str,
-    fogged: &HashSet<String>,
-    has_brief: impl Fn(u64) -> bool,
-) -> Vec<Entry> {
-    let Some((reference, _)) = default_ref(repo) else {
-        return Vec::new();
-    };
-    let Ok(born) = git(
-        repo,
-        &[
-            "rev-list",
-            "--first-parent",
-            "--reverse",
-            &reference,
-            "--",
-            system_map::MAP_FILE,
-        ],
-    ) else {
-        return Vec::new();
-    };
-    let Some(born) = born.lines().next() else {
-        return Vec::new();
-    };
-    let Ok(log) = git(
+/// Git terminates both messages and paths with NUL. A second NUL starts a
+/// commit, even after an empty commit. Only the first path has a leading LF.
+fn batch(repo: &Path, head: &str, limit: usize) -> Result<Vec<Change>, String> {
+    let log = git(
         repo,
         &[
             "log",
             "--first-parent",
+            "--no-show-signature",
+            "--root",
+            "--no-renames",
+            "--name-only",
             "-z",
-            "--format=%H%x1f%s%n%b",
-            &reference,
+            "--format=%x00%ct %H %P%x1f%s%n%b",
+            &format!("-{limit}"),
+            head,
+            "--",
         ],
-    ) else {
-        return Vec::new();
-    };
-    // Check for a newer use of the number before filtering by part. The
-    // newer PR may have touched entirely different files.
-    let mut seen = HashSet::new();
-    let mut entries = Vec::new();
-    for (commit, message) in log.split('\0').filter_map(|line| line.split_once('\u{1f}')) {
-        let (label, number) = label(message);
-        let newest = number.filter(|n| seen.insert(*n));
-        if touches(repo, commit, part) {
-            entries.push(Entry {
-                commit: commit.to_string(),
-                short: commit.chars().take(7).collect(),
+    )?;
+    if log.is_empty() {
+        return Ok(Vec::new());
+    }
+    log.trim_start_matches('\0')
+        .split("\0\0")
+        .map(|record| {
+            let (header, paths) = record.split_once('\0').unwrap_or((record, ""));
+            let (ids, message) = header.split_once('\x1f').ok_or("missing commit message")?;
+            let mut ids = ids.split_whitespace();
+            let (label, number) = label(message);
+            Ok(Change {
+                time: ids
+                    .next()
+                    .and_then(|n| n.parse().ok())
+                    .ok_or("missing commit time")?,
+                commit: ids.next().ok_or("missing commit")?.into(),
+                parent: ids.next().map(String::from),
                 label,
-                fogged: fogged.contains(commit),
-                brief: newest.filter(|n| has_brief(*n)),
-            });
+                number,
+                paths: paths
+                    .strip_prefix('\n')
+                    .unwrap_or(paths)
+                    .split_terminator('\0')
+                    .map(String::from)
+                    .collect(),
+            })
+        })
+        .collect()
+}
+
+struct Snapshot {
+    source: String,
+    map: system_map::Map,
+}
+
+impl Snapshot {
+    fn read(repo: &Path, commit: &str) -> Option<Self> {
+        let source = system_map::convert(&map_text(repo, commit)?).ok()?;
+        let map = system_map::parse_lenient(&source).ok()?;
+        Some(Self { source, map })
+    }
+}
+
+struct Effect {
+    parts: BTreeSet<String>,
+    removed: BTreeSet<String>,
+    unowned: usize,
+}
+
+impl Change {
+    fn parent_map(&self, repo: &Path) -> Option<Snapshot> {
+        Snapshot::read(repo, self.parent.as_deref()?)
+    }
+
+    fn changes_map(&self) -> bool {
+        self.paths.iter().any(|p| p == system_map::MAP_FILE)
+    }
+
+    /// With no readable map of its own, a commit is placed on today alone.
+    /// Compare ownership only at a change of map, including its birth.
+    fn effect(
+        &self,
+        shown: &system_map::Map,
+        previous: Option<&system_map::Map>,
+        placement: Placement,
+    ) -> Effect {
+        let found = system_map::touched_for_map(shown, &self.paths);
+        let mut parts: BTreeSet<_> = found.parts.into_iter().map(|p| p.id).collect();
+        let mut removed = BTreeSet::new();
+        if placement == Placement::Own && self.changes_map() {
+            let now: BTreeSet<_> = shown
+                .part_dependents()
+                .map(|(id, _)| id.to_string())
+                .collect();
+            let before: BTreeSet<_> = previous
+                .into_iter()
+                .flat_map(system_map::Map::part_dependents)
+                .map(|(id, _)| id.to_string())
+                .collect();
+            parts.extend(now.difference(&before).cloned());
+            removed.extend(before.difference(&now).cloned());
+            if let Some(old) = previous {
+                parts.extend(
+                    system_map::touched_for_map(old, &self.paths)
+                        .parts
+                        .into_iter()
+                        .map(|p| p.id)
+                        .filter(|id| now.contains(id)),
+                );
+            }
         }
-        if commit == born {
-            break;
+        Effect {
+            parts,
+            removed,
+            unowned: found.unowned.len(),
         }
     }
-    entries.reverse();
-    entries
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct Page {
+    pub history: Option<Version>,
+    pub entries: Vec<Entry>,
+    pub cursor: Option<usize>,
+    pub stop: Stop,
+    pub reached: Option<u64>,
+}
+
+#[derive(Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Stop {
+    Rows,
+    Limit,
+    #[default]
+    Start,
+}
+
+const BATCH: usize = 250;
+const MAX_COMMITS: usize = 2000;
+const ROWS: usize = 20;
+
+#[derive(Default)]
+struct Log {
+    changes: Vec<Change>,
+    // On a fast forward the gap can span several batches. Join the old
+    // prefix only at its exact first-parent boundary, never via a side merge.
+    previous: Vec<Change>,
+}
+
+fn project_log(repo: &Path) -> Arc<Mutex<Log>> {
+    static LOGS: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<Log>>>>> = LazyLock::new(Mutex::default);
+    LOGS.lock()
+        .unwrap()
+        .entry(repo.to_owned())
+        .or_default()
+        .clone()
+}
+
+impl Log {
+    fn start(&mut self, repo: &Path, head: &str) {
+        if let Some(first) = self.changes.first()
+            && first.commit != head
+        {
+            self.previous =
+                if git(repo, &["merge-base", "--is-ancestor", &first.commit, head]).is_ok() {
+                    std::mem::take(&mut self.changes)
+                } else {
+                    self.changes.clear();
+                    Vec::new()
+                };
+        }
+    }
+
+    fn extend(&mut self, repo: &Path, head: &str) -> Result<(), String> {
+        let next = self
+            .changes
+            .last()
+            .and_then(|c| c.parent.as_deref())
+            .unwrap_or(head);
+        let range = self
+            .previous
+            .first()
+            .map(|old| format!("{}..{next}", old.commit));
+        let mut more = batch(repo, range.as_deref().unwrap_or(next), BATCH)?;
+        if let Some(old) = self.previous.first() {
+            if more.last().and_then(|c| c.parent.as_ref()) == Some(&old.commit) {
+                more.append(&mut self.previous);
+            } else if more.len() < BATCH {
+                // The old head was merged as a side branch. Resume from the
+                // first parent alone, without the range's exclusions.
+                self.previous.clear();
+                if more.is_empty() {
+                    more = batch(repo, next, BATCH)?;
+                }
+            }
+        }
+        if more.is_empty() {
+            return Err("could not read history".into());
+        }
+        self.changes.extend(more);
+        Ok(())
+    }
+}
+
+/// The cursor counts commits inspected, including commits on other parts.
+/// All newer subjects count towards the newest use of a PR number.
+pub fn part_history(
+    repo: &Path,
+    part: &str,
+    cursor: Option<usize>,
+    user: &crate::map::UserState,
+    has_brief: impl Fn(u64) -> bool,
+) -> Result<Page, String> {
+    let state = crate::map::read_map(repo);
+    let Some(today) = state.source else {
+        return Ok(Page::default());
+    };
+    let Some(version) = Version::read(repo, &today) else {
+        return Ok(Page::default());
+    };
+    // read_map has already looked up the default tip, including when
+    // system-map.json was absent there. Carry each version back to the
+    // commit that changed the file, even across a batch boundary.
+    let map = Rc::new(system_map::parse_lenient(&today)?);
+    let read = |commit: &str| {
+        if state.commit.as_deref() == Some(commit) {
+            return (state.from == Some(crate::map::ReadFrom::DefaultBranch)).then(|| map.clone());
+        }
+        system_map::parse_lenient(&map_text(repo, commit)?)
+            .ok()
+            .map(Rc::new)
+    };
+    let fogged: HashSet<_> = crate::fog::placed(user, &today)
+        .remove(part)
+        .into_iter()
+        .flatten()
+        .map(|e| e.commit)
+        .collect();
+    let project = project_log(repo);
+    let mut log = project.lock().unwrap();
+    log.start(repo, &version.head);
+    let start = cursor.unwrap_or_default();
+    if start > 0
+        && log
+            .changes
+            .get(start - 1)
+            .is_none_or(|c| c.parent.is_none())
+    {
+        return Err("history cursor expired".into());
+    }
+    let mut seen: HashSet<_> = log.changes[..start]
+        .iter()
+        .filter_map(|c| c.number)
+        .collect();
+    let mut entries = Vec::new();
+    let mut own = None;
+    let mut index = start;
+    loop {
+        if index == log.changes.len() {
+            log.extend(repo, &version.head)?;
+        }
+        let change = &log.changes[index];
+        if index == start {
+            own = read(&change.commit);
+        }
+        let newest = change.number.filter(|n| seen.insert(*n));
+        let parent = if change.changes_map() {
+            change.parent.as_deref().and_then(read)
+        } else {
+            None
+        };
+        let (shown, placement) = match &own {
+            Some(snapshot) => (snapshot, Placement::Own),
+            None => (&map, Placement::Today),
+        };
+        let effect = change.effect(shown, parent.as_deref(), placement);
+        if change.changes_map() {
+            own = parent;
+        }
+        if effect.parts.contains(part) || effect.removed.contains(part) {
+            entries.push(Entry {
+                short: change.commit.chars().take(7).collect(),
+                fogged: fogged.contains(&change.commit),
+                commit: change.commit.clone(),
+                label: change.label.clone(),
+                placement,
+                pr: change.number,
+                brief: newest,
+            });
+        }
+        index += 1;
+        let stop = if change.parent.is_none() {
+            Stop::Start
+        } else if entries.len() == ROWS {
+            Stop::Rows
+        } else if index - start == MAX_COMMITS {
+            Stop::Limit
+        } else {
+            continue;
+        };
+        let reached = Some(change.time);
+        let cursor = change.parent.as_ref().map(|_| index);
+        drop(log);
+        // Reading the brief store need not hold up another part's walk.
+        for entry in &mut entries {
+            entry.brief = entry.brief.filter(|n| has_brief(*n));
+        }
+        return Ok(Page {
+            history: Some(version),
+            entries,
+            cursor,
+            stop,
+            reached,
+        });
+    }
 }
 
 /// When each part id of `wanted` first appeared in `system-map.json` on `repo`'s default branch: the committer time (unix seconds) of
@@ -312,19 +568,41 @@ fn subject_of(repo: &Path, commit: &str) -> Result<(String, String), String> {
     Ok((full, label(&subject).0))
 }
 
-/// The map as of `commit`, read leniently. This is the one place a scrub reaches the shell.
+/// The map and marks for one scrub.
 pub fn at(repo: &Path, commit: &str) -> Result<At, String> {
-    let (full, label) = subject_of(repo, commit)?;
-    let source = git(repo, &["show", &format!("{full}:{}", system_map::MAP_FILE)])
-        .map_err(|e| format!("{} has no map at {}: {e}", system_map::MAP_FILE, &full[..7]))?;
-    // A map from before version 2 is sent converted, as `read_map` stores it.
-    let source = system_map::convert(&source)?;
-    system_map::parse_lenient(&source)?;
+    let full = git(
+        repo,
+        &[
+            "rev-parse",
+            "--verify",
+            "--end-of-options",
+            &format!("{commit}^{{commit}}"),
+        ],
+    )?;
+    let change = batch(repo, &full, 1)?.pop().ok_or("missing commit")?;
+    let (shown, placement) = if let Some(own) = Snapshot::read(repo, &full) {
+        (own, Placement::Own)
+    } else {
+        let source = crate::map::read_map(repo).source.ok_or("no readable map")?;
+        let map = system_map::parse_lenient(&source)?;
+        (Snapshot { source, map }, Placement::Today)
+    };
+    let parent = if placement == Placement::Own && change.changes_map() {
+        change.parent_map(repo)
+    } else {
+        None
+    };
+    let effect = change.effect(&shown.map, parent.as_ref().map(|s| &s.map), placement);
     Ok(At {
+        pr: change.number,
         short: full.chars().take(7).collect(),
         commit: full,
-        label,
-        source,
+        label: change.label,
+        source: shown.source,
+        placement,
+        parts: effect.parts.into_iter().collect(),
+        removed: effect.removed.len(),
+        unowned: effect.unowned,
     })
 }
 

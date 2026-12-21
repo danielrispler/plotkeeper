@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { showBanner } from "../../dist/map-history.js";
 import { Field, fakeDocument } from "./dom.mjs";
 import { hintOf } from "../../dist/dom.js";
-import { briefOffer, brokenParts, brokenText, ciDrawer, ciLine, commitDrawer, proofDrawer, scrubBanner, sheetCi, stripOf } from "../../dist/map-model.js";
+import { prOffer, brokenParts, brokenText, ciDrawer, ciLine, commitDrawer, proofDrawer, sheetCi, stripOf } from "../../dist/map-model.js";
 
 // CI as the server sends it; `at` is not read here.
 /** @param {import("../../dist/types.js").Ci["status"]} status */
@@ -73,19 +73,14 @@ test("the broken-law drill-down shows the log's tail and opens the run on GitHub
   assert.equal(ciDrawer(ci("unreadable", { run_url: null })).jumps.length, 0);
 });
 
-const entry = (commit, extra = {}) => ({ commit, short: commit.slice(0, 7), label: `change ${commit}`, fogged: false, brief: null, ...extra });
+const entry = (commit, extra = {}) => ({ commit, short: commit.slice(0, 7), label: `change ${commit}`, fogged: false, pr: null, brief: null, placement: /** @type {const} */ ("own"), ...extra });
 
-test("the strip marks the commit being viewed and the ones Daniel has not caught up on, oldest first", () => {
+test("the strip marks the commit being viewed and the ones Daniel has not caught up on, newest first", () => {
   const rows = stripOf([entry("aaaaaaaa"), entry("bbbbbbbb", { fogged: true }), entry("cccccccc", { fogged: true })], "bbbbbbbb");
   assert.deepEqual(rows.map((row) => [row.commit, row.current, row.fogged]), [["aaaaaaaa", false, false], ["bbbbbbbb", true, true], ["cccccccc", false, true]]);
   assert.ok(stripOf([entry("aaaaaaaa")], null).every((row) => !row.current));
   // Fogged and caught-up rows tell themselves apart in words too, not only by colour.
   assert.notEqual(rows[0].title, rows[2].title);
-});
-
-test("the banner names the commit and offers the way back", () => {
-  const scrub = { commit: "abcdef0123", short: "abcdef0", label: "#4 Thing" };
-  assert.deepEqual(scrubBanner(scrub), { text: "Viewing abcdef0", back: "Back to now" });
 });
 
 test("a commit's drill-down lists its files with their diffs and opens the commit on GitHub", () => {
@@ -101,25 +96,54 @@ test("a commit's drill-down lists its files with their diffs and opens the commi
   assert.match(local.blocks[0].code, /No files/);
 });
 
-test("the banner offers the way back to now while a commit is scrubbed, also when its map is empty, and is empty with none", () => {
-  globalThis.document = fakeDocument({ visibilityState: "visible", hasFocus: () => true }, Field);
-  const banner = new Field("div");
-  showBanner(banner, { commit: "abcdef0123", short: "abcdef0", label: "#4 Thing", source: "" });
-  assert.match(banner.textContent, /Viewing abcdef0.*Back to now/);
-  assert.equal(hintOf(banner)?.textContent, "#4 Thing");
-  assert.equal(banner.getAttribute("title"), null);
-  showBanner(banner, null);
-  assert.equal(banner.textContent, "");
+test("the banner names the map, counts commit changes and offers its actions", async (t) => {
+  const parts = ["a", "b", "c", "d"];
+  const own = "The map as it was at #45";
+  const today = "#12 Add refunds";
+  const actions = " · Open PR · Back to now";
+  /** @type {[string, Partial<import("../../dist/types.js").HistoricalMap>, string, string][]} */
+  const cases = [
+    ["own map", { pr: 45, parts }, own + " · changed 4 parts", actions],
+    ["today's map", { placement: "today", parts, unowned: 3 }, today + " · changed 4 parts on today's map · 3 files in no part", actions],
+    ["removed part and unowned file", { pr: 45, parts: ["a"], removed: 1, unowned: 1 }, own + " · changed 1 part · removed 1 · 1 file in no part", actions],
+    ["no changed part", { placement: "today" }, today + " · changed no part on today's map", actions],
+    ["direct push on own map", { pr: null, label: "#45 is plain subject text", parts: ["a"] }, "The map as it was at abcdef0 · changed 1 part", " · Back to now"],
+    ["direct push on today's map", { pr: null, placement: "today", label: "Edit a", parts: ["a"] }, "abcdef0 Edit a · changed 1 part on today's map", " · Back to now"],
+  ];
+  for (const [name, fields, words, buttons] of cases) await t.test(name, () => {
+    globalThis.document = fakeDocument({ visibilityState: "visible", hasFocus: () => true }, Field);
+    const banner = new Field("div");
+    const status = new Field("span");
+    status.setAttribute("role", "status");
+    status.className = "banner-text";
+    const controls = new Field("span");
+    controls.className = "banner-actions";
+    banner.append(status, controls);
+    /** @type {import("../../dist/types.js").HistoricalMap} */
+    const scrub = { commit: "abcdef0123", short: "abcdef0", label: today, source: "", placement: "own", pr: 12, parts: [], removed: 0, unowned: 0, ...fields };
+    showBanner(banner, scrub);
+    assert.equal(banner.textContent, words + buttons);
+    assert.equal(status.textContent, words, "only the banner words are announced");
+    assert.equal(hintOf(banner)?.textContent, scrub.label);
+    const back = controls.children[controls.children.length - 1];
+    const announcement = status.childNodes[0];
+    showBanner(banner, scrub);
+    assert.equal(status.childNodes[0], announcement, "a redraw does not announce again");
+    assert.equal(controls.children[controls.children.length - 1], back, "a redraw keeps the controls in place");
+    showBanner(banner, null);
+    assert.equal(banner.textContent, "");
+  });
 });
 
-test("a commit whose PR has a stored brief offers it, and one whose PR has none offers nothing", () => {
-  assert.equal(briefOffer(entry("aaaaaaaa")), null);
-  const offer = briefOffer(entry("bbbbbbbb", { brief: 12 }));
-  assert.equal(offer.number, 12);
-  assert.equal(offer.label, "Brief");
-  assert.match(offer.title, /#12/);
-  const rows = stripOf([entry("aaaaaaaa"), entry("bbbbbbbb", { brief: 12 })], null);
-  assert.deepEqual(rows.map((r) => r.brief), [null, 12]);
+test("Open PR follows the landing whether or not a brief was stored", () => {
+  assert.equal(prOffer(entry("aaaaaaaa")), null);
+  for (const brief of [null, 12]) {
+    const offer = prOffer(entry("bbbbbbbb", { pr: 12, brief }));
+    assert.ok(offer);
+    assert.equal(offer.number, 12);
+    assert.equal(offer.label, "Open PR");
+    assert.match(offer.title, /#12/);
+  }
 });
 
 // #548: a jump's address comes from the server's data (a CI run, a commit). Only an `https:` one is linked, as the patch review's

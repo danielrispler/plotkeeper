@@ -422,19 +422,14 @@ pub(super) fn panel_of(
         None => (crate::history::landed(repo, number, &head)?.0, None),
     };
     let brief_head = stored_for(repo, store, number, ready, landed).map(|b| b.head);
-    let mut chapters_read = if brief_head.as_ref() == Some(&head) && open.is_none() {
-        vec![]
-    } else {
-        chapters_read(user, number, brief_head.as_deref())
+    let chapters_read = match (open, user, brief_head.as_deref()) {
+        (None, Some(user), Some(brief)) => {
+            crate::fog::merged_chapters(&user.fog, number, &head, brief)
+                .into_iter()
+                .collect()
+        }
+        _ => chapters_read(user, number, brief_head.as_deref()),
     };
-    if open.is_none()
-        && let Some(read) = user.and_then(|u| u.fog.past_reads.get(&head))
-        && let Some(brief) = &brief_head
-    {
-        chapters_read.extend(read.chapters_at(brief));
-        chapters_read.sort_unstable();
-        chapters_read.dedup();
-    }
     let since_chapters = open
         .and_then(|pr| store.since(number, &pr.head))
         .map(|(_, story)| chapter_titles(&story.brief))
@@ -561,17 +556,16 @@ pub(super) fn finish_chapter(
     let lit = lit_parts(&stored.brief);
     let at = studio_workbench::clock::now_ms() / 1000;
     if let Some(commit) = landed {
+        let source = crate::map::read_map(Path::new(project))
+            .source
+            .unwrap_or_default();
         crate::map::update_user(file, project, |user| {
-            user.fog
-                .past_reads
-                .entry(commit)
-                .or_default()
-                .mark(chapter, &stored.head, lit, at);
+            crate::fog::mark_past(user, &source, commit, chapter, stored, lit, at);
         })?;
         return Ok(());
     }
-    let done = crate::fog::mark_read(file, project, stored.pr, chapter, &stored.head, lit, at)?;
-    crate::fog::clear_pr(Path::new(project), file, project, stored.pr, &done)?;
+    // An open PR has no landing to clear. Its number may belong to an older landing too.
+    crate::fog::mark_read(file, project, stored.pr, chapter, &stored.head, lit, at)?;
     Ok(())
 }
 

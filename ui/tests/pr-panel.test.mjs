@@ -2,7 +2,7 @@
 // stored brief and its Ratify rows, and its one open, which plays a chapter when given one.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { El, fakeDocument, tauri } from "./dom.mjs";
+import { El, Live, connect, fakeDocument, tauri } from "./dom.mjs";
 
 const { prPanelView, writesOnOpen } = await import("../../dist/pr-panel-model.js");
 
@@ -104,13 +104,17 @@ const state = (project, ready = []) => ({ project, status: "loaded", source: JSO
 const trayReady = [];
 /** @type {(command: string, args: any) => unknown} */
 const answers = (command, args) =>
-  command === "map_state" ? state(args.project, trayReady) : command === "pr_panel" ? answer({ number: args.number }) : command === "pr_ratify" ? [] : command === "map_history" ? [{ commit: "2".repeat(40), short: "2222222", label: "Merge #8", fogged: false, brief: 8 }] : null;
+  command === "map_state" ? state(args.project, trayReady) : command === "pr_panel" ? answer({ number: args.number }) : command === "pr_ratify" ? [] : command === "map_history" ? { history: null, cursor: null, stop: "start", reached: 100, entries: [{ placement: "own", commit: "2".repeat(40), short: "2222222", label: "Merge #8", fogged: false, pr: 8, brief: 8 },
+    { placement: "today", commit: "1".repeat(40), short: "1111111", label: "#8 Earlier", fogged: false, pr: 8, brief: null }] } : null;
 const find = (node) => [node, ...(node.childNodes ?? []).flatMap(find)];
 const page = (async () => {
   const get = (id) => {
     if (!els.has(id)) els.set(id, Object.assign(new El("div"), { hidden: false }));
     return els.get(id);
   };
+  for (const className of ["banner-text", "banner-actions"]) {
+    get("map-banner").append(Object.assign(new El("span"), { className }));
+  }
   const rail = new El("aside");
   const body = Object.assign(new El("body"), { dataset: {} });
   body.classList.add("map-open");
@@ -199,9 +203,10 @@ test("openPrPanel opens the PR panel once the project's map is drawn, and plays 
 // (`replies` adds to it), so a way in that played one by mistake would show. The rail's row (and the session row's
 // mark, the same open) waits for another project's map to draw; a part sheet's chapter plays that chapter, a stale brief's as stored, so
 // only the panel's own rewrite is asked for and nothing waits on it.
-const sheetChapter = (tools, pr, chapter) => {
+const sheetChapter = (tools, pr, chapter, commit = "") => {
   const now = /** @type {any} */ (tools.currentMap());
   const withFog = { ...now, state: { ...now.state, catch_ups: { hook: { kind: "chapter", pr, chapter } }, user: { ...now.state.user, fog: { parts: { hook: [{ commit: "1".repeat(40), strength: "thin", pr, why: ["paths"] }] } } }, fog: { hook: "thin" } } };
+  if (commit) withFog.state.unread = { hook: { commits: [{ commit, strength: "thin", pr, why: ["paths"], lines: 1 }], lines: 1 } };
   const { card } = tools.sheetCard(withFog, now.doc.parts[0]);
   /** @type {any} */ (find(card).find((each) => (each.className ?? "").split(" ").includes("sheet-catch-up"))).listeners.click();
 };
@@ -212,16 +217,71 @@ const waysIn = [
   { name: "a tray row", start: "/r", ready: [{ number: 6, title: "Fog", head: "a".repeat(40), brief: info({ chapters: ["Fog"] }) }], act: () => /** @type {any} */ (els.get("map-tray").querySelectorAll(".tray-row")[0]).listeners.click(), panel: { kind: "pr", project: "/r", number: 6 }, briefs: [], playing: null },
   { name: "a part sheet's chapter plays it, past a since story", start: "/r", act: (tools) => sheetChapter(tools, 7, 2), panel: { kind: "pr", project: "/r", number: 7 }, briefs: [{ project: "/r", number: 7, full: true }], playing: { pr: 7, chapter: 2 } },
   { name: "a part sheet's chapter of a stale brief plays it as stored", start: "/r", ready: staleReady, replies: { pr_brief: { writing: true } }, act: (tools) => sheetChapter(tools, 7, 2), panel: { kind: "pr", project: "/r", number: 7 }, briefs: [{ project: "/r", number: 7, full: true }], playing: { pr: 7, chapter: 2 } },
-  { name: "the history strip's Brief on a merged PR, playing no chapter", start: "/r",
+  { name: "This week opens a landing even before the project has a live map", start: "/r",
+    act: async () => {
+      const { openMap, openPrPanel, panelShown } = await page;
+      openMap("/building");
+      assert.equal((await ways).currentMap(), null);
+      openPrPanel("/building", 9, undefined, "a".repeat(40));
+      assert.equal(panelShown()?.kind, "pr");
+    }, panel: { kind: "pr", project: "/building", number: 9, landed: "a".repeat(40) }, briefs: [], playing: null },
+  { name: "This week's PR heading keeps the commit links and opens the newest landing", start: "/r",
+    act: async () => {
+      const { weekList } = await import("../../dist/map-week.js");
+      const commits = ["a", "b"].map((letter) => ({
+        sha: letter.repeat(40), subject: "Edit " + letter, at: 100, lines: 2, files: [], pr: 9, co_wrote: null, url: "https://github.com/o/r/commit/" + letter,
+      }));
+      const list = /** @type {any} */ (weekList("/r", commits));
+      assert.deepEqual(list.querySelectorAll("a").map((a) => a.href), commits.map((c) => c.url));
+      assert.deepEqual(list.querySelectorAll("button").map((b) => b.text), ["#9, from the commit message"]);
+      list.querySelector("button").click();
+    }, panel: { kind: "pr", project: "/r", number: 9, landed: "a".repeat(40) }, briefs: [], playing: null },
+  { name: "a part sheet's merged chapter follows the one unread landing", start: "/r",
+    replies: { pr_panel: answer({ merged: true, branch: null, head: "1".repeat(40), number: 7 }), pr_brief_stored: stored({}, { pr: 7 }) },
+    act: (tools) => sheetChapter(tools, 7, 0, "1".repeat(40)), panel: { kind: "pr", project: "/r", number: 7, landed: "1".repeat(40) }, briefs: [], playing: { pr: 7, chapter: 0 } },
+  { name: "the history strip and banner open the PR by landing, playing no chapter", start: "/r",
     ready: [{ ...staleReady[0], number: 8 }],
-    replies: { pr_panel: answer({ merged: true, branch: null, head: "2".repeat(40), number: 8 }), pr_brief_stored: stored({}, { pr: 8, guard: { parts: ["hook"] } }), guard_draft: { on: "hook", id: "law", text: "A law." } },
+    replies: {
+      map_at: { pr: 8, placement: "own", parts: ["hook"], removed: 0, unowned: 0, commit: "1".repeat(40), short: "1111111", label: "#8 Earlier", source: state("/r").source },
+      map_commit: { commit: "1".repeat(40), short: "1111111", label: "#8 Earlier", files: [{ path: "hook.rs", diff: "+older" }] },
+      pr_panel: answer({ merged: true, branch: null, head: "2".repeat(40), number: 8 }), pr_brief_stored: stored({}, { pr: 8, guard: { parts: ["hook"] } }), guard_draft: { on: "hook", id: "law", text: "A law." } },
     act: async (tools) => {
-    const slot = new El("div");
-    // The first draw reads the history and keeps it; the second draws its rows.
-    tools.drawStrip(tools.currentMap(), "hook", slot);
-    await later();
-    tools.drawStrip(tools.currentMap(), "hook", slot);
-    /** @type {any} */ (find(slot).find((each) => (each.className ?? "").split(" ").includes("hist-brief"))).listeners.click();
+      const slot = new El("div");
+      // The first draw reads the history and keeps it; the second draws its rows.
+      tools.drawStrip(tools.currentMap(), "hook", slot);
+      await later();
+      tools.drawStrip(tools.currentMap(), "hook", slot);
+      const rows = slot.querySelectorAll(".hist-row");
+      const { hintOf } = await import("../../dist/dom.js");
+      for (const [i, label, short] of [[0, "Merge #8", "2222222"], [1, "#8 Earlier", "1111111"]]) {
+        const buttons = rows[i].querySelectorAll("button");
+        assert.deepEqual(buttons.map((b) => b.text), [label, "Open PR", "Files"]);
+        assert.deepEqual(buttons.map((b) => b.getAttribute("aria-label")), [
+          `Show ${label} on the map at ${short}`, `Open PR #8 at ${short}`, `Files changed in ${short}`,
+        ]);
+        assert.deepEqual(buttons.map((b) => hintOf(b)?.textContent), [
+          `${short}\nShow this commit on the map`, `Open PR #8 at ${short}`, `Show the files and diff of ${short}`,
+        ]);
+      }
+      const target = { project: "/r", commit: "1".repeat(40) };
+      rows[1].querySelector(".hist-files").click();
+      await later();
+      assert.deepEqual(asked("map_commit"), [target]);
+      assert.match(tools.currentMap().slots.drawer.textContent, /older/);
+      const { closeDrawer } = await import("../../dist/map-drawer.js");
+      closeDrawer();
+      rows[1].querySelector(".hist-commit").click();
+      await later();
+      assert.deepEqual(asked("map_at"), [target]);
+      assert.equal(tools.currentMap().scrub.commit, target.commit);
+      const earlier = { project: "/r", number: 8, landed: "1".repeat(40) };
+      tools.currentMap().slots.banner.querySelector(".banner-actions").querySelector("button").click();
+      await later();
+      assert.deepEqual((await page).panelShown(), { kind: "pr", ...earlier });
+      assert.deepEqual(asked("pr_panel"), [earlier]);
+      assert.deepEqual(asked("pr_brief"), []);
+      calls.length = 0;
+      rows[0].querySelector(".hist-pr").click();
   }, panel: { kind: "pr", project: "/r", number: 8, landed: "2".repeat(40) }, briefs: [], playing: null },
 ];
 const ways = (async () => {
@@ -257,7 +317,11 @@ for (const way of waysIn) {
     const playing = player.current();
     assert.deepEqual(playing && { pr: playing.pr, chapter: playing.chapter }, way.playing);
     const panel = panelShown();
-    if (panel?.kind === "pr" && panel.landed) {
+    if (panel?.kind === "pr" && panel.landed && playing) {
+      const { gateOf } = await import("../../dist/map-brief-player.js");
+      gateOf()?.sawLast();
+      assert.deepEqual(asked("brief_chapter_done"), [{ project: "/r", number: 7, chapter: 0, head: "h2", landed: "1".repeat(40) }]);
+    } else if (panel?.kind === "pr" && panel.landed && way.replies?.guard_draft) {
       const target = { project: "/r", number: 8, landed: "2".repeat(40) };
       for (const name of ["pr_panel", "pr_brief_stored", "pr_ratify"]) assert.deepEqual(asked(name), [target]);
       const { box } = await page;
@@ -458,4 +522,96 @@ test("Map changes' Ratify and a decision play Ratify alone from the stored brief
   assert.deepEqual(asked("pr_brief"), [], "a decision writes nothing either");
   assert.equal(player.current()?.chapter, RATIFY_ALONE, "a decision plays Ratify alone");
   player.close();
+});
+
+test("three pages, the focused Files action and both scroll positions survive a sheet redraw during a write", async (t) => {
+  const { openMap } = await page;
+  const { currentMap } = await ways;
+  const original = document;
+  const { closeSheet } = await import("../../dist/map-sheet.js");
+  t.after(() => { closeSheet(); globalThis.document = original; reply = answers; });
+  const history = { head: "main", map_hash: "same" };
+  let stage = "first";
+  reply = (name, args) => {
+    if (name === "map_state") return { ...state(args.project), history,
+      unread: stage === "first" ? { hook: { commits: [{ commit: "1000000" }] } } : {}, stale_why: { hook: stage } };
+    if (name !== "map_history") return answers(name, args);
+    const from = args.cursor ?? 0;
+    return { history, cursor: from === 40 ? null : from + 20, stop: from === 40 ? "start" : "rows", reached: 100,
+      entries: Array.from({ length: 20 }, (_, i) => {
+        const commit = String(1000000 - from - i);
+        return { commit, short: commit, label: "Edit " + commit, placement: "own", pr: null, brief: null, fogged: commit === "1000000" };
+      }) };
+  };
+  els.set("map-sheet", connect(new Live("div")));
+  openMap("/redraw");
+  await later();
+  const { sheet, side, canvas } = /** @type {any} */ (currentMap().slots);
+  globalThis.HTMLElement = El;
+  globalThis.document = fakeDocument({ ...original, createElement: (tag) => new Live(tag) });
+  canvas.querySelector('.plate[data-id="hook"]').click();
+  await later();
+  for (const n of [20, 40]) {
+    assert.equal(sheet.querySelectorAll(".hist-row").length, n);
+    sheet.querySelector(".hist-more").click();
+    await later();
+  }
+  assert.equal(sheet.querySelectorAll(".hist-row.fogged").length, 1);
+  const action = () => sheet.querySelectorAll(".hist-files")[47];
+  const old = action();
+  old.focus();
+  sheet.querySelector(".hist").scrollTop = 2300;
+  side.scrollTop = 120;
+  stage = "second";
+  for (const run of heard["map-landed"] ?? []) run({ payload: "/redraw" });
+  await later();
+  assert.equal(sheet.querySelectorAll(".hist-row").length, 60);
+  assert.equal(sheet.querySelectorAll(".hist-row.fogged").length, 0);
+  const { hintOf } = await import("../../dist/dom.js");
+  assert.doesNotMatch(hintOf(sheet.querySelector(".hist-commit")).textContent, /not caught up/);
+  assert.notEqual(action(), old);
+  assert.equal(document.activeElement, action());
+  assert.equal(sheet.querySelector(".hist").scrollTop, 2300);
+  assert.equal(side.scrollTop, 120);
+});
+
+test("a past story and its panel keep the opening Ratify offer until the reader closes", async () => {
+  const { openMap, openPrPanel, box } = await page;
+  const { gateOf, steps } = await import("../../dist/map-brief-player.js");
+  const commit = "b".repeat(40);
+  const project = "/past";
+  const decisions = [{ id: "d1", text: "Read names lossily", flags: [] }];
+  let unread = true;
+  reply = (command, args) => {
+    if (command === "map_state") return state(args.project);
+    if (command === "pr_panel") return answer({ merged: true, branch: null, head: commit, brief_head: commit, chapters_read: unread ? [] : [0] });
+    if (command === "pr_brief_stored") return stored({ decisions, chapters: [three[0]] }, { head: commit, guard: { parts: ["hook"] }, map_problems: ["Check failed"] });
+    if (command === "pr_ratify") return unread ? [decided("d1", "not-yet")] : null;
+    if (command === "brief_chapter_done") unread = false;
+    return null;
+  };
+  openMap(project);
+  await later();
+  openPrPanel(project, 955, undefined, commit);
+  await later();
+  const offered = () => !!box().querySelector(".pr-ratify");
+  assert.ok(offered());
+  box().querySelector(".pr-continue").click();
+  await later();
+  gateOf()?.sawLast();
+  assert.equal(unread, false);
+  for (const run of heard["map-landed"] ?? []) run({ payload: project });
+  await later();
+  assert.equal(steps().at(-1)?.k, "Ratify");
+  assert.ok(offered(), "the panel follows the reading after the mist clears");
+  box().querySelector(".pr-ratify").click();
+  await later();
+  assert.deepEqual(steps().map((s) => s.k), ["Ratify"]);
+  els.get("map-brief").querySelector(".brief-leave").click();
+  await later();
+  assert.equal(offered(), false);
+  box().querySelector(".pr-continue").click();
+  await later();
+  assert.equal(steps().some((s) => s.k === "Ratify"), false);
+  els.get("map-brief").querySelector(".brief-leave").click();
 });

@@ -1,6 +1,6 @@
 # Edits to a committed map are pending edits drawn over the default branch
 
-The map plotkeeper draws is the default branch's `system-map.json` whenever one is there; the checkout file and a pending PR's copy are read only when it is not (spec #306, "Single commit of truth"; `server/src/map.rs:228-232` at `e0eb281ac`). Fog and history are computed on that ref. The first map onboarding spec adds edits after the first map: placing new folders, Update map's rewrites, and Rename, Merge into…, Split by subfolders and Leave off the map on a part. Written to the checkout, those edits would not show on a committed map until merged, since the default branch wins.
+The map plotkeeper draws is the default branch's `system-map.json` whenever one is there; the checkout file and a pending PR's copy are read only when it is not (spec #306, "Single commit of truth"; `server/src/map.rs:228-232` at `e0eb281ac`). Fog and history measure that map. The first map onboarding spec adds edits after the first map: placing new folders, Update map's rewrites, and Rename, Merge into…, Split by subfolders and Leave off the map on a part. Written to the checkout, those edits would not show on a committed map until merged, since the default branch wins.
 
 So edits to a committed map are **pending edits**: plotkeeper keeps them in its data folder per project, as an edit list over the default-branch commit they started from, and draws them over the default-branch map. A bar offers Open a PR, Write to checkout and Discard; Undo pops the list. Fog and history stay on the default branch. When the default branch's map changes, the edits replay on it, and an edit that no longer applies is dropped with a note (grilling of 2026-12-04, Q22).
 
@@ -14,4 +14,5 @@ So edits to a committed map are **pending edits**: plotkeeper keeps them in its 
 
 - The map drawn can differ from the default branch's file while edits are pending; the bar always says so.
 - Fog, history and laws never read pending edits.
+- History (#1417) walks the local default branch when it holds `origin`'s tip, as fog has since #1377. The tracked map still comes from `origin`.
 - Letting the checkout file win, or computing fog on pending edits, reverses this record and needs a new one.
