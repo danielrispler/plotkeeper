@@ -36,10 +36,10 @@ export const sizeOf = (sizes: Sizes, id: string): Size => own(sizes, id) ?? plat
 export const dragThreshold = 6;
 /**
  * The layers Esc peels, first to last (user story 5, spec #334 and spec #380): an overlay over the map (a micro-world, #399, then the pre-flight,
- * #394; spec #378, "Layers and keys"), the patch review (#398), a session badge's list (#562), a drawer, a brief's "not confirmed" popover (#491), a PR brief (closing it keeps its step), a scrubbed past commit (back to now), Timeline mode (#1087, left as a scrub is), a part's sheet, then the left panel (#385). The
+ * #394; spec #378, "Layers and keys"), the patch review (#398), a session badge's list (#562), a drawer, a brief's "not confirmed" popover (#491), a PR brief (closing it keeps its step), a scrubbed past commit (back to now), Timeline mode (#1087, left as a scrub is), a part's sheet, the left panel (#385), then the expanded tray. The
  * tickets that add them register a `Layer` under its name in `map.ts`; the Map view itself is left only when none is open.
  */
-export const layerOrder = ["micro-world", "pre-flight", "patch-review", "badges", "drawer", "popover", "brief", "scrubbed", "timeline", "sheet", "panel"] as const;
+export const layerOrder = ["micro-world", "pre-flight", "patch-review", "badges", "drawer", "popover", "brief", "scrubbed", "timeline", "sheet", "panel", "tray"] as const;
 export type LayerName = (typeof layerOrder)[number];
 /**
  * A layer Esc peels; `holdsFocus`: the keyboard's focus is inside it, which Esc closes first (spec #1035, Q14). A layer without one has no
@@ -317,7 +317,7 @@ export function rimPoint(center: Point, size: Size, toward: Point): Point {
 
 /** A project switch: closes the layers that belong to the project shown, whatever the next one draws, since it may have no map to draw. */
 export function switchProject(layers: Partial<Record<LayerName, Layer>>) {
-  for (const name of ["micro-world", "pre-flight", "patch-review", "badges", "popover", "brief"] as const) if (layers[name]?.open()) layers[name].close();
+  for (const name of ["micro-world", "pre-flight", "patch-review", "badges", "popover", "brief", "tray"] as const) if (layers[name]?.open()) layers[name].close();
 }
 
 /**

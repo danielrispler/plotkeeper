@@ -3,7 +3,9 @@
 // to read or open has one row; a row opens the PR's panel (`pr-panel.ts`, spec #957).
 
 import { hint, pressable, text } from "./dom.js";
-import { mapShown, onDraw, showsNow, syncSide, type MapView } from "./map.js";
+import { branchOf } from "./history.js";
+import { studio } from "./state.js";
+import { currentMap, mapShown, onDraw, registerLayer, showsNow, syncSide, type MapView } from "./map.js";
 import { briefProblem } from "./map-brief.js";
 import { openPrPanel } from "./pr-panel.js";
 import { introduce } from "./introduce.js";
@@ -46,32 +48,68 @@ export const trayRows = (ready: ReadyPr[], briefs = true): TrayRow[] =>
 // (`logStop`).
 let watching: (() => void)[] = [];
 
-function paint(view: MapView) {
+const limit = 3;
+
+function paint(view: MapView, expanded = false) {
   watching.forEach((stop) => stop());
   watching = [];
-  const rows = showsNow(view) ? trayRows(view.state.ready ?? [], briefsWritten()) : [];
-  view.slots.tray.replaceChildren(
-    ...(rows.length
-      ? [
-          text("h3", "Ready for review", "side-title"),
-          ...rows.map((row) => {
-            const item = pressable(text("button", "", "tray-row row"), null);
-            item.dataset.pr = String(row.number);
-            const pr = (view.state.ready ?? []).find((each) => each.number === row.number);
-            const brief = pr?.brief;
-            if (brief?.chapters.length && !brief.stale && !brief.writing && !brief.failed && !brief.read && !brief.chapters_read?.length) introduce("story");
-            const problem = pr ? briefProblem(pr) : null;
-            item.append(text("span", row.title, "tray-title"), text("span", problem ?? row.note, "tray-note"));
-            hint(item, "Open this PR's panel");
-            item.addEventListener("click", () => openPrPanel(view.project, row.number));
-            watching.push(watchSeen(item, { active: mapShown, onSeen: () => logStop("brief-offered", view.project, row.number) }));
-            return item;
-          }),
-        ]
-      : []),
-  );
+  const branches = new Set(studio.listed.filter((session) => session.project === view.project).map(branchOf));
+  const local = (pr: ReadyPr) => Number(!!pr.branch && branches.has(pr.branch));
+  // ReadyPr has no creation date. Higher PR numbers were opened later.
+  const ready = showsNow(view) ? [...(view.state.ready ?? [])] : [];
+  ready.sort((a, b) => local(b) - local(a) || b.number - a.number);
+  const rows = trayRows(ready, briefsWritten());
+  const { tray } = view.slots;
+  const previous = tray.querySelector<HTMLElement>(".tray-list");
+  const scroll = expanded ? previous?.scrollTop ?? 0 : 0;
+  const focused = tray.contains(document.activeElement) ? document.activeElement as HTMLElement : null;
+  tray.replaceChildren();
+  if (!rows.length) return syncSide(view.slots);
+
+  tray.append(text("h3", "Ready for review", "side-title"));
+  if (rows.length > limit) {
+    const toggle = pressable(text("button", expanded ? "Show fewer" : `Show all (${rows.length})`, "tray-toggle"), null);
+    toggle.setAttribute("aria-expanded", String(expanded));
+    hint(toggle, expanded ? "Show only the first three PRs" : "Show every PR ready for review");
+    toggle.addEventListener("click", () => {
+      paint(view, !expanded);
+      tray.querySelector<HTMLButtonElement>(".tray-toggle")?.focus();
+    });
+    tray.append(toggle);
+  }
+
+  const list = text("div", "", "tray-list");
+  const byNumber = new Map(ready.map((pr) => [pr.number, pr]));
+  for (const row of expanded ? rows : rows.slice(0, limit)) {
+    const item = pressable(text("button", "", "tray-row row"), null);
+    item.dataset.pr = String(row.number);
+    const pr = byNumber.get(row.number);
+    const brief = pr?.brief;
+    if (brief?.chapters.length && !brief.stale && !brief.writing && !brief.failed && !brief.read && !brief.chapters_read?.length) introduce("story");
+    const problem = pr ? briefProblem(pr) : null;
+    item.append(text("span", row.title, "tray-title"), text("span", problem ?? row.note, "tray-note"));
+    hint(item, "Open this PR's panel");
+    item.addEventListener("click", () => openPrPanel(view.project, row.number));
+    watching.push(watchSeen(item, { active: mapShown, onSeen: () => logStop("brief-offered", view.project, row.number) }));
+    list.append(item);
+  }
+  tray.append(list);
+  if (scroll) list.scrollTop = scroll;
+  if (focused) {
+    const selector = focused.dataset.pr ? `[data-pr="${focused.dataset.pr}"]` : ".tray-toggle";
+    tray.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+  }
   syncSide(view.slots);
 }
 
 /** Hooks the tray into the map's draws. */
-export const startMapTray = () => onDraw(paint);
+export function startMapTray() {
+  const toggle = () => currentMap()?.slots.tray.querySelector<HTMLButtonElement>(".tray-toggle");
+  const open = () => toggle()?.getAttribute("aria-expanded") === "true";
+  onDraw((view) => paint(view, open()));
+  registerLayer("tray", {
+    open,
+    close: () => toggle()?.click(),
+    holdsFocus: () => currentMap()?.slots.tray.contains(document.activeElement) ?? false,
+  });
+}
