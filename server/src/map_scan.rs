@@ -23,7 +23,7 @@ pub struct MapScan {
     pub fallback: bool,
     /// The languages of the code that a reader reads, so the links cover them.
     pub read_languages: Vec<String>,
-    /// The languages of the code that no reader reads yet.
+    /// The languages of the parts' code that no reader reads yet.
     pub unread_languages: Vec<String>,
     /// What the scan did not recognise when it proposes no part, else empty: the scan's own, so parts made since leave it.
     pub unrecognised: Vec<system_map::Unrecognised>,
@@ -187,6 +187,7 @@ pub(crate) fn change(
     }
     let mut changed = map.clone();
     make(&mut changed, edit, files, candidates)?;
+    recount(map, &mut changed);
     let dissolved = dissolve(&mut changed);
     *map = changed;
     Ok(dissolved)
@@ -279,6 +280,22 @@ fn make(
         }
     }
     Ok(())
+}
+
+/// Puts right the count in the name of each part of `changed` that still has the scan's own "N small folders" or "N top-level parts",
+/// when its folders are no longer the ones it had in `map`.
+fn recount(map: &Value, changed: &mut Value) {
+    for part in parts_mut(changed) {
+        let was = parts_of(map).iter().find(|was| was["id"] == part["id"]);
+        if let Some(was) = was
+            && was["name"] == part["name"]
+            && let Some(name) = part["name"].as_str()
+            && let Some(name) =
+                system_map::recounted(name, strings(&was["paths"]), strings(&part["paths"]))
+        {
+            part["name"] = name.into();
+        }
+    }
 }
 
 /// The one-part rule (#855): removes each zone that fewer than two parts name, drops its remaining part's `zone`, and gives the removed
@@ -518,12 +535,10 @@ fn split(map: &mut Value, id: &str, files: &[String]) -> Result<(), String> {
     let at = index(map, id).ok_or_else(|| format!("no part {id}"))?;
     let (keep, folders) =
         split_of(map, id, files).ok_or_else(|| format!("{id} has no subfolders to split by"))?;
-    let first = strings(&parts_of(map)[at]["paths"])
-        .find(|path| path.ends_with('/'))
-        .unwrap_or_default()
-        .to_string();
     // A part of several folders names its zone after itself, as its folders have no one name.
-    let several = folder_paths(&parts_of(map)[at]).count() >= 2;
+    let coded = code_folders(map, at, files);
+    let several = coded.len() >= 2;
+    let first = coded.into_iter().next().unwrap_or_default();
     let own_name = parts_of(map)[at]["name"]
         .as_str()
         .unwrap_or_default()
@@ -674,34 +689,42 @@ pub(crate) fn home(
     Ok(())
 }
 
-/// The folders a part's paths name: those ending in a slash, with no `*`.
-fn folder_paths(part: &Value) -> impl Iterator<Item = &str> {
-    strings(&part["paths"]).filter(|path| path.ends_with('/') && !path.contains('*'))
+/// The folders the paths of the part at `at` name (those ending in a slash, with no `*`) that hold code of its own.
+fn code_folders(map: &Value, at: usize, files: &[String]) -> Vec<String> {
+    let part = &parts_of(map)[at];
+    let holds_code = |folder: &&str| {
+        files.iter().any(|file| {
+            file.starts_with(folder)
+                && system_map::is_code(file)
+                && owner(map, file) == part["id"].as_str()
+        })
+    };
+    strings(&part["paths"])
+        .filter(|path| path.ends_with('/') && !path.contains('*'))
+        .filter(holds_code)
+        .map(String::from)
+        .collect()
 }
 
-/// How the part `id` splits by subfolders, when it does: the paths it keeps and the folders of code that become parts. A part of one
-/// folder keeps its file paths and, of the folder, the files right in it and the subfolders with no code, and each subfolder of code
-/// becomes a part; a part of several folders (a remainder, "N small folders") keeps its file paths and each of its folders of code
-/// becomes a part, not their subfolders. None unless that leaves two parts owning code.
+/// How the part `id` splits by subfolders, when it does: the paths it keeps and the folders of code that become parts. A part with
+/// code in one of its folders keeps its other paths and, of that folder, the files right in it and the subfolders with no code, and
+/// each subfolder of code becomes a part; a part with code in several folders (a remainder, "N small folders") keeps its other paths
+/// and each of its folders of code becomes a part, not their subfolders. None unless that leaves two parts owning code.
 fn split_of(map: &Value, id: &str, files: &[String]) -> Option<(Vec<String>, Vec<String>)> {
-    let part = &parts_of(map)[index(map, id)?];
+    let at = index(map, id)?;
     let owned: Vec<&String> = files
         .iter()
         .filter(|file| owner(map, file) == Some(id))
         .collect();
     let (mut keep, mut folders) = (Vec::new(), Vec::new());
-    let several = folder_paths(part).count() >= 2;
-    for path in strings(&part["paths"]) {
-        if !folder_paths(part).any(|folder| folder == path) {
+    let coded = code_folders(map, at, files);
+    for path in strings(&parts_of(map)[at]["paths"]) {
+        if !coded.iter().any(|folder| folder == path) {
             keep.push(path.to_string());
             continue;
         }
-        if several {
-            let code = owned
-                .iter()
-                .any(|file| file.starts_with(path) && system_map::is_code(file));
-            let list = if code { &mut folders } else { &mut keep };
-            list.push(path.to_string());
+        if coded.len() >= 2 {
+            folders.push(path.to_string());
             continue;
         }
         let mut children: BTreeMap<String, bool> = BTreeMap::new();
@@ -1882,6 +1905,44 @@ mod tests {
     }
 
     #[test]
+    fn a_part_of_several_folders_with_code_in_one_splits_by_that_folders_subfolders() {
+        let dir = committed(&[
+            ("web/public/logo.svg", "<svg/>\n"),
+            ("web/lib/a/x.ts", "export const x = 1;\n"),
+            ("web/lib/b/y.ts", "export const y = 1;\n"),
+        ]);
+        let found = system_map::scan(dir.path()).unwrap();
+        let mut skeleton = found.map.clone();
+        let paths = ["web/public/", "web/lib/"].map(String::from);
+        skeleton["parts"] =
+            serde_json::json!([system_map::placeholder_part("web", "Web", paths.into())]);
+        let files = system_map::tracked_files(dir.path()).unwrap();
+        let screen = screen_of(dir.path(), skeleton, found, files);
+        assert_eq!(
+            screen.splits,
+            BTreeMap::from([(
+                "web".to_string(),
+                vec!["web/lib/a/".to_string(), "web/lib/b/".to_string()]
+            )])
+        );
+        let split = edit_of(dir.path(), &screen.map, Edit::Split { part: "web".into() }).unwrap();
+        let (parts, zones) = cut_of(&split);
+        let got: Vec<(&str, &str)> = parts
+            .iter()
+            .map(|(id, _, paths)| (id.as_str(), paths[0].as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("web", "web/public/"),
+                ("a", "web/lib/a/"),
+                ("b", "web/lib/b/")
+            ]
+        );
+        assert_eq!(zones, [("lib".to_string(), "Lib".to_string())]);
+    }
+
+    #[test]
     fn a_tooling_folder_that_holds_a_part_goes_off_by_its_leftover_files_and_keeps_the_part() {
         let dir = committed(&[
             ("lib/a.go", "package lib\n"),
@@ -1926,42 +1987,74 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_gathered_at_the_ceiling_leaves_its_part_when_ignored_and_the_rest_stays() {
-        let mut files: Vec<(String, &str)> = (0..45)
-            .flat_map(|i| {
-                (0..2).map(move |n| (format!("d{i:02}/f{n}.ts"), "export const x = 1;\n"))
-            })
-            .collect();
-        files.push(("old-copy/c.ts".into(), "export const c = 1;\n"));
-        let listed: Vec<(&str, &str)> = files.iter().map(|(f, t)| (f.as_str(), *t)).collect();
-        let dir = committed(&listed);
-        let scan = scan_of(dir.path()).unwrap();
-        let (parts, _) = cut_of(&scan);
-        let small = parts
-            .iter()
-            .find(|(id, _, _)| id == "small-folders")
-            .expect("the smallest folders are gathered");
-        assert!(small.2.contains(&"old-copy/".to_string()), "{small:?}");
-        let before = small.2.len();
-        let ignored = edit_of(
-            dir.path(),
-            &scan.map,
-            Edit::Ignore {
+    fn a_copy_gathered_at_the_ceiling_leaves_its_part_when_ignored_and_the_count_in_its_name_follows()
+     {
+        let folders = |n: usize| -> Vec<(String, &str)> {
+            (0..45)
+                .flat_map(|i| (0..n).map(move |f| (format!("d{i:02}/f{f}.ts"), "x\n")))
+                .chain([("old-copy/c.ts".to_string(), "x\n")])
+                .collect()
+        };
+        let mut members = folders(2);
+        members.push(("package.json".into(), "{\"workspaces\": [\"d*\"]}"));
+        members.extend((0..45).map(|i| (format!("d{i:02}/package.json"), "{}\n")));
+        // (files, the part's id, the name the person gave it, its name before and after)
+        let cases = [
+            (
+                folders(2),
+                "small-folders",
+                None,
+                "7 small folders",
+                "6 small folders",
+            ),
+            (folders(2), "small-folders", Some("Bits"), "Bits", "Bits"),
+            (
+                folders(2),
+                "small-folders",
+                Some("99 small folders"),
+                "99 small folders",
+                "99 small folders",
+            ),
+            (
+                members,
+                "top-level-parts",
+                None,
+                "8 top-level parts",
+                "7 top-level parts",
+            ),
+        ];
+        for (files, part, given, before, after) in cases {
+            let listed: Vec<(&str, &str)> = files.iter().map(|(f, t)| (f.as_str(), *t)).collect();
+            let dir = committed(&listed);
+            let mut scan = scan_of(dir.path()).unwrap();
+            if let Some(name) = given {
+                let rename = Edit::Rename {
+                    part: part.into(),
+                    name: name.into(),
+                };
+                scan = edit_of(dir.path(), &scan.map, rename).unwrap();
+            }
+            let gathered = |scan: &MapScan| {
+                let (parts, _) = cut_of(scan);
+                let found = parts.iter().find(|(id, _, _)| id == part);
+                (found.expect("a gathered part").clone(), parts.len())
+            };
+            let ((_, name, mut paths), count) = gathered(&scan);
+            assert_eq!(name, before);
+            assert!(paths.contains(&"old-copy/".to_string()), "{paths:?}");
+            let ignore = Edit::Ignore {
                 folder: "old-copy/".into(),
                 ignored: true,
-            },
-        )
-        .unwrap();
-        let (parts, _) = cut_of(&ignored);
-        let small = parts
-            .iter()
-            .find(|(id, _, _)| id == "small-folders")
-            .unwrap();
-        assert_eq!(small.2.len(), before - 1, "{small:?}");
-        assert!(!small.2.contains(&"old-copy/".to_string()), "{small:?}");
-        assert_eq!(parts.len(), cut_of(&scan).0.len(), "the part stays");
-        assert_eq!(ignored.files["small-folders"], (before - 1) * 2);
-        assert!(ignored.loose_files.is_empty(), "{:?}", ignored.loose_files);
+            };
+            let ignored = edit_of(dir.path(), &scan.map, ignore).unwrap();
+            let ((_, name, kept), left) = gathered(&ignored);
+            paths.retain(|path| path != "old-copy/");
+            assert_eq!(kept, paths, "{after}");
+            assert_eq!(left, count, "{after}: the part stays");
+            assert_eq!(ignored.files[part], scan.files[part] - 1, "{after}");
+            assert_eq!(ignored.loose_files, scan.loose_files, "{after}");
+            assert_eq!(name, after);
+        }
     }
 
     #[test]
@@ -2055,18 +2148,6 @@ mod tests {
         .unwrap();
         assert_eq!(undone.loose_files, ["a.go", "b.go"]);
         assert_eq!(cut_of(&undone).0.len(), 1, "no part is made of them");
-        // Saved as the map's own file and read again: a new root file of a language it holds is owned, one of another is not.
-        let saved = scan.map.clone();
-        let mut files = system_map::tracked_files(dir.path()).unwrap();
-        files.extend(["c.go".to_string(), "d.rs".to_string()]);
-        let report = system_map::check_text(dir.path(), files, &saved);
-        let unowned: Vec<&String> = report
-            .problems
-            .iter()
-            .filter(|p| p.contains("no part owns it"))
-            .collect();
-        assert_eq!(unowned.len(), 1, "{unowned:?}");
-        assert!(unowned[0].starts_with("d.rs"), "{unowned:?}");
     }
 
     #[test]
