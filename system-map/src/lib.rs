@@ -38,7 +38,7 @@ use pattern::Pattern;
 pub use pattern::covers as path_covers;
 pub use scan::{
     FolderPlacement, IgnoreCandidate, Place, Scan, Unrecognised, folder_title, id_words, is_code,
-    is_test, is_vendor_folder, placeholder_part, placements, scan,
+    is_test, is_vendor_folder, placeholder_part, placements, recounted, scan, scan_files,
 };
 pub use touched::{PartPaths, Touched, held_reached, touched, touched_for_map};
 

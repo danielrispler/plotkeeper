@@ -7,7 +7,7 @@
 //! parts' paths overlap and no code file is left out.
 
 use std::{
-    cmp::Reverse,
+    cmp::{Ordering, Reverse},
     collections::{BTreeMap, BTreeSet, HashMap},
 };
 
@@ -37,6 +37,8 @@ enum Kind {
 struct Unit<'a> {
     /// The code files it owns, tests included.
     files: Vec<&'a str>,
+    /// Its count of code files, tests apart, kept with `files`: the merges past the ceiling compare it over and over.
+    size: usize,
     /// The folders its paths start from.
     anchors: Vec<String>,
     /// Where its subfolders are looked for: its anchor, or the folder its code all sits in.
@@ -62,6 +64,7 @@ pub(super) struct Part {
 impl<'a> Unit<'a> {
     fn of_folder(base: &str, files: Vec<&'a str>, declared: bool, copy: bool) -> Self {
         let mut unit = Unit {
+            size: size_of(&files),
             files,
             anchors: vec![base.to_string()],
             base: base.to_string(),
@@ -73,11 +76,6 @@ impl<'a> Unit<'a> {
         };
         unit.descend();
         unit
-    }
-
-    /// Its count of code files, tests apart.
-    fn size(&self) -> usize {
-        self.files.iter().filter(|f| !is_test(f)).count()
     }
 
     /// The one subfolder of its base that holds all its code, when there is one.
@@ -100,8 +98,8 @@ impl<'a> Unit<'a> {
         }
     }
 
-    /// Its largest subfolder of at least [`MIN_PART_FILES`] code files, tests apart, with its size (ties by path).
-    fn biggest_child(&self) -> Option<(String, usize)> {
+    /// Its largest subfolder of at least [`MIN_PART_FILES`] code files, tests apart, ties by path.
+    fn biggest_child(&self) -> Option<String> {
         let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
         for file in self.files.iter().filter(|f| !is_test(f)) {
             if let Some((child, _)) = file.strip_prefix(self.base.as_str())?.split_once('/') {
@@ -112,12 +110,12 @@ impl<'a> Unit<'a> {
             .into_iter()
             .filter(|(_, n)| *n >= MIN_PART_FILES)
             .max_by_key(|(child, n)| (*n, Reverse(*child)))
-            .map(|(child, n)| (format!("{}{child}/", self.base), n))
+            .map(|(child, _)| format!("{}{child}/", self.base))
     }
 
     /// What it weighs when the target is spent: its size, a declared boundary counting half.
     fn weight(&self) -> usize {
-        self.size() * if self.declared { 1 } else { 2 }
+        self.size * if self.declared { 1 } else { 2 }
     }
 
     /// Splits `child` off: a unit of its own, while this one keeps its name and the rest. A remainder whose code all sits in one
@@ -125,6 +123,7 @@ impl<'a> Unit<'a> {
     fn split_off(&mut self, child: &str) -> Unit<'a> {
         let (inside, outside): (Vec<&str>, Vec<&str>) =
             self.files.iter().partition(|f| f.starts_with(child));
+        self.size = size_of(&outside);
         self.files = outside;
         if let Some(next) = self.only_child() {
             self.title.clone_from(&next);
@@ -136,6 +135,7 @@ impl<'a> Unit<'a> {
 
     fn absorb(&mut self, other: Unit<'a>) {
         self.files.extend(other.files);
+        self.size += other.size;
         self.anchors.extend(other.anchors);
         self.declared |= other.declared;
         self.members += other.members;
@@ -152,8 +152,8 @@ impl<'a> Unit<'a> {
     fn name(&self) -> String {
         match self.kind {
             Kind::Root => "Root files".into(),
-            Kind::Small => format!("{} small folders", self.members),
-            Kind::Merged if self.title.is_empty() => format!("{} top-level parts", self.members),
+            Kind::Small => counted_name(self.members, SMALL),
+            Kind::Merged if self.title.is_empty() => counted_name(self.members, TOP_LEVEL),
             _ => folder_title(&self.title),
         }
     }
@@ -166,6 +166,47 @@ impl<'a> Unit<'a> {
             _ => self.title.clone(),
         }
     }
+}
+
+/// The fixed names of the gathered parts, after their count of folders.
+const SMALL: &str = "small folders";
+const TOP_LEVEL: &str = "top-level parts";
+
+fn counted_name(n: usize, words: &str) -> String {
+    let words = if n == 1 {
+        &words[..words.len() - 1]
+    } else {
+        words
+    };
+    format!("{n} {words}")
+}
+
+/// The name of a part whose paths were `before` and are now `after`, when it is still "N small folders" or "N top-level parts" with
+/// the count of `before` and that count changed. A name the person or a writer gave stays: none.
+pub fn recounted<'a>(
+    name: &str,
+    before: impl Iterator<Item = &'a str>,
+    after: impl Iterator<Item = &'a str>,
+) -> Option<String> {
+    let was = top_folders(before);
+    let words = [SMALL, TOP_LEVEL]
+        .into_iter()
+        .find(|words| name == counted_name(was, words))?;
+    let now = top_folders(after);
+    (now > 0 && now != was).then(|| counted_name(now, words))
+}
+
+fn top_folders<'a>(paths: impl Iterator<Item = &'a str>) -> usize {
+    let tops: BTreeSet<&str> = paths
+        .filter_map(|p| p.split_once('/'))
+        .map(|(top, _)| top)
+        .collect();
+    tops.len()
+}
+
+/// How many of `files` are no tests.
+fn size_of(files: &[&str]) -> usize {
+    files.iter().filter(|f| !is_test(f)).count()
 }
 
 fn is_top_level(folder: &str) -> bool {
@@ -206,22 +247,35 @@ pub(super) fn parts(
 }
 
 /// The units to start from: each declared boundary; each top-level folder's code outside them, but not a folder placed off by name;
-/// the root's code.
+/// the root's code. When none of them would hold code that stays on the map, tests apart (an unticked copy is left off unless the
+/// person keeps it), the folders placed off by name are the repository's code, so they start as units too.
 fn start<'a>(code: &[&'a str], declared: &[String], copies: &BTreeSet<String>) -> Vec<Unit<'a>> {
-    // A copy below the top level is a unit of its own, which takes its code from whoever would own it. The outermost counts, and
-    // one in a folder placed off by name stays with it.
-    let mut nested: Vec<&String> = Vec::new();
-    for copy in copies.iter().filter(|c| !is_top_level(c)) {
-        let top = copy.split('/').next().unwrap_or("").to_lowercase();
-        if !OFF_NAMES.contains(&top.as_str())
-            && !nested.iter().any(|n| copy.starts_with(n.as_str()))
-        {
-            nested.push(copy);
-        }
+    let units = start_without(OFF_NAMES, code, declared, copies);
+    let stays =
+        |unit: &Unit| unit.size > 0 && !copies.iter().any(|copy| unit.anchors[0].starts_with(copy));
+    if units.iter().any(stays) {
+        units
+    } else {
+        start_without(&[], code, declared, copies)
     }
+}
+
+/// The units to start from, the code of the top-level folders named in `off` left out unless a declared boundary holds it.
+fn start_without<'a>(
+    off: &[&str],
+    code: &[&'a str],
+    declared: &[String],
+    copies: &BTreeSet<String>,
+) -> Vec<Unit<'a>> {
+    let is_off = |top: &str| off.contains(&top.to_lowercase().as_str());
     let mut units: Vec<Unit> = Vec::new();
     let mut rest: Vec<&'a str> = code.to_vec();
-    for copy in nested {
+    // A copy below the top level is a unit of its own, which takes its code from whoever would own it: the outermost first, as they
+    // are in order. One in a folder placed off by name stays with it.
+    for copy in copies
+        .iter()
+        .filter(|c| !is_top_level(c) && !is_off(c.split('/').next().unwrap_or("")))
+    {
         let (held, others): (Vec<&str>, Vec<&str>) =
             rest.iter().partition(|f| f.starts_with(copy.as_str()));
         rest = others;
@@ -250,7 +304,7 @@ fn start<'a>(code: &[&'a str], declared: &[String], copies: &BTreeSet<String>) -
         }
     }
     for (top, held) in by_folder {
-        if !OFF_NAMES.contains(&top.to_lowercase().as_str()) {
+        if !is_off(top) {
             let folder = format!("{top}/");
             let copy = copies.contains(&folder);
             units.push(Unit::of_folder(&folder, held, false, copy));
@@ -258,6 +312,7 @@ fn start<'a>(code: &[&'a str], declared: &[String], copies: &BTreeSet<String>) -
     }
     if !root.is_empty() {
         units.push(Unit {
+            size: size_of(&root),
             files: root,
             anchors: vec![String::new()],
             base: String::new(),
@@ -278,7 +333,7 @@ fn split_big(units: &mut Vec<Unit>) {
             .iter()
             .enumerate()
             .filter(|(_, u)| !u.copy)
-            .filter_map(|(at, u)| u.biggest_child().map(|(child, _)| (at, child)))
+            .filter_map(|(at, u)| u.biggest_child().map(|child| (at, child)))
             .max_by_key(|(at, _)| (units[*at].weight(), Reverse(units[*at].base.clone())));
         let Some((at, child)) = pick else { return };
         let before = units.len();
@@ -292,7 +347,7 @@ fn split_big(units: &mut Vec<Unit>) {
 /// The undeclared top-level folders of one code file join one unit, when at least two do.
 fn gather_small(units: &mut Vec<Unit>) {
     let small: Vec<usize> = (0..units.len())
-        .filter(|&at| units[at].gatherable() && !units[at].copy && units[at].size() == 1)
+        .filter(|&at| units[at].gatherable() && !units[at].copy && units[at].size == 1)
         .collect();
     if small.len() >= 2 {
         gather(units, small, None, || fresh(Kind::Small, String::new()));
@@ -302,6 +357,7 @@ fn gather_small(units: &mut Vec<Unit>) {
 fn fresh<'a>(kind: Kind, title: String) -> Unit<'a> {
     Unit {
         files: Vec::new(),
+        size: 0,
         anchors: Vec::new(),
         base: title.clone(),
         title,
@@ -341,7 +397,7 @@ fn hold_ceiling(units: &mut Vec<Unit>) {
         let mut loose: Vec<usize> = (0..units.len())
             .filter(|&at| units[at].gatherable())
             .collect();
-        loose.sort_by_key(|&at| (units[at].size(), units[at].anchors[0].clone()));
+        loose.sort_by(|&a, &b| smaller(&units[a], &units[b]));
         let small = units.iter().position(|u| u.kind == Kind::Small);
         match (small, loose.len()) {
             (Some(_), 1..) => gather(units, loose[..1].to_vec(), small, || {
@@ -354,6 +410,11 @@ fn hold_ceiling(units: &mut Vec<Unit>) {
         }
         debug_assert!(units.len() < before, "a merge lowers the count");
     }
+}
+
+/// The order the ceiling gathers in: by size, ties by path.
+fn smaller(a: &Unit, b: &Unit) -> Ordering {
+    (a.size, &a.anchors[0]).cmp(&(b.size, &b.anchors[0]))
 }
 
 /// The folder above `folder`, `""` at the top.
@@ -380,9 +441,9 @@ fn merge_siblings(units: &mut Vec<Unit>) {
             .into_iter()
             .filter(|(_, held)| held.len() >= 2)
             .map(|(key, mut held)| {
-                held.sort_by_key(|&at| (units[at].size(), units[at].anchors[0].clone()));
+                held.sort_by(|&a, &b| smaller(&units[a], &units[b]));
                 held.truncate(2);
-                let weight: usize = held.iter().map(|&at| units[at].size()).sum();
+                let weight: usize = held.iter().map(|&at| units[at].size).sum();
                 (weight, key.to_string(), held)
             })
             .min_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));

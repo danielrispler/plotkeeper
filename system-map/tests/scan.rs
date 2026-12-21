@@ -243,16 +243,6 @@ fn a_tracked_workspace_manifest_makes_each_member_a_part() {
             },
             &["crates/one/", "crates/two/", "extras/"],
         ),
-        (
-            "umami's shape: '**' with no member manifest makes no member: src/ is split by size, other/ stays its own part",
-            files(&[
-                code("src/a", 2),
-                code("src/b", 2),
-                code("other", 1),
-                vec![("pnpm-workspace.yaml".to_string(), "packages:\n  - '**'\n")],
-            ]),
-            &["other/", "src/a/", "src/b/"],
-        ),
     ];
     for (name, tree, expected) in cases {
         let f = found(&tree);
@@ -280,7 +270,7 @@ fn each_folder_holding_a_go_main_package_is_a_part() {
 }
 
 #[test]
-fn go_main_files_where_the_go_tool_looks_away_seed_nothing() {
+fn go_main_files_where_the_go_tool_looks_away_declare_no_boundary() {
     let tree = vec![
         ("go.mod".to_string(), "module x\n"),
         ("cmd/api/main.go".to_string(), "package main\n"),
@@ -435,9 +425,10 @@ fn reference_copies_are_listed_ticked_only_when_sure_and_only_a_ticked_one_is_ig
         parts: vec!["src/snapshot-copy/"],
         not_parts: vec!["src/vendor/"],
     });
+    // Over four fifths of the code is in src/, so the walk would step into it.
     let mut declared = own(files(&[
-        code("src/a", 3),
-        code("src/b", 3),
+        code("src/a", 8),
+        code("src/b", 8),
         code("src/vendor", 2),
         code("apps/web", 4),
     ]));
@@ -552,6 +543,10 @@ fn parts_with_the_same_last_folder_take_their_parents_into_the_id() {
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "a table test: each case a repository's files and the languages and extractors found in it"
+)]
 fn a_language_no_extractor_reads_is_detected_and_named() {
     // (name, files, read languages, unread languages, detected extractors)
     type Case = (
@@ -598,6 +593,16 @@ fn a_language_no_extractor_reads_is_detected_and_named() {
     }
     // Languages recognised since #1406, and a language counted once, read or unread.
     for (name, tree, read, unread, extractors) in [
+        (
+            "an unread language is named only when a part owns a file of it: scripts/ is off the map",
+            vec![
+                ("src/a.ts".to_string(), "x\n"),
+                ("scripts/a.pl".to_string(), "x\n"),
+            ],
+            vec!["TypeScript"],
+            vec![],
+            vec!["typescript-imports"],
+        ),
         (
             "an Elixir repository",
             vec![
@@ -898,11 +903,6 @@ fn a_scan_that_proposes_no_part_names_what_it_did_not_recognise() {
             vec![],
         ),
         (
-            "so does one whose only part is placed, a folder of tests",
-            vec!["tests/a.ts", "lib/a.xyz"],
-            vec![],
-        ),
-        (
             "text, data, images and lockfiles are not code, whatever their case, nor is a file with no extension",
             vec![
                 "README.MD",
@@ -976,7 +976,7 @@ const OFF: &[&str] = &[
 /// 1. every code file the scan counts, tests included, outside hidden folders, folders placed off by name and ticked copies, is
 ///    owned by exactly one part, and no file by two;
 /// 2. no part owns no code;
-/// 3. the same files listed the other way round give the same map;
+/// 3. the same files given to the scan in other orders give the same map;
 /// 4. the scan never proposes more than 40 parts, and no part's folder holds another part's path.
 ///
 /// (Each split adding one part and each merge lowering the count are `debug_assert`s of the rule itself.)
@@ -1030,13 +1030,15 @@ fn proposed(name: &str, tree: &[(String, &'static str)]) -> (system_map::Scan, V
             problems.push(format!("{name}: {id} owns no code"));
         }
     }
-    let mut again: Vec<(String, &'static str)> = tree.to_vec();
-    again.reverse();
-    let listed: Vec<(&str, &str)> = again.iter().map(|(f, t)| (f.as_str(), *t)).collect();
-    let (_other, other_root) = tracked(&listed);
-    let reversed = system_map::scan(Path::new(&other_root)).unwrap();
-    if reversed.map != scan.map {
-        problems.push(format!("{name}: the order of the files changes the map"));
+    // git lists a repository's files sorted, so the scan itself is given the other orders.
+    let mut order = files.clone();
+    order.reverse();
+    for turn in [0, 1, 7, 31] {
+        order.rotate_left(turn % files.len());
+        if system_map::scan_files(Path::new(&root), &order).map != scan.map {
+            problems.push(format!("{name}: the order of the files changes the map"));
+            break;
+        }
     }
     if parts.len() > 40 {
         problems.push(format!("{name}: {} parts", parts.len()));
@@ -1130,9 +1132,11 @@ fn the_part_budget_cuts_each_repository_shape() {
      -> Vec<(String, &'static str)> { (0..n).flat_map(f).collect() };
     let mut rows: Vec<Row> = Vec::new();
 
-    // chery's shape: Go programs and a front end declared, library packages beside them, an app's leftover that was one part.
+    // chery's shape: Go programs and a big front end declared, library packages beside them, an app's leftover that was one part.
     let mut chery = files(&[
-        code("apps/web/src", 4),
+        code("apps/web/src", 2),
+        code("apps/web/src/chat", 6),
+        code("apps/web/src/graph", 4),
         go("apps/api/internal/db", 2, "db"),
         go("apps/api/internal/auth", 3, "auth"),
         go("apps/jobs/internal/queue", 2, "queue"),
@@ -1149,7 +1153,7 @@ fn the_part_budget_cuts_each_repository_shape() {
         ),
     ]);
     rows.push((
-        "chery's shape: each program, the front end and the packages beside them are parts, the remainders keep their folders' names",
+        "chery's shape: each program, the packages beside them and the big front end's folders are parts, the remainder keeps the front end's name",
         chery,
         vec![
             named("Server", &["apps/api/cmd/server/"]),
@@ -1158,7 +1162,37 @@ fn the_part_budget_cuts_each_repository_shape() {
             named("Run", &["apps/jobs/cmd/run/"]),
             named("Queue", &["apps/jobs/internal/queue/"]),
             named("Store", &["apps/jobs/internal/store/"]),
-            named("Web", &["apps/web/"]),
+            named(
+                "Web",
+                &[
+                    "apps/web/package.json",
+                    "apps/web/src/f0.ts",
+                    "apps/web/src/f1.ts",
+                ],
+            ),
+            named("Chat", &["apps/web/src/chat/"]),
+            named("Graph", &["apps/web/src/graph/"]),
+        ],
+    ));
+
+    // umami's shape: a member would keep a part of its own, where these one-file folders are gathered above the target.
+    let mut umami = files(&[code("src/a", 2), code("src/b", 2)]);
+    umami.extend(many(15, &|i| code(&format!("d{i:02}"), 1)));
+    umami.push(("pnpm-workspace.yaml".into(), "packages:\n  - '**'\n"));
+    rows.push((
+        "umami's shape: '**' over folders with no package.json makes no member",
+        umami,
+        vec![
+            named(
+                "15 small folders",
+                &(0..15)
+                    .map(|i| format!("d{i:02}/"))
+                    .collect::<Vec<_>>()
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+            ),
+            named("Src", &["src/"]),
         ],
     ));
 
@@ -1176,7 +1210,7 @@ fn the_part_budget_cuts_each_repository_shape() {
         ],
     ]);
     rows.push((
-        "go-task's shape: root code is the part Root files, internal/ is split by package, testdata/ mains seed nothing",
+        "go-task's shape: root code is the part Root files, internal/ is split by package, testdata/ mains declare no boundary",
         task,
         vec![
             named("Root files", &["*.go"]),
@@ -1386,6 +1420,45 @@ fn the_part_budget_cuts_each_repository_shape() {
         vec![named("Lib", &["lib/"])],
     ));
     rows.push((
+        "all the code in folders named like tooling or examples: they are parts, split by size",
+        files(&[
+            code("scripts", 1),
+            code("scripts/gen", 2),
+            code("scripts/lint", 3),
+            code("docs", 1),
+            vec![("README.md".to_string(), "x\n")],
+        ]),
+        vec![
+            named("Docs", &["docs/"]),
+            named("Scripts", &["scripts/f0.ts"]),
+            named("Gen", &["scripts/gen/"]),
+            named("Lint", &["scripts/lint/"]),
+        ],
+    ));
+    rows.push((
+        "tooling folders beside an unticked copy are parts, since the page leaves the copy off",
+        files(&[code("deps", 2), code("scripts", 2)]),
+        vec![named("Deps", &["deps/"]), named("Scripts", &["scripts/"])],
+    ));
+    rows.push((
+        "and beside an unticked copy that holds a declared program",
+        files(&[go("deps/x", 1, "main"), code("scripts", 2)]),
+        vec![named("X", &["deps/x/"]), named("Scripts", &["scripts/"])],
+    ));
+    rows.push((
+        "tooling folders beside tests only are parts, so the map holds the code the tests are of",
+        files(&[code("tests", 2), code("tools", 2)]),
+        vec![named("Tests", &["tests/"]), named("Tools", &["tools/"])],
+    ));
+    rows.push((
+        "a copy in a tooling folder that is a part is a part of its own",
+        files(&[code("scripts/a", 3), code("scripts/old-copy", 3)]),
+        vec![
+            named("Scripts", &["scripts/a/"]),
+            named("Old Copy", &["scripts/old-copy/"]),
+        ],
+    ));
+    rows.push((
         "a tooling folder that holds a declared program: the program is a part and the folder's leftover code is off, never a new part",
         files(&[
             go("scripts/gen", 1, "main"),
@@ -1472,6 +1545,35 @@ fn the_part_budget_cuts_each_repository_shape() {
         ],
     ));
     rows.push((
+        "a copy inside a copy: the outermost is the one part",
+        files(&[
+            code("src/a", 2),
+            code("src/old-copy/x", 4),
+            code("src/old-copy/snapshot", 4),
+        ]),
+        vec![
+            named("Src", &["src/a/"]),
+            named("Old Copy", &["src/old-copy/"]),
+        ],
+    ));
+    rows.push((
+        "a folder named like a copy that holds no code is no part of its own",
+        files(&[
+            code("src/a", 2),
+            code("src/b", 2),
+            vec![("src/reference/notes.md".to_string(), "x\n")],
+        ]),
+        vec![
+            named("A", &["src/a/"]),
+            named("B", &["src/b/", "src/reference/"]),
+        ],
+    ));
+    rows.push((
+        "a copy in a folder placed off by name is off with it",
+        files(&[code("docs/a", 4), code("docs/old-copy", 4), code("lib", 2)]),
+        vec![named("Lib", &["lib/"])],
+    ));
+    rows.push((
         "a hidden folder of code beside a part",
         vec![(".tools/x.ts".into(), "x\n"), ("lib/a.ts".into(), "x\n")],
         vec![named("Lib", &["lib/"])],
@@ -1504,6 +1606,39 @@ fn the_part_budget_cuts_each_repository_shape() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn the_count_in_a_gathered_parts_name_follows_its_folders_while_the_name_is_the_scans() {
+    /// The name, the paths before and after, and the new name.
+    type Case = (
+        &'static str,
+        &'static [&'static str],
+        &'static [&'static str],
+        Option<&'static str>,
+    );
+    let cases: [Case; 5] = [
+        (
+            "2 small folders",
+            &["a/", "b/x/", "b/f.ts"],
+            &["a/"],
+            Some("1 small folder"),
+        ),
+        (
+            "1 small folder",
+            &["a/"],
+            &["a/", "*.go", "b/"],
+            Some("2 small folders"),
+        ),
+        ("2 top-level parts", &["a/", "b/"], &["b/", "a/"], None),
+        ("2 small folders", &["a/", "b/"], &["*.go"], None),
+        ("9 small folders", &["a/", "b/"], &["a/"], None),
+    ];
+    for (name, before, after, want) in cases {
+        let paths = |list: &'static [&'static str]| list.iter().copied();
+        let got = system_map::recounted(name, paths(before), paths(after));
+        assert_eq!(got.as_deref(), want, "{name}: {after:?}");
+    }
 }
 
 #[test]

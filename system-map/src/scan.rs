@@ -7,9 +7,11 @@
 
 mod budget;
 
+pub use budget::recounted;
+
 use std::{
     cmp::Reverse,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     fs,
     path::Path,
 };
@@ -17,7 +19,10 @@ use std::{
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::extract::{Repo, registry::EXTRACTORS};
+use crate::{
+    extract::{Repo, registry::EXTRACTORS},
+    pattern::covers,
+};
 
 /// What the scan proposes.
 #[derive(Debug, Serialize)]
@@ -33,7 +38,7 @@ pub struct Scan {
     pub loose_tests: Vec<String>,
     /// Languages of the code (tests apart) that an extractor reads, so the scan's links cover them.
     pub read_languages: Vec<String>,
-    /// Languages of the code that no extractor reads.
+    /// Languages of the parts' code that no extractor reads.
     pub unread_languages: Vec<String>,
     /// Where each loose folder goes, and why (spec #1092, "Placement"): one per top-level folder of loose files and tests, the
     /// root's own files as `""`, then one per copy the scan asks about.
@@ -220,11 +225,6 @@ pub fn is_test(file: &str) -> bool {
         || name.starts_with("test_")
 }
 
-/// Whether the path `pattern` of a map covers `file`, as the map reads it.
-fn covers(pattern: &str, file: &str) -> bool {
-    crate::pattern::covers(pattern, file)
-}
-
 /// Whether `file` is in `folder` (which ends in a slash).
 fn under(file: &str, folder: &str) -> bool {
     file.starts_with(folder)
@@ -399,18 +399,19 @@ fn go_looks_away(file: &str) -> bool {
         .any(|e| e == "testdata" || e == "vendor" || e.starts_with(['_', '.']))
 }
 
-/// The seeds of the parts: the members of a tracked workspace manifest and the folders of Go `main` packages, none inside
+/// The declared boundaries: the members of a tracked workspace manifest and the folders of Go `main` packages, none inside
 /// another.
-fn seeds_of(root: &Path, files: &[String], pool: &[&str]) -> Vec<String> {
+fn boundaries_of(root: &Path, files: &[String], pool: &[&str]) -> Vec<String> {
     let (include, exclude) = workspace_patterns(root, files);
     let dirs = folders_of(pool.iter().copied());
     let excluded: BTreeSet<String> = exclude.iter().flat_map(|p| matching(&dirs, p)).collect();
-    let mut seeds: BTreeSet<String> = include
+    let tracked: &HashSet<&str> = &files.iter().map(String::as_str).collect();
+    let mut declared: BTreeSet<String> = include
         .iter()
         .flat_map(|(p, manifest)| {
             matching(&dirs, p)
                 .into_iter()
-                .filter(move |d| files.iter().any(|f| f == &format!("{d}{manifest}")))
+                .filter(move |d| tracked.contains(format!("{d}{manifest}").as_str()))
         })
         .filter(|d| !excluded.contains(d))
         .collect();
@@ -423,17 +424,16 @@ fn seeds_of(root: &Path, files: &[String], pool: &[&str]) -> Vec<String> {
                     .any(|l| l.trim() == "package main" || l.starts_with("package main "))
             })
         {
-            seeds.insert(format!("{dir}/"));
+            declared.insert(format!("{dir}/"));
         }
     }
-    seeds
+    declared
         .iter()
-        .filter(|s| !seeds.iter().any(|o| o != *s && under(s, o)))
+        .filter(|d| !declared.iter().any(|o| o != *d && under(d, o)))
         .cloned()
         .collect()
 }
 
-/// The build manifests that mark a folder as built on its own.
 /// Notes the reference copies among the child folders of `prefix`: each is a candidate, and ticked when the scan is sure.
 fn note_copies(
     prefix: &str,
@@ -484,6 +484,7 @@ fn look_for_nested_copies(
     }
 }
 
+/// The build manifests that mark a folder as built on its own.
 const MANIFESTS: &[&str] = &[
     "package.json",
     "go.mod",
@@ -543,12 +544,14 @@ struct Languages {
     unread: Vec<String>,
 }
 
-/// The extractors that detect a file they read, and the languages of the code (tests apart), read and not.
+/// The extractors that detect a file they read, and the languages of the code (tests apart), read and not: an unread one only when a
+/// part owns a file of it (`owned`), since what is off the map is not missing its links.
 fn readers(
     root: &Path,
     files: &[String],
     code: &[&str],
     ticked: &[String],
+    owned: impl Fn(&str) -> bool,
 ) -> (Vec<&'static str>, Languages) {
     let ignored = |f: &str| ticked.iter().any(|t| under(f, t));
     let repo = Repo::new(root, files, ignored);
@@ -562,7 +565,9 @@ fn readers(
     let (mut read, mut seen) = (BTreeSet::new(), BTreeSet::new());
     for file in code.iter().filter(|f| !is_test(f) && !ignored(f)) {
         if let Some(language) = language(file) {
-            seen.insert(language);
+            if !seen.contains(language) && owned(file) {
+                seen.insert(language);
+            }
             if EXTRACTORS.iter().any(|e| e.reads(file))
                 || (dotnet && matches!(language, "C#" | "F#" | "Visual Basic"))
             {
@@ -581,7 +586,8 @@ fn readers(
     )
 }
 
-fn scan_files(root: &Path, files: &[String]) -> Scan {
+/// The scan of the repository at `root` whose tracked files are `files`, in any order.
+pub fn scan_files(root: &Path, files: &[String]) -> Scan {
     let code: Vec<&str> = files
         .iter()
         .map(String::as_str)
@@ -609,8 +615,8 @@ fn scan_files(root: &Path, files: &[String]) -> Scan {
         .into_iter()
         .filter(|f| !is_test(f))
         .collect();
-    let seeds = seeds_of(root, files, &pool);
-    if seeds.is_empty() {
+    let declared = boundaries_of(root, files, &pool);
+    if declared.is_empty() {
         look_for_nested_copies(pool, &all, &mut candidates, &mut ticked);
     }
     let playing = playing_now(&ticked);
@@ -628,7 +634,7 @@ fn scan_files(root: &Path, files: &[String]) -> Scan {
         .filter(|f| in_play(f, &ticked))
         .cloned()
         .collect();
-    let parts = budget::parts(&in_play_files, &playing, &seeds, &copies);
+    let parts = budget::parts(&in_play_files, &playing, &declared, &copies);
 
     // Every tracked file no part owns and no ignored folder holds, code or not, hidden or not: the check asks a home for each,
     // the map file apart, which it ignores with no entry for it.
@@ -647,7 +653,7 @@ fn scan_files(root: &Path, files: &[String]) -> Scan {
     let (loose_files, loose_tests) = (loose(false), loose(true));
 
     ticked.sort();
-    let (extractors, languages) = readers(root, files, &code, &ticked);
+    let (extractors, languages) = readers(root, files, &code, &ticked, owned);
 
     let map = draft_map(&extractors, &parts, &ticked);
     let ignore_candidates: Vec<IgnoreCandidate> = candidates
@@ -778,11 +784,10 @@ pub fn placements(
     rows
 }
 
-/// With no part in `parts` or placed, the folders of `placements` that hold files the scan does not recognise, each with its most
-/// common extension (the first of two as common) and its count, the most files first. A copy's row can take no part of its own,
-/// so it is left out.
+/// With no part, the folders of `placements` that hold files the scan does not recognise, each with its most common extension (the
+/// first of two as common) and its count, the most files first. A copy's row can take no part of its own, so it is left out.
 fn unrecognised(has_part: bool, placements: &[FolderPlacement]) -> Vec<Unrecognised> {
-    if has_part || placements.iter().any(|row| row.place == Place::New) {
+    if has_part {
         return Vec::new();
     }
     let mut found: Vec<Unrecognised> = placements
@@ -920,41 +925,5 @@ pub fn folder_title(path: &str) -> String {
         "Part".into()
     } else {
         words.join(" ")
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Invariant 3 of the part budget: the files listed in any order give the same map, the splits, the gathering and the merges
-    /// included (a repository on disk lists them sorted, so only the scan itself can be fed another order).
-    #[test]
-    fn the_order_of_the_files_does_not_change_the_cut() {
-        let mut files: Vec<String> = Vec::new();
-        for folder in ["a/x", "a/y", "a/z", "b/p", "b/q", "docs"] {
-            files.extend((0..3).map(|i| format!("src/{folder}/f{i}.ts")));
-        }
-        files.extend((0..30).map(|i| format!("one{i:02}/f.ts")));
-        files.extend((0..30).map(|i| format!("two{i:02}/{}.go", ["a", "b"][i % 2])));
-        files.extend(["main.go", "run.sh", "README.md", "src/index.ts"].map(String::from));
-        files.sort();
-        let at = Path::new("/nonexistent");
-        let cut = scan_files(at, &files).map;
-        let names: Vec<&str> = cut["parts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|part| part["name"].as_str())
-            .collect();
-        assert!(names.contains(&"60 small folders"), "{names:?}");
-        assert!(names.contains(&"Root files"), "{names:?}");
-        let mut order = files.clone();
-        order.reverse();
-        assert_eq!(scan_files(at, &order).map, cut, "reversed");
-        for turn in [1, 7, 31] {
-            order.rotate_left(turn);
-            assert_eq!(scan_files(at, &order).map, cut, "rotated by {turn}");
-        }
     }
 }
