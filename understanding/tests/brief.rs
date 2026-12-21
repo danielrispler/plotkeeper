@@ -4,9 +4,9 @@
 use crate::common::{Answer, Scripted};
 use serde_json::json;
 use std::sync::Mutex;
-use studio_core::{Check, Decision, Session, SummaryRequest, TaskFacts, Turn};
+use studio_core::{Check, Decision, Session, SummaryRequest, TaskFacts, Turn, answered};
 use studio_understanding::{
-    CardStore, Line, LineKind, OpenKind, TurnSummary, answered, open_items, write_design,
+    CardStore, Line, LineKind, OpenKind, TurnSummary, open_items, write_design,
 };
 
 fn line(kind: LineKind, text: &str) -> Line {
