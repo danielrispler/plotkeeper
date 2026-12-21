@@ -1,14 +1,14 @@
 // The part history strip and time travel of the Map view (spec danielrispler/plotkeeper#306, ticket #313). A part's sheet lists the
 // commits that touched it, newest first. A click shows the commit's map or today's,
-// read-only: no fog, no broken-law mark, no live agents, and a quiet banner "Viewing <commit> · Back to now". A commit's "Files" opens
+// read-only: no fog, no broken-law mark, no live agents, and a banner with the commit’s effect. A commit's "Files" opens
 // its changed files and diffs in the drawer. Esc returns to now (the `scrubbed` layer), after a drawer and before the sheet.
 //
 // `scrubTo` is the one place a scrub happens (on the server side, the `map_at` command): a ticket that records that Daniel looked back
 // hooks there.
 
 import { logStop } from "./stop-rules.js";
-import { failure, hint, invoke, messageOf, pressable, statusLine, text } from "./dom.js";
-import { currentMap, currentScrub, onDraw, onUnread, registerLayer, setScrub, type MapView } from "./map.js";
+import { failure, hint, invoke, messageOf, pressable, statusLine, text, unhint } from "./dom.js";
+import { currentMap, currentScrub, onDraw, onUnread, registerLayer, setScrub, shownProject, type MapView } from "./map.js";
 import { closeDrawer, openDrawer } from "./map-drawer.js";
 import { onWeekPr } from "./map-week.js";
 import { hideAgents } from "./map-agents.js";
@@ -36,7 +36,7 @@ export async function scrubTo(commit: string | null) {
   // The view may have moved on while git read, or Daniel went back to now or clicked another commit.
   if (!tickets.live(ticket) || currentMap()?.project !== view.project) return;
   logStop("scrub", view.project);
-  setScrub({ commit: at.commit, short: at.short, label: at.label, source: at.source });
+  setScrub(at);
 }
 
 type Strip = { version: HistoryPage["history"]; page?: HistoryPage; pending: Promise<void> | null; failed?: boolean };
@@ -175,17 +175,40 @@ export function drawStrip(view: MapView, part: string, slot: HTMLElement, scroll
   else if (!strip.page && !strip.failed) read();
 }
 
-/** The banner: "Viewing <commit> · Back to now" while `scrub` is set, empty with none. A commit whose map cannot be read keeps it too. */
+// Keep the live region and its controls steady through redraws of the same press.
+const bannerScrubs = new WeakMap<HTMLElement, Scrub>();
+
 export function showBanner(banner: HTMLElement, scrub: Scrub | null) {
+  const status = banner.querySelector(".banner-text");
+  const actions = banner.querySelector(".banner-actions");
+  if (!status || !actions || (bannerScrubs.get(banner) ?? null) === scrub) return;
   if (!scrub) {
-    return banner.replaceChildren();
+    bannerScrubs.delete(banner);
+    status.textContent = "";
+    actions.replaceChildren();
+    unhint(banner);
+    return;
   }
+  bannerScrubs.set(banner, scrub);
   const words = scrubBanner(scrub);
   const back = pressable(text("button", words.back, "btn quiet banner-back"), null);
   hint(back, "Show the map as it is now");
   back.addEventListener("click", () => scrubTo(null).catch(failure("map_at")));
+  const offer = prOffer(scrub);
+  const project = shownProject();
+  actions.replaceChildren(" · ");
+  if (offer) {
+    const pr = pressable(text("button", offer.label, "btn quiet"), null);
+    pr.setAttribute("aria-label", offer.title);
+    hint(pr, offer.title);
+    pr.addEventListener("click", () => {
+      if (project !== null) deps.openPrPanel(project, offer.number, undefined, scrub.commit);
+    });
+    actions.append(pr, " · ");
+  }
+  actions.append(back);
   hint(banner, scrub.label);
-  banner.replaceChildren(text("span", words.text, "banner-text"), " · ", back);
+  status.textContent = words.text;
 }
 
 // The banner while a past commit shows, the live agents hidden for as long.

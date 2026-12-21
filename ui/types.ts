@@ -898,7 +898,7 @@ export type HistoryPage = {
 /** The ready PRs of a session's project that a brief waits for (`briefs_waiting`). */
 export type WaitingBriefs = { project: string; numbers: number[] };
 /** The map as of a commit (a scrub), and a commit's files with their diffs (the drill-down). */
-export type HistoricalMap = { placement: "own" | "today"; parts: string[]; removed: number; unowned: number; commit: string; short: string; label: string; source: string };
+export type HistoricalMap = { pr: number | null; placement: "own" | "today"; parts: string[]; removed: number; unowned: number; commit: string; short: string; label: string; source: string };
 export type CommitFiles = { commit: string; short: string; label: string; url: string | null; files: { path: string; diff: string }[] };
 /**
  * What `pr_diff` is asked (`map.rs`): `parts`, only the files these parts own; `paths`, only these files; every file the PR changed when both are absent; `base`, a since story's head, which the diff runs from (#497).

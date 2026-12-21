@@ -139,7 +139,9 @@ fn history_follows_first_parents_only() {
         rig.labels("a"),
         ["#6 Add a file", "#5 Merge side", "The map"]
     );
-    assert_eq!(at(rig.dir.path(), &sha).unwrap().label, "#6 Add a file");
+    let effect = serde_json::to_value(at(rig.dir.path(), &sha).unwrap()).unwrap();
+    assert_eq!(effect["label"], "#6 Add a file");
+    assert_eq!(effect["pr"], 6);
 }
 
 #[test]
