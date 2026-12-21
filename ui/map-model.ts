@@ -4,7 +4,7 @@
 
 import { messageOf } from "./dom.js";
 import { isObject } from "./settings.js";
-import type { Ci, CommitFiles, DriftFlag, Fog, UnreadCommit, HistoricalMap, HistoryEntry, MapDiff, MapTag, MapState, MapWeek, Proof, MapDraft, MapScan } from "./types.js";
+import type { Ci, CommitFiles, DriftFlag, Fog, UnreadCommit, HistoricalMap, HistoryEntry, MapDiff, MapTag, MapState, MapWeek, Proof, MapDraft, MapScan, Runs } from "./types.js";
 
 export type Tier = "core" | "interface" | "black-box";
 export type Point = { x: number; y: number };
@@ -1067,6 +1067,12 @@ export function briefZones(doc: { links: Pick<MapLink, "id" | "from" | "to">[]; 
 }
 /** The word a Map diff's tag writes on a plate's edge. */
 export const tagWord = (tag: MapTag): string => ({ added: "New", removed: "Gone", edited: "Edited" })[tag];
+
+/** Resume affects the whole queue, including projects the page isn't showing. */
+export function resumeWords(runs: Runs | null | undefined): string {
+  const count = runs?.queued ?? 0;
+  return count ? `Resume ${count} queued run${count === 1 ? "" : "s"}` : "Resume";
+}
 
 /**
  * Where a Map draft's part or zone stands (#753, stories 14-16 and 20; ticket #763; spec #855): as its latest group does, since a redraft of
