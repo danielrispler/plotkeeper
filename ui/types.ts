@@ -850,6 +850,16 @@ export type BriefView = { landed?: string; brief: StoredBrief; partial: boolean;
 export type BriefOpened = BriefView | { writing: true };
 /** A file a PR changed, with its lines added and removed; null of both for a binary file. */
 export type ChangedFile = { path: string; added: number | null; removed: number | null };
+export type PastGh = "missing" | "installed" | "account";
+export type PastReason = "no-claude" | "map-only" | "no-part" | "moved" | "untracked";
+export type PastStart = { kind: "started" | "writing" | "stored" } | { kind: "refused"; reason: PastReason };
+export type PastOffer = {
+  reason: PastReason | null;
+  /** A stored commit-only story can be rewritten when past_story_gh answers account. */
+  rewrite_with_gh: boolean;
+  estimate: Figure;
+  median_ms: number | null;
+} & ({ state: "ready" | "stored" | "failed" } | { state: "writing"; stage: CatchUpStage });
 /**
  * What `pr_panel` answers (`PrPanel` in `server/src/pr_briefs/view.rs`, spec #957): what the PR panel shows beyond the stored brief, for an open or a
  * merged PR. `branch`: null once merged. `head`: the PR's head while open, its landed commit once merged. `brief_head`: the
@@ -859,6 +869,7 @@ export type ChangedFile = { path: string; added: number | null; removed: number 
  * not change. `files`: every file the PR changed, uncapped.
  */
 export type PrPanel = {
+  past?: PastOffer;
   number: number; title: string; branch: string | null; head: string; merged: boolean; brief_head: string | null; chapters_read: number[];
   since_chapters: string[]; map_changes: string | null; files: ChangedFile[];
 };
@@ -1283,6 +1294,8 @@ export interface Commands {
   pr_brief: { args: InPr & { full?: boolean | null }; reply: BriefOpened | null };
   // The latest stored brief as stored, stale or not, never a since story; it starts no write (spec #957).
   pr_brief_stored: { args: PrTarget; reply: BriefView | null };
+  past_story_gh: { args: Project; reply: PastGh };
+  write_past_story: { args: InPr & { landed: string }; reply: PastStart };
   pr_panel: { args: PrTarget; reply: PrPanel };
   // `older` (#638): "Read the one you have", the stored catch-up of an earlier fog list while it still holds.
   part_catch_up: { args: InPart & { older?: boolean | null }; reply: CatchUpOpened | null };

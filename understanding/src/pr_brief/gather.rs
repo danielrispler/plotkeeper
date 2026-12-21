@@ -137,10 +137,13 @@ pub fn gather_past(
         repo,
         &["diff", base, &head, "--", system_map::MAP_FILE],
     )?;
-    let note = format!(
+    let mut note = format!(
         "Use today's map to place the changes. This PR landed {}.",
         meta.merged_at
     );
+    if reason.is_some() {
+        note.push_str(" The PR text is the landed commit’s subject and body. The PR description was unavailable. Make no claims about what it says or omits.");
+    }
     let mut source = gather_on(repo, base, &head, meta, today, diff, Some(note))?;
     source.story = super::Story::Past(reason);
     Ok(source)
@@ -250,8 +253,14 @@ pub fn fetch_meta(repo: &Path, number: u64) -> Result<PrMeta, String> {
     )
 }
 
-/// Read only the account states. In particular, an offline account is still an account.
-fn account(repo: &Path, gh: &str) -> Result<Option<CommitOnly>, String> {
+/// Only host names and account states survive the status call.
+pub enum GhAccounts {
+    Missing,
+    Legacy,
+    Hosts(std::collections::BTreeMap<String, Vec<String>>),
+}
+
+pub fn gh_accounts(repo: &Path, gh: &str) -> Result<GhAccounts, String> {
     #[derive(serde::Deserialize)]
     struct Status {
         hosts: std::collections::BTreeMap<String, Vec<Account>>,
@@ -267,7 +276,7 @@ fn account(repo: &Path, gh: &str) -> Result<Option<CommitOnly>, String> {
     ) {
         Ok(out) => out,
         Err(RunError::Start(e)) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(Some(CommitOnly::NoGh));
+            return Ok(GhAccounts::Missing);
         }
         Err(RunError::Failed(out))
             if String::from_utf8_lossy(&out.stderr).lines().any(|line| {
@@ -277,39 +286,56 @@ fn account(repo: &Path, gh: &str) -> Result<Option<CommitOnly>, String> {
                 )
             }) =>
         {
-            return Ok(None);
+            return Ok(GhAccounts::Legacy);
         }
         Err(_) => return Err("gh auth status failed".into()),
     };
     let status: Status =
         serde_json::from_slice(&out.stdout).map_err(|_invalid| "invalid gh auth status")?;
-    let origin = run("git", repo, &["remote", "get-url", "origin"]).unwrap_or_default();
-    let remote = origin
-        .trim()
-        .split_once("://")
-        .map_or(origin.trim(), |(_, url)| url);
-    let host = remote
-        .split('/')
-        .next()
-        .unwrap_or_default()
-        .rsplit('@')
-        .next()
-        .unwrap_or_default()
-        .split(':')
-        .next()
-        .filter(|h| !h.is_empty())
-        .unwrap_or("github.com");
-    let accounts = status
-        .hosts
-        .get(&host.to_ascii_lowercase())
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    if accounts.is_empty() {
-        Ok(Some(CommitOnly::NoAccount))
-    } else if accounts.iter().any(|a| a.state == "success") {
-        Ok(None)
-    } else {
-        Err("gh could not verify the account".into())
+    Ok(GhAccounts::Hosts(
+        status
+            .hosts
+            .into_iter()
+            .map(|(host, accounts)| (host, accounts.into_iter().map(|a| a.state).collect()))
+            .collect(),
+    ))
+}
+
+impl GhAccounts {
+    /// An offline account is not a sign-out. Older gh versions need the PR lookup.
+    pub fn account(&self, repo: &Path) -> Result<Option<CommitOnly>, String> {
+        let hosts = match self {
+            Self::Missing => return Ok(Some(CommitOnly::NoGh)),
+            Self::Legacy => return Ok(None),
+            Self::Hosts(hosts) => hosts,
+        };
+        let origin = run("git", repo, &["remote", "get-url", "origin"]).unwrap_or_default();
+        let remote = origin
+            .trim()
+            .split_once("://")
+            .map_or(origin.trim(), |(_, url)| url);
+        let host = remote
+            .split('/')
+            .next()
+            .unwrap_or_default()
+            .rsplit('@')
+            .next()
+            .unwrap_or_default()
+            .split(':')
+            .next()
+            .filter(|h| !h.is_empty())
+            .unwrap_or("github.com");
+        let accounts = hosts
+            .get(&host.to_ascii_lowercase())
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        if accounts.is_empty() {
+            Ok(Some(CommitOnly::NoAccount))
+        } else if accounts.iter().any(|a| a == "success") {
+            Ok(None)
+        } else {
+            Err("gh could not verify the account".into())
+        }
     }
 }
 
@@ -323,7 +349,7 @@ pub fn past_meta(
     let Some(gh) = gh else {
         return Ok((local, Some(CommitOnly::NoGh)));
     };
-    if let Some(reason) = account(repo, gh)? {
+    if let Some(reason) = gh_accounts(repo, gh)?.account(repo)? {
         return Ok((local, Some(reason)));
     }
     let mut cmd = runner::gh_at(gh, repo);

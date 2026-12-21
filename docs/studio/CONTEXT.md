@@ -369,7 +369,7 @@ The stepped plain-language explanation of one pull request on the system map, no
 _Avoid_: Brief (alone — that is the session-resume brief), lesson
 
 **Past PR story**:
-A **PR brief** written after its PR merged, only when asked. It tells the landed commit’s changes on today’s **System map**.
+A **PR brief** written after its PR merged, only when asked. It tells the landed commit’s changes on today’s **System map**. The **PR panel** gets the **Run cost** estimate before a write. A story based on the commit and diff alone can be written again with the PR description.
 _Avoid_: Recap, retro
 
 **PR panel**:

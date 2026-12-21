@@ -11,6 +11,11 @@ use crate::logic_file::{is_logic, is_test};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+/// Whether a touched part at this effective tier calls for a story.
+pub fn tracks(tier: &str, id: &str, map_diff: &str) -> bool {
+    tier == "core" || (tier == "interface" && map_diff.contains(&format!(r#""{id}""#)))
+}
+
 /// Assembles the writer's facts: structure first, then the diff hunk by hunk inside `BUDGET`.
 pub fn build_facts(source: &PrSource) -> Result<Facts, String> {
     let map = system_map::parse_lenient(&source.map_text)?;
@@ -224,14 +229,13 @@ impl Pr<'_> {
                 .get(&p.id)
                 .cloned()
                 .unwrap_or_else(|| pj["tier"].as_str().unwrap_or("").to_string());
-            let named = self.map_diff.contains(&format!("\"{}\"", p.id));
             let logic: usize = p
                 .files
                 .iter()
                 .filter(|f| kind(f) == "core")
                 .map(|f| self.size(f))
                 .sum();
-            if self.loosened.contains(&p.id) || tier == "core" || (tier == "interface" && named) {
+            if self.loosened.contains(&p.id) || tracks(&tier, &p.id, self.map_diff) {
                 fogging.push((p.id.clone(), logic));
             } else {
                 quiet.push(p.id.clone());

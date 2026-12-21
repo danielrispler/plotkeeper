@@ -2931,6 +2931,11 @@ fn a_past_story_only_uses_gh_text_for_the_same_landing() {
             Ok(b) => {
                 assert_eq!(b.shape.required, ["alpha"]);
                 let facts = &calls[0];
+                assert_eq!(
+                    facts.contains("landed commit’s subject and body"),
+                    b.partial_facts.commit_only.is_some(),
+                    "{name}"
+                );
                 if let Some(reason) = b.partial_facts.commit_only {
                     assert!(
                         facts.contains("Local title (#7)")
@@ -3246,4 +3251,246 @@ fn past_story_samples_keep_the_fields_older_builds_read() {
     assert_eq!(record.head, story.head);
     assert_eq!(record.calls.len(), 2);
     assert_eq!(crate::fog::chapters_read_at(&user, 488, "open"), [0]);
+}
+
+fn story_app() -> crate::App {
+    use std::sync::Arc;
+    use studio_understanding::{CardStore, FakeWriter, RiskNotes};
+    struct Silent;
+    impl studio_understanding::Effects for Silent {
+        fn list(&self) {}
+        fn name(&self, _: &str, _: &str) {}
+        fn log(&self, _: String) {}
+    }
+    crate::isolated_home::set();
+    let log = studio_hook::data_dir(&std::env::home_dir().unwrap()).join("events.jsonl");
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+    let mut app = crate::App::open_with(
+        &log,
+        Arc::new(Mutex::new(CardStore::open_beside(&log).unwrap())),
+        Arc::new(Mutex::new(RiskNotes::open_beside(&log).unwrap())),
+        Arc::new(FakeWriter),
+        Arc::new(Silent),
+    )
+    .unwrap();
+    app.briefs = PrBriefs::new(Some(Arc::new(StoryWriter::default())));
+    app
+}
+
+#[test]
+fn past_story_offer_counts_placed_and_unowned_files_on_todays_map() {
+    use serde_json::json;
+    use studio_test_support::{git, repo};
+    let mut app = story_app();
+    for (placed, unowned, ignored, tier, expected) in [
+        (1, 14, 0, "black-box", json!("moved")),
+        (2, 0, 2, "core", json!(null)),
+        (1, 1, 0, "core", json!(null)),
+        (1, 1, 2, "core", json!(null)),
+        (1, 0, 0, "black-box", json!("untracked")),
+        (0, 1, 0, "core", json!("no-part")),
+        (0, 0, 2, "core", json!("map-only")),
+        (0, 0, 0, "core", json!("map-only")),
+        (0, 0, 0, "missing", json!("no-claude")),
+    ] {
+        let (dir, project) = repo();
+        let at = dir.path();
+        for (folder, n) in [("alpha", placed), ("old", unowned), ("tools", ignored)] {
+            for i in 0..n {
+                put(at, &format!("{folder}/{i}.rs"), "work");
+            }
+        }
+        if placed + unowned == 0 {
+            put(at, "system-map.json", MAP);
+        }
+        git(at, &["add", "-A"]);
+        git(at, &["commit", "-qm", "Work (#7)"]);
+        let commit = git(at, &["rev-parse", "HEAD"]);
+        put(at, "system-map.json", &stale_map().to_string());
+        git(at, &["add", "-A"]);
+        git(at, &["commit", "-qm", "Today"]);
+        if tier == "missing" {
+            app.briefs = PrBriefs::new(None);
+        }
+        crate::map::update_user(&crate::map::state_file().unwrap(), &project, |u| {
+            u.tiers.insert("alpha".into(), tier.into());
+        })
+        .unwrap();
+        let panel = json!(pr_panel(&app, project.clone(), 7, Some(commit.clone())).unwrap());
+        assert_eq!(
+            panel["past"]["reason"], expected,
+            "{placed}/{unowned}/{ignored} {tier}"
+        );
+        assert_eq!(panel["past"]["state"], "ready");
+        assert!(
+            panel["past"]["estimate"]["text"]
+                .as_str()
+                .unwrap()
+                .contains("0.19")
+        );
+        assert_eq!(panel["past"]["median_ms"], json!(null));
+        if !expected.is_null() {
+            let shared = std::sync::Arc::new(app);
+            let reply = crate::api::call(
+                &shared,
+                &NoPage,
+                "write_past_story",
+                json!({"project":project,"number":7,"landed":commit}),
+            );
+            assert!(
+                matches!(&reply, Ok(value) if value["reason"] == expected),
+                "{reply:?}"
+            );
+            app = std::sync::Arc::try_unwrap(shared).ok().unwrap();
+        }
+        assert!(store_of(&project).unwrap().records().is_empty());
+    }
+}
+
+struct NoPage;
+impl crate::api::Page for NoPage {
+    fn focus(&self, _: bool) {}
+}
+
+#[test]
+fn past_story_gh_is_separate_and_caches_every_answer() {
+    use std::sync::Arc;
+    use studio_test_support::{fake::calls, git, repo};
+    let mut app = story_app();
+    let (dir, project) = repo();
+    put(dir.path(), "alpha/a.rs", "work");
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-qm", "Work (#7)"]);
+    let commit = git(dir.path(), &["rev-parse", "HEAD"]);
+    put(dir.path(), "system-map.json", MAP);
+    for (name, auth, mut lookup, _) in gh_cases(&commit) {
+        lookup.record = true;
+        let want = match name {
+            "missing" => "missing",
+            "signed out" => "installed",
+            "matched" => "account",
+            "broken auth" => "error",
+            _ => continue,
+        };
+        let data = tempfile::tempdir().unwrap();
+        let gh = if name == "missing" {
+            data.path().join("missing")
+        } else {
+            past_gh(data.path(), auth, &lookup)
+        };
+        app.briefs = PrBriefs::new(None);
+        app.briefs.gh.set(gh.to_str().unwrap().into()).unwrap();
+        let shared = Arc::new(app);
+        pr_panel(&shared, project.clone(), 7, Some(commit.clone())).unwrap();
+        assert!(calls(&gh).is_empty());
+        for _ in 0..2 {
+            let got = crate::api::call(
+                &shared,
+                &NoPage,
+                "past_story_gh",
+                serde_json::json!({"project":project}),
+            );
+            match got {
+                Err(crate::api::Failure::Failed(_)) if want == "error" => (),
+                reply => assert!(
+                    matches!(&reply,Ok(value) if value==want),
+                    "{name}: {reply:?}"
+                ),
+            }
+        }
+        assert_eq!(calls(&gh).len(), usize::from(name != "missing"), "{name}");
+        app = Arc::try_unwrap(shared).ok().unwrap();
+    }
+}
+
+#[test]
+fn past_story_command_reports_progress_failure_retry_and_storage() {
+    use serde_json::json;
+    use std::{
+        sync::{Arc, mpsc::channel},
+        time::Duration,
+    };
+    use studio_test_support::{git, repo};
+    struct Changes(std::sync::mpsc::Sender<()>);
+    impl crate::Sink for Changes {
+        fn emit(&self, name: &str, _: serde_json::Value) {
+            if name == "map-landed" {
+                self.0.send(()).ok();
+            }
+        }
+        fn focused(&self) -> bool {
+            true
+        }
+        fn replayed(&self) {}
+    }
+    let mut app = story_app();
+    let (dir, project) = repo();
+    let repo = dir.path();
+    put(repo, "alpha/a.rs", "work");
+    git(repo, &["add", "-A"]);
+    git(repo, &["commit", "-qm", "Work (#7)"]);
+    let commit = git(repo, &["rev-parse", "HEAD"]);
+    put(repo, "system-map.json", MAP);
+    let data = tempfile::tempdir().unwrap();
+    let configure = |case| {
+        let (_, auth, lookup, _) = gh_cases(&commit)
+            .into_iter()
+            .find(|row| row.0 == case)
+            .unwrap();
+        past_gh(data.path(), auth, &lookup)
+    };
+    let (started, writing) = channel();
+    let (release, wait) = channel();
+    let (send, changed) = channel();
+    app.events.set(Arc::new(Changes(send)));
+    app.briefs = PrBriefs::new(Some(Arc::new(Blocking {
+        started: Mutex::new(started),
+        release: Mutex::new(wait),
+    })));
+    app.briefs
+        .gh
+        .set(configure("network").to_str().unwrap().into())
+        .unwrap();
+    let app = Arc::new(app);
+    let press = || {
+        let result = crate::api::call(
+            &app,
+            &NoPage,
+            "write_past_story",
+            json!({"project":project,"number":7,"landed":commit}),
+        );
+        assert!(result.is_ok(), "{result:?}");
+        result.unwrap()
+    };
+    let panel = || json!(pr_panel(&app, project.clone(), 7, Some(commit.clone())).unwrap());
+    let until = |state: &str| {
+        for _ in 0..10 {
+            changed.recv_timeout(Duration::from_secs(10)).unwrap();
+            let reply = panel();
+            if reply["past"]["state"] == state {
+                return reply;
+            }
+        }
+        panic!("never saw {state}");
+    };
+    assert_eq!(press()["kind"], "started");
+    assert_eq!(until("failed")["brief_head"], json!(null));
+    configure("signed out");
+    assert_eq!(press()["kind"], "started");
+    writing.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(panel()["past"]["stage"]["kind"], "writing");
+    assert_eq!(press()["kind"], "writing");
+    release.send(()).unwrap();
+    writing.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(panel()["past"]["stage"]["kind"], "checking");
+    drop(release);
+    let stored = until("stored");
+    assert_eq!(stored["brief_head"], commit);
+    assert_eq!(stored["past"]["rewrite_with_gh"], true);
+    assert_eq!(store_of(&project).unwrap().records().len(), 1);
+    configure("matched");
+    assert_eq!(press()["kind"], "started");
+    assert_eq!(until("stored")["past"]["rewrite_with_gh"], false);
+    assert_eq!(press()["kind"], "stored");
+    assert_eq!(store_of(&project).unwrap().records().len(), 2);
 }

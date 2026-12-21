@@ -119,7 +119,19 @@ pub fn write_pr_brief(
     model: &str,
     source: &PrSource,
     store: &BriefStore,
+    log: impl FnMut(String),
+) -> Result<StoredBrief, String> {
+    write_pr_brief_staged(writer, model, source, store, log, |_| {})
+}
+
+/// As `write_pr_brief`, reporting each subsequent call as the writer moves on.
+pub fn write_pr_brief_staged(
+    writer: &(impl BriefWriter + ?Sized),
+    model: &str,
+    source: &PrSource,
+    store: &BriefStore,
     mut log: impl FnMut(String),
+    mut stage: impl FnMut(crate::pr_brief_check::Stage),
 ) -> Result<StoredBrief, String> {
     let facts = build_facts(source)?;
     let reply = timed_write_facts(
@@ -158,7 +170,7 @@ pub fn write_pr_brief(
         &mut brief,
         &mut record,
         &mut log,
-        &mut |_| {},
+        &mut stage,
     );
     let stored = StoredBrief {
         version: STORED_VERSION,

@@ -236,6 +236,21 @@ impl BriefStore {
             .write_all(line.as_bytes())
     }
 
+    /// Read across projects without creating a store in a catch-up-only folder.
+    pub fn project_records(root: &Path) -> Vec<BriefRecord> {
+        std::fs::read_dir(root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .flat_map(|entry| {
+                Self {
+                    dir: entry.path().join("pr-briefs"),
+                }
+                .records()
+            })
+            .collect()
+    }
+
     /// The records written so far, oldest first.
     pub fn records(&self) -> Vec<BriefRecord> {
         let text =

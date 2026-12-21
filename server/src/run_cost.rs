@@ -264,6 +264,49 @@ pub fn retry(
     times(range, share(parts, reviewer), plan)
 }
 
+/// One past story, including its claim check and retry. Fall back to full briefs
+/// of the same family, then to the five Opus stories of the #1416 trial.
+pub fn past_story(
+    records: &[studio_understanding::pr_brief::BriefRecord],
+    plan: PlanKind,
+    model: &str,
+) -> (Estimate, Option<u64>) {
+    use studio_understanding::pr_brief::BriefKind;
+    let family = Family::assumed(&[], Some(model));
+    for kind in [BriefKind::Past, BriefKind::Full] {
+        let mut sample: Vec<_> = records
+            .iter()
+            .filter(|r| {
+                r.kind() == kind
+                    && r.calls.first().and_then(|c| Family::of(&c.model)) == Some(family)
+            })
+            .map(|r| {
+                (
+                    r.at,
+                    r.calls.iter().map(|c| c.cost_usd).sum::<f64>(),
+                    r.calls.iter().map(|c| c.duration_ms).sum::<u64>(),
+                )
+            })
+            .filter(|&(_, cost, _)| cost > 0.0)
+            .collect();
+        if sample.len() < MIN_RECORDS {
+            continue;
+        }
+        sample.sort_by_key(|r| std::cmp::Reverse(r.0));
+        sample.truncate(LAST_RECORDS);
+        let mut costs: Vec<_> = sample.iter().map(|r| r.1).collect();
+        costs.sort_by(f64::total_cmp);
+        sample.sort_by_key(|r| r.2);
+        let n = sample.len();
+        let ms = u64::midpoint(sample[n / 2].2, sample[(n - 1) / 2].2);
+        return (
+            times((quantile(&costs, 1), quantile(&costs, 3)), 1., plan),
+            (ms > 0).then_some(ms),
+        );
+    }
+    (times((0.19, 0.34), 1., plan), None)
+}
+
 /// What Update map costs for `parts` parts (#1195), from its own earlier presses alone, the first one on; none with no press of
 /// the model that recorded both its parts and a cost. `reviewer`: a writer group's reviewer alone runs again, [`REVIEWER_SHARE`]
 /// of that. `model` as for [`estimate`].
