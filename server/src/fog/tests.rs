@@ -1325,3 +1325,88 @@ fn fog_walks_local_commits_and_keeps_unread_changes_over_rewritten_history() {
         }
     }
 }
+
+// ---- One walk lists each commit's subject and reuses the parent's map (spec #1429, ticket #1440).
+
+#[test]
+fn one_walk_over_a_map_changed_removed_added_again_and_changed_files_each_commit_by_its_own_maps() {
+    let rig = Rig::new();
+    rig.open();
+    let dir = rig.dir.path();
+    let land = |message: &str| {
+        run(dir, &["add", "-A"]);
+        run(
+            dir,
+            &["commit", "-q", "--allow-empty-message", "-m", message],
+        );
+    };
+    // Changes the map: a new link b-c, thick on b and c.
+    let linked = BASE.replace(
+        r#""links":[{"id":"a-b","from":"a","to":"b"}]"#,
+        r#""links":[{"id":"a-b","from":"a","to":"b"},{"id":"b-c","from":"b","to":"c"}]"#,
+    );
+    std::fs::write(dir.join("system-map.json"), &linked).unwrap();
+    land("Link b to c (#11)");
+    // Removes the map and changes a file b owns.
+    std::fs::remove_file(dir.join("system-map.json")).unwrap();
+    std::fs::write(dir.join("b/x"), "2").unwrap();
+    land("Drop the map");
+    // Adds the map again, with other text, and changes a file a owns.
+    let again = BASE.replace(r#""caption":"c""#, r#""caption":"d""#);
+    std::fs::write(dir.join("system-map.json"), &again).unwrap();
+    std::fs::write(dir.join("a/x"), "2").unwrap();
+    land("Merge pull request #12 from a/topic");
+    // Changes the map once more: a new link a-c, thick on a and c. The subject is empty, and it is the last line `git` prints.
+    let relinked = again.replace(
+        r#""links":[{"id":"a-b","from":"a","to":"b"}]"#,
+        r#""links":[{"id":"a-b","from":"a","to":"b"},{"id":"a-c","from":"a","to":"c"}]"#,
+    );
+    std::fs::write(dir.join("system-map.json"), &relinked).unwrap();
+    land("");
+
+    assert_eq!(
+        rig.fog(),
+        strengths(&[
+            ("a", Strength::Thick),
+            ("b", Strength::Thick),
+            ("c", Strength::Thick)
+        ])
+    );
+    let fog = rig.raw();
+    let entries = |part: &str| -> Vec<(Option<u64>, Strength, Vec<String>)> {
+        fog.parts[part]
+            .iter()
+            .map(|e| (e.pr, e.strength, e.why.clone()))
+            .collect()
+    };
+    assert_eq!(
+        entries("a"),
+        [(None, Strength::Thick, words(&["link a-c"]))]
+    );
+    assert_eq!(
+        entries("b"),
+        [(Some(11), Strength::Thick, words(&["link b-c"]))]
+    );
+    assert_eq!(
+        entries("c"),
+        [
+            (Some(11), Strength::Thick, words(&["link b-c"])),
+            (None, Strength::Thick, words(&["link a-c"])),
+        ]
+    );
+    // The commits with no map before or after file their paths: the one that removed it, and the one that added it again.
+    // The entries are keyed by commit hash, so they are put in PR order.
+    let mut files: Vec<(Option<u64>, BTreeMap<String, u64>)> = fog
+        .files
+        .values()
+        .map(|f| (f.pr, f.paths.clone()))
+        .collect();
+    files.sort();
+    assert_eq!(
+        files,
+        [
+            (None, BTreeMap::from([("b/x".to_string(), 2)])),
+            (Some(12), BTreeMap::from([("a/x".to_string(), 2)]))
+        ]
+    );
+}
