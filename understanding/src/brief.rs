@@ -1,19 +1,12 @@
 //! The Brief's slots that no model writes (danielrispler/plotkeeper#122): Decisions, from the decision
-//! history, and Open, computed from what the core recorded. The Goal is the only slot a model writes
-//! (`write_goal`).
+//! history (`studio_core::answered`), and Open, computed from what the core recorded. The Goal is the only
+//! slot a model writes (`write_goal`).
 
 use crate::{CardStore, CardWriter, LineKind};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
-use studio_core::{Answer, Check, CheckStatus, Decision, Session, TaskFacts, paths};
-
-/// A question the agent asked, with Daniel's reply.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Answered {
-    pub question: String,
-    pub reply: String,
-}
+use studio_core::{Answer, Check, CheckStatus, Session, TaskFacts, paths};
 
 /// What an Open item is, which the pane marks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -33,26 +26,6 @@ pub enum OpenKind {
 pub struct OpenItem {
     pub kind: OpenKind,
     pub text: String,
-}
-
-/// The Decisions slot: each question of `decisions` with Daniel's reply, in the order asked.
-pub fn answered(decisions: &[Decision]) -> Vec<Answered> {
-    let asked = decisions
-        .iter()
-        .filter(|d| d.tool == "AskUserQuestion")
-        .filter_map(|d| Some((d.input["questions"].as_array()?, d.answer.as_object()?)));
-    asked
-        .flat_map(|(questions, replies)| {
-            questions.iter().filter_map(|asked| {
-                let question = asked["question"].as_str()?;
-                let reply = replies.get(question)?.as_str()?;
-                Some(Answered {
-                    question: question.into(),
-                    reply: reply.into(),
-                })
-            })
-        })
-        .collect()
 }
 
 /// Whether `check` has an ended run: only an ended check says the files were checked.

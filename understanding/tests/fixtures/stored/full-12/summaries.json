@@ -1,0 +1,31 @@
+[
+  {
+    "request": {
+      "session_id": "sess-1",
+      "id": "sess-1@1761743900000",
+      "prompt": "Sample prompt.",
+      "responses": ["Named the sample version."],
+      "intentions": ["Naming the sample version."],
+      "card": null,
+      "facts": { "files": [], "checks": [], "external": 0 },
+      "wanted": true,
+      "answers": [
+        { "question": "Which sample version?", "reply": "5.0" },
+        { "question": "Which sample file?", "reply": "My own words" }
+      ]
+    },
+    "summary": {
+      "summary": "Named the sample version 5.0, as you chose.",
+      "headline": "Named the sample version 5.0, as you chose.",
+      "lines": [],
+      "quiz": null,
+      "next": [],
+      "did": ["Named the sample version 5.0"],
+      "prompts": []
+    },
+    "added_at": 1761743960000,
+    "taps": [],
+    "hunk": "",
+    "arm": null
+  }
+]
