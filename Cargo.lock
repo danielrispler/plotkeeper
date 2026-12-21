@@ -964,6 +964,7 @@ dependencies = [
 name = "studio-system-map"
 version = "0.0.0"
 dependencies = [
+ "jsonc-parser",
  "quick-xml",
  "serde",
  "serde_json",
