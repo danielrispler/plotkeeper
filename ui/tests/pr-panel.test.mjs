@@ -199,9 +199,10 @@ test("openPrPanel opens the PR panel once the project's map is drawn, and plays 
 // (`replies` adds to it), so a way in that played one by mistake would show. The rail's row (and the session row's
 // mark, the same open) waits for another project's map to draw; a part sheet's chapter plays that chapter, a stale brief's as stored, so
 // only the panel's own rewrite is asked for and nothing waits on it.
-const sheetChapter = (tools, pr, chapter) => {
+const sheetChapter = (tools, pr, chapter, commit = "") => {
   const now = /** @type {any} */ (tools.currentMap());
   const withFog = { ...now, state: { ...now.state, catch_ups: { hook: { kind: "chapter", pr, chapter } }, user: { ...now.state.user, fog: { parts: { hook: [{ commit: "1".repeat(40), strength: "thin", pr, why: ["paths"] }] } } }, fog: { hook: "thin" } } };
+  if (commit) withFog.state.unread = { hook: { commits: [{ commit, strength: "thin", pr, why: ["paths"], lines: 1 }], lines: 1 } };
   const { card } = tools.sheetCard(withFog, now.doc.parts[0]);
   /** @type {any} */ (find(card).find((each) => (each.className ?? "").split(" ").includes("sheet-catch-up"))).listeners.click();
 };
@@ -212,6 +213,9 @@ const waysIn = [
   { name: "a tray row", start: "/r", ready: [{ number: 6, title: "Fog", head: "a".repeat(40), brief: info({ chapters: ["Fog"] }) }], act: () => /** @type {any} */ (els.get("map-tray").querySelectorAll(".tray-row")[0]).listeners.click(), panel: { kind: "pr", project: "/r", number: 6 }, briefs: [], playing: null },
   { name: "a part sheet's chapter plays it, past a since story", start: "/r", act: (tools) => sheetChapter(tools, 7, 2), panel: { kind: "pr", project: "/r", number: 7 }, briefs: [{ project: "/r", number: 7, full: true }], playing: { pr: 7, chapter: 2 } },
   { name: "a part sheet's chapter of a stale brief plays it as stored", start: "/r", ready: staleReady, replies: { pr_brief: { writing: true } }, act: (tools) => sheetChapter(tools, 7, 2), panel: { kind: "pr", project: "/r", number: 7 }, briefs: [{ project: "/r", number: 7, full: true }], playing: { pr: 7, chapter: 2 } },
+  { name: "a part sheet's merged chapter follows the one unread landing", start: "/r",
+    replies: { pr_panel: answer({ merged: true, branch: null, head: "1".repeat(40), number: 7 }), pr_brief_stored: stored({}, { pr: 7 }) },
+    act: (tools) => sheetChapter(tools, 7, 0, "1".repeat(40)), panel: { kind: "pr", project: "/r", number: 7, landed: "1".repeat(40) }, briefs: [], playing: { pr: 7, chapter: 0 } },
   { name: "the history strip's Brief on a merged PR, playing no chapter", start: "/r",
     ready: [{ ...staleReady[0], number: 8 }],
     replies: { pr_panel: answer({ merged: true, branch: null, head: "2".repeat(40), number: 8 }), pr_brief_stored: stored({}, { pr: 8, guard: { parts: ["hook"] } }), guard_draft: { on: "hook", id: "law", text: "A law." } },
@@ -257,7 +261,11 @@ for (const way of waysIn) {
     const playing = player.current();
     assert.deepEqual(playing && { pr: playing.pr, chapter: playing.chapter }, way.playing);
     const panel = panelShown();
-    if (panel?.kind === "pr" && panel.landed) {
+    if (panel?.kind === "pr" && panel.landed && playing) {
+      const { gateOf } = await import("../../dist/map-brief-player.js");
+      gateOf()?.sawLast();
+      assert.deepEqual(asked("brief_chapter_done"), [{ project: "/r", number: 7, chapter: 0, head: "h2", landed: "1".repeat(40) }]);
+    } else if (panel?.kind === "pr" && panel.landed) {
       const target = { project: "/r", number: 8, landed: "2".repeat(40) };
       for (const name of ["pr_panel", "pr_brief_stored", "pr_ratify"]) assert.deepEqual(asked(name), [target]);
       const { box } = await page;
@@ -458,4 +466,45 @@ test("Map changes' Ratify and a decision play Ratify alone from the stored brief
   assert.deepEqual(asked("pr_brief"), [], "a decision writes nothing either");
   assert.equal(player.current()?.chapter, RATIFY_ALONE, "a decision plays Ratify alone");
   player.close();
+});
+
+test("a past story and its panel keep the opening Ratify offer until the reader closes", async () => {
+  const { openMap, openPrPanel, box } = await page;
+  const { gateOf, steps } = await import("../../dist/map-brief-player.js");
+  const commit = "b".repeat(40);
+  const project = "/past";
+  const decisions = [{ id: "d1", text: "Read names lossily", flags: [] }];
+  let unread = true;
+  reply = (command, args) => {
+    if (command === "map_state") return state(args.project);
+    if (command === "pr_panel") return answer({ merged: true, branch: null, head: commit, brief_head: commit, chapters_read: unread ? [] : [0] });
+    if (command === "pr_brief_stored") return stored({ decisions, chapters: [three[0]] }, { head: commit, guard: { parts: ["hook"] }, map_problems: ["Check failed"] });
+    if (command === "pr_ratify") return unread ? [decided("d1", "not-yet")] : null;
+    if (command === "brief_chapter_done") unread = false;
+    return null;
+  };
+  openMap(project);
+  await later();
+  openPrPanel(project, 955, undefined, commit);
+  await later();
+  const offered = () => !!box().querySelector(".pr-ratify");
+  assert.ok(offered());
+  box().querySelector(".pr-continue").click();
+  await later();
+  gateOf()?.sawLast();
+  assert.equal(unread, false);
+  for (const run of heard["map-landed"] ?? []) run({ payload: project });
+  await later();
+  assert.equal(steps().at(-1)?.k, "Ratify");
+  assert.ok(offered(), "the panel follows the reading after the mist clears");
+  box().querySelector(".pr-ratify").click();
+  await later();
+  assert.deepEqual(steps().map((s) => s.k), ["Ratify"]);
+  els.get("map-brief").querySelector(".brief-leave").click();
+  await later();
+  assert.equal(offered(), false);
+  box().querySelector(".pr-continue").click();
+  await later();
+  assert.equal(steps().some((s) => s.k === "Ratify"), false);
+  els.get("map-brief").querySelector(".brief-leave").click();
 });

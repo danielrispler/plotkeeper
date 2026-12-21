@@ -1112,15 +1112,15 @@ pub fn ratify_site(
     site_snippet(Path::new(&project), &head, &file, line)
 }
 
-/// The items the brief of PR `number` offers for accept or overturn, with where each stands.
+/// None withholds the entire step for a caught-up past story. An empty list
+/// still lets Guard with a law or the head's map check bring the step.
 pub fn pr_ratify(
     app: &crate::App,
     project: String,
     number: u64,
     landed: Option<String>,
-) -> Result<Vec<Row>, String> {
+) -> Result<Option<Vec<Row>>, String> {
     let prs = &app.prs;
-    let repo = Path::new(&project);
     let mine = start(&file()?, &project, now())?;
     let open = prs
         .ready(&project)
@@ -1128,28 +1128,40 @@ pub fn pr_ratify(
         .find(|r| r.number == number)
         .map(|r| r.head);
     let store = crate::pr_briefs::store_of(&project);
+    let state = crate::map::state_file()?;
     pr_rows(
         &app.changes,
-        repo,
+        &project,
         mine,
         number,
         open.as_deref(),
-        landed.as_deref(),
+        landed.as_deref().map(|commit| (commit, state.as_path())),
         store.as_ref(),
     )
 }
 
 pub(crate) fn pr_rows(
     cache: &ChangesCache,
-    repo: &Path,
+    project: &str,
     mut mine: Project,
     number: u64,
     open: Option<&str>,
-    commit: Option<&str>,
+    landing: Option<(&str, &Path)>,
     store: Option<&studio_understanding::pr_brief::BriefStore>,
-) -> Result<Vec<Row>, String> {
-    let (map, landed) = if let Some(commit) = commit {
+) -> Result<Option<Vec<Row>>, String> {
+    let repo = Path::new(project);
+    let stored_for =
+        |commit| crate::pr_briefs::stored_for(repo, store?, number, open.is_some(), commit);
+    let (map, landed, stored) = if let Some((commit, state)) = landing {
         let (_, at) = crate::history::landed(repo, number, commit)?;
+        let stored = stored_for(Some(commit));
+        if stored.as_ref().is_some_and(|b| b.head == commit) {
+            let user = crate::map::read_user(state, project);
+            let source = crate::map::read_map(repo).source.unwrap_or_default();
+            if crate::fog::unread_parts(&user, &source, commit).is_empty() {
+                return Ok(None);
+            }
+        }
         // Decisions, like briefs, were stored by number. An older PR must
         // neither inherit a decision nor resurrect its row from the record.
         if mine.records.iter().any(|r| r.pr == number)
@@ -1159,13 +1171,11 @@ pub(crate) fn pr_rows(
         }
         let items = changes_of(cache, repo, commit);
         cache.save();
-        (items, Some(at))
+        (items, Some(at), stored)
     } else {
-        pr_changes(cache, repo, number, open)
+        let (items, at) = pr_changes(cache, repo, number, open);
+        (items, at, stored_for(None))
     };
-    let stored = store.and_then(|store| {
-        crate::pr_briefs::stored_for(repo, store, number, open.is_some(), commit)
-    });
     let decisions: Vec<(String, String)> = stored
         .iter()
         .flat_map(|stored| &stored.brief.decisions)
@@ -1175,7 +1185,7 @@ pub(crate) fn pr_rows(
     if let Some(stored) = &stored {
         with_evidence(&mut found, open, &stored.head, &stored.link_evidence);
     }
-    Ok(found)
+    Ok(Some(found))
 }
 
 /// The Map diff of PR `number` (`map_diff.rs`, #640), compared as `pr_ratify` compares: none when the PR changed nothing on the map.

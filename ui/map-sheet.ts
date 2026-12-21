@@ -630,7 +630,7 @@ function catchUpActions(view: MapView, part: string, actions: ReturnType<typeof 
     const main = pressable(text("button", label, "btn primary light sheet-catch-up"), null);
     hint(main, title);
     main.addEventListener("click", () => {
-      if (opens.kind === "chapter") return deps?.openPrPanel(view.project, opens.pr, opens.chapter);
+      if (opens.kind === "chapter") return deps?.openPrPanel(view.project, opens.pr, opens.chapter, unreadCommits(view.state, part)[0]?.commit);
       void openCatchUpOf(view.project, part);
     });
     buttons.push(main);
@@ -688,7 +688,7 @@ export type SheetDeps = {
   panelShown: () => PanelContent | null;
   headline: (session: Session, index: number) => string | null;
   show: (index: number) => void;
-  openPrPanel: (project: string, number: number, chapter?: number) => void;
+  openPrPanel: (project: string, number: number, chapter?: number, landed?: string) => void;
 };
 let deps: SheetDeps | null = null;
 

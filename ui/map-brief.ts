@@ -35,7 +35,7 @@ import { awaitedCatchUp, endWords, finishStream, fogListLines, growStream, markW
 import { effectiveTier, commitDrawer, own } from "./map-model.js";
 import type { BriefFigure, BriefStep, BriefView, CatchUpDraft, CatchUpEnded, CatchUpOffer, CommitFiles, MapDiff, MapReview, PrBrief, RatifyRow, ReadyPr, StaleBase, StoredCatchUp } from "./types.js";
 import { BRIEF, explained, explainLine, explanationsOn, explainToggle, onExplanations, pressToggle, RATIFY, stepLine } from "./explanations.js";
-import { briefOpen, catchUpId, clearPlaying, decidedStillTrue, endCounts, mapReview, nextToCome, panel, player, playingBrief, playingCatchUp, prOf, ratifyRows, setPlaying, setReview, steps, stopWatching, streamNow, streams, watchLast } from "./map-brief-player.js";
+import { briefOpen, catchUpId, clearPlaying, decidedStillTrue, endCounts, mapReview, nextToCome, panel, player, playingBrief, playingCatchUp, prOf, ratifyRows, readingRatify, setPlaying, setReview, steps, stopWatching, streamNow, streams, watchLast } from "./map-brief-player.js";
 import { aim, light, reduced, stopLight, unlight } from "./map-brief-light.js";
 import { checkNode, checkWaits, grade, paintOrder, runOf, syncNext, wireTaps } from "./map-brief-check.js";
 
@@ -181,7 +181,7 @@ function play(view: MapView, story: Parameters<typeof setPlaying>, opened: () =>
   player.open(at.project, at.pr, at.chapter, at.since);
   // Both draw the map again, so the step is shown on the view they leave. The zones holding what the brief lights open for it, and its
   // hops' links are drawn exactly (spec #834), before the camera frames.
-  setBrief(diff, { ...litBy(steps()), marks: story[2].flatMap((row) => (row.mark ? [row.mark] : [])) });
+  setBrief(diff, { ...litBy(steps()), marks: (story[2] ?? []).flatMap((row) => (row.mark ? [row.mark] : [])) });
   show(currentMap() ?? view, false);
 }
 
@@ -240,10 +240,11 @@ async function playBrief(view: MapView, project: string, number: number, chapter
   // The PR's Map diff (#640): the brief plays on it for its whole length; none when the PR changed nothing on the map, or it cannot be read.
   // Its Map text review (#645), for Ratify's rows and head; none when its head changed no map text.
   const target = prTarget(project, number, got.landed);
+  const held = readingRatify(project, got);
   const [rows, diff, review] = await Promise.all([
-    invoke("pr_ratify", target).catch((e: unknown): RatifyRow[] => {
+    held !== undefined ? held : invoke("pr_ratify", target).catch((e: unknown): RatifyRow[] | null => {
       failure("pr_ratify")(e);
-      return [];
+      return got.landed === got.brief.head ? null : [];
     }),
     invoke("pr_map_diff", target).catch((e: unknown): MapDiff | null => {
       failure("pr_map_diff")(e);
@@ -252,6 +253,7 @@ async function playBrief(view: MapView, project: string, number: number, chapter
     got.landed ? null : readReview(project, number),
   ]);
   if (!wanted()) return;
+  if (chapter === RATIFY_ALONE && rows === null) return;
   play(view, [got, null, rows], () => logStop("brief-opened", project, number), { project, pr: number, chapter, since: got.since ?? "" }, diff, review);
 }
 
@@ -554,7 +556,7 @@ export function stepNode(view: MapView, step: BriefStep, pr: number, also: PrBri
     const check = playing && pr > 0 ? mapCheckNode(`${view.project}|${pr}|${playing.brief.head}`, playing.brief.map_problems ?? []) : null;
     const head = ratifyHead([review, check].filter((line): line is HTMLElement => line !== null), playing?.brief.loosenings);
     if (head) words.append(head);
-    words.append(ratifyNode(view, ratifyRows(pr)));
+    words.append(ratifyNode(view, ratifyRows(pr) ?? []));
     const guard = playing?.brief.guard;
     if (guard && pr > 0 && !view.scrub) words.append(guardRow(view, pr, guard, () => {
       const now = currentMap();
