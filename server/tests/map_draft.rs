@@ -385,6 +385,14 @@ impl Bench {
         self.drafts.view(&self.project())
     }
 
+    fn edit_purpose(&self, id: &str, purpose: &str) -> MapDraftView {
+        let edit = Edit {
+            purpose: Some(purpose.into()),
+            ..Edit::default()
+        };
+        self.drafts.edit(&self.project(), id, edit).unwrap()
+    }
+
     /// Waits, on the change notices, until the Map draft's view meets `what`.
     #[track_caller]
     fn until(&self, what: impl Fn(&MapDraftView) -> bool) -> MapDraftView {
@@ -1238,7 +1246,14 @@ fn a_flagged_part_is_redrafted_once_with_its_flag_and_the_person_can_undo_it_or_
     bench.answer("redraft-c", &redrafted);
     bench.answer("reviewer-c", &judged(&[("c", "supported")]));
     // b's purpose is edited before its reviewer answers: it is settled, and never redrafted.
-    for key in ["reviewer-b", "redraft-c", "reviewer-zones"] {
+    // The first group's writer is late, so the zones start while c's redraft is being checked.
+    for key in [
+        "writer-a",
+        "reviewer-b",
+        "redraft-c",
+        "reviewer-c",
+        "reviewer-zones",
+    ] {
         bench.hold(key);
     }
     bench.start();
@@ -1260,6 +1275,12 @@ fn a_flagged_part_is_redrafted_once_with_its_flag_and_the_person_can_undo_it_or_
     );
     assert!(!view.ready);
     assert!(!bench.map_file().exists());
+    let held = |view: &MapDraftView| {
+        assert_eq!(purpose_of(view, "c"), "c does its job.");
+        assert_eq!(view.verdicts["c"].verdict, "contradicted");
+        assert!(view.rewritten.is_empty());
+    };
+    held(&view);
     // One writer over the one part, with the flag's verdict and reason.
     let asked = &bench.asked_of("redraft-c")[0];
     let prompt = asked["prompt"].as_str().unwrap();
@@ -1282,8 +1303,17 @@ fn a_flagged_part_is_redrafted_once_with_its_flag_and_the_person_can_undo_it_or_
             },
         )
         .unwrap();
-    // Its reviewer supports it: the map shows it, and what it replaced and why.
+    // While its reviewer reads the redraft, the map keeps the text from before it, with its flag, but the zones are written from
+    // the redraft's.
     bench.release("redraft-c");
+    held(&bench.until(|view| view.groups[3].state == GroupState::Checking));
+    bench.release("writer-a");
+    held(&bench.until(|view| view.groups[2].state == GroupState::Checking));
+    let asked = &bench.asked_of("zones")[0];
+    let prompt = asked["prompt"].as_str().unwrap();
+    assert!(prompt.contains("c does its job, again."), "{prompt}");
+    // Its reviewer supports it: the map shows it, and what it replaced and why.
+    bench.release("reviewer-c");
     let view = bench.until(|view| {
         view.groups[3].state == GroupState::Done && view.groups[2].state == GroupState::Checking
     });
@@ -1379,6 +1409,77 @@ fn a_flagged_part_is_redrafted_once_with_its_flag_and_the_person_can_undo_it_or_
     assert_eq!(bench.asked_of("redraft-c").len(), 1);
 }
 
+/// The person's edit wins over a redraft in each state, and a redraft whose check is lost across a restart is set aside.
+#[test]
+fn an_edit_wins_over_a_redraft_and_one_whose_check_died_leaves_the_text_before_it() {
+    let bench = bench();
+    bench.answer("writer-a", &wrote(&["a"]));
+    bench.answer("writer-b", &wrote(&["b", "c"]));
+    bench.answer("reviewer-a", &judged(&[("a", "overreach")]));
+    bench.answer(
+        "reviewer-b",
+        &judged(&[("b", "overreach"), ("c", "contradicted")]),
+    );
+    let ids = ["a", "b", "c"];
+    for id in ids {
+        let mut text = wrote(&[id]);
+        text["parts"][id]["purpose"] = format!("{id} does its job, again.").into();
+        bench.answer(&format!("redraft-{id}"), &text);
+        bench.hold(&format!("redraft-{id}"));
+    }
+    bench.start();
+    let redrafts = |view: &MapDraftView, state: GroupState| {
+        let of = view.groups.iter().filter(|group| group.redraft);
+        of.filter(|group| group.state == state).count()
+    };
+    bench.until(|view| redrafts(view, GroupState::Writing) == 3);
+    let shown = |view: &MapDraftView| ids.map(|id| purpose_of(view, id));
+    // a's is edited while its redraft is being written, b's while it is being checked.
+    let view = bench.edit_purpose("a", "Mine.");
+    assert_eq!(
+        shown(&view),
+        ["Mine.", "b does its job.", "c does its job."]
+    );
+    bench.answer("reviewer-a", &judged(&[("a", "supported")]));
+    for id in ids {
+        bench.hold(&format!("reviewer-{id}"));
+        bench.release(&format!("redraft-{id}"));
+    }
+    let view = bench.until(|view| redrafts(view, GroupState::Checking) == 3);
+    assert_eq!(
+        shown(&view),
+        ["Mine.", "b does its job.", "c does its job."]
+    );
+    let view = bench.edit_purpose("b", "Mine too.");
+    let held = ["Mine.", "Mine too.", "c does its job."];
+    assert_eq!(shown(&view), held);
+
+    // plotkeeper stops, and c's reviewer dies meanwhile. The two others are still being checked.
+    let written: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(bench.file()).unwrap()).unwrap();
+    let at = (view.groups.iter())
+        .position(|group| group.redraft && group.parts == ["c"])
+        .unwrap();
+    let pids = [bench.pid_of(at, &written)];
+    let bench = bench.restarted(&pids, || kill_group(pids[0]));
+    let view = bench.view().unwrap();
+    assert!(view.groups[at].undone);
+    assert_eq!(shown(&view), held);
+    assert_eq!(view.verdicts["c"].verdict, "contradicted");
+
+    // a's redraft is supported and b's flagged again: neither replaces the person's words.
+    bench.release("reviewer-a");
+    bench.release("reviewer-b");
+    let saved = bench.until(|view| view.ready);
+    assert_eq!(shown(&saved), held);
+    assert!(saved.rewritten.is_empty());
+    let live = studio_server::map::read_shown(&bench.work);
+    assert_eq!(
+        serde_json::to_value(live).unwrap()["not_verified"],
+        serde_json::json!({ "c": "c is contradicted." })
+    );
+}
+
 #[test]
 fn over_cap_purposes_get_one_redraft_then_fit_before_ready() {
     let bench = bench();
@@ -1397,7 +1498,9 @@ fn over_cap_purposes_get_one_redraft_then_fit_before_ready() {
         "reviewer-b",
         &judged(&[("b", "overreach"), ("c", "contradicted")]),
     );
-    bench.answer("redraft-b", &wrote(&["b"]));
+    let mut b = wrote(&["b"]);
+    b["parts"]["b"]["purpose"] = "b does its job, again.".into();
+    bench.answer("redraft-b", &b);
     bc["parts"]["c"]["purpose"] = ("word ".repeat(47) + "longer").into();
     bench.answer("redraft-c", &bc);
     bench.answer("reviewer-c", &judged(&[("c", "supported")]));
@@ -1410,8 +1513,33 @@ fn over_cap_purposes_get_one_redraft_then_fit_before_ready() {
     let writing = bench.until(|view| view.groups[0].state == GroupState::Checking);
     // The editor opens on text that fits even while the reviewer has the full purpose.
     assert_eq!(purpose_of(&writing, "a"), "é ".repeat(120).trim());
+    for id in ["a", "b"] {
+        bench.hold(&format!("redraft-{id}"));
+    }
     bench.release("reviewer-a");
+    // Both first reviews are in: the reviewers held now are the redrafts'.
+    let redraft = |view: &MapDraftView, id: &str| {
+        let group = (view.groups.iter()).find(|group| group.redraft && group.parts == [id]);
+        group.map(|group| group.state)
+    };
+    bench.until(|view| ["a", "b"].iter().all(|id| redraft(view, id).is_some()));
+    for id in ["a", "b"] {
+        bench.hold(&format!("reviewer-{id}"));
+        bench.release(&format!("redraft-{id}"));
+        let view = bench.until(|view| redraft(view, id) == Some(GroupState::Checking));
+        let (text, flagged) = match id {
+            "a" => ("é ".repeat(120).trim().to_string(), false),
+            _ => ("b does its job.".to_string(), true),
+        };
+        assert_eq!(purpose_of(&view, id), text);
+        assert_eq!(view.verdicts[id].flagged, flagged, "{id}");
+    }
+    bench.release("reviewer-a");
+    bench.release("reviewer-b");
     let saved = bench.until(|view| view.ready);
+    // Flagged again, the redraft shows with its own flag.
+    assert_eq!(purpose_of(&saved, "b"), "b does its job, again.");
+    assert!(saved.verdicts["b"].flagged);
     for id in ["a", "c"] {
         let asks = bench.asked_of(&format!("redraft-{id}"));
         assert_eq!(asks.len(), 1, "{id}");
@@ -1583,7 +1711,17 @@ fn stop_mid_batch_frees_the_slot_and_saves_only_written_parts() {
         .drafts
         .update_scope(&bench.project(), || true)
         .unwrap();
-    assert_eq!(scoped(&scope), [("a".into(), true, 1)]);
+    // The unwritten part, and those whose check Stop had ended.
+    assert_eq!(
+        scoped(&scope),
+        [
+            ("a".into(), true, 1),
+            ("b".into(), false, 1),
+            ("c".into(), false, 1)
+        ]
+    );
+    let marked: Vec<bool> = scope.parts.iter().map(|part| part.not_verified).collect();
+    assert_eq!(marked, [false, true, true]);
     assert!(!scope.leftover);
     assert_eq!(runs().len(), 1);
     assert!(state().is_some());
@@ -1608,6 +1746,182 @@ fn stop_mid_batch_frees_the_slot_and_saves_only_written_parts() {
     assert_eq!(purpose_of(&bench.view().unwrap(), "a"), "a does its job.");
     assert_eq!(runs().len(), 1);
     assert_eq!(state(), Some(RunState::Ended));
+}
+
+/// What Stop finds, and the marks the saved map then has.
+struct Stopped {
+    /// The parts whose first purpose is over the cap.
+    long: &'static [&'static str],
+    /// The first reviewers' verdicts on a, b and c.
+    verdicts: [&'static str; 3],
+    /// The first reviewers held, or made to fail.
+    held: &'static [&'static str],
+    failed: &'static [&'static str],
+    /// The parts whose redraft is being written, and is being checked.
+    writing: &'static [&'static str],
+    checking: &'static [&'static str],
+    /// The parts whose purpose the person edits, and whose text they keep, then.
+    edited: &'static [&'static str],
+    kept: &'static [&'static str],
+    marks: serde_json::Value,
+}
+
+#[test]
+fn stop_saves_the_text_on_screen_and_marks_what_no_check_supported() {
+    const UNFINISHED: &str = "Its check did not finish";
+    let ok = "supported";
+    let none: &[&str] = &[];
+    let rows = [
+        // A first check, a redraft being written and one being checked.
+        Stopped {
+            long: none,
+            verdicts: [ok, "overreach", "contradicted"],
+            held: &["reviewer-a"],
+            failed: none,
+            writing: &["b"],
+            checking: &["c"],
+            edited: none,
+            kept: none,
+            marks: serde_json::json!({"a": UNFINISHED, "b": "b is overreach.", "c": "c is contradicted."}),
+        },
+        // A check that had failed, and redrafts being checked under the person's edit and Keep.
+        Stopped {
+            long: none,
+            verdicts: [ok, "overreach", "contradicted"],
+            held: none,
+            failed: &["reviewer-a"],
+            writing: none,
+            checking: &["b", "c"],
+            edited: &["b"],
+            kept: &["c"],
+            marks: serde_json::json!({"a": UNFINISHED}),
+        },
+        // An unfinished check is said before the cut; a redraft for length alone leaves the text's own mark; a checked part has none.
+        Stopped {
+            long: &["a", "b"],
+            verdicts: [ok, ok, ok],
+            held: &["reviewer-a"],
+            failed: none,
+            writing: none,
+            checking: &["b"],
+            edited: none,
+            kept: none,
+            marks: serde_json::json!({"a": UNFINISHED, "b": "Shortened to fit"}),
+        },
+        // First checks under the person's edit and Keep.
+        Stopped {
+            long: none,
+            verdicts: [ok, ok, ok],
+            held: &["reviewer-b"],
+            failed: none,
+            writing: none,
+            checking: none,
+            edited: &["b"],
+            kept: &["c"],
+            marks: serde_json::Value::Null,
+        },
+    ];
+    for row in rows {
+        let bench = bench();
+        let long = "word ".repeat(47) + "longer";
+        let first = |id: &str| match row.long.contains(&id) {
+            true => long.clone(),
+            false => format!("{id} does its job."),
+        };
+        for parts in [&["a"][..], &["b", "c"]] {
+            let mut text = wrote(parts);
+            for id in parts {
+                text["parts"][id]["purpose"] = first(id).into();
+            }
+            bench.answer(&format!("writer-{}", parts[0]), &text);
+        }
+        let [a, b, c] = row.verdicts;
+        bench.answer("reviewer-a", &judged(&[("a", a)]));
+        bench.answer("reviewer-b", &judged(&[("b", b), ("c", c)]));
+        for key in row.held {
+            bench.hold(key);
+        }
+        for key in row.failed {
+            write(bench.root(), &format!("fail-{key}"), "");
+        }
+        let redrafted = [row.writing, row.checking].concat();
+        for id in &redrafted {
+            let mut text = wrote(&[id]);
+            text["parts"][id]["purpose"] = format!("{id} does its job, again.").into();
+            bench.answer(&format!("redraft-{id}"), &text);
+            bench.hold(&format!("redraft-{id}"));
+        }
+        bench.hold("zones");
+        bench.start();
+        bench.until(|view| {
+            let reviewed = [("reviewer-a", 0), ("reviewer-b", 1)]
+                .iter()
+                .all(|(key, at)| {
+                    view.groups[*at].state
+                        == if row.held.contains(key) {
+                            GroupState::Checking
+                        } else if row.failed.contains(key) {
+                            GroupState::ReviewerFailed
+                        } else {
+                            GroupState::Done
+                        }
+                });
+            reviewed && view.groups.iter().filter(|group| group.redraft).count() == redrafted.len()
+        });
+        for id in row.checking {
+            bench.hold(&format!("reviewer-{id}"));
+            bench.release(&format!("redraft-{id}"));
+            bench.until(|view| {
+                view.groups.iter().any(|group| {
+                    group.redraft && group.parts == [*id] && group.state == GroupState::Checking
+                })
+            });
+        }
+        for id in row.edited {
+            bench.edit_purpose(id, "Mine.");
+        }
+        for id in row.kept {
+            bench.drafts.keep(&bench.project(), id).unwrap();
+        }
+        let on_screen = parts(&bench.view().unwrap());
+
+        // The save fails after the map is written, so its marks come from the draft that stays.
+        let backup = bench.file().with_extension("backup.json");
+        fs::create_dir(&backup).unwrap();
+        bench.drafts.stop(&bench.project()).unwrap();
+        let stopped = fs::read_to_string(bench.file()).unwrap();
+        fs::remove_dir(&backup).unwrap();
+        let saved = bench.drafts.retry_save(&bench.project()).unwrap();
+        assert_eq!(parts(&saved), on_screen);
+        for id in ["a", "b", "c"] {
+            let text = match row.edited.contains(&id) {
+                true => "Mine.".to_string(),
+                false => first(id).trim_end_matches(" longer").to_string(),
+            };
+            assert_eq!(purpose_of(&saved, id), text);
+        }
+        let marks = || {
+            serde_json::to_value(studio_server::map::read_shown(&bench.work)).unwrap()["not_verified"]
+                .clone()
+        };
+        assert_eq!(marks(), row.marks);
+
+        // The build before this one left a stopped redraft in place, with no verdict: it is saved as that build showed it, marked.
+        if row.writing == ["b"] {
+            let mut old: serde_json::Value = serde_json::from_str(&stopped).unwrap();
+            old["published"] = serde_json::Value::Null;
+            for group in old["groups"].as_array_mut().unwrap() {
+                group["undone"] = false.into();
+            }
+            fs::remove_file(bench.map_file()).unwrap();
+            fs::remove_file(&backup).unwrap();
+            old["groups"][2]["undone"] = true.into();
+            fs::write(bench.file(), old.to_string()).unwrap();
+            let saved = bench.drafts.retry_save(&bench.project()).unwrap();
+            assert_eq!(purpose_of(&saved, "c"), "c does its job, again.");
+            assert_eq!(marks()["c"], UNFINISHED);
+        }
+    }
 }
 
 #[test]

@@ -13,6 +13,7 @@
 //! - **The redraft round.** A reviewer flag or a purpose over the cap starts one redraft of that part: a group
 //!   of the one part whose writer is given the flag, then its reviewer, so Ready waits for every redraft. A part is
 //!   redrafted once, never again, and a draft redrafts at most [`MAX_REDRAFTS`] parts; a part the person edited is not. A redraft
+//!   shows once its reviewer answers; until then the map keeps the part's text from before it, with that text's verdict. A redraft
 //!   that fails, or gives its part no purpose, is set aside (`undone`), with no Retry, and the part's text stands as it was; one the person undoes is set aside the same way.
 //! - **Settled.** A flag the person kept (`map_draft_keep`), or a purpose they edited, is settled: the page no longer asks about it,
 //!   and no reviewer checks the person's own words.
@@ -215,7 +216,7 @@ struct Group {
     /// A redraft of its one part.
     #[serde(default)]
     redraft: bool,
-    /// A failed or undone redraft, or a zone group set aside by Stop. The previous text stands and Ready does not wait.
+    /// A failed or undone redraft, or a redraft or zone group set aside by Stop. The previous text stands and Ready does not wait.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     undone: bool,
     /// The flag its redraft's writer is given.
@@ -329,7 +330,7 @@ pub struct GroupView {
     pub state: GroupState,
     pub why: Option<String>,
     pub redraft: bool,
-    /// A failed or undone redraft, or a zone group set aside by Stop.
+    /// A failed or undone redraft, or a redraft or zone group set aside by Stop.
     pub undone: bool,
     /// What Retry is estimated to cost, for a group that failed; none for any other.
     pub estimate: Option<crate::run_cost::Figure>,
@@ -371,12 +372,12 @@ pub struct MapDraftView {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub drift_flags: Vec<crate::map_drift::DriftFlag>,
     /// The map as it stands: the skeleton with each part's and zone's latest written text and the person's edits, as text the
-    /// page parses.
+    /// page parses. A First map part keeps the text from before its redraft until the redraft's check answers.
     pub map: String,
     /// The groups, by index: what `map_draft_retry` takes.
     pub groups: Vec<GroupView>,
-    /// The reviewer's verdict on each part's and zone's purpose as `map` shows it, by part or zone id; none while it is being
-    /// checked.
+    /// The reviewer's verdict on each part's and zone's purpose as `map` shows it, by part or zone id; none until its check
+    /// answers.
     pub verdicts: BTreeMap<String, Judged>,
     /// The parts the redraft round rewrote and their reviewer then supported, by part id: Undo restores the text before. None for a
     /// part whose purpose the person edited since.
@@ -901,7 +902,14 @@ impl MapDrafts {
     fn read_view(&self, main: &str) -> Option<MapDraftView> {
         let draft = self.read(main)?;
         let costs = self.runner().ok().map(|runner| runner.costs());
-        let (map, verdicts) = shown_map(&draft)?;
+        // First map holds a redraft back until its check answers. The zone writer's prompt does not (`write_group`).
+        let mut screen = draft.clone();
+        if screen.update.is_none() {
+            for group in &mut screen.groups {
+                group.undone |= unanswered(group);
+            }
+        }
+        let (map, verdicts) = shown_map(&screen)?;
         // A list git cannot give leaves none loose here. Update map places no file.
         let loose = (draft.update.is_none())
             .then(|| skeleton_of(&draft.skeleton).ok())
@@ -1876,7 +1884,8 @@ impl MapDrafts {
         for group in &mut draft.groups {
             // A zone group only lands as a whole. Set an incomplete one aside so
             // recovery won't mistake it for an old draft that needs its zones retried.
-            group.undone |= !unwritten(group).is_empty();
+            // An unanswered redraft goes too: the text on screen is what is saved.
+            group.undone |= !unwritten(group).is_empty() || unanswered(group);
             group.run = None;
             group.state = GroupState::Done;
             group.why = None;
@@ -2673,6 +2682,11 @@ fn reviewed(group: &mut Group, outcome: &Outcome, update: bool) {
     }
 }
 
+/// Whether `group` is a redraft whose check has not answered yet.
+fn unanswered(group: &Group) -> bool {
+    group.redraft && matches!(group.state, GroupState::Writing | GroupState::Checking)
+}
+
 /// The group whose text the map shows for part `id`: the latest that wrote some and was not set aside.
 fn shown<'a>(draft: &'a Draft, id: &str) -> Option<&'a Group> {
     draft
@@ -2682,7 +2696,8 @@ fn shown<'a>(draft: &'a Draft, id: &str) -> Option<&'a Group> {
         .find(|group| !group.undone && group.text.contains_key(id))
 }
 
-/// Only the last shown wording counts. An edit or Keep during the build settles the purpose.
+/// Only the last shown wording counts. An edit or Keep during the build settles the purpose. Only Stop saves a purpose with no
+/// verdict: its check was ended, or had failed.
 fn build_marks(
     draft: &Draft,
     view: &MapDraftView,
@@ -2696,10 +2711,10 @@ fn build_marks(
         .filter_map(|id| {
             let original = shown(draft, id)?.text[id].purpose.as_deref()?;
             let purpose = fit_purpose(original);
-            let reason = if purpose != original {
-                "Shortened to fit".to_string()
-            } else {
-                view.verdicts.get(id).filter(|v| v.flagged)?.why.clone()
+            let reason = match view.verdicts.get(id) {
+                None => "Its check did not finish".to_string(),
+                Some(_) if purpose != original => "Shortened to fit".to_string(),
+                Some(verdict) => verdict.flagged.then(|| verdict.why.clone())?,
             };
             Some((
                 id.clone(),
