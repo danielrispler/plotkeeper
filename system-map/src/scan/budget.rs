@@ -1,7 +1,7 @@
 //! The part budget of the free scan (#1403, "Stage 2"): the scan's code is cut into **units**, which become the parts. Declared
 //! boundaries, the code of each top-level folder and the root's code start as units; the biggest unit with a subfolder of code gives
-//! that subfolder its own unit while there are fewer than [`TARGET_PARTS`]; above the target the one-file folders gather in one unit;
-//! past [`CEILING_PARTS`] the smallest gather until the count is held.
+//! that subfolder its own unit while there are fewer than [`TARGET_PARTS`], an example folder staying whole; above the target the
+//! one-file folders gather in one unit; past [`CEILING_PARTS`] the smallest gather until the count is held.
 //!
 //! A unit owns code files (tests included). Its parts' paths are worked out last, from who owns the code in each folder, so no two
 //! parts' paths overlap and no code file is left out.
@@ -15,8 +15,8 @@ use super::{OFF_NAMES, folder_title, is_test};
 
 /// The count of parts the scan splits up to.
 const TARGET_PARTS: usize = 15;
-/// The most parts the scan proposes.
-const CEILING_PARTS: usize = 40;
+/// The most parts the scan proposes: it keeps the page's layout of hugo's map, about 180 links, under 300 ms (#1409).
+const CEILING_PARTS: usize = 28;
 /// The fewest code files a subfolder holds to become a unit of its own.
 const MIN_PART_FILES: usize = 2;
 
@@ -50,6 +50,8 @@ struct Unit<'a> {
     declared: bool,
     /// An unticked reference copy: never split, and not counted toward the target.
     copy: bool,
+    /// Split off as an example folder ([`in_examples`]): never split further.
+    example: bool,
     /// The folders it gathers.
     members: usize,
 }
@@ -72,6 +74,7 @@ impl<'a> Unit<'a> {
             kind: Kind::Folder,
             declared,
             copy,
+            example: false,
             members: 1,
         };
         unit.descend();
@@ -100,6 +103,9 @@ impl<'a> Unit<'a> {
 
     /// Its largest subfolder of at least [`MIN_PART_FILES`] code files, tests apart, ties by path.
     fn biggest_child(&self) -> Option<String> {
+        if self.example {
+            return None;
+        }
         let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
         for file in self.files.iter().filter(|f| !is_test(f)) {
             if let Some((child, _)) = file.strip_prefix(self.base.as_str())?.split_once('/') {
@@ -129,8 +135,11 @@ impl<'a> Unit<'a> {
             self.title.clone_from(&next);
             self.base = next;
             self.descend();
+            self.example = in_examples(&self.base);
         }
-        Unit::of_folder(child, inside, self.declared, false)
+        let mut unit = Unit::of_folder(child, inside, self.declared, false);
+        unit.example = in_examples(&unit.base);
+        unit
     }
 
     fn absorb(&mut self, other: Unit<'a>) {
@@ -202,6 +211,27 @@ fn top_folders<'a>(paths: impl Iterator<Item = &'a str>) -> usize {
         .map(|(top, _)| top)
         .collect();
     tops.len()
+}
+
+/// Folder names below the top level that say demo code; [`OFF_NAMES`] places the top-level ones.
+const EXAMPLES: &[&str] = &[
+    "example", "examples", "demo", "demos", "sample", "samples", "fixture", "fixtures",
+];
+
+/// Whether `folder` is, or is inside, a folder of examples below the top level (`src/example/`). The names of a JVM package, below
+/// `com`, `org` or a source root such as `src/main/java`, say nothing: Spring's starter puts a whole app in `com/example/demo/`.
+fn in_examples(folder: &str) -> bool {
+    let mut in_src = false;
+    folder
+        .split('/')
+        .map(str::to_lowercase)
+        .take_while(|name| {
+            in_src |= name == "src";
+            let root = in_src && ["java", "kotlin", "scala", "groovy"].contains(&name.as_str());
+            !root && name != "com" && name != "org"
+        })
+        .skip(1)
+        .any(|name| EXAMPLES.contains(&name.as_str()))
 }
 
 /// How many of `files` are no tests.
@@ -320,6 +350,7 @@ fn start_without<'a>(
             kind: Kind::Root,
             declared: false,
             copy: false,
+            example: false,
             members: 1,
         });
     }
@@ -364,6 +395,7 @@ fn fresh<'a>(kind: Kind, title: String) -> Unit<'a> {
         kind,
         declared: false,
         copy: false,
+        example: false,
         members: 0,
     }
 }
