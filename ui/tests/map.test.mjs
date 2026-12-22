@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { actorSize, autoPlace, draftPrompt, draftProgress, draftTime, partStage, languagesLine, unrecognisedLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, startWith, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSource, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, arrangement, crossings, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside, resizeInside } from "../../dist/map-model.js";
+import { actorSize, autoPlace, draftPrompt, draftProgress, draftTime, partStage, draftWords, stripWords, described, languagesLine, unrecognisedLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, startWith, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSource, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, arrangement, crossings, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside, resizeInside } from "../../dist/map-model.js";
 import { progressRun } from "../../dist/map-progress.js";
 import { cameraRig, firstCamera, fitCamera, revealPan, zoomAt, zoomBand } from "../../dist/map-camera.js";
 import { sessionBadges } from "../../dist/map-live.js";
@@ -588,6 +588,31 @@ test("a Map draft's part stands where its latest group not set aside does, a zon
     assert.deepEqual(["a", "b", "c"].map((id) => partStage(draft, id)), stages, JSON.stringify(groups));
     assert.equal(draftProgress(draft, ["a", "b", "c"]), line, JSON.stringify(groups));
     if (zone) assert.equal(partStage(draft, "web"), zone, JSON.stringify(groups));
+  }
+  // The words a plate and its row say, and the strip's full and short words (#1474): `landed` are the parts whose own purpose is in the map.
+  const flagged = verdict("a", "overreach");
+  const checked = { a: verdict("a", "supported"), b: verdict("b", "supported"), c: verdict("c", "supported") };
+  const first = (state, redraft = false) => group(["a", "b", "c"], state, redraft);
+  // (groups, verdicts, settled, landed, a's stage, each part's words, the strip).
+  /** @type {[ReturnType<typeof group>[], Record<string, ReturnType<typeof verdict>>, string[], string[], string, string[], string[]][]} */
+  const words = [
+    [[first("writing")], {}, [], [], "writing", ["Being written…", "Being written…", "Being written…"], ["Reading your code", "Reading"]],
+    [[group(["a", "b"], "checking"), group(["c"], "writing")], {}, [], ["a"], "checking", ["Being checked", "Not described", "Being written…"], ["Explore now · 1 of 3 described", "1/3"]],
+    [[group(["a"], "writer-failed"), group(["b"], "reviewer-failed"), group(["c"], "writing")], {}, [], ["b"], "writer-failed", ["Writing failed", "Checking failed", "Being written…"], ["Explore now · 1 of 3 described", "1/3"]],
+    [[first("checking"), group([], "waiting", false, ["web"])], {}, ["a"], ["a", "b", "c"], "checking", ["Reviewed by you", "Being checked", "Being checked"], ["Explore now · checking in the background", "Checking"]],
+    [[first("done")], { b: checked.b }, [], ["a", "b"], "unchecked", ["Not checked", "Checked", "Not described"], ["Explore now · checking in the background", "Checking"]],
+    [[first("done"), group(["a"], "writing", true)], { ...checked, a: flagged }, [], ["a", "b", "c"], "redrafting", ["Being corrected", "Checked", "Checked"], ["Explore now · checking in the background", "Checking"]],
+    [[first("done"), group(["a"], "checking", true)], { ...checked, a: flagged }, [], ["a", "b", "c"], "rechecking", ["Being corrected", "Checked", "Checked"], ["Explore now · checking in the background", "Checking"]],
+    [[first("done"), group(["a"], "checking", true)], { b: checked.b, c: checked.c }, [], ["a", "b", "c"], "rechecking", ["Being shortened", "Checked", "Checked"], ["Explore now · checking in the background", "Checking"]],
+    [[first("done"), group(["a"], "checking", true)], { ...checked, a: flagged }, ["a"], ["a", "b", "c"], "rechecking", ["Reviewed by you", "Checked", "Checked"], ["Explore now · checking in the background", "Checking"]],
+    [[first("done")], { ...checked, a: flagged }, [], ["a", "b", "c"], "flagged", ["Flagged: overreach", "Checked", "Checked"], ["Explore now · checking in the background", "Checking"]],
+  ];
+  for (const [groups, verdicts, settled, landed, stage, said, strip] of words) {
+    const draft = { map: "", groups, verdicts, rewritten: {}, settled, not_written: [], loose: [], ready: false, path: "/w/app/system-map.json", pr_muted: null };
+    const parts = ["a", "b", "c"].map((id) => part(id, { purpose: landed.includes(id) ? "Does it." : "Not yet described." }));
+    assert.equal(partStage(draft, "a"), stage, JSON.stringify(groups));
+    assert.deepEqual(parts.map((each) => draftWords(draft, each.id, described(each))), said, JSON.stringify(groups));
+    assert.deepEqual(stripWords(draft, parts), strip, JSON.stringify(groups));
   }
 });
 

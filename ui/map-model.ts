@@ -1101,16 +1101,53 @@ export function resumeWords(runs: Runs | null | undefined): string {
 
 /**
  * Where a Map draft's part or zone stands (#753, stories 14-16 and 20; ticket #763; spec #855): as its latest group does, since a redraft of
- * the redraft round is a group of its own after the first, unless it was set aside (`undone`); a done part or zone is flagged when the
- * reviewer's verdict on its purpose is. Only the zone group waits, for its parts' writers.
+ * the redraft round is a group of its own after the first, unless it was set aside (`undone`); a done part or zone is flagged or checked as
+ * the reviewer's verdict on its purpose says, and unchecked with none. Only the zone group waits, for its parts' writers.
  */
-export type DraftStage = "waiting" | "writing" | "redrafting" | "checking" | "checked" | "flagged" | "writer-failed" | "reviewer-failed";
+export type DraftStage = "waiting" | "writing" | "redrafting" | "checking" | "rechecking" | "checked" | "unchecked" | "flagged" | "writer-failed" | "reviewer-failed";
 export function partStage(draft: MapDraft, id: string): DraftStage {
   // A redraft set aside, failed or undone, no longer stands for the part.
   const group = draft.groups.filter((each) => !each.undone && (each.parts.includes(id) || each.zones.includes(id))).at(-1);
   if (!group || group.state === "writing") return group?.redraft ? "redrafting" : "writing";
-  if (group.state === "done") return own(draft.verdicts, id)?.flagged ? "flagged" : "checked";
-  return group.state;
+  if (group.redraft && group.state === "checking") return "rechecking";
+  if (group.state !== "done") return group.state;
+  const verdict = own(draft.verdicts, id);
+  return verdict ? (verdict.flagged ? "flagged" : "checked") : "unchecked";
+}
+
+/** Whether a part's or a zone's own purpose has landed: not the skeleton's placeholder (spec #1471, "The strip"). */
+export const described = (item: { purpose: string }) => item.purpose !== "" && item.purpose !== "Not yet described.";
+
+/**
+ * The word for where a Map draft's part or zone stands, on its plate and in its row (spec #1471, "The plates"). The person's own edit or kept
+ * flag wins over a check or a correction still running; a correction of a text with no flag is for its length.
+ */
+export function draftWords(draft: MapDraft, id: string, landed: boolean): string {
+  if (landed && draft.settled.includes(id)) return "Reviewed by you";
+  const stage = partStage(draft, id);
+  if (!landed && (stage === "checking" || stage === "unchecked")) return "Not described";
+  const verdict = own(draft.verdicts, id);
+  if (stage === "redrafting" || stage === "rechecking") return verdict?.flagged ? "Being corrected" : "Being shortened";
+  const words = {
+    waiting: "Waits for its parts",
+    writing: "Being written…",
+    checking: "Being checked",
+    checked: "Checked",
+    unchecked: "Not checked",
+    flagged: `Flagged: ${verdict?.verdict ?? "flagged"}`,
+    "writer-failed": "Writing failed",
+    "reviewer-failed": "Checking failed",
+  };
+  return words[stage];
+}
+
+/** The build strip's words, full and short, until Ready (spec #1471, "The strip"): one count, of the parts described. */
+export function stripWords(draft: MapDraft, parts: { purpose: string }[]): [string, string] {
+  // A first writer is a part group's own: not a redraft's, nor the zone group's.
+  const writing = draft.groups.some((group) => !group.undone && !group.redraft && !group.zones.length && group.state === "writing");
+  if (!writing) return ["Explore now · checking in the background", "Checking"];
+  const count = parts.filter(described).length;
+  return count ? [`Explore now · ${count} of ${parts.length} described`, `${count}/${parts.length}`] : ["Reading your code", "Reading"];
 }
 
 /**
@@ -1120,7 +1157,7 @@ export function partStage(draft: MapDraft, id: string): DraftStage {
 export function draftProgress(draft: MapDraft, ids: string[]): string {
   const stages = ids.map((id) => partStage(draft, id));
   const count = (...of: DraftStage[]) => stages.filter((stage) => of.includes(stage)).length;
-  const rest: [number, string][] = [[count("checking"), "being checked"], [count("writing", "redrafting"), "being written"], [count("writer-failed", "reviewer-failed"), "failed"]];
+  const rest: [number, string][] = [[count("checking", "rechecking"), "being checked"], [count("writing", "redrafting"), "being written"], [count("writer-failed", "reviewer-failed"), "failed"]];
   const zoned = draft.groups.find((group) => group.zones.length)?.state;
   const zones = { waiting: "zones wait for their parts", writing: "zones being written", checking: "zones being checked", "writer-failed": "zones failed", "reviewer-failed": "zones failed", done: null };
   return [

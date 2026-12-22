@@ -1200,8 +1200,8 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 .map-links { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
 .map-links .link { stroke: var(--link); stroke-width: var(--link-width); }
 /* Secondary text uses its world size only while it meets the rendered text floor. */
-.map-world:not([data-zoom-band="detail"]) :is(.plate-count, .plate-state, .plate-unverified, .plate-tag, .plan-badges, .moment-agent),
-.map-world:not([data-zoom-band="detail"]) :is(.zone-head, .plate.draft.writing, .map-scan:not(.map-drafting) .plate.draft) .plate-caption {
+.map-world:not([data-zoom-band="detail"]) :is(.plate-count, .plate-state:not(.unsettled, .visually-hidden), .plate-unverified, .plate-tag, .plan-badges, .moment-agent),
+.map-world:not([data-zoom-band="detail"]) :is(.zone-head, .plate.draft:not(.described)) .plate-caption {
   display: none;
 }
 
@@ -1216,6 +1216,8 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 .map-world[data-zoom-band^="overview"] {
   & :is(.plate-caption, .law-mark, .link-mark, .link-ring, .spot-chip, .plate-stale) { display: none; }
   & .plate.resized .plate-caption { display: -webkit-box; visibility: hidden; }
+  /* An unchecked text's word goes where the captions go. */
+  & .plate-state.unsettled { display: none; }
   & :is(.plate, .zone-head) .plate-name, & :is(.actor, .zone-toggle) {
     font-size: calc(var(--map-text-floor) * var(--now-size));
   }
@@ -1337,12 +1339,13 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-scan-prompt { display: flex; flex-direction: column; gap: var(--sp-2); min-height: 0; }
 .map-scan .map-draft-row { min-width: 0; }
 .map-scan .map-draft { min-width: 0; max-block-size: 40vh; overflow: auto; }
-/* A scan's plate is a draft: grey, flat, quiet text, never dragged. */
-.plate.draft { background: var(--plate-black); box-shadow: inset 0 0 0 var(--hair) var(--plate-edge); cursor: default; user-select: text; }
-.plate.draft .plate-caption { font-family: var(--mono); font-size: var(--size-small); }
+/* A scan's plate is a draft: grey, flat, quiet text, never dragged. In the build, a described one takes the live look. */
+.plate.draft { cursor: default; user-select: text; }
+.plate.draft:not(.described) { background: var(--plate-black); box-shadow: inset 0 0 0 var(--hair) var(--plate-edge); }
+.plate.draft:not(.described) .plate-caption { font-family: var(--mono); font-size: var(--size-small); }
 /* Its press opens Merge into… and Split by subfolders (#761). */
 .plate.draft .btn.plate-open { cursor: pointer; }
-.plate.draft:has(.plate-open:hover) { background: var(--plate); }
+.plate.draft:not(.described):has(.plate-open:hover) { background: var(--plate); }
 /* Before Draft the map, a plate is only proposed: a dashed outline on the map's own tone, its name not bold and muted, so it never passes for
    a mapped part. The Map draft's plates (#763) fill in and keep the draft look above. */
 .map-scan:not(.map-drafting) .plate.draft { background: var(--map-bg); box-shadow: none; outline: var(--hair) dashed var(--line); outline-offset: calc(-1 * var(--hair)); }
@@ -1414,12 +1417,13 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-scan-merge .map-scan-label { grid-column: 1 / -1; }
 /* The Map draft (#763): the scan's plates fill in as groups land, their stage at the top right; the panel holds a card a part. */
 .map-drafting .plate.draft { padding-block-start: var(--sp-6); }
-.map-drafting .plate.draft:not(.writing) .plate-caption { font-family: inherit; font-size: var(--size); }
 .plate-unverified, .plate.draft .plate-state { position: absolute; top: var(--sp-2); right: var(--sp-5); font-size: var(--size-small); color: var(--faint); }
 .plate.draft.flagged { box-shadow: inset 0 0 0 var(--link-width) var(--muted); }
 .plate.draft.flagged .plate-state, .plate.draft.writer-failed .plate-state, .plate.draft.reviewer-failed .plate-state { color: var(--fg); font-weight: 600; }
 /* A zone's frame header (spec #855) says its stage after its name, as a plate says its own; a flagged zone's frame is marked as a plate is. */
 .map-drafting .zone-head .plate-state { flex: none; font-size: var(--size-small); color: var(--faint); }
+/* A text no reviewer has settled says so at the caption's size, so it shows and hides with the caption. */
+.map-drafting :is(.plate.draft, .zone-head) .plate-state.unsettled { font-size: var(--size); color: var(--muted); }
 .map-drafting .zone-head:is(.flagged, .writer-failed, .reviewer-failed) .plate-state { color: var(--fg); font-weight: 600; }
 .map-drafting .zone-frame:has(.zone-head.flagged) { box-shadow: inset 0 0 0 var(--link-width) var(--muted); }
 /* The Map draft's panel wears the PR panel's head, sections and rows; one bar says how far the draft is, and the rows open their editors. */
@@ -1522,13 +1526,14 @@ textarea.map-drafting-in { field-sizing: content; height: auto; min-block-size: 
 #map-ready span { overflow: hidden; text-overflow: ellipsis; }
 #map-build { flex: 1 1 22em; min-width: 0; container: build / inline-size; display: flex; gap: var(--sp-3);
              align-items: center; justify-content: flex-end; white-space: nowrap; font-size: var(--size-small); font-variant-numeric: tabular-nums; }
-#map-build .map-drafting-bar { inline-size: 7em; min-inline-size: var(--control); block-size: var(--sp-1); }
+/* The bar gives way before the attention chip is cut. */
+#map-build .map-drafting-bar { flex-shrink: 100; inline-size: 7em; min-inline-size: var(--control); block-size: var(--sp-1); }
 #map-build .btn, #map-ready .btn, .build-close { touch-action: manipulation; }
 .btn.build-attention { color: var(--needs-you); background: var(--needs-you-bg); }
 .build-time { color: var(--muted); }
 .build-short { display: none; }
-@container build (width < 46em) { .build-time { display: none; } }
-@container build (width < 33em) {
+@container build (width < 54em) { .build-time { display: none; } }
+@container build (width < 43em) {
   .build-count { display: none; }
   .build-short { display: inline; }
 }

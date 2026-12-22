@@ -2111,6 +2111,12 @@ export const mapDraftSteps = (): Fixture =>
     button(body, "Build my map").click();
     await wait(300);
     fixed("Draft");
+    const counted = () => document.getElementById("build-count").textContent;
+    if (counted() !== "Reading your code") log("snap:fail the strip before the first text says " + counted());
+    const invitation = "You can explore the map while the rest is written and checked";
+    let invited = 0;
+    new MutationObserver(() => { if (document.getElementById("build-status").textContent === invitation) invited++; })
+      .observe(document.getElementById("build-status"), { childList: true });
     const screen = body.querySelector(".map-scan.map-drafting");
     if (!screen) return log("snap:fail the Map draft does not show after Draft the map: " + body.textContent.replace(/\\s+/g, " ").slice(0, 200));
     if (body.querySelector(".map-scan-card, .map-scan-prompt")) log("snap:fail the scan's card stays on the Map draft");
@@ -2138,10 +2144,11 @@ export const mapDraftSteps = (): Fixture =>
     // App's group lands, being checked; Lib's writer failed.
     await land(${JSON.stringify(draftOf(["app"], { groups: [group(["app"], "checking"), group(["cli"], "writing"), group(["lib"], "writer-failed", "The writer timed out after 10 minutes.")] }))});
     fixed("writer landing and failure");
+    if (counted() !== "Explore now · 1 of 3 described" || invited !== 1) log("snap:fail the first text: " + counted() + ", invited " + invited);
     const chip = strip.querySelector(".build-attention");
     const notice = strip.querySelector('[aria-live="polite"]');
     if (side.checkVisibility() || notice?.textContent !== "1 needs you") log("snap:fail expected just one polite attention chip");
-    const stalled = ${JSON.stringify(draftOf(["app", "cli"], { groups: [group(["app"], "done"), group(["cli"], "done"), group(["lib"], "writer-failed", "The writer timed out after 10 minutes.")] }))};
+    const stalled = ${JSON.stringify(draftOf(["app", "cli"], { groups: [group(["app"], "done"), group(["cli"], "done"), group(["lib"], "writer-failed", "The writer timed out after 10 minutes.")], verdicts: { app: verdict("app"), cli: verdict("cli") } }))};
     const announcements = [];
     const observer = new MutationObserver(changes => announcements.push(...changes));
     if (notice) observer.observe(notice, { childList: true, characterData: true, subtree: true });
@@ -2173,6 +2180,7 @@ export const mapDraftSteps = (): Fixture =>
     await wait(300);
     if (JSON.stringify(sentOf("map_draft_retry")) !== JSON.stringify([{ project: "/w/plotkeeper", group: 2 }])) log("snap:fail Retry sent " + JSON.stringify(sentOf("map_draft_retry")));
     fixed("Retry");
+    if (counted() !== "Explore now · 1 of 3 described" || invited !== 1) log("snap:fail a retry: " + counted() + ", invited " + invited);
     document.querySelector(".map-head").style.paddingBottom = "72px";
     await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
     fixed("head growth");
@@ -2221,7 +2229,7 @@ export const mapDraftSteps = (): Fixture =>
 export const mapDraftReload = (): Fixture => ({
   ...mapDrafting(),
   // Deliberate gaps from a scan edit. Recomputing from the remaining parts would close them.
-  map_draft: { ...mapDrafting().map_draft as MapDraft, layout: { positions: { app: at(-18, 438), cli: at(785, 94), lib: at(152, 150) }, inside: {} } },
+  map_draft: { ...mapDrafting().map_draft as MapDraft, ...draftOf(["app", "cli"], { groups: [group(["app"], "done"), group(["cli"], "done"), group(["lib"], "writer-failed", "Claude hit its usage or rate limit."), group(["cli"], "checking", null, true)], verdicts: { app: verdict("app"), cli: flagged.cli } }), layout: { positions: { app: at(-18, 438), cli: at(785, 94), lib: at(152, 150) }, inside: {} } },
   map_state: mapState({ status: "none", from: null, source: null, user: { positions: {}, tiers: {}, view: { x: 80, y: 130, scale: 0.75, mode: "yours" } } }),
   budget: 10000,
   snapSetup: `
@@ -2251,11 +2259,14 @@ export const mapDraftReload = (): Fixture => ({
     const spots = [...document.querySelectorAll(".map-canvas .plate")].map(n => [n.dataset.id, parseFloat(n.style.left), parseFloat(n.style.top)]);
     if (spots.join() !== "app,-18,438,cli,785,94,lib,152,150") log("snap:fail draft positions lost " + spots);
     if (sessionStorage.reloaded !== "slow") {
+      if (!sessionStorage.reloaded) sessionStorage.said = [...document.querySelectorAll("#build-count, #build-short, .map-canvas .plate :is(.plate-state, .plate-caption), .map-drafting-purpose, .map-drafting-box.correcting")].map((node) => node.textContent).join("|");
       sessionStorage.reloaded = sessionStorage.reloaded ? "slow" : "failed";
       location.reload();
       return;
     }
     if (!panel.textContent.includes("rate limit")) return log("snap:fail lost the failed group");
+    const said = [...document.querySelectorAll("#build-count, #build-short, .map-canvas .plate :is(.plate-state, .plate-caption), .map-drafting-purpose, .map-drafting-box.correcting")].map((node) => node.textContent).join("|");
+    if (sessionStorage.said !== said || !said.includes("Being corrected")) log("snap:fail a reload changed the words: " + sessionStorage.said + " / " + said);
     log("build restored");`,
   snapDone: "build restored",
 });
@@ -2292,25 +2303,39 @@ export const mapDrafting = (): Fixture =>
     const strip = document.querySelector(".map-head #map-build");
     const buildPanel = screen.querySelector(".map-drafting-panel");
     if (!strip?.checkVisibility() || buildPanel?.checkVisibility()) return log("snap:fail expected a collapsed build in the head while another group runs");
-    if (strip.querySelector('[role="status"]')?.textContent !== progress) log("snap:fail no collapsed progress announcement");
+    // A build already described when the page loads says the invitation once, then progress as it changes.
+    if (strip.querySelector('[role="status"]')?.textContent !== "You can explore the map while the rest is written and checked") log("snap:fail no invitation to explore");
     const details = strip.querySelector('[aria-controls="map-drafting-panel"]');
     if (details?.getAttribute("aria-expanded") !== "false" || details.textContent !== "Details" || buildPanel.id !== details.getAttribute("aria-controls")) log("snap:fail no Details disclosure");
     const track = strip.querySelector("progress");
     if (document.getElementById(track?.getAttribute("interestfor") ?? track?.getAttribute("data-hint"))?.textContent !== "Double-checking") log("snap:fail no phase tooltip");
     const mapHead = strip.closest(".map-head");
     const otherControls = mapHead.clientWidth - strip.clientWidth;
-    // Resize the head itself so the other controls still compete for room.
-    for (const [width, count, barShown, eta] of [[680, "1 of 3 checked", true, true], [440, "1 of 3 checked", true, false], [350, "1/3", true, false], [290, "1/3", false, false]]) {
-      mapHead.style.width = (otherControls + width) + "px";
-      const line = strip.innerText.replace(/\\s+/g, " ");
-      const buttons = [...strip.querySelectorAll("button")].filter(b => b.checkVisibility());
-      if (!line.includes(count) || strip.querySelector("progress")?.checkVisibility() !== barShown || line.includes("left") !== eta ||
-          buttons.map(b => b.innerText).join() !== "1 needs you,Details,Stop" || strip.scrollWidth > strip.clientWidth ||
-          buttons.some(b => b.offsetTop !== buttons[0].offsetTop || b.scrollWidth > b.clientWidth) || strip.offsetHeight > buttons[0].offsetHeight + 2 ||
-          mapHead.scrollWidth > mapHead.clientWidth || Math.abs(strip.clientWidth - width) > 1)
-        log("snap:fail build strip at " + width + ": " + line + " " + [strip.scrollWidth,strip.clientWidth,strip.offsetHeight]);
+    // Resize the head itself so the other controls still compete for room. #1474: each stage's words at each width.
+    const widths = (full, short, timed) => {
+      for (const [width, count, barShown, eta] of [[680, full, true, true], [440, short, true, false], [350, short, true, false], [290, short, false, false]]) {
+        mapHead.style.width = (otherControls + width) + "px";
+        const line = strip.innerText.replace(/\\s+/g, " ");
+        const buttons = [...strip.querySelectorAll("button")].filter(b => b.checkVisibility());
+        if (!line.includes(count) || line.includes("Ready") || strip.querySelector("progress")?.checkVisibility() !== barShown || (timed && line.includes("left") !== eta) ||
+            buttons.map(b => b.innerText).join() !== "1 needs you,Details,Stop" || strip.scrollWidth > strip.clientWidth ||
+            buttons.some(b => b.offsetTop !== buttons[0].offsetTop || b.scrollWidth > b.clientWidth) || strip.offsetHeight > buttons[0].offsetHeight + 2 ||
+            mapHead.scrollWidth > mapHead.clientWidth || Math.abs(strip.clientWidth - width) > 1)
+          log("snap:fail build strip at " + width + ": " + line + " " + [strip.scrollWidth,strip.clientWidth,strip.offsetHeight, mapHead.scrollWidth, mapHead.clientWidth, strip.querySelector("progress").checkVisibility()] + " " + JSON.stringify([...strip.children].filter(b => b.checkVisibility()).map(b => [b.id, b.offsetWidth, b.scrollWidth, b.clientWidth, b.offsetTop])));
+      }
+      mapHead.style.width = "";
+    };
+    widths("Explore now · checking in the background", "Checking", true);
+    const drawn = window.fetch;
+    for (const [draft, full, short] of [[${JSON.stringify(draftOf([], { groups: [group(["app", "cli"], "writing"), group(["lib"], "writer-failed", "rate limit")] }))}, "Reading your code", "Reading"], [${JSON.stringify(draftOf(["app"], { groups: [group(["app"], "checking"), group(["cli"], "writing"), group(["lib"], "writer-failed", "rate limit")] }))}, "Explore now · 1 of 3 described", "1/3"]]) {
+      window.fetch = async (url, init) => url === "/api/map_draft" ? { ok: true, status: 200, json: async () => draft } : drawn(url, init);
+      __snapEmit("map-landed", "/w/plotkeeper");
+      await wait(300);
+      widths(full, short, false);
     }
-    mapHead.style.width = "";
+    window.fetch = drawn;
+    __snapEmit("map-landed", "/w/plotkeeper");
+    await wait(300);
     const failed = screen.querySelector(".map-drafting-failed");
     if (!failed?.textContent.includes("Store") && !failed?.textContent.includes("Lib")) log("snap:fail the failed group does not name its part: " + failed?.textContent);
     if (!failed?.textContent.includes("rate limit")) log("snap:fail the failed group does not say why");
@@ -2422,10 +2447,49 @@ export const mapDraftRound = (): Fixture =>
     if (document.activeElement !== card("lib")?.querySelector('[name="purpose"]')) log("snap:fail Edit did not open Lib's purpose");
     if (!card("lib")?.querySelector('[name="name"]') || !card("lib")?.querySelector('[name="caption"]')) log("snap:fail Edit did not open Lib's name and caption");
     for (const pick of document.querySelectorAll("#map .map-drafting input, #map .map-drafting textarea")) if (!pick.labels?.length) log("snap:fail a field has no label: " + pick.name);
+    button(card("lib"), "Done")?.click();
+    // #1474: one row left open goes from before its text lands to its settled text.
+    const panel = document.querySelector("#map .map-drafting-panel");
+    const row = item("lib");
+    const word = (id) => [plate(id)?.querySelector(".plate-state")?.textContent, card(id)?.querySelector(".map-drafting-caption")?.textContent];
+    const purpose = () => card("lib")?.querySelector(".map-drafting-purpose > span")?.textContent;
+    const talks = (id) => [...(card(id)?.querySelectorAll(".map-drafting-talks li") ?? [])].map((each) => each.textContent).join();
+    const why = () => card("lib")?.querySelector(".map-drafting-box.correcting")?.textContent ?? "";
+    const says = async (draft, words, text, when) => {
+      const top = panel.scrollTop;
+      await land(draft);
+      for (const [id, said] of Object.entries(words)) {
+        if (word(id)[0] !== said || (said !== "Checked" && word(id)[1] !== said)) log("snap:fail " + when + " " + id + " says " + JSON.stringify(word(id)));
+        if (!hintText(plate(id)?.querySelector(".plate-open"))?.startsWith(plate(id).querySelector(".plate-name").textContent + ": " + said + "\\nRead it in the panel")) log("snap:fail " + when + " hint of " + id);
+      }
+      if (purpose() !== text) log("snap:fail " + when + " Lib's text says " + purpose());
+      if (item("lib") !== row || !row.open || Math.abs(panel.scrollTop - top) > 1) log("snap:fail " + when + " Lib's row closed or the panel scrolled");
+    };
+    await land(${JSON.stringify(draftOf([], { groups: [group(["app", "cli", "lib"], "writing")] }))});
+    openCard("lib");
+    if (purpose() !== "Description being written…" || talks("lib") !== "←Appimport,←Cliimport") log("snap:fail Lib before its text: " + purpose() + " " + talks("lib"));
+    if (plate("lib").classList.contains("described")) log("snap:fail an undescribed plate looks live");
+    panel.scrollTop = 60;
+    const text = ${JSON.stringify(written.lib.purpose)};
+    await says(${JSON.stringify(draftOf(["app", "lib"], { groups: [group(["app", "cli", "lib"], "checking")] }))}, { app: "Being checked", cli: "Not described", lib: "Being checked" }, text, "as text lands");
+    if (!plate("lib").classList.contains("described") || getComputedStyle(plate("lib")).backgroundColor === getComputedStyle(plate("cli")).backgroundColor) log("snap:fail a described plate does not look live");
+    await says(${JSON.stringify(draftOf(["app", "cli", "lib"], { groups: [group(["app", "cli", "lib"], "done"), group(["cli"], "checking", null, true), group(["lib"], "writing", null, true)], verdicts: { lib: flagged.cli } }))},
+      { app: "Not checked", cli: "Being shortened", lib: "Being corrected" }, text, "under correction");
+    if (!why().startsWith("Why: It parses the flags") || card("lib").querySelector(".map-drafting-edit") || card("cli").querySelector(".map-drafting-box.correcting")) log("snap:fail the correction says " + why());
+    await says(${JSON.stringify(draftOf(["app", "cli", "lib"], { groups: [group(["app", "cli", "lib"], "done"), group(["lib"], "checking", null, true)], verdicts: { cli: verdict("cli"), lib: flagged.cli }, settled: ["lib"] }))},
+      { cli: "Checked", lib: "Reviewed by you" }, text, "once edited");
+    if (why()) log("snap:fail an edited part still says why: " + why());
+    if (!plate("cli").querySelector(".plate-state.visually-hidden") || card("cli").querySelector(".map-drafting-caption").textContent !== ${JSON.stringify(written.cli.caption)}) log("snap:fail a checked part shows a word");
+    await says(${JSON.stringify(draftOf(["app", "cli", "lib"], { groups: [group(["app", "cli", "lib"], "done"), group(["lib"], "done", null, true)], verdicts: { app: verdict("app"), cli: verdict("cli"), lib: verdict("lib") }, rewritten: { lib: { before: "Old.", why: "It was wrong.", summary: null } } }))},
+      { app: "Checked", lib: "Checked" }, text, "once settled");
+    // Left under correction for the picture and the contrast pass, one of each unsettled word.
+    await says(${JSON.stringify(draftOf(["app", "cli", "lib"], { groups: [group(["app"], "checking"), group(["cli", "lib"], "done"), group(["lib"], "checking", null, true)], verdicts: { lib: flagged.cli } }))},
+      { app: "Being checked", cli: "Not checked", lib: "Being corrected" }, text, "at the end");
     log("draft round ok");`, {
     map_state: mapState({ status: "none", source: null, from: null }),
     map_draft: roundDraft,
-    budget: 9000,
+    budget: 12000,
+    contrast: true,
     snapDone: "draft round ok",
   });
 // The Map draft of the scan with Lib split (spec #855, "The Map draft's panel and canvas"): App and Cli at the top level, the zone Lib of Lib,
@@ -2469,6 +2533,7 @@ export const mapDraftZoneSteps = (): Fixture =>
     const order = [...document.querySelectorAll("#map .map-drafting-part")].map((each) => each.dataset.id);
     if (JSON.stringify(order) !== JSON.stringify(["app", "cli", "src-lib", "lib", "core", "net"])) log("snap:fail the cards come in the order " + JSON.stringify(order));
     if (zoneCard().querySelector(".map-drafting-tiers") || button(zoneCard(), "Undo")) log("snap:fail the zone's card offers a tier or Undo");
+    if (zoneCard().querySelector(".map-drafting-talks")) log("snap:fail the zone's card lists what it talks to");
     const readOnly = () => ["name", "caption", "purpose"].map((name) => field("src-lib", name)?.readOnly ?? "no field");
     if (JSON.stringify(stages()) !== JSON.stringify(["Waits for its parts", "Waits for its parts"])) log("snap:fail a waiting zone says " + JSON.stringify(stages()));
     if (JSON.stringify(readOnly()) !== '["no field","no field","no field"]') log("snap:fail a waiting zone's fields can be edited: " + JSON.stringify(readOnly()));
@@ -3149,7 +3214,7 @@ export const mapSemanticZoom = (building: boolean): Fixture => {
   const parts = Array.from({ length: 40 }, (_, i) => ({
     ...doc.parts[0], id: "area" + i, zone: zones[Math.floor(i / 8)].id,
     name: ("Area " + i + " · Integration and configuration for this part").padEnd(60, "–"),
-    caption: "Coordinates the work of this part", paths: ["area" + i + "/"],
+    caption: "Coordinates the work of this part", purpose: "Does the work of this part.", paths: ["area" + i + "/"],
   }));
   const map = JSON.stringify({
     ...doc, parts, zones,
@@ -3220,6 +3285,8 @@ export const mapSemanticZoom = (building: boolean): Fixture => {
       if (overlap(plates) || overlap(frames) || outsideZone) log("snap:fail layout overlaps at " + scale);
       if (shown(".plate-caption").length !== captions) log("snap:fail caption count at " + scale + ": " + shown(".plate-caption").length);
       if (scale < 12 / 14 && shown(marks).length) log("snap:fail secondary marks visible at " + scale);
+      // #1474: an unchecked plate says so wherever captions show, and nowhere else.
+      if (building && shown(".plate-state.unsettled").length !== (scale < 12 / 14 ? 0 : 38)) log("snap:fail unchecked words at " + scale + ": " + shown(".plate-state.unsettled").length);
       {
         const got = building ? failures() : [sizeAt(".session-badge.needs-you"), sizeAt(".law-broken"), fog && blurAt()];
         const normal = building ? draftSizes : [badgeSize, failedSize, fogSize];
@@ -3354,6 +3421,7 @@ export const mapDraftSaveFailed = (): Fixture =>
     if (!body.querySelector(".map-drafting") || !retry || !body.textContent.includes("Could not save your map. The checkout is read-only.")) return log("snap:fail the failed save is missing");
     if (!retry.checkVisibility() || document.querySelector(".build-attention").innerText !== "Waiting for you · your map was not saved") log("snap:fail a failed save did not open at Retry");
     if (document.getElementById("map-ref").textContent.includes("Kept on this machine")) return log("snap:fail a failed save shows as saved");
+    if ([...body.querySelectorAll(".plate-state")].map((node) => node.textContent).join() !== "Not checked,Not checked,Not checked") log("snap:fail parts with no verdict after a failed save do not say Not checked");
     // #1350: no empty slot before the head's first item. Width, not checkVisibility(), which is true for a zero-width span.
     const head = document.querySelector(".map-head");
     const first = [...head.children].find((item) => item.getBoundingClientRect().width > 0);
