@@ -115,7 +115,8 @@ pub(crate) enum Happened {
     /// A question whose call returns at once, so its end clears nothing: Codex's (#1435). It waits on Daniel until
     /// his answer, his next prompt, an interrupt or the session's end.
     QuestionAsked(crate::WaitingOn),
-    /// Daniel answered such a question, call `call`: each question's text with his answer.
+    /// Daniel answered such a question, or one whose call waited for him (#1463), call `call`: each question's text with
+    /// his answer.
     QuestionReplied {
         call: String,
         replies: Vec<crate::Answered>,

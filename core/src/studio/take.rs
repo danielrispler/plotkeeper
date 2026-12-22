@@ -629,6 +629,11 @@ impl Take<'_> {
             Happened::PermissionNotice => self.permission_notice(),
             Happened::CallNotice { id, on } => {
                 let agent = event.agent_id.clone();
+                // The hooks are async: a call's start that lands after its end waits on nobody (#1463).
+                let row = self.session.ledger.row(agent.as_deref(), event.call_id());
+                if event.tool_starts() && row.is_some_and(|r| r.finished().is_some()) {
+                    return;
+                }
                 (self.session).notice_on(id.as_deref(), on.clone(), agent, self.at);
             }
             Happened::ElicitationAsked => {
@@ -675,7 +680,10 @@ impl Take<'_> {
                 }
             }
             Happened::QuestionReplied { call, replies } if event.agent_id.is_none() => {
-                self.session.blocks.retain(|b| b.cause != Cause::Question);
+                // An answer its own call returned (#1463) closes that call's block alone, as its end does.
+                if !event.tool_ends() {
+                    self.session.blocks.retain(|b| b.cause != Cause::Question);
+                }
                 self.question_replied(call, replies);
             }
             Happened::Interrupted if event.agent_id.is_none() => {
