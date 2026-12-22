@@ -2295,8 +2295,12 @@ export const mapBuildPaused = (): Fixture =>
       runs: [{ id: "writer", kind: "first-map", state: "queued", held: true, at: 1, outcome: null, line: null, denials: [], prompt: null }],
     } }),
     map_draft: draftOf(["app", "cli"], { groups: [{ ...group(["app", "cli"], "checking"), run: "writer" }, { ...group(["lib"], "writing"), run: "writer" }], settled: ["app"] }),
+    contrast: true,
   });
 
+// Whether the strip's row is wider than the strip. It packs to its end, so it spills over its start, which `scrollWidth` leaves out.
+const stripSpills = `const spills = (strip) => strip.scrollWidth > strip.clientWidth ||
+      [...strip.children].some((node) => node.checkVisibility() && !node.classList.contains("visually-hidden") && node.getBoundingClientRect().left < strip.getBoundingClientRect().left - 1);`;
 /**
  * Drafting (#753, stories 14-16): App's group in and checked, Cli's being checked, Lib's writer failed with why and Retry, Accept locked;
  * the progress line counts the parts.
@@ -2320,27 +2324,32 @@ export const mapDrafting = (): Fixture =>
     if (document.getElementById(track?.getAttribute("interestfor") ?? track?.getAttribute("data-hint"))?.textContent !== "Double-checking") log("snap:fail no phase tooltip");
     const mapHead = strip.closest(".map-head");
     const otherControls = mapHead.clientWidth - strip.clientWidth;
-    // Resize the head itself so the other controls still compete for room. #1474: each stage's words at each width.
-    const widths = (full, short, timed) => {
-      for (const [width, count, barShown, eta] of [[680, full, true, true], [440, short, true, false], [350, short, true, false], [290, short, false, false]]) {
+    ${stripSpills}
+    // Resize the head itself so the other controls still compete for room. #1474: each stage's words at each width; #1471: without the
+    // attention chip the full words fit a narrower strip.
+    const widths = (full, short, timed, chip) => {
+      for (const [width, count, barShown, eta] of [[680, full, true, true], [440, chip ? short : full, true, false], [350, short, true, false], [290, short, false, false]]) {
         mapHead.style.width = (otherControls + width) + "px";
         const line = strip.innerText.replace(/\\s+/g, " ");
         const buttons = [...strip.querySelectorAll("button")].filter(b => b.checkVisibility());
         if (!line.includes(count) || line.includes("Ready") || strip.querySelector("progress")?.checkVisibility() !== barShown || (timed && line.includes("left") !== eta) ||
-            buttons.map(b => b.innerText).join() !== "1 needs you,Details,Stop" || strip.scrollWidth > strip.clientWidth ||
+            buttons.map(b => b.innerText).join() !== (chip ? "1 needs you,Details,Stop" : "Details,Stop") || spills(strip) ||
             buttons.some(b => b.offsetTop !== buttons[0].offsetTop || b.scrollWidth > b.clientWidth) || strip.offsetHeight > buttons[0].offsetHeight + 2 ||
             mapHead.scrollWidth > mapHead.clientWidth || Math.abs(strip.clientWidth - width) > 1)
           log("snap:fail build strip at " + width + ": " + line + " " + [strip.scrollWidth,strip.clientWidth,strip.offsetHeight, mapHead.scrollWidth, mapHead.clientWidth, strip.querySelector("progress").checkVisibility()] + " " + JSON.stringify([...strip.children].filter(b => b.checkVisibility()).map(b => [b.id, b.offsetWidth, b.scrollWidth, b.clientWidth, b.offsetTop])));
       }
       mapHead.style.width = "";
     };
-    widths("Explore now · checking in the background", "Checking", true);
+    widths("Explore now · checking in the background", "Checking", true, true);
     const drawn = window.fetch;
-    for (const [draft, full, short] of [[${JSON.stringify(draftOf([], { groups: [group(["app", "cli"], "writing"), group(["lib"], "writer-failed", "rate limit")] }))}, "Reading your code", "Reading"], [${JSON.stringify(draftOf(["app"], { groups: [group(["app"], "checking"), group(["cli"], "writing"), group(["lib"], "writer-failed", "rate limit")] }))}, "Explore now · 1 of 3 described", "1/3"]]) {
+    for (const [draft, full, short, chip] of ${JSON.stringify(["writer-failed", "writing"].flatMap((lib) => [
+      [draftOf([], { groups: [group(["app", "cli"], "writing"), group(["lib"], lib as MapDraftState)] }), "Reading your code", "Reading", lib === "writer-failed"],
+      [draftOf(["app"], { groups: [group(["app"], "checking"), group(["cli"], "writing"), group(["lib"], lib as MapDraftState)] }), "Explore now · 1 of 3 described", "1/3", lib === "writer-failed"],
+    ]).concat([[draftOf(["app", "cli", "lib"], { groups: [group(["app", "cli", "lib"], "checking")] }), "Explore now · checking in the background", "Checking", false]]))}) {
       window.fetch = async (url, init) => url === "/api/map_draft" ? { ok: true, status: 200, json: async () => draft } : drawn(url, init);
       __snapEmit("map-landed", "/w/plotkeeper");
       await wait(300);
-      widths(full, short, false);
+      widths(full, short, false, chip);
     }
     window.fetch = drawn;
     __snapEmit("map-landed", "/w/plotkeeper");
@@ -2363,6 +2372,23 @@ export const mapDrafting = (): Fixture =>
     map_state: mapState({ status: "none", source: null, from: null }),
     map_draft: draftOf(["app", "cli"], { groups: [group(["app"], "done"), group(["cli"], "checking"), group(["lib"], "writer-failed", "Claude hit its usage or rate limit. Wait for the limit to reset, then Retry.")], verdicts: { app: verdict("app") } }),
     budget: 9000,
+  });
+/** A new user's head at 1440 wide (#1471): the not-recording line takes its room, and the strip beside it still says "Explore now" in full. */
+export const mapDraftingNotice = (): Fixture =>
+  mapBaseOf(`
+    const [strip, notice] = ["map-build", "map-wiring"].map((id) => document.getElementById(id));
+    const mapHead = strip.closest(".map-head");
+    const said = strip.innerText.replace(/\\s+/g, " ");
+    if (!notice.checkVisibility() || document.getElementById("build-attention").checkVisibility()) return log("snap:fail the head shows no notice, or a chip: " + mapHead.innerText);
+    if (strip.clientWidth >= 520) log("snap:fail the notice leaves the strip " + strip.clientWidth + " px, too wide to try the words");
+    if (!said.includes("Explore now · checking in the background") || !strip.querySelector("progress").checkVisibility()) log("snap:fail the strip beside the notice says " + said);
+    ${stripSpills}
+    const middle = (node) => { const at = node.getBoundingClientRect(); return (at.top + at.bottom) / 2; };
+    if (spills(strip) || mapHead.scrollWidth > mapHead.clientWidth || Math.abs(middle(strip) - middle(notice)) > 4) log("snap:fail the strip wraps or overflows beside the notice: " + [spills(strip), ...[strip, notice].map(middle)]);
+    log("base ok");`, {
+    wired: { wired: false, blocked: null },
+    map_state: mapState({ status: "none", source: null, from: null }),
+    map_draft: draftOf(["app", "cli", "lib"], { groups: [group(["app", "cli", "lib"], "checking")] }),
   });
 /** Rewrites count as Double-checking. */
 export const mapDraftFlags = (): Fixture =>
@@ -2964,7 +2990,16 @@ export const mapReadyReads = (): Fixture => {
     await land(${JSON.stringify(flaggedBuild)});
     details.click();
     if (!card("cli").querySelector("details").open) log("snap:fail the part to review did not open by itself");
+    button(card("cli"), "Edit").click();
+    if (!card("cli").querySelector("[name]")) log("snap:fail Edit opened no fields to leave open");
+    details.focus();
     await ends("after a reload, with a row the page opened", null);
+    // #1471: the next build's part to review opens by itself too, and not in the fields the last build left open.
+    await build(${JSON.stringify(flaggedBuild)});
+    details.click();
+    if (!card("cli").querySelector("details").open) log("snap:fail the next build's part to review did not open by itself");
+    if (card("cli").querySelector("[name]")) log("snap:fail the next build's part to review opened in the last one's fields");
+    await ends("the next build, with a row the page opened", null);
 
     const cases = [
       ["a plate", () => opener("app").click(), "app", "sheet Close"],
@@ -3456,11 +3491,22 @@ export const mapSemanticZoom = (building: boolean): Fixture => {
     fog: { area0: "thick" }, not_verified: { area0: "Needs another look" },
     ci: { ...brokenCi, parts: ["area0"] },
   });
+  // Zone 0's plates say each word of the plate table (#1471) but "Being checked", which the parts after them say; the zones' heads say each
+  // word of an unchecked text, and "Paused".
+  const undescribed = ["area0", "area3", "area9"];
+  const zoned = (zone: string, state: MapDraftState, redraft = false) => ({ ...group([], state, null, redraft), zones: [zone] });
   const draft = draftOf([], {
-    map, verdicts: { area1: verdict("area1", "overreach") },
-    groups: [group(["area0"], "writer-failed", "Fixture failure"), group(["area1"], "done"),
-      group(parts.slice(2).map(({ id }) => id), "checking")],
+    map: JSON.stringify({ ...JSON.parse(map), parts: parts.map((part) => (undescribed.includes(part.id) ? { ...part, purpose: "Not yet described." } : part)) }),
+    verdicts: { area1: verdict("area1", "overreach"), area5: verdict("area5", "overreach"), zone1: verdict("zone1", "overreach") },
+    settled: ["area4"],
+    groups: [group(["area0"], "writer-failed", "Fixture failure"), group(["area1"], "done"), group(["area2", "area3"], "reviewer-failed", "Fixture failure"),
+      group(["area5", "area6", "area7"], "done"), group(["area5"], "writing", null, true), group(["area6"], "checking", null, true),
+      { ...group(["area8"], "checking"), run: "held" }, group(["area9"], "writing"), group(["area4", ...parts.slice(10).map(({ id }) => id)], "checking"),
+      zoned("zone0", "checking"), zoned("zone1", "writing", true), zoned("zone2", "checking", true), zoned("zone3", "done"), { ...zoned("zone4", "checking"), run: "held" }],
   });
+  const words = ["Writing failed", "Flagged: overreach", "Checking failed", "Not described", "Reviewed by you", "Being corrected", "Being shortened", "Not checked", "Paused", "Being written…"];
+  const zoneWords = ["Being checked", "Being corrected", "Being shortened", "Not checked", "Paused"];
+  const paused = { paused: "Claude hit its usage or rate limit", queued: 1, runs: [{ id: "held", kind: "first-map" as const, state: "queued" as const, held: true, at: 1, outcome: null, line: null, denials: [], prompt: null }] };
   const sessions = busySessions();
   return mapOpened(`
     const building = ${building};
@@ -3495,11 +3541,17 @@ export const mapSemanticZoom = (building: boolean): Fixture => {
     const sizeAt = (selector) => shown(selector)[0]?.getBoundingClientRect().height;
     const fog = world.querySelector(".fog-thick .plate-fog");
     const blurAt = () => parseFloat(getComputedStyle(fog).filter.slice(5)) * view().a;
-    const failures = () => ["writer-failed", "flagged"].map((stage) => {
+    const failures = () => ["writer-failed", "reviewer-failed", "flagged"].map((stage) => {
       const opener = world.querySelector("." + stage + " .plate-open");
       if (!opener) return 0;
       return parseFloat(getComputedStyle(opener, "::after").inlineSize) * view().a;
     });
+    if (building) {
+      const said = (nodes) => JSON.stringify(nodes.map((node) => node.querySelector(".plate-state").textContent));
+      if (said(plates.slice(0, 10)) !== ${JSON.stringify(JSON.stringify(words))} || said(frames) !== ${JSON.stringify(JSON.stringify(zoneWords))}) log("snap:fail the words are " + said(plates.slice(0, 10)) + said(frames));
+      // Area 3's writer left it out: its group's failed check is not its own.
+      if (getComputedStyle(plates[3].querySelector(".plate-open"), "::after").content !== "none") log("snap:fail a part left out has the failure dot");
+    }
     zoom(1);
     const badgeSize = sizeAt(".session-badge.needs-you");
     const failedSize = sizeAt(".law-broken");
@@ -3509,14 +3561,14 @@ export const mapSemanticZoom = (building: boolean): Fixture => {
       log("snap:fail live fixture lacks its session badge, broken law, fog, unverified mark or law");
     }
     const held = (measured, reference) => Number.isFinite(measured) && measured >= reference * 0.98 && measured <= reference * 1.33;
-    for (const [scale, captions] of [[1, building ? 40 : 45], [0.9, 40], [0.66, 0], [0.51, 0], [0.41, 0]]) {
+    for (const [scale, captions] of [[1, building ? 40 : 45], [0.9, building ? 37 : 40], [0.66, 0], [0.51, 0], [0.41, 0]]) {
       zoom(scale);
       const outsideZone = plates.some((plate, i) => frames.some((frame, j) => j !== Math.floor(i / 8) && intersects(plate, frame)));
       if (overlap(plates) || overlap(frames) || outsideZone) log("snap:fail layout overlaps at " + scale);
       if (shown(".plate-caption").length !== captions) log("snap:fail caption count at " + scale + ": " + shown(".plate-caption").length);
       if (scale < 12 / 14 && shown(marks).length) log("snap:fail secondary marks visible at " + scale);
       // #1474: an unchecked plate says so wherever captions show, and nowhere else.
-      if (building && shown(".plate-state.unsettled").length !== (scale < 12 / 14 ? 0 : 38)) log("snap:fail unchecked words at " + scale + ": " + shown(".plate-state.unsettled").length);
+      if (building && shown(".plate-state.unsettled").length !== (scale < 12 / 14 ? 0 : 39)) log("snap:fail unchecked words at " + scale + ": " + shown(".plate-state.unsettled").length);
       {
         const got = building ? failures() : [sizeAt(".session-badge.needs-you"), sizeAt(".law-broken"), fog && blurAt()];
         const normal = building ? draftSizes : [badgeSize, failedSize, fogSize];
@@ -3524,6 +3576,13 @@ export const mapSemanticZoom = (building: boolean): Fixture => {
         if (got.some((size, i) => !held(size, normal[i]))) {
           log("snap:fail now mark size at " + scale + ": " + JSON.stringify({ got, normal }));
         }
+      }
+      // #1471: a word never runs over the name beside it, however long, and leaves the plates their size.
+      if (building) {
+        for (const state of shown(".plate-state:not(.visually-hidden)")) {
+          if (intersects(state, state.parentElement.querySelector(".plate-name"))) log("snap:fail at " + scale + " " + state.textContent + " runs over " + state.parentElement.querySelector(".plate-name").textContent);
+        }
+        if (plates.some((plate) => Math.abs(plate.offsetHeight - 76) > 1)) log("snap:fail plate heights at " + scale + ": " + plates.map((plate) => plate.offsetHeight));
       }
       for (const title of titles) {
         const style = getComputedStyle(title);
@@ -3559,8 +3618,16 @@ export const mapSemanticZoom = (building: boolean): Fixture => {
       }
       giveCameraBack();
     }
+    if (building) {
+      // Zone 0 at full size in the canvas's corner, for the picture and the contrast pass: the zoom's fixed point that takes it there.
+      const corner = frames[0].getBoundingClientRect();
+      const grow = 1 / view().a;
+      const fixed = (from, to) => (grow * from - to) / (grow - 1);
+      canvas.dispatchEvent(new WheelEvent("wheel", { ctrlKey: true, cancelable: true, deltaY: -Math.log(grow) / 0.012, clientX: fixed(corner.left, bounds.left + 16), clientY: fixed(corner.top, bounds.top + 16) }));
+    }
     log("semantic zoom ok");`, {
-    motion: "reduce", map_state: building ? mapState({ status: "none", source: null, from: null }) : state,
+    contrast: building,
+    motion: "reduce", map_state: building ? mapState({ status: "none", source: null, from: null, runs: paused }) : state,
     ...(building ? { map_draft: draft } : {
       sessions, selected: { session: sessions[6], agent: null },
       map_place: { ...busyPlace(), "hook/src/main.rs": ["area0"] },

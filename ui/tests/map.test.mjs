@@ -573,6 +573,8 @@ test("a Map draft's part stands where its latest group not set aside does, a zon
     [[group(["a", "b"], "done"), group(["c"], "reviewer-failed")], { a: verdict("a", "overreach"), b: verdict("b", "supported") }, ["flagged", "checked", "reviewer-failed"], "2 of 3 parts checked · 1 failed"],
     [[group(["a", "b", "c"], "done"), group(["b"], "writing", true)], { a: verdict("a", "supported"), c: verdict("c", "supported") }, ["checked", "redrafting", "checked"], "2 of 3 parts checked · 1 being written"],
     [[group(["a", "b", "c"], "done")], { a: verdict("a", "supported"), b: verdict("b", "supported"), c: verdict("c", "contradicted") }, ["checked", "checked", "flagged"], "3 of 3 parts checked"],
+    // A redraft being checked, and a purpose its reviewer gave no verdict on.
+    [[group(["a", "b", "c"], "done"), group(["b"], "checking", true)], { a: verdict("a", "supported"), b: verdict("b", "overreach") }, ["checked", "rechecking", "unchecked"], "1 of 3 parts checked · 1 being checked"],
     // A redraft that failed is set aside: c stands as its first group does, flagged.
     [[group(["a", "b", "c"], "done"), group(["c"], "writer-failed", true, [], true)], { a: verdict("a", "supported"), b: verdict("b", "supported"), c: verdict("c", "contradicted") }, ["checked", "checked", "flagged"], "3 of 3 parts checked"],
     [[group(["a", "b"], "done"), group(["c"], "writing"), group([], "waiting", false, ["web"])], { a: verdict("a", "supported"), b: verdict("b", "supported") }, ["checked", "checked", "writing"], "2 of 3 parts checked · 1 being written · zones wait for their parts", "waiting"],
@@ -599,30 +601,32 @@ test("what a Map draft's plates and rows say of each part, and the build strip's
   const flagged = verdict("a", "overreach");
   const checked = { a: verdict("a", "supported"), b: verdict("b", "supported"), c: verdict("c", "supported") };
   const first = (state, redraft = false) => group(["a", "b", "c"], state, redraft);
-  // (groups, verdicts, settled, landed, a's stage, each part's words, the strip).
-  /** @type {[ReturnType<typeof group>[], Record<string, ReturnType<typeof verdict>>, string[], string[], string, string[], string[]][]} */
+  // (groups, verdicts, settled, landed, each part's words, the strip); a settled part not in `landed` was emptied by the person.
+  /** @type {[ReturnType<typeof group>[], Record<string, ReturnType<typeof verdict>>, string[], string[], string[], string[]][]} */
   const words = [
-    [[first("writing")], {}, [], [], "writing", ["Being written…", "Being written…", "Being written…"], ["Reading your code", "Reading"]],
-    [[group(["a", "b"], "checking"), group(["c"], "writing")], {}, [], ["a"], "checking", ["Being checked", "Not described", "Being written…"], ["Explore now · 1 of 3 described", "1/3"]],
-    [[group(["a"], "writer-failed"), group(["b"], "reviewer-failed"), group(["c"], "writing")], {}, [], ["b"], "writer-failed", ["Writing failed", "Checking failed", "Being written…"], ["Explore now · 1 of 3 described", "1/3"]],
-    [[first("checking"), group([], "waiting", false, ["web"])], {}, ["a"], ["a", "b", "c"], "checking", ["Reviewed by you", "Being checked", "Being checked"], ["Explore now · checking in the background", "Checking"]],
-    [[first("done")], { b: checked.b }, [], ["a", "b"], "unchecked", ["Not checked", "Checked", "Not described"], ["Explore now · checking in the background", "Checking"]],
-    [[first("done"), group(["a"], "writing", true)], { ...checked, a: flagged }, [], ["a", "b", "c"], "redrafting", ["Being corrected", "Checked", "Checked"], ["Explore now · checking in the background", "Checking"]],
-    [[first("done"), group(["a"], "checking", true)], { ...checked, a: flagged }, [], ["a", "b", "c"], "rechecking", ["Being corrected", "Checked", "Checked"], ["Explore now · checking in the background", "Checking"]],
-    [[first("done"), group(["a"], "checking", true)], { b: checked.b, c: checked.c }, [], ["a", "b", "c"], "rechecking", ["Being shortened", "Checked", "Checked"], ["Explore now · checking in the background", "Checking"]],
-    [[first("done"), group(["a"], "checking", true)], { ...checked, a: flagged }, ["a"], ["a", "b", "c"], "rechecking", ["Reviewed by you", "Checked", "Checked"], ["Explore now · checking in the background", "Checking"]],
-    [[first("done")], { ...checked, a: flagged }, [], ["a", "b", "c"], "flagged", ["Flagged: overreach", "Checked", "Checked"], ["Explore now · checking in the background", "Checking"]],
-    // A redraft Stop set aside, its save failed: the part stands on its first text's verdict, or on none.
-    [[first("done"), group(["a"], "done", true, [], true)], { ...checked, a: flagged }, [], ["a", "b", "c"], "flagged", ["Flagged: overreach", "Checked", "Checked"], ["Explore now · checking in the background", "Checking"]],
-    [[first("done"), group(["a"], "done", true, [], true)], { b: checked.b, c: checked.c }, [], ["a", "b", "c"], "unchecked", ["Not checked", "Checked", "Checked"], ["Explore now · checking in the background", "Checking"]],
+    [[first("writing")], {}, [], [], ["Being written…", "Being written…", "Being written…"], ["Reading your code", "Reading"]],
+    [[group(["a", "b"], "checking"), group(["c"], "writing")], {}, [], ["a"], ["Being checked", "Not described", "Being written…"], ["Explore now · 1 of 3 described", "1/3"]],
+    [[group(["a"], "writer-failed"), group(["b"], "reviewer-failed"), group(["c"], "writing")], {}, [], ["b"], ["Writing failed", "Checking failed", "Being written…"], ["Explore now · 1 of 3 described", "1/3"]],
+    [[first("checking"), group([], "waiting", false, ["web"])], {}, ["a"], ["a", "b", "c"], ["Reviewed by you", "Being checked", "Being checked"], ["Explore now · checking in the background", "Checking"]],
+    [[first("done")], { b: checked.b }, [], ["a", "b"], ["Not checked", "Checked", "Not described"], ["Explore now · checking in the background", "Checking"]],
+    [[first("done"), group(["a"], "writing", true)], { ...checked, a: flagged }, [], ["a", "b", "c"], ["Being corrected", "Checked", "Checked"], ["Explore now · checking in the background", "Checking"]],
+    [[first("done"), group(["a"], "checking", true)], { ...checked, a: flagged }, [], ["a", "b", "c"], ["Being corrected", "Checked", "Checked"], ["Explore now · checking in the background", "Checking"]],
+    [[first("done"), group(["a"], "checking", true)], { b: checked.b, c: checked.c }, [], ["a", "b", "c"], ["Being shortened", "Checked", "Checked"], ["Explore now · checking in the background", "Checking"]],
+    [[first("done"), group(["a"], "checking", true)], { ...checked, a: flagged }, ["a"], ["a", "b", "c"], ["Reviewed by you", "Checked", "Checked"], ["Explore now · checking in the background", "Checking"]],
+    [[first("done")], { ...checked, a: flagged }, [], ["a", "b", "c"], ["Flagged: overreach", "Checked", "Checked"], ["Explore now · checking in the background", "Checking"]],
+    // The person's edit emptied a's flagged purpose: it is theirs all the same.
+    [[first("done")], { ...checked, a: flagged }, ["a"], ["b", "c"], ["Reviewed by you", "Checked", "Checked"], ["Explore now · checking in the background", "Checking"]],
+    // Their writer left c out, and the check of the two it wrote failed.
+    [[first("reviewer-failed")], {}, [], ["a", "b"], ["Checking failed", "Checking failed", "Not described"], ["Explore now · checking in the background", "Checking"]],
+    // A correction while c's first writer still runs takes nothing off the count.
+    [[group(["a", "b"], "done"), group(["a"], "writing", true), group(["c"], "writing")], { ...checked, a: flagged }, [], ["a", "b"], ["Being corrected", "Checked", "Being written…"], ["Explore now · 2 of 3 described", "2/3"]],
     // Every writer failed: nothing is described, so nothing can be explored yet.
-    [[first("writer-failed")], {}, [], [], "writer-failed", ["Writing failed", "Writing failed", "Writing failed"], ["Reading your code", "Reading"]],
+    [[first("writer-failed")], {}, [], [], ["Writing failed", "Writing failed", "Writing failed"], ["Reading your code", "Reading"]],
   ];
-  for (const [groups, verdicts, settled, landed, stage, said, strip] of words) {
+  for (const [groups, verdicts, settled, landed, said, strip] of words) {
     const draft = { map: "", groups, verdicts, rewritten: {}, settled, not_written: [], loose: [], ready: false, path: "/w/app/system-map.json", pr_muted: null };
-    const parts = ["a", "b", "c"].map((id) => part(id, { purpose: landed.includes(id) ? "Does it." : "Not yet described." }));
-    assert.equal(partStage(draft, "a"), stage, JSON.stringify(groups));
-    assert.deepEqual(parts.map((each) => draftWords(draft, each.id, described(each))), said, JSON.stringify(groups));
+    const parts = ["a", "b", "c"].map((id) => part(id, { purpose: landed.includes(id) ? "Does it." : settled.includes(id) ? "" : "Not yet described." }));
+    assert.deepEqual(parts.map((each) => draftWords(draft, each.id, described(each))[1]), said, JSON.stringify(groups));
     assert.deepEqual(stripWords(draft, parts), strip, JSON.stringify(groups));
   }
 });
@@ -640,11 +644,11 @@ test("First map keeps rewrites and zones in Double-checking and finishes even wi
     [[group(["a", "b", "c"], "done"), group([], "writing", false, ["web"])], [], false, "Double-checking"],
     [[group(["a", "b", "c"], "done"), group([], "checking", false, ["web"])], [], false, "Double-checking"],
     // A redraft set aside no longer runs.
-    [[group(["a", "b", "c"], "done"), group(["b"], "writing", true, [], true)], [], true, "Ready"],
+    [[group(["a", "b", "c"], "done"), group(["b"], "writing", true, [], true)], [], true, "Saving your map"],
     [[group(["a", "b"], "done"), group(["c"], "writer-failed")], [], false, "Double-checking"],
-    [[group(["a", "b", "c"], "done")], ["README.md", "docs/x.md"], true, "Ready"],
-    [[group(["a", "b", "c"], "done")], ["README.md"], true, "Ready"],
-    [[group(["a", "b", "c"], "done")], [], true, "Ready"],
+    [[group(["a", "b", "c"], "done")], ["README.md", "docs/x.md"], true, "Saving your map"],
+    [[group(["a", "b", "c"], "done")], ["README.md"], true, "Saving your map"],
+    [[group(["a", "b", "c"], "done")], [], true, "Saving your map"],
   ];
   for (const [groups, loose, ready, line] of cases) {
     const draft = { map: "", groups, verdicts: {}, rewritten: {}, settled: [], not_written: [], loose, ready, path: "/w/app/system-map.json", pr_muted: null };

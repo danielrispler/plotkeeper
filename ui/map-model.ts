@@ -1118,16 +1118,18 @@ export function partStage(draft: MapDraft, id: string): DraftStage {
 /** Whether a part's or a zone's own purpose has landed: not the skeleton's placeholder (spec #1471, "The strip"). */
 export const described = (item: { purpose: string }) => item.purpose !== "" && item.purpose !== "Not yet described.";
 
+/** What a plate and a row say of a part or zone: its stage, or that the person settled its text, or that its writer left it out. */
+export type DraftState = DraftStage | "reviewed" | "undescribed";
 /**
- * The word for where a Map draft's part or zone stands, on its plate and in its row (spec #1471, "The plates"). The person's own edit or kept
- * flag wins over a check or a correction still running; a correction of a text with no flag is for its length.
+ * The state and the word for where a Map draft's part or zone stands, on its plate and in its row (spec #1471, "The plates"). The person's own
+ * edit, even to no text, or kept flag wins over a check or a correction still running; a correction of a text with no flag is for its length.
  */
-export function draftWords(draft: MapDraft, id: string, landed: boolean): string {
-  if (landed && draft.settled.includes(id)) return "Reviewed by you";
+export function draftWords(draft: MapDraft, id: string, landed: boolean): [DraftState, string] {
+  if (draft.settled.includes(id)) return ["reviewed", "Reviewed by you"];
   const stage = partStage(draft, id);
-  if (!landed && (stage === "checking" || stage === "unchecked")) return "Not described";
+  if (!landed && (stage === "checking" || stage === "unchecked" || stage === "reviewer-failed")) return ["undescribed", "Not described"];
   const verdict = own(draft.verdicts, id);
-  if (stage === "redrafting" || stage === "rechecking") return verdict?.flagged ? "Being corrected" : "Being shortened";
+  if (stage === "redrafting" || stage === "rechecking") return [stage, verdict?.flagged ? "Being corrected" : "Being shortened"];
   const words = {
     waiting: "Waits for its parts",
     writing: "Being written…",
@@ -1138,7 +1140,7 @@ export function draftWords(draft: MapDraft, id: string, landed: boolean): string
     "writer-failed": "Writing failed",
     "reviewer-failed": "Checking failed",
   };
-  return words[stage];
+  return [stage, words[stage]];
 }
 
 /** The build strip's words, full and short, until Ready (spec #1471, "The strip"): one count, of the parts described. */

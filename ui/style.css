@@ -1417,13 +1417,15 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-scan-merge .map-scan-label { grid-column: 1 / -1; }
 /* The Map draft (#763): the scan's plates fill in as groups land, their stage at the top right; the panel holds a card a part. */
 .map-drafting .plate.draft { padding-block-start: var(--sp-6); }
+/* The name starts under the word, however long it is, as it does under Not verified on the live map. */
+.map-world:not([data-zoom-band^="overview"]) .plate.draft:has(.plate-state:not(.visually-hidden)) { padding-block-start: var(--sp-7); }
 .plate-unverified, .plate.draft .plate-state { position: absolute; top: var(--sp-2); right: var(--sp-5); font-size: var(--size-small); color: var(--faint); }
 .plate.draft.flagged { box-shadow: inset 0 0 0 var(--link-width) var(--muted); }
 .plate.draft.flagged .plate-state, .plate.draft.writer-failed .plate-state, .plate.draft.reviewer-failed .plate-state { color: var(--fg); font-weight: 600; }
 /* A zone's frame header (spec #855) says its stage after its name, as a plate says its own; a flagged zone's frame is marked as a plate is. */
 .map-drafting .zone-head .plate-state { flex: none; font-size: var(--size-small); color: var(--faint); }
 /* A text no reviewer has settled says so at the caption's size, so it shows and hides with the caption. */
-.map-drafting :is(.plate.draft, .zone-head) .plate-state.unsettled { font-size: var(--size); color: var(--muted); }
+.map-drafting :is(.plate.draft, .zone-head) .plate-state.unsettled { font-size: var(--size); line-height: 1.3; color: var(--muted); }
 .map-drafting .zone-head:is(.flagged, .writer-failed, .reviewer-failed) .plate-state { color: var(--fg); font-weight: 600; }
 .map-drafting .zone-frame:has(.zone-head.flagged) { box-shadow: inset 0 0 0 var(--link-width) var(--muted); }
 /* The Map draft's panel wears the PR panel's head, sections and rows; one bar says how far the draft is, and the rows open their editors. */
@@ -1533,9 +1535,15 @@ textarea.map-drafting-in { field-sizing: content; height: auto; min-block-size: 
 .build-time { color: var(--muted); }
 .build-short { display: none; }
 @container build (width < 54em) { .build-time { display: none; } }
-@container build (width < 43em) {
+/* The full words fit from 31em, and from 39em beside the attention chip, in the Mac's font; the rest is room for a wider one. `:where` leaves
+   a stalled strip's words hidden. */
+@container build (width < 33em) {
   .build-count { display: none; }
   .build-short { display: inline; }
+}
+@container build (width < 43em) {
+  :where(#map-build:has(#build-attention:not([hidden]))) .build-count { display: none; }
+  :where(#map-build:has(#build-attention:not([hidden]))) .build-short { display: inline; }
 }
 @container build (width < 26em) { #map-build .map-drafting-bar { display: none; } }
 @container build (width < 24em) { #map-build .btn { padding-inline: var(--sp-2); } }

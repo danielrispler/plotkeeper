@@ -35,7 +35,7 @@ export function forgetWeek() {
 }
 
 // What of `map` the week's answer rests on: its parts, links and ignored paths. The draft and the saved map write them in different orders.
-function placement(map: string) {
+function restsOn(map: string) {
   const { parts, links, ignored } = JSON.parse(map) as { parts: Part[]; links?: object[]; ignored?: string[] };
   return [
     parts.map(({ id, paths }) => JSON.stringify([id, [...paths].sort()])).sort(),
@@ -46,7 +46,7 @@ function placement(map: string) {
 
 export function readWeek(state: MapState, map: string, paint: Reading["paint"]) {
   if (reading?.project !== state.project || reading.map !== map || reading.head !== state.commit) {
-    const key = JSON.stringify([state.project, state.commit, placement(map)]);
+    const key = JSON.stringify([state.project, state.commit, restsOn(map)]);
     if (key !== reading?.key) {
       reading = { project: state.project, head: state.commit, key, map, paint, week: null, pending: false };
       refreshWeek();

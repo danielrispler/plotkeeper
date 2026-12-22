@@ -3,7 +3,7 @@
 import { buildMs } from "./map-model.js";
 import type { MapDraft } from "./types.js";
 
-export type Phase = "Reading your code" | "Double-checking" | "Writing" | "Checking" | "Fixing flags" | "Ready";
+export type Phase = "Reading your code" | "Double-checking" | "Writing" | "Checking" | "Fixing flags" | "Saving your map" | "Not saved" | "Ready";
 /** What the bar shows: its fill from 0 to 1, the phase, the time left in words, and whether a step still runs. */
 export type Bar = { fill: number; phase: Phase; said: string; running: boolean };
 type Group = Pick<MapDraft["groups"][number], "parts" | "zones" | "state" | "redraft" | "undone" | "check">;
@@ -119,9 +119,10 @@ function firstMap(start?: number): Progress {
   return (groups, _files, now, msPerPart) => {
     const total = buildMs(groups.filter(original).reduce((n, group) => n + group.parts.length, 0), msPerPart);
     const active = groups.filter(live);
-    const ready = active.length > 0 && active.every((group) => group.state === "done");
+    const done = active.length > 0 && active.every((group) => group.state === "done");
     const running = stepsRun(active);
-    const phase = ready ? "Ready" : !hasWords(active) ? "Reading your code"
+    // Its last step is the save, which the page ends as Ready by showing the live map.
+    const phase = done ? "Saving your map" : !hasWords(active) ? "Reading your code"
       : active.some((group) => original(group) && group.state === "writing") ? "Writing" : "Double-checking";
     const landed = active.reduce((n, group) => n + Number(written(group)) + Number(group.state === "done"), 0);
     // On reload we only know which steps have finished. Count a writer and a review per group.
@@ -132,7 +133,7 @@ function firstMap(start?: number): Progress {
       completed = landed;
     }
     const said = !running ? "" : elapsed >= total ? "taking a little longer than usual" : words((total - elapsed) / 1000);
-    return { fill: ready ? 1 : shown, phase, said, running };
+    return { fill: done ? 1 : shown, phase, said, running };
   };
 }
 
