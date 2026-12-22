@@ -92,3 +92,15 @@ test("decision history shows the file change that was allowed", () => {
   assert.equal(list.querySelector(".diff-line.add")?.textContent, "+ready");
   assert.equal(list.querySelector(".answer")?.textContent, "Answer: Allowed");
 });
+
+// #1463's trial: a Codex answer is stored with its question alone, so opening its session failed on the choices.
+test("decision history shows an answered question that came without its choices", () => {
+  const list = new El("ul");
+  globalThis.document = fakeDocument({ getElementById: (id) => id === "decisions-list" ? list : new El("div") });
+  showDecisions([{
+    call: "call-1", agent: null, tool: "AskUserQuestion", input: { questions: [{ question: "Metric or imperial?" }] },
+    answer: { "Metric or imperial?": "Metric" }, at, source: "terminal", mode: null, message: null,
+  }], []);
+  assert.match(list.textContent, /Metric or imperial\?Answer: Metric/);
+  assert.equal(list.querySelector(".options"), null);
+});
