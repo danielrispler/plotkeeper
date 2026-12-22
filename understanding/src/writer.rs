@@ -35,9 +35,9 @@ pub const AGY_LOGIN_WAIT: Duration = Duration::from_secs(60);
 
 const CLI_UNAVAILABLE_ON_WINDOWS: &str = "not on native Windows yet";
 
-/// agy, with the writer's own flags, wrote a file outside its folder when asked (#1254), on Windows and macOS.
-const AGY_CAN_WRITE: &str =
-    "agy is refused, as it can write files; pick another writer in Settings";
+/// agy's settings for the writer's session only: each action type its permissions know, denied whatever it names. It has to
+/// list them all, as this list replaces the user's own `deny` list for the run.
+const AGY_SETTINGS: &str = r#"{"permissions":{"deny":["write_file(*)","read_file(*)","command(*)","mcp(*)","read_url(*)","execute_url(*)"]}}"#;
 
 /// The detail of an API-key writer's call that reached no API: no answer, or on `https` no server to trust.
 pub(crate) const UNREACHED: &str = "(the API could not be reached)";
@@ -62,14 +62,13 @@ impl WriterKind {
         matches!(self, WriterKind::Anthropic | WriterKind::OpenAI)
     }
 
-    /// Why this writer cannot run here. agy is refused on every platform until a lockout of its tools is proved: its
-    /// command is kept for that day (#1254). On native Windows Cursor is not ported yet. Claude Code can run there when
-    /// its native executable is found, Codex because its read-only mode stops every write there
+    /// Why this writer cannot run here. On native Windows Cursor is not ported yet. Claude Code can run there when its
+    /// native executable is found, Codex because its read-only mode stops every write there
     /// (`server/tests/e2e_codex.rs`), Copilot because its allow-list naming no tool leaves it none to write with there
-    /// (`server/tests/e2e_copilot.rs`, and the VM trial, #1240), and an API-key writer runs no program.
+    /// (`server/tests/e2e_copilot.rs`, and the VM trial, #1240), agy because its deny rules refused every write asked for
+    /// there as elsewhere (#1260), and an API-key writer runs no program.
     pub fn refusal(self, native_windows: bool) -> Option<&'static str> {
         match self {
-            Self::Agy => Some(AGY_CAN_WRITE),
             Self::Cursor if native_windows => Some(CLI_UNAVAILABLE_ON_WINDOWS),
             _ => None,
         }
@@ -242,8 +241,7 @@ impl FoundWriter {
 }
 
 /// Today's writers in the order the page presets the first found (#320): an API key, Claude, Codex, agy, Copilot, then
-/// Cursor. agy is refused (`WriterKind::refusal`), so it is never found and never preset. An HTTP writer is listed as
-/// not found: no program is looked for, and the server says whether its key is set.
+/// Cursor. An HTTP writer is listed as not found: no program is looked for, and the server says whether its key is set.
 pub fn found_writers(shell: &Path) -> Vec<FoundWriter> {
     WriterKind::ALL
         .into_iter()
@@ -327,7 +325,7 @@ impl WriterError {
         if self.kind == FailureKind::NotInstalled
             && matches!(
                 self.detail.as_str(),
-                NATIVE_CLAUDE_NEEDED | CLI_UNAVAILABLE_ON_WINDOWS | AGY_CAN_WRITE
+                NATIVE_CLAUDE_NEEDED | CLI_UNAVAILABLE_ON_WINDOWS
             )
         {
             return self.detail.clone();
@@ -466,16 +464,17 @@ pub fn build_command(
             if let Some(effort) = effort.filter(|_| known) {
                 command.args(["--effort", effort]);
             }
-            // `agy` has no system prompt flag and takes the prompt as an argument, not on standard input.
             let minutes = request.timeout.as_secs().div_ceil(60).max(1);
             command
-                // No flag turns `agy`'s tools off, and `--mode plan` writes a plan instead of the reply. These flags are no
-                // lockout: agy still wrote a file outside its folder when asked (#1254), so it is refused
-                // (`WriterKind::refusal`), and this command waits for a lockout to be proved.
+                // No flag turns `agy`'s tools off, and `--mode plan` writes a plan instead of the reply: its lockout is the
+                // deny rules, which refused every write asked for (#1260). No rule covers its web search or its image
+                // generation, whose pictures stay in agy's own folder.
+                .args(["--settings", AGY_SETTINGS])
                 .args(["--sandbox", "--disable-slash-commands"])
-                .args(["--print-timeout", &format!("{minutes}m"), "-p"])
-                .arg(lead(request));
-            String::new()
+                .args(["--print-timeout", &format!("{minutes}m")]);
+            // `agy` has no system prompt flag. With no `-p` it reads the prompt from standard input, which has no length
+            // limit: a turn's text can pass what Windows takes as a command line and Linux as one argument.
+            lead(request)
         }
         WriterKind::Codex => {
             // No flag turns Codex's tools off: its lockout is the read-only sandbox, without the user's config (and so

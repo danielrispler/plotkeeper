@@ -1487,8 +1487,8 @@ mod call_tests {
         );
     }
 
-    /// agy can write files with the writer's own flags (#1254), so it is refused on every platform, even when it would
-    /// answer: by Test, and by a call of the writer that writes now, which says so on the page.
+    /// A writer that cannot run here is refused, Cursor even when it would answer: by Test, and by a call of the writer that
+    /// writes now, which says so on the page.
     // @law: writer-has-no-tools
     #[test]
     fn writers_that_cannot_run_here_are_refused() {
@@ -1499,43 +1499,44 @@ mod call_tests {
         // SAFETY: nextest runs each test in its own process, so no other thread reads the environment. The scratch PATH
         // hides a `claude.exe` the machine has.
         unsafe { std::env::set_var("PATH", dir.path()) };
+        let cursor = Behaviour {
+            stdout: r#"{"type":"result","is_error":false,"result":"ok"}"#.into(),
+            ..Default::default()
+        };
+        let cursor = fake(dir.path(), "agent", &cursor);
+        for (kind, reason) in [
+            (
+                WriterKind::Claude,
+                "Install Claude Code's native build (claude.exe).",
+            ),
+            (WriterKind::Cursor, "not on native Windows yet"),
+        ] {
+            let told = Arc::new(Mutex::new(None));
+            let heard = told.clone();
+            let mut writer = ClaudeWriter::new("claude".into(), dir.path().into())
+                .with_cursor(cursor.clone(), dir.path().into())
+                .with_kind(kind)
+                .on_availability(move |notice| *heard.lock().unwrap() = notice);
+            writer.native_windows = true;
+            let error = writer.test(kind, "", "").unwrap_err();
+            assert_eq!(error.kind, FailureKind::NotInstalled, "{kind:?}");
+            assert_eq!(error.reason(), reason, "{kind:?}");
+            let call = writer.complete(&WriterRequest::default()).unwrap_err();
+            assert_eq!(call.reason(), reason, "{kind:?}");
+            assert_eq!(
+                told.lock().unwrap().clone(),
+                Some(format!("Summaries are off: {reason}")),
+                "{kind:?}"
+            );
+        }
+        let mut writer = ClaudeWriter::new("claude".into(), dir.path().into());
+        writer.native_windows = true;
+        // agy, Codex and Copilot need no `claude.exe`.
         let agy = Behaviour {
             stdout: r#"{"status":"SUCCESS","response":"ok"}"#.into(),
             ..Default::default()
         };
         let agy = fake(dir.path(), "agy", &agy);
-        let agy_refused = "agy is refused, as it can write files; pick another writer in Settings";
-        for (native_windows, kind, reason) in [
-            (
-                true,
-                WriterKind::Claude,
-                "Install Claude Code's native build (claude.exe).",
-            ),
-            (true, WriterKind::Agy, agy_refused),
-            (true, WriterKind::Cursor, "not on native Windows yet"),
-            (false, WriterKind::Agy, agy_refused),
-        ] {
-            let told = Arc::new(Mutex::new(None));
-            let heard = told.clone();
-            let mut writer = ClaudeWriter::new("claude".into(), dir.path().into())
-                .with_agy(agy.clone(), dir.path().into())
-                .with_kind(kind)
-                .on_availability(move |notice| *heard.lock().unwrap() = notice);
-            writer.native_windows = native_windows;
-            let error = writer.test(kind, "", "").unwrap_err();
-            assert_eq!(error.kind, FailureKind::NotInstalled, "{kind:?}");
-            assert_eq!(error.reason(), reason, "{kind:?}");
-            let call = writer.complete(&WriterRequest::default()).unwrap_err();
-            assert_eq!(call.reason(), reason, "{kind:?} {native_windows}");
-            assert_eq!(
-                told.lock().unwrap().clone(),
-                Some(format!("Summaries are off: {reason}")),
-                "{kind:?} {native_windows}"
-            );
-        }
-        let mut writer = ClaudeWriter::new("claude".into(), dir.path().into());
-        writer.native_windows = true;
-        // Codex and Copilot need no `claude.exe`.
         let codex = Behaviour {
             stdout: r#"{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}"#
                 .into(),
@@ -1548,8 +1549,10 @@ mod call_tests {
         };
         let copilot = fake(dir.path(), "copilot", &copilot);
         let writer = writer
+            .with_agy(agy, dir.path().into())
             .with_codex(codex, dir.path().into())
             .with_copilot(copilot, dir.path().into());
+        assert_eq!(writer.test(WriterKind::Agy, "", ""), Ok(()));
         assert_eq!(writer.test(WriterKind::Codex, "", ""), Ok(()));
         assert_eq!(writer.test(WriterKind::Copilot, "", ""), Ok(()));
     }

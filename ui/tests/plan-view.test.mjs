@@ -55,6 +55,7 @@ const { rewatch, startWatching } = await import("../../dist/answer.js");
 const { answerPlace, startPlanView } = await import("../../dist/plan-view.js");
 const { answerKey } = await import("../../dist/questions.js");
 const { setSelection, studio } = await import("../../dist/state.js");
+const { shownMode } = await import("../../dist/banner.js");
 startStory(() => {});
 startWatching(() => showView(studio.selection));
 // The project's map as the plan view reads it: two parts, and laws on one of them.
@@ -147,6 +148,21 @@ test("a plan that comes while Context mode is held docks as its row and leaves t
   assert.equal(view.hidden, false, "the row opens the plan view");
   draw(sessionOf({ id: "c9", resume_id: "c9", state: "needs_you" }));
   assert.equal(view.hidden, false, "and a redraw keeps it open");
+});
+
+// #1463: approved before the story redrew, the row's release was still pending, so the next draw held Decision mode over an answered plan.
+test("a plan opened from its row and approved at once leaves Context mode once the session moves on", async () => {
+  const at = (state) => draw(sessionOf({ id: "c10", resume_id: "c10", state }));
+  at("running");
+  at("needs_you");
+  sendAsks([planAsk("c10p", "# Quick\n\n## Step\nDo it.")]);
+  await later();
+  named(byId("dock"), "Plan waiting: open the plan view").click();
+  named(byId("plan-view"), "Approve · auto mode").click();
+  await later();
+  at("needs_you");
+  at("running");
+  assert.equal(shownMode("c10"), "context");
 });
 
 // The hint a button names (`dom.ts`, `hint`): the stand-in is a div, so it is named by data-hint or interestfor.

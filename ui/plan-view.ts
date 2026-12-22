@@ -6,7 +6,7 @@
 // the view showed stays in it, read-only, once it stops waiting (#892, story 4). Other asks of the session dock above the view (story 7).
 
 import { asksKnown, openDecisions, sentTo, timedOutPlans } from "./answer.js";
-import { releaseMode, shownMode } from "./banner.js";
+import { railMode, releaseMode, shownMode } from "./banner.js";
 import { planLine } from "./decisions.js";
 import { code, element, failure, glyphOnly, hint, invoke, keyed, pressable, prose, statusLine, text } from "./dom.js";
 import { pathLink } from "./editor-link.js";
@@ -410,8 +410,9 @@ export function planRow(session: string, plan: string): HTMLElement {
   const row = pressable(text("button", "Plan waiting: open the plan view", "plan-row"), null, () => {
     back.delete(key);
     preferred = key;
-    // Opening it is an act in the view: the rail's mode is decided again.
+    // Opening it is an act in the view: the rail's mode is decided again, now, so an answer that comes before the next draw finds it (#1463).
     releaseMode();
+    if (studio.selection) railMode(studio.selection.session);
     redraw();
   });
   row.dataset.plan = key;

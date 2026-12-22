@@ -3,11 +3,12 @@
 import type { Fixture } from "./base.ts";
 import { confirmFirst, list, mapState } from "./fixtures-shared.ts";
 
-// The writer section (#363) in the Settings panel (#387), opened by the top bar's gear: Claude, with agy refused; `check` runs
+// The writer section (#363) in the Settings panel (#387), opened by the top bar's gear: Claude and agy, plus Cursor refused in `writersList`; `check` runs
 // after it has drawn, and a script that presses Test waits for its outcome. The four the ticket names run at 1000x800 too (`…Narrow`).
 const claudeWriter = { kind: "claude" as const, name: "Claude", found: true, models: ["haiku", "sonnet", "opus", "fable"], efforts: ["", "low", "medium", "high"] };
-// What the server sends for agy on every platform: listed, never found, with why (it can write files).
-const agyWriter = { kind: "agy" as const, name: "agy", found: false, reason: "agy is refused, as it can write files; pick another writer in Settings", models: ["gemini-4-neon-low"], efforts: [] };
+const agyWriter = { kind: "agy" as const, name: "agy", found: true, models: ["gemini-4-neon-low"], efforts: [] };
+// What the server sends for Cursor on native Windows: listed, never found, with why.
+const cursorWriter = { kind: "cursor" as const, name: "Cursor", found: false, reason: "not on native Windows yet", models: ["auto"], efforts: [] };
 const codexWriter = { kind: "codex" as const, name: "Codex", found: true, models: ["gpt-6-luna", "gpt-5.6-luna", "gpt-5.6-terra"], efforts: ["", "low", "medium", "high"] };
 const anthropicWriter = { kind: "anthropic" as const, name: "Anthropic API key", found: false, models: ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"], efforts: ["", "low", "medium", "high"] };
 const openaiWriter = { kind: "openai" as const, name: "OpenAI-compatible API", found: false, models: ["gpt-6-luna", "gpt-5.6-luna", "gpt-5.6-terra"], efforts: ["", "low", "medium", "high"] };
@@ -44,15 +45,15 @@ const writersOpen = (extra: Partial<Fixture>, check: string, press = false): Fix
   snapDone: "writers ok",
 });
 
-/** Unconfigured, with both writers found: preset to Claude, summaries off until a Test passes. */
+/** Unconfigured, with Claude and agy found and Cursor refused: preset to Claude, summaries off until a Test passes. */
 export const writersList = () =>
-  writersOpen({ writers: { writers: [claudeWriter, agyWriter], summaries_on: false, briefs: true, keys: [], base_url: null, key_store: "the macOS Keychain" } }, `
+  writersOpen({ writers: { writers: [claudeWriter, agyWriter, cursorWriter], summaries_on: false, briefs: true, keys: [], base_url: null, key_store: "the Windows Credential Manager" } }, `
     const picks = [...document.querySelectorAll("#writer-pick option")].map((o) => o.textContent + (o.disabled ? "!" : ""));
-    if (picks.join() !== "Claude,agy (agy is refused, as it can write files; pick another writer in Settings)!") log("snap:fail the writers listed: " + picks.join());
+    if (picks.join() !== "Claude,agy,Cursor (not on native Windows yet)!") log("snap:fail the writers listed: " + picks.join());
     if (document.getElementById("writer-pick").value !== "claude") log("snap:fail the preset is not Claude");
     if (document.getElementById("writer-model").value !== "haiku") log("snap:fail the preset model is not haiku");
     if (!document.querySelector("#writer-toast p")?.textContent.startsWith("Summaries are off: ")) log("snap:fail the gate's notice is not shown");`);
-/** A passed Test of Codex, the only writer found (agy is listed, refused). */
+/** A passed Test of Codex, the first writer found. */
 export const writersPassed = () =>
   writersOpen({
     writers: { writers: [{ ...claudeWriter, found: false }, codexWriter, agyWriter], summaries_on: false, briefs: true, keys: [], base_url: null, key_store: "the macOS Keychain" },

@@ -183,3 +183,111 @@ fn codexs_question_needs_you_with_its_text_until_it_is_answered_or_the_session_m
     let prompts: Vec<&str> = turns.iter().map(|t| t.prompt.as_str()).collect();
     assert_eq!(prompts[1], "thanks");
 }
+
+const BLOCKING: &str = include_str!("fixtures/codex/question-blocking.jsonl");
+
+/// #1463's trial (Codex 0.179.0, `fixtures/codex/question-blocking.jsonl`): Codex asked with `request_user_input`, whose
+/// call waits for the answer and returns it. Its lines by position: 0 start, 1 prompt, 2 and 3 a command, 4 and 5 the
+/// question's call, 6 `Stop`, 7 the end.
+#[test]
+fn codexs_blocking_question_needs_you_until_its_call_ends_or_the_session_moves_on() {
+    let lines: Vec<&str> = BLOCKING.lines().collect();
+    let session = "01a29e73-c658-7c90-9f24-fae0587828fd";
+    let answers = r#"\"date_format\":{\"answers\":[\"YYYY-MM-DD (Recommended)\"]}"#;
+    assert!(lines[5].contains(answers));
+    let unanswered = lines[5].replace(answers, "");
+    let prompt = lines[1].replace("01a29e75-ac4c", "01a29e76-ac4c");
+    let interrupt = lines[6].replace(r#""Stop""#, r#""Interrupt""#);
+    // The other tool's question, whose call returned at once, asked in the same turn.
+    let sleeping = lines[4]
+        .replace("request_user_input", "request_user_input_async")
+        .replace("exec-24e4e122", "call-24e4e122")
+        .replace(r#""question":"Which date"#, r#""title":"Which other date"#);
+    let asks = Some("Which date format should todo due dates use?");
+    let other = Some("Which other date format should todo due dates use?");
+    let (start, stop, end) = (lines[0], lines[6], lines[7]);
+    let (asked, answered) = (lines[4], lines[5]);
+    let next = |line: &str| line.replace("01a29e75-ac4c", "01a29e76-ac4c");
+    let (next_asked, next_interrupt) = (next(asked), next(&interrupt));
+    for (name, then, state, text, decided) in [
+        ("asked", vec![asked], State::NeedsYou, asks, 0),
+        (
+            "another call ends while it waits",
+            vec![lines[2], asked, lines[3]],
+            State::NeedsYou,
+            asks,
+            0,
+        ),
+        ("answered", vec![asked, answered], State::Running, None, 1),
+        (
+            "ended with no answer",
+            vec![asked, &unanswered],
+            State::Running,
+            None,
+            0,
+        ),
+        (
+            "its end lands before its start",
+            vec![answered, asked],
+            State::Running,
+            None,
+            1,
+        ),
+        (
+            "its end never lands, and the turn ends",
+            vec![asked, stop],
+            State::YourTurn,
+            None,
+            0,
+        ),
+        (
+            "Daniel's next prompt",
+            vec![asked, &prompt],
+            State::Running,
+            None,
+            0,
+        ),
+        (
+            "an interrupt",
+            vec![asked, &interrupt],
+            State::YourTurn,
+            None,
+            0,
+        ),
+        ("the session's end", vec![asked, end], State::Ended, None, 0),
+        (
+            "answered while the other tool's question waits",
+            vec![&sleeping, asked, answered],
+            State::NeedsYou,
+            other,
+            1,
+        ),
+        (
+            "asked before its own turn's prompt lands",
+            vec![stop, &next_asked, &prompt],
+            State::NeedsYou,
+            asks,
+            0,
+        ),
+        (
+            "interrupted, its turn's prompt never landed",
+            vec![stop, &next_asked, &next_interrupt],
+            State::YourTurn,
+            None,
+            0,
+        ),
+    ] {
+        let studio = Studio::replayed([vec![start, lines[1]], then].concat());
+        let session = studio.session(session).unwrap();
+        let shown = serde_json::to_value(&session.asker).unwrap();
+        assert_eq!(
+            (session.state, shown["text"].as_str()),
+            (state, text),
+            "{name}"
+        );
+        if text.is_some() {
+            assert_eq!(shown["on"], "question", "{name}");
+        }
+        assert_eq!(session.decisions.len(), decided, "{name}");
+    }
+}

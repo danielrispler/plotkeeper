@@ -621,15 +621,18 @@ function folded(key: string, title: string, hover: string, body: HTMLElement[], 
 // "Now" (danielrispler/plotkeeper#116): what the latest turn's state puts above the feed. While running, what Daniel asked;
 // the intention's box shows while running, small as "why it asks" when the session needs him, and not at all once
 // the turn ended. A subagent's view and a turn-less session keep the box. In Context mode the session panel's live row holds the
-// intention and the step (#1023): the box keeps only a Wait tip or the note that only the steps are shown.
-function drawNow(session: Session | null, latest: Turn | null, context: boolean | null): Now | null {
+// intention and the step (#1023): the box keeps only a Wait tip or the note that only the steps are shown. `state` is the session's own,
+// which Decision mode's hold may outlast: a request already answered is no longer why it asks, and a turn over has no step (#1463).
+function drawNow(session: Session | null, latest: Turn | null, context: boolean | null, state: SessionState | null = null): Now | null {
   const now = session && latest && !context ? nowOf(session.state, latest, latest.id ? summaryOf(latest.id) : null) : null;
   element("intention-line").hidden = context === true;
-  element("step").hidden = context === true;
+  const over = now?.intention === "why" && state !== "needs_you" && state !== "running";
+  element("step").hidden = context === true || over;
   const prompted = now && latest && session?.state === "running" ? [text("p", askedLabel(latest), "label"), text("p", latest.prompt || "No prompt", "prompt")] : [];
   patch(element("now-asked"), prompted);
-  element("intention").hidden = context ? element("tip").hidden && element("unavailable").hidden : now !== null && now.intention === null;
+  element("intention").hidden = context || (over && !session?.transcript.intention) ? element("tip").hidden && element("unavailable").hidden : now !== null && now.intention === null;
   element("intention-label").hidden = now?.intention !== "why";
+  element("intention-label").textContent = state === "needs_you" ? "Why it asks" : "Latest from the agent";
   return now;
 }
 
@@ -939,7 +942,7 @@ export function drawFeed() {
   // Context mode is the session panel (#1023), in place of the feed and the Decisions fold; Decision mode keeps them.
   const context = own && hold.mode === "context";
   element("view").toggleAttribute("data-session-panel", context);
-  const now = drawNow(session, latest, context);
+  const now = drawNow(session, latest, context, selected.session.state);
   // Timeline mode lives in the panel: the panel gone (Decision mode, a subagent's view) leaves it.
   if (!context) leaveTimeline(false);
   patch(element("context-slot"), context ? [panelOf(selected.session)] : []);
