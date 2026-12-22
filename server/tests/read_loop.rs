@@ -161,6 +161,10 @@ fn version_changes_are_logged_without_sending_the_page_a_notice() {
     let transcript = dir.path().join("session.jsonl");
     std::fs::write(&transcript, r#"{"version":"2.0"}"#).unwrap();
     std::fs::write(dir.path().join("claude-versions.txt"), "1 1.0\n").unwrap();
+    #[allow(
+        clippy::single_element_loop,
+        reason = "on Windows the agy row is gone and one row is left"
+    )]
     for (stop, expected) in [
         (
             serde_json::json!({"session_id":"claude", "hook_event_name":"Stop",
