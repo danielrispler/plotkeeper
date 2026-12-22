@@ -2014,6 +2014,16 @@ fn cancel_never_touches_a_process_whose_start_time_differs() {
     let folder = bench.folder(&id);
     let recorded = launch(&folder);
     let pid = recorded["pid"].as_u64().unwrap();
+    // The recorded words are `ps`'s, so a run an earlier build started can still be cancelled. Codex's sandbox refuses `ps`
+    // (#1458): there only this comparison is left out.
+    if let Ok(ps) = std::process::Command::new("ps")
+        .args(["-o", "lstart=", "-p", &pid.to_string()])
+        .env("LC_ALL", "C")
+        .output()
+    {
+        let ps = String::from_utf8_lossy(&ps.stdout);
+        assert_eq!(recorded["start"], ps.trim());
+    }
     // The folder names this pid with another start time, as when the id was reused by a later process.
     let mut other = recorded.clone();
     other["start"] = "Thu Jan  1 00:00:00 1970".into();

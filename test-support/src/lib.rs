@@ -108,7 +108,7 @@ pub fn origin() -> Origin {
 /// Stops, when dropped, every `plotkeeper-run` launcher a test started under a runs folder, so a test that ends with a
 /// run still going leaves no launcher polling for its limit. A panicking test drops it while unwinding.
 ///
-/// A launcher is stopped only when `ps` still gives its pid the start time its `launch.json` recorded (the identity
+/// A launcher is stopped only when its pid still has the start time its `launch.json` recorded (the identity
 /// check plotkeeper's Cancel makes); any other pid, and a run folder without a readable `launch.json`, is left alone.
 /// Hold it in a variable that is named, never `_` or `..`, which drop it at once. Declare it after every `Runner` over
 /// the folder, and anything that holds one, so it drops once no runner is left to start a queued run as it stops a
@@ -173,8 +173,40 @@ fn confirmed_launcher(launch: &Path) -> Option<i32> {
     (launch["start"].as_str()? == start_of(pid)?).then_some(pid)
 }
 
+/// When process `pid` started, in the words of `ps -o lstart=`, as plotkeeper's `process_start` (`server/src/runner.rs`)
+/// writes it in `launch.json`; none when no such process runs. No program is run: Codex's sandbox refuses `ps`, and a guard
+/// that needed it left every launcher running there (#1458).
+#[cfg(target_os = "macos")]
+fn start_of(pid: i32) -> Option<String> {
+    let size = i32::try_from(std::mem::size_of::<libc::proc_bsdinfo>()).ok()?;
+    // SAFETY: an all-zero `proc_bsdinfo` and `tm` are valid values: integers, byte arrays and a null zone name.
+    let (mut info, mut tm): (libc::proc_bsdinfo, libc::tm) = unsafe { std::mem::zeroed() };
+    // SAFETY: `info` is a `proc_bsdinfo` of `size` bytes that the call writes into and that outlives it.
+    let read =
+        unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+    if read != size {
+        return None;
+    }
+    let at = libc::time_t::try_from(info.pbi_start_tvsec).ok()?;
+    // SAFETY: both point to values that outlive the call.
+    if unsafe { libc::localtime_r(&raw const at, &raw mut tm) }.is_null() {
+        return None;
+    }
+    let name = |names: &'static str, at: i32| names.split(' ').nth(usize::try_from(at).ok()?);
+    Some(format!(
+        "{} {} {:>2} {:02}:{:02}:{:02} {}",
+        name("Sun Mon Tue Wed Thu Fri Sat", tm.tm_wday)?,
+        name("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec", tm.tm_mon)?,
+        tm.tm_mday,
+        tm.tm_hour,
+        tm.tm_min,
+        tm.tm_sec,
+        tm.tm_year + 1900
+    ))
+}
+
 /// When process `pid` started, as `ps` gives it in the C locale; none when no such process runs.
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn start_of(pid: i32) -> Option<String> {
     let out = Command::new("ps")
         .args(["-o", "lstart=", "-p", &pid.to_string()])
@@ -185,7 +217,7 @@ fn start_of(pid: i32) -> Option<String> {
     (!start.is_empty()).then_some(start)
 }
 
-// Unix only: they start `sleep` in a process group and read `ps`, and the guard stops nothing on Windows.
+// Unix only: they start `sleep` in a process group, and the guard stops nothing on Windows.
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;

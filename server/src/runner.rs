@@ -1204,8 +1204,34 @@ fn spawn_detached(launcher: &mut Command, dir: &Path) -> io::Result<Child> {
     Ok(child)
 }
 
+/// When process `pid` started, to the second, in the words `ps -o lstart=` has for it, which the `launch.json` of an earlier
+/// build's run holds; none when there is no such process, or it is another user's. Read with no program run: Codex's sandbox
+/// refuses `ps` (#1458).
+#[cfg(target_os = "macos")]
+fn process_start(pid: u32) -> Option<String> {
+    let at = libc::time_t::try_from(bsd_info(pid)?.pbi_start_tvsec).ok()?;
+    // SAFETY: an all-zero `tm` is a valid value of it: integers and a null zone name.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    // SAFETY: both point to values that outlive the call.
+    if unsafe { libc::localtime_r(&raw const at, &raw mut tm) }.is_null() {
+        return None;
+    }
+    let name =
+        |names: &'static str, at: libc::c_int| names.split(' ').nth(usize::try_from(at).ok()?);
+    Some(format!(
+        "{} {} {:>2} {:02}:{:02}:{:02} {}",
+        name("Sun Mon Tue Wed Thu Fri Sat", tm.tm_wday)?,
+        name("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec", tm.tm_mon)?,
+        tm.tm_mday,
+        tm.tm_hour,
+        tm.tm_min,
+        tm.tm_sec,
+        tm.tm_year + 1900
+    ))
+}
+
 /// When process `pid` started, as `ps` prints it, to the second; none when there is no such process.
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn process_start(pid: u32) -> Option<String> {
     let out = Command::new("ps")
         .args(["-o", "lstart=", "-p", &pid.to_string()])
@@ -1266,6 +1292,16 @@ fn process_start(pid: u32) -> Option<String> {
 /// process.
 #[cfg(target_os = "macos")]
 fn started(pid: u32) -> Option<String> {
+    let info = bsd_info(pid)?;
+    Some(format!(
+        "{}.{:06}",
+        info.pbi_start_tvsec, info.pbi_start_tvusec
+    ))
+}
+
+/// What macOS tells of process `pid`; none when there is no such process, or it is another user's.
+#[cfg(target_os = "macos")]
+fn bsd_info(pid: u32) -> Option<libc::proc_bsdinfo> {
     let pid = libc::c_int::try_from(pid).ok()?;
     let size = libc::c_int::try_from(std::mem::size_of::<libc::proc_bsdinfo>()).ok()?;
     // SAFETY: an all-zero `proc_bsdinfo` is a valid value of it: plain integers and byte arrays.
@@ -1273,7 +1309,7 @@ fn started(pid: u32) -> Option<String> {
     // SAFETY: `info` is a `proc_bsdinfo` of `size` bytes that `proc_pidinfo` writes into and that outlives the call.
     let read =
         unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
-    (read == size).then(|| format!("{}.{:06}", info.pbi_start_tvsec, info.pbi_start_tvusec))
+    (read == size).then_some(info)
 }
 
 #[cfg(target_os = "linux")]
