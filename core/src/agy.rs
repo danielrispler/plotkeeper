@@ -264,7 +264,9 @@ impl Adapter {
                 });
                 // Its question and permission tools wait on Daniel until their own `PostToolUse` (#862).
                 let on = match name {
-                    "ask_question" => crate::WaitingOn::questions(&call["args"]["questions"]),
+                    "ask_question" => {
+                        crate::WaitingOn::questions(&call["args"]["questions"], "question")
+                    }
                     "ask_permission" => crate::WaitingOn::Permission,
                     _ => return,
                 };
