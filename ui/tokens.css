@@ -56,7 +56,8 @@
   --map-bg: #131416; --map-dot: #ffffff0a;
   --plate: #202226; --plate-core: #25272b; --plate-edge: #ffffff1a; --plate-black: #121315; --plate-black-edge: #ffffff0d;
   --map-selection: var(--muted);
-  --link: #ffffff26; --law-check: var(--fg); --law-trust: var(--muted);
+  /* A link at rest: about 2.3:1 on the chart, so it reads on a small map and a dense one stays quiet (#1452). */
+  --link: #ffffff42; --law-check: var(--fg); --law-trust: var(--muted);
   /* A focused plate's own links and the dimmed rest (spec #834), and a zone's closed plate: two plates stacked behind it, down and right. */
   --link-focus: #ffffffaa; --link-dim: #ffffff10; --link-focus-width: 2px;
   --zone-stack: 4px 4px 0 -1px #1a1b1e, 4px 4px 0 0 var(--plate-edge), 8px 8px 0 -1px #16171a, 8px 8px 0 0 #ffffff12;

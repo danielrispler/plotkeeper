@@ -1354,7 +1354,7 @@ fn also_page(part: &str, name: &str, also: Vec<Also>) -> Step {
         k: ALSO.into(),
         h: format!("Also changed in {name}"),
         b: if also.is_empty() {
-            format!("No other change stood out. \u{201c}{LANDED}\u{201d} lists what came in.")
+            format!("This story may leave changes out. \u{201c}{LANDED}\u{201d} lists them all.")
         } else {
             String::new()
         },
