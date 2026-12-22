@@ -426,32 +426,33 @@ test("a review cut by agy's exit code 3 is `review unavailable`, exits 0 and lea
   assert.deepEqual(s.left(), nothingLeft);
 });
 
-test("with the temp folder inside the home folder, the review is `review unavailable` and runs no agy: the home rule would refuse its reads", () => {
-  const s = scratch();
-  const ran = spawnSync(process.execPath, s.args(), { cwd: s.repo, env: { ...s.env, HOME: s.dir, USERPROFILE: s.dir, FAKE_AGY: "ok" }, encoding: "utf8" });
-  assert.match(ran.stdout.split("\n")[0], /^review unavailable: the temp folder \S+ is inside the home folder/);
-  assert.equal(ran.status, 0);
-  assert.ok(!existsSync(join(s.dir, "agy-runs.jsonl")), "agy ran a review");
-  assert.deepEqual(s.left(), nothingLeft);
-});
-
 // The floors are `FLOORS` in the script, shared with delegate.mjs's critic. --force bypasses the risk match only:
-// a review under its floor would spend the quota the floor keeps.
+// a review under its floor would spend the quota the floor keeps. With the temp folder inside the home folder, agy's
+// home rule would refuse the review's own reads (#1426). A row's env and line may depend on its scratch repository.
 for (const { name, env, argv, line } of [
   { name: "the 5-hour window under its floor", env: { FAKE_AGY_5H: "0.49" }, argv: [], line: "review unavailable: the Gemini quota is under its floor (5h 49% left, floor 50%)" },
   { name: "the weekly window under its floor", env: { FAKE_AGY_WEEKLY: "0.08" }, argv: [], line: "review unavailable: the Gemini quota is under its floor (weekly 8% left, floor 10%)" },
   { name: "--force with a window under its floor", env: { FAKE_AGY_WEEKLY: "0.08" }, argv: ["--force"], line: "review unavailable: the Gemini quota is under its floor (weekly 8% left, floor 10%)" },
   { name: "no quota reading", env: { FAKE_AGY_USAGE: "none" }, argv: [], line: "review unavailable: the Gemini quota could not be read" },
+  {
+    name: "the temp folder inside the home folder",
+    env: (s) => ({ HOME: s.dir, USERPROFILE: s.dir }),
+    argv: [],
+    line: (s) =>
+      `review unavailable: the temp folder ${realpathSync(join(s.dir, "tmp"))} is inside the home folder, where agy's read rule would refuse the reviewer's own reads; set TMPDIR to a folder outside it`,
+  },
 ]) {
   test(`with ${name}, the review is \`review unavailable\`, runs no review, exits 0 and is recorded`, () => {
     const s = scratch({ ignored: true });
-    const ran = spawnSync(process.execPath, s.args(argv), { cwd: s.repo, env: { ...s.env, ...env, FAKE_AGY: "ok" }, encoding: "utf8" });
-    assert.equal(ran.stdout.split("\n")[0], line);
+    const of = (value) => (typeof value === "function" ? value(s) : value);
+    const said = of(line);
+    const ran = spawnSync(process.execPath, s.args(argv), { cwd: s.repo, env: { ...s.env, ...of(env), FAKE_AGY: "ok" }, encoding: "utf8" });
+    assert.equal(ran.stdout.split("\n")[0], said);
     assert.equal(ran.status, 0);
     assert.ok(!existsSync(join(s.dir, "agy-runs.jsonl")), "agy ran a review");
     assert.deepEqual(s.left(), nothingLeft);
     const runs = readFileSync(join(s.repo, "local-evidence/outside-review/runs.jsonl"), "utf8").trim().split("\n");
-    assert.equal(JSON.parse(runs.at(-1)).verdict, line);
+    assert.equal(JSON.parse(runs.at(-1)).verdict, said);
   });
 }
 

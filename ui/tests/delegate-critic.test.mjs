@@ -88,23 +88,28 @@ const claudeCritic = (stdout) => {
 // The prompt a Claude critic gets: the critic's brief, then the draft.
 const BRIEFED = /^You are the critic of a draft spec[\s\S]*Check every claim[\s\S]*\n\nThe draft:\n\n# A draft\n\nThe store reads `src\/store\.rs:7`\.\n$/;
 
-test("with the 5-hour window below its floor, pick critic names Opus at high and prints its prompt, without running Gemini", () => {
-  const ran = pickCritic({ FAKE_AGY_5H: "0.49", FAKE_AGY_WEEKLY: "0.9", FAKE_AGY_RUN: "ok" });
-  assert.equal(ran.status, 0, ran.stderr);
-  const { head, prompt } = claudeCritic(ran.stdout);
-  assert.equal(head, "critic: claude opus effort high\nwhy: agy gemini-test-model has 49% of its 5h window and 90% of its weekly window left, under its floors of 50% and 10%");
-  assert.match(prompt, BRIEFED);
-  assert.equal(ranCritic(ran.calls), false);
-});
-
-test("with the weekly window below its floor, pick critic names Opus at high without running Gemini", () => {
-  const ran = pickCritic({ FAKE_AGY_5H: "0.9", FAKE_AGY_WEEKLY: "0.09", FAKE_AGY_RUN: "ok" });
-  assert.equal(ran.status, 0, ran.stderr);
-  const { head, prompt } = claudeCritic(ran.stdout);
-  assert.equal(head, "critic: claude opus effort high\nwhy: agy gemini-test-model has 90% of its 5h window and 9% of its weekly window left, under its floors of 50% and 10%");
-  assert.match(prompt, BRIEFED);
-  assert.equal(ranCritic(ran.calls), false);
-});
+// Gemini is not run when a window is under its floor, or when its temp folder is inside the home folder, where agy's
+// home rule would refuse the critic's own reads (#1426); Opus at high is named, with why.
+for (const { name, fake, why } of [
+  { name: "the 5-hour window below its floor", fake: { FAKE_AGY_5H: "0.49", FAKE_AGY_WEEKLY: "0.9" }, why: /has 49% of its 5h window and 90% of its weekly window left, under its floors of 50% and 10%$/ },
+  { name: "the weekly window below its floor", fake: { FAKE_AGY_5H: "0.9", FAKE_AGY_WEEKLY: "0.09" }, why: /has 90% of its 5h window and 9% of its weekly window left, under its floors of 50% and 10%$/ },
+  // The critic's temp folder is made in the system's, which this home then holds.
+  {
+    name: "the temp folder inside the home folder",
+    fake: { FAKE_AGY_5H: "0.9", FAKE_AGY_WEEKLY: "0.9", HOME: realpathSync(tmpdir()), USERPROFILE: realpathSync(tmpdir()) },
+    why: /failed: the temp folder \S+ is inside the home folder/,
+  },
+]) {
+  test(`with ${name}, pick critic names Opus at high and prints its prompt, without running Gemini`, () => {
+    const ran = pickCritic({ ...fake, FAKE_AGY_RUN: "ok" });
+    assert.equal(ran.status, 0, ran.stderr);
+    const { head, prompt } = claudeCritic(ran.stdout);
+    assert.match(head, /^critic: claude opus effort high\nwhy: agy gemini-test-model /);
+    assert.match(head, why);
+    assert.match(prompt, BRIEFED);
+    assert.equal(ranCritic(ran.calls), false);
+  });
+}
 
 test("with no quota reading, pick critic names Opus at high without running Gemini", () => {
   const ran = pickCritic({ FAKE_AGY_USAGE: "none", FAKE_AGY_RUN: "ok" });
@@ -114,17 +119,6 @@ test("with no quota reading, pick critic names Opus at high without running Gemi
   assert.match(prompt, BRIEFED);
   assert.equal(ran.calls.length, 1);
   assert.ok(ran.calls[0].argv.includes("/usage"));
-});
-
-test("with the temp folder inside the home folder, pick critic runs no Gemini critic and names Opus at high, saying why", () => {
-  // The critic's temp folder is made in the system's, which this home then holds.
-  const home = realpathSync(tmpdir());
-  const ran = pickCritic({ FAKE_AGY_5H: "0.9", FAKE_AGY_WEEKLY: "0.9", FAKE_AGY_RUN: "ok", HOME: home, USERPROFILE: home });
-  assert.equal(ran.status, 0, ran.stderr);
-  const { head, prompt } = claudeCritic(ran.stdout);
-  assert.match(head, /^critic: claude opus effort high\nwhy: agy gemini-test-model failed: the temp folder \S+ is inside the home folder/);
-  assert.match(prompt, BRIEFED);
-  assert.equal(ranCritic(ran.calls), false);
 });
 
 for (const [run, said] of [
