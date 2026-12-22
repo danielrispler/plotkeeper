@@ -276,22 +276,18 @@ fn on(model: Option<&str>, records: Vec<Record>) -> Vec<Record> {
 fn the_estimate_assumes_the_model_the_runs_will_use() {
     let opus = Some("claude-opus-5-5");
     // First map figures retain the plan metadata on the wire.
-    for (plan, high, api) in [
-        (PlanKind::Max, Some(2.50 / 0.41), false),
-        (PlanKind::Pro, Some(2.50 / 0.082), false),
-        (PlanKind::Ultra, None, false),
-        (PlanKind::Api, None, true),
-        (PlanKind::Unknown, None, false),
+    for (plan, share, api) in [
+        (PlanKind::Max, true, false),
+        (PlanKind::Pro, true, false),
+        (PlanKind::Ultra, true, false),
+        (PlanKind::Api, false, true),
+        (PlanKind::Unknown, false, false),
     ] {
         let figure =
             studio_server::run_cost::Figure::from(estimate(&[], Kind::FirstMap, 10, plan, opus));
         let wire = serde_json::to_value(figure).unwrap();
         assert_eq!(wire["api"], api);
-        if let Some(percent) = high {
-            assert!((wire["five_hour_high"].as_f64().unwrap() - percent).abs() < 1e-9);
-        } else {
-            assert!(wire["five_hour_high"].is_null());
-        }
+        assert_eq!(wire["measured"].is_string(), share);
         if api {
             assert_eq!(wire["text"], "$0.40–$2.50");
         }

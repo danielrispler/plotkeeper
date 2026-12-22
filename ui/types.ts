@@ -635,7 +635,7 @@ export type PendingEdits = { count: number; notes: string[]; pr: number | null; 
  * A run cost figure (`run_cost.rs`, spec #1056): its words, such as "about 1% of the 5-hour window, under 1% of the week" or "$0.41 API
  * price", and for a share the day the trial measured the factor it rests on, for its hover; null for dollars.
  */
-export type Figure = { text: string; measured: string | null; api?: boolean; five_hour_high?: number | null };
+export type Figure = { text: string; measured: string | null; api?: boolean };
 /** `settings.json`'s `plan` (spec #1056, "The plan"): the plan's kind, and whether Daniel confirmed or picked it rather than detection. */
 export type Plan = { kind: "pro" | "max" | "ultra" | "api" | "unknown"; confirmed: boolean };
 /**
@@ -1037,11 +1037,11 @@ export type MapRewrite = { part: string; new: boolean; text: MapPartText; before
 /**
  * What Update map would cover before it spends anything (`UpdateScope` in `server/src/map_draft.rs`, #1105): the new and drifted parts in the
  * map's order, each with its file count for the time estimate (`map-progress.ts`); what the run is estimated to cost (null with no part, or no
- * recorded Update map run);
+ * recorded Update map run), and the plan that words its usage without one;
  * why its run is unavailable, or null; the copy-prompt for the person's own agent, scoped to the same parts; and `leftover`, a First map draft from
  * before the map still kept, which Update map waits on until it is discarded (`map_draft_discard`).
  */
-export type MapUpdateScope = { parts: { id: string; new: boolean; not_verified?: boolean; files: number }[]; estimate: Figure | null; run_unavailable: string | null; prompt: string; leftover: boolean };
+export type MapUpdateScope = { parts: { id: string; new: boolean; not_verified?: boolean; files: number }[]; estimate: Figure | null; plan: Plan["kind"]; run_unavailable: string | null; prompt: string; leftover: boolean };
 /**
  * What Accept's Write did (`Accepted` in `server/src/map_draft.rs`, #764): wrote the map to `path`, uncommitted, or wrote nothing since a file
  * there does not read, for `problem`; Accept again with `replace: seen` replaces that file as it was asked about.

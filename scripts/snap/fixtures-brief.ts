@@ -762,7 +762,7 @@ export const mapBriefGuard = (confirm: boolean, estimate = false): Fixture => ({
       if (row.querySelectorAll(".guard-law button").length !== 2) log("snap:fail Back this law belongs on the two laws on trust");
       if (!row.textContent.includes("Proving the patch")) log("snap:fail the new law's run does not say where it stands");
       const costs = [...row.querySelectorAll(".run-cost")].map((node) => node.textContent);
-      if (JSON.stringify(costs) !== JSON.stringify(${estimate} ? ["Costs about 1–3% of the 5-hour window", "Costs about 1–3% of the 5-hour window"] : [])) log("snap:fail the estimates beside Back this law: " + JSON.stringify(costs));
+      if (JSON.stringify(costs) !== JSON.stringify(${estimate} ? ["Uses your Claude subscription", "Uses your Claude subscription"] : [])) log("snap:fail the estimates beside Back this law: " + JSON.stringify(costs));
       const add = [...row.querySelectorAll("button")].find((b) => b.textContent === "Add a new law");
       if (!add) return log("snap:fail no Add a new law");
       if (${confirm}) {

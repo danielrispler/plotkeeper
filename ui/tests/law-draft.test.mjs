@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { connect, fakeDocument, Live, tauri } from "./dom.mjs";
+import { usagePlans } from "./usage-plans.mjs";
 
 const slots = new Map();
 const get = (id) => {
@@ -29,7 +30,7 @@ let state = {
   runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {},
 };
 const draft = { fills: /** @type {import("../../dist/types.js").LawFill[]} */ ([]), laws: /** @type {import("../../dist/types.js").DraftedLaw[]} */ ([]),
-  muted: /** @type {string | null} */ (null), dropped: 0, gone: 0, all_failed: false, estimate: { text: "about 1% of the 5-hour window", measured: null } };
+  muted: /** @type {string | null} */ (null), dropped: 0, gone: 0, all_failed: false, estimate: usagePlans[0].figure };
 const heard = new Map();
 const calls = [];
 /** @type {((error: Error) => void) | undefined} */
@@ -77,12 +78,13 @@ async function showCore(laws = /** @type {import("../../dist/types.js").DraftedL
   await landed();
 }
 
-test("Draft laws shows the estimate and each fill state for the open part", async () => {
+test("Draft laws shows its usage by plan and each fill state for the open part", async () => {
   await showCore();
   const part = { id: "fill", part: "core" };
   const url = "https://github.com/example/project/pull/42";
+  /** @type {any[]} */
   const rows = [
-    { muted: null, fills: [], disabled: null, words: "Costs about 1% of the 5-hour window", href: null },
+    ...usagePlans.map(({ figure, line }) => ({ muted: null, fills: [], estimate: figure, disabled: null, words: `Draft laws${line}`, href: null })),
     { muted: null, muted_parts: { core: "Open the pending edits’ PR first." }, fills: [], disabled: "true", words: "Open the pending edits’ PR first.", href: null },
     { muted: "Waiting for the map PR", fills: [], disabled: "true", words: "Waiting for the map PR", href: null },
     { muted: null, fills: [{ ...part, state: "running" }], disabled: "true", words: "Drafting laws…", href: null },
@@ -91,8 +93,8 @@ test("Draft laws shows the estimate and each fill state for the open part", asyn
     { muted: null, fills: [{ ...part, state: "opened", number: 42, url }], disabled: null, words: "Draft PR #42", href: url },
   ];
   const actual = [];
-  for (const { muted, muted_parts = {}, fills, words, href } of rows) {
-    Object.assign(draft, { muted, muted_parts, fills });
+  for (const { muted, muted_parts = {}, fills, estimate = usagePlans[0].figure, words, href } of rows) {
+    Object.assign(draft, { muted, muted_parts, fills, estimate });
     await landed();
     if (fills[0]?.state === "running") assert.equal(hintOf(button("Draft laws"))?.textContent, "Already drafting laws for this part");
     actual.push([button("Draft laws")?.getAttribute("aria-disabled"), sheet.textContent.includes(words),

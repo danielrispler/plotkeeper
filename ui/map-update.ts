@@ -1,6 +1,6 @@
 // Update map in the page (spec danielrispler/plotkeeper#1092, "The free check and the chip", stories 49-53; ticket #1106). The head's chip says
 // "M parts drifted · Update map" or offers Finish writing when parts still have the scan purpose. Its press asks the server what the run would cover (`map_update_scope`, which starts and spends nothing) and
-// opens an estimate under the head: the parts, a time from the progress model (`map-progress.ts`) and "Uses your Claude Code plan". Only its
+// opens an estimate under the head: the parts, a time from the progress model (`map-progress.ts`) and what it uses (`run-cost.ts`). Only its
 // Start press runs (`map_update_start`). The run is kept by the server as a Map draft that is an update's: the panel then shows its one bar
 // and, once a part's text is written and checked, a card with the text before and after and Keep or Undo (`map_update_keep`,
 // `map_update_undo`). Without `claude` the press opens the copy-prompt for the person's own agent instead. The panel is patched, so its
@@ -11,7 +11,7 @@ import { copyButton } from "./copy-button.js";
 import { barOf, forgetBar, meterOf, paintMeter } from "./map-draft.js";
 import { counted, flagLine, parseMap } from "./map-model.js";
 import { progressRun, stepsRun } from "./map-progress.js";
-import { estimateLine } from "./run-cost.js";
+import { updateUsage, withHover } from "./run-cost.js";
 import type { MapDraft, MapPartText, MapRewrite, MapState, MapUpdateScope } from "./types.js";
 
 // One project's Update map: whether its panel is open as the estimate, the scope read for it, the run the server holds (an update's Map draft),
@@ -231,12 +231,11 @@ function estimateNodes(state: MapState, now: Update): HTMLElement[] {
   const list = text("ul", "", "map-update-parts");
   list.dataset.key = "update parts";
   list.append(...scope.parts.map((part) => text("li", `${name(part.id)} · ${part.new ? "new" : part.not_verified ? "Not verified" : "drifted"} · ${counted(part.files, "file", "files")}`)));
-  const line = text("p", `${counted(scope.parts.length, "part", "parts")} · ${updateTime(scope)} · Uses your Claude Code plan`, "map-scan-sub map-update-line");
+  const { words, hover, warning } = updateUsage(scope);
+  const line = text("p", `${counted(scope.parts.length, "part", "parts")} · ${updateTime(scope)} · ${words}`, "map-scan-sub map-update-line");
   line.dataset.key = "update line";
-  shown.push(list, line);
-  const cost = estimateLine(scope.estimate, "map-update-cost") ?? text("p", "No cost estimate yet: no Update map run recorded", "run-cost map-update-cost");
-  cost.dataset.key = "update cost";
-  shown.push(cost);
+  if (warning) line.append(text("span", " " + warning, "map-scan-share"));
+  shown.push(list, withHover(line, hover));
   if (scope.run_unavailable !== null) {
     const why = text("p", `${scope.run_unavailable} Give this to your own agent, in the project:`, "map-scan-sub");
     why.dataset.key = "update unavailable";
@@ -252,7 +251,7 @@ function estimateNodes(state: MapState, now: Update): HTMLElement[] {
     if (!isUnavailable(go)) onShown(start)();
   });
   go.dataset.key = "update start";
-  availability(go, "Run the writers and the still-true check now; this spends your Claude Code plan. Nothing is written to the map until you keep it", now.busy ? "The press on its way is not done" : leftover);
+  availability(go, "Run the writers and the still-true check now. Nothing is written to the map until you keep it", now.busy ? "The press on its way is not done" : leftover);
   shown.push(...(leftover ? leftoverNodes(now, go) : [actionsOf(go, closeAction("Not now"))]));
   if (now.note) shown.push(failedNote(now.note));
   return shown;

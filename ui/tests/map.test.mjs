@@ -8,6 +8,7 @@ import { cameraRig, firstCamera, fitCamera, revealPan, zoomAt, zoomBand } from "
 import { sessionBadges } from "../../dist/map-live.js";
 import { liveWeekParts } from "../../dist/map-week.js";
 import { El, fakeDocument, tauri } from "./dom.mjs";
+import { usagePlans } from "./usage-plans.mjs";
 // The sheet reads its part's ruled-out notes (spec #1134): the server says none.
 tauri([], () => []);
 
@@ -1027,7 +1028,7 @@ test("Build my map shows usage by plan and warns above 15 non-copy parts, or the
   const warning = "Large build: may use a large share of your plan's limit";
   /** @type {[any, number, boolean, string][]} */
   const cases = [
-    [{ ...figure(high), five_hour_high: 26 }, 15, false, "Uses your Claude subscription · about 1 min 15 s"],
+    [figure(high), 15, false, "Uses your Claude subscription · about 1 min 15 s"],
     [figure("about 2% of the week"), 16, false, subscription + " " + warning],
     [figure(high), 16, true, subscription],
     [{ text: "$0.50 API price", measured: null }, 16, false, login + " " + warning],
@@ -1049,7 +1050,7 @@ test("Build my map shows usage by plan and warns above 15 non-copy parts, or the
   }
 });
 
-test("a failed Map draft group shows its Retry's estimate, and the ready draft's status line what its runs took (#1056)", async () => {
+test("a failed Map draft group shows its Retry's usage by plan, and the ready draft's status line what its runs took (#1056, #1272)", async () => {
   const { failedOf, headOf } = await import("../../dist/map-draft.js");
   const figure = (words) => ({ text: words, measured: "2026-12-01" });
   const costWords = (nodes) => nodes.flatMap((node) => [node, ...node.find("p"), ...node.find("span")]).filter((each) => /\brun-cost\b/.test(each.className)).map((each) => each.text);
@@ -1058,8 +1059,29 @@ test("a failed Map draft group shows its Retry's estimate, and the ready draft's
   const group = (state, estimate) => ({ parts: ["a"], zones: [], state, why: "timed out", redraft: false, undone: false, estimate });
   const draft = (groups, ready, cost) => ({ map: "", groups, verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready, path: "/w/app/system-map.json", pr_muted: null, cost });
   const acts = /** @type {any} */ ({ retry() {} });
-  const failed = draft([group("writer-failed", figure("under 1% of the 5-hour window")), group("reviewer-failed", null), group("done", figure("about 9%"))], false, null);
-  assert.deepEqual(costWords(failedOf(failed, doc, acts)), ["Costs under 1% of the 5-hour window"], "only a failed group with an estimate");
+  const { hintOf } = await import("../../dist/dom.js");
+  for (const { plan, figure: estimate, line, hover } of usagePlans) {
+    const nodes = failedOf(draft([group("writer-failed", estimate), group("reviewer-failed", null), group("done", figure("about 9%"))], false, null), doc, acts);
+    assert.deepEqual(costWords(nodes), [line], "only a failed group with an estimate");
+    const usage = /** @type {any} */ (nodes[0]).querySelector(".run-cost");
+    assert.equal(hintOf(usage)?.textContent ?? null, hover, plan);
+    assert.equal(usage.getAttribute("tabindex"), hover && "0", `${plan}: its hover opens on focus`);
+  }
+  // The plan is found between two draws: the line drawn without a hover gets one that opens.
+  const { patch } = await import("../../dist/dom.js");
+  const { draftBlock } = await import("../../dist/map-scan.js");
+  /** @type {[string, (estimate: any) => HTMLElement[]][]} */
+  const lines = [
+    ["Retry", (estimate) => failedOf(draft([group("writer-failed", estimate)], false, null), doc, acts)],
+    ["Build my map", (estimate) => [draftBlock({ estimate, ignore_candidates: [] }, [], null, /** @type {any} */ ({ draft() {}, refused: null }))]],
+  ];
+  for (const [name, nodesOf] of lines) {
+    const box = /** @type {any} */ (document.createElement("div"));
+    patch(box, nodesOf(usagePlans[2].figure));
+    patch(box, nodesOf(usagePlans[0].figure));
+    const { listeners } = box.querySelector(".run-cost");
+    assert.ok(listeners.focus && listeners.pointerenter, `${name}: the redrawn line opens its hover`);
+  }
   const took = figure("about 3% of the 5-hour window");
   assert.deepEqual(costWords(headOf(draft([], true, took), doc, "draft /w/app", 0)), ["Took about 3% of the 5-hour window"]);
   assert.deepEqual(costWords(headOf(draft([], false, took), doc, "draft /w/app", 0)), [], "not until the draft is ready");

@@ -451,6 +451,8 @@ pub struct UpdateScope {
     pub parts: Vec<ScopedPart>,
     /// What the run is estimated to cost for those parts (`run_cost.rs`); none with no part, or no recorded Update map press.
     pub estimate: Option<crate::run_cost::Figure>,
+    /// The plan the page words the run's usage by, which `estimate` cannot say while it is none.
+    pub plan: crate::run_cost::PlanKind,
     /// Why the background run cannot start, or none when it can.
     pub run_unavailable: Option<&'static str>,
     /// The copy-prompt for the person's own agent, scoped to the same parts.
@@ -1255,13 +1257,13 @@ impl MapDrafts {
         let scope = scope_of(Path::new(&main), &main)?;
         let n = u32::try_from(scope.parts.len()).unwrap_or(u32::MAX);
         let runner = self.runner()?;
-        let estimate = (n > 0)
-            .then(|| runner.costs().update_estimate(n, false))
-            .flatten();
+        let costs = runner.costs();
+        let estimate = (n > 0).then(|| costs.update_estimate(n, false)).flatten();
         Ok(UpdateScope {
             prompt: update_prompt(&scope),
             parts: scope.parts,
             estimate,
+            plan: costs.plan,
             run_unavailable: crate::map_scan::run_unavailable(
                 &runner,
                 find_claude,
