@@ -680,10 +680,6 @@ impl Take<'_> {
                 }
             }
             Happened::QuestionReplied { call, replies } if event.agent_id.is_none() => {
-                // An answer its own call returned (#1463) closes that call's block alone, as its end does.
-                if !event.tool_ends() {
-                    self.session.blocks.retain(|b| b.cause != Cause::Question);
-                }
                 self.question_replied(call, replies);
             }
             Happened::Interrupted if event.agent_id.is_none() => {
@@ -767,9 +763,13 @@ impl Take<'_> {
         session.blocks.last_mut().expect("just pushed").denied = Some(id.to_owned());
     }
 
-    /// Daniel's answer to a question asked with no call to wait on, Codex's (#1435), in the terminal: its decision is
+    /// Daniel's answer to Codex's question (#1435, #1463), in the terminal: its decision is
     /// recorded as a question's, so its turn's summary and the history read it as one.
     fn question_replied(&mut self, call: &str, replies: &[crate::Answered]) {
+        // An answer its own call returned (#1463) closes that call's block alone, as its end does.
+        if !self.event.tool_ends() {
+            self.session.blocks.retain(|b| b.cause != Cause::Question);
+        }
         if replies.is_empty() {
             return;
         }
