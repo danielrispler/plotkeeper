@@ -62,8 +62,8 @@ export function restorePlacements(rows: PlacedRow[], saved: Record<string, strin
 }
 
 /**
- * The skeleton edits that place `rows` as chosen (#1092, "Placement"): a copy left off is ignored; a folder left off is ignored whole, unless
- * it is the root or holds parts, whose files are left off by their own paths; a new part, or a part chosen, takes the files (`home`).
+ * A kept copy is already in the skeleton. Off ignores the whole copy, even when it holds parts. Other rows left off
+ * use their own file paths if they hold parts or are the root. A new part or a chosen part takes the files via `home`.
  */
 export function placedEdits(rows: PlacedRow[]): ScanEdit[] {
   return rows.flatMap((row): ScanEdit[] => {

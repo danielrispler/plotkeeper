@@ -881,6 +881,7 @@ fn screen_of(root: &Path, mut map: Value, found: system_map::Scan, files: Vec<St
         &map,
         &[loose_files.as_slice(), &loose_tests].concat(),
         &ignore_candidates,
+        &files,
     );
     let sizes = report
         .parts
@@ -1736,7 +1737,7 @@ mod tests {
             ),
         ];
         // The placements, by the rule: docs/ and plugins/ hold no code, src/ holds parts beside its loose code, tests/ is code no part
-        // holds, and the copy the scan asks about goes off.
+        // holds, and the suspected copy stays on the map.
         let placed: Vec<(&str, system_map::Place, &str)> = scan
             .placements
             .iter()
@@ -1759,8 +1760,8 @@ mod tests {
                 ),
                 (
                     "src/snapshot-copy/",
-                    system_map::Place::Off,
-                    "Looks like a copy"
+                    system_map::Place::Keep,
+                    "May be a copy: leave it out if it is"
                 ),
             ]
         );

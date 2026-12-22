@@ -957,10 +957,10 @@ export type MapScan = {
 
 /**
  * Where the scan's placement rule (`system_map::placements`) puts a folder of loose files and tests: `folder` is the top-level folder, `""`
- * for the root's own files, or a copy's folder (`copy`), whose loose files it takes; off the map or a new part, with a one-line reason.
+ * for the root's own files, or a copy's folder (`copy`), whose loose files it takes; off the map, a new part, or a kept copy, with a one-line reason.
  * `holds_parts` says a part's path is inside the folder, so leaving it off is `off-files`, not `ignore-folder`; a copy is left off by `ignore`.
  */
-export type Placement = { folder: string; files: string[]; place: "off" | "new"; reason: string; holds_parts: boolean; copy: boolean };
+export type Placement = { folder: string; files: string[]; place: "off" | "new" | "keep"; reason: string; holds_parts: boolean; copy: boolean };
 
 /**
  * One change of the skeleton on the scan screen (`Edit` in `server/src/map_scan.rs`, #761); `part: null` gives the files a new part. Split

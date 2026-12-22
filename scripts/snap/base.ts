@@ -86,7 +86,7 @@ export const base = {
     placements: [
       { folder: "src/", files: ["src/index.ts", "src/main.ts"], place: "new", reason: "Code beside src's parts, so its own part", holds_parts: true, copy: false },
       { folder: "tests/", files: ["tests/app.test.ts"], place: "new", reason: "Code no part holds, so its own part", holds_parts: false, copy: false },
-      { folder: "reference-copy/", files: [], place: "off", reason: "Looks like a copy", holds_parts: false, copy: true },
+      { folder: "reference-copy/", files: [], place: "keep", reason: "May be a copy: leave it out if it is", holds_parts: true, copy: true },
     ],
     splits: { lib: ["src/lib/core/", "src/lib/net/"] },
     dissolved: [],
