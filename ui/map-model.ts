@@ -1145,9 +1145,10 @@ export function draftWords(draft: MapDraft, id: string, landed: boolean): string
 export function stripWords(draft: MapDraft, parts: { purpose: string }[]): [string, string] {
   // A first writer is a part group's own: not a redraft's, nor the zone group's.
   const writing = draft.groups.some((group) => !group.undone && !group.redraft && !group.zones.length && group.state === "writing");
-  if (!writing) return ["Explore now · checking in the background", "Checking"];
   const count = parts.filter(described).length;
-  return count ? [`Explore now · ${count} of ${parts.length} described`, `${count}/${parts.length}`] : ["Reading your code", "Reading"];
+  // Nothing described, nothing to explore, whether or not a writer still runs.
+  if (!count) return ["Reading your code", "Reading"];
+  return writing ? [`Explore now · ${count} of ${parts.length} described`, `${count}/${parts.length}`] : ["Explore now · checking in the background", "Checking"];
 }
 
 /**

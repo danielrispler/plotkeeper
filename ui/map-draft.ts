@@ -63,12 +63,16 @@ function shownDraft(draft: MapDraft, { runs }: MapState): ShownDraft {
 }
 
 function stageWords(draft: ShownDraft, item: Texts): string {
-  return draft.held?.has(item.id) ? "Paused" : draftWords(draft, item.id, described(item));
+  const words = draftWords(draft, item.id, described(item));
+  // The person's own words wait for no check, so a held one says nothing of the pause.
+  return draft.held?.has(item.id) && words !== "Reviewed by you" ? "Paused" : words;
 }
 
-// A plate's or a frame head's word. A checked one shows none: its state stays in the button's name and hint.
-function stateOf(words: string): HTMLElement {
-  return text("span", words, `plate-state${words === "Checked" ? " visually-hidden" : unsettled.includes(words) ? " unsettled" : ""}`);
+// A plate's or a frame head's word. A checked one shows none: its state stays in the button's name and hint. A pause on a described one
+// hides an unchecked text's mark, so it takes that mark's size.
+function stateOf(words: string, item: Texts): HTMLElement {
+  const marks = unsettled.includes(words) || (words === "Paused" && described(item));
+  return text("span", words, `plate-state${words === "Checked" ? " visually-hidden" : marks ? " unsettled" : ""}`);
 }
 
 // The id of a part's or a zone's field, which its plate's or frame's press focuses.
@@ -86,7 +90,7 @@ function plateOf(part: Part, draft: MapDraft): HTMLElement {
   open.dataset.key = `draft plate open ${part.id}`;
   const caption = stage === "writing" ? (part.paths.join(", ") || part.caption) : part.caption;
   const state = stageWords(draft, part);
-  open.append(text("span", part.name, "plate-name"), text("span", caption, "plate-caption"), stateOf(state));
+  open.append(text("span", part.name, "plate-name"), text("span", caption, "plate-caption"), stateOf(state, part));
   hint(open, `${part.name}: ${state}\nRead it in the panel`);
   plate.append(open);
   return plate;
@@ -109,7 +113,7 @@ function frameHead(zone: Zone, draft: MapDraft): HTMLElement {
   const open = pressable(text("button", "", "btn plate-open"), null, () => toCard(zone.id));
   open.dataset.key = `draft frame open ${zone.id}`;
   const state = stageWords(draft, zone);
-  open.append(text("span", zone.name, "plate-name"), stateOf(state));
+  open.append(text("span", zone.name, "plate-name"), stateOf(state, zone));
   hint(open, `${zone.name}: ${state}\nRead it in the panel`);
   head.append(open);
   return head;
@@ -601,19 +605,26 @@ function paintStrip(bar: Bar) {
   if (time.textContent !== bar.said) time.textContent = bar.said;
 }
 
+// What the strip's polite status says: the progress, and once a build, at the first text, that the map can be explored; a redraw of the
+// same progress keeps the sentence, and a pause spends it.
+function statusWords(project: string, draft: ShownDraft, doc: Doc): string {
+  if (draft.pause) {
+    if (invited.has(project)) invited.set(project, null);
+    return draft.pause;
+  }
+  const progress = draftProgress(draft, doc.parts.map(part => part.id));
+  if (!doc.parts.some(described)) return progress;
+  const at = invited.get(project);
+  // Once the progress has moved on, a retry that brings the same words back does not say it again.
+  invited.set(project, at === undefined || at === progress ? progress : null);
+  return invited.get(project) === null ? progress : "You can explore the map while the rest is written and checked";
+}
+
 function drawStrip({ project, runs }: MapState, draft: ShownDraft, doc: Doc, acts: DraftActs, bar: Bar) {
   const strip = element("map-build");
   strip.hidden = false;
-  const ids = doc.parts.map(part => part.id);
   const [full, short] = stripWords(draft, doc.parts);
-  let progress = draft.pause ?? draftProgress(draft, ids);
-  // Once a build, at the first text, the polite status says the map can be explored; a redraw of the same progress keeps the sentence.
-  if (!draft.pause && doc.parts.some(described)) {
-    const at = invited.get(project);
-    // Once the progress has moved on, a retry that brings the same words back does not say it again.
-    invited.set(project, at === undefined || at === progress ? progress : null);
-    if (invited.get(project) !== null) progress = "You can explore the map while the rest is written and checked";
-  }
+  const progress = statusWords(project, draft, doc);
   const resume = element("build-resume");
   resume.hidden = !draft.pause;
   if (draft.pause) resume.textContent = resumeWords(runs);

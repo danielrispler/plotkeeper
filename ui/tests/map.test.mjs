@@ -614,6 +614,8 @@ test("what a Map draft's plates and rows say of each part, and the build strip's
     // A redraft Stop set aside, its save failed: the part stands on its first text's verdict, or on none.
     [[first("done"), group(["a"], "done", true, [], true)], { ...checked, a: flagged }, [], ["a", "b", "c"], "flagged", ["Flagged: overreach", "Checked", "Checked"], ["Explore now · checking in the background", "Checking"]],
     [[first("done"), group(["a"], "done", true, [], true)], { b: checked.b, c: checked.c }, [], ["a", "b", "c"], "unchecked", ["Not checked", "Checked", "Checked"], ["Explore now · checking in the background", "Checking"]],
+    // Every writer failed: nothing is described, so nothing can be explored yet.
+    [[first("writer-failed")], {}, [], [], "writer-failed", ["Writing failed", "Writing failed", "Writing failed"], ["Reading your code", "Reading"]],
   ];
   for (const [groups, verdicts, settled, landed, stage, said, strip] of words) {
     const draft = { map: "", groups, verdicts, rewritten: {}, settled, not_written: [], loose: [], ready: false, path: "/w/app/system-map.json", pr_muted: null };

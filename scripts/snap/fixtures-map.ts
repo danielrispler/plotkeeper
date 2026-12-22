@@ -2280,12 +2280,18 @@ export const mapBuildPaused = (): Fixture =>
         !strip.innerText.includes("Claude hit its usage or rate limit") || strip.scrollWidth > strip.clientWidth)
       return log("snap:fail held build strip " + strip.innerText);
     if (document.querySelector("#map-body").innerText.includes("Being written")) log("snap:fail paused writer looks active");
+    // #1474: a held part keeps an unchecked text's mark at the caption's size, and the person's own settles it.
+    const word = (id) => document.querySelector('#map-body .plate[data-id="' + id + '"] .plate-state');
+    const said = ["app", "cli", "lib"].map((id) => word(id)?.textContent + (word(id)?.classList.contains("unsettled") ? " (unsettled)" : ""));
+    if (JSON.stringify(said) !== JSON.stringify(["Reviewed by you", "Paused (unsettled)", "Paused"])) log("snap:fail held plates say " + JSON.stringify(said));
+    const size = (node) => getComputedStyle(node).fontSize;
+    if (size(word("cli")) !== size(word("cli").parentElement.querySelector(".plate-caption"))) log("snap:fail a held unchecked word is not the caption's size");
     log("base ok");`, {
     map_state: mapState({ status: "none", source: null, from: null, runs: {
       paused: "Claude hit its usage or rate limit", queued: 3,
       runs: [{ id: "writer", kind: "first-map", state: "queued", held: true, at: 1, outcome: null, line: null, denials: [], prompt: null }],
     } }),
-    map_draft: draftOf([], { groups: [{ ...group(["app", "cli", "lib"], "writing"), run: "writer" }] }),
+    map_draft: draftOf(["app", "cli"], { groups: [{ ...group(["app", "cli"], "checking"), run: "writer" }, { ...group(["lib"], "writing"), run: "writer" }], settled: ["app"] }),
   });
 
 /**

@@ -165,6 +165,22 @@ async function buildPage() {
   return { drawDraft, body, state, draft, acts, files, fill, ticks, byId, calls };
 }
 
+// The invitation is said once: a pause that leaves the progress as it was does not bring it back.
+function checkInvitation({ drawDraft, body, state, draft, acts, files, byId }) {
+  const building = draft(["checking", "writing"], false);
+  Object.assign(building.groups[1], { run: "mine" });
+  const landed = { ...building, map: building.map.replaceAll('"purpose":""', '"purpose":"Does it."') };
+  const said = (runs) => {
+    drawDraft(body, { ...state, runs }, landed, acts, files);
+    return byId("build-status").textContent;
+  };
+  const invitation = "You can explore the map while the rest is written and checked";
+  const paused = "Claude hit its usage or rate limit";
+  assert.equal(said(undefined), invitation);
+  assert.equal(said({ paused, queued: 1, runs: [{ id: "mine", state: "queued", held: true }] }), paused);
+  assert.notEqual(said(undefined), invitation);
+}
+
 function checkPause({ drawDraft, body, state, draft, acts, files, ticks, byId, calls }) {
   // The same build stays on screen as the pause starts, changes, and ends.
   const building = draft(["done", "writing"], false);
@@ -200,7 +216,10 @@ test("a draft redraw keeps one tick, shows Resume while its own run is held and 
     assert.ok(drawDraft(body, state, draft(states, false), acts, files));
     assert.equal(ticks().length, 1, `after a draw at ${states}`);
   }
+  // These parts have no links, so no row says what one talks to.
+  assert.doesNotMatch(body.textContent, /Talks to/);
   checkPause(page);
+  checkInvitation(page);
   const before = fill();
   ticks()[0].run();
   assert.equal(ticks().length, 1, "a tick while the draft runs keeps the tick");
