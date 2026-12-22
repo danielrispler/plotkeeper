@@ -46,7 +46,7 @@ All record sessions and turns live; the rest varies:
 | Agent | Files per turn | Needs you | Context size |
 | --- | :---: | :---: | :---: |
 | **Claude Code** | ✓ | ✓ | ✓ |
-| **Codex** | ✓ | ✓ | ✓ |
+| **Codex** | ✓ | ✓ Question text. Answer in terminal. | ✓ |
 | **Cursor** (IDE and CLI) | ✓ | | |
 | **Antigravity CLI** (agy) | ✓ | | ✓ |
 | **OpenCode** (2.x) | ✓ | ✓ | ✓ |
@@ -66,12 +66,12 @@ The map proves its links from imports in Rust, TypeScript and JavaScript, Go, Py
 
 ## Quick start
 
-Run `npx plotkeeper` with Node.js. First start lists detected agents and asks `Wire these? [Y/n]`. Yes wires them and opens the page (Codex: run `/hooks` once); No starts without recording. Answers are kept per agent; `Ctrl+C` stops plotkeeper.
+Run `npx plotkeeper` with Node.js. Confirm detected agents at `Wire these? [Y/n]` (Codex: `/hooks`). Decline to skip recording. Answers persist per agent. `Ctrl+C` stops plotkeeper.
 
 No map yet? [Click **Build my map**](#build-your-first-map).
 
 - **Daily use:** `npm i -g plotkeeper && plotkeeper`.
-- **CLI:** `plotkeeper install [--yes]`, `plotkeeper uninstall` (keeps history; [details](docs/studio/plugin.md)), `plotkeeper map check` (for CI), `plotkeeper ruled-out <session> [--redo]`, `plotkeeper --version`.
+- **CLI:** `plotkeeper install [--yes]`, `plotkeeper map check`, `plotkeeper ruled-out <session> [--redo]`, `plotkeeper --version`.
 - **From source** (with Rust): `git clone https://github.com/danielrispler/plotkeeper && cd plotkeeper && npm ci && npm start`.
 
 ## Platforms
@@ -85,7 +85,8 @@ No map yet? [Click **Build my map**](#build-your-first-map).
 ## Local-first & privacy
 
 - **Local only:** serves on `127.0.0.1` with a private token; events stay local, and the writer uses your subscription with no tools.
-- **Consent & credentials:** asks before wiring, never opens `~/.claude/settings.json`, `~/.codex/config.toml` or credential files; `plotkeeper uninstall` reverses everything.
+- **Consent & credentials:** asks before wiring. Never opens `~/.claude/settings.json`, `~/.codex/config.toml` or credential files.
+- **Uninstall:** `plotkeeper uninstall` unwires agents, keeps history and [asks whether to delete saved diffs](docs/studio/plugin.md), which stay by default.
 - **Sandboxed background runs:** never starts sessions unasked. A [background run](docs/studio/behaviour/background-runs.md) runs `claude -p` on a project copy inside Claude Code's OS sandbox (loopback only, no push/`gh`, no credentials; Windows: file tools, no sandbox), on your click or for your PR's map text; draft PRs only on **Open draft PR**.
 
 ## Why
