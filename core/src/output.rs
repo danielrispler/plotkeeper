@@ -332,12 +332,13 @@ pub enum WaitingOn {
 }
 
 impl WaitingOn {
-    pub(crate) fn questions(questions: &Value) -> Self {
+    /// A question block's text: each of `questions`' `field` (its text, as the agent names it), a line each.
+    pub(crate) fn questions(questions: &Value, field: &str) -> Self {
         let lines: Vec<_> = questions
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|q| q["question"].as_str())
+            .filter_map(|q| q[field].as_str())
             .collect();
         Self::Question {
             text: (!lines.is_empty()).then(|| lines.join("\n")),

@@ -1563,12 +1563,12 @@ impl Session {
     /// Ends its turn at `at`, with the change since the turn's base: a card on it, else on its
     /// workers' cards since its last card, or only its brief when a wake-up opened the turn.
     pub(crate) fn end_turn(&mut self, change: Option<Change>, at: u64) -> Option<Output> {
-        // A blocked command outlasts the turn it stopped: it waits on Daniel until his next prompt (#572). So does a
-        // round through the turn a wake-up opened, which Daniel has not answered (spec #998).
+        // A blocked command outlasts the turn it stopped: it waits on Daniel until his next prompt (#572). So do a question
+        // with no call to wait on (#1435) and a round through the turn a wake-up opened, which Daniel has not answered
+        // (spec #998). A subagent's block stays through `unblock`.
         let kept = |w: &Block| match w.cause {
-            Cause::Denied => w.agent.is_none(),
             Cause::Round => self.woken,
-            Cause::Question => true,
+            Cause::Denied | Cause::Question => w.agent.is_none(),
             _ => false,
         };
         let kept: Vec<Block> = self.blocks.iter().filter(|w| kept(w)).cloned().collect();

@@ -674,7 +674,11 @@ impl Take<'_> {
                     );
                 }
             }
-            Happened::QuestionReplied | Happened::Interrupted if event.agent_id.is_none() => {
+            Happened::QuestionReplied { call, replies } if event.agent_id.is_none() => {
+                self.session.blocks.retain(|b| b.cause != Cause::Question);
+                self.question_replied(call, replies);
+            }
+            Happened::Interrupted if event.agent_id.is_none() => {
                 self.session.blocks.retain(|b| b.cause != Cause::Question);
             }
             _ => {}
@@ -753,6 +757,31 @@ impl Take<'_> {
             at,
         );
         session.blocks.last_mut().expect("just pushed").denied = Some(id.to_owned());
+    }
+
+    /// Daniel's answer to a question asked with no call to wait on, Codex's (#1435), in the terminal: its decision is
+    /// recorded as a question's, so its turn's summary and the history read it as one.
+    fn question_replied(&mut self, call: &str, replies: &[crate::Answered]) {
+        if replies.is_empty() {
+            return;
+        }
+        let questions: Vec<Value> = (replies.iter())
+            .map(|r| serde_json::json!({ "question": r.question }))
+            .collect();
+        let answer: serde_json::Map<String, Value> = (replies.iter())
+            .map(|r| (r.question.clone(), r.reply.clone().into()))
+            .collect();
+        self.session.decisions.push(Decision {
+            call: call.to_owned(),
+            agent: None,
+            tool: claude::QUESTION_TOOL.into(),
+            input: serde_json::json!({ "questions": questions }),
+            answer: answer.into(),
+            at: self.at,
+            source: Source::Terminal,
+            mode: None,
+            message: None,
+        });
     }
 
     /// Daniel's Allow or Decline, in a log from before the card went (#572): the decision enters the
@@ -1158,7 +1187,7 @@ impl Take<'_> {
             });
         }
         let asks = tool.asks().then(|| match tool.kind {
-            ToolKind::Question => WaitingOn::questions(&tool.input["questions"]),
+            ToolKind::Question => WaitingOn::questions(&tool.input["questions"], "question"),
             _ => WaitingOn::Other,
         });
         // The hooks are async, so a block on this call may have landed first.

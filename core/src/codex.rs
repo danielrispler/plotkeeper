@@ -21,6 +21,7 @@ pub(crate) const CODEX: &str = "codex";
 /// as a `UserPromptSubmit` of the same turn whose prompt starts with `ANSWER` (#1435's trial, Codex 0.179.0).
 const QUESTION_TOOL: &str = "request_user_input_async";
 const ANSWER: &str = "<send_user_message_question_reply>";
+const ANSWER_END: &str = "</send_user_message_question_reply>";
 
 /// What Codex reports. Its `PermissionRequest` waits on Daniel, and every turn's event names the
 /// permission mode and the model. Its transcript (a rollout file) has no reader here, so no version or
@@ -130,6 +131,28 @@ fn tool(raw: &Raw) -> Tool {
     }
 }
 
+/// The call and the answered questions of an answer's prompt: between its tags, a JSON list of `question`, `answer`
+/// and `questionItemId`, the last itself JSON, `[tool, call, index]`. A prompt that does not read so answers none.
+fn replies(prompt: &str) -> (Option<String>, Vec<crate::Answered>) {
+    let body = prompt
+        .trim()
+        .trim_start_matches(ANSWER)
+        .trim_end_matches(ANSWER_END);
+    let items: Vec<Value> = serde_json::from_str(body).unwrap_or_default();
+    let item = |i: &Value| serde_json::from_str::<Value>(i["questionItemId"].as_str()?).ok();
+    let call = items
+        .first()
+        .and_then(item)
+        .and_then(|id| Some(id[1].as_str()?.to_owned()));
+    let replies = items.iter().filter_map(|i| {
+        Some(crate::Answered {
+            question: i["question"].as_str()?.into(),
+            reply: i["answer"].as_str()?.into(),
+        })
+    });
+    (call, replies.collect())
+}
+
 fn adapt(raw: Raw) -> Event {
     let id = raw.tool_use_id.clone();
     let mut happened = Vec::new();
@@ -146,7 +169,10 @@ fn adapt(raw: Raw) -> Event {
         }
         "SessionEnd" => happened.push(Happened::SessionEnd),
         "UserPromptSubmit" if raw.prompt.starts_with(ANSWER) => {
-            happened.push(Happened::QuestionReplied);
+            let (call, replies) = replies(&raw.prompt);
+            let call =
+                call.unwrap_or_else(|| format!("{QUESTION_TOOL}@{}", raw.studio_received_ms));
+            happened.push(Happened::QuestionReplied { call, replies });
         }
         "UserPromptSubmit" => happened.push(Happened::TurnStart {
             prompt: raw.prompt.clone(),
@@ -175,11 +201,10 @@ fn adapt(raw: Raw) -> Event {
     if matches!(raw.hook_event_name.as_str(), "PreToolUse" | "PostToolUse")
         && raw.tool_name.as_deref() == Some(QUESTION_TOOL)
     {
-        let questions = raw.tool_input["questions"].as_array().into_iter().flatten();
-        let lines: Vec<_> = questions.filter_map(|q| q["title"].as_str()).collect();
-        happened.push(Happened::QuestionAsked(crate::WaitingOn::Question {
-            text: (!lines.is_empty()).then(|| lines.join("\n")),
-        }));
+        let questions = &raw.tool_input["questions"];
+        happened.push(Happened::QuestionAsked(crate::WaitingOn::questions(
+            questions, "title",
+        )));
     }
     if let Some(model) = raw.model.clone() {
         happened.push(Happened::Model(model));
