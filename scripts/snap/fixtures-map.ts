@@ -2463,6 +2463,8 @@ export const mapDraftRound = (): Fixture =>
         if (!hintText(plate(id)?.querySelector(".plate-open"))?.startsWith(plate(id).querySelector(".plate-name").textContent + ": " + said + "\\nRead it in the panel")) log("snap:fail " + when + " hint of " + id);
       }
       if (purpose() !== text) log("snap:fail " + when + " Lib's text says " + purpose());
+      // A Keep would not stop the redraft replacing the text.
+      if (words.lib === "Being corrected" && button(card("lib"), "Keep this text")) log("snap:fail " + when + " Keep shows under correction");
       if (item("lib") !== row || !row.open || Math.abs(panel.scrollTop - top) > 1) log("snap:fail " + when + " Lib's row closed or the panel scrolled");
     };
     await land(${JSON.stringify(draftOf([], { groups: [group(["app", "cli", "lib"], "writing")] }))});

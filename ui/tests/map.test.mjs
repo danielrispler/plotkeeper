@@ -589,7 +589,12 @@ test("a Map draft's part stands where its latest group not set aside does, a zon
     assert.equal(draftProgress(draft, ["a", "b", "c"]), line, JSON.stringify(groups));
     if (zone) assert.equal(partStage(draft, "web"), zone, JSON.stringify(groups));
   }
-  // The words a plate and its row say, and the strip's full and short words (#1474): `landed` are the parts whose own purpose is in the map.
+});
+
+// The words a plate and its row say, and the strip's full and short words (#1474): `landed` are the parts whose own purpose is in the map.
+test("what a Map draft's plates and rows say of each part, and the build strip's words", () => {
+  const group = (parts, state, redraft = false, zones = [], undone = false) => ({ parts, zones, state, why: null, redraft, undone });
+  const verdict = (id, flag) => ({ id: `part:${id}/purpose`, verdict: flag, why: "", summary: null, cites: [], flagged: flag !== "supported" });
   const flagged = verdict("a", "overreach");
   const checked = { a: verdict("a", "supported"), b: verdict("b", "supported"), c: verdict("c", "supported") };
   const first = (state, redraft = false) => group(["a", "b", "c"], state, redraft);
@@ -606,6 +611,9 @@ test("a Map draft's part stands where its latest group not set aside does, a zon
     [[first("done"), group(["a"], "checking", true)], { b: checked.b, c: checked.c }, [], ["a", "b", "c"], "rechecking", ["Being shortened", "Checked", "Checked"], ["Explore now · checking in the background", "Checking"]],
     [[first("done"), group(["a"], "checking", true)], { ...checked, a: flagged }, ["a"], ["a", "b", "c"], "rechecking", ["Reviewed by you", "Checked", "Checked"], ["Explore now · checking in the background", "Checking"]],
     [[first("done")], { ...checked, a: flagged }, [], ["a", "b", "c"], "flagged", ["Flagged: overreach", "Checked", "Checked"], ["Explore now · checking in the background", "Checking"]],
+    // A redraft Stop set aside, its save failed: the part stands on its first text's verdict, or on none.
+    [[first("done"), group(["a"], "done", true, [], true)], { ...checked, a: flagged }, [], ["a", "b", "c"], "flagged", ["Flagged: overreach", "Checked", "Checked"], ["Explore now · checking in the background", "Checking"]],
+    [[first("done"), group(["a"], "done", true, [], true)], { b: checked.b, c: checked.c }, [], ["a", "b", "c"], "unchecked", ["Not checked", "Checked", "Checked"], ["Explore now · checking in the background", "Checking"]],
   ];
   for (const [groups, verdicts, settled, landed, stage, said, strip] of words) {
     const draft = { map: "", groups, verdicts, rewritten: {}, settled, not_written: [], loose: [], ready: false, path: "/w/app/system-map.json", pr_muted: null };
