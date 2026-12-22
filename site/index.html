@@ -243,7 +243,7 @@
           <article class="card reveal">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="9.5" rx="2" /><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" /></svg>
             <h3>Consent &amp; credentials</h3>
-            <p>Asks before wiring, never opens <code>~/.claude/settings.json</code>, <code>~/.codex/config.toml</code> or credential files; <code>plotkeeper uninstall</code> reverses everything.</p>
+            <p>Asks before wiring and never opens <code>~/.claude/settings.json</code>, <code>~/.codex/config.toml</code> or credential files. <code>plotkeeper uninstall</code> undoes plotkeeper’s agent wiring and keeps your recorded history. If it finds saved diffs, it asks once in a terminal whether to delete them. Saying no, pressing Enter or running without a terminal keeps them. Your Git commits and branches stay either way.</p>
           </article>
           <article class="card reveal">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5L12 3l8 4.5v9L12 21l-8-4.5z" /><path d="M4 7.5l8 4.5 8-4.5M12 12v9" /></svg>
