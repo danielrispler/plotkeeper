@@ -1527,6 +1527,7 @@ impl Session {
         let kept = |w: &Block| match w.cause {
             Cause::Denied => w.agent.is_none(),
             Cause::Round => self.woken,
+            Cause::Question => true,
             _ => false,
         };
         let kept: Vec<Block> = self.blocks.iter().filter(|w| kept(w)).cloned().collect();
@@ -1908,6 +1909,9 @@ pub(crate) enum Cause {
     /// Questions in the reply: a turn's reply whose questions plotkeeper extracted as a round (spec #967, "Needs you
     /// for an extracted round"). It waits until Daniel's next prompt, or a newer round replaces it.
     Round,
+    /// A question whose call returned at once, Codex's (#1435): it waits through its turn's end, until its answer,
+    /// Daniel's next prompt, an interrupt or the session's end.
+    Question,
 }
 
 impl Block {
@@ -1929,7 +1933,7 @@ impl Block {
                 self.tool == call.tool && input_matches
             }
             // The denied call never ran, and a round asks in a reply, so no call is theirs.
-            Cause::Denied | Cause::Round => false,
+            Cause::Denied | Cause::Round | Cause::Question => false,
         };
         tool && (!self.named || self.agent == call.agent)
     }

@@ -657,6 +657,26 @@ impl Take<'_> {
                 waited.for_each(|w| w.stopped = true);
             }
             Happened::ToolEnd { tool, failed, .. } => self.tool_end(tool, *failed),
+            Happened::QuestionAsked(on) => {
+                let session = &mut *self.session;
+                // shortcut: a question's second event that lands after its answer asks again; the trial's came 6 ms
+                // apart and its answer 15 s later, so key it by its call if a log shows otherwise.
+                let open = |b: &Block| b.cause == Cause::Question && b.on == *on;
+                if !session.blocks.iter().any(open) {
+                    let agent = event.agent_id.clone();
+                    session.block(
+                        Cause::Question,
+                        on.clone(),
+                        String::new(),
+                        Value::Null,
+                        agent,
+                        self.at,
+                    );
+                }
+            }
+            Happened::QuestionReplied | Happened::Interrupted if event.agent_id.is_none() => {
+                self.session.blocks.retain(|b| b.cause != Cause::Question);
+            }
             _ => {}
         }
     }
@@ -818,9 +838,10 @@ impl Take<'_> {
             text: prompt.to_owned(),
         };
         // Daniel's prompt, queued too, answers a round's questions, as its form does (spec #967,
-        // Q18); a wake-up is not his, so the round stays open through its turn (spec #998).
+        // Q18), and moves past Codex's question (#1435); a wake-up is not his, so the round stays open through its
+        // turn (spec #998).
         if !wake_up {
-            session.blocks.retain(|b| b.cause != Cause::Round);
+            (session.blocks).retain(|b| !matches!(b.cause, Cause::Round | Cause::Question));
         }
         // A prompt with its running turn's id is the next turn's (danielrispler/Falinks#434, decision 4).
         if self.event.prompt_id.is_some() && !self.starts && self.in_turn {

@@ -693,3 +693,16 @@ test("only a permission without buttons says where to answer, as the open sessio
   update({ ...permission, since: NOW + 1 });
   assert.equal(dock.text, line, "the next request has its own wait");
 });
+
+test("Codex's question docks its text and where to answer it, with no buttons, until it is answered", () => {
+  const dock = byId("dock");
+  const asker = { agent: null, since: NOW, on: "question", text: "Light or dark?\nWhich font?" };
+  const codex = (asker) => sessionOf({ id: "codex", resume_id: "codex", capabilities: { agent: "codex", asks: true }, asker });
+  draw(codex(asker));
+  sendAsks([]);
+  assert.equal(dock.hidden, false);
+  assert.deepEqual(dock.find("div").filter((line) => line.find("div").length === 1).map((line) => line.text), ["Light or dark?", "Which font?", "Answer in Codex's terminal."]);
+  assert.deepEqual(buttons(dock), []);
+  draw(codex(null));
+  assert.equal(dock.hidden, true, "answered");
+});
