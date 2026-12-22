@@ -2,8 +2,8 @@
 // don't change ownership. Keep one request and give its answer to the latest
 // draw only, so Git never holds up a plate or a group of words.
 import { pathLink } from "./editor-link.js";
-import { failure, hint, invoke, keyed, pressable, text } from "./dom.js";
-import { counted, fogSource, own, type Part } from "./map-model.js";
+import { element, failure, hint, invoke, keyed, patch, pressable, text } from "./dom.js";
+import { counted, fogSource, own, type Part, startWith } from "./map-model.js";
 import type { MapState, MapWeek, UnreadCommit, WeekCommit } from "./types.js";
 
 type Reading = {
@@ -34,10 +34,19 @@ export function forgetWeek() {
   reading = null;
 }
 
+// What of `map` the week's answer rests on: its parts, links and ignored paths. The draft and the saved map write them in different orders.
+function placement(map: string) {
+  const { parts, links, ignored } = JSON.parse(map) as { parts: Part[]; links?: object[]; ignored?: string[] };
+  return [
+    parts.map(({ id, paths }) => JSON.stringify([id, [...paths].sort()])).sort(),
+    (links ?? []).map((link) => JSON.stringify(Object.entries(link).sort())).sort(),
+    [...(ignored ?? [])].sort(),
+  ];
+}
+
 export function readWeek(state: MapState, map: string, paint: Reading["paint"]) {
   if (reading?.project !== state.project || reading.map !== map || reading.head !== state.commit) {
-    const { parts, links, ignored } = JSON.parse(map) as { parts: Part[]; links: unknown; ignored: unknown };
-    const key = JSON.stringify([state.project, state.commit, parts.map(({ id, paths }) => [id, paths]), links, ignored]);
+    const key = JSON.stringify([state.project, state.commit, placement(map)]);
     if (key !== reading?.key) {
       reading = { project: state.project, head: state.commit, key, map, paint, week: null, pending: false };
       refreshWeek();
@@ -69,6 +78,29 @@ export function paintScanWeek(body: HTMLElement, week: MapWeek) {
   for (const plate of body.querySelectorAll<HTMLElement>(".plate[data-id]")) {
     plate.classList.toggle("week-bracket", !!own(week.parts, plate.dataset.id ?? "")?.lines);
   }
+}
+
+// What Start with does as last drawn: `patch` keeps the first draw's button through Ready, where the row it opens becomes a sheet.
+let pressStart: (part: Part) => void;
+
+/** The week line under the map's head, on a build and on the live map: this week's summary, then Start with, whose hint `says` and `press` opens. */
+export function drawWeekHead(parts: readonly Part[], week: MapWeek | null, next: MapState["next"], says: (part: Part) => string, press: (part: Part) => void) {
+  pressStart = press;
+  const line = element("map-week");
+  const { session_parts_changed: sessions, areas_changed: areas, commits_co_written: coWritten, start } = week ?? {};
+  const starting = startWith(parts, start, next);
+  const summary = sessions ? `Your agents changed ${counted(sessions, "part", "parts")} this week`
+    : areas ? `${counted(areas, "area", "areas")} changed this week${coWritten ? `, ${coWritten} by commits your agents co-wrote` : ""}`
+    : "";
+  line.hidden = !summary && !starting;
+  const nodes: Node[] = summary ? [document.createTextNode(summary)] : [];
+  if (starting) {
+    const { part, label } = starting;
+    const button = pressable(text("button", label, "link"), null, () => pressStart(part));
+    if (summary) nodes.push(document.createTextNode(". "));
+    nodes.push(hint(keyed(button, `start-with:${part.id}`), says(part)));
+  }
+  patch(line, nodes);
 }
 
 const date = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });

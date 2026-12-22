@@ -38,21 +38,22 @@ const closerIn = (box: HTMLElement): HTMLElement | null => box.querySelector<HTM
 /**
  * Overlay `name`, drawn in `box`, now shows `subject` (null: it is closed). A paint that shows the same subject is a redraw and changes
  * nothing. A new subject records the focused control outside `box` as the opener and, when a key opened it, moves the focus to `into`
- * (its close button by default; null keeps the focus). Closing puts the focus back on the opener when it was inside `box` or lost.
+ * (its close button by default; null keeps the focus). Closing puts the focus back on the opener when it was inside `box` or lost. For an
+ * overlay the page opens or closes by itself, `take` says whether the focus moves, whatever was pressed last.
  */
-export function overlayFocus(name: string, box: HTMLElement, subject: string | null, into: () => HTMLElement | null = () => closerIn(box)) {
+export function overlayFocus(name: string, box: HTMLElement, subject: string | null, into: () => HTMLElement | null = () => closerIn(box), take?: boolean) {
   const was = shown.get(name);
   if ((was?.subject ?? null) === subject) return;
   const active = (document.activeElement as HTMLElement | null) ?? null;
   const lost = active === null || active === document.body;
   if (subject === null) {
     shown.delete(name);
-    if (was?.opener && (lost || box.contains(active))) stillThere(was.opener)?.focus({ preventScroll: true });
+    if (take !== false && was?.opener && (lost || box.contains(active))) stillThere(was.opener)?.focus({ preventScroll: true });
     return;
   }
   const opener = !lost && !box.contains(active) ? openerOf(active) : (was?.opener ?? null);
   shown.set(name, { subject, opener });
-  if (byKeyboard) into()?.focus({ preventScroll: true });
+  if (take ?? byKeyboard) into()?.focus({ preventScroll: true });
 }
 
 /**

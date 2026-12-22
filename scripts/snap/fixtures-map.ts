@@ -2213,6 +2213,9 @@ export const mapDraftSteps = (): Fixture =>
     await land(${JSON.stringify({ ...reviewDraft, save: savedBuild.save, cost: { text: "$0.41", measured: null } })});
     fixed();
     if (document.activeElement !== body.querySelector(".map-canvas")) log("snap:fail Ready lost keyboard focus from Details");
+    // #1475: Cli's row, opened last, is its sheet now, and the page opening it is no first interaction.
+    if (!document.querySelector("#map-sheet .sheet[data-part=cli]")) log("snap:fail Ready did not open Cli's sheet");
+    if (sentOf("stop_log").some(({ kind }) => kind === "map-first-interaction" || kind === "map-action")) log("snap:fail Ready counted its sheet as the person's action");
     const finished = document.getElementById("map-ready");
     if (side.isConnected || strip.checkVisibility() || !finished?.checkVisibility() || !/^Map ready · took [0-9]+ (s|min) · \\$0\\.41/.test(finished.innerText)) log("snap:fail missing Ready time or cost, or panel stayed open: " + finished?.innerText);
     button(finished, "×")?.click();
@@ -2815,27 +2818,240 @@ export const week: MapWeek = {
   start: { part: "lib", lines: 12, dependents: 2 },
 };
 
+// The same parts, links and ignored paths as `map`, each list and each link's fields the other way round.
+const reordered = (map: string) => {
+  const doc = JSON.parse(map);
+  const links = doc.links.map((link: object) => Object.fromEntries(Object.entries(link).reverse()));
+  return JSON.stringify({ ...doc, parts: doc.parts.toReversed(), links: links.toReversed(), ignored: doc.ignored.toReversed() });
+};
 export const mapWeekScan = (building: boolean): Fixture =>
   mapOpened(`
     ${draftHarness}
     const marks = () => [...document.querySelectorAll(".plate.week-bracket")]
       .filter(node => getComputedStyle(node, "::after").content !== "none").map(node => node.dataset.id).sort().join();
     if (marks() !== "app,lib" || !document.querySelector(".map-scan")?.textContent.includes("Your project changed in 2 areas this week")) log("snap:fail missing week or wrong brackets " + marks());
+    const line = document.getElementById("map-week");
+    if (!${building} && !line.hidden) log("snap:fail the scan shows the live week line: " + line.textContent);
     if (${building}) {
+      // #1475: the live map's own line, from before any text to after Ready.
+      const says = (words, when) => {
+        if (line.checkVisibility() !== !!words || (words && line.textContent !== words)) log("snap:fail " + when + " the week line says " + JSON.stringify([line.hidden, line.textContent]));
+      };
+      const summary = "2 areas changed this week, 1 by commits your agents co-wrote";
+      const lead = (name) => summary + ". Start with " + name + ": most of this week's changes, and 2 parts depend on it";
+      const refresh = async (answered) => {
+        answer("map_week", answered);
+        window.dispatchEvent(new Event("focus"));
+        await wait(300);
+      };
+      const eachLine = async (when, name) => {
+        await refresh(${JSON.stringify({ ...week, start: null })});
+        says(summary, when + " with no starting part");
+        await refresh(${JSON.stringify(base.map_week)});
+        says("", when + " in an empty week");
+        await refresh(${JSON.stringify(week)});
+        says(lead(name), when);
+      };
+      says(lead("Lib"), "before any text");
+      await eachLine("while writing", "Lib");
+      answer("map_draft_stop", null);
+      document.getElementById("build-stop").click();
+      await wait(300);
+      if (document.querySelector(".map-drafting")) log("snap:fail Stop did not return to the scan");
+      says("", "after Stop returned to the scan");
+      await land(${JSON.stringify(draftOf([], { groups: [group(["app"], "writing"), group(["lib", "cli"], "waiting")] }))});
+      const start = line.querySelector("button");
+      start?.click();
+      const row = card("lib")?.querySelector("details[open]");
+      if (!row?.checkVisibility() || document.activeElement !== row.querySelector("summary") || !row.textContent.includes("src/lib/") || !row.textContent.includes("Keep a backup (#42)")) log("snap:fail Start with did not open Lib's row: " + row?.textContent);
+      if (document.querySelector(".sheet")) log("snap:fail Start with opened a sheet during the build");
+      sent.length = 0;
+      let hid = 0;
+      new MutationObserver((changes) => { hid += changes.length; }).observe(line, { attributes: true, attributeFilter: ["hidden"] });
       await land(${JSON.stringify(draftOf(["app"], { groups: [group(["app"], "done"), group(["lib", "cli"], "writing")] }))});
-      document.getElementById("build-details").click();
-      openCard("lib");
-      await wait(100);
       if (!card("lib")?.textContent.includes("This week") || !card("lib")?.textContent.includes("Keep a backup (#42)")) log("snap:fail missing week during writing");
-      if (marks() !== "app,lib" || sentOf("map_week").length) log("snap:fail landing words lost or re-read the week");
+      if (marks() !== "app,lib") log("snap:fail landing words lost the week's marks");
+      await land(${JSON.stringify(checkedBuild)});
+      says(lead("Store"), "at the last landing");
+      // The save writes the same map in another order.
+      answer("map_state", ${JSON.stringify({ ...savedCheckout, source: reordered(savedBuild.map) })});
+      await land(${JSON.stringify(savedBuild)});
+      if (document.querySelector(".map-drafting")) log("snap:fail Ready did not go live");
+      says(lead("Store"), "at Ready");
+      if (hid || sentOf("map_week").length || line.querySelector("button") !== start) log("snap:fail Ready hid, asked again or redrew the week line: " + [hid, sentOf("map_week").length]);
+      document.querySelector(".sheet-close")?.click();
+      start.click();
+      if (!document.querySelector(".sheet[data-part=lib]")) log("snap:fail Start with did not open the sheet after Ready");
+      await eachLine("after Ready", "Store");
     }
     log("week ok");`, {
     map_state: mapState({ status: "none", source: null, from: null,
       user: { positions: {}, tiers: {}, fog: { first: null, processed: null, parts: {}, reads: {}, misted: true } } }),
     map_week: week,
     map_draft: building ? draftOf([], { groups: [group(["app"], "writing"), group(["lib", "cli"], "waiting")] }) : null,
+    budget: 12000,
     snapDone: "week ok",
   });
+
+/**
+ * Ready keeps the reader's part open (#1475): the part or zone the person opened last in the open build panel, and left open, becomes its
+ * live sheet, with the focus only when the panel had it, no pan and no action logged. A row the page opened, a reload or a closed panel
+ * opens nothing. Each case is a build of its own on one page, which Ready ends with the last writers' answers, so a sheet left by one
+ * build must not come back at the next one's Ready.
+ */
+export const mapReadyReads = (): Fixture => {
+  const all = [...zonedParts, "src-lib"];
+  const building = zonedDraftOf(["app"], { groups: zoneGroups("writing", "waiting") });
+  const flaggedBuild = zonedDraftOf(all, { groups: zoneGroups("done", "checking"), verdicts: { ...partsChecked, cli: flagged.cli } });
+  const ready = zonedDraftOf(all, { groups: zoneGroups("done", "done"), verdicts: partsChecked, ready: true });
+  const saved = { ...ready, save: { state: "saved", exclude_failed: false } } satisfies MapDraft;
+  const failedSave = { ...ready, save: { state: "failed", why: "The checkout is read-only." } } satisfies MapDraft;
+  const scan = mapState({ status: "none", source: null, from: null });
+  const live = { ...savedCheckout, source: saved.map };
+  return {
+    ...mapBaseOf(`{
+    ${draftHarness}
+    const [building, saved, scan, live] = ${JSON.stringify([building, saved, scan, live])};
+    const details = document.getElementById("build-details");
+    const panel = () => document.getElementById("map-drafting-panel");
+    const sheet = () => document.querySelector("#map-sheet .sheet");
+    const sheetOf = () => sheet()?.dataset.part ?? sheet()?.dataset.zone ?? null;
+    const named = () => { const node = document.activeElement; return (node.closest("#map-sheet") ? "sheet " : "") + (node.getAttribute("aria-label") || node.id || node.className); };
+    const build = async (draft = building) => {
+      answer("map_state", scan);
+      // The first notice finds no map; the second reads the new build.
+      await land(draft);
+      if (!panel()) await land(draft);
+      if (!panel()) log("snap:fail no build to read");
+      if (sheet()) log("snap:fail a sheet stayed over the build");
+    };
+    const opener = (id) => document.querySelector('#map .map-drafting :is(.plate, .zone-frame)[data-id="' + id + '"] .plate-open');
+    const header = (id) => card(id).querySelector("summary");
+    const startWith = () => document.querySelector("#map-week button");
+    const goLive = async () => {
+      answer("map_state", live);
+      await land(saved);
+    };
+    const visit = async (name, state) => {
+      answer("map_state", state);
+      answer("map_draft", name === "plotkeeper" ? building : null);
+      document.querySelector('#groups .project-head[data-project="/w/' + name + '"] .project-toggle').click();
+      await wait(350);
+    };
+    const pan = (dx) => {
+      const canvas = document.querySelector("#map-body .map-canvas");
+      for (const [type, x] of [["pointerdown", 0], ["pointermove", dx], ["pointerup", dx]])
+        canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: 900 + x, clientY: 880, pointerId: 1, button: 0, isPrimary: true }));
+    };
+    const ends = async (when, opens, focus, finish = goLive) => {
+      const fixed = fixedPlates();
+      sent.length = 0;
+      await finish();
+      await wait(300);
+      if (document.querySelector(".map-drafting")) return log("snap:fail " + when + ": the build stayed");
+      if (sheetOf() !== opens) log("snap:fail " + when + ": Ready opened " + sheetOf() + ", not " + opens);
+      fixed(when);
+      if (focus && named() !== focus) log("snap:fail " + when + ": the focus is on " + named() + ", not " + focus);
+      if (sentOf("stop_log").some(({ kind }) => kind === "map-action")) log("snap:fail " + when + ": Ready was logged as the person's action");
+    };
+    if (!sessionStorage.reloaded) {
+      opener("app").click();
+      if (!card("app").querySelector("details").open) log("snap:fail the plate did not open its row");
+      sessionStorage.reloaded = "yes";
+      location.reload();
+      return;
+    }
+    await land(${JSON.stringify(flaggedBuild)});
+    details.click();
+    if (!card("cli").querySelector("details").open) log("snap:fail the part to review did not open by itself");
+    await ends("after a reload, with a row the page opened", null);
+
+    const cases = [
+      ["a plate", () => opener("app").click(), "app", "sheet Close"],
+      ["a row's header", () => { details.click(); header("cli").click(); }, "cli"],
+      ["a zone's frame", () => opener("src-lib").click(), "src-lib", "sheet Close"],
+      ["Start with", () => startWith().click(), "lib", "sheet Close"],
+      ["the last of two", () => { opener("app").click(); header("net").click(); }, "net"],
+      ["the one left open", () => { opener("app").click(); opener("cli").click(); header("cli").click(); }, "app"],
+      ["a row closed again", () => { opener("app").click(); header("app").click(); }, null],
+      ["the panel closed", () => { opener("app").click(); details.click(); }, null],
+      ["nothing opened", () => details.click(), null],
+      ["the focus in the head", () => { opener("app").click(); startWith().focus(); }, "app", "link btn"],
+      ["a part panned out of view", () => { opener("app").click(); pan(-2400); if (opener("app").getBoundingClientRect().right > 0) log("snap:fail App is still in view"); }, "app"],
+    ];
+    for (const [when, act, opens, focus] of cases) {
+      await build();
+      act();
+      await wait(50);
+      await ends(when, opens, focus);
+    }
+    document.getElementById("fit-map-button").click();
+    await wait(300);
+
+    // From the keyboard the focus follows the same rule, and closing the sheet gives it back to the part's plate.
+    await build();
+    opener("app").focus();
+    await __snapKey("Enter");
+    await ends("the keyboard in the panel", "app", "sheet Close");
+    await __snapKey("Enter");
+    await wait(150);
+    if (sheet() || document.activeElement !== document.querySelector("#map .plate[data-id=app] .plate-open")) log("snap:fail closing the sheet left the focus on " + named());
+    await build();
+    opener("app").focus();
+    await __snapKey("Enter");
+    startWith().focus();
+    await ends("the keyboard in the head", "app", "link btn");
+
+    await build();
+    opener("app").click();
+    await ends("Stop", "app", null, async () => {
+      answer("map_draft_stop", saved);
+      answer("map_draft", saved);
+      answer("map_state", live);
+      document.getElementById("build-stop").click();
+      await wait(300);
+    });
+
+    await build();
+    opener("app").click();
+    await land(${JSON.stringify(failedSave)});
+    if (sheet()) log("snap:fail a failed save opened a sheet");
+    await ends("a save that failed first", "app", null, async () => {
+      answer("map_draft_retry_save", saved);
+      answer("map_draft", saved);
+      answer("map_state", live);
+      button(panel(), "Retry").click();
+      await wait(300);
+    });
+
+    await build();
+    opener("app").click();
+    await visit("falinks", { ...live, project: "/w/falinks" });
+    if (sheet() || document.querySelector(".map-drafting")) log("snap:fail falinks shows plotkeeper's build or its part");
+    await visit("plotkeeper", scan);
+    // No frame is drawn here to report the head's growth by the week line, asked again for the project.
+    window.dispatchEvent(new Event("resize"));
+    if (panel()?.checkVisibility()) log("snap:fail the panel came back open");
+    details.click();
+    await ends("back from another project", "app");
+
+    await build();
+    opener("app").click();
+    answer("map_state", ${JSON.stringify(mapState({ from: "checkout" }))});
+    await land(${JSON.stringify({ ...ready, save: { state: "appeared" } })});
+    if (document.querySelector(".map-drafting") || sheet()) log("snap:fail another map that appeared opened a sheet: " + sheetOf());
+    log("ready reads ok"); }`, {
+      map_state: scan,
+      map_scan: zonedScan(),
+      map_draft: building,
+      map_week: { ...week, start: { part: "lib", lines: 12, dependents: 1 } },
+      budget: 60000,
+    }),
+    motion: "reduce",
+    realKeys: true,
+    snapDone: "ready reads ok",
+  };
+};
 
 export const mapWeekLive = (mode: "sessions" | "git" | "quiet"): Fixture => {
   const quiet = mode === "quiet";
@@ -3034,8 +3250,11 @@ export const mapPersonal = (zoned = false): Fixture => {
     await land(null);
     if (!panel.checkVisibility() || purpose !== document.activeElement || purpose.value !== "Still writing when Ready arrives") log("snap:fail Ready or its next redraw lost the focused editor");
     purpose.blur();
+    if (document.querySelector("#map-sheet .sheet")) log("snap:fail Ready opened a sheet over a field being typed in");
     if (panel.checkVisibility()) log("snap:fail the panel stayed after leaving the Ready field");
     ready("leaving the Ready field");
+    await wait(50);
+    if (!sentOf("map_draft_edit").concat(sentOf("map_edit")).some((each) => JSON.stringify(each).includes("Still writing when Ready arrives"))) log("snap:fail the words typed at Ready were not saved");
     if (document.getElementById("map-ref").textContent !== "Kept on this machine" || !document.getElementById("map-commit").hidden) return log("snap:fail the Personal head needs the saved draft reply");
     const legend = document.getElementById("map-legend");
     const swatches = () => [...legend.querySelectorAll(".mist-swatch")].filter(node => node.checkVisibility());

@@ -10,7 +10,7 @@
 // the fields not being typed in say the Map draft's text again. A skeleton with zones (spec #855) has a card a zone, before its parts' cards,
 // and its zones' frames on the canvas, each saying where the zone group stands; a frame is patched by its zone's id, as a plate is by its part's.
 
-import { paintScanWeek, readWeek, scanWeekLine, weekList } from "./map-week.js";
+import { drawWeekHead, paintScanWeek, readWeek, scanWeekLine, weekList } from "./map-week.js";
 import { availability, closeButton, confirmed, element, hint, isUnavailable, patch, pressable, text } from "./dom.js";
 import { type Bar, type Phase, progressRun, stepsRun } from "./map-progress.js";
 import { described, draftProgress, draftWords, resumeWords, stripWords, talksTo, type DraftStage, type MapDoc, own, parseMap, partStage, type Tier, type Zone, zoneOf } from "./map-model.js";
@@ -98,6 +98,7 @@ function plateOf(part: Part, draft: MapDraft): HTMLElement {
 
 // Opens the part or zone `id` in the panel, brings it into view and puts the focus on its header.
 function toCard(id: string) {
+  if (last) pressed(`draft ${last.state.project}`, id, true);
   showPanel(true);
   open(id, true);
   last?.acts.reveal(id);
@@ -122,6 +123,19 @@ function frameHead(zone: Zone, draft: MapDraft): HTMLElement {
 // The parts and zones open in the panel, by project; a press on a header opens it, a second closes it, and a plate's press opens it. The
 // part or zone whose fields are open to edit, by project. The projects whose first part needing review was opened already.
 const opened = new Map<string, Set<string>>();
+// Of those, the ones the person opened by a press and has not closed, the last pressed at the end: a row the page opened is not among them.
+const reading = new Map<string, Set<string>>();
+function pressed(key: string, id: string, on: boolean) {
+  const rows = reading.get(key) ?? new Set<string>();
+  reading.set(key, rows);
+  rows.delete(id);
+  if (on) rows.add(id);
+}
+// A build's rows end with it: the next one starts with every row closed.
+function forgetRows(key: string) {
+  opened.delete(key);
+  reading.delete(key);
+}
 // The id under which `opened` remembers that what the writers left out is open; no part or zone has it, since ids have no spaces.
 const leftOut = "left out";
 const editing = new Map<string, string>();
@@ -150,6 +164,7 @@ export function startBuildBar(project: string, now: number) {
   started.set(project, now);
   problems.delete(project);
   invited.delete(project);
+  forgetRows(`draft ${project}`);
   bars.set(`draft ${project}`, progressRun(true, now));
 }
 export function barOf(key: string, retry = true) {
@@ -466,14 +481,13 @@ function partsOf(draft: ShownDraft, doc: Doc, acts: DraftActs, key: string): HTM
     at.add(first.id);
   }
   const item = (part: Texts & { tier?: Tier }, caption: string, where: string | null, zone: boolean) => {
-    const stage = partStage(draft, part.id);
     const each = text("li", "", `map-drafting-part${zone ? " map-drafting-zone" : ""}`);
     each.dataset.id = part.id;
     each.dataset.key = `draft ${zone ? "zone" : "part"} ${part.id}`;
     const details = text("details", "", "map-drafting-item");
     details.dataset.key = `draft item ${part.id}`;
     details.open = at.has(part.id);
-    const body = bodyOf(part, stage, draft, doc, acts, key, zone);
+    const body = bodyOf(part, partStage(draft, part.id), draft, doc, acts, key, zone);
     const fill = (target: HTMLElement) => {
       if (zone || !last || target.querySelector(".week-list")) return;
       const commits = own(last.week?.parts, part.id)?.commits;
@@ -486,7 +500,10 @@ function partsOf(draft: ShownDraft, doc: Doc, acts: DraftActs, key: string): HTM
         fill(body);
       } else at.delete(part.id);
     });
-    details.append(headerOf(part, caption, where, draft), body);
+    const head = headerOf(part, caption, where, draft);
+    // A press on the header comes before the row turns; `toggle` runs for the page's own opening too.
+    head.addEventListener("click", () => pressed(key, part.id, !details.open));
+    details.append(head, body);
     each.append(details);
     return each;
   };
@@ -538,14 +555,17 @@ const invited = new Map<string, string | null>();
 
 // Only a build that reached the live map gets a receipt. A draft already
 // running on page load has no measured start, and some runs report no cost.
-export function finishBuild(project: string, saved: MapDraft | null) {
+// Returns the part or zone being read as it ends: the one the person opened last in the open panel and left open.
+export function finishBuild(project: string, saved: MapDraft | null): string | null {
   stopBar();
+  const read = document.getElementById("map-drafting-panel")?.hidden === false ? [...(reading.get(`draft ${project}`) ?? [])].at(-1) : undefined;
+  forgetRows(`draft ${project}`);
   forgetBar(`draft ${project}`);
   problems.delete(project);
   invited.delete(project);
   const start = started.get(project);
   started.delete(project);
-  if (saved?.save?.state === "appeared") return;
+  if (saved?.save?.state === "appeared") return null;
   const ready = element("map-ready");
   const seconds = start === undefined ? null : Math.max(1, Math.round((performance.now() - start) / 1000));
   const duration = seconds === null ? "" : seconds < 60 ? ` · took ${seconds} s` : ` · took ${Math.round(seconds / 60)} min`;
@@ -561,6 +581,7 @@ export function finishBuild(project: string, saved: MapDraft | null) {
   dismiss.setAttribute("aria-label", "Dismiss map ready");
   ready.replaceChildren(line, hint(dismiss, "Dismiss the build summary"));
   ready.hidden = false;
+  return read ?? null;
 }
 
 // Leave the field in its original DOM subtree through Ready and subsequent
@@ -809,6 +830,7 @@ export function drawDraft(body: HTMLElement, state: MapState, source: MapDraft, 
     body.replaceChildren(screen);
   }
   drawStrip(state, draft, doc, acts, bar);
+  drawWeekHead(doc.parts, week, state.next, () => "Read it in the panel", (part) => toCard(part.id));
   if (week) paintScanWeek(body, week);
   sayDraft(body);
   // The bar moves between draws while a step runs; a redraw never starts a second tick.

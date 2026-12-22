@@ -15,7 +15,7 @@
 
 import { logStop, markMap } from "./stop-rules.js";
 import { age, closeButton, cut, element, failure, hint, invoke, keyed, messageOf, pageStore, patch, pressable, prose, statusLine, text, unseenWords } from "./dom.js";
-import { currentMap, lawMark, nameIn, onDraw, onWeek, onMapLanded, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, sheetLawRow, showsNow, syncSide, type MapView } from "./map.js";
+import { currentMap, lawMark, nameIn, onBuildRead, onDraw, onWeek, onMapLanded, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, sheetLawRow, showsNow, syncSide, type MapView } from "./map.js";
 import { partLawDraft } from "./law-draft.js";
 import { zoneSheetCard } from "./map-zone-sheet.js";
 import { openUpdateEstimate } from "./map-update.js";
@@ -33,9 +33,9 @@ import { enterRefresher, refresherNode, staleWhy } from "./map-stale.js";
 import { changesLine, fogActions, olderLine, unreadCommits } from "./map-catch-up.js";
 import { type Fold, fold, openAsKept, partDetails, partFolds } from "./map-sheet-folds.js";
 import { fillRuled } from "./map-ruled-out.js";
-import { unreadList, weekList } from "./map-week.js";
+import { drawWeekHead, unreadList, weekList } from "./map-week.js";
 import { pathLink } from "./editor-link.js";
-import { counted, ciDrawer, ciWord, effectiveTier, flagLine, type FoldKey, foldOrder, type PanelContent, type Part, own, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetOf, startWith, talksTo, type Tier, type Zone } from "./map-model.js";
+import { counted, ciDrawer, ciWord, effectiveTier, flagLine, type FoldKey, foldOrder, type PanelContent, type Part, own, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetOf, talksTo, type Tier, type Zone } from "./map-model.js";
 import { openCatchUpOf } from "./map-brief.js";
 import { lawAction, lawActionNodes, patchActs } from "./patch-review.js";
 import { explainedChoice, explainedLinks, explanationsOn, explainToggle, onExplanations, SHEET } from "./explanations.js";
@@ -155,10 +155,13 @@ export function closeSheet() {
   refreshing = null;
   tierOpen = null;
   if (view) drawSheet(view);
+  // A scan or a build took the map's place, and the sheet's slot is empty already: the focus stays, never on a plate of the same id.
+  else overlayFocus("sheet", element("map-sheet"), null, undefined, false);
 }
 
-// Fills the sheet slot for the open part (or empties it) and marks its plate.
-function drawSheet(view: MapView) {
+// Fills the sheet slot for the open part (or empties it) and marks its plate. `take` says whether an opening sheet takes the focus, by
+// default when a key opened it.
+function drawSheet(view: MapView, take?: boolean) {
   const slot = view.slots.sheet;
   view.slots.canvas.querySelectorAll(".plate.open, .zone-frame.open").forEach((node) => node.classList.remove("open"));
   const zone = openedZone && openedZone.project === view.project ? view.doc.zones.find((each) => each.id === openedZone?.zone) : undefined;
@@ -166,7 +169,7 @@ function drawSheet(view: MapView) {
   if (zone) {
     leaveLaws();
     tierOpen = null;
-    return drawZoneSheet(view, zone);
+    return drawZoneSheet(view, zone, take);
   }
   openedZone = null;
   openSentences = null;
@@ -206,7 +209,7 @@ function drawSheet(view: MapView) {
   refocus();
   syncSide(view.slots);
   if (samePart) view.slots.side.scrollTop = top;
-  overlayFocus("sheet", slot, `part ${part.id}`);
+  overlayFocus("sheet", slot, `part ${part.id}`, undefined, take);
 }
 
 function appendLawDraft(card: HTMLElement, view: MapView, part: Part, focused: Element | null): HTMLElement | null {
@@ -233,7 +236,7 @@ function appendLawDraft(card: HTMLElement, view: MapView, part: Part, focused: E
 }
 
 // The zone's sheet in the sheet slot, its plate or frame marked open.
-function drawZoneSheet(view: MapView, zone: Zone) {
+function drawZoneSheet(view: MapView, zone: Zone, take?: boolean) {
   const slot = view.slots.sheet;
   view.slots.canvas.querySelector(`.plate[data-id="${CSS.escape(zone.id)}"], .zone-frame[data-id="${CSS.escape(zone.id)}"]`)?.classList.add("open");
   if (openSentences?.project !== view.project || openSentences.zone !== zone.id) openSentences = { project: view.project, zone: zone.id, keys: new Set() };
@@ -247,7 +250,7 @@ function drawZoneSheet(view: MapView, zone: Zone) {
   slot.append(card);
   refocus();
   syncSide(view.slots);
-  overlayFocus("sheet", slot, `zone ${zone.id}`);
+  overlayFocus("sheet", slot, `zone ${zone.id}`, undefined, take);
 }
 
 // A part's sheet from the zone's sheet: its zone opens first when it is closed, so the part's plate is there to mark.
@@ -802,24 +805,6 @@ function fillWeek(node: HTMLElement, view: MapView, part: string) {
   if (slot) patch(slot, [weekList(view.project, activity.commits)]);
 }
 
-function weekHead(view: MapView) {
-  const line = element("map-week");
-  const { session_parts_changed: sessions, areas_changed: areas, commits_co_written: coWritten, start } = view.week ?? {};
-  const starting = startWith(view.doc.parts, start, showsNow(view) ? view.state.next : null);
-  const summary = sessions ? `Your agents changed ${counted(sessions, "part", "parts")} this week`
-    : areas ? `${counted(areas, "area", "areas")} changed this week${coWritten ? `, ${coWritten} by commits your agents co-wrote` : ""}`
-    : "";
-  line.hidden = !summary && !starting;
-  const nodes: Node[] = summary ? [document.createTextNode(summary)] : [];
-  if (starting) {
-    const { part, label } = starting;
-    const button = pressable(text("button", label, "link"), null, () => showPart(part));
-    if (summary) nodes.push(document.createTextNode(". "));
-    nodes.push(hint(keyed(button, `start-with:${part.id}`), `Open ${part.name}’s sheet`));
-  }
-  patch(line, nodes);
-}
-
 /** Hooks the sheet into the map's plate clicks and draws, the explanations switch and Esc's `sheet` layer, with what `given` holds. */
 export function startMapSheet(given: SheetDeps) {
   deps = given;
@@ -840,9 +825,17 @@ export function startMapSheet(given: SheetDeps) {
     logStop("map-action", view.project);
     drawSheet(view);
   });
-  onDraw(drawSheet);
+  onDraw((view) => drawSheet(view));
+  // Not the person's own action on the map, so it leaves no mark and no log.
+  onBuildRead((view, id, take) => {
+    const zone = view.doc.zones.some((each) => each.id === id);
+    open = zone ? null : { project: view.project, part: id };
+    openedZone = zone ? { project: view.project, zone: id } : null;
+    given.besideSheet(id);
+    drawSheet(view, take);
+  });
   onWeek((view) => {
-    weekHead(view);
+    drawWeekHead(view.doc.parts, view.week, showsNow(view) ? view.state.next : null, (part) => `Open ${part.name}’s sheet`, showPart);
     const node = view.slots.sheet.querySelector<HTMLElement>(".sheet-fold-week");
     if (node && open) fillWeek(node, view, open.part);
   });
