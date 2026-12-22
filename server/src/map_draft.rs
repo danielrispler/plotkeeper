@@ -1766,7 +1766,8 @@ impl MapDrafts {
             .ok_or_else(|| "The Map draft is gone".into())
     }
 
-    /// Keep of `id`, a part's or a zone's: its flag is settled, and the page no longer asks about it.
+    /// Keep of `id`, a part's or a zone's: its flag is settled, and the page no longer asks about it. Refused while its redraft is
+    /// written or checked, whose text would replace the one kept.
     pub fn keep(&self, project: &str, id: &str) -> Result<MapDraftView, String> {
         let main = studio_workbench::main_checkout(Path::new(project))?;
         let guard = self.lock();
@@ -1777,6 +1778,11 @@ impl MapDrafts {
             .any(|each| str_of(each, "id") == id)
         {
             return Err(format!("The skeleton has no part {id}"));
+        }
+        if (draft.groups.iter()).any(|group| unanswered(group) && group.parts == [id]) {
+            return Err(
+                "This text is being corrected. Edit it, or wait for the correction's check".into(),
+            );
         }
         draft.settled.insert(id.to_string());
         self.write(&draft)?;

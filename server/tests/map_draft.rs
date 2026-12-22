@@ -1434,6 +1434,19 @@ fn an_edit_wins_over_a_redraft_and_one_whose_check_died_leaves_the_text_before_i
     };
     bench.until(|view| redrafts(view, GroupState::Writing) == 3);
     let shown = |view: &MapDraftView| ids.map(|id| purpose_of(view, id));
+    // Keep would settle a text its redraft then replaces, so it is refused until the redraft's reviewer answers.
+    let keep_refused = |state: &str| {
+        assert_eq!(
+            bench.drafts.keep(&bench.project(), "c").unwrap_err(),
+            "This text is being corrected. Edit it, or wait for the correction's check",
+            "{state}"
+        );
+        assert!(
+            !bench.view().unwrap().settled.contains(&"c".to_string()),
+            "{state}"
+        );
+    };
+    keep_refused("writing");
     // a's is edited while its redraft is being written, b's while it is being checked.
     let view = bench.edit_purpose("a", "Mine.");
     assert_eq!(
@@ -1453,6 +1466,7 @@ fn an_edit_wins_over_a_redraft_and_one_whose_check_died_leaves_the_text_before_i
     let view = bench.edit_purpose("b", "Mine too.");
     let held = ["Mine.", "Mine too.", "c does its job."];
     assert_eq!(shown(&view), held);
+    keep_refused("checking");
 
     // plotkeeper stops, and c's reviewer dies meanwhile. The two others are still being checked.
     let written: serde_json::Value =
@@ -1792,7 +1806,7 @@ fn stop_saves_the_text_on_screen_and_marks_what_no_check_supported() {
             kept: none,
             marks: serde_json::json!({"a": UNFINISHED, "b": "b is overreach.", "c": "c is contradicted."}),
         },
-        // A check that had failed, and redrafts being checked under the person's edit and Keep.
+        // A check that had failed, and redrafts being checked under the person's edits.
         Stopped {
             long: none,
             verdicts: [ok, "overreach", "contradicted"],
@@ -1800,8 +1814,8 @@ fn stop_saves_the_text_on_screen_and_marks_what_no_check_supported() {
             failed: &["reviewer-a"],
             writing: none,
             checking: &["b", "c"],
-            edited: &["b"],
-            kept: &["c"],
+            edited: &["b", "c"],
+            kept: none,
             marks: serde_json::json!({"a": UNFINISHED}),
         },
         // An unfinished check is said before the cut; a redraft for length alone leaves the text's own mark; a checked part has none.
