@@ -1481,6 +1481,10 @@ fn an_edit_wins_over_a_redraft_and_one_whose_check_died_leaves_the_text_before_i
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one build followed from its long purposes to Update map's rewrite of them"
+)]
 fn over_cap_purposes_get_one_redraft_then_fit_before_ready() {
     let bench = bench();
     let long = "é ".repeat(120) + "ab";
@@ -1767,6 +1771,10 @@ struct Stopped {
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "a table of what Stop finds, and the one build that reads it"
+)]
 fn stop_saves_the_text_on_screen_and_marks_what_no_check_supported() {
     const UNFINISHED: &str = "Its check did not finish";
     let ok = "supported";
@@ -1824,9 +1832,12 @@ fn stop_saves_the_text_on_screen_and_marks_what_no_check_supported() {
     for row in rows {
         let bench = bench();
         let long = "word ".repeat(47) + "longer";
-        let first = |id: &str| match row.long.contains(&id) {
-            true => long.clone(),
-            false => format!("{id} does its job."),
+        let first = |id: &str| {
+            if row.long.contains(&id) {
+                long.clone()
+            } else {
+                format!("{id} does its job.")
+            }
         };
         for parts in [&["a"][..], &["b", "c"]] {
             let mut text = wrote(parts);
@@ -1894,9 +1905,10 @@ fn stop_saves_the_text_on_screen_and_marks_what_no_check_supported() {
         let saved = bench.drafts.retry_save(&bench.project()).unwrap();
         assert_eq!(parts(&saved), on_screen);
         for id in ["a", "b", "c"] {
-            let text = match row.edited.contains(&id) {
-                true => "Mine.".to_string(),
-                false => first(id).trim_end_matches(" longer").to_string(),
+            let text = if row.edited.contains(&id) {
+                "Mine.".to_string()
+            } else {
+                first(id).trim_end_matches(" longer").to_string()
             };
             assert_eq!(purpose_of(&saved, id), text);
         }
