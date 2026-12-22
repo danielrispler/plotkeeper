@@ -40,27 +40,27 @@
   <main id="main">
     <article class="wrap doc">
       <h1>Privacy policy</h1>
-      <p class="note">Last updated: <time datetime="2026-12-20">20 December 2026</time></p>
+      <p class="note">Last updated: <time datetime="2026-12-22">22 December 2026</time></p>
       <p>plotkeeper runs on your computer. It has no account, no telemetry, no analytics, no crash reports and no update check, and the project runs no server that receives your data.</p>
       <p>It does send some of your work to other companies: the AI provider that writes its texts, and GitHub. <strong>PR briefs and map text reviews are on by default and send code to the provider behind Claude Code.</strong> This page lists everything that is sent, and when.</p>
       <h2>What stays on your computer</h2>
       <ul>
       <li><strong>The record of your sessions.</strong> Hooks in your coding agents write each event to files in plotkeeper’s data folder: your prompts, the agents’ replies, the tools they used, commands with the end of their output, and file paths and changes. plotkeeper also reads the transcripts your agents keep on your disk.</li>
-      <li><strong>What plotkeeper makes from it:</strong> summaries, notes, PR briefs, map state and settings. They are plain files in the same folder.</li>
+      <li><strong>What plotkeeper makes from it:</strong> summaries, notes, PR briefs, map state and settings. They are plain files in the same folder. A map you build is also saved as <code>system-map.json</code> in its project.</li>
       <li><strong>The page.</strong> It is served on <code>127.0.0.1</code> only, behind a private token, and loads nothing from other sites. A link to GitHub opens only when you click it.</li>
       <li><strong>API keys</strong> you paste are kept in the macOS Keychain, the Linux Secret Service or the Windows Credential Manager, and sent only to the API they belong to. On Windows, other programs you run under the same Windows user may be able to read a key kept this way.</li>
       </ul>
       <h2>What is sent to an AI provider</h2>
-      <p>For all of these but an API key, plotkeeper runs the provider’s own command on your computer (<code>claude</code>, <code>codex</code> and so on), with your own login. The text goes wherever that command is set up to send it.</p>
+      <p>For all of these but an API key, plotkeeper runs the provider’s own command on your computer (<code>claude</code>, <code>codex</code> and so on), with your own login. The text goes wherever that command is set up to send it, except that plotkeeper ignores your Codex config file and uses only your Codex login.</p>
       <h3>On by default</h3>
       <p>These start on their own while plotkeeper runs, when the <code>claude</code> command is installed. They use Claude Code whatever writer you pick, and they need a project with a system map.</p>
       <ul>
-      <li><strong>PR briefs.</strong> When a pull request of the project is open and not a draft, whoever wrote it. Sent: its title and description, the issue it closes, its check results, the system map, and up to 64 KB of the diff. Of the PRs already open when plotkeeper starts, it sends only those whose last commit is under 2 hours old, at most 3; the others wait until you open them.</li>
+      <li><strong>PR briefs.</strong> When a pull request of the project is open and not a draft, whoever wrote it. Sent: its title and description, the issue it closes, its check results, the system map, and up to 64 KB of the diff. Of the PRs already open when plotkeeper starts, it sends only those whose last commit is under 2 hours old, at most 3 in each project; the others wait until you open them. A new push to the PR can send it again.</li>
       <li><strong>Map text reviews.</strong> After a brief of your own PR, when that PR changes map text. Claude Code gets a copy of the project’s files at that PR, with tools that can only read and search files.</li>
       </ul>
       <h3>Off until you turn it on</h3>
       <ul>
-      <li><strong>Turn summaries and the other session texts.</strong> On a new install these stay off until you pick a writer in Settings and its Test passes. They are already on if you used a version from before that Test, or if <code>settings.json</code> names a writer. Once on, they are written at the end of each turn, and also when a session starts or a command is blocked. Sent: your prompts, the agent’s replies and questions, your answers, file names and line counts, check commands and their results, parts of the diff, the session’s folder, names from your map, and blocked commands.</li>
+      <li><strong>Turn summaries and the other session texts.</strong> On a new install these stay off until you pick a writer in Settings and its Test passes. They are already on if you used a version from before that Test, or if <code>settings.json</code> names a writer. Once on, they are written at the end of each turn, when a session starts, and for a finished subagent when you open it. Sent: your prompts, the agent’s replies and questions, your answers, a subagent’s task and result, file names and line counts, check commands and their results, parts of the diff, the session’s folder, and names from your map.</li>
       </ul>
       <p>The writer you pick decides who gets them:</p>
       <dl>
@@ -68,8 +68,6 @@
       <dd>The provider your Claude Code uses, normally <a href="https://www.anthropic.com/legal/privacy">Anthropic</a></dd>
       <dt><code>codex</code></dt>
       <dd>The provider of your Codex login, <a href="https://openai.com/policies/privacy-policy/">OpenAI</a></dd>
-      <dt>Antigravity CLI (<code>agy</code>)</dt>
-      <dd><a href="https://policies.google.com/privacy">Google</a></dd>
       <dt>Copilot CLI</dt>
       <dd><a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub</a></dd>
       <dt>Cursor CLI</dt>
@@ -82,26 +80,27 @@
       <h3>Only when you ask</h3>
       <ul>
       <li><strong>Part catch-ups,</strong> when you press Catch up: the commits’ messages, the map, and up to 64 KB of the diff.</li>
+      <li><strong>The story of a merged PR,</strong> when you press Write this PR’s story: the same as for a PR brief.</li>
       <li><strong>A question you ask on the page:</strong> the question and the record it is about.</li>
       <li><strong>Pre-flight:</strong> the issue or the text you give it, and the map.</li>
-      <li><strong>First map, Update map, Back a law and Explore this:</strong> Claude Code gets a copy of the project’s files, or the map’s text, for the job you started. Back a law and Explore this can also write files in that copy.</li>
+      <li><strong>First map, Update map, Draft laws, Back a law and Explore this:</strong> Claude Code gets a copy of the project’s files, or the map’s text, for the job you started. One press can start several runs, such as a writer and a reviewer. For Update map and Draft laws the copy can include files you have not committed, but not those Git ignores. Back a law and Explore this can also write files in that copy.</li>
       <li><strong>Guard with a law:</strong> the stored PR brief and the map.</li>
       <li><strong>Test</strong> in Settings: one tiny call to the writer you picked.</li>
       </ul>
       <p>Around a background run, or when you press Detect again, plotkeeper may also run <code>claude -p /usage</code> to read how much of your plan is used.</p>
-      <p>A background run (a map text review, First map, Update map, Back a law or Explore this) works in a sandbox on a copy. The sandbox blocks credential folders such as <code>~/.ssh</code> and plotkeeper’s own data folder. It does not block reading the rest of your home folder. On Linux, a run that uses a shell (Back a law) also blocks the rest of your home folder, apart from the toolchains it needs. Windows has no such sandbox: there a run gets no shell, Claude Code's own permission rules keep its file tools out of those folders, and Back a law does not run.</p>
+      <p>A background run (a map text review, First map, Update map, Draft laws, Back a law or Explore this) works in a sandbox on a copy. The sandbox blocks credential folders such as <code>~/.ssh</code> and plotkeeper’s own data folder. It does not block reading the rest of your home folder. On Linux, a run that uses a shell (Back a law) also blocks the rest of your home folder, apart from the toolchains it needs. Windows has no such sandbox: there a run gets no shell, Claude Code's own permission rules keep its file tools out of those folders, and Back a law does not run.</p>
       <h2>What is sent to GitHub and your git host</h2>
       <p>These use your own <code>gh</code> and <code>git</code>, with your own login.</p>
       <ul>
-      <li><strong>On by default, <code>gh</code>:</strong> plotkeeper asks GitHub about your branches’ pull requests and issues, the project’s open PRs, and its latest CI run. It asks at a start, when an agent’s turn ends, and when you open or return to the page. GitHub sees the repository, branch names and PR and issue numbers, not your code.</li>
-      <li><strong>On by default, <code>git fetch</code>:</strong> for a project whose map you have opened, when you open or return to the map and when a turn ends. A map text review fetches its PR too. A fetch only downloads.</li>
-      <li><strong>Only when you click Open draft PR:</strong> the change is pushed to a new branch and a draft PR is opened.</li>
+      <li><strong>On by default, <code>gh</code>:</strong> plotkeeper asks GitHub about your branches’ pull requests and issues, the project’s open PRs, and its latest CI run. It asks at a start, when an agent’s turn ends, and when you open or return to the page. GitHub sees the repository, your GitHub user, branch names and PR and issue numbers, not your code.</li>
+      <li><strong>On by default, <code>git fetch</code>:</strong> for a project whose map you have opened, when you open or return to the map and when a turn ends. It also runs for any project when the PR of an agent’s worktree merges, and a map text review fetches its PR. A fetch only downloads.</li>
+      <li><strong>Only after you press a button that proposes a change</strong> (Open draft PR, Open a draft PR, Open a PR, Draft laws, or Keep on a drafted law): the change is pushed to a new branch and a draft PR is opened. When the map is on your default branch, Draft laws does this by itself once its laws are written.</li>
       </ul>
       <h2>Other connections</h2>
       <ul>
       <li><strong>npm:</strong> <code>npx plotkeeper</code> and <code>npm install</code> download the package from the npm registry. plotkeeper itself never looks for a new version.</li>
       <li><strong>The commands it runs:</strong> <code>claude</code>, <code>codex</code>, <code>gh</code> and the others may contact their makers on their own, for a login or an update for example. Their own policies and settings cover that.</li>
-      <li><strong>Your own commands:</strong> a <code>setup</code> command you put in <code>settings.json</code> runs before a background run, with the network.</li>
+      <li><strong>Your own commands:</strong> a <code>setup</code> command you put in <code>settings.json</code> runs before Back a law or Explore this, with the network.</li>
       <li><strong>The website,</strong> plotkeeper.dev, sets no cookies and has no analytics. GitHub Pages hosts it and <a href="https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages">logs visitors’ IP addresses</a> for security.</li>
       </ul>
       <h2>How to turn each one off</h2>
@@ -109,13 +108,13 @@
       <dt>Everything plotkeeper starts</dt>
       <dd>Stop plotkeeper with <code>Ctrl+C</code>. A background run already going finishes by itself, within 30 minutes; cancel it on the map first.</dd>
       <dt>PR briefs and map text reviews</dt>
-      <dd>Turn off &ldquo;Write PR briefs and review map text automatically&rdquo; in Settings (<code>prBriefs.auto</code> in <code>settings.json</code>, on by default): none then starts by itself, though opening a brief or pressing &ldquo;Review map text&rdquo; still runs one. They also do not run when plotkeeper finds no <code>claude</code> command at its start. A PR left as a draft gets no brief and no review.</dd>
+      <dd>Turn off &ldquo;Write PR briefs and review map text automatically&rdquo; in Settings (<code>prBriefs.auto</code> in <code>settings.json</code>, on by default): none then starts by itself, except a map text review of a PR that Draft laws or Keep opened. Opening a brief or pressing &ldquo;Review map text&rdquo; still runs one. They also do not run when plotkeeper finds no <code>claude</code> command at its start. Any other PR left as a draft gets no brief and no review.</dd>
       <dt>Session texts</dt>
       <dd>Stop plotkeeper, remove <code>summaries.writer</code> from <code>settings.json</code>, and put <code>{&quot;open&quot;: false}</code> in <code>writer-gate.json</code>. Both files are in the data folder. Or pick a local Ollama to keep the texts on your computer.</dd>
       <dt>GitHub lookups</dt>
       <dd>Log out of <code>gh</code>, or do not install it. Then no PR briefs or map text reviews start either.</dd>
       <dt><code>git fetch</code></dt>
-      <dd>There is no setting for this. It does not run for a project whose map you never open.</dd>
+      <dd>There is no setting for this. For a project whose map you never open, it runs only when the PR of an agent’s worktree merges, or for a map text review.</dd>
       <dt>The record of your sessions</dt>
       <dd><code>plotkeeper uninstall</code> removes the hooks. You can also answer No when plotkeeper asks to wire your agents.</dd>
       </dl>
@@ -133,6 +132,7 @@
       </li>
       <li><p>Delete the background runs’ folder: <code>~/Library/Caches/plotkeeper/</code> on macOS, <code>~/.cache/plotkeeper/</code> or <code>plotkeeper/</code> in your <code>$XDG_CACHE_HOME</code> on Linux. On Windows they are inside the folder in step 3.</p></li>
       <li><p>Clear your browser’s data for <code>127.0.0.1</code>.</p></li>
+      <li><p>Delete <code>system-map.json</code> from a project if you no longer want its map.</p></li>
       </ol>
       <p>What an AI provider or GitHub already received is under their policies; ask them to delete it.</p>
       <h2>Questions and changes</h2>
