@@ -27,6 +27,47 @@ export function diffLines(hunk: string): DiffLine[] {
     .map((line) => ({ kind: kind(line), text: line }));
 }
 
+const diffLine = ({ kind, text: line }: DiffLine) => text("pre", line || " ", `diff-line ${kind}`);
+
+function appendChangedLines(body: HTMLElement, value: string, kind: "add" | "del") {
+  if (value === "") return;
+  const sign = kind === "add" ? "+" : "-";
+  for (const line of value.replace(/\n$/, "").split("\n")) {
+    body.append(diffLine({ kind, text: sign + line }));
+  }
+}
+
+type Replacement = { old_string: string; new_string: string; replace_all?: unknown };
+
+function isReplacement(value: unknown): value is Replacement {
+  return typeof value === "object" && value !== null
+    && "old_string" in value && typeof value.old_string === "string"
+    && "new_string" in value && typeof value.new_string === "string";
+}
+
+/** Preview the file content carried by a permission request. */
+export function permissionDiff(tool: string, input: Record<string, unknown>): HTMLElement | null {
+  if (typeof input.file_path !== "string") return null;
+  const body = text("div", "", "diff-body permission-diff");
+  body.dir = "ltr";
+  body.translate = false;
+  if (tool === "Write" && typeof input.content === "string") {
+    body.append(text("p", "Whole file: replaces it if it exists", "diff-note"));
+    appendChangedLines(body, input.content, "add");
+    return body;
+  }
+  const edits = tool === "Edit" ? [input] : tool === "MultiEdit" ? input.edits : null;
+  if (!Array.isArray(edits) || !edits.length || !edits.every(isReplacement)) return null;
+  for (const edit of edits) {
+    const replacement = text("div", "", "diff-replacement");
+    if (edit.replace_all === true) replacement.append(text("p", "Replace every match", "diff-note"));
+    appendChangedLines(replacement, edit.old_string, "del");
+    appendChangedLines(replacement, edit.new_string, "add");
+    body.append(replacement);
+  }
+  return body;
+}
+
 /** The turn whose diff the palette opens: `index` of the newest turn that has files, none for an agent without trees. */
 export function newestDiff(turns: Pick<Turn, "files">[], capabilities: Pick<Capabilities, "turn_trees">): number | null {
   if (!capabilities.turn_trees) return null;
@@ -55,7 +96,7 @@ function fileFold(session: string, index: number, file: TurnFile): HTMLElement {
   invoke("turn_file_hunk", { session, turn: index, root: file.root, path: file.path, from: file.from, all: true })
     .then((hunk) => {
       if (!hunk || hunk.binary) return void body.replaceChildren(statusLine(hunk ? "empty" : "error", hunk ? "Binary file: no lines to show." : "The hunk could not be read."));
-      body.replaceChildren(...diffLines(hunk.text).map((line) => text("pre", line.text || " ", `diff-line ${line.kind}`)));
+      body.replaceChildren(...diffLines(hunk.text).map(diffLine));
     })
     .catch((e) => body.replaceChildren(statusLine("error", `The hunk could not be read: ${messageOf(e)}`)));
   return fold;

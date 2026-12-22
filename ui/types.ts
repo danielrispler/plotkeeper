@@ -135,7 +135,7 @@ export type Subagent = {
 };
 // Who a session that needs Daniel waits on, and since when: the subagent who asks, or null for its
 // own agent.
-type Asker = { agent: string | null; since: number };
+type Asker = { agent: string | null; since: number; on?: "permission" | "question" | "other"; text?: string };
 // Who sent a prompt: Daniel, a wake-up naming the task that returned, or a known task id in markup
 // the studio does not know, which counts as Daniel's.
 type Sender = "daniel" | { wake_up: string } | { unrecognised: string };
@@ -155,8 +155,8 @@ export type Question = { tool_use_id: string; agent: string | null; questions: A
  */
 export type CheckStatus = "passed" | "failed" | "ran" | "running";
 /**
- * A check of a turn: a suite, the list entry its commands matched, in a worktree; its last run's status, how many earlier runs
- * failed, and each run with its own command. `call` and `agent` find a run's output (`check_output`).
+ * A check as a stored summary's facts hold it: a suite, the list entry its commands matched, in a worktree; its last run's status, how
+ * many earlier runs failed, and each run with its own command. `call` and `agent` find a run's output (`check_output`).
  */
 export type Check = {
   suite: string;
@@ -167,6 +167,8 @@ export type Check = {
   retries: number;
   runs: { command: string; statement: string; status: CheckStatus; exit_code: number | null; call: string; agent: string | null; started_at: number | null; ended_at?: number | null }[];
 };
+/** A check of a turn, as the session list sends it: at most its last run, with only what finds that run's output (#1436). */
+export type TurnCheck = Omit<Check, "runs"> & { runs: Pick<Check["runs"][number], "call" | "agent">[] };
 export type Turn = {
   started_at: number;
   ended_at: number | null;
@@ -175,7 +177,7 @@ export type Turn = {
   wake_up?: boolean;
   id: string | null;
   message: string | null;
-  checks: Check[];
+  checks: TurnCheck[];
   // The checks its feed block lists, newest first (the core's rule, not the window's).
   listed: ListedCheck[];
   files: TurnFiles | null;
@@ -300,7 +302,7 @@ export type Decision = {
   call: string;
   agent: string | null;
   tool: string;
-  input: { questions?: Asked[]; plan?: string; command?: string; file_path?: string; url?: string };
+  input: Record<string, unknown> & { questions?: Asked[]; plan?: string; command?: string; file_path?: string; url?: string };
   answer: Record<string, string> | "allow" | "deny";
   at: number;
   source: "card" | "terminal";
@@ -365,6 +367,8 @@ type SummaryRequest = {
   card: string | null;
   facts: { files: TurnFile[]; checks: Check[]; external: number };
   wanted: boolean;
+  // The questions he answered in the turn (spec #1428).
+  answers: { question: string; reply: string }[];
 };
 export type TurnSummary = {
   request?: SummaryRequest;
@@ -490,6 +494,7 @@ export type Work = {
 // positions and tiers for it. A feature of the view adds its field here and in `MapState` there; `server/tests/wire.rs` holds
 // the two to agree (#333).
 // What landed since Daniel caught up and what he has read of each PR's brief (`fog.rs`); `UserMap.fog`, which the window does not read.
+type PrRead = { lit: string[][]; chapters: Record<string, { head: string; at: number }> };
 type FogState = {
   reviews_started?: boolean;
   // A map state of this project has shown mist; it never goes back (#1376). Once set, the live map draws no weekly brackets.
@@ -499,7 +504,8 @@ type FogState = {
   parts: Record<string, FogEntry[]>;
   // Commits that held no readable map, by commit (#1372): the PR its subject names and each changed path with its changed lines.
   files?: Record<string, { pr: number | null; paths: Record<string, number> }>;
-  reads: Record<string, { lit: string[][]; chapters: Record<string, { head: string; at: number }> }>;
+  reads: Record<string, PrRead>;
+  past_reads?: Record<string, PrRead>;
 };
 /**
  * One commit Daniel has not caught up on, on one part: the PR its subject names, and why it fogs the part (`fog::Change`: "added",
@@ -547,7 +553,10 @@ export type MapWeek = {
   start: { part: string; lines: number; dependents: number } | null;
 };
 
+type HistoryVersion = { head: string; map_hash: string };
+
 export type MapState = {
+  history: HistoryVersion | null;
   project: string;
   // "not-git": the project's folder is in no git repository, so there is no map to read or draft.
   status: "loaded" | "none" | "unreadable" | "not-git";
@@ -605,6 +614,7 @@ export type MapState = {
   // The files the free check found that no part of the shown map owns (#1102), by folder, each placed by the scan's rule with its reason;
   // empty before a check and for a map that cannot be edited; a past payload has none.
   new_files?: Placement[];
+  skipped_test_parts?: string[];
   // The parts of the shown map that are drifted (#1104, `map_drift.rs`), by id in the map's order: a file each owns changed on the default
   // branch after its text was last written or passed the still-true check, a light edit made or reshaped it, or an item has an open flag.
   // Before the free check only open flags are known.
@@ -731,9 +741,9 @@ export type Expected = { expected: string[]; touched: string[] };
 // it was asked for, started or ended, by its state. An ended run says how it ended in `line`, lists the tool calls it was denied, and
 // carries its `prompt` to copy on every end but a clean one. `paused` is why every queue waits, null while they run.
 type RunEnd = "done" | "denied" | "failed" | "timed-out" | "died" | "setup-failed" | "not-logged-in" | "rate-limited";
-export type RunView = { id: string; kind: "back-law" | "micro-world" | "map-review" | "first-map" | "law-draft"; state: "queued" | "running" | "ended"; at: number; outcome: RunEnd | null; line: string | null; warning?: string | null; denials: string[]; prompt: string | null; cost?: Figure | null };
+export type RunView = { id: string; held?: boolean; kind: "back-law" | "micro-world" | "map-review" | "first-map" | "law-draft"; state: "queued" | "running" | "ended"; at: number; outcome: RunEnd | null; line: string | null; warning?: string | null; denials: string[]; prompt: string | null; cost?: Figure | null };
 // `total`: what every run of the last 7 days cost, all projects, dismissed runs included; null when that is nothing (#1060).
-export type Runs = { paused: string | null; runs: RunView[]; total?: Figure | null };
+export type Runs = { queued?: number; paused: string | null; runs: RunView[]; total?: Figure | null };
 /** Ratifying (`ratify.rs`): an item of a PR is a map change (kind part, zone, actor, link, law or flow) or a decision the agent declared. */
 export type PendingItem = { pr: number; kind: string; id: string };
 // `evidence` (#499): on a link the PR adds, the import sites behind it, stored on its brief when it was written, read at `head`.
@@ -824,7 +834,10 @@ type StoredBrief = {
 // The cut diff's files none of whose hunks were sent and those sent in part, with its bytes sent and not sent; the claim check's error; the
 // extensions of the diff's source languages no extractor of the map reads (`understanding/src/pr_brief.rs`, `PartialFacts`).
 type DiffCut = { files_cut: string[]; files_partial: string[]; bytes_sent: number; bytes_cut: number };
-export type PartialFacts = { cut?: DiffCut; claim_error?: string; no_extractor?: string[] };
+export type PartialFacts = {
+  cut?: DiffCut; claim_error?: string; no_extractor?: string[];
+  commit_only?: "no_gh" | "no_account" | "no_pr" | "different_pr";
+};
 export type Guard = { parts: string[] };
 /** A new law (#401): drafted by the writer from a PR's facts, confirmed or edited by Daniel, then added with its test by a run. */
 export type NewLaw = { id: string; on: string; text: string };
@@ -836,20 +849,32 @@ export type NewLaw = { id: string; on: string; text: string };
  * `paths` changed, and changed files of lit parts and root build manifests.
  */
 export type StaleBase = { laws: string[]; links: string[]; flows: string[]; paths: string[]; files: string[] };
-export type BriefView = { brief: StoredBrief; partial: boolean; expected?: Expected; stale_base?: StaleBase; since?: string };
+// The panel adds `landed` for playback. The stored brief keeps the head it was written at.
+export type BriefView = { landed?: string; brief: StoredBrief; partial: boolean; expected?: Expected; stale_base?: StaleBase; since?: string };
 /** What `pr_brief` answers: the brief, or that its write has started (it comes through `map-landed`). */
 export type BriefOpened = BriefView | { writing: true };
 /** A file a PR changed, with its lines added and removed; null of both for a binary file. */
 export type ChangedFile = { path: string; added: number | null; removed: number | null };
+export type PastGh = "missing" | "installed" | "account";
+export type PastReason = "no-claude" | "map-only" | "no-part" | "moved" | "untracked";
+export type PastStart = { kind: "started" | "writing" | "stored" } | { kind: "refused"; reason: PastReason };
+export type PastOffer = {
+  reason: PastReason | null;
+  /** A stored commit-only story can be rewritten when past_story_gh answers account. */
+  rewrite_with_gh: boolean;
+  estimate: Figure;
+  median_ms: number | null;
+} & ({ state: "ready" | "stored" | "failed" } | { state: "writing"; stage: CatchUpStage });
 /**
  * What `pr_panel` answers (`PrPanel` in `server/src/pr_briefs/view.rs`, spec #957): what the PR panel shows beyond the stored brief, for an open or a
- * merged PR. `branch`: null once merged. `head`: the PR's head while open, its squash commit on the default branch once merged. `brief_head`: the
+ * merged PR. `branch`: null once merged. `head`: the PR's head while open, its landed commit once merged. `brief_head`: the
  * latest stored brief's head, stale or not, null with none stored; `chapters_read`: the indices of its chapters read to their end at that head.
  * `since_chapters`: the chapter titles of the "Since you read" story stored for the open PR's head (the story's own title for a single one), empty
  * when there is none. `map_changes`: what the PR's Map diff marks, in the short brief's words (`MapCounts::sentence`), null when the map did
  * not change. `files`: every file the PR changed, uncapped.
  */
 export type PrPanel = {
+  past?: PastOffer;
   number: number; title: string; branch: string | null; head: string; merged: boolean; brief_head: string | null; chapters_read: number[];
   since_chapters: string[]; map_changes: string | null; files: ChangedFile[];
 };
@@ -875,19 +900,25 @@ export type Ci = {
 export type Proof = { file: string; line: number; test: string | null; first: number; snippet: string };
 
 /**
- * One commit of a part's history strip, oldest first; `fogged` is a commit Daniel has not caught up on.
- * `brief`: the PR whose stored brief this commit offers (`pr_briefs.rs`), when it has one.
+ * One commit of a part's history strip, newest first; `fogged` is a commit Daniel has not caught up on.
  */
-export type HistoryEntry = { commit: string; short: string; label: string; fogged: boolean; brief: number | null };
+export type HistoryEntry = { placement: "own" | "today"; commit: string; short: string; label: string; fogged: boolean; pr: number | null };
+export type HistoryPage = {
+  history: HistoryVersion | null;
+  entries: HistoryEntry[];
+  cursor: number | null;
+  stop: "rows" | "limit" | "start";
+  reached: number | null; // Oldest inspected commit's time in Unix seconds.
+};
 /** The ready PRs of a session's project that a brief waits for (`briefs_waiting`). */
 export type WaitingBriefs = { project: string; numbers: number[] };
 /** The map as of a commit (a scrub), and a commit's files with their diffs (the drill-down). */
-export type HistoricalMap = { commit: string; short: string; label: string; source: string };
+export type HistoricalMap = { pr: number | null; placement: "own" | "today"; parts: string[]; removed: number; unowned: number; commit: string; short: string; label: string; source: string };
 export type CommitFiles = { commit: string; short: string; label: string; url: string | null; files: { path: string; diff: string }[] };
 /**
  * What `pr_diff` is asked (`map.rs`): `parts`, only the files these parts own; `paths`, only these files; every file the PR changed when both are absent; `base`, a since story's head, which the diff runs from (#497).
  */
-export type PrDiffArgs = { project: string; number: number; head: string; title: string; parts?: string[]; paths?: string[]; base?: string };
+export type PrDiffArgs = PrTarget & { head: string; title: string; parts?: string[]; paths?: string[]; base?: string };
 
 /**
  * A project of the saved list (`server/src/projects.rs`): its main checkout, whether its folder was moved or deleted, and whether it is
@@ -905,7 +936,7 @@ export type SavedProject = { path: string; gone: boolean; temporary: boolean };
  * scan's placement rule puts each folder of loose files and tests, with why (#1092, "Placement").
  */
 export type MapScan = {
-  expected_ms?: number | null;
+  ms_per_part?: number | null;
   choices: ScanChoices;
   fallback?: boolean;
   map: string;
@@ -926,10 +957,10 @@ export type MapScan = {
 
 /**
  * Where the scan's placement rule (`system_map::placements`) puts a folder of loose files and tests: `folder` is the top-level folder, `""`
- * for the root's own files, or a copy's folder (`copy`), whose loose files it takes; off the map or a new part, with a one-line reason.
+ * for the root's own files, or a copy's folder (`copy`), whose loose files it takes; off the map, a new part, or a kept copy, with a one-line reason.
  * `holds_parts` says a part's path is inside the folder, so leaving it off is `off-files`, not `ignore-folder`; a copy is left off by `ignore`.
  */
-export type Placement = { folder: string; files: string[]; place: "off" | "new"; reason: string; holds_parts: boolean; copy: boolean };
+export type Placement = { folder: string; files: string[]; place: "off" | "new" | "keep"; reason: string; holds_parts: boolean; copy: boolean };
 
 /**
  * One change of the skeleton on the scan screen (`Edit` in `server/src/map_scan.rs`, #761); `part: null` gives the files a new part. Split
@@ -973,7 +1004,7 @@ export type MapDraft = {
   map: string;
   // `estimate`: what a failed group's Retry is estimated to cost (#1060). `check`: Update map's still-true check, a group with no writer
   // (#1105); a past payload has none.
-  groups: { parts: string[]; zones: string[]; state: MapDraftState; why: string | null; redraft: boolean; undone: boolean; estimate?: Figure | null; check?: boolean }[];
+  groups: { run?: string | null; parts: string[]; zones: string[]; state: MapDraftState; why: string | null; redraft: boolean; undone: boolean; estimate?: Figure | null; check?: boolean }[];
   verdicts: Record<string, MapReviewItem>;
   rewritten: Record<string, { before: string; why: string; summary: string | null }>;
   settled: string[];
@@ -982,7 +1013,7 @@ export type MapDraft = {
   ready: boolean;
   path: string;
   save?: { state: "saving" } | { state: "failed"; why: string } | { state: "saved"; exclude_failed: boolean } | { state: "appeared" } | null;
-  expected_ms?: number | null;
+  ms_per_part?: number | null;
   // What the draft's runs cost together, writers, reviewers, redrafts and retries (#1060); null while none recorded a cost.
   cost?: Figure | null;
   // An Update map run's (#1105): its map is the shown map with the run's text in it, nothing is loose, and Accept is not for it. A past
@@ -1082,6 +1113,7 @@ type None = Record<string, never>;
 type Project = { project: string };
 type InPart = { project: string; part: string };
 type InPr = { project: string; number: number };
+type PrTarget = InPr & { landed?: string };
 type Expecting = { expected?: string | null };
 // The editor Open in editor uses, `openFilesIn` in `settings.json` (spec #873, "Settings"): `auto` picks the one that runs.
 export type OpenFilesIn = "auto" | "zed" | "cursor" | "vscode" | "jetbrains";
@@ -1201,7 +1233,7 @@ export interface Commands {
   map_keep_text: { args: InPart; reply: void };
   map_know: { args: InPart; reply: UserMap };
   map_refresher: { args: InPart; reply: UserMap };
-  map_history: { args: InPart; reply: HistoryEntry[] };
+  map_history: { args: InPart & { cursor?: number | null }; reply: HistoryPage };
   map_at: { args: Project & { commit: string }; reply: HistoricalMap };
   map_commit: { args: Project & { commit: string }; reply: CommitFiles };
   map_marks: { args: { projects: string[] }; reply: ProjectMark[] };
@@ -1265,8 +1297,10 @@ export interface Commands {
   map_update_undo: { args: InPart; reply: void };
   pr_brief: { args: InPr & { full?: boolean | null }; reply: BriefOpened | null };
   // The latest stored brief as stored, stale or not, never a since story; it starts no write (spec #957).
-  pr_brief_stored: { args: InPr; reply: BriefView | null };
-  pr_panel: { args: InPr; reply: PrPanel };
+  pr_brief_stored: { args: PrTarget; reply: BriefView | null };
+  past_story_gh: { args: Project; reply: PastGh };
+  write_past_story: { args: InPr & { landed: string }; reply: PastStart };
+  pr_panel: { args: PrTarget; reply: PrPanel };
   // `older` (#638): "Read the one you have", the stored catch-up of an earlier fog list while it still holds.
   part_catch_up: { args: InPart & { older?: boolean | null }; reply: CatchUpOpened | null };
   part_catch_up_done: { args: InPart & { fog: string[] }; reply: void };
@@ -1277,13 +1311,14 @@ export interface Commands {
   pre_flight_clear: { args: Project; reply: null };
   micro_world_explore: { args: Project & { subject: { kind: "flow"; id: string } | { kind: "figure"; pr: number; chapter: number; step: number } }; reply: Explored };
   micro_world_page: { args: Project & { key: string }; reply: string };
-  brief_chapter_done: { args: InPr & { chapter: number; head: string }; reply: void };
+  brief_chapter_done: { args: PrTarget & { chapter: number; head: string; writtenAt: number }; reply: void };
   brief_since_done: { args: InPr & { head: string }; reply: void };
   briefs_waiting: { args: { project: string }; reply: WaitingBriefs | null };
-  pr_ratify: { args: InPr; reply: RatifyRow[] };
+  // null withholds Ratify altogether for a past story. An empty list still allows Guard and head lines.
+  pr_ratify: { args: PrTarget; reply: RatifyRow[] | null };
   pr_map_review: { args: InPr; reply: MapReview | null };
   map_review_start: { args: InPr; reply: MapReview | null };
-  pr_map_diff: { args: InPr; reply: MapDiff | null };
+  pr_map_diff: { args: PrTarget; reply: MapDiff | null };
   ratify_site: { args: Project & { head: string; file: string; line?: number | null }; reply: SiteSnippet };
   projects: { args: None; reply: SavedProject[] };
   remove_project: { args: { path: string }; reply: SavedProject[] };
@@ -1324,7 +1359,7 @@ export interface Commands {
   law_patch_discard: { args: Project & { id: string }; reply: void };
   law_patch_open: { args: Project & { id: string }; reply: LawPatchOpened };
   new_law: { args: Project & { law: NewLaw; guards?: number | null }; reply: BackLawStarted };
-  guard_draft: { args: InPr; reply: NewLaw };
+  guard_draft: { args: PrTarget; reply: NewLaw };
   runs_resume: { args: None; reply: void };
   select: { args: { id: string | null }; reply: Selection | null };
   selected: { args: None; reply: Selection | null };

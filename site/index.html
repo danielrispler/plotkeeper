@@ -243,7 +243,7 @@
           <article class="card reveal">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="9.5" rx="2" /><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" /></svg>
             <h3>Consent &amp; credentials</h3>
-            <p>Asks before wiring, never opens <code>~/.claude/settings.json</code>, <code>~/.codex/config.toml</code> or credential files; <code>plotkeeper uninstall</code> reverses everything.</p>
+            <p>Asks before wiring and never opens <code>~/.claude/settings.json</code>, <code>~/.codex/config.toml</code> or credential files. <code>plotkeeper uninstall</code> undoes plotkeeper’s agent wiring and keeps your recorded history. If it finds saved diffs, it asks once in a terminal whether to delete them. Saying no, pressing Enter or running without a terminal keeps them. Your Git commits and branches stay either way.</p>
           </article>
           <article class="card reveal">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5L12 3l8 4.5v9L12 21l-8-4.5z" /><path d="M4 7.5l8 4.5 8-4.5M12 12v9" /></svg>
@@ -283,13 +283,13 @@
           <details>
             <summary>Does plotkeeper send my code anywhere?</summary>
             <div class="answer">
-              <p>plotkeeper serves its page on <code>127.0.0.1</code> and keeps its event log on your machine. To write turn summaries it sends each turn to the writer you pick in Settings, which runs that model where it runs: by default <code>claude -p</code> on your own subscription, or Codex, Gemini through Antigravity CLI, Copilot CLI, Cursor CLI, an Anthropic API key, or an OpenAI-compatible API such as local Ollama, which keeps it on your machine. PR briefs, First map and background runs use Claude Code. PR briefs start on their own when a pull request is ready, and send part of its diff. It never opens your agents’ credential files. The <a href="/privacy.html">privacy policy</a> has the full list.</p>
+              <p>plotkeeper serves its page on <code>127.0.0.1</code> and keeps its event log on your machine. To write turn summaries it sends each turn to the writer you pick in Settings, which runs that model where it runs: by default <code>claude -p</code> on your own subscription, or Codex, Copilot CLI, Cursor CLI, an Anthropic API key, or an OpenAI-compatible API such as local Ollama, which keeps it on your machine. PR briefs, First map and background runs use Claude Code. PR briefs start on their own when a pull request is ready, and send part of its diff. It never opens your agents’ credential files. The <a href="/privacy.html">privacy policy</a> has the full list.</p>
             </div>
           </details>
           <details>
             <summary>How do I keep an architecture diagram of my codebase up to date?</summary>
             <div class="answer">
-              <p>plotkeeper keeps the map in <code>system-map.json</code> in your repository. In a repository with no map, <strong>First map</strong> scans the folders for free, then drafts the parts and their links with Claude Code for you to accept. Add <code>plotkeeper map check</code> to CI and it fails whenever the code and the map disagree. Links are proven from imports in Rust, TypeScript, JavaScript, Go, Python, Java, PHP, Dart, C, C++ and .NET.</p>
+              <p>plotkeeper keeps the map in <code>system-map.json</code> in your repository. In a repository with no map, plotkeeper scans the folders for free and shows the parts and links it finds. Press <strong>Build my map</strong> and Claude Code names and describes them. That map stays on your machine, out of Git, until you choose <strong>Track with Git</strong> and commit it. Then add <code>plotkeeper map check</code> to CI and it fails whenever the code and the map disagree. Links are proven from imports in Rust, TypeScript, JavaScript, Go, Python, Java, PHP, Dart, C, C++ and .NET.</p>
             </div>
           </details>
         </div>

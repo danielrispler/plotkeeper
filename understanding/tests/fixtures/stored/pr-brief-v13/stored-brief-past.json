@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "pr": 488,
+  "head": "cafe4880cafe4880cafe4880cafe4880cafe4880",
+  "written_at": 1795200000000,
+  "stale": false,
+  "model": "opus",
+  "shape": {
+    "chapters": false,
+    "required": [
+      "alpha"
+    ],
+    "also": [],
+    "overview": false,
+    "flows_changed": []
+  },
+  "brief": {
+    "title": "Alpha keeps order",
+    "overview": [],
+    "chapters": [
+      {
+        "behaviour": "story",
+        "parts": [
+          "alpha"
+        ],
+        "title": "Order",
+        "steps": [
+          {
+            "k": "Now",
+            "h": "Alpha keeps order",
+            "b": "Alpha sends the oldest item first.",
+            "on": [
+              "alpha"
+            ],
+            "hops": [],
+            "law": null,
+            "covered_by": null,
+            "list": [],
+            "risks": [],
+            "fig": null,
+            "check": null,
+            "cites": [],
+            "flags": []
+          }
+        ],
+        "flags": [],
+        "gist": "Alpha sends the oldest item first.",
+        "gist_flags": []
+      }
+    ],
+    "also": [],
+    "decisions": [],
+    "unseen": [],
+    "flags": []
+  },
+  "partial_facts": {
+    "commit_only": "no_account"
+  }
+}

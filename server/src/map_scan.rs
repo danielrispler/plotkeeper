@@ -43,7 +43,7 @@ pub struct MapScan {
     pub dissolved: Vec<Dissolved>,
     /// What Build my map is estimated to cost for the skeleton's parts, its reviewers and redrafts included (`run_cost.rs`).
     pub estimate: Option<crate::run_cost::Figure>,
-    pub expected_ms: Option<u64>,
+    pub ms_per_part: Option<u64>,
 }
 
 /// A zone an edit removed (`MapScan.dissolved` in `ui/types.ts`): its name, and how many parts were left in it, one or none.
@@ -133,15 +133,15 @@ fn with_draft_options(
     unfinished: impl Fn(&str, &str) -> bool,
 ) -> MapScan {
     let parts = u32::try_from(scan.files.len()).unwrap_or(u32::MAX);
-    let costs = runner.costs();
+    let costs = runner.costs().first_map(unfinished);
     MapScan {
-        expected_ms: costs.first_map_ms(unfinished),
+        ms_per_part: costs.ms_per_part,
         run_unavailable: run_unavailable(
             runner,
             find_claude,
             "Needs the claude CLI, which is not on your PATH.",
         ),
-        estimate: Some(costs.estimate(crate::runner::Kind::FirstMap, parts)),
+        estimate: Some(costs.estimate(parts, false)),
         ..scan
     }
 }
@@ -881,6 +881,7 @@ fn screen_of(root: &Path, mut map: Value, found: system_map::Scan, files: Vec<St
         &map,
         &[loose_files.as_slice(), &loose_tests].concat(),
         &ignore_candidates,
+        &files,
     );
     let sizes = report
         .parts
@@ -906,7 +907,7 @@ fn screen_of(root: &Path, mut map: Value, found: system_map::Scan, files: Vec<St
         map: map.to_string(),
         dissolved: Vec::new(),
         estimate: None,
-        expected_ms: None,
+        ms_per_part: None,
     }
 }
 
@@ -919,6 +920,52 @@ mod tests {
         let path = root.join(file);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
+    }
+
+    fn check_build_history(dir: &Path, scan: MapScan) {
+        // Three drafts per stage, each with one facts group and one much dearer fallback.
+        let mut lines = Vec::new();
+        for kind in ["first-map", "law-draft"] {
+            for draft in 1..=3 {
+                for fallback in [false, true] {
+                    lines.push(
+                        serde_json::json!({
+                            "id":format!("{kind}-{draft}-{fallback}"), "at":draft, "project":"app",
+                            "kind":kind, "subject":format!("draft-{draft}"), "outcome":"done",
+                            "model":"opus", "units":1, "fallback":fallback,
+                            "cost":if fallback { 10.0 } else { 0.20 }
+                        })
+                        .to_string(),
+                    );
+                }
+            }
+        }
+        write(dir, "background-runs.jsonl", &lines.join("\n"));
+        let runner =
+            crate::runner::Runner::new(crate::runner::Config::beside(&dir.join("events.jsonl")));
+        let measured = with_draft_options(&runner, scan.clone(), || true, |_, _| false);
+        assert_eq!(measured.estimate.unwrap().text, "$10.20 API price");
+        // A cancelled run disqualifies the whole batch even with a later success.
+        // A denied tool still permits writer text, just as in map_draft.
+        for (draft, outcomes, price) in [
+            ("stopped", vec!["cancelled", "done"], 100.0),
+            ("unrecovered", vec!["failed"], 200.0),
+            // The log cannot tell a writer's retry from another group's reviewer.
+            ("retry", vec!["failed", "done"], 4.0),
+            ("denials", vec!["denied"], 1.0),
+            ("active", vec!["done"], 300.0),
+        ] {
+            for (n, outcome) in outcomes.into_iter().enumerate() {
+                lines.push(serde_json::json!({
+                    "id":format!("{draft}-{n}"), "at":10+n, "project":"app", "kind":"first-map",
+                    "duration_ms":500,
+                    "subject":draft,"outcome":outcome,"model":"opus","units":(n==0).then_some(1),"cost":price
+                }).to_string());
+            }
+        }
+        write(dir, "background-runs.jsonl", &lines.join("\n"));
+        let measured = with_draft_options(&runner, scan, || true, |_, id| id == "active");
+        assert_eq!(measured.estimate.unwrap().text, "$2.00–$10.20 API price");
     }
 
     #[test]
@@ -977,36 +1024,14 @@ mod tests {
                 |_, _| false,
             );
             let answer = serde_json::to_value(scan).unwrap();
-            assert_eq!(answer["estimate"]["text"], "$0.25–$0.29 API price");
+            assert_eq!(answer["estimate"]["text"], "$0.08–$0.50 API price");
             assert_eq!(answer["fallback"], false);
             assert_eq!(
                 answer.get("run_unavailable"),
                 Some(&serde_json::json!(reason))
             );
         }
-        // Three drafts per stage, each with one facts group and one much dearer fallback.
-        let mut lines = Vec::new();
-        for kind in ["first-map", "law-draft"] {
-            for draft in 1..=3 {
-                for fallback in [false, true] {
-                    lines.push(
-                        serde_json::json!({
-                            "id":format!("{kind}-{draft}-{fallback}"), "at":draft, "project":"app",
-                            "kind":kind, "subject":format!("draft-{draft}"), "outcome":"done",
-                            "model":"opus", "units":1, "fallback":fallback,
-                            "cost":if fallback { 10.0 } else { 0.20 }
-                        })
-                        .to_string(),
-                    );
-                }
-            }
-        }
-        write(dir.path(), "background-runs.jsonl", &lines.join("\n"));
-        let runner = crate::runner::Runner::new(crate::runner::Config::beside(
-            &dir.path().join("events.jsonl"),
-        ));
-        let measured = with_draft_options(&runner, scan, || true, |_, _| false);
-        assert_eq!(measured.estimate.unwrap().text, "$10.20 API price");
+        check_build_history(dir.path(), scan);
         write(
             dir.path(),
             "src/app/main.ts",
@@ -1736,7 +1761,7 @@ mod tests {
             ),
         ];
         // The placements, by the rule: docs/ and plugins/ hold no code, src/ holds parts beside its loose code, tests/ is code no part
-        // holds, and the copy the scan asks about goes off.
+        // holds, and the suspected copy stays on the map.
         let placed: Vec<(&str, system_map::Place, &str)> = scan
             .placements
             .iter()
@@ -1759,8 +1784,8 @@ mod tests {
                 ),
                 (
                     "src/snapshot-copy/",
-                    system_map::Place::Off,
-                    "Looks like a copy"
+                    system_map::Place::Keep,
+                    "May be a copy: leave it out if it is"
                 ),
             ]
         );
@@ -2004,8 +2029,8 @@ mod tests {
                 folders(2),
                 "small-folders",
                 None,
-                "7 small folders",
-                "6 small folders",
+                "19 small folders",
+                "18 small folders",
             ),
             (folders(2), "small-folders", Some("Bits"), "Bits", "Bits"),
             (
@@ -2019,8 +2044,8 @@ mod tests {
                 members,
                 "top-level-parts",
                 None,
-                "8 top-level parts",
-                "7 top-level parts",
+                "20 top-level parts",
+                "19 top-level parts",
             ),
         ];
         for (files, part, given, before, after) in cases {

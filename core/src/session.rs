@@ -3,7 +3,7 @@
 use crate::paths;
 use crate::{
     Asker, Capabilities, CardRequest, Change, Check, CheckStatus, Facts, Ledger, Listed, Output,
-    SummaryRequest, Transcript, TurnFiles, Work, checks, claude,
+    SummaryRequest, Transcript, TurnFiles, WaitingOn, Work, checks, claude,
     event::{self, Event, Happened, ToolKind},
     output::{Call, step_detail},
     studio::Roots,
@@ -97,7 +97,7 @@ pub struct Session {
     /// The slash command Daniel typed whose forked child is not yet seen, by its prompt id.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub(crate) typed_skill: Option<(String, String)>,
-    /// Who asks Daniel, and since when, while it needs him.
+    /// Who asks Daniel, for what and since when, while it needs him.
     pub asker: Option<Asker>,
     /// Its prompts, oldest first, each marked with who sent it (danielrispler/Falinks#369, decision 7).
     pub prompts: Vec<Prompt>,
@@ -338,6 +338,7 @@ pub struct Turn {
     #[serde(skip)]
     pub(crate) held: Vec<Output>,
     /// How its checks ended, its workers' included: each suite's last run (danielrispler/plotkeeper#112).
+    #[serde(serialize_with = "serialize_checks")]
     pub checks: Vec<Check>,
     /// The checks the feed lists under it: of its own agent, each one's latest run while it runs or
     /// after it failed, newest first.
@@ -432,6 +433,33 @@ impl Decision {
             agent: self.agent.as_deref(),
         }
     }
+}
+
+/// A question the agent asked, with Daniel's reply.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Answered {
+    pub question: String,
+    pub reply: String,
+}
+
+/// Each question of `decisions` with Daniel's reply, in the order asked; plans and permissions are left out.
+pub fn answered<'a>(decisions: impl IntoIterator<Item = &'a Decision>) -> Vec<Answered> {
+    let asked = decisions
+        .into_iter()
+        .filter(|d| d.tool == crate::claude::QUESTION_TOOL)
+        .filter_map(|d| Some((d.input["questions"].as_array()?, d.answer.as_object()?)));
+    asked
+        .flat_map(|(questions, replies)| {
+            questions.iter().filter_map(|asked| {
+                let question = asked["question"].as_str()?;
+                let reply = replies.get(question)?.as_str()?;
+                Some(Answered {
+                    question: question.into(),
+                    reply: reply.into(),
+                })
+            })
+        })
+        .collect()
 }
 
 /// A Bash command auto mode blocked, as a card on its session's view (danielrispler/plotkeeper#170).
@@ -802,6 +830,46 @@ fn serialize_agents<S: serde::Serializer>(
         failed: agent.failed(),
         faded: agent.faded(),
         asked: agent.prompt.lines().map(str::trim).find(|l| !l.is_empty()),
+    });
+    serializer.collect_seq(wire)
+}
+
+/// A turn's checks as the page reads them (#1436): of each one's runs only the last, and of that only its call and
+/// worker. On the turn and not on `checks::Run`, whose every field stored facts keep. `Studio::save` gets them whole.
+fn serialize_checks<S: serde::Serializer>(
+    checks: &[Check],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    if !crate::saved::unsaved(&checks) {
+        return serializer.collect_seq(checks);
+    }
+    #[derive(Serialize)]
+    struct LastRun<'a> {
+        call: &'a str,
+        agent: Option<&'a str>,
+    }
+    #[derive(Serialize)]
+    struct Wire<'a> {
+        suite: &'a str,
+        worktree: &'a str,
+        foreign: bool,
+        status: CheckStatus,
+        retries: u32,
+        /// Empty for a check with no run.
+        runs: Vec<LastRun<'a>>,
+    }
+    let wire = checks.iter().map(|check| Wire {
+        suite: &check.suite,
+        worktree: &check.worktree,
+        foreign: check.foreign,
+        status: check.status,
+        retries: check.retries,
+        runs: (check.runs.last().iter())
+            .map(|run| LastRun {
+                call: &run.call,
+                agent: run.agent.as_deref(),
+            })
+            .collect(),
     });
     serializer.collect_seq(wire)
 }
@@ -1397,11 +1465,14 @@ impl Session {
         turn.ended = true;
         let daniels = self.prompts.iter().rfind(|p| p.sender.is_daniels());
         let woken = self.turns.last().is_some_and(|t| t.wake_up);
+        // A session with no recorded turn is still in its first: every answer is that one's.
+        let started = self.turns.last().map_or(0, |t| t.started_at);
         SummaryRequest {
             handback: turn.handback.take().filter(|_| woken),
             session_id: self.agent.id.clone(),
             id,
             prompt: daniels.map(|p| p.text.clone()).unwrap_or_default(),
+            answers: answered(self.decisions.iter().filter(|d| d.at >= started)),
             intentions: turn.intentions(),
             responses: turn.responses,
             card,
@@ -1492,11 +1563,12 @@ impl Session {
     /// Ends its turn at `at`, with the change since the turn's base: a card on it, else on its
     /// workers' cards since its last card, or only its brief when a wake-up opened the turn.
     pub(crate) fn end_turn(&mut self, change: Option<Change>, at: u64) -> Option<Output> {
-        // A blocked command outlasts the turn it stopped: it waits on Daniel until his next prompt (#572). So does a
-        // round through the turn a wake-up opened, which Daniel has not answered (spec #998).
+        // A blocked command outlasts the turn it stopped: it waits on Daniel until his next prompt (#572). So do a question
+        // with no call to wait on (#1435) and a round through the turn a wake-up opened, which Daniel has not answered
+        // (spec #998). A subagent's block stays through `unblock`.
         let kept = |w: &Block| match w.cause {
-            Cause::Denied => w.agent.is_none(),
             Cause::Round => self.woken,
+            Cause::Denied | Cause::Question => w.agent.is_none(),
             _ => false,
         };
         let kept: Vec<Block> = self.blocks.iter().filter(|w| kept(w)).cloned().collect();
@@ -1697,6 +1769,7 @@ impl Session {
     pub(crate) fn block(
         &mut self,
         cause: Cause,
+        on: WaitingOn,
         tool: String,
         input: Value,
         agent: Option<String>,
@@ -1705,6 +1778,7 @@ impl Session {
         let named = agent.is_some() || cause == Cause::Call;
         let mut block = Block {
             cause,
+            on,
             tool,
             input,
             agent,
@@ -1715,7 +1789,10 @@ impl Session {
             denied: None,
             stopped: false,
         };
-        let mut calls = self.running.iter().filter(|c| block.takes(c));
+        let mut calls = self
+            .running
+            .iter()
+            .filter(|c| block.takes(c, self.capabilities.agent));
         let calls: Vec<&Call> = if named {
             calls.next_back().into_iter().collect()
         } else {
@@ -1731,9 +1808,16 @@ impl Session {
     /// Adds a notice by `agent` on one running call alone, so that only its end clears it: call `id`,
     /// or with none the latest started. With no such call, the next call to start takes it (the
     /// hooks are async); otherwise it lasts until its turn ends.
-    pub(crate) fn notice_on(&mut self, id: Option<&str>, agent: Option<String>, at: u64) {
+    pub(crate) fn notice_on(
+        &mut self,
+        id: Option<&str>,
+        on: WaitingOn,
+        agent: Option<String>,
+        at: u64,
+    ) {
         let mut block = Block {
             cause: Cause::Notice,
+            on,
             tool: String::new(),
             input: Value::Null,
             named: agent.is_some(),
@@ -1744,7 +1828,10 @@ impl Session {
             denied: None,
             stopped: false,
         };
-        let mut calls = self.running.iter().filter(|c| block.takes(c));
+        let mut calls = self
+            .running
+            .iter()
+            .filter(|c| block.takes(c, self.capabilities.agent));
         let call = match id {
             Some(id) => calls.find(|c| c.id.as_deref() == Some(id)),
             None => calls.next_back(),
@@ -1767,6 +1854,7 @@ impl Session {
         self.blocks.retain(|b| b.cause != Cause::Round);
         self.blocks.push(Block {
             cause: Cause::Round,
+            on: WaitingOn::Other,
             tool: String::new(),
             input: Value::Null,
             agent: None,
@@ -1797,6 +1885,7 @@ impl Session {
         self.asker = self.blocks.first().map(|block| Asker {
             agent: block.asker(),
             since: block.at,
+            on: block.on.clone(),
         });
     }
 
@@ -1824,6 +1913,7 @@ impl Session {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Block {
     pub(crate) cause: Cause,
+    pub(crate) on: WaitingOn,
     /// The tool it asks for, when its cause is a call.
     pub(crate) tool: String,
     pub(crate) input: Value,
@@ -1851,7 +1941,7 @@ pub(crate) struct Block {
 pub(crate) enum Cause {
     /// A tool call that asks, or a permission request for one.
     Call,
-    /// A notice that a permission waits, which names no call.
+    /// A permission notice or a notice on one call (#862).
     Notice,
     /// An external server's request for input.
     Elicitation,
@@ -1860,19 +1950,31 @@ pub(crate) enum Cause {
     /// Questions in the reply: a turn's reply whose questions plotkeeper extracted as a round (spec #967, "Needs you
     /// for an extracted round"). It waits until Daniel's next prompt, or a newer round replaces it.
     Round,
+    /// A question whose call returned at once, Codex's (#1435): it waits through its turn's end, until its answer,
+    /// Daniel's next prompt, an interrupt or the session's end.
+    Question,
 }
 
 impl Block {
     /// Whether it waits on tool call `call`: a permission request on the call it names, of its own
     /// agent; an MCP server's request for input on an MCP tool; a permission notice on any call
     /// but an open spawn, which asks for no permission while its subagent runs.
-    pub(crate) fn takes(&self, call: &Call) -> bool {
+    pub(crate) fn takes(&self, call: &Call, harness: &str) -> bool {
         let tool = match self.cause {
             Cause::Elicitation => call.kind == ToolKind::External,
             Cause::Notice => call.kind != ToolKind::Spawn,
-            Cause::Call => self.tool == call.tool && self.input == call.input,
+            Cause::Call => {
+                // Codex adds description and sandbox_permissions only to the request (#1430).
+                let input_matches = match (harness, self.input["command"].as_str()) {
+                    (crate::codex::CODEX, Some(command)) => {
+                        call.input["command"].as_str() == Some(command)
+                    }
+                    _ => self.input == call.input,
+                };
+                self.tool == call.tool && input_matches
+            }
             // The denied call never ran, and a round asks in a reply, so no call is theirs.
-            Cause::Denied | Cause::Round => false,
+            Cause::Denied | Cause::Round | Cause::Question => false,
         };
         tool && (!self.named || self.agent == call.agent)
     }

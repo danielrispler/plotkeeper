@@ -13,9 +13,9 @@ export const mapTray = (): Fixture =>
       if (rows.length !== 3) return log("snap:fail expected 3 tray rows, saw " + rows.length);
       if (rows.some((row) => row.tagName !== "BUTTON")) log("snap:fail a ready PR opens, written or not");
       if (!document.querySelector("#map-tray .side-title")?.textContent.includes("Ready for review")) log("snap:fail the tray has no title");
-      if (!rows[0].textContent.includes("#334") || !rows[0].textContent.includes("1 of 3 chapters read")) log("snap:fail row text: " + rows[0].textContent);
+      if (!rows[2].textContent.includes("#334") || !rows[2].textContent.includes("1 of 3 chapters read")) log("snap:fail row text: " + rows[2].textContent);
       if (!rows[1].textContent.includes("could not be written")) log("snap:fail row text: " + rows[1].textContent);
-      if (!rows[2].textContent.includes("written when you open it")) log("snap:fail row text: " + rows[2].textContent);
+      if (!rows[0].textContent.includes("written when you open it")) log("snap:fail row text: " + rows[0].textContent);
       log("tray ok");`, {
     map_state: mapState({ fog: { shell: "thick" }, ready: [
       { number: 334, title: "PR briefs: the brief written for each ready PR", head: "b".repeat(40), brief: { stale: false, writing: false, chapters: ["PR briefs on the map", "Chapters", "The tray"], quiet: false, chapters_read: [0] } },
@@ -33,9 +33,9 @@ export const mapTrayAfterPush = (): Fixture =>
   mapOpened(`
       const notes = [...document.querySelectorAll("#map-tray .tray-row .tray-note")].map((n) => n.textContent);
       if (notes.length !== 3) return log("snap:fail expected 3 tray rows, saw " + notes.length);
-      if (notes[0] !== "#334 · Rebased onto main, nothing new in the PR") log("snap:fail the carried row: " + notes[0]);
+      if (notes[2] !== "#334 · Rebased onto main, nothing new in the PR") log("snap:fail the carried row: " + notes[2]);
       if (notes[1] !== "#336 · Rewritten after a new push; you had read 1 of 2") log("snap:fail the rewritten row: " + notes[1]);
-      if (notes[2] !== "#337 · brief ready") log("snap:fail the story's row: " + notes[2]);
+      if (notes[0] !== "#337 · brief ready") log("snap:fail the story's row: " + notes[0]);
       log("tray notes ok");`, {
     map_state: mapState({
       ready: [
@@ -341,23 +341,30 @@ export const mapBackLaw = (): Fixture =>
     snapDone: "back a law ok",
   });
 /**
- * Back a law on a Claude Code the sandbox gate failed (#1291): the server refuses the run, so no row is made, and the notice line says why
+ * Back a law on a Claude Code the sandbox gate failed (#1291): the server refuses the run, so no row is made, and the reply toast says why
  * while the prompt goes to the clipboard.
  */
 export const mapBackLawRefused = (): Fixture =>
   mapOpened(`
       Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (words) => void (window.__copied = words) } });
-      document.querySelector("#map .plate[data-id=hook]").click();
+      const hook = document.querySelector("#map .plate[data-id=hook]");
+      if (!hook) return log("snap:fail the project map has no Hook plate");
+      hook.click();
       await wait(300);
       const back = [...document.querySelectorAll('#map-sheet .sheet-law[data-law="hook-held"] button')].find((b) => b.textContent === "Back a law");
       if (!back) return log("snap:fail Hook's law on trust has no Back a law");
       back.click();
       await wait(300);
-      const notice = document.getElementById("notice")?.textContent ?? "";
+      const toast = document.getElementById("reply-toast");
+      if (!toast.matches(":popover-open") || document.body.dataset.panel === "story") log("snap:fail no refusal toast on the main page");
+      const notice = toast.querySelector("p")?.textContent ?? "";
       if (!notice.includes("The run did not start: Claude Code 2.1.360 failed plotkeeper's safety check; update or downgrade Claude Code")) log("snap:fail the refusal notice: " + notice);
+      if (!notice.includes("Prompt copied, paste it into your agent")) log("snap:fail no copy confirmation");
       if (window.__copied !== "Write a test tagged @law: hook-held.") log("snap:fail the prompt was not copied: " + window.__copied);
       if (document.querySelectorAll("#map-runs .run-row").length !== 0) log("snap:fail a refused run made a row");
       log("back a law refused ok");`, {
+    selected: null,
+    projects: [{ path: "/w/plotkeeper", gone: false, temporary: false }],
     map_state: mapState({}),
     back_a_law: { kind: "refused", line: "Claude Code 2.1.360 failed plotkeeper's safety check; update or downgrade Claude Code", prompt: "Write a test tagged @law: hook-held." },
     snapDone: "back a law refused ok",
@@ -367,12 +374,13 @@ export const mapRunsPaused = (): Fixture =>
   mapOpened(`
       const paused = document.querySelectorAll("#map-runs .runs-paused");
       if (paused.length !== 1 || !paused[0].textContent.includes("Background runs are paused")) return log("snap:fail the pause's indicator: " + paused.length);
-      if (paused[0].querySelector("button")?.textContent !== "Resume") log("snap:fail the indicator has no Resume");
+      if (paused[0].querySelector("button")?.textContent !== "Resume 1 queued run") log("snap:fail the indicator has no Resume");
       const rows = [...document.querySelectorAll("#map-runs .run-row")];
       if (!rows[1]?.textContent.includes("Queued, paused")) log("snap:fail the waiting run: " + rows[1]?.textContent);
       log("paused ok");`, {
     map_state: mapState({
       runs: {
+        queued: 1,
         paused: "Claude is not logged in: run `claude` in a terminal and log in with /login",
         runs: [
           { id: "19a2f-1", kind: "back-law", state: "ended", at: runAt, outcome: "not-logged-in", line: "Claude is not logged in: run `claude` in a terminal and log in with /login", denials: [], prompt: "Write a test tagged @law: core-order." },
@@ -444,7 +452,7 @@ export const mapRunsAnnounced = (): Fixture => ({
       if (line.hasAttribute("role") || line.hasAttribute("aria-live")) log("snap:fail the copy's note is live itself");
       if (said.length !== 2 || said[0] !== "" || said[1] !== "Prompt copied, paste it into your agent") log("snap:fail the action region said " + JSON.stringify(said) + ", not empty then the copy's line");
       const region = action();
-      [...runs.querySelectorAll(".runs-paused button")].find((b) => b.textContent === "Resume").click();
+      [...runs.querySelectorAll(".runs-paused button")].find((b) => b.textContent === "Resume 1 queued run").click();
       await wait(400);
       const now = [...runs.children].filter((node) => node.getAttribute("role") === "status");
       if (now.length !== 1 || now[0] !== live[0] || left) log("snap:fail the runs' region did not stay in the area across the redraw");

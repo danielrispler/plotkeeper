@@ -4,8 +4,8 @@
 // server's events to the regions and lays the list out by the width rule in `layout.ts`.
 
 import "./transport.js";
-import { dismissNotice, dropUnreachable, notRecording, setSettingsErrors, showError, showNotice } from "./notice.js";
-import { withGateNotice, withWriterNotice } from "./writer-notice.js";
+import { dropUnreachable, notRecording, setSettingsErrors, showError, showServerError } from "./notice.js";
+import { writerNotices } from "./writer-notice.js";
 import { startWatching } from "./answer.js";
 import { forgetAsks } from "./ask.js";
 import { forgetReplies } from "./session-panel.js";
@@ -15,7 +15,7 @@ import { cut, element, failure, hint, invoke, listen, logUncaught, stopEvents, w
 import { type Actions, dismiss, newestUnseen, nextNeedsYou, paletteEntries, run, stepLine, stepSession, titled, windowBinding } from "./keys.js";
 import { hover, realClock } from "./hover.js";
 import { arrange, listOverlaid, type LayoutMode } from "./layout.js";
-import { currentMap, fitMap, listRead, mapEscape, onDraw, openMap, projectsChanged, shownProject, startMap } from "./map.js";
+import { currentMap, fitMap, listRead, mapEscape, onDraw, onUnread, openMap, projectsChanged, shownProject, startMap } from "./map.js";
 import { startMapHistory } from "./map-history.js";
 import { startMapSheet } from "./map-sheet.js";
 import { startRuledOut } from "./map-ruled-out.js";
@@ -210,11 +210,14 @@ const named: Record<string, (arg?: string) => void> = {
   // The page's explanations on or off (#522), as the `?` beside an explained panel's × does.
   "studio::ToggleExplanations": () => toggleExplanations(),
   "studio::Palette": () => {
-    showPalette(paletteEntries(studio.files.keymap, [...actions.keys()]), (binding) => run(actions, binding));
+    updatePalette = showPalette(paletteEntries(studio.files.keymap, [...actions.keys()]), (binding) => run(actions, binding), !!currentMap());
   },
 };
 // Looked up by the name `keymap.json` gives, so a Map (`keys.ts`, `Actions`).
 const actions: Actions = new Map(Object.entries(named));
+let updatePalette: ReturnType<typeof showPalette>;
+onDraw(() => updatePalette?.(true));
+onUnread(() => updatePalette?.(false));
 // Esc in a modal dialog (rename, delete, confirm) is the dialog's, as the palette's is (#458): it closes the dialog, and the window's Esc,
 // which peels the map's layers, does not see it (#452's outside review).
 for (const dialog of document.querySelectorAll("dialog")) {
@@ -242,7 +245,7 @@ window.addEventListener("keydown", (event) => {
 });
 
 // `settings.json` and `keymap.json`, at start and each time one is saved. A file that does not parse
-// is reported in the notice line and the last good one stays in effect.
+// is reported in the settings toast and the last good one stays in effect.
 let applied = false;
 function applySettings(files: SettingsFiles) {
   // A write's returned text and then the watcher's report of the same file are one change: the second does nothing.
@@ -337,7 +340,6 @@ for (const [id, words] of [
   ["rename", "Give this session a name of your own"],
   ["mark-unseen", "Mark this session unseen, to come back to it"],
   ["delete", "Remove this session from the list; its cards are kept"],
-  ["notice-dismiss", "Hide this notice"],
   ["keep-current-button", "Snippets for your agent instructions and CI that keep the map true"],
   ["pre-flight-button", "Before you start: the parts this work will likely cross"],
   ["rename-dialog-save", "Save this name (↩)"],
@@ -422,23 +424,15 @@ const showCardsOf = (cards: SessionCards) => {
   else showCards(cards);
 };
 listen<SessionCards>("cards", showCardsOf);
-// Claude Code's version changed: re-record the subagent fixture.
-listen<string>("notice", showNotice);
 // A notice the server found due while no tab was focused (#331): the browser notification. The permission is asked once, on the first press.
 listen<Alert>("notification", (alert) => notifyIfAway(alert, select));
 window.addEventListener("pointerdown", () => void askOnce(), { once: true });
 window.addEventListener("keydown", () => void askOnce(), { once: true });
-// An error the server logged, by its message (`notice.ts`).
-listen<string>("server-error", showError);
-element("notice-dismiss").addEventListener("click", dismissNotice);
+// The server marks failed saves. The toast keeps the original diagnostic under Details.
+listen<{ message: string; save: boolean }>("server-error", showServerError);
 // No card writer can run, or one can again (danielrispler/plotkeeper#51).
-const editNotice = (edit: (text: string) => string) => {
-  const line = element("notice");
-  line.textContent = edit(line.textContent ?? "");
-  line.hidden = !line.textContent;
-};
-const showWriterNotice = (notice: string | null) => editNotice((text) => withWriterNotice(text, notice));
-listen<string | null>("writer-notice", showWriterNotice);
+const writerNotice = writerNotices(openSettings);
+listen<string | null>("writer-notice", writerNotice.report);
 // Install may have wired a harness since the last focus. The same reply carries any hook refusal from this start.
 const checkWired = () =>
   invoke("wired")
@@ -450,7 +444,7 @@ const checkWired = () =>
     })
     .catch(failure("wired"));
 window.addEventListener("focus", checkWired);
-// The writer section in the Settings panel (spec #320, #387): its gate notice shares the writer's line, and a passed Test's save applies as one.
+// The writer section in the Settings panel (spec #320, #387): its gate shares the writer toast, and a passed Test's save applies as one.
 startWriters({
   summaries: () => studio.files.settings.summaries,
   openFilesIn: () => studio.files.settings.openFilesIn,
@@ -458,7 +452,7 @@ startWriters({
   plan: () => studio.files.settings.plan,
   texts: () => studio.texts,
   saved: (settings) => applySettings({ settings, keymap: studio.texts.keymap }),
-  gate: (gated) => editNotice((text) => withGateNotice(text, gated)),
+  gate: writerNotice.gate,
 });
 // The `?` and `studio::ToggleExplanations` write `explanations` (#522); the returned text applies at once, as a passed Test's save does.
 startExplanations((settings) => applySettings({ settings, keymap: studio.texts.keymap }));
@@ -486,7 +480,7 @@ function readData(): Promise<Selection | null> {
     return selected;
   });
   invoke("writer_notice")
-    .then((notice) => notice && showWriterNotice(notice))
+    .then(writerNotice.report)
     .catch(failure("writer_notice"));
   void checkWired();
   invoke("cards").then(showCardsOf).catch(failure("cards"));

@@ -531,6 +531,27 @@ fn verdict(id: &str) -> String {
     json!({ "items": [ { "id": id, "supported": false, "phrase": "keeps the order", "why": "the facts say nothing" } ] }).to_string()
 }
 
+/// Code cannot tell an empty `also` from one whose lines were all dropped, or from a change the writer missed, so the last page never
+/// says that nothing else changed.
+#[test]
+fn a_last_page_with_nothing_to_list_never_says_nothing_else_changed() {
+    let mut dropped = reply();
+    dropped["also"].as_array_mut().unwrap().truncate(1);
+    dropped["also"][0]["quote"] = json!("words that are in none of the facts");
+    let mut none = reply();
+    none["also"] = json!([]);
+    for (row, reply) in [("every line dropped", dropped), ("no line written", none)] {
+        let writer = Canned::new(vec![reply.to_string(), verdict("also 2")]);
+        let stored = write(&writer, &source()).0.unwrap();
+        let last = stored.brief.steps().last().unwrap();
+        assert!(last.list.is_empty(), "{row}");
+        assert_eq!(
+            last.b, "This story may leave changes out. \u{201c}What landed\u{201d} lists them all.",
+            "{row}"
+        );
+    }
+}
+
 #[test]
 fn a_story_that_holds_takes_two_calls_between_the_pages_code_writes() {
     let writer = Canned::new(vec![reply().to_string(), verdict("also 2")]);
@@ -593,6 +614,13 @@ fn a_claim_that_fails_gets_one_rewrite_and_its_step_is_named_while_it_runs() {
     let records = store.records();
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].claim_flags_before.len(), 1);
+    assert!(
+        serde_json::to_value(&records[0])
+            .unwrap()
+            .get("kind")
+            .is_none(),
+        "a part catch-up is not a full PR brief"
+    );
 
     // A retry that gives nothing leaves the step as it was, with its mark and its reason.
     let writer = Canned::new(vec![reply().to_string(), verdict("step 2"), "no".into()]);
@@ -867,8 +895,14 @@ fn gathering_reads_each_entrys_text_and_files_from_git() {
         &["merge", "-q", "--no-ff", "-m", "Merge the side", "side"],
     );
     let merge = git(path, &["rev-parse", "HEAD"]).trim().to_string();
+    git(path, &["checkout", "-q", "-b", "topic"]);
+    commit("alpha/topic.rs", "1\n", "on the topic");
+    git(path, &["checkout", "-q", "main"]);
+    let message = "Merge pull request #8 from o/topic\n\nAlpha merges\n\nWhy.";
+    git(path, &["merge", "-q", "--no-ff", "-m", message, "topic"]);
+    let landed = git(path, &["rev-parse", "HEAD"]).trim().to_string();
 
-    let fog = [first.clone(), merge.clone()];
+    let fog = [first.clone(), merge.clone(), landed.clone()];
     let source = gather_catch_up(std::path::Path::new(&main), "alpha", &fog, None).unwrap();
     let entry = |commit: &str, pr, title: &str, body: &str, file: &str, lines| FogEntry {
         commit: commit.into(),
@@ -890,6 +924,14 @@ fn gathering_reads_each_entrys_text_and_files_from_git() {
                 2
             ),
             entry(&merge, None, "Merge the side", "", "alpha/side.rs", 1),
+            entry(
+                &landed,
+                Some(8),
+                "Alpha merges",
+                "Alpha merges\n\nWhy.",
+                "alpha/topic.rs",
+                1
+            ),
         ]
     );
     assert_eq!(source.map_before.trim(), MAP);
@@ -899,7 +941,7 @@ fn gathering_reads_each_entrys_text_and_files_from_git() {
 /// A repository that never committed a map (a Personal map's): the map the server passes in places the catch-up, and as the map
 /// before too, so the facts tell no map change (#1373, as PR briefs do for a map not committed, #753).
 #[test]
-fn gathering_places_a_catch_up_by_the_passed_map_when_the_repository_never_committed_one() {
+fn gathering_places_a_catch_up_by_todays_map_before_the_first_tracked_map() {
     use studio_test_support::{git, repo};
     let (dir, main) = repo();
     let path = dir.path();
@@ -918,24 +960,30 @@ fn gathering_places_a_catch_up_by_the_passed_map_when_the_repository_never_commi
     // With no map in the repository and none passed in, there is nothing to place the catch-up by.
     assert!(gather_catch_up(repo, "alpha", &fog, None).is_err());
 
-    let source = gather_catch_up(repo, "alpha", &fog, Some(MAP));
-    assert!(
-        source.is_ok(),
-        "the passed map was refused: {:?}",
-        source.err()
-    );
-    let source = source.unwrap();
-    assert_eq!(source.map_text, MAP);
-    assert_eq!(source.map_before, MAP, "a passed map has no diff");
-    let files: Vec<_> = source.entries.iter().map(|e| e.files.clone()).collect();
-    assert_eq!(
-        files,
-        [
-            vec![("alpha/a.rs".into(), 1)],
-            vec![("alpha/b.rs".into(), 1)]
-        ]
-    );
-    let facts = build_catch_up_facts(&source).unwrap();
-    assert_eq!(facts.shape.required, ["alpha"]);
-    assert!(facts.shape.flows_changed.is_empty());
+    for tracked in [false, true] {
+        if tracked {
+            commit("system-map.json", &MAP.replace("alpha", "former"));
+            commit("system-map.json", MAP);
+        }
+        let source = gather_catch_up(repo, "alpha", &fog, Some(MAP));
+        assert!(
+            source.is_ok(),
+            "the passed map was refused: {:?}",
+            source.err()
+        );
+        let source = source.unwrap();
+        assert_eq!(source.map_text, MAP);
+        assert_eq!(source.map_before, MAP, "a passed map has no diff");
+        let files: Vec<_> = source.entries.iter().map(|e| e.files.clone()).collect();
+        assert_eq!(
+            files,
+            [
+                vec![("alpha/a.rs".into(), 1)],
+                vec![("alpha/b.rs".into(), 1)]
+            ]
+        );
+        let facts = build_catch_up_facts(&source).unwrap();
+        assert_eq!(facts.shape.required, ["alpha"]);
+        assert!(facts.shape.flows_changed.is_empty());
+    }
 }

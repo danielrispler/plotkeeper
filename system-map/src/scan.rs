@@ -20,7 +20,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::{
-    extract::{Repo, registry::EXTRACTORS},
+    extract::{Repo, dotnet_reads_source, registry::EXTRACTORS},
     pattern::covers,
 };
 
@@ -65,7 +65,7 @@ pub struct FolderPlacement {
     pub folder: String,
     /// The loose files and tests it places.
     pub files: Vec<String>,
-    /// Off the map, or a new part.
+    /// Off the map, a new part, or kept as scanned.
     pub place: Place,
     /// One line saying why.
     pub reason: String,
@@ -83,6 +83,8 @@ pub enum Place {
     Off,
     /// A new part of their own.
     New,
+    /// Keep the candidate as scanned.
+    Keep,
 }
 
 /// A folder that may be a reference copy.
@@ -561,7 +563,6 @@ fn readers(
         .map(|e| e.name())
         .collect();
     // A language is read when an extractor reads any of its files, or `dotnet-projects` reads a project file; else unread.
-    let dotnet = extractors.contains(&"dotnet-projects");
     let (mut read, mut seen) = (BTreeSet::new(), BTreeSet::new());
     for file in code.iter().filter(|f| !is_test(f) && !ignored(f)) {
         if let Some(language) = language(file) {
@@ -569,7 +570,7 @@ fn readers(
                 seen.insert(language);
             }
             if EXTRACTORS.iter().any(|e| e.reads(file))
-                || (dotnet && matches!(language, "C#" | "F#" | "Visual Basic"))
+                || dotnet_reads_source(file, |name| extractors.contains(&name))
             {
                 read.insert(language);
             }
@@ -661,7 +662,7 @@ pub fn scan_files(root: &Path, files: &[String]) -> Scan {
         .map(|(path, ticked)| IgnoreCandidate { path, ticked })
         .collect();
     let loose = [loose_files.as_slice(), &loose_tests].concat();
-    let placements = placements(&map, &loose, &ignore_candidates);
+    let placements = placements(&map, &loose, &ignore_candidates, files);
     Scan {
         unrecognised: unrecognised(!parts.is_empty(), &placements),
         placements,
@@ -705,7 +706,7 @@ const OFF_NAMES: &[&str] = &[
 ///    left off by their own paths, `holds_parts` says so;
 /// 5. any other folder that holds a part's path has its leftover code made a new part;
 /// 6. any other code becomes a new part;
-/// 7. a copy the scan asks about goes off.
+/// 7. keep a suspected copy with tracked code on the map.
 ///
 /// Code here is what the scan counts as code ([`is_code`]): a test too, a hidden file not.
 #[must_use]
@@ -713,6 +714,7 @@ pub fn placements(
     map: &Value,
     loose: &[String],
     candidates: &[IgnoreCandidate],
+    tracked: &[String],
 ) -> Vec<FolderPlacement> {
     let copies: Vec<&IgnoreCandidate> = candidates.iter().filter(|c| !c.ticked).collect();
     let paths: Vec<&str> = map["parts"]
@@ -772,12 +774,24 @@ pub fn placements(
             .cloned()
             .collect();
         files.sort();
+        let holds_parts = holds_parts(&copy.path);
+        // A part can cover a whole outer copy or include a documents-only folder among its paths.
+        let has_code = tracked.iter().any(|file| {
+            under(file, &copy.path)
+                && is_code(file)
+                && !candidates.iter().any(|c| c.ticked && under(file, &c.path))
+        });
+        let (place, reason) = if has_code {
+            (Place::Keep, "May be a copy: leave it out if it is")
+        } else {
+            (Place::Off, "No code")
+        };
         FolderPlacement {
             folder: copy.path.clone(),
             files,
-            place: Place::Off,
-            reason: "Looks like a copy".into(),
-            holds_parts: holds_parts(&copy.path),
+            place,
+            reason: reason.into(),
+            holds_parts,
             copy: true,
         }
     }));

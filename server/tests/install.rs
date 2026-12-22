@@ -2390,3 +2390,214 @@ fn a_decline_keeps_a_harness_wired_before_answers_that_is_off_the_path() {
     assert!(!text.contains("not wired"), "{text}");
     assert!(text.contains("plotkeeper: rewired Codex"), "{text}");
 }
+
+const SAVED_DIFF: &str = "refs/plotkeeper/turns/session/0/tree-end";
+
+/// Give only uninstall the real Git on PATH. Install sees just the scratch machine's tools.
+fn uninstall_with_git(machine: &Machine, mut command: Command, answer: &str) -> Output {
+    machine.configure(&mut command);
+    let mut child = command
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    writeln!(input, "{answer}").unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn uninstall_keeps_saved_diffs_without_a_terminal_even_with_a_piped_yes() {
+    use studio_test_support::{git, repo_in};
+
+    let machine = Machine::new(false, false);
+    machine.run("install");
+    let repo = repo_in(&machine.home, "project");
+    fs::write(repo.join("file"), "saved change\n").unwrap();
+    git(&repo, &["add", "file"]);
+    let tree = git(&repo, &["write-tree"]);
+    git(&repo, &["update-ref", SAVED_DIFF, &tree]);
+    machine.write(
+        &format!("{DATA}/projects.json"),
+        &serde_json::json!([repo]).to_string(),
+    );
+    let mut command = machine.command();
+    command.arg("uninstall");
+    let out = uninstall_with_git(&machine, command, "yes");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && text.contains("kept plotkeeper's saved diffs"),
+        "{out:?}"
+    );
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("[y/N]"));
+    machine.run("install");
+    git(&repo, &["gc", "--prune=now"]);
+    assert!(git(&repo, &["diff", "HEAD", SAVED_DIFF]).contains("+saved change"));
+}
+
+// Unix only: /usr/bin/script supplies the terminal.
+#[cfg(unix)]
+fn uninstall_answer(machine: &Machine, answer: &str) -> (bool, String) {
+    let command = in_terminal(&[
+        machine.tools.join(exe("plotkeeper")).as_os_str(),
+        OsStr::new("uninstall"),
+    ]);
+    let out = uninstall_with_git(machine, command, answer);
+    (
+        out.status.success(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
+    )
+}
+
+// Unix only: these answers require a real terminal.
+#[cfg(unix)]
+#[test]
+fn uninstall_asks_once_per_run_until_the_saved_diffs_are_deleted() {
+    use studio_test_support::{git, repo_in};
+
+    let machine = Machine::new(false, false);
+    machine.run("install");
+    let current = repo_in(&machine.home, "current");
+    let removed = repo_in(&machine.home, "removed");
+    let linked = machine.home.join("linked");
+    git(
+        &current,
+        &["worktree", "add", "-q", linked.to_str().unwrap()],
+    );
+    machine.write(
+        &format!("{DATA}/projects.json"),
+        &serde_json::json!({
+            "projects": [current, linked], "removed": { (removed.to_str().unwrap()): 10 }
+        })
+        .to_string(),
+    );
+    for repo in [&current, &removed] {
+        git(repo, &["update-ref", SAVED_DIFF, "HEAD^{tree}"]);
+    }
+    let question = "Also delete plotkeeper's saved diffs from 2 repositories? Old sessions will lose their diffs. Your Git commits and branches are not touched. [y/N]";
+    for (answer, report, remains) in [
+        ("n", "kept", true),
+        ("", "kept", true),
+        ("y", "deleted", false),
+    ] {
+        let (ok, text) = uninstall_answer(&machine, answer);
+        assert!(ok && text.matches(question).count() == 1, "{text}");
+        assert!(
+            text.contains(&format!("{report} plotkeeper's saved diffs")),
+            "{text}"
+        );
+        for repo in [&current, &removed] {
+            assert_eq!(
+                !git(repo, &["for-each-ref", SAVED_DIFF]).is_empty(),
+                remains,
+                "{text}"
+            );
+            if !remains {
+                assert!(text.contains(repo.to_str().unwrap()), "{text}");
+            }
+        }
+    }
+    let (ok, text) = uninstall_answer(&machine, "y");
+    assert!(ok && !text.contains("[y/N]"), "{text}");
+}
+
+// Unix only: /usr/bin/script supplies the terminal.
+#[cfg(unix)]
+#[test]
+fn uninstall_retries_failed_saved_diffs_and_skips_a_missing_folder() {
+    use studio_test_support::{git, repo_in};
+
+    let machine = Machine::new(false, false);
+    let blocked = repo_in(&machine.home, "blocked");
+    let other = repo_in(&machine.home, "other");
+    let missing = machine.home.join("gone");
+    machine.write(
+        &format!("{DATA}/projects.json"),
+        &serde_json::json!([blocked, missing, other]).to_string(),
+    );
+    for repo in [&blocked, &other] {
+        git(repo, &["update-ref", SAVED_DIFF, "HEAD^{tree}"]);
+    }
+    let lock = blocked.join(".git").join(format!("{SAVED_DIFF}.lock"));
+    fs::write(&lock, "").unwrap();
+    let (ok, text) = uninstall_answer(&machine, "yes");
+    assert!(
+        !ok && text.contains("1 step(s) failed") && text.contains(blocked.to_str().unwrap()),
+        "{text}"
+    );
+    assert!(text.contains(missing.to_str().unwrap()), "{text}");
+    assert!(
+        git(&other, &["for-each-ref", SAVED_DIFF]).is_empty(),
+        "{text}"
+    );
+    assert!(
+        !git(&blocked, &["for-each-ref", SAVED_DIFF]).is_empty(),
+        "{text}"
+    );
+    fs::remove_file(lock).unwrap();
+    let (ok, text) = uninstall_answer(&machine, "yes");
+    assert!(
+        ok && text.contains("from 1 repository?") && text.contains(missing.to_str().unwrap()),
+        "{text}"
+    );
+    assert!(
+        git(&blocked, &["for-each-ref", SAVED_DIFF]).is_empty(),
+        "{text}"
+    );
+}
+
+// Unix only: /usr/bin/script supplies the terminal.
+#[cfg(unix)]
+#[test]
+fn uninstall_finds_saved_diffs_only_turns_named_in_state_and_the_log_tail() {
+    use studio_test_support::{git, repo_in};
+
+    let machine = Machine::new(false, false);
+    let log = studio_hook::event_log_in(&machine.data());
+    fs::create_dir_all(&log).unwrap();
+    let saved = repo_in(&machine.home, "saved");
+    let tail = repo_in(&machine.home, "tail");
+    let prompt = |id: &str, root: &Path| {
+        git(root, &["update-ref", SAVED_DIFF, "HEAD^{tree}"]);
+        serde_json::json!({
+            "session_id":id, "hook_event_name":"UserPromptSubmit", "prompt":"edit", "prompt_id":"p",
+            "cwd": machine.home, "studio_received_ms": 1_800_000_000_000_u64,
+            "studio_turn_start": { (root.to_str().unwrap()): git(root, &["rev-parse", SAVED_DIFF]) }
+        })
+        .to_string()
+    };
+    // Let a real start save the first turn, then drop its day and append the second turn.
+    let now = studio_workbench::clock::now_ms();
+    let day = |ms| log.join(format!("{}.jsonl", studio_workbench::clock::utc_date(ms)));
+    let earlier = day(now - 86_400_000);
+    fs::write(&earlier, format!("{}\n", prompt("first", &saved))).unwrap();
+    fs::write(day(now), "{}\n").unwrap();
+    let state = studio_hook::state_file(&log);
+    let mut child = machine.command().stdin(Stdio::null()).spawn().unwrap();
+    let text = served(&mut child, |child, _, up| {
+        if up {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !state.exists() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            child.kill().ok();
+        }
+    });
+    assert!(state.exists(), "{text}");
+    fs::remove_file(earlier).unwrap();
+    fs::write(day(now), format!("{{}}\n{}\n", prompt("second", &tail))).unwrap();
+    let before = (files(&log), fs::read(&state).unwrap());
+    let (ok, text) = uninstall_answer(&machine, "y");
+    assert!(ok && text.contains("from 2 repositories?"), "{text}");
+    for repo in [&saved, &tail] {
+        assert!(
+            git(repo, &["for-each-ref", SAVED_DIFF]).is_empty(),
+            "{text}"
+        );
+    }
+    assert_eq!((files(&log), fs::read(&state).unwrap()), before);
+}

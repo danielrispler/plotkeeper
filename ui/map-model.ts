@@ -4,7 +4,7 @@
 
 import { messageOf } from "./dom.js";
 import { isObject } from "./settings.js";
-import type { Ci, CommitFiles, DriftFlag, Fog, UnreadCommit, HistoricalMap, HistoryEntry, MapDiff, MapTag, MapState, MapWeek, Proof, MapDraft, MapScan } from "./types.js";
+import type { Ci, CommitFiles, DriftFlag, Fog, UnreadCommit, HistoricalMap, HistoryEntry, MapDiff, MapTag, MapState, MapWeek, Proof, MapDraft, MapScan, Runs } from "./types.js";
 
 export type Tier = "core" | "interface" | "black-box";
 export type Point = { x: number; y: number };
@@ -36,10 +36,10 @@ export const sizeOf = (sizes: Sizes, id: string): Size => own(sizes, id) ?? plat
 export const dragThreshold = 6;
 /**
  * The layers Esc peels, first to last (user story 5, spec #334 and spec #380): an overlay over the map (a micro-world, #399, then the pre-flight,
- * #394; spec #378, "Layers and keys"), the patch review (#398), a session badge's list (#562), a drawer, a brief's "not confirmed" popover (#491), a PR brief (closing it keeps its step), a scrubbed past commit (back to now), Timeline mode (#1087, left as a scrub is), a part's sheet, then the left panel (#385). The
+ * #394; spec #378, "Layers and keys"), the patch review (#398), a session badge's list (#562), a drawer, a brief's "not confirmed" popover (#491), a PR brief (closing it keeps its step), a scrubbed past commit (back to now), Timeline mode (#1087, left as a scrub is), a part's sheet, the left panel (#385), then the expanded tray. The
  * tickets that add them register a `Layer` under its name in `map.ts`; the Map view itself is left only when none is open.
  */
-export const layerOrder = ["micro-world", "pre-flight", "patch-review", "badges", "drawer", "popover", "brief", "scrubbed", "timeline", "sheet", "panel"] as const;
+export const layerOrder = ["micro-world", "pre-flight", "patch-review", "badges", "drawer", "popover", "brief", "scrubbed", "timeline", "sheet", "panel", "tray"] as const;
 export type LayerName = (typeof layerOrder)[number];
 /**
  * A layer Esc peels; `holdsFocus`: the keyboard's focus is inside it, which Esc closes first (spec #1035, Q14). A layer without one has no
@@ -317,7 +317,7 @@ export function rimPoint(center: Point, size: Size, toward: Point): Point {
 
 /** A project switch: closes the layers that belong to the project shown, whatever the next one draws, since it may have no map to draw. */
 export function switchProject(layers: Partial<Record<LayerName, Layer>>) {
-  for (const name of ["micro-world", "pre-flight", "patch-review", "badges", "popover", "brief"] as const) if (layers[name]?.open()) layers[name].close();
+  for (const name of ["micro-world", "pre-flight", "patch-review", "badges", "popover", "brief", "tray"] as const) if (layers[name]?.open()) layers[name].close();
 }
 
 /**
@@ -364,7 +364,20 @@ export function unrecognisedLine(seen: MapScan["unrecognised"]): string | null {
   return `The scan found no code it recognises: ${listed(named)}`;
 }
 
-/** First map's median wall time, or a minute before this machine has a build. */
+/** A cold build takes at least half a minute. */
+export const buildMs = (parts: number, msPerPart?: number | null) =>
+  msPerPart ? parts * msPerPart : Math.max(30000, parts * 5000);
+
+/** Keep the seconds visible when a scan edit changes the estimate by one part. */
+export function buildTime(parts: number, msPerPart?: number | null): string {
+  const seconds = Math.max(1, Math.round(buildMs(parts, msPerPart) / 1000));
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+  if (!minutes) return `about ${seconds} s`;
+  return `about ${minutes} min${remainder ? ` ${remainder} s` : ""}`;
+}
+
+/** Format a whole duration for past PR stories. */
 export function draftTime(expectedMs?: number | null): string {
   const seconds = (expectedMs || 60000) / 1000;
   return seconds < 60 ? `about ${Math.max(1, Math.round(seconds / 5)) * 5} s` : `about ${Math.round(seconds / 60)} min`;
@@ -634,24 +647,36 @@ export function ciDrawer(ci: Ci): Drawer {
 }
 
 /** The history strip and time travel (ticket #313). A scrub is a past commit's map shown read-only. */
-export type Scrub = Pick<HistoricalMap, "commit" | "short" | "label"> & { source: string };
+export type Scrub = HistoricalMap;
 export type StripRow = HistoryEntry & { current: boolean; title: string };
 
-/** What a commit of the history strip offers of its PR's stored brief: a quiet "Brief" button, none when the PR has none. */
-export const briefOffer = (row: Pick<HistoryEntry, "brief" | "short">): { number: number; label: string; title: string } | null => {
-  if (row.brief === null) return null;
-  return { number: row.brief, label: "Brief", title: `Play the brief of #${row.brief}, which this commit merged` };
+/** A landed PR opens even when no brief was stored. */
+export const prOffer = (row: Pick<HistoryEntry, "pr" | "short">): { number: number; label: string; title: string } | null => {
+  if (row.pr === null) return null;
+  return { number: row.pr, label: "Open PR", title: `Open PR #${row.pr} at ${row.short}` };
 };
 
-export const stripOf = (entries: HistoryEntry[], viewing: string | null): StripRow[] =>
-  entries.map((entry) => ({
-    ...entry,
-    current: entry.commit === viewing,
-    title: `${entry.short}${entry.fogged ? " · you have not caught up on this" : ""}\nShow the map as of this commit`,
-  }));
+export const stripOf = (entries: HistoryEntry[], viewing: string | null, unread?: ReadonlySet<string>): StripRow[] =>
+  entries.map((entry) => {
+    const current = entry.commit === viewing;
+    const fogged = unread?.has(entry.commit) ?? entry.fogged;
+    const title = `${entry.short}${fogged ? " · you have not caught up on this" : ""}\n${current ? "Back to now" : "Show this commit on the map"}`;
+    return { ...entry, current, fogged, title };
+  });
 
 /** The quiet banner while a past commit is shown: what it says and the word of the way back. */
-export const scrubBanner = (scrub: Pick<Scrub, "short">): { text: string; back: string } => ({ text: `Viewing ${scrub.short}`, back: "Back to now" });
+export function scrubBanner(scrub: Scrub): { text: string; back: string } {
+  const { pr, short, label, placement, parts, removed, unowned } = scrub;
+  const rewound = placement === "own";
+  const commitName = pr === null ? short : `#${pr}`;
+  const subject = pr === null ? `${short} ${label}`.trimEnd() : label;
+  const name = rewound ? `The map as it was at ${commitName}` : subject;
+  const count = parts.length === 0 ? "no part" : `${parts.length} ${parts.length === 1 ? "part" : "parts"}`;
+  const clauses = [name, `changed ${count}${rewound ? "" : " on today's map"}`];
+  if (removed) clauses.push(`removed ${removed}`);
+  if (unowned) clauses.push(`${unowned} ${unowned === 1 ? "file" : "files"} in no part`);
+  return { text: clauses.join(" · "), back: "Back to now" };
+}
 
 /** A commit's drill-down: each file it changed with its diff, and the commit on GitHub when the project is there. */
 export function commitDrawer(found: CommitFiles): Drawer {
@@ -687,7 +712,7 @@ export type PanelContent =
   // A worker's or helper's log (#386): it had the centre column, which the map replaced.
   | { kind: "log"; session: string; agent: string }
   // The PR panel (spec #957): PR `number` of `project`, the whole PR beside the chapter playing on the map (`pr-panel.ts`).
-  | { kind: "pr"; project: string; number: number };
+  | { kind: "pr"; project: string; number: number; landed?: string };
 export type Overlays = { panel: PanelContent | null; sheet: string | null };
 /** Below this window width only one overlay is open at a time (user story 52). */
 export const narrowBelow = 1007;
@@ -1067,6 +1092,12 @@ export function briefZones(doc: { links: Pick<MapLink, "id" | "from" | "to">[]; 
 }
 /** The word a Map diff's tag writes on a plate's edge. */
 export const tagWord = (tag: MapTag): string => ({ added: "New", removed: "Gone", edited: "Edited" })[tag];
+
+/** Resume affects the whole queue, including projects the page isn't showing. */
+export function resumeWords(runs: Runs | null | undefined): string {
+  const count = runs?.queued ?? 0;
+  return count ? `Resume ${count} queued run${count === 1 ? "" : "s"}` : "Resume";
+}
 
 /**
  * Where a Map draft's part or zone stands (#753, stories 14-16 and 20; ticket #763; spec #855): as its latest group does, since a redraft of

@@ -1,7 +1,8 @@
 // The decision history's words (danielrispler/Falinks#479): what Daniel answered and where. Run: `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { answerText, kindText, planLine, riskText, sourceText } from "../../dist/decisions.js";
+import { answerText, kindText, planLine, riskText, showDecisions, sourceText } from "../../dist/decisions.js";
+import { El, fakeDocument } from "./dom.mjs";
 
 const at = 1793262013905;
 /** @typedef {import("../../dist/types.js").Decision} Decision */
@@ -74,4 +75,20 @@ test("a question, a plan and a permission of another tool show no note line", ()
   for (const tool of ["AskUserQuestion", "ExitPlanMode", "Edit"]) {
     assert.equal(riskText({ ...bash("allow"), tool }, notes), null);
   }
+});
+
+test("decision history shows the file change that was allowed", () => {
+  const list = new El("ul");
+  globalThis.document = fakeDocument({ getElementById: (id) => id === "decisions-list" ? list : new El("div") });
+  showDecisions([{
+    call: "toolu_edit", agent: null, tool: "Edit",
+    input: { file_path: "/repo/flags.txt", old_string: "draft", new_string: "ready", replace_all: true },
+    answer: "allow", at, source: "card", mode: null, message: null,
+  }], []);
+
+  assert.equal(list.querySelector("code")?.textContent, "/repo/flags.txt");
+  assert.match(list.textContent, /Replace every match/);
+  assert.equal(list.querySelector(".diff-line.del")?.textContent, "-draft");
+  assert.equal(list.querySelector(".diff-line.add")?.textContent, "+ready");
+  assert.equal(list.querySelector(".answer")?.textContent, "Answer: Allowed");
 });

@@ -415,11 +415,3 @@ fn chapters_done_are_counted_per_project_beside_knows() {
     let found = facts(&events, "/p", 0);
     assert_eq!((found.chapters_done, found.knows), (2, 1));
 }
-
-#[test]
-fn a_merge_subject_names_its_pr() {
-    assert_eq!(merge_number("Studio: a thing (#12)"), Some(12));
-    assert_eq!(merge_number("Merge pull request #13 from a/b"), Some(13));
-    assert_eq!(merge_number("A plain commit"), None);
-    assert_eq!(merge_number("Ends in a word (#x)"), None);
-}

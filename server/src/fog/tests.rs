@@ -416,12 +416,12 @@ fn an_overlapping_walk_files_nothing_twice_and_does_not_undo_a_clear() {
         ..FogState::default()
     };
     // Two walks from the same start: the first files, the second finds the walk moved and is dropped.
-    apply(&mut fog, "d", "h".into(), walk("x"));
-    apply(&mut fog, "d", "h".into(), walk("x"));
+    apply(&mut fog, "d", "h".into(), walk("x"), BASE);
+    apply(&mut fog, "d", "h".into(), walk("x"), BASE);
     assert_eq!(fog.parts["a"].len(), 1);
     // "I know this" in between is not brought back by the slower walk.
     fog.parts.remove("a");
-    apply(&mut fog, "d", "h".into(), walk("x"));
+    apply(&mut fog, "d", "h".into(), walk("x"), BASE);
     assert!(!fog.parts.contains_key("a"));
     assert_eq!(fog.processed.as_deref(), Some("h"));
 }
@@ -449,6 +449,17 @@ fn a_fog_entry_keeps_its_pr_and_why_for_each_kind_of_change() {
     rig.commit(&[("system-map.json", LAW_CHANGED)]);
     rig.squash();
     assert_eq!(why(&rig, "a"), (Some(7), words(&["law l1"])));
+    rig.commit(&[("b/x", "3")]);
+    run(
+        rig.dir.path(),
+        &[
+            "commit",
+            "--amend",
+            "-qm",
+            "Merge pull request #8 from a/topic",
+        ],
+    );
+    assert_eq!(why(&rig, "b"), (Some(8), words(&["1 file"])));
     // A new link and a flow across it.
     let linked = LAW_CHANGED
         .replace(
@@ -519,6 +530,20 @@ impl Rig {
             .collect();
         mark_read(&self.file(), &self.main, 7, chapter, head, lit, at).unwrap()
     }
+    fn read_merged(&self, chapter: usize, head: &str, lit: &[&[&str]]) -> PrRead {
+        let commit = self.head();
+        let brief = studio_understanding::pr_brief::StoredBrief {
+            pr: 7,
+            head: head.into(),
+            ..Default::default()
+        };
+        let lit = lit.iter().map(|parts| words(parts)).collect();
+        let user = update_user(&self.file(), &self.main, |u| {
+            mark_past(u, BASE, commit.clone(), chapter, &brief, lit, 1);
+        })
+        .unwrap();
+        user.fog.past_reads[&commit].clone()
+    }
     /// "I know this" on every part.
     fn clear_all(&self) {
         for part in ["a", "b", "c"] {
@@ -568,15 +593,14 @@ fn a_part_lit_by_two_chapters_clears_only_after_both_are_read() {
         strengths(&[("a", Strength::Thin), ("b", Strength::Thin)])
     );
     let lit: &[&[&str]] = &[&["a", "b"], &["a"]];
-    let done = rig.read(0, &x, lit, 1);
+    let done = rig.read_merged(0, &x, lit).complete_parts();
     assert_eq!(done, rig.set(&["b"]), "a still waits for chapter 1");
-    clear_pr(Path::new(&rig.main), &rig.file(), &rig.main, 7, &done).unwrap();
     assert_eq!(rig.fog(), strengths(&[("a", Strength::Thin)]));
-    let done = rig.read(1, &x, lit, 2);
+    let read = rig.read_merged(1, &x, lit);
+    let done = read.complete_parts();
     assert_eq!(done, rig.set(&["a", "b"]));
-    clear_pr(Path::new(&rig.main), &rig.file(), &rig.main, 7, &done).unwrap();
     assert!(rig.fog().is_empty());
-    assert!(fully_read(&read_user(&rig.file(), &rig.main), 7));
+    assert!(read.fully_read());
 }
 
 #[test]
@@ -587,22 +611,37 @@ fn a_part_no_chapter_lights_keeps_its_fog() {
     rig.commit(&[("a/x", "2"), ("c/x", "2")]);
     let x = rig.head();
     rig.squash();
-    let done = rig.read(0, &x, &[&["a"]], 1);
-    clear_pr(Path::new(&rig.main), &rig.file(), &rig.main, 7, &done).unwrap();
+    rig.read_merged(0, &x, &[&["a"]]);
     assert_eq!(rig.fog(), strengths(&[("c", Strength::Thin)]));
 }
 
 #[test]
 fn reading_before_the_merge_with_no_later_push_files_nothing() {
-    let rig = Rig::new();
-    rig.open();
-    rig.branch();
-    rig.commit(&[("a/x", "2"), ("b/x", "2")]);
-    let x = rig.head();
-    rig.read(0, &x, &[&["a", "b"]], 1);
-    assert!(rig.fog().is_empty());
-    rig.squash();
-    assert!(rig.fog().is_empty(), "{:?}", rig.fog());
+    for merge in [false, true] {
+        let rig = Rig::new();
+        rig.open();
+        rig.branch();
+        rig.commit(&[("a/x", "2"), ("b/x", "2")]);
+        let x = rig.head();
+        rig.read(0, &x, &[&["a", "b"]], 1);
+        assert!(rig.fog().is_empty());
+        if merge {
+            run(rig.dir.path(), &["checkout", "-q", "main"]);
+            run(
+                rig.dir.path(),
+                &[
+                    "merge",
+                    "--no-ff",
+                    "-qm",
+                    "Merge pull request #7 from a/pr",
+                    "pr",
+                ],
+            );
+        } else {
+            rig.squash();
+        }
+        assert!(rig.fog().is_empty(), "{:?}", rig.fog());
+    }
 }
 
 #[test]
@@ -853,16 +892,19 @@ fn catching_up_clears_only_the_paths_the_part_owns_in_what_it_covered() {
     };
     assert_eq!((commits("a"), commits("b")), (vec![later], vec![covered]));
     // A brief chapter of PR 7 that lights a, read to its end after the merge: a's paths of that PR go, b's stay.
-    let rig = Rig::personal();
-    rig.open();
-    rig.branch();
-    rig.commit(&[("a/x", "2"), ("b/x", "2")]);
-    let x = rig.head();
-    rig.squash();
-    assert_eq!(rig.fog_on(BASE).len(), 2);
-    let done = rig.read(0, &x, &[&["a"]], 1);
-    clear_pr(Path::new(&rig.main), &rig.file(), &rig.main, 7, &done).unwrap();
-    assert_eq!(rig.fog_on(BASE), strengths(&[("b", Strength::Thin)]));
+    for walked in [true, false] {
+        let rig = Rig::personal();
+        rig.open();
+        rig.branch();
+        rig.commit(&[("a/x", "2"), ("b/x", "2")]);
+        let x = rig.head();
+        rig.squash();
+        if walked {
+            assert_eq!(rig.fog_on(BASE).len(), 2);
+        }
+        rig.read_merged(0, &x, &[&["a"]]);
+        assert_eq!(rig.fog_on(BASE), strengths(&[("b", Strength::Thin)]));
+    }
 }
 
 #[test]
@@ -1282,4 +1324,89 @@ fn fog_walks_local_commits_and_keeps_unread_changes_over_rewritten_history() {
             assert_eq!(rig.fog(), misted(expected), "{case}, step {i}");
         }
     }
+}
+
+// ---- One walk lists each commit's subject and reuses the parent's map (spec #1429, ticket #1440).
+
+#[test]
+fn one_walk_over_a_map_changed_removed_added_again_and_changed_files_each_commit_by_its_own_maps() {
+    let rig = Rig::new();
+    rig.open();
+    let dir = rig.dir.path();
+    let land = |message: &str| {
+        run(dir, &["add", "-A"]);
+        run(
+            dir,
+            &["commit", "-q", "--allow-empty-message", "-m", message],
+        );
+    };
+    // Changes the map: a new link b-c, thick on b and c.
+    let linked = BASE.replace(
+        r#""links":[{"id":"a-b","from":"a","to":"b"}]"#,
+        r#""links":[{"id":"a-b","from":"a","to":"b"},{"id":"b-c","from":"b","to":"c"}]"#,
+    );
+    std::fs::write(dir.join("system-map.json"), &linked).unwrap();
+    land("Link b to c (#11)");
+    // Removes the map and changes a file b owns.
+    std::fs::remove_file(dir.join("system-map.json")).unwrap();
+    std::fs::write(dir.join("b/x"), "2").unwrap();
+    land("Drop the map");
+    // Adds the map again, with other text, and changes a file a owns.
+    let again = BASE.replace(r#""caption":"c""#, r#""caption":"d""#);
+    std::fs::write(dir.join("system-map.json"), &again).unwrap();
+    std::fs::write(dir.join("a/x"), "2").unwrap();
+    land("Merge pull request #12 from a/topic");
+    // Changes the map once more: a new link a-c, thick on a and c. The subject is empty, and it is the last line `git` prints.
+    let relinked = again.replace(
+        r#""links":[{"id":"a-b","from":"a","to":"b"}]"#,
+        r#""links":[{"id":"a-b","from":"a","to":"b"},{"id":"a-c","from":"a","to":"c"}]"#,
+    );
+    std::fs::write(dir.join("system-map.json"), &relinked).unwrap();
+    land("");
+
+    assert_eq!(
+        rig.fog(),
+        strengths(&[
+            ("a", Strength::Thick),
+            ("b", Strength::Thick),
+            ("c", Strength::Thick)
+        ])
+    );
+    let fog = rig.raw();
+    let entries = |part: &str| -> Vec<(Option<u64>, Strength, Vec<String>)> {
+        fog.parts[part]
+            .iter()
+            .map(|e| (e.pr, e.strength, e.why.clone()))
+            .collect()
+    };
+    assert_eq!(
+        entries("a"),
+        [(None, Strength::Thick, words(&["link a-c"]))]
+    );
+    assert_eq!(
+        entries("b"),
+        [(Some(11), Strength::Thick, words(&["link b-c"]))]
+    );
+    assert_eq!(
+        entries("c"),
+        [
+            (Some(11), Strength::Thick, words(&["link b-c"])),
+            (None, Strength::Thick, words(&["link a-c"])),
+        ]
+    );
+    // The commits with no map before or after file their paths: the one that removed it, and the one that added it again.
+    // The entries are keyed by commit hash, so they are put in PR order.
+    let mut files: Vec<(Option<u64>, BTreeMap<String, u64>)> = fog
+        .files
+        .values()
+        .map(|f| (f.pr, f.paths.clone()))
+        .collect();
+    files.sort();
+    assert_eq!(
+        files,
+        [
+            (None, BTreeMap::from([("b/x".to_string(), 2)])),
+            (Some(12), BTreeMap::from([("a/x".to_string(), 2)]))
+        ]
+    );
 }

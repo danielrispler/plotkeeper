@@ -1,5 +1,6 @@
 // First map advances when a writer group or a review lands. The tick only changes the time left.
 // Update map keeps its size-based estimate and phase list (#1097).
+import { buildMs } from "./map-model.js";
 import type { MapDraft } from "./types.js";
 
 export type Phase = "Reading your code" | "Double-checking" | "Writing" | "Checking" | "Fixing flags" | "Ready";
@@ -107,7 +108,7 @@ function runningFill(run: Memory, raw: number, top: number, left: number, now: n
   return Math.min(Math.max(next, run.shown + (1 - run.shown) * Math.min(dt / (4 * (left + 10)), 0.05)), 0.97);
 }
 
-type Progress = (groups: Group[], files: Record<string, number>, now: number, expectedMs?: number | null) => Bar;
+type Progress = (groups: Group[], files: Record<string, number>, now: number, msPerPart?: number | null) => Bar;
 const written = (group: Group) => group.state === "checking" || group.state === "done" || group.state === "reviewer-failed";
 const original = (group: Group) => live(group) && !group.redraft && group.parts.length > 0;
 export const hasWords = (groups: Group[]) => groups.some((group) => original(group) && written(group));
@@ -115,8 +116,8 @@ export const hasWords = (groups: Group[]) => groups.some((group) => original(gro
 function firstMap(start?: number): Progress {
   let shown = 0;
   let completed = 0;
-  return (groups, _files, now, expectedMs) => {
-    const total = expectedMs || 60000;
+  return (groups, _files, now, msPerPart) => {
+    const total = buildMs(groups.filter(original).reduce((n, group) => n + group.parts.length, 0), msPerPart);
     const active = groups.filter(live);
     const ready = active.length > 0 && active.every((group) => group.state === "done");
     const running = stepsRun(active);

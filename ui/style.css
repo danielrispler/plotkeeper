@@ -81,7 +81,7 @@ body[data-layout="focus"] .list { visibility: hidden; }
 .bar-project { font-size: var(--size-small); font-weight: 600; color: var(--fg); overflow: hidden; text-overflow: ellipsis; }
 /* The top bar's buttons never shrink (danielrispler/plotkeeper#127), and its text gives way to them (#1047): the project name, the install
    hint's sentence, the connection line and the port line (cut text, `cut()` in dom.ts) shrink to nothing and end in "…", so every button stays inside the window. The
-   spacer takes the rest. The connection line gives way last: while it shows it quiets the notice line's unreachable error (#1046), so it is
+   spacer takes the rest. The connection line gives way last: while it shows it quiets the reply toast's unreachable error (#1046), so it is
    the one message that must stay readable. The other text shrinks first, each to nothing, before it does; in a phone-width window the bar's
    gaps tighten, so it keeps "Lost connection…" beside the buttons. */
 .top > :not(.sp):not(.menu) { flex: none; }
@@ -296,13 +296,20 @@ h1 { margin: 0 0 var(--sp-4); }
 .toast.copy .ratify-prompt { margin-top: 0; resize: vertical; }
 .toast.copy > .btn.small:not(.quiet) { margin: var(--sp-3) 0 0; }
 
-/* The rail (danielrispler/Falinks#574): a header of two lines (#444), the notice line, the open question docked under it, then the story:
-   "now" and the feed of turns, or the plan view in its place (#899). Each has its row, so a row left empty takes no room and the story or
-   the plan view always has the rest. It shows in the left panel over the map (#385, #386). */
-.rail { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); }
-.rail > .notice-row { grid-row: 2; }
-.rail > .dock { grid-row: 3; }
-.rail > :is(.story, .plan-view) { grid-row: 4; }
+/* Main-page messages share the quiet toasts, with wrapping text and a native disclosure for server diagnostics. */
+.toast.message { max-width: min(var(--toast), calc(100vw - 2 * var(--sp-5))); }
+.message-body { min-width: 0; max-height: 35vh; overflow: auto; display: grid; gap: var(--sp-2);
+                padding: var(--sp-4) var(--sp-2) var(--sp-4) var(--sp-5); overflow-wrap: anywhere; }
+.message-body p, .message-body pre { margin: 0; white-space: pre-wrap; }
+.message-body pre { margin-top: var(--sp-2); color: var(--muted); }
+.message-body summary { cursor: pointer; }
+.message-body summary:focus-visible { outline-offset: calc(-1 * var(--mark)); }
+.message-body > button { justify-self: start; }
+
+/* The rail: the session header, docked questions and the story or plan view. */
+.rail { display: grid; grid-template-rows: auto auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); }
+.rail > .dock { grid-row: 2; }
+.rail > :is(.story, .plan-view) { grid-row: 3; }
 .rail-h { display: flex; align-items: flex-start; gap: var(--sp-4); padding: var(--sp-4) var(--sp-5); min-height: var(--sp-7); }
 /* Two lines (#444). Line 1 the agent's mark and the session's name, on one line: a name too long for the rail ends in a CSS ellipsis,
    never a cut in script, with its full text in the page and on hover. Line 2, muted, one line too: the verdict, the block's kind, the
@@ -346,10 +353,6 @@ h1 { margin: 0 0 var(--sp-4); }
 .story { overflow-y: auto; padding: var(--sp-4) var(--sp-5) var(--sp-5); }
 /* The rail with no session picked (#526): its line, then what will show there. */
 .rail-empty { display: grid; gap: var(--sp-3); }
-.notice-row { display: flex; align-items: flex-start; gap: var(--sp-3); margin: 0; padding: var(--sp-3) var(--sp-5); }
-.notice-row:has(#notice[hidden]) { display: none; }
-#notice { flex: 1; min-width: 0; margin: 0; color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; }
-.notice-row .btn { flex: none; }
 /* Colour only on "needs you" (danielrispler/Falinks#328, module 3; danielrispler/Falinks#565, decision 1): "your turn" stays as neutral as "running". */
 .state { font-size: var(--size); font-weight: 600; margin: 0 0 var(--sp-3); }
 .line-2 > .state { margin: 0; font-size: var(--size-small); }
@@ -462,8 +465,7 @@ h1 { margin: 0 0 var(--sp-4); }
 /* A wait that ended (#892): plain words, as colour is only for "needs you", and the Jump beside them. */
 .timed-out { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-3); }
 
-/* The plan view (#899, B3 of spec #892's prototype, D21): in place of the story while a plan waits, under the session's header, the notice
-   line and the dock, which holds the session's other asks (story 7) and is kept short so the plan has the room. "Back to the story", then the column
+/* The plan view (#899, B3 of spec #892's prototype, D21): in place of the story while a plan waits, under the session's header and the dock, which holds the session's other asks (story 7) and is kept short so the plan has the room. "Back to the story", then the column
    of step numbers on the panel's left edge beside the current step, which scrolls on its own, and the decision bar at the foot. The
    current number is filled in the brief's light, a seen one ringed; a line joins them. */
 .rail:has(> .plan-view:not([hidden])) > .story { display: none; }
@@ -738,6 +740,11 @@ h1 { margin: 0 0 var(--sp-4); }
 .diff-file summary { cursor: pointer; font: var(--size-small)/var(--term-line) var(--mono); padding: var(--sp-2) 0; overflow-wrap: anywhere; }
 .diff-body { margin-top: var(--sp-2); overflow-x: auto; background: var(--surface); border-radius: var(--radius-small); padding: var(--sp-3) 0; }
 .diff-line { margin: 0; padding: 0 var(--sp-4); font: var(--size-small)/var(--term-line) var(--mono); white-space: pre; width: max-content; min-width: 100%; box-sizing: border-box; }
+.permission-diff { font: var(--size-small)/var(--term-line) var(--mono); }
+.decision .permission-diff { max-height: 12lh; overflow-y: auto; overscroll-behavior: contain; }
+.permission-diff .diff-line { white-space: break-spaces; overflow-wrap: anywhere; width: auto; }
+.permission-diff .diff-note { margin: 0; padding: 0 var(--sp-4); }
+.diff-replacement + .diff-replacement { margin-top: var(--sp-2); }
 /* Monochrome (spec #380's approved call, #385): an added line bright, a removed one faint and struck through, so colour still means "needs you". */
 .diff-line.ctx { color: var(--muted); }
 .diff-line.add { color: var(--fg); background: var(--hover); }
@@ -931,6 +938,7 @@ h1 { margin: 0 0 var(--sp-4); }
 /* Expanded build details keep their actual height while the surrounding list updates. */
 .map-drafting-body .week-list > div { content-visibility: visible; }
 .map-drafting-body .sheet-fold-title { margin: 0; }
+.week-pr { justify-self: start; min-block-size: var(--control); padding-inline: 0; color: var(--muted); text-decoration: underline; text-underline-offset: .18em; }
 .week-meta { color: var(--muted); font-variant-numeric: tabular-nums; }
 .week-list .path-link code { white-space: normal; overflow-wrap: anywhere; }
 .week-list .path-link { display: block; max-width: 100%; white-space: normal; }
@@ -950,7 +958,7 @@ h1 { margin: 0 0 var(--sp-4); }
 .map-place-rows { display: grid; gap: var(--sp-3); }
 /* Not recording (#437): a quiet line in the map head. */
 .map-wiring { overflow-wrap: anywhere; margin: 0 0 0 var(--sp-5); min-width: 0; font-size: var(--size-small); color: var(--muted); }
-.map-banner:not(:empty) { margin-inline-start: auto; font-size: var(--size-small); color: var(--muted); }
+.map-banner:has(.banner-back) { margin-inline-start: auto; min-inline-size: 0; overflow-wrap: anywhere; font-size: var(--size-small); color: var(--muted); }
 /* The check's problems of a checkout map (#753): a full-width line under the head's row, in the muted text, never a colour of its own. */
 .map-pending { flex-basis: 100%; min-width: 0; font-size: var(--size-small); color: var(--muted); }
 .sheet-edits { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
@@ -960,7 +968,7 @@ h1 { margin: 0 0 var(--sp-4); }
 .map-pending-line { margin: 0; text-wrap: pretty; }
 .map-pending-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin-top: var(--sp-3); }
 #map-more:has(+ :popover-open) { background: var(--raised); }
-#map-more, #map-actions .btn, .map-keep .btn, .hist .link, .map-scan-card .btn { touch-action: manipulation; }
+#map-more, #map-actions .btn, .map-keep .btn, .hist .btn, .map-scan-card .btn { touch-action: manipulation; }
 #map-actions { min-inline-size: 0; width: max-content; max-width: min(var(--popover), calc(100vw - 2 * var(--sp-5))); }
 #map-ignored { margin: var(--sp-2); color: var(--muted); font-size: var(--size-small); overflow-wrap: anywhere; }
 .map-keep { flex-basis: 100%; max-block-size: 55dvh; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-2); min-width: 0; font-size: var(--size-small); color: var(--muted); display: grid; gap: var(--sp-4); }
@@ -1068,6 +1076,10 @@ body.resizing { -webkit-user-select: none; user-select: none; cursor: col-resize
 .pr-line, .pr-quiet { margin: 0; font-size: var(--size-small); }
 .pr-line { color: var(--muted); }
 .pr-quiet { color: var(--faint); }
+/* The story button's reason, its gh note and a commit-only story's line are what the reader acts on: muted, not faint. */
+.pr-story { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); }
+.pr-story .pr-quiet, .pr-story-why, .pr-source { color: var(--muted); overflow-wrap: anywhere; }
+.pr-story .run-cost { font-size: var(--size-small); }
 .pr-decision-text { margin: 0; }
 /* A decision Ratify shows is a row's button (#963): its text lines up with the decisions that are not, its hover reaching past them. */
 .btn.pr-decision-open { text-align: start; margin-inline: calc(var(--sp-4) * -1); width: calc(100% + var(--sp-4) * 2); }
@@ -1136,7 +1148,10 @@ body.brief-open .map-panel > *, body.brief-open .map-side > :not(#map-drawer) > 
 /* An open left panel hides the tray at every width (#666), so it never lands in the middle of the map; below 1007 px (`narrow`, main.ts)
    it hides the legend too, in every layout mode (focus too). They show again when it closes. */
 body.panel-open #map-tray, body.narrow.panel-open .map-legend { display: none; }
-#map-tray:not(:empty) { display: flex; flex-direction: column; gap: var(--sp-2); }
+.tray-list { display: grid; gap: var(--sp-2); overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
+.tray-row:focus-visible { outline-offset: calc(-1 * var(--mark)); }
+.tray-toggle.btn { align-self: flex-start; font-size: var(--size-small); touch-action: manipulation; }
+#map-tray:not(:empty) { max-height: calc(100% - 2 * var(--sp-7)); display: flex; flex-direction: column; gap: var(--sp-2); }
 #map-tray .side-title { margin: 0; font-size: var(--size-xs); font-weight: 400; letter-spacing: .12em; text-transform: uppercase; color: var(--faint); }
 .tray-row { padding: var(--sp-3); border-radius: var(--radius); }
 button.tray-row { display: block; width: 100%; font: inherit; color: inherit; text-align: start; background: none; border: 0; cursor: pointer; }
@@ -1318,7 +1333,6 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-scan-draft .map-scan-languages::before { content: "· " / ""; }
 .map-scan-draft { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); }
 .map-scan-share { display: block; text-wrap: balance; }
-.map-scan-share > span { display: inline-block; }
 .map-scan-draft .btn, .map-scan-own { font-size: var(--size); padding: var(--sp-3) var(--sp-6); }
 .map-scan-prompt { display: flex; flex-direction: column; gap: var(--sp-2); min-height: 0; }
 .map-scan .map-draft-row { min-width: 0; }
@@ -1355,7 +1369,6 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-scan-card .map-scan-links { align-items: center; }
 @container (width < 86em) {
   .map-scan-card .map-empty-title { display: none; }
-  .map-scan-card .map-scan-time:not(.map-scan-cost) { display: none; }
 }
 @container (width < 60em) {
   .map-scan-card { gap: var(--sp-2) var(--sp-3); padding-inline: var(--sp-3); }
@@ -1413,6 +1426,8 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-drafting-panel .pr-head { padding-inline-end: var(--sp-7); }
 .build-close { position: absolute; inset: var(--sp-4) var(--sp-4) auto auto; }
 #map-build.stalled :is(.build-time, .build-count, .build-short, progress) { display: none; }
+#map-build:has(#build-resume:not([hidden])) { flex-wrap: wrap; }
+#build-status:not(.visually-hidden) { white-space: normal; overflow-wrap: anywhere; }
 #map-build .build-attention { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* Counts can take two lines as soon as a group starts checking. */
 .map-drafting-progress { min-block-size: 2lh; }
@@ -1548,7 +1563,7 @@ textarea.map-drafting-in { field-sizing: content; height: auto; min-block-size: 
 @keyframes mist-lift { to { opacity: 0; transform: translateY(calc(-1 * var(--sp-6))); } }
 .plate.open { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), var(--shadow); }
 /* Corner brackets share a decorative layer. A spotlit session's footprint (#559) is firm on its latest turn's parts and faint on the rest. */
-.plate.foot-firm::after, .plate.foot-faint::after,
+.plate.foot-firm::after, .plate.foot-faint::after, .plate.commit-bracket::after,
 :where(.map-world:not([data-zoom-band^="overview"])) .plate.week-bracket::after {
   content: ""; position: absolute; inset: calc(-1 * var(--foot-gap)); pointer-events: none; --c: var(--foot-faint);
   background: linear-gradient(var(--c), var(--c)) 0 0 / var(--foot-arm) var(--mark), linear-gradient(var(--c), var(--c)) 0 0 / var(--mark) var(--foot-arm),
@@ -1812,10 +1827,13 @@ summary.sheet-link-line:is(:hover, :focus-visible) { background: var(--hover); }
 /* "Read the one you have" (#638), while a newer catch-up is written: the older one's button and the changes it covers. */
 .catch-up-older { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); padding-top: var(--sp-4); border-top: var(--hair) solid var(--edge); }
 .catch-up-older-line { margin: 0; font-size: var(--size-small); color: var(--muted); overflow-wrap: anywhere; }
-/* The history strip (#313): a commit per row, oldest first. A commit Daniel has not caught up on has a filled mist dot; an older one a
+/* The history strip (#313): a commit per row, newest first. A commit Daniel has not caught up on has a filled mist dot; an older one a
    hollow dot. The one being viewed is raised. The strip scrolls; its labels wrap, so none is cut. */
 .hist .empty { overflow-wrap: anywhere; text-wrap: pretty; }
-.hist .link { display: block; text-decoration: underline; text-underline-offset: .18em; padding-inline: 0; }
+.hist-end { padding: var(--sp-2) var(--sp-3); display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+.hist-divider { border-block-start: var(--hair) solid var(--edge); padding-block-start: var(--sp-3); }
+.hist button { min-block-size: var(--control); }
+.hist-placement { color: var(--muted); font-size: var(--size-small); }
 .hist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); max-height: var(--strip-height); overflow-y: auto; }
 .hist-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: var(--sp-4); align-items: baseline; padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-small); font-size: var(--size-small); }
 .hist-row.current { background: var(--raised); }
@@ -1823,7 +1841,7 @@ summary.sheet-link-line:is(:hover, :focus-visible) { background: var(--hover); }
 .hist-row.fogged .hist-dot { background: var(--mist); box-shadow: none; }
 .hist-commit { text-align: start; padding: 0; color: var(--fg); overflow-wrap: anywhere; }
 .hist-row.fogged .hist-commit:not(:hover, :focus-visible, :active) { color: var(--mist); }
-.hist-sha { grid-column: 3; font: var(--size-xs) var(--mono); color: var(--faint); }
+.hist-sha { grid-column: 3; font: var(--size-xs) var(--mono); color: var(--muted); }
 .hist-actions { grid-column: 2 / 4; justify-self: start; display: flex; gap: var(--sp-3); }
 .banner-text { color: var(--fg); }
 /* A broken law (#312): a loud red dot at the plate's top right, the colour that sits beside Needs you's orange and nowhere else. */
@@ -2368,9 +2386,6 @@ body.timeline-on .map-legend { display: none; }
   &:where(.quiet, .row):where(:focus-visible:not(.link, :disabled, [aria-disabled="true"])) { background: var(--hover); }
 }
 
-.map-links .link:not(:where(.focus, .exact, .dim, .plan-lit, .ratify-lit, .d-added, .d-removed)) {
-  stroke: color-mix(in srgb, var(--link), var(--link-dim));
-}
 .map-links .link-mark:not(:where(:hover, :focus-visible, .focus, .exact, .link-law-focus, .ratify-lit, .d-added, .d-removed)) {
   opacity: .55;
 }

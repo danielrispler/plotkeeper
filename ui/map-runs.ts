@@ -5,7 +5,8 @@
 // passed on shows that warning under its note in every state (#774); one it failed never makes a row, as the server refuses the run (#1291).
 
 import { confirmed, drawWithStatus, failure, hint, invoke, pressable, promptBox, sayAction, text, type Confirm } from "./dom.js";
-import { currentMap, onDraw, reloadMap, showsNow, syncSide, type MapView } from "./map.js";
+import { currentMap, onDraw, reloadMap, resumeRuns, showsNow, syncSide, type MapView } from "./map.js";
+import { resumeWords } from "./map-model.js";
 import { costHover, spentLine } from "./run-cost.js";
 import { copyOverturn, overturnReport } from "./ratify.js";
 import type { Figure, RunView, Runs } from "./types.js";
@@ -41,7 +42,7 @@ export function runRows(runs: Runs | null | undefined): RunRow[] {
   const list = runs?.runs ?? [];
   const next = list.find((run) => run.state === "queued")?.id;
   return list.map((run) => {
-    const waits = runs?.paused ? "Queued, paused" : run.id === next ? "Queued, next" : "Queued";
+    const waits = runs?.paused && run.held !== false ? "Queued, paused" : run.id === next ? "Queued, next" : "Queued";
     const note = run.state === "ended" ? (run.line ?? "Ended") : run.state === "running" ? `Running since ${clock(run.at)}` : waits;
     return { id: run.id, state: run.state, title: kindWords[run.kind] ?? run.kind, note, warning: run.warning ?? null, action: run.state === "ended" ? "Dismiss" : "Cancel", denials: run.denials ?? [], prompt: run.prompt ?? null, cost: run.state === "ended" ? (run.cost ?? null) : null };
   });
@@ -147,7 +148,7 @@ export function runsNodes(runs: Runs | null | undefined, act: RunActs, note: Cop
   const nodes: HTMLElement[] = [head];
   if (paused !== null) {
     const indicator = text("p", "", "runs-paused");
-    indicator.append(text("span", pauseWords(runs)), button("Resume", "Start the queued runs again", act.resume));
+    indicator.append(text("span", pauseWords(runs)), button(resumeWords(runs), "Resume background runs in all projects", act.resume));
     nodes.push(indicator);
   }
   return [...nodes, ...rows.map((row) => rowNode(row, act, note))];
@@ -174,7 +175,7 @@ let closed: ReadonlySet<string> = new Set();
 const acts: RunActs = {
   cancel: (id) => invoke("run_cancel", { id }).then(reloadMap).catch(failure("run_cancel", "error")),
   confirm: confirmed,
-  resume: () => void invoke("runs_resume").then(reloadMap).catch(failure("runs_resume", "error")),
+  resume: resumeRuns,
   copy: (prompt) => copyOverturn(prompt, navigator.clipboard?.writeText?.bind(navigator.clipboard)),
   noted: (note) => (copied = note),
   // The × hides the area at once: a map state the cancels leave unchanged is not drawn again, and a refused cancel still closes it.

@@ -1,4 +1,4 @@
-// The Map view: its states, fog and marks, the camera, broken laws, the scrubbed history, the base and its projects.
+// The Map view: its states, fog and marks, the camera, broken laws, the base and its projects.
 
 import type { Ci, MapDraft, MapDraftState, MapReviewItem, MapRewrite, MapScan, MapState, MapWeek, RuledOutNote, Session, StoredCatchUp } from "../../ui/types.ts";
 import { base, type Fixture } from "./base.ts";
@@ -1121,7 +1121,7 @@ export const mapSheetFocus = (): Fixture => {
 
 // A map whose default branch's CI failed in a test that backs a law of the shell (#312): the red mark beside a Needs-you badge, at the
 // size of the busy fixture; `drawer` opens the proof of a law, `log` the broken-law drill-down.
-const brokenCi: Ci = {
+export const brokenCi: Ci = {
   status: "broken", run_url: "https://github.com/danielrispler/plotkeeper/actions/runs/9", commit: "35745b1693c5d061e5aea891e98a58515942a12d", earlier: false,
   parts: ["shell"], laws: ["wire-types-agree"], note: null, at: null,
   tail: "        FAIL [   0.013s] (4/4) studio-workbench::wire wire_types_match\n  stderr ───\n\n    thread 'wire_types_match' panicked at workbench/tests/wire.rs:11:25:\n    assertion `left == right` failed: wire drifted\n      left: 1\n     right: 2\n\n────────────\n     Summary [   0.014s] 4 tests run: 3 passed, 1 failed, 0 skipped",
@@ -1235,82 +1235,6 @@ export const mapBroken = (open: "none" | "sheet" | "proof" | "log"): Fixture => 
   return { ...f, sessions, selected: { session: sessions[6], agent: null }, ...(open === "sheet" ? { contrast: true, realPointer: true, realKeys: true, motion: "reduce" as const } : {}) };
 };
 
-// A part's history strip and a past commit (#313): the shell's sheet open on a part with four commits, the newest two not caught up on;
-// scrubbing to an older one shows that commit's map (without the workbench) read-only, with no fog, broken-law mark or live agent and a
-// banner; "Files" opens the commit's diff in the drawer; Esc then peels the drawer, the past commit, the sheet and the view, in that order.
-const past = JSON.parse(mapFile);
-past.parts = past.parts.filter((part: { id: string }) => part.id !== "workbench");
-past.links = past.links.filter((link: { from: string; to: string }) => link.from !== "workbench" && link.to !== "workbench");
-const strip = (n: number, label: string, fogged: boolean, brief: number | null = null) => ({ commit: `${n}`.repeat(40), short: `${n}`.repeat(7), label, fogged, brief });
-export const mapScrubbed = (): Fixture => {
-  const esc = `document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true }));
-      await wait(100);`;
-  const f = mapOpened(`
-      await wait(200);
-      if (!document.querySelector("#map .plate .law-broken") || !document.querySelector("#map .session-badge")) return log("snap:fail the live map lacks its mark or badges");
-      document.querySelector("#map .plate[data-id=shell]").click();
-      await wait(200);
-      if (!document.querySelector("#map-sheet .catch-up-card")) return log("snap:fail the live sheet has no catch-up card");
-      const liveEdits = document.querySelector("#map-sheet .sheet-edits");
-      if (!liveEdits || liveEdits.checkVisibility()) log("snap:fail the live sheet's light edits are not under Details");
-      const rows = [...document.querySelectorAll("#map-sheet .hist-row")];
-      if (rows.length !== 4) return log("snap:fail expected 4 strip rows, saw " + rows.length);
-      if (rows.filter((r) => r.classList.contains("fogged")).length !== 2 || !rows[3].classList.contains("fogged") || rows[0].classList.contains("fogged")) log("snap:fail fogged rows");
-      const offers = [...document.querySelectorAll("#map-sheet .hist-brief")];
-      if (offers.length !== 1 || offers[0].closest(".hist-row") !== rows[3] || offers[0].textContent !== "Brief") return log("snap:fail only #306's row offers its brief, saw " + offers.length);
-      rows[1].querySelector(".hist-commit").click();
-      await wait(200);
-      const banner = document.getElementById("map-banner");
-      if (!banner.textContent.includes("Viewing 2222222") || !banner.textContent.includes("Back to now")) return log("snap:fail banner: " + banner.textContent);
-      if (document.querySelector("#map .session-badge, #map .spot-chip, #map-not-placed .not-placed-line")) log("snap:fail a live session shows in the past");
-      if (document.querySelector("#map .plate .law-broken")) log("snap:fail a broken-law mark shows in the past");
-      if (document.querySelector("#map .plate:is(.fog-thin, .fog-thick, .fog-next)")) log("snap:fail fog shows in the past");
-      if (document.querySelector("#map .plate[data-id=workbench]")) log("snap:fail the workbench was not yet there");
-      if (!document.querySelector("#map-sheet .sheet")) log("snap:fail the sheet closed on a scrub");
-      if (document.querySelector("#map-sheet .catch-up-card")) log("snap:fail a past commit's sheet has a catch-up card");
-      const pastSheet = document.querySelector("#map-sheet .sheet");
-      const rowsSurface = pastSheet.querySelector(".sheet-folds");
-      if (!rowsSurface.previousElementSibling?.matches(".sheet-purpose, .sheet-caption")) log("snap:fail the past sheet's rows do not follow its description");
-      pastSheet.querySelector(".sheet-details").click();
-      const pastTier = pastSheet.querySelector(".sheet-tier");
-      if (pastTier?.tagName !== "SPAN" || !pastTier.checkVisibility() || pastSheet.querySelector(".sheet-ci-chip, .sheet-ci-fail")) log("snap:fail the past sheet has no plain tier or shows live CI");
-      pastSheet.querySelector(".sheet-details").click();
-      // Else closing the drawer gives Details the focus back, and the next Esc closes its hint first.
-      document.activeElement.blur();
-      if (document.querySelector("#map-sheet .sheet-edits")) log("snap:fail a past commit's sheet offers light edits");
-      if (!document.querySelector("#map-sheet .hist-row.current")) log("snap:fail no current row");
-      rows[1].querySelector(".hist-files").click();
-      await wait(150);
-      if (!document.querySelector("#map-drawer .drawer-code")?.textContent.includes("+two")) return log("snap:fail the diff is not in the drawer");
-      if ([...document.querySelectorAll("#map-drawer .drawer-jump")].map((b) => b.textContent).join() !== "Open on GitHub") log("snap:fail the commit's jump");
-      ${esc}
-      if (document.querySelector("#map-drawer .drawer") || !banner.textContent.includes("Viewing")) return log("snap:fail the first Esc did not close the drawer alone");
-      document.querySelectorAll("#map-sheet .hist-row")[1].querySelector(".hist-files").click();
-      await wait(150);
-      ${esc}
-      ${esc}
-      if (banner.textContent !== "" || !document.querySelector("#map .plate .law-broken") || !document.querySelector("#map-sheet .sheet")) return log("snap:fail the second Esc did not return to now alone: " + banner.textContent);
-      document.querySelectorAll("#map-sheet .hist-row")[1].querySelector(".hist-commit").click();
-      await wait(200);
-      if (!document.getElementById("map-banner").textContent.includes("Viewing")) return log("snap:fail could not scrub again");
-      const pastPlate = document.querySelector("#map .plate[data-id=core] .plate-open");
-      const sent = window.fetch;
-      let writes = 0;
-      window.fetch = (url, init) => { if (String(url).includes("/map_save_")) writes++; return sent(url, init); };
-      await __snapDrag(pastPlate, 160, 0);
-      if (writes || document.querySelector("#map .layout-selected")) log("snap:fail dragging the historical map wrote personal state");
-      log("scrubbed ok");`, {
-    map_state: mapState({ ci: brokenCi, fog: { shell: "thick", core: "thin" } }),
-    map_place: busyPlace(),
-    map_history: [strip(1, "#101 Map first drawn", false), strip(2, "#150 Plates and links", false), strip(3, "#210 Fog engine", true), strip(4, "#306 Live agents on the map", true, 306)],
-    map_at: { commit: "2".repeat(40), short: "2222222", label: "#150 Plates and links", source: JSON.stringify(past) },
-    // History was left open in this browser (#637), so the strip shows.
-    storage: { "map-sheet-folds": JSON.stringify(["history"]) },
-    map_commit: { commit: "2".repeat(40), short: "2222222", label: "#150 Plates and links", url: "https://github.com/danielrispler/plotkeeper/commit/" + "2".repeat(40), files: [{ path: "src-tauri/src/map.rs", diff: "@@ -1,2 +1,2 @@\n-one\n+two" }, { path: "ui/map.ts", diff: "@@ -1 +1,2 @@\n+three" }] },
-  });
-  return { ...f, realPointer: true, snapDone: "scrubbed ok", sessions: busySessions(), selected: { session: busySessions()[6], agent: null } };
-};
-
 /** The map's read fails (spec #1035, "Errors and loading"): "The map could not be read." with Try again in the map's place, never "Reading the map…". */
 export const mapUnread = (): Fixture =>
   mapOpened(`
@@ -1323,24 +1247,6 @@ export const mapUnread = (): Fixture =>
     map_state: { __throw: "the server is down" } as never,
     snapDone: "map unread ok",
   });
-/** A part's History fold whose read fails: its place says so, with Try again, never "Reading the history…". */
-export const mapHistoryUnread = (): Fixture =>
-  mapOpened(`
-    await wait(200);
-    document.querySelector("#map .plate[data-id=shell]").click();
-    await wait(300);
-    const line = document.querySelector("#map-sheet .hist [role=alert]");
-    if (!line?.textContent.startsWith("The history could not be read.")) return log("snap:fail no failed-read line in History: " + document.querySelector("#map-sheet .hist")?.textContent);
-    if (document.querySelector("#map-sheet .hist").textContent.includes("Reading the history")) log("snap:fail the loading line stays beside the error");
-    if (![...line.querySelectorAll("button")].some((b) => b.textContent === "Try again")) log("snap:fail History's failed read has no Try again");
-    log("history unread ok");`, {
-    map_state: mapState({ fog: { shell: "thick" } }),
-    map_place: busyPlace(),
-    map_history: { __throw: "git failed" } as never,
-    storage: { "map-sheet-folds": JSON.stringify(["history"]) },
-    snapDone: "history unread ok",
-  });
-
 // The busy map with a session selected by a press, as the shell answers it.
 // The map as the page's base (#386), each drawn at 1900x1180 and, as `…Narrow`, at 1000x800, to review beside the prototype's scenes `bare`,
 // `zero`, `nomap`, `fresh` and `narrow`. Each script fails when a colour other than Needs you orange or failure red shows, or when a layer
@@ -1440,7 +1346,7 @@ export const mapFresh = (): Fixture =>
       checkColours("on a fresh install");
       log("base ok");`, { sessions: [], projects: [] });
 
-const draftTimeHint = "Uses your Claude subscription · about 1 min";
+const draftTimeHint = "Uses your Claude subscription · about 30 s";
 
 /**
  * A git repository without a map opens on the free scan (#753, ticket #760): its parts as grey plates, each with its folder and file count, no
@@ -1475,7 +1381,8 @@ export const mapScan = (): Fixture =>
       if (!draft || draft.getAttribute("aria-disabled") === "true") return log("snap:fail Build my map is missing or muted with claude found");
       if (/little use of the Map view/i.test(screen.textContent)) log("snap:fail the scan discourages using the Map view");
       if (/\\blaws?\\b/i.test(screen.querySelector(".map-draft").textContent.split("\\n\\n")[0])) log("snap:fail the prompt asks for laws");
-      const time = screen.querySelector(".map-scan-time")?.textContent ?? "";
+      const usage = screen.querySelector(".map-scan-time");
+      const time = usage?.checkVisibility() ? usage.textContent : "";
       if (time !== ${JSON.stringify(draftTimeHint)}) log("snap:fail the time hint says " + JSON.stringify(time));
       const tip = document.getElementById(draft.getAttribute("aria-describedby"));
       if (!tip?.textContent.includes("about 2–4% of the 5-hour window")) log("snap:fail no subscription share on the button");
@@ -1508,18 +1415,26 @@ export const mapScan = (): Fixture =>
       frame("with the Adjust drawer open");
       checkColours("with the Adjust drawer open");
       log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ placements: [], ignore_candidates: [{ path: "vendor/", ticked: true }], estimate: { text: "about 2–4% of the 5-hour window, under 1% of the week", measured: "2026-12-01", five_hour_high: 4 } }) });
-/** A large share of the five-hour window shows inline. */
+/** A large build warns even without a five-hour window. */
 export const mapScanCost = (api = false): Fixture => {
-  const estimate = api ? { text: "$0.50–$1.20", api: true, measured: null }
-    : { text: "about 19–28% of the 5-hour window, about 3–4% of the week", measured: "2026-12-01", five_hour_high: 28 };
-  const expected = api ? "about $0.50–$1.20 · about 1 min" : `${draftTimeHint} ${estimate.text}`;
+  const estimate = api ? { text: "$0.64–$4.00", api: true, measured: null }
+    : { text: "about 1% of the week", measured: "2026-12-01" };
+  const expected = api ? "about $0.64–$4.00 · Large build · about 1 min 20 s"
+    : "Uses your Claude subscription · about 1 min 20 s Large build: may use a large share of your plan's limit";
+  const map = JSON.parse(mapScanOf().map);
+  const files = { ...mapScanOf().files };
+  for (let i = map.parts.length; i < 16; i++) {
+    const id = `module-${i}`;
+    map.parts.push({ ...map.parts[0], id, name: `Module ${i}`, paths: [`src/${id}/`] });
+    files[id] = 3;
+  }
   return mapBaseOf(`
       const screen = document.querySelector("#map .map-scan");
       const lines = [...(screen?.querySelectorAll(".map-scan-draft .map-scan-time") ?? [])].filter(node => node.checkVisibility()).map((node) => node.textContent);
       if (JSON.stringify(lines) !== JSON.stringify([${JSON.stringify(expected)}])) return log("snap:fail the card's lines: " + JSON.stringify(lines));
       frame("with Draft the map's estimate");
       checkColours("with Draft the map's estimate");
-      log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ placements: [], estimate }) });
+      log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ placements: [], map: JSON.stringify(map), files, estimate }) });
 };
 // The base scan with App merged into Lib: Lib holds both folders, and Cli's line to Lib is the one left.
 const mergedScan = (() => {
@@ -1557,7 +1472,11 @@ export const mapScanReload = (): Fixture => ({
     const screen = document.querySelector("#map .map-scan");
     const pick = screen.querySelector("[data-key='scan placed tests/'] select");
     const app = screen.querySelector(".plate[data-id=app] .plate-open");
+    const copy = screen.querySelector("[data-key='scan placed reference-copy/'] select");
     if (!sessionStorage.reloaded) {
+      copy.value = "off";
+      copy.dispatchEvent(new Event("change"));
+      await new Promise((done) => setTimeout(done, 100));
       pick.value = "lib";
       pick.dispatchEvent(new Event("change"));
       await new Promise((done) => setTimeout(done, 100));
@@ -1571,6 +1490,7 @@ export const mapScanReload = (): Fixture => ({
       location.reload();
       return;
     }
+    if (copy.value !== "off") return log("snap:fail copy placement lost on reload");
     if (pick.value !== "lib" || window.placed?.[0] !== "tests/app.test.ts") return log("snap:fail placement lost on reload");
     if (app || !screen.querySelector(".plate[data-id=lib]")) return log("snap:fail merge lost on reload");
     screen.querySelector("[data-key='scan placed line'] button").click();
@@ -1582,7 +1502,7 @@ export const mapScanReload = (): Fixture => ({
 export const mapScanReloadChanged = (): Fixture => ({
   ...mapScanReload(),
   map_scan: mapScanOf({ choices: {
-    placed: { "tests/": "gone", "reference-copy/": "keep" },
+    placed: { "tests/": "gone", "reference-copy/": "off" },
     own: [{ kind: "split", part: "gone" }, { kind: "merge", part: "app", into: "lib" }],
   } }),
   snapScript: `
@@ -1592,7 +1512,7 @@ export const mapScanReloadChanged = (): Fixture => ({
     const reason = screen.querySelector("[data-key='scan failed']")?.textContent;
     if (!reason?.includes("tests/") || /gone|draft/i.test(reason)) return log("snap:fail dropped choice says " + reason);
     const kept = JSON.parse(sessionStorage.choices ?? "null");
-    if (kept?.placed["tests/"] || kept?.placed["reference-copy/"] !== "keep" || kept.own.length !== 1 || kept.own[0].kind !== "merge" || screen.querySelector(".plate[data-id=app]")) return log("snap:fail wrong choices after replay: " + JSON.stringify(kept));
+    if (kept?.placed["tests/"] || kept?.placed["reference-copy/"] !== "off" || kept.own.length !== 1 || kept.own[0].kind !== "merge" || screen.querySelector(".plate[data-id=app]")) return log("snap:fail wrong choices after replay: " + JSON.stringify(kept));
     screen.querySelector("[data-key='scan placed line'] button").click();
     log("scan restored");`,
 });
@@ -1800,7 +1720,7 @@ export const mapScanPlaced = (): Fixture =>
     const off = [...section.querySelectorAll(":scope > .map-scan-sub")].filter((each) => each.textContent === "Off the map: no part, and its changes don't show.");
     if (off.length !== 1) log("snap:fail the list says what Off the map means " + off.length + " times");
     const rows = () => [...section.querySelectorAll(".map-scan-row")].map((row) => [row.querySelector(".map-scan-name").textContent, row.querySelector(".map-scan-count").textContent, row.querySelector(".map-scan-placed-why").textContent, row.querySelector("select").value]);
-    const placed = [["src", "2 files", "Code beside src's parts, so its own part", "new"], ["tests", "1 file", "Code no part holds, so its own part", "new"], ["reference-copy", "copy", "Looks like a copy", "off"]];
+    const placed = [["src", "2 files", "Code beside src's parts, so its own part", "new"], ["tests", "1 file", "Code no part holds, so its own part", "new"], ["reference-copy", "copy", "May be a copy: leave it out if it is", "keep"]];
     if (JSON.stringify(rows()) !== JSON.stringify(placed)) log("snap:fail the placed rows: " + JSON.stringify(rows()));
     const offered = (name) => [...section.querySelector("[data-key='scan placed " + name + "'] select").options].map((o) => o.textContent);
     if (JSON.stringify(offered("src/")) !== JSON.stringify(["Off the map", "Its own part", "Into App", "Into Cli", "Into Lib"])) log("snap:fail a row offers " + JSON.stringify(offered("src/")));
@@ -1820,7 +1740,7 @@ export const mapScanPlaced = (): Fixture =>
     pick.dispatchEvent(new Event("change"));
     await wait(500);
     const edits = window.__sent.map((call) => call.edit);
-    const replayed = [{ kind: "home", files: ["src/index.ts", "src/main.ts"], part: null }, { kind: "home", files: ["tests/app.test.ts"], part: "lib" }, { kind: "ignore", folder: "reference-copy/", ignored: true }];
+    const replayed = [{ kind: "home", files: ["src/index.ts", "src/main.ts"], part: null }, { kind: "home", files: ["tests/app.test.ts"], part: "lib" }];
     if (JSON.stringify(edits) !== JSON.stringify(replayed)) log("snap:fail the change replayed " + JSON.stringify(edits));
     if (window.__sent[0]?.map !== ${JSON.stringify(mapScanOf().map)}) log("snap:fail the replay did not start from the scan as it came");
     const after = drawer.querySelector(".map-scan-sec[data-key='scan placed'] [data-key='scan placed tests/']");
@@ -1900,7 +1820,7 @@ const foldedScan = (() => {
  * The scan screen with one zone (spec #855, "The scan screen"): the zone is an open frame, its name and part count on its header and its
  * parts' grey plates inside it, at the Map view's open-frame geometry, and the lines from App and Cli end at the frame, none drawn between
  * its own parts. Split's hint says it makes a zone on a top-level plate and adds parts on a zone's. The header's press opens Back to one
- * part beside it, which sends `fold` and puts the focus on the merged plate. Folding a zone keeps this machine’s expected time.
+ * part beside it, which sends `fold` and puts the focus on the merged plate. Folding a zone keeps the per-part rate and shortens the estimate.
  */
 export const mapScanZone = (): Fixture =>
   mapBaseOf(`
@@ -1992,11 +1912,11 @@ export const mapScanZone = (): Fixture =>
     if (screen.querySelector(".map-world").style.transform === initialCamera ||
         Math.abs(Math.min(...bounds.map(b => b.left)) + Math.max(...bounds.map(b => b.right)) - area.left - area.right) > 2)
       log("snap:fail following camera did not refit on fold");
-    if (time() !== "Uses your Claude Code login · about 2 min") log("snap:fail the three-part fallback hint says " + JSON.stringify(time()));
+    if (time() !== "Uses your Claude Code login · about 1 min 12 s") log("snap:fail the three-part fallback hint says " + JSON.stringify(time()));
     const lib = screen.querySelector(".plate[data-id=lib]");
     if (lib?.querySelector(".plate-caption")?.textContent !== "src/lib/index.ts +2 · 30 files") log("snap:fail Lib's plate says " + lib?.textContent);
     if (document.activeElement !== lib?.querySelector(".plate-open")) log("snap:fail focus is not on the merged plate, but on " + document.activeElement?.outerHTML.slice(0, 80));
-    log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: zonedScan({ fallback: true, expected_ms: 120000 }), map_scan_edit: { ...foldedScan, fallback: true, expected_ms: 120000 } });
+    log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: zonedScan({ fallback: true, ms_per_part: 24000 }), map_scan_edit: { ...foldedScan, fallback: true, ms_per_part: 24000 } });
 // Core merged into App out of the zone: Lib's zone keeps Lib and Net. Then Net merged into Cli leaves Lib alone, and the zone goes.
 const zoneOfTwo = JSON.stringify({
   ...zonedSkeleton,
@@ -2296,7 +2216,7 @@ export const mapDraftSteps = (): Fixture =>
     await wait(100);
     const timings = sentOf("stop_log").filter((event) => Number.isInteger(event.ms));
     if (timings.map((event) => event.kind).join() !== "map-first-words,map-live-clickable,map-first-interaction") log("snap:fail build clocks " + JSON.stringify(timings));
-    log("draft steps ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan_edit: { __delay: 300, value: mapScanOf({ map: JSON.stringify({ ...JSON.parse(mapScanOf().map), ignored: ["reference-copy/"] }), ignore_candidates: [{ path: "reference-copy/", ticked: true }, { path: "vendor/", ticked: true }] }) } as never, map_draft_start: draftOf([], { groups: [group(["app"], "writing"), group(["cli"], "writing"), group(["lib"], "writing")] }), realTime: true, realKeys: true, budget: 11000, snapDone: "draft steps ok" });
+    log("draft steps ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ choices: { placed: { "reference-copy/": "off" }, own: [] } }), map_scan_edit: { __delay: 300, value: mapScanOf({ map: JSON.stringify({ ...JSON.parse(mapScanOf().map), ignored: ["reference-copy/"] }), ignore_candidates: [{ path: "reference-copy/", ticked: true }, { path: "vendor/", ticked: true }] }) } as never, map_draft_start: draftOf([], { groups: [group(["app"], "writing"), group(["cli"], "writing"), group(["lib"], "writing")] }), realTime: true, realKeys: true, budget: 11000, snapDone: "draft steps ok" });
 /** #1264: a quiet writer sends no event to rescue a failed first read after a reload. */
 export const mapDraftReload = (): Fixture => ({
   ...mapDrafting(),
@@ -2339,6 +2259,23 @@ export const mapDraftReload = (): Fixture => ({
     log("build restored");`,
   snapDone: "build restored",
 });
+
+/** After a restart the paused build has lost its pass. */
+export const mapBuildPaused = (): Fixture =>
+  mapBaseOf(`
+    const strip = document.getElementById("map-build");
+    const resume = strip.querySelector("#build-resume");
+    if (!resume?.checkVisibility() || resume.innerText !== "Resume 3 queued runs" ||
+        !strip.innerText.includes("Claude hit its usage or rate limit") || strip.scrollWidth > strip.clientWidth)
+      return log("snap:fail held build strip " + strip.innerText);
+    if (document.querySelector("#map-body").innerText.includes("Being written")) log("snap:fail paused writer looks active");
+    log("base ok");`, {
+    map_state: mapState({ status: "none", source: null, from: null, runs: {
+      paused: "Claude hit its usage or rate limit", queued: 3,
+      runs: [{ id: "writer", kind: "first-map", state: "queued", held: true, at: 1, outcome: null, line: null, denials: [], prompt: null }],
+    } }),
+    map_draft: draftOf([], { groups: [{ ...group(["app", "cli", "lib"], "writing"), run: "writer" }] }),
+  });
 
 /**
  * Drafting (#753, stories 14-16): App's group in and checked, Cli's being checked, Lib's writer failed with why and Retry, Accept locked;
@@ -2390,7 +2327,7 @@ export const mapDrafting = (): Fixture =>
     checkColours("while drafting");
     log("base ok");`, {
     map_state: mapState({ status: "none", source: null, from: null }),
-    map_draft: draftOf(["app", "cli"], { groups: [group(["app"], "done"), group(["cli"], "checking"), group(["lib"], "writer-failed", "The writer hit the rate limit; it will retry after Resume.")], verdicts: { app: verdict("app") } }),
+    map_draft: draftOf(["app", "cli"], { groups: [group(["app"], "done"), group(["cli"], "checking"), group(["lib"], "writer-failed", "Claude hit its usage or rate limit. Wait for the limit to reset, then Retry.")], verdicts: { app: verdict("app") } }),
     budget: 9000,
   });
 /** Rewrites count as Double-checking. */
@@ -3526,28 +3463,6 @@ export const mapRestore = (aside = false): Fixture =>
     }
     log("base ok");`, { map_state: aside ? { ...savedCheckout, user: { tiers: {}, positions: { app: at(-333, 138), cli: at(310, 300), lib: at(19, 320) } } } : mapState({ status: "none", from: null, source: null, backup: "available" }) });
 
-export const mapPersonalHistory = (): Fixture =>
-  mapBaseOf(`
-    {
-    ${draftHarness}
-    const restore = button(document.querySelector(".map-scan-panel"), "Restore your map");
-    if (!restore) return log("snap:fail no backup to restore");
-    answer("map_restore", { state: "saved", exclude_failed: false });
-    answer("map_state", ${JSON.stringify(savedCheckout)});
-    restore.click();
-    await wait(300);
-    const app = document.querySelector("#map .plate[data-id=app]");
-    if (!app || sentOf("map_restore").length !== 1) return log("snap:fail Restore did not reopen the map");
-    app.click();
-    await wait(200);
-    const history = document.querySelector("#map-sheet .hist");
-    const track = button(history, "Track with Git");
-    if (!track || !history.textContent.includes("History starts once the map is tracked with Git")) return log("snap:fail no Track with Git in empty History");
-    track.scrollIntoView({ block: "nearest" });
-    }
-    log("base ok");`, { map_state: mapState({ status: "none", from: null, source: null, backup: "available" }),
-      map_history: [], storage: { "map-sheet-folds": JSON.stringify(["history"]) } });
-
 export const mapKeepCurrent = (personal = false): Fixture =>
   mapBaseOf(`
     {
@@ -4273,7 +4188,7 @@ export const mapQuiet = (): Fixture => mapOpened(`
     const fitRest = paint(fit), linkRest = stroke(), lawRest = looks(law).backgroundColor;
     const handleRest = looks(resize, "::after").color;
     if (fitRest.join() !== [ink("color", "faint"), clear].join()) log("snap:fail the toolbar button is not plain faint text at rest");
-    if (linkRest === ink("color", "link")) log("snap:fail the resting link still has its old stroke");
+    if (linkRest !== ink("color", "link") || linkRest === ink("color", "link-focus")) log("snap:fail the resting link is not its quiet, readable stroke");
     if (lawRest === ink("color", "law-check")) log("snap:fail the resting law is still at full strength");
     if (handleRest === ink("color", "muted")) log("snap:fail the resting handle is still at full strength");
     const linkLaw = document.querySelector('.map-links [data-mark="law:understanding-answers"]');

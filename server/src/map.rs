@@ -84,6 +84,8 @@ pub struct MapState {
     pub reference: Option<String>,
     /// The commit that ref was at.
     pub commit: Option<String>,
+    /// The walked head and hash of the measured map, before pending edits.
+    pub history: Option<crate::history::Version>,
     /// A quiet note: the fallback to the local default branch, or why the file does not read.
     pub note: Option<String>,
     /// Daniel's positions and tiers.
@@ -128,6 +130,8 @@ pub struct MapState {
     /// The files the free check found that no part of the shown map owns, by folder, each placed by the scan's rule (`free_check`,
     /// spec #1092, "The free check and the chip"); empty before a check, and for a map that cannot be edited.
     pub new_files: Vec<system_map::FolderPlacement>,
+    /// Parts whose only code is tests skipped by the shown map's extractors.
+    pub skipped_test_parts: Vec<String>,
     /// The parts of the shown map that are drifted (`map_drift.rs`, spec #1092, "Drifted part"), by id in the map's order. Before the
     /// free check, only open flags are known.
     pub drifted: Vec<String>,
@@ -367,6 +371,10 @@ pub fn read_shown(repo: &Path) -> MapState {
 /// A default-branch map is drawn with its pending edits (`map_edits::drawn`), its own text kept in `committed`.
 fn read_checked(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapState {
     let mut state = read_from(repo, pending);
+    state.history = state
+        .source
+        .as_deref()
+        .and_then(|text| crate::history::Version::read(repo, text));
     if state.status == Status::None
         && let Ok(main) = studio_workbench::main_checkout(repo)
         && let Some(file) = crate::pr_briefs::project_path("first-map", &main)
@@ -488,6 +496,7 @@ fn read_from(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapS
         problems: Vec::new(),
         reference: None,
         commit: None,
+        history: None,
         note: None,
         user: UserState::default(),
         fog: BTreeMap::new(),
@@ -507,6 +516,7 @@ fn read_from(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapS
         edits: None,
         committed: None,
         new_files: Vec::new(),
+        skipped_test_parts: Vec::new(),
         drifted: Vec::new(),
         not_verified: BTreeMap::new(),
         drift_flags: Vec::new(),
@@ -824,7 +834,7 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
             state.drift_flags = crate::map_drift::open_flags(&main, shown);
         }
         if let Some(files) = app.free_checks.files(&main) {
-            state.new_files = new_files(&state, &files);
+            apply_free_check(&mut state, Path::new(&main), &files);
             state.drifted = app.free_checks.drifted(repo, &main, &state);
         } else {
             for flag in &state.drift_flags {
@@ -897,26 +907,18 @@ pub fn map_refresher(project: String, part: String) -> Result<UserState, String>
     )
 }
 
-/// A part's history strip: its first-parent commits on the default branch from the map's birth, oldest to newest, the ones Daniel
-/// has not caught up on marked.
-pub fn map_history(project: String, part: String) -> Result<Vec<crate::history::Entry>, String> {
-    let briefs = crate::pr_briefs::store_of(&project);
-    let fogged = read_user(&state_file()?, &project)
-        .fog
-        .parts
-        .get(&part)
-        .map(|entries| entries.iter().map(|e| e.commit.clone()).collect())
-        .unwrap_or_default();
-    let mut entries = crate::history::part_history(Path::new(&project), &part, &fogged);
-    // A commit whose PR has a stored brief offers it.
-    for entry in &mut entries {
-        entry.brief = crate::history::pr_of_label(&entry.label).filter(|n| {
-            briefs
-                .as_ref()
-                .is_some_and(|store| store.latest(*n).is_some())
-        });
-    }
-    Ok(entries)
+/// One page of commits that touched a part on the ref fog walks.
+pub fn map_history(
+    project: String,
+    part: String,
+    cursor: Option<usize>,
+) -> Result<crate::history::Page, String> {
+    crate::history::part_history(
+        Path::new(&project),
+        &part,
+        cursor,
+        &read_user(&state_file()?, &project),
+    )
 }
 
 /// The map as of `commit`: what one scrub of the history strip asks the shell for. A later ticket that records scrubs hooks here.
@@ -934,6 +936,9 @@ pub fn map_commit(project: String, commit: String) -> Result<crate::history::Com
 /// files when both are absent.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct PrDiffArgs {
+    /// Once merged, compare this commit to its first parent even for a brief of an earlier head.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landed: Option<String>,
     pub project: String,
     pub number: u64,
     pub head: String,
@@ -951,6 +956,7 @@ pub struct PrDiffArgs {
 /// "See the code" of a PR's brief: the files its head changed since it left the default branch, with their diffs, for the drawer.
 pub fn pr_diff(args: PrDiffArgs) -> Result<crate::history::Commit, String> {
     let PrDiffArgs {
+        landed,
         project,
         number,
         head,
@@ -960,11 +966,19 @@ pub fn pr_diff(args: PrDiffArgs) -> Result<crate::history::Commit, String> {
         base,
     } = args;
     let repo = Path::new(&project);
-    // The map at the PR's head, as its brief's chapters light parts by it; the default branch's when the head has none.
+    let past = landed.as_ref() == Some(&head);
+    let (head, base) = if let Some(commit) = landed {
+        crate::history::landed(repo, number, &commit)?;
+        let parent = crate::history::parent_of(repo, &commit);
+        (commit, Some(parent))
+    } else {
+        (head, base)
+    };
+    // A story written at the landing lights today's parts. Earlier briefs still use the head map.
     let map = parts.as_ref().and_then(|_| {
-        crate::history::at(repo, &head)
-            .map(|at| at.source)
-            .ok()
+        (!past)
+            .then(|| crate::history::at(repo, &head).ok().map(|at| at.source))
+            .flatten()
             .or_else(|| read_map(repo).source)
             .and_then(|text| system_map::parse_lenient(&text).ok())
     });
@@ -1430,11 +1444,12 @@ pub fn check_on_focus(app: &Arc<crate::App>, project: &str) -> Option<std::threa
     }))
 }
 
+/// Find parts made only of skipped tests and place unowned files in one ownership pass.
 /// The files among `files` that no part of `state`'s shown map owns, by folder, each placed by the scan's rule (`system_map::placements`);
 /// none for a map that is not drawn from the default branch or the checkout, the two the map-edit command edits. The ownership rule
 /// is the check's own (`touched_for_map` and `check_text` share it), so these are its "tracked, but no part owns it" files. The scan's
 /// copies are not asked about: it finds them among tracked files only.
-fn new_files(state: &MapState, files: &[String]) -> Vec<system_map::FolderPlacement> {
+fn apply_free_check(state: &mut MapState, root: &Path, files: &[String]) {
     let editable = matches!(
         state.from,
         Some(ReadFrom::DefaultBranch | ReadFrom::Checkout)
@@ -1442,18 +1457,21 @@ fn new_files(state: &MapState, files: &[String]) -> Vec<system_map::FolderPlacem
     let Some(source) = state
         .source
         .as_deref()
-        .filter(|_| editable && state.status == Status::Loaded)
+        .filter(|_| state.status == Status::Loaded)
     else {
-        return Vec::new();
+        return;
     };
     let (Ok(map), Ok(value)) = (
         system_map::parse_lenient(source),
         serde_json::from_str::<serde_json::Value>(source),
     ) else {
-        return Vec::new();
+        return;
     };
-    let unowned = system_map::touched_for_map(&map, files).unowned;
-    system_map::placements(&value, &unowned, &[])
+    let touched = system_map::touched_for_map(&map, files);
+    state.skipped_test_parts = map.skipped_test_parts(root, files, &touched);
+    if editable {
+        state.new_files = system_map::placements(&value, &touched.unowned, &[], files);
+    }
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 //! The part budget of the free scan (#1403, "Stage 2"): the scan's code is cut into **units**, which become the parts. Declared
 //! boundaries, the code of each top-level folder and the root's code start as units; the biggest unit with a subfolder of code gives
-//! that subfolder its own unit while there are fewer than [`TARGET_PARTS`]; above the target the one-file folders gather in one unit;
-//! past [`CEILING_PARTS`] the smallest gather until the count is held.
+//! that subfolder its own unit while there are fewer than [`TARGET_PARTS`], an example folder staying whole; above the target the
+//! one-file folders gather in one unit; past [`CEILING_PARTS`] the smallest gather until the count is held.
 //!
 //! A unit owns code files (tests included). Its parts' paths are worked out last, from who owns the code in each folder, so no two
 //! parts' paths overlap and no code file is left out.
@@ -15,8 +15,8 @@ use super::{OFF_NAMES, folder_title, is_test};
 
 /// The count of parts the scan splits up to.
 const TARGET_PARTS: usize = 15;
-/// The most parts the scan proposes.
-const CEILING_PARTS: usize = 40;
+/// The most parts the scan proposes: it keeps the page's layout of hugo's map, about 180 links, under 300 ms (#1409).
+const CEILING_PARTS: usize = 28;
 /// The fewest code files a subfolder holds to become a unit of its own.
 const MIN_PART_FILES: usize = 2;
 
@@ -50,6 +50,8 @@ struct Unit<'a> {
     declared: bool,
     /// An unticked reference copy: never split, and not counted toward the target.
     copy: bool,
+    /// Split off as an example folder ([`in_examples`]): never split further.
+    example: bool,
     /// The folders it gathers.
     members: usize,
 }
@@ -72,6 +74,7 @@ impl<'a> Unit<'a> {
             kind: Kind::Folder,
             declared,
             copy,
+            example: false,
             members: 1,
         };
         unit.descend();
@@ -100,6 +103,9 @@ impl<'a> Unit<'a> {
 
     /// Its largest subfolder of at least [`MIN_PART_FILES`] code files, tests apart, ties by path.
     fn biggest_child(&self) -> Option<String> {
+        if self.example {
+            return None;
+        }
         let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
         for file in self.files.iter().filter(|f| !is_test(f)) {
             if let Some((child, _)) = file.strip_prefix(self.base.as_str())?.split_once('/') {
@@ -129,8 +135,11 @@ impl<'a> Unit<'a> {
             self.title.clone_from(&next);
             self.base = next;
             self.descend();
+            self.example = in_examples(&self.base);
         }
-        Unit::of_folder(child, inside, self.declared, false)
+        let mut unit = Unit::of_folder(child, inside, self.declared, false);
+        unit.example = in_examples(&unit.base);
+        unit
     }
 
     fn absorb(&mut self, other: Unit<'a>) {
@@ -204,6 +213,27 @@ fn top_folders<'a>(paths: impl Iterator<Item = &'a str>) -> usize {
     tops.len()
 }
 
+/// Folder names below the top level that say demo code; [`OFF_NAMES`] places the top-level ones.
+const EXAMPLES: &[&str] = &[
+    "example", "examples", "demo", "demos", "sample", "samples", "fixture", "fixtures",
+];
+
+/// Whether `folder` is, or is inside, a folder of examples below the top level (`src/example/`). The names of a JVM package, below
+/// `com`, `org` or a source root such as `src/main/java`, say nothing: Spring's starter puts a whole app in `com/example/demo/`.
+fn in_examples(folder: &str) -> bool {
+    let mut in_src = false;
+    folder
+        .split('/')
+        .map(str::to_lowercase)
+        .take_while(|name| {
+            in_src |= name == "src";
+            let root = in_src && ["java", "kotlin", "scala", "groovy"].contains(&name.as_str());
+            !root && name != "com" && name != "org"
+        })
+        .skip(1)
+        .any(|name| EXAMPLES.contains(&name.as_str()))
+}
+
 /// How many of `files` are no tests.
 fn size_of(files: &[&str]) -> usize {
     files.iter().filter(|f| !is_test(f)).count()
@@ -247,13 +277,10 @@ pub(super) fn parts(
 }
 
 /// The units to start from: each declared boundary; each top-level folder's code outside them, but not a folder placed off by name;
-/// the root's code. When none of them would hold code that stays on the map, tests apart (an unticked copy is left off unless the
-/// person keeps it), the folders placed off by name are the repository's code, so they start as units too.
+/// the root's code. If none holds non-test code, the tooling and example folders start as units too.
 fn start<'a>(code: &[&'a str], declared: &[String], copies: &BTreeSet<String>) -> Vec<Unit<'a>> {
     let units = start_without(OFF_NAMES, code, declared, copies);
-    let stays =
-        |unit: &Unit| unit.size > 0 && !copies.iter().any(|copy| unit.anchors[0].starts_with(copy));
-    if units.iter().any(stays) {
+    if units.iter().any(|unit| unit.size > 0) {
         units
     } else {
         start_without(&[], code, declared, copies)
@@ -270,12 +297,8 @@ fn start_without<'a>(
     let is_off = |top: &str| off.contains(&top.to_lowercase().as_str());
     let mut units: Vec<Unit> = Vec::new();
     let mut rest: Vec<&'a str> = code.to_vec();
-    // A copy below the top level is a unit of its own, which takes its code from whoever would own it: the outermost first, as they
-    // are in order. One in a folder placed off by name stays with it.
-    for copy in copies
-        .iter()
-        .filter(|c| !is_top_level(c) && !is_off(c.split('/').next().unwrap_or("")))
-    {
+    // A copy owns all its code, including declared programs. Sorted paths put the outermost copy first.
+    for copy in copies {
         let (held, others): (Vec<&str>, Vec<&str>) =
             rest.iter().partition(|f| f.starts_with(copy.as_str()));
         rest = others;
@@ -284,12 +307,13 @@ fn start_without<'a>(
         }
     }
     let code = rest.as_slice();
-    units.extend(declared.iter().map(|folder| {
+    units.extend(declared.iter().filter_map(|folder| {
         let held = code
             .iter()
             .copied()
-            .filter(|f| f.starts_with(folder.as_str()));
-        Unit::of_folder(folder, held.collect(), true, false)
+            .filter(|f| f.starts_with(folder.as_str()))
+            .collect::<Vec<_>>();
+        (!held.is_empty()).then(|| Unit::of_folder(folder, held, true, false))
     }));
     let mut by_folder: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     let mut root: Vec<&str> = Vec::new();
@@ -306,8 +330,7 @@ fn start_without<'a>(
     for (top, held) in by_folder {
         if !is_off(top) {
             let folder = format!("{top}/");
-            let copy = copies.contains(&folder);
-            units.push(Unit::of_folder(&folder, held, false, copy));
+            units.push(Unit::of_folder(&folder, held, false, false));
         }
     }
     if !root.is_empty() {
@@ -320,6 +343,7 @@ fn start_without<'a>(
             kind: Kind::Root,
             declared: false,
             copy: false,
+            example: false,
             members: 1,
         });
     }
@@ -364,6 +388,7 @@ fn fresh<'a>(kind: Kind, title: String) -> Unit<'a> {
         kind,
         declared: false,
         copy: false,
+        example: false,
         members: 0,
     }
 }

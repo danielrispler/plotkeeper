@@ -1,6 +1,6 @@
 //! What the studio asks the shell to do, and what the shell tells it back.
 
-use crate::{Check, TurnFile, event::ToolKind};
+use crate::{Answered, Check, TurnFile, event::ToolKind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -143,6 +143,10 @@ pub struct SummaryRequest {
     /// agent's text (spec #1134); `None` for any other turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handback: Option<String>,
+    /// The questions Daniel answered in the turn, on the page or in the terminal, from its session's decision history: settled
+    /// facts for the writer (spec #1428). Empty in a request stored before them.
+    #[serde(default)]
+    pub answers: Vec<Answered>,
 }
 
 fn wanted() -> bool {
@@ -311,6 +315,35 @@ pub(crate) struct Call {
 pub struct Asker {
     pub agent: Option<String>,
     pub since: u64,
+    #[serde(flatten)]
+    pub on: WaitingOn,
+}
+
+/// What the oldest block asks for (#1434). Only a question carries text to the page.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "on", rename_all = "snake_case")]
+pub enum WaitingOn {
+    Permission,
+    Question {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+    Other,
+}
+
+impl WaitingOn {
+    /// A question block's text: each of `questions`' `field` (its text, as the agent names it), a line each.
+    pub(crate) fn questions(questions: &Value, field: &str) -> Self {
+        let lines: Vec<_> = questions
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|q| q[field].as_str())
+            .collect();
+        Self::Question {
+            text: (!lines.is_empty()).then(|| lines.join("\n")),
+        }
+    }
 }
 
 /// The event the shell appends to the log when Daniel renames a session (danielrispler/Falinks#469). The log is what a

@@ -2,15 +2,15 @@
 // Run on the `tsc` output.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { El, fakeDocument } from "./dom.mjs";
+import { Live as El, connect, fakeDocument } from "./dom.mjs";
 
 const els = new Map();
 const get = (id) => {
-  if (!els.has(id)) els.set(id, Object.assign(new El("div"), { hidden: false }));
+  if (!els.has(id)) els.set(id, connect(Object.assign(new El("div"), { hidden: false })));
   return els.get(id);
 };
 const body = { classList: { contains: () => true, add() {}, remove() {}, toggle() {} } };
-globalThis.document = fakeDocument({ getElementById: get, body, createElementNS: (_ns, tag) => new El(tag) });
+globalThis.document = fakeDocument({ getElementById: get, body, createElementNS: (_ns, tag) => new El(tag) }, El);
 globalThis.history = /** @type {any} */ ({ replaceState() {} });
 globalThis.location = /** @type {any} */ ({ hash: "", pathname: "/", search: "" });
 globalThis.matchMedia = /** @type {any} */ (() => ({ matches: false }));
@@ -66,17 +66,18 @@ test("the tray's rows: one per PR, once its brief can be read or opened", () => 
 });
 
 const text = (node) => node.textContent;
-test("a PR written ahead with no brief gets its row once the brief is stored, while the tray is drawn", async () => {
-  const source = JSON.stringify({ version: 2, zones: [], parts: [{ id: "page", name: "page", caption: "", purpose: "", holds: [], tier: "core", paths: [] }], actors: [], links: [], laws: [] });
-  const state = (brief) => ({
+const source = JSON.stringify({ version: 2, zones: [], parts: [{ id: "page", name: "page", caption: "", purpose: "", holds: [], tier: "core", paths: [] }], actors: [], links: [], laws: [] });
+const state = (brief) => ({
     project: "/z", status: "loaded", source, from: "default-branch", pending: null, problems: [], reference: null, commit: null, note: null,
     user: { tiers: {}, positions: { page: [100, 100] } }, fog: {}, ci: null, runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {},
     ratify: [], ready: [{ number: 7, title: "Fog", head: "a".repeat(40), brief }],
   });
-  startMap({ selectedProject: () => null, removeProject() {}, shown() {}, select() {}, history() {} });
-  startMapTray();
-  const rows = () => get("map-tray").querySelectorAll(".tray-row");
-  const settle = () => new Promise((done) => setTimeout(done, 30));
+startMap({ selectedProject: () => null, removeProject() {}, shown() {}, select() {}, history() {} });
+startMapTray();
+const rows = () => get("map-tray").querySelectorAll(".tray-row");
+const settle = () => new Promise((done) => setTimeout(done, 30));
+
+test("a PR written ahead with no brief gets its row once the brief is stored, while the tray is drawn", async () => {
   replies.map_state = state({ stale: false, writing: true, chapters: [], quiet: false });
   openMap("/z");
   await settle();
@@ -85,4 +86,64 @@ test("a PR written ahead with no brief gets its row once the brief is stored, wh
   openMap("/z");
   await settle();
   assert.deepEqual(rows().map((r) => [r.getAttribute("data-pr"), r.tag, text(r.querySelector(".tray-note"))]), [["7", "button", "#7 · brief ready"]]);
+});
+
+const tray = get("map-tray");
+const toggle = () => tray.querySelector(".tray-toggle");
+const show = async (count, project = "/z") => {
+  const ready = Array.from({ length: count }, (_, i) => ({ ...pr(i + 1, "Change"), branch: "work-" + (i + 1) }));
+  replies.map_state = { ...state(null), project, ready: [...ready, pr(99, "Quiet", info({ quiet: true }))] };
+  openMap(project);
+  await settle();
+};
+
+test("the tray counts only visible PRs and offers Show all beyond three", async () => {
+  for (const count of [0, 1, 2, 3, 98]) {
+    await show(count);
+    assert.equal(rows().length, Math.min(count, 3));
+    assert.equal(toggle()?.textContent, count === 98 ? "Show all (98)" : undefined);
+  }
+});
+
+test("project session branches lead both views, newest PR first in each group", async () => {
+  const { studio } = await import("../../dist/state.js");
+  const session = (project, branch) => /** @type {import("../../dist/types.js").Session} */ ({ project, identity: { branch } });
+  studio.listed = [session("/z", "work-1"), session("/other", "work-2"), session("/z", "work-3")];
+  await show(6);
+  const numbers = () => rows().map((row) => Number(row.dataset.pr));
+  assert.deepEqual(numbers(), [3, 1, 6]);
+  toggle().click();
+  assert.deepEqual(numbers(), [3, 1, 6, 5, 4, 2]);
+  toggle().click();
+  studio.listed = [];
+});
+
+test("Show fewer and Escape return focus to Show all", async () => {
+  const { mapEscape } = await import("../../dist/map.js");
+  await show(98);
+  for (const close of [() => toggle().click(), mapEscape]) {
+    toggle().click();
+    assert.equal(toggle().textContent, "Show fewer");
+    assert.equal(rows().length, 98);
+    rows()[5].focus();
+    close();
+    assert.equal(rows().length, 3);
+    assert.equal(toggle().textContent, "Show all (98)");
+    assert.ok(document.activeElement === toggle());
+  }
+});
+
+test("a redraw keeps the open tray's scroll position until the project changes", async () => {
+  const { reloadMap } = await import("../../dist/map.js");
+  await show(98);
+  toggle().click();
+  rows()[0].parentNode.scrollTop = 420;
+  replies.map_state = { .../** @type {object} */ (replies.map_state), ready: Array.from({ length: 97 }, (_, i) => pr(i + 1, "Updated")) };
+  await reloadMap();
+  assert.equal(rows().length, 97);
+  assert.equal(rows()[0].parentNode.scrollTop, 420);
+  await show(98, "/other");
+  assert.equal(rows().length, 3);
+  await show(98);
+  assert.equal(rows().length, 3);
 });

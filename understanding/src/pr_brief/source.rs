@@ -48,15 +48,24 @@ pub struct TaggedTest {
     pub changed: bool,
 }
 
+/// Which comparison and store this story belongs to.
+#[derive(Clone, Debug, Default)]
+pub enum Story {
+    #[default]
+    Full,
+    Since(String),
+    Past(Option<super::CommitOnly>),
+}
+
 /// Everything the facts builder reads, gathered.
 #[derive(Clone, Debug, Default)]
 pub struct PrSource {
     pub meta: PrMeta,
-    /// `system-map.json` at the PR's head (or, for a PR older than the map, as of the map's birth).
+    /// `system-map.json` for placement. A past story uses today's map.
     pub map_text: String,
     /// The map's diff in this PR, empty when it did not change.
     pub map_diff: String,
-    /// A line saying why `map_diff` is empty when the map is older than the PR.
+    /// Which map places this PR when it is not the one at its head.
     pub map_note: Option<String>,
     /// `git diff -M base head`.
     pub diff: String,
@@ -66,9 +75,7 @@ pub struct PrSource {
     pub tier_overrides: BTreeMap<String, String>,
     /// The decisions of an earlier brief of this PR, which a rewrite keeps the ids of.
     pub earlier_decisions: Vec<Decision>,
-    /// A "Since you read" story (#497, spec #477 part B): the head Daniel fully read, which the diff runs from. Its brief is
-    /// stored apart from the full briefs (`BriefStore::since`).
-    pub since: Option<String>,
+    pub story: Story,
     /// The import sites behind each link the PR adds (#499), read from its head by the server; stored on the brief as they are.
     pub link_evidence: Vec<LinkEvidence>,
     /// The map check's problems at its head (#641), read by the server; stored on the brief as they are.

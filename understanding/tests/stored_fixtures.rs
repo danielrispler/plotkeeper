@@ -689,6 +689,42 @@ fn the_sample_of_the_turn_cards_lists_and_prompts_loads_with_its_values() {
     }
 }
 
+/// Spec #1428, ticket #1431: `summaries.json` as written once a summary's request keeps the questions answered in its turn
+/// (`answers`). `full-12/` holds that file alone. The older samples, with no `answers`, read with none.
+// @law: old-stored-files-load
+#[test]
+fn the_sample_of_a_requests_answered_questions_loads_with_its_values() {
+    let answers = |store: &CardStore| -> Vec<Vec<(String, String)>> {
+        (store.summaries().iter())
+            .map(|s| {
+                (s.request.answers.iter())
+                    .map(|a| (a.question.clone(), a.reply.clone()))
+                    .collect()
+            })
+            .collect()
+    };
+    let from =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stored/full-12/summaries.json");
+    let data = tempfile::tempdir().unwrap();
+    fs::copy(&from, data.path().join("summaries.json")).expect("sample `full-12/summaries.json`");
+    let store =
+        CardStore::open(data.path().join("cards-v2.json")).expect("the `full-12` sample loads");
+
+    let pair = |question: &str, reply: &str| (question.to_string(), reply.to_string());
+    assert_eq!(
+        answers(&store),
+        [[
+            pair("Which sample version?", "5.0"),
+            pair("Which sample file?", "My own words")
+        ]]
+    );
+
+    for sample in ["full", "minimal"] {
+        let (_data, store) = open(sample);
+        assert_eq!(answers(&store), [[]], "{sample}");
+    }
+}
+
 /// Spec #1134, ticket #1135: `ruled-out.json`, each session's ruled-out notes with its project and the turns distilled. `full-11/`
 /// holds that file alone: an Agent said note dismissed, a You picked note that replaced another, a You agreed, a You said and a You
 /// sent back note, and a session with only its project. The older samples, with no `ruled-out.json`, read with no notes.

@@ -262,7 +262,10 @@ fn each_folder_holding_a_go_main_package_is_a_part() {
         ("go.mod".to_string(), "module x\n"),
         ("cmd/api/main.go".to_string(), "package main\n"),
         ("cmd/worker/main.go".to_string(), "package main\n"),
-        ("internal/db/db.go".to_string(), "package db\n"),
+        (
+            "internal/db/db.go".to_string(),
+            "package db // used by cmd\n",
+        ),
     ];
     tree.push(("README.md".to_string(), "x\n"));
     let f = found(&tree);
@@ -840,9 +843,31 @@ fn each_loose_folder_is_placed_by_the_rule_with_its_reason() {
             )],
         ),
         (
-            "a copy the scan asks about is a part until it is left off, and goes off by its own row",
-            files(&[code("src/a", 4), code("src/b", 4), code("deps", 1)]),
-            vec![("deps/", Off, "Looks like a copy", vec![], true, true)],
+            "a copy with code is kept and documents alone stay off",
+            files(&[
+                code("src/a", 4),
+                code("src/b", 4),
+                code("deps", 1),
+                vec![("reference/notes.md".into(), "notes")],
+            ]),
+            vec![
+                (
+                    "deps/",
+                    system_map::Place::Keep,
+                    "May be a copy: leave it out if it is",
+                    vec![],
+                    true,
+                    true,
+                ),
+                (
+                    "reference/",
+                    Off,
+                    "No code",
+                    vec!["reference/notes.md"],
+                    false,
+                    true,
+                ),
+            ],
         ),
     ];
     for (name, tree, want) in cases {
@@ -977,7 +1002,7 @@ const OFF: &[&str] = &[
 ///    owned by exactly one part, and no file by two;
 /// 2. no part owns no code;
 /// 3. the same files given to the scan in other orders give the same map;
-/// 4. the scan never proposes more than 40 parts, and no part's folder holds another part's path.
+/// 4. the scan never proposes more than 28 parts, and no part's folder holds another part's path.
 ///
 /// (Each split adding one part and each merge lowering the count are `debug_assert`s of the rule itself.)
 fn proposed(name: &str, tree: &[(String, &'static str)]) -> (system_map::Scan, Vec<String>) {
@@ -1040,7 +1065,7 @@ fn proposed(name: &str, tree: &[(String, &'static str)]) -> (system_map::Scan, V
             break;
         }
     }
-    if parts.len() > 40 {
+    if parts.len() > 28 {
         problems.push(format!("{name}: {} parts", parts.len()));
     }
     for row in scan
@@ -1050,6 +1075,7 @@ fn proposed(name: &str, tree: &[(String, &'static str)]) -> (system_map::Scan, V
     {
         problems.push(format!("{name}: {} is placed as a new part", row.folder));
     }
+    check_placements(name, Path::new(&root), files, &scan, &mut problems);
     let ids: BTreeSet<&str> = parts.iter().map(|p| p["id"].as_str().unwrap()).collect();
     if ids.len() != parts.len() {
         problems.push(format!("{name}: two parts share an id"));
@@ -1074,6 +1100,37 @@ fn proposed(name: &str, tree: &[(String, &'static str)]) -> (system_map::Scan, V
         }
     }
     (scan, problems)
+}
+
+fn check_placements(
+    name: &str,
+    root: &Path,
+    files: Vec<String>,
+    scan: &system_map::Scan,
+    problems: &mut Vec<String>,
+) {
+    // Check the complete cut with the scan's off placements applied as on the page.
+    let mut placed = scan.map.clone();
+    for row in &scan.placements {
+        if row.copy {
+            let has_code = files
+                .iter()
+                .any(|f| f.starts_with(&row.folder) && system_map::is_code(f));
+            if has_code != (row.place == system_map::Place::Keep) {
+                problems.push(format!("{name}: wrong copy placement {row:?}"));
+            }
+        }
+        if row.place == system_map::Place::Off {
+            let ignored = placed["ignored"].as_array_mut().unwrap();
+            if row.folder.is_empty() || (row.holds_parts && !row.copy) {
+                ignored.extend(row.files.iter().map(|f| json!(f)));
+            } else {
+                ignored.push(json!(row.folder));
+            }
+        }
+    }
+    let report = system_map::check_text(root, files, &placed.to_string());
+    problems.extend(report.problems.iter().map(|p| format!("{name}: {p}")));
 }
 
 /// A part as the scan names it and as it lists its paths.
@@ -1131,6 +1188,41 @@ fn the_part_budget_cuts_each_repository_shape() {
                 f: &dyn Fn(usize) -> Vec<(String, &'static str)>|
      -> Vec<(String, &'static str)> { (0..n).flat_map(f).collect() };
     let mut rows: Vec<Row> = Vec::new();
+
+    rows.push((
+        "small project with three unmentioned folders",
+        files(&[
+            vec![("package.json".into(), "{}")],
+            code("api", 2),
+            code("client", 2),
+            code("server", 2),
+        ]),
+        vec![
+            named("Api", &["api/"]),
+            named("Client", &["client/"]),
+            named("Server", &["server/"]),
+        ],
+    ));
+    rows.push((
+        "a single unmentioned folder stays together",
+        files(&[
+            vec![manifest("app")],
+            code("app", 4),
+            code("other/a", 2),
+            code("other/b", 2),
+        ]),
+        vec![named("App", &["app/"]), named("Other", &["other/"])],
+    ));
+    rows.push((
+        "documents alone in reference stay off",
+        files(&[code("app", 2), vec![("reference/notes.md".into(), "notes")]]),
+        vec![named("App", &["app/"])],
+    ));
+    let mut ceiling = many(27, &|i| code(&format!("t{i:02}"), 2));
+    ceiling.extend(code("deps", 2));
+    let mut expected = vec![named("Deps", &["deps/"])];
+    expected.extend((0..27).map(|i| named(&format!("T{i:02}"), &[&format!("t{i:02}/")])));
+    rows.push(("deps counts at the ceiling", ceiling, expected));
 
     // chery's shape: Go programs and a big front end declared, library packages beside them, an app's leftover that was one part.
     let mut chery = files(&[
@@ -1274,20 +1366,20 @@ fn the_part_budget_cuts_each_repository_shape() {
         want,
     ));
 
-    // Sixty folders of two files or more: the smallest are gathered until the count is 40.
+    // Sixty folders of two files or more: the smallest are gathered until the count is 28.
     let sixty = many(60, &|i| code(&format!("d{i:02}"), 2 + i / 20));
     let mut want = vec![named(
-        "21 small folders",
-        &(0..21)
+        "33 small folders",
+        &(0..33)
             .map(|i| format!("d{i:02}/"))
             .collect::<Vec<_>>()
             .iter()
             .map(String::as_str)
             .collect::<Vec<_>>(),
     )];
-    want.extend((21..60).map(|i| named(&format!("D{i:02}"), &[&format!("d{i:02}/")])));
+    want.extend((33..60).map(|i| named(&format!("D{i:02}"), &[&format!("d{i:02}/")])));
     rows.push((
-        "sixty folders: the smallest 21 join one part, so the ceiling holds",
+        "sixty folders: the smallest 33 join one part, so the ceiling holds",
         sixty,
         want,
     ));
@@ -1301,14 +1393,14 @@ fn the_part_budget_cuts_each_repository_shape() {
     ));
     let mut want = vec![named(
         "Packages",
-        &(0..6)
+        &(0..18)
             .map(|i| format!("packages/p{i:02}/"))
             .collect::<Vec<_>>()
             .iter()
             .map(String::as_str)
             .collect::<Vec<_>>(),
     )];
-    want.extend((6..45).map(|i| named(&format!("P{i:02}"), &[&format!("packages/p{i:02}/")])));
+    want.extend((18..45).map(|i| named(&format!("P{i:02}"), &[&format!("packages/p{i:02}/")])));
     rows.push((
         "45 members under one parent merge into a part named after it",
         members,
@@ -1317,18 +1409,28 @@ fn the_part_budget_cuts_each_repository_shape() {
 
     // 45 members at the root: siblings at the root merge into "N top-level parts".
     let mut crates = many(45, &|i| code(&format!("c{i:02}"), 2));
-    crates.extend(many(45, &|i| vec![(format!("c{i:02}/Cargo.toml"), "x\n")]));
+    crates.extend(many(45, &|i| {
+        vec![(
+            format!("c{i:02}/Cargo.toml"),
+            Box::leak(
+                format!(
+                    "[package]\nname = \"c{i:02}\"\nversion = \"0.1.0\"\n[lib]\npath = \"f0.ts\"\n"
+                )
+                .into_boxed_str(),
+            ),
+        )]
+    }));
     crates.push(("Cargo.toml".into(), "[workspace]\nmembers = [\"c*\"]\n"));
     let mut want = vec![named(
-        "6 top-level parts",
-        &(0..6)
+        "18 top-level parts",
+        &(0..18)
             .map(|i| format!("c{i:02}/"))
             .collect::<Vec<_>>()
             .iter()
             .map(String::as_str)
             .collect::<Vec<_>>(),
     )];
-    want.extend((6..45).map(|i| named(&format!("C{i:02}"), &[&format!("c{i:02}/")])));
+    want.extend((18..45).map(|i| named(&format!("C{i:02}"), &[&format!("c{i:02}/")])));
     rows.push((
         "45 members at the root merge into top-level parts",
         crates,
@@ -1436,14 +1538,14 @@ fn the_part_budget_cuts_each_repository_shape() {
         ],
     ));
     rows.push((
-        "tooling folders beside an unticked copy are parts, since the page leaves the copy off",
+        "scripts stay off beside a kept copy",
         files(&[code("deps", 2), code("scripts", 2)]),
-        vec![named("Deps", &["deps/"]), named("Scripts", &["scripts/"])],
+        vec![named("Deps", &["deps/"])],
     ));
     rows.push((
         "and beside an unticked copy that holds a declared program",
         files(&[go("deps/x", 1, "main"), code("scripts", 2)]),
-        vec![named("X", &["deps/x/"]), named("Scripts", &["scripts/"])],
+        vec![named("Deps", &["deps/"])],
     ));
     rows.push((
         "tooling folders beside tests only are parts, so the map holds the code the tests are of",
@@ -1451,12 +1553,9 @@ fn the_part_budget_cuts_each_repository_shape() {
         vec![named("Tests", &["tests/"]), named("Tools", &["tools/"])],
     ));
     rows.push((
-        "a copy in a tooling folder that is a part is a part of its own",
+        "a kept copy under scripts leaves the rest of scripts off",
         files(&[code("scripts/a", 3), code("scripts/old-copy", 3)]),
-        vec![
-            named("Scripts", &["scripts/a/"]),
-            named("Old Copy", &["scripts/old-copy/"]),
-        ],
+        vec![named("Old Copy", &["scripts/old-copy/"])],
     ));
     rows.push((
         "a tooling folder that holds a declared program: the program is a part and the folder's leftover code is off, never a new part",
@@ -1569,9 +1668,12 @@ fn the_part_budget_cuts_each_repository_shape() {
         ],
     ));
     rows.push((
-        "a copy in a folder placed off by name is off with it",
+        "a copy in a folder placed off by name is kept",
         files(&[code("docs/a", 4), code("docs/old-copy", 4), code("lib", 2)]),
-        vec![named("Lib", &["lib/"])],
+        vec![
+            named("Old Copy", &["docs/old-copy/"]),
+            named("Lib", &["lib/"]),
+        ],
     ));
     rows.push((
         "a hidden folder of code beside a part",
@@ -1587,6 +1689,123 @@ fn the_part_budget_cuts_each_repository_shape() {
         ".mts and .cts are code",
         vec![("src/a.mts".into(), "x\n"), ("src/b.cts".into(), "x\n")],
         vec![named("Src", &["src/"])],
+    ));
+    rows.push((
+        "an example folder below the top level is one part, however many folders it holds",
+        files(&[
+            code("src", 1),
+            code("src/lib", 3),
+            code("src/example/a", 2),
+            code("src/example/b", 2),
+        ]),
+        vec![
+            named("Example", &["src/example/"]),
+            named("Src", &["src/f0.ts"]),
+            named("Lib", &["src/lib/"]),
+        ],
+    ));
+    rows.push((
+        "what is left when only an example folder's code stays is one part too, whatever the name's case",
+        files(&[
+            code("src/lib", 5),
+            code("src/Demos/a", 2),
+            code("src/Demos/b", 2),
+        ]),
+        vec![
+            named("Demos", &["src/Demos/"]),
+            named("Lib", &["src/lib/"]),
+        ],
+    ));
+    let mut spring = files(&[
+        code("src/main/java/com/example/demo/data", 2),
+        code("src/main/java/com/example/demo/web", 3),
+        code("src/com/sample/a", 2),
+        code("src/com/sample/b", 2),
+    ]);
+    spring.push(("src/test/java/com/example/demo/DemoTest.java".into(), "x\n"));
+    rows.push((
+        "the names of a package are no example folder: Spring's starter app, and a package with no java/ above it",
+        spring,
+        vec![
+            named("A", &["src/com/sample/a/"]),
+            named("B", &["src/com/sample/b/"]),
+            named("Data", &["src/main/java/com/example/demo/data/"]),
+            named("Web", &["src/main/java/com/example/demo/web/"]),
+            named("Test", &["src/test/"]),
+        ],
+    ));
+    rows.push((
+        "a Spring repository of several modules: each module's packages are parts, though all sit in com.example.demo",
+        many(2, &|i| {
+            let module = format!("services/{}", ["orders", "users"][i]);
+            files(&[
+                code(&format!("{module}/src/main/java/com/example/demo/data"), 2),
+                code(&format!("{module}/src/main/java/com/example/demo/web"), 3),
+                code(&format!("{module}/src/test/java/com/example/demo"), 1),
+            ])
+        }),
+        vec![
+            named("Data", &["services/orders/src/main/java/com/example/demo/data/"]),
+            named("Web", &["services/orders/src/main/java/com/example/demo/web/"]),
+            named("Test", &["services/orders/src/test/"]),
+            named("Data", &["services/users/src/main/java/com/example/demo/data/"]),
+            named("Web", &["services/users/src/main/java/com/example/demo/web/"]),
+            named("Test", &["services/users/src/test/"]),
+        ],
+    ));
+    // Each row's package folder names one guard of the rule, so dropping any one of them fails here.
+    for package in [
+        "src/main/java/dev/example",
+        "src/main/kotlin/io/demo",
+        "src/main/scala/example",
+        "src/main/groovy/samples",
+        "src/com/sample",
+        "src/org/demo",
+    ] {
+        let [a, b] = ["a", "b"].map(|part| format!("app/{package}/{part}/"));
+        rows.push((
+            "a package's names are no example folder, whatever the language's source root",
+            files(&[
+                code(a.trim_end_matches('/'), 2),
+                code(b.trim_end_matches('/'), 2),
+                code("app/lib", 2),
+            ]),
+            vec![
+                named("Lib", &["app/lib/"]),
+                named("A", &[&a]),
+                named("B", &[&b]),
+            ],
+        ));
+    }
+    rows.push((
+        "an example folder beside a language's folder is one, with no src/ above it",
+        files(&[
+            code("sdks/java/examples/a", 2),
+            code("sdks/java/examples/b", 2),
+            code("sdks/java/lib", 5),
+        ]),
+        vec![
+            named("Examples", &["sdks/java/examples/"]),
+            named("Lib", &["sdks/java/lib/"]),
+        ],
+    ));
+    rows.push((
+        "a top-level folder of examples that is all the code there is splits as any other",
+        files(&[
+            code("examples/a/x", 2),
+            code("examples/a/y", 2),
+            code("examples/b", 2),
+        ]),
+        vec![
+            named("X", &["examples/a/x/"]),
+            named("Y", &["examples/a/y/"]),
+            named("B", &["examples/b/"]),
+        ],
+    ));
+    rows.push((
+        "a repository whose code all sits in an example folder is still split",
+        files(&[code("src/demos/a", 2), code("src/demos/b", 3)]),
+        vec![named("A", &["src/demos/a/"]), named("B", &["src/demos/b/"])],
     ));
     rows.push((
         "an unrecognised extension at the root and in a folder gives no part",
@@ -1665,7 +1884,7 @@ fn a_nested_copy_counts_toward_the_ceiling_and_the_ceiling_still_holds() {
         scan.ignore_candidates
     );
     let parts = cut(&scan);
-    assert!(parts.len() <= 40, "{} parts", parts.len());
+    assert!(parts.len() <= 28, "{} parts", parts.len());
     assert!(
         parts
             .iter()

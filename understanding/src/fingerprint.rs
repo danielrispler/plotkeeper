@@ -12,6 +12,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
     time::{Duration, SystemTime},
 };
 use studio_core::{Base, Change, Fingerprint, Purpose, paths};
@@ -257,10 +258,43 @@ fn created(root: &Path) -> Option<Created> {
     })
 }
 
-/// The path of the reflog of `HEAD` in the worktree at `root`.
+/// What the `.git` of a worktree is: a main checkout's folder, or a file and its content, which names the
+/// worktree's git folder.
+#[derive(PartialEq)]
+enum DotGit {
+    Folder,
+    File(Vec<u8>),
+}
+
+/// The `.git` of the worktree at `root`, or `None` when it cannot be read.
+fn dot_git(root: &Path) -> Option<DotGit> {
+    let path = root.join(".git");
+    if path.is_dir() {
+        return Some(DotGit::Folder);
+    }
+    fs::read(path).ok().map(DotGit::File)
+}
+
+/// Each worktree's reflog path, by its root, with the `.git` it was asked for.
+static REFLOGS: Mutex<BTreeMap<PathBuf, (DotGit, PathBuf)>> = Mutex::new(BTreeMap::new());
+
+/// The path of the reflog of `HEAD` in the worktree at `root`. `git` is asked once for as long as the worktree's
+/// `.git` stays the same (danielrispler/plotkeeper#1438).
 pub(crate) fn reflog(root: &Path) -> Option<PathBuf> {
+    // Read before `git` runs, so a worktree replaced in between differs at the next lookup.
+    let dot_git = dot_git(root);
+    let reflogs = || REFLOGS.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((kept, log)) = reflogs().get(root)
+        && Some(kept) == dot_git.as_ref()
+    {
+        return Some(log.clone());
+    }
     let path = git(root, &["rev-parse", "--git-path", "logs/HEAD"])?;
-    Some(root.join(String::from_utf8(path).ok()?.trim_end()))
+    let log = root.join(String::from_utf8(path).ok()?.trim_end());
+    if let Some(dot_git) = dot_git {
+        reflogs().insert(root.to_owned(), (dot_git, log.clone()));
+    }
+    Some(log)
 }
 
 /// The moves of `HEAD` in the worktree at `root` since its reflog was `from` bytes long, oldest

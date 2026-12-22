@@ -1,24 +1,37 @@
-// The no-writer notice (danielrispler/plotkeeper#51): one line in the notice line, beside others, cleared when a call works.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { GATE, withGateNotice, withWriterNotice } from "../../dist/writer-notice.js";
+import { El, fakeDocument } from "./dom.mjs";
+import { writerNotices } from "../../dist/writer-notice.js";
 
-const off = "Summaries are off: `claude` did not start (No such file).";
-
-test("the notice shows once and keeps the other notices", () => {
-  const shown = withWriterNotice("settings.json: bad", off);
-  assert.equal(shown, `settings.json: bad\n${off}`);
-  assert.equal(withWriterNotice(shown, off), shown);
-});
-
-test("clearing removes only that line", () => {
-  assert.equal(withWriterNotice(`settings.json: bad\n${off}`, null), "settings.json: bad");
-  assert.equal(withWriterNotice(off, null), "");
-});
-
-test("summaries opening clears only the gate, and keeps a writer's failure notice", () => {
-  const gated = withGateNotice("settings.json: bad", true);
-  assert.equal(gated, `settings.json: bad\n${GATE}`);
-  assert.equal(withGateNotice(gated, false), "settings.json: bad");
-  assert.equal(withGateNotice(`settings.json: bad\n${off}`, false), `settings.json: bad\n${off}`);
+test("Summaries are off stays on the main page with a Settings action until dismissed or resolved", () => {
+  const elements = new Map();
+  globalThis.document = fakeDocument({
+    getElementById: (id) => {
+      if (!elements.has(id)) elements.set(id, Object.assign(new El("div"), { id, hidden: true }));
+      return elements.get(id);
+    },
+  });
+  let opened = 0;
+  const notice = writerNotices(() => opened++);
+  const toast = elements.get("writer-toast") ?? document.getElementById("writer-toast");
+  notice.gate(true);
+  assert.equal(toast?.matches(":popover-open"), true);
+  assert.match(toast?.querySelector("p")?.textContent ?? "", /^Summaries are off/);
+  const settings = toast?.querySelector("button.btn:not(.quiet)");
+  assert.equal(settings?.textContent, "Settings");
+  settings?.click();
+  assert.equal(opened, 1);
+  assert.equal(toast?.matches(":popover-open"), true);
+  toast?.querySelector("button[aria-label=\"Dismiss\"]")?.click();
+  notice.gate(true);
+  assert.equal(toast?.matches(":popover-open"), false);
+  const failure = "Summaries are off: `claude` did not start (No such file).";
+  notice.report(failure);
+  notice.gate(false);
+  assert.equal(toast?.matches(":popover-open"), true);
+  assert.equal(toast?.querySelector("p")?.textContent, failure);
+  notice.report(null);
+  assert.equal(toast?.matches(":popover-open"), false);
+  notice.gate(true);
+  assert.equal(toast?.matches(":popover-open"), true);
 });

@@ -134,21 +134,28 @@ On chery, Opus cost about 2.5–3.3 times as much a part as Sonnet ($0.123–0.1
 
 Replayed on #1108's inputs (Opus, 4 parts, no records), the estimate becomes $0.49–$0.58 against the $0.655 actual. The draft's actual cost included a redraft and a writer run recorded `denied`, so it sat above a clean draft's cost.
 
+## The scan builds
+
+Spec #1428 (F11) uses 20 Opus builds from #1403’s baseline and #1409’s acceptance. The local sources are `local-evidence/2026-12-21-scan-baseline/results.json` and `local-evidence/2026-12-21-scan-acceptance/results.json`. Divide each build’s `cost` and `ready_s` by `parts`. The spec rounds the range to $0.04–$0.25 and 3.3–8 seconds per part. The files also include comparison runs, so taking the minimum across all 29 rows would include an older `obs-old` build at $0.018 per part.
+
+First map starts at five seconds per part with a 30-second minimum. Local Ready builds supply the median time per part of the latest five. From three priced Ready builds in the model family, the lowest and highest per-part costs of the latest 20 replace the starting range for Build my map and Retry.
+
 ## The trial's figures for the cost estimate
 
 Under 3 records of a kind, the estimate uses these (#1056, "The cost estimate"). All are API price on Sonnet 5.5 unless said otherwise.
 
-The estimate first picks a model (#1111): `backgroundRuns.model` when set, otherwise the newest recorded run's model, otherwise Opus. A model with no figures of its own (Haiku, Fable) gets Opus's, the dearest measured. Names are matched by family, so `opus` and `claude-opus-5-5` are one model. Only recorded runs of that family count toward the 3 records and the quartiles, and a run that names no model (a line from before #1060) counts for none.
+The estimate first picks a model (#1111): `backgroundRuns.model` when set, otherwise the newest recorded run's model, otherwise Opus. A model with no figures of its own (Haiku, Fable) gets Opus's, the dearest measured. Names are matched by family, so `opus` and `claude-opus-5-5` are one model. Only recorded runs of that family count toward the 3 records and the range, and a run that names no model (a line from before #1060) counts for none.
 
 | Kind | Unit | Range | Source |
 |---|---|---|---|
 | `first-map` | a part | $0.034–0.051 on Sonnet | this trial, the five drafts' per-part figures ($0.025–0.059) |
-| `first-map` | a part | $0.123–0.146 on Opus | the Opus trial, the three chery drafts' per-part figures (0.123, 0.139, 0.146), quartiles by the same method |
+| `first-map` | a part | $0.04–0.25 on Opus | [The scan builds](#the-scan-builds) |
 | `map-review` | a run | $0.35–0.82 | the 26 costed `map-review` lines in Daniel's `background-runs.jsonl` (median $0.41; model not recorded, mostly the Opus-default era) |
 | `back-law` | a run | $0.32–0.39 | no run of the kind recorded; the lowest and highest of this trial's three chery reviewer runs, a read-heavy single run, as a stand-in (unverified as Back a law's cost) |
 | `micro-world` | a run | $0.32–0.39 | no run of the kind recorded; the same stand-in (unverified) |
+| a past PR's story | a story | $0.19–0.34 on Opus | #1416's trial, the quartiles of five stories only ($0.19, $0.19, $0.28, $0.34, $0.34; two calls each, no retry) |
 
-The quartiles of `first-map` are of the five per-part figures (0.025, 0.042, 0.043, 0.043, 0.059) by the exclusive method (Python's `statistics.quantiles` default). Daniel's 20 costed `first-map` lines (quartiles $0.11–0.23 per run, all on `dsh`) have no `units`, so they give no per-part figure.
+The Sonnet trial quartiles of `first-map` are of the five per-part figures (0.025, 0.042, 0.043, 0.043, 0.059) by the exclusive method (Python's `statistics.quantiles` default). Daniel's 20 costed `first-map` lines (quartiles $0.11–0.23 per run, all on `dsh`) have no `units`, so they give no per-part figure.
 
 ## Re-running
 

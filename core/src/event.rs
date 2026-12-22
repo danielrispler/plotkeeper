@@ -108,7 +108,18 @@ pub(crate) enum Happened {
     PermissionNotice,
     /// A notice that one call waits on Daniel, until that call ends: the call by its id, or with
     /// none the latest call started. No other call's end clears it (#862).
-    CallNotice(Option<String>),
+    CallNotice {
+        id: Option<String>,
+        on: crate::WaitingOn,
+    },
+    /// A question whose call returns at once, so its end clears nothing: Codex's (#1435). It waits on Daniel until
+    /// his answer, his next prompt, an interrupt or the session's end.
+    QuestionAsked(crate::WaitingOn),
+    /// Daniel answered such a question, call `call`: each question's text with his answer.
+    QuestionReplied {
+        call: String,
+        replies: Vec<crate::Answered>,
+    },
     /// A notice that the agent waits for input.
     IdlePrompt,
     /// The shell's line for a turn Daniel interrupted, by its prompt id (`crate::INTERRUPTED`).
@@ -407,7 +418,7 @@ impl Event {
                 Happened::SessionStart
                     | Happened::SessionEnd
                     | Happened::PermissionNotice
-                    | Happened::CallNotice(_)
+                    | Happened::CallNotice { .. }
                     | Happened::IdlePrompt
                     | Happened::Interrupted
                     | Happened::OtherNotice

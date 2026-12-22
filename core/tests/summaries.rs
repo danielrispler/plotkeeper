@@ -4,7 +4,7 @@
 
 use crate::common;
 use serde_json::json;
-use studio_core::{Change, Output, Studio, SummaryRequest};
+use studio_core::{Change, Output, Source, Studio, SummaryRequest};
 
 const SESSION: &str = "7d3e9a51-2b8c-4f6e-a0d7-5c1b9e3f8a24";
 const CWD: &str = "/Users/danielrispler/work/Falinks";
@@ -146,4 +146,146 @@ fn a_turns_card_is_queued_before_its_summary() {
     let card = at(|o| matches!(o, Output::Card(_)));
     let summary = at(|o| matches!(o, Output::Summary(_)));
     assert!(card < summary);
+}
+
+/// `call` asked and answered at `at`: its `PreToolUse`, its permission request, Daniel's `card` answer when he gives it on the page,
+/// and its result, which `response` is.
+fn asked(
+    path: &std::path::Path,
+    at: u64,
+    call: serde_json::Value,
+    card: Option<serde_json::Value>,
+    response: serde_json::Value,
+) -> Vec<String> {
+    let line = |name: &str, at: u64, more: serde_json::Value| {
+        let mut fields = call.clone();
+        let more = more.as_object().unwrap().clone();
+        fields.as_object_mut().unwrap().extend(more);
+        event(name, path, at, fields)
+    };
+    let mut lines = vec![
+        line("PreToolUse", at, json!({})),
+        line("PermissionRequest", at + 10, json!({})),
+    ];
+    if let Some(answer) = card {
+        let asked = json!({"studio_asked_by": "PermissionRequest", "studio_answer": answer});
+        lines.push(line("StudioAnswer", at + 20, asked));
+    }
+    lines.push(line(
+        "PostToolUse",
+        at + 30,
+        json!({"tool_response": response}),
+    ));
+    lines
+}
+
+/// A Claude Code turn that asks `which` and is answered at `source`, after a turn that asked another question; then a
+/// plan and a write. Its log, its `Stop`, which asks, and its transcript.
+fn claude_turn(which: &str, source: Source) -> (Vec<String>, String, tempfile::NamedTempFile) {
+    let question = |id: &str, text: &str| {
+        json!({"tool_name": "AskUserQuestion", "tool_use_id": id,
+        "tool_input": {"questions": [{"question": text, "header": "Pick", "multiSelect": false,
+            "options": [{"label": "5.0", "description": ""}, {"label": "4.2", "description": ""}]}]}})
+    };
+    let reply = "Added the comment. Shall I commit it?";
+    let file = transcript(reply);
+    let path = file.path();
+    let at = 1_793_265_010_000;
+    let answers = json!({"answers": {which: "5.0"}});
+    let card = (source == Source::Card).then(|| answers.clone());
+    let earlier = json!({"answers": {"Which file?": "README"}});
+    let plan = json!({"tool_name": "ExitPlanMode", "tool_use_id": "toolu_3", "tool_input": {"plan": "# Add it"}});
+    let write = json!({"tool_name": "Write", "tool_use_id": "toolu_4",
+        "tool_input": {"file_path": format!("{CWD}/a.md"), "content": "5.0"}});
+    let mut log = vec![event(
+        "UserPromptSubmit",
+        path,
+        at - 9000,
+        json!({"prompt": "Look"}),
+    )];
+    log.extend(asked(
+        path,
+        at - 8000,
+        question("toolu_1", "Which file?"),
+        None,
+        earlier,
+    ));
+    log.push(event(
+        "Stop",
+        path,
+        at - 7000,
+        json!({"last_assistant_message": "Read it."}),
+    ));
+    log.push(event(
+        "UserPromptSubmit",
+        path,
+        at,
+        json!({"prompt": "Add a release comment"}),
+    ));
+    log.extend(asked(
+        path,
+        at + 1000,
+        question("toolu_2", which),
+        card,
+        answers,
+    ));
+    log.extend(asked(path, at + 2000, plan, None, json!({})));
+    log.extend(asked(path, at + 3000, write, None, json!({})));
+    let stop = event(
+        "Stop",
+        path,
+        at + 4000,
+        json!({"last_assistant_message": reply}),
+    );
+    (log, stop, file)
+}
+
+/// Spec #1428, "Summaries (F1)": the writer is given the questions Daniel answered in the turn, wherever he answered (the
+/// card, Claude Code's terminal or Codex's, `fixtures/codex/question.jsonl`), and no plan, permission or earlier turn's
+/// question.
+#[test]
+fn a_request_holds_the_questions_answered_in_its_turn_wherever_they_were_answered() {
+    let which = "Which version should the comment name?";
+    let theme = "Should the theme in settings.toml be \"light\" or \"dark\"?";
+    let decision = |tool: &str, source| (tool.to_owned(), source);
+    let claude = |source| {
+        let (log, stop, file) = claude_turn(which, source);
+        let decided = vec![
+            decision("AskUserQuestion", Source::Terminal),
+            decision("AskUserQuestion", source),
+            decision("ExitPlanMode", Source::Terminal),
+            decision("Write", Source::Terminal),
+        ];
+        (log, stop, Some(file), decided)
+    };
+    // Codex's question and its answer, then its turn's `Stop`, made to ask so that the turn wants a summary.
+    let codex = {
+        let lines: Vec<String> = include_str!("fixtures/codex/question.jsonl")
+            .lines()
+            .map(String::from)
+            .collect();
+        let stop = lines[7].replace("You chose the dark theme.", "Dark it is. Shall I set it?");
+        let decided = vec![decision("AskUserQuestion", Source::Terminal)];
+        (lines[..7].to_vec(), stop, None, decided)
+    };
+    for (case, (log, stop, _transcript, decided), answered) in [
+        ("page", claude(Source::Card), (which, "5.0")),
+        ("terminal", claude(Source::Terminal), (which, "5.0")),
+        ("Codex", codex, (theme, "dark")),
+    ] {
+        let mut studio = Studio::replayed(&log);
+        let session = &studio.sessions()[0];
+        let history: Vec<_> = (session.decisions.iter())
+            .map(|d| (d.tool.clone(), d.source))
+            .collect();
+        assert_eq!(history, decided, "{case}");
+
+        let outputs = studio.apply_with_changes(&stop, [].into());
+
+        let request = requested(outputs).expect("a reply that asks gets a summary");
+        let answers: Vec<_> = (request.answers.iter())
+            .map(|a| (a.question.as_str(), a.reply.as_str()))
+            .collect();
+        assert_eq!(answers, [answered], "{case}");
+    }
 }

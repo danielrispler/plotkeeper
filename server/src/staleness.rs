@@ -354,7 +354,8 @@ fn births_in(
     found
 }
 
-/// When Daniel last read to its end a brief chapter that lights `part`, as fog keeps it.
+/// Pre-merge chapter times count even in states from before per-part touches.
+/// A past read may light parts already caught up, so only its explicit touches count.
 fn chapter_read(user: &UserState, part: &str) -> Option<u64> {
     user.fog
         .reads

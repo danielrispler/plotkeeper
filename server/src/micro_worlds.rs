@@ -411,7 +411,7 @@ impl MicroWorlds {
 
     fn write(&self, project: &str, record: &Record) {
         if let Err(e) = self.store.write(project, &hex(&record.key), record) {
-            log::error!("save the micro-world {} of {project}: {e}", record.key);
+            log::error!(target: crate::SAVE_TARGET, "save the micro-world {} of {project}: {e}", record.key);
         }
     }
 
@@ -616,7 +616,7 @@ impl MicroWorlds {
         match checked {
             Some(Ok(page)) => {
                 if let Err(e) = fs::write(self.page_file(project, key), page) {
-                    log::error!("save the micro-world {key} of {project}: {e}");
+                    log::error!(target: crate::SAVE_TARGET, "save the micro-world {key} of {project}: {e}");
                     record.phase = Phase::Failed;
                     record.why = Some(format!("The page could not be saved: {e}"));
                 } else {

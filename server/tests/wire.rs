@@ -144,6 +144,7 @@ fn user() -> UserState {
                     paths: BTreeMap::from([("server/src/fog.rs".into(), 40)]),
                 },
             )]),
+            past_reads: BTreeMap::from([(COMMIT.into(), reads[&334].clone())]),
             reads,
         },
         view: Some(View {
@@ -311,6 +312,7 @@ fn empty(status: Status) -> MapState {
         backup: None,
         pending: None,
         problems: Vec::new(),
+        history: None,
         reference: None,
         commit: None,
         note: None,
@@ -332,6 +334,7 @@ fn empty(status: Status) -> MapState {
         edits: None,
         committed: None,
         new_files: Vec::new(),
+        skipped_test_parts: Vec::new(),
         drifted: Vec::new(),
         not_verified: BTreeMap::new(),
         drift_flags: Vec::new(),
@@ -422,6 +425,7 @@ fn runs() -> Runs {
         id: "19a2f-4d2-0".into(),
         kind,
         state,
+        held: state == RunState::Queued,
         at: 1_761_743_990_000,
         outcome,
         line: outcome.map(|_| "Finished, but 1 tool call was denied".into()),
@@ -457,6 +461,7 @@ fn runs() -> Runs {
         }),
     );
     Runs {
+        queued: 3,
         paused: Some("Claude hit its usage or rate limit".into()),
         runs: list,
         total: Some(figure("about 4% of the week", true)),
@@ -492,6 +497,7 @@ fn edited() -> Vec<Sample> {
                     }),
                     committed: Some("{ \"parts\": [] }".into()),
                     // The free check's new files (#1102): a folder made a new part, and the root's own files left off.
+                    skipped_test_parts: vec!["tests".into()],
                     new_files: vec![
                         system_map::FolderPlacement {
                             folder: "plugins/".into(),
@@ -554,6 +560,10 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
             "MapState",
             json(MapState {
                 source: Some("{ \"parts\": [] }".into()),
+                history: Some(studio_server::history::Version {
+                    head: COMMIT.into(),
+                    map_hash: "abc".into(),
+                }),
                 reference: Some("main".into()),
                 commit: Some(COMMIT.into()),
                 note: Some("origin/HEAD is not set, so this is the local main".into()),
@@ -841,6 +851,7 @@ fn brief() -> studio_understanding::pr_brief::StoredBrief {
         }),
         // The page reads it with the Partial facts chip (#491).
         partial_facts: PartialFacts {
+            commit_only: Some(studio_understanding::pr_brief::CommitOnly::NoAccount),
             cut: Some(DiffCut {
                 files_cut: vec!["ui/map.ts".into()],
                 files_partial: vec!["server/src/map.rs".into()],
@@ -888,13 +899,16 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
     use studio_server::{
         back_a_law::{NewLaw, Opened as LawOpened, Started},
         ci_laws::Proof as TaggedTest,
-        history::{At, Commit, Entry as HistoryEntry, File},
+        history::{At, Commit, Entry as HistoryEntry, File, Page, Placement, Stop, Version},
         map::{PlanFile, PlanFiles, PlanPlace},
         map_diff::Tag as MapTag,
         map_review::{Judged, ReviewState, ReviewView, StillTrueFlag},
         micro_worlds::Explored,
         part_catch_ups::Opened as CatchUpOpened,
-        pr_briefs::{BriefView, ChangedFile, Opened as BriefOpened, PrPanel, StaleBase, Waiting},
+        pr_briefs::{
+            BriefView, ChangedFile, Opened as BriefOpened, PastGh, PastOffer, PastReason,
+            PastStart, PastState, PrPanel, StaleBase, Waiting,
+        },
         pre_flight::OpenIssue,
         projects::Project,
         ratify::{
@@ -906,12 +920,17 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
     use studio_understanding::part_catch_up::{Draft, FogEntry, StoredCatchUp, Summary};
     use studio_understanding::pr_brief_check::Stage;
     let fold = serde_json::json!({ "kind": "fold", "zone": "web" });
-    let entry = |fogged, brief| HistoryEntry {
+    let entry = |fogged, pr| HistoryEntry {
+        pr,
         commit: COMMIT.into(),
         short: "0123456".into(),
         label: "#334 PR briefs".into(),
         fogged,
-        brief,
+        placement: if fogged {
+            Placement::Today
+        } else {
+            Placement::Own
+        },
     };
     let commit = |url: Option<&str>| Commit {
         commit: COMMIT.into(),
@@ -1060,9 +1079,28 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
     let mut samples: Vec<Sample> = vec![
         ("HistoryEntry", json(entry(true, Some(334)))),
         ("HistoryEntry", json(entry(false, None))),
+        ("HistoryPage", json(Page::default())),
+        (
+            "HistoryPage",
+            json(Page {
+                history: Some(Version {
+                    head: COMMIT.into(),
+                    map_hash: "abc".into(),
+                }),
+                entries: vec![entry(true, Some(334))],
+                cursor: Some(2000),
+                stop: Stop::Limit,
+                reached: Some(1800000000),
+            }),
+        ),
         (
             "HistoricalMap",
             json(At {
+                pr: Some(334),
+                placement: Placement::Own,
+                parts: vec!["a".into()],
+                removed: 1,
+                unowned: 2,
                 commit: COMMIT.into(),
                 short: "0123456".into(),
                 label: "#334 PR briefs".into(),
@@ -1077,6 +1115,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         (
             "PrDiffArgs",
             json(studio_server::map::PrDiffArgs {
+                landed: None,
                 project: "/repo".into(),
                 number: 334,
                 head: COMMIT.into(),
@@ -1089,6 +1128,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         (
             "PrDiffArgs",
             json(studio_server::map::PrDiffArgs {
+                landed: None,
                 project: "/repo".into(),
                 number: 334,
                 head: COMMIT.into(),
@@ -1101,6 +1141,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         (
             "PrDiffArgs",
             json(studio_server::map::PrDiffArgs {
+                landed: Some(COMMIT.into()),
                 project: "/repo".into(),
                 number: 334,
                 head: COMMIT.into(),
@@ -1113,6 +1154,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         (
             "PrDiffArgs",
             json(studio_server::map::PrDiffArgs {
+                landed: None,
                 project: "/repo".into(),
                 number: 334,
                 head: COMMIT.into(),
@@ -1165,6 +1207,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             "PrPanel",
             // An open PR's panel (spec #957): its brief partly read, a two-chapter story since the read, the map changed, and a binary file.
             json(PrPanel {
+                past: None,
                 number: 334,
                 title: "PR briefs".into(),
                 branch: Some("issue-334-pr-briefs".into()),
@@ -1194,6 +1237,15 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             "PrPanel",
             // A merged PR's, with no brief stored and the map unchanged.
             json(PrPanel {
+                past: Some(PastOffer {
+                    state: PastState::Writing {
+                        stage: Stage::Checking,
+                    },
+                    reason: None,
+                    rewrite_with_gh: false,
+                    estimate: figure("$0.19–$0.34", false),
+                    median_ms: Some(42000),
+                }),
                 number: 336,
                 title: "Ready for review tray".into(),
                 branch: None,
@@ -1211,6 +1263,14 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             json(Waiting {
                 project: "/repo".into(),
                 numbers: vec![334, 336],
+            }),
+        ),
+        ("PastGh", json(PastGh::Account)),
+        ("PastStart", json(PastStart::Started)),
+        (
+            "PastStart",
+            json(PastStart::Refused {
+                reason: PastReason::Moved,
             }),
         ),
         ("RatifyRow", json(row(Ratified::Ratified, "added"))),
@@ -1552,7 +1612,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                 save: Some(studio_server::map_draft::Save::Saved {
                     exclude_failed: true,
                 }),
-                expected_ms: Some(60000),
+                ms_per_part: Some(60000),
                 cost: Some(figure("$0.70", false)),
                 ..map_draft()
             }),
@@ -1625,12 +1685,15 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         &[
             "About",
             "HistoryEntry",
+            "HistoryPage",
             "HistoricalMap",
             "CommitFiles",
             "PrDiffArgs",
             "Proof",
             "BriefView",
             "PrPanel",
+            "PastGh",
+            "PastStart",
             "WaitingBriefs",
             "RatifyRow",
             "MapReview",
@@ -1708,7 +1771,7 @@ fn law_draft() -> studio_server::law_draft::View {
 
 fn map_scan(run_unavailable: Option<&'static str>) -> studio_server::map_scan::MapScan {
     studio_server::map_scan::MapScan {
-        expected_ms: Some(60000),
+        ms_per_part: Some(60000),
         choices: studio_server::map_scan::Choices {
             placed: BTreeMap::from([("src/".into(), "app".into())]),
             own: vec![studio_server::map_scan::Edit::Split { part: "app".into() }],
@@ -1740,11 +1803,11 @@ fn map_scan(run_unavailable: Option<&'static str>) -> studio_server::map_scan::M
                 copy: false,
             },
             system_map::FolderPlacement {
-                folder: "vendor/".into(),
+                folder: "deps/".into(),
                 files: vec![],
-                place: system_map::Place::Off,
-                reason: "Looks like a copy".into(),
-                holds_parts: false,
+                place: system_map::Place::Keep,
+                reason: "May be a copy: leave it out if it is".into(),
+                holds_parts: true,
                 copy: true,
             },
         ],
@@ -1991,6 +2054,7 @@ fn rounds() -> Vec<studio_understanding::Round> {
 fn map_draft() -> studio_server::map_draft::MapDraftView {
     use studio_server::map_draft::{GroupState, GroupView, MapDraftView, NotWritten, Rewritten};
     let group = |part: &str, state, why: Option<&str>, redraft| GroupView {
+        run: (state == GroupState::Writing).then(|| "19a2f-4d2-0".into()),
         parts: vec![part.into()],
         zones: Vec::new(),
         state,
@@ -2008,7 +2072,7 @@ fn map_draft() -> studio_server::map_draft::MapDraftView {
             inside: BTreeMap::from([("y".into(), BTreeMap::from([("b".into(), [160.0, 100.0])]))]),
         }),
         save: None,
-        expected_ms: None,
+        ms_per_part: None,
         drift_flags: Vec::new(),
         map: r#"{"version":2,"parts":[],"links":[]}"#.into(),
         groups: vec![
@@ -2028,6 +2092,7 @@ fn map_draft() -> studio_server::map_draft::MapDraftView {
                 true,
             ),
             GroupView {
+                run: None,
                 parts: Vec::new(),
                 zones: vec!["web".into()],
                 state: GroupState::Waiting,
@@ -2140,6 +2205,7 @@ fn command_arguments() -> Vec<(String, Vec<String>)> {
         .find("match name {")
         .expect("api::call matches on the name")..];
     let whole: Vec<String> = match json(studio_server::map::PrDiffArgs {
+        landed: Some(String::new()),
         project: String::new(),
         number: 0,
         head: String::new(),

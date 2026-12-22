@@ -4,7 +4,7 @@ import type { Fixture } from "./base.ts";
 import { briefOf, busyPlace, busySessions, mapFile, mapOpened, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, subagent } from "./fixtures-shared.ts";
 import { savedCheckout, week, zonesFile } from "./fixtures-map.ts";
 import { planWaiting } from "./rail-fixtures.ts";
-import type { BriefChapter, BriefView, Check, PrPanel, RatifyRow, ReadyPr, Round, Session, SessionCall, Turn, TurnSummary } from "../../ui/types.ts";
+import type { BriefChapter, BriefView, PastGh, PastOffer, PrPanel, RatifyRow, ReadyPr, Round, Session, SessionCall, Turn, TurnCheck, TurnSummary } from "../../ui/types.ts";
 
 export const mapSheetWeek = (): Fixture =>
   mapOpened(`
@@ -112,6 +112,38 @@ const mapPanel = (check: string, extra: Fixture = {}): Fixture => {
   });
   return { ...f, sessions: extra.sessions ?? sessions, selected: null, snapDone: "panel ok" };
 };
+const manyPrs = (expanded: boolean): Fixture => mapPanel(`
+      const tray = document.getElementById("map-tray");
+      const toggle = () => tray.querySelector(".tray-toggle");
+      if (toggle()?.textContent !== "Show all (98)" || tray.querySelectorAll(".tray-row").length !== 3)
+        return log("snap:fail expected three rows and Show all (98)");
+      if (${expanded}) {
+        toggle().click();
+        const list = tray.querySelector(".tray-list");
+        if (toggle().textContent !== "Show fewer" || list.querySelectorAll(".tray-row").length !== 98)
+          return log("snap:fail expected the full tray");
+        list.scrollTop = list.scrollHeight;
+        if (!list.scrollTop || list.lastElementChild.getBoundingClientRect().bottom > list.getBoundingClientRect().bottom + 1)
+          log("snap:fail cannot scroll to the last PR");
+        list.scrollTop = 0;
+      }
+      const box = tray.getBoundingClientRect();
+      if (!box.height || box.top < 0 || box.left < 0 || box.bottom > innerHeight || box.right > innerWidth)
+        log("snap:fail tray outside the window");
+      log("panel ok");`, {
+    map_state: mapState({ ready: Array.from({ length: 98 }, (_, i) => ({
+      number: 400 + i, title: ["Keep the selected chapter in view", "Show changes to the map", "Restore the last session"][i % 3],
+      head: "b".repeat(40), brief: null,
+    })) }),
+  });
+
+export const trayFixtures = {
+  mapTrayClosed1280: () => manyPrs(false),
+  mapTrayClosed1440: () => manyPrs(false),
+  mapTrayOpen1280: () => manyPrs(true),
+  mapTrayOpen1440: () => manyPrs(true),
+};
+
 export const mapStoryIntroduction = (): Fixture => mapPanel(`
       const intro = document.getElementById("map-introduction");
       if (intro?.textContent !== "This PR's story is ready: play it to see what changed" || !intro.offsetHeight) log("snap:fail no ready story introduction");
@@ -1672,6 +1704,80 @@ const mapPrPanelWritingOf = (stale: boolean): Fixture =>
 export const mapPrPanelWriting = (): Fixture => mapPrPanelWritingOf(false);
 export const mapPrPanelRewriting = (): Fixture => mapPrPanelWritingOf(true);
 
+// ---- A merged PR's story button (spec #1271, ticket #1422): the PR panel of a landed PR, from the server's `past` offer.
+const pastOffer = (extra: Partial<PastOffer> = {}): PastOffer =>
+  ({ reason: null, rewrite_with_gh: false, state: "ready", median_ms: null, estimate: { text: "1–3% of the 5-hour window", measured: "2026-12-01" }, ...extra }) as PastOffer;
+/** `check` runs once the landed PR's panel is drawn; the button is focused by keyboard first, to see its ring and its reason read. */
+const pastStoryOf = (past: PastOffer, gh: PastGh, check: string, story: BriefView | null = null): Fixture => ({
+  ...mapOpened(`
+      const calm = document.createElement("style");
+      calm.textContent = "*, *::before, *::after { transition: none !important; animation: none !important; }";
+      document.head.append(calm);
+      await (await import("./pr-panel.js")).openPrPanel("/w/plotkeeper", 955, undefined, "${prHead}");
+      await wait(500);
+      if (document.body.dataset.panel !== "pr") return log("snap:fail the PR panel did not open");
+      const button = document.querySelector(".pr-chapters .pr-story-button");
+      ${check}
+      log("past story ok");`, {
+    map_state: mapState({ fog: {}, ready: [] }),
+    pr_panel: { ...prAnswer(), merged: true, branch: null, head: prHead, brief_head: story ? prHead : null, chapters_read: [], since_chapters: [], past },
+    pr_brief_stored: story,
+    pr_ratify: [],
+    past_story_gh: gh,
+    write_past_story: { kind: "started" },
+    snapDone: "past story ok",
+  }),
+  contrast: true,
+});
+const focusButton = `
+      button.focus();
+      if (document.activeElement !== button) log("snap:fail the story button does not take the keyboard focus");
+      const ring = getComputedStyle(button);
+      if (ring.outlineStyle === "none" && ring.boxShadow === "none") log("snap:fail the story button shows no focus ring");`;
+/** The button with its cost line, gh holding an account. */
+export const mapPastStoryButton = (): Fixture => pastStoryOf(pastOffer({ median_ms: 65000 }), "account", `
+      if (button?.textContent !== "Write this PR's story" || button.getAttribute("aria-disabled")) log("snap:fail the button: " + button?.textContent);
+      if (!document.querySelector(".pr-story-cost")?.textContent.includes("about 1 min")) log("snap:fail the cost line: " + document.querySelector(".pr-story-cost")?.textContent);
+      if (document.querySelector(".pr-story-note")) log("snap:fail a gh note with an account");
+      ${focusButton}`);
+/** Muted, with its reason beside it. */
+export const mapPastStoryMuted = (): Fixture => pastStoryOf(pastOffer({ reason: "moved" }), "account", `
+      if (button?.getAttribute("aria-disabled") !== "true" || button.hasAttribute("disabled")) log("snap:fail the muted button must be aria-disabled and focusable");
+      const why = document.querySelector(".pr-story-why");
+      if (why?.textContent !== "Most files have moved since this PR") log("snap:fail the reason: " + why?.textContent);
+      if (!button.getAttribute("aria-describedby")) log("snap:fail the reason is not the button's description");
+      ${focusButton}`);
+/** Without gh: said before the press. */
+export const mapPastStoryNoGh = (): Fixture => pastStoryOf(pastOffer(), "installed", `
+      const note = document.querySelector(".pr-story-note")?.textContent;
+      if (note !== "From the commit and diff only: gh isn't signed in") log("snap:fail the gh note: " + note);
+      if (button.getAttribute("aria-disabled")) log("snap:fail gh missing mutes the button");
+      ${focusButton}`);
+export const mapPastStoryWriting = (): Fixture => pastStoryOf(pastOffer({ state: "writing", stage: { kind: "checking" } }), "account", `
+      if (document.querySelector(".pr-chapters .brief-writing-stage")?.textContent !== "Checking claims…") log("snap:fail the stage");
+      if (button) log("snap:fail the button stays beside the waiting card");`);
+export const mapPastStoryFailed = (): Fixture => pastStoryOf(pastOffer({ state: "failed" }), "account", `
+      if (!document.querySelector(".pr-failed")?.textContent.includes("The story could not be written.") || button?.textContent !== "Try again") log("snap:fail the failure");
+      // Its focus hint would cover the explanation line under it, so the focus is checked on the other states.
+      `);
+/** Failed, and a reason came to hold since: Try again is muted with it. */
+export const mapPastStoryFailedMuted = (): Fixture => pastStoryOf(pastOffer({ state: "failed", reason: "moved" }), "account", `
+      if (button?.textContent !== "Try again" || button.getAttribute("aria-disabled") !== "true") log("snap:fail the muted Try again");
+      const why = document.querySelector(".pr-failed .pr-story-why");
+      if (why?.textContent !== "Most files have moved since this PR") log("snap:fail the reason: " + why?.textContent);`);
+// A story written from the commit alone: its line under the title, and in the facts chip when the story plays.
+const commitOnly = (commit_only: "no_pr" | "no_account"): BriefView => ({ ...prStored(), brief: { ...prStored().brief, partial_facts: { commit_only } } });
+/** GitHub has no such PR: no account could give it a description. */
+export const mapPastStoryCommitOnly = (): Fixture => pastStoryOf(pastOffer({ state: "stored" }), "account", `
+      const line = document.querySelector(".pr-source")?.textContent;
+      if (line !== "Written from the commit and diff only: GitHub has no PR #955 in this repository") log("snap:fail the line under the title: " + line);
+      if (button) log("snap:fail Write it again with no PR to read");`, commitOnly("no_pr"));
+/** Once gh holds an account: Write it again with the PR's description. */
+export const mapPastStoryAgain = (): Fixture => pastStoryOf(pastOffer({ state: "stored", rewrite_with_gh: true }), "account", `
+      if (button?.textContent !== "Write it again with the PR's description") log("snap:fail Write it again: " + button?.textContent);
+      if (!document.querySelector(".pr-story-cost")) log("snap:fail no cost line under Write it again");
+      ${focusButton}`, commitOnly("no_account"));
+
 // ---- The session panel (spec #1019, ticket #1023): the rail's Context mode as a card and a "since you looked" timeline, over the map.
 
 // #1019's session: three turns before the read point, then four rows since it. Turn 5 (index 4) failed a check, and two wake-ups fold
@@ -1682,7 +1788,7 @@ const panelTurn = (minutes: number, prompt: string, paths: string[], extra: Part
   started_at: Date.now() - (minutes + 2) * panelMin, ended_at: Date.now() - minutes * panelMin, prompt, id: `pt${minutes}`, message: null, checks: [], listed: [],
   files: paths.length ? { files: paths.map((path) => ({ root: "/w/plotkeeper", path, from: null, added: 3, removed: 1, agent: null })) as NonNullable<Turn["files"]>["files"], merged: 0 } : null, ...extra,
 });
-const parserCheck: Check = { suite: "cargo test", worktree: "/w/plotkeeper", foreign: false, status: "failed", retries: 0, runs: [] };
+const parserCheck: TurnCheck = { suite: "cargo test", worktree: "/w/plotkeeper", foreign: false, status: "failed", retries: 0, runs: [] };
 const panelTurns = (): Turn[] => [
   panelTurn(90, "Plan the session panel", ["docs/notes.md", "hook/src/main.rs"]),
   panelTurn(80, "Build the panel's model", ["ui/map.ts"]),
@@ -2082,6 +2188,52 @@ export const panelNeedsYou = (): Fixture => {
       if (document.getElementById("session-details").getAttribute("aria-expanded") !== "false") log("snap:fail Details is open");
       const headed = ["state", "block"].map((id) => document.getElementById(id)).map((node) => (node.checkVisibility() ? node.textContent : "hidden")).join(" | ");
       if (headed !== "Needs you | question") log("snap:fail the closed header says " + headed);`);
+};
+
+// The full permission diff wraps inside the dock and only the long preview scrolls.
+function permissionEdit(long: boolean): Fixture {
+  const s = panelSession({ name: "Update the example configuration", state: "needs_you", turns: [] });
+  const oldString = "mode: draft";
+  const newString = long
+    ? ["mode: ready", "example: " + "x".repeat(300), ...Array.from({ length: 24 }, (_, i) => `option_${i + 1}: true`)].join("\n")
+    : "mode: ready\nshow_preview: true";
+  const expectedLines = ["-" + oldString, ...newString.split("\n").map((line) => "+" + line)];
+  return mapPanel(`
+      await press(row("p1"));
+      await wait(500);
+      const dock = document.getElementById("dock");
+      const card = dock.querySelector(".decision");
+      const box = card?.querySelector(".permission-diff");
+      if (!box?.checkVisibility()) return log("snap:fail the edit preview is missing");
+      if (card.querySelector("code")?.textContent !== "/w/plotkeeper/example.yml") log("snap:fail the edit path is missing");
+      const lines = [...box.querySelectorAll(".diff-line")].map((line) => line.textContent);
+      if (JSON.stringify(lines) !== ${JSON.stringify(JSON.stringify(expectedLines))}) log("snap:fail the preview lost lines");
+      if (box.scrollWidth > box.clientWidth + 1) log("snap:fail the preview scrolls sideways");
+      if ((box.scrollHeight > box.clientHeight + 1) !== ${long}) log("snap:fail the preview has the wrong vertical scroll");
+      const buttons = [...card.querySelectorAll(".answer-buttons button")];
+      if (buttons.map((button) => button.textContent).join("/") !== "Allow/Deny") log("snap:fail the edit answers are missing");
+      if (${long}) {
+        box.scrollTop = box.scrollHeight;
+        if (box.scrollTop === 0 || box.lastElementChild.lastElementChild.getBoundingClientRect().bottom > box.getBoundingClientRect().bottom + 1) log("snap:fail the end of the preview cannot be reached");
+      }
+      for (const button of buttons) {
+        const bounds = button.getBoundingClientRect();
+        if (!button.checkVisibility() || bounds.top < box.getBoundingClientRect().bottom - 1 || bounds.bottom > Math.min(dock.getBoundingClientRect().bottom, innerHeight) + 1) log("snap:fail " + button.textContent + " is outside the visible dock");
+      }
+      box.scrollTop = 0;
+      log("panel ok");`, {
+    sessions: [s],
+    select: { __by: "id", values: { p1: { session: s, agent: null } } },
+    watch: [{ nonce: "edit", hook_event_name: "PermissionRequest", tool_name: "Edit", agent_id: null, asked_ms: Date.now(),
+      tool_input: { file_path: "/w/plotkeeper/example.yml", old_string: oldString, new_string: newString } }],
+  });
+}
+
+export const permissionEditFixtures = {
+  mapPermissionEditShort1280: () => permissionEdit(false),
+  mapPermissionEditShort1440: () => permissionEdit(false),
+  mapPermissionEditLong1280: () => permissionEdit(true),
+  mapPermissionEditLong1440: () => permissionEdit(true),
 };
 
 /**

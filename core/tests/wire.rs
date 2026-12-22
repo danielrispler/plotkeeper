@@ -108,6 +108,10 @@ fn the_wire_samples_of_the_core_are_written_for_tsc() {
         .map(|log| Studio::replayed(log.lines()))
         .collect();
     studios.push(agy());
+    // An open question fills both optional asker fields (#1434).
+    studios.push(Studio::replayed(
+        include_str!("fixtures/ask-then-plan.jsonl").lines().take(2),
+    ));
     let dir = tempfile::tempdir().unwrap();
     studios.push(claude_subagent(dir.path()));
     // A session that knows its terminal, inside Herdr.app (spec #873).
@@ -133,7 +137,13 @@ fn the_wire_samples_of_the_core_are_written_for_tsc() {
             .collect();
         for id in &ids {
             let session = studio.session(id).unwrap();
-            samples.push(("Session", json(session)));
+            let sent = json(session);
+            // A turn's check, with its last run's two fields, and the same check as stored facts hold it, whole (#1436).
+            for turn in sent["turns"].as_array().unwrap() {
+                let checks = turn["checks"].as_array().unwrap();
+                samples.extend(checks.iter().map(|c| ("TurnCheck", c.clone())));
+            }
+            samples.push(("Session", sent));
             for check in session.turns.iter().flat_map(|t| &t.checks) {
                 samples.push(("Check", json(check)));
             }
@@ -183,6 +193,7 @@ fn the_wire_samples_of_the_core_are_written_for_tsc() {
         "Session",
         "Selection",
         "Check",
+        "TurnCheck",
         "SubagentLog",
         "CheckOutput",
         "Facts",

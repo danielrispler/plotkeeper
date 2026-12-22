@@ -71,7 +71,7 @@ Run `npx plotkeeper` with Node.js. First start lists detected agents and asks `W
 No map yet? [Click **Build my map**](#build-your-first-map).
 
 - **Daily use:** `npm i -g plotkeeper && plotkeeper`.
-- **CLI:** `plotkeeper install [--yes]`, `plotkeeper uninstall` (keeps history; [details](docs/studio/plugin.md)), `plotkeeper map check` (for CI), `plotkeeper ruled-out <session> [--redo]`, `plotkeeper --version`.
+- **CLI:** `plotkeeper install [--yes]`, `plotkeeper uninstall` ([keeps history](#local-first--privacy)), `plotkeeper map check` (for CI), `plotkeeper ruled-out <session> [--redo]`, `plotkeeper --version`.
 - **From source** (with Rust): `git clone https://github.com/danielrispler/plotkeeper && cd plotkeeper && npm ci && npm start`.
 
 ## Platforms
@@ -85,7 +85,7 @@ No map yet? [Click **Build my map**](#build-your-first-map).
 ## Local-first & privacy
 
 - **Local only:** serves on `127.0.0.1` with a private token; events stay local, and the writer uses your subscription with no tools.
-- **Consent & credentials:** asks before wiring, never opens `~/.claude/settings.json`, `~/.codex/config.toml` or credential files; `plotkeeper uninstall` reverses everything.
+- **Consent & credentials:** asks before wiring, never opens `~/.claude/settings.json`, `~/.codex/config.toml` or credential files; uninstall [asks about saved diffs](docs/studio/plugin.md).
 - **Sandboxed background runs:** never starts sessions unasked. A [background run](docs/studio/behaviour/background-runs.md) runs `claude -p` on a project copy inside Claude Code's OS sandbox (loopback only, no push/`gh`, no credentials; Windows: file tools, no sandbox), on your click or for your PR's map text; draft PRs only on **Open draft PR**.
 
 ## Why

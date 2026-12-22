@@ -3,11 +3,11 @@
 //! once, so the samples hold every shape; still, an optional field no sample fills is not checked.
 
 use crate::samples::{Sample, json, write};
-use studio_core::{FactFile, Facts, Studio, SummaryRequest, TurnFile};
+use studio_core::{Answered, FactFile, Facts, Studio, SummaryRequest, TurnFile};
 use studio_understanding::{
-    Answered, Arm, CardStore, Choice, DesignLine, Line, LineKind, OpenItem, OpenKind, PromptFrom,
-    Quiz, QuizTap, ReplyPrompt, RiskLevel, RiskView, Row, SessionCards, StoredSummary, Surface,
-    Tap, TurnSummary, hunk_view,
+    Arm, CardStore, Choice, DesignLine, Line, LineKind, OpenItem, OpenKind, PromptFrom, Quiz,
+    QuizTap, ReplyPrompt, RiskLevel, RiskView, Row, SessionCards, StoredSummary, Surface, Tap,
+    TurnSummary, hunk_view,
 };
 
 const SESSION: &str = "5b9e3d71-0c2a-4f8e-b6d4-8a1c3e5f7092";
@@ -87,6 +87,10 @@ fn summaries(checks: &Studio) -> [StoredSummary; 2] {
         },
         wanted: true,
         handback: None,
+        answers: vec![Answered {
+            question: "Which version?".into(),
+            reply: "5.0".into(),
+        }],
     };
     let kinds = [
         LineKind::Why,

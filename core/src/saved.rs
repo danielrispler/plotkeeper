@@ -1,8 +1,10 @@
 //! The state a replay made, saved so that a launch replays only the log's tail
 //! (danielrispler/plotkeeper#134). The saved state is all of `Studio`'s, fields the pane's JSON
 //! leaves out included: those fields say `skip_serializing_if = "saved::unsaved"`, which skips them
-//! except while `Studio::save` runs. The shell's own fields (its root lookup, its clock, its
-//! settings) are not saved.
+//! except while `Studio::save` runs. A trimmed field, a turn's checks, is in the pane's JSON too, but
+//! not whole: its `serialize_with` asks `saved::unsaved`, and writes it whole only while `Studio::save` runs. Trimming a
+//! field that was already saved leaves the saved state as it was, so `FORMAT` stays. The shell's own fields (its root
+//! lookup, its clock, its settings) are not saved.
 
 use crate::{Position, Studio};
 use std::{cell::Cell, collections::BTreeMap, fmt};
@@ -10,10 +12,11 @@ use std::{cell::Cell, collections::BTreeMap, fmt};
 /// The saved state's format. Bump it when a saved field changes meaning, the replay makes a saved
 /// field differently (11: a pasted prompt's turn line, #824; 12: `ended_stale`, #854; 13: planning,
 /// the command's issue and Herdr's tags out of a turn's line, spec #967; 14: a round's block, #974; 15: positions in day
-/// files, spec #1072; 16: paths read in one form, #947), or a field the pane's JSON
+/// files, spec #1072; 16: paths read in one form, #947; 17: Codex permissions matched by command, #1430;
+/// 18: what each block waits on, #1434; 19: Codex's question, #1435), or a field the pane's JSON
 /// leaves out is added, so an older file is not read as the new shape and the first launch replays
 /// the whole log: a field the old file lacks makes it unreadable anyway, unless it has a default.
-const FORMAT: u32 = 16;
+const FORMAT: u32 = 19;
 
 thread_local! {
     static SAVING: Cell<bool> = const { Cell::new(false) };

@@ -316,7 +316,11 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "project")?,
             arg(a, "part")?,
         )),
-        "map_history" => res(crate::map::map_history(arg(a, "project")?, arg(a, "part")?)),
+        "map_history" => res(crate::map::map_history(
+            arg(a, "project")?,
+            arg(a, "part")?,
+            arg(a, "cursor")?,
+        )),
         "map_at" => res(crate::map::map_at(arg(a, "project")?, arg(a, "commit")?)),
         "map_commit" => res(crate::map::map_commit(
             arg(a, "project")?,
@@ -333,11 +337,20 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             app,
             arg(a, "project")?,
             arg(a, "number")?,
+            arg(a, "landed")?,
         )),
+        "write_past_story" => res(crate::pr_briefs::write_past_story(
+            arc,
+            arg(a, "project")?,
+            arg(a, "number")?,
+            arg(a, "landed")?,
+        )),
+        "past_story_gh" => res(app.briefs.past_story_gh(arg(a, "project")?)),
         "pr_panel" => res(crate::pr_briefs::pr_panel(
             app,
             arg(a, "project")?,
             arg(a, "number")?,
+            arg(a, "landed")?,
         )),
         "brief_since_done" => res(crate::pr_briefs::brief_since_done(
             app,
@@ -351,6 +364,8 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "number")?,
             arg(a, "chapter")?,
             arg(a, "head")?,
+            arg(a, "landed")?,
+            arg(a, "written_at")?,
         )),
         "part_catch_up" => res(crate::part_catch_ups::part_catch_up(
             arc,
@@ -382,6 +397,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             app,
             arg(a, "project")?,
             arg(a, "number")?,
+            arg(a, "landed")?,
         )),
         "pr_map_review" => res(crate::map_review::pr_map_review(
             app,
@@ -397,6 +413,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             app,
             arg(a, "project")?,
             arg(a, "number")?,
+            arg(a, "landed")?,
         )),
         "ratify_set" => res(crate::ratify::ratify_set(
             arg(a, "project")?,
@@ -478,6 +495,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             app,
             arg(a, "project")?,
             arg(a, "number")?,
+            arg(a, "landed")?,
         )),
         "law_patch_open" => res(app
             .laws

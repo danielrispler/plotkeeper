@@ -4,7 +4,7 @@
 use crate::common::{Answer, Scripted};
 use std::{ffi::OsStr, path::Path, sync::Mutex, time::Duration};
 use studio_core::{
-    Check, CheckRun, CheckStatus, FactFile, Facts, RoundRequest, SummaryRequest, TurnFile,
+    Answered, Check, CheckRun, CheckStatus, FactFile, Facts, RoundRequest, SummaryRequest, TurnFile,
 };
 use studio_test_support::{Behaviour, Helper, calls, fake, helper_pid, running};
 #[cfg(unix)]
@@ -813,6 +813,38 @@ fn the_writers_input_holds_the_turns_files_counts_capped_hunks_and_check_facts()
     );
 }
 
+/// A turn in which Daniel answered which version to name (spec #1428, F1).
+fn answering() -> SummaryRequest {
+    SummaryRequest {
+        answers: vec![Answered {
+            question: "Which version should it name?".into(),
+            reply: "5.0".into(),
+        }],
+        ..turn("s", 1)
+    }
+}
+
+#[test]
+fn the_writers_input_states_the_turns_answered_questions_as_settled() {
+    let replies = [reply("Named the version.", serde_json::json!([]))];
+
+    let (_, inputs) = written_by(answering(), &replies);
+
+    let input = &inputs[0];
+    for part in [
+        "<question>\nWhich version should it name?\n</question>\n<answer>\n5.0\n</answer>",
+        "settled",
+        "Never say that one of these questions was not asked or not answered",
+        "never list one as open",
+        "never suggest an option other than the one he chose",
+    ] {
+        assert!(input.contains(part), "{part}: {input}");
+    }
+
+    let (_, inputs) = written_by(turn("s", 1), &replies);
+    assert!(!inputs[0].contains("settled"), "{}", inputs[0]);
+}
+
 /// One summary reply read for `request`, each field of `want` compared with the stored summary's, as JSON; a field
 /// `want` leaves out is not checked. No row asks the writer again or logs a line: only the Headline's problems do.
 #[test]
@@ -910,6 +942,18 @@ fn a_summary_reply_reads_into_its_headline_body_and_lists() {
             passed(),
             json!({ "headline": "Widened the parser.", "lines": why(&numbers[5..=7]) }),
             json!({ "lines": why(&numbers[5..=7]) }),
+        ),
+        (
+            "a number that only an answer of his holds stays",
+            answering(),
+            json!({ "headline": "Named 5.0, as you chose.", "did": ["Named 5.0", "Named 4.2"] }),
+            json!({ "headline": "Named 5.0, as you chose.", "did": ["Named 5.0"] }),
+        ),
+        (
+            "the same number is dropped when no answer holds it",
+            turn("s", 1),
+            json!({ "headline": "Named the version.", "did": ["Named 5.0"], "lines": why(&["He chose 5.0."]) }),
+            json!({ "headline": "Named the version.", "did": null, "lines": [] }),
         ),
         (
             "a line with number words or a known path with digits stays",

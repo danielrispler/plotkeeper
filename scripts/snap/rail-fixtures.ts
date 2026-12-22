@@ -49,7 +49,8 @@ const listed = (statement: string, status: CheckStatus, startedAgo: number, took
 });
 
 const file = (path: string, added: number, removed: number, agent: string | null = null): TurnFile => ({ root: cwd, path, from: null, added, removed, agent });
-const run = (status: CheckStatus, call: string, exit_code: number, agent: string | null = null) => ({ command: "cargo", statement: "cargo", status, exit_code, call, agent, started_at: null, ended_at: null });
+// A check's last run, all the server sends of its runs (#1436).
+const lastRun = (call: string, agent: string | null = null) => [{ call, agent }];
 
 const helper = (id: string, name: string, asked: string, type: string, result: string, turn: number, ago: number, running = false): Subagent => ({
   id, parent: "session", kind: "helper", name, asked, agent_type: type, status: running ? "running" : "completed",
@@ -84,8 +85,8 @@ const turnsOf = (now: number, running: boolean, ended: boolean): Turn[] => {
       : [listed("cargo clippy --locked --workspace --all-targets -- -D warnings", "failed", 38 * MIN, 41e3)],
     checks: i === 4
       ? [
-          { suite: "cargo clippy", worktree: "/r", foreign: false, status: "passed", retries: 1, runs: [run("failed", "k1", 101), run("passed", "k2", 0, "w1")] },
-          { suite: "npm run check", worktree: "/r/.claude/worktrees/fix", foreign: true, status: "failed", retries: 0, runs: [run("failed", "k3", 1)] },
+          { suite: "cargo clippy", worktree: "/r", foreign: false, status: "passed", retries: 1, runs: lastRun("k2", "w1") },
+          { suite: "npm run check", worktree: "/r/.claude/worktrees/fix", foreign: true, status: "failed", retries: 0, runs: lastRun("k3") },
         ]
       : [{ suite: "check", worktree: "/r", foreign: false, status: i === 1 ? "failed" : "passed", retries: 0, runs: [] }],
   }));
@@ -302,18 +303,17 @@ const withPermissionScript = `${planScript}
   if (allow.join("|") !== "Allow|Deny") log("snap:fail the dock's permission answers are " + allow.join(", "));
   if (dock.getBoundingClientRect().bottom > view.getBoundingClientRect().top + 0.5) log("snap:fail the dock is not above the plan view");`;
 // #892: the server refuses the bar's answer, the terminal having answered first. The plan stays read-only, "Answered in the terminal",
-// the focus on that line, and the refusal shows on the notice line above the plan view, though the story is hidden.
+// the focus on that line, and the refusal shows in the reply toast, though the story is hidden.
 const refusedScript = `
   const approve = [...document.querySelectorAll("#plan-view .plan-bar .answer-buttons button")].find((b) => b.textContent === "Approve · auto mode");
   if (!approve) throw new Error("no Approve · auto mode");
   approve.focus();
   approve.click();
-  for (let i = 0; i < 20 && !document.getElementById("notice").checkVisibility(); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+  for (let i = 0; i < 20 && !document.getElementById("reply-toast").checkVisibility(); i++) await new Promise((resolve) => setTimeout(resolve, 50));
   ${planViewChecks}
-  const notice = document.getElementById("notice");
+  const notice = document.getElementById("reply-toast");
   if (!notice.checkVisibility()) log("snap:fail the refusal is not visible while the plan view shows");
   if (!notice.textContent.includes("Answered in the terminal")) log("snap:fail the notice reads " + JSON.stringify(notice.textContent));
-  if (notice.getBoundingClientRect().bottom > view.getBoundingClientRect().top + 0.5) log("snap:fail the notice is not above the plan view");
   const said = view.querySelector(".plan-bar .plan-answered");
   if (said?.textContent !== "Answered in the terminal") log("snap:fail the bar reads " + JSON.stringify(said?.textContent));
   if (document.activeElement !== said) log("snap:fail the focus is not on the bar's line");`;
@@ -649,7 +649,7 @@ export const grilling = ({ round = grillRound(), terminal = herdrTerminal, state
   s.transcript = { ...s.transcript, responses: [grillMessage], intention: "The fold toggle is in; two things decide the delete." };
   return { ...fixture, rounds: [round], send_guard: guard, round_reply: "Q8: (a), the strip stays narrow.\nQ9: Undo instead", round_copied: "Q8: (a), the strip stays narrow.\nQ9: Undo instead" } satisfies Fixture;
 };
-// What every planning view fixture checks: the view in place of the story, the notice line above it, nothing cut sideways.
+// What every planning view fixture checks: the view in place of the story, nothing cut sideways.
 const roundChecks = `
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   await wait(200);
@@ -847,7 +847,7 @@ const roundFullErrorScript = `${fullChecks}
   await wait(300);
   if (!card.open) log("snap:fail a refused send closed the full-size view");
   if (inCard(".plan-bar .plan-status") !== "Not sent: The agent is busy") log("snap:fail the status line is " + inCard(".plan-bar .plan-status"));
-  if (document.getElementById("notice").checkVisibility()) log("snap:fail the notice line shows the error behind the modal");
+  if (document.getElementById("reply-toast").checkVisibility()) log("snap:fail the notice line shows the error behind the modal");
   log("send refused: " + inCard(".plan-bar .plan-status"));`;
 // A round that arrives while the session is selected in Decision mode shows the minimized view; nothing opens full size by itself. The
 // top bar's Needs you then opens it full size.

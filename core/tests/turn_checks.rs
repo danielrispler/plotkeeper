@@ -186,6 +186,35 @@ fn a_workers_check_counts_in_the_turn_that_spawned_it() {
     assert_eq!(turns[1].checks, []);
 }
 
+/// The page reads only the call and the worker of each check's last run, so a turn's JSON holds no more (#1436).
+#[test]
+fn a_turns_json_holds_only_the_last_run_of_each_check() {
+    let mut lines = vec![prompt()];
+    lines.extend(fails(1_000, "t1", "cargo test", "Exit code 101\nfailures"));
+    lines.extend(passes(2_000, "t2", "cargo test", Some("w1")));
+    lines.extend(passes(3_000, "t3", "cargo clippy", None));
+    lines.extend(passes(4_000, "t4", "npm run check", None));
+    let mut session = Studio::replayed(&lines).session(SESSION).unwrap().clone();
+    // The core gives every check a run; one with none is still sent.
+    session.turns[0].checks[2].runs.clear();
+
+    let sent = serde_json::to_value(&session).unwrap();
+
+    let check = |suite: &str, retries: u32, runs: Value| {
+        json!({
+            "suite": suite, "worktree": CWD, "foreign": false, "status": "passed", "retries": retries, "runs": runs,
+        })
+    };
+    assert_eq!(
+        sent["turns"][0]["checks"],
+        json!([
+            check("cargo test", 1, json!([{ "call": "t2", "agent": "w1" }])),
+            check("cargo clippy", 0, json!([{ "call": "t3", "agent": null }])),
+            check("npm run check", 0, json!([])),
+        ])
+    );
+}
+
 /// A check's exit code and output tail are read through its row's position: its day file and the offset in it. A row in
 /// a day the prune deleted reads no tail and no error.
 #[test]

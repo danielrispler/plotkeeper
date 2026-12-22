@@ -15,7 +15,7 @@ type ReadCommand = { [C in Command]: Reply<C> extends void ? (void extends Reply
 // Beside the replies, the harness's own keys: errors for the log and a script that runs once the UI has drawn (page.mjs). `motion`
 // pins `prefers-reduced-motion` for a fixture that tests motion, since the machine's own setting differs (CI's macOS runner asks for reduce).
 // `budget` is the page's virtual time in ms, for a fixture whose script runs past the default 5 s (snap.mjs).
-export type Fixture = { [C in Command]?: Reply<C> | ByArg<Reply<C>> } & { appErrors?: string[]; snapSetup?: string; snapScript?: string; snapDone?: string; realPointer?: boolean; realKeys?: boolean; realTime?: boolean; platform?: Platform; motion?: "full" | "reduce"; contrast?: boolean; budget?: number; portLine?: boolean; storage?: Record<string, string> };
+export type Fixture = { [C in Command]?: Reply<C> | ByArg<Reply<C>> } & { appErrors?: { message: string; save: boolean }[]; snapSetup?: string; snapScript?: string; snapDone?: string; realPointer?: boolean; realKeys?: boolean; realTime?: boolean; platform?: Platform; motion?: "full" | "reduce"; contrast?: boolean; budget?: number; portLine?: boolean; storage?: Record<string, string> };
 
 const noSelection: Selection | null = null;
 
@@ -63,8 +63,8 @@ export const base = {
   map_save_inside: { positions: {}, tiers: {}, open: [], inside: {} },
   map_know: { positions: {}, tiers: {} },
   map_refresher: { positions: {}, tiers: {} },
-  map_history: [],
-  map_at: { commit: "", short: "", label: "", source: "" },
+  map_history: { history: null, entries: [], cursor: null, stop: "start", reached: null },
+  map_at: { pr: null, placement: "own", parts: [], removed: 0, unowned: 0, commit: "", short: "", label: "", source: "" },
   map_commit: { commit: "", short: "", label: "", url: null, files: [] },
   map_marks: [],
   stop_log: null,
@@ -86,7 +86,7 @@ export const base = {
     placements: [
       { folder: "src/", files: ["src/index.ts", "src/main.ts"], place: "new", reason: "Code beside src's parts, so its own part", holds_parts: true, copy: false },
       { folder: "tests/", files: ["tests/app.test.ts"], place: "new", reason: "Code no part holds, so its own part", holds_parts: false, copy: false },
-      { folder: "reference-copy/", files: [], place: "off", reason: "Looks like a copy", holds_parts: false, copy: true },
+      { folder: "reference-copy/", files: [], place: "keep", reason: "May be a copy: leave it out if it is", holds_parts: true, copy: true },
     ],
     splits: { lib: ["src/lib/core/", "src/lib/net/"] },
     dissolved: [],
@@ -117,10 +117,12 @@ export const base = {
   map_update_keep: { map: scanFile, from: "checkout", created: [], reshaped: [], pending: 0 },
   map_edits_write: { kind: "written", path: "/w/plotkeeper/system-map.json" },
   map_edits_pr: { number: 9, url: "https://github.com/someone/plotkeeper/pull/9" },
-  map_state: { project: "/w/plotkeeper", status: "none", source: null, from: null, personal: false, pending: null, problems: [], reference: "origin/main", commit: null, note: null, user: { positions: {}, tiers: {} }, fog: {}, ci: null, ready: [], ratify: [], runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {} },
+  map_state: { history: null, project: "/w/plotkeeper", status: "none", source: null, from: null, personal: false, pending: null, problems: [], reference: "origin/main", commit: null, note: null, user: { positions: {}, tiers: {} }, fog: {}, ci: null, ready: [], ratify: [], runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {} },
   open: noSelection,
   pr_brief: null,
   pr_brief_stored: null,
+  past_story_gh: "missing",
+  write_past_story: { kind: "started" },
   pr_panel: { number: 0, title: "", branch: null, head: "", merged: false, brief_head: null, chapters_read: [], since_chapters: [], map_changes: null, files: [] },
   part_catch_up: null,
   pr_diff: { commit: "", short: "", label: "", url: null, files: [] },

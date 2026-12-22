@@ -9,8 +9,7 @@
 //!   dismissed: its folder only holds a copy of the repository.
 //! - **Failure.** A writer or reviewer that ends badly, cannot start, is cancelled, or answers no JSON, fails its group with
 //!   why; the other groups stand.
-//!   Retry runs the failed step again, joining the batch. A login or limit failure pauses the runner's queues, so a retry then
-//!   waits for Resume.
+//!   Retry runs the failed step again and lets its First map batch through a login or limit pause.
 //! - **The redraft round.** A reviewer flag or a purpose over the cap starts one redraft of that part: a group
 //!   of the one part whose writer is given the flag, then its reviewer, so Ready waits for every redraft. A part is
 //!   redrafted once, never again, and a draft redrafts at most [`MAX_REDRAFTS`] parts; a part the person edited is not. A redraft
@@ -322,6 +321,8 @@ impl Update {
 /// A group as the page shows it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct GroupView {
+    /// Matches this step to the project's background runs while it is queued or running.
+    pub run: Option<String>,
     pub parts: Vec<String>,
     /// The zone group's zone ids; none for a writer group.
     pub zones: Vec<String>,
@@ -365,7 +366,7 @@ pub struct MapDraftView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub layout: Option<DraftLayout>,
     pub save: Option<Save>,
-    pub expected_ms: Option<u64>,
+    pub ms_per_part: Option<u64>,
     /// Open item flags on the project's shown map during Update map.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub drift_flags: Vec<crate::map_drift::DriftFlag>,
@@ -773,7 +774,7 @@ impl MapDrafts {
             studio_workbench::write_atomic(&self.file_of(draft), &text)
         });
         saved.map_err(|e| {
-            log::error!("save the Map draft of {}: {e}", draft.project);
+            log::error!(target: crate::SAVE_TARGET, "save the Map draft of {}: {e}", draft.project);
             format!("the Map draft could not be saved: {e}")
         })
     }
@@ -918,6 +919,15 @@ impl MapDrafts {
             .and_then(|_| crate::map::read_shown(Path::new(main)).source)
             .map(|shown| crate::map_drift::open_flags(main, &shown))
             .unwrap_or_default();
+        let history = costs.as_ref().map(|c| {
+            c.first_map(|project, id| {
+                if project == main {
+                    draft.batch.as_deref() == Some(id)
+                } else {
+                    self.unfinished(project, id)
+                }
+            })
+        });
         Some(MapDraftView {
             layout: draft.layout.clone(),
             drift_flags,
@@ -926,6 +936,7 @@ impl MapDrafts {
                 .groups
                 .iter()
                 .map(|group| GroupView {
+                    run: group.run.clone(),
                     parts: group.parts.clone(),
                     zones: group.zones.clone(),
                     state: group.state,
@@ -948,7 +959,7 @@ impl MapDrafts {
                                 // The still-true check has no writer: its Retry is the group's whole cost.
                                 costs.update_estimate(parts, reviewer && group.asked.is_empty())
                             } else {
-                                Some(costs.retry(parts, reviewer))
+                                history.as_ref().map(|h| h.estimate(parts, reviewer))
                             }
                         }),
                     check: !group.asked.is_empty(),
@@ -964,15 +975,7 @@ impl MapDrafts {
                 .collect(),
             ready: done,
             save: draft.save.clone(),
-            expected_ms: costs.as_ref().and_then(|c| {
-                c.first_map_ms(|project, id| {
-                    if project == main {
-                        draft.batch.as_deref() == Some(id)
-                    } else {
-                        self.unfinished(project, id)
-                    }
-                })
-            }),
+            ms_per_part: history.as_ref().and_then(|h| h.ms_per_part),
             loose,
             path: Path::new(main)
                 .join(system_map::MAP_FILE)
@@ -1297,7 +1300,7 @@ impl MapDrafts {
         match draft.groups[at].state {
             GroupState::Writing => self.wrote(&runner, &mut draft, at, &outcome),
             GroupState::Checking => {
-                reviewed(&mut draft.groups[at], &outcome);
+                reviewed(&mut draft.groups[at], &outcome, draft.update.is_some());
                 if draft.groups[at].asked.is_empty() {
                     self.redraft_round(&runner, &mut draft, at);
                 } else {
@@ -1342,7 +1345,11 @@ impl MapDrafts {
     fn wrote(&self, runner: &Runner, draft: &mut Draft, at: usize, outcome: &Outcome) {
         let group = &mut draft.groups[at];
         if !matches!(outcome.end, End::Done | End::Denied) {
-            fail(group, GroupState::WriterFailed, ended("writer", outcome));
+            fail(
+                group,
+                GroupState::WriterFailed,
+                group_ended("writer", outcome, draft.update.is_some()),
+            );
             return;
         }
         let written = if group.zones.is_empty() {
@@ -1425,6 +1432,7 @@ impl MapDrafts {
             self.join(
                 runner,
                 draft,
+                at,
                 Request {
                     kind: Kind::FirstMap,
                     project: draft.project.clone(),
@@ -1450,8 +1458,23 @@ impl MapDrafts {
     }
 
     /// Queues `request` in the draft's batch: at once while the batch holds the slot, else in its turn.
-    fn join(&self, runner: &Runner, draft: &Draft, request: Request) -> Result<String, String> {
+    fn join(
+        &self,
+        runner: &Runner,
+        draft: &Draft,
+        at: usize,
+        request: Request,
+    ) -> Result<String, String> {
         match &draft.batch {
+            Some(batch)
+                if draft.update.is_none()
+                    && matches!(
+                        draft.groups[at].state,
+                        GroupState::WriterFailed | GroupState::ReviewerFailed
+                    ) =>
+            {
+                runner.retry_build(batch, request)
+            }
             Some(batch) => runner.join(batch, request),
             None => runner.submit(request),
         }
@@ -1518,6 +1541,7 @@ impl MapDrafts {
         self.join(
             runner,
             draft,
+            at,
             Request {
                 kind: Kind::FirstMap,
                 project: draft.project.clone(),
@@ -2152,7 +2176,7 @@ impl MapDrafts {
             studio_workbench::write_atomic(&self.pending(main), &text)
         });
         saved.map_err(|e| {
-            log::error!(
+            log::error!(target: crate::SAVE_TARGET,
                 "first map: the map waiting on PR #{} of {main} was not saved: {e}",
                 opened.number
             );
@@ -2582,6 +2606,17 @@ fn fail(group: &mut Group, state: GroupState, why: String) {
     group.why = Some(why);
 }
 
+/// Only First map has a Retry that passes the pause. Update map and law drafts still need Resume.
+fn group_ended(role: &str, outcome: &Outcome, update: bool) -> String {
+    match outcome.end {
+        End::NotLoggedIn if !update => "Claude is not logged in. Log in, then Retry.".into(),
+        End::RateLimited if !update => {
+            "Claude hit its usage or rate limit. Wait for the limit to reset, then Retry.".into()
+        }
+        _ => ended(role, outcome),
+    }
+}
+
 /// Why a `role` run that did not finish ended as it did.
 pub(crate) fn ended(role: &str, outcome: &Outcome) -> String {
     match outcome.end {
@@ -2610,12 +2645,12 @@ pub(crate) fn ended(role: &str, outcome: &Outcome) -> String {
 
 /// Group's reviewer ended with `outcome`: its verdicts are kept, and the group is done when every purpose has one. Any other
 /// end fails it.
-fn reviewed(group: &mut Group, outcome: &Outcome) {
+fn reviewed(group: &mut Group, outcome: &Outcome, update: bool) {
     if !matches!(outcome.end, End::Done | End::Denied) {
         fail(
             group,
             GroupState::ReviewerFailed,
-            ended("reviewer", outcome),
+            group_ended("reviewer", outcome, update),
         );
         return;
     }
@@ -3974,7 +4009,7 @@ mod tests {
             model: None,
             exit: Some(0),
         };
-        reviewed(&mut group, &outcome);
+        reviewed(&mut group, &outcome, false);
         assert_eq!((group.state, group.why), (GroupState::Done, None));
         assert_eq!(
             map_review::still_true_passes(&group.asked, &result),
