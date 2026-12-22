@@ -20,11 +20,11 @@ plotkeeper sits beside the sessions you run in your terminals and editors. It ho
 
 ## What you get
 
-- **Know what your prompt changed.** Each turn ends with a one-sentence Headline, and the [system map](docs/studio/behaviour/map.md) lights the parts it touched.
+- **Know what your prompt changed.** The [system map](docs/studio/behaviour/map.md) lights the parts a turn touched. With a [writer](#writers-and-models) picked, turns that change files also get a one-sentence Headline.
 
   ![A turn and the parts it touched](docs/studio/assets/readme/spotlit.png)
 
-- **Read a PR on your map.** Ready PRs get a stepped [brief](docs/studio/behaviour/pr-briefs.md).
+- **Read a PR on your map.** Ready PRs get a stepped [brief](docs/studio/behaviour/pr-briefs.md). It starts by itself and sends code to the provider behind Claude Code; Settings can stop that.
 
   ![A PR brief playing on the map](docs/studio/assets/readme/brief.gif)
 
@@ -58,17 +58,15 @@ Cursor and Copilot in VS Code have no hook while they wait on you; both report a
 
 ## Writers and models
 
-Turn summaries come from the writer you pick in Settings: `claude -p` (the default, Haiku), `codex exec` (GPT models), agy (Gemini; its web search and image tools stay on), Copilot CLI, Cursor CLI, an Anthropic API key, or an OpenAI-compatible API like local Ollama. PR briefs (Opus), First map and background runs use Claude Code.
+Turn summaries stay off until a writer you pick in Settings passes its Test: `claude -p` (the default, Haiku), `codex exec` (GPT models), agy (Gemini; its web search and image tools stay on), Copilot CLI, Cursor CLI, an Anthropic API key, or an OpenAI-compatible API such as local Ollama. PR briefs (Opus), First map and background runs use Claude Code.
 
 ## Map languages
 
-The map proves its links from imports in Rust, TypeScript and JavaScript, Go, Python, Java, PHP, Dart, C and C++, and .NET projects (C#, F#, Visual Basic). Other recognised languages (Kotlin, say) get parts with unproven links, flagged beside Build my map.
+The map proves its links from imports in Rust, TypeScript and JavaScript, Go, Python, Java, PHP, Dart, C and C++, and .NET projects (C#, F#, Visual Basic). Other recognised languages (Kotlin, say) get parts with unproven links.
 
 ## Quick start
 
-Run `npx plotkeeper` with Node.js. First start lists detected agents and asks `Wire these? [Y/n]`. Yes wires them and opens the page (Codex: run `/hooks` once); No starts without recording. Answers are kept per agent; `Ctrl+C` stops plotkeeper.
-
-No map yet? [Click **Build my map**](#build-your-first-map).
+Run `npx plotkeeper` with Node.js. First start lists detected agents and asks `Wire these? [Y/n]`. Yes wires them and opens the page (Codex: run `/hooks` once); No starts without recording. `Ctrl+C` stops plotkeeper.
 
 - **Daily use:** `npm i -g plotkeeper && plotkeeper`.
 - **CLI:** `plotkeeper install [--yes]`, `plotkeeper uninstall` ([keeps history](#local-first--privacy)), `plotkeeper map check` (for CI), `plotkeeper ruled-out <session> [--redo]`, `plotkeeper --version`.
@@ -77,30 +75,30 @@ No map yet? [Click **Build my map**](#build-your-first-map).
 ## Platforms
 
 - **macOS:** Apple silicon and Intel.
-- **Linux:** x86_64 and arm64. Background runs need `bubblewrap` and `socat`; Back a law needs a gate-passed Claude Code version (#1306); API keys need `libsecret-tools` and a keyring (GNOME Keyring or KWallet). Tried only with Claude Code and Codex, without a keyring.
+- **Linux:** x86_64 and arm64. Background runs need `bubblewrap` and `socat`; Back a law needs a tested Claude Code version; API keys need `libsecret-tools` and a keyring (GNOME Keyring or KWallet). Tried only with Claude Code and Codex, without a keyring.
 - **WSL2** (untried): should work as Linux, without API keys or Windows-side agents.
 - **Windows** ([preview](docs/studio/research/windows.md#status)): x64 and arm64. Records all eight agents; no Cursor summaries. Unsigned: Smart App Control may block it. Background runs work except Back a law (WSL2). No Jump.
 - **Remote box:** `ssh -L <port>:127.0.0.1:<port> <host>` reaches its page.
 
 ## Local-first & privacy
 
-- **Local only:** serves on `127.0.0.1` with a private token; events stay local, and the writer uses your subscription with no tools.
+- **Local record:** serves on `127.0.0.1` with a private token; your session history stays local. AI providers and GitHub get [some of your work](docs/privacy.md).
 - **Consent & credentials:** asks before wiring, never opens `~/.claude/settings.json`, `~/.codex/config.toml` or credential files; uninstall [asks about saved diffs](docs/studio/plugin.md).
-- **Sandboxed background runs:** never starts sessions unasked. A [background run](docs/studio/behaviour/background-runs.md) runs `claude -p` on a project copy inside Claude Code's OS sandbox (loopback only, no push/`gh`, no credentials; Windows: file tools, no sandbox), on your click or for your PR's map text; draft PRs only on **Open draft PR**.
+- **Sandboxed background runs:** never starts sessions unasked. A [background run](docs/studio/behaviour/background-runs.md) runs `claude -p` on a project copy inside Claude Code's OS sandbox (loopback only, no push/`gh`, no credentials; Windows: file tools, no sandbox), on your click or for your PR's map text; draft PRs only when you ask.
 
 ## Why
 
-Coding agents write code faster than I can read their diffs, and I was losing track of how my own codebase worked. I built plotkeeper to follow along turn by turn, while the code is written. To run many agents side by side, use herdr or T3 Code; plotkeeper is for understanding what they changed.
+Coding agents write code faster than I can read their diffs, and I was losing track of how my own codebase worked. I built plotkeeper to follow along. To run many agents side by side, use herdr or T3 Code; plotkeeper is for understanding what they changed.
 
 ## Status
 
-Early preview. [Issues](https://github.com/danielrispler/plotkeeper/issues), feedback and pull requests are welcome; for a bigger change, open an issue first.
+Early preview. [Issues](https://github.com/danielrispler/plotkeeper/issues) and pull requests are welcome; for a bigger change, open an issue first.
 
 ## Documentation
 
 - [Sessions](docs/studio/behaviour/sessions.md), [the story rail](docs/studio/behaviour/rail.md), [blocked commands and wake-ups](docs/studio/behaviour/cards.md), [the Brief](docs/studio/behaviour/brief.md), [checks](docs/studio/behaviour/checks.md), [storage](docs/studio/behaviour/storage.md)
 - [The system map](docs/studio/behaviour/map.md), [PR briefs](docs/studio/behaviour/pr-briefs.md), [background runs](docs/studio/behaviour/background-runs.md)
-- [Privacy policy](docs/privacy.md), [Code signing policy](docs/code-signing.md)
+- [Code signing policy](docs/code-signing.md)
 - [Install and uninstall](docs/studio/plugin.md), [settings files](docs/studio/settings.md), [development](docs/studio/development.md)
 
 ## Licence
