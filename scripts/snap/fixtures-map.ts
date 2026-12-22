@@ -2455,9 +2455,11 @@ export const mapDraftRound = (): Fixture =>
     const purpose = () => card("lib")?.querySelector(".map-drafting-purpose > span")?.textContent;
     const talks = (id) => [...(card(id)?.querySelectorAll(".map-drafting-talks li") ?? [])].map((each) => each.textContent).join();
     const why = () => card("lib")?.querySelector(".map-drafting-box.correcting")?.textContent ?? "";
+    let still;
     const says = async (draft, words, text, when) => {
       const top = panel.scrollTop;
       await land(draft);
+      still?.(when);
       for (const [id, said] of Object.entries(words)) {
         if (word(id)[0] !== said || (said !== "Checked" && word(id)[1] !== said)) log("snap:fail " + when + " " + id + " says " + JSON.stringify(word(id)));
         if (!hintText(plate(id)?.querySelector(".plate-open"))?.startsWith(plate(id).querySelector(".plate-name").textContent + ": " + said + "\\nRead it in the panel")) log("snap:fail " + when + " hint of " + id);
@@ -2472,6 +2474,7 @@ export const mapDraftRound = (): Fixture =>
     if (purpose() !== "Description being written…" || talks("lib") !== "←Appimport,←Cliimport") log("snap:fail Lib before its text: " + purpose() + " " + talks("lib"));
     if (plate("lib").classList.contains("described")) log("snap:fail an undescribed plate looks live");
     panel.scrollTop = 60;
+    still = fixedPlates();
     const text = ${JSON.stringify(written.lib.purpose)};
     await says(${JSON.stringify(draftOf(["app", "lib"], { groups: [group(["app", "cli", "lib"], "checking")] }))}, { app: "Being checked", cli: "Not described", lib: "Being checked" }, text, "as text lands");
     if (!plate("lib").classList.contains("described") || getComputedStyle(plate("lib")).backgroundColor === getComputedStyle(plate("cli")).backgroundColor) log("snap:fail a described plate does not look live");
