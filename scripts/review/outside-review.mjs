@@ -246,7 +246,8 @@ export const outcome = ({ status, missing, stdout, stderr, reads }) => {
  */
 export const readOnly = (folder, log, home = homedir()) => {
   const homes = [home, safe(() => realpathSync(home), home)];
-  if (homes.some((h) => folder === h || folder.startsWith(h + sep)))
+  // A root (`/`, `C:\\`) already ends in its separator.
+  if (homes.some((h) => folder === h || folder.startsWith(/[\\/]$/.test(h) ? h : h + sep)))
     throw new Error(`the temp folder ${dirname(folder)} is inside the home folder, where agy's read rule would refuse the reviewer's own reads; set TMPDIR to a folder outside it`);
   // `--settings`' deny list replaces the user's own, so it names every action type: a shorter one would drop the user's
   // denies. agy matches a Windows path with no drive letter and forward slashes.
