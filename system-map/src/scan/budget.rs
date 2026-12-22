@@ -277,13 +277,10 @@ pub(super) fn parts(
 }
 
 /// The units to start from: each declared boundary; each top-level folder's code outside them, but not a folder placed off by name;
-/// the root's code. When none of them would hold code that stays on the map, tests apart (an unticked copy is left off unless the
-/// person keeps it), the folders placed off by name are the repository's code, so they start as units too.
+/// the root's code. If none holds non-test code, the tooling and example folders start as units too.
 fn start<'a>(code: &[&'a str], declared: &[String], copies: &BTreeSet<String>) -> Vec<Unit<'a>> {
     let units = start_without(OFF_NAMES, code, declared, copies);
-    let stays =
-        |unit: &Unit| unit.size > 0 && !copies.iter().any(|copy| unit.anchors[0].starts_with(copy));
-    if units.iter().any(stays) {
+    if units.iter().any(|unit| unit.size > 0) {
         units
     } else {
         start_without(&[], code, declared, copies)
@@ -300,12 +297,8 @@ fn start_without<'a>(
     let is_off = |top: &str| off.contains(&top.to_lowercase().as_str());
     let mut units: Vec<Unit> = Vec::new();
     let mut rest: Vec<&'a str> = code.to_vec();
-    // A copy below the top level is a unit of its own, which takes its code from whoever would own it: the outermost first, as they
-    // are in order. One in a folder placed off by name stays with it.
-    for copy in copies
-        .iter()
-        .filter(|c| !is_top_level(c) && !is_off(c.split('/').next().unwrap_or("")))
-    {
+    // A copy owns all its code, including declared programs. Sorted paths put the outermost copy first.
+    for copy in copies {
         let (held, others): (Vec<&str>, Vec<&str>) =
             rest.iter().partition(|f| f.starts_with(copy.as_str()));
         rest = others;
@@ -314,12 +307,13 @@ fn start_without<'a>(
         }
     }
     let code = rest.as_slice();
-    units.extend(declared.iter().map(|folder| {
+    units.extend(declared.iter().filter_map(|folder| {
         let held = code
             .iter()
             .copied()
-            .filter(|f| f.starts_with(folder.as_str()));
-        Unit::of_folder(folder, held.collect(), true, false)
+            .filter(|f| f.starts_with(folder.as_str()))
+            .collect::<Vec<_>>();
+        (!held.is_empty()).then(|| Unit::of_folder(folder, held, true, false))
     }));
     let mut by_folder: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     let mut root: Vec<&str> = Vec::new();
@@ -336,8 +330,7 @@ fn start_without<'a>(
     for (top, held) in by_folder {
         if !is_off(top) {
             let folder = format!("{top}/");
-            let copy = copies.contains(&folder);
-            units.push(Unit::of_folder(&folder, held, false, copy));
+            units.push(Unit::of_folder(&folder, held, false, false));
         }
     }
     if !root.is_empty() {

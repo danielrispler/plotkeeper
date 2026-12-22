@@ -123,7 +123,7 @@ fn the_estimate_comes_from_recent_records_or_the_trials_figures() {
     // (name, records, kind, units, plan, text)
     let rows: Vec<(&str, Vec<Record>, Kind, u32, PlanKind, &str)> = vec![
         (
-            "first map: quartiles of the per-part costs, times the parts",
+            "first map: extremes of the per-part costs, times the parts",
             [
                 draft("a", 1, &[(10, 0.25)], &[]),
                 draft("b", 2, &[(10, 0.42)], &[]),
@@ -135,7 +135,7 @@ fn the_estimate_comes_from_recent_records_or_the_trials_figures() {
             Kind::FirstMap,
             20,
             PlanKind::Api,
-            "$0.67–$1.02",
+            "$0.50–$1.18",
         ),
         (
             "first map's part is of a whole draft: every run of it over its writers' parts",
@@ -275,10 +275,10 @@ fn on(model: Option<&str>, records: Vec<Record>) -> Vec<Record> {
 #[test]
 fn the_estimate_assumes_the_model_the_runs_will_use() {
     let opus = Some("claude-opus-5-5");
-    // Build my map uses only First map, with the unrounded upper share for its inline warning.
+    // First map figures retain the plan metadata on the wire.
     for (plan, high, api) in [
-        (PlanKind::Max, Some(1.46 / 0.41), false),
-        (PlanKind::Pro, Some(1.46 / 0.082), false),
+        (PlanKind::Max, Some(2.50 / 0.41), false),
+        (PlanKind::Pro, Some(2.50 / 0.082), false),
         (PlanKind::Ultra, None, false),
         (PlanKind::Api, None, true),
         (PlanKind::Unknown, None, false),
@@ -293,7 +293,7 @@ fn the_estimate_assumes_the_model_the_runs_will_use() {
             assert!(wire["five_hour_high"].is_null());
         }
         if api {
-            assert_eq!(wire["text"], "$1.23–$1.46");
+            assert_eq!(wire["text"], "$0.40–$2.50");
         }
     }
     let reviews = |model, costs: &[f64], from: u64| -> Vec<Record> {
@@ -330,7 +330,7 @@ fn the_estimate_assumes_the_model_the_runs_will_use() {
     ]);
 
     // (name, records, backgroundRuns.model, kind, units, text), on an API key. First map's starting figure a part:
-    // Sonnet $0.034–0.051, Opus $0.123–0.146.
+    // Sonnet $0.034–0.051, Opus $0.04–0.25.
     let rows: Vec<(&str, Vec<Record>, Option<&str>, Kind, u32, &str)> = vec![
         (
             "a pinned law draft does not change First map's assumed model",
@@ -392,7 +392,7 @@ fn the_estimate_assumes_the_model_the_runs_will_use() {
             None,
             Kind::FirstMap,
             4,
-            "$0.49–$0.58",
+            "$0.16–$1.00",
         ),
         (
             "the setting's full id",
@@ -416,7 +416,7 @@ fn the_estimate_assumes_the_model_the_runs_will_use() {
             Some("opus"),
             Kind::FirstMap,
             4,
-            "$0.49–$0.58",
+            "$0.16–$1.00",
         ),
         (
             "a model with no figures of its own: Opus's",
@@ -424,7 +424,7 @@ fn the_estimate_assumes_the_model_the_runs_will_use() {
             Some("haiku"),
             Kind::FirstMap,
             4,
-            "$0.49–$0.58",
+            "$0.16–$1.00",
         ),
         (
             "no setting: the newest run's model, Sonnet",
@@ -440,7 +440,7 @@ fn the_estimate_assumes_the_model_the_runs_will_use() {
             None,
             Kind::FirstMap,
             4,
-            "$0.49–$0.58",
+            "$0.16–$1.00",
         ),
         (
             "Sonnet drafts do not count for an Opus estimate: its starting figure",
@@ -448,7 +448,7 @@ fn the_estimate_assumes_the_model_the_runs_will_use() {
             Some("opus"),
             Kind::FirstMap,
             4,
-            "$0.49–$0.58",
+            "$0.16–$1.00",
         ),
         (
             "Opus drafts count for an Opus estimate",
@@ -491,8 +491,8 @@ fn a_map_draft_retry_costs_its_groups_share_of_a_draft() {
         (vec![], SONNET, 2, true, "$0.03–$0.05"),
         (three_drafts(), SONNET, 10, false, "$1.00–$1.40"),
         (three_drafts(), SONNET, 10, true, "$0.50–$0.70"),
-        (vec![], None, 4, false, "$0.49–$0.58"),
-        (three_drafts(), Some("opus"), 4, false, "$0.49–$0.58"),
+        (vec![], None, 4, false, "$0.16–$1.00"),
+        (three_drafts(), Some("opus"), 4, false, "$0.16–$1.00"),
     ];
     for (records, model, parts, reviewer, text) in rows {
         let shown = retry(&records, parts, reviewer, PlanKind::Api, model).text();

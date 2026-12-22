@@ -1470,7 +1470,7 @@ fn apply_free_check(state: &mut MapState, root: &Path, files: &[String]) {
     let touched = system_map::touched_for_map(&map, files);
     state.skipped_test_parts = map.skipped_test_parts(root, files, &touched);
     if editable {
-        state.new_files = system_map::placements(&value, &touched.unowned, &[]);
+        state.new_files = system_map::placements(&value, &touched.unowned, &[], files);
     }
 }
 

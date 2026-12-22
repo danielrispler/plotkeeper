@@ -1,5 +1,5 @@
 //! Run cost's engine (spec danielrispler/plotkeeper#1056, ticket #1059): what a background run costs, in the plan's unit.
-//! A pure module with no I/O. The estimate comes from recorded costs (the last 20 of a kind, their quartiles), or from the
+//! A pure module with no I/O. The estimate comes from recorded costs (the last 20 of a kind, their extremes for First map and quartiles otherwise), or from the
 //! calibration trial's figures when fewer than 3 are recorded; Update map's comes from its own presses alone, the first one on
 //! (#1195); an actual figure and the 7-day total are recorded costs
 //! turned into the plan's share of its windows with the trial's factor. The page only formats what this returns.
@@ -45,8 +45,8 @@ const ULTRA_WEEKLY_RATIO: f64 = 2.0;
 const REVIEWER_SHARE: f64 = 0.5;
 /// First map's dollars a part on Sonnet 5.5 (`docs/studio/research/run-cost.md`, "The runs").
 const SONNET_FIRST_MAP: (f64, f64) = (0.034, 0.051);
-/// First map's dollars a part on Opus 5.5 (`docs/studio/research/run-cost.md`, "The Opus trial").
-const OPUS_FIRST_MAP: (f64, f64) = (0.123, 0.146);
+/// First map's dollars a part on Opus 5.5 (`docs/studio/research/run-cost.md`, "The scan builds").
+const OPUS_FIRST_MAP: (f64, f64) = (0.04, 0.25);
 /// Records an estimate needs before it stops using the trial's figures.
 const MIN_RECORDS: usize = 3;
 /// Records an estimate reads, the newest.
@@ -138,7 +138,7 @@ pub enum Shown {
     ApiPrice(f64),
 }
 
-/// The 25th to the 75th percentile of a run's cost.
+/// First map’s extremes, or the middle half for other kinds.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Estimate {
     pub low: Shown,
@@ -326,7 +326,7 @@ pub fn update_estimate(
     Some(times(range, share(parts, reviewer), plan))
 }
 
-/// Quartiles of the newest 20 costs for this family, or the trial range with fewer than three.
+/// Range of the newest 20 costs for this family, or the trial range with fewer than three.
 /// First map and Law draft count whole drafts per part, and other kinds count runs. Only runs of `family` count: a run that names
 /// no model counts for none.
 fn per_unit(records: &[Record], kind: Kind, family: Family) -> (f64, f64) {
@@ -344,6 +344,9 @@ fn measured(records: &[&Record], kind: Kind) -> Option<(f64, f64)> {
             .filter_map(|r| Some((r.at_ms, r.cost?)))
             .collect()
     });
+    if kind == Kind::FirstMap && per_unit.len() >= MIN_RECORDS {
+        return Some((per_unit[0], per_unit[per_unit.len() - 1]));
+    }
     (per_unit.len() >= MIN_RECORDS).then(|| (quantile(&per_unit, 1), quantile(&per_unit, 3)))
 }
 

@@ -204,7 +204,7 @@ export function meterOf(bar: Bar, first = false): HTMLElement {
 function moveBar() {
   const meter = last?.body.querySelector(".map-drafting-meter");
   if (!last || !meter?.isConnected) return stopBar();
-  const bar = barOf(`draft ${last.state.project}`)(last.draft.groups, last.files, performance.now(), last.draft.expected_ms);
+  const bar = barOf(`draft ${last.state.project}`)(last.draft.groups, last.files, performance.now(), last.draft.ms_per_part);
   paintMeter(meter, bar);
   paintStrip(bar);
   if (!bar.running) stopBar();
@@ -380,7 +380,7 @@ function sectionOf(title: string, count: string, ...content: Node[]): HTMLElemen
   return section;
 }
 
-export function headOf(draft: ShownDraft, doc: Doc, key: string, now: number, files: Record<string, number> = {}, bar = barOf(key)(draft.groups, files, now, draft.expected_ms)): HTMLElement[] {
+export function headOf(draft: ShownDraft, doc: Doc, key: string, now: number, files: Record<string, number> = {}, bar = barOf(key)(draft.groups, files, now, draft.ms_per_part)): HTMLElement[] {
   const folder = draft.path.slice(0, draft.path.lastIndexOf("/")) || draft.path;
   const head = text("div", "", "pr-head");
   const status = text("p", "", "pr-meta");
@@ -746,7 +746,7 @@ export function drawDraft(body: HTMLElement, state: MapState, source: MapDraft, 
   });
   last = { body, state, draft: source, acts, files, week };
   const now = performance.now();
-  const bar = barOf(key)(draft.groups, files, now, draft.expected_ms);
+  const bar = barOf(key)(draft.groups, files, now, draft.ms_per_part);
   const panel = panelOf(draft, doc, acts, state.project, now, files, bar);
   if (drawn instanceof HTMLElement && drawn.classList.contains("map-drafting") && drawn.dataset.key === key && body.childElementCount === 1) {
     const [world, next] = [kept?.querySelector(".map-world"), canvas.querySelector(".map-world")];

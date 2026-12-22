@@ -1333,7 +1333,6 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-scan-draft .map-scan-languages::before { content: "· " / ""; }
 .map-scan-draft { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); }
 .map-scan-share { display: block; text-wrap: balance; }
-.map-scan-share > span { display: inline-block; }
 .map-scan-draft .btn, .map-scan-own { font-size: var(--size); padding: var(--sp-3) var(--sp-6); }
 .map-scan-prompt { display: flex; flex-direction: column; gap: var(--sp-2); min-height: 0; }
 .map-scan .map-draft-row { min-width: 0; }
@@ -1370,7 +1369,6 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-scan-card .map-scan-links { align-items: center; }
 @container (width < 86em) {
   .map-scan-card .map-empty-title { display: none; }
-  .map-scan-card .map-scan-time:not(.map-scan-cost) { display: none; }
 }
 @container (width < 60em) {
   .map-scan-card { gap: var(--sp-2) var(--sp-3); padding-inline: var(--sp-3); }

@@ -936,7 +936,7 @@ export type SavedProject = { path: string; gone: boolean; temporary: boolean };
  * scan's placement rule puts each folder of loose files and tests, with why (#1092, "Placement").
  */
 export type MapScan = {
-  expected_ms?: number | null;
+  ms_per_part?: number | null;
   choices: ScanChoices;
   fallback?: boolean;
   map: string;
@@ -957,10 +957,10 @@ export type MapScan = {
 
 /**
  * Where the scan's placement rule (`system_map::placements`) puts a folder of loose files and tests: `folder` is the top-level folder, `""`
- * for the root's own files, or a copy's folder (`copy`), whose loose files it takes; off the map or a new part, with a one-line reason.
+ * for the root's own files, or a copy's folder (`copy`), whose loose files it takes; off the map, a new part, or a kept copy, with a one-line reason.
  * `holds_parts` says a part's path is inside the folder, so leaving it off is `off-files`, not `ignore-folder`; a copy is left off by `ignore`.
  */
-export type Placement = { folder: string; files: string[]; place: "off" | "new"; reason: string; holds_parts: boolean; copy: boolean };
+export type Placement = { folder: string; files: string[]; place: "off" | "new" | "keep"; reason: string; holds_parts: boolean; copy: boolean };
 
 /**
  * One change of the skeleton on the scan screen (`Edit` in `server/src/map_scan.rs`, #761); `part: null` gives the files a new part. Split
@@ -1013,7 +1013,7 @@ export type MapDraft = {
   ready: boolean;
   path: string;
   save?: { state: "saving" } | { state: "failed"; why: string } | { state: "saved"; exclude_failed: boolean } | { state: "appeared" } | null;
-  expected_ms?: number | null;
+  ms_per_part?: number | null;
   // What the draft's runs cost together, writers, reviewers, redrafts and retries (#1060); null while none recorded a cost.
   cost?: Figure | null;
   // An Update map run's (#1105): its map is the shown map with the run's text in it, nothing is loose, and Accept is not for it. A past

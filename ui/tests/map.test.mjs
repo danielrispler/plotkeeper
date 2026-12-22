@@ -554,7 +554,7 @@ test("a scan with no part names the folders it did not recognise, two at most", 
   assert.deepEqual(wrong, []);
 });
 
-test("Build my map uses the last builds’ time with a one-minute default", () => {
+test("whole durations round to minutes with a one-minute default for past stories", () => {
   /** @type {[number | null, string][]} */
   const cases = [[null, "about 1 min"], [65000, "about 1 min"], [120000, "about 2 min"], [30000, "about 30 s"]];
   for (const [ms, hint] of cases) assert.equal(draftTime(ms), hint);
@@ -980,34 +980,36 @@ test("a click closes the open panel unless it lands in the panel or in what work
   for (const [name, panel, moved, inside, closes] of rows) assert.equal(press(panel, moved, ...inside), closes, name);
 });
 
-test("Build my map shows usage by plan and warns above 25%, or the server’s reason when the run is unavailable (#1056, #1156)", async () => {
+test("Build my map shows usage by plan and warns above 15 non-copy parts, or the server’s reason when the run is unavailable (#1056, #1156)", async () => {
   const { draftBlock } = await import("../../dist/map-scan.js");
   const figure = (words) => ({ text: words, measured: "2026-12-01" });
   const costWords = (node) => node.find("p").filter((each) => /\brun-cost\b/.test(each.className)).map((each) => each.text);
   const acts = { edit() {}, redraw() {}, note: null, draft() {}, refused: null, placed: [], targets: [], choose() {} };
   const { hintOf } = await import("../../dist/dom.js");
-  const subscription = "Uses your Claude subscription · about 1 min";
-  const login = "Uses your Claude Code login · about 1 min";
+  const subscription = "Uses your Claude subscription · about 1 min 20 s";
+  const login = "Uses your Claude Code login · about 1 min 20 s";
   const high = "about 20–26% of the 5-hour window";
-  /** @type {[any, string][]} */
+  const warning = "Large build: may use a large share of your plan's limit";
+  /** @type {[any, number, boolean, string][]} */
   const cases = [
-    [{ ...figure("about 2–4% of the 5-hour window"), five_hour_high: 4 }, subscription],
-    [{ ...figure("about 10–25% of the 5-hour window"), five_hour_high: 25 }, subscription],
-    [{ ...figure(high), five_hour_high: 25.6 }, `${subscription} ${high}`],
-    [figure("about 30% of the week"), subscription],
-    [{ text: "$0.50 API price", measured: null }, login],
-    [null, login],
-    [{ text: "$0.50–$1.20", api: true, measured: null }, "about $0.50–$1.20 · about 1 min"],
+    [{ ...figure(high), five_hour_high: 26 }, 15, false, "Uses your Claude subscription · about 1 min 15 s"],
+    [figure("about 2% of the week"), 16, false, subscription + " " + warning],
+    [figure(high), 16, true, subscription],
+    [{ text: "$0.50 API price", measured: null }, 16, false, login + " " + warning],
+    [null, 6, false, "Uses your Claude Code login · about 30 s"],
+    [null, 157, false, "Uses your Claude Code login · about 13 min 5 s " + warning],
+    [{ text: "$0.50–$1.20", api: true, measured: null }, 16, false, "about $0.50–$1.20 · Large build · about 1 min 20 s"],
   ];
-  for (const [cost, line] of cases) {
-    const block = draftBlock(null, null, acts, cost);
+  for (const [cost, count, copy, line] of cases) {
+    const parts = Array.from({ length: count }, (_, i) => ({ paths: [`src/${i}/`] }));
+    const block = draftBlock({ estimate: cost, ignore_candidates: copy ? [{ path: "src/0/", ticked: false }] : [] }, parts, null, acts);
     assert.deepEqual(costWords(block), [line]);
     const hover = hintOf(block.querySelector("button"))?.textContent ?? "";
     if (cost?.measured) assert.ok(hover.includes(cost.text), hover);
     else assert.ok(!hover.includes("$"), hover);
   }
   for (const reason of ["Needs the claude CLI, which is not on your PATH.", "Background runs need Claude Code's OS sandbox, which native Windows does not have. Inside WSL2 they can run as on Linux."]) {
-    const block = draftBlock(10, reason, acts, figure("about 2–4%"));
+    const block = draftBlock({ estimate: figure("about 2–4%"), ignore_candidates: [] }, [], reason, acts);
     assert.deepEqual(Array.from(block.querySelectorAll("p"), (node) => node.textContent), [reason], "the reason replaces the estimate");
   }
 });

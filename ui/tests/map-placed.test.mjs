@@ -6,7 +6,7 @@ import { El, fakeDocument, tauri } from "./dom.mjs";
 
 tauri([]);
 globalThis.document = fakeDocument({ body: new El("body") });
-const { placedEdits, placedLine, placedRows, replayScan } = await import("../../dist/map-scan.js");
+const { placedEdits, placedLine, placedRows, restorePlacements, replayScan } = await import("../../dist/map-scan.js");
 
 const files = (folder, n, ext = "ts") => Array.from({ length: n }, (_, i) => `${folder}f${i}.${ext}`);
 const placement = (folder, list, place, reason, holds_parts = false) => ({ folder, files: list, place, reason, holds_parts, copy: false });
@@ -41,17 +41,25 @@ test("skill-truce's 51 loose files are placed as 2 new parts, no row left undeci
 });
 
 test("the card's line and the edits follow each choice: a part chosen, a copy kept, and a single file", () => {
-  const copy = { folder: "vendor-copy/", files: [], place: "off", reason: "Looks like a copy", holds_parts: false, copy: true };
-  const rows = placedRows([placement("tools/", ["tools/run.ts"], "new", "Code no part holds, so its own part"), copy]);
-  assert.equal(placedLine(rows), "1 loose file placed for you (1 new part)");
-  assert.deepEqual(placedEdits(rows), [
-    { kind: "home", files: ["tools/run.ts"], part: null },
-    { kind: "ignore", folder: "vendor-copy/", ignored: true },
-  ]);
-  rows[0].choice = "lib";
-  rows[1].choice = "keep";
-  assert.equal(placedLine(rows), "1 loose file placed for you");
-  assert.deepEqual(placedEdits(rows), [{ kind: "home", files: ["tools/run.ts"], part: "lib" }]);
+  /** @type {import("../types.js").Placement} */
+  const copy = { folder: "vendor-copy/", files: [], place: "keep", reason: "May be a copy: leave it out if it is", holds_parts: true, copy: true };
+  const tools = placement("tools/", ["tools/run.ts"], "new", "Code no part holds, so its own part");
+  for (const [candidate, saved, expected] of /** @type {const} */ ([
+    [copy, {}, "keep"],
+    [copy, { "vendor-copy/": "off" }, "off"],
+    [copy, { "vendor-copy/": "keep" }, "keep"],
+    [{ ...copy, place: "off" }, { "vendor-copy/": "keep" }, "keep"],
+  ])) {
+    const rows = placedRows([tools, candidate]);
+    assert.equal(restorePlacements(rows, saved, []), null);
+    assert.equal(rows[1].choice, expected);
+    const edits = expected === "off" ? [{ kind: "ignore", folder: "vendor-copy/", ignored: true }] : [];
+    assert.equal(placedLine(rows), "1 loose file placed for you (1 new part)");
+    assert.deepEqual(placedEdits(rows), [{ kind: "home", files: ["tools/run.ts"], part: null }, ...edits]);
+    rows[0].choice = "lib";
+    assert.equal(placedLine(rows), "1 loose file placed for you");
+    assert.deepEqual(placedEdits(rows), [{ kind: "home", files: ["tools/run.ts"], part: "lib" }, ...edits]);
+  }
   assert.equal(placedLine([]), null);
 });
 

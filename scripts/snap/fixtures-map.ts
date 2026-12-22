@@ -1346,7 +1346,7 @@ export const mapFresh = (): Fixture =>
       checkColours("on a fresh install");
       log("base ok");`, { sessions: [], projects: [] });
 
-const draftTimeHint = "Uses your Claude subscription · about 1 min";
+const draftTimeHint = "Uses your Claude subscription · about 30 s";
 
 /**
  * A git repository without a map opens on the free scan (#753, ticket #760): its parts as grey plates, each with its folder and file count, no
@@ -1381,7 +1381,8 @@ export const mapScan = (): Fixture =>
       if (!draft || draft.getAttribute("aria-disabled") === "true") return log("snap:fail Build my map is missing or muted with claude found");
       if (/little use of the Map view/i.test(screen.textContent)) log("snap:fail the scan discourages using the Map view");
       if (/\\blaws?\\b/i.test(screen.querySelector(".map-draft").textContent.split("\\n\\n")[0])) log("snap:fail the prompt asks for laws");
-      const time = screen.querySelector(".map-scan-time")?.textContent ?? "";
+      const usage = screen.querySelector(".map-scan-time");
+      const time = usage?.checkVisibility() ? usage.textContent : "";
       if (time !== ${JSON.stringify(draftTimeHint)}) log("snap:fail the time hint says " + JSON.stringify(time));
       const tip = document.getElementById(draft.getAttribute("aria-describedby"));
       if (!tip?.textContent.includes("about 2–4% of the 5-hour window")) log("snap:fail no subscription share on the button");
@@ -1414,18 +1415,26 @@ export const mapScan = (): Fixture =>
       frame("with the Adjust drawer open");
       checkColours("with the Adjust drawer open");
       log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ placements: [], ignore_candidates: [{ path: "vendor/", ticked: true }], estimate: { text: "about 2–4% of the 5-hour window, under 1% of the week", measured: "2026-12-01", five_hour_high: 4 } }) });
-/** A large share of the five-hour window shows inline. */
+/** A large build warns even without a five-hour window. */
 export const mapScanCost = (api = false): Fixture => {
-  const estimate = api ? { text: "$0.50–$1.20", api: true, measured: null }
-    : { text: "about 19–28% of the 5-hour window, about 3–4% of the week", measured: "2026-12-01", five_hour_high: 28 };
-  const expected = api ? "about $0.50–$1.20 · about 1 min" : `${draftTimeHint} ${estimate.text}`;
+  const estimate = api ? { text: "$0.64–$4.00", api: true, measured: null }
+    : { text: "about 1% of the week", measured: "2026-12-01" };
+  const expected = api ? "about $0.64–$4.00 · Large build · about 1 min 20 s"
+    : "Uses your Claude subscription · about 1 min 20 s Large build: may use a large share of your plan's limit";
+  const map = JSON.parse(mapScanOf().map);
+  const files = { ...mapScanOf().files };
+  for (let i = map.parts.length; i < 16; i++) {
+    const id = `module-${i}`;
+    map.parts.push({ ...map.parts[0], id, name: `Module ${i}`, paths: [`src/${id}/`] });
+    files[id] = 3;
+  }
   return mapBaseOf(`
       const screen = document.querySelector("#map .map-scan");
       const lines = [...(screen?.querySelectorAll(".map-scan-draft .map-scan-time") ?? [])].filter(node => node.checkVisibility()).map((node) => node.textContent);
       if (JSON.stringify(lines) !== JSON.stringify([${JSON.stringify(expected)}])) return log("snap:fail the card's lines: " + JSON.stringify(lines));
       frame("with Draft the map's estimate");
       checkColours("with Draft the map's estimate");
-      log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ placements: [], estimate }) });
+      log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ placements: [], map: JSON.stringify(map), files, estimate }) });
 };
 // The base scan with App merged into Lib: Lib holds both folders, and Cli's line to Lib is the one left.
 const mergedScan = (() => {
@@ -1463,7 +1472,11 @@ export const mapScanReload = (): Fixture => ({
     const screen = document.querySelector("#map .map-scan");
     const pick = screen.querySelector("[data-key='scan placed tests/'] select");
     const app = screen.querySelector(".plate[data-id=app] .plate-open");
+    const copy = screen.querySelector("[data-key='scan placed reference-copy/'] select");
     if (!sessionStorage.reloaded) {
+      copy.value = "off";
+      copy.dispatchEvent(new Event("change"));
+      await new Promise((done) => setTimeout(done, 100));
       pick.value = "lib";
       pick.dispatchEvent(new Event("change"));
       await new Promise((done) => setTimeout(done, 100));
@@ -1477,6 +1490,7 @@ export const mapScanReload = (): Fixture => ({
       location.reload();
       return;
     }
+    if (copy.value !== "off") return log("snap:fail copy placement lost on reload");
     if (pick.value !== "lib" || window.placed?.[0] !== "tests/app.test.ts") return log("snap:fail placement lost on reload");
     if (app || !screen.querySelector(".plate[data-id=lib]")) return log("snap:fail merge lost on reload");
     screen.querySelector("[data-key='scan placed line'] button").click();
@@ -1488,7 +1502,7 @@ export const mapScanReload = (): Fixture => ({
 export const mapScanReloadChanged = (): Fixture => ({
   ...mapScanReload(),
   map_scan: mapScanOf({ choices: {
-    placed: { "tests/": "gone", "reference-copy/": "keep" },
+    placed: { "tests/": "gone", "reference-copy/": "off" },
     own: [{ kind: "split", part: "gone" }, { kind: "merge", part: "app", into: "lib" }],
   } }),
   snapScript: `
@@ -1498,7 +1512,7 @@ export const mapScanReloadChanged = (): Fixture => ({
     const reason = screen.querySelector("[data-key='scan failed']")?.textContent;
     if (!reason?.includes("tests/") || /gone|draft/i.test(reason)) return log("snap:fail dropped choice says " + reason);
     const kept = JSON.parse(sessionStorage.choices ?? "null");
-    if (kept?.placed["tests/"] || kept?.placed["reference-copy/"] !== "keep" || kept.own.length !== 1 || kept.own[0].kind !== "merge" || screen.querySelector(".plate[data-id=app]")) return log("snap:fail wrong choices after replay: " + JSON.stringify(kept));
+    if (kept?.placed["tests/"] || kept?.placed["reference-copy/"] !== "off" || kept.own.length !== 1 || kept.own[0].kind !== "merge" || screen.querySelector(".plate[data-id=app]")) return log("snap:fail wrong choices after replay: " + JSON.stringify(kept));
     screen.querySelector("[data-key='scan placed line'] button").click();
     log("scan restored");`,
 });
@@ -1706,7 +1720,7 @@ export const mapScanPlaced = (): Fixture =>
     const off = [...section.querySelectorAll(":scope > .map-scan-sub")].filter((each) => each.textContent === "Off the map: no part, and its changes don't show.");
     if (off.length !== 1) log("snap:fail the list says what Off the map means " + off.length + " times");
     const rows = () => [...section.querySelectorAll(".map-scan-row")].map((row) => [row.querySelector(".map-scan-name").textContent, row.querySelector(".map-scan-count").textContent, row.querySelector(".map-scan-placed-why").textContent, row.querySelector("select").value]);
-    const placed = [["src", "2 files", "Code beside src's parts, so its own part", "new"], ["tests", "1 file", "Code no part holds, so its own part", "new"], ["reference-copy", "copy", "Looks like a copy", "off"]];
+    const placed = [["src", "2 files", "Code beside src's parts, so its own part", "new"], ["tests", "1 file", "Code no part holds, so its own part", "new"], ["reference-copy", "copy", "May be a copy: leave it out if it is", "keep"]];
     if (JSON.stringify(rows()) !== JSON.stringify(placed)) log("snap:fail the placed rows: " + JSON.stringify(rows()));
     const offered = (name) => [...section.querySelector("[data-key='scan placed " + name + "'] select").options].map((o) => o.textContent);
     if (JSON.stringify(offered("src/")) !== JSON.stringify(["Off the map", "Its own part", "Into App", "Into Cli", "Into Lib"])) log("snap:fail a row offers " + JSON.stringify(offered("src/")));
@@ -1726,7 +1740,7 @@ export const mapScanPlaced = (): Fixture =>
     pick.dispatchEvent(new Event("change"));
     await wait(500);
     const edits = window.__sent.map((call) => call.edit);
-    const replayed = [{ kind: "home", files: ["src/index.ts", "src/main.ts"], part: null }, { kind: "home", files: ["tests/app.test.ts"], part: "lib" }, { kind: "ignore", folder: "reference-copy/", ignored: true }];
+    const replayed = [{ kind: "home", files: ["src/index.ts", "src/main.ts"], part: null }, { kind: "home", files: ["tests/app.test.ts"], part: "lib" }];
     if (JSON.stringify(edits) !== JSON.stringify(replayed)) log("snap:fail the change replayed " + JSON.stringify(edits));
     if (window.__sent[0]?.map !== ${JSON.stringify(mapScanOf().map)}) log("snap:fail the replay did not start from the scan as it came");
     const after = drawer.querySelector(".map-scan-sec[data-key='scan placed'] [data-key='scan placed tests/']");
@@ -1806,7 +1820,7 @@ const foldedScan = (() => {
  * The scan screen with one zone (spec #855, "The scan screen"): the zone is an open frame, its name and part count on its header and its
  * parts' grey plates inside it, at the Map view's open-frame geometry, and the lines from App and Cli end at the frame, none drawn between
  * its own parts. Split's hint says it makes a zone on a top-level plate and adds parts on a zone's. The header's press opens Back to one
- * part beside it, which sends `fold` and puts the focus on the merged plate. Folding a zone keeps this machine’s expected time.
+ * part beside it, which sends `fold` and puts the focus on the merged plate. Folding a zone keeps the per-part rate and shortens the estimate.
  */
 export const mapScanZone = (): Fixture =>
   mapBaseOf(`
@@ -1898,11 +1912,11 @@ export const mapScanZone = (): Fixture =>
     if (screen.querySelector(".map-world").style.transform === initialCamera ||
         Math.abs(Math.min(...bounds.map(b => b.left)) + Math.max(...bounds.map(b => b.right)) - area.left - area.right) > 2)
       log("snap:fail following camera did not refit on fold");
-    if (time() !== "Uses your Claude Code login · about 2 min") log("snap:fail the three-part fallback hint says " + JSON.stringify(time()));
+    if (time() !== "Uses your Claude Code login · about 1 min 12 s") log("snap:fail the three-part fallback hint says " + JSON.stringify(time()));
     const lib = screen.querySelector(".plate[data-id=lib]");
     if (lib?.querySelector(".plate-caption")?.textContent !== "src/lib/index.ts +2 · 30 files") log("snap:fail Lib's plate says " + lib?.textContent);
     if (document.activeElement !== lib?.querySelector(".plate-open")) log("snap:fail focus is not on the merged plate, but on " + document.activeElement?.outerHTML.slice(0, 80));
-    log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: zonedScan({ fallback: true, expected_ms: 120000 }), map_scan_edit: { ...foldedScan, fallback: true, expected_ms: 120000 } });
+    log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: zonedScan({ fallback: true, ms_per_part: 24000 }), map_scan_edit: { ...foldedScan, fallback: true, ms_per_part: 24000 } });
 // Core merged into App out of the zone: Lib's zone keeps Lib and Net. Then Net merged into Cli leaves Lib alone, and the zone goes.
 const zoneOfTwo = JSON.stringify({
   ...zonedSkeleton,
@@ -2202,7 +2216,7 @@ export const mapDraftSteps = (): Fixture =>
     await wait(100);
     const timings = sentOf("stop_log").filter((event) => Number.isInteger(event.ms));
     if (timings.map((event) => event.kind).join() !== "map-first-words,map-live-clickable,map-first-interaction") log("snap:fail build clocks " + JSON.stringify(timings));
-    log("draft steps ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan_edit: { __delay: 300, value: mapScanOf({ map: JSON.stringify({ ...JSON.parse(mapScanOf().map), ignored: ["reference-copy/"] }), ignore_candidates: [{ path: "reference-copy/", ticked: true }, { path: "vendor/", ticked: true }] }) } as never, map_draft_start: draftOf([], { groups: [group(["app"], "writing"), group(["cli"], "writing"), group(["lib"], "writing")] }), realTime: true, realKeys: true, budget: 11000, snapDone: "draft steps ok" });
+    log("draft steps ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ choices: { placed: { "reference-copy/": "off" }, own: [] } }), map_scan_edit: { __delay: 300, value: mapScanOf({ map: JSON.stringify({ ...JSON.parse(mapScanOf().map), ignored: ["reference-copy/"] }), ignore_candidates: [{ path: "reference-copy/", ticked: true }, { path: "vendor/", ticked: true }] }) } as never, map_draft_start: draftOf([], { groups: [group(["app"], "writing"), group(["cli"], "writing"), group(["lib"], "writing")] }), realTime: true, realKeys: true, budget: 11000, snapDone: "draft steps ok" });
 /** #1264: a quiet writer sends no event to rescue a failed first read after a reload. */
 export const mapDraftReload = (): Fixture => ({
   ...mapDrafting(),
