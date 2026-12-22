@@ -626,10 +626,11 @@ function folded(key: string, title: string, hover: string, body: HTMLElement[], 
 function drawNow(session: Session | null, latest: Turn | null, context: boolean | null, state: SessionState | null = null): Now | null {
   const now = session && latest && !context ? nowOf(session.state, latest, latest.id ? summaryOf(latest.id) : null) : null;
   element("intention-line").hidden = context === true;
-  element("step").hidden = context === true || (now?.intention === "why" && state !== "needs_you" && state !== "running");
+  const over = now?.intention === "why" && state !== "needs_you" && state !== "running";
+  element("step").hidden = context === true || over;
   const prompted = now && latest && session?.state === "running" ? [text("p", askedLabel(latest), "label"), text("p", latest.prompt || "No prompt", "prompt")] : [];
   patch(element("now-asked"), prompted);
-  element("intention").hidden = context ? element("tip").hidden && element("unavailable").hidden : now !== null && now.intention === null;
+  element("intention").hidden = context || (over && !session?.transcript.intention) ? element("tip").hidden && element("unavailable").hidden : now !== null && now.intention === null;
   element("intention-label").hidden = now?.intention !== "why";
   element("intention-label").textContent = state === "needs_you" ? "Why it asks" : "Latest from the agent";
   return now;

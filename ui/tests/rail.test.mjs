@@ -378,6 +378,9 @@ test("the mode is held while the state changes, and switches once Daniel selects
   assert.deepEqual(box(), [false, "Why it asks", false]);
   draw({ ...idle, state: "your_turn" });
   assert.deepEqual(box(), [false, "Latest from the agent", true]);
+  assert.equal(header("intention").hidden, true, "no text from the agent and no step: no empty box");
+  draw({ ...idle, state: "your_turn", transcript: { ...idle.transcript, intention: "Stored in a file." } });
+  assert.equal(header("intention").hidden, false, "its text keeps the box");
   draw({ ...idle, state: "running" });
   assert.deepEqual(box(), [false, "Latest from the agent", false]);
   assert.equal(context(), null, "a change away from Needs you keeps Decision mode");
