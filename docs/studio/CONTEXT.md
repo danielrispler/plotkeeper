@@ -212,6 +212,10 @@ The **Organic layout**'s fallback for a map with no zones whose link-aware layou
 The one line in the map head while First map builds: "Reading your code", then "Explore now · 6 of 16 described", then "Explore now · checking in the background", with a thin progress bar, the time left, **Details** and **Stop** (#1366, #1471).
 _Avoid_: Progress bar (one piece of it)
 
+**Described**:
+A part of a Map draft whose own purpose has landed in place of the skeleton's "Not yet described.", whatever its check says. The **Build strip** counts these parts, and their plates take the live map's look (#1471). A part its writer left out, or whose writer failed, is not described.
+_Avoid_: Written (its group's writer has answered, perhaps without this part), checked, ready
+
 **Floating panel**:
 The glass panel **Details** opens on the right of the map during a build, over the canvas, with the groups, their failures and Retry, and the parts' fields (#1366). Opening or closing it leaves the canvas where it is.
 _Avoid_: Sidebar, drawer
