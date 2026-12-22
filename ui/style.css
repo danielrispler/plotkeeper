@@ -2386,9 +2386,6 @@ body.timeline-on .map-legend { display: none; }
   &:where(.quiet, .row):where(:focus-visible:not(.link, :disabled, [aria-disabled="true"])) { background: var(--hover); }
 }
 
-.map-links .link:not(:where(.focus, .exact, .dim, .plan-lit, .ratify-lit, .d-added, .d-removed)) {
-  stroke: color-mix(in srgb, var(--link), var(--link-dim));
-}
 .map-links .link-mark:not(:where(:hover, :focus-visible, .focus, .exact, .link-law-focus, .ratify-lit, .d-added, .d-removed)) {
   opacity: .55;
 }

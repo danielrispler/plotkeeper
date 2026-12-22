@@ -283,13 +283,13 @@
           <details>
             <summary>Does plotkeeper send my code anywhere?</summary>
             <div class="answer">
-              <p>plotkeeper serves its page on <code>127.0.0.1</code> and keeps its event log on your machine. To write turn summaries it sends each turn to the writer you pick in Settings, which runs that model where it runs: by default <code>claude -p</code> on your own subscription, or Codex, Gemini through Antigravity CLI, Copilot CLI, Cursor CLI, an Anthropic API key, or an OpenAI-compatible API such as local Ollama, which keeps it on your machine. PR briefs, First map and background runs use Claude Code. PR briefs start on their own when a pull request is ready, and send part of its diff. It never opens your agents’ credential files. The <a href="/privacy.html">privacy policy</a> has the full list.</p>
+              <p>plotkeeper serves its page on <code>127.0.0.1</code> and keeps its event log on your machine. To write turn summaries it sends each turn to the writer you pick in Settings, which runs that model where it runs: by default <code>claude -p</code> on your own subscription, or Codex, Copilot CLI, Cursor CLI, an Anthropic API key, or an OpenAI-compatible API such as local Ollama, which keeps it on your machine. PR briefs, First map and background runs use Claude Code. PR briefs start on their own when a pull request is ready, and send part of its diff. It never opens your agents’ credential files. The <a href="/privacy.html">privacy policy</a> has the full list.</p>
             </div>
           </details>
           <details>
             <summary>How do I keep an architecture diagram of my codebase up to date?</summary>
             <div class="answer">
-              <p>plotkeeper keeps the map in <code>system-map.json</code> in your repository. In a repository with no map, <strong>First map</strong> scans the folders for free, then drafts the parts and their links with Claude Code for you to accept. Add <code>plotkeeper map check</code> to CI and it fails whenever the code and the map disagree. Links are proven from imports in Rust, TypeScript, JavaScript, Go, Python, Java, PHP, Dart, C, C++ and .NET.</p>
+              <p>plotkeeper keeps the map in <code>system-map.json</code> in your repository. In a repository with no map, plotkeeper scans the folders for free and shows the parts and links it finds. Press <strong>Build my map</strong> and Claude Code names and describes them. That map stays on your machine, out of Git, until you choose <strong>Track with Git</strong> and commit it. Then add <code>plotkeeper map check</code> to CI and it fails whenever the code and the map disagree. Links are proven from imports in Rust, TypeScript, JavaScript, Go, Python, Java, PHP, Dart, C, C++ and .NET.</p>
             </div>
           </details>
         </div>

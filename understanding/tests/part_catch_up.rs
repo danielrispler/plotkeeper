@@ -531,6 +531,27 @@ fn verdict(id: &str) -> String {
     json!({ "items": [ { "id": id, "supported": false, "phrase": "keeps the order", "why": "the facts say nothing" } ] }).to_string()
 }
 
+/// Code cannot tell an empty `also` from one whose lines were all dropped, or from a change the writer missed, so the last page never
+/// says that nothing else changed.
+#[test]
+fn a_last_page_with_nothing_to_list_never_says_nothing_else_changed() {
+    let mut dropped = reply();
+    dropped["also"].as_array_mut().unwrap().truncate(1);
+    dropped["also"][0]["quote"] = json!("words that are in none of the facts");
+    let mut none = reply();
+    none["also"] = json!([]);
+    for (row, reply) in [("every line dropped", dropped), ("no line written", none)] {
+        let writer = Canned::new(vec![reply.to_string(), verdict("also 2")]);
+        let stored = write(&writer, &source()).0.unwrap();
+        let last = stored.brief.steps().last().unwrap();
+        assert!(last.list.is_empty(), "{row}");
+        assert_eq!(
+            last.b, "This story may leave changes out. \u{201c}What landed\u{201d} lists them all.",
+            "{row}"
+        );
+    }
+}
+
 #[test]
 fn a_story_that_holds_takes_two_calls_between_the_pages_code_writes() {
     let writer = Canned::new(vec![reply().to_string(), verdict("also 2")]);
