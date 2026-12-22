@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, parse } from "node:path";
 import {
   JOB_QUEUE,
   SKIPPED,
@@ -320,6 +320,9 @@ test("a read-only run writes the deny hook and hands agy deny rules that hold wi
   mkdirSync(inside, { recursive: true });
   assert.throws(() => readOnly(inside, join(inside, "hook.log"), join(dir, "home")), /inside the home folder/);
   assert.ok(!existsSync(join(inside, ".agents")), "a refused run still got a hook");
+  // A home folder at a root already ends in its separator.
+  for (const [at, home] of [[inside, parse(inside).root], ["C:\\tmp\\run", "C:\\"]])
+    assert.throws(() => readOnly(at, join(at, "hook.log"), home), /inside the home folder/, home);
 });
 
 test("the script runs when started through a symlinked path, and a wrong option fails with the usage", () => {
