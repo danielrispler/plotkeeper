@@ -297,12 +297,13 @@ type QuizTap = Tap & { at: number };
  * An answered question, plan or permission in the session's decision history (danielrispler/Falinks#479): the call's input,
  * Daniel's answers by question text or "allow"/"deny", when, and where he answered. A plan answered on the card (#892) keeps
  * its `mode` when approved (auto mode, or reviewing each edit) or its `message` when sent back; both are null otherwise.
+ * A Codex answer's questions come without their `options`.
  */
 export type Decision = {
   call: string;
   agent: string | null;
   tool: string;
-  input: Record<string, unknown> & { questions?: Asked[]; plan?: string; command?: string; file_path?: string; url?: string };
+  input: Record<string, unknown> & { questions?: (Omit<Asked, "options"> & Partial<Pick<Asked, "options">>)[]; plan?: string; command?: string; file_path?: string; url?: string };
   answer: Record<string, string> | "allow" | "deny";
   at: number;
   source: "card" | "terminal";

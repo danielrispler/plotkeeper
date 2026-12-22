@@ -241,8 +241,8 @@ fn claude_turn(which: &str, source: Source) -> (Vec<String>, String, tempfile::N
 }
 
 /// Spec #1428, "Summaries (F1)": the writer is given the questions Daniel answered in the turn, wherever he answered (the
-/// card, Claude Code's terminal or Codex's, `fixtures/codex/question.jsonl`), and no plan, permission or earlier turn's
-/// question.
+/// card, Claude Code's terminal or Codex's, with either of its tools: `fixtures/codex/question.jsonl` and
+/// `question-blocking.jsonl`), and no plan, permission or earlier turn's question.
 #[test]
 fn a_request_holds_the_questions_answered_in_its_turn_wherever_they_were_answered() {
     let which = "Which version should the comment name?";
@@ -259,19 +259,32 @@ fn a_request_holds_the_questions_answered_in_its_turn_wherever_they_were_answere
         (log, stop, Some(file), decided)
     };
     // Codex's question and its answer, then its turn's `Stop`, made to ask so that the turn wants a summary.
-    let codex = {
-        let lines: Vec<String> = include_str!("fixtures/codex/question.jsonl")
-            .lines()
-            .map(String::from)
-            .collect();
-        let stop = lines[7].replace("You chose the dark theme.", "Dark it is. Shall I set it?");
+    let codex = |log: &str, at: usize, reply: &str| {
+        let lines: Vec<String> = log.lines().map(String::from).collect();
+        let stop = lines[at].replace(reply, "Set. Shall I use it?");
         let decided = vec![decision("AskUserQuestion", Source::Terminal)];
-        (lines[..7].to_vec(), stop, None, decided)
+        (lines[..at].to_vec(), stop, None, decided)
     };
+    let sleeps = codex(
+        include_str!("fixtures/codex/question.jsonl"),
+        7,
+        "You chose the dark theme.",
+    );
+    let blocks = codex(
+        include_str!("fixtures/codex/question-blocking.jsonl"),
+        6,
+        "You chose YYYY-MM-DD for todo due dates.",
+    );
+    let date = "Which date format should todo due dates use?";
     for (case, (log, stop, _transcript, decided), answered) in [
         ("page", claude(Source::Card), (which, "5.0")),
         ("terminal", claude(Source::Terminal), (which, "5.0")),
-        ("Codex", codex, (theme, "dark")),
+        ("Codex, asleep", sleeps, (theme, "dark")),
+        (
+            "Codex, waiting on its call",
+            blocks,
+            (date, "YYYY-MM-DD (Recommended)"),
+        ),
     ] {
         let mut studio = Studio::replayed(&log);
         let session = &studio.sessions()[0];

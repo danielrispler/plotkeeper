@@ -127,8 +127,8 @@ function entry(decision: Decision): HTMLElement {
   if (kind === "question") {
     const answers = typeof decision.answer === "string" ? {} : decision.answer;
     for (const asked of input.questions ?? []) {
-      const options = asked.options.map((o) => o.label).join(" / ");
-      item.append(text("p", asked.question, "asked"), text("p", options, "options"));
+      item.append(text("p", asked.question, "asked"));
+      if (asked.options) item.append(text("p", asked.options.map((o) => o.label).join(" / "), "options"));
       item.append(text("p", `Answer: ${answers[asked.question] ?? "none"}`, "answer"));
     }
     return item;

@@ -115,7 +115,8 @@ pub(crate) enum Happened {
     /// A question whose call returns at once, so its end clears nothing: Codex's (#1435). It waits on Daniel until
     /// his answer, his next prompt, an interrupt or the session's end.
     QuestionAsked(crate::WaitingOn),
-    /// Daniel answered such a question, call `call`: each question's text with his answer.
+    /// Daniel answered such a question, or one whose call waited for him (#1463), call `call`: each question's text with
+    /// his answer.
     QuestionReplied {
         call: String,
         replies: Vec<crate::Answered>,
@@ -410,7 +411,8 @@ impl Event {
     }
 
     /// A start, an end or a notice: one that never starts a turn or touches a worktree, since in
-    /// the day log they carry ids no turn ran under.
+    /// the day log they carry ids no turn ran under. A call's own start that waits on Daniel is a
+    /// call first: it runs under its turn's id (#1463).
     pub(crate) fn outside_turns(&self) -> bool {
         self.has(|h| {
             matches!(
@@ -418,11 +420,10 @@ impl Event {
                 Happened::SessionStart
                     | Happened::SessionEnd
                     | Happened::PermissionNotice
-                    | Happened::CallNotice { .. }
                     | Happened::IdlePrompt
                     | Happened::Interrupted
                     | Happened::OtherNotice
-            )
+            ) || matches!(h, Happened::CallNotice { .. }) && !self.tool_starts()
         })
     }
 

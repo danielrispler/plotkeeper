@@ -575,10 +575,11 @@ const holdToRunning = () => {
     select: { __by: "id", values: { s1: { session: running, agent: null } } },
     snapScript: `${holdRead}
   if (context()) throw new Error("Context mode shows at the start");
-  if (!shows("intention-label")) throw new Error("no Why it asks at the start");
+  const label = () => shows("intention-label") && document.getElementById("intention-label").textContent;
+  if (label() !== "Why it asks") throw new Error("no Why it asks at the start");
   await update(${JSON.stringify(running)});
   if (context()) log("snap:fail a change away from Needs you while Decision mode shows left it");
-  if (!shows("intention-label")) log("snap:fail Decision mode's Why it asks went");
+  if (label() !== "Latest from the agent") log("snap:fail the answered request's label reads " + label());
   // Selecting the session again: its row's press closes its story, and a second opens it, decided afresh.
   const row = () => document.querySelector('#groups .session-row[data-key="s1 "]');
   const press = async () => { row().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, buttons: 1 })); await wait(300); };

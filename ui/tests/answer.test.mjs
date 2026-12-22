@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { askFor, cardShown, openDecisions, permissionInTerminal, sendAnswer, startWatching, timedOutPlans } from "../../dist/answer.js";
+import { forgetMode, railMode } from "../../dist/banner.js";
 import { decisionElement, questionElement } from "../../dist/questions.js";
 import { studio } from "../../dist/state.js";
 import { askKind } from "../../dist/types.js";
@@ -124,6 +125,23 @@ test("another agent's ask and answer do not change where a permission is answere
   await sendAnswer(own, { decision: "allow" });
   await sendAnswer(other, { decision: "deny" });
   assert.equal(permissionInTerminal(session), false, "the page already answered this permission");
+});
+
+// B7 of the launch QA: an answer given while Context mode was held turned the rail to Decision mode, where the answered request stayed as
+// "Why it asks" until the session was selected again.
+test("an answer leaves Context mode as it is, and Decision mode once the session moves on", async () => {
+  const at = (state) => railMode(/** @type {any} */ ({ id: "s", state, turns: [] })).mode;
+  for (const [opened, waiting] of /** @type {const} */ ([["running", "context"], ["needs_you", "decision"]])) {
+    const page = await served(claude());
+    const asked = ask("Bash", null, { command: "ls" }, opened);
+    page.asks([asked]);
+    forgetMode();
+    at(opened);
+    assert.equal(at("needs_you"), waiting, opened);
+    await sendAnswer(asked, { decision: "allow" });
+    assert.equal(at("needs_you"), waiting, `${opened}: before the server moves the session on`);
+    assert.equal(at("running"), "context", `${opened}: once it did`);
+  }
 });
 
 test("no card has an Answer in the terminal button", async () => {
