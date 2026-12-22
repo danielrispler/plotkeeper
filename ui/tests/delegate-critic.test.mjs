@@ -3,7 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { pickCritic, script } from "./delegate-fixtures.mjs";
 
@@ -18,8 +19,11 @@ test("with both Gemini windows at their floors, pick critic runs the Gemini crit
   assert.ok(critic, "agy -p was not called for the critic");
   const argv = critic.argv;
   const after = (flag) => argv[argv.indexOf(flag) + 1];
-  // Not plan mode, which ends the run at the first denied command (#618): the deny hook keeps it read-only.
+  // Not plan mode, which ends the run at the first denied command (#618): agy's deny rules and the deny hook keep it
+  // read-only. The rules hold when the hook fails, which agy lets through since 1.5.25 (#1426).
   assert.equal(argv.includes("--mode"), false);
+  const deny = ["write_file(*)", "command(*)", "mcp(*)", "read_url(*)", "execute_url(*)", `read_file(${homedir()})`];
+  assert.deepEqual(JSON.parse(argv.includes("--settings") ? after("--settings") : "null"), { permissions: { deny } }, "the critic ran without agy's deny rules");
   assert.equal(after("--model"), "gemini-test-model");
   assert.equal(after("--print-timeout"), "15m");
   assert.equal(after("--output-format"), "json");
@@ -84,23 +88,28 @@ const claudeCritic = (stdout) => {
 // The prompt a Claude critic gets: the critic's brief, then the draft.
 const BRIEFED = /^You are the critic of a draft spec[\s\S]*Check every claim[\s\S]*\n\nThe draft:\n\n# A draft\n\nThe store reads `src\/store\.rs:7`\.\n$/;
 
-test("with the 5-hour window below its floor, pick critic names Opus at high and prints its prompt, without running Gemini", () => {
-  const ran = pickCritic({ FAKE_AGY_5H: "0.49", FAKE_AGY_WEEKLY: "0.9", FAKE_AGY_RUN: "ok" });
-  assert.equal(ran.status, 0, ran.stderr);
-  const { head, prompt } = claudeCritic(ran.stdout);
-  assert.equal(head, "critic: claude opus effort high\nwhy: agy gemini-test-model has 49% of its 5h window and 90% of its weekly window left, under its floors of 50% and 10%");
-  assert.match(prompt, BRIEFED);
-  assert.equal(ranCritic(ran.calls), false);
-});
-
-test("with the weekly window below its floor, pick critic names Opus at high without running Gemini", () => {
-  const ran = pickCritic({ FAKE_AGY_5H: "0.9", FAKE_AGY_WEEKLY: "0.09", FAKE_AGY_RUN: "ok" });
-  assert.equal(ran.status, 0, ran.stderr);
-  const { head, prompt } = claudeCritic(ran.stdout);
-  assert.equal(head, "critic: claude opus effort high\nwhy: agy gemini-test-model has 90% of its 5h window and 9% of its weekly window left, under its floors of 50% and 10%");
-  assert.match(prompt, BRIEFED);
-  assert.equal(ranCritic(ran.calls), false);
-});
+// Gemini is not run when a window is under its floor, or when its temp folder is inside the home folder, where agy's
+// home rule would refuse the critic's own reads (#1426); Opus at high is named, with why.
+for (const { name, fake, why } of [
+  { name: "the 5-hour window below its floor", fake: { FAKE_AGY_5H: "0.49", FAKE_AGY_WEEKLY: "0.9" }, why: /has 49% of its 5h window and 90% of its weekly window left, under its floors of 50% and 10%$/ },
+  { name: "the weekly window below its floor", fake: { FAKE_AGY_5H: "0.9", FAKE_AGY_WEEKLY: "0.09" }, why: /has 90% of its 5h window and 9% of its weekly window left, under its floors of 50% and 10%$/ },
+  // The critic's temp folder is made in the system's, which this home then holds.
+  {
+    name: "the temp folder inside the home folder",
+    fake: { FAKE_AGY_5H: "0.9", FAKE_AGY_WEEKLY: "0.9", HOME: realpathSync(tmpdir()), USERPROFILE: realpathSync(tmpdir()) },
+    why: /failed: the temp folder \S+ is inside the home folder/,
+  },
+]) {
+  test(`with ${name}, pick critic names Opus at high and prints its prompt, without running Gemini`, () => {
+    const ran = pickCritic({ ...fake, FAKE_AGY_RUN: "ok" });
+    assert.equal(ran.status, 0, ran.stderr);
+    const { head, prompt } = claudeCritic(ran.stdout);
+    assert.match(head, /^critic: claude opus effort high\nwhy: agy gemini-test-model /);
+    assert.match(head, why);
+    assert.match(prompt, BRIEFED);
+    assert.equal(ranCritic(ran.calls), false);
+  });
+}
 
 test("with no quota reading, pick critic names Opus at high without running Gemini", () => {
   const ran = pickCritic({ FAKE_AGY_USAGE: "none", FAKE_AGY_RUN: "ok" });

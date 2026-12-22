@@ -10,10 +10,11 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   JOB_QUEUE,
@@ -24,6 +25,7 @@ import {
   options,
   outcome,
   quota,
+  readOnly,
 } from "../../scripts/review/outside-review.mjs";
 
 // A diff that adds `text` as line `line` of `path`, after the context line `before`.
@@ -291,6 +293,35 @@ test("the hook denies the agent tools too: a reviewer can start no subagent", ()
     assert.equal(decision(tool), "deny", tool);
 });
 
+// agy's own deny rules (#1426), written out here rather than read from the script: since agy 1.5.25 a hook that cannot
+// start or times out lets the call through, so the rules hold the run read-only without it. `--settings`' deny list
+// replaces the user's own, so it names every action type but reads, and reads in the home folder.
+const denyRules = (home) => ({
+  permissions: { deny: ["write_file(*)", "command(*)", "mcp(*)", "read_url(*)", "execute_url(*)", `read_file(${home})`] },
+});
+
+test("a read-only run writes the deny hook and hands agy deny rules that hold without it, and refuses a folder inside the home folder", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "read-only-")));
+  const folder = join(dir, "run");
+  mkdirSync(folder);
+  const settings = readOnly(folder, join(folder, "hook.log"), "/home/me");
+  assert.equal(typeof settings, "string", "readOnly hands agy no settings");
+  assert.deepEqual(JSON.parse(settings), denyRules("/home/me"));
+  assert.ok(existsSync(join(folder, ".agents/hooks.json")), "the hook stays, as the second layer");
+  const { args } = agyCall(options([]), { schema: "/w/review/schema.json", prompt: "p", env: {}, settings });
+  assert.equal(flag(args, "--settings"), settings);
+  assert.equal(flag(args, "-p"), "p");
+  // agy matches a Windows path with its drive letter gone and forward slashes.
+  const windows = join(dir, "windows");
+  mkdirSync(windows);
+  assert.deepEqual(JSON.parse(readOnly(windows, join(windows, "hook.log"), "C:\\Users\\me")), denyRules("/Users/me"));
+  // The home rule would refuse the reviewer's own reads there (Windows' default temp folder, or a TMPDIR under home).
+  const inside = join(dir, "home/tmp");
+  mkdirSync(inside, { recursive: true });
+  assert.throws(() => readOnly(inside, join(inside, "hook.log"), join(dir, "home")), /inside the home folder/);
+  assert.ok(!existsSync(join(inside, ".agents")), "a refused run still got a hook");
+});
+
 test("the script runs when started through a symlinked path, and a wrong option fails with the usage", () => {
   const link = join(mkdtempSync(join(tmpdir(), "outside-review-link-")), "review");
   symlinkSync(join(import.meta.dirname, "../../scripts/review"), link);
@@ -320,7 +351,8 @@ const hooks = JSON.parse(readFileSync(".agents/hooks.json", "utf8"));
 const command = hooks.readonly.PreToolUse[0].hooks[0].command;
 const call = (name, args) => execSync(command, { input: JSON.stringify({ cwd: process.cwd(), toolCall: { name, args } }) });
 const arg = (name) => process.argv[process.argv.indexOf(name) + 1];
-const run = { cwd: process.cwd(), model: arg("--model"), hook: command, prompt: arg("-p"), worktree: existsSync("repo/.git") };
+const settings = process.argv.includes("--settings") ? arg("--settings") : null;
+const run = { cwd: process.cwd(), model: arg("--model"), hook: command, prompt: arg("-p"), settings, worktree: existsSync("repo/.git") };
 appendFileSync(join(dir, "agy-runs.jsonl"), JSON.stringify(run) + "\\n");
 call("read_file", { Path: join(process.cwd(), "review/diff.patch") });
 if (process.env.FAKE_AGY === "exit3") process.exit(3);
@@ -380,6 +412,8 @@ test("a risky diff is reviewed in a throwaway worktree that is gone afterwards, 
   const agy = JSON.parse(readFileSync(join(s.dir, "agy-env.json"), "utf8"));
   assert.ok(agy.keys.includes("PLOTKEEPER_INTERNAL"));
   assert.ok(agy.cwd.includes("outside-review-") && !agy.cwd.startsWith(s.repo));
+  const [run] = readFileSync(join(s.dir, "agy-runs.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  assert.deepEqual(JSON.parse(run.settings), denyRules(homedir()), "the review ran without agy's deny rules");
   assert.deepEqual(s.left(), nothingLeft);
   assert.ok(!existsSync(join(s.repo, "local-evidence")), "a run was recorded where git does not ignore local-evidence/");
 });
@@ -393,22 +427,32 @@ test("a review cut by agy's exit code 3 is `review unavailable`, exits 0 and lea
 });
 
 // The floors are `FLOORS` in the script, shared with delegate.mjs's critic. --force bypasses the risk match only:
-// a review under its floor would spend the quota the floor keeps.
+// a review under its floor would spend the quota the floor keeps. With the temp folder inside the home folder, agy's
+// home rule would refuse the review's own reads (#1426). A row's env and line may depend on its scratch repository.
 for (const { name, env, argv, line } of [
   { name: "the 5-hour window under its floor", env: { FAKE_AGY_5H: "0.49" }, argv: [], line: "review unavailable: the Gemini quota is under its floor (5h 49% left, floor 50%)" },
   { name: "the weekly window under its floor", env: { FAKE_AGY_WEEKLY: "0.08" }, argv: [], line: "review unavailable: the Gemini quota is under its floor (weekly 8% left, floor 10%)" },
   { name: "--force with a window under its floor", env: { FAKE_AGY_WEEKLY: "0.08" }, argv: ["--force"], line: "review unavailable: the Gemini quota is under its floor (weekly 8% left, floor 10%)" },
   { name: "no quota reading", env: { FAKE_AGY_USAGE: "none" }, argv: [], line: "review unavailable: the Gemini quota could not be read" },
+  {
+    name: "the temp folder inside the home folder",
+    env: (s) => ({ HOME: s.dir, USERPROFILE: s.dir }),
+    argv: [],
+    line: (s) =>
+      `review unavailable: the temp folder ${realpathSync(join(s.dir, "tmp"))} is inside the home folder, where agy's read rule would refuse the reviewer's own reads; set TMPDIR to a folder outside it`,
+  },
 ]) {
   test(`with ${name}, the review is \`review unavailable\`, runs no review, exits 0 and is recorded`, () => {
     const s = scratch({ ignored: true });
-    const ran = spawnSync(process.execPath, s.args(argv), { cwd: s.repo, env: { ...s.env, ...env, FAKE_AGY: "ok" }, encoding: "utf8" });
-    assert.equal(ran.stdout.split("\n")[0], line);
+    const of = (value) => (typeof value === "function" ? value(s) : value);
+    const said = of(line);
+    const ran = spawnSync(process.execPath, s.args(argv), { cwd: s.repo, env: { ...s.env, ...of(env), FAKE_AGY: "ok" }, encoding: "utf8" });
+    assert.equal(ran.stdout.split("\n")[0], said);
     assert.equal(ran.status, 0);
     assert.ok(!existsSync(join(s.dir, "agy-runs.jsonl")), "agy ran a review");
     assert.deepEqual(s.left(), nothingLeft);
     const runs = readFileSync(join(s.repo, "local-evidence/outside-review/runs.jsonl"), "utf8").trim().split("\n");
-    assert.equal(JSON.parse(runs.at(-1)).verdict, line);
+    assert.equal(JSON.parse(runs.at(-1)).verdict, said);
   });
 }
 

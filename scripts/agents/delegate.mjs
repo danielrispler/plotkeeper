@@ -5,8 +5,9 @@
 // prompt that critic gets: the brief Gemini gets, then the draft. This script is where the critic's brief is written.
 // `pick critic --breakdown <draft>` does the same for a draft ticket breakdown, its spec first (#722), with a brief that
 // holds its routes to the routing rules.
-// Gemini runs as the outside review runs it (#618): in a throwaway folder with a worktree of HEAD, where the deny hook
-// allows only reads, answering in a schema. Plan mode ended the run at its first denied shell command.
+// Gemini runs as the outside review runs it (#618): in a throwaway folder with a worktree of HEAD, read-only through
+// `readOnly`'s deny rules and deny hook (#1426), answering in a schema. Plan mode ended the run at its first denied shell
+// command.
 //
 // `run --ticket <n> --integration <branch> --effort <medium|high> --routing <file>` runs an explicitly configured
 // OpenCode worker. The standard ticket workflow uses the ticket-routing skill.
@@ -144,8 +145,8 @@ const runAgy = (model, draft, kind) => {
     const tree = git("-C", repo, "ls-tree", "-r", "--name-only", "HEAD").split("\n").filter(Boolean);
     writeFileSync(join(folder, "review/tree.txt"), tree.map((path) => join(repo, path)).join("\n") + "\n");
     writeFileSync(join(folder, "review/schema.json"), JSON.stringify(SCHEMA));
-    readOnly(folder, log);
-    const call = agyCall({ model }, { schema: join(folder, "review/schema.json"), prompt: geminiBrief(folder, kind), env: process.env });
+    const settings = readOnly(folder, log);
+    const call = agyCall({ model }, { schema: join(folder, "review/schema.json"), prompt: geminiBrief(folder, kind), env: process.env, settings });
     const ran = spawnSync("agy", call.args, { cwd: folder, env: call.env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: (MINUTES + 1) * 60_000, maxBuffer: 64 * 1024 * 1024 });
     return criticOutcome({ ...ran, reads: allowedReads(hookDecisions(log)) });
   } catch (error) {
