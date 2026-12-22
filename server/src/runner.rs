@@ -762,6 +762,27 @@ pub struct Costs {
     now_ms: u64,
 }
 
+pub(crate) struct FirstMapHistory {
+    records: Vec<run_cost::Record>,
+    pub ms_per_part: Option<u64>,
+    plan: PlanKind,
+    model: Option<String>,
+}
+
+impl FirstMapHistory {
+    /// What a First map build or Retry of `parts` parts is estimated to cost; `reviewer` when only its reviewer runs again.
+    pub(crate) fn estimate(&self, parts: u32, reviewer: bool) -> Figure {
+        run_cost::retry(
+            &self.records,
+            parts,
+            reviewer,
+            self.plan,
+            self.model.as_deref(),
+        )
+        .into()
+    }
+}
+
 impl Costs {
     fn records(&self) -> Vec<run_cost::Record> {
         let record = |line: &Line| run_cost::Record {
@@ -777,43 +798,84 @@ impl Costs {
         self.lines.iter().map(record).collect()
     }
 
-    /// Wall time spans the whole batch. Summing the durations would count parallel writers twice.
-    pub(crate) fn first_map_ms(&self, unfinished: impl Fn(&str, &str) -> bool) -> Option<u64> {
+    /// Use the same Ready builds for the scan, countdown and Retry. Wall time
+    /// spans the batch because writers run in parallel.
+    pub(crate) fn first_map(&self, unfinished: impl Fn(&str, &str) -> bool) -> FirstMapHistory {
+        #[derive(Default)]
+        struct Build {
+            start: Option<u64>,
+            end: u64,
+            parts: u64,
+            cancelled: bool,
+            failures: Vec<u64>,
+        }
         let mut builds = BTreeMap::new();
-        for line in self.lines.iter().rev() {
+        for line in &self.lines {
             let Some(id) = line.subject.as_deref() else {
                 continue;
             };
             if line.kind != Kind::FirstMap || line.update {
                 continue;
             }
+            let build: &mut Build = builds.entry((line.project.as_str(), id)).or_default();
             let end = line.at.saturating_mul(1000);
             let start = end.saturating_sub(line.duration_ms);
-            let span = builds.entry((&line.project, id)).or_insert((
-                start,
-                end,
-                line.outcome == "cancelled",
-            ));
-            span.0 = span.0.min(start);
-            span.1 = span.1.max(end);
+            build.start = Some(build.start.map_or(start, |old| old.min(start)));
+            build.end = build.end.max(end);
+            build.cancelled |= line.outcome == "cancelled";
+            let wrote = matches!(line.outcome.as_str(), Some("done" | "denied"));
+            if let Some(parts) = line.units {
+                build.parts += u64::from(parts);
+                if !wrote {
+                    build.failures.push(end);
+                }
+            } else if wrote {
+                // End times are truncated to seconds. A retry cannot already
+                // have been running when the writer failed. Without group ids
+                // even a later reviewer can look like a successful retry.
+                let latest_start = end.saturating_add(999).saturating_sub(line.duration_ms);
+                if let Some(at) = build
+                    .failures
+                    .iter()
+                    .rposition(|&failed| failed <= latest_start)
+                {
+                    build.failures.remove(at);
+                }
+            }
         }
-        let mut latest: Vec<_> = builds
-            .into_iter()
-            .filter(|&(_, (start, end, cancelled))| !cancelled && end > start)
-            .collect();
-        latest.sort_unstable_by_key(|&(_, (_, end, _))| std::cmp::Reverse(end));
+        builds.retain(|&(project, id), b| {
+            !b.cancelled && b.parts > 0 && b.failures.is_empty() && !unfinished(project, id)
+        });
+        let mut records = self.records();
+        for (line, record) in self.lines.iter().zip(&mut records) {
+            if line.kind == Kind::FirstMap && !line.update {
+                // Keep the model for default-model inference even for excluded runs.
+                record.subject = line
+                    .subject
+                    .as_deref()
+                    .filter(|id| builds.contains_key(&(line.project.as_str(), *id)))
+                    .map(|id| format!("{}\0{id}", line.project));
+            }
+        }
+        let mut latest: Vec<_> = builds.into_values().collect();
+        latest.sort_unstable_by_key(|b| std::cmp::Reverse(b.end));
         let mut times: Vec<_> = latest
             .into_iter()
-            .filter(|&((project, id), _)| !unfinished(project, id))
+            .filter_map(|b| {
+                let elapsed = b.end - b.start?;
+                (elapsed > 0).then_some(elapsed.div_ceil(b.parts))
+            })
             .take(5)
-            .map(|(_, (start, end, _))| end - start)
             .collect();
         times.sort_unstable();
-        let mid = times.len() / 2;
-        Some(u64::midpoint(
-            *times.get(mid)?,
-            times[(times.len() - 1) / 2],
-        ))
+        let ms_per_part = (!times.is_empty())
+            .then(|| u64::midpoint(times[times.len() / 2], times[(times.len() - 1) / 2]));
+        FirstMapHistory {
+            records,
+            ms_per_part,
+            plan: self.plan,
+            model: self.model.clone(),
+        }
     }
 
     /// What `units` of `kind` are estimated to cost: parts for First map and Law draft, runs for other kinds.
@@ -839,18 +901,6 @@ impl Costs {
             self.model.as_deref(),
         )
         .map(Figure::from)
-    }
-
-    /// What Retry of a failed First map group of `parts` parts is estimated to cost; `reviewer` when only its reviewer runs again.
-    pub fn retry(&self, parts: u32, reviewer: bool) -> Figure {
-        run_cost::retry(
-            &self.records(),
-            parts,
-            reviewer,
-            self.plan,
-            self.model.as_deref(),
-        )
-        .into()
     }
 
     /// `cost` in the plan's unit; none when it is none.

@@ -1346,7 +1346,7 @@ export const mapFresh = (): Fixture =>
       checkColours("on a fresh install");
       log("base ok");`, { sessions: [], projects: [] });
 
-const draftTimeHint = "Uses your Claude subscription · about 1 min";
+const draftTimeHint = "Uses your Claude subscription · about 30 s";
 
 /**
  * A git repository without a map opens on the free scan (#753, ticket #760): its parts as grey plates, each with its folder and file count, no
@@ -1381,7 +1381,8 @@ export const mapScan = (): Fixture =>
       if (!draft || draft.getAttribute("aria-disabled") === "true") return log("snap:fail Build my map is missing or muted with claude found");
       if (/little use of the Map view/i.test(screen.textContent)) log("snap:fail the scan discourages using the Map view");
       if (/\\blaws?\\b/i.test(screen.querySelector(".map-draft").textContent.split("\\n\\n")[0])) log("snap:fail the prompt asks for laws");
-      const time = screen.querySelector(".map-scan-time")?.textContent ?? "";
+      const usage = screen.querySelector(".map-scan-time");
+      const time = usage?.checkVisibility() ? usage.textContent : "";
       if (time !== ${JSON.stringify(draftTimeHint)}) log("snap:fail the time hint says " + JSON.stringify(time));
       const tip = document.getElementById(draft.getAttribute("aria-describedby"));
       if (!tip?.textContent.includes("about 2–4% of the 5-hour window")) log("snap:fail no subscription share on the button");
@@ -1414,18 +1415,26 @@ export const mapScan = (): Fixture =>
       frame("with the Adjust drawer open");
       checkColours("with the Adjust drawer open");
       log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ placements: [], ignore_candidates: [{ path: "vendor/", ticked: true }], estimate: { text: "about 2–4% of the 5-hour window, under 1% of the week", measured: "2026-12-01", five_hour_high: 4 } }) });
-/** A large share of the five-hour window shows inline. */
+/** A large build warns even without a five-hour window. */
 export const mapScanCost = (api = false): Fixture => {
-  const estimate = api ? { text: "$0.50–$1.20", api: true, measured: null }
-    : { text: "about 19–28% of the 5-hour window, about 3–4% of the week", measured: "2026-12-01", five_hour_high: 28 };
-  const expected = api ? "about $0.50–$1.20 · about 1 min" : `${draftTimeHint} ${estimate.text}`;
+  const estimate = api ? { text: "$0.64–$4.00", api: true, measured: null }
+    : { text: "about 1% of the week", measured: "2026-12-01" };
+  const expected = api ? "about $0.64–$4.00 · Large build · about 1 min 20 s"
+    : "Uses your Claude subscription · about 1 min 20 s Large build: may use a large share of your plan's limit";
+  const map = JSON.parse(mapScanOf().map);
+  const files = { ...mapScanOf().files };
+  for (let i = map.parts.length; i < 16; i++) {
+    const id = `module-${i}`;
+    map.parts.push({ ...map.parts[0], id, name: `Module ${i}`, paths: [`src/${id}/`] });
+    files[id] = 3;
+  }
   return mapBaseOf(`
       const screen = document.querySelector("#map .map-scan");
       const lines = [...(screen?.querySelectorAll(".map-scan-draft .map-scan-time") ?? [])].filter(node => node.checkVisibility()).map((node) => node.textContent);
       if (JSON.stringify(lines) !== JSON.stringify([${JSON.stringify(expected)}])) return log("snap:fail the card's lines: " + JSON.stringify(lines));
       frame("with Draft the map's estimate");
       checkColours("with Draft the map's estimate");
-      log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ placements: [], estimate }) });
+      log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ placements: [], map: JSON.stringify(map), files, estimate }) });
 };
 // The base scan with App merged into Lib: Lib holds both folders, and Cli's line to Lib is the one left.
 const mergedScan = (() => {
@@ -1811,7 +1820,7 @@ const foldedScan = (() => {
  * The scan screen with one zone (spec #855, "The scan screen"): the zone is an open frame, its name and part count on its header and its
  * parts' grey plates inside it, at the Map view's open-frame geometry, and the lines from App and Cli end at the frame, none drawn between
  * its own parts. Split's hint says it makes a zone on a top-level plate and adds parts on a zone's. The header's press opens Back to one
- * part beside it, which sends `fold` and puts the focus on the merged plate. Folding a zone keeps this machine’s expected time.
+ * part beside it, which sends `fold` and puts the focus on the merged plate. Folding a zone keeps the per-part rate and shortens the estimate.
  */
 export const mapScanZone = (): Fixture =>
   mapBaseOf(`
@@ -1903,11 +1912,11 @@ export const mapScanZone = (): Fixture =>
     if (screen.querySelector(".map-world").style.transform === initialCamera ||
         Math.abs(Math.min(...bounds.map(b => b.left)) + Math.max(...bounds.map(b => b.right)) - area.left - area.right) > 2)
       log("snap:fail following camera did not refit on fold");
-    if (time() !== "Uses your Claude Code login · about 2 min") log("snap:fail the three-part fallback hint says " + JSON.stringify(time()));
+    if (time() !== "Uses your Claude Code login · about 1 min 12 s") log("snap:fail the three-part fallback hint says " + JSON.stringify(time()));
     const lib = screen.querySelector(".plate[data-id=lib]");
     if (lib?.querySelector(".plate-caption")?.textContent !== "src/lib/index.ts +2 · 30 files") log("snap:fail Lib's plate says " + lib?.textContent);
     if (document.activeElement !== lib?.querySelector(".plate-open")) log("snap:fail focus is not on the merged plate, but on " + document.activeElement?.outerHTML.slice(0, 80));
-    log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: zonedScan({ fallback: true, expected_ms: 120000 }), map_scan_edit: { ...foldedScan, fallback: true, expected_ms: 120000 } });
+    log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: zonedScan({ fallback: true, ms_per_part: 24000 }), map_scan_edit: { ...foldedScan, fallback: true, ms_per_part: 24000 } });
 // Core merged into App out of the zone: Lib's zone keeps Lib and Net. Then Net merged into Cli leaves Lib alone, and the zone goes.
 const zoneOfTwo = JSON.stringify({
   ...zonedSkeleton,

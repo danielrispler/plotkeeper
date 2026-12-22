@@ -1612,7 +1612,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                 save: Some(studio_server::map_draft::Save::Saved {
                     exclude_failed: true,
                 }),
-                expected_ms: Some(60000),
+                ms_per_part: Some(60000),
                 cost: Some(figure("$0.70", false)),
                 ..map_draft()
             }),
@@ -1771,7 +1771,7 @@ fn law_draft() -> studio_server::law_draft::View {
 
 fn map_scan(run_unavailable: Option<&'static str>) -> studio_server::map_scan::MapScan {
     studio_server::map_scan::MapScan {
-        expected_ms: Some(60000),
+        ms_per_part: Some(60000),
         choices: studio_server::map_scan::Choices {
             placed: BTreeMap::from([("src/".into(), "app".into())]),
             own: vec![studio_server::map_scan::Edit::Split { part: "app".into() }],
@@ -2072,7 +2072,7 @@ fn map_draft() -> studio_server::map_draft::MapDraftView {
             inside: BTreeMap::from([("y".into(), BTreeMap::from([("b".into(), [160.0, 100.0])]))]),
         }),
         save: None,
-        expected_ms: None,
+        ms_per_part: None,
         drift_flags: Vec::new(),
         map: r#"{"version":2,"parts":[],"links":[]}"#.into(),
         groups: vec![

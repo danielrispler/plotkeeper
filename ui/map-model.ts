@@ -364,7 +364,20 @@ export function unrecognisedLine(seen: MapScan["unrecognised"]): string | null {
   return `The scan found no code it recognises: ${listed(named)}`;
 }
 
-/** First map's median wall time, or a minute before this machine has a build. */
+/** A cold build takes at least half a minute. */
+export const buildMs = (parts: number, msPerPart?: number | null) =>
+  msPerPart ? parts * msPerPart : Math.max(30000, parts * 5000);
+
+/** Keep the seconds visible when a scan edit changes the estimate by one part. */
+export function buildTime(parts: number, msPerPart?: number | null): string {
+  const seconds = Math.max(1, Math.round(buildMs(parts, msPerPart) / 1000));
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+  if (!minutes) return `about ${seconds} s`;
+  return `about ${minutes} min${remainder ? ` ${remainder} s` : ""}`;
+}
+
+/** Format a whole duration for past PR stories. */
 export function draftTime(expectedMs?: number | null): string {
   const seconds = (expectedMs || 60000) / 1000;
   return seconds < 60 ? `about ${Math.max(1, Math.round(seconds / 5)) * 5} s` : `about ${Math.round(seconds / 60)} min`;

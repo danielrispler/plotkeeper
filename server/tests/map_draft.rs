@@ -1042,7 +1042,7 @@ fn a_failed_group_is_kept_apart_and_retried_alone() {
     );
     // Each failed group carries what its Retry is estimated to cost, by its parts: with under 3 First map drafts recorded, from
     // the trial's figure for the assumed model: these fake runs name none and no `backgroundRuns.model` is set, so Opus's,
-    // $0.123–0.146 a part (#1060, #1111). A writer's Retry runs its writer and reviewer again, its parts of a draft; a
+    // $0.04–0.25 a part (#1060, #1111). A writer's Retry runs its writer and reviewer again, its parts of a draft; a
     // reviewer's, half that, the 2 parts costing as 1. The waiting zone group has none.
     let estimates: Vec<Option<&str>> = view
         .groups
@@ -1052,8 +1052,8 @@ fn a_failed_group_is_kept_apart_and_retried_alone() {
     assert_eq!(
         estimates,
         [
-            Some("$0.12–$0.15 API price"),
-            Some("$0.12–$0.15 API price"),
+            Some("$0.04–$0.25 API price"),
+            Some("$0.04–$0.25 API price"),
             None
         ]
     );

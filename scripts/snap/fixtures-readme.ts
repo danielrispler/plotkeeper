@@ -176,6 +176,7 @@ const firstRunPage = (): Fixture => {
 };
 const readmeFirstScan = (): Fixture => mapBaseOf(`
   if (![...document.querySelectorAll(".map-scan button")].some((button) => button.textContent === "Build my map" && button.checkVisibility())) log("snap:fail the README scan has no visible Build my map button");
+  if (!document.querySelector(".map-scan-time")?.textContent.includes("about 30 s")) log("snap:fail the README scan must estimate six parts");
   if (document.querySelectorAll(".map-canvas .plate").length !== ${firstRunParts.length} || !document.querySelector(".map-scan .week-line")?.textContent.includes("Your project changed in 3 areas this week")) log("snap:fail the README scan is missing its plates or weekly activity");
   log("base ok");`, firstRunPage());
 
@@ -187,7 +188,7 @@ const firstRunDraft = (): MapDraft => {
     map: source(writtenParts),
     groups: [group(writtenParts, "checking"), group(firstRunParts.filter((id) => !writtenParts.includes(id)), "writing")],
     verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false,
-    path: "/w/plotkeeper/system-map.json", expected_ms: 60000,
+    path: "/w/plotkeeper/system-map.json", ms_per_part: null,
   };
 };
 // A block of its own: the harness's names would clash with the base checks'.

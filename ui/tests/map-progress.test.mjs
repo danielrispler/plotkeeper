@@ -112,7 +112,7 @@ test("First map advances on landed work and counts down from the expected build 
     [75, [group("a", "done"), group("b", "done")], "Ready", 1, ""],
   ];
   for (const [seconds, groups, phase, fill, said] of rows) {
-    const result = bar(groups, {}, seconds * 1000, 70000);
+    const result = bar(groups, {}, seconds * 1000, 35000);
     assert.deepEqual([result.phase, result.fill, result.said], [phase, fill, said], String(seconds));
   }
 });

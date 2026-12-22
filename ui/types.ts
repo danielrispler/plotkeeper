@@ -936,7 +936,7 @@ export type SavedProject = { path: string; gone: boolean; temporary: boolean };
  * scan's placement rule puts each folder of loose files and tests, with why (#1092, "Placement").
  */
 export type MapScan = {
-  expected_ms?: number | null;
+  ms_per_part?: number | null;
   choices: ScanChoices;
   fallback?: boolean;
   map: string;
@@ -1013,7 +1013,7 @@ export type MapDraft = {
   ready: boolean;
   path: string;
   save?: { state: "saving" } | { state: "failed"; why: string } | { state: "saved"; exclude_failed: boolean } | { state: "appeared" } | null;
-  expected_ms?: number | null;
+  ms_per_part?: number | null;
   // What the draft's runs cost together, writers, reviewers, redrafts and retries (#1060); null while none recorded a cost.
   cost?: Figure | null;
   // An Update map run's (#1105): its map is the shown map with the run's text in it, nothing is loose, and Accept is not for it. A past

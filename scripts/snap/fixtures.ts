@@ -451,6 +451,8 @@ export const fixtures = {
   mapScanNoClaude,
   mapScanRunsRefused,
   mapScanCost,
+  mapScanCost1280: mapScanCost,
+  mapScanCost1440: mapScanCost,
   mapScanCostNarrow: () => mapScanCost(true),
   mapScanSwitch,
   // Zones on the scan screen (spec #855): the open frame with Split's hints and Back to one part, and the line when an edit removes a zone,

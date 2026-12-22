@@ -11,10 +11,10 @@
 import { paintScanWeek, readWeek, scanWeekLine } from "./map-week.js";
 import { availability, closeButton, hint, isUnavailable, messageOf, patch, pressable, prose, svg, text } from "./dom.js";
 import { UNREACHABLE } from "./transport.js";
-import { counted, draftTime, frameSize, insideSpots, ignoredFolders, languagesLine, type MapDoc, openAt, own, parseMap, placement, type Point, plateSize, rimPoint, rolledLines, scanPrompt, organicLayout, unrecognisedLine, points, put, zoneOf } from "./map-model.js";
+import { buildTime, counted, frameSize, insideSpots, ignoredFolders, languagesLine, type MapDoc, openAt, own, parseMap, placement, type Point, plateSize, rimPoint, rolledLines, scanPrompt, organicLayout, unrecognisedLine, points, put, zoneOf } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import { buildUsage } from "./run-cost.js";
-import type { Figure, MapDraft, MapScan, MapState, Placement, ScanEdit } from "./types.js";
+import type { MapDraft, MapScan, MapState, Placement, ScanEdit } from "./types.js";
 
 type Doc = Extract<MapDoc, { ok: true }>;
 type Part = Doc["parts"][number];
@@ -342,25 +342,29 @@ function drawCanvas(body: HTMLElement, doc: Doc, scan: MapScan, acts: ScanActs, 
 
 // Draft the map, its time hint, and why it is muted when the run cannot start; it starts the drafting run (#762) with the skeleton
 // (#763), and says why when the server refused it.
-export function draftBlock(expectedMs: number | null | undefined, why: string | null, acts: Pick<ScanActs, "draft" | "refused">, estimate?: Figure | null, restoring = false): HTMLElement {
+export function draftBlock(
+  scan: Pick<MapScan, "ms_per_part" | "estimate" | "ignore_candidates">,
+  parts: { paths: string[] }[],
+  why: string | null,
+  acts: Pick<ScanActs, "draft" | "refused">,
+  restoring = false,
+): HTMLElement {
   const block = text("div", "", "map-scan-draft");
   block.dataset.key = "scan draft";
   const button = pressable(text("button", "Build my map", restoring ? "btn" : "btn primary"), null, () => {
     if (!isUnavailable(button)) acts.draft();
   });
   button.dataset.key = "scan draft button";
-  const { line, share, warning } = buildUsage(estimate, draftTime(expectedMs));
+  const { estimate, ms_per_part: msPerPart } = scan;
+  const copies = scan.ignore_candidates.map((c) => c.path);
+  const ordinary = parts.filter(({ paths }) => paths.some((path) => !copies.some((folder) => path.startsWith(folder))));
+  const { line, share, warning } = buildUsage(estimate, buildTime(parts.length, msPerPart), ordinary.length > 15);
   availability(button, share ?? "Build and save your map with Claude Code", why);
   block.append(button);
   if (why === null) {
     const usage = text("p", line, "run-cost map-scan-time");
     usage.dataset.key = "scan usage";
-    if (estimate?.api || warning) usage.classList.add("map-scan-cost");
-    if (warning) {
-      const shareLine = text("span", "", "map-scan-share");
-      for (const phrase of warning.split(/(?<=,) /)) shareLine.append(" ", text("span", phrase));
-      usage.append(shareLine);
-    }
+    if (warning) usage.append(text("span", " " + warning, "map-scan-share"));
     if (share) {
       usage.tabIndex = 0;
       hint(usage, share);
@@ -591,7 +595,7 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
   links.dataset.key = "scan links";
   if (state.backup === "set-aside") links.append(restore);
   const why = count ? scan.run_unavailable : ["No parts yet", scan.run_unavailable].filter((each) => each !== null).join(". ");
-  const draft = draftBlock(scan.expected_ms, why, acts, scan.estimate, restoring);
+  const draft = draftBlock(scan, doc.parts, why, acts, restoring);
   draft.append(...languagesNote(scan));
   if (scan.run_unavailable === null) {
     links.append(adjust, own);

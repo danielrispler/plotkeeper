@@ -245,10 +245,10 @@ fn failed_write_sync_read_back_or_backup_keeps_the_build_until_retry() {
 }
 
 #[test]
-fn expected_ms_uses_the_last_five_finished_builds_across_projects() {
+fn ms_per_part_uses_the_last_five_finished_builds_across_projects() {
     let b = ready();
     let estimate =
-        || serde_json::to_value(b.drafts.view(&b.main).unwrap()).unwrap()["expected_ms"].clone();
+        || serde_json::to_value(b.drafts.view(&b.main).unwrap()).unwrap()["ms_per_part"].clone();
     assert!(estimate().is_null());
     let log = b.data.join("background-runs.jsonl");
     let mut runs = String::new();
@@ -257,12 +257,15 @@ fn expected_ms_uses_the_last_five_finished_builds_across_projects() {
         let start = 1000 + i * 300;
         for (at, duration_ms) in [(start + 2, 2000), (start + seconds, 1500)] {
             let line = json!({"at":at,"kind":"first-map","id":format!("run-{at}"),"project":format!("project-{i}"),
-                "subject":format!("build-{i}"),"duration_ms":duration_ms,"outcome":"done","update":i==6});
+                "subject":format!("build-{i}"),"duration_ms":duration_ms,"units":(duration_ms == 2000).then_some(5),"model":"opus","cost":0.5,"outcome":"done","update":i==6});
             writeln!(runs, "{line}").unwrap();
         }
         if i == 1 {
             fs::write(&log, &runs).unwrap();
-            assert_eq!(estimate(), 65000);
+            assert_eq!(estimate(), 13000);
+        } else if i == 2 {
+            fs::write(&log, &runs).unwrap();
+            assert_eq!(estimate(), 6000);
         }
     }
     // The newest batch still has an active draft in another project.
@@ -272,12 +275,22 @@ fn expected_ms_uses_the_last_five_finished_builds_across_projects() {
     draft["batch"] = json!("unfinished");
     fs::write(&other.file, draft.to_string()).unwrap();
     let running = json!({"at":3500,"kind":"first-map","id":"writer","project":other.main,
-        "subject":"unfinished","duration_ms":90000,"outcome":"done"});
+        "subject":"unfinished","units":1,"duration_ms":90000,"outcome":"done"});
     writeln!(runs, "{running}").unwrap();
+    for (id, outcomes) in [
+        ("stopped", vec!["cancelled", "done"]),
+        ("failed", vec!["failed"]),
+    ] {
+        for (n, outcome) in outcomes.into_iter().enumerate() {
+            let line = json!({"at":3600+n,"kind":"first-map","id":format!("{id}-{n}"),"project":"other",
+                "subject":id,"units":(n==0).then_some(1),"model":"opus","cost":10,"duration_ms":90000,"outcome":outcome});
+            writeln!(runs, "{line}").unwrap();
+        }
+    }
     fs::write(log, runs).unwrap();
-    assert_eq!(estimate(), 30000);
+    assert_eq!(estimate(), 6000);
     let scan = studio_server::map_scan::map_scan(&b.runner, &b.drafts, b.main.clone()).unwrap();
-    assert_eq!(serde_json::to_value(scan).unwrap()["expected_ms"], 30000);
+    assert_eq!(serde_json::to_value(scan).unwrap()["ms_per_part"], 6000);
 }
 
 #[test]

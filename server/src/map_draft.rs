@@ -366,7 +366,7 @@ pub struct MapDraftView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub layout: Option<DraftLayout>,
     pub save: Option<Save>,
-    pub expected_ms: Option<u64>,
+    pub ms_per_part: Option<u64>,
     /// Open item flags on the project's shown map during Update map.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub drift_flags: Vec<crate::map_drift::DriftFlag>,
@@ -919,6 +919,15 @@ impl MapDrafts {
             .and_then(|_| crate::map::read_shown(Path::new(main)).source)
             .map(|shown| crate::map_drift::open_flags(main, &shown))
             .unwrap_or_default();
+        let history = costs.as_ref().map(|c| {
+            c.first_map(|project, id| {
+                if project == main {
+                    draft.batch.as_deref() == Some(id)
+                } else {
+                    self.unfinished(project, id)
+                }
+            })
+        });
         Some(MapDraftView {
             layout: draft.layout.clone(),
             drift_flags,
@@ -950,7 +959,7 @@ impl MapDrafts {
                                 // The still-true check has no writer: its Retry is the group's whole cost.
                                 costs.update_estimate(parts, reviewer && group.asked.is_empty())
                             } else {
-                                Some(costs.retry(parts, reviewer))
+                                history.as_ref().map(|h| h.estimate(parts, reviewer))
                             }
                         }),
                     check: !group.asked.is_empty(),
@@ -966,15 +975,7 @@ impl MapDrafts {
                 .collect(),
             ready: done,
             save: draft.save.clone(),
-            expected_ms: costs.as_ref().and_then(|c| {
-                c.first_map_ms(|project, id| {
-                    if project == main {
-                        draft.batch.as_deref() == Some(id)
-                    } else {
-                        self.unfinished(project, id)
-                    }
-                })
-            }),
+            ms_per_part: history.as_ref().and_then(|h| h.ms_per_part),
             loose,
             path: Path::new(main)
                 .join(system_map::MAP_FILE)
