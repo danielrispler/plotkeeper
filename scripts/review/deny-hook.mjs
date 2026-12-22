@@ -1,4 +1,6 @@
-// PreToolUse hook for a read-only agy run: default deny.
+// PreToolUse hook for a read-only agy run: default deny. It is the second layer (`readOnly` in outside-review.mjs):
+// since agy 1.5.25 a hook that cannot start or times out lets the call through, so the run's deny rules refuse writes,
+// commands, MCP, URLs and home-folder reads without it. This hook alone holds other reads and `search_web`.
 // Allows only read_file on a path whose real path is inside the root given as argv[2], and
 // `finish`, the tool through which `agy --json-schema` hands over its answer: it touches no file.
 // Logs each decision (never file contents) to argv[3].

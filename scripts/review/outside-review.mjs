@@ -10,13 +10,16 @@
 // without it. Every run, whatever its verdict, also leaves one line in the main checkout's
 // `local-evidence/outside-review/runs.jsonl`, where git ignores that folder (#302).
 //
-// The reviewer cannot write, run a command or read outside its throwaway folder: `deny-hook.mjs`
-// denies every tool but a read inside that folder (#283). So the script hands it the diff and the
-// file list as files, and checks afterwards that the reviewed tree is still clean.
+// The reviewer cannot write, run a command or read outside its throwaway folder (`readOnly`): agy's
+// own deny rules refuse writes, commands, MCP, URLs and reads in the home folder, and `deny-hook.mjs`
+// denies every tool but a read inside that folder (#283, #1426). Since agy 1.5.25 a hook that cannot
+// start or times out lets the call through, so the rules alone hold everything but reads outside the
+// home folder and `search_web`. So the script hands it the diff and the file list as files, and checks
+// afterwards that the reviewed tree is still clean.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join, sep } from "node:path";
 
 export const DEFAULT_MODEL = "gemini-4-neon-medium";
 /** The turn-writing job queue: each session's jobs, and what runs behind one that panics. */
@@ -195,18 +198,18 @@ Look for defects that reading the diff alone would miss:
 Report only defects you can tie to a line the change adds or edits. Give each one the file's path relative to the repository, the line in the file after the change, one sentence saying what is wrong, and a concrete failure scenario: the input or state, and the wrong result. No style remarks and no praise. An empty list is a valid answer.
 `;
 
-/** How `agy` is run for the review: hidden from Studio, never recorded (`PLOTKEEPER_INTERNAL`), cut at 15 minutes, answering in SCHEMA. */
+/** How `agy` is run for the review: hidden from Studio, never recorded (`PLOTKEEPER_INTERNAL`), cut at 15 minutes, answering in SCHEMA, under `readOnly`'s `settings`. */
 /**
  * @param {any} opts
- * @param {{ schema?: unknown; prompt?: string; env: NodeJS.ProcessEnv }} call
+ * @param {{ schema?: unknown; prompt?: string; env: NodeJS.ProcessEnv; settings?: string }} call
  */
-export const agyCall = (opts, { schema, prompt, env }) => {
-  const args = ["--model", opts.model, "--print-timeout", `${TIMEOUT_MINUTES}m`];
+export const agyCall = (opts, { schema, prompt, env, settings }) => {
+  const args = ["--model", opts.model, "--print-timeout", `${TIMEOUT_MINUTES}m`, ...(settings ? ["--settings", settings] : [])];
   return { args: [...args, "--output-format", "json", "--json-schema", schema, "-p", prompt], env: { ...env, PLOTKEEPER_INTERNAL: "1" } };
 };
 
 // The verdict of a finished `agy` run. `reads` is how many reads the hook allowed: with none, the
-// reviewer saw no file (a broken hook denies every tool), so its empty answer is no review.
+// hook never ran or the reviewer read nothing, so its empty answer is no review.
 /** @param {{ status: number | null; missing?: boolean; stdout: string; stderr: string; reads: number }} run */
 export const outcome = ({ status, missing, stdout, stderr, reads }) => {
   const unavailable = (reason) => ({ line: `review unavailable: ${reason}`, exit: 0 });
@@ -234,8 +237,21 @@ export const outcome = ({ status, missing, stdout, stderr, reads }) => {
   };
 };
 
-/** Makes `folder` a read-only workspace for an `agy` run started in it: `deny-hook.mjs` denies every tool but a read inside it, logging each decision to `log`. */
-export const readOnly = (folder, log) => {
+/**
+ * Makes `folder` a read-only workspace for an `agy` run started in it, in two layers, and returns the first: the
+ * `--settings` that every such run passes. agy's deny rules refuse writes, commands, MCP, URLs and reads in `home`, and
+ * hold when a hook fails. Deny beats allow, so no rule can allow reads in `folder` alone: `deny-hook.mjs` denies every
+ * tool but a read inside it, `search_web` included, and logs each decision to `log`, which `outcome` counts.
+ * Throws when `folder` is inside `home`, where the home rule would refuse the run's own reads.
+ */
+export const readOnly = (folder, log, home = homedir()) => {
+  const homes = [home, safe(() => realpathSync(home), home)];
+  if (homes.some((h) => folder === h || folder.startsWith(h + sep)))
+    throw new Error(`the temp folder ${dirname(folder)} is inside the home folder, where agy's read rule would refuse the reviewer's own reads; set TMPDIR to a folder outside it`);
+  // `--settings`' deny list replaces the user's own, so it names every action type: a shorter one would drop the user's
+  // denies. agy matches a Windows path with no drive letter and forward slashes.
+  const homeRule = `read_file(${home.replace(/^[A-Za-z]:/, "").replaceAll("\\", "/")})`;
+  const settings = JSON.stringify({ permissions: { deny: ["write_file(*)", "command(*)", "mcp(*)", "read_url(*)", "execute_url(*)", homeRule] } });
   const hook = join(import.meta.dirname, "deny-hook.mjs");
   const command = [process.execPath, hook, folder, log].map((part) => `'${part}'`).join(" ");
   mkdirSync(join(folder, ".agents"));
@@ -243,6 +259,7 @@ export const readOnly = (folder, log) => {
     join(folder, ".agents/hooks.json"),
     JSON.stringify({ readonly: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command, timeout: 10 }] }] } }),
   );
+  return settings;
 };
 
 /** The hook's decisions, from its log. */
@@ -401,14 +418,14 @@ const main = async (opts) => {
     writeFileSync(join(folder, "review/changed.txt"), absolute(git("diff", "--name-only", "--diff-filter=d", base, head)));
     writeFileSync(join(folder, "review/tree.txt"), absolute(git("ls-tree", "-r", "--name-only", head)));
     writeFileSync(join(folder, "review/schema.json"), JSON.stringify(SCHEMA));
-    readOnly(folder, log);
-    const call = agyCall(opts, { schema: join(folder, "review/schema.json"), prompt: brief(folder), env: process.env });
+    const settings = readOnly(folder, log);
+    const call = agyCall(opts, { schema: join(folder, "review/schema.json"), prompt: brief(folder), env: process.env, settings });
     const ran = await spawned(call.args, { cwd: folder, env: call.env }, (TIMEOUT_MINUTES + 2) * 60_000, (c) => (child = c));
     child = null;
     const decisions = hookDecisions(log);
     const result = outcome({ ...ran, reads: allowedReads(decisions) });
     const dirty = safe(() => git("-C", repo, "status", "--porcelain"), "");
-    if (dirty) notes.push(`warning: the review changed its throwaway tree, so the deny hook let a write through:\n${dirty}`);
+    if (dirty) notes.push(`warning: the review changed its throwaway tree, so a write got past the deny rules and the hook:\n${dirty}`);
     if (safe(() => git("status", "--porcelain"), before) !== before) notes.push("warning: the reviewed checkout changed during the review");
     const name = `outside-review-${head.slice(0, 9)}`;
     verdict = result.line;

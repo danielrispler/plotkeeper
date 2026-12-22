@@ -3,7 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { pickCritic, script } from "./delegate-fixtures.mjs";
 
@@ -18,8 +19,11 @@ test("with both Gemini windows at their floors, pick critic runs the Gemini crit
   assert.ok(critic, "agy -p was not called for the critic");
   const argv = critic.argv;
   const after = (flag) => argv[argv.indexOf(flag) + 1];
-  // Not plan mode, which ends the run at the first denied command (#618): the deny hook keeps it read-only.
+  // Not plan mode, which ends the run at the first denied command (#618): agy's deny rules and the deny hook keep it
+  // read-only. The rules hold when the hook fails, which agy lets through since 1.5.25 (#1426).
   assert.equal(argv.includes("--mode"), false);
+  const deny = ["write_file(*)", "command(*)", "mcp(*)", "read_url(*)", "execute_url(*)", `read_file(${homedir()})`];
+  assert.deepEqual(JSON.parse(argv.includes("--settings") ? after("--settings") : "null"), { permissions: { deny } }, "the critic ran without agy's deny rules");
   assert.equal(after("--model"), "gemini-test-model");
   assert.equal(after("--print-timeout"), "15m");
   assert.equal(after("--output-format"), "json");
@@ -110,6 +114,17 @@ test("with no quota reading, pick critic names Opus at high without running Gemi
   assert.match(prompt, BRIEFED);
   assert.equal(ran.calls.length, 1);
   assert.ok(ran.calls[0].argv.includes("/usage"));
+});
+
+test("with the temp folder inside the home folder, pick critic runs no Gemini critic and names Opus at high, saying why", () => {
+  // The critic's temp folder is made in the system's, which this home then holds.
+  const home = realpathSync(tmpdir());
+  const ran = pickCritic({ FAKE_AGY_5H: "0.9", FAKE_AGY_WEEKLY: "0.9", FAKE_AGY_RUN: "ok", HOME: home, USERPROFILE: home });
+  assert.equal(ran.status, 0, ran.stderr);
+  const { head, prompt } = claudeCritic(ran.stdout);
+  assert.match(head, /^critic: claude opus effort high\nwhy: agy gemini-test-model failed: the temp folder \S+ is inside the home folder/);
+  assert.match(prompt, BRIEFED);
+  assert.equal(ranCritic(ran.calls), false);
 });
 
 for (const [run, said] of [
