@@ -155,8 +155,8 @@ export type Question = { tool_use_id: string; agent: string | null; questions: A
  */
 export type CheckStatus = "passed" | "failed" | "ran" | "running";
 /**
- * A check of a turn: a suite, the list entry its commands matched, in a worktree; its last run's status, how many earlier runs
- * failed, and each run with its own command. `call` and `agent` find a run's output (`check_output`).
+ * A check as a stored summary's facts hold it: a suite, the list entry its commands matched, in a worktree; its last run's status, how
+ * many earlier runs failed, and each run with its own command. `call` and `agent` find a run's output (`check_output`).
  */
 export type Check = {
   suite: string;
@@ -167,6 +167,8 @@ export type Check = {
   retries: number;
   runs: { command: string; statement: string; status: CheckStatus; exit_code: number | null; call: string; agent: string | null; started_at: number | null; ended_at?: number | null }[];
 };
+/** A check of a turn, as the session list sends it: at most its last run, with only what finds that run's output (#1436). */
+export type TurnCheck = Omit<Check, "runs"> & { runs: Pick<Check["runs"][number], "call" | "agent">[] };
 export type Turn = {
   started_at: number;
   ended_at: number | null;
@@ -175,7 +177,7 @@ export type Turn = {
   wake_up?: boolean;
   id: string | null;
   message: string | null;
-  checks: Check[];
+  checks: TurnCheck[];
   // The checks its feed block lists, newest first (the core's rule, not the window's).
   listed: ListedCheck[];
   files: TurnFiles | null;

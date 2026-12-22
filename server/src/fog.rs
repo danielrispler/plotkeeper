@@ -533,6 +533,31 @@ fn text_at(repo: &Path, commit: &str) -> Option<String> {
     .ok()
 }
 
+/// A line of the walk's listing, `hash<TAB>parents<TAB>subject`: the commit, its first parent and its subject. `git` trims the end of
+/// the output, which can take an empty subject's tab (and a root commit's empty parents) on the last line, so a missing field is empty.
+fn split_listed(line: &str) -> (&str, &str, &str) {
+    let mut fields = line.splitn(3, '\t');
+    let commit = fields.next().unwrap_or_default();
+    let parents = fields.next().unwrap_or_default();
+    let first_parent = parents.split(' ').next().unwrap_or_default();
+    (commit, first_parent, fields.next().unwrap_or_default())
+}
+
+/// One call lists the first-parent commits `base..head`, oldest first, each as a line `hash<TAB>parents<TAB>subject`.
+fn listed(repo: &Path, base: &str, head: &str) -> Result<String, String> {
+    let range = format!("{base}..{head}");
+    git(
+        repo,
+        &[
+            "log",
+            "--first-parent",
+            "--reverse",
+            "--format=%H%x09%P%x09%s",
+            &range,
+        ],
+    )
+}
+
 /// Walks the commits that landed on the default branch since the last walk and files their fog; the first walk of a project
 /// records the tip as the start when `open` (the view being opened), so every part starts clear, and does nothing otherwise.
 pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<(), String> {
@@ -566,16 +591,13 @@ pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<()
     if let Some(source) = &source
         && let Ok(base) = git(repo, &["merge-base", &done, &head])
     {
-        let commits = git(
-            repo,
-            &[
-                "rev-list",
-                "--first-parent",
-                "--reverse",
-                &format!("{base}..{head}"),
-            ],
-        )?;
-        for commit in commits.lines() {
+        let commits = listed(repo, &base, &head)?;
+        // The map text of the commit walked just before, by commit: the parent's map of the next one when it is that one's first
+        // parent. Unset after a commit whose map was not read (absent or failed look the same) or that was skipped.
+        let mut before: Option<(String, String)> = None;
+        for line in commits.lines() {
+            let (commit, first_parent, subject) = split_listed(line);
+            let prev = before.take();
             let parent = format!("{commit}^");
             let Ok(changed) = git(
                 repo,
@@ -587,13 +609,12 @@ pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<()
             // A count that fails leaves every path at 0 lines: the change still fogs.
             let lines = crate::week::counted_lines(repo, commit).unwrap_or_default();
             let landed = text_at(repo, commit);
-            let explained = explain(
-                text_at(repo, &parent).as_deref(),
-                landed.as_deref(),
-                &changed,
-                &lines,
-            );
-            let pr = subject_pr(repo, commit);
+            let parent_text = (prev.filter(|(walked, _)| walked == first_parent))
+                .map(|(_, text)| text)
+                .or_else(|| text_at(repo, &parent));
+            let explained = explain(parent_text.as_deref(), landed.as_deref(), &changed, &lines);
+            before = landed.clone().map(|text| (commit.to_string(), text));
+            let pr = crate::stop_rules::merge_number(subject);
             if fog.reviews_started
                 && let Some(pr) = pr
             {

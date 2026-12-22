@@ -615,6 +615,31 @@ fn the_agents_own_commit_and_a_move_before_the_turn_are_no_move_of_it() {
     );
 }
 
+/// `git` names a worktree after its folder, with a number when the name is taken. The folder `other/w` takes `w` for
+/// the first worktree's time only, so the second one's reflog is at another path.
+#[test]
+fn a_worktree_made_again_at_the_same_path_is_read_from_its_new_reflog() {
+    let (dir, _, _) = diverged();
+    let main = dir.path();
+    let namesake = main.join("other").join("w").display().to_string();
+    let path = main.join("w").display().to_string();
+    let merge = |dir: &Path, at| {
+        git_at(dir, at, &["merge", "-q", "--no-ff", "-m", "merge", "other"]);
+    };
+    let reflog = || git(Path::new(&path), &["rev-parse", "--git-path", "logs/HEAD"]);
+
+    git(main, &["worktree", "add", "-q", "-b", "taken", &namesake]);
+    git(main, &["worktree", "add", "-q", "-b", "first", &path]);
+    let first = reflog();
+    assert_eq!(moved_by(&path, INSIDE, merge), ["p.rs", "q.rs"]);
+
+    git(main, &["worktree", "remove", "--force", &namesake]);
+    git(main, &["worktree", "remove", "--force", &path]);
+    git(main, &["worktree", "add", "-q", "-b", "second", &path]);
+    assert_ne!(reflog(), first, "the reflog did not move");
+    assert_eq!(moved_by(&path, INSIDE, merge), ["p.rs", "q.rs"]);
+}
+
 #[cfg_attr(
     windows,
     ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
