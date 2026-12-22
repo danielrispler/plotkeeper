@@ -11,10 +11,10 @@ use std::{cell::Cell, collections::BTreeMap, fmt};
 /// field differently (11: a pasted prompt's turn line, #824; 12: `ended_stale`, #854; 13: planning,
 /// the command's issue and Herdr's tags out of a turn's line, spec #967; 14: a round's block, #974; 15: positions in day
 /// files, spec #1072; 16: paths read in one form, #947; 17: Codex permissions matched by command, #1430;
-/// 18: what each block waits on, #1434), or a field the pane's JSON
+/// 18: what each block waits on, #1434; 19: Codex's question, #1435), or a field the pane's JSON
 /// leaves out is added, so an older file is not read as the new shape and the first launch replays
 /// the whole log: a field the old file lacks makes it unreadable anyway, unless it has a default.
-const FORMAT: u32 = 18;
+const FORMAT: u32 = 19;
 
 thread_local! {
     static SAVING: Cell<bool> = const { Cell::new(false) };

@@ -131,16 +131,37 @@ fn resumed_pid() -> (String, Vec<String>) {
 
 /// The planning session's saved state holds its round's block: resumed before the newer round, it needs Daniel since
 /// that round.
+/// A round's block, and Codex's question (#1435), which no call holds.
 #[test]
-fn saved_state_holds_a_rounds_block() {
-    let (_, lines) = planning();
-    let studio = resumed(&lines, lines.len() - 1);
-    let session = studio.session("s1").unwrap();
-    let since = session.asker.as_ref().map(|a| a.since);
-    assert_eq!(
-        (session.state, since),
-        (studio_core::State::NeedsYou, Some(1_800_000_005_000))
-    );
+fn saved_state_holds_a_block_that_no_call_holds() {
+    let codex =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codex/question.jsonl");
+    let codex: Vec<String> = fs::read_to_string(codex)
+        .unwrap()
+        .lines()
+        .map(String::from)
+        .collect();
+    let (_, planning) = planning();
+    for (lines, at, id, since) in [
+        (&planning[..], planning.len() - 1, "s1", 1_800_000_005_000),
+        // Saved once the question's call returned, then Codex goes to sleep.
+        (
+            &codex[..5],
+            4,
+            "01a29c30-ee2b-7100-b5e5-67acc3bc703c",
+            1_797_916_827_638,
+        ),
+    ] {
+        let studio = resumed(lines, at);
+        let session = studio.session(id).unwrap();
+        let since = Some(since);
+        let asked = session.asker.as_ref().map(|a| a.since);
+        assert_eq!(
+            (session.state, asked),
+            (studio_core::State::NeedsYou, since),
+            "{id}"
+        );
+    }
 }
 
 #[test]
@@ -185,7 +206,8 @@ fn saved_state_of_another_format_or_beside_a_shorter_or_missing_day_file_is_igno
     // before spec #967, with no planning state and Herdr's tags in its turns' lines; 13 the build's before #974, whose
     // replay opened no block for a round's line; 14 the build's before the day files (spec #1072), whose positions were
     // offsets in the one log file; 15 kept the agent’s spelling of Windows paths. Format 16 could keep a
-    // Codex permission open after its command ended (#1430). Format 17 lacked what a block waits on (#1434).
+    // Codex permission open after its command ended (#1430). Format 17 lacked what a block waits on (#1434), and 18
+    // Codex's question (#1435).
     let len = Some(log.len() as u64);
     for format in [
         "studio-state 0",
@@ -196,6 +218,7 @@ fn saved_state_of_another_format_or_beside_a_shorter_or_missing_day_file_is_igno
         "studio-state 15",
         "studio-state 16",
         "studio-state 17",
+        "studio-state 18",
     ] {
         let mut other_format = format.as_bytes().to_vec();
         other_format.extend(&saved[newline..]);

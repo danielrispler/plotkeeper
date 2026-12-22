@@ -1070,16 +1070,18 @@ function drawDock({ session, agent: id }: Selection) {
   showQuestions(reports(session, "asks") ? session.questions.filter((question) => question.agent === (agent?.id ?? null)) : []);
 }
 
-// A permission can precede its ask or outlast it (#1434).
-function permissionHint(session: Session | undefined): string {
-  if (!session || !permissionInTerminal(session)) return "";
+// Where to answer what the page can't, line by line. A permission can precede its ask or outlast it (#1434). Codex's
+// question shows its text too, as no card holds it (#1435).
+function whereToAnswer(session: Session | undefined): string[] {
+  if (session?.capabilities.agent === "codex" && session.asker?.on === "question") return [...(session.asker.text?.split("\n") ?? []), "Answer in Codex's terminal."];
+  if (!session || !permissionInTerminal(session)) return [];
   switch (session.capabilities.agent) {
     case "claude":
-      return "Answer in the terminal. Keep this session open to answer its next request here.";
+      return ["Answer in the terminal. Keep this session open to answer its next request here."];
     case "codex":
-      return "Answer in Codex's terminal.";
+      return ["Answer in Codex's terminal."];
     default:
-      return "Answer in the agent's terminal.";
+      return ["Answer in the agent's terminal."];
   }
 }
 
@@ -1096,16 +1098,17 @@ function showQuestions(questions: Question[]) {
   const session = studio.selection?.session.id ?? "";
   const selected = studio.selection;
   const own = selected && selected.agent === null ? selected.session : null;
-  const where = permissionHint(selected?.session);
+  const where = whereToAnswer(selected?.session);
   const shown = JSON.stringify([session, decisions, stopped, where, open.map((question) => [question, askFor(question), timedOut(question)]), own && roundRowState(own)]);
   if (shown === docked) return;
   const plans = [...decisions.filter((ask) => askKind(ask.tool_name) === "plan").map((ask) => ask.tool_input.plan), ...stopped.map((call) => call.input.plan)];
   const permissions = decisions.filter((ask) => askKind(ask.tool_name) !== "plan");
   const nodes = [...plans.map((plan) => planRow(session, String(plan ?? ""))), ...(own ? roundRows(own) : []), ...permissions.map(decisionElement), ...open.map(questionElement)];
-  if (where) {
-    const line = text("div", where);
-    line.setAttribute("role", "status");
-    nodes.push(line);
+  if (where.length) {
+    const status = document.createElement("div");
+    status.setAttribute("role", "status");
+    status.replaceChildren(...where.map((line) => text("div", line)));
+    nodes.push(status);
   }
   element("dock").replaceChildren(...nodes);
   element("dock").hidden = nodes.length === 0;

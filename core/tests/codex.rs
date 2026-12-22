@@ -72,3 +72,114 @@ fn a_codex_turn_that_patches_a_file_lists_it_and_its_summarys_facts_carry_it() {
     assert_eq!(listed, ["calc.py"]);
     assert_eq!(carried, Some(vec!["calc.py".to_owned()]));
 }
+
+const QUESTION: &str = include_str!("fixtures/codex/question.jsonl");
+const ASKING: &str = "01a29c30-ee2b-7100-b5e5-67acc3bc703c";
+
+/// #1435's trial (Codex 0.179.0, `fixtures/codex/question.jsonl`): Codex asked with `request_user_input_async`, whose
+/// call returned at once, slept, and Daniel's answer came as a `UserPromptSubmit` of the same turn. Its lines by
+/// position: 0 start, 1 prompt, 2 and 3 the question's call, 4 and 5 the sleep, 6 the answer, 7 `Stop`, 8 the next
+/// prompt, 9 `Stop`, 10 the end.
+#[test]
+fn codexs_question_needs_you_with_its_text_until_it_is_answered_or_the_session_moves_on() {
+    let lines: Vec<String> = QUESTION.lines().map(String::from).collect();
+    let pick = |at: &[usize]| -> Vec<String> { at.iter().map(|i| lines[*i].clone()).collect() };
+    let interrupt = serde_json::json!({"session_id": ASKING, "hook_event_name": "Interrupt",
+        "turn_id": "01a29c31-921b-74b1-b257-1b5bc9993c10", "studio_agent": "codex",
+        "studio_received_ms": 1_797_916_835_000_u64})
+    .to_string();
+    // A round's line for the turn that `Stop` (line 7) ended.
+    let round = serde_json::json!({"session_id": ASKING, "hook_event_name": studio_core::ROUND,
+        "studio_turn": format!("{ASKING}@1797916847383"), "studio_questions": 2,
+        "studio_received_ms": 1_797_916_848_000_u64})
+    .to_string();
+    let text = "Should the theme in settings.toml be \"light\" or \"dark\"?";
+    let asks = Some(("question", Some(text)));
+    let round_asks = Some(("other", None));
+    let with = |mut picked: Vec<String>, line: &str| {
+        picked.push(line.to_owned());
+        picked
+    };
+    for (name, picked, state, asker) in [
+        ("asked", pick(&[0, 1, 2, 3]), State::NeedsYou, asks),
+        (
+            "its two events the other way",
+            pick(&[0, 1, 3, 2]),
+            State::NeedsYou,
+            asks,
+        ),
+        (
+            "only its start landed",
+            pick(&[0, 1, 2]),
+            State::NeedsYou,
+            asks,
+        ),
+        (
+            "while Codex sleeps",
+            pick(&[0, 1, 2, 3, 4]),
+            State::NeedsYou,
+            asks,
+        ),
+        (
+            "answered",
+            pick(&[0, 1, 2, 3, 4, 5, 6]),
+            State::Running,
+            None,
+        ),
+        (
+            "answer before the sleep's end",
+            pick(&[0, 1, 2, 3, 4, 6]),
+            State::Running,
+            None,
+        ),
+        (
+            "through the turn's end",
+            pick(&[0, 1, 2, 3, 7]),
+            State::NeedsYou,
+            asks,
+        ),
+        (
+            "Daniel's next prompt",
+            pick(&[0, 1, 2, 3, 7, 8]),
+            State::Running,
+            None,
+        ),
+        (
+            "an interrupt",
+            with(pick(&[0, 1, 2, 3]), &interrupt),
+            State::YourTurn,
+            None,
+        ),
+        (
+            "the session's end",
+            pick(&[0, 1, 2, 3, 10]),
+            State::Ended,
+            None,
+        ),
+        (
+            "a round after it",
+            with(pick(&[0, 1, 2, 3, 7]), &round),
+            State::NeedsYou,
+            asks,
+        ),
+        (
+            "it after a round",
+            [with(pick(&[0, 1, 7]), &round), pick(&[2, 3])].concat(),
+            State::NeedsYou,
+            round_asks,
+        ),
+        ("the whole trial", lines.clone(), State::Ended, None),
+    ] {
+        let studio = Studio::replayed(&picked);
+        let session = studio.session(ASKING).unwrap();
+        let shown = serde_json::to_value(&session.asker).unwrap();
+        let seen =
+            (!shown.is_null()).then(|| (shown["on"].as_str().unwrap(), shown["text"].as_str()));
+        assert_eq!((session.state, seen), (state, asker), "{name}");
+    }
+    // The answer is no prompt of Daniel's: the next turn is his "thanks".
+    let studio = Studio::replayed(&lines);
+    let turns = &studio.session(ASKING).unwrap().turns;
+    let prompts: Vec<&str> = turns.iter().map(|t| t.prompt.as_str()).collect();
+    assert_eq!(prompts[1], "thanks");
+}

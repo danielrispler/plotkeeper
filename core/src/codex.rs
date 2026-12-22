@@ -17,6 +17,11 @@ use std::collections::BTreeMap;
 /// The name Codex's hook entries pass (`--agent codex`), which its lines carry.
 pub(crate) const CODEX: &str = "codex";
 
+/// Codex's question call, which returns `{"accepted":true}` at once; Codex then sleeps until the answer, which comes
+/// as a `UserPromptSubmit` of the same turn whose prompt starts with `ANSWER` (#1435's trial, Codex 0.179.0).
+const QUESTION_TOOL: &str = "request_user_input_async";
+const ANSWER: &str = "<send_user_message_question_reply>";
+
 /// What Codex reports. Its `PermissionRequest` waits on Daniel, and every turn's event names the
 /// permission mode and the model. Its transcript (a rollout file) has no reader here, so no version or
 /// model comes from it; its context size comes on a `Stop` line, which the hook adds from the
@@ -140,6 +145,9 @@ fn adapt(raw: Raw) -> Event {
             }));
         }
         "SessionEnd" => happened.push(Happened::SessionEnd),
+        "UserPromptSubmit" if raw.prompt.starts_with(ANSWER) => {
+            happened.push(Happened::QuestionReplied);
+        }
         "UserPromptSubmit" => happened.push(Happened::TurnStart {
             prompt: raw.prompt.clone(),
             origin: None,
@@ -162,6 +170,16 @@ fn adapt(raw: Raw) -> Event {
         }),
         "PermissionRequest" => happened.push(Happened::PermissionAsked { tool: tool(&raw) }),
         _ => {}
+    }
+    // Either of the question's two events may land first, as the hooks are async.
+    if matches!(raw.hook_event_name.as_str(), "PreToolUse" | "PostToolUse")
+        && raw.tool_name.as_deref() == Some(QUESTION_TOOL)
+    {
+        let questions = raw.tool_input["questions"].as_array().into_iter().flatten();
+        let lines: Vec<_> = questions.filter_map(|q| q["title"].as_str()).collect();
+        happened.push(Happened::QuestionAsked(crate::WaitingOn::Question {
+            text: (!lines.is_empty()).then(|| lines.join("\n")),
+        }));
     }
     if let Some(model) = raw.model.clone() {
         happened.push(Happened::Model(model));
