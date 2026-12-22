@@ -756,7 +756,7 @@ pub(crate) fn last_reviewed_head(
 /// estimate before a run, what a view's runs cost, and the 7-day total.
 pub struct Costs {
     lines: Vec<Line>,
-    plan: PlanKind,
+    pub(crate) plan: PlanKind,
     /// `backgroundRuns.model`; none: the harness's own default.
     model: Option<String>,
     now_ms: u64,

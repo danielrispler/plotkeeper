@@ -20,7 +20,7 @@ use studio_server::{
     pr_briefs::BriefInfo,
     prs::Ready,
     ratify::Pending,
-    run_cost::Figure,
+    run_cost::{Figure, PlanKind},
     runner::{End, Kind, RunState, RunView, Runs},
     staleness::{Activity, Staleness, Touch},
 };
@@ -32,7 +32,6 @@ fn figure(text: &str, share: bool) -> Figure {
     Figure {
         text: text.into(),
         api: !share,
-        five_hour_high: share.then_some(4.0),
         measured: share.then(|| "2026-12-02".into()),
     }
 }
@@ -1590,6 +1589,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                     },
                 ],
                 estimate: Some(figure("$0.20–$0.40 API price", false)),
+                plan: PlanKind::Unknown,
                 run_unavailable: Some(studio_server::runner::RUNS_NEED_A_SANDBOX),
                 prompt: "Update system-map.json".into(),
                 leftover: true,
@@ -1600,6 +1600,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             json(studio_server::map_draft::UpdateScope {
                 parts: Vec::new(),
                 estimate: None,
+                plan: PlanKind::Max,
                 run_unavailable: None,
                 prompt: String::new(),
                 leftover: false,

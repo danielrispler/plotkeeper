@@ -153,8 +153,6 @@ pub struct Figure {
     pub measured: Option<String>,
     /// Distinguish an API key from an unknown plan without parsing the display text.
     pub api: bool,
-    /// Unrounded percent at the top of the range. Ultra only has a weekly window.
-    pub five_hour_high: Option<f64>,
 }
 
 impl From<Shown> for Figure {
@@ -162,10 +160,6 @@ impl From<Shown> for Figure {
         Figure {
             text: shown.text(),
             api: matches!(shown, Shown::Dollars(_)),
-            five_hour_high: match shown {
-                Shown::Share { five_hour, .. } => five_hour,
-                _ => None,
-            },
             measured: matches!(shown, Shown::Share { .. }).then(|| FACTORS.date.to_string()),
         }
     }

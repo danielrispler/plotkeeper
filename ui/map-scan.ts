@@ -13,7 +13,7 @@ import { availability, closeButton, hint, isUnavailable, messageOf, patch, press
 import { UNREACHABLE } from "./transport.js";
 import { buildTime, counted, frameSize, insideSpots, ignoredFolders, languagesLine, type MapDoc, openAt, own, parseMap, placement, type Point, plateSize, rimPoint, rolledLines, scanPrompt, organicLayout, unrecognisedLine, points, put, zoneOf } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
-import { buildUsage } from "./run-cost.js";
+import { buildUsage, LARGE_ABOVE } from "./run-cost.js";
 import type { MapDraft, MapScan, MapState, Placement, ScanEdit } from "./types.js";
 
 type Doc = Extract<MapDoc, { ok: true }>;
@@ -358,7 +358,7 @@ export function draftBlock(
   const { estimate, ms_per_part: msPerPart } = scan;
   const copies = scan.ignore_candidates.map((c) => c.path);
   const ordinary = parts.filter(({ paths }) => paths.some((path) => !copies.some((folder) => path.startsWith(folder))));
-  const { line, share, warning } = buildUsage(estimate, buildTime(parts.length, msPerPart), ordinary.length > 15);
+  const { line, share, warning } = buildUsage(estimate, buildTime(parts.length, msPerPart), ordinary.length > LARGE_ABOVE);
   availability(button, share ?? "Build and save your map with Claude Code", why);
   block.append(button);
   if (why === null) {
