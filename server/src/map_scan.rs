@@ -950,8 +950,7 @@ mod tests {
         for (draft, outcomes, price) in [
             ("stopped", vec!["cancelled", "done"], 100.0),
             ("unrecovered", vec!["failed"], 200.0),
-            // A run already in progress cannot have retried this failure.
-            ("parallel", vec!["failed", "done"], 50.0),
+            // The log cannot tell a writer's retry from another group's reviewer.
             ("retry", vec!["failed", "done"], 4.0),
             ("denials", vec!["denied"], 1.0),
             ("active", vec!["done"], 300.0),
@@ -959,14 +958,14 @@ mod tests {
             for (n, outcome) in outcomes.into_iter().enumerate() {
                 lines.push(serde_json::json!({
                     "id":format!("{draft}-{n}"), "at":10+n, "project":"app", "kind":"first-map",
-                    "duration_ms":if draft == "parallel" { 5000 } else { 500 },
+                    "duration_ms":500,
                     "subject":draft,"outcome":outcome,"model":"opus","units":(n==0).then_some(1),"cost":price
                 }).to_string());
             }
         }
         write(dir, "background-runs.jsonl", &lines.join("\n"));
         let measured = with_draft_options(&runner, scan, || true, |_, id| id == "active");
-        assert_eq!(measured.estimate.unwrap().text, "$2.00–$16.00 API price");
+        assert_eq!(measured.estimate.unwrap().text, "$2.00–$10.20 API price");
     }
 
     #[test]

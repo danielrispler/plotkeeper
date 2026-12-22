@@ -280,10 +280,12 @@ fn ms_per_part_uses_the_last_five_finished_builds_across_projects() {
     for (id, outcomes) in [
         ("stopped", vec!["cancelled", "done"]),
         ("failed", vec!["failed"]),
+        // A failed writer leaves its build out, even after a later success.
+        ("retry", vec!["failed", "done"]),
     ] {
         for (n, outcome) in outcomes.into_iter().enumerate() {
             let line = json!({"at":3600+n,"kind":"first-map","id":format!("{id}-{n}"),"project":"other",
-                "subject":id,"units":(n==0).then_some(1),"model":"opus","cost":10,"duration_ms":90000,"outcome":outcome});
+                "subject":id,"units":(n==0).then_some(1),"model":"opus","cost":10,"duration_ms":500,"outcome":outcome});
             writeln!(runs, "{line}").unwrap();
         }
     }

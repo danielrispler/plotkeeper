@@ -798,8 +798,9 @@ impl Costs {
         self.lines.iter().map(record).collect()
     }
 
-    /// Use the same Ready builds for the scan, countdown and Retry. Wall time
-    /// spans the batch because writers run in parallel.
+    /// Use the same Ready builds for the scan, countdown and Retry: finished builds
+    /// with no cancelled run and no failed writer. Wall time spans the batch because
+    /// writers run in parallel.
     pub(crate) fn first_map(&self, unfinished: impl Fn(&str, &str) -> bool) -> FirstMapHistory {
         #[derive(Default)]
         struct Build {
@@ -807,7 +808,7 @@ impl Costs {
             end: u64,
             parts: u64,
             cancelled: bool,
-            failures: Vec<u64>,
+            failed: bool,
         }
         let mut builds = BTreeMap::new();
         for line in &self.lines {
@@ -823,28 +824,15 @@ impl Costs {
             build.start = Some(build.start.map_or(start, |old| old.min(start)));
             build.end = build.end.max(end);
             build.cancelled |= line.outcome == "cancelled";
-            let wrote = matches!(line.outcome.as_str(), Some("done" | "denied"));
             if let Some(parts) = line.units {
                 build.parts += u64::from(parts);
-                if !wrote {
-                    build.failures.push(end);
-                }
-            } else if wrote {
-                // End times are truncated to seconds. A retry cannot already
-                // have been running when the writer failed. Without group ids
-                // even a later reviewer can look like a successful retry.
-                let latest_start = end.saturating_add(999).saturating_sub(line.duration_ms);
-                if let Some(at) = build
-                    .failures
-                    .iter()
-                    .rposition(|&failed| failed <= latest_start)
-                {
-                    build.failures.remove(at);
-                }
+                // The log has no group ids, so a retry looks like another group's
+                // reviewer: a build whose writer failed is left out, even if retried.
+                build.failed |= !matches!(line.outcome.as_str(), Some("done" | "denied"));
             }
         }
         builds.retain(|&(project, id), b| {
-            !b.cancelled && b.parts > 0 && b.failures.is_empty() && !unfinished(project, id)
+            !b.cancelled && b.parts > 0 && !b.failed && !unfinished(project, id)
         });
         let mut records = self.records();
         for (line, record) in self.lines.iter().zip(&mut records) {
