@@ -34,6 +34,7 @@ The writer you pick decides who gets them:
 | --- | --- |
 | `claude` (preselected unless you set an API key) | The provider your Claude Code uses, normally [Anthropic](https://www.anthropic.com/legal/privacy) |
 | `codex` | The provider of your Codex login, [OpenAI](https://openai.com/policies/privacy-policy/) |
+| Antigravity CLI (`agy`) | [Google](https://policies.google.com/privacy). Its web search stays on, so it could also send a search |
 | Copilot CLI | [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) |
 | Cursor CLI | [Cursor](https://cursor.com/privacy) |
 | Anthropic API key | Anthropic, at `api.anthropic.com` |
