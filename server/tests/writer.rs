@@ -13,9 +13,6 @@ use studio_server::{App, Follower, Sink};
 use studio_test_support::{Behaviour, fake, git};
 use studio_understanding::{CardStore, ClaudeWriter, Effects, FakeWriter, RiskNotes};
 
-/// agy wrote outside its folder with the writer's own flags (#1254), so it is refused on every platform.
-const AGY_REFUSED: &str = "agy is refused, as it can write files; pick another writer in Settings";
-
 struct NoEffects;
 
 impl Effects for NoEffects {
@@ -237,18 +234,8 @@ fn a_passed_test_saves_the_choice_and_turns_summaries_on_and_a_failed_one_change
             ..Default::default()
         },
     );
-    // An agy that would answer: it is refused all the same.
-    let agy = fake(
-        dir.path(),
-        "agy",
-        &Behaviour {
-            stdout: r#"{"status":"SUCCESS","response":"ok"}"#.into(),
-            ..Default::default()
-        },
-    );
     let writer = ClaudeWriter::new(dir.path().join("no-claude"), dir.path().into())
-        .with_codex(codex, dir.path().into())
-        .with_agy(agy, dir.path().into());
+        .with_codex(codex, dir.path().into());
     let (app, _) = app_with(&log, Arc::new(writer));
     studio_server::set_summaries_on(&app, false);
     let settings = studio_server::settings::paths().unwrap()[0].clone();
@@ -262,13 +249,6 @@ fn a_passed_test_saves_the_choice_and_turns_summaries_on_and_a_failed_one_change
         .unwrap()
     };
 
-    let refused = test("agy", "gemini-4-neon-high");
-    assert_eq!(
-        (&refused["outcome"], &refused["line"]),
-        (&json!("not_installed"), &json!(AGY_REFUSED)),
-        "{refused}"
-    );
-    assert_eq!(refused["settings"], serde_json::Value::Null);
     let failed = test("codex", "gpt-6-luna");
     assert_eq!(failed["outcome"], "not_logged_in", "{failed}");
     assert!(
@@ -408,7 +388,7 @@ fn native_windows_lists_claude_exe_and_codex_and_explains_refusals() {
                 claude_found,
                 (!claude_found).then_some("Install Claude Code's native build (claude.exe)."),
             ),
-            (Agy, false, Some(AGY_REFUSED)),
+            (Agy, true, None),
             (Codex, true, None),
             (Copilot, true, None),
             (Cursor, false, Some("not on native Windows yet")),
@@ -424,26 +404,26 @@ fn native_windows_lists_claude_exe_and_codex_and_explains_refusals() {
             );
         }
     }
-    // Elsewhere agy is refused too, installed or not.
+    // Elsewhere no writer is refused.
     let elsewhere = studio_server::writer_choices(false, &[], None, |_| true);
-    let agy = elsewhere.iter().find(|writer| writer.kind == Agy).unwrap();
-    assert_eq!((agy.found, agy.reason), (false, Some(AGY_REFUSED)));
+    assert!(elsewhere.iter().all(|writer| writer.reason.is_none()));
 }
 
-/// The way a start on native Windows with no `claude.exe` goes: Codex and Copilot are found on the PATH, and their Tests
-/// pass and save the choice, while agy is refused and every writer not ported yet still says so.
+/// The way a start on native Windows with no `claude.exe` goes: agy, Codex and Copilot are found on the PATH, and their
+/// Tests pass and save the choice, while Cursor, not ported yet, still says so.
 // Windows only: elsewhere a login shell finds the programs, and no writer is refused.
 #[cfg(windows)]
 #[test]
-fn with_no_claude_exe_codexs_and_copilots_tests_pass_and_save_the_choice() {
+fn with_no_claude_exe_the_other_writers_tests_pass_and_save_the_choice() {
     isolated_home::set();
     let dir = tempfile::tempdir().unwrap();
     let reply = r#"{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}"#;
     let cursor = r#"{"type":"result","is_error":false,"result":"ok"}"#;
     let copilot = r#"{"type":"assistant.message","data":{"content":"ok"}}"#;
+    let agy = r#"{"status":"SUCCESS","response":"ok"}"#;
     for (name, reply) in [
         ("codex", reply),
-        ("agy", reply),
+        ("agy", agy),
         ("copilot", copilot),
         ("agent", cursor),
     ] {
@@ -465,9 +445,8 @@ fn with_no_claude_exe_codexs_and_copilots_tests_pass_and_save_the_choice() {
         studio_server::api::call(&app, &NoPage, "test_writer", args).unwrap()
     };
 
-    let lines = ["agy", "cursor"].map(|writer| test(writer)["line"].clone());
-    assert_eq!(lines, [AGY_REFUSED, "not on native Windows yet"]);
-    for writer in ["copilot", "codex"] {
+    assert_eq!(test("cursor")["line"], "not on native Windows yet");
+    for writer in ["agy", "copilot", "codex"] {
         let passed = test(writer);
         assert_eq!(passed["outcome"], "passed", "{passed}");
         let saved: serde_json::Value =
