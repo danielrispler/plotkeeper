@@ -411,7 +411,8 @@ impl Event {
     }
 
     /// A start, an end or a notice: one that never starts a turn or touches a worktree, since in
-    /// the day log they carry ids no turn ran under.
+    /// the day log they carry ids no turn ran under. A call's own start that waits on Daniel is a
+    /// call first: it runs under its turn's id (#1463).
     pub(crate) fn outside_turns(&self) -> bool {
         self.has(|h| {
             matches!(
@@ -419,11 +420,10 @@ impl Event {
                 Happened::SessionStart
                     | Happened::SessionEnd
                     | Happened::PermissionNotice
-                    | Happened::CallNotice { .. }
                     | Happened::IdlePrompt
                     | Happened::Interrupted
                     | Happened::OtherNotice
-            )
+            ) || matches!(h, Happened::CallNotice { .. }) && !self.tool_starts()
         })
     }
 

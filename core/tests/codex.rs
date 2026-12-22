@@ -207,6 +207,8 @@ fn codexs_blocking_question_needs_you_until_its_call_ends_or_the_session_moves_o
     let other = Some("Which other date format should todo due dates use?");
     let (start, stop, end) = (lines[0], lines[6], lines[7]);
     let (asked, answered) = (lines[4], lines[5]);
+    let next = |line: &str| line.replace("01a29e75-ac4c", "01a29e76-ac4c");
+    let (next_asked, next_interrupt) = (next(asked), next(&interrupt));
     for (name, then, state, text, decided) in [
         ("asked", vec![asked], State::NeedsYou, asks, 0),
         (
@@ -259,6 +261,20 @@ fn codexs_blocking_question_needs_you_until_its_call_ends_or_the_session_moves_o
             State::NeedsYou,
             other,
             1,
+        ),
+        (
+            "asked before its own turn's prompt lands",
+            vec![stop, &next_asked, &prompt],
+            State::NeedsYou,
+            asks,
+            0,
+        ),
+        (
+            "interrupted, its turn's prompt never landed",
+            vec![stop, &next_asked, &next_interrupt],
+            State::YourTurn,
+            None,
+            0,
         ),
     ] {
         let studio = Studio::replayed([vec![start, lines[1]], then].concat());
