@@ -124,33 +124,17 @@ pub struct DiffCut {
     pub bytes_cut: usize,
 }
 
-/// The source languages without an extractor (#477), by extension. `.rs` and the TypeScript and JavaScript ones count only
-/// when the map does not name their extractor; CSS, HTML, JSON, YAML, Markdown and shell are not in the table, so they never
-/// count.
-const UNREAD_LANGUAGES: &[&str] = &[
-    ".go", ".py", ".dart", ".java", ".kt", ".swift", ".rb", ".php", ".cs", ".c", ".cc", ".cpp",
-    ".h", ".hpp", ".ex", ".exs", ".scala", ".m",
+/// Source extensions eligible for the brief's language notice (#477).
+const SOURCE_EXTENSIONS: &[&str] = &[
+    ".go", ".py", ".dart", ".java", ".kt", ".swift", ".rb", ".php", ".cs", ".fs", ".fsi", ".fsx",
+    ".vb", ".c", ".cc", ".cpp", ".h", ".hpp", ".ex", ".exs", ".scala", ".m", ".rs", ".ts", ".tsx",
+    ".js", ".jsx", ".mjs", ".mts", ".cjs",
 ];
-const RUST: &[&str] = &[".rs"];
-const TYPESCRIPT: &[&str] = &[".ts", ".tsx", ".js", ".jsx", ".mjs", ".mts", ".cjs"];
 
 /// The extensions, sorted and each once, of `paths`' files in a source language no extractor of the map in `map_text`
 /// reads. Ignored files never count.
 pub fn no_extractor(map_text: &str, paths: &[String]) -> Result<Vec<String>, String> {
     let map = system_map::parse_lenient(map_text)?;
-    let mj: serde_json::Value = serde_json::from_str(map_text).map_err(|e| e.to_string())?;
-    let named = |name: &str| {
-        mj["extractors"]
-            .as_array()
-            .is_some_and(|a| a.iter().any(|e| e == name))
-    };
-    let mut table: Vec<&str> = UNREAD_LANGUAGES.to_vec();
-    if !named("rust-modules") {
-        table.extend(RUST);
-    }
-    if !named("typescript-imports") {
-        table.extend(TYPESCRIPT);
-    }
     let ignored: BTreeSet<String> = system_map::touched_for_map(&map, paths)
         .ignored
         .into_iter()
@@ -161,7 +145,8 @@ pub fn no_extractor(map_text: &str, paths: &[String]) -> Result<Vec<String>, Str
         .filter_map(|p| {
             let name = p.rsplit('/').next().unwrap_or(p);
             let ext = &name[name.rfind('.')?..];
-            table.contains(&ext).then(|| ext.to_string())
+            (SOURCE_EXTENSIONS.contains(&ext) && !map.extractor_reads_source(p))
+                .then(|| ext.to_string())
         })
         .collect();
     Ok(found.into_iter().collect())

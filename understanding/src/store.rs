@@ -4,16 +4,16 @@
 
 use crate::risk::RiskView;
 use crate::ruled_out::SessionNotes;
-use crate::{
-    Answered, Card, DesignLine, OpenItem, PartLine, Quiz, Round, RoundStatus, TurnSummary, answered,
-};
+use crate::{Card, DesignLine, OpenItem, PartLine, Quiz, Round, RoundStatus, TurnSummary};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
 };
-use studio_core::{CardRequest, Decision, LiveFacts, Session, Step, Studio, SummaryRequest};
+use studio_core::{
+    Answered, CardRequest, Decision, LiveFacts, Session, Step, Studio, SummaryRequest, answered,
+};
 
 /// A card in the store, with the change it explains and its base, and its record: when it was added,
 /// when its quiz showed, Daniel's guess, his flag on the key, his rating and the longer explanation he

@@ -1149,3 +1149,33 @@ fn a_merged_prs_flag_is_kept_when_it_is_on_a_parts_text() {
         );
     }
 }
+
+#[test]
+fn only_parts_whose_code_is_all_skipped_tests_explain_missing_imports() {
+    let bench = bench();
+    let mut map: Value = serde_json::from_str(MAP).unwrap();
+    map["extractors"] = json!([
+        "python-imports",
+        "rust-modules",
+        "typescript-imports",
+        "c-includes"
+    ]);
+    map["parts"][0]["paths"] = json!(["python/"]);
+    map["parts"][1]["paths"] = json!(["rust/"]);
+    write(&bench.main, "python/tests/example.py", "import app\n");
+    write(&bench.main, "python/README.md", "# Tests\n");
+    write(&bench.main, "rust/tests/example.rs", "fn example() {}\n");
+    bench.commit("system-map.json", &map.to_string());
+    assert!(bench.focus());
+    assert_eq!(bench.state()["skipped_test_parts"], json!(["a"]));
+
+    // A test folder specific to the C extractor.
+    bench.commit("python/unittest/example.cpp", "void example() {}\n");
+    assert!(bench.focus());
+    assert_eq!(bench.state()["skipped_test_parts"], json!(["a"]));
+
+    // The TypeScript extractor reads this file even though the scan calls it a test.
+    bench.commit("python/helper_test.ts", "export const x = 1;\n");
+    assert!(bench.focus());
+    assert_eq!(bench.state()["skipped_test_parts"], json!([]));
+}

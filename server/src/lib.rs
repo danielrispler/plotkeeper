@@ -466,8 +466,11 @@ pub fn logged(metadata: &log::Metadata) -> bool {
 /// The target of the lines the page itself logs (`/api/log`).
 pub(crate) const PAGE_TARGET: &str = "studio_server::page";
 
+/// The operation that lost data marks its error here, independently of the wording.
+pub(crate) const SAVE_TARGET: &str = "studio_server::save";
+
 /// plotkeeper's logger: what is [`logged`] goes to stderr, with its level and target, and an error also to the page as a
-/// `server-error` event with its message, which the notice line shows. An error logged while no page listens is only on stderr.
+/// `server-error` event with its message and whether a save failed. An error logged while no page listens is only on stderr.
 pub struct Logger(Events);
 
 /// The one [`Logger`], which `plotkeeper` installs at start.
@@ -488,21 +491,30 @@ impl log::Log for Logger {
         if !self.enabled(record.metadata()) {
             return;
         }
+        // Keep the originating module in stderr even when the target marks a failed save.
+        let save = record.target() == SAVE_TARGET;
+        let target = if save {
+            record.module_path().unwrap_or(record.target())
+        } else {
+            record.target()
+        };
         // A stderr that cannot be written (a closed pipe, a gone terminal) loses the line: `eprintln!` would panic, and
         // with `exit_on_panic` that would stop plotkeeper, or abort it when the hook's own line panicked again.
         writeln!(
             io::stderr().lock(),
             "[{}][{}] {}",
             record.level(),
-            record.target(),
+            target,
             record.args()
         )
         .ok();
         // The page shows its own errors when it logs them, so they are not sent back to it.
         if record.level() == log::Level::Error && record.target() != PAGE_TARGET {
             let message = record.args().to_string();
-            self.0
-                .emit("server-error", serde_json::Value::String(message));
+            self.0.emit(
+                "server-error",
+                serde_json::json!({ "message": message, "save": save }),
+            );
         }
     }
     fn flush(&self) {}
@@ -532,7 +544,7 @@ const PANIC_EXIT: i32 = 101;
 pub fn report(line: String) {
     let line = scrubbed(&line);
     if lost_data(line) {
-        log::error!("{line}");
+        log::error!(target: SAVE_TARGET, "{line}");
     } else {
         log::warn!("{line}");
     }
@@ -541,7 +553,7 @@ pub fn report(line: String) {
 /// Logs a card store change that could not be saved; it stays in memory until the next save.
 pub fn unsaved(saved: io::Result<()>) {
     if let Err(e) = saved {
-        log::error!("save the card store: {e}");
+        log::error!(target: SAVE_TARGET, "save the card store: {e}");
     }
 }
 
@@ -678,7 +690,7 @@ pub fn resume(studio: &Mutex<Studio>, log: &Path) -> Option<studio_core::Positio
 pub fn save_state(log: &Path, state: &[u8]) {
     let saved = studio_workbench::write_atomic(&studio_hook::state_file(log), state);
     if let Err(e) = saved {
-        log::error!("keep the replayed state: {e}");
+        log::error!(target: SAVE_TARGET, "keep the replayed state: {e}");
     }
 }
 
@@ -687,7 +699,7 @@ pub fn save_roots(log: &Path, roots: &HashMap<String, String>) {
     let written = serde_json::to_vec(roots).map_err(io::Error::from);
     let saved = written.and_then(|bytes| studio_workbench::write_atomic(&roots_file(log), &bytes));
     if let Err(e) = saved {
-        log::error!("keep the worktree roots: {e}");
+        log::error!(target: SAVE_TARGET, "keep the worktree roots: {e}");
     }
 }
 

@@ -122,6 +122,74 @@ fn the_replay_sends_the_list_once_and_a_live_line_sends_it_again() {
     assert!(ids(&lists[0]).contains(&"third"));
 }
 
+#[test]
+fn version_changes_are_logged_without_sending_the_page_a_notice() {
+    struct Warnings(Mutex<Vec<String>>);
+    impl log::Log for Warnings {
+        fn enabled(&self, metadata: &log::Metadata) -> bool {
+            studio_server::logged(metadata)
+        }
+        fn log(&self, record: &log::Record) {
+            if self.enabled(record.metadata()) && record.level() == log::Level::Warn {
+                self.0.lock().unwrap().push(record.args().to_string());
+            }
+        }
+        fn flush(&self) {}
+    }
+    static WARNINGS: Warnings = Warnings(Mutex::new(Vec::new()));
+    log::set_logger(&WARNINGS).unwrap();
+    log::set_max_level(log::LevelFilter::Warn);
+    let dir = tempfile::tempdir().unwrap();
+    // Unix only: the server asks the login shell for agy's version only on Unix.
+    #[cfg(unix)]
+    {
+        let shell = studio_test_support::fake(
+            dir.path(),
+            "login",
+            &studio_test_support::Behaviour {
+                stdout: "agy-test-version".into(),
+                ..Default::default()
+            },
+        );
+        // SAFETY: nextest runs this test in its own process, before any worker threads start.
+        unsafe { std::env::set_var("SHELL", shell) };
+    }
+    let (log, day) = fixture_log(dir.path());
+    let (app, sink) = app(&log);
+    let mut follower = Follower::start_at(&app, &log, NOW);
+    follower.pass();
+    let transcript = dir.path().join("session.jsonl");
+    std::fs::write(&transcript, r#"{"version":"2.0"}"#).unwrap();
+    std::fs::write(dir.path().join("claude-versions.txt"), "1 1.0\n").unwrap();
+    #[allow(
+        clippy::single_element_loop,
+        reason = "on Windows the agy row is gone and one row is left"
+    )]
+    for (stop, expected) in [
+        (
+            serde_json::json!({"session_id":"claude", "hook_event_name":"Stop",
+            "transcript_path":transcript, "studio_received_ms":NOW}),
+            "Claude Code changed from 1.0 to 2.0",
+        ),
+        // Unix only: Windows has no agy version probe.
+        #[cfg(unix)]
+        (
+            serde_json::json!({"conversationId":"agy", "hookEventName":"Stop",
+            "cwd":"/nowhere", "studio_received_ms":NOW}),
+            "agy is agy-test-version",
+        ),
+    ] {
+        append(&day, &format!("{stop}\n"));
+        follower.pass();
+        let warnings = std::mem::take(&mut *WARNINGS.0.lock().unwrap());
+        assert!(
+            warnings.iter().any(|line| line.starts_with(expected)),
+            "{expected}: {warnings:?}"
+        );
+    }
+    assert_eq!(sink.take("notice"), Vec::<serde_json::Value>::new());
+}
+
 /// A warm Windows start checks the process against its first hook observation even when a later
 /// hook with the same pid was already in the saved prefix.
 #[cfg(windows)]

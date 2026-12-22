@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { askFor, cardShown, openDecisions, sendAnswer, startWatching, timedOutPlans } from "../../dist/answer.js";
+import { askFor, cardShown, openDecisions, permissionInTerminal, sendAnswer, startWatching, timedOutPlans } from "../../dist/answer.js";
 import { decisionElement, questionElement } from "../../dist/questions.js";
 import { studio } from "../../dist/state.js";
 import { askKind } from "../../dist/types.js";
@@ -112,6 +112,20 @@ const labels = (card) => card.find("button").map((button) => button.text);
 const later = () => new Promise((done) => setTimeout(done, 1));
 const questions = [{ question: "Which base?", header: "Base", multiSelect: false, options: [{ label: "main", description: null }] }];
 
+test("another agent's ask and answer do not change where a permission is answered", async () => {
+  const session = /** @type {any} */ (claude({ asker: { agent: null, since: 42, on: "permission" } }));
+  const page = await served(session);
+  const own = ask("Bash", null, { command: "ls" }, "own");
+  const other = ask("Bash", "helper", { command: "pwd" }, "other");
+  page.asks([other]);
+  assert.equal(permissionInTerminal(session), true);
+  page.asks([own, other]);
+  assert.equal(permissionInTerminal(session), false);
+  await sendAnswer(own, { decision: "allow" });
+  await sendAnswer(other, { decision: "deny" });
+  assert.equal(permissionInTerminal(session), false, "the page already answered this permission");
+});
+
 test("no card has an Answer in the terminal button", async () => {
   const asked = ask("AskUserQuestion", null, { questions }, "q1");
   const permission = ask("Bash", null, { command: "ls" }, "b1");
@@ -186,4 +200,42 @@ test("sending an answer sees its session", async () => {
       ["answer", "latest"],
     ],
   );
+});
+
+test("the permission card shows the requested file change under its path", () => {
+  globalThis.document = fakeDocument();
+  const card = decisionElement(ask("Edit", null, {
+    file_path: "/repo/flags.txt",
+    old_string: "-- old\nkeep spacing  ",
+    new_string: "++ new\n  <literal>",
+  }));
+  assert.equal(card.querySelector("code")?.textContent, "/repo/flags.txt");
+  assert.deepEqual(Array.from(card.querySelectorAll(".diff-line.del"), (line) => line.textContent), ["--- old", "-keep spacing  "]);
+  assert.deepEqual(Array.from(card.querySelectorAll(".diff-line.add"), (line) => line.textContent), ["+++ new", "+  <literal>"]);
+});
+
+test("a multi-edit shows every replacement in request order and identifies edits of every match", () => {
+  globalThis.document = fakeDocument();
+  const edits = [
+    { old_string: "first", new_string: "updated", replace_all: true },
+    { old_string: "delete me", new_string: "" },
+    { old_string: "", new_string: "append me\n\n" },
+  ];
+  const unknownInput = { edits };
+  const unknown = decisionElement(ask("Other", null, unknownInput));
+  assert.equal(unknown.querySelector("code")?.textContent, JSON.stringify(unknownInput));
+  const malformed = decisionElement(ask("MultiEdit", null, { file_path: "/repo/flags.txt", edits: [...edits, null] }));
+  assert.equal(malformed.querySelector("code")?.textContent, "/repo/flags.txt");
+  assert.equal(malformed.querySelector(".diff-line"), null);
+  const card = decisionElement(ask("MultiEdit", null, { file_path: "/repo/flags.txt", edits }));
+  assert.match(card.textContent, /Replace every match/);
+  assert.deepEqual(Array.from(card.querySelectorAll(".diff-line"), (line) => line.textContent),
+    ["-first", "+updated", "-delete me", "+append me", "+"]);
+});
+
+test("a whole-file write labels the replacement and shows the whole content", () => {
+  globalThis.document = fakeDocument();
+  const card = decisionElement(ask("Write", null, { file_path: "/repo/flags.txt", content: "new\n\nlast\n" }));
+  assert.match(card.textContent, /Whole file: replaces it if it exists/);
+  assert.deepEqual(Array.from(card.querySelectorAll(".diff-line.add"), (line) => line.textContent), ["+new", "+", "+last"]);
 });

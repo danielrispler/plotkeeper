@@ -83,11 +83,6 @@
           <button id="session-details" class="btn quiet small" type="button" aria-expanded="false" aria-controls="session-meta session-panel">Details</button>
         </div>
       </div>
-      <!-- The notice line, above the dock and the plan view, so an error or a refusal from either shows while the story is hidden (#892). -->
-      <div class="notice-row">
-        <p id="notice" role="status" hidden></p>
-        <button id="notice-dismiss" class="btn small" type="button">Dismiss</button>
-      </div>
       <!-- "Now" starts with the open question, docked so it never scrolls away; above the plan view too, for the session's other asks. -->
       <div id="dock" class="dock" hidden></div>
       <!-- The plan view (#899): a waiting plan, step by step, in place of the story, with "Back to the story". With no plan, the planning
@@ -140,7 +135,7 @@
         <!-- Drifted parts (#1106): "M parts drifted · Update map", opening the estimate below; `map-update.ts` fills both. -->
         <div id="map-drifted" class="map-new-files" hidden></div>
         <!-- Pre-flight (#394): the parts a piece of work will likely cross; the palette's `studio::PreFlight` opens it too. -->
-        <button id="pre-flight-button" class="btn quiet small" type="button">Pre-flight</button>
+        <button id="pre-flight-button" class="btn quiet small" type="button" hidden>Pre-flight</button>
         <!-- Fit (#669): the whole map back in view, as the palette's `studio::FitMap` and its key do. -->
         <button id="fit-map-button" class="btn quiet small" type="button">Fit</button>
         <button id="arrange-map-button" class="btn quiet small" type="button" hidden>Arrange map</button>
@@ -163,6 +158,7 @@
           <span id="build-count" class="build-count"></span><span id="build-short" class="build-short"></span>
           <progress id="build-bar" class="map-drafting-bar" max="100" aria-label="Map draft progress"></progress>
           <span id="build-time" class="build-time"></span>
+          <button id="build-resume" class="btn small" type="button" hidden>Resume</button>
           <button id="build-attention" class="btn small build-attention" type="button" hidden></button>
           <button id="build-details" class="btn small quiet" type="button" aria-expanded="false" aria-controls="map-drafting-panel">Details</button>
           <button id="build-stop" class="btn small build-stop" type="button">Stop</button>
@@ -224,6 +220,7 @@
            under that the what's-new toast (#527), after an update, and the Clear toast in the bottom-left corner. While the side area shows, the
            first four stand against its left edge instead (#666). -->
       <section id="toasts" class="toasts" aria-label="Notifications">
+        <div id="toast-status" class="visually-hidden" role="status"></div>
         <div id="toast" class="toast" popover="manual" hidden></div>
         <div id="note-toast" class="toast note" popover="manual" hidden></div>
         <div id="copy-toast" class="toast note copy" popover="manual" hidden></div>
@@ -231,6 +228,10 @@
         <div id="edit-toast" class="toast note edit" popover="manual" hidden></div>
         <div id="pr-toast" class="toast note" popover="manual" hidden></div>
         <div id="error-toast" class="toast note error" popover="manual" hidden></div>
+        <div id="reply-toast" class="toast note message" popover="manual" hidden></div>
+        <div id="settings-toast" class="toast note message" popover="manual" hidden></div>
+        <div id="server-toast" class="toast note message" popover="manual" hidden></div>
+        <div id="writer-toast" class="toast note message" popover="manual" hidden></div>
         <div id="clear-toast" class="toast start clear" popover="manual" hidden></div>
       </section>
     </main>

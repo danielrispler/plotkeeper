@@ -130,6 +130,8 @@ pub struct MapState {
     /// The files the free check found that no part of the shown map owns, by folder, each placed by the scan's rule (`free_check`,
     /// spec #1092, "The free check and the chip"); empty before a check, and for a map that cannot be edited.
     pub new_files: Vec<system_map::FolderPlacement>,
+    /// Parts whose only code is tests skipped by the shown map's extractors.
+    pub skipped_test_parts: Vec<String>,
     /// The parts of the shown map that are drifted (`map_drift.rs`, spec #1092, "Drifted part"), by id in the map's order. Before the
     /// free check, only open flags are known.
     pub drifted: Vec<String>,
@@ -514,6 +516,7 @@ fn read_from(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapS
         edits: None,
         committed: None,
         new_files: Vec::new(),
+        skipped_test_parts: Vec::new(),
         drifted: Vec::new(),
         not_verified: BTreeMap::new(),
         drift_flags: Vec::new(),
@@ -831,7 +834,7 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
             state.drift_flags = crate::map_drift::open_flags(&main, shown);
         }
         if let Some(files) = app.free_checks.files(&main) {
-            state.new_files = new_files(&state, &files);
+            apply_free_check(&mut state, Path::new(&main), &files);
             state.drifted = app.free_checks.drifted(repo, &main, &state);
         } else {
             for flag in &state.drift_flags {
@@ -1441,11 +1444,12 @@ pub fn check_on_focus(app: &Arc<crate::App>, project: &str) -> Option<std::threa
     }))
 }
 
+/// Find parts made only of skipped tests and place unowned files in one ownership pass.
 /// The files among `files` that no part of `state`'s shown map owns, by folder, each placed by the scan's rule (`system_map::placements`);
 /// none for a map that is not drawn from the default branch or the checkout, the two the map-edit command edits. The ownership rule
 /// is the check's own (`touched_for_map` and `check_text` share it), so these are its "tracked, but no part owns it" files. The scan's
 /// copies are not asked about: it finds them among tracked files only.
-fn new_files(state: &MapState, files: &[String]) -> Vec<system_map::FolderPlacement> {
+fn apply_free_check(state: &mut MapState, root: &Path, files: &[String]) {
     let editable = matches!(
         state.from,
         Some(ReadFrom::DefaultBranch | ReadFrom::Checkout)
@@ -1453,18 +1457,21 @@ fn new_files(state: &MapState, files: &[String]) -> Vec<system_map::FolderPlacem
     let Some(source) = state
         .source
         .as_deref()
-        .filter(|_| editable && state.status == Status::Loaded)
+        .filter(|_| state.status == Status::Loaded)
     else {
-        return Vec::new();
+        return;
     };
     let (Ok(map), Ok(value)) = (
         system_map::parse_lenient(source),
         serde_json::from_str::<serde_json::Value>(source),
     ) else {
-        return Vec::new();
+        return;
     };
-    let unowned = system_map::touched_for_map(&map, files).unowned;
-    system_map::placements(&value, &unowned, &[])
+    let touched = system_map::touched_for_map(&map, files);
+    state.skipped_test_parts = map.skipped_test_parts(root, files, &touched);
+    if editable {
+        state.new_files = system_map::placements(&value, &touched.unowned, &[]);
+    }
 }
 
 #[cfg(test)]

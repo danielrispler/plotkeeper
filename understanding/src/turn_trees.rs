@@ -9,11 +9,12 @@
 //!   `--prune=now`); a ref keeps the tree and every blob it holds, so a turn's hunks stay readable.
 
 use crate::fingerprint::{git, is_own, names, reflog};
-use std::sync::Mutex;
 use std::{fs, path::Path};
+use std::{path::PathBuf, process::Command, sync::Mutex, time::Duration};
 use studio_core::{
     Facts, Numstat, RootDiff, Studio, TurnDiff, TurnFiles, TurnFilesSnapshot, compute_turn_files,
 };
+use studio_workbench::run::{self, run_until};
 
 /// The refs' namespace.
 const REFS: &str = "refs/plotkeeper/turns";
@@ -173,6 +174,101 @@ pub fn turn_hunk(
 pub fn anchor(root: &Path, session: &str, turn: usize, side: &str, tree: &str) -> Option<()> {
     let name = format!("{REFS}/{session}/{turn}/{:08x}-{side}", hash(root));
     git(root, &["update-ref", &name, tree]).map(drop)
+}
+
+/// The shared Git directory of a checkout with saved turn diffs. Linked worktrees share one set of refs.
+pub struct SavedDiffs {
+    common: PathBuf,
+    deletes: Vec<u8>,
+}
+
+fn refs_command(dir: &Path) -> Command {
+    let mut command = run::git(dir);
+    command
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_NAMESPACE")
+        .args(["-c", "core.hooksPath=/dev/null"]);
+    command
+}
+
+const REFS_LIMIT: Duration = Duration::from_secs(30);
+
+impl SavedDiffs {
+    /// Look only in this checkout. A plain project folder may have no Git repository.
+    pub fn find(root: &Path) -> Result<Option<Self>, String> {
+        if !root.join(".git").try_exists().map_err(|e| e.to_string())? {
+            return Ok(None);
+        }
+        let dir = run_until(
+            refs_command(root).args([
+                "--git-dir=.git",
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-common-dir",
+            ]),
+            REFS_LIMIT,
+        )
+        .map_err(|e| e.to_string())?;
+        let common = PathBuf::from(
+            String::from_utf8(dir.stdout)
+                .map_err(|e| e.to_string())?
+                .trim_end_matches(['\r', '\n']),
+        );
+        let refs = run_until(
+            refs_command(&common).args([
+                "--git-dir=.",
+                "for-each-ref",
+                "--format=%(refname) %(objectname)",
+                &format!("{REFS}/"),
+            ]),
+            REFS_LIMIT,
+        )
+        .map_err(|e| e.to_string())?;
+        // Git can exit successfully while warning that it skipped a broken ref.
+        if !refs.stderr.is_empty() {
+            return Err(String::from_utf8_lossy(&refs.stderr).trim().to_owned());
+        }
+        let mut deletes = Vec::new();
+        for line in refs.stdout.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+            let space = line
+                .iter()
+                .position(|b| *b == b' ')
+                .ok_or("invalid Git ref")?;
+            let name = &line[..space];
+            if name.starts_with(REFS.as_bytes()) && name.get(REFS.len()) == Some(&b'/') {
+                deletes.extend_from_slice(b"delete ");
+                deletes.extend_from_slice(name);
+                deletes.push(0);
+                deletes.extend_from_slice(&line[space + 1..]);
+                deletes.push(0);
+            }
+        }
+        Ok((!deletes.is_empty()).then_some(Self { common, deletes }))
+    }
+
+    /// Delete just the refs found before consent, in one transaction. Never follow a symbolic
+    /// ref to a branch, and refuse the transaction if a tree has since changed.
+    pub fn delete(self) -> Result<(), String> {
+        run::run_until_with_input(
+            refs_command(&self.common).args([
+                "--git-dir=.",
+                "update-ref",
+                "--no-deref",
+                "-z",
+                "--stdin",
+            ]),
+            &self.deletes,
+            REFS_LIMIT,
+        )
+        .map(drop)
+        .map_err(|e| e.to_string())
+    }
+
+    /// The repository identity across worktrees.
+    pub fn repository(&self) -> &Path {
+        &self.common
+    }
 }
 
 /// FNV-1a of a worktree's root, so that worktrees of one repository, which share its refs, each

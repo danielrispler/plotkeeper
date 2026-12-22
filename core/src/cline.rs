@@ -220,7 +220,11 @@ fn adapt(raw: Raw) -> Event {
         // Its `ask_question` waits on Daniel from its real start to its end (#862): Cline runs every
         // `beforeTool` of a batch before any of its tools (spec #853, Q9).
         "toolStarted" if raw.tool_name == "ask_question" => {
-            happened.push(Happened::CallNotice(Some(id.clone())));
+            let text = raw.tool_input["question"].as_str().map(str::to_owned);
+            happened.push(Happened::CallNotice {
+                id: Some(id.clone()),
+                on: crate::WaitingOn::Question { text },
+            });
         }
         "afterTool" => {
             let parts = raw.outcomes.as_deref().unwrap_or_default();

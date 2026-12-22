@@ -1,8 +1,11 @@
 // The page's small parts: the server's commands, events and log, and the elements every region builds.
 
+import { element, pressable, text } from "./elements.js";
 import { showError } from "./notice.js";
 import type { Connection } from "./transport.js";
 import type { Args, Command, Reply, Step } from "./types.js";
+
+export { element, pressable, text } from "./elements.js";
 
 type None = Record<string, never>;
 
@@ -39,7 +42,7 @@ export const messageOf = (e: unknown): string => (e instanceof Error ? e.message
 // What of a line may reach the log, as Rust's `scrubbed` keeps it: one line, up to the first quote mark, so a writer's words never do.
 const kept = (line: string) =>
   (line.replace(/\s*\n\s*/g, " ").split('"')[0] ?? "").replace(/[: ]+$/, "");
-/** An `error` also shows in the notice line (#191), whole, unless the view shows it itself (`notice` false); the server does not send the
+/** An `error` also shows in the reply toast (#1442), whole, unless the view shows it itself (`notice` false); the server does not send the
  * UI's own lines back as `server-error`. */
 export function logLine(level: "warn" | "error", line: string, notice = true) {
   if (level === "error" && notice) {
@@ -58,24 +61,11 @@ export function logUncaught(target: Pick<Window, "addEventListener">) {
 }
 
 /**
- * The page's element `id`, which `index.html` holds; with `type`, checked to be one, so a caller needs no cast. A missing or mistyped
- * element is a broken page, and fails here by its id.
- */
-export function element(id: string): HTMLElement;
-export function element<T extends HTMLElement>(id: string, type: abstract new () => T): T;
-export function element(id: string, type?: abstract new () => HTMLElement): HTMLElement {
-  const found = document.getElementById(id);
-  if (!found) throw new Error(`#${id} is not on the page`);
-  const kind = found.constructor.name;
-  if (type && !(found instanceof type)) throw new Error(`#${id} is ${kind}, not ${type.name}`);
-  return found;
-}
-
-/**
  * A question before a button destroys something (#459): the dialog's heading, what is lost, and the confirm button's words, which repeat
  * the button's verb.
  */
 export type Confirm = { heading: string; lost: string; verb: string };
+
 /**
  * Opens the confirm dialog with Cancel focused, as Delete's is (`story.ts`), and resolves to true only when Daniel confirms; Cancel, Esc
  * or any other close resolve to false. The answer comes from the button that submitted the form and from the dialog's cancel, which fire
@@ -97,13 +87,6 @@ export function confirmed(ask: Confirm): Promise<boolean> {
     };
     dialog.showModal();
   });
-}
-
-export function text<K extends keyof HTMLElementTagNameMap>(tag: K, content: string, className = ""): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  node.className = className;
-  node.textContent = content;
-  return node;
 }
 
 /**
@@ -538,19 +521,6 @@ export function stamp(words: string): string {
 export function age(from: number, to = Date.now()): string {
   const minutes = Math.floor((to - from) / 60_000);
   return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h`;
-}
-
-/**
- * A button: the one button component (danielrispler/Falinks#566), its type, pressed state and click. Only a real toggle has a pressed
- * state; any other button, a disclosure among them (which says `aria-expanded`), passes null and has no `aria-pressed` (#456). A
- * button whose caller wires its own listeners passes no `click`.
- */
-export function pressable<T extends HTMLElement>(button: T, pressed: boolean | null, click?: (event: MouseEvent) => void): T {
-  button.classList.add("btn");
-  button.setAttribute("type", "button");
-  if (pressed !== null) button.setAttribute("aria-pressed", String(pressed));
-  if (click) button.addEventListener("click", click);
-  return button;
 }
 
 /**

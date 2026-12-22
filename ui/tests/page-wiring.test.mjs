@@ -32,7 +32,7 @@ test("every element the page looks up is in the page", () => {
   assert.deepEqual(missing, []);
 });
 
-test("a server error is shown in the notice line", () => {
+test("a server error is sent to the main-page toast", () => {
   const main = sources.find(([name]) => name === "main.ts")[1];
-  assert.match(main, /listen<string>\("server-error", showError\)/);
+  assert.match(main, /listen<\{ message: string; save: boolean \}>\("server-error", showServerError\)/);
 });

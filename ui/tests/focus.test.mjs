@@ -101,7 +101,7 @@ test("toasts take keyboard focus: each main action is a button beside its ×, an
     }
   }
   // A pointer press keeps focus where it was.
-  assert.match(read("toast.ts"), /addEventListener\("pointerdown", \(event\) => event\.preventDefault\(\)\)/);
+  assert.match(read("toast-stack.ts"), /addEventListener\("pointerdown", \(event\) => event\.preventDefault\(\)\)/);
 });
 
 test("the toasts are manual popovers in one region named Notifications, and none is a status (#457)", () => {

@@ -32,7 +32,7 @@ import { clearIntroductions, introduce, mistIntroduction } from "./introduce.js"
 import { hasWords } from "./map-progress.js";
 import { logStop, markMap } from "./stop-rules.js";
 import { availability, confirmed, element, failure, held, hint, invoke, isUnavailable, keyed, listen, mark, messageOf, newest, pageStore, patch, pressable, statusLine, svg, text } from "./dom.js";
-import { cameraRig, type CameraRig, type CanvasArea, firstCamera, fitCamera, panTo, revealPan, zoomAt, zoomBand } from "./map-camera.js";
+import { cameraRig, type CameraRig, type CanvasArea, firstCamera, fitCamera, offsetManualView, panTo, revealPan, zoomAt, zoomBand } from "./map-camera.js";
 import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, arrangeInside, resizeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openSpots, openAt, own, points, put, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, organicLayout, placement, plateTitle, type Size, type Sizes, actorSize, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import { askKeep, drawKeep, startKeep } from "./map-keep.js";
@@ -139,7 +139,7 @@ let timeline = false;
 // The camera of `project`, made by the first draw of its map from its saved view; `openMap` of another project drops it.
 let rig: CameraRig | null = null;
 let surface: HTMLElement | null = null;
-let area: (CanvasArea & { panelHeight: number }) | null = null;
+let area: (CanvasArea & { panelHeight: number; headHeight: number }) | null = null;
 let observing: ResizeObserver | null = null;
 // The sheet's plate the camera last revealed, so a later draw does not pan Daniel's view back to it.
 let revealed: string | null = null;
@@ -382,6 +382,10 @@ export function projectsChanged() {
 /** Reads the map again, for a change the view itself made (a tier, Clear fog); the payload decides whether it draws. */
 export const reloadMap = () => (project === null ? Promise.resolve() : load(project, false));
 
+export function resumeRuns() {
+  void invoke("runs_resume").then(reloadMap).catch(failure("runs_resume", "error"));
+}
+
 // The gutter around the plates when the camera reveals or fits them: `--map-gutter` in tokens.css.
 const mapGutter = 32;
 // An empty map has no bounds to frame.
@@ -426,7 +430,7 @@ function moveCamera(to: Camera, glide: boolean, mode: "fitted" | "yours" = "your
   if (!rig?.move(to, mode)) return;
   applyCamera(glide);
   cameraHooks.forEach((hook) => hook());
-  rememberCamera(rig.user());
+  rememberCamera(offsetManualView(rig.user(), area?.headHeight ?? 0));
 }
 
 function rememberCamera(to: Camera) {
@@ -536,7 +540,8 @@ function arrangeMap(undo: boolean) {
   const items = [...doc.parts, ...doc.actors];
   const ids = new Set([...items.filter(item => own(current.zoneOf, item.id) === undefined), ...zones].map(item => item.id));
   if (!ids.size) return;
-  const prior = { positions: pairs(Object.fromEntries(Object.entries(current.positions).filter(([id]) => ids.has(id)))), inside: insidePairs(current.inside), view: rig.user() };
+  const previous = rig.user();
+  const prior = { positions: pairs(Object.fromEntries(Object.entries(current.positions).filter(([id]) => ids.has(id)))), inside: insidePairs(current.inside), view: offsetManualView(previous, area?.headHeight ?? 0) };
   let next = undo ? undoArrangements.get(path)?.before : undefined;
   if (!undo) {
     const area = canvasSize(current.slots.canvas);
@@ -561,7 +566,7 @@ function arrangeMap(undo: boolean) {
     if (project !== path || !loaded) return;
     applyLayout(loaded.user, layout);
     loaded.user.view = layout.view;
-    if (rig?.user() === prior.view) rig.setUser(layout.view);
+    if (rig?.user() === previous) rig.setUser(offsetManualView(layout.view, -(area?.headHeight ?? 0)));
     const restoreFocus = undo && document.activeElement === element("undo-arrangement-button");
     draw();
     cameraHooks.forEach(hook => hook());
@@ -670,8 +675,6 @@ function drawHead(state: MapState | null) {
   drawEdits(element("map-edits"), editableState, (done) => {
     if (done === project) load(done, false).catch(failure("map"));
   });
-  // A folder in no git repository offers no run (#753).
-  element("pre-flight-button").hidden = state?.status === "not-git";
   const menu = element("map-actions");
   const more = element("map-more");
   more.hidden = state?.status !== "loaded" || !!scrub || timeline;
@@ -1706,15 +1709,20 @@ function revealUnderHead(grown: number) {
 // ResizeObserver reports the canvas after layout, including a new row in the
 // head. Only a change of window dimensions asks the rig to resize the view.
 function measureCanvas(partsChanged = false) {
-  if (!surface?.clientWidth || !surface.clientHeight) return;
-  const { x, y } = surface.getBoundingClientRect();
+  if (!surface) return;
+  const { x, top: y } = surface.getBoundingClientRect();
+  const headHeight = y - element("map").getBoundingClientRect().top;
+  // A sheet may need the saved camera to reveal its part before the first resize.
+  const saved = savedCamera();
+  if (!rig && saved && (!saved.mode || saved.mode === "yours")) rig = cameraRig(offsetManualView(saved, -headHeight));
+  if (!surface.clientWidth || !surface.clientHeight) return;
   // Update map can grow twice, first while reading the scope and then with
   // the estimate. The strip, ready and week lines must never trigger a reveal.
   const panels = document.querySelectorAll<HTMLElement>(".map-head > .map-place:not([hidden])");
   const panelHeight = [...panels].reduce((sum, panel) => sum + panel.offsetHeight, 0);
-  const next = { x, y, w: surface.clientWidth, h: surface.clientHeight, windowWidth: innerWidth, windowHeight: innerHeight, panelHeight };
+  const next = { x, y, w: surface.clientWidth, h: surface.clientHeight, windowWidth: innerWidth, windowHeight: innerHeight, panelHeight, headHeight };
   const before = rig?.user();
-  const mode = before?.mode ?? savedCamera()?.mode ?? "following";
+  const mode = before?.mode ?? saved?.mode ?? "following";
   const fit = () => fittedCamera(view, mode === "following") ?? unmoved;
   if (!rig) {
     rig = cameraRig({ ...fit(), mode });
@@ -1728,7 +1736,6 @@ function measureCanvas(partsChanged = false) {
   if (before !== rig.user()) {
     surface.querySelector<HTMLElement>(".map-scan-actions:popover-open")?.hidePopover();
     applyCamera(false);
-    if (before && rig.user().mode !== "following") rememberCamera(rig.user());
   }
 }
 
@@ -1746,10 +1753,6 @@ function startCamera(canvas: HTMLElement, partsChanged = false) {
     observing = new ResizeObserver(() => measureCanvas());
     observing.observe(canvas);
   }
-  // Restoring a manual view doesn't need a measured canvas. A sheet may
-  // already need that camera to reveal its part before the first resize.
-  const saved = savedCamera();
-  if (!rig && saved && (!saved.mode || saved.mode === "yours")) rig = cameraRig(saved);
   measureCanvas(partsChanged);
   applyCamera(false);
 }
@@ -2091,6 +2094,7 @@ function draw() {
   // A Map diff draws its own copy of today's map, with the PR's added and removed items in it; a past commit draws without it.
   const shown = loaded?.status === "loaded" && !past && diff?.source ? diff : null;
   const doc = !unverifiedSave && loaded?.status === "loaded" && loaded.source !== null ? parseMap(past?.source ?? shown?.source ?? loaded.source) : null;
+  element("pre-flight-button").hidden = !doc?.ok;
   const misted = doc?.ok && !past && !timeline && doc.parts.some((part) => own(loaded?.fog, part.id));
   const legend = element("map-legend");
   legend.querySelector(".legend-mist")?.toggleAttribute("hidden", !!loaded?.personal && !misted);
@@ -2225,7 +2229,7 @@ function startMapMenu() {
 /** Wires the view: the project menu, the window's focus and a merge the server saw. */
 export function startMap(given: MapDeps) {
   deps = given;
-  startBuildStrip();
+  startBuildStrip(resumeRuns);
   window.addEventListener("resize", () => measureCanvas());
   hint(element("arrange-map-button"), "Arrange the whole map and fit it in view").addEventListener("click", () => arrangeMap(false));
   hint(element("undo-arrangement-button"), "Restore the prior positions and camera").addEventListener("click", () => arrangeMap(true));

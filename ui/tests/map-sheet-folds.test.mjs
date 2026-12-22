@@ -610,6 +610,31 @@ test("Copy for agent copies the spec's text: live notes only, You said first, ne
   assert.equal(ruledCopy("Hook", many).split("\n").length, 11);
 });
 
+test("Talks to explains skipped test imports only for the named part on the current map", () => {
+  explanations(false);
+  fresh();
+  stored.set("map-sheet-details", "false");
+  const line = "Imports in test files aren't shown.";
+  for (const { parts, scrub, linked, shown } of [
+    { parts: ["store"], shown: true },
+    { parts: ["store"], linked: true, shown: true },
+    { parts: ["server"], shown: false },
+    { parts: ["store"], scrub: { commit: "abc" }, shown: false },
+    { shown: false },
+  ]) {
+    const current = view({ scrub });
+    if (parts) Object.assign(current.state, { skipped_test_parts: parts });
+    if (!linked) current.doc.links = [];
+    const { card } = sheetCard(current, store);
+    const talks = fold(card, "Talks to");
+    assert.equal(Boolean(talks), shown);
+    const body = classed(card, "sheet-fold").find((each) => each.dataset.fold === "talks");
+    assert.equal(all(body).some((each) => each.text === line), shown);
+    assert.equal(all(body).some((each) => each.text === "No link at this part"), !shown);
+    assert.equal(classed(body, "sheet-links").length, linked ? 1 : 0);
+  }
+});
+
 test("the strip shows newest first and follows a local commit and a Personal map edit", async () => {
   const v = view({ project: "/personal" });
   v.state.personal = true;

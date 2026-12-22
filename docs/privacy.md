@@ -84,19 +84,13 @@ These use your own `gh` and `git`, with your own login.
 Event files are deleted once they are more than 30 days old, when plotkeeper starts or while it runs. Summaries, notes and briefs stay until you delete them. To delete everything:
 
 1. In Settings, remove any API key you saved.
-2. Stop plotkeeper and run `plotkeeper uninstall`. It removes the hooks and keeps your history.
+2. Stop plotkeeper and run `plotkeeper uninstall` in a terminal. It removes the hooks and keeps your recorded history. If it finds saved diffs, answer yes when it asks whether to delete them. Your Git commits and branches stay. Saved diffs are local Git refs that a normal `git push` skips and `git push --mirror` sends.
 3. Delete the data folder:
    - macOS: `~/Library/Application Support/plotkeeper/`
    - Linux: `~/.local/share/plotkeeper/`, or `plotkeeper/` in your `$XDG_DATA_HOME`
    - Windows: `%USERPROFILE%\AppData\Local\plotkeeper\`
 4. Delete the background runs' folder: `~/Library/Caches/plotkeeper/` on macOS, `~/.cache/plotkeeper/` or `plotkeeper/` in your `$XDG_CACHE_HOME` on Linux. On Windows they are inside the folder in step 3.
-5. In each git repository you worked in, remove the snapshots plotkeeper kept of each turn's files. They are local refs that a normal `git push` does not send, but `git push --mirror` would:
-
-   ```sh
-   git for-each-ref --format='delete %(refname)' refs/plotkeeper/ | git update-ref --stdin
-   ```
-
-6. Clear your browser's data for `127.0.0.1`.
+5. Clear your browser's data for `127.0.0.1`.
 
 What an AI provider or GitHub already received is under their policies; ask them to delete it.
 

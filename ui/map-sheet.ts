@@ -385,13 +385,17 @@ function sheetFolds(view: MapView, part: Part, sheet: Sheet, explain: boolean) {
   // The laws and links at this part that landed without Daniel's say: marked "not yet ratified", with accept and overturn. Of now only.
   const unratified = view.scrub ? sheetPending([], part.id, []) : sheetPending(view.state.ratify ?? [], part.id, view.doc.links);
   const talks = talksRows(view, part.id, unratified, explain);
+  const skippedTests = !view.scrub && view.state.skipped_test_parts?.includes(part.id);
+  const talksBody = talks.length ? [listOf("sheet-links", talks)] : [];
+  if (skippedTests) talksBody.push(statusLine("empty", "Imports in test files aren't shown."));
+  else if (!talks.length) talksBody.push(statusLine("empty", "No link at this part"));
   const glances = sheetGlances(sheet, talks.length);
   const here = text("div", "", "sheet-here");
   const extra = text("div", "", "sheet-extra");
   const make: Record<FoldKey, () => Fold> = {
     week: () => fold(partFolds, "week", "", explain, [text("div", "", "week-commits")]),
     laws: () => fold(partFolds, "laws", glances.laws, explain, lawsBody(view, part.id, sheet, unratified)),
-    talks: () => fold(partFolds, "talks", glances.talks, explain, talks.length ? [listOf("sheet-links", talks)] : [statusLine("empty", "No link at this part")]),
+    talks: () => fold(partFolds, "talks", glances.talks, explain, talksBody),
     here: () => fold(partFolds, "here", "", explain, [here]),
     holds: () => fold(partFolds, "holds", glances.holds, explain, [heldList(view.project, sheet.holds)]),
     ruled: () => fold(partFolds, "ruled", "", explain, [text("div", "", "sheet-ruled")]),
@@ -412,7 +416,7 @@ function sheetFolds(view: MapView, part: Part, sheet: Sheet, explain: boolean) {
   folds.append(...[...drawn.values()].map((each) => each.node));
   const empty = [
     ...(sheet.laws.length ? [] : [drawn.get("laws")]),
-    ...(talks.length ? [] : [drawn.get("talks")]),
+    ...(talks.length || skippedTests ? [] : [drawn.get("talks")]),
   ].filter((each) => each !== undefined);
   for (const { node } of empty) node.id = `part-sheet-${node.dataset.fold}`;
   return { folds, empty, extra };

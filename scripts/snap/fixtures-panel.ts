@@ -112,6 +112,38 @@ const mapPanel = (check: string, extra: Fixture = {}): Fixture => {
   });
   return { ...f, sessions: extra.sessions ?? sessions, selected: null, snapDone: "panel ok" };
 };
+const manyPrs = (expanded: boolean): Fixture => mapPanel(`
+      const tray = document.getElementById("map-tray");
+      const toggle = () => tray.querySelector(".tray-toggle");
+      if (toggle()?.textContent !== "Show all (98)" || tray.querySelectorAll(".tray-row").length !== 3)
+        return log("snap:fail expected three rows and Show all (98)");
+      if (${expanded}) {
+        toggle().click();
+        const list = tray.querySelector(".tray-list");
+        if (toggle().textContent !== "Show fewer" || list.querySelectorAll(".tray-row").length !== 98)
+          return log("snap:fail expected the full tray");
+        list.scrollTop = list.scrollHeight;
+        if (!list.scrollTop || list.lastElementChild.getBoundingClientRect().bottom > list.getBoundingClientRect().bottom + 1)
+          log("snap:fail cannot scroll to the last PR");
+        list.scrollTop = 0;
+      }
+      const box = tray.getBoundingClientRect();
+      if (!box.height || box.top < 0 || box.left < 0 || box.bottom > innerHeight || box.right > innerWidth)
+        log("snap:fail tray outside the window");
+      log("panel ok");`, {
+    map_state: mapState({ ready: Array.from({ length: 98 }, (_, i) => ({
+      number: 400 + i, title: ["Keep the selected chapter in view", "Show changes to the map", "Restore the last session"][i % 3],
+      head: "b".repeat(40), brief: null,
+    })) }),
+  });
+
+export const trayFixtures = {
+  mapTrayClosed1280: () => manyPrs(false),
+  mapTrayClosed1440: () => manyPrs(false),
+  mapTrayOpen1280: () => manyPrs(true),
+  mapTrayOpen1440: () => manyPrs(true),
+};
+
 export const mapStoryIntroduction = (): Fixture => mapPanel(`
       const intro = document.getElementById("map-introduction");
       if (intro?.textContent !== "This PR's story is ready: play it to see what changed" || !intro.offsetHeight) log("snap:fail no ready story introduction");
@@ -2156,6 +2188,52 @@ export const panelNeedsYou = (): Fixture => {
       if (document.getElementById("session-details").getAttribute("aria-expanded") !== "false") log("snap:fail Details is open");
       const headed = ["state", "block"].map((id) => document.getElementById(id)).map((node) => (node.checkVisibility() ? node.textContent : "hidden")).join(" | ");
       if (headed !== "Needs you | question") log("snap:fail the closed header says " + headed);`);
+};
+
+// The full permission diff wraps inside the dock and only the long preview scrolls.
+function permissionEdit(long: boolean): Fixture {
+  const s = panelSession({ name: "Update the example configuration", state: "needs_you", turns: [] });
+  const oldString = "mode: draft";
+  const newString = long
+    ? ["mode: ready", "example: " + "x".repeat(300), ...Array.from({ length: 24 }, (_, i) => `option_${i + 1}: true`)].join("\n")
+    : "mode: ready\nshow_preview: true";
+  const expectedLines = ["-" + oldString, ...newString.split("\n").map((line) => "+" + line)];
+  return mapPanel(`
+      await press(row("p1"));
+      await wait(500);
+      const dock = document.getElementById("dock");
+      const card = dock.querySelector(".decision");
+      const box = card?.querySelector(".permission-diff");
+      if (!box?.checkVisibility()) return log("snap:fail the edit preview is missing");
+      if (card.querySelector("code")?.textContent !== "/w/plotkeeper/example.yml") log("snap:fail the edit path is missing");
+      const lines = [...box.querySelectorAll(".diff-line")].map((line) => line.textContent);
+      if (JSON.stringify(lines) !== ${JSON.stringify(JSON.stringify(expectedLines))}) log("snap:fail the preview lost lines");
+      if (box.scrollWidth > box.clientWidth + 1) log("snap:fail the preview scrolls sideways");
+      if ((box.scrollHeight > box.clientHeight + 1) !== ${long}) log("snap:fail the preview has the wrong vertical scroll");
+      const buttons = [...card.querySelectorAll(".answer-buttons button")];
+      if (buttons.map((button) => button.textContent).join("/") !== "Allow/Deny") log("snap:fail the edit answers are missing");
+      if (${long}) {
+        box.scrollTop = box.scrollHeight;
+        if (box.scrollTop === 0 || box.lastElementChild.lastElementChild.getBoundingClientRect().bottom > box.getBoundingClientRect().bottom + 1) log("snap:fail the end of the preview cannot be reached");
+      }
+      for (const button of buttons) {
+        const bounds = button.getBoundingClientRect();
+        if (!button.checkVisibility() || bounds.top < box.getBoundingClientRect().bottom - 1 || bounds.bottom > Math.min(dock.getBoundingClientRect().bottom, innerHeight) + 1) log("snap:fail " + button.textContent + " is outside the visible dock");
+      }
+      box.scrollTop = 0;
+      log("panel ok");`, {
+    sessions: [s],
+    select: { __by: "id", values: { p1: { session: s, agent: null } } },
+    watch: [{ nonce: "edit", hook_event_name: "PermissionRequest", tool_name: "Edit", agent_id: null, asked_ms: Date.now(),
+      tool_input: { file_path: "/w/plotkeeper/example.yml", old_string: oldString, new_string: newString } }],
+  });
+}
+
+export const permissionEditFixtures = {
+  mapPermissionEditShort1280: () => permissionEdit(false),
+  mapPermissionEditShort1440: () => permissionEdit(false),
+  mapPermissionEditLong1280: () => permissionEdit(true),
+  mapPermissionEditLong1440: () => permissionEdit(true),
 };
 
 /**

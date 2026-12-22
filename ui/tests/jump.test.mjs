@@ -103,7 +103,7 @@ test("the header's button appears, renames and goes as the session's terminal ch
   assert.equal(button.hidden, true, "no session selected, no button");
 });
 
-test("the jump key asks for the selected session's jump and says a refusal in the notice line; with no jump it does nothing", async () => {
+test("the jump key asks for the selected session's jump and says a refusal in the reply toast; with no jump it does nothing", async () => {
   const herdr = terminal({ bundle: "dev.herdr.app", herdr: "t10y", app: "Herdr" });
   const rows = [
     { name: "a jump that fails says why", session: sessionOf({ terminal: herdr }), fails: "Herdr isn't running", want: [["jump", { session: "s1" }]] },
@@ -120,8 +120,8 @@ test("the jump key asks for the selected session's jump and says a refusal in th
     refusal = null;
     assert.deepEqual(calls.filter(([command]) => command === "jump"), want, name);
     if (fails) {
-      assert.match(page.get("notice").textContent, new RegExp(fails), name);
-      assert.equal(page.get("notice").hidden, false, name);
+      assert.match(page.get("reply-toast").textContent, new RegExp(fails), name);
+      assert.equal(page.get("reply-toast").hidden, false, name);
     }
   }
 });

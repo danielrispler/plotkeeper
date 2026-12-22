@@ -4,7 +4,7 @@
 
 import { messageOf } from "./dom.js";
 import { isObject } from "./settings.js";
-import type { Ci, CommitFiles, DriftFlag, Fog, UnreadCommit, HistoricalMap, HistoryEntry, MapDiff, MapTag, MapState, MapWeek, Proof, MapDraft, MapScan } from "./types.js";
+import type { Ci, CommitFiles, DriftFlag, Fog, UnreadCommit, HistoricalMap, HistoryEntry, MapDiff, MapTag, MapState, MapWeek, Proof, MapDraft, MapScan, Runs } from "./types.js";
 
 export type Tier = "core" | "interface" | "black-box";
 export type Point = { x: number; y: number };
@@ -36,10 +36,10 @@ export const sizeOf = (sizes: Sizes, id: string): Size => own(sizes, id) ?? plat
 export const dragThreshold = 6;
 /**
  * The layers Esc peels, first to last (user story 5, spec #334 and spec #380): an overlay over the map (a micro-world, #399, then the pre-flight,
- * #394; spec #378, "Layers and keys"), the patch review (#398), a session badge's list (#562), a drawer, a brief's "not confirmed" popover (#491), a PR brief (closing it keeps its step), a scrubbed past commit (back to now), Timeline mode (#1087, left as a scrub is), a part's sheet, then the left panel (#385). The
+ * #394; spec #378, "Layers and keys"), the patch review (#398), a session badge's list (#562), a drawer, a brief's "not confirmed" popover (#491), a PR brief (closing it keeps its step), a scrubbed past commit (back to now), Timeline mode (#1087, left as a scrub is), a part's sheet, the left panel (#385), then the expanded tray. The
  * tickets that add them register a `Layer` under its name in `map.ts`; the Map view itself is left only when none is open.
  */
-export const layerOrder = ["micro-world", "pre-flight", "patch-review", "badges", "drawer", "popover", "brief", "scrubbed", "timeline", "sheet", "panel"] as const;
+export const layerOrder = ["micro-world", "pre-flight", "patch-review", "badges", "drawer", "popover", "brief", "scrubbed", "timeline", "sheet", "panel", "tray"] as const;
 export type LayerName = (typeof layerOrder)[number];
 /**
  * A layer Esc peels; `holdsFocus`: the keyboard's focus is inside it, which Esc closes first (spec #1035, Q14). A layer without one has no
@@ -317,7 +317,7 @@ export function rimPoint(center: Point, size: Size, toward: Point): Point {
 
 /** A project switch: closes the layers that belong to the project shown, whatever the next one draws, since it may have no map to draw. */
 export function switchProject(layers: Partial<Record<LayerName, Layer>>) {
-  for (const name of ["micro-world", "pre-flight", "patch-review", "badges", "popover", "brief"] as const) if (layers[name]?.open()) layers[name].close();
+  for (const name of ["micro-world", "pre-flight", "patch-review", "badges", "popover", "brief", "tray"] as const) if (layers[name]?.open()) layers[name].close();
 }
 
 /**
@@ -1079,6 +1079,12 @@ export function briefZones(doc: { links: Pick<MapLink, "id" | "from" | "to">[]; 
 }
 /** The word a Map diff's tag writes on a plate's edge. */
 export const tagWord = (tag: MapTag): string => ({ added: "New", removed: "Gone", edited: "Edited" })[tag];
+
+/** Resume affects the whole queue, including projects the page isn't showing. */
+export function resumeWords(runs: Runs | null | undefined): string {
+  const count = runs?.queued ?? 0;
+  return count ? `Resume ${count} queued run${count === 1 ? "" : "s"}` : "Resume";
+}
 
 /**
  * Where a Map draft's part or zone stands (#753, stories 14-16 and 20; ticket #763; spec #855): as its latest group does, since a redraft of

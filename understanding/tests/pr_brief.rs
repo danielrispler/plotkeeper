@@ -289,7 +289,7 @@ fn a_failed_claim_check_stores_its_error_and_the_brief_is_still_stored() {
 }
 
 #[test]
-fn a_language_counts_as_unread_by_the_fixed_table_and_the_maps_extractors() {
+fn a_language_counts_as_unread_by_the_maps_extractors() {
     let map = |extractors: &str| {
         MAP.replacen(
             "\"version\": 1,",
@@ -309,6 +309,41 @@ fn a_language_counts_as_unread_by_the_fixed_table_and_the_maps_extractors() {
         .unwrap(),
         [".go", ".kt", ".py"]
     );
+    assert_eq!(
+        no_extractor(
+            &map(r#""extractors": ["python-imports"],"#),
+            &paths(&["beta/b.py", "x/y.kt"])
+        )
+        .unwrap(),
+        [".kt"]
+    );
+    let mixed = paths(&[
+        "alpha/a.py",
+        "alpha/a.kt",
+        "beta/a.cs",
+        "beta/a.fs",
+        "beta/a.fsi",
+        "beta/a.fsx",
+        "beta/a.vb",
+    ]);
+    for (extractors, expected) in [
+        (
+            r#""extractors": ["python-imports"],"#,
+            &[".cs", ".fs", ".fsi", ".fsx", ".kt", ".vb"][..],
+        ),
+        (
+            r#""extractors": ["rust-modules"],"#,
+            &[".cs", ".fs", ".fsi", ".fsx", ".kt", ".py", ".vb"][..],
+        ),
+        (r#""extractors": ["dotnet-projects"],"#, &[".kt", ".py"][..]),
+    ] {
+        assert_eq!(
+            no_extractor(&map(extractors), &mixed).unwrap(),
+            expected,
+            "{extractors}"
+        );
+    }
+
     // CSS, HTML, JSON, YAML, Markdown and shell never count.
     assert!(
         no_extractor(

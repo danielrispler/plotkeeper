@@ -287,7 +287,7 @@ const partialView = (): BriefView => {
   view.brief.partial_facts = {
     cut: { files_cut: ["ui/map-tray.ts", "ui/map-brief.ts"], files_partial: ["server/src/pr_briefs.rs"], bytes_sent: 65_536, bytes_cut: 20_480 },
     claim_error: "the claim check timed out after 120 s",
-    no_extractor: [".py"],
+    no_extractor: [".kt"],
   };
   return view;
 };
@@ -305,7 +305,7 @@ export const mapBriefPartialFacts = (open: boolean): Fixture =>
       if (!lines[0].textContent.startsWith("The diff was cut: 64\\u00a0KiB sent, 20\\u00a0KiB not") || lines[0].querySelectorAll(".brief-facts-files li").length !== 3) log("snap:fail the cut line: " + lines[0].textContent);
       if (!lines[0].textContent.includes("server/src/pr_briefs.rs (in part)")) log("snap:fail the file sent in part is not marked");
       if (lines[1].textContent !== "The claim check failed: the claim check timed out after 120 s") log("snap:fail the claim line: " + lines[1].textContent);
-      if (!lines[2].textContent.startsWith("No extractor reads .py files")) log("snap:fail the language line: " + lines[2].textContent);
+      if (!lines[2].textContent.startsWith("No extractor reads .kt files")) log("snap:fail the language line: " + lines[2].textContent);
       document.getElementById("brief-next").click();
       await wait(300);
       if (document.querySelector("#map-brief .brief-facts") !== chip || !chip.open) log("snap:fail a step on reset the chip");

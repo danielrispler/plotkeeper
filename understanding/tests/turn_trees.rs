@@ -992,3 +992,47 @@ fn a_turns_tracked_non_markdown_file_leaves_triage_whichever_tool_wrote_it() {
         );
     }
 }
+
+#[test]
+fn deleting_saved_diffs_touches_only_turn_refs_and_reports_unreadable_ones() {
+    use studio_understanding::{SavedDiffs, anchor};
+
+    for broken in [false, true] {
+        let (dir, _) = repo();
+        let root = dir.path();
+        git(root, &["tag", "v1"]);
+        git(root, &["branch", "keep"]);
+        for name in [
+            "refs/plotkeeper/turns-other/x",
+            "refs/plotkeeper/other",
+            "refs/other/keep",
+        ] {
+            git(root, &["update-ref", name, "HEAD"]);
+        }
+        let before = git(root, &["show-ref", "--head"]);
+        for side in ["start", "end"] {
+            anchor(root, SESSION, 0, side, "HEAD^{tree}").unwrap();
+        }
+        git(root, &["pack-refs", "--all"]);
+        git(
+            root,
+            &[
+                "symbolic-ref",
+                "refs/plotkeeper/turns/link",
+                "refs/heads/keep",
+            ],
+        );
+        if broken {
+            let bad = root.join(".git/refs/plotkeeper/turns/unreadable");
+            fs::write(&bad, "bad ref\n").unwrap();
+            assert!(
+                SavedDiffs::find(root).is_err(),
+                "a partial listing cannot count as a successful cleanup"
+            );
+            fs::remove_file(bad).unwrap();
+        }
+        SavedDiffs::find(root).unwrap().unwrap().delete().unwrap();
+        assert_eq!(git(root, &["show-ref", "--head"]), before);
+        assert!(SavedDiffs::find(root).unwrap().is_none());
+    }
+}

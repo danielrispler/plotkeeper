@@ -40,7 +40,7 @@ test("every button the scripts build is the button component", () => {
   );
   assert.ok(built.length > 10);
   assert.deepEqual(built.filter(([, line]) => !/pressable\(|\bbtn\b/.test(line)), []);
-  assert.match(read("dom.ts"), /classList\.add\("btn"\)/);
+  assert.match(read("elements.ts"), /classList\.add\("btn"\)/);
   // A `className =` after `pressable` would drop the component's class.
   const clobbered = scripts.flatMap((name) => {
     const source = read(name);

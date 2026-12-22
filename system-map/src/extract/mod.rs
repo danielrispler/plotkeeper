@@ -43,6 +43,12 @@ pub(crate) trait Extractor {
         false
     }
 
+    /// Whether this reader skips the file as a test. Readers with other reasons to skip
+    /// source files narrow this so a failed parse or build constraint never suffices.
+    fn skips_test(&self, repo: &Repo, file: &str) -> bool {
+        self.skips(repo, file)
+    }
+
     /// Whether the repository holds a file it would read: a tracked, non-ignored file it reads and does not skip.
     fn detect(&self, repo: &Repo) -> bool {
         repo.files()
@@ -336,6 +342,14 @@ pub(crate) fn run(registry: &[&dyn Extractor], names: &[String], repo: &Repo) ->
             .collect(),
         members,
     }
+}
+
+/// .NET project references cover their source languages even though the extractor reads project files.
+pub(crate) fn dotnet_reads_source(file: &str, named: impl FnOnce(&str) -> bool) -> bool {
+    matches!(
+        file.rsplit_once('.').map(|(_, ext)| ext),
+        Some("cs" | "fs" | "fsi" | "fsx" | "vb")
+    ) && named("dotnet-projects")
 }
 
 /// The parts one of the named extractors reads: those that own a file it reads and does not skip.

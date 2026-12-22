@@ -6,7 +6,7 @@ use super::{Roots, Studio};
 use crate::{
     Agent, Answer, BlockedCommand, BlockedStatus, Change, CheckLists, Decision, Fingerprint, Kind,
     NameRequest, Output, PlanMode, Prompt, Purpose, Question, RoundRequest, Sender, Session,
-    Source, Span, State, Step, Stopped, Transcript, Turn, agy,
+    Source, Span, State, Step, Stopped, Transcript, Turn, WaitingOn, agy,
     checks::{self, matched},
     claude,
     event::{Event, Happened, Origin, Start, Tool, ToolKind, TranscriptFormat},
@@ -617,17 +617,25 @@ impl Take<'_> {
                         .passes(tool, &event.cwd, event.agent_id.as_deref()) =>
             {
                 let (name, input) = (tool.name.clone(), tool.input.clone());
-                (self.session).block(Cause::Call, name, input, event.agent_id.clone(), self.at);
+                (self.session).block(
+                    Cause::Call,
+                    WaitingOn::Permission,
+                    name,
+                    input,
+                    event.agent_id.clone(),
+                    self.at,
+                );
             }
             Happened::PermissionNotice => self.permission_notice(),
-            Happened::CallNotice(call) => {
+            Happened::CallNotice { id, on } => {
                 let agent = event.agent_id.clone();
-                (self.session).notice_on(call.as_deref(), agent, self.at);
+                (self.session).notice_on(id.as_deref(), on.clone(), agent, self.at);
             }
             Happened::ElicitationAsked => {
                 let agent = event.agent_id.clone();
                 (self.session).block(
                     Cause::Elicitation,
+                    WaitingOn::Other,
                     String::new(),
                     Value::Null,
                     agent,
@@ -649,6 +657,30 @@ impl Take<'_> {
                 waited.for_each(|w| w.stopped = true);
             }
             Happened::ToolEnd { tool, failed, .. } => self.tool_end(tool, *failed),
+            Happened::QuestionAsked(on) => {
+                let session = &mut *self.session;
+                // shortcut: a question's second event that lands after its answer asks again; the trial's came 6 ms
+                // apart and its answer 15 s later, so key it by its call if a log shows otherwise.
+                let open = |b: &Block| b.cause == Cause::Question && b.on == *on;
+                if !session.blocks.iter().any(open) {
+                    let agent = event.agent_id.clone();
+                    session.block(
+                        Cause::Question,
+                        on.clone(),
+                        String::new(),
+                        Value::Null,
+                        agent,
+                        self.at,
+                    );
+                }
+            }
+            Happened::QuestionReplied { call, replies } if event.agent_id.is_none() => {
+                self.session.blocks.retain(|b| b.cause != Cause::Question);
+                self.question_replied(call, replies);
+            }
+            Happened::Interrupted if event.agent_id.is_none() => {
+                self.session.blocks.retain(|b| b.cause != Cause::Question);
+            }
             _ => {}
         }
     }
@@ -718,12 +750,38 @@ impl Take<'_> {
         let agent = event.agent_id.clone();
         session.block(
             Cause::Denied,
+            WaitingOn::Other,
             tool.name.clone(),
             tool.input.clone(),
             agent,
             at,
         );
         session.blocks.last_mut().expect("just pushed").denied = Some(id.to_owned());
+    }
+
+    /// Daniel's answer to a question asked with no call to wait on, Codex's (#1435), in the terminal: its decision is
+    /// recorded as a question's, so its turn's summary and the history read it as one.
+    fn question_replied(&mut self, call: &str, replies: &[crate::Answered]) {
+        if replies.is_empty() {
+            return;
+        }
+        let questions: Vec<Value> = (replies.iter())
+            .map(|r| serde_json::json!({ "question": r.question }))
+            .collect();
+        let answer: serde_json::Map<String, Value> = (replies.iter())
+            .map(|r| (r.question.clone(), r.reply.clone().into()))
+            .collect();
+        self.session.decisions.push(Decision {
+            call: call.to_owned(),
+            agent: None,
+            tool: claude::QUESTION_TOOL.into(),
+            input: serde_json::json!({ "questions": questions }),
+            answer: answer.into(),
+            at: self.at,
+            source: Source::Terminal,
+            mode: None,
+            message: None,
+        });
     }
 
     /// Daniel's Allow or Decline, in a log from before the card went (#572): the decision enters the
@@ -809,9 +867,10 @@ impl Take<'_> {
             text: prompt.to_owned(),
         };
         // Daniel's prompt, queued too, answers a round's questions, as its form does (spec #967,
-        // Q18); a wake-up is not his, so the round stays open through its turn (spec #998).
+        // Q18), and moves past Codex's question (#1435); a wake-up is not his, so the round stays open through its
+        // turn (spec #998).
         if !wake_up {
-            session.blocks.retain(|b| b.cause != Cause::Round);
+            (session.blocks).retain(|b| !matches!(b.cause, Cause::Round | Cause::Question));
         }
         // A prompt with its running turn's id is the next turn's (danielrispler/Falinks#434, decision 4).
         if self.event.prompt_id.is_some() && !self.starts && self.in_turn {
@@ -1127,19 +1186,37 @@ impl Take<'_> {
                 turn: session.current_turn(),
             });
         }
+        let asks = tool.asks().then(|| match tool.kind {
+            ToolKind::Question => WaitingOn::questions(&tool.input["questions"], "question"),
+            _ => WaitingOn::Other,
+        });
         // The hooks are async, so a block on this call may have landed first.
         // shortcut: a block whose call ended before the block landed stays until the turn
         // ends; remember ended calls if auto-denied calls (danielrispler/Falinks#322) show it.
         if let Some(id) = &call.id {
             let unbound = session.blocks.iter_mut();
-            let unbound = unbound.filter(|w| w.calls.is_empty() && w.takes(&call));
-            unbound.for_each(|w| w.calls.push((id.clone(), call.agent.clone())));
+            let unbound = unbound
+                .filter(|w| w.calls.is_empty() && w.takes(&call, session.capabilities.agent));
+            for block in unbound {
+                block.calls.push((id.clone(), call.agent.clone()));
+                // A permission prompt can be the notice of this question or plan (#1434).
+                if block.cause == Cause::Notice
+                    && let Some(on) = &asks
+                {
+                    block.on.clone_from(on);
+                }
+            }
         }
-        let asks = tool.asks();
-        let (tool, input, agent) = (call.tool.clone(), call.input.clone(), call.agent.clone());
         session.running.push(call);
-        if asks {
-            session.block(Cause::Call, tool, input, agent, at);
+        if let Some(on) = asks {
+            session.block(
+                Cause::Call,
+                on,
+                tool.name.clone(),
+                tool.input.clone(),
+                event.agent_id.clone(),
+                at,
+            );
         }
     }
 
@@ -1157,6 +1234,7 @@ impl Take<'_> {
             Some(block) => block.noticed = true,
             None => session.block(
                 Cause::Notice,
+                WaitingOn::Permission,
                 String::new(),
                 Value::Null,
                 agent.clone(),

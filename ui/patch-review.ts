@@ -64,7 +64,7 @@ export function lawAction(law: string, patches: LawPatch[] | null | undefined): 
   return { law, kind: "proven", id: newest.id };
 }
 
-/** The notice line of what Open draft PR did. */
+/** The reply to Open draft PR. */
 export function openedLine(opened: LawPatchOpened): string {
   return opened.kind === "pr" ? `Draft PR #${opened.number} opened: ${opened.url}` : "Out of date, run again: the patch no longer applies to the default branch";
 }
