@@ -4761,11 +4761,11 @@ export const mapUpdateEstimate = (): Fixture =>
     chip().click();
     await wait(300);
     if (upd.hidden || chip().getAttribute("aria-expanded") !== "true") return log("snap:fail the press opened no estimate");
-    const line = upd.querySelector("[data-key='update line']")?.textContent ?? "";
+    const line = upd.querySelector(".map-update-line")?.textContent ?? "";
     if (!/^3 parts · about .+ · Uses your Claude subscription$/.test(line)) log("snap:fail the estimate line says " + JSON.stringify(line));
     const parts = [...upd.querySelectorAll("[data-key='update parts'] li")].map((li) => li.textContent);
     if (JSON.stringify(parts) !== JSON.stringify(["relay · new · 12 files", "Hook · drifted · 4 files", "Core · drifted · 9 files"])) log("snap:fail the parts are " + JSON.stringify(parts));
-    const usage = upd.querySelector("[data-key='update line']");
+    const usage = upd.querySelector(".map-update-line");
     chip().focus();
     usage.focus();
     await wait(600);

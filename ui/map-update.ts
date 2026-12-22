@@ -11,7 +11,7 @@ import { copyButton } from "./copy-button.js";
 import { barOf, forgetBar, meterOf, paintMeter } from "./map-draft.js";
 import { counted, flagLine, parseMap } from "./map-model.js";
 import { progressRun, stepsRun } from "./map-progress.js";
-import { updateUsage } from "./run-cost.js";
+import { updateUsage, withHover } from "./run-cost.js";
 import type { MapDraft, MapPartText, MapRewrite, MapState, MapUpdateScope } from "./types.js";
 
 // One project's Update map: whether its panel is open as the estimate, the scope read for it, the run the server holds (an update's Map draft),
@@ -235,11 +235,7 @@ function estimateNodes(state: MapState, now: Update): HTMLElement[] {
   const line = text("p", `${counted(scope.parts.length, "part", "parts")} · ${updateTime(scope)} · ${words}`, "map-scan-sub map-update-line");
   line.dataset.key = "update line";
   if (warning) line.append(text("span", " " + warning, "map-scan-share"));
-  if (hover) {
-    line.setAttribute("tabindex", "0");
-    hint(line, hover);
-  }
-  shown.push(list, line);
+  shown.push(list, withHover(line, hover));
   if (scope.run_unavailable !== null) {
     const why = text("p", `${scope.run_unavailable} Give this to your own agent, in the project:`, "map-scan-sub");
     why.dataset.key = "update unavailable";

@@ -53,6 +53,17 @@ test("the chip and the run's Stop or Done act on the project and the run they sh
   assert.deepEqual(calls.at(-1), ["map_draft_discard", { project: "/w/three" }]);
 });
 
+// The panel with the estimate open for `project`, by the chip's press.
+const opened = async (project) => {
+  const chip = /** @type {any} */ (document.createElement("div"));
+  const panel = /** @type {any} */ (document.createElement("div"));
+  drawUpdate(chip, panel, stateOf(project, ["a"]), true, () => {});
+  await settled();
+  button(chip, "Update map").click();
+  await settled();
+  return panel;
+};
+
 test("Update map's one usage line follows the plan, warns above 15 parts, and stays with no recorded run (#1272)", async () => {
   const [subscription, api, unknown] = usagePlans;
   const sub = subscription.line, login = unknown.line;
@@ -74,15 +85,6 @@ test("Update map's one usage line follows the plan, warns above 15 parts, and st
   ];
   held = null;
   const before = { ...scope };
-  const opened = async (project) => {
-    const chip = /** @type {any} */ (document.createElement("div"));
-    const panel = /** @type {any} */ (document.createElement("div"));
-    drawUpdate(chip, panel, stateOf(project, ["a"]), true, () => {});
-    await settled();
-    button(chip, "Update map").click();
-    await settled();
-    return panel;
-  };
   for (const [at, [name, plan, estimate, count, words, hover]] of rows.entries()) {
     const parts = Array.from({ length: count }, (_, i) => ({ id: `p${i}`, new: false, files: 2 }));
     Object.assign(scope, before, { run_unavailable: null, plan, estimate, parts });
@@ -92,13 +94,27 @@ test("Update map's one usage line follows the plan, warns above 15 parts, and st
     assert.equal(line.text.split(" · ").slice(2).join(" · "), words, name);
     assert.equal(hintOf(line)?.textContent ?? null, hover, name);
     assert.equal(line.getAttribute("tabindex"), hover && "0", `${name}: its hover opens on focus`);
-    assert.equal(panel.querySelector(".map-update-cost"), null, `${name}: one usage line`);
+    assert.equal(panel.querySelector(".run-cost"), null, `${name}: one usage line`);
     assert.doesNotMatch(hintOf(button(panel, "Start Update map"))?.textContent ?? "", /plan/, name);
   }
   Object.assign(scope, before, { run_unavailable: null, parts: [] });
   const panel = await opened("/w/usage-none");
   assert.equal(panel.querySelector(".map-update-line"), null, "nothing to update");
   assert.equal(button(panel, "Start Update map"), undefined);
+  Object.assign(scope, before);
+});
+
+test("a plan found while Update map's estimate is open gives its line a hover that opens (#1272)", async () => {
+  const [subscription] = usagePlans;
+  held = null;
+  const before = { ...scope };
+  Object.assign(scope, before, { run_unavailable: null });
+  const open = await opened("/w/usage-found");
+  Object.assign(scope, { plan: "max", estimate: subscription.figure });
+  drawUpdate(/** @type {any} */ (document.createElement("div")), open, stateOf("/w/usage-found", ["a"]), true, () => {});
+  const found = open.querySelector(".map-update-line");
+  assert.equal(hintOf(found)?.textContent, subscription.hover);
+  assert.ok(found.listeners.focus && found.listeners.pointerenter, "the redrawn line opens its hover");
   Object.assign(scope, before);
 });
 

@@ -1,7 +1,8 @@
 // A run's cost on the page (spec #1056, "Where the figures show"): the server works the figures out (`server/src/run_cost.rs`), so the page
-// only puts words round them and says in the hover where a figure comes from. A missing figure draws nothing, never a zero.
+// only puts words round them and says in the hover where a figure comes from. A missing figure draws nothing, never a zero;
+// only Update map says there is no estimate yet.
 
-import { hint, text } from "./dom.js";
+import { hint, keyed, text } from "./dom.js";
 import type { Figure, MapUpdateScope } from "./types.js";
 
 /** Where a figure comes from: a share rests on a factor measured on `measured`; dollars are the run's API price as recorded. */
@@ -10,12 +11,22 @@ export const costHover = (figure: Figure): string =>
     ? "The run's API price, as the claude CLI recorded it."
     : `API price of the run, turned into your plan's share by a factor measured on ${figure.measured}; Anthropic does not publish plan sizes.`;
 
-// One usage or cost line, in the time hint's style. One with a hover is in the Tab order, so the hover opens on focus too.
-function lineOf(words: string, hover: string | null, className: string, tag: "p" | "span"): HTMLElement {
-  const line = text(tag, words, `run-cost ${className}`.trim());
-  if (hover === null) return line;
+const lineOf = (words: string, className: string, tag: "p" | "span") => text(tag, words, `run-cost ${className}`.trim());
+
+// `line` with its hover, in the Tab order so the hover opens on focus too.
+function explained(line: HTMLElement, hover: string): HTMLElement {
   line.setAttribute("tabindex", "0");
   return hint(line, hover);
+}
+
+/**
+ * A usage line with its hover, if it has one. The plan can be found between two draws, and `patch` keeps a node without the new one's
+ * listeners, so a line with a hover has a key of its own and replaces one drawn without.
+ */
+export function withHover(line: HTMLElement, hover: string | null): HTMLElement {
+  if (hover === null) return line;
+  explained(line, hover);
+  return keyed(line, `${line.dataset.key ?? "usage"} hover`);
 }
 
 const SUBSCRIPTION = "Uses your Claude subscription";
@@ -33,12 +44,12 @@ function usageOf(figure: Figure | null | undefined): { words: string; hover: str
 export function estimateLine(figure: Figure | null | undefined, className = "", tag: "p" | "span" = "p"): HTMLElement | null {
   if (!figure) return null;
   const { words, hover } = usageOf(figure);
-  return lineOf(words, hover, className, tag);
+  return withHover(lineOf(words, className, tag), hover);
 }
 
 /** What a run took: "Took about 2% of the 5-hour window"; null when the view carries no figure. */
 export const spentLine = (figure: Figure | null | undefined, className = "", tag: "p" | "span" = "p"): HTMLElement | null =>
-  figure ? lineOf(`Took ${figure.text}`, costHover(figure), className, tag) : null;
+  figure ? explained(lineOf(`Took ${figure.text}`, className, tag), costHover(figure)) : null;
 
 // A large run's words: beside an API key's price, or a sentence of its own.
 const largeOf = (what: "build" | "update", large: boolean, api: boolean) => ({

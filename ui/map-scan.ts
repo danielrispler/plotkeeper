@@ -13,7 +13,7 @@ import { availability, closeButton, hint, isUnavailable, messageOf, patch, press
 import { UNREACHABLE } from "./transport.js";
 import { buildTime, counted, frameSize, insideSpots, ignoredFolders, languagesLine, type MapDoc, openAt, own, parseMap, placement, type Point, plateSize, rimPoint, rolledLines, scanPrompt, organicLayout, unrecognisedLine, points, put, zoneOf } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
-import { buildUsage, LARGE_ABOVE } from "./run-cost.js";
+import { buildUsage, LARGE_ABOVE, withHover } from "./run-cost.js";
 import type { MapDraft, MapScan, MapState, Placement, ScanEdit } from "./types.js";
 
 type Doc = Extract<MapDoc, { ok: true }>;
@@ -365,11 +365,7 @@ export function draftBlock(
     const usage = text("p", line, "run-cost map-scan-time");
     usage.dataset.key = "scan usage";
     if (warning) usage.append(text("span", " " + warning, "map-scan-share"));
-    if (share) {
-      usage.tabIndex = 0;
-      hint(usage, share);
-    }
-    block.append(usage);
+    block.append(withHover(usage, share));
   }
   if (why !== null) block.append(text("p", why, "map-scan-why"));
   if (acts.refused) {

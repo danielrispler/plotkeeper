@@ -1032,6 +1032,21 @@ test("a failed Map draft group shows its Retry's usage by plan, and the ready dr
     assert.equal(hintOf(usage)?.textContent ?? null, hover, plan);
     assert.equal(usage.getAttribute("tabindex"), hover && "0", `${plan}: its hover opens on focus`);
   }
+  // The plan is found between two draws: the line drawn without a hover gets one that opens.
+  const { patch } = await import("../../dist/dom.js");
+  const { draftBlock } = await import("../../dist/map-scan.js");
+  /** @type {[string, (estimate: any) => HTMLElement[]][]} */
+  const lines = [
+    ["Retry", (estimate) => failedOf(draft([group("writer-failed", estimate)], false, null), doc, acts)],
+    ["Build my map", (estimate) => [draftBlock({ estimate, ignore_candidates: [] }, [], null, /** @type {any} */ ({ draft() {}, refused: null }))]],
+  ];
+  for (const [name, nodesOf] of lines) {
+    const box = /** @type {any} */ (document.createElement("div"));
+    patch(box, nodesOf(usagePlans[2].figure));
+    patch(box, nodesOf(usagePlans[0].figure));
+    const { listeners } = box.querySelector(".run-cost");
+    assert.ok(listeners.focus && listeners.pointerenter, `${name}: the redrawn line opens its hover`);
+  }
   const took = figure("about 3% of the 5-hour window");
   assert.deepEqual(costWords(headOf(draft([], true, took), doc, "draft /w/app", 0)), ["Took about 3% of the 5-hour window"]);
   assert.deepEqual(costWords(headOf(draft([], false, took), doc, "draft /w/app", 0)), [], "not until the draft is ready");
