@@ -4188,7 +4188,7 @@ export const mapQuiet = (): Fixture => mapOpened(`
     const fitRest = paint(fit), linkRest = stroke(), lawRest = looks(law).backgroundColor;
     const handleRest = looks(resize, "::after").color;
     if (fitRest.join() !== [ink("color", "faint"), clear].join()) log("snap:fail the toolbar button is not plain faint text at rest");
-    if (linkRest === ink("color", "link")) log("snap:fail the resting link still has its old stroke");
+    if (linkRest !== ink("color", "link") || linkRest === ink("color", "link-focus")) log("snap:fail the resting link is not its quiet, readable stroke");
     if (lawRest === ink("color", "law-check")) log("snap:fail the resting law is still at full strength");
     if (handleRest === ink("color", "muted")) log("snap:fail the resting handle is still at full strength");
     const linkLaw = document.querySelector('.map-links [data-mark="law:understanding-answers"]');
