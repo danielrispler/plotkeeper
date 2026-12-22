@@ -5,7 +5,7 @@
 // at the permission request names no call id, so a card takes the request of its call's tool, input and agent. Only
 // Claude Code runs the answer hook, so another agent's session gets no requests and no "Timed out" (D24).
 
-import { releaseMode } from "./banner.js";
+import { releaseMode, shownMode } from "./banner.js";
 import { failure, invoke, listen } from "./dom.js";
 import { studio } from "./state.js";
 import { type Ask, type AskedCall, askKind, type PlanMode, type Question, type Session } from "./types.js";
@@ -169,9 +169,10 @@ export async function sendAnswer(ask: Ask, reply: Reply) {
     answeredPermission = { nonce: ask.nonce, session, agent: asker.agent, since: asker.since };
   }
   // An answer is an act in the view: the rail's mode is decided again (ticket #977), and its session is seen (#1019, "The read point"), by
-  // its row's id.
-  releaseMode();
+  // its row's id. Context mode is what an answered session gets, so it stays: the next draw, before the server moves the session on, would
+  // decide Decision mode and hold it (#1463).
   const row = studio.selection?.session.id;
+  if (row !== undefined && shownMode(row) === "decision") releaseMode();
   if (row !== undefined) invoke("see_session", { id: row }).catch(failure("see_session"));
   current = { session, asks: current.asks.filter((open) => open.nonce !== ask.nonce) };
   redraw();

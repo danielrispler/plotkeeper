@@ -373,7 +373,13 @@ test("the mode is held while the state changes, and switches once Daniel selects
   draw({ ...idle, state: "needs_you" });
   assert.ok(header("session-disclosure").hidden && !header("state").hidden, "Decision mode has its full header");
   assert.equal(context(), null, "selected again, the session needs Daniel: Decision mode, with no Context left over");
+  // The held layout never says an answered request still asks, nor shows its call as the step once the turn is over (#1463).
+  const box = () => [header("intention-label").hidden, header("intention-label").textContent, header("step").hidden];
+  assert.deepEqual(box(), [false, "Why it asks", false]);
+  draw({ ...idle, state: "your_turn" });
+  assert.deepEqual(box(), [false, "Latest from the agent", true]);
   draw({ ...idle, state: "running" });
+  assert.deepEqual(box(), [false, "Latest from the agent", false]);
   assert.equal(context(), null, "a change away from Needs you keeps Decision mode");
   releaseMode();
   draw({ ...idle, state: "running" });
