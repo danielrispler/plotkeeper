@@ -338,6 +338,7 @@ pub struct Turn {
     #[serde(skip)]
     pub(crate) held: Vec<Output>,
     /// How its checks ended, its workers' included: each suite's last run (danielrispler/plotkeeper#112).
+    #[serde(serialize_with = "serialize_checks")]
     pub checks: Vec<Check>,
     /// The checks the feed lists under it: of its own agent, each one's latest run while it runs or
     /// after it failed, newest first.
@@ -829,6 +830,46 @@ fn serialize_agents<S: serde::Serializer>(
         failed: agent.failed(),
         faded: agent.faded(),
         asked: agent.prompt.lines().map(str::trim).find(|l| !l.is_empty()),
+    });
+    serializer.collect_seq(wire)
+}
+
+/// A turn's checks as the page reads them (#1436): of each one's runs only the last, and of that only its call and
+/// worker. On the turn and not on `checks::Run`, whose every field stored facts keep. `Studio::save` gets them whole.
+fn serialize_checks<S: serde::Serializer>(
+    checks: &[Check],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    if !crate::saved::unsaved(&checks) {
+        return serializer.collect_seq(checks);
+    }
+    #[derive(Serialize)]
+    struct LastRun<'a> {
+        call: &'a str,
+        agent: Option<&'a str>,
+    }
+    #[derive(Serialize)]
+    struct Wire<'a> {
+        suite: &'a str,
+        worktree: &'a str,
+        foreign: bool,
+        status: CheckStatus,
+        retries: u32,
+        /// Empty for a check with no run.
+        runs: Vec<LastRun<'a>>,
+    }
+    let wire = checks.iter().map(|check| Wire {
+        suite: &check.suite,
+        worktree: &check.worktree,
+        foreign: check.foreign,
+        status: check.status,
+        retries: check.retries,
+        runs: (check.runs.last().iter())
+            .map(|run| LastRun {
+                call: &run.call,
+                agent: run.agent.as_deref(),
+            })
+            .collect(),
     });
     serializer.collect_seq(wire)
 }

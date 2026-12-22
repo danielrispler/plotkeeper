@@ -503,8 +503,8 @@ fn start(
             }
         };
         loop {
-            // A Personal map, or one not committed yet, places it as it places a PR brief (#753, #1373).
-            let passed = crate::map::uncommitted_map(Path::new(&project));
+            // Today's map places a range that ends before the first tracked map.
+            let passed = crate::map::read_map(Path::new(&project)).source;
             let written = gather_catch_up(Path::new(&project), &part, &fog, passed.as_deref())
                 .and_then(|mut source| {
                     know(&mut source);

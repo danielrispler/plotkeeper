@@ -43,7 +43,7 @@ fn lines(diff: &MapDiff, tag: Tag) -> Vec<String> {
 fn pr_500s_split_shows_its_two_new_parts_its_rewritten_parts_as_edited_and_its_new_and_gone_lines()
 {
     let (_dir, main) = landed(PR500[0], PR500[1], 500);
-    let diff = of(Path::new(&main), 500, None).expect("PR 500 changed the map");
+    let diff = of(Path::new(&main), 500, None, None).expect("PR 500 changed the map");
     // The prototype's tags (local-evidence/2026-11-26-step4-pr-map-grilling/prototype, build_data.py).
     assert_eq!(
         tagged(&diff.parts, Tag::Added),
@@ -103,7 +103,7 @@ fn drawn(diff: &MapDiff, key: &str) -> Vec<String> {
 #[test]
 fn pr_351s_removal_keeps_the_gone_parts_their_lines_and_laws_on_todays_map_as_ghosts() {
     let (_dir, main) = landed(PR351[0], PR351[1], 351);
-    let diff = of(Path::new(&main), 351, None).expect("PR 351 changed the map");
+    let diff = of(Path::new(&main), 351, None, None).expect("PR 351 changed the map");
     assert_eq!(
         tagged(&diff.parts, Tag::Removed),
         ["shell", "terminal-daemon"]
@@ -143,7 +143,7 @@ const PR558: [&str; 2] = [
 #[test]
 fn pr_558s_held_item_edits_tag_nothing_and_only_its_own_purpose_change_is_edited() {
     let (_dir, main) = landed(PR558[0], PR558[1], 558);
-    let diff = of(Path::new(&main), 558, None).expect("PR 558 changed the map");
+    let diff = of(Path::new(&main), 558, None, None).expect("PR 558 changed the map");
     // Held items changed on six more parts, and `map-briefs-runs`'s paths: no tag on them.
     assert_eq!(
         diff.parts,
@@ -208,7 +208,7 @@ fn zones_new_gone_and_edited_are_tagged_by_id_and_a_part_that_moved_zones_is_edi
     let root = dir.path();
     let base = commit(root, &before, "Map (#1)");
     let head = commit(root, &after, "The change (#7)");
-    let diff = of(Path::new(&main), 7, None).expect("the zones changed");
+    let diff = of(Path::new(&main), 7, None, None).expect("the zones changed");
     assert_eq!(
         diff.zones,
         BTreeMap::from([
@@ -235,7 +235,7 @@ fn zones_new_gone_and_edited_are_tagged_by_id_and_a_part_that_moved_zones_is_edi
 #[test]
 fn a_map_with_no_zones_gives_a_document_with_no_zones() {
     let (_dir, main) = landed(&small("Old.", "[]", "[]"), &small("New.", "[]", "[]"), 7);
-    let diff = of(Path::new(&main), 7, None).expect("a held item changed");
+    let diff = of(Path::new(&main), 7, None, None).expect("a held item changed");
     assert!(diff.zones.is_empty());
     let map: Value = serde_json::from_str(&diff.source).unwrap();
     assert_eq!(
@@ -248,7 +248,7 @@ fn a_map_with_no_zones_gives_a_document_with_no_zones() {
 #[test]
 fn a_held_items_edit_alone_tags_nothing_but_still_gives_a_document() {
     let (_dir, main) = landed(&small("Old.", "[]", "[]"), &small("New.", "[]", "[]"), 7);
-    let diff = of(Path::new(&main), 7, None).expect("a held item changed");
+    let diff = of(Path::new(&main), 7, None, None).expect("a held item changed");
     assert!(diff.parts.is_empty() && diff.lines.is_empty() && diff.laws.is_empty());
 }
 
@@ -265,7 +265,7 @@ fn a_flipped_link_is_one_line_on_both_sides_so_it_is_untagged() {
         "[]",
     );
     let (_dir, main) = landed(&before, &after, 7);
-    let diff = of(Path::new(&main), 7, None).expect("the link changed");
+    let diff = of(Path::new(&main), 7, None, None).expect("the link changed");
     assert!(diff.lines.is_empty(), "{:?}", diff.lines);
 }
 
@@ -344,9 +344,9 @@ fn a_reformatted_map_has_no_document() {
     let pretty =
         serde_json::to_string_pretty(&serde_json::from_str::<Value>(&map).unwrap()).unwrap();
     let (_dir, main) = landed(&map, &pretty, 7);
-    assert_eq!(of(Path::new(&main), 7, None), None);
+    assert_eq!(of(Path::new(&main), 7, None, None), None);
     // A PR that is not on the default branch and not open has nothing to compare either.
-    assert_eq!(of(Path::new(&main), 8, None), None);
+    assert_eq!(of(Path::new(&main), 8, None, None), None);
 }
 
 #[test]
@@ -369,7 +369,7 @@ fn an_open_pr_compares_its_merge_base_with_its_head_and_main_moving_after_it_sho
         {"id":"d","name":"D","caption":"c","purpose":"p","tier":"core","paths":["d/"],"holds":[]}
     ));
     commit(root, &moved.to_string(), "Part d (#2)");
-    let diff = of(Path::new(&main), 3, Some(&head)).expect("the PR changed the map");
+    let diff = of(Path::new(&main), 3, Some(&head), None).expect("the PR changed the map");
     assert_eq!(diff.head, head);
     assert_eq!(
         diff.base,
@@ -394,7 +394,7 @@ fn an_open_pr_compares_its_merge_base_with_its_head_and_main_moving_after_it_sho
         },
         "The PR (#3)",
     );
-    let done = of(Path::new(&main), 3, None).expect("the landed PR changed the map");
+    let done = of(Path::new(&main), 3, None, None).expect("the landed PR changed the map");
     assert_eq!(done.head, git(root, &["rev-parse", "HEAD"]));
     assert_eq!(done.base, git(root, &["rev-parse", "HEAD~1"]));
     assert_eq!(lines(&done, Tag::Added), ["a|c"]);
@@ -432,7 +432,7 @@ fn a_prs_new_zone_is_drawn_with_the_parts_the_head_puts_in_it_and_a_gone_zone_ke
         ("c".into(), "gone".into()),
     ]);
     // While it is open, today's map is the base's.
-    let open = of(Path::new(&main), 3, Some(&head)).expect("the PR changed the map");
+    let open = of(Path::new(&main), 3, Some(&head), None).expect("the PR changed the map");
     assert_eq!(
         open.zones,
         BTreeMap::from([("gone".into(), Tag::Removed), ("srv".into(), Tag::Added)])
@@ -440,6 +440,6 @@ fn a_prs_new_zone_is_drawn_with_the_parts_the_head_puts_in_it_and_a_gone_zone_ke
     assert_eq!(drawn_zones(&open), want);
     // Once it lands, today's map is the head's.
     commit(root, &after, "The PR (#3)");
-    let done = of(Path::new(&main), 3, None).expect("the landed PR changed the map");
+    let done = of(Path::new(&main), 3, None, None).expect("the landed PR changed the map");
     assert_eq!(drawn_zones(&done), want);
 }

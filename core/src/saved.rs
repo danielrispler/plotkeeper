@@ -1,8 +1,10 @@
 //! The state a replay made, saved so that a launch replays only the log's tail
 //! (danielrispler/plotkeeper#134). The saved state is all of `Studio`'s, fields the pane's JSON
 //! leaves out included: those fields say `skip_serializing_if = "saved::unsaved"`, which skips them
-//! except while `Studio::save` runs. The shell's own fields (its root lookup, its clock, its
-//! settings) are not saved.
+//! except while `Studio::save` runs. A trimmed field, a turn's checks, is in the pane's JSON too, but
+//! not whole: its `serialize_with` asks `saved::unsaved`, and writes it whole only while `Studio::save` runs. Trimming a
+//! field that was already saved leaves the saved state as it was, so `FORMAT` stays. The shell's own fields (its root
+//! lookup, its clock, its settings) are not saved.
 
 use crate::{Position, Studio};
 use std::{cell::Cell, collections::BTreeMap, fmt};

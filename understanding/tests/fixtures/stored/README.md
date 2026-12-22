@@ -118,3 +118,9 @@ by hand, reads with no flags.
 It has `fallback` set to false and a `fingerprint` with the CLI result and transcript measurements.
 `server/tests/runner.rs` loads its cost beside older lines that lack both fields. `server/tests/map_draft.rs` compares
 the fingerprints from a draft’s group runs with the stored one.
+
+`pr-brief-v13/` holds a past PR story written without a signed-in account and its `past` record (#1415).
+`understanding/tests/pr_brief.rs` loads both, and reads an unmarked record as `full`.
+
+`map-state-v1/map-state.json` holds one project’s chapter reads by PR number and by landed commit (#1415).
+`server/src/pr_briefs/tests.rs` reads it through the map state loader.

@@ -108,7 +108,16 @@ fn a_git_never_prompts_takes_no_optional_locks_and_reads_no_input() {
     .unwrap();
 
     let call = only_call(&git_fake);
-    assert_eq!(call.args, ["--no-optional-locks", "status", "--short"]);
+    assert_eq!(
+        call.args,
+        [
+            "--no-optional-locks",
+            "-c",
+            "log.showSignature=false",
+            "status",
+            "--short"
+        ]
+    );
     assert_eq!(call.env["GIT_TERMINAL_PROMPT"], "0");
     assert_eq!(call.env["GH_PROMPT_DISABLED"], "1");
     assert_eq!(call.stdin, "");

@@ -3,7 +3,7 @@
 // each on its own, ordered Laws, Talks to, This session here, Holds, History. Run: `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { El, fakeDocument, tauri } from "./dom.mjs";
+import { El, Live, connect, fakeDocument, tauri } from "./dom.mjs";
 
 // The part's ruled-out notes (spec #1134) as the server holds them: dismiss and restore flip `dismissed_at`.
 /** @type {any[]} */
@@ -12,8 +12,12 @@ const ruledCalls = [];
 // While set, a dismiss or restore is saved only once it settles.
 /** @type {Promise<void> | null} */
 let held = null;
+/** @type {import("../../dist/types.js").HistoryPage} */
+let page = { history: null, entries: [], cursor: null, stop: "start", reached: null };
+/** @type {((cursor?: number) => unknown) | null} */
+let historyReply = null;
 tauri(ruledCalls, (command, args) => {
-  if (command === "map_history") return [];
+  if (command === "map_history") return typeof historyReply === "function" ? historyReply(args.cursor) : page;
   if (command === "ruled_out") return ruledNotes.filter((note) => note.parts.includes(args.part)).map((note) => ({ ...note }));
   if (command === "ruled_out_dismiss" || command === "ruled_out_restore") {
     const save = () => {
@@ -630,3 +634,100 @@ test("Talks to explains skipped test imports only for the named part on the curr
     assert.equal(classed(body, "sheet-links").length, linked ? 1 : 0);
   }
 });
+
+test("the strip shows newest first and follows a local commit and a Personal map edit", async () => {
+  const v = view({ project: "/personal" });
+  v.state.personal = true;
+  const slot = connect(new Live("div"));
+  const original = document;
+  globalThis.document = fakeDocument({}, Live);
+  for (const [head, hash, label] of [["one", "a", "First"], ["two", "a", "Local"], ["two", "b", "Edited"]]) {
+    v.state.history = { head, map_hash: hash };
+    page = {
+      history: v.state.history, stop: "rows", cursor: 20, reached: 100,
+      entries: [label, "Older"].map((name) => ({ commit: name, short: name, label: name, placement: "today", fogged: false, pr: null })),
+    };
+    drawStrip(v, "store", slot);
+    await new Promise((done) => setTimeout(done, 0));
+    assert.deepEqual(classed(slot, "hist-commit").map((button) => button.text), [label, "Older"]);
+    assert.ok(slot.textContent.startsWith("Placed by today's parts"));
+    assert.equal(classed(slot, "hist-divider").length, 0);
+  }
+  v.state.history = { head: "two", map_hash: "c" };
+  page = { history: v.state.history, entries: [], cursor: 2000, stop: "limit", reached: 100 };
+  drawStrip(v, "store", slot);
+  await new Promise((done) => setTimeout(done, 0));
+  assert.match(slot.textContent, /No commits for this part on this page/);
+  assert.doesNotMatch(slot.textContent, /Track with Git/);
+  globalThis.document = original;
+});
+
+const stripRow = (n, placement = "own") => ({
+  commit: String(n), short: String(n), label: "Change " + n, placement, fogged: false, pr: null,
+});
+const settled = () => new Promise((done) => setTimeout(done, 0));
+
+test("Show older and Look further keep the reader at the first new row, across the divider to the root", async (t) => {
+  const original = document;
+  t.after(() => { globalThis.document = original; historyReply = null; });
+  globalThis.document = fakeDocument({}, Live);
+  const slot = connect(new Live("div"));
+  const v = view({ project: "/paged" });
+  const history = { head: "one", map_hash: "a" };
+  v.state.history = history;
+  const cursors = [];
+  historyReply = (cursor) => {
+    cursors.push(cursor);
+    if (cursor === 23) return { history, stop: "limit", cursor: 2023, reached: Date.UTC(2025, 2, 15) / 1000, entries: [stripRow(2, "today")] };
+    if (cursor === 2023) return { history, stop: "start", cursor: null, reached: 1, entries: [stripRow(1, "today")] };
+    return { history, stop: "rows", cursor: 23, reached: 1800000000, entries: Array.from({ length: 20 }, (_, i) => stripRow(22 - i)) };
+  };
+  drawStrip(v, "store", slot);
+  await settled();
+  const list = slot.querySelector(".hist");
+  assert.equal(list.querySelectorAll(".hist-row").length, 20);
+  assert.doesNotMatch(list.text, /Placed by/);
+  for (const [words, first] of [["Show older", "Change 2"], ["Look further", "Change 1"]]) {
+    const more = list.querySelector(".hist-more");
+    assert.equal(more?.text, words);
+    more.focus();
+    list.scrollTop = 570;
+    more.click();
+    await settled();
+    assert.equal(document.activeElement?.textContent, first);
+    assert.equal(list.scrollTop, 570);
+    if (first === "Change 2") assert.match(list.text, /Looked back to March 2025/);
+  }
+  assert.deepEqual(cursors, [undefined, 23, 2023]);
+  assert.equal(list.querySelectorAll(".hist-divider").length, 1);
+  assert.deepEqual(list.children.slice(-4).map((row) => row.querySelector(".hist-commit")?.text ?? row.text),
+    ["Change 3", "Placed by today's parts", "Change 2", "Change 1"]);
+  assert.deepEqual(list.querySelector(".hist-row").querySelectorAll("button").map((b) => b.text), ["Change 22", "Files"]);
+  assert.doesNotMatch(list.text, /Show older|Look further|Looked back/);
+});
+
+for (const change of ["head", "map_hash", "expired cursor"]) {
+  test(`a later page with a different version or expired cursor (${change}) restarts the strip without joining versions`, async (t) => {
+    const original = document;
+    t.after(() => { globalThis.document = original; historyReply = null; });
+    globalThis.document = fakeDocument({}, Live);
+    const slot = connect(new Live("div"));
+    const v = view({ project: "/" + change });
+    const history = { head: "one", map_hash: "a" };
+    v.state.history = history;
+    let moved = false;
+    historyReply = (cursor) => {
+      if (cursor === 20) {
+        moved = true;
+        if (change === "expired cursor") throw new Error("history cursor expired");
+        return { history: { ...history, [change]: "new" }, entries: [stripRow(3)], cursor: null, stop: "start", reached: 1 };
+      }
+      return { history, entries: [stripRow(moved ? 30 : 20)], cursor: 20, stop: "rows", reached: 100 };
+    };
+    drawStrip(v, "store", slot);
+    await settled();
+    slot.querySelector(".hist-more").click();
+    await settled();
+    assert.deepEqual(classed(slot, "hist-commit").map((b) => b.text), ["Change 30"]);
+  });
+}

@@ -189,6 +189,21 @@ A measured First map build drives the built product in headless Chrome: #1243's 
 - **chery cost more: $3.62 against $2.71–3.18**, Ready at 79 s against 49–85 s. Its reviewers cost $1.15 against $0.47–0.78, because they opened more files (56 turns in 5 runs, against 15–22 in 4–6). The cause is open: the same rule replayed over #1274's text cost no more ($0.93 against $0.96), and `main`'s observability-sdk reviewer also took more turns than #1274's (5 against 1–2 per first review).
 - **A reviewer can miss the shared cache with nothing changed.** An earlier chery build with the same binary wrote about 100k tokens again in each of three reviews ($0.55–0.75 each) and was stopped before Ready, at $4.16 recorded under a $5 cap; the finished build's reviewers all read the cache. Leave a cap room for that, and read `facts_cache_hit` in `background-runs.jsonl` before blaming a prompt.
 
+## Past PR stories through the example (#1416)
+
+`past_story` (`server/examples/past_story.rs`) writes a real story into a folder of its own. #1416's `harness/` is in `local-evidence/2026-12-21-issue-1416-past-stories/`: the script, the counts, the Falinks copy's map and the rendering. Learned while preparing it, before any paid write:
+
+- **Pass the main checkout, not a worktree.** The tier overrides are kept by project path, so a worktree's path finds none.
+- **The map is `origin/HEAD`'s, else the checkout's.** A local clone needs `git remote set-url origin <GitHub URL>` for `gh`; its `origin/HEAD` stays set. An untracked `system-map.json` in it is then the map.
+- **`plotkeeper map scan --json` is not the saved map.** It has no links and leaves the loose files out of `ignored`. `harness/scan-map.py` adds both as the page's save does, and `map check` passes on the result.
+- **A signed-out `gh` does not fail the write**: it gives a story from the commit alone. The preflight compares `gh pr view`'s merge commit with the landed one.
+- **Count the files first.** `git diff --name-only -M <commit>^ <commit> | system-map touched --json --root <folder with the map>`. The drifted PR picked for the trial had 0 of 17 files in a part, where the button is muted anyway, so a fifth PR with 1 of 15 was added.
+- **Rehearse with a stand-in.** The writer is found through `$SHELL -lc 'command -v claude'`, so `SHELL=harness/fake/shell` puts a stand-in in its place. A story takes three calls (writer, claim check, retry); the facts are the `--append-system-prompt` argument. The store keeps no facts, so the rehearsal is where they are saved.
+- **The agent's sandbox stops `gh`** (its TLS check fails there): the dry run and the rehearsal ran outside it.
+- **The real run** took five stories, $1.34 and 20 to 65 s each, first time, with no retry call.
+- **Read what a drifted story lights, not only its words.** #326's (1 of 15 files in a part) reads well, but every step lights Tests, the one part it has, also the steps about the prototype that is in no part.
+- **Without `gh` the writer takes the commit body for the PR's.** #1317's story lists "The PR body does not say why the run launcher now ships on Windows" under Unseen, though nobody gave it that body.
+
 ## Scripts for Daniel
 
 A `run-*.sh` that Daniel runs in his terminal (`AGENTS.md`, "Blocked commands go to Daniel"). In #862, three of four such scripts failed his first run. Each script:

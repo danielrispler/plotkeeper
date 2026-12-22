@@ -334,19 +334,7 @@ pub fn merged_numbers_since(repo: &Path, since: u64) -> Vec<u64> {
 
 /// The PR a squash (`... (#N)`) or merge (`Merge pull request #N ...`) subject lands.
 pub(crate) fn merge_number(subject: &str) -> Option<u64> {
-    let digits = |n: &str| {
-        (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| n.parse().ok())
-            .flatten()
-    };
-    let squash = subject
-        .strip_suffix(')')
-        .and_then(|rest| rest.rsplit_once("(#"))
-        .and_then(|(_, n)| digits(n));
-    squash.or_else(|| {
-        let rest = subject.strip_prefix("Merge pull request #")?;
-        digits(rest.split(' ').next().unwrap_or(""))
-    })
+    studio_workbench::landed_pr(subject, "").map(|(number, _)| number)
 }
 
 /// Now, in Unix seconds, as the stop rules' log keeps time.

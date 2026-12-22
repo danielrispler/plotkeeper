@@ -166,9 +166,21 @@ fn saved_state_holds_a_block_that_no_call_holds() {
 
 #[test]
 fn a_launch_with_saved_state_gives_what_a_full_replay_gives() {
+    let mut run_again = false;
     for (name, lines) in [resumed_pid(), planning()].into_iter().chain(fixtures()) {
-        let full = format!("{:#?}", replayed(&file(&lines)));
-        for at in [1, lines.len() / 2, lines.len().saturating_sub(1)] {
+        let studio = replayed(&file(&lines));
+        run_again |= (studio.sessions().iter())
+            .flat_map(|s| s.turns.iter().flat_map(|t| &t.checks))
+            .any(|check| check.runs.len() > 1);
+        let full = format!("{studio:#?}");
+        // At the log's end nothing is replayed, so the state alone holds every run of a check, which the page's JSON
+        // trims (#1436).
+        for at in [
+            1,
+            lines.len() / 2,
+            lines.len().saturating_sub(1),
+            lines.len(),
+        ] {
             let restored = format!("{:#?}", resumed(&lines, at));
             assert!(
                 restored == full,
@@ -177,6 +189,7 @@ fn a_launch_with_saved_state_gives_what_a_full_replay_gives() {
             );
         }
     }
+    assert!(run_again, "a fixture runs a check twice in a turn");
 }
 
 /// A state of another format, one that does not read, or one whose day file is gone or shorter than its position, is

@@ -659,7 +659,8 @@ function drawHead(state: MapState | null) {
   }
   // An empty label still takes the head's gap (#1350).
   ref.hidden = !ref.textContent;
-  drawCommit(element("map-commit"), state, draw);
+  const editableState = scrub ? null : state;
+  drawCommit(element("map-commit"), editableState, draw);
   // The free check's chip and Place (#1102), while the map shows now; once Place them is done the map is read again.
   drawNewFiles(element("map-new-files"), element("map-place"), state, !scrub && !timeline, (placed) => {
     if (placed === project) load(placed, false).catch(failure("map"));
@@ -669,9 +670,9 @@ function drawHead(state: MapState | null) {
     if (updated === project) load(updated, false).catch(failure("map"));
   });
   drawProblems(state?.status === "loaded" ? state.problems : []);
-  drawPending(state);
+  drawPending(editableState);
   // The edits kept over a default-branch map (#1103); once a press is over the map is read again.
-  drawEdits(element("map-edits"), state, (done) => {
+  drawEdits(element("map-edits"), editableState, (done) => {
     if (done === project) load(done, false).catch(failure("map"));
   });
   const menu = element("map-actions");
@@ -1378,6 +1379,7 @@ function plateNode(part: Part, current: MapView, links: SVGElement): HTMLElement
   // A Map diff's tag (#640): a class for the plate's outline and a word over its top edge.
   const tag = own(current.diff?.parts, part.id);
   const plate = text("div", "", `plate tier-${tier}${mist ? ` fog-${mist}` : ""}${tag ? ` d-${tag}` : ""}`);
+  if (current.scrub?.parts.includes(part.id)) plate.classList.add("commit-bracket");
   plate.dataset.id = part.id;
   // The mark's id a Ratify row lights (#643), as a law's and a line's are.
   plate.dataset.mark = `part:${part.id}`;
@@ -1625,8 +1627,8 @@ function frameNode(zone: Zone, current: MapView, links: SVGElement): HTMLElement
   frame.style.width = `${size.w}px`;
   frame.style.height = `${size.h}px`;
   const head = text("div", "", "zone-head");
-  // A zone only a playing brief holds open has no −: the brief gives the open set back when it closes.
-  head.append(sheetButton(zone, parts.length, tag), ...(savedOpen(current, zone.id) ? [zoneToggle(zone, false)] : []));
+  // The fold button is for zones the user opened on the live map.
+  head.append(sheetButton(zone, parts.length, tag), ...(!current.scrub && savedOpen(current, zone.id) ? [zoneToggle(zone, false)] : []));
   frame.append(head);
   head.addEventListener("click", () => zoneClickHooks.forEach((hook) => hook({ view: current, zone, parts, plate: frame, open: true })));
   pointable(head, zone.id, current, links);
@@ -1758,10 +1760,12 @@ function startCamera(canvas: HTMLElement, partsChanged = false) {
 // Draws the parts as plates, the actors as labels and the links between them, placing what has no saved position once.
 function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub | null, shown: MapDiff | null, built: HTMLElement | null) {
   const of = zoneOf(doc);
-  // The zones Daniel opened, and those a playing brief opens for itself, unsaved; a past commit's map draws them closed.
-  const needs = lit && !past ? briefZones(doc, of, shown, lit) : { open: [], exact: [] };
+  // A brief or a past commit opens the zones it needs for this draw only.
+  const opening = past ? { parts: past.parts, links: [], marks: [] } : lit;
+  const needs = opening ? briefZones(doc, of, shown, opening) : { open: [], exact: [] };
   if (built) keepBuildZonesOpen(state, doc);
-  const open = new Set(past ? [] : [...(state.user.open ?? []), ...needs.open].filter((id) => doc.zones.some((zone) => zone.id === id)));
+  const saved = past ? [] : (state.user.open ?? []);
+  const open = new Set([...saved, ...needs.open].filter((id) => doc.zones.some((zone) => zone.id === id)));
   const { at: positions, inside, sizes } = placeAll(body, state, doc, past, shown, of, open, built ? scanSpots(built) : undefined);
   const canvas = built ?? mapCanvas();
   const world = text("div", "", "map-world");
@@ -2151,8 +2155,8 @@ function drawFirstMap(body: HTMLElement, unreadable: MapState | null) {
     if (unreadable?.status === "none") rig = null;
   }
   const slots = { side: element("map-side"), notPlaced: element("map-not-placed"), tray: element("map-tray"), runs: element("map-runs"), sheet: element("map-sheet"), drawer: element("map-drawer"), banner: element("map-banner") };
-  // No map is drawn, so nothing of the last one may stay: its banner, sheet and drawer would belong to another project.
-  [slots.notPlaced, slots.tray, slots.runs, slots.sheet, slots.drawer, slots.banner].forEach((slot) => slot.replaceChildren());
+  // Clear the previous map’s overlays. The banner keeps its live region across draws.
+  [slots.notPlaced, slots.tray, slots.runs, slots.sheet, slots.drawer].forEach((slot) => slot.replaceChildren());
   syncSide(slots);
   // A scrubbed commit whose map cannot be read still shows the way back to now.
   unreadHooks.forEach((hook) => hook(slots.banner, scrub));
@@ -2175,8 +2179,7 @@ async function restoreMap() {
   }
 }
 
-/** The menu and the empty History fold share the same opt-in. */
-export async function trackMap(path: string) {
+async function trackMap(path: string) {
   try {
     await invoke("map_track", { project: path });
     if (path === project) await reloadMap();

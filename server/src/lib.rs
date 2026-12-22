@@ -918,4 +918,7 @@ pub fn map_marks(app: &App, projects: Vec<String>) -> Result<Vec<map::Mark>, Str
 }
 
 #[cfg(test)]
+#[path = "../tests/isolated_home/mod.rs"]
+mod isolated_home;
+#[cfg(test)]
 mod tests;

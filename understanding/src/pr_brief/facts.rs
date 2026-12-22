@@ -58,6 +58,9 @@ pub struct BudgetRecord {
 /// still reads.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PartialFacts {
+    /// Why a past story used only the landed commit and diff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit_only: Option<CommitOnly>,
     /// The diff was cut: what the writer did not get whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cut: Option<DiffCut>,
@@ -67,6 +70,15 @@ pub struct PartialFacts {
     /// The extensions of the diff's source languages that no extractor of the map reads, sorted, each once (".go").
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub no_extractor: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CommitOnly {
+    NoGh,
+    NoAccount,
+    NoPr,
+    DifferentPr,
 }
 
 impl PartialFacts {

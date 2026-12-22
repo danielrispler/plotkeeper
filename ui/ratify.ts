@@ -197,8 +197,8 @@ export const ratifyStep = (rows: RatifyRow[], on: string[] = [], guard = false, 
  * Guard with a law, and its head's lines from its map check, loosenings and Map text review `review`; null with none of them. The last chapter ends
  * with it, and the PR panel plays it alone (#963).
  */
-export const briefRatify = (stored: Pick<BriefView["brief"], "guard" | "map_problems" | "loosenings">, rows: RatifyRow[], review: MapReview | null, on: string[]): BriefStep | null =>
-  ratifyStep(rows.filter((row) => row.status !== "ratified"), on, !!stored.guard, headBrings(stored.map_problems, review) || !!mapLooseningLine(stored.loosenings));
+export const briefRatify = (stored: Pick<BriefView["brief"], "guard" | "map_problems" | "loosenings">, rows: RatifyRow[] | null, review: MapReview | null, on: string[]): BriefStep | null =>
+  rows === null ? null : ratifyStep(rows.filter((row) => row.status !== "ratified"), on, !!stored.guard, headBrings(stored.map_problems, review) || !!mapLooseningLine(stored.loosenings));
 
 // A link the part sheet marks, as an item to ratify: its ends by id as the brief's row says them, and its kind and reason as the new side
 // an overturn quotes. The sheet has no old side, so `before` is null.

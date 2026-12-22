@@ -2004,8 +2004,8 @@ mod tests {
                 folders(2),
                 "small-folders",
                 None,
-                "7 small folders",
-                "6 small folders",
+                "19 small folders",
+                "18 small folders",
             ),
             (folders(2), "small-folders", Some("Bits"), "Bits", "Bits"),
             (
@@ -2019,8 +2019,8 @@ mod tests {
                 members,
                 "top-level-parts",
                 None,
-                "8 top-level parts",
-                "7 top-level parts",
+                "20 top-level parts",
+                "19 top-level parts",
             ),
         ];
         for (files, part, given, before, after) in cases {

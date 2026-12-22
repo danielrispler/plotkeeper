@@ -237,7 +237,6 @@ fn git_week(repo: &Path, head: String, now: u64) -> Result<History, String> {
             "log",
             "-z",
             "--first-parent",
-            "--no-show-signature",
             "--format=%H%x00%ct%x00%s%x00%(trailers:key=Co-Authored-By,valueonly,separator=%x1f)",
             &head,
             "--",

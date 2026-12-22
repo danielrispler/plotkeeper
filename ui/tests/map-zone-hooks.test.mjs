@@ -102,7 +102,7 @@ let shown;
 let calls = [];
 // Draws the two zones' map with Daniel's state `user`, and gives the map's body.
 async function showZones(user) {
-  shown = { project: "/z", status: "loaded", source: twoZones, from: "default-branch", pending: null, problems: [], reference: null, commit: null, note: null, user: { tiers: {}, positions, ...user }, fog: {}, ci: null, ready: [], ratify: [], runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {} };
+  shown = { project: "/z", status: "loaded", source: twoZones, from: "default-branch", pending: null, edits: { count: 1, notes: [], pr: null, written: false, committed: false }, problems: [], reference: null, commit: null, note: null, user: { tiers: {}, positions, ...user }, fog: {}, ci: null, ready: [], ratify: [], runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {} };
   calls = [];
   tauri(calls, (command) => (command === "map_state" ? shown : null));
   Object.assign(/** @type {any} */ (globalThis.window), { addEventListener() {} });
@@ -147,7 +147,7 @@ test("+ opens a closed zone in place into a frame holding its parts, − folds i
   assert.deepEqual(pressed, [], "the +/− press stops there");
 });
 
-test("the open set survives a reload: a zone saved open draws open with its parts where they were kept, one never opened is closed, a past commit's map draws every zone closed with no +/−, and openZone opens one", async () => {
+test("the open set survives a reload: a zone saved open draws open with its parts where they were kept, one never opened is closed, past commits open only their changed parts' zones with no +/−, and openZone opens one", async () => {
   const { setScrub } = await import("../../dist/map.js");
   const growing = await showZones({ open: ["srv"], inside: { srv: { server: [160, 86] } } });
   assert.deepEqual(spotsOf(growing, ["server", "install"]), [["500px", "210px"], ["796px", "210px"]], "placing Install leaves Server at its saved world centre");
@@ -160,12 +160,24 @@ test("the open set survives a reload: a zone saved open draws open with its part
   const frame = canvas.querySelector(".zone-frame");
   assert.deepEqual([frame.style.width, frame.style.height], ["760px", "266px"]);
   assert.deepEqual(spotsOf(canvas, ["server", "install"]), [["280px", "153px"], ["720px", "267px"]]);
-  setScrub({ commit: "abc1234", short: "abc1234", label: "An older map", source: twoZones });
-  canvas = get("map-body");
-  assert.equal(canvas.querySelector(".zone-frame"), null);
-  assert.deepEqual(canvas.querySelectorAll(".plate.zone").map((plate) => plate.getAttribute("data-id")), ["srv", "win"]);
-  assert.equal(canvas.querySelector(".zone-toggle"), null);
+  assert.equal(get("map-edits").hidden, false);
+  const ids = (selector) => canvas.querySelectorAll(selector).map((node) => node.getAttribute("data-id"));
+  for (const [commit, placement, part, zone] of /** @type {const} */ ([
+    ["abc1234", "own", "sheet", "win"],
+    ["def1234", "today", "server", "srv"],
+  ])) {
+    setScrub({ commit, short: commit, label: "An older map", source: twoZones, placement, parts: [part], pr: null, unowned: 0, removed: 0 });
+    canvas = get("map-body");
+    assert.deepEqual(ids(".zone-frame"), [zone]);
+    assert.deepEqual(ids(".plate.commit-bracket"), [part]);
+    assert.equal(get("map-edits").hidden, true, "the pending edits actions are absent in a read-only view");
+    assert.equal(canvas.querySelector(".zone-toggle"), null);
+  }
   setScrub(null);
+  canvas = get("map-body");
+  assert.deepEqual(ids(".zone-frame"), ["srv"]);
+  assert.deepEqual(ids(".plate.commit-bracket"), []);
+  assert.equal(get("map-edits").hidden, false);
   // The sheet and the brief open a zone as its + does, and read which are open; a zone the map lacks opens nothing.
   const { openZone, openZones } = await import("../../dist/map.js");
   assert.deepEqual([...openZones()], ["srv"]);

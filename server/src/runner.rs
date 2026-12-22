@@ -2911,6 +2911,17 @@ impl Runner {
         }
     }
 
+    /// Brief records live in each project's store, separate from background runs.
+    pub(crate) fn past_story_estimate(&self, model: &str) -> (Figure, Option<u64>) {
+        let text = fs::read_to_string(&self.config.settings).unwrap_or_default();
+        let plan = crate::settings::plan_in(&text).kind;
+        let records = studio_understanding::pr_brief::BriefStore::project_records(
+            &self.config.data.join("pr-briefs-by-project"),
+        );
+        let (estimate, ms) = run_cost::past_story(&records, plan, model);
+        (estimate.into(), ms)
+    }
+
     /// The record of runs and the plan `settings.json` names, read now, for the views' cost figures.
     pub fn costs(&self) -> Costs {
         let text = fs::read_to_string(&self.config.settings).unwrap_or_default();

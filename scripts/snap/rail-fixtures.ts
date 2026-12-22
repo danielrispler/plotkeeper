@@ -49,7 +49,8 @@ const listed = (statement: string, status: CheckStatus, startedAgo: number, took
 });
 
 const file = (path: string, added: number, removed: number, agent: string | null = null): TurnFile => ({ root: cwd, path, from: null, added, removed, agent });
-const run = (status: CheckStatus, call: string, exit_code: number, agent: string | null = null) => ({ command: "cargo", statement: "cargo", status, exit_code, call, agent, started_at: null, ended_at: null });
+// A check's last run, all the server sends of its runs (#1436).
+const lastRun = (call: string, agent: string | null = null) => [{ call, agent }];
 
 const helper = (id: string, name: string, asked: string, type: string, result: string, turn: number, ago: number, running = false): Subagent => ({
   id, parent: "session", kind: "helper", name, asked, agent_type: type, status: running ? "running" : "completed",
@@ -84,8 +85,8 @@ const turnsOf = (now: number, running: boolean, ended: boolean): Turn[] => {
       : [listed("cargo clippy --locked --workspace --all-targets -- -D warnings", "failed", 38 * MIN, 41e3)],
     checks: i === 4
       ? [
-          { suite: "cargo clippy", worktree: "/r", foreign: false, status: "passed", retries: 1, runs: [run("failed", "k1", 101), run("passed", "k2", 0, "w1")] },
-          { suite: "npm run check", worktree: "/r/.claude/worktrees/fix", foreign: true, status: "failed", retries: 0, runs: [run("failed", "k3", 1)] },
+          { suite: "cargo clippy", worktree: "/r", foreign: false, status: "passed", retries: 1, runs: lastRun("k2", "w1") },
+          { suite: "npm run check", worktree: "/r/.claude/worktrees/fix", foreign: true, status: "failed", retries: 0, runs: lastRun("k3") },
         ]
       : [{ suite: "check", worktree: "/r", foreign: false, status: i === 1 ? "failed" : "passed", retries: 0, runs: [] }],
   }));
