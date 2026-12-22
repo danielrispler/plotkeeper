@@ -1414,7 +1414,7 @@ export const mapScan = (): Fixture =>
       if (JSON.stringify(gone) !== JSON.stringify(["vendor"])) log("snap:fail the left-out chips: " + JSON.stringify(gone));
       frame("with the Adjust drawer open");
       checkColours("with the Adjust drawer open");
-      log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ placements: [], ignore_candidates: [{ path: "vendor/", ticked: true }], estimate: { text: "about 2–4% of the 5-hour window, under 1% of the week", measured: "2026-12-01", five_hour_high: 4 } }) });
+      log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ placements: [], ignore_candidates: [{ path: "vendor/", ticked: true }], estimate: { text: "about 2–4% of the 5-hour window, under 1% of the week", measured: "2026-12-01" } }) });
 /** A large build warns even without a five-hour window. */
 export const mapScanCost = (api = false): Fixture => {
   const estimate = api ? { text: "$0.64–$4.00", api: true, measured: null }
@@ -3329,9 +3329,9 @@ export const mapStopped = (): Fixture => {
     if (sentOf("map_draft_stop").length !== 1 || document.querySelector(".map-drafting")) return log("snap:fail Stop did not go live once");
     answer("map_update_scope", ${JSON.stringify({ ...updateScope, parts: [{ id: "cli", new: true, files: 1 }, { id: "lib", new: true, files: 2 }] })});
     chip.click();
-    await until(() => document.querySelector("#map-update .map-update-cost"));
+    await until(() => document.querySelector("#map-update .map-update-line"));
     const estimate = document.getElementById("map-update");
-    if (estimate.hidden || chip.getAttribute("aria-expanded") !== "true" || !estimate.querySelector(".map-update-cost") ||
+    if (estimate.hidden || chip.getAttribute("aria-expanded") !== "true" || !estimate.querySelector(".map-update-line") ||
         !estimate.textContent.includes("Cli · new") || !estimate.textContent.includes("Lib · new") ||
         sentOf("map_update_scope").length !== 1 || sentOf("map_update_start").length) return log("snap:fail Finish writing did not open just the estimate: " + estimate.textContent);
     button(estimate, "Not now").click();
@@ -4655,6 +4655,7 @@ export const mapPlanLight = (): Fixture => {
 const updateScope = {
   parts: [{ id: "relay", new: true, files: 12 }, { id: "hook", new: false, files: 4 }, { id: "core", new: false, files: 9 }],
   estimate: { text: "about 1–2% of the 5-hour window", measured: "2026-12-01" },
+  plan: "max" as const,
   run_unavailable: null,
   prompt: "Update system-map.json: write the text of relay and re-check hook and core. Run `npx plotkeeper map check` until it passes. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.",
   leftover: false,
@@ -4741,7 +4742,7 @@ export const mapUpdateLawFlag = (): Fixture =>
   });
 /**
  * The drifted chip and Update map's estimate (#1092, stories 49-50, 53; ticket #1106): "2 parts drifted · Update map" in the head, a note on a
- * drifted part's card, and a press that opens the estimate (the parts, a time, "Uses your Claude Code plan") and starts nothing; only Start
+ * drifted part's card, and a press that opens the estimate (the parts, a time, "Uses your Claude subscription") and starts nothing; only Start
  * sends `map_update_start`. Without `claude` the press opens the copy-prompt and offers no Start.
  */
 export const mapUpdateEstimate = (): Fixture =>
@@ -4760,11 +4761,17 @@ export const mapUpdateEstimate = (): Fixture =>
     chip().click();
     await wait(300);
     if (upd.hidden || chip().getAttribute("aria-expanded") !== "true") return log("snap:fail the press opened no estimate");
-    const line = upd.querySelector("[data-key='update line']")?.textContent ?? "";
-    if (!/^3 parts · about .+ · Uses your Claude Code plan$/.test(line)) log("snap:fail the estimate line says " + JSON.stringify(line));
+    const line = upd.querySelector(".map-update-line")?.textContent ?? "";
+    if (!/^3 parts · about .+ · Uses your Claude subscription$/.test(line)) log("snap:fail the estimate line says " + JSON.stringify(line));
     const parts = [...upd.querySelectorAll("[data-key='update parts'] li")].map((li) => li.textContent);
     if (JSON.stringify(parts) !== JSON.stringify(["relay · new · 12 files", "Hook · drifted · 4 files", "Core · drifted · 9 files"])) log("snap:fail the parts are " + JSON.stringify(parts));
-    if (!upd.querySelector(".run-cost")) log("snap:fail the estimate has no cost line");
+    const usage = upd.querySelector(".map-update-line");
+    chip().focus();
+    usage.focus();
+    await wait(600);
+    const tip = document.getElementById(usage.getAttribute("aria-describedby"));
+    if (!tip?.matches(":popover-open") || !tip.textContent.startsWith("about 1–2% of the 5-hour window.")) log("snap:fail focus on the usage line does not open its share: " + tip?.textContent);
+    usage.blur();
     if (sentOf("map_update_start").length) log("snap:fail the run started before Start was pressed");
     frame("with the Update map estimate");
     checkColours("with the Update map estimate");
@@ -5013,7 +5020,7 @@ export const mapSheetDraftLaws = (mode: "estimate" | "muted" | "part-muted" | "d
     const draft = document.querySelector("#map-sheet .sheet-law-draft");
     const start = [...(draft?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Draft laws");
     if (!start?.checkVisibility()) return log("snap:fail the sheet has no visible Draft laws");
-    if (start.parentElement.querySelector(".run-cost")?.textContent !== "Costs about 1–3% of the 5-hour window") log("snap:fail the estimate is missing beside Draft laws");
+    if (start.parentElement.querySelector(".run-cost")?.textContent !== "Uses your Claude subscription") log("snap:fail the usage is missing beside Draft laws");
     if ((start.getAttribute("aria-disabled") === "true") !== ${reason !== null}) log("snap:fail the Draft laws availability is wrong");
     if (${JSON.stringify(reason)} && !draft.textContent.includes(${JSON.stringify(reason)})) log("snap:fail the muted reason is missing");
     const rows = [...draft.querySelectorAll(".drafted-law")];
@@ -5031,7 +5038,7 @@ export const mapSheetDraftLaws = (mode: "estimate" | "muted" | "part-muted" | "d
     }
     log("sheet Draft laws ok");`, {
     map_state: mapState({ from: mode === "drafts" ? "checkout" : "default-branch" }),
-    law_draft: { ...base.law_draft, muted, muted_parts: partReason ? { shell: partReason } : {}, laws, estimate: { text: "about 1–3% of the 5-hour window", measured: null } },
+    law_draft: { ...base.law_draft, muted, muted_parts: partReason ? { shell: partReason } : {}, laws, estimate: { text: "about 1–3% of the 5-hour window", measured: "2026-12-01" } },
     storage: { "map-sheet-folds": JSON.stringify(["laws"]) },
   });
 };

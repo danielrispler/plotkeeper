@@ -4,6 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { El, fakeDocument, tauri } from "./dom.mjs";
+import { usagePlans } from "./usage-plans.mjs";
 
 globalThis.document = fakeDocument();
 const { confirmNodes, guardNodes, guardOffer, guardRow, lawAction, lawActionNodes, openedLine, reviewNodes } = await import("../../dist/patch-review.js");
@@ -238,18 +239,19 @@ test("each output scrolls on its own, so it takes focus with the name of its hea
 const figure = (words) => ({ text: words, measured: "2026-12-01" });
 const costs = (nodes) => [...new Set(nodes.flatMap((node) => [node, ...node.find("span"), ...node.find("p")]))].filter((node) => /\brun-cost\b/.test(node.className ?? "")).map((node) => node.text);
 
-test("Back a law, Back this law and Start the run show the estimate beside them, and the patch review what its run took (#1056)", () => {
-  const estimate = figure("about 1–3% of the 5-hour window");
-  assert.deepEqual(costs(lawActionNodes(lawAction("core-order", []), acts([]), "Back a law", estimate)), ["Costs about 1–3% of the 5-hour window"]);
-  assert.deepEqual(costs(lawActionNodes(lawAction("core-order", []), acts([]), "Back a law")), [], "no estimate, no line");
-  assert.deepEqual(costs(lawActionNodes(lawAction("core-order", [patch("x", "proven", { law: "core-order" })]), acts([]), "Back a law", estimate)), [], "Review the patch starts no run");
-  const rejected = lawActionNodes(lawAction("core-order", [patch("x", "rejected", { line: "no" })]), acts([]), "Back a law", estimate);
-  assert.deepEqual(costs(rejected), ["Costs about 1–3% of the 5-hour window"], "a rejected law's Back a law is another run");
-  const offer = guardOffer({ parts: ["core"] }, 7, laws, []);
-  assert.deepEqual(costs([guardNodes(offer, [], guardActs([]), null, estimate)]), offer.back.map(() => "Costs about 1–3% of the 5-hour window"), "beside each Back this law");
-  const confirm = confirmNodes({ id: "a-b", on: "core", text: "x" }, [{ id: "core", name: "Core" }], null, { start: () => {}, cancel: () => {} }, estimate);
-  assert.deepEqual(costs(confirm), ["Costs about 1–3% of the 5-hour window"]);
-  assert.deepEqual(costs(confirmNodes({ id: "a-b", on: "core", text: "x" }, [{ id: "core", name: "Core" }], null, { start: () => {}, cancel: () => {} })), []);
+test("Back a law, Back this law and Start the run show their usage by plan beside them, and the patch review what its run took (#1056, #1272)", () => {
+  for (const { figure: estimate, line } of usagePlans) {
+    assert.deepEqual(costs(lawActionNodes(lawAction("core-order", []), acts([]), "Back a law", estimate)), [line]);
+    assert.deepEqual(costs(lawActionNodes(lawAction("core-order", []), acts([]), "Back a law")), [], "no estimate, no line");
+    assert.deepEqual(costs(lawActionNodes(lawAction("core-order", [patch("x", "proven", { law: "core-order" })]), acts([]), "Back a law", estimate)), [], "Review the patch starts no run");
+    const rejected = lawActionNodes(lawAction("core-order", [patch("x", "rejected", { line: "no" })]), acts([]), "Back a law", estimate);
+    assert.deepEqual(costs(rejected), [line], "a rejected law's Back a law is another run");
+    const offer = guardOffer({ parts: ["core"] }, 7, laws, []);
+    assert.deepEqual(costs([guardNodes(offer, [], guardActs([]), null, estimate)]), offer.back.map(() => line), "beside each Back this law");
+    const confirm = confirmNodes({ id: "a-b", on: "core", text: "x" }, [{ id: "core", name: "Core" }], null, { start: () => {}, cancel: () => {} }, estimate);
+    assert.deepEqual(costs(confirm), [line]);
+    assert.deepEqual(costs(confirmNodes({ id: "a-b", on: "core", text: "x" }, [{ id: "core", name: "Core" }], null, { start: () => {}, cancel: () => {} })), []);
+  }
   assert.deepEqual(costs(reviewNodes(proven(), "Events apply in order.", acts([]))), []);
   assert.deepEqual(costs(reviewNodes({ ...proven(), cost: figure("about 2% of the 5-hour window") }, "Events apply in order.", acts([]))), ["Took about 2% of the 5-hour window"]);
 });

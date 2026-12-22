@@ -2987,6 +2987,18 @@ fn update_maps_scope_is_the_new_and_drifted_parts_starts_nothing_and_its_copy_pr
         assert_eq!(scope.run_unavailable.is_none(), claude);
         // No Update map run is recorded, so there is no figure, never First map's.
         assert_eq!(scope.estimate, None);
+        // The plan is said all the same, for the page to word its usage line (#1272).
+        let plan = |settings: &str| {
+            fs::create_dir_all(bench.root().join("data")).unwrap();
+            fs::write(bench.root().join("data/settings.json"), settings).unwrap();
+            let scope = bench.drafts.update_scope(&bench.project(), || claude);
+            serde_json::to_value(scope.unwrap()).unwrap()["plan"].clone()
+        };
+        for kind in ["max", "api"] {
+            let settings = format!(r#"{{ "plan": {{ "kind": "{kind}", "confirmed": true }} }}"#);
+            assert_eq!(plan(&settings), kind);
+        }
+        assert_eq!(plan("{}"), "unknown");
         // The copy-prompt names those parts and carries the map check guidance.
         let prompt = &scope.prompt;
         for said in [

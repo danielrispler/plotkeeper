@@ -24,7 +24,7 @@ import { openDrawer } from "./map-drawer.js";
 import { commitDrawer, draftTime } from "./map-model.js";
 import { panelShown, showPanel } from "./panel.js";
 import { briefInfoOf, type PrPanelView, type PrPlaying, prPanelView, writesOnOpen } from "./pr-panel-model.js";
-import { buildUsage } from "./run-cost.js";
+import { buildUsage, withHover } from "./run-cost.js";
 import type { BriefInfo, BriefView, MapReview, PastGh, PrDiffArgs, PrPanel, RatifyRow } from "./types.js";
 import { briefsWritten } from "./writers.js";
 
@@ -286,12 +286,7 @@ function storyNodes(at: Shown, sections: PrPanelView): HTMLElement[] {
   availability(again, share ?? "Write this PR's story with Claude Code", story.why);
   block.append(again, ...why);
   if (story.cost) {
-    const usage = text("p", line, "run-cost pr-story-cost");
-    if (share) {
-      usage.setAttribute("tabindex", "0");
-      hint(usage, share);
-    }
-    block.append(usage);
+    block.append(withHover(text("p", line, "run-cost pr-story-cost"), share));
   }
   if (story.note) block.append(text("p", story.note, "pr-quiet pr-story-note"));
   return [block];
