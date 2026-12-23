@@ -9,18 +9,40 @@ const get = (id) => {
   if (!els.has(id)) els.set(id, connect(Object.assign(new El("div"), { hidden: false })));
   return els.get(id);
 };
-const body = { classList: { contains: () => true, add() {}, remove() {}, toggle() {} } };
+const body = { dataset: {}, classList: { contains: () => true, add() {}, remove() {}, toggle() {} } };
 globalThis.document = fakeDocument({ getElementById: get, body, createElementNS: (_ns, tag) => new El(tag) }, El);
 globalThis.history = /** @type {any} */ ({ replaceState() {} });
 globalThis.location = /** @type {any} */ ({ hash: "", pathname: "/", search: "" });
 globalThis.matchMedia = /** @type {any} */ (() => ({ matches: false }));
+globalThis.requestAnimationFrame = () => 0;
 El.prototype.animate = () => {};
 /** @type {Record<string, unknown>} */
 const replies = {};
+/** @type {[string, any][]} */
+const sent = [];
+/** @type {Record<string, ((event: { payload: string }) => void)[]>} */
+const heard = {};
+const kept = new Map();
+globalThis.localStorage = /** @type {any} */ ({ getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value), removeItem: (key) => kept.delete(key) });
 globalThis.window = /** @type {any} */ ({
   addEventListener() {},
   dispatchEvent() {},
-  __TAURI__: { core: { invoke: (command) => Promise.resolve(replies[command] ?? null) }, event: { listen: async () => () => {} } },
+  __TAURI__: {
+    core: {
+      // A reply that is a function answers each call, so a test can hold one back.
+      invoke: (command, args) => {
+        sent.push([command, args]);
+        const reply = replies[command];
+        return Promise.resolve(typeof reply === "function" ? reply(args) : (reply ?? null));
+      },
+    },
+    event: {
+      listen: (name, handler) => {
+        heard[name] = [...(heard[name] ?? []), handler];
+        return Promise.resolve(() => {});
+      },
+    },
+  },
 });
 
 const { trayRows, startMapTray } = await import("../../dist/map-tray.js");
@@ -167,4 +189,210 @@ test("a redraw keeps the open tray's scroll position until the project changes",
   assert.equal(rows().length, 3);
   await show(98);
   assert.equal(rows().length, 3);
+});
+
+// The merged PR to try (spec #1485, #1489): what `pr_to_try` answers, and the map it is offered on.
+const team = { number: 412, title: "Add team invites", landed: "c".repeat(40), parts: 3 };
+const asks = () => sent.filter(([command]) => command === "pr_to_try").length;
+const offer = () => tray.querySelector(".tray-offer");
+const offered = () => offer()?.querySelector("button");
+const cross = () => offer()?.querySelectorAll("button")[1];
+const landed = async (project) => {
+  heard["map-landed"].forEach((handler) => handler({ payload: project }));
+  await settle();
+};
+/** Shows `project` with `count` open PRs; `head` and `map_hash` are the map's own. */
+const live = async (project, count = 0, head = "h1", map_hash = "m1") => {
+  replies.map_state = { ...state(null), project, history: { head, map_hash }, ready: Array.from({ length: count }, (_, i) => pr(i + 1, "Change")) };
+  openMap(project);
+  await settle();
+};
+const redraw = async (extra) => {
+  const { reloadMap } = await import("../../dist/map.js");
+  replies.map_state = { .../** @type {object} */ (replies.map_state), ...extra };
+  await reloadMap();
+  await settle();
+};
+/** A `pr_to_try` that answers when told: each call's `resolve`, in order. */
+const held = () => {
+  /** @type {((reply: unknown) => void)[]} */
+  const calls = [];
+  replies.pr_to_try = () => new Promise((resolve) => calls.push(resolve));
+  return calls;
+};
+
+test("the offer stands alone as a row, or as one line under open PRs, and with nothing to offer nothing is drawn", async () => {
+  const line = "Or a merged PR you may know: #412 Add team invites";
+  for (const { name, reply, count, headings, title, note } of [
+    { name: "nothing to offer", reply: null, count: 0, headings: [] },
+    { name: "alone", reply: team, count: 0, headings: ["Try it on a PR you may know"], title: "Add team invites", note: "#412 · merged · changed 3 parts" },
+    { name: "alone, one part", reply: { ...team, parts: 1 }, count: 0, headings: ["Try it on a PR you may know"], title: "Add team invites", note: "#412 · merged · changed 1 part" },
+    { name: "under three", reply: team, count: 3, headings: ["Ready for review"], title: line },
+    { name: "under more, not counted", reply: team, count: 5, headings: ["Ready for review"], title: line },
+    { name: "open PRs, nothing to offer", reply: null, count: 3, headings: ["Ready for review"] },
+  ]) {
+    replies.pr_to_try = reply;
+    await live("/shown", count, name);
+    assert.deepEqual(tray.querySelectorAll("h3").map(text), headings, name);
+    assert.equal(tray.querySelector(".tray-list")?.querySelectorAll(".tray-row").length ?? 0, Math.min(count, 3), name);
+    assert.equal(toggle()?.textContent, count > 3 ? `Show all (${count})` : undefined, name);
+    assert.equal(offered()?.textContent, title && title + (note ?? ""), name);
+    assert.equal(tray.childNodes.length > 0, headings.length > 0, name);
+  }
+  const { hintOf } = await import("../../dist/dom.js");
+  replies.pr_to_try = team;
+  await live("/shown", 1);
+  assert.match(text(hintOf(offered())), /Add team invites/, "the cut line's hint has the full title");
+  assert.equal(cross().getAttribute("aria-label"), "Dismiss the merged PR");
+});
+
+test("the page asks once per project, head and map text, on the live map alone", async () => {
+  const { setTimelineView } = await import("../../dist/map.js");
+  replies.pr_to_try = null;
+  await live("/once");
+  const before = asks();
+  await redraw({ note: "another draw" });
+  assert.equal(asks(), before, "a redraw asks nothing");
+  await redraw({ history: { head: "h2", map_hash: "m1" } });
+  assert.equal(asks(), before + 1, "a new head");
+  await redraw({ history: { head: "h2", map_hash: "m2" } });
+  assert.equal(asks(), before + 2, "a new map text");
+  await landed("/once");
+  assert.equal(asks(), before + 2, "map-landed with no offer asks nothing");
+  replies.pr_to_try = team;
+  await redraw({ history: { head: "h3", map_hash: "m2" } });
+  assert.ok(offer());
+  setTimelineView(true);
+  assert.equal(offer(), null, "not beside a past moment");
+  const now = asks();
+  await redraw({ history: { head: "h4", map_hash: "m2" } });
+  assert.deepEqual([asks(), offer()], [now, null], "nor asked for there");
+  setTimelineView(false);
+  await settle();
+  assert.ok(offer());
+  assert.equal(asks(), now + 1);
+});
+
+test("a late answer is only for the project, head and map it was asked for", async () => {
+  const calls = held();
+  await live("/one");
+  await live("/two");
+  calls[1](null);
+  await settle();
+  calls[0](team);
+  await settle();
+  assert.equal(offer(), null, "another project's");
+  await redraw({ history: { head: "h2", map_hash: "m1" } });
+  await redraw({ history: { head: "h3", map_hash: "m1" } });
+  calls[3]({ ...team, number: 3 });
+  await settle();
+  calls[2]({ ...team, number: 2 });
+  await settle();
+  assert.match(offered().textContent, /#3 /, "an older head's");
+});
+
+test("a story stored takes the offer away, one stored while the answer is on its way too", async () => {
+  replies.pr_to_try = team;
+  await live("/story");
+  offered().focus();
+  replies.pr_to_try = null;
+  await landed("/elsewhere");
+  assert.ok(offer());
+  await landed("/story");
+  assert.equal(offer(), null);
+  assert.ok(document.activeElement === get("map-body").querySelector(".map-canvas"), "the focus goes to the canvas");
+  const calls = held();
+  await live("/story-early");
+  await landed("/story-early");
+  calls[0](team);
+  await settle();
+  assert.equal(offer(), null, "the first answer is from before the story");
+  calls[1](null);
+  await settle();
+  assert.equal(offer(), null);
+});
+
+test("a failed question keeps what shows", async () => {
+  replies.pr_to_try = team;
+  await live("/fails");
+  replies.pr_to_try = () => Promise.reject(new Error("git"));
+  await landed("/fails");
+  assert.ok(offer());
+});
+
+test("a redraw keeps the focus on the offer and on its ×, in either layout", async () => {
+  replies.pr_to_try = team;
+  for (const count of [0, 3]) {
+    await live("/focus", count);
+    for (const control of [offered, cross]) {
+      control().focus();
+      const was = control();
+      await redraw({ note: `${count} ${control === cross}` });
+      assert.ok(control() !== was && document.activeElement === control(), `${count}`);
+      // A PR opened or closed meanwhile moves the offer from one layout to the other.
+      await redraw({ ready: count ? [] : [pr(9, "New")] });
+      assert.ok(document.activeElement === control(), `${count}, moved`);
+      await redraw({ ready: Array.from({ length: count }, (_, i) => pr(i + 1, "Change")) });
+    }
+  }
+});
+
+test("× dismisses the offer for good in this project, and hands the focus on", async () => {
+  for (const count of [0, 2, 5]) {
+    const project = `/dismiss-${count}`;
+    replies.pr_to_try = team;
+    await live(project, count);
+    const calls = held();
+    // An answer on its way, and a redraw, bring nothing back.
+    await landed(project);
+    cross().click();
+    assert.equal(offer(), null);
+    const next = count ? rows().at(-1) : get("map-body").querySelector(".map-canvas");
+    assert.ok(document.activeElement === next, `${count}: the focus`);
+    calls[0](team);
+    await settle();
+    await redraw({ note: "again" });
+    assert.equal(offer(), null);
+    const before = asks();
+    await live(project, count, "h2");
+    assert.deepEqual([offer(), asks()], [null, before], "nor is it asked for again");
+  }
+  replies.pr_to_try = team;
+  await live("/dismiss-not");
+  assert.ok(offer(), "another project keeps its own");
+});
+
+test("a dismissal survives a reload, and holds for the page when the browser keeps nothing", async () => {
+  replies.pr_to_try = team;
+  const real = globalThis.localStorage;
+  globalThis.localStorage = /** @type {any} */ ({ getItem() { throw new Error("blocked"); }, setItem() { throw new Error("blocked"); } });
+  await live("/blocked");
+  cross().click();
+  await redraw({ note: "again" });
+  assert.equal(offer(), null);
+  globalThis.localStorage = real;
+  // The page loaded again: a tray that remembers only what the browser kept draws last.
+  const again = /** @type {typeof import("../../dist/map-tray.js")} */ (await import(/** @type {string} */ ("../../dist/map-tray.js?reload")));
+  again.startMapTray();
+  await live("/dismiss-0");
+  assert.equal(offer(), null);
+  await live("/reloaded");
+  assert.ok(offer());
+});
+
+test("pressing the offer opens its panel at the landed commit and asks for no write", async () => {
+  const { panelShown, showPanel, startPanel } = await import("../../dist/panel.js");
+  const { prPanelIn } = await import("../../dist/pr-panel.js");
+  document.querySelector = (selector) => (selector === ".rail" ? get("rail") : null);
+  startPanel({ history() {}, diff() {}, log: async () => {}, deselect() {}, pr: prPanelIn });
+  replies.pr_to_try = team;
+  replies.pr_panel = { number: 412, title: team.title, branch: null, head: team.landed, merged: true, brief_head: null, chapters_read: [], since_chapters: [], map_changes: null, files: [], past: { reason: null, state: "ready", rewrite_with_gh: false, median_ms: null, estimate: { text: "$0.19–$0.34", measured: null } } };
+  await live("/press");
+  sent.length = 0;
+  offered().click();
+  await settle();
+  assert.deepEqual(panelShown(), { kind: "pr", project: "/press", number: 412, landed: team.landed });
+  assert.deepEqual([...new Set(sent.map(([command]) => command))].sort(), ["past_story_gh", "pr_brief_stored", "pr_panel", "pr_ratify"]);
+  assert.equal(sent.find(([command]) => command === "pr_panel")[1].landed, team.landed);
+  showPanel(null);
 });

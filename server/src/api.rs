@@ -353,6 +353,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "number")?,
             arg(a, "landed")?,
         )),
+        "pr_to_try" => res(crate::pr_to_try::pr_to_try(app, arg(a, "project")?)),
         "brief_since_done" => res(crate::pr_briefs::brief_since_done(
             app,
             arg(a, "project")?,

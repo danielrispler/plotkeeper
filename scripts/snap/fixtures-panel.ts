@@ -137,7 +137,41 @@ const manyPrs = (expanded: boolean): Fixture => mapPanel(`
     })) }),
   });
 
+/** The merged PR to try (#1489): under its own heading with no open PR, or as one cut line under three; both controls take the keyboard. */
+const mergedPr = (open: number, title: string, check: string): Fixture => ({
+  ...mapOpened(`
+      const calm = document.createElement("style");
+      calm.textContent = "*, *::before, *::after { transition: none !important; }";
+      document.head.append(calm);
+      await wait(300);
+      const tray = document.getElementById("map-tray");
+      const [offer, dismiss] = tray.querySelectorAll(".tray-offer button");
+      if (!offer || !dismiss) return log("snap:fail no merged PR is offered");
+      const box = tray.getBoundingClientRect();
+      if (tray.scrollWidth > tray.clientWidth || box.bottom > innerHeight || dismiss.getBoundingClientRect().right > box.right) log("snap:fail the offer does not fit the tray");
+      ${check}
+      offer.focus();
+      for (const node of [offer, dismiss]) {
+        if (document.activeElement !== node || !node.matches(":focus-visible") || getComputedStyle(node).outlineStyle === "none") log("snap:fail no keyboard focus on " + node.textContent);
+        if (node === offer) await __snapKey("Tab");
+      }
+      log("merged pr ok");`, {
+    map_state: mapState({ ready: Array.from({ length: open }, (_, i) => ({ number: 400 + i, title: ["Keep the selected chapter in view", "Show changes to the map", "Restore the last session"][i % 3] ?? "", head: "b".repeat(40), brief: null })) }),
+    pr_to_try: { number: 412, title, landed: prHead, parts: 3 },
+    snapDone: "merged pr ok",
+  }),
+  contrast: true,
+  realKeys: true,
+});
+
 export const trayFixtures = {
+  mapTrayMergedAlone: () => mergedPr(0, "Add team invites", `
+      if (tray.innerText.replace(/\\s+/g, " ").toLowerCase() !== "try it on a pr you may know add team invites #412 · merged · changed 3 parts ×") log("snap:fail the tray reads " + tray.innerText);`),
+  mapTrayMergedUnder: () => mergedPr(3, "Invite a whole team at once from the members page, by address or by link", `
+      if (tray.querySelectorAll(".tray-list .tray-row").length !== 3 || tray.querySelectorAll("h3").length !== 1 || tray.querySelector(".tray-toggle")) log("snap:fail the open PRs changed");
+      const line = offer.querySelector(".cut");
+      if (line.scrollWidth <= line.clientWidth || line.offsetHeight > 24) log("snap:fail the line is not cut to one: " + line.offsetHeight);
+      if (!document.getElementById(offer.getAttribute("interestfor"))?.textContent.includes("by address or by link")) log("snap:fail the hint has no full title");`),
   mapTrayClosed1280: () => manyPrs(false),
   mapTrayClosed1440: () => manyPrs(false),
   mapTrayOpen1280: () => manyPrs(true),

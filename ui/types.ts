@@ -860,6 +860,8 @@ export type BriefOpened = BriefView | { writing: true };
 /** A file a PR changed, with its lines added and removed; null of both for a binary file. */
 export type ChangedFile = { path: string; added: number | null; removed: number | null };
 export type PastGh = "missing" | "installed" | "account";
+/** The merged PR a map with no story yet offers (`pr_to_try.rs`, spec #1485): its landed commit, and how many parts it changed. */
+export type PrToTry = { number: number; title: string; landed: string; parts: number };
 export type PastReason = "no-claude" | "map-only" | "no-part" | "moved" | "untracked";
 export type PastStart = { kind: "started" | "writing" | "stored" } | { kind: "refused"; reason: PastReason };
 export type PastOffer = {
@@ -1307,6 +1309,8 @@ export interface Commands {
   // The latest stored brief as stored, stale or not, never a since story; it starts no write (spec #957).
   pr_brief_stored: { args: PrTarget; reply: BriefView | null };
   past_story_gh: { args: Project; reply: PastGh };
+  // Picked from local Git, with no `gh` and no model call; null with nothing to offer.
+  pr_to_try: { args: Project; reply: PrToTry | null };
   write_past_story: { args: InPr & { landed: string }; reply: PastStart };
   pr_panel: { args: PrTarget; reply: PrPanel };
   // `older` (#638): "Read the one you have", the stored catch-up of an earlier fog list while it still holds.

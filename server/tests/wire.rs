@@ -913,6 +913,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             BriefView, ChangedFile, ExplainUsage, Opened as BriefOpened, PastGh, PastOffer,
             PastReason, PastStart, PastState, PrPanel, StaleBase, Waiting,
         },
+        pr_to_try::PrToTry,
         pre_flight::OpenIssue,
         projects::Project,
         ratify::{
@@ -1275,6 +1276,15 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             }),
         ),
         ("PastGh", json(PastGh::Account)),
+        (
+            "PrToTry",
+            json(PrToTry {
+                number: 412,
+                title: "Add team invites".into(),
+                landed: COMMIT.into(),
+                parts: 3,
+            }),
+        ),
         ("PastStart", json(PastStart::Started)),
         (
             "PastStart",
@@ -1704,6 +1714,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             "BriefView",
             "PrPanel",
             "PastGh",
+            "PrToTry",
             "PastStart",
             "WaitingBriefs",
             "RatifyRow",

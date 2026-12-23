@@ -159,6 +159,19 @@ impl BriefStore {
             .filter(|b| b.pr == pr && b.head == commit)
     }
 
+    /// Whether any PR has a story here, open or merged. A short brief, which code writes, is none.
+    pub fn has_story(&self) -> bool {
+        [self.dir.clone(), self.dir.join("past")]
+            .iter()
+            .filter_map(|dir| std::fs::read_dir(dir).ok())
+            .flat_map(Iterator::flatten)
+            .map(|entry| entry.path())
+            .filter_map(|path| {
+                serde_json::from_slice::<StoredBrief>(&std::fs::read(path).ok()?).ok()
+            })
+            .any(|brief| !brief.short)
+    }
+
     pub(super) fn put_past(&self, brief: &StoredBrief) -> std::io::Result<()> {
         let past = Self {
             dir: self.dir.join("past"),

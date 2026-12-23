@@ -122,6 +122,7 @@ export const base = {
   pr_brief: null,
   pr_brief_stored: null,
   past_story_gh: "missing",
+  pr_to_try: null,
   write_past_story: { kind: "started" },
   pr_panel: { number: 0, title: "", branch: null, head: "", merged: false, brief_head: null, chapters_read: [], since_chapters: [], map_changes: null, files: [] },
   part_catch_up: null,

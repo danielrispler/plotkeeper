@@ -464,10 +464,7 @@ pub fn write_past_story(
     crate::history::landed(repo, number, &landed)?;
     let store = store_of(&project).ok_or("no data folder")?;
     let state = crate::map::state_file()?;
-    let user = crate::map::read_user(&state, &project);
-    let base = crate::history::parent_of(repo, &landed);
-    let files = changed_files(repo, &base, &landed)?;
-    if let Some(reason) = past_reason(&app.briefs, repo, &user, &landed, &files)? {
+    if let Some(reason) = landed_reason(&app.briefs, &project, &landed)? {
         return Ok(PastStart::Refused { reason });
     }
     let Some(claim) = app.briefs.claim_past(&project, &landed) else {
@@ -565,6 +562,18 @@ pub fn pr_panel(
         });
     }
     Ok(panel)
+}
+
+/// Why the PR landed at `landed` can't be told: what mutes its button and refuses its write.
+pub(crate) fn landed_reason(
+    briefs: &super::PrBriefs,
+    project: &str,
+    landed: &str,
+) -> Result<Option<PastReason>, String> {
+    let repo = Path::new(project);
+    let user = crate::map::read_user(&crate::map::state_file()?, project);
+    let files = changed_files(repo, &crate::history::parent_of(repo, landed), landed)?;
+    past_reason(briefs, repo, &user, landed, &files)
 }
 
 fn past_reason(

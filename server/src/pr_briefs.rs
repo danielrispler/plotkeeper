@@ -11,7 +11,7 @@ mod push;
 mod queue;
 mod stale;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod view;
 mod write;
 

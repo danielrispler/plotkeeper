@@ -1161,6 +1161,10 @@ body.panel-open #map-tray, body.narrow.panel-open .map-legend { display: none; }
 button.tray-row { display: block; width: 100%; font: inherit; color: inherit; text-align: start; background: none; border: 0; cursor: pointer; }
 .tray-row:hover { background: var(--hover); }
 .tray-title { display: block; font-weight: 500; }
+/* The merged PR to try (#1489): a row of its own, or one line under the open PRs, cut to the tray's width; its × beside it. */
+.tray-offer { flex: none; display: flex; align-items: center; gap: var(--sp-2); }
+.tray-offer > .btn:first-child { flex: 1; min-width: 0; }
+.tray-merged .cut { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The rail's quiet row for a waiting PR brief (#344): small, muted, no colour. */
 .brief-ready { display: block; margin: 0 0 var(--sp-4); padding: var(--sp-2) 0; font-size: var(--size-small); color: var(--muted); text-align: start; }
 /* A turn's word on the map (#560): a past-the-cut turn's quiet line, and the newest turn's "Show on map". */

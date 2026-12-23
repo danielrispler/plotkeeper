@@ -46,7 +46,7 @@ fn stale_map() -> serde_json::Value {
         { "id": "f2", "name": "Two", "hops": [{ "link": "bg", "text": "Beta asks gamma." }] }] })
 }
 
-fn put(dir: &Path, path: &str, text: &str) {
+pub(crate) fn put(dir: &Path, path: &str, text: &str) {
     let file = dir.join(path);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(file, text).unwrap();
@@ -2680,7 +2680,7 @@ fn store_map(repo: &Path) -> String {
 }
 
 #[derive(Default)]
-struct StoryWriter(Mutex<Vec<String>>);
+pub(crate) struct StoryWriter(pub Mutex<Vec<String>>);
 
 impl BriefWriter for StoryWriter {
     fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, String> {
@@ -3326,7 +3326,7 @@ fn past_story_samples_keep_the_fields_older_builds_read() {
     assert_eq!(crate::fog::chapters_read_at(&user, 488, "open"), [0]);
 }
 
-fn story_app() -> crate::App {
+pub(crate) fn story_app() -> crate::App {
     use std::sync::Arc;
     use studio_understanding::{CardStore, FakeWriter, RiskNotes};
     struct Silent;
@@ -3571,7 +3571,7 @@ fn past_story_offer_counts_placed_and_unowned_files_on_todays_map() {
     }
 }
 
-struct NoPage;
+pub(crate) struct NoPage;
 impl crate::api::Page for NoPage {
     fn focus(&self, _: bool) {}
 }
