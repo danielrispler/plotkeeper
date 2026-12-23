@@ -17,8 +17,6 @@ fn found() -> Change {
             head: Some("5f0c1e2d".into()),
             files: vec![],
         },
-        diff: "--- a/apps/studio/NOTES.md\n+++ b/apps/studio/NOTES.md\n@@ -0,0 +1 @@\n+live\n"
-            .into(),
         head: Some("5f0c1e2d".into()),
     }
 }
@@ -51,7 +49,7 @@ fn a_prompt_whose_worktree_changed_gets_one_card_on_the_whole_change_at_its_stop
             session_id: SESSION.into(),
             id: format!("{SESSION}@1793265021380"),
             base: found().base,
-            change: Some(found().diff),
+            change: None,
             prompt: Some(1793265000140),
             agent: None,
             changed_by: Default::default(),
@@ -219,7 +217,6 @@ fn the_runs_worker_gets_a_card_at_its_commit_and_its_end_and_its_session_one_fro
             looked.push((index + 1, look.key.clone(), look.purpose));
             (look.key == RUN_WORKER && seen).then(|| Change {
                 base: Base::default(),
-                diff: "--- a/hello.txt\n+++ b/hello.txt\n@@ -0,0 +1 @@\n+hello\n".into(),
                 head: Some("c0ffee".into()),
             })
         });
@@ -248,9 +245,9 @@ fn the_runs_worker_gets_a_card_at_its_commit_and_its_end_and_its_session_one_fro
             (28, session, Purpose::TurnEnd),
         ]
     );
-    let cards: Vec<(&str, Option<&str>, bool, &[String])> = requests
+    let cards: Vec<(&str, Option<&str>, &[String])> = requests
         .iter()
-        .map(|r| (&*r.id, r.agent.as_deref(), r.change.is_none(), &*r.workers))
+        .map(|r| (&*r.id, r.agent.as_deref(), &*r.workers))
         .collect();
     let commit = format!("{RUN_WORKER}@1793471824831");
     let end = format!("{RUN_WORKER}@1793471826289");
@@ -259,9 +256,9 @@ fn the_runs_worker_gets_a_card_at_its_commit_and_its_end_and_its_session_one_fro
     assert_eq!(
         cards,
         [
-            (&*commit, Some(RUN_WORKER), false, &[][..]),
-            (&*end, Some(RUN_WORKER), false, &[]),
-            (&*stop, None, true, &both),
+            (&*commit, Some(RUN_WORKER), &[][..]),
+            (&*end, Some(RUN_WORKER), &[]),
+            (&*stop, None, &both),
         ]
     );
     // A worker's cards belong to its task, from its spawn; its session's, to Daniel's prompt.

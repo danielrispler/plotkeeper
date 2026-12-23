@@ -81,7 +81,6 @@ fn stop_outputs() -> Vec<Output> {
     studio.follow_transcripts(|_| {});
     let change = Change {
         base: Default::default(),
-        diff: "--- a/src/parser.rs\n+++ b/src/parser.rs\n".into(),
         head: None,
     };
     let changes = [(SESSION.to_owned(), change)].into_iter().collect();
@@ -120,7 +119,6 @@ fn a_turn_ending_in_a_question_gets_one_and_a_short_reply_does_not() {
 fn a_turn_with_a_card_gets_a_summary_that_points_to_its_card() {
     let change = Change {
         base: Default::default(),
-        diff: "--- a/src/parser.rs\n+++ b/src/parser.rs\n".into(),
         head: None,
     };
     let (_, request, _file) = ended(&long_reply(), Some(change));
