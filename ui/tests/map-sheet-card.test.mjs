@@ -513,10 +513,11 @@ test("Parts: each row its name, caption and fog, \"N changes\" or \"Caught up\",
     assert.deepEqual(list.map((row) => classed(row, "sheet-zone-state")[0]?.text), states, name);
     assert.deepEqual(list.map((row) => [classed(row, "sheet-zone-name")[0].text, classed(row, "sheet-zone-caption")[0].text]), [["Core", "Core caption"], ["Store", "Store caption"]], name);
     assert.equal(zvalue(card, "parts").text, value, name);
+    // The changes themselves are listed on the part's own sheet.
+    assert.deepEqual(list.map((row) => kids(row).map((n) => n.tag)), [["button"], ["button"]], `${name}: one button a row`);
   }
   const shown = [];
   const list = classed(zoneCard(zoned, zoned.doc.zones[0], shown), "sheet-zone-part");
-  assert.deepEqual(list.map((row) => kids(row).map((n) => n.tag)), [["button"], ["button"]], "one button a row");
   kids(list[1])[0].listeners.click();
   assert.deepEqual(shown, ["store"]);
 });
