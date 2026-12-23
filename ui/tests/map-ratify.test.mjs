@@ -171,12 +171,14 @@ test("the review's line shows what its run took, and Review map text and Run aga
 
 test("a withheld Ratify step leaves out Guard with a law and both head lines, even when stored", async () => {
   const { briefRatify } = await import("../../dist/ratify.js");
-  for (const stored of [
+  const map = { source: JSON.stringify({ parts: [], actors: [], links: [], laws: [{ id: "small", on: "hook" }] }) };
+  for (const extra of [
     { guard: { parts: ["hook"] } },
     { map_problems: ["The map check failed"] },
     { loosenings: [{ problem: "Unowned path", owners: [] }] },
   ]) {
-    assert.ok(briefRatify(stored, [], null, []), "an eligible brief with no rows");
-    assert.equal(briefRatify(stored, null, null, []), null);
+    const stored = { pr: 7, ...extra };
+    assert.ok(briefRatify(stored, [], null, [], map), "an eligible brief with no rows");
+    assert.equal(briefRatify(stored, null, null, [], map), null);
   }
 });

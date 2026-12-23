@@ -166,7 +166,7 @@ function draw() {
   }
   const got = at.got;
   const reading = readingRatify(at.project, got.brief);
-  const sections = prPanelView({ ...got, rows: reading === undefined ? got.rows : reading, playing: playingOf(at), nameOf, info: infoOf(at), briefs: briefsWritten(), asking: at.asking, gh: at.gh });
+  const sections = prPanelView({ ...got, rows: reading === undefined ? got.rows : reading, playing: playingOf(at), nameOf, info: infoOf(at), briefs: briefsWritten(), asking: at.asking, gh: at.gh, map: view?.state ?? null });
   head.append(...headerNodes(sections));
   // Ratify alone plays the stored brief as it is, whatever its head: it writes nothing. A press reads the brief at press time, as every
   // listener here does: `patch` keeps a keyed button and its listener from the draw that made it, and a brief may have landed since.

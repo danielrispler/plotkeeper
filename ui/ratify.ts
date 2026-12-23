@@ -1,8 +1,8 @@
 // Ratifying (spec danielrispler/plotkeeper#334, ticket #343), the pure part: what the part sheet and the brief's ratify step say of an item,
 // and what an overturn copies. `map-sheet.ts` and `map-brief.ts` draw it, the server (`server/src/ratify.rs`) keeps the records.
 
-import type { Drawer } from "./map-model.js";
-import type { BriefStep, BriefView, ImportSite, LinkSites, Loosening, MapReview, MapReviewFlag, PendingItem, RatifyDetail, RatifyRow, SiteSnippet } from "./types.js";
+import { type Drawer, parseMap } from "./map-model.js";
+import type { BriefStep, BriefView, Guard, ImportSite, LawPatch, LinkSites, Loosening, MapReview, MapReviewFlag, MapState, PendingItem, RatifyDetail, RatifyRow, SiteSnippet } from "./types.js";
 import { plural } from "./words.js";
 
 // The state of an item as the brief says it: nothing to ratify when it landed before the first run.
@@ -192,13 +192,30 @@ export const ratifyStep = (rows: RatifyRow[], on: string[] = [], guard = false, 
   return head ? { ...step, h: "The map at this head", b: "Nothing here to accept or overturn." } : null;
 };
 
+/** What says whether Guard with a law shows: the live map's source and the project's law patches. */
+export type LawsInUse = Pick<MapState, "source" | "law_patches">;
+/** Whether `patch` is a new law's, started from PR `pr`'s Guard with a law. */
+export const newLawOf = (patch: LawPatch, pr: number): boolean => patch.guards === pr && !!patch.text;
+
 /**
- * The Ratify step of the stored brief `stored`, lighting `on`: its `rows` (its own and its review's Still true? rows) not yet ratified, its
- * Guard with a law, and its head's lines from its map check, loosenings and Map text review `review`; null with none of them. The last chapter ends
- * with it, and the PR panel plays it alone (#963).
+ * The Guard with a law PR `stored.pr`'s brief shows (#1273): the stored offer, only when the project uses laws or this PR started a new
+ * law, whose patch has no other row yet. The laws are the live map's (`map.source`): the drawn one may be a past commit's, or hold the PR's
+ * Map diff.
  */
-export const briefRatify = (stored: Pick<BriefView["brief"], "guard" | "map_problems" | "loosenings">, rows: RatifyRow[] | null, review: MapReview | null, on: string[]): BriefStep | null =>
-  rows === null ? null : ratifyStep(rows.filter((row) => row.status !== "ratified"), on, !!stored.guard, headBrings(stored.map_problems, review) || !!mapLooseningLine(stored.loosenings));
+export function shownGuard(stored: Pick<BriefView["brief"], "pr" | "guard">, map: LawsInUse | null | undefined): Guard | null {
+  if (!stored.guard || !map) return null;
+  if (map.law_patches?.some((patch) => newLawOf(patch, stored.pr))) return stored.guard;
+  const doc = map.source === null ? null : parseMap(map.source);
+  return doc?.ok && doc.laws.length ? stored.guard : null;
+}
+
+/**
+ * The Ratify step of the stored brief `stored`, lighting `on`: its `rows` (its own and its review's Still true? rows) not yet ratified, the
+ * Guard with a law it shows on the live map `map`, and its head's lines from its map check, loosenings and Map text review `review`; null with
+ * none of them. The last chapter ends with it, and the PR panel plays it alone (#963).
+ */
+export const briefRatify = (stored: Pick<BriefView["brief"], "pr" | "guard" | "map_problems" | "loosenings">, rows: RatifyRow[] | null, review: MapReview | null, on: string[], map: LawsInUse | null | undefined): BriefStep | null =>
+  rows === null ? null : ratifyStep(rows.filter((row) => row.status !== "ratified"), on, !!shownGuard(stored, map), headBrings(stored.map_problems, review) || !!mapLooseningLine(stored.loosenings));
 
 // A link the part sheet marks, as an item to ratify: its ends by id as the brief's row says them, and its kind and reason as the new side
 // an overturn quotes. The sheet has no old side, so `before` is null.
