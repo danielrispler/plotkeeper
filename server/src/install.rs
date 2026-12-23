@@ -56,6 +56,7 @@ use std::{
 };
 use studio_workbench::{
     agy_plugin,
+    clock::now_ms,
     run::{RunError, run_until},
 };
 
@@ -152,6 +153,11 @@ struct HarnessRecord {
     /// the next start, which then stores it. An older build ignores the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     fingerprint: Option<String>,
+    /// For a wired harness, since when it is connected, in Unix ms (#1549): when it went from not connected to
+    /// connected, and for Codex also when its hooks last changed, as it skips them until they are trusted again. A record
+    /// from before has none; an older build ignores the field and drops it on its next save.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    connected_at: Option<u64>,
 }
 
 /// A fingerprint of `files`, (name, text) pairs: their 64-bit FNV-1a hash in hex, which, unlike std's hasher, stays the
@@ -180,6 +186,7 @@ impl State {
                         .or_insert(HarnessRecord {
                             answer: Answer::Wired,
                             fingerprint: None,
+                            connected_at: None,
                         });
                 }
             }
@@ -189,16 +196,29 @@ impl State {
 }
 
 impl HarnessRecord {
-    /// The record of `harness` just wired to the hook binaries in `bin`.
+    /// The record of `harness` just wired to the hook binaries in `bin`, carrying over from the `earlier` one since when
+    /// it is connected.
     fn wired(
         harness: Harness,
         home: &Path,
         bin: &Path,
         windows: bool,
+        earlier: Option<&HarnessRecord>,
     ) -> Result<HarnessRecord, String> {
+        let fingerprint = Some(harness.fingerprint(home, bin, windows)?);
+        let connected_at = match earlier {
+            Some(earlier)
+                if earlier.answer == Answer::Wired
+                    && (harness != Harness::Codex || earlier.fingerprint == fingerprint) =>
+            {
+                earlier.connected_at
+            }
+            _ => Some(now_ms()),
+        };
         Ok(HarnessRecord {
             answer: Answer::Wired,
-            fingerprint: Some(harness.fingerprint(home, bin, windows)?),
+            fingerprint,
+            connected_at,
         })
     }
 }
@@ -613,23 +633,36 @@ fn install_on(
     windows: bool,
     out: &mut dyn Write,
 ) -> Result<(), String> {
-    let Wired { failed, .. } = wire(home, beside, path, None, windows, out)?;
+    connecting(out);
+    let Wired {
+        failed, connected, ..
+    } = wire(home, beside, path, None, windows, out)?;
     crate::hook_check::check(&studio_hook::bin_dir(home), windows, true, out);
+    say_connected(&connected, out);
     if failed.is_empty() {
         return Ok(());
     }
     Err(format!(
         "could not wire {}; run plotkeeper install again to retry them",
-        failed
-            .iter()
-            .map(|(harness, _)| harness.label())
-            .collect::<Vec<_>>()
-            .join(", ")
+        labels(
+            &failed
+                .iter()
+                .map(|(harness, _)| *harness)
+                .collect::<Vec<_>>()
+        )
     ))
+}
+
+/// Said before wiring, as the agents' own commands take a few seconds.
+fn connecting(out: &mut dyn Write) {
+    // Output only: a closed terminal is no error.
+    writeln!(out, "Connecting…").ok();
 }
 
 /// What [`wire`] leaves to say.
 struct Wired {
+    /// The harnesses just connected, and Codex when its hooks changed; one only wired again is not among them.
+    connected: Vec<Harness>,
     /// The harnesses that failed, with their errors.
     failed: Vec<(Harness, String)>,
     /// What the user should know of one that was wired.
@@ -688,7 +721,7 @@ fn wire(
     }
     save(home, &state)?;
 
-    let (mut failed, mut notes) = (Vec::new(), Vec::new());
+    let (mut connected, mut failed, mut notes) = (Vec::new(), Vec::new(), Vec::new());
     for harness in HARNESSES {
         if !harness.found(home, path) {
             if only.is_none() {
@@ -701,11 +734,15 @@ fn wire(
         }
         let wired =
             wire_one(harness, home, &bin, path, windows, &mut state, out).and_then(|note| {
-                state.harnesses.insert(
-                    harness.id().to_owned(),
-                    HarnessRecord::wired(harness, home, &bin, windows)?,
-                );
+                let id = harness.id();
+                let earlier = state.harnesses.get(id);
+                let record = HarnessRecord::wired(harness, home, &bin, windows, earlier)?;
+                let new = earlier.is_none_or(|e| e.connected_at != record.connected_at);
+                state.harnesses.insert(id.to_owned(), record);
                 save(home, &state)?;
+                if new {
+                    connected.push(harness);
+                }
                 Ok(note)
             });
         match wired {
@@ -721,7 +758,11 @@ fn wire(
             }
         }
     }
-    Ok(Wired { failed, notes })
+    Ok(Wired {
+        connected,
+        failed,
+        notes,
+    })
 }
 
 /// Wires one harness found on `path` to the hook binaries in `bin`, recording each step in `state` for uninstall.
@@ -810,7 +851,8 @@ fn wire_one(
                     say(
                         out,
                         format!(
-                            "agy: removed the old plugin `{name}` (backup in {})",
+                            "{}: removed the old plugin `{name}` (backup in {})",
+                            harness.label(),
                             backups.display()
                         ),
                     );
@@ -821,11 +863,13 @@ fn wire_one(
             state.agy = true;
             save(home, state)?;
             agy_plugin::install(&agy, &dir, home)?;
-            say(out, format!("agy: agy plugin install {}", dir.display()));
+            say(
+                out,
+                format!("{}: agy plugin install {}", harness.label(), dir.display()),
+            );
         }
         Harness::Codex => {
             codex_file(home, windows).install(home, bin, state, |s| &mut s.codex, out)?;
-            say(out, CODEX_TRUST);
         }
         Harness::Cursor => {
             cursor_file(home, windows).install(home, bin, state, |s| &mut s.cursor, out)?;
@@ -862,9 +906,16 @@ const HARNESSES: [Harness; 8] = [
     Harness::Cline,
 ];
 
-const CODEX_RETRUST: &str = "Codex: once, run `/hooks` in Codex and trust plotkeeper's changed hooks; Codex skips a changed hook until it is trusted again";
-
-const CODEX_TRUST: &str = "Codex: once, run `/hooks` in Codex and trust plotkeeper's hooks; Codex skips a hook until it is trusted";
+/// What an agent just connected needs before its sessions show (spec #1548, "After connecting").
+#[derive(Clone, Copy, serde::Serialize)]
+pub struct NextStep {
+    /// The words, one or more lines, that the terminal and the page both show.
+    pub next: &'static str,
+    /// Whether it needs a step; without one, the next prompt is enough.
+    pub step: bool,
+    /// Whether the words were tried with the agent (`docs/studio/plugin.md` names the version).
+    pub tried: bool,
+}
 
 impl Harness {
     /// Its key in install's record.
@@ -884,7 +935,7 @@ impl Harness {
     fn label(self) -> &'static str {
         match self {
             Harness::Claude => "Claude Code",
-            Harness::Agy => "agy",
+            Harness::Agy => "Antigravity CLI",
             Harness::Codex => "Codex",
             Harness::Cursor => "Cursor",
             Harness::Copilot => "Copilot",
@@ -892,6 +943,45 @@ impl Harness {
             Harness::Opencode => "OpenCode",
             Harness::Cline => "Cline",
         }
+    }
+
+    /// What it needs once connected.
+    fn next_step(self) -> NextStep {
+        let (next, step, tried) = match self {
+            Harness::Claude | Harness::Agy | Harness::Opencode => (
+                "Send your next prompt there, and the session shows in plotkeeper.",
+                false,
+                true,
+            ),
+            Harness::Codex => (
+                "Codex runs new hooks only after you trust them.\n\
+                 New session: when Codex asks, choose \"Review hooks\" and trust the 8 that run plotkeeper-hook.\n\
+                 Session already open: /fork, then /hooks, and trust the same 8. This keeps the conversation.",
+                true,
+                true,
+            ),
+            Harness::Qwen => (
+                "Qwen Code session already open: /reload-plugins, then a prompt. A new session needs nothing.",
+                true,
+                true,
+            ),
+            Harness::Copilot => (
+                "Copilot session already open: /new, then a prompt. A new session needs nothing.",
+                true,
+                true,
+            ),
+            Harness::Cline => (
+                "Cline session already open: /new, then a prompt. A new session needs nothing.",
+                true,
+                true,
+            ),
+            Harness::Cursor => (
+                "Send your next prompt; if nothing shows, restart Cursor. Not tested by us yet.",
+                false,
+                false,
+            ),
+        };
+        NextStep { next, step, tried }
     }
 
     /// Whether it is on this machine: its program on `path`, or for Cursor its folder, which its IDE and its CLI
@@ -930,16 +1020,14 @@ impl Harness {
                 format!("Claude Code: claude plugin install {CLAUDE_ID}"),
             ],
             Harness::Agy => vec![format!(
-                "agy: agy plugin install {}",
+                "{}: agy plugin install {}",
+                self.label(),
                 plugins.join("agy").join(agy_plugin::NAME).display()
             )],
-            Harness::Codex => vec![
-                format!(
-                    "Codex: add plotkeeper's hooks to {} (a backup is kept)",
-                    codex_file(home, windows).shown()
-                ),
-                CODEX_TRUST.to_owned(),
-            ],
+            Harness::Codex => vec![format!(
+                "Codex: add plotkeeper's hooks to {} (a backup is kept)",
+                codex_file(home, windows).shown()
+            )],
             Harness::Cursor => vec![format!(
                 "Cursor: add plotkeeper's hooks to {} (a backup is kept)",
                 cursor_file(home, windows).shown()
@@ -1000,6 +1088,52 @@ impl Harness {
     }
 }
 
+/// Says of the agents just `connected` which show at their next prompt and which need a step first.
+fn say_connected(connected: &[Harness], out: &mut dyn Write) {
+    let (waiting, ready): (Vec<_>, Vec<_>) =
+        connected.iter().copied().partition(|h| h.next_step().step);
+    if !ready.is_empty() {
+        // Output only: a closed terminal is no error.
+        writeln!(out, "Connected: {}", labels(&ready)).ok();
+        let (tried, untried): (Vec<_>, Vec<_>) =
+            ready.into_iter().partition(|h| h.next_step().tried);
+        // The tried ones share their words.
+        if let Some(harness) = tried.first() {
+            say(out, harness.next_step().next);
+            say(
+                out,
+                "One that is working now shows after its next prompt, not during this turn.",
+            );
+        }
+        for harness in untried {
+            say(
+                out,
+                format!("{}: {}", harness.label(), harness.next_step().next),
+            );
+        }
+    }
+    if !waiting.is_empty() {
+        // Output only: a closed terminal is no error.
+        writeln!(out, "One step left: {}", labels(&waiting)).ok();
+        for harness in waiting {
+            say_next(harness, out);
+        }
+    }
+}
+
+/// Says what `harness` needs, a line each.
+fn say_next(harness: Harness, out: &mut dyn Write) {
+    for line in harness.next_step().next.lines() {
+        say(out, line);
+    }
+}
+
+/// The names of `harnesses`, as a user reads them.
+fn labels(harnesses: &[Harness]) -> String {
+    let labels: Vec<_> = harnesses.iter().map(|h| h.label()).collect();
+    labels.join(", ")
+}
+
 /// Whether install's record says any harness is wired, read afresh, so the page's "not recording" notice (#437) goes as
 /// soon as `plotkeeper install` wires one. A record that cannot be read counts as nothing wired.
 pub fn any_wired(home: &Path) -> bool {
@@ -1045,13 +1179,12 @@ pub fn wire_on_start(
     if unasked.is_empty() {
         return Ok(());
     }
-    let names: Vec<_> = unasked.iter().map(|h| h.label()).collect();
+    let names = labels(&unasked);
     let not_asked = |out: &mut dyn Write| {
         // Output only: a closed terminal is no error.
         writeln!(
             out,
-            "plotkeeper: {} not wired, as there is no terminal to ask in; to wire, run: plotkeeper install --yes",
-            names.join(", ")
+            "plotkeeper: {names} not wired, as there is no terminal to ask in; to wire, run: plotkeeper install --yes"
         ).ok();
     };
     let Some(terminal) = terminal else {
@@ -1094,7 +1227,12 @@ pub fn wire_on_start(
     }
     if matches!(answer.trim().to_lowercase().as_str(), "" | "y" | "yes") {
         // The summary above already said each step, so they are not said again as they run.
-        let Wired { failed, notes } = wire(
+        connecting(out);
+        let Wired {
+            connected,
+            failed,
+            notes,
+        } = wire(
             home,
             beside,
             path,
@@ -1102,15 +1240,7 @@ pub fn wire_on_start(
             windows,
             &mut std::io::sink(),
         )?;
-        let wired: Vec<_> = unasked
-            .iter()
-            .filter(|h| !failed.iter().any(|(f, _)| f == *h))
-            .map(|h| h.label())
-            .collect();
-        // Output only: a closed terminal is no error.
-        if !wired.is_empty() {
-            writeln!(out, "plotkeeper: wired {}", wired.join(", ")).ok();
-        }
+        say_connected(&connected, out);
         notes.iter().for_each(|note| say(out, note));
         for (harness, e) in &failed {
             // Output only: a closed terminal is no error.
@@ -1129,6 +1259,7 @@ pub fn wire_on_start(
             HarnessRecord {
                 answer: Answer::Declined,
                 fingerprint: None,
+                connected_at: None,
             },
         );
     }
@@ -1185,10 +1316,10 @@ fn rewire_changed(
                 &mut state,
                 &mut std::io::sink(),
             )?;
-            state.harnesses.insert(
-                harness.id().to_owned(),
-                HarnessRecord::wired(harness, home, &bin, windows)?,
-            );
+            let id = harness.id();
+            let record =
+                HarnessRecord::wired(harness, home, &bin, windows, state.harnesses.get(id))?;
+            state.harnesses.insert(id.to_owned(), record);
             save(home, &state)?;
             Ok(true)
         });
@@ -1217,8 +1348,8 @@ fn rewire_changed(
             say(out, note);
         }
         if harness == Harness::Codex {
-            // Output only: a closed terminal is no error.
-            writeln!(out, "  {CODEX_RETRUST}").ok();
+            // Codex skips a changed hook until it is trusted again.
+            say_next(harness, out);
         }
     }
     Ok(())
@@ -2096,7 +2227,9 @@ impl Undo<'_> {
             return;
         }
         let Some(agy) = on_path("agy", self.path) else {
-            self.fail("agy: `agy` not found, so its plugin cannot be uninstalled".into());
+            self.fail(
+                "Antigravity CLI: `agy` not found, so its plugin cannot be uninstalled".into(),
+            );
             return;
         };
         if self.state.agy {
@@ -2104,7 +2237,7 @@ impl Undo<'_> {
                 Ok(()) => {
                     say(
                         self.out,
-                        format!("agy: agy plugin uninstall {}", agy_plugin::NAME),
+                        format!("Antigravity CLI: agy plugin uninstall {}", agy_plugin::NAME),
                     );
                     self.state.agy = false;
                 }
@@ -2114,7 +2247,10 @@ impl Undo<'_> {
         let mut left = Vec::new();
         for name in std::mem::take(&mut self.state.agy_backups) {
             match agy_plugin::install(&agy, &self.backups.join("agy").join(&name), self.home) {
-                Ok(()) => say(self.out, format!("agy: put back the plugin `{name}`")),
+                Ok(()) => say(
+                    self.out,
+                    format!("Antigravity CLI: put back the plugin `{name}`"),
+                ),
                 Err(e) => {
                     self.fail(e);
                     left.push(name);
@@ -2687,8 +2823,8 @@ mod tests {
                 "{text}"
             );
         }
-        let trust = "run `/hooks` in Codex and trust plotkeeper's hooks";
-        assert_eq!(text.matches(trust).count(), 1, "{text}");
+        let step = "One step left: Codex, Copilot, Qwen Code, Cline";
+        assert_eq!(text.matches(step).count(), 1, "{text}");
         let state = load(home.path()).unwrap().unwrap();
         assert_eq!(
             state.harnesses.keys().collect::<Vec<_>>(),
@@ -2717,25 +2853,87 @@ mod tests {
         );
     }
 
-    /// A record of `harnesses` as #436's build reads and writes it: an answer, nothing else.
+    #[test]
+    fn after_connecting_each_agent_is_in_the_group_of_what_it_needs() {
+        const SEND: &str = "  Send your next prompt there, and the session shows in plotkeeper.
+  One that is working now shows after its next prompt, not during this turn.
+";
+        const CURSOR: &str = "  Cursor: Send your next prompt; if nothing shows, restart Cursor. Not tested by us yet.
+";
+        const CODEX: &str = "  Codex runs new hooks only after you trust them.
+  New session: when Codex asks, choose \"Review hooks\" and trust the 8 that run plotkeeper-hook.
+  Session already open: /fork, then /hooks, and trust the same 8. This keeps the conversation.
+";
+        use Harness::{Agy, Claude, Cline, Codex, Copilot, Cursor, Opencode, Qwen};
+        let cases: [(&[Harness], String); 7] = [
+            (&[], String::new()),
+            (
+                &[Claude, Agy, Opencode],
+                format!("Connected: Claude Code, Antigravity CLI, OpenCode\n{SEND}"),
+            ),
+            (&[Codex], format!("One step left: Codex\n{CODEX}")),
+            (
+                &[Claude, Agy, Codex],
+                format!(
+                    "Connected: Claude Code, Antigravity CLI\n{SEND}One step left: Codex\n{CODEX}"
+                ),
+            ),
+            (&[Cursor], format!("Connected: Cursor\n{CURSOR}")),
+            (
+                &[Claude, Cursor],
+                format!("Connected: Claude Code, Cursor\n{SEND}{CURSOR}"),
+            ),
+            (
+                &[Copilot, Qwen, Cline],
+                "One step left: Copilot, Qwen Code, Cline
+  Copilot session already open: /new, then a prompt. A new session needs nothing.
+  Qwen Code session already open: /reload-plugins, then a prompt. A new session needs nothing.
+  Cline session already open: /new, then a prompt. A new session needs nothing.
+"
+                .to_owned(),
+            ),
+        ];
+        let said = |connected: &[Harness]| {
+            let mut out = Vec::new();
+            say_connected(connected, &mut out);
+            String::from_utf8(out).unwrap()
+        };
+        for (connected, block) in cases {
+            assert_eq!(said(connected), block, "{connected:?}");
+        }
+        // The words name the count, so a hook added to the template changes them too.
+        let hooks: Value = serde_json::from_str(CODEX_HOOKS_JSON).unwrap();
+        assert_eq!(hooks["hooks"].as_object().unwrap().len(), 8);
+        assert!(!said(&HARNESSES).contains("Trust all"));
+    }
+
+    /// A record of `harnesses` as an older build reads and writes it: #436's an answer alone, #438's with a fingerprint.
     #[derive(Deserialize)]
-    struct Before438 {
-        harnesses: BTreeMap<String, Before438Record>,
+    struct Older<Record> {
+        harnesses: BTreeMap<String, Record>,
     }
 
     #[derive(Deserialize)]
-    struct Before438Record {
+    struct Before438 {
         answer: Answer,
     }
 
+    #[derive(Deserialize)]
+    struct Before1549 {
+        answer: Answer,
+        #[serde(default)]
+        fingerprint: Option<String>,
+    }
+
     #[test]
-    fn a_record_with_fingerprints_reads_in_a_build_before_them_and_one_without_reads_here() {
+    fn a_record_with_fingerprints_and_times_reads_in_older_builds_and_one_without_reads_here() {
         let mut state = State::default();
         state.harnesses.insert(
             "codex".into(),
             HarnessRecord {
                 answer: Answer::Wired,
                 fingerprint: Some("0123456789abcdef".into()),
+                connected_at: Some(1_798_000_000_000),
             },
         );
         let text = serde_json::to_string(&state).unwrap();
@@ -2743,14 +2941,26 @@ mod tests {
             text.contains("\"fingerprint\":\"0123456789abcdef\""),
             "{text}"
         );
-        let old: Before438 = serde_json::from_str(&text).unwrap();
+        assert!(text.contains("\"connected_at\":1798000000000"), "{text}");
+        let old: Older<Before438> = serde_json::from_str(&text).unwrap();
         assert_eq!(old.harnesses["codex"].answer, Answer::Wired);
+        let old: Older<Before1549> = serde_json::from_str(&text).unwrap();
+        assert_eq!(old.harnesses["codex"].answer, Answer::Wired);
+        assert_eq!(
+            old.harnesses["codex"].fingerprint.as_deref(),
+            Some("0123456789abcdef")
+        );
 
-        let text = r#"{"claude":false,"agy":false,"agy_backups":[],"codex":null,"cursor":null,"harnesses":{"codex":{"answer":"wired"},"agy":{"answer":"declined"}}}"#;
+        let text = r#"{"claude":false,"agy":false,"agy_backups":[],"codex":null,"cursor":null,"harnesses":{"codex":{"answer":"wired"},"agy":{"answer":"declined"},"claude":{"answer":"wired","fingerprint":"0123456789abcdef"}},"answers_kept":true}"#;
         let state: State = serde_json::from_str(text).unwrap();
         assert_eq!(state.harnesses["codex"].answer, Answer::Wired);
         assert_eq!(state.harnesses["codex"].fingerprint, None);
         assert_eq!(state.harnesses["agy"].answer, Answer::Declined);
+        assert_eq!(state.harnesses["claude"].answer, Answer::Wired);
+        assert_eq!(state.harnesses["claude"].connected_at, None);
+        // Saved again, it holds no time.
+        let text = serde_json::to_string(&state).unwrap();
+        assert!(!text.contains("connected_at"), "{text}");
     }
 
     #[test]

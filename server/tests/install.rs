@@ -515,7 +515,7 @@ fn a_harness_not_found_is_skipped_with_one_line() {
     let text = String::from_utf8_lossy(&out.stdout);
     for label in [
         "Claude Code",
-        "agy",
+        "Antigravity CLI",
         "Codex",
         "Copilot",
         "Qwen Code",
@@ -803,7 +803,11 @@ fn codex_gets_one_recording_hook_per_event_beside_the_users_own_and_the_trust_st
     machine.run("install");
 
     let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("/hooks"), "{text}");
+    let connecting = text.find("Connecting…\n").unwrap();
+    let step = text.find("Codex: ").unwrap();
+    assert!(connecting < step, "{text}");
+    assert_eq!(groups(&text), ["One step left: Codex"], "{text}");
+    assert!(text.contains(TRUST), "{text}");
     let (ours, theirs) = codex_commands(&machine);
     assert_eq!(
         theirs,
@@ -1507,6 +1511,8 @@ fn install_runs_every_step_past_a_failed_one() {
         !ours.is_empty(),
         "Codex, after the failed Claude Code, was never wired: {text}"
     );
+    assert!(text.contains("run plotkeeper install again"), "{text}");
+    assert_eq!(groups(&text), ["One step left: Codex"], "{text}");
 }
 
 // Unix only: checks an agy install with the archived app’s legacy setup.
@@ -1668,6 +1674,17 @@ fn install_with_and_without_yes_says_what_leaves_the_machine_and_links_the_priva
     }
 }
 
+/// A line of Codex's step.
+const TRUST: &str = "Session already open: /fork, then /hooks, and trust the same 8.";
+
+/// The headers of what `text`, all a start or an install printed, says of the agents just connected.
+fn groups(text: &str) -> Vec<&str> {
+    assert!(!text.contains("Trust all"), "{text}");
+    text.lines()
+        .filter(|line| line.starts_with("Connected: ") || line.starts_with("One step left: "))
+        .collect()
+}
+
 /// What a start says when it wires nothing and asks nothing, so a test can tell a start that asked.
 const ASK: &str = "Wire these? [Y/n]";
 
@@ -1679,7 +1696,7 @@ fn a_first_start_answered_yes_wires_every_harness_found_and_serves() {
     for line in [
         "Claude Code: claude plugin install plotkeeper@plotkeeper",
         "Codex: add plotkeeper's hooks to",
-        "agy: `agy` not found, skipped",
+        "Antigravity CLI: `agy` not found, skipped",
         &machine.bin(),
         "the record stays on this machine",
         "to the provider behind Claude Code only when you ask",
@@ -1713,9 +1730,11 @@ fn a_yes_past_a_failed_harness_names_it_wires_the_rest_and_serves() {
     failing_claude(&machine);
     let text = machine.start(&["y"]);
     assert!(
-        text.contains("plotkeeper: could not wire Claude Code"),
+        text.contains("plotkeeper: could not wire Claude Code")
+            && text.contains("run plotkeeper install to retry"),
         "{text}"
     );
+    assert_eq!(groups(&text), ["One step left: Codex"], "{text}");
     assert!(!text.contains("wiring stopped"), "{text}");
     assert!(!codex_commands(&machine).0.is_empty(), "{text}");
     assert!(text.contains("plotkeeper: http"), "{text}");
@@ -1729,12 +1748,17 @@ fn a_yes_says_each_step_once_and_the_question_stands_after_a_blank_line() {
     for line in [
         "Claude Code: claude plugin install plotkeeper@plotkeeper",
         "hook binaries:",
-        "run `/hooks` in Codex",
+        TRUST,
     ] {
         assert_eq!(text.matches(line).count(), 1, "{line:?} in:\n{text}");
     }
-    assert!(
-        text.contains("plotkeeper: wired Claude Code, Codex"),
+    let asked = text.find(ASK).unwrap();
+    let connecting = text.find("Connecting…\n").unwrap();
+    let connected = text.find("Connected: ").unwrap();
+    assert!(asked < connecting && connecting < connected, "{text}");
+    assert_eq!(
+        groups(&text),
+        ["Connected: Claude Code", "One step left: Codex"],
         "{text}"
     );
 }
@@ -1971,21 +1995,90 @@ fn install_then_a_reinstall_after_a_template_change_then_uninstall_leaves_the_ho
     assert_eq!(files(&machine.home), before);
 }
 
-/// Sets the fingerprint install's record holds for `harness` to `value`, or takes it out with `None`, as a record
-/// from another build would have it.
-fn set_fingerprint(machine: &Machine, harness: &str, value: Option<&str>) {
+/// Install's record.
+fn record(machine: &Machine) -> serde_json::Value {
     let state = machine.data().join("install/state.json");
-    let mut record: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(&state).unwrap()).unwrap();
-    let entry = record["harnesses"][harness].as_object_mut().unwrap();
-    match value {
-        Some(v) => entry.insert("fingerprint".into(), v.into()),
-        None => entry.remove("fingerprint"),
-    };
-    fs::write(&state, record.to_string()).unwrap();
+    serde_json::from_str(&fs::read_to_string(state).unwrap()).unwrap()
 }
 
-const RETRUST: &str = "run `/hooks` in Codex";
+/// Sets `field` of install's record of `harness` to `value`, or takes it out with `None`, as a record from another build
+/// would have it.
+fn set_field(machine: &Machine, harness: &str, field: &str, value: Option<serde_json::Value>) {
+    let mut record = record(machine);
+    let entry = record["harnesses"][harness].as_object_mut().unwrap();
+    match value {
+        Some(v) => entry.insert(field.into(), v),
+        None => entry.remove(field),
+    };
+    fs::write(
+        machine.data().join("install/state.json"),
+        record.to_string(),
+    )
+    .unwrap();
+}
+
+fn set_fingerprint(machine: &Machine, harness: &str, value: Option<&str>) {
+    set_field(machine, harness, "fingerprint", value.map(Into::into));
+}
+
+/// Since when install's record says `harness` is connected, in Unix ms.
+fn connected_at(machine: &Machine, harness: &str) -> Option<u64> {
+    record(machine)["harnesses"][harness]["connected_at"].as_u64()
+}
+
+/// Now, in Unix ms.
+fn now() -> u64 {
+    std::time::UNIX_EPOCH
+        .elapsed()
+        .unwrap()
+        .as_millis()
+        .try_into()
+        .unwrap()
+}
+
+#[test]
+fn since_when_an_agent_is_connected_is_kept_by_a_rewire_except_codexs() {
+    let machine = Machine::new(true, false).with_codex().with_copilot();
+    let begun = now();
+    machine.start(&["y"]);
+    for harness in ["claude", "codex", "copilot"] {
+        let at = connected_at(&machine, harness).unwrap();
+        assert!((begun..=now()).contains(&at), "{harness}: {at}");
+    }
+
+    // Connected again with the same hooks, by the verb: nothing is new, and nothing is said of a next step.
+    for harness in ["claude", "codex", "copilot"] {
+        set_field(&machine, harness, "connected_at", Some(1000.into()));
+    }
+    let out = machine.run("install");
+    assert_eq!(groups(&String::from_utf8_lossy(&out.stdout)), [""; 0]);
+    for harness in ["claude", "codex", "copilot"] {
+        assert_eq!(connected_at(&machine, harness), Some(1000), "{harness}");
+    }
+
+    // Other hooks: Codex skips its own until they are trusted, so it waits again. Copilot's record is from before.
+    for harness in ["claude", "codex", "copilot"] {
+        set_fingerprint(&machine, harness, Some("older"));
+    }
+    set_field(&machine, "copilot", "connected_at", None);
+    let begun = now();
+    let text = machine.start(&[]);
+    assert!(text.contains("rewired Claude Code"), "{text}");
+    assert!(text.contains("rewired Copilot"), "{text}");
+    assert_eq!(connected_at(&machine, "claude"), Some(1000));
+    assert_eq!(connected_at(&machine, "copilot"), None);
+    assert!(
+        connected_at(&machine, "codex").unwrap() >= begun,
+        "Codex waits again"
+    );
+
+    // The verb says Codex's step too when it is what brings the changed hooks.
+    set_fingerprint(&machine, "codex", Some("older"));
+    let out = machine.run("install");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(groups(&text), ["One step left: Codex"], "{text}");
+    assert_eq!(connected_at(&machine, "claude"), Some(1000));
+}
 
 #[test]
 fn a_start_rewires_only_the_wired_harnesses_whose_rendered_entries_changed() {
@@ -2015,7 +2108,7 @@ fn a_start_rewires_only_the_wired_harnesses_whose_rendered_entries_changed() {
     assert!(machine.calls("copilot").len() > copilot_calls);
     assert!(text.contains("plotkeeper: rewired Codex"), "{text}");
     assert!(text.contains("plotkeeper: rewired Cursor"), "{text}");
-    assert!(text.contains(RETRUST), "{text}");
+    assert!(text.contains(TRUST), "{text}");
     assert!(!text.contains("rewired Claude Code"), "{text}");
     assert_eq!(machine.calls("claude").len(), claude_calls);
     assert_eq!(codex_commands(&machine), codex_new);
