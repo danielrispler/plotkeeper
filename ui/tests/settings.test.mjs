@@ -5,7 +5,10 @@ import { fakeDocument, tauri } from "./dom.mjs";
 import { initial, reload } from "../../dist/settings.js";
 
 const calls = [];
-tauri(calls, (command) => (command === "set_open_files_in" ? '{ "openFilesIn": "zed" }' : null));
+// What `set_pr_briefs_auto` answers, set by the switch's tests.
+/** @type {() => string | Promise<string>} */
+let save = () => "{}";
+tauri(calls, (command) => (command === "set_open_files_in" ? '{ "openFilesIn": "zed" }' : command === "set_pr_briefs_auto" ? save() : null));
 globalThis.window.addEventListener = () => {};
 globalThis.document = fakeDocument({ getElementById: () => document.createElement("div") });
 const { switchboardSection } = await import("../../dist/switchboard.js");
@@ -219,7 +222,7 @@ const within = (node, tag) => descend(node).filter((n) => n.tag === tag);
 test("the Switchboard section's select shows the saved editor and saves a pick through set_open_files_in", async () => {
   calls.length = 0;
   const saved = [];
-  const section = switchboardSection({ openFilesIn: () => "cursor", prBriefsAuto: () => true, project: () => "/w/app", texts: () => ({ settings: "TEXT", keymap: null }), saved: (text) => saved.push(text) });
+  const section = switchboardSection({ openFilesIn: () => "cursor", answer: () => null, onMap() {}, reload: async () => {}, texts: () => ({ settings: "TEXT", keymap: null }), saved: (text) => saved.push(text) });
   const [pick] = within(section, "select");
   assert.equal(pick.value, "cursor");
   assert.deepEqual(within(pick, "option").map((o) => o.textContent), ["Automatic", "Zed", "Cursor", "VS Code", "JetBrains IDE"]);
@@ -236,12 +239,12 @@ test("the status-line snippet is shown; its Copy copies it and says Copied or Co
   const written = [];
   const writeText = (words) => (refuse ? Promise.reject(new Error("denied")) : Promise.resolve(void written.push(words)));
   Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText } }, configurable: true });
-  const section = switchboardSection({ openFilesIn: () => "auto", prBriefsAuto: () => true, project: () => "/w/app", texts: () => ({ settings: null, keymap: null }), saved: () => {} });
+  const section = switchboardSection({ openFilesIn: () => "auto", answer: () => null, onMap() {}, reload: async () => {}, texts: () => ({ settings: null, keymap: null }), saved: () => {} });
   const snippet = '"statusLine": { "type": "command", "command": "plotkeeper statusline" }';
   assert.ok(descend(section).some((n) => n.textContent === snippet), "the snippet is on show");
   assert.match(section.textContent, /Claude Code only\. It replaces a status line you already have; to keep yours, call both from one script\./);
   const copy = within(section, "button").find((b) => b.textContent === "Copy");
-  const status = descend(section).find((n) => n.getAttribute?.("role") === "status");
+  const status = descend(section).find((n) => n.className === "switchboard-said" && n.getAttribute("role") === "status");
   assert.ok(status, "a role=status region is in the section");
   assert.ok(!descend(copy).includes(status), "the region is outside the button");
   assert.equal(status.textContent, "");
@@ -267,42 +270,115 @@ test("the status-line snippet is shown; its Copy copies it and says Copied or Co
   mock.timers.reset();
 });
 
-test("prBriefs.auto is on when absent, and only a boolean true keeps it on: false and a wrong type are off (#1206)", () => {
-  /** @type {[string | null, boolean, number][]} */
+// The automatic-explanations switch over a map state the test moves: the project shown and its answer, `redraw` as each draw of the map.
+function autoSwitch(shown) {
+  const draws = [];
+  const map = { shown, reloads: 0, saved: [] };
+  const section = switchboardSection({
+    openFilesIn: () => "auto",
+    answer: () => map.shown,
+    onMap: (run) => draws.push(run),
+    reload: async () => void map.reloads++,
+    texts: () => ({ settings: "TEXT", keymap: null }),
+    saved: (text) => map.saved.push(text),
+  });
+  const [box] = within(section, "input");
+  const [label] = within(section, "label").filter((n) => descend(n).includes(box));
+  const status = within(section, "p").find((n) => n.getAttribute("role") === "status");
+  return Object.assign(map, {
+    section,
+    box,
+    says: () => status?.textContent ?? "",
+    name: () => label.textContent,
+    unavailable: () => box.disabled,
+    redraw(next) {
+      map.shown = next;
+      for (const run of draws) run();
+    },
+    press(on) {
+      box.checked = on;
+      box.listeners.change();
+    },
+  });
+}
+const shownAs = (folder, consent) => ({ project: `/w/${folder}`, name: folder, consent });
+const soon = () => new Promise((done) => setImmediate(done));
+
+test("the automatic-explanations switch names the project whose map shows, is on only for \"on\", and follows every draw of the map", () => {
+  const map = autoSwitch(shownAs("app", "ask"));
+  /** @type {[ReturnType<typeof shownAs> | null, string, boolean, boolean, RegExp][]} */
   const rows = [
-    [null, true, 0],
-    ["{}", true, 0],
-    [`{ "prBriefs": {} }`, true, 0],
-    [`{ "prBriefs": { "auto": true } }`, true, 0],
-    [`{ "prBriefs": { "auto": false } }`, false, 0],
-    [`{ "prBriefs": { "auto": "yes" } }`, false, 1],
-    [`{ "prBriefs": 5 }`, false, 1],
+    [shownAs("app", "ask"), "Explain PRs automatically in app", false, false, /^$/],
+    // An answer given in the PR panel or another tab.
+    [shownAs("app", "on"), "Explain PRs automatically in app", true, false, /^$/],
+    [shownAs("app", "off"), "Explain PRs automatically in app", false, false, /^$/],
+    // Another project.
+    [shownAs("site", "on"), "Explain PRs automatically in site", true, false, /^$/],
+    [shownAs("new", null), "Explain PRs automatically in new", false, true, /Reading the map/],
+    [null, "Explain PRs automatically", false, true, /Open a map first/],
   ];
-  for (const [text, on, errors] of rows) {
-    const loaded = reload(initial, { settings: text, keymap: null });
-    assert.equal(loaded.settings.prBriefsAuto, on, String(text));
-    assert.equal(loaded.errors.length, errors, String(text));
+  for (const [shown, name, checked, unavailable, says] of rows) {
+    map.redraw(shown);
+    const row = JSON.stringify(shown);
+    assert.deepEqual([map.name(), map.box.checked, map.unavailable()], [name, checked, unavailable], row);
+    assert.match(map.says(), says, row);
   }
 });
 
-test("the Switchboard section's automatic-briefs switch shows the saved state, saves through set_pr_briefs_auto, and links the policy", async () => {
+test("the switch's help says what automatic covers, the read-only copy of the files included, and links the policy", () => {
+  const map = autoSwitch(shownAs("app", "ask"));
+  const help = within(map.section, "p").find((n) => n.id === "pr-briefs-auto-help");
+  for (const covered of [/whoever wrote/, /after each push/, /linked issue/, /64 KB of its diff/, /your map/, /subscription/, /read-only copy of the project's files/])
+    assert.match(help.textContent, covered);
+  assert.ok(descend(help).some((n) => n.href === "https://plotkeeper.dev/privacy.html"));
+  assert.ok(map.box.getAttribute("aria-describedby").split(" ").includes(help.id));
+});
+
+test("a press saves the shown project's own answer, holds it through a project change until saved, and a press with no map saves nothing", async () => {
   calls.length = 0;
-  const saved = [];
-  let project = "/w/app";
-  const section = switchboardSection({ openFilesIn: () => "auto", prBriefsAuto: () => false, project: () => project, texts: () => ({ settings: "TEXT", keymap: null }), saved: (text) => saved.push(text) });
-  const [box] = within(section, "input");
-  assert.equal(box.checked, false);
-  assert.equal(box.id, "pr-briefs-auto");
-  assert.ok(descend(section).some((n) => n.textContent === "Write PR briefs and review map text automatically"));
-  assert.ok(descend(section).some((n) => n.href === "https://plotkeeper.dev/privacy.html"));
-  box.checked = true;
-  box.listeners.change();
-  await new Promise((done) => setImmediate(done));
-  assert.deepEqual(calls, [["set_pr_briefs_auto", { project: "/w/app", on: true, expected: "TEXT" }]], "the answer is the shown map's project's");
-  // With no map shown there is no project to save it for.
+  let finish;
+  save = () => new Promise((done) => (finish = done));
+  const map = autoSwitch(shownAs("app", "ask"));
+  map.press(true);
+  assert.deepEqual(calls, [["set_pr_briefs_auto", { project: "/w/app", on: true, expected: "TEXT" }]]);
+  // A second press while saving does nothing.
+  map.press(false);
+  assert.deepEqual([calls.length, map.box.checked], [1, true]);
+  // Another map shows meanwhile: the switch is that project's, and the save stays the first one's.
+  map.redraw(shownAs("site", "off"));
+  assert.deepEqual([map.box.checked, map.unavailable()], [false, false]);
+  map.redraw(shownAs("app", "ask"));
+  assert.equal(map.box.checked, true, "back on the saving project, the press still shows");
+  finish("SAVED");
+  map.shown = shownAs("app", "on");
+  await soon();
+  assert.deepEqual([map.saved, map.reloads, map.box.checked, map.says()], [["SAVED"], 1, true, ""]);
   calls.length = 0;
-  project = null;
-  box.checked = true;
-  box.listeners.change();
-  assert.deepEqual([calls, box.checked], [[], false]);
+  map.redraw(null);
+  map.press(true);
+  assert.deepEqual([calls, map.box.checked], [[], false]);
+});
+
+test("a failed save puts the switch back and says why, naming its project, until the map shown changes", async () => {
+  calls.length = 0;
+  let fail;
+  save = () => new Promise((_, refused) => (fail = refused));
+  const map = autoSwitch(shownAs("app", "ask"));
+  map.press(true);
+  map.redraw(shownAs("site", "on"));
+  fail(new Error("settings.json changed on disk"));
+  await soon();
+  assert.match(map.says(), /Not saved for app: settings\.json changed on disk/);
+  assert.equal(map.box.checked, true, "site's own answer, not the failed one");
+  map.redraw(shownAs("app", "ask"));
+  assert.deepEqual([map.box.checked, map.says()], [false, ""]);
+  // Failed with its own map still shown.
+  map.press(true);
+  fail(new Error("disk full"));
+  await soon();
+  assert.match(map.says(), /Not saved for app: disk full/);
+  assert.equal(map.box.checked, false);
+  map.redraw(shownAs("app", "ask"));
+  assert.match(map.says(), /disk full/, "a redraw of the same map keeps the reason");
+  assert.equal(calls.length, 2);
 });

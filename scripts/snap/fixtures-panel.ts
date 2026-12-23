@@ -871,6 +871,8 @@ export const mapPanelSettings = (): Fixture =>
       if (document.getElementById("settings-button").ariaPressed !== "true") log("snap:fail the gear does not show pressed");
       if (!panel.querySelector("#writers #writer-pick")) log("snap:fail the Settings panel does not hold the writer section");
       if (!panel.querySelector("#switchboard #open-files-in")) log("snap:fail the Settings panel does not hold the Switchboard section");
+      const auto = panel.querySelector("#switchboard #pr-briefs-auto");
+      if (!auto?.checked || auto.disabled || !auto.labels[0].textContent.startsWith("Explain PRs automatically in ")) log("snap:fail the switch does not show the shown project's answer");
       if (!panel.querySelector("#switchboard .switchboard-snippet")?.textContent.includes("plotkeeper statusline")) log("snap:fail the Switchboard section does not show the status-line snippet");
       document.getElementById("settings-button").click();
       await wait(200);

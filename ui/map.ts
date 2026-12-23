@@ -195,6 +195,8 @@ export const mapShown = () => document.body?.classList.contains("map-open") === 
 /** The project whose map shows; null before the saved list arrives, and on a fresh install. */
 export const shownProject = () => project;
 export const currentMap = (): MapView | null => view;
+/** The shown project and its answer to automatic PR explanations (#1488), null while its map is being read; null with no project. */
+export const shownAnswer = () => (project === null ? null : { project, name: name(project), consent: loaded?.pr_consent ?? null });
 /** The name of part or actor `id` on `view`'s map: the id itself when neither has it, or with no map. */
 export const nameIn = (view: MapView | null, id: string): string =>
   view?.doc.parts.find((part) => part.id === id)?.name ?? view?.doc.actors.find((actor) => actor.id === id)?.name ?? id;

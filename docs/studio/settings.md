@@ -76,9 +76,11 @@ Detection writes the plan with `confirmed: false`, never over a confirmed one no
 
 ## The Switchboard section
 
-Under the writer section (spec #873, ticket #884), the Switchboard section has two parts.
+Under the writer section (spec #873, ticket #884), the Switchboard section has three parts.
 
 **Open files in.** A select: Automatic, Zed, Cursor, VS Code or JetBrains IDE. Choosing one asks the server's `set_open_files_in`, which saves `openFilesIn` (see above); the select shows the saved value, and follows a save made elsewhere.
+
+**Explain PRs automatically in <project>.** A switch for the project whose map shows (spec #1485, #1488), on only when the project's answer is "on" (`prBriefs` above). A press saves that project's own answer through `set_pr_briefs_auto`. It follows a project change and an answer given in the PR panel or another tab. A save that fails puts it back and says why. With no project it is unavailable and says to open a map first. Its help says what automatic covers and links the privacy policy.
 
 **Claude Code status line.** The section shows the snippet `"statusLine": { "type": "command", "command": "plotkeeper statusline" }` with a Copy button. Paste it into Claude Code's `settings.json` yourself: plotkeeper never opens Claude Code's settings (law `install-never-opens-claude-settings`), and `plotkeeper install` does not add it. It is for Claude Code only, and it replaces a status line you already have; to keep yours, call both from one script. `plotkeeper statusline` reads the status-line JSON Claude Code sends on stdin and prints one link, labelled "plotkeeper" (an OSC 8 hyperlink), to `http://127.0.0.1:<port>/#session=<session_id>`, which opens the page on that session. The port is the running plotkeeper's, from `plotkeeper.running.json` in the data folder, else 47800; it makes no network call. A `session_id` that is missing or holds anything but letters, digits, `-` and `_` leaves the link on the page alone. For a subscriber it also saves the plan's four numbers for plan detection (the plan row, above): the 5-hour and weekly windows' `used_percentage` and `resets_at`, from the JSON's `rate_limits` (see [Storage](behaviour/storage.md#the-status-line-saves-the-plans-numbers)).
 
