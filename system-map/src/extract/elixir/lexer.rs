@@ -10,7 +10,7 @@ pub(super) enum Tok {
     Key(String),
     /// A `.` that is no part of `..` or `...`.
     Dot,
-    /// One character of punctuation.
+    /// One character of punctuation. The code a `#{…}` nests sits between `(` and `)`, so it does not run on.
     Punct(char),
     /// An atom, `:name` or `:"…"`.
     Atom,
@@ -253,10 +253,12 @@ impl<'t> Lexer<'t> {
                 if self.nesting == MAX_NESTING {
                     return None;
                 }
+                self.push(Tok::Punct('('), self.at);
                 self.at += 2;
                 self.nesting += 1;
                 self.code(true)?;
                 self.nesting -= 1;
+                self.push(Tok::Punct(')'), self.at - 1);
             } else if self.bump()? == '\\' {
                 self.bump();
             }

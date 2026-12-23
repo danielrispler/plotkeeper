@@ -166,6 +166,11 @@ fn is_dot(tokens: &Tokens, at: usize) -> bool {
     matches!(tokens.get(at), Some((Tok::Dot, _)))
 }
 
+/// Whether the tokens at `a` and `b` are there and start on one line.
+fn same_line(tokens: &Tokens, a: usize, b: usize) -> bool {
+    matches!((tokens.get(a), tokens.get(b)), (Some((_, a)), Some((_, b))) if a == b)
+}
+
 /// Whether `word` can start a module name.
 fn is_module_word(word: &str) -> bool {
     word == "__MODULE__" || word.starts_with(char::is_uppercase)
@@ -429,6 +434,10 @@ impl Walk<'_> {
     fn directive(&mut self, word: &str, at: usize) -> usize {
         let paren = usize::from(is_punct(self.tokens, at + 1, '('));
         let target = at + 1 + paren;
+        // A newline ends a variable of that name: what follows is no argument.
+        if paren == 0 && !same_line(self.tokens, at, target) {
+            return at + 1;
+        }
         let erlang = matches!(self.tokens.get(target), Some((Tok::Atom, _)));
         if !erlang && !ident(self.tokens, target).is_some_and(is_module_word) {
             return at + 1;

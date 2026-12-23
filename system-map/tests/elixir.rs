@@ -261,6 +261,23 @@ fn a_key_or_a_member_and_a_one_line_module_open_and_close_no_block() {
     ]);
 }
 
+/// `alias`, `quote` and the like that are a variable, or the name of an attribute or a function.
+#[test]
+fn a_form_word_that_is_a_name_opens_no_form() {
+    check(&[
+        // Code of a `#{…}` does not run on into what follows it.
+        ("x = \"#{alias}\"\nA.C.f()\nC.f(x)\n", &["A.C", "C"]),
+        ("x = \"#{alias}#{A.C}\"\nC.f(x)\n", &["A.C", "C"]),
+        (
+            "defmodule Top do\n  if x == \"#{quote}\" do\n    __MODULE__.Mid.f()\n  end\nend\n",
+            &["Top.Mid"],
+        ),
+        // Without parentheses a directive's module is on its own line.
+        ("x = alias\nTop.Mid.f()\nMid.Leaf\n", &["Top.Mid"]),
+        ("alias(\n  Top.Mid\n)\nMid.Leaf\n", &["Top.Mid", "Top.Mid.Leaf"]),
+    ]);
+}
+
 /// Each row: what `b/lib/lib.ex` declares, the name `MAIN` writes, and whether they pair.
 #[test]
 fn the_index_holds_what_defmodule_and_defprotocol_declare() {
