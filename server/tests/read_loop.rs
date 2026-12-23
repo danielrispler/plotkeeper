@@ -158,9 +158,20 @@ fn a_cleared_session_is_sent_off_the_list_live_and_after_each_kind_of_restart() 
         })
         .collect::<Vec<_>>()
     };
+    let state = studio_hook::state_file(&log);
+    let written_at = || {
+        let written = std::fs::metadata(&state).and_then(|state| state.modified());
+        written.ok()
+    };
+    // A start saves on a thread: the next one must not meet the state of the start before, nor race its save.
+    let first_pass = |follower: &mut Follower| {
+        let before = written_at();
+        follower.pass();
+        wait_for("no state saved", || written_at() != before);
+    };
     let (live, sink) = app(&log);
     let mut follower = Follower::start_at(&live, &log, now);
-    follower.pass();
+    first_pass(&mut follower);
     assert_eq!(last_sent(&sink), [("s1".to_owned(), false.into())]);
 
     let args = serde_json::json!({ "id": "s1", "lastEventAt": now });
@@ -177,7 +188,6 @@ fn a_cleared_session_is_sent_off_the_list_live_and_after_each_kind_of_restart() 
     let cleared = [("s1".to_owned(), true.into())];
     assert_eq!(last_sent(&sink), cleared);
 
-    let state = studio_hook::state_file(&log);
     for (start, whole_log) in [
         ("a state from before the clear", false),
         ("a state that holds it", false),
@@ -188,7 +198,7 @@ fn a_cleared_session_is_sent_off_the_list_live_and_after_each_kind_of_restart() 
         }
         assert_ne!(state.exists(), whole_log, "{start}");
         let (again, sink) = app(&log);
-        Follower::start_at(&again, &log, now).pass();
+        first_pass(&mut Follower::start_at(&again, &log, now));
         assert_eq!(last_sent(&sink), cleared, "{start}");
     }
 }
