@@ -1225,7 +1225,7 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
   --now-effect-size: calc(var(--now-size) * var(--now-scale));
 }
 .map-world[data-zoom-band^="overview"] {
-  /* `.plate .plate-caption` outweighs the widened plate's wrapped caption. */
+  /* `.plate .plate-caption` outweighs the resized plate's wrapped caption. */
   & :is(.plate .plate-caption, .plate-caption, .law-mark, .link-mark, .link-ring, .spot-chip, .plate-stale) { display: none; }
   /* A resized plate keeps its full-size height (`showSize`, map.ts). */
   & .plate.resized { min-height: var(--resized-h); }
@@ -1281,12 +1281,14 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
          display: flex; flex-direction: column; gap: var(--sp-1); border-radius: var(--radius-pane); background: var(--plate); touch-action: none; user-select: none;
          box-shadow: inset 0 0 0 var(--hair) var(--plate-edge), var(--shadow); cursor: grab; transition: box-shadow var(--plate-move); }
 .plate.resized { max-height: calc(2 * var(--plate-h)); }
-.plate.resized .btn.plate-open { min-height: 0; }
+.plate.resized .btn.plate-open { min-height: 0; padding-inline-end: var(--sp-4); }
 /* A wrapped caption ends on a whole line with an ellipsis. A width saved without a height gets four lines, within twice the plate's height. */
 .plate.resized .plate-caption { white-space: normal; overflow-wrap: anywhere; line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; }
 .plate.resized .plate-count { flex-shrink: 0; }
 /* A plate with a height of its own (spec #1498) keeps it, and its caption takes the whole lines that fit (`measure`, map.ts). */
 .plate.set { min-height: var(--resized-h); max-height: none; }
+/* Only a width saved without a height still has the room its words left for the old grip, so it wraps as it did. A closed zone's own room, below, wins. */
+.plate.set .btn.plate-open { padding-inline-end: 0; }
 .plate.set .plate-caption { -webkit-line-clamp: var(--caption-lines); line-clamp: var(--caption-lines); }
 /* A plate's resize control (spec #1498): a box the plate's size for the keyboard's focus ring, which takes no press itself, under all the
    plate holds. The band along its border does: mostly outside the edge, one size on screen at every zoom. */

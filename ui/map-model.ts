@@ -1002,7 +1002,7 @@ export function organicLayout(
   // For loose plates the link-aware placement can sprawl, especially
   // with few links. Try staggered rows (the row packer) only below the
   // writing caption floor, and never trade a clear line for a larger scale.
-  // Sized items (actors, widened plates) are left out and then placed
+  // Sized items (actors, resized plates) are left out and then placed
   // beside their links, as Ready places the actors a build leaves out, so
   // the build and Arrange map decide and pack alike.
   const plates = top.filter(({ id }) => !own(sizes, id));

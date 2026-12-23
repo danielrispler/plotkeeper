@@ -1537,8 +1537,9 @@ function applyLayout(user: UserMap, layout: MapLayout) {
 
 const pendingEdits = new Map<string, { count: number; redraw: boolean }>();
 
-// Gestures preview on the canvas. Resolve each delta against acknowledged geometry when its turn to write comes.
-function saveEdit(current: MapView, redraw: boolean, edit: (user: UserMap) => MapLayout) {
+// Gestures preview on the canvas. Resolve each delta against acknowledged geometry when its turn to write comes; one with nothing left to
+// save by then resolves to null.
+function saveEdit(current: MapView, redraw: boolean, edit: (user: UserMap) => MapLayout | null) {
   const path = current.project, user = current.state.user;
   const batch = pendingEdits.get(path) ?? { count: 0, redraw: false };
   pendingEdits.set(path, batch);
@@ -1547,6 +1548,7 @@ function saveEdit(current: MapView, redraw: boolean, edit: (user: UserMap) => Ma
   queueLayout(path, async () => {
     try {
       const layout = edit(user);
+      if (!layout) return;
       await invoke("map_save_layout", { project: path, layout });
       applyLayout(user, layout);
       batch.redraw ||= view !== current;
@@ -1649,6 +1651,8 @@ function startResize(plate: HTMLElement, item: Part | Zone, current: MapView, li
       const grown = { w: size.w - from.w, h: size.h - from.h };
       saveEdit(current, true, (user) => {
         const at = { sizes: measuredSizes(current, user), positions: points(user.positions), inside: zone ? { [zone]: storedZone(current, user, zone) } : {} };
+        // The resize this reset followed was refused, so the plate is automatic already.
+        if (automatic && !own(at.sizes, id)) return null;
         const was = startSize(current, item, at.sizes, user);
         const next = resizeTo(current, item, was, automatic ? null : { w: was.w + grown.w, h: was.h + grown.h }, still, at);
         return { widths: { [id]: automatic ? null : next.size.w }, heights: { [id]: automatic ? null : next.size.h }, positions: pairs(next.positions), inside: insidePairs(next.inside) };
@@ -1672,6 +1676,14 @@ function pressed(event: MouseEvent): Element {
   if (!under || !plate || !next || next === plate) return target;
   const [a, b] = [plate.getBoundingClientRect(), next.getBoundingClientRect()];
   return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom ? target : under;
+}
+
+// The browser focuses the control of the band it pressed; a press meant for the item under it focuses what that item's own press would.
+function focusPressed(event: MouseEvent) {
+  const under = pressed(event);
+  if (under === event.target) return;
+  event.preventDefault();
+  under.closest<HTMLElement>("button, [tabindex]")?.focus({ preventScroll: true, focusVisible: false });
 }
 
 // The band along a plate's border, corners last so that they win (`style.css`).
@@ -2157,7 +2169,8 @@ function resizeDrags(current: MapView, links: Element) {
     const press = new AbortController();
     const follow = (next: PointerEvent) => {
       if (next.pointerId !== event.pointerId) return;
-      const moves = next.type === "pointermove";
+      // A move without the button means the release never reached the page.
+      const moves = next.type === "pointermove" && !!(next.buttons & 1);
       if (moves && !dragMove(drag, { x: next.clientX, y: next.clientY }).to) return;
       press.abort();
       if (!moves || current !== view || gestureBlocked(current)) return;
@@ -2180,9 +2193,10 @@ function grab(current: MapView, nodes: Map<string, HTMLElement>, links: Element)
     if (swallow && event.detail) event.stopPropagation();
     swallow = false;
   }, true);
+  canvas.addEventListener("mousedown", focusPressed);
   canvas.addEventListener("pointerdown", (event) => {
     swallow = false;
-    if (event.button !== 0 || !event.isPrimary || arranging.has(current.project) || canvas.matches(".resizing, .moving") || current.scrub || current.diff || lit || rig?.lent()) return;
+    if (event.button !== 0 || !event.isPrimary || gestureBlocked(current) || current.scrub || current.diff || lit) return;
     const target = pressed(event);
     const handle = target.closest<HTMLElement>(movable);
     if (!handle || target.closest("button:not(.plate-open)")) return;
