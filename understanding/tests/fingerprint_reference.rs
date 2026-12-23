@@ -70,7 +70,13 @@ fn compare(root: &Path, was: &Kept, now: &Kept) -> Option<Change> {
     let mut changed = false;
     let mut moved = BTreeSet::new();
     let log = reflog(root);
-    for line in &log[was.moves..] {
+    // A `HEAD` that is back where it was moved no base.
+    let since = if was.head == now.head {
+        log.len()
+    } else {
+        was.moves
+    };
+    for line in &log[since..] {
         let (who, subject) = line.split_once('\t').unwrap_or((line, ""));
         let shas: Vec<&str> = who.split(' ').take(2).collect();
         let own = ["commit:", "commit (amend):", "commit (initial):"];
@@ -164,15 +170,30 @@ fn content(n: usize, id: usize) -> String {
     format!("{}{id:08}\n", "a row\n".repeat(rows))
 }
 
+/// Commits every file as it is.
+fn commit(root: &Path) {
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "Own"]);
+}
+
+/// Merges `branch`, with `resolve` to end a conflict, and says how it went: "merge" when it made no merge commit.
+fn merge(root: &Path, branch: &str, resolve: impl FnOnce()) -> &'static str {
+    let before = reflog(root).len();
+    if git(root, &["merge", "-q", "--no-edit", branch]).is_none() {
+        resolve();
+    }
+    match reflog(root).get(before) {
+        Some(line) if line.contains("\tcommit (merge):") => "conflicted merge",
+        Some(line) if line.contains("Merge made by") => "clean merge",
+        _ => "merge",
+    }
+}
+
 /// Does one random operation in `root`, and says which. `id` numbers it, for its content.
 fn operate(root: &Path, random: &mut Random, id: usize) -> &'static str {
     let n = random.below(FILES);
     let path = file(root, n);
     let run = |args: &[&str]| git(root, args).is_some();
-    let commit = |message: &str| {
-        run(&["add", "-A"]);
-        run(&["commit", "-qm", message]);
-    };
     // Leaves no operation half done: a conflict is resolved and committed, or given up.
     let resolve = |random: &mut Random, name: &str| {
         if random.below(2) == 0 {
@@ -211,11 +232,14 @@ fn operate(root: &Path, random: &mut Random, id: usize) -> &'static str {
             "delete"
         }
         9 | 10 => {
-            commit("Own");
+            commit(root);
             "commit"
         }
         11 => {
-            run(&["commit", "-qa", "--amend", "--no-edit"]);
+            // An amended first commit would leave the branches unrelated, and every later merge refused.
+            if run(&["rev-parse", "-q", "--verify", "HEAD~1"]) {
+                run(&["commit", "-qa", "--amend", "--no-edit"]);
+            }
             "amend"
         }
         12 => {
@@ -228,10 +252,15 @@ fn operate(root: &Path, random: &mut Random, id: usize) -> &'static str {
             "checkout"
         }
         15 | 16 => {
-            if !run(&["merge", "-q", "--no-edit", branch]) {
-                resolve(random, "merge");
-            }
-            "merge"
+            // Else git refuses to merge over the edits, or finds the branch it is on up to date.
+            commit(root);
+            let on = text(root, &["symbolic-ref", "--short", "HEAD"]);
+            let other = if on.as_deref() == Some("main") {
+                "side"
+            } else {
+                "main"
+            };
+            merge(root, other, || resolve(random, "merge"))
         }
         17 => {
             if !run(&["rebase", "-q", branch]) {
@@ -263,9 +292,9 @@ struct Ran {
     operations: BTreeMap<&'static str, usize>,
 }
 
-/// Random operations from `seed` in a repository of its own until `end`, with a look by one of two sessions after every
-/// few, by the fingerprint and by the reference.
-fn run(seed: u64, end: Instant) -> Ran {
+/// A conflicted merge, then a clean one, and then random operations from `seed` for `limit`, in a repository of its own,
+/// with a look by one of two sessions after every few, by the fingerprint and by the reference.
+fn run(seed: u64, limit: Duration) -> Ran {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     git(root, &["init", "-q", "-b", "main"]).unwrap();
@@ -289,19 +318,10 @@ fn run(seed: u64, end: Instant) -> Ran {
     let mut sessions = [session(), session()];
     let mut random = Random(seed);
     let mut ran = Ran::default();
-    let mut id = FILES;
-    while Instant::now() < end {
-        let mut done = Vec::new();
-        for _ in 0..random.below(4) {
-            id += 1;
-            done.push(operate(root, &mut random, id));
-        }
-        for operation in &done {
+    let mut look = |which: usize, purpose: Purpose, done: &[&'static str]| {
+        for operation in done {
             *ran.operations.entry(operation).or_default() += 1;
         }
-        let which = random.below(2);
-        let purposes = [Purpose::Base, Purpose::Commit, Purpose::TurnEnd];
-        let purpose = purposes[random.below(3)];
         let (prints, reference) = &mut sessions[which];
         let found = prints.look(root, purpose);
         ran.looks += 1;
@@ -312,15 +332,48 @@ fn run(seed: u64, end: Instant) -> Ran {
             "seed {seed}, look {} of session {which} for {purpose:?}, after {done:?} (the fingerprint, then the reference)",
             ran.looks
         );
+    };
+    let mut id = FILES;
+    let mut edit = |n: usize| {
+        id += 1;
+        fs::write(file(root, n), content(n, id)).unwrap();
+    };
+
+    // Both merges with nothing else since the look before, however few looks a slow machine leaves for the rest.
+    for (theirs, ours) in [(0, 0), (1, 2)] {
+        for (branch, n) in [("side", theirs), ("main", ours)] {
+            git(root, &["checkout", "-q", branch]).unwrap();
+            edit(n);
+            commit(root);
+        }
+        look(0, Purpose::TurnEnd, &[]);
+        let merged = merge(root, "side", || {
+            edit(ours);
+            git(root, &["add", "-A"]).unwrap();
+            git(root, &["commit", "-q", "--no-edit"]).unwrap();
+        });
+        look(0, Purpose::TurnEnd, &[merged]);
+    }
+
+    let end = Instant::now() + limit;
+    while Instant::now() < end {
+        let mut done = Vec::new();
+        for _ in 0..random.below(4) {
+            id += 1;
+            done.push(operate(root, &mut random, id));
+        }
+        let which = random.below(2);
+        let purposes = [Purpose::Base, Purpose::Commit, Purpose::TurnEnd];
+        look(which, purposes[random.below(3)], &done);
     }
     ran
 }
 
 #[test]
 fn random_histories_give_the_answer_and_base_of_comparing_whole_contents() {
-    let end = Instant::now() + Duration::from_secs(8);
+    let limit = Duration::from_secs(8);
     let runs: Vec<_> = (1..=6)
-        .map(|seed| thread::spawn(move || run(seed * 7919, end)))
+        .map(|seed| thread::spawn(move || run(seed * 7919, limit)))
         .collect();
     let mut all = Ran::default();
     for ran in runs {
@@ -338,4 +391,7 @@ fn random_histories_give_the_answer_and_base_of_comparing_whole_contents() {
     } = &all;
     println!("{looks} looks, {changes} with a change, after {operations:?}");
     assert!(*changes > 0 && changes < looks, "both answers came up");
+    for merge in ["conflicted merge", "clean merge"] {
+        assert!(operations.contains_key(merge), "no {merge} was completed");
+    }
 }
