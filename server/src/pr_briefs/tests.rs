@@ -3857,7 +3857,9 @@ impl OpenPrs {
         use studio_test_support::git;
         if self.origin.is_none() {
             let dir = tempfile::tempdir().unwrap();
-            git(dir.path(), &["clone", "-q", &self.repo.path, "."]);
+            // Not `repo.path`: on Windows it is a verbatim path (`canonicalize`), which git cannot clone.
+            let from = self.repo.dir.path().to_string_lossy();
+            git(dir.path(), &["clone", "-q", &from, "."]);
             let url = dir.path().to_string_lossy().replace('\\', "/");
             self.repo.git(&["remote", "add", "origin", &url]);
             self.origin = Some(dir);
