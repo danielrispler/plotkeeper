@@ -2228,6 +2228,14 @@ fn uninstall_by_name_disconnects_that_agent_alone_and_keeps_it_refused() {
     assert!(files(&machine.home).is_empty(), "{text}");
 }
 
+/// Where install keeps the user's own agy plugin of plotkeeper's name.
+fn agy_backup(machine: &Machine) -> PathBuf {
+    // A part at a time, as its path is compared with the one agy is given.
+    ["install", "backups", "agy", "plotkeeper"]
+        .iter()
+        .fold(machine.data(), |path, part| path.join(part))
+}
+
 #[test]
 fn an_uninstall_by_name_that_fails_is_said_and_can_be_run_again() {
     let fails = Behaviour {
@@ -2248,6 +2256,8 @@ fn an_uninstall_by_name_that_fails_is_said_and_can_be_run_again() {
             &["marketplace", "remove", "plotkeeper"],
         ),
         ("agy", "Antigravity CLI", &["uninstall", "plotkeeper"]),
+        // plotkeeper's goes, and the user's own does not come back.
+        ("agy", "Antigravity CLI", &["put back"]),
         ("copilot", "Copilot", &["uninstall", "plotkeeper"]),
         ("qwen", "Qwen Code", &["uninstall", "plotkeeper"]),
         ("cline", "Cline", &["uninstall", "plotkeeper"]),
@@ -2273,6 +2283,11 @@ fn an_uninstall_by_name_that_fails_is_said_and_can_be_run_again() {
         if id == "codex" {
             fs::write(&hooks, "{").unwrap();
         } else {
+            let backup = agy_backup(&machine);
+            let words = match words {
+                ["put back"] => &["install", backup.to_str().unwrap()],
+                words => words,
+            };
             fake_by_args(&machine.tools, id, &recording(), &[(words, fails.clone())]);
         }
 
@@ -2327,12 +2342,14 @@ fn after_an_install_that_failed_an_uninstall_by_name_is_not_stuck_on_what_is_not
         // The marketplace goes in and the plugin does not, so only the marketplace is there to remove.
         ("claude", false, &[&["plugins/claude"][..]], &[REMOVE]),
         ("claude", true, &[CLAUDE_PLUGIN, REMOVE], &[]),
+        // The plugin goes and the marketplace does not.
+        ("claude", true, &[CLAUDE_PLUGIN], &[REMOVE]),
         ("agy", false, &[], &[]),
         ("agy", true, &[PLUGIN], &[]),
         ("copilot", false, &[], &[]),
         ("copilot", true, &[PLUGIN], &[]),
         ("qwen", true, &[PLUGIN], &[]),
-        ("cline", true, &[PLUGIN], &[PLUGIN]),
+        ("cline", true, &[PLUGIN], &[]),
     ] {
         let machine = Machine::new(true, true)
             .with_copilot()
@@ -2382,10 +2399,7 @@ fn an_agy_plugin_moved_aside_comes_back_once_and_as_it_was_last() {
     let own = ".gemini/config/plugins/plotkeeper";
     machine.write(&format!("{own}/plugin.json"), "{}");
     machine.write(&format!("{own}/old.json"), "{}");
-    // A part at a time, as its path is compared with the one agy is given.
-    let backup = ["install", "backups", "agy", "plotkeeper"]
-        .iter()
-        .fold(machine.data(), |path, part| path.join(part));
+    let backup = agy_backup(&machine);
     let put_back = |machine: &Machine| {
         let install = format!("plugin install {}", backup.display());
         machine

@@ -111,5 +111,17 @@ test("the open line and the focus in it stay while sessions change, and the last
   // Hidden sessions bring no row back.
   drawConnect({ sessions: [] });
   assert.equal(line.hidden, true);
+  assert.equal(line.open, false, "the next agent's line starts closed");
   assert.deepEqual([...store], [["connect:claude@1000", "appeared"], ["connect:codex@1000", "dismissed"], ["connect:copilot@1000", "appeared"]]);
+
+  // A browser that refuses storage: what is dismissed stays gone while the page is open.
+  const refuse = () => {
+    throw new Error("refused");
+  };
+  globalThis.localStorage = /** @type {any} */ ({ getItem: refuse, setItem: refuse });
+  drawConnect({ agents: [agent("codex", 5000)] });
+  assert.deepEqual(names(), ["Dismiss Codex"]);
+  dismissers()[0].click();
+  drawConnect({ sessions: [session("claude", 2000)] });
+  assert.equal(line.hidden, true);
 });
