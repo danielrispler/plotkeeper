@@ -452,6 +452,43 @@ fn a_projects_answer_is_its_own_then_the_saved_auto_then_not_asked() {
             Ask,
             Ask,
         ),
+        // The same key twice above the answer: the last holds, as every JSON reader takes it.
+        (
+            r#"{ "prBriefs": { "auto": true, "auto": false } }"#,
+            Off,
+            Off,
+            Off,
+        ),
+        (
+            r#"{ "prBriefs": { "auto": false, "auto": true } }"#,
+            On,
+            On,
+            On,
+        ),
+        (
+            r#"{ "prBriefs": { "auto": true }, "prBriefs": { "auto": false } }"#,
+            Off,
+            Off,
+            Off,
+        ),
+        (
+            r#"{ "prBriefs": { "auto": true }, "prBriefs": {} }"#,
+            Ask,
+            Ask,
+            Ask,
+        ),
+        (
+            r#"{ "prBriefs": { "auto": true }, "prBriefs": 5 }"#,
+            Off,
+            Off,
+            Off,
+        ),
+        (
+            r#"{ "prBriefs": { "projects": { "/w/app": true }, "projects": { "/w/app": false } } }"#,
+            Off,
+            Ask,
+            Ask,
+        ),
     ] {
         let answers =
             ["/w/app", "/w/tool", "/w/app/ui"].map(|project| pr_consent_in(text, project));
@@ -491,6 +528,17 @@ fn an_answer_is_saved_to_the_key_that_names_the_folder_and_takes_effect() {
             r#"{ "prBriefs": { "projects": { "/w/app/": true, "/w/app": false } } }"#,
             "/w/app",
             r#"{"prBriefs":{"projects":{"/w/app/":ON,"/w/app":ON}}}"#,
+        ),
+        // The one of two equal keys that is read is the one written.
+        (
+            r#"{ "prBriefs": { "auto": 1 }, "prBriefs": { "projects": { "/w/app": 1 }, "projects": {} } }"#,
+            "/w/app",
+            r#"{"prBriefs":{"projects":{"/w/app":ON}}}"#,
+        ),
+        (
+            r#"{ "prBriefs": { "projects": {} }, "prBriefs": { "projects": { "/w/app": 1 } } }"#,
+            "/w/app",
+            r#"{"prBriefs":{"projects":{"/w/app":ON}}}"#,
         ),
         (
             r#"{ "prBriefs": { "projects": { "c:\\X\\app": false } } }"#,
@@ -638,6 +686,17 @@ fn a_key_whose_parent_is_missing_is_inserted_with_it() {
         parsed(&edited),
         json!({ "terminal": { "other": 1, "font_size": 15 } })
     );
+}
+
+#[test]
+fn of_two_equal_keys_the_last_is_edited_and_both_are_reset() {
+    let text = r#"{ "zoom": 1, "a": { "b": 1 }, "zoom": 2, "a": { "b": 2 } }"#;
+    let edited = edit_text(text, &path(&["zoom"]), Some(&json!(3))).unwrap();
+    assert_eq!(parsed(&edited)["zoom"], 3, "{edited}");
+    let edited = edit_text(text, &path(&["a", "b"]), Some(&json!(3))).unwrap();
+    assert_eq!(parsed(&edited)["a"]["b"], 3, "{edited}");
+    let edited = edit_text(text, &path(&["zoom"]), None).unwrap();
+    assert_eq!(parsed(&edited), json!({ "a": { "b": 2 } }), "{edited}");
 }
 
 #[test]

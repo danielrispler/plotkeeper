@@ -50,6 +50,13 @@ fn parsed(text: &str) -> Result<CstRootNode, String> {
         .map_err(|e| format!("settings.json could not be parsed: {e}"))
 }
 
+/// The members of `object` named `name`, in order. A file can hold a key twice, and every JSON reader takes the last, so the last is the
+/// one to read and to write.
+fn named(object: &CstObject, name: &str) -> Vec<CstObjectProp> {
+    let is = |prop: &CstObjectProp| prop.decoded_name().is_some_and(|found| found == name);
+    object.properties().into_iter().filter(is).collect()
+}
+
 /// `text` with the setting at `path` set to `value`, or removed when `value` is none, as one minimal edit that leaves
 /// every other byte alone. Refuses a text that does not parse.
 fn edit_text(
@@ -76,11 +83,11 @@ fn edit_text(
     let mut walked = String::new();
     let step =
         |object: &CstObject, name: &str, walked: &str| -> Result<Option<CstObject>, String> {
-            match (object.get(name), value.is_some()) {
+            match (named(object, name).pop(), value.is_some()) {
                 (None, true) => Ok(object.object_value_or_create(name)),
                 (None, false) => Ok(None),
-                (Some(_), _) => object
-                    .object_value(name)
+                (Some(prop), _) => prop
+                    .object_value()
                     .map(Some)
                     .ok_or(format!("{walked}{name} is not an object")),
             }
@@ -94,9 +101,13 @@ fn edit_text(
         // Writing to a `String` cannot fail.
         write!(walked, "{name}.").ok();
     }
-    match (object.get(leaf), value) {
+    let mut held = named(&object, leaf);
+    match (held.pop(), value) {
         (Some(prop), Some(value)) => prop.set_value(value),
-        (Some(prop), None) => prop.remove(),
+        (Some(prop), None) => {
+            prop.remove();
+            held.into_iter().for_each(CstObjectProp::remove);
+        }
         (None, Some(value)) => {
             object.append(leaf, value);
         }
@@ -417,7 +428,7 @@ pub fn pr_consent(project: &str) -> PrConsent {
 
 fn pr_consent_in(text: &str, project: &str) -> PrConsent {
     // `None`: the key is missing. `Some(None)`: it is there and is not an object.
-    let object = |of: &CstObject, name: &str| of.get(name).map(|prop| prop.object_value());
+    let object = |of: &CstObject, name: &str| named(of, name).pop().map(|prop| prop.object_value());
     let Some(root) = parsed(text).ok().and_then(|root| root.object_value()) else {
         return PrConsent::Off;
     };
@@ -432,7 +443,7 @@ fn pr_consent_in(text: &str, project: &str) -> PrConsent {
         Some(Some(projects)) => answers_of(&projects, project),
     };
     if answers.is_empty() {
-        answers.extend(briefs.get("auto"));
+        answers.extend(named(&briefs, "auto").pop());
     }
     let yes = |prop: &CstObjectProp| {
         prop.value()
@@ -483,8 +494,8 @@ fn save_pr_briefs_auto_in(
         let root = parsed(now)?;
         let held = root
             .object_value()
-            .and_then(|root| root.object_value("prBriefs"))
-            .and_then(|briefs| briefs.object_value("projects"))
+            .and_then(|root| named(&root, "prBriefs").pop()?.object_value())
+            .and_then(|briefs| named(&briefs, "projects").pop()?.object_value())
             .map(|projects| answers_of(&projects, project))
             .unwrap_or_default();
         if held.is_empty() {
