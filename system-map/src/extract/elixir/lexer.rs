@@ -10,7 +10,7 @@ pub(super) enum Tok {
     Key(String),
     /// A `.` that is no part of `..` or `...`.
     Dot,
-    /// One character of punctuation. The code a `#{…}` nests sits between `(` and `)`.
+    /// One character of punctuation.
     Punct(char),
     /// An atom, `:name` or `:"…"`.
     Atom,
@@ -137,7 +137,8 @@ impl<'t> Lexer<'t> {
                 self.push(Tok::Punct(c), at);
             }
         }
-        (!nested).then_some(())
+        // A `#{` never closed leaves its string unclosed too, which fails there.
+        Some(())
     }
 
     /// An identifier, or with a `:` right after it a keyword key.
@@ -173,11 +174,6 @@ impl<'t> Lexer<'t> {
                 if !self.eat("?") {
                     self.eat("!");
                 }
-                self.push(Tok::Atom, at);
-            }
-            // The atom `:?`, which would else start a character literal.
-            Some('?') => {
-                self.bump();
                 self.push(Tok::Atom, at);
             }
             _ => self.push(Tok::Punct(':'), at),
@@ -257,12 +253,10 @@ impl<'t> Lexer<'t> {
                 if self.nesting == MAX_NESTING {
                     return None;
                 }
-                self.push(Tok::Punct('('), self.at);
                 self.at += 2;
                 self.nesting += 1;
                 self.code(true)?;
                 self.nesting -= 1;
-                self.push(Tok::Punct(')'), self.at - 1);
             } else if self.bump()? == '\\' {
                 self.bump();
             }
@@ -296,6 +290,7 @@ mod tests {
             "x = 'alias Lib.X'",
             "x = \"\"\"\nalias Lib.X\n\"\"\"",
             "x = '''\nalias Lib.X\n'''",
+            "x = '''\nit's alias Lib.X\n'''",
             // A heredoc closes only at the start of a line.
             "x = \"\"\"\na \"\"\" alias Lib.X\n\"\"\"",
             // An escaped quote closes nothing, and an escaped `#{` opens nothing.
@@ -309,7 +304,7 @@ mod tests {
             "x = [?#, \"alias Lib.X\"]",
             "x = [?\\\", \"alias Lib.X\"]",
             // Modifiers are no name, and `~~~` is an operator.
-            "x = ~r/a/Lib",
+            "x = ~r/a/Lib.X",
             // A sigil ends at its first closing delimiter, with no nesting.
             "x = ~w(alias Lib.X ( \\) )",
         ]
@@ -356,7 +351,11 @@ mod tests {
             // Strings and braces inside an interpolation.
             "\"#{ %{a: \"}\"} |> Lib.X.f() }\"",
             "\"#{\"#{Lib.X}\"}\"",
-            "a ~~~ Lib.X",
+            // `~~~` and `<~` are operators, so what follows opens no sigil.
+            "a ~~~s(Lib.X)",
+            "a <~s(Lib.X)",
+            "x::Lib.X",
+            "Lib.X!=y",
             "1..Lib.X.max()",
             "a...Lib.X",
             "x :: Lib.X",

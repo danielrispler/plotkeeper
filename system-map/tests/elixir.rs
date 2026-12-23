@@ -179,6 +179,7 @@ fn an_alias_holds_to_the_end_of_its_block() {
             &["Top.Mid"],
         ),
         ("alias :maps, as: C\nC.f()\nA\n", &["A"]),
+        ("alias :\"maps\", as: C\nC.f()\nA\n", &["A"]),
     ]);
 }
 
@@ -325,6 +326,15 @@ fn a_mention_of_a_module_the_file_declares_gives_nothing() {
         ("b/lib/c.ex", "defmodule C do\nend\n"),
     ]);
     assert_eq!(found, [format!("{MAIN}>b/lib/c.ex")]);
+    // Also when another file declares the name too: it is not Unsure.
+    let (_dir, root) = repo(
+        &map(&[("b", &["**"])], &[]),
+        &[
+            (MAIN, "defmodule Q do\n  Q.f()\nend\n"),
+            ("b/lib/q.ex", "defmodule Q do\nend\n"),
+        ],
+    );
+    assert_eq!(report(&root).unsure, []);
 }
 
 #[test]
@@ -382,6 +392,14 @@ fn exs_files_test_folders_and_files_it_cannot_lex_are_skipped() {
         let found = elixir_pairs(&[(MAIN, &text), ("b/lib/c.ex", declares)]);
         assert_eq!(found, Vec::<String>::new(), "{unclosed:?}");
     }
+    // A part whose only file cannot be lexed is not read, so its link is unproven, not dead.
+    let (_dir, root) = repo(
+        &map(&[("a", &["a/"]), ("b", &["b/"])], &[("a", "b")]),
+        &[(MAIN, "\"never closed\n"), ("b/lib/c.ex", declares)],
+    );
+    let report = report(&root);
+    assert_eq!(report.problems, Vec::<String>::new());
+    assert_eq!(report.counts.links.unproven, 1);
 }
 
 #[test]
