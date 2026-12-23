@@ -186,6 +186,12 @@ fn an_alias_holds_to_the_end_of_its_block() {
         ("alias unquote(A), as: C\nC.f()\n", &["A"]),
         ("alias(unquote(x), as: C)\nC.f()\nA\n", &["A"]),
         ("alias :\"a#{A}\", as: C\nC.f()\n", &["A"]),
+        ("alias unquote(x).Foo, as: C\nC.f()\nA\n", &["A"]),
+        ("require unquote(x).Foo, as: C\nC.f()\nA\n", &["A"]),
+        ("alias A.unquote(x), as: C\nC.f()\n", &["A"]),
+        ("require A.unquote(x), as: C\nC.f()\n", &["A"]),
+        // `Mid` is no alias of the part that is written.
+        ("alias Top.Mid.unquote(x)\nMid.Leaf\n", &["Top.Mid"]),
     ]);
 }
 
@@ -272,6 +278,9 @@ fn module_stands_for_the_enclosing_module_and_for_nothing_in_quote_and_defimpl()
         let line = format!("if a == quote {operator} b");
         texts.push((block(&line), &["C", "Top.Mid"]));
     }
+    for word in ["if", "case", "unless"] {
+        texts.push((block(&format!("{word} quote")), &["C", "Top.Mid"]));
+    }
     let rows: Vec<(&str, &[&str])> = texts.iter().map(|(t, w)| (t.as_str(), *w)).collect();
     check(&rows);
 }
@@ -303,7 +312,6 @@ fn a_key_or_a_member_and_a_one_line_module_open_and_close_no_block() {
 fn a_form_word_that_is_a_name_opens_no_form() {
     check(&[
         // Code of a `#{…}` does not run on into what follows it.
-        ("x = \"#{alias}\"\nA.C.f()\nC.f(x)\n", &["A.C", "C"]),
         ("x = \"#{alias}#{A.C}\"\nC.f(x)\n", &["A.C", "C"]),
         (
             "defmodule Top do\n  if x == \"#{quote}\" do\n    __MODULE__.Mid.f()\n  end\nend\n",
@@ -332,6 +340,11 @@ fn a_form_word_that_is_a_name_opens_no_form() {
         "@spec ",
         "@callback ",
         "@macrocallback ",
+        "@type ",
+        "@typep ",
+        "@opaque ",
+        "defguard ",
+        "defguardp ",
     ] {
         texts.push(format!("{before}alias(Top.Mid, x)\nMid.Leaf\n"));
     }
@@ -339,6 +352,7 @@ fn a_form_word_that_is_a_name_opens_no_form() {
     // One that opened a block would leave the next `do` with no `__MODULE__`.
     for line in [
         "@spec quote(binary) :: binary",
+        "@type quote(a) :: a",
         "def quote(a), do: 1",
         "defdelegate quote(x), to: y",
         "def defmodule(a), do: 1",

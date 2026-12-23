@@ -445,6 +445,11 @@ impl Walk<'_> {
                         | "spec"
                         | "callback"
                         | "macrocallback"
+                        | "type"
+                        | "typep"
+                        | "opaque"
+                        | "defguard"
+                        | "defguardp"
                 )
             );
         names && same_line(self.tokens, before, at)
@@ -498,10 +503,24 @@ impl Walk<'_> {
             return at + 1;
         }
         if !ident(self.tokens, target).is_some_and(is_module_word) {
-            self.unwritten(target);
+            if matches!(
+                self.tokens.get(target),
+                Some((Tok::Atom | Tok::Ident(_), _))
+            ) {
+                self.unwritten(target + 1);
+            }
             return at + 1;
         }
         let (found, end) = names(self.tokens, target, &self.frames);
+        // `alias A.unquote(x)`: `A` is only a mention.
+        if is_dot(self.tokens, end) {
+            for name in found {
+                self.mention(&name);
+            }
+            self.unwritten(end);
+            self.depth += paren;
+            return end;
+        }
         self.as_name = as_option(self.tokens, end);
         let short = self.as_name.and_then(|a| ident(self.tokens, a));
         for name in found {
@@ -517,18 +536,14 @@ impl Walk<'_> {
         end
     }
 
-    /// Reads the `as:` of a directive whose module, at `target`, is an Erlang one or not written out (`:name`,
-    /// `:"a#{x}"`, `unquote(x)`): the name it gives then names nothing.
-    fn unwritten(&mut self, target: usize) {
-        if !matches!(
-            self.tokens.get(target),
-            Some((Tok::Atom | Tok::Ident(_), _))
-        ) {
-            return;
-        }
-        let mut end = Some(target + 1);
-        while let Some(at) = end.filter(|&e| is_punct(self.tokens, e, '(')) {
-            end = past_value(self.tokens, at);
+    /// Reads the `as:` of a directive whose module is an Erlang one or not written out (`:name`, `:"a#{x}"`,
+    /// `unquote(x).B`, `A.unquote(x)`), its calls and members from `end` on: the name it gives then names nothing.
+    fn unwritten(&mut self, end: usize) {
+        let mut end = Some(end);
+        while let Some(at) =
+            end.filter(|&e| is_punct(self.tokens, e, '(') || is_dot(self.tokens, e))
+        {
+            end = past_value(self.tokens, at + usize::from(is_dot(self.tokens, at)));
         }
         self.as_name = end.and_then(|e| as_option(self.tokens, e));
         if let Some(short) = self.as_name.and_then(|a| ident(self.tokens, a)) {
