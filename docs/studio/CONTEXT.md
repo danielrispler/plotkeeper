@@ -206,7 +206,7 @@ The deterministic layout of a map with no saved positions: the free scan, the bu
 _Avoid_: Auto-layout, force layout
 
 **Row packer**:
-The **Organic layout**'s fallback for a map with no zones whose link-aware layout would draw writing captions below 12 px: standard plates in staggered rows in the map's order, actors and widened plates then placed beside their links (#1364).
+The **Organic layout**'s fallback for a map with no zones whose link-aware layout would draw writing captions below 12 px: standard plates in staggered rows in the map's order, actors and resized plates then placed beside their links (#1364).
 
 **Build strip**:
 The one line in the map head while First map builds: "Reading your code", then "Explore now · 6 of 16 described", then "Explore now · checking in the background", with a thin progress bar, the time left, **Details** and **Stop** (#1366, #1471).
