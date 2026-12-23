@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { branchOf, drawHistory, historyRows, matches, projectName } from "../../dist/history.js";
 import { CLEAR_WINDOW_MS, sidebarSessions } from "../../dist/list-model.js";
-import { drawSidebar, listOrder, showSessions, startList } from "../../dist/list.js";
+import { listOrder, showSessions, startList } from "../../dist/list.js";
 import { studio } from "../../dist/state.js";
 import { windowBinding } from "../../dist/keys.js";
 import { initial } from "../../dist/settings.js";
@@ -28,13 +28,12 @@ test("a session is in History, newest first, or in the list, never both: the end
   assert.deepEqual(ids(sidebarSessions(all)), ["b", "d", "e"]);
 });
 
-// The page's own list, link and History over one session, its agent still open (#1524).
-test("Clear landed's commit calls clear_session and moves the row to History; the next prompt brings it back; a failed one too", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+// The page's own list, link and History over one session, s1, its agent still open; `fails` makes a clear fail.
+function clearPage() {
   const calls = [];
-  let fails = false;
+  const page = { calls, fails: false };
   tauri(calls, (command) => {
-    if (fails && command === "clear_session") throw new Error("no");
+    if (page.fails && command === "clear_session") throw new Error("no");
     return null;
   });
   Object.assign(window, { addEventListener() {} });
@@ -44,49 +43,56 @@ test("Clear landed's commit calls clear_session and moves the row to History; th
     body: new El("body"),
   }, El);
   startList({ pressSession() {}, askHide: async () => {}, lastHeadline: () => null, forget() {}, drawn() {} });
-  const at = (state, extra) => session("s1", state, 1, {
-    landed: true, off_list: false, unseen: false, agents: [], questions: [], turns: [], blocked_commands: [], transcript: {}, capabilities: { agent: "claude" }, ...extra,
-  });
   const links = /** @type {any} */ (document.getElementById("history-link"));
   const history = /** @type {any} */ (connect(new El("div")));
-  // What the server sends, and the open History drawn from it.
-  const sent = (row) => {
-    showSessions([row]);
-    drawHistory(history, studio.listed);
-  };
-  const shows = () => ({ list: ids(listOrder()), link: links.querySelector(".history-link")?.textContent ?? null, history: history.querySelectorAll(".session-row").length, chip: document.getElementById("needs-you")?.textContent });
-  const listed = { list: ["s1"], link: null, history: 0, chip: "" };
-  const clears = () => calls.filter(([command]) => command === "clear_session" || command === "delete_session");
-  const clear = () => links.querySelector(".clear-landed").click();
+  return Object.assign(page, {
+    // What the server sends, and the open History drawn from it.
+    sent(state, extra = {}) {
+      showSessions([session("s1", state, 1, {
+        landed: true, off_list: false, unseen: false, agents: [], questions: [], turns: [], blocked_commands: [], transcript: {}, capabilities: { agent: "claude" }, ...extra,
+      })]);
+      drawHistory(history, studio.listed);
+    },
+    shows: () => ({ list: ids(listOrder()), link: links.querySelector(".history-link")?.textContent ?? null, history: history.querySelectorAll(".session-row").length, chip: document.getElementById("needs-you")?.textContent }),
+    button: () => links.querySelector(".clear-landed"),
+    undo: () => /** @type {any} */ (document.getElementById("clear-toast")).querySelector("button").click(),
+    written: () => calls.filter(([command]) => command === "clear_session" || command === "delete_session"),
+  });
+}
+const listed = { list: ["s1"], link: null, history: 0, chip: "" };
 
-  sent(at("idle"));
-  assert.deepEqual(shows(), listed);
-  clear();
-  /** @type {any} */ (document.getElementById("clear-toast")).querySelector("button").click();
+test("Undo of Clear landed writes nothing, and a commit that fails brings the row back (#1524)", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const page = clearPage();
+  page.sent("idle");
+  page.button().click();
+  page.undo();
   t.mock.timers.tick(CLEAR_WINDOW_MS);
-  assert.deepEqual([shows(), clears()], [listed, []], "Undo writes nothing");
+  assert.deepEqual([page.shows(), page.written()], [listed, []]);
 
-  fails = true;
-  clear();
+  page.fails = true;
+  page.button().click();
   t.mock.timers.tick(CLEAR_WINDOW_MS);
-  assert.deepEqual(shows().list, []);
+  assert.deepEqual(page.shows().list, []);
   await new Promise((done) => setImmediate(done));
-  assert.deepEqual(shows(), listed, "a commit that fails brings the row back");
+  assert.deepEqual(page.shows(), listed);
+});
 
-  fails = false;
-  calls.length = 0;
-  clear();
+test("Clear landed's commit calls clear_session and moves the row to the open History, until the next prompt (#1524)", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const page = clearPage();
+  page.sent("idle");
+  page.button().click();
   t.mock.timers.tick(CLEAR_WINDOW_MS);
-  assert.deepEqual(clears(), [["clear_session", { id: "s1" }]]);
+  assert.deepEqual(page.written(), [["clear_session", { id: "s1" }]]);
   const cleared = { list: [], link: "History · 1", history: 1, chip: "" };
-  sent(at("idle", { off_list: true }));
-  assert.deepEqual(shows(), cleared);
-  assert.equal(links.querySelector(".clear-landed"), null, "a cleared session is not offered again");
-  sent(at("needs_you", { off_list: true }));
-  drawSidebar();
-  assert.deepEqual(shows(), cleared, "nothing says it needs you");
-  sent(at("running", { landed: false }));
-  assert.deepEqual(shows(), listed, "its next prompt");
+  page.sent("idle", { off_list: true });
+  assert.deepEqual(page.shows(), cleared);
+  assert.equal(page.button(), null, "a cleared session is not offered again");
+  page.sent("needs_you", { off_list: true });
+  assert.deepEqual(page.shows(), cleared, "nothing says it needs you");
+  page.sent("running", { landed: false });
+  assert.deepEqual(page.shows(), listed, "its next prompt");
 });
 
 test("the project is the name of the session's project folder, not of the folder it ended in", () => {
