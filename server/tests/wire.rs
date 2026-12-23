@@ -537,6 +537,16 @@ fn wiring() -> [Sample; 2] {
             json(studio_server::Wired {
                 wired: true,
                 blocked,
+                agents: vec![studio_server::install::ConnectedAgent {
+                    id: "codex",
+                    name: "Codex",
+                    connected_at: 1_798_000_000_000,
+                    next_step: studio_server::install::NextStep {
+                        next: "Codex runs new hooks only after you trust them.",
+                        step: true,
+                        tried: true,
+                    },
+                }],
             }),
         )
     })

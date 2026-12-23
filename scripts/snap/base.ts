@@ -170,7 +170,7 @@ export const base = {
   part_lines: [],
   ruled_out: [],
   watch: [],
-  wired: { wired: true, blocked: null },
+  wired: { wired: true, blocked: null, agents: [] },
   about: { version: "0.2.0", start: 1 },
   writer_notice: null,
   store_notice: null,

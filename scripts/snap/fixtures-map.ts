@@ -2422,7 +2422,7 @@ export const mapDraftingNotice = (): Fixture =>
     const middle = (node) => { const at = node.getBoundingClientRect(); return (at.top + at.bottom) / 2; };
     if (spills(strip) || mapHead.scrollWidth > mapHead.clientWidth || Math.abs(middle(strip) - middle(notice)) > 4) log("snap:fail the strip wraps or overflows beside the notice: " + [spills(strip), ...[strip, notice].map(middle)]);
     log("base ok");`, {
-    wired: { wired: false, blocked: null },
+    wired: { wired: false, blocked: null, agents: [] },
     map_state: mapState({ status: "none", source: null, from: null }),
     map_draft: draftOf(["app", "cli", "lib"], { groups: [group(["app", "cli", "lib"], "checking")] }),
   });

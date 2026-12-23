@@ -595,7 +595,7 @@ export const storeMoved = () => {
  */
 export const notRecording = () => ({
   ...base,
-  wired: { wired: false, blocked: null },
+  wired: { wired: false, blocked: null, agents: [] },
   snapScript: recordingLine("Not recording: no agent is wired. Run `plotkeeper install` in a terminal to wire them."),
 });
 
@@ -608,7 +608,7 @@ function recordingLine(expected: string) {
 
 export const hookBlocked = () => {
   const blocked = String.raw`Windows could not start C:\Users\Daniel\AppData\Local\plotkeeper\bin\plotkeeper-hook.exe: An Application Control policy has blocked this file. (os error 4551). Smart App Control is the likely cause.`;
-  return { ...base, wired: { wired: true, blocked }, snapScript: recordingLine(`Not recording: ${blocked}`) };
+  return { ...base, wired: { wired: true, blocked, agents: [] }, snapScript: recordingLine(`Not recording: ${blocked}`) };
 };
 // The tab across a drop or a restart (#909): the top bar's line, and what the page asks for, from the moment the script starts; `before` runs
 // before the stream's first open, the load's.

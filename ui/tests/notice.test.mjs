@@ -123,7 +123,7 @@ test("a drawn unreachable error goes when the connection changes, and the other 
 test("the recording status shows a Windows refusal for either wiring answer", () => {
   const blocked = "Windows could not start plotkeeper-answer.exe: Access is denied (os error 5)";
   for (const wired of [true, false]) {
-    assert.equal(notRecording({ wired, blocked }), `Not recording: ${blocked}`);
-    assert.equal(notRecording({ wired, blocked: null }), wired ? "" : "Not recording: no agent is wired. Run `plotkeeper install` in a terminal to wire them.");
+    assert.equal(notRecording({ wired, blocked, agents: [] }), `Not recording: ${blocked}`);
+    assert.equal(notRecording({ wired, blocked: null, agents: [] }), wired ? "" : "Not recording: no agent is wired. Run `plotkeeper install` in a terminal to wire them.");
   }
 });

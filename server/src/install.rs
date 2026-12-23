@@ -918,7 +918,7 @@ pub struct NextStep {
 }
 
 impl Harness {
-    /// Its key in install's record.
+    /// Its key in install's record, and its sessions' `capabilities.agent`.
     fn id(self) -> &'static str {
         match self {
             Harness::Claude => "claude",
@@ -1134,14 +1134,37 @@ fn labels(harnesses: &[Harness]) -> String {
     labels.join(", ")
 }
 
+/// A connected agent, as the page is told of it.
+#[derive(serde::Serialize)]
+pub struct ConnectedAgent {
+    /// Its name in a session's `capabilities.agent`.
+    pub id: &'static str,
+    pub name: &'static str,
+    /// Unix ms.
+    pub connected_at: u64,
+    #[serde(flatten)]
+    pub next_step: NextStep,
+}
+
 /// Whether install's record says any harness is wired, read afresh, so the page's "not recording" notice (#437) goes as
-/// soon as `plotkeeper install` wires one. A record that cannot be read counts as nothing wired.
-pub fn any_wired(home: &Path) -> bool {
-    load(home).ok().flatten().is_some_and(|state| {
+/// soon as `plotkeeper install` wires one, and the wired ones it holds a time for (#1549). A record that cannot be read
+/// counts as nothing wired.
+pub fn wiring(home: &Path) -> (bool, Vec<ConnectedAgent>) {
+    let state = load(home).ok().flatten().unwrap_or_default();
+    let wired = || {
         HARNESSES
             .into_iter()
-            .any(|h| h.answer(&state) == Some(Answer::Wired))
-    })
+            .filter(|h| h.answer(&state) == Some(Answer::Wired))
+    };
+    let agents = wired().filter_map(|h| {
+        Some(ConnectedAgent {
+            id: h.id(),
+            name: h.label(),
+            connected_at: state.harnesses.get(h.id())?.connected_at?,
+            next_step: h.next_step(),
+        })
+    });
+    (wired().next().is_some(), agents.collect())
 }
 
 /// Whether install's own record in `record` ([`record_folder`]) says Claude Code is wired (#1098): First map's Finish then adds

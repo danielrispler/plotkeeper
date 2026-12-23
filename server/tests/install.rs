@@ -2201,9 +2201,9 @@ fn install_then_a_rewire_on_start_then_uninstall_leaves_every_file_outside_the_d
     assert_eq!(outside(files(&machine.home)), outside(before));
 }
 
-/// Asks the server at `url` (the address a start printed, with its token) whether any harness is wired (#437), as the
-/// page does.
-fn wired(url: &str) -> bool {
+/// Asks the server at `url` (the address a start printed, with its token) whether any harness is wired (#437) and what
+/// each connected one needs next (#1549), as the page does.
+fn wired(url: &str) -> serde_json::Value {
     let rest = url.strip_prefix("http://").unwrap();
     let (host, query) = rest.split_once("/?token=").unwrap();
     let port = host.split_once(':').unwrap().1;
@@ -2223,7 +2223,8 @@ fn wired(url: &str) -> bool {
     let reply: serde_json::Value =
         serde_json::from_str(body).unwrap_or_else(|e| panic!("{e}: {raw}"));
     assert!(reply["blocked"].is_null(), "{raw}");
-    reply["wired"].as_bool().unwrap()
+    assert!(!raw.contains("Trust all"), "{raw}");
+    reply
 }
 
 #[test]
@@ -2250,12 +2251,40 @@ fn the_server_says_nothing_is_wired_after_a_declined_start_and_wired_after_insta
     let before = wired(&url);
     machine.run("install");
     let after = wired(&url);
+    // Connected before #1549: no time, so the page is not told of it.
+    set_field(&machine, "claude", "connected_at", None);
+    let without_a_time = wired(&url);
     // The child may have exited already.
     server.kill().ok();
     // Only reaps the child; its exit status is not used.
     server.wait().ok();
-    assert!(!before, "nothing is wired after a no");
-    assert!(after, "install wired, and the running server says so");
+    assert_eq!(
+        before,
+        serde_json::json!({ "wired": false, "blocked": null, "agents": [] }),
+        "nothing is wired after a no"
+    );
+    assert_eq!(
+        after["wired"], true,
+        "install wired, and the server says so"
+    );
+    let codex = serde_json::json!({
+        "id": "codex",
+        "name": "Codex",
+        "connected_at": connected_at(&machine, "codex").unwrap(),
+        "next": "Codex runs new hooks only after you trust them.\nNew session: when Codex asks, choose \"Review hooks\" and trust the 8 that run plotkeeper-hook.\nSession already open: /fork, then /hooks, and trust the same 8. This keeps the conversation.",
+        "step": true,
+        "tried": true,
+    });
+    let claude = &after["agents"][0];
+    assert_eq!(claude["id"], "claude");
+    assert_eq!(claude["name"], "Claude Code");
+    assert!(claude["connected_at"].is_u64(), "{claude}");
+    assert_eq!(claude["step"], false);
+    assert_eq!(after["agents"][1], codex);
+    assert_eq!(
+        without_a_time,
+        serde_json::json!({ "wired": true, "blocked": null, "agents": [codex] })
+    );
 }
 
 #[test]
