@@ -407,7 +407,7 @@ pub(crate) fn loose_of(map: &Value, files: &[String]) -> Vec<String> {
 
 /// Keeps the loose files of `map` among `chosen` off the map, adding to its `ignored`: a top-level folder whose every tracked file is
 /// chosen or ignored goes by the folder, so the patterns inside it go, and any other chosen file by its own path.
-pub(crate) fn leave_out_loose(map: &mut Value, files: &[String], chosen: &[String]) {
+fn leave_out_loose(map: &mut Value, files: &[String], chosen: &[String]) {
     let loose: std::collections::HashSet<String> = loose_of(map, files)
         .into_iter()
         .filter(|file| chosen.contains(file))
@@ -631,7 +631,7 @@ fn loose_only(map: &Value, chosen: &[String], files: &[String]) -> Result<(), St
 
 /// Gives the loose files `loose` to the part `to`, or to a new part when it is none: the deepest folder holding them whole when it
 /// would own only them, else each by its own path. A new part is named after that folder's top-level folder (Root at the root).
-pub(crate) fn home(
+fn home(
     map: &mut Value,
     loose: &[String],
     to: Option<&str>,
