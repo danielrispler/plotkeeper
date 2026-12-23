@@ -446,10 +446,10 @@ fn a_projects_answer_is_its_own_then_the_saved_auto_then_not_asked() {
             Ask,
             Ask,
         ),
-        // The same key twice: the last holds, as every JSON reader takes it.
+        // The very same key twice is no exception.
         (
             r#"{ "prBriefs": { "projects": { "/w/app": false, "/w/app": true } } }"#,
-            On,
+            Off,
             Ask,
             Ask,
         ),
@@ -459,6 +459,7 @@ fn a_projects_answer_is_its_own_then_the_saved_auto_then_not_asked() {
             Ask,
             Ask,
         ),
+        // Any other key twice: the last holds, as every JSON reader takes it.
         (
             r#"{ "prBriefs": { "auto": true, "auto": false } }"#,
             Off,
@@ -535,7 +536,13 @@ fn an_answer_is_saved_to_the_key_that_names_the_folder_and_takes_effect() {
             "/w/app",
             r#"{"prBriefs":{"projects":{"/w/app/":ON,"/w/app":ON}}}"#,
         ),
-        // The one of two equal keys that is read is the one written.
+        // Every repeat of the folder's key is written, since a `false` left among them would win.
+        (
+            r#"{ "prBriefs": { "projects": { "/w/app": false, "/w/app/": 1, "/w/app": true, "/w/app": false } } }"#,
+            "/w/app",
+            r#"{"prBriefs":{"projects":{"/w/app":ON,"/w/app/":ON}}}"#,
+        ),
+        // Of any other key written twice, the one that is read is the one written.
         (
             r#"{ "prBriefs": { "auto": 1 }, "prBriefs": { "projects": { "/w/app": 1 }, "projects": {} } }"#,
             "/w/app",
@@ -545,6 +552,11 @@ fn an_answer_is_saved_to_the_key_that_names_the_folder_and_takes_effect() {
             r#"{ "prBriefs": { "projects": {} }, "prBriefs": { "projects": { "/w/app": 1 } } }"#,
             "/w/app",
             r#"{"prBriefs":{"projects":{"/w/app":ON}}}"#,
+        ),
+        (
+            r#"{ "prBriefs": { "projects": { "/w/app": false } }, "prBriefs": { "auto": false, "auto": true, "projects": { "/w/app": 1 }, "projects": { "/w/app": true, "/w/app": false } } }"#,
+            "/w/app",
+            r#"{"prBriefs":{"auto":true,"projects":{"/w/app":ON}}}"#,
         ),
         (
             r#"{ "prBriefs": { "projects": { "c:\\X\\app": false } } }"#,
