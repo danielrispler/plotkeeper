@@ -21,7 +21,8 @@ pub struct BriefInfo {
     /// see (spec #957): a read at an older head does not count, and a read at the stored head still does once the PR's head moved on (stale).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub chapters_read: Vec<usize>,
-    /// The write running now (`writing`) was asked for by an open of Daniel's (`pr_brief`), not written ahead by a lookup (spec #957).
+    /// The write running now (`writing`) was asked for by a press, or by an open in a project that is "on" (`pr_brief`), not written ahead by a
+    /// lookup (spec #957).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub asked: bool,
     /// The PR touches no part that would fog at Daniel's tiers, so it gets no brief.

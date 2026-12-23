@@ -792,7 +792,8 @@ export type MapReview = { head: string; state: "idle" | "reviewing" | "done" | "
 // `short`: the stored brief is a short one (#644), made by code from the Map diff of a PR that fogs nothing.
 // `read` and `chapters_read` (spec #957) count at the stored brief's head, the brief Daniel can see: `chapters_read` holds the indices of its chapters
 // read to their end, absent when none; a read at an older head does not count, one at the stored head does while the PR's head moved on (stale).
-// `asked`: the write running now (`writing`) was asked for by an open of Daniel's (`pr_brief`), not written ahead; absent otherwise.
+// `asked`: the write running now (`writing`) was asked for by a press, or by an open in a project that is "on" (`pr_brief`), not written ahead; absent otherwise.
+// `quiet`: nothing tracked changed at this head, so there is nothing to explain; with `chapters`, those are of an older push's brief.
 export type BriefInfo = {
   stale: boolean; writing: boolean; chapters: string[]; quiet: boolean; read?: boolean; chapters_read?: number[]; asked?: boolean; failed?: boolean; note?: string;
   since?: string; since_chapters?: string[]; short?: boolean;

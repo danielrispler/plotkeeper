@@ -55,7 +55,7 @@
       <h3>PR briefs and map text reviews</h3>
       <p><strong>Up to version 0.11.2 these are on by default.</strong> In later versions they are off until you turn them on: they start on their own only in a project you turned on. You answer for each project: the PR panel asks on an open PR, and Settings has the switch. In every version they start on their own only while plotkeeper runs, when the <code>claude</code> command is installed. They use Claude Code whatever writer you pick, and they need a project with a system map.</p>
       <ul>
-      <li><strong>PR briefs.</strong> When a pull request of the project is open and not a draft, whoever wrote it. Sent: its title and description, the issue it closes, its check results, the system map, and up to 64 KB of the diff. In later versions, the PRs already open when you turn a project on are not sent until you press for one or it gets a new push. Of the PRs already open when plotkeeper starts, it sends only those whose last commit is under 2 hours old, at most 3 in each project; the others wait until you open them. A new push to the PR can send it again.</li>
+      <li><strong>PR briefs.</strong> When a pull request of the project is open and not a draft, whoever wrote it. Sent: its title and description, the issue it closes, its check results, the system map, and up to 64 KB of the diff. In later versions, the PRs already open when you turn a project on are not sent until you open or press for one, or it gets a new push. Of the PRs already open when plotkeeper starts, it sends only those whose last commit is under 2 hours old, at most 3 in each project; the others wait until you open them. A new push to the PR can send it again.</li>
       <li><strong>Map text reviews.</strong> After a brief of your own PR, when that PR changes map text. Claude Code gets a copy of the project’s files at that PR, with tools that can only read and search files. In later versions one case starts without the switch: the review of a PR that you opened with Draft laws or Keep.</li>
       </ul>
       <p>In later versions, if your <code>settings.json</code> already has <code>prBriefs.auto</code> set to <code>true</code>, every project with no answer of its own counts as turned on.</p>
@@ -83,7 +83,7 @@
       <h3>Only when you ask</h3>
       <ul>
       <li><strong>Part catch-ups,</strong> when you press Catch up: the commits’ messages, the map, and up to 64 KB of the diff.</li>
-      <li><strong>One PR’s brief</strong> (later versions), when you press Explain this PR, Explain it again or Try again on an open PR: the same as for a PR brief. Up to 0.11.2, opening an open PR that has no current brief writes one.</li>
+      <li><strong>One PR’s brief</strong> (later versions), when you press Explain this PR, Explain PRs automatically, Explain it again or Try again on an open PR: the same as for a PR brief. Explain PRs automatically sends the PR on the screen and turns the project on. In every version, opening an open PR that has no current brief sends it too; in later versions, only in a project you turned on.</li>
       <li><strong>Review map text</strong> or <strong>Run again</strong> on a PR: the same as for a map text review.</li>
       <li><strong>The story of a merged PR,</strong> when you press Write this PR’s story, Try again or Write it again with the PR’s description: the same as for a PR brief. When <code>gh</code> can’t give the PR’s text, the commit’s message goes in place of the title, description, issue and check results.</li>
       <li><strong>A question you ask on the page:</strong> the question and the record it is about.</li>
@@ -98,7 +98,7 @@
       <p>These use your own <code>gh</code> and <code>git</code>, with your own login.</p>
       <ul>
       <li><strong>On by default, <code>gh</code>:</strong> plotkeeper asks GitHub about your branches’ pull requests and issues, the project’s open PRs, and its latest CI run. It asks at a start, when an agent’s turn ends, and when you open or return to the page. GitHub sees the repository, your GitHub user, branch names and PR and issue numbers, not your code.</li>
-      <li><strong>On by default, <code>git fetch</code>:</strong> for a project whose map you have opened, when you open or return to the map and when a turn ends. It also runs for any project when the PR of an agent’s worktree merges, and a map text review fetches its PR. A fetch only downloads.</li>
+      <li><strong>On by default, <code>git fetch</code>:</strong> for a project whose map you have opened, when you open or return to the map and when a turn ends. It also runs for any project when the PR of an agent’s worktree merges, and a map text review fetches its PR. Later versions also get the commits of an open PR that your copy of the repository lacks, such as one from a fork, when plotkeeper looks at that PR or you open it. A fetch only downloads.</li>
       <li><strong>Only after you press a button that proposes a change</strong> (Open draft PR, Open a draft PR, Open a PR, Draft laws, or Keep on a drafted law): the change is pushed to a new branch and a draft PR is opened. When the map is on your default branch, Draft laws does this by itself once its laws are written.</li>
       </ul>
       <h2>Other connections</h2>
@@ -121,7 +121,7 @@
       <dt>GitHub lookups</dt>
       <dd>Log out of <code>gh</code>, or do not install it. Then no PR briefs or map text reviews start either.</dd>
       <dt><code>git fetch</code></dt>
-      <dd>There is no setting for this. For a project whose map you never open, it runs only when the PR of an agent’s worktree merges, or for a map text review.</dd>
+      <dd>There is no setting for this. For a project whose map you never open, it runs only when the PR of an agent’s worktree merges, for a map text review, or, in later versions, to get an open PR’s commits that your copy of the repository lacks.</dd>
       <dt>The record of your sessions</dt>
       <dd><code>plotkeeper uninstall</code> removes the hooks. You can also answer No when plotkeeper asks to wire your agents.</dd>
       </dl>

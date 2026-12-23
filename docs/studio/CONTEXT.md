@@ -376,6 +376,14 @@ _Avoid_: Brief (alone — that is the session-resume brief), lesson
 A **PR brief** written after its PR merged, only when asked. It tells the landed commit’s changes on today’s **System map**. The **PR panel** gets the **Run cost** estimate before a write. A story based on the commit and diff alone can be written again with the PR description.
 _Avoid_: Recap, retro
 
+**Merged PR to try**:
+The one merged PR the tray offers in a project with a map and no story yet, so Daniel can see what a story is before a PR of his is open. plotkeeper picks it from local Git, with no model and no `gh`; opening it writes nothing. The tray heads it "Try it on a PR you may know", or, under open PRs, "Or merged:". It goes once any story is stored or Daniel dismisses it.
+_Avoid_: Sample PR, demo, suggested PR
+
+**Explain PRs automatically**:
+A project's answer to whether plotkeeper may explain its PRs without asking. **On**: a **PR brief** is written when a PR is **Ready for review**, after its pushes and on opening it, and a **Map text review** follows a brief. **Off**: only when Daniel presses **Explain this PR**. **Not asked**: as off, and the **PR panel** asks, with **Explain PRs automatically** and **Not now**. The switch in **Settings** changes it.
+_Avoid_: Consent, auto mode, opt-in
+
 **PR panel**:
 The whole of one pull request, open or merged, in the left panel beside the map: its title, number, branch and head, What's new since you read, its **Chapter**s with read marks and Continue reading, Map changes with Ratify, the decisions, **Also touched** and All files. The landed commit identifies a merged PR even when two PRs share a number. Every way into a **PR brief** opens it (the tray's row, the rail's row, the session row's mark, the history strip’s Open PR, a This week PR heading, a part sheet’s chapter), and a chapter plays on the map beside it. Distinct from a brief's overview steps.
 _Avoid_: Overview (a brief's own first steps), review mode
