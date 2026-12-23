@@ -1291,32 +1291,75 @@ fn cline_goes_through_cline_plugin_and_never_opens_its_files() {
     }
 }
 
-/// Cline's "No plugin found matching", as a first install's uninstall gets, or an uninstall after the user took
-/// plotkeeper's plugin out of Cline themselves, is the plugin gone already, not a failure.
+/// An agent's own words for a plugin it does not have, as when the user took plotkeeper's out with the agent's own
+/// command, count as uninstalled: Claude Code 2.1.357's, Copilot CLI 1.0.129's, Qwen Code 0.28.4's and Cline CLI
+/// 3.0.76's.
 #[test]
-fn a_cline_plugin_already_gone_is_uninstalled() {
-    let machine = Machine::new(false, false).with_cline();
-    fake_by_args(
-        &machine.tools,
-        "cline",
-        &recording(),
-        &[(
-            &["uninstall", "plotkeeper"],
-            Behaviour {
-                code: 1,
-                stderr: "error: No plugin found matching \"plotkeeper\"".into(),
-                ..Default::default()
-            },
-        )],
+fn a_plugin_already_gone_is_uninstalled() {
+    const PLUGIN: (&[&str], &str) = (
+        &["uninstall", "plotkeeper@plotkeeper"],
+        "✘ Failed to uninstall plugin \"plotkeeper@plotkeeper\": Plugin \"plotkeeper@plotkeeper\" not found in installed plugins",
     );
-    machine.run("install");
+    const MARKETPLACE: (&[&str], &str) = (
+        &["marketplace", "remove", "plotkeeper"],
+        "✘ Failed to remove marketplace: Marketplace 'plotkeeper' not found",
+    );
+    for (id, gone) in [
+        ("claude", &[PLUGIN, MARKETPLACE][..]),
+        ("claude", &[PLUGIN]),
+        ("claude", &[MARKETPLACE]),
+        (
+            "copilot",
+            &[(
+                &["uninstall", "plotkeeper"],
+                "Failed to uninstall plugin: Plugin \"plotkeeper\" is not installed",
+            )],
+        ),
+        (
+            "qwen",
+            &[(&["uninstall", "plotkeeper"], "Extension not found.")],
+        ),
+        (
+            "cline",
+            &[(
+                &["uninstall", "plotkeeper"],
+                "error: No plugin found matching \"plotkeeper\"",
+            )],
+        ),
+    ] {
+        for verb in [&["uninstall", id][..], &["uninstall"]] {
+            let machine = Machine::new(true, false)
+                .with_copilot()
+                .with_qwen()
+                .with_cline();
+            let before = files(&machine.home);
+            let responses: Vec<_> = gone
+                .iter()
+                .map(|(args, words)| {
+                    let fails = Behaviour {
+                        code: 1,
+                        stderr: (*words).into(),
+                        ..Default::default()
+                    };
+                    (*args, fails)
+                })
+                .collect();
+            match id {
+                "claude" => claude(&machine.tools, &recording(), &responses),
+                _ => drop(fake_by_args(&machine.tools, id, &recording(), &responses)),
+            }
+            // Cline's first install asks for an uninstall too.
+            machine.run_args(&["install", id]);
 
-    let out = machine.run("uninstall");
-    assert!(
-        String::from_utf8_lossy(&out.stdout).contains("Cline: cline plugin uninstall plotkeeper"),
-        "{out:?}"
-    );
-    assert!(!machine.data().join("plugins").exists());
+            let text = said(&machine.run_args(verb));
+
+            for (args, _) in gone {
+                assert!(text.contains(&args.join(" ")), "{verb:?}: {text}");
+            }
+            machine.run("uninstall");
+            assert_eq!(files(&machine.home), before, "{verb:?}");
+        }
+    }
 }
 
 /// OpenCode 2 loads every `.js` file in `~/.config/opencode/plugins/`, and has no command for a local plugin file, so

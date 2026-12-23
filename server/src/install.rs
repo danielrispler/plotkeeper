@@ -369,6 +369,12 @@ fn run(program: &Path, args: &[&OsStr]) -> Result<(), String> {
     ))
 }
 
+/// [`run`] of a harness's own command that takes plotkeeper's plugin out. `gone`, the harness's words for one it does not
+/// have, as when the user took it out, counts as done.
+fn take_out(program: &Path, args: &[&OsStr], gone: &str) -> Result<(), String> {
+    run(program, args).or_else(|e| if e.contains(gone) { Ok(()) } else { Err(e) })
+}
+
 /// The first Claude Code with exec-form hooks, the form Windows needs (`docs/studio/research/windows.md`, "Claude Code's
 /// exec form and older versions").
 const CLAUDE_FOR_WINDOWS: [u32; 3] = [2, 1, 139];
@@ -1836,6 +1842,15 @@ fn qwen_extension(bin: &Path, windows: bool) -> Result<String, String> {
     Ok(template.to_string())
 }
 
+/// `qwen extensions uninstall plotkeeper`, with the words of Qwen Code's `extensionManager.ts` for one it does not have.
+fn uninstall_qwen(qwen: &Path) -> Result<(), String> {
+    take_out(
+        qwen,
+        &["extensions".as_ref(), "uninstall".as_ref(), NAME.as_ref()],
+        "Extension not found",
+    )
+}
+
 /// Renders `plugin-qwen/` for the binaries in `bin` into the data folder and installs it with `qwen extensions install
 /// --consent`, which copies it into Qwen Code's own extension folder without a prompt; a second install replaces the
 /// first, as Qwen Code refuses an extension already installed ("Please uninstall it first", `extensionManager.ts`).
@@ -1854,15 +1869,9 @@ fn install_qwen(
     fs::write(&file, qwen_extension(bin, windows)?)
         .map_err(|e| format!("could not write {}: {e}", file.display()))?;
     if state.qwen {
-        // Once it is out, or already gone ("Extension not found.", Qwen Code's `extensionManager.ts`), nothing is
-        // installed until the install below, so one that fails leaves uninstall nothing to undo for Qwen Code. An
-        // uninstall that failed otherwise may have left it in, so the record stays.
-        let gone = run(
-            qwen,
-            &["extensions".as_ref(), "uninstall".as_ref(), NAME.as_ref()],
-        )
-        .map_or_else(|e| e.contains("Extension not found"), |()| true);
-        if gone {
+        // Once it is out, nothing is installed until the install below, so one that fails leaves uninstall nothing to
+        // undo for Qwen Code. An uninstall that failed may have left it in, so the record stays.
+        if uninstall_qwen(qwen).is_ok() {
             state.qwen = false;
             save(home, state)?;
         }
@@ -1909,20 +1918,13 @@ fn cline_line(home: &Path) -> String {
     )
 }
 
-/// `cline plugin uninstall plotkeeper`; a plugin Cline does not have counts as uninstalled.
+/// `cline plugin uninstall plotkeeper`, with Cline CLI 3.0.76's words for a plugin it does not have.
 fn uninstall_cline(cline: &Path) -> Result<(), String> {
-    let done = run(
+    take_out(
         cline,
         &["plugin".as_ref(), "uninstall".as_ref(), NAME.as_ref()],
-    );
-    // Cline CLI 3.0.76's words for a plugin it does not have.
-    done.or_else(|e| {
-        if e.contains("No plugin found matching") {
-            Ok(())
-        } else {
-            Err(e)
-        }
-    })
+        "No plugin found matching",
+    )
 }
 
 /// Renders `plugin-cline/` for the binaries in `bin` into the data folder and installs it with `cline plugin
@@ -2563,9 +2565,11 @@ impl<'a> Undo<'a> {
                 "Copilot: `copilot` not found, so its plugin cannot be uninstalled".to_owned()
             })
             .and_then(|copilot| {
-                run(
+                // Copilot CLI 1.0.129's words.
+                take_out(
                     &copilot,
                     &["plugin".as_ref(), "uninstall".as_ref(), NAME.as_ref()],
+                    "is not installed",
                 )
             });
         match done {
@@ -2588,12 +2592,7 @@ impl<'a> Undo<'a> {
             .ok_or_else(|| {
                 "Qwen Code: `qwen` not found, so its extension cannot be uninstalled".to_owned()
             })
-            .and_then(|qwen| {
-                run(
-                    &qwen,
-                    &["extensions".as_ref(), "uninstall".as_ref(), NAME.as_ref()],
-                )
-            });
+            .and_then(|qwen| uninstall_qwen(&qwen));
         match done {
             Ok(()) => {
                 say(
@@ -2655,7 +2654,7 @@ impl<'a> Undo<'a> {
         self.state.opencode = None;
     }
 
-    /// Cline's plugin, by `cline plugin uninstall`; one Cline no longer has is gone already.
+    /// Cline's plugin, by `cline plugin uninstall`.
     fn cline(&mut self) {
         if !self.state.cline {
             return;
@@ -2734,9 +2733,11 @@ impl<'a> Undo<'a> {
             return;
         };
         if !self.state.claude_plugin_gone {
-            match run(
+            // Claude Code 2.1.357's words, here and below.
+            match take_out(
                 &claude,
                 &["plugin".as_ref(), "uninstall".as_ref(), CLAUDE_ID.as_ref()],
+                "not found in installed plugins",
             ) {
                 Ok(()) => {
                     say(
@@ -2749,7 +2750,7 @@ impl<'a> Undo<'a> {
             }
         }
         if self.state.claude_plugin_gone {
-            match run(
+            match take_out(
                 &claude,
                 &[
                     "plugin".as_ref(),
@@ -2757,6 +2758,7 @@ impl<'a> Undo<'a> {
                     "remove".as_ref(),
                     NAME.as_ref(),
                 ],
+                "Marketplace 'plotkeeper' not found",
             ) {
                 Ok(()) => {
                     say(
