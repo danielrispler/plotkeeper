@@ -1,5 +1,6 @@
 use super::*;
-use studio_test_support::fake::{Behaviour, calls, fake_by_args};
+use crate::pr_briefs::tests::fake_gh;
+use studio_test_support::fake::calls;
 
 #[test]
 fn an_author_gh_cannot_tell_is_not_daniels_and_his_own_login_is_not_asked() {
@@ -337,39 +338,6 @@ fn a_branch_is_asked_about_in_its_project_s_folder_where_its_session_went() {
             ("/r/q".to_string(), vec![]),
         ])
     );
-}
-
-/// A `gh` that prints the requested login and fails when that login is empty.
-fn fake_gh(dir: &Path, author: &str, me: &str) -> std::path::PathBuf {
-    let login = |name: &str| Behaviour {
-        stdout: format!("{name}\n"),
-        code: i32::from(name.is_empty()),
-        ..Behaviour::default()
-    };
-    fake_by_args(
-        dir,
-        "gh",
-        &Behaviour {
-            code: 1,
-            record: true,
-            ..Behaviour::default()
-        },
-        &[
-            (
-                &[
-                    "pr",
-                    "view",
-                    "7",
-                    "--json",
-                    "author",
-                    "--jq",
-                    ".author.login",
-                ],
-                login(author),
-            ),
-            (&["api", "user", "--jq", ".login"], login(me)),
-        ],
-    )
 }
 
 #[test]

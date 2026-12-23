@@ -5080,7 +5080,7 @@ export const mapGlassMotion = () =>
       if (opacity !== "0" || moved !== transform) log("snap:fail " + name + " starts at opacity " + opacity + ", " + moved + ", not a 12 px slide with a fade");
     }
     log("motion ok");`, { map_state: mapState(), snapDone: "motion ok" });
-/** Opening a map records its use even when the server would have had review facts. */
+/** Opening a map records its use, and the retired little-used review stays off the page. */
 export const mapUsage = (): Fixture => ({ ...mapBaseOf(`
     const calls = [];
     const fetchFromFixture = window.fetch;
@@ -5091,13 +5091,12 @@ export const mapUsage = (): Fixture => ({ ...mapBaseOf(`
     document.querySelector('[data-project="/w/falinks"] .project-toggle').click();
     await wait(400);
     if (/Little used so far|Worth pruning|cleared more fog than finishing/.test(document.getElementById("map").textContent)) log("snap:fail the little-used review is still on the page");
-    if (calls.some(([command]) => command === "stop_facts")) log("snap:fail the map asked for stop_facts");
     document.querySelector('#map .plate[data-id="core"] .plate-open').click();
     await wait(200);
     for (const kind of ["map-open", "map-action"]) {
       if (!calls.some(([command, args]) => command === "stop_log" && args.kind === kind && args.project === "/w/falinks")) log("snap:fail missing stop_log " + kind);
     }
-    log("map usage ok");`, { map_state: { __by: "project", values: { "/w/plotkeeper": mapState(), "/w/falinks": mapState({ project: "/w/falinks" }) } }, stop_facts: { ...base.stop_facts, active_days: 20, merged_prs: 25, briefs_offered: 4, briefs_opened: 4, knows: 3 } }), snapDone: "map usage ok" });
+    log("map usage ok");`, { map_state: { __by: "project", values: { "/w/plotkeeper": mapState(), "/w/falinks": mapState({ project: "/w/falinks" }) } } }), snapDone: "map usage ok" });
 /** Map controls and marks recede at rest and return when pointed at or focused. */
 export const mapQuiet = (): Fixture => mapOpened(`
     const fit = document.getElementById("fit-map-button");

@@ -401,16 +401,6 @@ pub struct MapDraftView {
     pub proposals: Vec<Rewrite>,
 }
 
-/// One row of `map_draft_place`: `files` in no part, given to the part `part`, to a new part
-/// when it is none and `new` is set (#1092, story 15), or kept off the map.
-#[derive(Debug, Clone, Deserialize)]
-pub struct Place {
-    pub files: Vec<String>,
-    pub part: Option<String>,
-    #[serde(default)]
-    pub new: bool,
-}
-
 /// The draft PR Open a draft PR opened (`map_pending_pr`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct OpenedPr {
@@ -1439,22 +1429,7 @@ impl MapDrafts {
                 )
                 .ok();
             }
-            self.join(
-                runner,
-                draft,
-                at,
-                Request {
-                    kind: Kind::FirstMap,
-                    project: draft.project.clone(),
-                    folder,
-                    prompt,
-                    limits: Limits::of(Kind::FirstMap),
-                    model: None,
-                    units: None,
-                    update: draft.update.is_some(),
-                    subject: draft.batch.clone(),
-                },
-            )
+            self.join(runner, draft, at, folder, prompt)
         })();
         let group = &mut draft.groups[at];
         match submitted {
@@ -1467,14 +1442,26 @@ impl MapDrafts {
         }
     }
 
-    /// Queues `request` in the draft's batch: at once while the batch holds the slot, else in its turn.
+    /// Queues a run of group `at` over `folder` with `prompt` in the draft's batch: at once while the batch holds the slot, else in its turn.
     fn join(
         &self,
         runner: &Runner,
         draft: &Draft,
         at: usize,
-        request: Request,
+        folder: PathBuf,
+        prompt: String,
     ) -> Result<String, String> {
+        let request = Request {
+            kind: Kind::FirstMap,
+            project: draft.project.clone(),
+            folder,
+            prompt,
+            limits: Limits::of(Kind::FirstMap),
+            model: None,
+            units: None,
+            update: draft.update.is_some(),
+            subject: draft.batch.clone(),
+        };
         match &draft.batch {
             Some(batch)
                 if draft.update.is_none()
@@ -1548,22 +1535,7 @@ impl MapDrafts {
             let (map, _) = shown_map(draft).ok_or("The skeleton does not read")?;
             zone_prompt(&map, &group.zones)
         };
-        self.join(
-            runner,
-            draft,
-            at,
-            Request {
-                kind: Kind::FirstMap,
-                project: draft.project.clone(),
-                folder,
-                prompt,
-                limits: Limits::of(Kind::FirstMap),
-                model: None,
-                units: None,
-                update: draft.update.is_some(),
-                subject: draft.batch.clone(),
-            },
-        )
+        self.join(runner, draft, at, folder, prompt)
     }
 
     /// Retry of failed group `group` (its index in the view): its writer or its reviewer runs again as a new run, joining the
@@ -1785,35 +1757,6 @@ impl MapDrafts {
             );
         }
         draft.settled.insert(id.to_string());
-        self.write(&draft)?;
-        drop(guard);
-        self.changed.tell(&main);
-        self.view_of(&main)
-            .ok_or_else(|| "The Map draft is gone".into())
-    }
-
-    /// `map_draft_place` sends each row's loose files to its part, a new part or the skeleton's `ignored`.
-    /// A row holding a file that is not in no part refuses them all, changing nothing. The written text stands; nothing is redrafted.
-    pub fn place(&self, project: &str, rows: Vec<Place>) -> Result<MapDraftView, String> {
-        let main = studio_workbench::main_checkout(Path::new(project))?;
-        let guard = self.lock();
-        let mut draft = self.editable(&main)?;
-        let mut map = skeleton_of(&draft.skeleton)?;
-        let files = crate::map::checkout_files(Path::new(&main))?;
-        for row in rows.iter().filter(|row| !row.files.is_empty()) {
-            let loose = crate::map_scan::loose_of(&map, &files);
-            if let Some(file) = row.files.iter().find(|file| !loose.contains(file)) {
-                return Err(format!("{file} is not a file in no part"));
-            }
-            match (&row.part, row.new) {
-                (Some(part), _) => {
-                    crate::map_scan::home(&mut map, &row.files, Some(part), &files)?;
-                }
-                (None, true) => crate::map_scan::home(&mut map, &row.files, None, &files)?,
-                (None, false) => crate::map_scan::leave_out_loose(&mut map, &files, &row.files),
-            }
-        }
-        draft.skeleton = map.to_string();
         self.write(&draft)?;
         drop(guard);
         self.changed.tell(&main);

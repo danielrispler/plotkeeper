@@ -1415,7 +1415,6 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-scan .zone-head .btn.plate-open { cursor: pointer; }
 .map-scan .zone-frame:has(.zone-head .plate-open:hover) { box-shadow: inset 0 0 0 var(--hair) var(--muted); }
 .map-scan[aria-busy="true"] { cursor: progress; }
-.map-scan-note { margin: 0; font-size: var(--size-small); color: var(--muted); }
 .map-scan-label { font-size: var(--size-small); color: var(--muted); }
 .map-scan-pick, .map-scan-placed-pick { min-width: 0; font-size: var(--size-small); }
 /* Keep the normal scan on one line. Longer notices and recovery actions can
