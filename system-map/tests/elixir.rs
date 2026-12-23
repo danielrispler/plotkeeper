@@ -132,11 +132,13 @@ fn every_mention_counts_by_full_name_and_through_an_alias() {
 }
 
 #[test]
-fn a_name_the_repository_does_not_declare_gives_nothing() {
+fn an_undeclared_name_an_atom_and_a_key_give_nothing() {
     check(&[
         ("A.B.Nope.f()\nC\n", &["C"]),
         ("A.Nope\nC\n", &["C"]),
         ("x.A.B\nC\n", &["C"]),
+        ("x = :A\nC\n", &["C"]),
+        ("x = [A: 1]\nC\n", &["C"]),
     ]);
 }
 
@@ -180,6 +182,10 @@ fn an_alias_holds_to_the_end_of_its_block() {
         ),
         ("alias :maps, as: C\nC.f()\nA\n", &["A"]),
         ("alias :\"maps\", as: C\nC.f()\nA\n", &["A"]),
+        // So does one whose module is not written out; the code in it is read.
+        ("alias unquote(A), as: C\nC.f()\n", &["A"]),
+        ("alias(unquote(x), as: C)\nC.f()\nA\n", &["A"]),
+        ("alias :\"a#{A}\", as: C\nC.f()\n", &["A"]),
     ]);
 }
 

@@ -237,6 +237,22 @@ fn names(tokens: &Tokens, at: usize, frames: &[Frame]) -> (Vec<Named>, usize) {
     (found, end + 1)
 }
 
+/// The token after the value at `at`, one token or a bracketed run; none when the brackets do not close.
+fn past_value(tokens: &Tokens, mut at: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    loop {
+        match &tokens.get(at)?.0 {
+            Tok::Punct('[' | '{' | '(') => depth += 1,
+            Tok::Punct(']' | '}' | ')') => depth = depth.checked_sub(1)?,
+            _ => {}
+        }
+        at += 1;
+        if depth == 0 {
+            return Some(at);
+        }
+    }
+}
+
 /// The token of the name that `as:` gives, among the options after the `,` at `at`, in any order, bracketed or not.
 fn as_option(tokens: &Tokens, mut at: usize) -> Option<usize> {
     if !is_punct(tokens, at, ',') {
@@ -251,19 +267,7 @@ fn as_option(tokens: &Tokens, mut at: usize) -> Option<usize> {
         if key == "as" {
             return ident(tokens, at).is_some().then_some(at);
         }
-        // Pass over the value, a token or a bracketed run, to its `,`.
-        let mut depth = 0usize;
-        loop {
-            match &tokens.get(at)?.0 {
-                Tok::Punct('[' | '{' | '(') => depth += 1,
-                Tok::Punct(']' | '}' | ')') => depth = depth.checked_sub(1)?,
-                _ => {}
-            }
-            at += 1;
-            if depth == 0 {
-                break;
-            }
-        }
+        at = past_value(tokens, at)?;
         if !is_punct(tokens, at, ',') {
             break;
         }
@@ -459,7 +463,8 @@ impl Walk<'_> {
         end
     }
 
-    /// Declares the module written as `name` here and gives its full name. A nested `B.C` inside `A` also aliases `B` to `A.B`.
+    /// Declares the module written as `name` here and gives its full name. A nested `B.C` inside `A` also aliases `B` to
+    /// `A.B`.
     fn declare(&mut self, name: &[&str]) -> Option<String> {
         let first = name[0];
         match self.frame().module.clone() {
@@ -480,21 +485,13 @@ impl Walk<'_> {
         if paren == 0 && !same_line(self.tokens, at, target) {
             return at + 1;
         }
-        let erlang = matches!(self.tokens.get(target), Some((Tok::Atom, _)));
-        if !erlang && !ident(self.tokens, target).is_some_and(is_module_word) {
+        if !ident(self.tokens, target).is_some_and(is_module_word) {
+            self.unwritten(target);
             return at + 1;
         }
-        let (found, end) = if erlang {
-            (Vec::new(), target + 1)
-        } else {
-            names(self.tokens, target, &self.frames)
-        };
+        let (found, end) = names(self.tokens, target, &self.frames);
         self.as_name = as_option(self.tokens, end);
         let short = self.as_name.and_then(|a| ident(self.tokens, a));
-        // `alias :name, as: C`: `C` then names nothing.
-        if let Some(short) = short.filter(|_| erlang) {
-            self.frame().aliases.insert(short.to_string(), None);
-        }
         for name in found {
             self.mention(&name);
             // A plain `require` makes no alias.
@@ -506,5 +503,24 @@ impl Walk<'_> {
         }
         self.depth += paren;
         end
+    }
+
+    /// Reads the `as:` of a directive whose module, at `target`, is an Erlang one or not written out (`:name`,
+    /// `:"a#{x}"`, `unquote(x)`): the name it gives then names nothing.
+    fn unwritten(&mut self, target: usize) {
+        if !matches!(
+            self.tokens.get(target),
+            Some((Tok::Atom | Tok::Ident(_), _))
+        ) {
+            return;
+        }
+        let mut end = Some(target + 1);
+        while let Some(at) = end.filter(|&e| is_punct(self.tokens, e, '(')) {
+            end = past_value(self.tokens, at);
+        }
+        self.as_name = end.and_then(|e| as_option(self.tokens, e));
+        if let Some(short) = self.as_name.and_then(|a| ident(self.tokens, a)) {
+            self.frame().aliases.insert(short.to_string(), None);
+        }
     }
 }
