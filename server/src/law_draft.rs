@@ -851,7 +851,7 @@ impl LawDrafts {
     /// With automatic briefs off, nothing else requests this review. Keep the normal head
     /// guards, verdict reuse and paused queue. A review failure never reopens the PR.
     fn request_review(&self, main: &str, pr: &map_draft::OpenedPr, delivery: &Delivery) {
-        if crate::settings::pr_briefs_auto() {
+        if crate::settings::pr_consent(main) == crate::settings::PrConsent::On {
             return;
         }
         let remote = format!("refs/remotes/origin/{}", branch(delivery));

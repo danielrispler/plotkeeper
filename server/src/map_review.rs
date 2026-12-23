@@ -23,7 +23,8 @@
 
 use crate::ratify::{Detail, MapItem};
 use crate::records::Records;
-use crate::runner::{End, Kind, Limits, Outcome, Request, Runner};
+use crate::runner::{End, Kind, Limits, Outcome, Request, Runner, Turn};
+use crate::settings::{PrConsent, pr_consent};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::{
@@ -659,6 +660,10 @@ struct Head {
     /// Why it failed.
     #[serde(default)]
     why: Option<String>,
+    /// Whether a person asked for it: "Review map text", "Run again", Draft laws or Keep. One nobody asked for, as every one of a file
+    /// from before this was kept, is dropped at its turn when its project is not "on" (#1486).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    asked: bool,
 }
 
 /// A PR's reviews as its file keeps them. A reader ignores a field it does not know.
@@ -990,19 +995,71 @@ pub struct MapReviews {
     /// Each PR's head as the latest lookup saw it ([`MapReviews::head_now`]), by project and number, with that lookup's order:
     /// only that head's review may start or cancel another's.
     current: Mutex<BTreeMap<(String, u64), (u64, String)>>,
+    /// The runs dropped before their id was written down on their head ([`MapReviews::starts`]): `started` has nothing to write for
+    /// one, even when a request has claimed the head again meanwhile.
+    dropped: Mutex<std::collections::BTreeSet<String>>,
     me: Weak<MapReviews>,
 }
 
 impl MapReviews {
-    /// The reviews kept in `config.store`, run by `runner`'s runs.
+    /// The reviews kept in `config.store`, run by `runner`'s runs, which it asks whether a review still starts at its turn.
     pub fn new(config: Config, runner: &Arc<Runner>) -> Arc<MapReviews> {
-        Arc::new_cyclic(|me| MapReviews {
+        let reviews = Arc::new_cyclic(|me| MapReviews {
             store: Records::new(config.store.clone()),
             config,
             runner: Arc::downgrade(runner),
             current: Mutex::default(),
+            dropped: Mutex::default(),
             me: me.clone(),
-        })
+        });
+        let me = Arc::downgrade(&reviews);
+        runner.on_turn(move |turn| {
+            turn.kind != Kind::MapReview || me.upgrade().is_none_or(|reviews| reviews.starts(turn))
+        });
+        reviews
+    }
+
+    /// Whether the review whose run's turn has come still starts: its project is "on", or a person asked for it (spec #1485,
+    /// "Reviews already queued follow the answer too"). One that does not is no longer kept, so its head is not reviewed, rather than
+    /// failed. The runner holds its lock across this, so it calls nothing of the runner, and tells of the change on a thread of its own.
+    fn starts(&self, turn: Turn) -> bool {
+        if pr_consent(turn.project) == PrConsent::On {
+            return true;
+        }
+        let guard = self.lock();
+        for mut record in self.store.records(turn.project) {
+            let pr = record.pr;
+            // The run is written down on its head only once its submission returned, which can be after its turn.
+            let of_turn = |at: &str, head: &Head| {
+                head.state == ReviewState::Reviewing
+                    && match &head.run {
+                        Some(run) => run == turn.id,
+                        None => turn.subject == Some(subject(pr, at).as_str()),
+                    }
+            };
+            let found = (record.heads.iter()).find(|(at, head)| of_turn(at, head));
+            let Some((at, head)) = found.map(|(at, head)| (at.clone(), head.clone())) else {
+                continue;
+            };
+            if head.asked {
+                return true;
+            }
+            record.heads.remove(&at);
+            self.write(&record);
+            if head.run.is_none() {
+                let mut dropped = self.dropped.lock().unwrap_or_else(PoisonError::into_inner);
+                dropped.insert(turn.id.to_string());
+            }
+            break;
+        }
+        drop(guard);
+        let (me, project) = (self.me.clone(), turn.project.to_string());
+        thread::spawn(move || {
+            if let Some(reviews) = me.upgrade() {
+                reviews.tell(&project);
+            }
+        });
+        false
     }
 
     /// Sets what is told the project whose reviews changed; the first call wins.
@@ -1050,12 +1107,14 @@ impl MapReviews {
             .is_none_or(|(_, now)| now == head)
     }
 
-    /// A brief of PR `pr` was stored at `head`, while `prBriefs.auto` is on: a head that changed map text is reviewed when the PR is by Daniel's own login, unless
-    /// it is reviewed already; one whose every item was judged at an earlier head is recorded as the last reviewed, with no run. Any older head's review is cancelled. A head the PR
-    /// has moved on from (a brief whose write ended after a newer head was seen) starts and cancels nothing.
+    /// A brief of PR `pr` was stored at `head`, while the project's answer is "on": a head that changed map text is reviewed when the
+    /// PR is by Daniel's own login, unless it is reviewed already; one whose every item was judged at an earlier head is recorded as
+    /// the last reviewed, with no run. Any older head's review is cancelled. A head the PR has moved on from (a brief whose write
+    /// ended after a newer head was seen) starts and cancels nothing.
     pub fn brief_stored(&self, project: &str, pr: u64, head: &str) {
-        // `prBriefs.auto` off: no review starts by itself, even after a brief opened by hand; "Review map text" still runs (#1206).
-        if !crate::settings::pr_briefs_auto()
+        // Not "on" for the project: no review starts by itself, even after a brief a person pressed for; "Review map text" still runs
+        // (#1206, #1486).
+        if pr_consent(project) != PrConsent::On
             || self
                 .runner
                 .upgrade()
@@ -1080,19 +1139,20 @@ impl MapReviews {
             return;
         }
         if self.own(project, pr) {
-            self.start(project, pr, head, items);
+            self.start(project, pr, head, items, false);
         }
     }
 
     /// "Review map text", or "Run again" after a failure, on PR `pr` at `head`, whoever wrote it: its review, none when the head
-    /// has no item, or shows none ([`MapReviews::view`]). A head being reviewed or reviewed is left as it is. The page offers
-    /// "Review map text" only on a head with changed text, so a stranger's PR with still-true items alone starts nothing.
+    /// has no item, or shows none ([`MapReviews::view`]). A head reviewed or being reviewed is left as it is, but for one that waits
+    /// in the queue, which is asked for now. The page offers "Review map text" only on a head with changed text, so a stranger's PR
+    /// with still-true items alone starts nothing.
     pub fn request(&self, project: &str, pr: u64, head: &str) -> Option<ReviewView> {
         let items = review_items(Path::new(project), head);
         if items.is_empty() {
             return None;
         }
-        self.start(project, pr, head, items);
+        self.start(project, pr, head, items, true);
         self.view(project, pr, head)
     }
 
@@ -1135,9 +1195,10 @@ impl MapReviews {
     }
 
     /// Starts the review of `items` at PR `pr`'s `head`: only the items with no verdict yet go to the run, and with none left the
-    /// head is done at once. A head being reviewed or done is left alone, and so is a head the PR has moved on from. The lock is
-    /// held only to read and write the PR's file, never across the fetch, the archive or a call to the runner.
-    fn start(&self, project: &str, pr: u64, head: &str, items: Vec<ReviewItem>) {
+    /// head is done at once. A head being reviewed or done is left alone, but for whether it was `asked` for by a person, and so is a
+    /// head the PR has moved on from. The lock is held only to read and write the PR's file, never across the fetch, the archive or a
+    /// call to the runner.
+    fn start(&self, project: &str, pr: u64, head: &str, items: Vec<ReviewItem>, asked: bool) {
         let guard = self.lock();
         if !self.is_current(project, pr, head) {
             return;
@@ -1151,7 +1212,11 @@ impl MapReviews {
             if revisited {
                 record.last_reviewed = Some(head.to_string());
             }
-            if replaced.is_some() || revisited {
+            let asked_now = asked && now == Some(ReviewState::Reviewing);
+            if asked_now && let Some(kept) = record.heads.get_mut(head) {
+                kept.asked = true;
+            }
+            if replaced.is_some() || revisited || asked_now {
                 self.write(&record);
                 drop(guard);
                 self.cancel_runs(pr, replaced.unwrap_or_default());
@@ -1175,6 +1240,7 @@ impl MapReviews {
             state,
             run: None,
             why: None,
+            asked,
         };
         if missing.is_empty() {
             record.last_reviewed = Some(head.to_string());
@@ -1193,9 +1259,15 @@ impl MapReviews {
     }
 
     /// The run of PR `pr`'s review at `head` was submitted, its id, or refused, why: written down on the head, which fails on a
-    /// refusal. A head replaced meanwhile by a newer one keeps its failure, and the run submitted for it is cancelled.
+    /// refusal. A head replaced meanwhile by a newer one keeps its failure, and the run submitted for it is cancelled. A run dropped
+    /// at its turn is written nowhere.
     fn started(&self, project: &str, pr: u64, head: &str, submitted: Result<String, String>) {
         let guard = self.lock();
+        let mut dropped = self.dropped.lock().unwrap_or_else(PoisonError::into_inner);
+        if submitted.as_ref().is_ok_and(|id| dropped.remove(id)) {
+            return;
+        }
+        drop(dropped);
         let mut record = self.read(project, pr);
         let claimed = record
             .heads
@@ -1492,7 +1564,8 @@ impl MapReviews {
     }
 
     /// At a start: each review whose run ended meanwhile has its answer read, one whose run is gone failed, and one whose run
-    /// plotkeeper stopped before submitting failed too. A merged PR's verdicts it stopped before applying are applied.
+    /// plotkeeper stopped before submitting failed too, or not reviewed when its turn would have dropped it. A merged PR's verdicts it
+    /// stopped before applying are applied.
     pub fn pick_up(&self) {
         let mut projects = std::collections::BTreeSet::new();
         let mut merged = BTreeMap::new();
@@ -1507,7 +1580,12 @@ impl MapReviews {
                 self.late_verdicts(&record.project, record.pr);
             }
             let reviewing = |head: &Head| head.state == ReviewState::Reviewing;
-            let mut unsubmitted = false;
+            let on = pr_consent(&record.project) == PrConsent::On;
+            let kept = record.heads.len();
+            // It never reached the queue, where its turn would drop it.
+            (record.heads)
+                .retain(|_, head| on || head.asked || !reviewing(head) || head.run.is_some());
+            let mut unsubmitted = record.heads.len() < kept;
             for head in record.heads.values_mut() {
                 if reviewing(head) && head.run.is_none() {
                     head.state = ReviewState::Failed;
@@ -1605,6 +1683,44 @@ mod tests {
             .into_iter()
             .filter(|item| item.kind == ItemKind::Changed)
             .collect()
+    }
+
+    /// A head as the build before #1486 kept it.
+    #[derive(Serialize, Deserialize)]
+    struct HeadBefore {
+        items: Vec<ReviewItem>,
+        state: ReviewState,
+        #[serde(default)]
+        run: Option<String>,
+        #[serde(default)]
+        why: Option<String>,
+    }
+
+    #[test]
+    fn a_kept_head_reads_in_the_build_before_it_and_one_of_that_build_was_asked_for_by_nobody() {
+        for asked in [false, true] {
+            let head = Head {
+                items: items(),
+                state: ReviewState::Reviewing,
+                run: Some("r1".into()),
+                why: None,
+                asked,
+            };
+            let kept = serde_json::to_string(&head).unwrap();
+            let before: HeadBefore = serde_json::from_str(&kept).unwrap();
+            assert_eq!(before.state, ReviewState::Reviewing);
+            assert_eq!(before.run.as_deref(), Some("r1"));
+            // Written back by that build, it was asked for by nobody.
+            let back = serde_json::to_string(&before).unwrap();
+            let read: Head = serde_json::from_str(&back).unwrap();
+            assert_eq!(
+                read,
+                Head {
+                    asked: false,
+                    ..head
+                }
+            );
+        }
     }
 
     #[test]

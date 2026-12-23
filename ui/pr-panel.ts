@@ -50,7 +50,7 @@ export function prPanelIn(box: HTMLElement, project: string, number: number, lan
   const same = shown?.project === project && shown.number === number && landedOf(shown) === landed ? shown : null;
   shown = { box, project, number, landed, got: same?.got ?? null, problem: null, said: "", toggle: same?.toggle ?? explainToggle(explanationsOn()), asking: false, played: same?.played ?? false, gh: same?.gh ?? null, ghAsking: false };
   hear();
-  if (writesOnOpen(infoOf(shown), briefsWritten())) void write(shown);
+  if (writesOnOpen(infoOf(shown), briefsWritten())) void write(shown, false);
   draw();
   void read();
 }
@@ -63,12 +63,13 @@ function infoOf(at: Shown): BriefInfo | null {
 
 // Writes the PR's full brief in the background, as the brief's own open does, but plays nothing when it lands: the panel fills in. The
 // panel says it is written until the map's state is read again after the answer: that state shows the write, or how it ended (a write
-// that failed at once may reach the map before the answer does), and the panel follows it from then on.
-async function write(at: Shown) {
+// that failed at once may reach the map before the answer does), and the panel follows it from then on. `press`: Daniel pressed for it, so
+// it is written whatever the project's answer to automatic briefs (#1486).
+async function write(at: Shown, press: boolean) {
   at.asking = true;
   draw();
   try {
-    const got = await invoke("pr_brief", { project: at.project, number: at.number, full: true });
+    const got = await invoke("pr_brief", { project: at.project, number: at.number, full: true, ...(press && { press }) });
     // A brief came at once (one stored meanwhile): it is read.
     if (got && !("writing" in got)) void read();
     await reloadMap().catch(failure("map"));
@@ -249,7 +250,7 @@ function waitNodes(at: Shown, sections: PrPanelView): HTMLElement[] {
     const row = keyed(text("div", "", "pr-failed"), "failed");
     // The waiting card takes the button's place: the focus moves to the Chapters heading, not the page.
     const retry = () => {
-      void write(at);
+      void write(at, true);
       at.box.querySelector(".pr-chapters")?.querySelector<HTMLElement>(".pr-section-title")?.focus();
     };
     const again = keyed(pressable(text("button", "Try again", "primary pr-retry"), null, retry), `retry-${at.number}`);

@@ -203,6 +203,12 @@ impl Bench {
             ],
         );
     }
+    /// PR 7's Map text review, as its store keeps it.
+    fn kept_review(&self) -> String {
+        let store = fs::read_dir(self.dir.path().join("map-reviews")).unwrap();
+        let review = store.map(|project| project.unwrap().path().join("7.json"));
+        fs::read_to_string(review.last().unwrap()).unwrap()
+    }
     /// The bodies of the PRs `gh` was asked to open.
     fn bodies(&self) -> Vec<String> {
         calls(&self.dir.path().join("gh"))
@@ -488,6 +494,9 @@ fn keep_writes_to_the_checkout_or_opens_a_pr_on_the_default_branch() {
             assert_eq!(b.bodies(), [KEPT_BODY]);
             assert_eq!(b.view()["laws"], json!([]));
             assert_eq!(after, seen);
+            // Automatic briefs were never turned on, so Keep asks for the PR's review itself. The bare origin has no pull ref to
+            // fetch, so it runs nothing here.
+            assert!(b.kept_review().contains("\"asked\":true"));
         } else if case == "unchanged" {
             result.unwrap();
             let map: Value = serde_json::from_str(&after).unwrap();
@@ -1079,8 +1088,32 @@ fn pickup_starts_a_merged_maps_fill_once_its_pending_file_is_gone() {
 // @law: law-pr-review
 #[test]
 fn the_law_pr_requests_only_its_own_review_when_automatic_briefs_are_off() {
-    for (auto, single_branch) in [(true, false), (false, false), (false, true)] {
+    // A case: `prBriefs` in `settings.json`, whether that is an "on" for the project, and whether its clone follows one branch.
+    type Briefs = fn(&str) -> Value;
+    let cases: [(Briefs, bool, bool); 6] = [
+        (|_| json!({"auto":true}), true, false),
+        (
+            |main| json!({"auto":false,"projects":{main:true}}),
+            true,
+            false,
+        ),
+        (|_| json!({"auto":false}), false, false),
+        (|_| json!({"auto":false}), false, true),
+        (
+            |main| json!({"auto":true,"projects":{main:false}}),
+            false,
+            false,
+        ),
+        // Not asked.
+        (
+            |_| json!({"projects":{"/somewhere/else":true}}),
+            false,
+            false,
+        ),
+    ];
+    for (briefs, auto, single_branch) in cases {
         let mut b = Bench::new();
+        let briefs = briefs(&b.main);
         b.pr_flow();
         b.commit_map();
         if single_branch {
@@ -1097,7 +1130,7 @@ fn the_law_pr_requests_only_its_own_review_when_automatic_briefs_are_off() {
         fs::create_dir_all(&data).unwrap();
         fs::write(
             data.join("settings.json"),
-            json!({"prBriefs":{"auto":auto}}).to_string(),
+            json!({ "prBriefs": briefs }).to_string(),
         )
         .unwrap();
         let hold = b.dir.path().join("hold-writer");
@@ -1137,7 +1170,7 @@ fn the_law_pr_requests_only_its_own_review_when_automatic_briefs_are_off() {
                 data.join("pr-briefs").exists(),
             ),
             (&json!(7), !auto, false, false),
-            "auto={auto}, single_branch={single_branch}"
+            "{briefs}, single_branch={single_branch}"
         );
     }
 }

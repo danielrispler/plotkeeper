@@ -100,6 +100,9 @@ pub struct MapState {
     pub ci: Option<crate::ci_laws::Ci>,
     /// The PRs ready for review (open, not a draft), as last asked (`prs.rs`); the "Ready for review" tray lists them.
     pub ready: Vec<crate::prs::Ready>,
+    /// The project's answer to "may its PRs be explained automatically?" (spec #1485, "Consent"), the only reading of that setting the
+    /// page has.
+    pub pr_consent: crate::settings::PrConsent,
     /// The items the part sheet says are not yet ratified (`ratify.rs`): the map changes that landed after the first run without a
     /// record, and the ones marked so by hand.
     pub ratify: Vec<crate::ratify::Pending>,
@@ -504,6 +507,7 @@ fn read_from(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapS
         next: None,
         ci: None,
         ready: Vec::new(),
+        pr_consent: crate::settings::PrConsent::Ask,
         ratify: Vec::new(),
         runs: crate::runner::Runs::default(),
         catch_ups: BTreeMap::new(),
@@ -861,6 +865,7 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     }
     state.ci = cache.get(&project);
     state.ready = app.prs.ready(&project);
+    state.pr_consent = crate::settings::pr_consent(&project);
     app.briefs.annotate(&project, &mut state.ready);
     state.ratify = crate::ratify::file()
         .and_then(|file| crate::ratify::start(&file, &project, crate::ratify::now()))

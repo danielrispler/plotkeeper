@@ -449,6 +449,7 @@ startWriters({
   summaries: () => studio.files.settings.summaries,
   openFilesIn: () => studio.files.settings.openFilesIn,
   prBriefsAuto: () => studio.files.settings.prBriefsAuto,
+  project: shownProject,
   plan: () => studio.files.settings.plan,
   texts: () => studio.texts,
   saved: (settings) => applySettings({ settings, keymap: studio.texts.keymap }),

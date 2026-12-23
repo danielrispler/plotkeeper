@@ -8,7 +8,8 @@ use studio_understanding::pr_brief::{
 
 /// What writes and keeps the briefs: the writer, the model of the "PR briefs" setting and the store.
 pub struct Writing<'a> {
-    /// None without `claude`: a short brief, made by code, is still stored, and a brief that needs the writer fails.
+    /// None without `claude`, and in a lookup of a project that is not "on" (#1486): a short brief, made by code, is still stored, and
+    /// a brief that needs the writer is not written.
     pub writer: Option<&'a dyn BriefWriter>,
     pub model: &'a str,
     pub store: &'a BriefStore,
@@ -93,6 +94,12 @@ pub fn write_brief(
     write_pr_brief(writer, with.model, source, with.store, log)
 }
 
+/// Whether `brief` is a story of its PR, with a writer that `writes` or none. The short brief of a PR that loosens a law only stands in
+/// for the story while no writer tells it (#1144), so with a writer an open or a press still writes one.
+pub(super) fn is_story(brief: &StoredBrief, writes: bool) -> bool {
+    !(writes && brief.short && !brief.loosenings.is_empty())
+}
+
 /// Whether a PR touches no part whose fog would show at Daniel's tiers (the facts' required parts): such a PR gets no brief.
 pub(super) fn fogs_nothing(source: &PrSource) -> Result<bool, String> {
     Ok(build_facts(source)?.shape.required.is_empty())
@@ -159,10 +166,6 @@ pub fn on_lookup(
     source: impl FnOnce() -> Result<PrSource, String>,
     log: impl FnMut(String),
 ) -> Did {
-    // Without `claude` a full brief is left as it is, neither marked stale nor gathered for: only the writer could rewrite it.
-    if with.writer.is_none() && with.store.latest(pr).is_some_and(|brief| !brief.short) {
-        return Did::Kept;
-    }
     let (again, skip) = {
         let mut seen = seen.lock().unwrap();
         let before = seen.heads.insert(pr, head.to_string());
@@ -172,14 +175,21 @@ pub fn on_lookup(
         drop(seen);
         (before.as_deref() == Some(head), skip)
     };
-    if skip || with.store.get(pr, head).is_some() {
+    let writes = with.writer.is_some();
+    let stored = with.store.get(pr, head);
+    if skip || stored.is_some_and(|brief| is_story(&brief, writes)) {
         return Did::Kept;
     }
     let mut log = log;
     if carried(with, seen, pr, head, &mut log).is_some() {
         return Did::Carried;
     }
-    if !again && let Some(old) = with.store.latest(pr) {
+    let old = with.store.latest(pr);
+    // Without a writer a full brief is left as it is, neither marked stale nor gathered for: only the writer could rewrite it.
+    if !writes && old.as_ref().is_some_and(|brief| !brief.short) {
+        return Did::Kept;
+    }
+    if !again && let Some(old) = old.filter(|old| old.head != head) {
         return match with.store.mark_stale(pr, &old.head) {
             Ok(_) => Did::Staled,
             // Not kept in `seen.failed`: the next lookup of this head rewrites, as after a mark that worked.
@@ -194,7 +204,7 @@ pub fn on_lookup(
     let built = source();
     // The since story needs the writer; without one only the brief's own write is tried, which a short brief needs none for.
     if let Ok(full) = &built
-        && with.writer.is_some()
+        && writes
         && with.store.since(pr, head).is_none()
         && let Some(Push::Since(from)) = push_at(with, seen, pr, head)
     {
@@ -214,6 +224,8 @@ pub fn on_lookup(
                 .insert((pr, head.to_string()));
             Did::Kept
         }
+        // With no writer nothing was going to be written, so nothing failed: `gh` is asked again at the next lookup.
+        Err(_) if !writes => Did::Kept,
         Err(_) => {
             seen.lock().unwrap().failed.insert(pr, head.to_string());
             Did::Failed
@@ -232,7 +244,7 @@ pub fn on_open(
     log: impl FnMut(String),
 ) -> Result<StoredBrief, String> {
     match with.store.get(pr, head) {
-        Some(stored) if !stored.stale => Ok(stored),
+        Some(stored) if !stored.stale && is_story(&stored, with.writer.is_some()) => Ok(stored),
         _ => {
             let mut log = log;
             if let Some(copy) = carried(with, seen, pr, head, &mut log) {

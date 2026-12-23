@@ -163,7 +163,7 @@ async function section(reply, plan = () => ({ kind: "unknown", confirmed: false 
   /** @type {import("../../dist/types.js").WriterKind} */
   const kind = "claude";
   const settings = { model: "haiku", effort: "", on_open: false, writer: kind };
-  startWriters({ summaries: () => settings, gate() {}, plan, saved() {}, openFilesIn: () => "auto", prBriefsAuto: () => true, texts: () => ({ settings: "{}", keymap: null }) });
+  startWriters({ summaries: () => settings, gate() {}, plan, saved() {}, openFilesIn: () => "auto", prBriefsAuto: () => true, project: () => null, texts: () => ({ settings: "{}", keymap: null }) });
   const box = new Field("div");
   writersIn(box);
   const fire = (name) => (heard[name] ?? []).forEach((run) => run());

@@ -208,6 +208,16 @@ impl Prs {
         (seq, ready_of(&found, project))
     }
 
+    /// The number and head of every open PR known of `project`, drafts included.
+    pub fn open(&self, project: &str) -> Vec<(u64, String)> {
+        let found = self.found.lock().unwrap();
+        (found.get(project).into_iter())
+            .flat_map(|branches| branches.values())
+            .filter(|pr| pr.state == "OPEN")
+            .map(|pr| (pr.number, pr.head.clone()))
+            .collect()
+    }
+
     /// The ready PRs of `project`, by number.
     pub fn ready(&self, project: &str) -> Vec<Ready> {
         ready_of(&self.found.lock().unwrap(), project)

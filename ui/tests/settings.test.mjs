@@ -219,7 +219,7 @@ const within = (node, tag) => descend(node).filter((n) => n.tag === tag);
 test("the Switchboard section's select shows the saved editor and saves a pick through set_open_files_in", async () => {
   calls.length = 0;
   const saved = [];
-  const section = switchboardSection({ openFilesIn: () => "cursor", prBriefsAuto: () => true, texts: () => ({ settings: "TEXT", keymap: null }), saved: (text) => saved.push(text) });
+  const section = switchboardSection({ openFilesIn: () => "cursor", prBriefsAuto: () => true, project: () => "/w/app", texts: () => ({ settings: "TEXT", keymap: null }), saved: (text) => saved.push(text) });
   const [pick] = within(section, "select");
   assert.equal(pick.value, "cursor");
   assert.deepEqual(within(pick, "option").map((o) => o.textContent), ["Automatic", "Zed", "Cursor", "VS Code", "JetBrains IDE"]);
@@ -236,7 +236,7 @@ test("the status-line snippet is shown; its Copy copies it and says Copied or Co
   const written = [];
   const writeText = (words) => (refuse ? Promise.reject(new Error("denied")) : Promise.resolve(void written.push(words)));
   Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText } }, configurable: true });
-  const section = switchboardSection({ openFilesIn: () => "auto", prBriefsAuto: () => true, texts: () => ({ settings: null, keymap: null }), saved: () => {} });
+  const section = switchboardSection({ openFilesIn: () => "auto", prBriefsAuto: () => true, project: () => "/w/app", texts: () => ({ settings: null, keymap: null }), saved: () => {} });
   const snippet = '"statusLine": { "type": "command", "command": "plotkeeper statusline" }';
   assert.ok(descend(section).some((n) => n.textContent === snippet), "the snippet is on show");
   assert.match(section.textContent, /Claude Code only\. It replaces a status line you already have; to keep yours, call both from one script\./);
@@ -288,7 +288,8 @@ test("prBriefs.auto is on when absent, and only a boolean true keeps it on: fals
 test("the Switchboard section's automatic-briefs switch shows the saved state, saves through set_pr_briefs_auto, and links the policy", async () => {
   calls.length = 0;
   const saved = [];
-  const section = switchboardSection({ openFilesIn: () => "auto", prBriefsAuto: () => false, texts: () => ({ settings: "TEXT", keymap: null }), saved: (text) => saved.push(text) });
+  let project = "/w/app";
+  const section = switchboardSection({ openFilesIn: () => "auto", prBriefsAuto: () => false, project: () => project, texts: () => ({ settings: "TEXT", keymap: null }), saved: (text) => saved.push(text) });
   const [box] = within(section, "input");
   assert.equal(box.checked, false);
   assert.equal(box.id, "pr-briefs-auto");
@@ -297,5 +298,11 @@ test("the Switchboard section's automatic-briefs switch shows the saved state, s
   box.checked = true;
   box.listeners.change();
   await new Promise((done) => setImmediate(done));
-  assert.deepEqual(calls, [["set_pr_briefs_auto", { on: true, expected: "TEXT" }]]);
+  assert.deepEqual(calls, [["set_pr_briefs_auto", { project: "/w/app", on: true, expected: "TEXT" }]], "the answer is the shown map's project's");
+  // With no map shown there is no project to save it for.
+  calls.length = 0;
+  project = null;
+  box.checked = true;
+  box.listeners.change();
+  assert.deepEqual([calls, box.checked], [[], false]);
 });

@@ -1964,6 +1964,18 @@ pub struct Ended {
 
 type EndTold = Arc<dyn Fn(Ended) + Send + Sync>;
 
+/// A queued run whose turn has come, as [`Runner::on_turn`] asks about it.
+#[derive(Debug, Clone, Copy)]
+pub struct Turn<'a> {
+    pub id: &'a str,
+    pub kind: Kind,
+    pub project: &'a str,
+    /// What the run is about ([`Request::subject`]).
+    pub subject: Option<&'a str>,
+}
+
+type TurnAsked = Box<dyn Fn(Turn) -> bool + Send + Sync>;
+
 /// The background runs of every project: their queue, their processes and their outcomes.
 pub struct Runner {
     config: Config,
@@ -1973,6 +1985,8 @@ pub struct Runner {
     went_busy: Notice,
     /// What is told of a run's end, one per module that listens ([`Runner::on_end`]).
     ended: Mutex<Vec<EndTold>>,
+    /// What says whether a queued run still starts when its turn comes ([`Runner::on_turn`]).
+    turn: std::sync::OnceLock<TurnAsked>,
     /// For the threads that wait on a run's end: a runner that is gone is told nothing.
     me: Weak<Runner>,
     ids: AtomicU64,
@@ -1987,6 +2001,7 @@ impl Runner {
             changed: Notice::default(),
             went_busy: Notice::default(),
             ended: Mutex::default(),
+            turn: std::sync::OnceLock::new(),
             me: me.clone(),
             ids: AtomicU64::new(0),
         })
@@ -2011,6 +2026,14 @@ impl Runner {
     /// wins. Told with the runner's lock let go, on the submitting thread: plan detection's "before" reading (`plan.rs`).
     pub fn on_busy(&self, busy: impl Fn(&str) + Send + Sync + 'static) {
         self.went_busy.set(busy);
+    }
+
+    /// Sets what says, when a queued run's turn comes, whether it still starts; the first call wins. One it refuses is dropped as
+    /// Cancel drops a queued run, and the next in the queue has its turn. Asked with the runner's lock held, so it calls nothing of
+    /// the runner.
+    pub fn on_turn(&self, starts: impl Fn(Turn) -> bool + Send + Sync + 'static) {
+        // Set once; a later set keeps the first value.
+        self.turn.set(Box::new(starts)).ok();
     }
 
     /// Whether any run is queued or running.
@@ -2268,7 +2291,7 @@ impl Runner {
     /// Starts the first eligible queued run of each free project (only batches with a pass while paused), and with it every
     /// other queued run of its batch. A project is busy while any of its runs is running, wherever that run sits in the
     /// order, or while the end of a batch's run is told; while that run is a batch's, a queued run of the same batch joins
-    /// it and starts.
+    /// it and starts. A run [`Runner::on_turn`] refuses is dropped in its turn.
     fn advance(&self, state: &mut State) {
         // Keep the pass through end listeners: they may join a reviewer after dismissing its writer.
         state.passes.retain(|batch, _| {
@@ -2289,6 +2312,7 @@ impl Runner {
         let telling = state.telling.iter().cloned();
         busy.extend(telling.map(|(project, batch)| (project, Some(batch))));
         let mut unstarted = Vec::new();
+        let mut dropped = Vec::new();
         for run in &mut state.runs {
             let stored = &run.stored;
             if run.held_by_pause(state.paused, &state.passes) {
@@ -2298,6 +2322,16 @@ impl Runner {
             let joins = stored.batch.is_some()
                 && busy.contains(&(stored.project.clone(), stored.batch.clone()));
             if !matches!(run.phase, Phase::Queued) || !(free || joins) {
+                continue;
+            }
+            let turn = Turn {
+                id: &stored.id,
+                kind: stored.kind,
+                project: &stored.project,
+                subject: stored.subject.as_deref(),
+            };
+            if self.turn.get().is_some_and(|starts| !starts(turn)) {
+                dropped.push(stored.id.clone());
                 continue;
             }
             run.phase = self.start(&run.stored);
@@ -2316,6 +2350,29 @@ impl Runner {
             let mark = Self::telling(state, &ended.id);
             self.tell_soon(ended, mark);
         }
+        for id in dropped {
+            self.drop_queued(state, &id);
+        }
+    }
+
+    /// Drops the queued run `id`, which never started, and tells its end and its project on a thread of its own.
+    fn drop_queued(&self, state: &mut State, id: &str) {
+        let Some(at) = state.runs.iter().position(|run| run.stored.id == id) else {
+            return;
+        };
+        let run = state.runs.remove(at);
+        self.record(&run.stored, "cancelled".into(), None, 0, None);
+        if let Err(e) = fs::remove_dir_all(self.dir(id)) {
+            log::warn!("background run {id}: its folder was not removed: {e}");
+        }
+        let (me, ended) = (self.me.clone(), Self::ended_of(&run, End::Cancelled));
+        thread::spawn(move || {
+            if let Some(runner) = me.upgrade() {
+                let project = ended.project.clone();
+                runner.tell_ends(vec![ended], None);
+                runner.tell(&project);
+            }
+        });
     }
 
     /// Starts the launcher of `stored`, in a process group of its own, holding the run's lock from before it runs: on Unix

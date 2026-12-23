@@ -580,10 +580,10 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// What install and a first start say of what leaves the machine (#1206), the privacy policy's address last.
+/// What install and a first start say of what leaves the machine (#1206, #1486), the privacy policy's address last.
 const PRIVACY_NOTICE: [&str; 3] = [
     "the record stays on this machine, in plotkeeper's data folder",
-    "PR briefs and map text reviews send code to the provider behind Claude Code by default; turn them off in Settings",
+    "PR briefs and map text reviews send a PR's code to the provider behind Claude Code only when you ask, or turn them on for a project",
     "privacy policy: https://plotkeeper.dev/privacy.html",
 ];
 

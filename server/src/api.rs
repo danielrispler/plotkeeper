@@ -332,6 +332,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "project")?,
             arg(a, "number")?,
             arg::<Option<bool>>(a, "full")?.unwrap_or(false),
+            arg::<Option<bool>>(a, "press")?.unwrap_or(false),
         )),
         "pr_brief_stored" => res(crate::pr_briefs::pr_brief_stored(
             app,
@@ -603,7 +604,9 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             &arg::<String>(a, "path")?,
             arg(a, "line")?,
         )),
-        "set_pr_briefs_auto" => res(crate::settings::save_pr_briefs_auto(
+        "set_pr_briefs_auto" => res(crate::pr_briefs::set_pr_briefs_auto(
+            app,
+            &arg::<String>(a, "project")?,
             arg(a, "expected")?,
             arg(a, "on")?,
         )),

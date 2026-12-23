@@ -2,6 +2,10 @@
 //! page asks for their text at start, and the read loop sends it each time a file changes; the page parses them
 //! (`ui/settings.ts`), so a broken file is reported there and the last good one stays in effect.
 
+use jsonc_parser::{
+    ParseOptions,
+    cst::{CstInputValue, CstObject, CstObjectProp, CstRootNode},
+};
 use std::fmt::Write as _;
 use std::{
     fs,
@@ -26,29 +30,8 @@ pub fn settings_files() -> serde_json::Value {
     serde_json::json!({ "settings": settings, "keymap": keymap })
 }
 
-/// `text` with the setting at `path` set to `value`, or removed when `value` is none, as one minimal edit that leaves
-/// every other byte alone. Refuses a text that does not parse.
-fn edit_text(
-    text: &str,
-    path: &[String],
-    value: Option<&serde_json::Value>,
-) -> Result<String, String> {
-    use jsonc_parser::{
-        ParseOptions,
-        cst::{CstInputValue, CstObject, CstRootNode},
-    };
-    let (leaf, parents) = path.split_last().ok_or("no setting named")?;
-    let value = value
-        .map(|value| match value {
-            serde_json::Value::Bool(b) => Ok(CstInputValue::from(*b)),
-            serde_json::Value::Number(n) => n
-                .as_f64()
-                .map(CstInputValue::from)
-                .ok_or("a number out of range".to_string()),
-            serde_json::Value::String(s) => Ok(CstInputValue::from(s.as_str())),
-            other => Err(format!("a {other} is not a setting the page writes")),
-        })
-        .transpose()?;
+/// `settings.json`'s text as an editable tree.
+fn parsed(text: &str) -> Result<CstRootNode, String> {
     // An empty file is the defaults: an empty object.
     let source = if text.trim().is_empty() { "{}" } else { text };
     // Only what the page's parser reads (`ui/settings.ts`): comments and trailing commas, nothing else JSON5 allows.
@@ -63,8 +46,30 @@ fn edit_text(
         allow_extended_string_escapes: false,
         ..ParseOptions::default()
     };
-    let root = CstRootNode::parse(source, &jsonc)
-        .map_err(|e| format!("settings.json could not be parsed: {e}"))?;
+    CstRootNode::parse(source, &jsonc)
+        .map_err(|e| format!("settings.json could not be parsed: {e}"))
+}
+
+/// `text` with the setting at `path` set to `value`, or removed when `value` is none, as one minimal edit that leaves
+/// every other byte alone. Refuses a text that does not parse.
+fn edit_text(
+    text: &str,
+    path: &[String],
+    value: Option<&serde_json::Value>,
+) -> Result<String, String> {
+    let (leaf, parents) = path.split_last().ok_or("no setting named")?;
+    let value = value
+        .map(|value| match value {
+            serde_json::Value::Bool(b) => Ok(CstInputValue::from(*b)),
+            serde_json::Value::Number(n) => n
+                .as_f64()
+                .map(CstInputValue::from)
+                .ok_or("a number out of range".to_string()),
+            serde_json::Value::String(s) => Ok(CstInputValue::from(s.as_str())),
+            other => Err(format!("a {other} is not a setting the page writes")),
+        })
+        .transpose()?;
+    let root = parsed(text)?;
     let mut object = root
         .object_value()
         .ok_or("settings.json is not an object")?;
@@ -145,6 +150,15 @@ fn write_in(
     path: &[String],
     value: Option<&serde_json::Value>,
 ) -> Result<String, String> {
+    rewrite_in(file, expected, |now| edit_text(now, path, value))
+}
+
+/// Saves what `edit` makes of `file`'s text, when that text is still the one the page last read (`expected`).
+fn rewrite_in(
+    file: &Path,
+    expected: Option<&str>,
+    edit: impl FnOnce(&str) -> Result<String, String>,
+) -> Result<String, String> {
     let now = match fs::read_to_string(file) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -154,7 +168,7 @@ fn write_in(
         let name = file.file_name().unwrap_or_default().to_string_lossy();
         return Err(format!("{name} changed since the page read it: try again"));
     }
-    let edited = edit_text(&now, path, value)?;
+    let edited = edit(&now)?;
     if edited != now {
         save(file, &edited)?;
     }
@@ -380,43 +394,109 @@ fn brief_backfill_in(text: &str) -> studio_core::CatchUp {
     backfill
 }
 
-/// Whether PR briefs, "Since you read" stories and map text reviews that call Claude Code start by themselves, `prBriefs.auto`, read
-/// from the file on each call so a saved change takes effect at once (#1206). On when the file or the key is missing; off when the
-/// file exists but cannot be read or parsed, or the key is not a boolean, so a typo never sends code.
-pub fn pr_briefs_auto() -> bool {
-    let text = match paths().map(|[settings, _]| fs::read_to_string(settings)) {
-        Some(Ok(text)) => text,
-        Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => return false,
-        _ => String::new(),
+/// A project's answer to "may its PRs be explained automatically?" (spec #1485, "Consent").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PrConsent {
+    On,
+    Off,
+    /// Not asked yet.
+    Ask,
+}
+
+/// Whether what calls Claude Code about `project`'s PRs may start by itself: briefs, "Since you read" stories and map text reviews.
+/// Read from the file on each call, so a saved or hand-made change takes effect at once (#1206). A typo never sends code: a file that
+/// cannot be read or parsed is off, and so is a value that is not a boolean.
+pub fn pr_consent(project: &str) -> PrConsent {
+    match paths().map(|[settings, _]| fs::read_to_string(settings)) {
+        Some(Ok(text)) => pr_consent_in(&text, project),
+        Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => PrConsent::Off,
+        _ => PrConsent::Ask,
+    }
+}
+
+fn pr_consent_in(text: &str, project: &str) -> PrConsent {
+    // `None`: the key is missing. `Some(None)`: it is there and is not an object.
+    let object = |of: &CstObject, name: &str| of.get(name).map(|prop| prop.object_value());
+    let Some(root) = parsed(text).ok().and_then(|root| root.object_value()) else {
+        return PrConsent::Off;
     };
-    pr_briefs_auto_in(&text)
+    let briefs = match object(&root, "prBriefs") {
+        None => return PrConsent::Ask,
+        Some(None) => return PrConsent::Off,
+        Some(Some(briefs)) => briefs,
+    };
+    let mut answers = match object(&briefs, "projects") {
+        None => vec![],
+        Some(None) => return PrConsent::Off,
+        Some(Some(projects)) => answers_of(&projects, project),
+    };
+    if answers.is_empty() {
+        answers.extend(briefs.get("auto"));
+    }
+    let yes = |prop: &CstObjectProp| {
+        prop.value()
+            .and_then(|value| value.as_boolean_lit())
+            .is_some_and(|value| value.value())
+    };
+    match answers.as_slice() {
+        [] => PrConsent::Ask,
+        // Of two keys that name the project's folder, a `false` wins.
+        answers if answers.iter().all(yes) => PrConsent::On,
+        _ => PrConsent::Off,
+    }
 }
 
-fn pr_briefs_auto_in(text: &str) -> bool {
-    if text.trim().is_empty() {
-        return true;
-    }
-    match serde_json::from_str::<serde_json::Value>(&plain_json(text)) {
-        // A `prBriefs` that is not an object is a typo too: off.
-        Ok(json) => match json.get("prBriefs") {
-            None => true,
-            Some(briefs) => briefs.as_object().is_some_and(|briefs| {
-                briefs
-                    .get("auto")
-                    .is_none_or(|auto| auto.as_bool().unwrap_or(false))
-            }),
-        },
-        Err(_) => false,
-    }
+/// The members of `prBriefs.projects` that name `project`'s own folder, compared as `checks` is, but never one that holds it: a yes
+/// must not spread to a neighbour. A hand edit can leave more than one.
+fn answers_of(projects: &CstObject, project: &str) -> Vec<CstObjectProp> {
+    use studio_core::paths::{inside, read};
+    let project = read(project, false);
+    let names_it = |prop: &CstObjectProp| {
+        prop.decoded_name()
+            .is_some_and(|folder| inside(&project, &read(&folder, false)) == Some(""))
+    };
+    projects.properties().into_iter().filter(names_it).collect()
 }
 
-/// Saves `prBriefs.auto`, under the one lock of the page's writes. `expected` is the text the page last read. Returns the new text.
-pub fn save_pr_briefs_auto(expected: Option<String>, on: bool) -> Result<String, String> {
-    write_setting(
-        expected,
-        vec!["prBriefs".to_string(), "auto".to_string()],
-        Some(serde_json::json!(on)),
-    )
+/// Saves `project`'s own answer in `prBriefs.projects`, under the one lock of the page's writes. `expected` is the text the page last
+/// read. Returns the new text.
+pub fn save_pr_briefs_auto(
+    expected: Option<String>,
+    project: &str,
+    on: bool,
+) -> Result<String, String> {
+    let [settings, _] = paths().ok_or("no home folder")?;
+    let _one_at_a_time = WRITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    save_pr_briefs_auto_in(&settings, expected.as_deref(), project, on)
+}
+
+fn save_pr_briefs_auto_in(
+    settings: &Path,
+    expected: Option<&str>,
+    project: &str,
+    on: bool,
+) -> Result<String, String> {
+    rewrite_in(settings, expected, |now| {
+        let root = parsed(now)?;
+        let held = root
+            .object_value()
+            .and_then(|root| root.object_value("prBriefs"))
+            .and_then(|briefs| briefs.object_value("projects"))
+            .map(|projects| answers_of(&projects, project))
+            .unwrap_or_default();
+        if held.is_empty() {
+            let path = ["prBriefs", "projects", project].map(String::from);
+            return edit_text(now, &path, Some(&serde_json::json!(on)));
+        }
+        // Every key that names the folder: one left `false` would win over a new yes.
+        for answer in held {
+            answer.set_value(CstInputValue::from(on));
+        }
+        Ok(root.to_string())
+    })
 }
 
 /// The model of the PR briefs' writer and claim check, `prBriefs.model` (default Opus), read from the file on each call so a saved

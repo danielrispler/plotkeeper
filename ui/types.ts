@@ -589,6 +589,9 @@ export type MapState = {
   ci: Ci | null;
   // The PRs ready for review (open, not a draft), as last asked (`prs.rs`); the Map view's tray lists them.
   ready: ReadyPr[];
+  // The project's answer to "may its PRs be explained automatically?" (`settings::pr_consent`, #1486): "ask" while it has none. Only
+  // "on" writes a brief without a press.
+  pr_consent: "on" | "off" | "ask";
   // The map items the part sheet says are not yet ratified (`ratify.rs`).
   ratify: PendingItem[];
   // The project's background runs and the pause line (`runner.rs`).
@@ -872,10 +875,12 @@ export type PastOffer = {
  * latest stored brief's head, stale or not, null with none stored; `chapters_read`: the indices of its chapters read to their end at that head.
  * `since_chapters`: the chapter titles of the "Since you read" story stored for the open PR's head (the story's own title for a single one), empty
  * when there is none. `map_changes`: what the PR's Map diff marks, in the short brief's words (`MapCounts::sentence`), null when the map did
- * not change. `files`: every file the PR changed, uncapped.
+ * not change. `files`: every file the PR changed, uncapped. `usage`: what explaining it uses and takes, while it is open; a merged one
+ * has it in `past`.
  */
 export type PrPanel = {
   past?: PastOffer;
+  usage?: { estimate: Figure; median_ms: number | null };
   number: number; title: string; branch: string | null; head: string; merged: boolean; brief_head: string | null; chapters_read: number[];
   since_chapters: string[]; map_changes: string | null; files: ChangedFile[];
 };
@@ -1296,7 +1301,9 @@ export interface Commands {
   map_update_start: { args: Project; reply: MapDraft };
   map_update_keep: { args: InPart; reply: MapEdited };
   map_update_undo: { args: InPart; reply: void };
-  pr_brief: { args: InPr & { full?: boolean | null }; reply: BriefOpened | null };
+  // `press`: the person pressed a button that says what is sent (#1486). Without it, and with `pr_consent` not "on", the reply is the
+  // latest stored brief, stale or not, else null, and nothing is written.
+  pr_brief: { args: InPr & { full?: boolean | null; press?: boolean | null }; reply: BriefOpened | null };
   // The latest stored brief as stored, stale or not, never a since story; it starts no write (spec #957).
   pr_brief_stored: { args: PrTarget; reply: BriefView | null };
   past_story_gh: { args: Project; reply: PastGh };
@@ -1367,7 +1374,8 @@ export interface Commands {
   sessions: { args: None; reply: Session[] };
   set_api_key: { args: { writer: WriterKind; key?: string | null; baseUrl?: string | null } & Expecting; reply: string | null };
   set_explanations: { args: { on: boolean } & Expecting; reply: string };
-  set_pr_briefs_auto: { args: { on: boolean } & Expecting; reply: string };
+  // Saves the project's own answer (`MapState.pr_consent`) and sends `map-landed`.
+  set_pr_briefs_auto: { args: Project & { on: boolean } & Expecting; reply: string };
   set_open_files_in: { args: { value: OpenFilesIn } & Expecting; reply: string };
   // Change and Confirm (spec #1056, "The plan"): the plan picked, saved confirmed; the reply is the new text, as a save's.
   set_plan: { args: { kind: Plan["kind"] } & Expecting; reply: string };

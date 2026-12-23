@@ -23,6 +23,8 @@ const STATUS_LINE = '"statusLine": { "type": "command", "command": "plotkeeper s
 export type SwitchboardHooks = {
   openFilesIn: () => OpenFilesIn;
   prBriefsAuto: () => boolean;
+  /** The project of the map shown, whose answer to automatic briefs the switch saves (#1486); none: no map shows. */
+  project: () => string | null;
   texts: () => SettingsFiles;
   // A save's new `settings.json` text, applied as the writer section's saves are.
   saved: (settings: string) => void;
@@ -88,7 +90,12 @@ function autoBriefsField(hooks: SwitchboardHooks): HTMLElement {
   box.autocomplete = "off";
   box.checked = hooks.prBriefsAuto();
   box.addEventListener("change", () => {
-    invoke("set_pr_briefs_auto", { on: box.checked, expected: hooks.texts().settings })
+    const project = hooks.project();
+    if (!project) {
+      box.checked = hooks.prBriefsAuto();
+      return;
+    }
+    invoke("set_pr_briefs_auto", { project, on: box.checked, expected: hooks.texts().settings })
       .then(hooks.saved)
       .catch((e: unknown) => {
         failure("set_pr_briefs_auto")(e);

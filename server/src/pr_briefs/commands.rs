@@ -1,12 +1,13 @@
 //! The commands and lookups the server answers about briefs, by project.
 
 use super::{
-    BriefView, BusyGuard, ChangedFile, Did, GitReading, Opened, PastOffer, PastReason, PastState,
-    PrPanel, Reading, Writing, chapter_titles, chapters_read, end_lookup, lit_parts, on_lookup,
-    on_open, on_open_since, since_read, since_view, view_of,
+    BriefView, BusyGuard, ChangedFile, Did, ExplainUsage, GitReading, Opened, PastOffer,
+    PastReason, PastState, PrPanel, Reading, Writing, chapter_titles, chapters_read, end_lookup,
+    is_story, lit_parts, on_lookup, on_open, on_open_since, since_read, since_view, view_of,
 };
 use crate::App;
 use crate::prs::Ready;
+use crate::settings::{PrConsent, pr_consent};
 use serde::Serialize;
 use std::{path::Path, sync::Arc};
 use studio_understanding::pr_brief::{
@@ -135,45 +136,62 @@ fn check_source(repo: &Path, base: &str, source: &mut PrSource, trusted: bool) {
     source.map_counts = crate::map_diff::counts(repo, base, head);
 }
 
-/// Whether a brief of `pr`'s head is stored and not stale.
-pub(super) fn has_fresh_brief(store: &BriefStore, pr: &Ready) -> bool {
-    store.get(pr.number, &pr.head).is_some_and(|b| !b.stale)
+/// Whether a brief of `pr`'s head is stored and not stale, and is its story for a lookup that `writes` or not (`is_story`).
+pub(super) fn has_fresh_brief(store: &BriefStore, pr: &Ready, writes: bool) -> bool {
+    (store.get(pr.number, &pr.head)).is_some_and(|b| !b.stale && is_story(&b, writes))
 }
 
 /// Looks at each ready PR of `project` after a lookup of `prs.rs`: the first brief is written at once, a new head stales it. Each
 /// PR goes on a thread of its own, since a write takes minutes; the Map view is told (`map-landed`) when a brief changed. At the
-/// first lookup after start only the PRs `Startup` picks are written; the rest are written when opened.
-pub fn lookup_later(app: &Arc<App>, project: &str, ready: Vec<Ready>, seq: u64) {
+/// first lookup after start only the PRs `Startup` picks are written; the rest are written when opened. The threads are returned for a
+/// test to wait on.
+pub fn lookup_later(
+    app: &Arc<App>,
+    project: &str,
+    ready: Vec<Ready>,
+    seq: u64,
+) -> Vec<std::thread::JoinHandle<()>> {
     let Some(store) = store_of(project) else {
-        return;
+        return vec![];
     };
-    let allowed = app.briefs.startup.lock().unwrap().allowed(
+    let mut startup = app.briefs.startup.lock().unwrap();
+    let on = pr_consent(project) == PrConsent::On;
+    let writes = on && app.briefs.writes();
+    let allowed = startup.allowed(
         project,
         app.prs.listed(project),
         &ready,
         &|pr| head_time_ms(project, &pr.head),
         studio_understanding::millis(),
         crate::settings::brief_backfill().window_ms,
-        &|pr| has_fresh_brief(&store, pr),
+        &|pr| has_fresh_brief(&store, pr, writes),
     );
+    app.briefs
+        .leave_first(&mut startup, project, &app.prs.open(project));
+    drop(startup);
+    // Carrying a read over needs no writer, so a project that is not "on" does it for the PRs the start leaves too.
+    let looked_at = |pr: &Ready| {
+        allowed.contains(&pr.number)
+            || !on && store.latest(pr.number).is_some_and(|brief| !brief.short)
+    };
     // A new head cancels the map text review of an older one; `seq`, the lookup's order, keeps a late older lookup from moving it back.
     for pr in &ready {
         app.reviews.head_now(project, pr.number, &pr.head, seq);
     }
-    for pr in ready.into_iter().filter(|pr| allowed.contains(&pr.number)) {
+    let mut looking = vec![];
+    for pr in ready.into_iter().filter(looked_at) {
         let (app, project) = (app.clone(), project.to_string());
-        std::thread::spawn(move || {
+        looking.push(std::thread::spawn(move || {
             let briefs = &app.briefs;
-            // Without `claude` a PR that changes the map but fogs nothing still gets its short brief and its head's map check. The
-            // setting `prBriefs.auto` off leaves it so, read now, so a change takes effect with no restart (#1206).
-            let writer = briefs
-                .writer
-                .clone()
-                .filter(|_| crate::settings::pr_briefs_auto());
+            // Without `claude` a PR that changes the map but fogs nothing still gets its short brief and its head's map check, and a
+            // read is still carried over. So does one of a project that is not "on" (#1486), read now, so a change takes effect with
+            // no restart (#1206).
+            let on = briefs.answer(&project) == PrConsent::On;
+            let writer = briefs.writer.clone().filter(|_| on);
             let Some(store) = store_of(&project) else {
                 return;
             };
-            let Some(claim) = briefs.claim(&project, pr.number) else {
+            let Some(claim) = briefs.claim(&project, pr.number, writer.is_some()) else {
                 return;
             };
             let model = briefs.model();
@@ -191,9 +209,11 @@ pub fn lookup_later(app: &Arc<App>, project: &str, ready: Vec<Ready>, seq: u64) 
                 pr.number,
                 &pr.head,
                 || {
-                    // A write starts: the tray says so.
-                    app.events
-                        .emit("map-landed", serde_json::json!(project.clone()));
+                    if writer.is_some() {
+                        // A write starts: the tray says so.
+                        app.events
+                            .emit("map-landed", serde_json::json!(project.clone()));
+                    }
                     source_of(&project, pr.number)
                 },
                 |line| log::warn!("pr brief of #{}: {line}", pr.number),
@@ -201,30 +221,53 @@ pub fn lookup_later(app: &Arc<App>, project: &str, ready: Vec<Ready>, seq: u64) 
             end_lookup(
                 claim,
                 did,
-                || {
-                    pr_brief(&app, project.clone(), pr.number, true).ok();
+                |press| {
+                    pr_brief(&app, project.clone(), pr.number, true, press).ok();
                 },
                 || {
                     app.events
                         .emit("map-landed", serde_json::json!(project.clone()));
                 },
             );
-            // A brief stored at this head may start its map text review.
-            if matches!(did, Did::Wrote | Did::Carried) {
+            // A brief stored at this head may start its map text review; an "on" saved since this lookup began starts none (#1486).
+            if on && matches!(did, Did::Wrote | Did::Carried) {
                 app.reviews.brief_stored(&project, pr.number, &pr.head);
             }
-        });
+        }));
     }
+    looking
+}
+
+/// Saves `project`'s answer to "may its PRs be explained automatically?" (`settings::save_pr_briefs_auto`), and tells every page, whose
+/// map, tray and panel follow it. Returns the settings' new text.
+pub fn set_pr_briefs_auto(
+    app: &App,
+    project: &str,
+    expected: Option<String>,
+    on: bool,
+) -> Result<String, String> {
+    let text = app.briefs.save_answer(
+        project,
+        on,
+        || app.prs.open(project),
+        || crate::settings::save_pr_briefs_auto(expected, project, on),
+    )?;
+    app.events.emit("map-landed", serde_json::json!(project));
+    Ok(text)
 }
 
 /// Opening a PR's brief from the tray: the stored one, or, when it is stale or not written, the write starts in the background and
 /// the answer says it is being written. A merged PR's brief is read as stored. An open PR whose head has a "Since you read" story
 /// (#497) opens it first, written first in the since case, unless `full` asks for the full brief.
+///
+/// Only a `press`, on a button whose words say what is sent, writes a brief of a project that is not "on" (spec #1485, "Opening is not
+/// asking"): any other open gets the latest stored brief, stale or not, or none, and claims nothing.
 pub fn pr_brief(
     app: &Arc<App>,
     project: String,
     number: u64,
     full: bool,
+    press: bool,
 ) -> Result<Option<Opened>, String> {
     let briefs = &app.briefs;
     let store = store_of(&project).ok_or("no data folder")?;
@@ -242,12 +285,21 @@ pub fn pr_brief(
     if !full && let Some((from, story)) = store.since(number, &head) {
         return Ok(Some(Opened::Brief(Box::new(since_view(from, story)))));
     }
-    if let Some(stored) = store.get(number, &head).filter(|b| !b.stale) {
+    let writer = briefs.writer.clone();
+    if let Some(stored) = store
+        .get(number, &head)
+        .filter(|b| !b.stale && is_story(b, writer.is_some()))
+    {
         return Ok(Some(Opened::Brief(Box::new(view_of(
             &project, &store, stored, true,
         )))));
     }
-    let writer = briefs.writer.clone();
+    let asked = press || pr_consent(&project) == PrConsent::On;
+    if !asked {
+        return Ok(store
+            .latest(number)
+            .map(|latest| Opened::Brief(Box::new(view_of(&project, &store, latest, true)))));
+    }
     // Without `claude` a full brief cannot be rewritten, so the latest one opens; a short brief, made by code, is written as ever.
     if writer.is_none()
         && let Some(latest) = store.latest(number).filter(|b| !b.short)
@@ -286,7 +338,10 @@ pub fn pr_brief(
                             drop(claim.take());
                             app.events
                                 .emit("map-landed", serde_json::json!(project.clone()));
-                            claim = briefs.claim_asked(&project, number);
+                            // The full brief is a start of its own, so the answer is read again.
+                            if press || pr_consent(&project) == PrConsent::On {
+                                claim = briefs.claim_asked(&project, number, press);
+                            }
                             claim.is_some()
                         },
                         log,
@@ -314,7 +369,7 @@ pub fn pr_brief(
             }
         }
     };
-    let opened = briefs.open_in_background(&project, number, write);
+    let opened = briefs.open_in_background(&project, number, press, write);
     // The tray says the brief is being written.
     app.events
         .emit("map-landed", serde_json::json!(project.clone()));
@@ -477,8 +532,8 @@ pub fn pr_panel(
         number,
         landed.as_deref(),
     )?;
+    let (estimate, median_ms) = app.runner.past_story_estimate(&app.briefs.model());
     if panel.merged {
-        let (estimate, median_ms) = app.runner.past_story_estimate(&app.briefs.model());
         // Read the claim before the story. A write that finished during the Git
         // reads must leave the panel either writing or stored, never ready again.
         let state = app.briefs.past_state(&project, &panel.head);
@@ -500,6 +555,11 @@ pub fn pr_panel(
                 PastState::Ready
             }),
             rewrite_with_gh: story.as_ref().is_some_and(wants_gh),
+            estimate,
+            median_ms,
+        });
+    } else {
+        panel.usage = Some(ExplainUsage {
             estimate,
             median_ms,
         });
@@ -603,6 +663,7 @@ pub(super) fn panel_of(
         title,
         merged: open.is_none(),
         past: None,
+        usage: None,
         branch,
         brief_head,
         chapters_read,

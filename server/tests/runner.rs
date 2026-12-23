@@ -1374,6 +1374,57 @@ fn discarding_a_batch_counts_a_run_dismissed_after_the_listing_as_cancelled() {
 }
 
 #[test]
+fn a_queued_run_refused_at_its_turn_is_dropped_and_the_next_has_its_turn() {
+    let bench = bench();
+    let (tell, told) = mpsc::channel();
+    bench
+        .runner
+        .on_end(move |end| drop(tell.send((end.id, end.end))));
+    let (ask, asked) = mpsc::channel();
+    bench.runner.on_turn(move |turn| {
+        ask.send((turn.id.to_string(), turn.kind, turn.project.to_string()))
+            .unwrap();
+        turn.subject != Some("7@refused")
+    });
+    let subject = |subject: &str, script: &str| {
+        let mut request = bench.request(PROJECT, script);
+        request.subject = Some(subject.into());
+        bench.runner.submit(request).unwrap()
+    };
+    let first = subject("7@first", &waits("first"));
+    let refused = subject("7@refused", "echo refused");
+    let last = subject("7@last", "echo last");
+    bench.until(|_| bench.state(&first) == Some(RunState::Running));
+    // Its turn has not come: it waits as any other.
+    assert_eq!(bench.state(&refused), Some(RunState::Queued));
+    assert_eq!(asked.try_iter().count(), 1);
+    fs::write(bench.folder(&first).join("work/go"), "").unwrap();
+    bench.until(ended(&last));
+    let turns: Vec<_> = asked.try_iter().collect();
+    let turn = |id: &String| (id.clone(), Kind::BackLaw, PROJECT.to_string());
+    assert_eq!(turns, [turn(&refused), turn(&last)]);
+    assert_eq!(bench.state(&refused), None);
+    assert!(!bench.folder(&refused).exists());
+    let record = |id: &str| bench.records().into_iter().find(|line| line["id"] == id);
+    assert_eq!(record(&refused).unwrap()["outcome"], "cancelled");
+    let mut ends: Vec<(String, End)> = (0..3)
+        .map(|_| told.recv_timeout(Duration::from_secs(30)).unwrap())
+        .collect();
+    ends.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut want = [
+        (first, End::Done),
+        (refused, End::Cancelled),
+        (last.clone(), End::Done),
+    ];
+    want.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(ends, want);
+    // One submitted while its project is free is refused at once.
+    let alone = subject("7@refused", "echo alone");
+    assert_eq!(bench.state(&alone), None);
+    assert!(!bench.runner.busy());
+}
+
+#[test]
 fn discarding_a_batch_cancels_every_run_of_it_and_frees_the_slot() {
     let bench = bench();
     // A module that listens is told each end: a cancelled run's as `Cancelled`, a run that ended on its own as it ended, and once.

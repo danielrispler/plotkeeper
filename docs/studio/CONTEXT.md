@@ -369,7 +369,7 @@ The one card that floats over the **Map view**'s left side (#385), in the part s
 _Avoid_: Sidebar, centre column (retired with Home, #386)
 
 **PR brief**:
-The stepped plain-language explanation of one pull request on the system map, normally written when the PR becomes **Ready for review** and kept waiting. A PR that would fog at most two parts is told as a single story; a bigger one in two to four **chapters**. It ends with at most one prediction (the check) when the change alters a flow or adds a tagged test. Distinct from **Brief** (the session-resume brief in the story rail). Daniel opens it through its **PR panel**.
+The stepped plain-language explanation of one pull request on the system map, written when Daniel asks for it, or, in a project he turned automatic briefs on for, when the PR becomes **Ready for review**, and kept waiting. A PR that would fog at most two parts is told as a single story; a bigger one in two to four **chapters**. It ends with at most one prediction (the check) when the change alters a flow or adds a tagged test. Distinct from **Brief** (the session-resume brief in the story rail). Daniel opens it through its **PR panel**.
 _Avoid_: Brief (alone — that is the session-resume brief), lesson
 
 **Past PR story**:
@@ -461,11 +461,11 @@ What the default branch changed, since an open PR's merge base, that bears on th
 _Avoid_: Out of date, behind main (a PR's branch count), stale brief (a brief of an older head)
 
 **Background run**:
-A headless agent run with scoped tools that plotkeeper starts on Daniel's click, inside Claude Code's OS sandbox, queued one at a time per project and cancellable from the map. It is not a session and has no terminal. The **Map text review** starts without a click for a PR by Daniel's own login that changes map text, and its folder holds a PR's head, though its prompt holds none of the PR's text. [Background runs](behaviour/background-runs.md) has the rules.
+A headless agent run with scoped tools that plotkeeper starts on Daniel's click, inside Claude Code's OS sandbox, queued one at a time per project and cancellable from the map. It is not a session and has no terminal. The **Map text review** starts without a click for a PR by Daniel's own login that changes map text, in a project he turned automatic briefs on for, and its folder holds a PR's head, though its prompt holds none of the PR's text. [Background runs](behaviour/background-runs.md) has the rules.
 _Avoid_: Session, job, a check sent to the background (a check an agent backgrounds inside its own session)
 
 **Map text review**:
-The read-only **Background run** that checks the map text a PR added or changed (parts' names, purposes and captions, held items, link reasons and law texts) against the PR's code, and keeps a verdict per item. It starts automatically when a brief is stored for Daniel’s own PR that changed map text, and checks the still-true text of touched parts in the same run. Ratify shows its flags. On merge, overturned and undecided flags from the last reviewed head join the project’s flags. A supporting verdict on changed text closes its flag when that text lands. Distinct from the **Claim check**, which checks a **PR brief** against its facts.
+The read-only **Background run** that checks the map text a PR added or changed (parts' names, purposes and captions, held items, link reasons and law texts) against the PR's code, and keeps a verdict per item. It starts on **Review map text**, when Law draft opens a PR, or, in a project he turned automatic briefs on for, when a brief is stored for Daniel’s own PR that changed map text, and it checks the still-true text of touched parts in the same run. Ratify shows its flags. On merge, overturned and undecided flags from the last reviewed head join the project’s flags. A supporting verdict on changed text closes its flag when that text lands. Distinct from the **Claim check**, which checks a **PR brief** against its facts.
 _Avoid_: Map lint, map check (the check of ownership, imports and laws), fact check
 
 **Run cost**:
@@ -603,7 +603,7 @@ An active day with at least one entered action on that project's map: a part's s
 _Avoid_: Map opened (opening is no longer engagement, since the map is the page)
 
 **Settings**:
-Daniel's choices for the studio, kept in `settings.json` in its data folder, in Zed's format: zoom, the terminal's font size, the summary writer with its model and effort (`summaries`), the OpenAI-compatible API's base URL (`summaries.base_url`), the brief backfill's window (`briefBackfill`) and the PR brief writer's model (`prBriefs.model`). The page sets only the writer's: its writer section (`ui/writers.ts`, in the Settings panel the top bar's gear opens) saves the writer, model and effort once its Test passes, and the base URL; it also takes the Anthropic and OpenAI-compatible API keys, which are kept in the macOS Keychain, the Secret Service on Linux, or the Windows Credential Manager, never in `settings.json`. Daniel edits the rest in the files, in his editor. "Settings files" means `settings.json` and `keymap.json` together: the studio reloads either when saved, and a file that does not parse is reported while its last good version stays in effect.
+Daniel's choices for the studio, kept in `settings.json` in its data folder, in Zed's format: zoom, the terminal's font size, the summary writer with its model and effort (`summaries`), the OpenAI-compatible API's base URL (`summaries.base_url`), the brief backfill's window (`briefBackfill`), the PR brief writer's model (`prBriefs.model`) and, per project, whether its PRs may be explained without asking (`prBriefs.projects`, else `prBriefs.auto`). The page sets only the writer's: its writer section (`ui/writers.ts`, in the Settings panel the top bar's gear opens) saves the writer, model and effort once its Test passes, and the base URL; it also takes the Anthropic and OpenAI-compatible API keys, which are kept in the macOS Keychain, the Secret Service on Linux, or the Windows Credential Manager, never in `settings.json`. Daniel edits the rest in the files, in his editor. "Settings files" means `settings.json` and `keymap.json` together: the studio reloads either when saved, and a file that does not parse is reported while its last good version stays in effect.
 _Avoid_: Preferences, config
 
 **Sounds**:

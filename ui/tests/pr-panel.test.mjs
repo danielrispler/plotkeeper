@@ -450,7 +450,7 @@ test("Try again on a failed write writes it again and moves the focus to the Cha
   heading.focus = () => (focused = heading);
   again.click();
   await later();
-  assert.deepEqual(asked("pr_brief"), [{ project: "/s", number: 14, full: true }], "Try again writes the full brief");
+  assert.deepEqual(asked("pr_brief"), [{ project: "/s", number: 14, full: true, press: true }], "Try again presses for the full brief");
   assert.ok(box().querySelector(".brief-writing"), "the waiting card takes the button's place");
   assert.equal(focused, heading, "the focus moves to the Chapters heading");
   assert.equal(heading.getAttribute("tabindex"), "-1", "the heading takes the focus without joining the tab order");
