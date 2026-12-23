@@ -8,6 +8,8 @@ name: Gate
 # A run by hand on another branch reports nothing. The daily run installs the newest Claude Code and, for a version
 # `server/gate/claude-code.json` does not mark, opens a PR with the marks (`scripts/gate/bump.mjs`); a failed probe is a
 # `failed` mark and an issue, a job that broke is an issue and no mark. macOS runners are scarce, as in `studio.yml`: they run only on those triggers.
+# The Mac leg runs on Intel, as `release.yml` packs: GitHub is short of Apple silicon runners, and on 22 and 23 December 2026 three
+# attempts on `macos-latest` got none (#1511).
 # Linux runs on Ubuntu 24.04, the release the gate was measured on (bubblewrap 0.9, #775, #1289). On `ubuntu-latest`
 # (Ubuntu 26.04) every sandboxed shell command dies in apply-seccomp (`write /proc/self/setgroups: Permission denied`): its
 # AppArmor profile for bwrap, `unpriv_bwrap`, refuses the nested user namespace, and the start check refuses Back a law (#1329).
@@ -48,7 +50,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON((github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-v')) && '[{"leg":"macos","os":"macos","runner":"macos-latest"},{"leg":"linux-x64-userns1","os":"linux","runner":"ubuntu-24.04","userns":1},{"leg":"linux-x64-userns0","os":"linux","runner":"ubuntu-24.04","userns":0},{"leg":"linux-arm64-userns1","os":"linux","runner":"ubuntu-24.04-arm","userns":1},{"leg":"linux-arm64-userns0","os":"linux","runner":"ubuntu-24.04-arm","userns":0},{"leg":"windows-x64","os":"windows","runner":"windows-latest"},{"leg":"windows-arm64","os":"windows","runner":"windows-11-arm"}]' || '[{"leg":"linux-x64-userns0","os":"linux","runner":"ubuntu-24.04","userns":0},{"leg":"windows-x64","os":"windows","runner":"windows-latest"}]') }}
+        include: ${{ fromJSON((github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-v')) && '[{"leg":"macos","os":"macos","runner":"macos-26-intel"},{"leg":"linux-x64-userns1","os":"linux","runner":"ubuntu-24.04","userns":1},{"leg":"linux-x64-userns0","os":"linux","runner":"ubuntu-24.04","userns":0},{"leg":"linux-arm64-userns1","os":"linux","runner":"ubuntu-24.04-arm","userns":1},{"leg":"linux-arm64-userns0","os":"linux","runner":"ubuntu-24.04-arm","userns":0},{"leg":"windows-x64","os":"windows","runner":"windows-latest"},{"leg":"windows-arm64","os":"windows","runner":"windows-11-arm"}]' || '[{"leg":"linux-x64-userns0","os":"linux","runner":"ubuntu-24.04","userns":0},{"leg":"windows-x64","os":"windows","runner":"windows-latest"}]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     # Git Bash on Windows.
