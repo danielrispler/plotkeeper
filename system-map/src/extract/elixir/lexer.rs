@@ -18,9 +18,9 @@ pub(super) enum Tok {
     Other,
 }
 
-/// The deepest nesting of interpolated code the lexer reads: a file nested deeper is one it cannot lex, so a crafted
-/// file cannot exhaust the stack.
-const MAX_NESTING: usize = 256;
+/// The deepest nesting of interpolated code, and of blocks, the reader takes: a file nested deeper is one it cannot lex,
+/// so a crafted file cannot exhaust the stack, the time or the memory.
+pub(super) const MAX_NESTING: usize = 256;
 
 /// The tokens of `text`, each with the line it starts on; none when the reader cannot lex it: a string, heredoc, sigil
 /// or interpolation that is never closed, or interpolation nested deeper than [`MAX_NESTING`].

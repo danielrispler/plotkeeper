@@ -482,28 +482,41 @@ fn exs_files_test_folders_and_files_it_cannot_lex_are_skipped() {
         ("b/lib/broken.ex", "defmodule C do\n  \"never closed\n"),
     ]);
     assert_eq!(found, [format!("{MAIN}>b/lib/c.ex")]);
-    for unclosed in ["\"", "'", "\"\"\"\n", "~r/", "~S\"\"\"\n", "\"#{", ":\""] {
-        let text = format!("C\n{unclosed}a\n");
-        let found = elixir_pairs(&[(MAIN, &text), ("b/lib/c.ex", declares)]);
-        assert_eq!(found, Vec::<String>::new(), "{unclosed:?}");
+    // (what follows a mention, whether the file is read)
+    let nested = |open: &str, close: &str, depth: usize| {
+        format!("{}{}", open.repeat(depth), close.repeat(depth))
+    };
+    let mut rows: Vec<(String, bool)> = ["\"", "'", "\"\"\"\n", "~r/", "~S\"\"\"\n", "\"#{", ":\""]
+        .map(|unclosed| (format!("{unclosed}a"), false))
+        .to_vec();
+    for (open, close) in [
+        ("\"#{", "}\""),
+        ("fn -> ", "end "),
+        ("defmodule A do ", "end "),
+    ] {
+        for (depth, read) in [(256, true), (257, false), (20_000, false)] {
+            rows.push((nested(open, close, depth), read));
+        }
+    }
+    for (text, read) in rows {
+        let found = elixir_pairs(&[(MAIN, &format!("C\n{text}\n")), ("b/lib/c.ex", declares)]);
+        let start: String = text.chars().take(20).collect();
+        assert_eq!(
+            found.len(),
+            usize::from(read),
+            "{start:?}, {} bytes",
+            text.len()
+        );
     }
     // A part whose only file cannot be lexed is not read, so its link is unproven, not dead.
-    let (_dir, root) = repo(
-        &map(&[("a", &["a/"]), ("b", &["b/"])], &[("a", "b")]),
-        &[(MAIN, "\"never closed\n"), ("b/lib/c.ex", declares)],
-    );
-    let report = report(&root);
-    assert_eq!(report.problems, Vec::<String>::new());
-    assert_eq!(report.counts.links.unproven, 1);
-}
-
-#[test]
-fn interpolation_nested_past_the_limit_is_a_file_it_cannot_lex() {
-    let nested = |depth: usize| format!("C\n{}{}\n", "\"#{".repeat(depth), "}\"".repeat(depth));
-    let declares = ("b/lib/c.ex", "defmodule C do\nend\n");
-    for (depth, read) in [(256, true), (257, false), (100_000, false)] {
-        let found = elixir_pairs(&[(MAIN, &nested(depth)), declares]);
-        assert_eq!(found.len(), usize::from(read), "{depth}");
+    for text in ["\"never closed\n", &nested("fn -> ", "end ", 257)] {
+        let (_dir, root) = repo(
+            &map(&[("a", &["a/"]), ("b", &["b/"])], &[("a", "b")]),
+            &[(MAIN, text), ("b/lib/c.ex", declares)],
+        );
+        let report = report(&root);
+        assert_eq!(report.problems, Vec::<String>::new());
+        assert_eq!(report.counts.links.unproven, 1);
     }
 }
 

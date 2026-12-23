@@ -5,7 +5,7 @@ mod lexer;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use lexer::{Tok, tokens};
+use lexer::{MAX_NESTING, Tok, tokens};
 
 use super::{
     Extractor, Output, Pair, Repo, Unsure,
@@ -26,7 +26,11 @@ impl Extractor for ElixirReferences {
     /// An `.exs` file, a test file, or one the reader cannot lex. The path is judged first, so a file it skips is never
     /// read.
     fn skips(&self, repo: &Repo, file: &str) -> bool {
-        skips_path(file) || repo.read(file).and_then(|text| tokens(&text)).is_none()
+        skips_path(file)
+            || repo
+                .read(file)
+                .and_then(|text| Reading::read(&text))
+                .is_none()
     }
 
     fn skips_test(&self, _repo: &Repo, file: &str) -> bool {
@@ -237,7 +241,8 @@ fn names(tokens: &Tokens, at: usize, frames: &[Frame]) -> (Vec<Named>, usize) {
     (found, end + 1)
 }
 
-/// The token after the value at `at`, one token or a bracketed run; none when the brackets do not close.
+/// The token after the value at `at`, one token or a bracketed run; none when the brackets do not close, or nest deeper
+/// than [`MAX_NESTING`]: each nested directive reads its own run, so a crafted file would take quadratic time.
 fn past_value(tokens: &Tokens, mut at: usize) -> Option<usize> {
     let mut depth = 0usize;
     loop {
@@ -249,6 +254,9 @@ fn past_value(tokens: &Tokens, mut at: usize) -> Option<usize> {
         at += 1;
         if depth == 0 {
             return Some(at);
+        }
+        if depth > MAX_NESTING {
+            return None;
         }
     }
 }
@@ -277,7 +285,7 @@ fn as_option(tokens: &Tokens, mut at: usize) -> Option<usize> {
 }
 
 impl Reading {
-    /// What `text` holds; none when the reader cannot lex it.
+    /// What `text` holds; none when the reader cannot lex it, or its blocks nest deeper than [`MAX_NESTING`].
     fn read(text: &str) -> Option<Reading> {
         let tokens = tokens(text)?;
         let mut walk = Walk {
@@ -291,6 +299,10 @@ impl Reading {
         let mut at = 0;
         while at < tokens.len() {
             at = walk.token(at);
+            // The file is a frame too.
+            if walk.frames.len() > MAX_NESTING + 1 {
+                return None;
+            }
         }
         Some(walk.found)
     }
