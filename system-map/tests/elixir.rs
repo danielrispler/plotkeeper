@@ -230,6 +230,15 @@ fn module_stands_for_the_enclosing_module_and_for_nothing_in_quote_and_defimpl()
             "defmodule Top do\n  def f(quote) do\n    __MODULE__.Mid\n  end\n  def quote(a) do\n    __MODULE__.Mid.Leaf\n  end\nend\n",
             &["Top.Mid", "Top.Mid.Leaf"],
         ),
+        // A variable named `quote` opens nothing.
+        (
+            "defmodule Top do\n  x = quote\n  y = 1\n  if a == quote[:b] do\n    __MODULE__.Mid\n  end\nend\n",
+            &["Top.Mid"],
+        ),
+        (
+            "defmodule Top do\n  x = fn -> quote end\n  if y do\n    __MODULE__.Mid\n  end\nend\n",
+            &["Top.Mid"],
+        ),
         // The protocol and the types a `defimpl` names are mentions.
         (
             "defmodule Top do\n  defimpl P, for: C do\n    __MODULE__.Mid.f()\n  end\nend\n",
@@ -237,6 +246,28 @@ fn module_stands_for_the_enclosing_module_and_for_nothing_in_quote_and_defimpl()
         ),
         ("defimpl P, for: [C, A.B], do: nil\n", &["A.B", "C", "P"]),
     ]);
+    let block = |line: &str| {
+        format!("defmodule Top do\n  {line} do\n    __MODULE__.Mid\n  end\n  C\nend\n")
+    };
+    let mut texts: Vec<(String, &[&str])> = Vec::new();
+    for options in [
+        "@anno",
+        "opts",
+        "unquote(opts)",
+        "[location: :keep]",
+        "location: :keep",
+        "(opts)",
+    ] {
+        texts.push((block(&format!("quote {options}")), &["C"]));
+    }
+    for operator in [
+        "and", "or", "in", "not in", "when", "else", "after", "rescue", "catch",
+    ] {
+        let line = format!("if a == quote {operator} b");
+        texts.push((block(&line), &["C", "Top.Mid"]));
+    }
+    let rows: Vec<(&str, &[&str])> = texts.iter().map(|(t, w)| (t.as_str(), *w)).collect();
+    check(&rows);
 }
 
 #[test]

@@ -383,14 +383,33 @@ impl Walk<'_> {
         });
     }
 
-    /// Whether the `quote` at `at` is the special form, not a variable or a function of that name.
+    /// Whether the `quote` at `at` is the special form, not a variable of that name: its block or an argument follows on
+    /// its line.
     fn is_quote(&self, at: usize) -> bool {
-        let tokens = self.tokens;
-        let takes_a_block = is_punct(tokens, at + 1, '(')
-            || ident(tokens, at + 1) == Some("do")
-            || matches!(tokens.get(at + 1), Some((Tok::Key(_), _)));
+        let (tokens, next) = (self.tokens, at + 1);
+        let takes_a_block = match tokens.get(next) {
+            Some((Tok::Key(_) | Tok::Punct('(' | '@'), _)) => true,
+            // `quote [location: :keep]`; `quote[:a]` reads a variable.
+            Some((Tok::Punct('['), _)) => matches!(tokens.get(next + 1), Some((Tok::Key(_), _))),
+            Some((Tok::Ident(word), _)) => !matches!(
+                word.as_str(),
+                "and"
+                    | "or"
+                    | "not"
+                    | "in"
+                    | "when"
+                    | "end"
+                    | "else"
+                    | "after"
+                    | "rescue"
+                    | "catch"
+            ),
+            _ => false,
+        };
         let before = at.checked_sub(1).and_then(|p| ident(tokens, p));
-        takes_a_block && !matches!(before, Some("case" | "if" | "unless"))
+        takes_a_block
+            && same_line(tokens, at, next)
+            && !matches!(before, Some("case" | "if" | "unless"))
     }
 
     /// Whether the word at `at` is the name of an attribute or a function, as in `@alias` and `def quote(x)`.
