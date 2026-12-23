@@ -336,14 +336,10 @@ impl Walk<'_> {
             "end" if self.frames.len() > 1 => {
                 self.frames.pop();
             }
-            "quote" if self.is_quote(at) => {
-                let paren = usize::from(is_punct(self.tokens, at + 1, '('));
-                self.wait(None, paren);
-            }
-            "defimpl" => {
-                let paren = usize::from(is_punct(self.tokens, at + 1, '('));
-                self.wait(None, paren);
-            }
+            "alias" | "require" | "quote" | "defmodule" | "defprotocol" | "defimpl"
+                if self.is_name(at) => {}
+            "quote" if !self.is_quote(at) => {}
+            "quote" | "defimpl" => self.wait(None, self.paren(at)),
             "defmodule" | "defprotocol" => return self.declaration(at),
             "alias" | "require" => return self.directive(word, at),
             _ if is_module_word(word) && self.as_name != Some(at) => {
@@ -394,17 +390,44 @@ impl Walk<'_> {
             || ident(tokens, at + 1) == Some("do")
             || matches!(tokens.get(at + 1), Some((Tok::Key(_), _)));
         let before = at.checked_sub(1).and_then(|p| ident(tokens, p));
-        takes_a_block && !matches!(before, Some("def" | "defp" | "case" | "if" | "unless"))
+        takes_a_block && !matches!(before, Some("case" | "if" | "unless"))
+    }
+
+    /// Whether the word at `at` is the name of an attribute or a function, as in `@alias` and `def quote(x)`.
+    fn is_name(&self, at: usize) -> bool {
+        let Some(before) = at.checked_sub(1) else {
+            return false;
+        };
+        let names = is_punct(self.tokens, before, '@')
+            || matches!(
+                ident(self.tokens, before),
+                Some(
+                    "def"
+                        | "defp"
+                        | "defmacro"
+                        | "defmacrop"
+                        | "defdelegate"
+                        | "spec"
+                        | "callback"
+                        | "macrocallback"
+                )
+            );
+        names && same_line(self.tokens, before, at)
+    }
+
+    /// One when a `(` follows the word at `at`, else zero.
+    fn paren(&self, at: usize) -> usize {
+        usize::from(is_punct(self.tokens, at + 1, '('))
     }
 
     /// Reads the `defmodule` or `defprotocol` at `at` and its name.
     fn declaration(&mut self, at: usize) -> usize {
-        let paren = usize::from(is_punct(self.tokens, at + 1, '('));
+        let paren = self.paren(at);
         let (name, end) = segments(self.tokens, at + 1 + paren);
         // A name such as `unquote(name)` or `A.unquote(name)` is not written out.
         let written = !name.is_empty() && !is_dot(self.tokens, end);
         let module = if written && !self.frame().opaque {
-            self.declared(&name)
+            self.declare(&name)
         } else {
             None
         };
@@ -417,8 +440,8 @@ impl Walk<'_> {
         end
     }
 
-    /// The full name of the module written as `name` here. A nested `B.C` inside `A` also aliases `B` to `A.B`.
-    fn declared(&mut self, name: &[&str]) -> Option<String> {
+    /// Declares the module written as `name` here and gives its full name. A nested `B.C` inside `A` also aliases `B` to `A.B`.
+    fn declare(&mut self, name: &[&str]) -> Option<String> {
         let first = name[0];
         match self.frame().module.clone() {
             Some(outer) if first != "Elixir" && first != "__MODULE__" => {
@@ -432,7 +455,7 @@ impl Walk<'_> {
 
     /// Reads the `alias` or `require` at `at`: the names it mentions and the aliases it makes.
     fn directive(&mut self, word: &str, at: usize) -> usize {
-        let paren = usize::from(is_punct(self.tokens, at + 1, '('));
+        let paren = self.paren(at);
         let target = at + 1 + paren;
         // A newline ends a variable of that name: what follows is no argument.
         if paren == 0 && !same_line(self.tokens, at, target) {

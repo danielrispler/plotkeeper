@@ -274,8 +274,49 @@ fn a_form_word_that_is_a_name_opens_no_form() {
         ),
         // Without parentheses a directive's module is on its own line.
         ("x = alias\nTop.Mid.f()\nMid.Leaf\n", &["Top.Mid"]),
-        ("alias(\n  Top.Mid\n)\nMid.Leaf\n", &["Top.Mid", "Top.Mid.Leaf"]),
+        (
+            "alias(\n  Top.Mid\n)\nMid.Leaf\n",
+            &["Top.Mid", "Top.Mid.Leaf"],
+        ),
+        (
+            "x = spec\nalias Top.Mid\nMid.Leaf\n",
+            &["Top.Mid", "Top.Mid.Leaf"],
+        ),
     ]);
+    // The name of an attribute or a function: its arguments are plain mentions.
+    let mut texts = Vec::new();
+    for before in [
+        "@",
+        "def ",
+        "defp ",
+        "defmacro ",
+        "defmacrop ",
+        "defdelegate ",
+        "@spec ",
+        "@callback ",
+        "@macrocallback ",
+    ] {
+        texts.push(format!("{before}alias(Top.Mid, x)\nMid.Leaf\n"));
+    }
+    texts.push("def require(Top.Mid, as: Mid)\nMid.Leaf\n".into());
+    // One that opened a block would leave the next `do` with no `__MODULE__`.
+    for line in [
+        "@spec quote(binary) :: binary",
+        "def quote(a), do: 1",
+        "defdelegate quote(x), to: y",
+        "def defmodule(a), do: 1",
+        "def defprotocol(a), do: 1",
+        "def defimpl(a), do: 1",
+    ] {
+        texts.push(format!(
+            "defmodule Top do\n  {line}\n  if z do\n    __MODULE__.Mid\n  end\nend\n"
+        ));
+    }
+    let rows: Vec<(&str, &[&str])> = texts
+        .iter()
+        .map(|t| (t.as_str(), &["Top.Mid"][..]))
+        .collect();
+    check(&rows);
 }
 
 /// Each row: what `b/lib/lib.ex` declares, the name `MAIN` writes, and whether they pair.
