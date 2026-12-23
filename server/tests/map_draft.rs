@@ -1526,14 +1526,13 @@ fn over_cap_purposes_get_one_redraft_then_fit_before_ready() {
         "zones",
         &zone_text("Two parts", &format!("Holds parts. {}", "x".repeat(240))),
     );
-    bench.hold("reviewer-a");
+    for key in ["reviewer-a", "redraft-a", "redraft-b"] {
+        bench.hold(key);
+    }
     bench.start();
     let writing = bench.until(|view| view.groups[0].state == GroupState::Checking);
     // The editor opens on text that fits even while the reviewer has the full purpose.
     assert_eq!(purpose_of(&writing, "a"), "é ".repeat(120).trim());
-    for id in ["a", "b"] {
-        bench.hold(&format!("redraft-{id}"));
-    }
     bench.release("reviewer-a");
     // Both first reviews are in: the reviewers held now are the redrafts'.
     let redraft = |view: &MapDraftView, id: &str| {
