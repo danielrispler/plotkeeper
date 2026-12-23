@@ -147,7 +147,7 @@
           <button id="keep-current-button" class="btn small" type="button" aria-controls="map-keep" aria-expanded="false">Set up your agents</button>
           <button id="map-start-over" class="btn small" type="button">Start over</button>
         </fieldset>
-        <!-- Not recording (#437): while no agent is wired, in the head the base view always shows, never in the story's notice line. -->
+        <!-- Not recording (#437): while no agent is connected, in the head the base view always shows, never in the story's notice line. -->
         <p id="map-wiring" class="map-wiring" role="status" hidden></p>
         <!-- An address's session that no live row matches (#879): "That session has ended", with History's link; `map.ts` fills it. -->
         <p id="map-address" class="map-wiring" role="status" hidden></p>
@@ -178,6 +178,16 @@
         <section id="map-keep" class="map-keep" aria-label="Keep it current" hidden></section>
         <!-- The check's problems of a map read from the checkout, not committed yet (#753): `map.ts` fills it. -->
         <div id="map-problems" class="map-problems" role="status" hidden></div>
+        <!-- After connecting an agent (spec #1548): one line that it worked and what makes the first agent show, in a row of its own that opens to a
+             row per waiting agent; `connect.ts` fills it. Its closed words are said once by the status, as the line itself is not live. -->
+        <details id="map-connect" class="map-connect" hidden>
+          <summary id="map-connect-line"></summary>
+          <div class="map-connect-body">
+            <ul id="map-connect-rows"></ul>
+            <p>A session that is working now appears after its next prompt.</p>
+          </div>
+        </details>
+        <p id="map-connect-status" class="visually-hidden" role="status"></p>
       </header>
       <div class="map-stage">
         <div id="map-body" class="map-body"></div>

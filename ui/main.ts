@@ -7,6 +7,7 @@ import "./transport.js";
 import { dropUnreachable, notRecording, setSettingsErrors, showError, showServerError } from "./notice.js";
 import { writerNotices } from "./writer-notice.js";
 import { startWatching } from "./answer.js";
+import { drawConnect } from "./connect.js";
 import { forgetAsks } from "./ask.js";
 import { forgetReplies } from "./session-panel.js";
 import { recheckSeen } from "./seen.js";
@@ -349,6 +350,7 @@ for (const [id, words] of [
   ["hide-dialog-cancel", "Keep it (Esc)"],
   ["confirm-yes", "Go ahead; this cannot be undone"],
   ["confirm-dialog-cancel", "Keep it (Esc)"],
+  ["map-connect-line", "What each connected agent needs before its sessions show"],
   ["connection-reload", "Load this tab again from the plotkeeper that runs now"],
 ] as const)
   hint(element(id), words);
@@ -386,6 +388,7 @@ element("remove-project").addEventListener("click", () => {
 const showList = (sessions: Session[]) => {
   listUnread(null);
   showSessions(sessions);
+  drawConnect({ sessions });
   showToast();
 };
 listen<Session[]>("sessions", showList);
@@ -446,6 +449,8 @@ const checkWired = () =>
       const message = notRecording(wired);
       line.hidden = !message;
       if (line.textContent !== message) line.textContent = message;
+      // Not recording comes first: only one of the two lines shows.
+      drawConnect({ agents: message ? [] : wired.agents });
     })
     .catch(failure("wired"));
 window.addEventListener("focus", checkWired);

@@ -55,8 +55,8 @@ export function showServerError({ message, save }: { message: string; save: bool
   });
 }
 
-// The map head shows a refusal even when install has a record of a wired harness.
+// The map head shows a refusal even when install has a record of a connected agent.
 export function notRecording({ wired, blocked }: Wired): string {
   if (blocked) return `Not recording: ${blocked}`;
-  return wired ? "" : "Not recording: no agent is wired. Run `plotkeeper install` in a terminal to wire them.";
+  return wired ? "" : "Not recording: no agent is connected. Run plotkeeper install in a terminal.";
 }
