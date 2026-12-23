@@ -114,15 +114,14 @@ impl Reading for GitReading {
             let note = partial_note(read, &old.head).or(Some(REBASED.into()));
             return (Push::Rewrite(note), settled);
         };
-        push_of(
-            Path::new(&self.project),
-            reference,
-            read,
-            &user.tiers,
-            old.pr,
-            &old.head,
-            head,
-        )
+        let repo = Path::new(&self.project);
+        // Only a brief read in full is compared with the new head, which a fork's push leaves on GitHub.
+        if read.is_some_and(|r| r.fully_read_at(&old.head))
+            && let Err(why) = crate::prs::have_head(repo, old.pr, head)
+        {
+            log::warn!("{why}");
+        }
+        push_of(repo, reference, read, &user.tiers, old.pr, &old.head, head)
     }
 
     fn carry(&self, pr: u64, from: &str, to: &str) -> Result<(), String> {

@@ -3755,6 +3755,8 @@ struct OpenPrs {
     bin: tempfile::TempDir,
     heads: std::collections::BTreeMap<u64, String>,
     drafts: BTreeSet<u64>,
+    /// GitHub's copy of the repository, once a fork's PR needs one.
+    origin: Option<tempfile::TempDir>,
 }
 
 impl OpenPrs {
@@ -3787,6 +3789,7 @@ impl OpenPrs {
             bin,
             heads: Default::default(),
             drafts: Default::default(),
+            origin: None,
         };
         prs.settings(settings);
         prs
@@ -3846,6 +3849,38 @@ impl OpenPrs {
         }
         self.repo.commit(files);
         self.pushed(number)
+    }
+
+    /// PR `number` of a fork, opened or pushed to again with `files`: its commits are only under `origin`'s `refs/pull/`, as GitHub
+    /// keeps them. Its head.
+    fn fork(&mut self, number: u64, files: &[(&str, &str)]) -> String {
+        use studio_test_support::git;
+        if self.origin.is_none() {
+            let dir = tempfile::tempdir().unwrap();
+            git(dir.path(), &["clone", "-q", &self.repo.path, "."]);
+            let url = dir.path().to_string_lossy().replace('\\', "/");
+            self.repo.git(&["remote", "add", "origin", &url]);
+            self.origin = Some(dir);
+        }
+        let origin = self.origin.as_ref().unwrap().path();
+        let from = self.heads.get(&number).map_or("main", String::as_str);
+        git(origin, &["checkout", "-q", "--detach", from]);
+        for (path, text) in files {
+            put(origin, path, text);
+        }
+        git(origin, &["add", "-A"]);
+        git(origin, &["commit", "-q", "-m", "change"]);
+        let head = git(origin, &["rev-parse", "HEAD"]);
+        let name = format!("refs/pull/{number}/head");
+        git(origin, &["update-ref", &name, &head]);
+        self.heads.insert(number, head.clone());
+        self.gh(true);
+        head
+    }
+
+    fn holds(&self, commit: &str) -> bool {
+        let commit = format!("{commit}^{{commit}}");
+        crate::map::git(Path::new(&self.repo.path), &["cat-file", "-e", &commit]).is_ok()
     }
 
     /// `main` moves on and PR `number` is rebased onto it, the same patch as before; its head.
@@ -4247,4 +4282,114 @@ fn an_on_given_before_the_first_list_leaves_what_that_list_finds() {
     prs.push(8);
     prs.look();
     assert!(!prs.written().contains(&8));
+}
+
+/// A fork's PR is on GitHub alone until something reads it: each command that reads an open PR's head has it fetched, and leaves the
+/// repository's branches and refs as they were.
+#[test]
+fn a_forks_pr_opens_wherever_its_head_is_read() {
+    use serde_json::json;
+    let mut map: serde_json::Value = serde_json::from_str(LAW_MAP).unwrap();
+    map["parts"][0]["purpose"] = "Folds in order.".into();
+    let map = map.to_string();
+    let mut prs = OpenPrs::new(None);
+    let refs = |prs: &OpenPrs| {
+        let git = Path::new(&prs.repo.path).join(".git");
+        (
+            prs.repo.git(&["for-each-ref"]),
+            git.join("FETCH_HEAD").exists(),
+        )
+    };
+    let before = refs(&prs);
+    let cases = [
+        ("pr_panel", "/files/1/path", json!("system-map.json")),
+        ("pr_map_diff", "/parts/alpha", json!("edited")),
+        ("pr_ratify", "/0/id", json!("alpha")),
+        ("pr_map_review", "/state", json!("idle")),
+        ("pr_diff", "/files/1/path", json!("system-map.json")),
+    ];
+    for (number, (command, at, want)) in (1..).zip(cases) {
+        let file = format!("alpha/{number}.rs");
+        let head = prs.fork(number, &[(&file, "1\n"), ("system-map.json", &map)]);
+        prs.list();
+        assert!(!prs.holds(&head), "{command}");
+        let args = json!({ "project": prs.repo.path, "number": number, "head": head, "title": "" });
+        let reply = crate::api::call(&prs.app, &NoPage, command, args);
+        let reply = reply.unwrap_or_else(|e| panic!("{command}: {e:?}"));
+        assert_eq!(reply.pointer(at), Some(&want), "{command}: {reply}");
+        assert_eq!(refs(&prs), before, "{command}");
+    }
+    assert_eq!(prs.calls(), 0);
+}
+
+/// The story of a fork's PR, and a read of it carried over a push, need no one to have opened its panel first.
+#[test]
+fn a_forks_pr_is_written_and_its_read_carried_over() {
+    let mut prs = OpenPrs::new(None);
+    let head = prs.fork(1, &[("alpha/1.rs", "1\n")]);
+    prs.list();
+    prs.open(1, Some(true));
+    assert_eq!(prs.written(), [1]);
+    prs.read(1, &head);
+    let calls = prs.calls();
+    // It touches nothing on the map.
+    let pushed = prs.fork(1, &[("docs/1.md", "1\n")]);
+    prs.look();
+    assert_eq!(prs.open(1, None)["brief"]["head"], pushed);
+    assert_eq!(prs.calls(), calls);
+    prs.answer(true);
+    let second = prs.fork(2, &[("alpha/2.rs", "2\n")]);
+    prs.look();
+    assert!(prs.store().get(2, &second).is_some(), "written ahead");
+}
+
+/// A head that cannot be fetched says why, and is asked for again at the next read.
+#[test]
+fn a_forks_pr_whose_head_cannot_be_fetched_says_why() {
+    let mut prs = OpenPrs::new(None);
+    let head = prs.fork(7, &[("alpha/7.rs", "7\n")]);
+    prs.list();
+    let origin = prs.origin.as_ref().unwrap().path().to_path_buf();
+    let url = prs.repo.git(&["remote", "get-url", "origin"]);
+    let panel = |prs: &OpenPrs| pr_panel(&prs.app, prs.repo.path.clone(), 7, None);
+    let gone = format!("{url}-gone");
+    let moved = studio_test_support::git(&origin, &["rev-parse", "main"]);
+    let point = |to: &str| {
+        studio_test_support::git(&origin, &["update-ref", "refs/pull/7/head", to]);
+    };
+    let cases: [(&str, &dyn Fn(&OpenPrs), &str); 4] = [
+        (
+            "no origin",
+            &|prs| drop(prs.repo.git(&["remote", "remove", "origin"])),
+            "has no remote `origin`",
+        ),
+        (
+            "out of reach",
+            &|prs| drop(prs.repo.git(&["remote", "add", "origin", &gone])),
+            "`git fetch origin refs/pull/7/head` failed: ",
+        ),
+        (
+            "no such PR",
+            &|prs| {
+                prs.repo.git(&["remote", "set-url", "origin", &url]);
+                studio_test_support::git(&origin, &["update-ref", "-d", "refs/pull/7/head"]);
+            },
+            "`origin` has no refs/pull/7/head",
+        ),
+        (
+            "pushed to since",
+            &|_| point(&moved),
+            &format!("does not have its commit {}", &head[..7]),
+        ),
+    ];
+    for (case, setup, want) in cases {
+        setup(&prs);
+        let why = panel(&prs).unwrap_err();
+        assert!(
+            why.starts_with("The commits of PR #7 are not in this clone") && why.contains(want),
+            "{case}: {why}"
+        );
+    }
+    point(&head);
+    assert_eq!(panel(&prs).unwrap().head, head);
 }

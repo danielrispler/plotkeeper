@@ -1195,18 +1195,18 @@ fn a_review_whose_run_is_cancelled_while_another_projects_review_fetches_still_f
     let head = bench.first_head();
     bench.reviews.brief_stored(&bench.project(), 7, &head);
     let run = bench.runner.runs(&bench.project()).runs[0].id.clone();
-    // A second project, whose fetch of its PR's head waits until it is let go.
+    // A second project, which lacks the PR's head and whose fetch of it waits until it is let go.
     let other = bench.root().join("other");
     git(
         bench.root(),
         &[
             "clone",
             "-q",
+            "--no-local",
             &bench.origin.to_string_lossy(),
             &other.to_string_lossy(),
         ],
     );
-    git(&other, &["fetch", "-q", "origin", "refs/pull/7/head"]);
     let upload = bench.root().join("slow-upload-pack");
     fs::write(
         &upload,
@@ -1239,7 +1239,10 @@ fn a_review_whose_run_is_cancelled_while_another_projects_review_fetches_still_f
     bench.runner.cancel(&run).unwrap();
     fs::remove_file(bench.root().join("hold-fetch")).unwrap();
     fs::remove_file(bench.root().join("slow")).unwrap();
-    fetch.join().unwrap();
+    assert!(
+        fetch.join().unwrap().is_some(),
+        "it reviews the head it fetched"
+    );
     let view = bench.reviews.view(&bench.project(), 7, &head).unwrap();
     assert_eq!(view.state, ReviewState::Failed, "{view:?}");
 }

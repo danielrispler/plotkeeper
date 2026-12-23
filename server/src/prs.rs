@@ -8,8 +8,8 @@ use crate::map::{Fetched, Fetches};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    path::Path,
-    sync::{Arc, Mutex},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
     time::{Duration, Instant},
 };
 use studio_workbench::run::{self, RunError, run_until};
@@ -218,6 +218,17 @@ impl Prs {
             .collect()
     }
 
+    /// The head of `project`'s ready PR `number`, fetched when the clone lacks it ([`have_head`]). A failed fetch is logged: what is
+    /// read of the head then says nothing of it.
+    pub fn open_head(&self, project: &str, number: u64) -> Option<String> {
+        let ready = self.ready(project);
+        let head = ready.into_iter().find(|pr| pr.number == number)?.head;
+        if let Err(why) = have_head(Path::new(project), number, &head) {
+            log::warn!("{why}");
+        }
+        Some(head)
+    }
+
     /// The ready PRs of `project`, by number.
     pub fn ready(&self, project: &str) -> Vec<Ready> {
         ready_of(&self.found.lock().unwrap(), project)
@@ -241,6 +252,66 @@ fn ready_of(found: &HashMap<String, BTreeMap<String, Pr>>, project: &str) -> Vec
         .collect();
     ready.sort_by_key(|r| r.number);
     ready
+}
+
+/// The longest a fetch of one PR's head may take.
+const FETCH_LIMIT: Duration = Duration::from_secs(60);
+
+type Fetching = HashMap<(PathBuf, String), Arc<OnceLock<Result<(), String>>>>;
+/// The heads being fetched, by repository. The PR panel reads a PR through several commands at once, which share one fetch.
+static FETCHING: Mutex<Option<Fetching>> = Mutex::new(None);
+
+fn fetching() -> MutexGuard<'static, Option<Fetching>> {
+    FETCHING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Has commit `head` of PR `number` in the clone `repo`. A fork's branch is no branch of `origin`, so no other fetch brings its commits:
+/// they are fetched from `refs/pull/<number>/head`, only when `head` is missing, and no ref is written. Never call it with a lock held.
+pub fn have_head(repo: &Path, number: u64, head: &str) -> Result<(), String> {
+    let commit = format!("{head}^{{commit}}");
+    let held = || crate::map::git(repo, &["cat-file", "-e", &commit]).is_ok();
+    if held() {
+        return Ok(());
+    }
+    let key = (repo.to_path_buf(), head.to_string());
+    let fetch = fetching()
+        .get_or_insert_default()
+        .entry(key.clone())
+        .or_default()
+        .clone();
+    let fetched = fetch.get_or_init(|| {
+        let fetched = fetch_head(repo, number).and_then(|()| {
+            held().then_some(()).ok_or_else(|| {
+                let head: String = head.chars().take(7).collect();
+                format!("`origin` does not have its commit {head}: the PR was pushed to since, or is in another repository")
+            })
+        });
+        // The next ask after this one tries again.
+        fetching().get_or_insert_default().remove(&key);
+        fetched
+    });
+    fetched
+        .clone()
+        .map_err(|why| format!("The commits of PR #{number} are not in this clone, and {why}"))
+}
+
+fn fetch_head(repo: &Path, number: u64) -> Result<(), String> {
+    if crate::map::git(repo, &["remote", "get-url", "origin"]).is_err() {
+        return Err("it has no remote `origin` to fetch them from".into());
+    }
+    let pull = format!("refs/pull/{number}/head");
+    let args = ["fetch", "-q", "--no-tags", "--no-recurse-submodules"];
+    let mut fetch = run::git(repo);
+    fetch.args(args);
+    // Neither `FETCH_HEAD` nor a ref the user's own refspecs would map it to.
+    fetch.args(["--no-write-fetch-head", "--refmap=", "origin", &pull]);
+    match run_until(&mut fetch, FETCH_LIMIT) {
+        Ok(_) => Ok(()),
+        Err(e) if e.to_string().contains("couldn't find remote ref") => Err(format!(
+            "`origin` has no {pull}: is it the GitHub repository the PR is in?"
+        )),
+        Err(e) => Err(format!("`git fetch origin {pull}` failed: {e}")),
+    }
 }
 
 /// Runs `gh pr view <branch>` in `cwd`, as Daniel with its own login; no credential file is read.

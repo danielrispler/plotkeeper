@@ -8,7 +8,7 @@
 //! - **The still-true check is shared** (spec #1092, ticket #1104): [`still_true_of`] gives the same items for given parts over the
 //!   default branch's commit, and [`still_true_passes`] the parts an answer passes, which `map_drift::record_passes` records.
 //! - **The run** is of kind map review (`runner.rs`): Read, Glob and Grep, no `Edit` rule, no setup, 10 minutes. Its folder is a
-//!   `git archive` of the PR's head, fetched as `pull/<n>/head`, with no git data. Its prompt holds plotkeeper's instructions and
+//!   `git archive` of the PR's head, fetched when the clone lacks it (`prs::have_head`), with no git data. Its prompt holds plotkeeper's instructions and
 //!   the items' kinds and ids under their kind's heading, of bounded characters and length ([`takes`]), never their text: the agent reads that from
 //!   `system-map.json` in its folder.
 //! - **When it runs.** One run per head, of its unjudged items of both kinds. On its own when a brief is stored at a head that
@@ -32,9 +32,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
     thread,
-    time::Duration,
 };
-use studio_workbench::run::{self, run_until};
 
 /// Where the reviews are kept and the `gh` they ask.
 pub struct Config {
@@ -808,9 +806,6 @@ pub(crate) fn merged_verdicts(
     Some((id, verdicts))
 }
 
-/// How long the fetch of a PR's head may take.
-const FETCH_LIMIT: Duration = Duration::from_secs(120);
-
 /// What a run's prompt says of the run: the sentence naming what the reviewer's folder holds, and the heading over the items the
 /// run wrote.
 #[derive(Clone, Copy, PartialEq)]
@@ -1148,6 +1143,9 @@ impl MapReviews {
     /// in the queue, which is asked for now. The page offers "Review map text" only on a head with changed text, so a stranger's PR
     /// with still-true items alone starts nothing.
     pub fn request(&self, project: &str, pr: u64, head: &str) -> Option<ReviewView> {
+        if let Err(why) = crate::prs::have_head(Path::new(project), pr, head) {
+            log::warn!("{why}");
+        }
         let items = review_items(Path::new(project), head);
         if items.is_empty() {
             return None;
@@ -1300,12 +1298,7 @@ impl MapReviews {
         let runner = self.runner.upgrade().ok_or("plotkeeper is stopping")?;
         runner.require_sandbox(Kind::MapReview)?;
         let repo = Path::new(project);
-        let pull = format!("refs/pull/{pr}/head");
-        run_until(
-            run::git(repo).args(["fetch", "-q", "--no-tags", "origin", &pull]),
-            FETCH_LIMIT,
-        )
-        .map_err(|e| format!("git fetch {pull}: {e}"))?;
+        crate::prs::have_head(repo, pr, head)?;
         let folder = runner.new_folder()?;
         crate::run_copy::fill(repo, crate::run_copy::Files::At(head), &folder)?;
         runner
@@ -1632,12 +1625,7 @@ pub fn pr_map_review(
     project: String,
     number: u64,
 ) -> Result<Option<ReviewView>, String> {
-    let head = app
-        .prs
-        .ready(&project)
-        .into_iter()
-        .find(|pr| pr.number == number)
-        .map(|pr| pr.head);
+    let head = app.prs.open_head(&project, number);
     Ok(head.and_then(|head| app.reviews.view(&project, number, &head)))
 }
 

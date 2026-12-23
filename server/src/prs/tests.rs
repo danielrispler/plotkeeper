@@ -389,3 +389,32 @@ fn a_pr_is_by_daniel_s_own_login_only_when_gh_says_both_logins_match() {
         );
     }
 }
+
+/// The PR panel reads a PR through several commands at once.
+#[test]
+fn a_head_asked_for_by_many_at_once_is_fetched_once() {
+    let (dir, project) = studio_test_support::repo();
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("git://{}/repo", server.local_addr().unwrap());
+    studio_test_support::git(dir.path(), &["remote", "add", "origin", &url]);
+    let ask = || have_head(Path::new(&project), 7, &"a".repeat(40));
+    std::thread::scope(|scope| {
+        let asked: Vec<_> = (0..4).map(|_| scope.spawn(ask)).collect();
+        let (first, _) = server.accept().unwrap();
+        // Time for the others to ask too, while the fetch waits for its answer.
+        std::thread::sleep(Duration::from_millis(500));
+        drop(first);
+        for one in asked {
+            assert!(one.join().unwrap().is_err());
+        }
+    });
+    server.set_nonblocking(true).unwrap();
+    assert!(server.accept().is_err(), "a second fetch");
+    server.set_nonblocking(false).unwrap();
+    // A later ask tries again.
+    std::thread::scope(|scope| {
+        let again = scope.spawn(ask);
+        drop(server.accept().unwrap());
+        assert!(again.join().unwrap().is_err());
+    });
+}

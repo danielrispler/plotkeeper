@@ -93,6 +93,7 @@ fn source_of(project: &str, number: u64) -> Result<PrSource, String> {
     let meta = fetch_meta(repo, number)?;
     crate::pre_flight::note_closing(project, &meta);
     let trusted = crate::prs::by_own_login(repo, number);
+    crate::prs::have_head(repo, number, &meta.head)?;
     let mut source = gathered(project, meta, trusted)?;
     if let Ok(file) = crate::map::state_file() {
         source.tier_overrides = crate::map::read_user(&file, project).tiers;
@@ -520,6 +521,9 @@ pub fn pr_panel(
         .ready(&project)
         .into_iter()
         .find(|r| r.number == number);
+    if let Some(pr) = open.as_ref().filter(|_| landed.is_none()) {
+        crate::prs::have_head(Path::new(&project), number, &pr.head)?;
+    }
     let user = user_of(&project).unwrap_or_default();
     let mut panel = panel_of(
         Path::new(&project),

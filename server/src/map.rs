@@ -977,6 +977,7 @@ pub fn pr_diff(args: PrDiffArgs) -> Result<crate::history::Commit, String> {
         let parent = crate::history::parent_of(repo, &commit);
         (commit, Some(parent))
     } else {
+        crate::prs::have_head(repo, number, &head)?;
         (head, base)
     };
     // A story written at the landing lights today's parts. Earlier briefs still use the head map.
