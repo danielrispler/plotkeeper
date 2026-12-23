@@ -105,6 +105,7 @@ body[data-layout="focus"] .list { visibility: hidden; }
 .writer-hint, .writer-outcome, .writer-briefs { margin: 0; color: var(--muted); font-size: var(--size-small); overflow-wrap: anywhere; }
 .writer-field { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); font-size: var(--size-small); }
 .writer-auto { display: flex; flex-direction: column; gap: var(--sp-1); }
+.writer-auto .writer-label { min-width: 0; overflow-wrap: anywhere; }
 .writer-auto a { color: var(--fg); text-decoration: underline; text-underline-offset: .2em; }
 .writer-field select, .writer-model-input input { width: calc(var(--select) * 1.6); }
 .writers .writer-test { align-self: flex-start; }
