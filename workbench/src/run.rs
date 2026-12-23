@@ -77,7 +77,7 @@ fn quiet(mut command: Command, dir: &Path) -> Command {
 /// of its own (on Windows a Job Object), and past the deadline the whole group is killed: the command and whatever it
 /// started.
 pub fn run_until(command: &mut Command, deadline: Duration) -> Result<Output, RunError> {
-    run(command, None, deadline, &|| false, &mut |_| {})
+    run(command, None, deadline, &|| false, true, &mut |_| {})
 }
 
 /// [`run_until`], with `input` on the command's stdin.
@@ -97,7 +97,17 @@ pub fn run_until_heard(
     deadline: Duration,
     heard: &mut dyn FnMut(&[u8]),
 ) -> Result<Output, RunError> {
-    run(command, Some(input), deadline, &|| false, heard)
+    run(command, Some(input), deadline, &|| false, true, heard)
+}
+
+/// [`run_until_heard`], for a stdout too large to keep: only `heard` gets it, and the output returned holds none.
+pub fn run_until_streamed(
+    command: &mut Command,
+    input: &[u8],
+    deadline: Duration,
+    heard: &mut dyn FnMut(&[u8]),
+) -> Result<Output, RunError> {
+    run(command, Some(input), deadline, &|| false, false, heard)
 }
 
 /// [`run_until`], for a caller that may stop waiting first: once `given_up` is true the group is killed as at the
@@ -107,7 +117,7 @@ pub fn run_until_unless(
     deadline: Duration,
     given_up: &dyn Fn() -> bool,
 ) -> Result<Output, RunError> {
-    run(command, None, deadline, given_up, &mut |_| {})
+    run(command, None, deadline, given_up, true, &mut |_| {})
 }
 
 fn run(
@@ -115,6 +125,7 @@ fn run(
     input: Option<&[u8]>,
     deadline: Duration,
     given_up: &dyn Fn() -> bool,
+    keep_stdout: bool,
     heard: &mut dyn FnMut(&[u8]),
 ) -> Result<Output, RunError> {
     let end = Instant::now() + deadline;
@@ -162,7 +173,9 @@ fn run(
         let Some(piece) = piece else { return true };
         if is_stdout {
             heard(&piece);
-            stdout.extend(piece);
+            if keep_stdout {
+                stdout.extend(piece);
+            }
         } else {
             stderr.extend(piece);
         }

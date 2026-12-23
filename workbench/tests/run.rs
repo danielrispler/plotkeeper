@@ -11,8 +11,8 @@ use studio_test_support::{Behaviour, Helper, helper_pid, running};
 #[cfg(unix)]
 use studio_workbench::run::run_logged_telling;
 use studio_workbench::run::{
-    RunError, gh_at, git, run_logged, run_until, run_until_heard, run_until_unless,
-    run_until_with_input,
+    RunError, gh_at, git, run_logged, run_until, run_until_heard, run_until_streamed,
+    run_until_unless, run_until_with_input,
 };
 
 /// Long enough for a loaded machine to start a fake; far short of [`LONG`].
@@ -174,6 +174,17 @@ fn output_is_heard_while_the_command_still_runs() {
     );
     assert_eq!(heard, b"the first words");
     assert_eq!(output.stdout, heard, "and whole when it ends");
+
+    let mut streamed = Vec::new();
+    let output = run_until_streamed(&mut Command::new(&program), b"", AMPLE, &mut |piece| {
+        streamed.extend_from_slice(piece);
+    })
+    .unwrap();
+    assert_eq!(
+        (streamed, output.stdout),
+        (heard, Vec::new()),
+        "or only heard"
+    );
 }
 
 #[test]

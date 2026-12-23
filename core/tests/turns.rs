@@ -40,7 +40,6 @@ fn received(line: &str) -> u64 {
 fn found() -> Change {
     Change {
         base: Default::default(),
-        diff: "+changed\n".into(),
         head: None,
     }
 }
