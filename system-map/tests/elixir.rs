@@ -1,0 +1,419 @@
+//! `elixir-references`: Elixir repositories in temporary folders, read through `check` and `imports` (spec #1451,
+//! "Testing Decisions").
+
+use serde_json::{Value, json};
+
+use crate::common::{
+    assert_unsure_file_listed_and_link_unproven, extractor_map, imports_json, pairs, repo, report,
+    sites,
+};
+
+/// A map naming `elixir-references` whose parts are `parts`, each an id with its paths, and whose import links are
+/// `links`.
+fn map(parts: &[(&str, &[&str])], links: &[(&str, &str)]) -> Value {
+    extractor_map("elixir-references", parts, links, &[])
+}
+
+/// The file pairs of a repository of `files`, its part `a` owning everything under `a/` and `b` the rest.
+fn elixir_pairs(files: &[(&str, &str)]) -> Vec<String> {
+    let (_dir, root) = repo(&map(&[("b", &["**"]), ("a", &["a/"])], &[]), files);
+    pairs(&report(&root))
+}
+
+/// The naming file of most tests, in part `a`.
+const MAIN: &str = "a/lib/main.ex";
+
+/// The modules the library of part `b` declares, one a file, named for it.
+const LIBRARY: &[&str] = &[
+    "C",
+    "P",
+    "Z",
+    "A.B",
+    "A.C",
+    "A.C.D",
+    "A",
+    "Top.Mid",
+    "Top.Mid.Leaf",
+    "Outer.Inner.Leaf",
+    "One.T",
+    "One.T.V",
+    "Two.T",
+    "Two.T.U",
+];
+
+/// The library modules `MAIN`, holding `text`, names, sorted.
+fn named(text: &str) -> Vec<String> {
+    let library: Vec<(String, String)> = LIBRARY
+        .iter()
+        .map(|m| (format!("b/lib/{m}.ex"), format!("defmodule {m} do\nend\n")))
+        .collect();
+    let mut files = vec![(MAIN, text)];
+    files.extend(library.iter().map(|(f, t)| (f.as_str(), t.as_str())));
+    let prefix = format!("{MAIN}>b/lib/");
+    let mut found: Vec<String> = elixir_pairs(&files)
+        .iter()
+        .map(|p| {
+            let to = p.strip_prefix(&prefix).unwrap_or(p);
+            to.strip_suffix(".ex").unwrap_or(to).to_string()
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// Each row: what `MAIN` holds, and the modules it names.
+fn check(rows: &[(&str, &[&str])]) {
+    let wrong: Vec<String> = rows
+        .iter()
+        .filter_map(|(text, want)| {
+            let mut want = want.to_vec();
+            want.sort();
+            let got = named(text);
+            (got != want).then(|| format!("{text:?}: want {want:?}, got {got:?}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn every_directive_form_names_its_modules() {
+    check(&[
+        ("alias A.B\n", &["A.B"]),
+        ("alias(A.B)\n", &["A.B"]),
+        ("alias A.{B, C.D}\n", &["A.B", "A.C.D"]),
+        ("alias(A.{B,\n  C})\n", &["A.B", "A.C"]),
+        ("alias A.B, as: Z\nZ.f()\n", &["A.B"]),
+        ("import A.B\n", &["A.B"]),
+        ("import A.B, only: [f: 1]\n", &["A.B"]),
+        ("use A.B\n", &["A.B"]),
+        ("use A.B, :view\n", &["A.B"]),
+        ("require A.B\n", &["A.B"]),
+        ("require A.{B, C}\n", &["A.B", "A.C"]),
+        (
+            "require Top.Mid, as: Z\nZ.Leaf.f()\n",
+            &["Top.Mid", "Top.Mid.Leaf"],
+        ),
+        ("import Top.Mid\nMid.Leaf.f()\n", &["Top.Mid"]),
+        ("require Top.Mid\nMid.Leaf.f()\n", &["Top.Mid"]),
+    ]);
+}
+
+#[test]
+fn every_mention_counts_by_full_name_and_through_an_alias() {
+    let forms = [
+        "NAME.f()",
+        "NAME.f",
+        "%NAME{}",
+        "@spec f() :: NAME.t()",
+        "&NAME.f/1",
+        "x = NAME",
+        "1..NAME.max()",
+        "[...NAME]",
+        "scope \"/\", NAME",
+        "Elixir.FULL.f()",
+    ];
+    let mut rows = Vec::new();
+    for form in forms {
+        let full = form
+            .replace("NAME", "Top.Mid.Leaf")
+            .replace("FULL", "Top.Mid.Leaf");
+        rows.push((full, vec!["Top.Mid.Leaf"]));
+        // `Mid.Leaf` is in the library only through the alias; a leading `Elixir.` passes every alias by.
+        if !form.starts_with("Elixir") {
+            let short = form.replace("NAME", "Mid.Leaf");
+            rows.push((
+                format!("alias Top.Mid\n{short}"),
+                vec!["Top.Mid", "Top.Mid.Leaf"],
+            ));
+        }
+    }
+    let rows: Vec<(&str, &[&str])> = rows.iter().map(|(t, w)| (t.as_str(), &w[..])).collect();
+    check(&rows);
+}
+
+#[test]
+fn a_name_the_repository_does_not_declare_gives_nothing() {
+    check(&[
+        ("A.B.Nope.f()\nC\n", &["C"]),
+        ("A.Nope\nC\n", &["C"]),
+        ("x.A.B\nC\n", &["C"]),
+    ]);
+}
+
+#[test]
+fn an_alias_holds_to_the_end_of_its_block() {
+    check(&[
+        (
+            "alias One.T\ndef f do\n  alias Two.T\n  T.U.f()\nend\nT.V.f()\n",
+            &["One.T", "One.T.V", "Two.T", "Two.T.U"],
+        ),
+        (
+            "def f do\n  alias Top.Mid\nend\ndef g do\n  Mid.Leaf.f()\nend\n",
+            &["Top.Mid"],
+        ),
+        ("fn ->\n  alias Top.Mid\nend\nMid.Leaf.f()\n", &["Top.Mid"]),
+        // It holds from its line.
+        ("Mid.Leaf.f()\nalias Top.Mid\n", &["Top.Mid"]),
+        // An argument is expanded through the aliases before it.
+        (
+            "alias Top.Mid\nalias Mid.Leaf, as: Z\nZ\n",
+            &["Top.Mid", "Top.Mid.Leaf"],
+        ),
+        // A nested module aliases its first segment in the enclosing block.
+        (
+            "defmodule Outer do\n  defmodule Inner do\n  end\n  Inner.Leaf.f()\nend\n",
+            &["Outer.Inner.Leaf"],
+        ),
+        (
+            "defmodule Outer do\n  defmodule Inner.Deep do\n  end\n  Inner.Leaf.f()\nend\n",
+            &["Outer.Inner.Leaf"],
+        ),
+        // `defmodule __MODULE__.Inner` makes none.
+        (
+            "defmodule Outer do\n  defmodule __MODULE__.Inner do\n  end\n  Inner.Leaf.f()\n  C\nend\n",
+            &["C"],
+        ),
+        // An Erlang module: its `as:` name then names nothing.
+        (
+            "alias Top.Mid\nalias :maps, as: Mid\nMid.Leaf.f()\n",
+            &["Top.Mid"],
+        ),
+        ("alias :maps, as: C\nC.f()\nA\n", &["A"]),
+    ]);
+}
+
+#[test]
+fn as_is_found_among_the_options_in_any_order() {
+    let want: &[&str] = &["Top.Mid", "Top.Mid.Leaf"];
+    let options = [
+        "alias Top.Mid, as: Z, warn: false",
+        "alias Top.Mid, warn: false, as: Z",
+        "alias Top.Mid, [as: Z, warn: false]",
+        "alias Top.Mid, [warn: false, as: Z]",
+        "alias(Top.Mid, as: Z)",
+        "alias Top.Mid,\n  warn: false,\n  as: Z",
+        "alias Top.Mid, only: [a: 1], as: Z",
+    ];
+    let texts: Vec<String> = options
+        .iter()
+        .map(|o| format!("{o}\nZ.Leaf.f()\n"))
+        .collect();
+    let rows: Vec<(&str, &[&str])> = texts.iter().map(|t| (t.as_str(), want)).collect();
+    check(&rows);
+}
+
+#[test]
+fn module_stands_for_the_enclosing_module_and_for_nothing_in_quote_and_defimpl() {
+    check(&[
+        (
+            "defmodule Top do\n  __MODULE__.Mid.f()\n  alias __MODULE__.Mid\n  Mid.Leaf\nend\n",
+            &["Top.Mid", "Top.Mid.Leaf"],
+        ),
+        (
+            "defmodule Top do\n  alias __MODULE__.{Mid}\nend\n",
+            &["Top.Mid"],
+        ),
+        (
+            "defmodule Top do\n  quote do\n    __MODULE__.Mid.f()\n  end\n  C\nend\n",
+            &["C"],
+        ),
+        (
+            "defmodule Top do\n  quote bind_quoted: [a: 1] do\n    __MODULE__.Mid.f()\n  end\n  C\nend\n",
+            &["C"],
+        ),
+        (
+            "defmodule Top do\n  quote do\n    x\n  end\n  quote(do: y)\n  if z do\n    __MODULE__.Mid\n  end\nend\n",
+            &["Top.Mid"],
+        ),
+        (
+            "defmodule Top do\n  def f(quote) do\n    __MODULE__.Mid\n  end\n  def quote(a) do\n    __MODULE__.Mid.Leaf\n  end\nend\n",
+            &["Top.Mid", "Top.Mid.Leaf"],
+        ),
+        // The protocol and the types a `defimpl` names are mentions.
+        (
+            "defmodule Top do\n  defimpl P, for: C do\n    __MODULE__.Mid.f()\n  end\nend\n",
+            &["C", "P"],
+        ),
+        ("defimpl P, for: [C, A.B], do: nil\n", &["A.B", "C", "P"]),
+    ]);
+}
+
+#[test]
+fn a_key_or_a_member_and_a_one_line_module_open_and_close_no_block() {
+    check(&[
+        (
+            "def f(r) do\n  alias Top.Mid\n  r.end\n  Mid.Leaf\nend\n",
+            &["Top.Mid", "Top.Mid.Leaf"],
+        ),
+        (
+            "def f(r) do\n  alias Top.Mid\n  r.do\n  r.fn\n  [end: 1, do: 2, fn: 3]\nend\nMid.Leaf\n",
+            &["Top.Mid"],
+        ),
+        (
+            "defmodule Top do\n  defmodule E, do: nil\n  def f do\n    __MODULE__.Mid\n  end\nend\n",
+            &["Top.Mid"],
+        ),
+        (
+            "defmodule Top do\n  defmodule(E, do: nil)\n  if x do\n    __MODULE__.Mid\n  end\nend\n",
+            &["Top.Mid"],
+        ),
+    ]);
+}
+
+/// Each row: what `b/lib/lib.ex` declares, the name `MAIN` writes, and whether they pair.
+#[test]
+fn the_index_holds_what_defmodule_and_defprotocol_declare() {
+    let rows = [
+        ("defprotocol Q do\nend\n", "Q", true),
+        ("defmodule Q, do: nil\n", "Q", true),
+        ("defmodule(Q) do\nend\n", "Q", true),
+        (
+            "defmodule M do\n  defmodule Q do\n  end\nend\n",
+            "M.Q",
+            true,
+        ),
+        ("defmodule M do\n  defmodule Q do\n  end\nend\n", "Q", false),
+        (
+            "defmodule M do\n  defmodule Elixir.Q do\n  end\nend\n",
+            "Q",
+            true,
+        ),
+        (
+            "defmodule M do\n  defmodule Elixir.Q do\n  end\nend\n",
+            "M.Q",
+            false,
+        ),
+        ("alias X.B\ndefmodule B.Q do\nend\n", "X.B.Q", true),
+        ("alias X.B\ndefmodule B.Q do\nend\n", "B.Q", false),
+        (
+            "defmodule M do\n  quote do\n    defmodule Q do\n    end\n  end\nend\n",
+            "Q",
+            false,
+        ),
+        (
+            "defmodule M do\n  quote do\n    defmodule Q do\n    end\n  end\nend\n",
+            "M.Q",
+            false,
+        ),
+        (
+            "defmodule unquote(name) do\n  defmodule Q do\n  end\nend\n",
+            "Q",
+            false,
+        ),
+        ("defmodule M.unquote(name) do\nend\n", "M", false),
+        (
+            "defimpl P, for: T do\n  defmodule Q do\n  end\nend\n",
+            "Q",
+            false,
+        ),
+        ("defimpl P, for: T do\nend\n", "P", false),
+        // One file declaring a name twice counts once.
+        ("defmodule Q do\nend\ndefmodule Q do\nend\n", "Q", true),
+    ];
+    for (declares, name, pair) in rows {
+        let found = elixir_pairs(&[(MAIN, name), ("b/lib/lib.ex", declares)]);
+        let want: &[String] = &[format!("{MAIN}>b/lib/lib.ex")];
+        assert_eq!(found, want[..usize::from(pair)], "{declares:?} {name}");
+    }
+}
+
+#[test]
+fn a_mention_of_a_module_the_file_declares_gives_nothing() {
+    let found = elixir_pairs(&[
+        (MAIN, "defmodule Q do\n  Q.f()\n  C\nend\n"),
+        ("b/lib/q.ex", "defmodule Q do\nend\n"),
+        ("b/lib/c.ex", "defmodule C do\nend\n"),
+    ]);
+    assert_eq!(found, [format!("{MAIN}>b/lib/c.ex")]);
+}
+
+#[test]
+fn a_name_declared_twice_is_unsure_with_every_declarer() {
+    let parts: &[(&str, &[&str])] = &[("a", &["a/"]), ("b", &["b/"])];
+    let (_dir, root) = repo(
+        &map(parts, &[("a", "b")]),
+        &[
+            (MAIN, "Q.f()\n"),
+            ("b/lib/one.ex", "defmodule Q do\nend\n"),
+            ("b/lib/two.ex", "defmodule Q do\nend\n"),
+        ],
+    );
+    assert_eq!(pairs(&report(&root)), Vec::<String>::new());
+    assert_unsure_file_listed_and_link_unproven(&root, MAIN);
+    assert_eq!(
+        imports_json(&root)["unsure"],
+        json!([{
+            "file": MAIN,
+            "name": "Q",
+            "reason": "declared twice",
+            "candidates": ["b/lib/one.ex", "b/lib/two.ex"],
+        }])
+    );
+}
+
+#[test]
+fn exs_files_test_folders_and_files_it_cannot_lex_are_skipped() {
+    // (the naming file, whether it is read)
+    let naming = [
+        (MAIN, true),
+        ("a/lib/app/test/x.ex", true),
+        ("a/x_test.ex", true),
+        ("a/x.exs", false),
+        ("a/test/support/x.ex", false),
+        ("a/apps/w/test/support/x.ex", false),
+        ("a/x_test.exs", false),
+    ];
+    for (file, read) in naming {
+        let found = elixir_pairs(&[(file, "C\n"), ("b/lib/c.ex", "defmodule C do\nend\n")]);
+        assert_eq!(found.len(), usize::from(read), "{file}: {found:?}");
+    }
+    // A skipped file declares nothing, so it doubles no name.
+    let declares = "defmodule C do\nend\n";
+    let found = elixir_pairs(&[
+        (MAIN, "C\n"),
+        ("b/lib/c.ex", declares),
+        ("b/test/support/c.ex", declares),
+        ("b/priv/c.exs", declares),
+        ("b/lib/broken.ex", "defmodule C do\n  \"never closed\n"),
+    ]);
+    assert_eq!(found, [format!("{MAIN}>b/lib/c.ex")]);
+    for unclosed in ["\"", "'", "\"\"\"\n", "~r/", "~S\"\"\"\n", "\"#{", ":\""] {
+        let text = format!("C\n{unclosed}a\n");
+        let found = elixir_pairs(&[(MAIN, &text), ("b/lib/c.ex", declares)]);
+        assert_eq!(found, Vec::<String>::new(), "{unclosed:?}");
+    }
+}
+
+#[test]
+fn interpolation_nested_past_the_limit_is_a_file_it_cannot_lex() {
+    let nested = |depth: usize| format!("C\n{}{}\n", "\"#{".repeat(depth), "}\"".repeat(depth));
+    let declares = ("b/lib/c.ex", "defmodule C do\nend\n");
+    for (depth, read) in [(256, true), (257, false), (100_000, false)] {
+        let found = elixir_pairs(&[(MAIN, &nested(depth)), declares]);
+        assert_eq!(found.len(), usize::from(read), "{depth}");
+    }
+}
+
+#[test]
+fn each_mention_is_a_site_at_the_line_where_its_name_starts() {
+    let (_dir, root) = repo(
+        &map(&[("a", &["a/"]), ("b", &["b/"])], &[("a", "b")]),
+        &[
+            (
+                MAIN,
+                "alias A.{\n  B,\n  C\n}\n\nx = \"\"\"\n  #{B.f()}\n  \"\"\"\nA.\n  B\n",
+            ),
+            ("b/lib/b.ex", "defmodule A.B do\nend\n"),
+            ("b/lib/c.ex", "defmodule A.C do\nend\n"),
+        ],
+    );
+    assert_eq!(
+        sites(&root, &[]),
+        [
+            format!("{MAIN}>b/lib/b.ex {MAIN}:2"),
+            format!("{MAIN}>b/lib/b.ex {MAIN}:7"),
+            format!("{MAIN}>b/lib/b.ex {MAIN}:9"),
+            format!("{MAIN}>b/lib/c.ex {MAIN}:3"),
+        ]
+    );
+}
