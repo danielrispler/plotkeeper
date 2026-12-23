@@ -3810,7 +3810,7 @@ impl OpenPrs {
         let [file, _] = crate::settings::paths().unwrap();
         std::fs::remove_file(&file).ok();
         if let Some(text) = text {
-            std::fs::write(&file, text.replace("PROJECT", &self.repo.path)).unwrap();
+            std::fs::write(&file, for_project(text, &self.repo.path)).unwrap();
         }
     }
 
@@ -4093,7 +4093,7 @@ fn without_an_on_a_pr_goes_to_the_writer_only_when_a_person_presses_for_it() {
         assert_eq!(prs.written(), [1], "{settings:?}: it is stored");
         assert_eq!(
             prs.settings_text(),
-            settings.map(|text| text.replace("PROJECT", &prs.repo.path))
+            settings.map(|text| for_project(text, &prs.repo.path))
         );
         // The next PR, and the next head of this one, seen twice: still nothing by itself, and the older story stays to be read.
         let calls = prs.calls();
@@ -4509,6 +4509,11 @@ fn a_press_at_a_head_with_nothing_to_explain_says_so_and_keeps_the_older_brief()
     }
 }
 
+/// `settings` with PROJECT as `path`, escaped as a JSON text: a Windows path has backslashes.
+fn for_project(settings: &str, path: &str) -> String {
+    settings.replace("PROJECT", &path.replace('\\', r"\\"))
+}
+
 const ON: &str = r#"{ "prBriefs": { "projects": { "PROJECT": true } } }"#;
 
 type First = Mutex<Option<Box<dyn FnOnce() + Send>>>;
@@ -4544,9 +4549,8 @@ fn an_answer_turned_off_during_a_since_story_stops_the_full_brief_an_open_would_
         prs.look();
         prs.read(1, &read);
         let [file, _] = crate::settings::paths().unwrap();
-        let answer = ON
-            .replace("PROJECT", &prs.repo.path)
-            .replace("true", if off { "false" } else { "true" });
+        let answer =
+            for_project(ON, &prs.repo.path).replace("true", if off { "false" } else { "true" });
         let mut app = story_app();
         app.briefs = PrBriefs::new(Some(std::sync::Arc::new(Meanwhile {
             writer: prs.writer.clone(),
