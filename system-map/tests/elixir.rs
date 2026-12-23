@@ -498,16 +498,19 @@ fn exs_files_test_folders_and_files_it_cannot_lex_are_skipped() {
             rows.push((nested(open, close, depth), read));
         }
     }
-    for (text, read) in rows {
-        let found = elixir_pairs(&[(MAIN, &format!("C\n{text}\n")), ("b/lib/c.ex", declares)]);
-        let start: String = text.chars().take(20).collect();
-        assert_eq!(
-            found.len(),
-            usize::from(read),
-            "{start:?}, {} bytes",
-            text.len()
-        );
-    }
+    let wrong: Vec<String> = rows
+        .iter()
+        .filter(|(text, read)| {
+            let main = format!("C\n{text}\n");
+            let found = elixir_pairs(&[(MAIN, &main), ("b/lib/c.ex", declares)]);
+            found.len() != usize::from(*read)
+        })
+        .map(|(text, read)| {
+            let start: String = text.chars().take(20).collect();
+            format!("{start:?}, {} bytes: want read {read}", text.len())
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     // A part whose only file cannot be lexed is not read, so its link is unproven, not dead.
     for text in ["\"never closed\n", &nested("fn -> ", "end ", 257)] {
         let (_dir, root) = repo(
