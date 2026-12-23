@@ -24,7 +24,7 @@ use studio_server::ratify::{Decided, Item, decide};
 use studio_server::runner::{
     Config, Harness, HarnessCommand, Plan, RunState, Runner, claude_command,
 };
-use studio_test_support::LauncherGuard;
+use studio_test_support::{LauncherGuard, git};
 
 const BASE: &str = r#"{"version":2,
   "parts":[
@@ -80,30 +80,6 @@ const PR_WORDS: [&str; 7] = [
     "polls core",
     "expire after",
 ];
-
-fn git(repo: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@example.com",
-            "-c",
-            "maintenance.auto=false",
-            "-c",
-            "gc.auto=0",
-        ])
-        .args(args)
-        .current_dir(repo)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
 
 fn write(repo: &Path, file: &str, text: &str) {
     let path = repo.join(file);
