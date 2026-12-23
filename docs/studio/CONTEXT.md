@@ -176,7 +176,7 @@ The **Planning view**'s main answer, "Send in Herdr", which types a **Round**'s 
 The **Turn card**'s box sends the same way (ticket #1069): Enter, or its "Send in Herdr", types the box's text with the generic `send` past the same guard, asked once per ended turn, after marking the session seen; no round is recorded. A sent prompt empties the box, and a failed one keeps it and says why. Where Send can't type, the box has Copy & Jump or Copy reply, copying its text, and Enter only says why, so it never copies or jumps on its own.
 
 **Wiring**:
-plotkeeper putting its hooks into an agent, such as Claude Code or Codex, only with the user's consent. Each agent found is wired, declined or not yet asked: a start in a terminal asks only about the agents not yet asked, a start with no terminal never asks or wires, `plotkeeper install` wires every agent found, and `plotkeeper uninstall` unwires them all and forgets the answers.
+plotkeeper putting its hooks into an agent, such as Claude Code or Codex, only with the user's consent. Each agent found is wired, declined or not yet asked: a start in a terminal asks only about the agents not yet asked, a start with no terminal never asks or wires, `plotkeeper install` in a terminal asks about every agent found, with no terminal or with `--yes` it wires each one found that is not declined, and with names it wires those alone. `plotkeeper uninstall` unwires them all and forgets the answers; with names it unwires those alone and declines them. The user reads "connect" and "disconnect" for it.
 _Avoid_: Setup, registering
 
 **Pane** (retired):

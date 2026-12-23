@@ -57,9 +57,10 @@
     },
     {
       "id": "install", "name": "Install", "caption": "Wires the agents to the hook",
-      "purpose": "`plotkeeper install` and `uninstall`: copies the hook into the data folder and wires supported agents to that copy, on native Windows too, through the agent's own command where it has one.",
+      "purpose": "`plotkeeper install` and `uninstall`, for every agent or those named: copies the hook into the data folder and wires the agents to that copy, on native Windows too, through the agent's own command where it has one.",
       "holds": [
         { "name": "Agent wiring", "text": "Renders each agent's hooks with the binary path, in the form its shell needs on Windows.", "paths": ["server/src/install.rs"] },
+        { "name": "Choice of agents", "text": "Asks which agents to connect, or takes their names, and keeps each answer, so a refusal stays until that agent is picked or named.", "paths": ["server/src/install.rs"] },
         { "name": "Hook copies", "text": "Agents run hooks from stable paths in `bin/`. On Windows, a running copy moves aside during an upgrade or uninstall.", "paths": ["server/src/hook_copies.rs"] },
         { "name": "Windows hook check", "text": "Install and startup check both installed copies. Install prints each result, a start only the problems; the page shows a refusal.", "paths": ["server/src/hook_check.rs"] }
       ],
