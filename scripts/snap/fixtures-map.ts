@@ -4739,7 +4739,8 @@ export const mapResizeBand = (touch = false): Fixture => {
       document.body.append(probe);
       const strong = getComputedStyle(probe).color, clear = "rgba(0, 0, 0, 0)";
       const sheet = () => document.querySelector("#map-sheet .sheet")?.dataset;
-      const closeSheet = async () => { await __snapKey("Escape"); await wait(80); if (sheet()) log("snap:fail Esc left the sheet open"); };
+      // On a slow run the band's hint has opened by now, and Esc closes an open hint first, alone.
+      const closeSheet = async () => { if (document.querySelector(".hint:popover-open")) await __snapKey("Escape"); await __snapKey("Escape"); await wait(80); if (sheet()) log("snap:fail Esc left the sheet open"); };
       const look = async () => {
         const say = (words) => log("snap:fail at " + scale() + ": " + words);
         await __snapMove(spot(...by("plugins", "south", 120)));
