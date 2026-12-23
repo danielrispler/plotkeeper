@@ -114,9 +114,9 @@ export function startWith(parts: readonly Part[], week: MapWeek["start"] | undef
   if (next && misted) return { part: misted, label: `Start with ${misted.name}: ${next.why}` };
   const part = week && drawn(week.part);
   if (!week || !part) return undefined;
-  const why = week.lines ? "most of this week's changes, and " : "";
-  const depends = counted(week.dependents, "part depends", "parts depend");
-  return { part, label: `Start with ${part.name}: ${why}${depends} on it` };
+  // The server offers no part with neither (`week.rs`), so a reason always remains.
+  const why = [week.lines ? "most of this week's changes" : "", week.dependents ? `${counted(week.dependents, "part depends", "parts depend")} on it` : ""];
+  return { part, label: `Start with ${part.name}: ${why.filter(Boolean).join(", and ")}` };
 }
 
 // The gap kept between top-level items (spec #834, "Geometry": 52 px, tuned on the prototype), and where the world starts placing.
@@ -367,17 +367,25 @@ export function unrecognisedLine(seen: MapScan["unrecognised"]): string | null {
   return `The scan found no code it recognises: ${listed(named)}`;
 }
 
-/** A cold build takes at least half a minute. */
-export const buildMs = (parts: number, msPerPart?: number | null) =>
-  msPerPart ? parts * msPerPart : Math.max(30000, parts * 5000);
+/**
+ * The shortest and longest a build of `parts` parts is said to take, in ms: its estimate over and times 1.5. The estimate is a pace times the
+ * parts and a start worth 2.5 more: this machine's pace (`ms_per_part`, for which `Costs::first_map` in `server/src/runner.rs` counts the start
+ * as 2.5 parts too), else 4 s, so 10 s and 4 s a part.
+ */
+export function buildRange(parts: number, msPerPart?: number | null): [number, number] {
+  const estimate = (parts + 2.5) * (msPerPart || 4000);
+  return [estimate / 1.5, estimate * 1.5];
+}
 
-/** Keep the seconds visible when a scan edit changes the estimate by one part. */
+/** A build's range in words: the upper end rounds up, since a build that runs late is worse than one that ends early. */
 export function buildTime(parts: number, msPerPart?: number | null): string {
-  const seconds = Math.max(1, Math.round(buildMs(parts, msPerPart) / 1000));
-  const minutes = Math.floor(seconds / 60);
-  const remainder = seconds % 60;
-  if (!minutes) return `about ${seconds} s`;
-  return `about ${minutes} min${remainder ? ` ${remainder} s` : ""}`;
+  const [least, most] = buildRange(parts, msPerPart).map((ms) => ms / 1000) as [number, number];
+  const upper = Math.ceil(most / 10) * 10;
+  const [high, highUnit] = upper < 60 ? [upper, "s"] : [Math.ceil(most / 60), "min"];
+  // From 45 s up the upper end is always in minutes, being 2.25 times this one.
+  const [low, lowUnit] = least < 45 ? [Math.max(10, Math.round(least / 10) * 10), "s"] : [Math.round(least / 60), "min"];
+  if (lowUnit !== highUnit) return `about ${low} ${lowUnit}–${high} ${highUnit}`;
+  return `about ${low === high ? low : `${low}–${high}`} ${highUnit}`;
 }
 
 /** Format a whole duration for past PR stories. */

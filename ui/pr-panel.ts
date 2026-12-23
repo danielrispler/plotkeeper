@@ -374,8 +374,8 @@ function askNodes(at: Shown, sections: PrPanelView): HTMLElement[] {
   auto.append("New PRs in ", project, ", whoever wrote them, and again after each push. Each explanation uses about the same. When your own PR changes the map's text, Claude Code also gets a read-only copy of the project's files to check it. Change this in Settings.");
   block.append(
     title, sent, explain, ...usage,
-    choice("Explain PRs automatically", "quiet pr-ask-auto", "Write this one now, and this project's new PRs from here on", auto.id, () => void answer(at, true)), auto,
-    choice("Not now", "quiet pr-ask-no", "Don't ask again in this project; you can still explain a PR", null, () => void answer(at, false)),
+    choice("Explain PRs automatically", "pr-ask-auto", "Write this one now, and this project's new PRs from here on", auto.id, () => void answer(at, true)), auto,
+    choice("Not now", "pr-ask-no", "Don't ask again in this project; you can still explain a PR", null, () => void answer(at, false)),
   );
   if (unsaved) block.append(keyed(statusLine("error", unsaved), "unsaved"));
   return [block];

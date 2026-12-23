@@ -877,6 +877,8 @@ test("the question says what a press sends, to whom and what it uses, and each b
   assert.deepEqual(described(nodes[6]), [hintOf(button(NOT_NOW))?.getAttribute("id")], "Not now has no line: its hint says what it does");
   assert.ok(nodes[3].id && nodes[1].id && nodes[5].id);
   assert.deepEqual(ask.querySelectorAll("button").map((each) => each.classList.contains("primary")), [true, false, false], "one primary button");
+  assert.equal(ask.querySelectorAll(".quiet").length, 0, "each choice looks like a button before it is pointed at");
+  assert.equal(new Set(ask.querySelectorAll("button").map((each) => each.dataset.key)).size, 3, "a key each, so a redraw keeps the focus");
   assert.equal(ask.getAttribute("role"), "group");
   assert.equal(ask.getAttribute("aria-labelledby"), nodes[0].id);
 });

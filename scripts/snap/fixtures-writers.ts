@@ -1,7 +1,8 @@
 // The writer's section of Settings: the writers found, their Test, and API keys.
 
 import type { Fixture } from "./base.ts";
-import { confirmFirst, list, mapState } from "./fixtures-shared.ts";
+import { draftOf, group } from "./fixtures-map.ts";
+import { busySessions, confirmFirst, list, mapScanOf, mapState } from "./fixtures-shared.ts";
 
 // The writer section (#363) in the Settings panel (#387), opened by the top bar's gear: Claude and agy, plus Cursor refused in `writersList`; `check` runs
 // after it has drawn, and a script that presses Test waits for its outcome. The four the ticket names run at 1000x800 too (`…Narrow`).
@@ -242,3 +243,70 @@ export const summariesOff = (): Fixture => ({
     log("summaries off ok");`,
   snapDone: "summaries off ok",
 });
+
+/**
+ * The page opens on a first map's scan with a session listed: the gate never opens over the scan bar, nor over a build's; it shows on a drawn
+ * map and with the first session, and once dismissed stays so through both screens. A writer's failure shows on the scan too.
+ */
+export const summariesOffScan = (): Fixture => {
+  const sessions = busySessions();
+  const none = (project: string) => mapState({ project, status: "none", source: null, from: null });
+  return {
+    ...summariesOff(),
+    sessions,
+    projects: ["/w/plotkeeper", "/w/falinks", "/w/timburr"].map((path) => ({ path, gone: false, temporary: false })),
+    storage: { project: "/w/falinks" },
+    map_state: { __by: "project", values: { "/w/plotkeeper": mapState(), "/w/falinks": none("/w/falinks"), "/w/timburr": none("/w/timburr") } },
+    map_scan: mapScanOf({ placements: [] }),
+    map_draft: { __by: "project", values: { "/w/timburr": draftOf(["app", "cli", "lib"], { groups: [group(["app", "cli", "lib"], "checking")] }) } },
+    snapSetup: `
+    window.opened = 0;
+    const open = HTMLElement.prototype.showPopover;
+    HTMLElement.prototype.showPopover = function (...given) {
+      if (this.id === "writer-toast") window.opened++;
+      return open.apply(this, given);
+    };`,
+    snapScript: `
+    const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+    await wait(500);
+    const toast = document.getElementById("writer-toast");
+    const says = () => (toast.matches(":popover-open") ? toast.querySelector("p").textContent : null);
+    const expect = (want, when) => {
+      if (want === null ? says() !== null : !says()?.startsWith(want)) log("snap:fail " + when + " the notice says " + says());
+    };
+    const { openMap } = await import("./map.js");
+    const go = async (project, screen) => {
+      openMap(project);
+      await wait(300);
+      if (!document.querySelector(screen)) log("snap:fail " + project + " shows no " + screen);
+    };
+    if (!document.querySelector("#map .map-scan-draft")) return log("snap:fail the page did not open on the scan");
+    if (window.opened) log("snap:fail the notice opened over the scan as the page loaded");
+    __snapEmit("writer-notice", "Summaries are off: claude did not start.");
+    expect("Summaries are off: claude", "after a writer's failure on the scan");
+    __snapEmit("writer-notice", null);
+    expect(null, "after the failure cleared on the scan");
+    await go("/w/plotkeeper", "#map .map-canvas .plate");
+    expect("Summaries are off: pick", "on a drawn map");
+    __snapEmit("sessions", []);
+    expect(null, "with no session listed");
+    __snapEmit("sessions", ${JSON.stringify(sessions.map((each) => ({ ...each, state: "ended" })))});
+    expect(null, "with every session in History");
+    __snapEmit("sessions", ${JSON.stringify(sessions)});
+    expect("Summaries are off: pick", "as a session arrives");
+    await go("/w/timburr", "#map .map-drafting");
+    expect(null, "on a build");
+    await go("/w/plotkeeper", "#map .map-canvas .plate");
+    expect("Summaries are off: pick", "back from the build");
+    await go("/w/falinks", "#map .map-scan-draft");
+    expect(null, "as the scan opens");
+    await go("/w/plotkeeper", "#map .map-canvas .plate");
+    toast.querySelector("button[aria-label=Dismiss]").click();
+    await go("/w/falinks", "#map .map-scan-draft");
+    await go("/w/plotkeeper", "#map .map-canvas .plate");
+    expect(null, "dismissed, after a scan opened and closed");
+    await go("/w/falinks", "#map .map-scan-draft");
+    log("summaries off ok");`,
+    budget: 9000,
+  };
+};

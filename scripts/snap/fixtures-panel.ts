@@ -115,8 +115,8 @@ const mapPanel = (check: string, extra: Fixture = {}): Fixture => {
 const manyPrs = (expanded: boolean): Fixture => mapPanel(`
       const tray = document.getElementById("map-tray");
       const toggle = () => tray.querySelector(".tray-toggle");
-      if (toggle()?.textContent !== "Show all (98)" || tray.querySelectorAll(".tray-row").length !== 3)
-        return log("snap:fail expected three rows and Show all (98)");
+      if (toggle()?.textContent !== "Show all (98)" || tray.querySelectorAll(".tray-row").length !== 2)
+        return log("snap:fail expected two rows and Show all (98)");
       if (${expanded}) {
         toggle().click();
         const list = tray.querySelector(".tray-list");
@@ -137,15 +137,20 @@ const manyPrs = (expanded: boolean): Fixture => mapPanel(`
     })) }),
   });
 
-/** The merged PR to try (#1489): under its own heading with no open PR, or as one cut line under three; both controls take the keyboard. */
-const mergedPr = (open: number, title: string, check: string): Fixture => ({
+// Three open PRs whose title and note are each longer than the tray, the note the longest it writes itself.
+const longPrs: ReadyPr[] = [400, 401, 402].map((number) => ({
+  number, title: "Keep the selected chapter in view while the map pans under an open panel", head: "b".repeat(40),
+  brief: { stale: false, writing: false, chapters: [], quiet: false, failed: true },
+}));
+/** The merged PR to try (#1489): under its own heading with no open PR, or as one cut line under the open ones; both controls take the keyboard. */
+const mergedPr = (ready: ReadyPr[], title: string, check: string): Fixture => ({
   ...mapOpened(`
       const calm = document.createElement("style");
       calm.textContent = "*, *::before, *::after { transition: none !important; }";
       document.head.append(calm);
       await wait(300);
       const tray = document.getElementById("map-tray");
-      const [offer, dismiss] = tray.querySelectorAll(".tray-offer button");
+      let [offer, dismiss] = tray.querySelectorAll(".tray-offer button");
       if (!offer || !dismiss) return log("snap:fail no merged PR is offered");
       const box = tray.getBoundingClientRect();
       if (tray.scrollWidth > tray.clientWidth || box.bottom > innerHeight || dismiss.getBoundingClientRect().right > box.right) log("snap:fail the offer does not fit the tray");
@@ -156,7 +161,7 @@ const mergedPr = (open: number, title: string, check: string): Fixture => ({
         if (node === offer) await __snapKey("Tab");
       }
       log("merged pr ok");`, {
-    map_state: mapState({ ready: Array.from({ length: open }, (_, i) => ({ number: 400 + i, title: ["Keep the selected chapter in view", "Show changes to the map", "Restore the last session"][i % 3] ?? "", head: "b".repeat(40), brief: null })) }),
+    map_state: mapState({ ready }),
     pr_to_try: { number: 412, title, landed: prHead, parts: 3 },
     snapDone: "merged pr ok",
   }),
@@ -165,10 +170,30 @@ const mergedPr = (open: number, title: string, check: string): Fixture => ({
 });
 
 export const trayFixtures = {
-  mapTrayMergedAlone: () => mergedPr(0, "Add team invites", `
+  mapTrayMergedAlone: () => mergedPr([], "Add team invites", `
       if (tray.innerText.replace(/\\s+/g, " ").toLowerCase() !== "try it on a pr you may know add team invites #412 · merged · changed 3 parts ×") log("snap:fail the tray reads " + tray.innerText);`),
-  mapTrayMergedUnder: () => mergedPr(3, "Invite a whole team at once from the members page, by address or by link", `
-      if (tray.querySelectorAll(".tray-list .tray-row").length !== 3 || tray.querySelectorAll("h3").length !== 1 || tray.querySelector(".tray-toggle")) log("snap:fail the open PRs changed");
+  // The closed tray at its tallest (#1501): at most 190 px, so it clears the parts of a map as it first opens.
+  mapTrayMergedUnder: () => mergedPr(longPrs, "Invite a whole team at once from the members page, by address or by link", `
+      const rows = [...tray.querySelectorAll(".tray-list .tray-row")];
+      const toggle = tray.querySelector(".tray-toggle");
+      if (rows.length !== 2 || tray.querySelectorAll("h3").length !== 1 || toggle?.textContent !== "Show all (3)") return log("snap:fail the open PRs changed");
+      log("tray height: " + box.height);
+      if (box.height > 190) log("snap:fail the closed tray is " + box.height + " px high, over 190");
+      const middle = (node) => { const at = node.getBoundingClientRect(); return (at.top + at.bottom) / 2; };
+      if (Math.abs(middle(toggle) - middle(tray.querySelector("h3"))) > 4) log("snap:fail Show all is not on the heading's line");
+      const oneLine = (row) => {
+        for (const part of row.querySelectorAll(".tray-title, .tray-note"))
+          if (part.scrollWidth <= part.clientWidth || part.offsetHeight > 24 || getComputedStyle(part).textOverflow !== "ellipsis") log("snap:fail not cut to one line: " + part.textContent);
+        const said = document.getElementById(row.getAttribute("interestfor"))?.textContent;
+        if (said !== "Open #" + row.dataset.pr + ": " + row.querySelector(".tray-title").textContent + "\\n" + row.querySelector(".tray-note").textContent) log("snap:fail the row's hint says " + said);
+      };
+      rows.forEach(oneLine);
+      toggle.click();
+      const all = [...tray.querySelectorAll(".tray-list .tray-row")];
+      if (all.length !== 3 || tray.scrollWidth > tray.clientWidth) log("snap:fail the open list does not fit: " + all.length);
+      all.forEach(oneLine);
+      tray.querySelector(".tray-toggle").click();
+      [offer, dismiss] = tray.querySelectorAll(".tray-offer button");
       const line = offer.querySelector(".cut");
       if (line.scrollWidth <= line.clientWidth || line.offsetHeight > 24) log("snap:fail the line is not cut to one: " + line.offsetHeight);
       const seen = document.createRange();
@@ -1562,6 +1587,8 @@ const prChapter = (title: string, parts: string[], kinds: string[]): BriefChapte
   behaviour: title, parts, title, flags: [],
   steps: kinds.map((kind, i) => step(kind, `${title}: ${kind.toLowerCase()}`, "The Shell works it out and the Window shows it, with a light along the link.", i === 0 ? [parts[0] ?? "shell"] : parts, i === 1 ? { hops: [["shell-window", false]] } : {})),
 });
+/** Longer than the panel, and with no space to break at (#1500). */
+const prLongPath = "docs/studio/research/windows/platform-neutral-pieces/2026-12/hook-reads-untracked-names-as-text-and-other-findings.md";
 const prHead = "c0ffee5".padEnd(40, "1");
 const prStored = (): BriefView => ({
   partial: false,
@@ -1570,7 +1597,7 @@ const prStored = (): BriefView => ({
     brief: {
       title: "Windows prep, platform-neutral pieces", overview: [],
       chapters: [prChapter("Hook reads untracked names as text", ["hook", "shell"], ["Where", "Now", "Could break"]), prChapter("Non-Mac code now marked Linux", ["daemon"], ["Before", "Must stay true"]), prChapter("API-key writer loses HTTPS on Windows", ["shell", "window", "writer"], ["Where", "Could break", "Your turn"])],
-      also: [], also_groups: [{ kind: "docs", files: [{ path: "docs/studio/research/windows.md", lines: 48 }], lines: 48 }, { kind: "config", files: [{ path: ".github/workflows/windows.yml", lines: 22 }], lines: 22 }],
+      also: [], also_groups: [{ kind: "docs", files: [{ path: prLongPath, lines: 48 }], lines: 48 }, { kind: "config", files: [{ path: ".github/workflows/windows.yml", lines: 22 }], lines: 22 }],
       unseen: [], flags: [],
       decisions: [{ id: "lossy-names", text: "Read untracked names lossily rather than reject them.", flags: [] }, { id: "rustls-everywhere", text: "Use rustls everywhere, not only on Windows.", flags: ["claim check: the diff switches the TLS backend only under cfg(windows)", "not confirmed from the facts"] }],
     },
@@ -1582,7 +1609,7 @@ const prAnswer = (): PrPanel => ({
   map_changes: "3 parts edited, 1 link added.",
   files: [
     { path: "hook/src/main.rs", added: 18, removed: 6 }, { path: "daemon/src/platform.rs", added: 44, removed: 30 }, { path: "writer/src/keys.rs", added: 12, removed: 4 },
-    { path: "shell/src/api.rs", added: 6, removed: 2 }, { path: ".github/workflows/windows.yml", added: 22, removed: 0 }, { path: "docs/studio/research/windows.md", added: 40, removed: 8 }, { path: "ui/icons/windows.png", added: null, removed: null },
+    { path: "shell/src/api.rs", added: 6, removed: 2 }, { path: ".github/workflows/windows.yml", added: 22, removed: 0 }, { path: prLongPath, added: 40, removed: 8 }, { path: "ui/icons/windows.png", added: null, removed: null },
   ],
 });
 const prRows = (): RatifyRow[] => [
@@ -1630,7 +1657,18 @@ const mapPrPanelOf = (check: string, budget?: number, extra: Fixture = {}): Fixt
 export const mapPrPanel = (): Fixture => mapPrPanelOf(`
       if (getComputedStyle(document.querySelector(".pr-section-title")).fontWeight !== "400") log("snap:fail the PR section title is not plain weight");
       const look = getComputedStyle(go);
-      if (look.backgroundColor === "rgba(0, 0, 0, 0)" || Number(look.fontWeight) < 600 || look.opacity !== "1") log("snap:fail Continue reading lost its primary emphasis");`, undefined, { contrast: true });
+      if (look.backgroundColor === "rgba(0, 0, 0, 0)" || Number(look.fontWeight) < 600 || look.opacity !== "1") log("snap:fail Continue reading lost its primary emphasis");
+      // A path longer than the panel wraps in both lists (#1500). An off-screen All files row has no width, so each is scrolled to first.
+      const body = document.getElementById("panel-body");
+      for (const list of [".pr-also", ".pr-files"]) {
+        const label = [...document.querySelectorAll(list + " .path-link code")].find((node) => node.textContent === ${JSON.stringify(prLongPath)});
+        if (!label) { log("snap:fail no long path in " + list); continue; }
+        label.scrollIntoView({ block: "center" });
+        await wait(100);
+        if (body.scrollWidth > body.clientWidth) log("snap:fail " + list + " scrolls the panel sideways: " + body.scrollWidth + " > " + body.clientWidth);
+        if (label.getClientRects().length < 2) log("snap:fail the long path in " + list + " is on one line");
+      }
+      body.scrollTop = 0;`, undefined, { contrast: true });
 /**
  * A chapter playing beside the PR panel: Continue reading plays the third chapter on the map, its step card centred in the band right of the
  * panel; the panel stays open, dimmed with the map, the chapter marked. Esc closes the brief and leaves the panel; the next Esc closes it.
@@ -1786,6 +1824,17 @@ const mapPrPanelAskOf = (stale: boolean, check: string): Fixture => ({
       if (document.querySelector(".pr-chapters .brief-writing")) log("snap:fail a brief is said to be written");
       if (press().map((each) => each.textContent).join("/") !== ${JSON.stringify(`${stale ? "Explain it again" : "Explain this PR"}/Explain PRs automatically/Not now`)}) log("snap:fail the choices: " + press().map((each) => each.textContent).join("/"));
       fits();
+      // The two other choices rest with the ordinary button's fill, taken from one outside the panel (#1501).
+      const probe = document.createElement("button");
+      probe.className = "btn";
+      document.body.append(probe);
+      const fill = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      for (const each of press().slice(1)) {
+        const look = getComputedStyle(each);
+        if (look.backgroundColor !== fill || look.color !== getComputedStyle(panel).color) log("snap:fail " + each.textContent + " rests as " + look.color + " on " + look.backgroundColor + ", not on " + fill);
+        if (Math.round(each.getBoundingClientRect().left) !== Math.round(press()[0].getBoundingClientRect().left)) log("snap:fail " + each.textContent + " is not in line with the first button");
+      }
       ${check}
       log("pr panel asks ok");`, {
     map_state: { ...writingState(stale ? { stale: true, writing: false, chapters: prStored().brief.brief.chapters.map((c) => c.title), chapters_read: [0], quiet: false } : null), pr_consent: "ask" },

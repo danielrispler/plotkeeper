@@ -810,7 +810,7 @@ export const mapBriefBar = (): Fixture =>
       if (bars.length) log("snap:fail the bar sent " + bars.join());
       bar().hidden = false;`, false, 100);
 // Explain-back (#397, restyled by #448): the same story, its chapter carrying a gist and lighting Core parts, ends with the one-line field
-// in the bar's first row: autocomplete off, a placeholder that shows an example and ends with "…". Before submit, an "s" and a "2" typed
+// in the bar's first row: autocomplete off, a placeholder with no example. Before submit, an "s" and a "2" typed
 // in the line do not skip, the gist is not shown yet, and an Enter while an input method is composing does not submit. After submit
 // (Enter), the line shows with the gist under it and the three marks as radios in a fieldset with a legend, each radio inside its label;
 // a click on Partly's label checks it. Each is sent to the shell; no number shows. With the picked mark focused, S skips the bar.
@@ -827,7 +827,7 @@ export const mapBriefExplainBack = (submit: boolean): Fixture =>
       if (bar().querySelector(".bar-rate, .bar-note, .bar-scale")) log("snap:fail the bar still has a rating or a note");
       if (bar().querySelector(".bar-skip")?.textContent !== "Skip") log("snap:fail no Skip on the bar");
       if (line.getAttribute("autocomplete") !== "off") log("snap:fail the line's autocomplete is not off");
-      if (!line.placeholder.endsWith("…") || !/e\\.g\\./.test(line.placeholder)) log("snap:fail the placeholder shows no example ending in …: " + line.placeholder);
+      if (line.placeholder !== "Say it back in one line…") log("snap:fail the placeholder: " + line.placeholder);
       if (bar().textContent.includes(${JSON.stringify(explainGist)})) log("snap:fail the gist shows before the line is given");
       const key = (target, k, init = {}) => target.dispatchEvent(new KeyboardEvent("keydown", { key: k, code: /^[0-9]$/.test(k) ? "Digit" + k : "Key" + k.toUpperCase(), bubbles: true, cancelable: true, ...init }));
       line.focus();

@@ -91,6 +91,6 @@ A store file that fails to parse at start (#912) is one of two kinds. One whose 
 
 The server's errors and failed page actions show in the [main-page toasts](plotkeeper.md#commands-and-events). The server diagnostic stays under **Details**; an action's failure keeps its own reason. Warnings go to stderr.
 
-An **error** is lost data or a failed action Daniel asked for: a card store, saved state or worktree roots that did not save, a name that did not save, a question that got no answer. A **warning** is the studio degraded but carrying on: a skipped prune, a missing `installed_plugins.json`, a presence file not written, a card or summary the writer did not give. Lines from the card writers' code are errors when they say a save failed and warnings otherwise.
+An **error** is lost data or a failed action Daniel asked for: a card store, saved state or worktree roots that did not save, a name that did not save. A **warning** is the studio degraded but carrying on: a skipped prune, a missing `installed_plugins.json`, a presence file not written, a card or summary the writer did not give, a question that got no answer (its Ask box shows why). Lines from the card writers' code are errors when they say a save failed and warnings otherwise.
 
 A line holds ids, paths, error messages, exit codes and counts. It never holds card text, prompts, transcripts, answer contents, file contents, anything read from `~/.claude*`, or a token. A line from the writers' code is cut at the first quoted text, so a reply's words never reach the file.

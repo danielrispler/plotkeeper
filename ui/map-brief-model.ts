@@ -2,6 +2,7 @@
 // prediction check, and the prompts its copy icons write. Split from `map-model.ts` by concern.
 
 import type { Drawer, Rect } from "./map-model.js";
+import { stopped } from "./ratify.js";
 import type { AlsoGroup, AlsoKind, BriefFigure, BriefStep, BriefView, Camera, MapState, PartialFacts, PrBrief, PrDiffArgs, ReadyPr } from "./types.js";
 
 // ---- The PR brief view (spec danielrispler/plotkeeper#334, ticket #339): what `map-brief.ts` draws, as pure logic.
@@ -392,6 +393,9 @@ export type AgentItem =
   // A Ratify row the Map text review flagged (#645): its kind and id in the map, and the review's reasons (`reviewFlags`).
   | { of: "map-text"; kind: string; id: string; flags: string[] };
 
+/** A risk in one line, the part said as `part`: the step on the map and the copied prompt both read it. */
+export const riskLine = (risk: BriefStep["risks"][number], part: string): string => [`${part}:`, stopped(risk.trigger), `To see it: ${risk.check}`].filter(Boolean).join(" ");
+
 /**
  * The prompt for `item` of PR `pr`, naming its branch while it is open: a line that says what to do, the item's words, its risks, why
  * it is not confirmed (the mark's own words left out), its citations as `from: "quote"`, and its files as paths. Citations carry no
@@ -408,7 +412,7 @@ export function agentPrompt(pr: number, branch: string | null, item: AgentItem):
     return [`${where}, the map text review flagged the ${item.kind} ${item.id}'s text in system-map.json as not confirmed by the code. Check it against the code, correct the map or say why it holds, and tell me what you changed.`, ...reasons(item.flags)].join("\n");
   }
   if (item.of === "decision") {
-    return [`${where}, you declared a decision the checks could not confirm from the facts. Check it against the code, correct it or say why it holds, and tell me what you changed.`, `Decided: ${item.text}`, ...reasons(item.flags)].join("\n");
+    return [`${where}, this PR declares a decision the checks could not confirm from the facts. Check it against the code, correct it or say why it holds, and tell me what you changed.`, `Decided: ${item.text}`, ...reasons(item.flags)].join("\n");
   }
   const { step } = item;
   const lead =
@@ -420,7 +424,7 @@ export function agentPrompt(pr: number, branch: string | null, item: AgentItem):
     lead,
     `${step.k}: ${step.h}`,
     ...(body ? [body] : []),
-    ...list(null, step.risks.map((risk) => `${risk.part}: ${risk.trigger} To see it: ${risk.check}`)),
+    ...list(null, step.risks.map((risk) => riskLine(risk, risk.part))),
     ...reasons(step.flags),
     ...list("It rests on:", step.cites.map((cite) => `${cite.from}: "${cite.quote}"`)),
     ...list("Changed files of the parts it lights:", item.files),
