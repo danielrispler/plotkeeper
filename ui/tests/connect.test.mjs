@@ -69,18 +69,24 @@ test("a row says its agent's step, with what only the page adds for Claude Code 
   ]);
 });
 
-test("the open line and the focus in it stay while sessions change, and the last row going moves the focus to the map", () => {
+// A page with the line in it, whose browser keeps what `storage` does.
+function page(storage) {
   tauri([]);
-  const store = new Map();
-  globalThis.localStorage = /** @type {any} */ ({ getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) });
+  globalThis.localStorage = /** @type {any} */ (storage);
   const at = Object.fromEntries(["map", "map-connect", "map-connect-line", "map-connect-rows", "map-connect-status", "hints"].map((id) => [id, new Live("div")]));
   at["map-connect"].append(at["map-connect-line"], at["map-connect-rows"]);
   at.map.append(at["map-connect"], at["map-connect-status"]);
   connect(at.map);
   globalThis.document = fakeDocument({ getElementById: (id) => at[id] ?? null }, Live);
-  const [line, status] = [at["map-connect"], at["map-connect-status"]];
+  const line = at["map-connect"];
   const dismissers = () => line.querySelectorAll("button");
   const names = () => dismissers().map((button) => button.getAttribute("aria-label"));
+  return { at, line, status: at["map-connect-status"], dismissers, names };
+}
+
+test("the open line and the focus in it stay while sessions change, and the last row going moves the focus to the map", () => {
+  const store = new Map();
+  const { at, line, status, dismissers, names } = page({ getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) });
 
   drawConnect({ agents: ["claude", "codex", "copilot"].map((id) => agent(id)) });
   assert.equal(status.textContent, "", "nothing is said before the sessions are read");
@@ -113,13 +119,14 @@ test("the open line and the focus in it stay while sessions change, and the last
   assert.equal(line.hidden, true);
   assert.equal(line.open, false, "the next agent's line starts closed");
   assert.deepEqual([...store], [["connect:claude@1000", "appeared"], ["connect:codex@1000", "dismissed"], ["connect:copilot@1000", "appeared"]]);
+});
 
-  // A browser that refuses storage: what is dismissed stays gone while the page is open.
+test("with storage refused, what is dismissed stays gone while the page is open", () => {
   const refuse = () => {
     throw new Error("refused");
   };
-  globalThis.localStorage = /** @type {any} */ ({ getItem: refuse, setItem: refuse });
-  drawConnect({ agents: [agent("codex", 5000)] });
+  const { line, dismissers, names } = page({ getItem: refuse, setItem: refuse });
+  drawConnect({ agents: [agent("codex", 5000)], sessions: [] });
   assert.deepEqual(names(), ["Dismiss Codex"]);
   dismissers()[0].click();
   drawConnect({ sessions: [session("claude", 2000)] });
