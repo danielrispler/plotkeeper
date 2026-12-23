@@ -859,6 +859,11 @@ fn wire(
                 }
             }
             Err(e) => {
+                // One that was connected may have lost its hooks, so the next start wires it again.
+                if let Some(record) = state.harnesses.get_mut(harness.id()) {
+                    record.fingerprint = None;
+                    save(home, &state)?;
+                }
                 say(out, format!("{}: failed: {e}", harness.label()));
                 failed.push((harness, e));
             }

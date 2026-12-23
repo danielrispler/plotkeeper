@@ -2146,9 +2146,12 @@ fn install_by_name_leaves_the_rest_of_the_record_as_it_was() {
     }
     assert_eq!(after, before);
 
-    // One that fails names the command that retries it, and touches no other answer.
+    // One that fails names the command that retries it, and touches no other answer. It was connected, so only its
+    // fingerprint goes, for the next start to renew it.
     failing_claude(&machine);
-    let before = record(&machine);
+    let mut before = record(&machine);
+    let claude = before["harnesses"]["claude"].as_object_mut().unwrap();
+    assert!(claude.remove("fingerprint").is_some());
     let out = machine.run_with(&["install", "claude"]);
     let text = said(&out);
     assert!(!out.status.success(), "{text}");
@@ -2910,6 +2913,32 @@ fn a_rewire_that_fails_for_one_harness_still_rewires_the_others_and_asks_about_n
     assert_eq!(codex_commands(&machine), codex_new);
     #[cfg(unix)]
     assert!(text.contains("Cursor not connected"), "{text}");
+}
+
+#[test]
+fn a_renewal_that_failed_in_install_is_said_and_tried_again_by_each_start_until_it_works() {
+    for (id, label) in [("claude", "Claude Code"), ("codex", "Codex")] {
+        let machine = Machine::new(true, false).with_codex();
+        machine.run("install");
+        let hooks = machine.home.join(".codex/hooks.json");
+        let ours = fs::read(&hooks).unwrap();
+        match id {
+            "claude" => failing_claude(&machine),
+            _ => fs::write(&hooks, "{").unwrap(),
+        }
+        assert!(!machine.run_any("install").status.success(), "{id}");
+
+        let text = machine.start_without_terminal();
+        let failed = format!("could not renew {label}: ");
+        assert!(text.contains(&failed), "{text}");
+
+        claude(&machine.tools, &recording(), &[]);
+        fs::write(&hooks, ours).unwrap();
+        let text = machine.start_without_terminal();
+        assert!(text.contains(&format!("renewed {label}, ")), "{text}");
+        let text = machine.start_without_terminal();
+        assert!(!text.contains("renew"), "{text}");
+    }
 }
 
 // Unix only: it redirects stdout within a real terminal using /bin/sh.
