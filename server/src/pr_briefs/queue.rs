@@ -1,6 +1,6 @@
 //! The briefs being written: the writer, the claims on each PR and the start's picks.
 
-use super::{BriefInfo, BriefView, Did, Seen, chapter_titles, store_of};
+use super::{BriefInfo, BriefView, Did, JudgedBy, Seen, chapter_titles, store_of};
 use crate::prs::Ready;
 use crate::settings::{PrConsent, pr_consent};
 use serde::Serialize;
@@ -227,13 +227,23 @@ impl PrBriefs {
             let seen = seen.lock().unwrap();
             (seen.quiet.clone(), seen.failed.clone())
         };
+        // Read once, and only when a PR was found quiet.
+        let judged_by = std::cell::OnceCell::new();
+        let judged_by = || {
+            judged_by.get_or_init(|| {
+                user.map(|user| JudgedBy::now(project, user))
+                    .unwrap_or_default()
+            })
+        };
         for pr in ready {
             let latest = store.latest(pr.number);
             let claim = busy.get(&key(pr.number)).cloned();
             let writing = claim.as_ref().is_some_and(|c| *c != Claim::Looking);
             let asked = matches!(claim, Some(Claim::Asked | Claim::Pressed));
             let failed = !writing && failed.get(&pr.number) == Some(&pr.head);
-            let quiet = !writing && !failed && quiet.contains(&(pr.number, pr.head.clone()));
+            let quiet = !writing
+                && !failed
+                && (quiet.get(&(pr.number, pr.head.clone()))).is_some_and(|by| by == judged_by());
             if latest.is_none() && !writing && !failed {
                 if quiet {
                     pr.brief = Some(BriefInfo {

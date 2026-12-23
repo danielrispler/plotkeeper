@@ -1,6 +1,6 @@
 //! Writing a brief: the full one, the "Since you read" story, and when each is written.
 
-use super::{Did, Push, Reading, Seen, carried, push_at};
+use super::{Did, JudgedBy, Push, Reading, Seen, carried, push_at};
 use std::sync::Mutex;
 use studio_understanding::pr_brief::{
     BriefStore, BriefWriter, PrSource, StoredBrief, build_facts, short_brief, write_pr_brief,
@@ -15,6 +15,13 @@ pub struct Writing<'a> {
     pub store: &'a BriefStore,
     /// What a new head does to Daniel's read, and carrying it over (spec #477, part B); `None` treats every new head as today.
     pub reading: Option<&'a dyn Reading>,
+}
+
+impl Writing<'_> {
+    /// What a PR is judged by now to fog nothing: read before its source, so a change made meanwhile has it judged again.
+    fn judged_by(&self) -> JudgedBy {
+        self.reading.map(Reading::judged_by).unwrap_or_default()
+    }
 }
 
 /// Writes the "Since you read" story of the push from `from` to `full`'s head (#497), stored apart (`BriefStore::since`); its
@@ -166,18 +173,20 @@ pub fn on_lookup(
     source: impl FnOnce() -> Result<PrSource, String>,
     log: impl FnMut(String),
 ) -> Did {
-    let (again, skip) = {
+    let (again, skip, quiet) = {
         let mut seen = seen.lock().unwrap();
         let before = seen.heads.insert(pr, head.to_string());
-        let skip = seen.is_quiet(pr, head)
-            || seen.has_failed(pr, head)
-            || seen.unwritten.contains(&(pr, head.to_string()));
+        let skip = seen.has_failed(pr, head) || seen.unwritten.contains(&(pr, head.to_string()));
+        let quiet = seen.quiet_by(pr, head);
         drop(seen);
-        (before.as_deref() == Some(head), skip)
+        (before.as_deref() == Some(head), skip, quiet)
     };
     let writes = with.writer.is_some();
     let stored = with.store.get(pr, head);
-    if skip || stored.is_some_and(|brief| is_story(&brief, writes)) {
+    if skip
+        || stored.is_some_and(|brief| is_story(&brief, writes))
+        || quiet.is_some_and(|by| by == with.judged_by())
+    {
         return Did::Kept;
     }
     let mut log = log;
@@ -201,6 +210,7 @@ pub fn on_lookup(
     }
     // The first brief of a ready PR is written at once; a stale one when the same head is seen twice. The write takes minutes and
     // holds no lock. In the since case the story is written first, since the tray opens it first (#497).
+    let by = with.judged_by();
     let built = source();
     // The since story needs the writer; without one only the brief's own write is tried, which a short brief needs none for.
     if let Ok(full) = &built
@@ -212,9 +222,12 @@ pub fn on_lookup(
         write_since(with, full, &from, &mut log).ok();
     }
     match write_now(with, move || built, log) {
-        Ok(Wrote::Brief(_)) => Did::Wrote,
+        Ok(Wrote::Brief(_)) => {
+            seen.lock().unwrap().quiet.remove(&(pr, head.to_string()));
+            Did::Wrote
+        }
         Ok(Wrote::Quiet) => {
-            seen.lock().unwrap().quiet.insert((pr, head.to_string()));
+            (seen.lock().unwrap().quiet).insert((pr, head.to_string()), by);
             Did::Quiet
         }
         Ok(Wrote::NeedsWriter) => {
@@ -251,14 +264,18 @@ pub fn on_open(
                 return Ok(copy);
             }
             seen.lock().unwrap().failed.remove(&pr);
+            let by = with.judged_by();
             let wrote = write_now(with, source, log).inspect_err(|_| {
                 seen.lock().unwrap().failed.insert(pr, head.to_string());
             })?;
             match wrote {
-                Wrote::Brief(brief) => Ok(*brief),
+                Wrote::Brief(brief) => {
+                    seen.lock().unwrap().quiet.remove(&(pr, head.to_string()));
+                    Ok(*brief)
+                }
                 Wrote::Quiet => {
                     // The tray row becomes the quiet one: gone, or that of an older brief.
-                    seen.lock().unwrap().quiet.insert((pr, head.to_string()));
+                    (seen.lock().unwrap().quiet).insert((pr, head.to_string()), by);
                     Err("Nothing you track changed in this PR, so it has no brief.".into())
                 }
                 Wrote::NeedsWriter => {

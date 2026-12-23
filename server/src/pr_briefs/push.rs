@@ -3,18 +3,36 @@
 use super::{Writing, fogs_nothing};
 use crate::ratify::HeadCheck;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::Path,
     sync::Mutex,
 };
 use studio_understanding::pr_brief::{MapCounts, PrSource, StoredBrief, gather, recount};
 
+/// What a PR was judged by to touch no part that would fog: Daniel's tiers, and the map of a repository that has not committed one. A
+/// committed map is the one at the PR's head, which never changes.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct JudgedBy {
+    tiers: BTreeMap<String, String>,
+    map: Option<String>,
+}
+
+impl JudgedBy {
+    pub(super) fn now(project: &str, user: &crate::map::UserState) -> Self {
+        Self {
+            tiers: user.tiers.clone(),
+            map: crate::map::uncommitted_map(Path::new(project)),
+        }
+    }
+}
+
 /// The heads the lookups saw last, per PR, for "the same head at two lookups in a row".
 #[derive(Default)]
 pub struct Seen {
     pub(super) heads: HashMap<u64, String>,
-    /// The PRs and heads found to touch no part that would fog at Daniel's tiers: they get no brief and are not gathered again.
-    pub(super) quiet: HashSet<(u64, String)>,
+    /// The PRs and heads found to touch no part that would fog at Daniel's tiers: they get no brief and are not gathered again
+    /// while what they were judged by stands. A brief stored at the head ends it.
+    pub(super) quiet: HashMap<(u64, String), JudgedBy>,
     /// The head whose write failed, per PR: it is not retried at every lookup, only when the head changes or Daniel opens the brief.
     pub(super) failed: HashMap<u64, String>,
     /// The PRs and heads whose brief needs the writer, which the lookup did not have (no `claude`, or a project that is not "on"), and
@@ -28,8 +46,9 @@ pub struct Seen {
 }
 
 impl Seen {
-    pub fn is_quiet(&self, pr: u64, head: &str) -> bool {
-        self.quiet.contains(&(pr, head.to_string()))
+    /// What PR `pr` was found quiet by at `head`; none when it was not, or a brief was stored since.
+    pub fn quiet_by(&self, pr: u64, head: &str) -> Option<JudgedBy> {
+        self.quiet.get(&(pr, head.to_string())).cloned()
     }
 
     pub(super) fn has_failed(&self, pr: u64, head: &str) -> bool {
@@ -93,6 +112,10 @@ pub trait Reading {
     /// What `head`'s Map diff marks, from its merge base with the default branch (`map_diff::counts`), for a short brief carried to
     /// it (#644); none when its map did not change.
     fn map_counts(&self, head: &str) -> Option<MapCounts>;
+    /// What a PR is judged by now to fog nothing.
+    fn judged_by(&self) -> JudgedBy {
+        JudgedBy::default()
+    }
 }
 
 /// The server's `Reading`: Daniel's state in `file`, `git` in `project`, its default branch `reference`, and the `gh` that says
@@ -126,6 +149,13 @@ impl Reading for GitReading {
 
     fn carry(&self, pr: u64, from: &str, to: &str) -> Result<(), String> {
         crate::fog::carry_read(&self.file, &self.project, pr, from, to)
+    }
+
+    fn judged_by(&self) -> JudgedBy {
+        JudgedBy::now(
+            &self.project,
+            &crate::map::read_user(&self.file, &self.project),
+        )
     }
 
     fn since_source(&self, full: &PrSource, from: &str) -> Result<PrSource, String> {
@@ -357,7 +387,10 @@ pub(super) fn carried(
             .put(&copy)
             .map_err(|e| format!("keep the brief of #{pr}: {e}"))
     }) {
-        Ok(()) => Some(copy),
+        Ok(()) => {
+            seen.lock().unwrap().quiet.remove(&(pr, head.to_string()));
+            Some(copy)
+        }
         Err(why) => {
             log(format!("carry the read over: {why}"));
             None

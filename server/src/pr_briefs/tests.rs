@@ -458,7 +458,7 @@ fn opening_a_pr_that_fogs_nothing_tells_the_tray_it_is_quiet() {
     );
     assert!(opened.is_err());
     assert!(
-        seen.lock().unwrap().is_quiet(7, "aaa"),
+        seen.lock().unwrap().quiet_by(7, "aaa").is_some(),
         "the row becomes the quiet one"
     );
 }
@@ -4621,6 +4621,54 @@ fn a_start_with_an_on_tells_the_newest_prs_whose_short_brief_stands_in() {
     };
     assert_eq!(short(&prs), [1, 2, 3, 4]);
     prs.settings(Some(ON));
+/// "Nothing to explain" holds at the tiers and the map it was judged by, and until a brief is stored.
+#[test]
+fn a_pr_with_nothing_to_explain_is_judged_again_when_the_tiers_or_the_map_change() {
+    type Put<'a> = &'a dyn Fn(&OpenPrs, &str);
+    // The tier of `alpha` as each case sets it.
+    let by_tier: Put = &|prs, tier| {
+        let file = crate::map::state_file().unwrap();
+        crate::map::update_user(&file, &prs.repo.path, |user| {
+            user.tiers.insert("alpha".into(), tier.into());
+        })
+        .unwrap();
+    };
+    let by_map: Put = &|prs, tier| {
+        let map = LAW_MAP.replace("core", tier);
+        put(prs.repo.dir.path(), "system-map.json", &map);
+    };
+    for (case, set) in [("tier", by_tier), ("uncommitted map", by_map)] {
+        for settings in [NOT_ON[0], NOT_ON[1], Some(ON)] {
+            let case = format!("{case}, {settings:?}");
+            let mut prs = OpenPrs::new(settings);
+            if case.starts_with("uncommitted") {
+                prs.repo.git(&["rm", "-q", "system-map.json"]);
+                prs.repo.git(&["commit", "-q", "-m", "no map"]);
+            }
+            let head = prs.push(1);
+            set(&prs, "black-box");
+            prs.list();
+            let quiet = || prs.tray(1).is_some_and(|info| info.quiet);
+            prs.open(1, Some(true));
+            assert!(quiet(), "{case}: {:?}", prs.tray(1));
+            prs.look();
+            assert!(quiet(), "{case}: the same tiers and map");
+            assert_eq!(prs.calls(), 0, "{case}");
+            set(&prs, "core");
+            assert_eq!(prs.tray(1), None, "{case}: it can be explained");
+            if settings == Some(ON) {
+                prs.look();
+            } else {
+                prs.open(1, Some(true));
+            }
+            assert!(prs.store().get(1, &head).is_some(), "{case}");
+            // The brief is there to read, whatever the tier is now.
+            set(&prs, "black-box");
+            assert!(!quiet(), "{case}: {:?}", prs.tray(1));
+        }
+    }
+}
+
     prs.restart();
     prs.look();
     assert_eq!(short(&prs), [1]);
