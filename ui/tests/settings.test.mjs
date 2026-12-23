@@ -328,8 +328,9 @@ test("the automatic-explanations switch names the project whose map shows, is on
 test("the switch's help says what automatic covers, the read-only copy of the files included, and links the policy", () => {
   const map = autoSwitch(shownAs("app", "ask"));
   const help = within(map.section, "p").find((n) => n.id === "pr-briefs-auto-help");
-  for (const covered of [/whoever wrote/, /after each push/, /linked issue/, /64 KB of its diff/, /your map/, /subscription/, /read-only copy of the project's files/])
+  for (const covered of [/whoever wrote/, /after each push/, /linked issue/, /64 KB of its diff/, /your map/, /It uses your Claude Code login: your plan's limits, or your API credit\. /, /read-only copy of the project's files/])
     assert.match(help.textContent, covered);
+  assert.doesNotMatch(help.textContent, /subscription/);
   assert.ok(descend(help).some((n) => n.href === "https://plotkeeper.dev/privacy.html"));
   assert.ok(map.box.getAttribute("aria-describedby").split(" ").includes(help.id));
 });
