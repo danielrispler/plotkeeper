@@ -73,23 +73,24 @@ test("a draft first seen part way, as after a reload, starts its bar from the wo
   }
 });
 
-test("a run whose steps are over is Ready and full only when nothing is left to retry: a failed First map group holds Ready", () => {
+test("a run whose steps are over is full only when nothing is left to retry: Update map is then Ready, and First map still has its map to save", () => {
   const group = (parts, state) => ({ parts, zones: [], state, redraft: false, undone: false });
-  // (the case, the groups at the end, whether a failed group has Retry, whether the bar is Ready and full, its phase)
+  // (the case, the groups at the end, whether a failed group has Retry, whether the bar is full, its phase)
   /** @type {[string, any[], boolean, boolean, string][]} */
   const cases = [
-    ["every group done", [group(["a"], "done"), group(["b"], "done")], true, true, "Ready"],
+    ["every group done", [group(["a"], "done"), group(["b"], "done")], true, true, "Saving your map"],
+    ["every group done, Update map", [group(["a"], "done"), group(["b"], "done")], false, true, "Ready"],
     ["a reviewer failed, with Retry", [group(["a"], "done"), group(["b"], "reviewer-failed")], true, false, "Double-checking"],
     ["a writer failed, with Retry", [group(["a"], "writer-failed"), group(["b"], "done")], true, false, "Double-checking"],
     ["a writer failed, no Retry", [group(["a"], "writer-failed"), group(["b"], "done")], false, true, "Ready"],
     ["a reviewer failed, no Retry", [group(["a"], "done"), group(["b"], "reviewer-failed")], false, true, "Ready"],
     ["a group still checking", [group(["a"], "done"), group(["b"], "checking")], false, false, "Checking"],
   ];
-  for (const [name, groups, retry, ready, phase] of cases) {
+  for (const [name, groups, retry, full, phase] of cases) {
     const bar = progressRun(retry);
     bar([group(["a"], "writing"), group(["b"], "writing")], {}, 0);
     const end = bar(groups, {}, 60_000);
-    assert.deepEqual([end.phase === "Ready", end.fill === 1, end.phase], [ready, ready, phase], name);
+    assert.deepEqual([end.fill === 1, end.phase], [full, phase], name);
   }
 });
 
@@ -109,7 +110,7 @@ test("First map advances on landed work and counts down from the expected build 
     [50, checked, "Double-checking", 50 / 70, "about 20 s left"],
     [60, rewriting, "Double-checking", 60 / 70, "about 10 s left"],
     [71, rewriting, "Double-checking", 60 / 70, "taking a little longer than usual"],
-    [75, [group("a", "done"), group("b", "done")], "Ready", 1, ""],
+    [75, [group("a", "done"), group("b", "done")], "Saving your map", 1, ""],
   ];
   for (const [seconds, groups, phase, fill, said] of rows) {
     const result = bar(groups, {}, seconds * 1000, 35000);
@@ -148,6 +149,7 @@ async function buildPage() {
   );
   const { drawDraft, startBuildStrip } = await import("../../dist/map-draft.js");
   const { resumeRuns } = await import("../../dist/map.js");
+  const { hintOf } = await import("../../dist/dom.js");
   startBuildStrip(resumeRuns);
   const part = (id) => ({ id, name: id, caption: "", purpose: "", holds: [], tier: "interface", paths: [`${id}/`] });
   const map = JSON.stringify({ version: 2, parts: [part("app"), part("cli")], actors: [], links: [], laws: [], zones: [] });
@@ -162,7 +164,58 @@ async function buildPage() {
   const files = { app: 12, cli: 3 };
   const fill = () => body.querySelector(".map-drafting-bar")?.getAttribute("value");
 
-  return { drawDraft, body, state, draft, acts, files, fill, ticks, byId, calls };
+  const phaseHint = () => hintOf(byId("build-bar"))?.textContent;
+
+  return { drawDraft, body, state, draft, acts, files, fill, phaseHint, ticks, byId, calls };
+}
+
+// The invitation is said once a build, while a step runs: what comes between two draws of the same progress does not bring it back.
+function checkInvitation({ drawDraft, body, state, draft, acts, files, byId }) {
+  const landed = (states, save) => {
+    const building = draft(states, false);
+    Object.assign(building.groups[1], { run: "mine" });
+    return { ...building, save, map: building.map.replaceAll('"purpose":""', '"purpose":"Does it."') };
+  };
+  const invitation = "You can explore the map while the rest is written and checked";
+  const paused = "Claude hit its usage or rate limit";
+  const held = { paused, queued: 1, runs: [{ id: "mine", state: "queued", held: true }] };
+  const running = landed(["checking", "writing"]);
+  const progress = "0 of 2 parts checked · 1 being checked · 1 being written";
+  const failed = landed(["done", "writer-failed"]);
+  const failedSays = "0 of 2 parts checked · 1 failed";
+  // (the case, each draw's project, draft and runs, and what the status says at it); each case's projects are its own.
+  /** @type {[string, [string, any, any, string][]][]} */
+  const cases = [
+    ["a redraw", [["a", running, undefined, invitation], ["a", running, undefined, invitation]]],
+    ["a pause", [["b", running, undefined, invitation], ["b", running, held, paused], ["b", running, undefined, progress]]],
+    ["a switch to another build", [["c", running, undefined, invitation], ["d", running, undefined, invitation], ["c", running, undefined, progress], ["d", running, undefined, progress]]],
+    ["a stall", [["e", running, undefined, invitation], ["e", failed, undefined, failedSays], ["e", running, undefined, progress]]],
+    ["a first draw with its groups failed, then Retry", [["f", failed, undefined, failedSays], ["f", running, undefined, invitation]]],
+    ["a first draw with its save failed", [["g", landed(["done", "done"], { state: "failed", why: "read-only" }), undefined, "0 of 2 parts checked"]]],
+  ];
+  for (const [name, draws] of cases) {
+    for (const [at, [project, building, runs, said]] of draws.entries()) {
+      drawDraft(body, { ...state, project: `/w/${project}`, runs }, building, acts, files);
+      assert.equal(byId("build-status").textContent, said, `${name}, draw ${at + 1}`);
+    }
+  }
+}
+
+// Every step done is not Ready: the map is saved first, and a save can fail.
+function checkSaving({ drawDraft, body, state, draft, acts, files, fill, phaseHint }) {
+  const failed = { state: "failed", why: "The checkout is read-only." };
+  const project = "/w/saving";
+  // (the save, a Retry of it on its way, the phase)
+  /** @type {[any, boolean, string][]} */
+  const rows = [[undefined, false, "Saving your map"], [{ state: "saving" }, false, "Saving your map"], [failed, false, "Not saved"], [failed, true, "Saving your map"]];
+  for (const [save, saving, phase] of rows) {
+    drawDraft(body, { ...state, project }, { ...draft(["done", "done"], true), save }, { ...acts, saving }, files);
+    const name = JSON.stringify([save, saving]);
+    assert.equal(body.querySelector(".map-drafting-time").textContent, phase, name);
+    assert.equal(phaseHint(), phase, name);
+    assert.doesNotMatch(body.textContent, /Ready/, name);
+    assert.equal(fill(), "100.0", name);
+  }
 }
 
 function checkPause({ drawDraft, body, state, draft, acts, files, ticks, byId, calls }) {
@@ -200,7 +253,12 @@ test("a draft redraw keeps one tick, shows Resume while its own run is held and 
     assert.ok(drawDraft(body, state, draft(states, false), acts, files));
     assert.equal(ticks().length, 1, `after a draw at ${states}`);
   }
+  // These parts have no links, so no row says what one talks to.
+  assert.doesNotMatch(body.textContent, /Talks to/);
   checkPause(page);
+  checkInvitation(page);
+  checkSaving(page);
+  drawDraft(body, state, draft(["done", "checking"], false), acts, files);
   const before = fill();
   ticks()[0].run();
   assert.equal(ticks().length, 1, "a tick while the draft runs keeps the tick");

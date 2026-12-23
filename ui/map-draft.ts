@@ -10,10 +10,10 @@
 // the fields not being typed in say the Map draft's text again. A skeleton with zones (spec #855) has a card a zone, before its parts' cards,
 // and its zones' frames on the canvas, each saying where the zone group stands; a frame is patched by its zone's id, as a plate is by its part's.
 
-import { paintScanWeek, readWeek, scanWeekLine, weekList } from "./map-week.js";
+import { drawWeekHead, paintScanWeek, readWeek, scanWeekLine, weekList } from "./map-week.js";
 import { availability, closeButton, confirmed, element, hint, isUnavailable, patch, pressable, text } from "./dom.js";
 import { type Bar, type Phase, progressRun, stepsRun } from "./map-progress.js";
-import { draftProgress, resumeWords, type DraftStage, type MapDoc, own, parseMap, partStage, type Tier, type Zone, zoneOf } from "./map-model.js";
+import { described, draftProgress, draftWords, resumeWords, stripWords, talksTo, type DraftStage, type DraftState, type MapDoc, own, parseMap, partStage, type Tier, type Zone, zoneOf } from "./map-model.js";
 import { plateCanvas, showWorld } from "./map-scan.js";
 import { costHover, estimateLine, spentLine } from "./run-cost.js";
 import type { MapDraft, MapState, MapWeek } from "./types.js";
@@ -47,6 +47,8 @@ export const openingWords = "Opening the draft PR…";
 const tiers: [Tier, string][] = [["core", "Core"], ["interface", "Interface"], ["black-box", "Black box"]];
 // A part being written: its fields wait for its text, as a zone's do while it waits for its parts.
 const writing = (stage: DraftStage) => stage === "waiting" || stage === "writing" || stage === "redrafting";
+// The states of a text no reviewer has settled: their words take the caption's size, so they show wherever a caption does.
+const unsettled: Said[0][] = ["checking", "redrafting", "rechecking", "unchecked"];
 // "a, b and c".
 const listed = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
 
@@ -60,42 +62,47 @@ function shownDraft(draft: MapDraft, { runs }: MapState): ShownDraft {
   return { ...draft, pause: runs.paused, held: new Set(held.flatMap(group => [...group.parts, ...group.zones])) };
 }
 
-function stageWords(stage: DraftStage, draft: ShownDraft, id: string): string {
-  if (draft.held?.has(id)) return "Paused";
-  const words: Record<DraftStage, string> = {
-    waiting: "Waits for its parts",
-    writing: "Being written…",
-    redrafting: "Being redrafted…",
-    checking: "Being checked",
-    checked: "Checked",
-    flagged: draft.settled.includes(id) ? "Reviewed by you" : `Flagged: ${own(draft.verdicts, id)?.verdict ?? "flagged"}`,
-    "writer-failed": "Writing failed",
-    "reviewer-failed": "Checking failed",
-  };
-  return words[stage];
+type Said = [DraftState | "paused", string];
+function stageWords(draft: ShownDraft, item: Texts): Said {
+  const said = draftWords(draft, item.id, described(item));
+  // The person's own words wait for no check, so a held one says nothing of the pause.
+  return draft.held?.has(item.id) && said[0] !== "reviewed" ? ["paused", "Paused"] : said;
+}
+
+// The stage a plate or a frame head is marked for. One its writer left out has no failed check of its own to mark.
+const lookOf = (draft: MapDraft, id: string, state: Said[0]) => (state === "undescribed" ? state : partStage(draft, id));
+
+// A plate's or a frame head's word. A checked one shows none: its state stays in the button's name and hint. A pause on a described one
+// hides an unchecked text's mark, so it takes that mark's size.
+function stateOf([state, words]: Said, item: Texts): HTMLElement {
+  const marks = unsettled.includes(state) || (state === "paused" && described(item));
+  return text("span", words, `plate-state${state === "checked" ? " visually-hidden" : marks ? " unsettled" : ""}`);
 }
 
 // The id of a part's or a zone's field, which its plate's or frame's press focuses.
 const fieldId = (id: string, field: DraftField) => `map-drafting-${id}-${field}`;
 
 // A part's plate: its name and caption once written (its folder before), and where it stands; its press goes to its card in the panel.
+// A described one takes the live map's look.
 function plateOf(part: Part, draft: MapDraft): HTMLElement {
-  const stage = partStage(draft, part.id);
-  const plate = text("div", "", `plate draft ${stage}`);
+  const said = stageWords(draft, part);
+  const stage = lookOf(draft, part.id, said[0]);
+  const landed = described(part);
+  const plate = text("div", "", `plate draft ${stage}${landed ? ` described tier-${part.tier}` : ""}`);
   plate.dataset.id = part.id;
   plate.dataset.key = `draft plate ${part.id}`;
   const open = pressable(text("button", "", "btn plate-open"), null, () => toCard(part.id));
   open.dataset.key = `draft plate open ${part.id}`;
   const caption = stage === "writing" ? (part.paths.join(", ") || part.caption) : part.caption;
-  const state = stageWords(stage, draft, part.id);
-  open.append(text("span", part.name, "plate-name"), text("span", caption, "plate-caption"), text("span", state, "plate-state"));
-  hint(open, `${part.name}: ${state}\nEdit it in the panel`);
+  open.append(text("span", part.name, "plate-name"), text("span", caption, "plate-caption"), stateOf(said, part));
+  hint(open, `${part.name}: ${said[1]}\nRead it in the panel`);
   plate.append(open);
   return plate;
 }
 
 // Opens the part or zone `id` in the panel, brings it into view and puts the focus on its header.
 function toCard(id: string) {
+  if (last) pressed(`draft ${last.state.project}`, id, true);
   showPanel(true);
   open(id, true);
   last?.acts.reveal(id);
@@ -106,13 +113,12 @@ function toCard(id: string) {
 
 // A zone's frame header on the draft's canvas (spec #855): its name and where it stands, as a plate says; its press goes to its card.
 function frameHead(zone: Zone, draft: MapDraft): HTMLElement {
-  const stage = partStage(draft, zone.id);
-  const head = text("div", "", `zone-head ${stage}`);
+  const said = stageWords(draft, zone);
+  const head = text("div", "", `zone-head ${lookOf(draft, zone.id, said[0])}`);
   const open = pressable(text("button", "", "btn plate-open"), null, () => toCard(zone.id));
   open.dataset.key = `draft frame open ${zone.id}`;
-  const state = stageWords(stage, draft, zone.id);
-  open.append(text("span", zone.name, "plate-name"), text("span", state, "plate-state"));
-  hint(open, `${zone.name}: ${state}\nEdit it in the panel`);
+  open.append(text("span", zone.name, "plate-name"), stateOf(said, zone));
+  hint(open, `${zone.name}: ${said[1]}\nRead it in the panel`);
   head.append(open);
   return head;
 }
@@ -120,6 +126,21 @@ function frameHead(zone: Zone, draft: MapDraft): HTMLElement {
 // The parts and zones open in the panel, by project; a press on a header opens it, a second closes it, and a plate's press opens it. The
 // part or zone whose fields are open to edit, by project. The projects whose first part needing review was opened already.
 const opened = new Map<string, Set<string>>();
+// Of those, the ones the person opened by a press and has not closed, the last pressed at the end: a row the page opened is not among them.
+const reading = new Map<string, Set<string>>();
+function pressed(key: string, id: string, on: boolean) {
+  const rows = reading.get(key) ?? new Set<string>();
+  reading.set(key, rows);
+  rows.delete(id);
+  if (on) rows.add(id);
+}
+// A build's rows end with it: the next one starts with every row closed, none open to edit, and the first to review not opened yet.
+function forgetRows(key: string) {
+  opened.delete(key);
+  reading.delete(key);
+  editing.delete(key);
+  firstOpened.delete(key);
+}
 // The id under which `opened` remembers that what the writers left out is open; no part or zone has it, since ids have no spaces.
 const leftOut = "left out";
 const editing = new Map<string, string>();
@@ -147,6 +168,8 @@ const bars = new Map<string, ReturnType<typeof progressRun>>();
 export function startBuildBar(project: string, now: number) {
   started.set(project, now);
   problems.delete(project);
+  invited.delete(project);
+  forgetRows(`draft ${project}`);
   bars.set(`draft ${project}`, progressRun(true, now));
 }
 export function barOf(key: string, retry = true) {
@@ -254,7 +277,7 @@ function fieldOf(part: Texts, field: Exclude<DraftField, "tier">, words: string,
 const needsReview = (draft: MapDraft, id: string) => partStage(draft, id) === "flagged" && !draft.settled.includes(id);
 
 // A box in an open part: what the person may do about its purpose.
-function boxOf(kind: "review" | "rewritten", label: string, why: string, clamp: boolean, ...rest: Node[]): HTMLElement {
+function boxOf(kind: "review" | "rewritten" | "correcting", label: string, why: string, clamp: boolean, ...rest: Node[]): HTMLElement {
   const box = text("div", "", `map-drafting-box ${kind}`);
   box.setAttribute("role", "group");
   box.setAttribute("aria-label", label);
@@ -277,7 +300,7 @@ function rewrittenOf(part: Texts, rewritten: MapDraft["rewritten"][string], acts
 
 // What an open part or zone holds: its purpose, with Edit, or its fields while they are open to edit; for a part, its tier; and the box
 // for a flag that needs review (Edit and Keep this text, saying when the flagged text is a rewrite) or a redraft its reviewer supported (the text before, and Undo).
-function bodyOf(part: Texts & { tier?: Tier }, stage: DraftStage, draft: MapDraft, acts: DraftActs, key: string, zone: boolean): HTMLElement {
+function bodyOf(part: Texts & { tier?: Tier }, stage: DraftStage, draft: ShownDraft, doc: Doc, acts: DraftActs, key: string, zone: boolean): HTMLElement {
   const body = text("div", "", "map-drafting-body");
   const wait = writing(stage);
   const review = needsReview(draft, part.id);
@@ -297,7 +320,7 @@ function bodyOf(part: Texts & { tier?: Tier }, stage: DraftStage, draft: MapDraf
     body.append(fieldOf(part, "name", "Name", wait, acts), fieldOf(part, "caption", "Caption", wait, acts), fieldOf(part, "purpose", "Purpose", wait, acts), done);
   } else {
     const purpose = text("p", "", "map-drafting-purpose");
-    purpose.append(text("span", part.purpose));
+    purpose.append(text("span", !zone && !described(part) && wait && !draft.held?.has(part.id) ? "Description being written…" : part.purpose));
     if (!review && !wait) {
       const open = pressable(text("button", "Edit", "link map-drafting-edit"), null, edit(true));
       open.dataset.key = `draft edit ${part.id}`;
@@ -323,10 +346,34 @@ function bodyOf(part: Texts & { tier?: Tier }, stage: DraftStage, draft: MapDraf
     const again = rewrite ? [text("p", "This is the rewritten text: the reviewer flagged the first one, then this.", "map-drafting-again")] : [];
     body.append(boxOf("review", `${part.name} needs review`, item.summary ?? item.why, !item.summary, ...again, row));
   }
+  if (correcting(draft, part.id) && item?.flagged) body.append(boxOf("correcting", `Why ${part.name} is being corrected`, item.summary ?? item.why, !item.summary));
   const rewritten = own(draft.rewritten, part.id);
   if (rewritten && editing.get(key) !== part.id) body.append(rewrittenOf(part, rewritten, acts));
-  if (!zone) body.append(tiersOf(part, acts));
+  if (!zone) body.append(tiersOf(part, acts), ...talksOf(part.id, doc));
   return body;
+}
+
+// Whether a redraft of `id` is being written or checked, and the person has not settled its text since.
+const correcting = (draft: MapDraft, id: string) => ["redrafting", "rechecking"].includes(partStage(draft, id)) && !draft.settled.includes(id);
+
+// "Talks to" in a part's open row (spec #1471): the live sheet's rows, from the draft's links, which have no reason and nothing to ratify.
+function talksOf(id: string, doc: Doc): HTMLElement[] {
+  const talks = talksTo(id, doc.links, (other) => [...doc.parts, ...doc.actors].find((each) => each.id === other)?.name ?? other);
+  if (!talks.length) return [];
+  const list = text("ul", "", "pr-list map-drafting-talks");
+  list.append(...talks.map((talk) => {
+    const row = text("li", "", "sheet-link");
+    const line = text("div", "", "sheet-link-line");
+    const arrow = text("span", talk.out ? "→" : "←", "sheet-link-dir");
+    arrow.setAttribute("role", "img");
+    arrow.setAttribute("aria-label", talk.out ? "to" : "from");
+    line.append(arrow, text("span", talk.other, "sheet-link-text"));
+    // The kind is a code token: never machine-translated.
+    if (talk.kind) line.append(Object.assign(text("span", talk.kind, "sheet-link-kind"), { translate: false }));
+    row.append(line);
+    return row;
+  }));
+  return [text("h4", "Talks to", "sheet-fold-title"), list];
 }
 
 // A part's tier picker: Core, Interface or Black box.
@@ -395,13 +442,13 @@ export function headOf(draft: ShownDraft, doc: Doc, key: string, now: number, fi
   title.setAttribute("translate", "no");
   head.append(text("p", "Map draft", "pr-eyebrow"), title, status);
   // A ready draft's bar starts afresh, as a new draft after it would.
-  if (bar.phase === "Ready") bars.delete(key);
+  if (draft.ready) bars.delete(key);
   return draft.pause ? [head] : [head, meterOf(bar, true)];
 }
 
 // A part's or a zone's header: its name, or its folder while it is written, with "● Needs review" or "Rewritten after check"; then its caption,
-// or where it stands while it is written, checked or failed.
-function headerOf(part: Texts, caption: string, where: string | null, stage: DraftStage, draft: MapDraft): HTMLElement {
+// or in its place the word its plate says (`draftWords`, or "Paused").
+function headerOf(part: Texts, caption: string, where: string | null, draft: ShownDraft): HTMLElement {
   const head = text("summary", "", "map-drafting-head");
   const line = text("span", "", "map-drafting-line");
   const title = where ? text("code", where, "map-drafting-name") : text("span", part.name, "map-drafting-name");
@@ -412,22 +459,22 @@ function headerOf(part: Texts, caption: string, where: string | null, stage: Dra
     dot.append(text("span", "●", "map-drafting-dot-mark"), text("span", "Needs review", "map-drafting-dot-words"));
     line.append(dot);
   } else if (own(draft.rewritten, part.id)) line.append(text("span", "Rewritten after check", "map-drafting-tag"));
-  const working = writing(stage) || stage === "checking" || stage === "writer-failed" || stage === "reviewer-failed";
-  const words = stageWords(stage, draft, part.id);
-  head.append(line, text("span", working ? words : caption, "map-drafting-caption"), text("span", words, "visually-hidden map-drafting-state"));
+  const [state, words] = stageWords(draft, part);
+  // The row says the word in its caption's place; a checked part shows none, and a flag shows its dot.
+  const inPlace = state !== "checked" && state !== "flagged";
+  head.append(line, text("span", inPlace ? words : caption, "map-drafting-caption"), text("span", words, "visually-hidden map-drafting-state"));
   // A flag's why is cut to a line when the reviewer gave no summary: the hint holds it whole.
   const item = own(draft.verdicts, part.id);
   const rewritten = own(draft.rewritten, part.id);
-  const cut = needsReview(draft, part.id) && item && !item.summary ? item.why : rewritten && !rewritten.summary ? rewritten.why : null;
+  const cut = (needsReview(draft, part.id) || correcting(draft, part.id)) && item?.flagged && !item.summary ? item.why : rewritten && !rewritten.summary ? rewritten.why : null;
   const why = cut ? `\n${cut}` : "";
   hint(head, `${part.name}: ${words}${why}\nOpen or close its purpose`);
   return head;
 }
 
 // The Parts list: each zone comes in its first part's place, its parts after it, as the canvas puts a frame before its plates. Each opens and
-// closes from its header: its name and its caption, or its folder and where it stands while it is written, checked or failed; a dot and
-// "Needs review" when its flag stands, or "Rewritten after check". The first part needing review opens by itself, once.
-function partsOf(draft: MapDraft, doc: Doc, acts: DraftActs, key: string): HTMLElement {
+// closes from its header (`headerOf`). The first part needing review opens by itself, once a build.
+function partsOf(draft: ShownDraft, doc: Doc, acts: DraftActs, key: string): HTMLElement {
   const of = zoneOf(doc);
   const shown = new Set<string>();
   const at = opened.get(key) ?? new Set<string>();
@@ -438,14 +485,13 @@ function partsOf(draft: MapDraft, doc: Doc, acts: DraftActs, key: string): HTMLE
     at.add(first.id);
   }
   const item = (part: Texts & { tier?: Tier }, caption: string, where: string | null, zone: boolean) => {
-    const stage = partStage(draft, part.id);
     const each = text("li", "", `map-drafting-part${zone ? " map-drafting-zone" : ""}`);
     each.dataset.id = part.id;
     each.dataset.key = `draft ${zone ? "zone" : "part"} ${part.id}`;
     const details = text("details", "", "map-drafting-item");
     details.dataset.key = `draft item ${part.id}`;
     details.open = at.has(part.id);
-    const body = bodyOf(part, stage, draft, acts, key, zone);
+    const body = bodyOf(part, partStage(draft, part.id), draft, doc, acts, key, zone);
     const fill = (target: HTMLElement) => {
       if (zone || !last || target.querySelector(".week-list")) return;
       const commits = own(last.week?.parts, part.id)?.commits;
@@ -458,7 +504,10 @@ function partsOf(draft: MapDraft, doc: Doc, acts: DraftActs, key: string): HTMLE
         fill(body);
       } else at.delete(part.id);
     });
-    details.append(headerOf(part, caption, where, stage, draft), body);
+    const head = headerOf(part, caption, where, draft);
+    // A press on the header comes before the row turns; `toggle` runs for the page's own opening too.
+    head.addEventListener("click", () => pressed(key, part.id, !details.open));
+    details.append(head, body);
     each.append(details);
     return each;
   };
@@ -505,16 +554,25 @@ export function startBuildStrip(resumeRuns: () => void) {
 }
 
 const started = new Map<string, number>();
+// By project, the progress at which the status said the map can be explored; null once that is spent.
+const invited = new Map<string, string | null>();
+const spendInvitation = (project: string) => {
+  if (invited.has(project)) invited.set(project, null);
+};
 
 // Only a build that reached the live map gets a receipt. A draft already
 // running on page load has no measured start, and some runs report no cost.
-export function finishBuild(project: string, saved: MapDraft | null) {
+// Returns the part or zone being read as it ends: the one the person opened last in the open panel and left open.
+export function finishBuild(project: string, saved: MapDraft | null): string | null {
   stopBar();
+  const read = document.getElementById("map-drafting-panel")?.hidden === false ? [...(reading.get(`draft ${project}`) ?? [])].at(-1) : undefined;
+  forgetRows(`draft ${project}`);
   forgetBar(`draft ${project}`);
   problems.delete(project);
+  invited.delete(project);
   const start = started.get(project);
   started.delete(project);
-  if (saved?.save?.state === "appeared") return;
+  if (saved?.save?.state === "appeared") return null;
   const ready = element("map-ready");
   const seconds = start === undefined ? null : Math.max(1, Math.round((performance.now() - start) / 1000));
   const duration = seconds === null ? "" : seconds < 60 ? ` · took ${seconds} s` : ` · took ${Math.round(seconds / 60)} min`;
@@ -530,6 +588,7 @@ export function finishBuild(project: string, saved: MapDraft | null) {
   dismiss.setAttribute("aria-label", "Dismiss map ready");
   ready.replaceChildren(line, hint(dismiss, "Dismiss the build summary"));
   ready.hidden = false;
+  return read ?? null;
 }
 
 // Leave the field in its original DOM subtree through Ready and subsequent
@@ -574,20 +633,34 @@ function paintStrip(bar: Bar) {
   if (time.textContent !== bar.said) time.textContent = bar.said;
 }
 
+// What the strip's polite status says: the progress, and once a build, at the first text a step still runs after, that the map can be
+// explored; a redraw of the same progress keeps the sentence, and a pause, a stall or another screen between (`drawDraft`) spends it.
+function statusWords(project: string, draft: ShownDraft, doc: Doc): string {
+  const progress = draft.pause ?? draftProgress(draft, doc.parts.map(part => part.id));
+  if (draft.pause || !stepsRun(draft.groups)) {
+    spendInvitation(project);
+    return progress;
+  }
+  if (!doc.parts.some(described)) return progress;
+  const at = invited.get(project);
+  // Once the progress has moved on, a retry that brings the same words back does not say it again.
+  invited.set(project, at === undefined || at === progress ? progress : null);
+  return invited.get(project) === null ? progress : "You can explore the map while the rest is written and checked";
+}
+
 function drawStrip({ project, runs }: MapState, draft: ShownDraft, doc: Doc, acts: DraftActs, bar: Bar) {
   const strip = element("map-build");
   strip.hidden = false;
-  const ids = doc.parts.map(part => part.id);
-  const done = ids.filter(id => ["checked", "flagged"].includes(partStage(draft, id))).length;
-  const progress = draft.pause ?? draftProgress(draft, ids);
+  const [full, short] = stripWords(draft, doc.parts);
+  const progress = statusWords(project, draft, doc);
   const resume = element("build-resume");
   resume.hidden = !draft.pause;
   if (draft.pause) resume.textContent = resumeWords(runs);
   const status = element("build-status");
   status.classList.toggle("visually-hidden", !draft.pause);
   if (status.textContent !== progress) status.textContent = progress;
-  element("build-count").textContent = `${done} of ${ids.length} checked`;
-  element("build-short").textContent = `${done}/${ids.length}`;
+  element("build-count").textContent = full;
+  element("build-short").textContent = short;
   paintStrip(bar);
   const failed = draft.groups.flatMap((g, i) => !g.undone && (g.state === "writer-failed" || g.state === "reviewer-failed") ? [i] : []);
   const save = draft.save?.state === "failed";
@@ -747,6 +820,7 @@ export function drawDraft(body: HTMLElement, state: MapState, source: MapDraft, 
   last = { body, state, draft: source, acts, files, week };
   const now = performance.now();
   const bar = barOf(key)(draft.groups, files, now, draft.ms_per_part);
+  if (draft.save?.state === "failed" && !acts.saving) bar.phase = "Not saved";
   const panel = panelOf(draft, doc, acts, state.project, now, files, bar);
   if (drawn instanceof HTMLElement && drawn.classList.contains("map-drafting") && drawn.dataset.key === key && body.childElementCount === 1) {
     const [world, next] = [kept?.querySelector(".map-world"), canvas.querySelector(".map-world")];
@@ -756,6 +830,7 @@ export function drawDraft(body: HTMLElement, state: MapState, source: MapDraft, 
     const side = drawn.querySelector(".map-drafting-panel");
     if (side) patch(side, [...panel.childNodes]);
   } else {
+    spendInvitation(state.project);
     const screen = text("div", "", "map-scan map-drafting");
     screen.dataset.key = key;
     if (kept) showWorld(kept, canvas);
@@ -764,6 +839,7 @@ export function drawDraft(body: HTMLElement, state: MapState, source: MapDraft, 
     body.replaceChildren(screen);
   }
   drawStrip(state, draft, doc, acts, bar);
+  drawWeekHead(doc.parts, week, state.next, () => "Read it in the panel", (part) => toCard(part.id));
   if (week) paintScanWeek(body, week);
   sayDraft(body);
   // The bar moves between draws while a step runs; a redraw never starts a second tick.

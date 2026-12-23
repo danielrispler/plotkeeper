@@ -636,6 +636,31 @@ async function reloadAndStop(waiting) {
 
 }
 
+const row = '.map-drafting-part[data-id="amber"] details[open]';
+
+// #1471: the suggested part is pressed before its text lands, and its row already says where it is and what it talks to.
+async function exploreBeforeText() {
+  await visibleText("#map-week button", "Start with Amber: ");
+  await click("#map-week button");
+  await visibleText(`${row} .map-drafting-purpose`, "Description being written…");
+  await visibleText(row, "amber/");
+  await visibleText(row, "Update the fixture, day 7");
+  await visibleText(`${row} .map-drafting-talks`, "import");
+  assert(await page((selector) => !document.querySelector(selector).classList.contains("described"), plate("amber")),
+    "Amber's plate looked described before its text");
+  await shot("10-start-with");
+}
+
+// The row stays open as the text lands: it is read, marked, while its check still runs.
+async function readWhileChecked() {
+  step = "10-reading-unchecked";
+  await visibleText("#map-build", "Explore now · checking in the background");
+  await visibleText(`${row} .map-drafting-purpose`, purpose("amber"));
+  await visibleText(`${row} .map-drafting-caption`, "Being checked");
+  await visibleText(`${plate("amber")} .plate-state`, "Being checked");
+  await shot("10-reading-unchecked");
+}
+
 async function readyBuild() {
   step = "08-start-over";
   await startOver();
@@ -657,8 +682,11 @@ async function readyBuild() {
   checkVisual(() => assert(motion.reduced && !motion.animates, "The panel or progress bar animated with reduced motion"));
   await shot("09-reduced-motion");
 
+  step = "10-start-with";
+  await exploreBeforeText();
+  const firstDraw = await finishBuild(second, true, false, readWhileChecked);
   step = "10-ready-personal";
-  const firstDraw = await finishBuild(second, true);
+  await visibleText('#map-sheet .sheet[data-part="amber"]', purpose("amber"));
   const saved = await personal();
   await visibleText("#map-week", "1 by commits your agents co-wrote");
   await visibleText("#map-ready", "Map ready · took ");

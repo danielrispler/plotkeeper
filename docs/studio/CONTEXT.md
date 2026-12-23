@@ -209,8 +209,12 @@ _Avoid_: Auto-layout, force layout
 The **Organic layout**'s fallback for a map with no zones whose link-aware layout would draw writing captions below 12 px: standard plates in staggered rows in the map's order, actors and widened plates then placed beside their links (#1364).
 
 **Build strip**:
-The one line in the map head while First map builds: "3 of 6 checked", a thin progress bar, the time left, **Details** and **Stop** (#1366).
+The one line in the map head while First map builds: "Reading your code", then "Explore now · 6 of 16 described", then "Explore now · checking in the background", with a thin progress bar, the time left, **Details** and **Stop** (#1366, #1471).
 _Avoid_: Progress bar (one piece of it)
+
+**Described**:
+A part of a Map draft whose own purpose has landed in place of the skeleton's "Not yet described.", whatever its check says. The **Build strip** counts these parts, and their plates take the live map's look (#1471). A part its writer left out, or whose writer failed, is not described.
+_Avoid_: Written (its group's writer has answered, perhaps without this part), checked, ready
 
 **Floating panel**:
 The glass panel **Details** opens on the right of the map during a build, over the canvas, with the groups, their failures and Retry, and the parts' fields (#1366). Opening or closing it leaves the canvas where it is.
@@ -232,7 +236,7 @@ First map saves a `system-map.json` in the main checkout and keeps it out of Git
 _Avoid_: Local map, private map, uncommitted map (a map Git sees but no commit holds)
 
 **Not verified**:
-The quiet mark on a live part whose text the build left in doubt: a reviewer flag still open when it was saved, or a purpose shortened to fit. **Keep this text** or an edit of the purpose clears it, and Update map rewrites it. Not the same as a **Drifted part**, whose code moved since its text was written.
+The quiet mark on a live part whose text the build left in doubt: a reviewer flag still open when it was saved, a check that did not finish before Stop saved it, or a purpose shortened to fit. **Keep this text** or an edit of the purpose clears it, and Update map rewrites it. Not the same as a **Drifted part**, whose code moved since its text was written.
 _Avoid_: Unverified part, flagged part
 
 **Law draft**:

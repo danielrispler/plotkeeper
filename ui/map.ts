@@ -100,6 +100,10 @@ export const onMapLanded = (hook: (project: string) => void) => void landedHooks
 const weekHooks: ((view: MapView) => void)[] = [];
 export const onWeek = (hook: (view: MapView) => void) => void weekHooks.push(hook);
 export const onDraw = (hook: (view: MapView) => void) => void drawHooks.push(hook);
+// Runs once when a build goes live while the person reads part or zone `id` in its panel: the live sheet takes the panel's place, and the
+// focus when the panel had it (`take`). The camera stays.
+const readHooks: ((view: MapView, id: string, take: boolean) => void)[] = [];
+export const onBuildRead = (hook: (view: MapView, id: string, take: boolean) => void) => void readHooks.push(hook);
 const linkHooks: ((layer: Element, view: MapView) => void)[] = [];
 export const onLinks = (hook: (layer: Element, view: MapView) => void) => void linkHooks.push(hook);
 // Runs when a draw has no map to show (none yet, or a past commit's cannot be read), with the banner and the scrub still set.
@@ -1759,6 +1763,7 @@ function startCamera(canvas: HTMLElement, partsChanged = false) {
 
 // Draws the parts as plates, the actors as labels and the links between them, placing what has no saved position once.
 function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub | null, shown: MapDiff | null, built: HTMLElement | null) {
+  const reading = built && finishBuild(state.project, scanned?.draft && scanned.draft !== "asking" ? scanned.draft : null);
   const of = zoneOf(doc);
   // A brief or a past commit opens the zones it needs for this draw only.
   const opening = past ? { parts: past.parts, links: [], marks: [] } : lit;
@@ -1781,9 +1786,11 @@ function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub
   world.append(...orderedNodes(current, nodes));
   const active = document.activeElement;
   const editing = keepDraftEditor(body);
+  const read = editing ? null : reading;
+  const fromPanel = read !== null && !!body.querySelector(".map-drafting-panel")?.contains(active);
   const onCanvas = active === view?.slots.canvas || holdsFocus(body.querySelector(".map-drafting"));
   const onHandle = document.activeElement?.matches(".plate-resize");
-  const { kept, onBadge } = focusedPart(body);
+  const { kept, onBadge } = fromPanel ? { kept: read, onBadge: false } : focusedPart(body);
   canvas.replaceChildren(world);
   if (editing) {
     if (built) body.prepend(canvas);
@@ -1802,6 +1809,11 @@ function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub
   drawHooks.forEach((hook) => hook(current));
   drawLiveWeek(current);
   if (kept && onBadge) keepBadgeFocus(nodes.get(kept));
+  if (read !== null) {
+    // As if already revealed, so `syncSide` does not pan to it.
+    revealed = read;
+    readHooks.forEach((hook) => hook(current, read, fromPanel));
+  }
   syncSide(slots);
 }
 
@@ -2110,7 +2122,6 @@ function draw() {
   }
   if (!doc?.ok || loaded?.from !== "checkout") element("map-ready").hidden = true;
   if (loaded && doc?.ok) {
-    if (built) finishBuild(loaded.project, scanned?.draft && scanned.draft !== "asking" ? scanned.draft : null);
     const firstFrame = !rig;
     drawMap(body, loaded, doc, past, shown, built);
     if (misted) {
@@ -2121,7 +2132,6 @@ function draw() {
     if (!past && !shown && loaded.from === "checkout" && doc.parts.length) markMap("live", loaded.project);
     return;
   }
-  element("map-week").hidden = true;
   view = null;
   arrangementControls();
   selection.clear();
@@ -2139,6 +2149,8 @@ function drawFirstMap(body: HTMLElement, unreadable: MapState | null) {
   const drafted = unreadable && scanned && draft && draft !== "asking" && drawDraft(body, unreadable, draft, draftActs(scanned), files);
   // The empty view explains an unreadable map or offers a prompt when the scan could not run.
   const acts = { edit: editScan, redraw: draw, note: scanned?.note ?? null, draft: startDraft, restore: restoreMap, refused: scanned?.refused ?? null, placed: scanned?.placed ?? [], targets: placedTargets(scanned), choose: choosePlaced, makeParts };
+  // A build draws the live map's own week line, which Ready then keeps in sight.
+  if (!drafted) element("map-week").hidden = true;
   if (drafted) {
     if (hasWords(draft.groups)) markMap("words", unreadable.project);
   } else if (unreadable && scan && scan !== "asking" && draft !== "asking" && drawScan(body, unreadable, scan, acts)) {
@@ -2148,8 +2160,11 @@ function drawFirstMap(body: HTMLElement, unreadable: MapState | null) {
     if (body.querySelector(".plate-open")) markMap("scan", unreadable.project);
   } else drawEmpty(body, unreadable);
   const canvas = body.querySelector<HTMLElement>(".map-scan .map-canvas");
-  if (canvas) startCamera(canvas, !drafted && previousParts !== canvas.dataset.parts);
-  else {
+  if (canvas) {
+    // The sheet open on the map this scan or build replaces must not come back at Ready.
+    layers.sheet?.close();
+    startCamera(canvas, !drafted && previousParts !== canvas.dataset.parts);
+  } else {
     observing?.disconnect();
     surface = null;
     if (unreadable?.status === "none") rig = null;
