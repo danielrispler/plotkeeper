@@ -40,6 +40,8 @@ The writer you pick decides who gets them:
 | Anthropic API key | Anthropic, at `api.anthropic.com` |
 | OpenAI-compatible API | The base URL you set, or `api.openai.com` if you set none. A local Ollama keeps it on your computer |
 
+**Copies on your computer.** The Antigravity, Copilot and Cursor CLIs may also keep their own copy of what plotkeeper sends them. plotkeeper runs `claude` and `codex` for these texts so that they save no session of the run. Earlier versions of plotkeeper did not do this for `claude`: those copies stay until Claude Code removes them, after 30 days by default.
+
 ### Only when you ask
 
 - **Part catch-ups,** when you press Catch up: the commits' messages, the map, and up to 64 KB of the diff.

@@ -11,7 +11,7 @@ use studio_test_support::{Behaviour, Helper, calls, fake, helper_pid, running};
 use studio_understanding::find_claude;
 use studio_understanding::{
     CardStore, CardWriter, ClaudeWriter, RISK_TIMEOUT, Risk, RiskLevel, SummarySetup, TurnSummary,
-    write_agent_summary, write_name, write_summary,
+    WriterKind, pr_brief::CallKind, write_agent_summary, write_name, write_summary,
 };
 
 const CLAUDE: &str = "/opt/homebrew/bin/claude";
@@ -46,16 +46,33 @@ fn the_real_writer_runs_claude_on_the_subscription_in_its_neutral_folder() {
     // plugins, hooks, skills and CLAUDE.md out (danielrispler/Falinks#517, decision 9). The prompt goes on standard input.
     assert_eq!(
         args,
-        ["--tools", "", "--strict-mcp-config", "--safe-mode", "-p"]
+        [
+            "--tools",
+            "",
+            "--strict-mcp-config",
+            "--safe-mode",
+            "--no-session-persistence",
+            "-p"
+        ]
     );
     assert!(prompt.contains("Goal of a coding agent's session"));
     assert!(prompt.ends_with("<prompt>\nAdd a field\n</prompt>\n"));
     assert_eq!(command.get_current_dir(), Some(folder));
 }
 
+/// Every kind of run, on the fake `claude`: with a schema (the round) and without, Settings' Test and a PR brief's calls too.
 #[test]
-fn every_writer_run_is_in_safe_mode() {
-    let writer = ClaudeWriter::new(CLAUDE.into(), "/card-writer".into());
+fn every_writer_run_is_in_safe_mode_and_leaves_no_transcript() {
+    let dir = tempfile::tempdir().unwrap();
+    let claude = fake(
+        dir.path(),
+        "claude",
+        &Behaviour {
+            record: true,
+            ..prints("ok")
+        },
+    );
+    let writer = ClaudeWriter::new(claude.clone(), dir.path().into());
     let runs = [
         ("goal", writer.goal_command(&["a prompt"])),
         (
@@ -72,14 +89,43 @@ fn every_writer_run_is_in_safe_mode() {
             "subagent summary",
             writer.agent_summary_command(&setup(), "a prompt", "a message"),
         ),
+        ("round", writer.round_command(&setup(), &round_request())),
+        (
+            "brief",
+            writer.brief_command("opus", CallKind::Write, Some("facts"), "a prompt"),
+        ),
+        (
+            "claim check",
+            writer.brief_command("opus", CallKind::Check, None, "a prompt"),
+        ),
+        (
+            "streamed brief",
+            writer.heard_command("opus", "facts", "a prompt"),
+        ),
     ];
-    for (name, (command, _)) in runs {
-        let args: Vec<_> = command.get_args().collect();
-        assert!(
-            args.contains(&OsStr::new("--safe-mode")),
-            "{name}: {args:?}"
-        );
+    let mut names = Vec::new();
+    for (name, (mut command, _)) in runs {
+        assert!(command.output().unwrap().status.success(), "{name}");
+        names.push(name);
     }
+    writer.test(WriterKind::Claude, "haiku", "").unwrap();
+    names.push("test");
+
+    let recorded = calls(&claude);
+    assert_eq!(recorded.len(), names.len());
+    for (name, call) in names.iter().zip(&recorded) {
+        for flag in ["--safe-mode", "--no-session-persistence"] {
+            assert!(
+                call.args.iter().any(|arg| arg == flag),
+                "{name}: no {flag} in {:?}",
+                call.args
+            );
+        }
+    }
+    let schemas = recorded
+        .iter()
+        .filter(|call| call.args.iter().any(|arg| arg == "--json-schema"));
+    assert_eq!(schemas.count(), 1, "only the round has a schema");
 }
 
 #[test]
@@ -1153,7 +1199,14 @@ fn the_judge_is_given_the_command_fenced_as_data_and_its_folder_and_nothing_else
     let args: Vec<_> = command.get_args().map(|a| a.to_str().unwrap()).collect();
     assert_eq!(
         args,
-        ["--tools", "", "--strict-mcp-config", "--safe-mode", "-p"]
+        [
+            "--tools",
+            "",
+            "--strict-mcp-config",
+            "--safe-mode",
+            "--no-session-persistence",
+            "-p"
+        ]
     );
     assert_eq!(command.get_current_dir(), Some(folder));
     assert!(
@@ -1286,7 +1339,7 @@ fn the_judge_stops_after_its_own_limit_and_leaves_nothing_running_while_other_ca
 
 #[test]
 fn a_test_makes_one_call_and_gives_its_typed_outcome_without_a_notice() {
-    use studio_understanding::{FailureKind, WriterKind};
+    use studio_understanding::FailureKind;
     let dir = tempfile::tempdir().unwrap();
     let outcome = |kind: WriterKind, behaviour: Option<Behaviour>| {
         let program = match behaviour {

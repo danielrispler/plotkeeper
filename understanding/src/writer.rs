@@ -427,7 +427,9 @@ pub fn build_command(
         WriterKind::Claude => {
             command
                 // `--tools` takes several values, so an option must follow it.
-                .args(["--tools", "", "--strict-mcp-config", "--safe-mode"]);
+                .args(["--tools", "", "--strict-mcp-config", "--safe-mode"])
+                // Else Claude Code keeps a transcript of the run, a second copy of the user's prompts (#1526).
+                .arg("--no-session-persistence");
             if let Some(model) = &request.model {
                 command.args(["--model", model]);
             }

@@ -74,6 +74,9 @@ export const planLine = (plan: Plan): string => `Plan: ${planNames[plan.kind]}, 
 export const briefsLine = (list: Writers): string | null =>
   list.briefs ? null : `PR briefs need Claude: they are written by \`claude\`, which was not found, whatever writer is picked here. ${list.writers.find((w) => w.kind === "claude")?.reason ?? "Install Claude Code."} Restart plotkeeper.`;
 
+// The writers with no switch that stops them saving what they are sent (spec #1521); Claude and Codex run with theirs.
+const keepsCopies: WriterKind[] = ["agy", "copilot", "cursor"];
+
 // What the section knows: the server's list, the choice, and the last Test's outcome.
 let list: Writers | null = null;
 let choice: Choice = { writer: "claude", model: "", effort: "" };
@@ -139,13 +142,7 @@ function draw(panel: HTMLElement, hooks: Hooks) {
   const nodes: HTMLElement[] = [
     text("h3", "Summary writer", "side-title"),
     text("p", "The program that writes the turn summaries, the Goal and Design so far, and the sessions' names.", "writer-hint"),
-    field("Program", select("writer-pick", "Choose an available summary writer",
-      choiceOptions(known).map((o) => ({ value: o.kind, label: o.label, disabled: o.disabled })), choice.writer, (value) => {
-        const next = known.writers.find((w) => w.kind === value);
-        choice = { writer: value as WriterKind, model: next?.models[0] ?? "", effort: "" };
-        outcome = null;
-        draw(panel, hooks);
-      })),
+    ...programRow(panel, hooks, known, writer),
     field("Model", choice.writer === "openai" ? modelInput(models) : select("writer-model", "The model the program writes with",
       [...(models.includes(choice.model) ? [] : [choice.model]), ...models].map((m) => ({ value: m, label: m })), choice.model, (value) => {
         choice = { ...choice, model: value };
@@ -182,6 +179,23 @@ function draw(panel: HTMLElement, hooks: Hooks) {
   // The Test's outcome and the keys' errors are said in the section's one status region (#456, #452's review).
   const said = [outcome ? testLine(outcome).text : "", keyErrors.anthropic ?? "", keyErrors.openai ?? "", planSaid].filter(Boolean).join(" ");
   drawWithStatus(panel, nodes, said);
+}
+
+// The picker, and under a writer that may keep what it is sent a note that says so, which also describes the picker, after its hint.
+function programRow(panel: HTMLElement, hooks: Hooks, known: Writers, writer?: Writers["writers"][number]): HTMLElement[] {
+  const pick = select("writer-pick", "Choose an available summary writer",
+    choiceOptions(known).map((o) => ({ value: o.kind, label: o.label, disabled: o.disabled })), choice.writer, (value) => {
+      const next = known.writers.find((w) => w.kind === value);
+      choice = { writer: value as WriterKind, model: next?.models[0] ?? "", effort: "" };
+      outcome = null;
+      draw(panel, hooks);
+    });
+  const row = field("Program", pick);
+  if (!writer || !keepsCopies.includes(writer.kind)) return [row];
+  const note = text("p", `${writer.name} may keep its own copy of what plotkeeper sends it, such as your prompts.`, "writer-hint");
+  note.id = "writer-copies";
+  pick.setAttribute("aria-describedby", `${pick.getAttribute("aria-describedby") ?? ""} ${note.id}`.trim());
+  return [row, note];
 }
 
 // The key row: whether a key is set, a field to add one or replace it, and Remove once one is set.

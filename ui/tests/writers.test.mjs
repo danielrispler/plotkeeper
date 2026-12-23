@@ -203,6 +203,25 @@ test("saving the OpenAI-compatible API picks it, and its saved base URL can be r
   assert.ok(calls.some(([command, args]) => command === "remove_api_key" && args.writer === "openai"));
 });
 
+test("only the writers that may keep a copy of what they are sent say so, and the note describes the pick", async () => {
+  const writers = [anthropic(true), openai(true), claude(true), codex(true), agy(true), copilot(true), cursor(true)];
+  const { box } = await section((command) => (command === "writers" ? list(writers) : "{}"));
+  await later();
+  const noted = [];
+  for (const { kind, name } of writers) {
+    const pick = under(box, "select", "writer-pick");
+    pick.value = kind;
+    pick.listeners.change({});
+    const note = under(box, "p", "writer-copies");
+    const describes = (under(box, "select", "writer-pick").getAttribute("aria-describedby") ?? "").split(" ").includes("writer-copies");
+    assert.equal(describes, note !== undefined, kind);
+    if (!note) continue;
+    assert.ok(note.text.startsWith(`${name} may keep its own copy`), note.text);
+    noted.push(kind);
+  }
+  assert.deepEqual(noted, ["agy", "copilot", "cursor"]);
+});
+
 // Each row's failure has its own words, so a line left from an earlier row never passes for this one's: the writers module is one per run.
 /** @type {[string, string, boolean][]} */
 const unrun = [
