@@ -17,6 +17,7 @@
 
 import { failure, hint, invoke, keyed, listen, messageOf, pressable, sayAction, svg, text, watchConnection } from "./dom.js";
 import { currentMap, nameIn, onDraw, registerLayer, setBrief, type MapView } from "./map.js";
+import { saysWriting } from "./pr-panel-model.js";
 import { closeDrawer, openDrawer } from "./map-drawer.js";
 import { holdsFocus, overlayFocus } from "./overlay-focus.js";
 import { paint as paintBadges } from "./map-agents.js";
@@ -195,8 +196,11 @@ export async function openBriefOf(project: string, number: number, chapter: numb
       panel().dataset.waiting = String(number);
       return invoke("pr_brief", { project, number, full });
     },
-    // An answer that takes a moment shows "Writing the brief…" too.
-    () => showWriting(number),
+    // An answer that takes a moment shows "Writing the brief…" too, when this open may write it or a write he asked for runs.
+    () => {
+      const state = currentMap()?.state;
+      if (state && (state.pr_consent === "on" || (state.ready ?? []).some((pr) => pr.number === number && saysWriting(pr.brief, state.pr_consent)))) showWriting(number);
+    },
     // A superseded open's failure is not this PR's problem: only a wanted answer may set it.
     (e) => problems.set(number, messageOf(e)),
   );
@@ -446,7 +450,7 @@ onDraw((view) => {
     return;
   }
   const { project, number, chapter, full } = awaiting;
-  const next = awaitedWrite((view.state.ready ?? []).find((pr) => pr.number === number), full);
+  const next = awaitedWrite((view.state.ready ?? []).find((pr) => pr.number === number), full, view.state.pr_consent);
   if (next === "wait") return;
   awaiting = null;
   if (next === "open") void openBriefOf(project, number, chapter, full);

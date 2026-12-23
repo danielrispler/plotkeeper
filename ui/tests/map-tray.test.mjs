@@ -30,8 +30,8 @@ const pr = (number, title, brief = null) => ({ number, title, head: "aaa", brief
 const info = (extra = {}) => ({ stale: false, writing: false, chapters: ["Fog"], quiet: false, ...extra });
 const three = ["Fog", "Broken laws", "Ratify"];
 
-// Each case: the ready PRs, whether claude can write briefs, and the rows: [number, title, note]. Every row is a button.
-/** @type {{ name: string, ready: any[], briefs?: boolean, rows: [number, string, string][] }[]} */
+// Each case: the ready PRs, whether claude can write briefs, the project's answer to automatic briefs ("on" unless given), and the rows: [number, title, note]. Every row is a button.
+/** @type {{ name: string, ready: any[], briefs?: boolean, consent?: "on" | "off" | "ask", rows: [number, string, string][] }[]} */
 const cases = [
   { name: "no PR ready, no row", ready: [], rows: [] },
   { name: "not written: a row that writes the brief when opened (an untitled PR is named by its number)", ready: [pr(7, "Fog on the map"), pr(9, "")], rows: [[7, "Fog on the map", "#7 · the brief is written when you open it"], [9, "PR #9", "#9 · the brief is written when you open it"]] },
@@ -57,11 +57,20 @@ const cases = [
   { name: "a short brief after a push says the note", ready: [pr(7, "Add beta", info({ chapters: ["Add beta"], short: true, note: "New push touched nothing on your map" }))], rows: [[7, "Add beta", "#7 · New push touched nothing on your map"]] },
   { name: "a stale short brief says it is rewritten", ready: [pr(7, "Add beta", info({ chapters: ["Add beta"], short: true, stale: true }))], rows: [[7, "Add beta", "#7 · a newer push; rewritten when opened"]] },
   { name: "two PRs, one row each, the quiet one left out", ready: [pr(7, "A", info({ chapters: three })), pr(8, "B", info({ chapters: [], quiet: true })), pr(9, "C")], rows: [[7, "A", "#7 · brief ready"], [9, "C", "#9 · the brief is written when you open it"]] },
+  // Without "on" (#1487) nothing is written by itself: the notes say what was explained, and only his own press is said to write.
+  ...(/** @type {const} */ (["ask", "off"])).flatMap((consent) => [
+    { name: `${consent}: not written`, consent, ready: [pr(7, "Fog"), pr(8, "Laws", info({ chapters: [] }))], rows: /** @type {[number, string, string][]} */ ([[7, "Fog", "#7 · not explained yet"], [8, "Laws", "#8 · not explained yet"]]) },
+    { name: `${consent}: a stale brief`, consent, ready: [pr(7, "Fog", info({ stale: true }))], rows: /** @type {[number, string, string][]} */ ([[7, "Fog", "#7 · explained at an older push"]]) },
+    { name: `${consent}: a write nobody pressed for is not said to run`, consent, ready: [pr(7, "Fog", info({ writing: true, chapters: [] })), pr(8, "Laws", info({ writing: true, stale: true }))], rows: /** @type {[number, string, string][]} */ ([[7, "Fog", "#7 · not explained yet"], [8, "Laws", "#8 · explained at an older push"]]) },
+    { name: `${consent}: a write he pressed for shows as today`, consent, ready: [pr(7, "Fog", info({ writing: true, asked: true, chapters: [] })), pr(8, "Laws", info({ writing: true, asked: true, stale: true }))], rows: /** @type {[number, string, string][]} */ ([[7, "Fog", "#7 · writing the brief…"], [8, "Laws", "#8 · writing it again…"]]) },
+    { name: `${consent}: without claude, a PR with no stored brief says briefs need Claude`, consent, briefs: false, ready: [pr(7, "Fog")], rows: /** @type {[number, string, string][]} */ ([[7, "Fog", "#7 · briefs need Claude"]]) },
+    { name: `${consent}: a current brief`, consent, ready: [pr(7, "Fog", info())], rows: /** @type {[number, string, string][]} */ ([[7, "Fog", "#7 · brief ready"]]) },
+  ]),
 ];
 
 test("the tray's rows: one per PR, once its brief can be read or opened", () => {
   for (const c of cases) {
-    assert.deepEqual(trayRows(c.ready, c.briefs ?? true).map((r) => [r.number, r.title, r.note]), c.rows, c.name);
+    assert.deepEqual(trayRows(c.ready, c.consent ?? "on", c.briefs ?? true).map((r) => [r.number, r.title, r.note]), c.rows, c.name);
   }
 });
 
@@ -69,7 +78,7 @@ const text = (node) => node.textContent;
 const source = JSON.stringify({ version: 2, zones: [], parts: [{ id: "page", name: "page", caption: "", purpose: "", holds: [], tier: "core", paths: [] }], actors: [], links: [], laws: [] });
 const state = (brief) => ({
     project: "/z", status: "loaded", source, from: "default-branch", pending: null, problems: [], reference: null, commit: null, note: null,
-    user: { tiers: {}, positions: { page: [100, 100] } }, fog: {}, ci: null, runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {},
+    user: { tiers: {}, positions: { page: [100, 100] } }, fog: {}, ci: null, runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {}, pr_consent: "on",
     ratify: [], ready: [{ number: 7, title: "Fog", head: "a".repeat(40), brief }],
   });
 startMap({ selectedProject: () => null, removeProject() {}, shown() {}, select() {}, history() {} });
@@ -86,6 +95,18 @@ test("a PR written ahead with no brief gets its row once the brief is stored, wh
   openMap("/z");
   await settle();
   assert.deepEqual(rows().map((r) => [r.getAttribute("data-pr"), r.tag, text(r.querySelector(".tray-note"))]), [["7", "button", "#7 · brief ready"]]);
+});
+
+test("an answer given in the panel, Settings or another tab changes the drawn tray", async () => {
+  const { reloadMap } = await import("../../dist/map.js");
+  const note = () => rows()[0].querySelector(".tray-note").textContent;
+  for (const [consent, want] of [["ask", "#7 · not explained yet"], ["on", "#7 · the brief is written when you open it"], ["off", "#7 · not explained yet"]]) {
+    replies.map_state = { ...state(null), pr_consent: consent };
+    if (consent === "ask") openMap("/z");
+    else await reloadMap();
+    await settle();
+    assert.equal(note(), want, consent);
+  }
 });
 
 const tray = get("map-tray");

@@ -104,6 +104,8 @@ let saved: (settings: string) => void = () => {};
 export function startExplanations(apply: (settings: string) => void) {
   saved = apply;
 }
+/** Applies `settings.json`'s new text once a save elsewhere on the page returns it (the PR panel's answer, #1487). */
+export const settingsSaved = (settings: string) => saved(settings);
 
 // What draws again when the explanations switch: each explained panel's redraw.
 const redraws: (() => void)[] = [];

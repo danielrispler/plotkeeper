@@ -96,7 +96,7 @@ test("the stored v3 brief of #317 plays as three chapters of four steps, in orde
   const full = brief({ ...writer, chapters: writer.chapters.map((c) => ({ ...c, flags: [], steps: c.steps.map((s) => step(s.k, s)) })) });
   assert.deepEqual(full.chapters.map((c) => c.behaviour), ["Fog", "Broken laws", "Seen gate"]);
   assert.deepEqual([0, 1, 2].map((i) => playlist(full, i, i === 0).length), [4, 4, 4]);
-  const rows = trayRows([{ number: 317, title: "The Map view", head: "a", brief: /** @type {NonNullable<import("../../dist/types.js").ReadyPr["brief"]>} */ ({ stale: false, writing: false, chapters: full.chapters.map((c) => c.title) }) }]);
+  const rows = trayRows([{ number: 317, title: "The Map view", head: "a", brief: /** @type {NonNullable<import("../../dist/types.js").ReadyPr["brief"]>} */ ({ stale: false, writing: false, chapters: full.chapters.map((c) => c.title) }) }], "on");
   assert.deepEqual(rows.map((r) => [r.number, r.title, r.note]), [[317, "The Map view", "#317 · brief ready"]], "one row for the PR, not one per chapter");
 });
 
@@ -422,6 +422,13 @@ test("an open waiting on its write opens the brief once it is stored, stops on a
   assert.equal(awaitedWrite(pr(info({ chapters: ["Fog"], stale: true, failed: true }))), "stop");
   assert.equal(awaitedWrite(pr(info({ quiet: true }))), "stop");
   assert.equal(awaitedWrite(undefined), "stop", "no longer ready");
+  // Without "on" (#1487) only a write he asked for is coming: one nobody runs ends the wait.
+  for (const consent of /** @type {const} */ (["ask", "off"])) {
+    assert.equal(awaitedWrite(pr(info({ chapters: ["Fog"], stale: true })), true, consent), "stop");
+    assert.equal(awaitedWrite(pr(null), true, consent), "stop");
+    assert.equal(awaitedWrite(pr(info({ writing: true, asked: true })), true, consent), "wait");
+    assert.equal(awaitedWrite(pr(info({ chapters: ["Fog"] })), true, consent), "open");
+  }
   // A Since you read story (#497) opens once it is stored, while the full brief is still of the older head; an open of the full brief waits for it.
   const story = info({ chapters: ["Fog"], stale: true, since: "Since" });
   assert.equal(awaitedWrite(pr(story)), "open");

@@ -8,6 +8,7 @@ import { studio } from "./state.js";
 import { currentMap, mapShown, onDraw, registerLayer, showsNow, syncSide, type MapView } from "./map.js";
 import { briefProblem } from "./map-brief.js";
 import { openPrPanel } from "./pr-panel.js";
+import { type Consent, saysWriting } from "./pr-panel-model.js";
 import { introduce } from "./introduce.js";
 import { watchSeen } from "./seen.js";
 import { logStop } from "./stop-rules.js";
@@ -19,12 +20,13 @@ export type TrayRow = { number: number; title: string; note: string };
 /**
  * The tray's rows (spec #957, ticket #960): one per PR, every one a button; none when nothing is ready, so the tray is not drawn. Left
  * out: a quiet PR (nothing it tracks changed), and a PR with no brief stored whose brief is being written ahead, which appears when the
- * brief lands. A write Daniel started (`asked`) keeps its row. Without `claude` (`briefs` false) no brief is written, so a PR with none
+ * brief lands. A write Daniel started (`asked`) keeps its row. In a project that is not "on" (`consent`, spec #1485) opening a row writes
+ * nothing, so the note says what was explained, and no other write is said to run. Without `claude` (`briefs` false) no brief is written, so a PR with none
  * stored says briefs need Claude (spec #320). A stored brief says how far Daniel is: "N of M chapters read", "read", or "brief ready";
  * after a push, why it is what it is (`note`, #477 part B); a short brief, made by code for a PR that changes the map but fogs
  * nothing (#644), says "map changed" in place of "brief ready".
  */
-export const trayRows = (ready: ReadyPr[], briefs = true): TrayRow[] =>
+export const trayRows = (ready: ReadyPr[], consent: Consent, briefs = true): TrayRow[] =>
   ready.flatMap((pr): TrayRow[] => {
     const title = pr.title || `PR #${pr.number}`;
     const brief = pr.brief;
@@ -32,15 +34,16 @@ export const trayRows = (ready: ReadyPr[], briefs = true): TrayRow[] =>
     if (brief?.quiet) return [];
     if (!brief || brief.chapters.length === 0) {
       if (!briefs) return row("briefs need Claude");
-      if (brief?.writing) return brief.asked ? row("writing the brief…") : [];
+      if (saysWriting(brief, consent)) return brief?.asked ? row("writing the brief…") : [];
       if (brief?.failed) return row("the brief could not be written; open it to try again");
-      // Opening the row writes the brief (the start writes only a few, newest first).
-      return row("the brief is written when you open it");
+      // With "on", opening the row writes the brief (the start writes only a few, newest first).
+      return row(consent === "on" ? "the brief is written when you open it" : "not explained yet");
     }
     const total = brief.chapters.length;
     const read = brief.chapters_read?.length ?? 0;
     const progress = brief.read || read >= total ? "read" : read > 0 ? `${read} of ${total} chapters read` : brief.short ? "map changed" : "brief ready";
-    const state = brief.writing ? "writing it again…" : brief.failed ? "it could not be rewritten; open it to try again" : brief.stale ? "a newer push; rewritten when opened" : (brief.note ?? progress);
+    const behind = consent === "on" ? "a newer push; rewritten when opened" : "explained at an older push";
+    const state = saysWriting(brief, consent) ? "writing it again…" : brief.failed ? "it could not be rewritten; open it to try again" : brief.stale ? behind : (brief.note ?? progress);
     return row(state);
   });
 
@@ -58,7 +61,7 @@ function paint(view: MapView, expanded = false) {
   // ReadyPr has no creation date. Higher PR numbers were opened later.
   const ready = showsNow(view) ? [...(view.state.ready ?? [])] : [];
   ready.sort((a, b) => local(b) - local(a) || b.number - a.number);
-  const rows = trayRows(ready, briefsWritten());
+  const rows = trayRows(ready, view.state.pr_consent, briefsWritten());
   const { tray } = view.slots;
   const previous = tray.querySelector<HTMLElement>(".tray-list");
   const scroll = expanded ? previous?.scrollTop ?? 0 : 0;
