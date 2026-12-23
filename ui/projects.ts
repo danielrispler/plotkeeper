@@ -104,7 +104,7 @@ export function holdGroups<S extends Pick<Session, "state" | "id">>(last: Projec
 export const sidebarOrder = <S extends Row>(sessions: S[]): S[] =>
   projectGroups(sessions).flatMap((group) => group.states.flatMap((state) => state.sessions));
 
-// The saved projects, so the Map view reaches a project whose sessions all ended or were deleted.
+// The saved projects, so the Map view reaches a project whose sessions all ended or were hidden.
 export const knownProjects = (): string[] => studio.projects.map((project) => project.path);
 
 // The saved projects the list shows, in the saved order: not one that is gone or temporary with no live session (spec #659), for the
