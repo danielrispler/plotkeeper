@@ -459,7 +459,7 @@ fn pr_consent_in(text: &str, project: &str) -> PrConsent {
 }
 
 /// The members of `prBriefs.projects` that name `project`'s own folder, compared as `checks` is, but never one that holds it: a yes
-/// must not spread to a neighbour. A hand edit can leave more than one.
+/// must not spread to a neighbour. A hand edit can leave more than one, of different keys.
 fn answers_of(projects: &CstObject, project: &str) -> Vec<CstObjectProp> {
     use studio_core::paths::{inside, read};
     let project = read(project, false);
@@ -467,7 +467,13 @@ fn answers_of(projects: &CstObject, project: &str) -> Vec<CstObjectProp> {
         prop.decoded_name()
             .is_some_and(|folder| inside(&project, &read(&folder, false)) == Some(""))
     };
-    projects.properties().into_iter().filter(names_it).collect()
+    let mut found = projects.properties();
+    found.retain(names_it);
+    let names: Vec<_> = found.iter().map(CstObjectProp::decoded_name).collect();
+    // Of two equal keys the last, as `named` takes it.
+    let last = |at: usize| !names[at + 1..].contains(&names[at]);
+    let kept = found.into_iter().enumerate().filter(|(at, _)| last(*at));
+    kept.map(|(_, prop)| prop).collect()
 }
 
 /// Saves `project`'s own answer in `prBriefs.projects`, under the one lock of the page's writes. `expected` is the text the page last

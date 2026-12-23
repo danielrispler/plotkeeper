@@ -441,18 +441,24 @@ fn a_projects_answer_is_its_own_then_the_saved_auto_then_not_asked() {
             Ask,
         ),
         (
-            r#"{ "prBriefs": { "projects": { "/w/app": false, "/w/app": true } } }"#,
-            Off,
-            Ask,
-            Ask,
-        ),
-        (
             r#"{ "prBriefs": { "projects": { "/w/app": true, "/w/app/": true } } }"#,
             On,
             Ask,
             Ask,
         ),
-        // The same key twice above the answer: the last holds, as every JSON reader takes it.
+        // The same key twice: the last holds, as every JSON reader takes it.
+        (
+            r#"{ "prBriefs": { "projects": { "/w/app": false, "/w/app": true } } }"#,
+            On,
+            Ask,
+            Ask,
+        ),
+        (
+            r#"{ "prBriefs": { "projects": { "/w/app": true, "/w/app": false } } }"#,
+            Off,
+            Ask,
+            Ask,
+        ),
         (
             r#"{ "prBriefs": { "auto": true, "auto": false } }"#,
             Off,
