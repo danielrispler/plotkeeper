@@ -224,7 +224,7 @@ _Avoid_: Sidebar, drawer
 The map showing more or less text by the camera's scale, never by redrawing its layout (#1365): captions from 12/14 scale, short text from 12/12.5, and below that the **Overview**.
 
 **Overview**:
-The map below the ordinary caption scale: titles, links and live signals only, in three bands that change at 65% and 50%.
+The map below the ordinary caption scale: titles, links and live signals only, in bands that change at 65% and 50%, and a last one where each name keeps one line: below 33%, or below 40% while a zone is open.
 _Avoid_: Minimap (a second, small map)
 
 **Unsaved edit**:

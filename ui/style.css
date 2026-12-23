@@ -1208,20 +1208,32 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 .map-world[data-zoom-band="captions"] { --now-size: 1.167; }
 .map-world[data-zoom-band="overview-near"] { --now-size: 1.539; }
 .map-world[data-zoom-band="overview-middle"] { --now-size: 2; }
-.map-world[data-zoom-band="overview-far"] {
+.map-world[data-zoom-band^="overview-far"] {
   --now-size: 2.5;
   --now-scale: max(1, calc(0.4 / var(--cam-scale, 1)));
   --now-effect-size: calc(var(--now-size) * var(--now-scale));
 }
 .map-world[data-zoom-band^="overview"] {
-  & :is(.plate-caption, .law-mark, .link-mark, .link-ring, .spot-chip, .plate-stale) { display: none; }
-  & .plate.resized .plate-caption { display: -webkit-box; visibility: hidden; }
+  & :is(.plate .plate-caption, .plate-caption, .law-mark, .link-mark, .link-ring, .spot-chip, .plate-stale) { display: none; }
+  /* A widened plate keeps the height its wrapped caption gave it (`showSize`, map.ts). */
+  & .plate.resized { min-height: var(--resized-h, var(--plate-h)); }
+  /* The name alone sits in the middle of its plate (#1452). */
+  & .plate { justify-content: center; padding-block: var(--sp-5); }
   /* An unchecked text's word goes where the captions go. */
   & .plate-state.unsettled { display: none; }
   & :is(.plate, .zone-head) .plate-name, & :is(.actor, .zone-toggle) {
     font-size: calc(var(--map-text-floor) * var(--now-size));
   }
   & .zone-head .plate-name { flex: 0 1 auto; }
+  /* The badge straddles the plate's bottom right corner, over the name's margin and never the name, at any size of badge. */
+  & .plate .plate-chips { inset: auto 0 0 auto; }
+  & .plate .session-badge { translate: calc(50% + 50% * var(--now-scale, 1) - var(--sp-5)) 50%; }
+  & .plate.draft:is(.writer-failed, .reviewer-failed, .flagged) .plate-name { margin-inline-end: calc(var(--dot) * var(--now-effect-size, var(--now-size)) + var(--sp-2)); }
+}
+/* Far out, half the padding leaves two lines room between a zone's plates. */
+.map-world[data-zoom-band^="overview-far"] .plate { padding-block: var(--sp-3); }
+@media (hover: hover) {
+  .map-world[data-zoom-band^="overview"] .plate:not(:hover, :focus-within) > .plate-resize::after { opacity: 0; }
 }
 /* The attention dot remains when the draft's state words become too small. */
 .map-world :is(.plate.draft, .zone-head):is(.writer-failed, .reviewer-failed, .flagged) .plate-open::after {
@@ -1239,13 +1251,14 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 .map-world .plate.draft:is(.writer-failed, .reviewer-failed, .flagged) .plate-state {
   right: calc(var(--sp-5) + var(--dot) + var(--sp-2));
 }
-/* Explicit Fit can go below the manual zoom floor. Only the compositor scale
-   changes there, so each band still uses one text layout. */
-.map-world[data-zoom-band="overview-far"] :is(.plate-name, .actor, .session-badge, .zone-toggle) {
-  scale: var(--now-scale);
-  transform-origin: left center;
+/* Explicit Fit can go below the manual zoom floor, and text keeps its size on screen there. A plate's name takes the scale in its font
+   size, so it wraps and ends inside its plate (#1452); the rest only in the compositor. */
+.map-world[data-zoom-band^="overview-far"] {
+  & .plate .plate-name { font-size: calc(var(--map-text-floor) * var(--now-effect-size)); }
+  & :is(.zone-head .plate-name, .actor, .session-badge, .zone-toggle) { scale: var(--now-scale); transform-origin: left center; }
+  & .session-badge { transform-origin: center; }
 }
-.map-world[data-zoom-band="overview-far"] .session-badge { transform-origin: right bottom; }
+.map-world[data-zoom-band="overview-far-line"] .plate .plate-name { -webkit-line-clamp: 1; line-clamp: 1; word-break: break-all; }
 .map-world[data-zoom-band="captions"] :is(.actor, .spot-chip) { font-size: var(--size); }
 .map-world:not([data-zoom-band="detail"]) .actor { letter-spacing: normal; text-transform: none; }
 
@@ -1256,10 +1269,10 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 .link-mark { pointer-events: auto; }
 .link-mark.check { fill: var(--law-check); }
 .link-mark.trust { fill: var(--map-bg); stroke: var(--law-trust); stroke-width: var(--hair); }
-.plate { position: absolute; transform: translate(-50%, -50%); width: var(--plate-w); height: var(--plate-h); padding: var(--sp-5);
+.plate { position: absolute; transform: translate(-50%, -50%); width: var(--plate-w); min-height: var(--plate-h); padding: var(--sp-5);
          display: flex; flex-direction: column; gap: var(--sp-1); border-radius: var(--radius-pane); background: var(--plate); touch-action: none; user-select: none;
          box-shadow: inset 0 0 0 var(--hair) var(--plate-edge), var(--shadow); cursor: grab; transition: box-shadow var(--plate-move); }
-.plate.resized { height: auto; min-height: var(--plate-h); max-height: calc(2 * var(--plate-h)); }
+.plate.resized { max-height: calc(2 * var(--plate-h)); }
 .plate.resized .btn.plate-open { min-height: 0; padding-inline-end: var(--sp-4); }
 /* A wrapped caption ends on a whole line with an ellipsis: four lines keep the tallest plate within twice the plate's height. */
 .plate.resized .plate-caption { white-space: normal; overflow-wrap: anywhere; line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; }
@@ -1270,6 +1283,9 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 .plate.tier-core { background: var(--plate-core); }
 .plate.tier-black-box { background: var(--plate-black); box-shadow: inset 0 0 0 var(--hair) var(--plate-black-edge); color: var(--muted); }
 .plate-name { font-size: var(--size-read); font-weight: 600; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A plate's name takes two lines at most, and only the plates that need the second grow, around their fixed centre (#1452). */
+.plate .plate-name { line-height: 1.2; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; flex-shrink: 0; }
+.plate.broken .plate-name { margin-inline-end: calc(var(--sp-5) * var(--now-effect-size, var(--now-size, 1)) + var(--sp-2)); }
 .plate-caption { font-size: var(--size); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plate.tier-black-box .plate-caption { color: var(--faint); }
 /* A zone's closed plate (spec #834): a part's size on a stack of two plates, its part count under the caption, and no tier. */
@@ -1306,8 +1322,8 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 .btn.plate-open, .btn.plate-open:hover:not(:disabled, [aria-disabled="true"]), .btn.plate-open:active:not(:disabled, [aria-disabled="true"]) { background: none; }
 /* The plate's slots: the mist behind it, the law marks at its top right, and a session badge or the spotlit session's chip along its foot. */
 .plate-fog { position: absolute; inset: calc(-1 * var(--sp-7)); z-index: var(--z-behind); pointer-events: none; }
-.plate:has(.plate-unverified) { padding-block-start: var(--sp-7); }
-.plate:has(.plate-unverified) .plate-marks { right: auto; left: var(--sp-5); }
+.map-world:not([data-zoom-band^="overview"]) .plate:has(.plate-unverified) { padding-block: var(--sp-7) var(--sp-3); }
+.map-world:not([data-zoom-band^="overview"]) .plate:has(.plate-unverified) .plate-marks { right: auto; left: var(--sp-5); }
 .plate-marks { position: absolute; top: var(--sp-4); right: var(--sp-5); display: flex; gap: var(--sp-3); align-items: center; }
 .plate-chips { position: absolute; left: var(--sp-4); right: var(--sp-4); bottom: calc(-1 * var(--sp-4)); display: flex; gap: var(--sp-2); }
 .law-mark { display: inline-block; flex: none; width: var(--law-mark); height: var(--law-mark); transform: rotate(45deg); }
@@ -1416,9 +1432,9 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-scan-merge { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-1) var(--sp-2); align-items: center; }
 .map-scan-merge .map-scan-label { grid-column: 1 / -1; }
 /* The Map draft (#763): the scan's plates fill in as groups land, their stage at the top right; the panel holds a card a part. */
-.map-drafting .plate.draft { padding-block-start: var(--sp-6); }
+.map-drafting .map-world:not([data-zoom-band^="overview"]) .plate.draft { padding-block-start: var(--sp-6); }
 /* The name starts under the word, however long it is, as it does under Not verified on the live map. */
-.map-world:not([data-zoom-band^="overview"]) .plate.draft:has(.plate-state:not(.visually-hidden)) { padding-block-start: var(--sp-7); }
+.map-world:not([data-zoom-band^="overview"]) .plate.draft:has(.plate-state:not(.visually-hidden)) { padding-block: var(--sp-7) var(--sp-3); }
 .plate-unverified, .plate.draft .plate-state { position: absolute; top: var(--sp-2); right: var(--sp-5); font-size: var(--size-small); color: var(--faint); }
 .plate.draft.flagged { box-shadow: inset 0 0 0 var(--link-width) var(--muted); }
 .plate.draft.flagged .plate-state, .plate.draft.writer-failed .plate-state, .plate.draft.reviewer-failed .plate-state { color: var(--fg); font-weight: 600; }
