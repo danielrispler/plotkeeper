@@ -132,6 +132,25 @@ fn help_prints_the_usage_and_an_unknown_command_fails() {
             "plotkeeper ruled-out <session> [--redo]",
         ),
         (
+            vec!["--help"],
+            true,
+            "stdout",
+            "plotkeeper install [--yes] [agents]",
+        ),
+        (vec!["--help"], true, "stdout", "except one you said no to"),
+        (
+            vec!["--help"],
+            true,
+            "stdout",
+            "plotkeeper uninstall [agents]",
+        ),
+        (
+            vec!["--help"],
+            true,
+            "stdout",
+            "claude, agy, codex, cursor, copilot, qwen, opencode, cline",
+        ),
+        (
             vec!["ruled-out"],
             false,
             "stderr",

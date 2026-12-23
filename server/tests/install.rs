@@ -202,7 +202,23 @@ impl Machine {
     // Unix only: `/usr/bin/script` gives the terminal; Windows has its own `start` below.
     #[cfg(unix)]
     fn start(&self, answers: &[&str]) -> String {
-        let mut command = in_terminal(&[self.tools.join(exe("plotkeeper")).as_os_str()]);
+        self.in_terminal(&[], answers)
+    }
+
+    /// `plotkeeper install` in a terminal, answered as [`Machine::start`] is.
+    // Unix only: `/usr/bin/script` gives the terminal; Windows has its own below.
+    #[cfg(unix)]
+    fn install_asked(&self, answers: &[&str]) -> String {
+        self.in_terminal(&["install"], answers)
+    }
+
+    // Unix only: `/usr/bin/script` gives the terminal.
+    #[cfg(unix)]
+    fn in_terminal(&self, args: &[&str], answers: &[&str]) -> String {
+        let plotkeeper = self.tools.join(exe("plotkeeper"));
+        let args = args.iter().map(OsStr::new);
+        let words: Vec<_> = [plotkeeper.as_os_str()].into_iter().chain(args).collect();
+        let mut command = in_terminal(&words);
         self.configure(&mut command);
         let mut child = command.stdin(Stdio::piped()).spawn().unwrap();
         let mut stdin = child.stdin.take().unwrap();
@@ -242,6 +258,25 @@ impl Machine {
         let text = String::from_utf8(out).unwrap();
         // The wiring step already ran with a terminal. Keep the agents off PATH for the serve check.
         format!("{text}{}", Self::serve(self.command().env("PATH", "")))
+    }
+
+    #[cfg(windows)]
+    fn install_asked(&self, answers: &[&str]) -> String {
+        let input = answers
+            .iter()
+            .map(|answer| format!("{answer}\n"))
+            .collect::<String>();
+        let (mut asked, mut out) = (Vec::new(), Vec::new());
+        let done = studio_server::install::install(
+            &self.home,
+            &self.tools,
+            Some(&self.path()),
+            &[],
+            Some((&mut input.as_bytes(), &mut asked)),
+            &mut out,
+        );
+        let error = done.err().unwrap_or_default();
+        String::from_utf8([asked, out].concat()).unwrap() + &error
     }
 
     /// Start with no terminal and stop the child after it prints its address.
@@ -498,6 +533,18 @@ fn install_then_uninstall_leaves_every_file_byte_identical() {
                 before,
                 "{name}: install changed nothing"
             );
+            // Agents go and come back one at a time first: a full uninstall still restores everything.
+            for args in [
+                &["uninstall", "codex", "agy", "opencode", "claude"][..],
+                &["install", "codex", "agy"],
+                &["uninstall", "agy", "qwen", "copilot", "cline", "cursor"],
+                &["install", "agy", "claude", "opencode", "qwen"],
+                &["uninstall", "opencode"],
+            ] {
+                if claude {
+                    machine.run_args(args);
+                }
+            }
             machine.run("uninstall");
             assert_eq!(
                 files(&machine.home),
@@ -1497,11 +1544,7 @@ fn install_runs_every_step_past_a_failed_one() {
     failing_claude(&machine);
 
     let out = machine.run_any("install");
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let text = said(&out);
     assert!(
         !out.status.success(),
         "a failed step fails the install: {text}"
@@ -1511,7 +1554,10 @@ fn install_runs_every_step_past_a_failed_one() {
         !ours.is_empty(),
         "Codex, after the failed Claude Code, was never wired: {text}"
     );
-    assert!(text.contains("run plotkeeper install again"), "{text}");
+    assert!(
+        text.contains("could not connect Claude Code; run plotkeeper install claude to retry"),
+        "{text}"
+    );
     assert_eq!(groups(&text), ["One step left: Codex"], "{text}");
 }
 
@@ -1891,30 +1937,470 @@ fn uninstall_says_what_it_keeps_and_how_to_remove_the_rest() {
     assert!(text.contains("npm uninstall -g plotkeeper"), "{text}");
 }
 
+/// All a finished `plotkeeper` printed.
+fn said(out: &Output) -> String {
+    let (stdout, stderr) = (&out.stdout, &out.stderr);
+    String::from_utf8_lossy(stdout).into_owned() + &String::from_utf8_lossy(stderr)
+}
+
+/// The files outside the data folder, which a start's server writes in.
+fn outside(files: BTreeMap<String, Vec<u8>>) -> BTreeMap<String, Vec<u8>> {
+    files
+        .into_iter()
+        .filter(|(p, _)| !p.starts_with(&format!("{DATA}/")))
+        .collect()
+}
+
 #[test]
-fn a_declined_harness_is_wired_by_install_and_the_round_trip_stays_byte_identical() {
+fn a_declined_harness_is_wired_by_name_alone_and_the_round_trip_stays_byte_identical() {
+    let skipped = "Codex: skipped, as you said no; to connect it: plotkeeper install codex";
     let machine = Machine::new(true, false).with_codex();
     machine.write(".codex/hooks.json", CODEX_OWN);
     machine.start(&["n"]);
     let before = files(&machine.home);
-    machine.run("install");
-    assert!(
-        !codex_commands(&machine).0.is_empty(),
-        "install wires declined harnesses too"
-    );
+    for args in [&["install"][..], &["install", "--yes"]] {
+        let text = said(&machine.run_args(args));
+        assert!(text.contains(skipped), "{args:?}: {text}");
+        assert!(text.contains("Claude Code: skipped, "), "{args:?}: {text}");
+        assert_eq!(groups(&text), [""; 0], "{args:?}: {text}");
+        assert!(codex_commands(&machine).0.is_empty(), "{args:?}: {text}");
+        assert!(machine.calls("claude").is_empty(), "{args:?}: {text}");
+    }
+    let text = said(&machine.run_args(&["install", "codex"]));
+    assert_eq!(groups(&text), ["One step left: Codex"], "{text}");
+    assert!(!codex_commands(&machine).0.is_empty(), "{text}");
     machine.run("uninstall");
-    let after = files(&machine.home);
-    // Outside the data folder, which the start's server writes in, every file is as it was.
-    let outside = |files: &BTreeMap<String, Vec<u8>>| {
-        files
-            .iter()
-            .filter(|(p, _)| !p.starts_with(&format!("{DATA}/")))
-            .map(|(p, b)| (p.clone(), b.clone()))
-            .collect::<BTreeMap<_, _>>()
-    };
-    assert_eq!(outside(&after), outside(&before));
+    assert_eq!(outside(files(&machine.home)), outside(before));
     // Uninstall forgot the answers too, so a start asks again.
     assert!(machine.start(&["n"]).contains(ASK));
+}
+
+#[test]
+fn install_in_a_terminal_marks_each_agent_only_adds_and_keeps_a_refusal() {
+    const RENEWED: &str = "Renewed: Claude Code\n";
+    const CODEX_REFUSED: &str =
+        "Codex: skipped, as you said no; to connect it: plotkeeper install codex\n";
+    const COPILOT_LEFT: &str =
+        "Not connected: Copilot. To connect it later: plotkeeper install copilot\n";
+    // Claude Code is connected, Codex refused and Copilot was never asked about: each answer, what it says, and the
+    // answers kept for Codex and Copilot.
+    for (answers, says, codex, copilot) in [
+        (
+            &[""][..],
+            &[RENEWED, "One step left: Copilot\n", CODEX_REFUSED][..],
+            Some("declined"),
+            Some("wired"),
+        ),
+        (
+            &["all but codex", "codex"],
+            &["One step left: Codex\n", COPILOT_LEFT],
+            Some("wired"),
+            Some("declined"),
+        ),
+        (
+            &["1 2"],
+            &[RENEWED, "One step left: Codex\n", COPILOT_LEFT],
+            Some("wired"),
+            Some("declined"),
+        ),
+        (
+            &["n"],
+            &[CODEX_REFUSED, COPILOT_LEFT],
+            Some("declined"),
+            Some("declined"),
+        ),
+        (
+            &["all but codex", CLOSE],
+            &["no answer, so nothing was changed"],
+            Some("declined"),
+            None,
+        ),
+    ] {
+        let machine = Machine::new(true, false).with_codex();
+        machine.start(&["claude"]);
+        let machine = machine.with_copilot();
+        let (before, calls) = (record(&machine), machine.calls("claude").len());
+
+        let text = machine.install_asked(answers);
+
+        assert_eq!(text.matches(ASK).count(), 1, "{answers:?}: {text}");
+        let list = "\n  1  Claude Code  connected\n  2  Codex        not connected, you said no\n  3  Copilot\n";
+        assert!(text.contains(list), "{answers:?}: {text}");
+        for line in says {
+            assert!(text.contains(line), "{answers:?}: {line:?} not in:\n{text}");
+        }
+        assert_eq!(
+            text.contains("Renewed: "),
+            says.contains(&RENEWED),
+            "{text}"
+        );
+        assert_eq!(
+            text.contains(CODEX_REFUSED),
+            says.contains(&CODEX_REFUSED),
+            "{text}"
+        );
+        let after = record(&machine);
+        let answer = |id: &str| after["harnesses"][id]["answer"].as_str();
+        assert_eq!(answer("claude"), Some("wired"), "{answers:?}: {text}");
+        assert_eq!(answer("codex"), codex, "{answers:?}: {text}");
+        assert_eq!(answer("copilot"), copilot, "{answers:?}: {text}");
+        let hooks = machine.home.join(".codex/hooks.json");
+        assert_eq!(hooks.exists(), codex == Some("wired"), "{answers:?}");
+        let renewed = machine.calls("claude").len() > calls;
+        assert_eq!(renewed, says.contains(&RENEWED), "{answers:?}: {text}");
+        if copilot.is_none() {
+            assert_eq!(after, before, "{answers:?}: {text}");
+        }
+    }
+
+    // With no agent to ask about, there is no question.
+    let text = Machine::new(false, false).install_asked(&[]);
+    assert!(!text.contains(ASK), "{text}");
+    assert!(text.contains("Claude Code: `claude"), "{text}");
+}
+
+#[test]
+fn install_takes_every_name_of_an_agent_and_connects_only_those_named() {
+    for (args, connected) in [
+        (&["codex"][..], &["codex"][..]),
+        (&["--yes", "Codex"], &["codex"]),
+        (&["codex", "--yes", "codex"], &["codex"]),
+        (&["claude"], &["claude"]),
+        (&["claude code"], &["claude"]),
+        (&["claude", "code"], &["claude"]),
+        (&["Claude", "Code", "codex"], &["claude", "codex"]),
+        (&["antigravity", "claude"], &["agy", "claude"]),
+        (&["antigravity", "cli"], &["agy"]),
+        (&["antigravity cli"], &["agy"]),
+        (&["agy", "qwen", "code"], &["agy", "qwen"]),
+        (&["qwen"], &["qwen"]),
+    ] {
+        let machine = Machine::new(true, true).with_codex().with_qwen();
+        let text = said(&machine.run_args(&[&["install"], args].concat()));
+        let record = record(&machine);
+        let wired: Vec<_> = record["harnesses"].as_object().unwrap().iter().collect();
+        assert!(
+            wired.iter().all(|(_, r)| r["answer"] == "wired"),
+            "{record}"
+        );
+        let wired: Vec<_> = wired.into_iter().map(|(id, _)| id).collect();
+        assert_eq!(wired, connected, "{args:?}: {text}");
+    }
+}
+
+#[test]
+fn install_by_name_leaves_the_rest_of_the_record_as_it_was() {
+    let machine = Machine::new(true, false).with_codex().with_copilot();
+    machine.start(&["claude"]);
+    let mut before = record(&machine);
+    machine.run_args(&["install", "codex"]);
+    let mut after = record(&machine);
+    assert_eq!(after["harnesses"]["codex"]["answer"], "wired");
+    assert_eq!(after["harnesses"]["copilot"]["answer"], "declined");
+    for record in [&mut before, &mut after] {
+        record["codex"].take();
+        record["harnesses"]["codex"].take();
+    }
+    assert_eq!(after, before);
+
+    // One that fails names the command that retries it, and touches no other answer.
+    failing_claude(&machine);
+    let before = record(&machine);
+    let out = machine.run_with(&["install", "claude"]);
+    let text = said(&out);
+    assert!(!out.status.success(), "{text}");
+    assert!(
+        text.contains("could not connect Claude Code; run plotkeeper install claude to retry"),
+        "{text}"
+    );
+    assert_eq!(record(&machine), before);
+}
+
+#[test]
+fn uninstall_by_name_disconnects_that_agent_alone_and_keeps_it_refused() {
+    let machine = Machine::new(true, false).with_codex();
+    machine.write(".codex/hooks.json", CODEX_OWN);
+    let before = files(&machine.home);
+    machine.run("install");
+    machine.write(&format!("{DATA}/events.jsonl"), "{}\n");
+    let (mut connected, calls) = (files(&machine.home), machine.calls("claude"));
+    let claude = record(&machine)["harnesses"]["claude"].take();
+
+    let text = said(&machine.run_args(&["uninstall", "Codex"]));
+
+    assert!(
+        text.contains("Disconnected: Codex. A session that is open now may still be recorded until it ends. To connect it again: plotkeeper install codex\n"),
+        "{text}"
+    );
+    assert!(!text.contains("removed "), "{text}");
+    // Codex's file is the user's again; every other file but the record is as it was.
+    connected.insert(".codex/hooks.json".into(), CODEX_OWN.into());
+    let state = format!("{DATA}/install/state.json");
+    let mut now = files(&machine.home);
+    assert_ne!(now.remove(&state), connected.remove(&state));
+    assert_eq!(now, connected);
+    let answers = serde_json::json!({ "claude": claude, "codex": { "answer": "declined" } });
+    assert_eq!(record(&machine)["harnesses"], answers);
+    assert_eq!(machine.calls("claude"), calls);
+
+    // Again, it is not connected, which is said and is no error. An agent never asked about stays so.
+    let kept = files(&machine.home);
+    for (name, says) in [
+        ("codex", "Codex: not connected"),
+        ("cline", "Cline: not connected"),
+    ] {
+        let text = said(&machine.run_args(&["uninstall", name]));
+        assert!(
+            text.contains(says) && !text.contains("Disconnected"),
+            "{text}"
+        );
+        assert_eq!(files(&machine.home), kept, "{text}");
+    }
+
+    let text = machine.start(&["y"]);
+    assert!(!text.contains(ASK), "{text}");
+    assert_eq!(
+        fs::read_to_string(machine.home.join(".codex/hooks.json")).unwrap(),
+        CODEX_OWN
+    );
+
+    machine.run_args(&["install", "codex"]);
+    assert!(!codex_commands(&machine).0.is_empty());
+    machine.run("uninstall");
+    assert_eq!(outside(files(&machine.home)), outside(before));
+
+    // With no record there is nothing to disconnect, and none is made.
+    let machine = Machine::new(false, false).with_codex();
+    let text = said(&machine.run_args(&["uninstall", "codex"]));
+    assert!(text.contains("Codex: not connected"), "{text}");
+    assert!(files(&machine.home).is_empty(), "{text}");
+}
+
+#[test]
+fn an_uninstall_by_name_that_fails_is_said_and_can_be_run_again() {
+    let fails = Behaviour {
+        code: 1,
+        stderr: "no network".into(),
+        ..recording()
+    };
+    // Each agent with the step of its own command that fails.
+    for (id, label, words) in [
+        (
+            "claude",
+            "Claude Code",
+            &["uninstall", "plotkeeper@plotkeeper"][..],
+        ),
+        (
+            "claude",
+            "Claude Code",
+            &["marketplace", "remove", "plotkeeper"],
+        ),
+        ("agy", "Antigravity CLI", &["uninstall", "plotkeeper"]),
+        ("copilot", "Copilot", &["uninstall", "plotkeeper"]),
+        ("qwen", "Qwen Code", &["uninstall", "plotkeeper"]),
+        ("cline", "Cline", &["uninstall", "plotkeeper"]),
+        ("codex", "Codex", &[]),
+    ] {
+        let machine = Machine::new(true, true)
+            .with_codex()
+            .with_copilot()
+            .with_qwen()
+            .with_cline();
+        // Where agy keeps a plugin; the stand-in copies nothing there.
+        machine.write(".gemini/config/plugins/plotkeeper/plugin.json", "{}");
+        let before = files(&machine.home);
+        machine.run("install");
+        let others = |machine: &Machine| {
+            let mut answers = record(machine)["harnesses"].take();
+            answers.as_object_mut().unwrap().remove(id);
+            answers
+        };
+        let answers = others(&machine);
+        let hooks = machine.home.join(".codex/hooks.json");
+        let ours = fs::read(&hooks).unwrap();
+        if id == "codex" {
+            fs::write(&hooks, "{").unwrap();
+        } else {
+            fake_by_args(&machine.tools, id, &recording(), &[(words, fails.clone())]);
+        }
+
+        let out = machine.run_with(&["uninstall", id]);
+
+        let text = said(&out);
+        assert_eq!(out.status.code(), Some(1), "{id}: {text}");
+        assert!(text.contains("  failed: "), "{id}: {text}");
+        let retry = format!("could not disconnect {label}; run plotkeeper uninstall {id} to retry");
+        assert!(text.contains(&retry), "{id}: {text}");
+        assert!(!text.contains("Disconnected"), "{id}: {text}");
+        assert_eq!(others(&machine), answers, "{id}: {text}");
+        // A start neither connects it again nor asks about it.
+        let calls = machine.calls(id);
+        set_fingerprint(&machine, id, Some("older"));
+        let text = machine.start(&["y"]);
+        assert!(!text.contains(ASK) && !text.contains(label), "{id}: {text}");
+        assert_eq!(machine.calls(id), calls, "{id}: {text}");
+
+        if id == "codex" {
+            fs::write(&hooks, ours).unwrap();
+        } else {
+            fake(&machine.tools, id, &recording());
+        }
+        let text = said(&machine.run_args(&["uninstall", id]));
+        assert!(
+            text.contains(&format!("Disconnected: {label}. ")),
+            "{id}: {text}"
+        );
+        let text = said(&machine.run_args(&["uninstall", id]));
+        assert!(
+            text.contains(&format!("{label}: not connected")),
+            "{id}: {text}"
+        );
+        machine.run("uninstall");
+        assert_eq!(outside(files(&machine.home)), outside(before), "{id}");
+    }
+}
+
+#[test]
+fn after_an_install_that_failed_an_uninstall_by_name_is_not_stuck_on_what_is_not_there() {
+    let does = |code| Behaviour {
+        code,
+        ..recording()
+    };
+    const CLAUDE_PLUGIN: &[&str] = &["uninstall", "plotkeeper@plotkeeper"];
+    const REMOVE: &[&str] = &["remove", "plotkeeper"];
+    const PLUGIN: &[&str] = &["uninstall", "plotkeeper"];
+    // Whether it was connected before, the calls that work while the install fails, and those that work after it.
+    for (id, connected, works, works_after) in [
+        ("claude", false, &[][..], &[][..]),
+        // The marketplace goes in and the plugin does not, so only the marketplace is there to remove.
+        ("claude", false, &[&["plugins/claude"][..]], &[REMOVE]),
+        ("claude", true, &[CLAUDE_PLUGIN, REMOVE], &[]),
+        ("agy", false, &[], &[]),
+        ("agy", true, &[PLUGIN], &[]),
+        ("copilot", false, &[], &[]),
+        ("copilot", true, &[PLUGIN], &[]),
+        ("qwen", true, &[PLUGIN], &[]),
+        ("cline", true, &[PLUGIN], &[PLUGIN]),
+    ] {
+        let machine = Machine::new(true, true)
+            .with_copilot()
+            .with_qwen()
+            .with_cline();
+        let before = files(&machine.home);
+        if connected {
+            machine.run_args(&["install", id]);
+        }
+        let marketplace = machine.data().join("plugins").join("claude");
+        let marketplace = [marketplace.to_str().unwrap()];
+        let only = |works: &[&[&str]]| {
+            let works: Vec<_> = works
+                .iter()
+                .map(|words| match words {
+                    ["plugins/claude"] => (&marketplace[..], does(0)),
+                    words => (*words, does(0)),
+                })
+                .collect();
+            match id {
+                "claude" => claude(&machine.tools, &does(1), &works),
+                _ => drop(fake_by_args(&machine.tools, id, &does(1), &works)),
+            }
+        };
+        only(works);
+        let out = machine.run_with(&["install", id]);
+        assert!(
+            !out.status.success(),
+            "{id}, connected {connected}: {out:?}"
+        );
+        only(works_after);
+        let text = said(&machine.run_args(&["uninstall", id]));
+        assert_eq!(
+            text.contains("Disconnected"),
+            connected || !works.is_empty() || id == "agy",
+            "{id}: {text}"
+        );
+        machine.run("uninstall");
+        assert_eq!(files(&machine.home), before, "{id}, connected {connected}");
+    }
+}
+
+/// The user's own agy plugin of plotkeeper's name, which install moves aside.
+#[test]
+fn an_agy_plugin_moved_aside_comes_back_once_and_as_it_was_last() {
+    let machine = Machine::new(false, true);
+    let own = ".gemini/config/plugins/plotkeeper";
+    machine.write(&format!("{own}/plugin.json"), "{}");
+    machine.write(&format!("{own}/old.json"), "{}");
+    let backup = machine.data().join("install/backups/agy/plotkeeper");
+    let put_back = |machine: &Machine| {
+        let install = format!("plugin install {}", backup.display());
+        machine
+            .calls("agy")
+            .iter()
+            .filter(|c| **c == install)
+            .count()
+    };
+    machine.run_args(&["install", "agy"]);
+    let fails = Behaviour {
+        code: 1,
+        ..recording()
+    };
+    fake_by_args(
+        &machine.tools,
+        "agy",
+        &recording(),
+        &[(&["uninstall", "plotkeeper"], fails)],
+    );
+    assert!(!machine.run_with(&["uninstall", "agy"]).status.success());
+    // plotkeeper's own is still there: the retry would take the user's out in its place.
+    assert_eq!(put_back(&machine), 0);
+    fake(&machine.tools, "agy", &recording());
+    machine.run_args(&["uninstall", "agy"]);
+    assert_eq!(put_back(&machine), 1);
+
+    fs::remove_file(machine.home.join(own).join("old.json")).unwrap();
+    machine.run_args(&["install", "agy"]);
+    let kept: Vec<_> = files(&backup).into_keys().collect();
+    assert_eq!(kept, ["plugin.json"]);
+}
+
+#[test]
+fn a_name_that_is_unknown_or_not_found_changes_nothing_and_is_all_that_is_said() {
+    let names = "claude, agy, codex, cursor, copilot, qwen, opencode, cline";
+    for (args, why) in [
+        (&["install", "codx"][..], "unknown agent \"codx\""),
+        (&["install", "claude", "codx"], "unknown agent \"codx\""),
+        (&["install", "code"], "unknown agent \"code\""),
+        (&["install", "claude", "cli"], "unknown agent \"cli\""),
+        (
+            &["install", "claude,codex"],
+            "unknown agent \"claude,codex\"",
+        ),
+        (&["install", "--force"], "unknown agent \"--force\""),
+        // As a script's unset variable leaves it.
+        (&["install", ""], "unknown agent \"\""),
+        (&["uninstall", "claude", "codx"], "unknown agent \"codx\""),
+        (&["uninstall", "codex", ""], "unknown agent \"\""),
+        (&["uninstall", "--yes"], "unknown agent \"--yes\""),
+        (
+            &["install", "--yes", "claude", "opencode"],
+            "OpenCode: `opencode` not found",
+        ),
+    ] {
+        let machine = Machine::new(true, false).with_codex();
+        machine.start(&["codex"]);
+        let before = files(&machine.home);
+        let out = machine.run_with(args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+        assert!(out.stdout.is_empty(), "{args:?}: {out:?}");
+        let text = said(&out);
+        assert_eq!(text.lines().count(), 1, "{args:?}: {text}");
+        assert!(
+            text.contains(why) && text.contains(names),
+            "{args:?}: {text}"
+        );
+        assert_eq!(files(&machine.home), before, "{args:?}");
+        assert!(machine.calls("claude").is_empty(), "{args:?}");
+    }
 }
 
 // Unix only: it needs a terminal on the second process while the first process holds the lock.
@@ -2091,8 +2577,8 @@ fn since_when_an_agent_is_connected_is_kept_by_a_rewire_except_codexs() {
     set_field(&machine, "copilot", "connected_at", None);
     let begun = now();
     let text = machine.start(&[]);
-    assert!(text.contains("rewired Claude Code"), "{text}");
-    assert!(text.contains("rewired Copilot"), "{text}");
+    assert!(text.contains("renewed Claude Code"), "{text}");
+    assert!(text.contains("renewed Copilot"), "{text}");
     assert_eq!(connected_at(&machine, "claude"), Some(1000));
     assert_eq!(connected_at(&machine, "copilot"), None);
     assert!(
@@ -2132,19 +2618,19 @@ fn a_start_rewires_only_the_wired_harnesses_whose_rendered_entries_changed() {
     let text = machine.start(&[]);
 
     assert!(!text.contains(ASK), "{text}");
-    assert!(text.contains("plotkeeper: rewired Copilot"), "{text}");
+    assert!(text.contains("plotkeeper: renewed Copilot"), "{text}");
     assert!(machine.calls("copilot").len() > copilot_calls);
-    assert!(text.contains("plotkeeper: rewired Codex"), "{text}");
-    assert!(text.contains("plotkeeper: rewired Cursor"), "{text}");
+    assert!(text.contains("plotkeeper: renewed Codex"), "{text}");
+    assert!(text.contains("plotkeeper: renewed Cursor"), "{text}");
     assert!(text.contains(TRUST), "{text}");
-    assert!(!text.contains("rewired Claude Code"), "{text}");
+    assert!(!text.contains("renewed Claude Code"), "{text}");
     assert_eq!(machine.calls("claude").len(), claude_calls);
     assert_eq!(codex_commands(&machine), codex_new);
     assert_eq!(cursor_commands(&machine), cursor_new);
 
     // Rewired, they hold this build's fingerprints: the next start rewires nothing.
     let text = machine.start(&[]);
-    assert!(!text.contains("rewired"), "{text}");
+    assert!(!text.contains("renewed"), "{text}");
 }
 
 const TOOLS: [&str; 6] = ["claude", "agy", "codex", "copilot", "qwen", "cline"];
@@ -2164,7 +2650,7 @@ fn a_start_with_nothing_changed_runs_no_harness_cli() {
     let text = machine.start(&[]);
 
     assert!(!text.contains(ASK), "{text}");
-    assert!(!text.contains("rewired"), "{text}");
+    assert!(!text.contains("renewed"), "{text}");
     assert_eq!(
         TOOLS.iter().map(|t| machine.calls(t)).collect::<Vec<_>>(),
         calls
@@ -2182,13 +2668,13 @@ fn a_record_without_fingerprints_is_rewired_once_without_asking() {
 
     let text = machine.start(&[]);
     assert!(!text.contains(ASK), "{text}");
-    assert!(text.contains("plotkeeper: rewired Claude Code"), "{text}");
-    assert!(text.contains("plotkeeper: rewired Codex"), "{text}");
+    assert!(text.contains("plotkeeper: renewed Claude Code"), "{text}");
+    assert!(text.contains("plotkeeper: renewed Codex"), "{text}");
     assert!(machine.calls("claude").len() > calls);
 
     let calls = machine.calls("claude").len();
     let text = machine.start(&[]);
-    assert!(!text.contains("rewired"), "{text}");
+    assert!(!text.contains("renewed"), "{text}");
     assert_eq!(machine.calls("claude").len(), calls);
 }
 
@@ -2201,7 +2687,7 @@ fn a_declined_harness_whose_entries_changed_is_not_rewired() {
 
     let text = machine.start(&[]);
 
-    assert!(!text.contains("rewired"), "{text}");
+    assert!(!text.contains("renewed"), "{text}");
     assert!(machine.calls("claude").is_empty());
     assert!(!machine.home.join(".codex/hooks.json").exists());
 }
@@ -2218,14 +2704,8 @@ fn install_then_a_rewire_on_start_then_uninstall_leaves_every_file_outside_the_d
     as_an_older_template_left_it(&machine, ".cursor/hooks.json", "cursor", "afterFileEdit");
     set_fingerprint(&machine, "codex", Some("older"));
     set_fingerprint(&machine, "cursor", Some("older"));
-    assert!(machine.start(&[]).contains("rewired Codex"));
+    assert!(machine.start(&[]).contains("renewed Codex"));
     machine.run("uninstall");
-    let outside = |files: BTreeMap<String, Vec<u8>>| {
-        files
-            .into_iter()
-            .filter(|(p, _)| !p.starts_with(&format!("{DATA}/")))
-            .collect::<BTreeMap<_, _>>()
-    };
     assert_eq!(outside(files(&machine.home)), outside(before));
 }
 
@@ -2277,7 +2757,7 @@ fn the_server_says_nothing_is_wired_after_a_declined_start_and_wired_after_insta
     }
     let url = line.trim().strip_prefix("plotkeeper: ").unwrap().to_owned();
     let before = wired(&url);
-    machine.run("install");
+    machine.run_args(&["install", "claude", "codex"]);
     let after = wired(&url);
     // Connected before #1549: no time, so the page is not told of it.
     set_field(&machine, "claude", "connected_at", None);
@@ -2336,7 +2816,7 @@ fn a_start_after_an_uninstall_that_failed_partway_never_rewires_and_asks_again()
 
     let text = machine.start_without_terminal();
 
-    assert!(!text.contains("rewired"), "{text}");
+    assert!(!text.contains("renewed"), "{text}");
     assert_eq!(
         machine.calls("claude")[calls..],
         [] as [String; 0],
@@ -2375,7 +2855,12 @@ fn a_rewire_that_fails_for_one_harness_still_rewires_the_others_and_asks_about_n
 
     assert!(text.contains("Claude Code"), "{text}");
     assert!(text.contains("no network"), "{text}");
-    assert!(text.contains("plotkeeper: rewired Codex"), "{text}");
+    assert!(
+        text.contains("plotkeeper: could not renew Claude Code: ")
+            && text.contains("run plotkeeper install claude to retry"),
+        "{text}"
+    );
+    assert!(text.contains("plotkeeper: renewed Codex"), "{text}");
     assert_eq!(codex_commands(&machine), codex_new);
     #[cfg(unix)]
     assert!(text.contains("Cursor not connected"), "{text}");
@@ -2474,14 +2959,14 @@ fn a_harness_wired_before_answers_stays_wired_when_a_start_saves_without_it_on_t
     assert!(
         machine
             .start_without_terminal()
-            .contains("rewired Claude Code")
+            .contains("renewed Claude Code")
     );
     fs::rename(&kept, &codex).unwrap();
 
     let text = machine.start_without_terminal();
 
     assert!(!text.contains("not connected"), "{text}");
-    assert!(text.contains("plotkeeper: rewired Codex"), "{text}");
+    assert!(text.contains("plotkeeper: renewed Codex"), "{text}");
 }
 
 #[test]
@@ -2499,7 +2984,7 @@ fn a_decline_keeps_a_harness_wired_before_answers_that_is_off_the_path() {
     let text = machine.start_without_terminal();
 
     assert!(!text.contains("not connected"), "{text}");
-    assert!(text.contains("plotkeeper: rewired Codex"), "{text}");
+    assert!(text.contains("plotkeeper: renewed Codex"), "{text}");
 }
 
 const SAVED_DIFF: &str = "refs/plotkeeper/turns/session/0/tree-end";
@@ -2521,7 +3006,7 @@ fn uninstall_with_git(machine: &Machine, mut command: Command, answer: &str) -> 
 fn uninstall_keeps_saved_diffs_without_a_terminal_even_with_a_piped_yes() {
     use studio_test_support::{git, repo_in};
 
-    let machine = Machine::new(false, false);
+    let machine = Machine::new(false, false).with_codex();
     machine.run("install");
     let repo = repo_in(&machine.home, "project");
     fs::write(repo.join("file"), "saved change\n").unwrap();
@@ -2532,6 +3017,12 @@ fn uninstall_keeps_saved_diffs_without_a_terminal_even_with_a_piped_yes() {
         &format!("{DATA}/projects.json"),
         &serde_json::json!([repo]).to_string(),
     );
+    // By name it says nothing of them. Codex's own step runs no command, so the real PATH starts no agent.
+    let mut command = machine.command();
+    command.args(["uninstall", "codex"]);
+    let text = said(&uninstall_with_git(&machine, command, "yes"));
+    assert!(text.contains("Disconnected: Codex"), "{text}");
+    assert!(!text.contains("saved diffs"), "{text}");
     let mut command = machine.command();
     command.arg("uninstall");
     let out = uninstall_with_git(&machine, command, "yes");

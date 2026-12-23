@@ -196,6 +196,12 @@ impl State {
 }
 
 impl HarnessRecord {
+    const DECLINED: HarnessRecord = HarnessRecord {
+        answer: Answer::Declined,
+        fingerprint: None,
+        connected_at: None,
+    };
+
     /// The record of `harness` just wired to the hook binaries in `bin`, carrying over from the `earlier` one since when
     /// it is connected.
     fn wired(
@@ -223,7 +229,8 @@ impl HarnessRecord {
     }
 }
 
-/// The user's answer for a harness: `plotkeeper install` and picking it at a start record it wired, leaving it out declined.
+/// The user's answer for a harness: picking or naming it to `plotkeeper install`, or picking it at a start, records it
+/// wired; leaving it out, or `plotkeeper uninstall` with its name, declined.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Answer {
@@ -613,43 +620,115 @@ fn privacy_notice(out: &mut dyn Write) {
     }
 }
 
+/// The terminal a question is asked in: where its answers are read, and where it is written. That is stderr, so
+/// `plotkeeper install > log` still shows it.
+pub type Terminal<'a> = (&'a mut dyn BufRead, &'a mut dyn Write);
+
 /// `plotkeeper install` for `home`, with the hook binaries taken from `beside` and the harnesses found on `path`.
-/// Prints each step to `out`. A harness not found is skipped with one line; a harness that fails is said on its line
-/// and the others are still wired, each recorded for uninstall as it succeeds, and the error names the failed ones.
+/// Wires the harnesses `names`, and leaves every other answer alone; one not found is an error before anything is said or
+/// changed. With no names it asks on `terminal` which of those found to wire ([`choose`]), and with no terminal it wires
+/// each one found that the user has not refused. Prints each step to `out`. A harness that fails is said on its line and
+/// the others are still wired, each recorded for uninstall as it succeeds, and the error names the failed ones.
 pub fn install(
     home: &Path,
     beside: &Path,
     path: Option<&OsStr>,
+    names: &[Harness],
+    terminal: Option<Terminal>,
     out: &mut dyn Write,
 ) -> Result<(), String> {
-    privacy_notice(out);
-    install_on(home, beside, path, cfg!(windows), out)
+    install_on(home, beside, path, names, cfg!(windows), terminal, out)
 }
 
 fn install_on(
     home: &Path,
     beside: &Path,
     path: Option<&OsStr>,
+    names: &[Harness],
     windows: bool,
+    terminal: Option<Terminal>,
     out: &mut dyn Write,
 ) -> Result<(), String> {
-    connecting(out);
-    let Wired {
-        failed, connected, ..
-    } = wire(home, beside, path, None, windows, out)?;
-    crate::hook_check::check(&studio_hook::bin_dir(home), windows, true, out);
-    say_connected(&connected, out);
+    let found = found(home, path);
+    let missing: Vec<_> = names
+        .iter()
+        .filter(|h| !found.contains(h))
+        .map(|h| h.not_found(windows))
+        .collect();
+    if !missing.is_empty() {
+        return Err(nothing_changed(&missing.join("; ")));
+    }
+    // Output only: a closed terminal is no error.
+    writeln!(out, "plotkeeper install").ok();
+    privacy_notice(out);
+    let (mut picked, mut left, mut refused) = (names.to_vec(), Vec::new(), Vec::new());
+    let mut asked = false;
+    if names.is_empty() {
+        let state = load(home)?.unwrap_or_default();
+        let listed: Vec<_> = found.iter().map(|h| (*h, h.answer(&state))).collect();
+        picked = match terminal {
+            Some((answers, question)) if !found.is_empty() => {
+                asked = true;
+                say_not_found(home, path, windows, question);
+                let changes = changes(home, path, &found, windows);
+                choose(&listed, &changes, answers, question).ok_or(
+                    "no answer, so nothing was changed; to connect without a question, run plotkeeper install --yes",
+                )?
+            }
+            _ => {
+                let missing = HARNESSES.iter().filter(|h| !found.contains(h));
+                missing.for_each(|h| say(out, h.skipped(windows)));
+                not_refused(&listed)
+            }
+        };
+        for (harness, answer) in listed {
+            match answer {
+                _ if picked.contains(&harness) => {}
+                None => left.push(harness),
+                Some(Answer::Declined) => refused.push(harness),
+                Some(Answer::Wired) => {}
+            }
+        }
+    }
+    let mut failed = Vec::new();
+    if !(asked && picked.is_empty()) {
+        connecting(out);
+        let wired = wire(home, beside, path, &picked, windows, out)?;
+        crate::hook_check::check(&studio_hook::bin_dir(home), windows, true, out);
+        say_connected(&wired.connected, out);
+        if !wired.renewed.is_empty() {
+            // Output only: a closed terminal is no error.
+            writeln!(out, "Renewed: {}", labels(&wired.renewed)).ok();
+        }
+        failed = wired
+            .failed
+            .into_iter()
+            .map(|(harness, _)| harness)
+            .collect();
+    } else if left.is_empty() {
+        // Output only: a closed terminal is no error.
+        writeln!(out, "Nothing was changed.").ok();
+    }
+    for harness in refused {
+        // Output only: a closed terminal is no error.
+        writeln!(
+            out,
+            "{}: skipped, as you said no; to connect it: plotkeeper install {}",
+            harness.label(),
+            harness.id()
+        )
+        .ok();
+    }
+    // Last, as at a start: a wiring that stopped refuses nothing.
+    decline(home, &left)?;
+    say_left(&left, out);
     if failed.is_empty() {
         return Ok(());
     }
     Err(format!(
-        "could not wire {}; run plotkeeper install again to retry them",
-        labels(
-            &failed
-                .iter()
-                .map(|(harness, _)| *harness)
-                .collect::<Vec<_>>()
-        )
+        "could not connect {}; run plotkeeper install {} to retry",
+        labels(&failed),
+        ids(&failed)
     ))
 }
 
@@ -663,21 +742,22 @@ fn connecting(out: &mut dyn Write) {
 struct Wired {
     /// The harnesses just connected, and Codex when its hooks changed; one only wired again is not among them.
     connected: Vec<Harness>,
+    /// Those that were connected already, and were only wired again.
+    renewed: Vec<Harness>,
     /// The harnesses that failed, with their errors.
     failed: Vec<(Harness, String)>,
     /// What the user should know of one that was wired.
     notes: Vec<String>,
 }
 
-/// Wires the harnesses found on `path`, or of those only the ones in `only`, and records each as wired. With `only`,
-/// the harnesses not found are not said. A harness that fails is said to `out` and goes on to the next; the failed
-/// ones come back with their errors, and the notes said to `out` come back too. An error before the harnesses (the hook
-/// copies, the record) stops it all.
+/// Wires `harnesses`, found on `path`, in install's order, and records each as wired. A harness that fails is said to
+/// `out` and goes on to the next; the failed ones come back with their errors, and the notes said to `out` come back
+/// too. An error before the harnesses (the hook copies, the record) stops it all.
 fn wire(
     home: &Path,
     beside: &Path,
     path: Option<&OsStr>,
-    only: Option<&[Harness]>,
+    harnesses: &[Harness],
     windows: bool,
     out: &mut dyn Write,
 ) -> Result<Wired, String> {
@@ -721,15 +801,10 @@ fn wire(
     }
     save(home, &state)?;
 
-    let (mut connected, mut failed, mut notes) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut connected, mut renewed) = (Vec::new(), Vec::new());
+    let (mut failed, mut notes) = (Vec::new(), Vec::new());
     for harness in HARNESSES {
-        if !harness.found(home, path) {
-            if only.is_none() {
-                say(out, harness.skipped(windows));
-            }
-            continue;
-        }
-        if only.is_some_and(|only| !only.contains(&harness)) {
+        if !harnesses.contains(&harness) {
             continue;
         }
         let wired =
@@ -742,6 +817,8 @@ fn wire(
                 save(home, &state)?;
                 if new {
                     connected.push(harness);
+                } else {
+                    renewed.push(harness);
                 }
                 Ok(note)
             });
@@ -760,6 +837,7 @@ fn wire(
     }
     Ok(Wired {
         connected,
+        renewed,
         failed,
         notes,
     })
@@ -787,22 +865,19 @@ fn wire_one(
             let dir = plugins_dir(home).join("claude");
             render_claude(&dir, bin, windows)?;
             if state.claude {
-                // A second install starts from none; either may already be gone.
-                run(
-                    &claude,
-                    &["plugin".as_ref(), "uninstall".as_ref(), CLAUDE_ID.as_ref()],
-                )
-                .ok();
-                run(
-                    &claude,
-                    &[
-                        "plugin".as_ref(),
-                        "marketplace".as_ref(),
-                        "remove".as_ref(),
-                        NAME.as_ref(),
-                    ],
-                )
-                .ok();
+                // A second install starts from none; either may already be gone. What went is recorded, so an install
+                // that fails below leaves uninstall nothing to undo that is not there.
+                let plugin: [&OsStr; 3] =
+                    ["plugin".as_ref(), "uninstall".as_ref(), CLAUDE_ID.as_ref()];
+                state.claude_plugin_gone |= run(&claude, &plugin).is_ok();
+                let marketplace: [&OsStr; 4] = [
+                    "plugin".as_ref(),
+                    "marketplace".as_ref(),
+                    "remove".as_ref(),
+                    NAME.as_ref(),
+                ];
+                state.claude = run(&claude, &marketplace).is_err();
+                save(home, state)?;
             }
             run(
                 &claude,
@@ -813,6 +888,8 @@ fn wire_one(
                     dir.as_os_str(),
                 ],
             )?;
+            // Until the plugin is in, only the marketplace is there to remove.
+            state.claude_plugin_gone |= !state.claude;
             state.claude = true;
             save(home, state)?;
             say(
@@ -842,7 +919,10 @@ fn wire_one(
                 if ours || state.agy_backups.iter().any(|n| n == name) || !installed.is_dir() {
                     continue;
                 }
-                copy_dir(&installed, &backups.join("agy").join(name))
+                let backup = backups.join("agy").join(name);
+                // One an uninstall by name put back already would leave its files among the new ones.
+                fs::remove_dir_all(&backup).ok();
+                copy_dir(&installed, &backup)
                     .map_err(|e| format!("could not back up {}: {e}", installed.display()))?;
                 state.agy_backups.push(name.to_owned());
                 save(home, state)?;
@@ -881,7 +961,7 @@ fn wire_one(
 
 /// The harnesses plotkeeper wires, in the order install goes through them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Harness {
+pub enum Harness {
     Claude,
     Agy,
     Codex,
@@ -902,6 +982,41 @@ const HARNESSES: [Harness; 8] = [
     Harness::Opencode,
     Harness::Cline,
 ];
+
+/// The harnesses found on `path`.
+fn found(home: &Path, path: Option<&OsStr>) -> Vec<Harness> {
+    let mut found = HARNESSES.to_vec();
+    found.retain(|h| h.found(home, path));
+    found
+}
+
+/// The agents the arguments `args` of `plotkeeper install` or `uninstall` name, in install's order. A name of two words
+/// may be one argument or two. An argument that is empty is an unknown name too, never no name: a script's unset
+/// variable must not uninstall every agent.
+pub fn named(args: &[&str]) -> Result<Vec<Harness>, String> {
+    let unknown = |word: &str| Err(nothing_changed(&format!("unknown agent {word:?}")));
+    if args.iter().any(|arg| arg.trim().is_empty()) {
+        return unknown("");
+    }
+    let words: Vec<_> = args.iter().flat_map(|a| a.split_whitespace()).collect();
+    let mut named = Vec::new();
+    let mut rest = &words[..];
+    while let [first, ..] = rest {
+        let Some((harness, used)) = Harness::leading(rest) else {
+            return unknown(first);
+        };
+        named.push(harness);
+        rest = &rest[used..];
+    }
+    let agents = HARNESSES.into_iter();
+    Ok(agents.filter(|h| named.contains(h)).collect())
+}
+
+/// The error for `why` the agents named cannot be used, with the names plotkeeper knows.
+fn nothing_changed(why: &str) -> String {
+    let names = HARNESSES.map(Harness::id).join(", ");
+    format!("{why}; nothing was changed. The names are {names}")
+}
 
 /// What an agent just connected needs before its sessions show (spec #1548, "After connecting").
 #[derive(Clone, Copy, serde::Serialize)]
@@ -950,6 +1065,14 @@ impl Harness {
                 || name == h.label().to_lowercase()
                 || (*h == Harness::Agy && name == "antigravity")
         })
+    }
+
+    /// The agent named at the start of `words`, and by how many of them. The longer name first: "claude code" is one
+    /// agent, not "claude" and an unknown word.
+    fn leading(words: &[&str]) -> Option<(Harness, usize)> {
+        [2, 1]
+            .into_iter()
+            .find_map(|n| Some((Harness::named(&words.get(..n)?.join(" "))?, n)))
     }
 
     /// What it needs once connected.
@@ -1004,14 +1127,22 @@ impl Harness {
         }
     }
 
+    /// Says it is not found, by what was looked for.
+    fn not_found(self, windows: bool) -> String {
+        match self {
+            Harness::Claude if windows => {
+                "Claude Code: `claude.exe` not found (install Claude Code's native build)".into()
+            }
+            Harness::Cursor => "Cursor: `~/.cursor`, `cursor` and `agent` not found".into(),
+            _ => format!("{}: `{}` not found", self.label(), self.id()),
+        }
+    }
+
     /// The line install prints when it is not found.
     fn skipped(self, windows: bool) -> String {
         match self {
             Harness::Claude if windows => "Claude Code: `claude.exe` not found, skipped. Install Claude Code's native build (claude.exe).".into(),
-            Harness::Cursor => {
-                "Cursor: `~/.cursor`, `cursor` and `agent` not found, skipped".into()
-            }
-            _ => format!("{}: `{}` not found, skipped", self.label(), self.id()),
+            _ => format!("{}, skipped", self.not_found(windows)),
         }
     }
 
@@ -1092,6 +1223,14 @@ impl Harness {
             Harness::Cline => state.cline,
         }
     }
+
+    /// Whether an uninstall by name has something to do for it: it is wired, or an uninstall or an install that failed
+    /// partway left something of it recorded.
+    fn to_undo(self, state: &State) -> bool {
+        self.answer(state) == Some(Answer::Wired)
+            || self.flagged(state)
+            || (self == Harness::Agy && !state.agy_backups.is_empty())
+    }
 }
 
 /// Says of the agents just `connected` which show at their next prompt and which need a step first.
@@ -1138,6 +1277,12 @@ fn say_next(harness: Harness, out: &mut dyn Write) {
 fn labels(harnesses: &[Harness]) -> String {
     let labels: Vec<_> = harnesses.iter().map(|h| h.label()).collect();
     labels.join(", ")
+}
+
+/// The names of `harnesses`, as `plotkeeper install` takes them.
+fn ids(harnesses: &[Harness]) -> String {
+    let ids: Vec<_> = harnesses.iter().map(|h| h.id()).collect();
+    ids.join(" ")
 }
 
 /// A connected agent, as the page is told of it.
@@ -1196,10 +1341,7 @@ pub fn wire_on_start(
     terminal: Option<&mut dyn BufRead>,
     out: &mut dyn Write,
 ) -> Result<(), String> {
-    let found: Vec<_> = HARNESSES
-        .into_iter()
-        .filter(|h| h.found(home, path))
-        .collect();
+    let found = found(home, path);
     rewire_changed(home, path, &found, windows, out)?;
     let state = load(home)?.unwrap_or_default();
     let mut unasked = found;
@@ -1240,14 +1382,8 @@ pub fn wire_on_start(
             connected,
             failed,
             notes,
-        } = wire(
-            home,
-            beside,
-            path,
-            Some(&picked),
-            windows,
-            &mut std::io::sink(),
-        )?;
+            ..
+        } = wire(home, beside, path, &picked, windows, &mut std::io::sink())?;
         say_connected(&connected, out);
         notes.iter().for_each(|note| say(out, note));
         for (harness, e) in &failed {
@@ -1267,21 +1403,16 @@ pub fn wire_on_start(
     Ok(())
 }
 
-/// Records each of `harnesses` as declined, so a start never asks about it again.
+/// Records each of `harnesses` as declined, so a start never asks about it again. One answered meanwhile, as by
+/// another plotkeeper while the question stood, keeps that answer.
 fn decline(home: &Path, harnesses: &[Harness]) -> Result<(), String> {
     if harnesses.is_empty() {
         return Ok(());
     }
     let mut state = load(home)?.unwrap_or_default();
     for harness in harnesses {
-        state.harnesses.insert(
-            harness.id().to_owned(),
-            HarnessRecord {
-                answer: Answer::Declined,
-                fingerprint: None,
-                connected_at: None,
-            },
-        );
+        let answer = state.harnesses.entry(harness.id().to_owned());
+        answer.or_insert(HarnessRecord::DECLINED);
     }
     save(home, &state)
 }
@@ -1292,13 +1423,12 @@ fn say_left(left: &[Harness], out: &mut dyn Write) {
         return;
     }
     let them = if left.len() == 1 { "it" } else { "them" };
-    let ids: Vec<_> = left.iter().map(|h| h.id()).collect();
     // Output only: a closed terminal is no error.
     writeln!(
         out,
         "Not connected: {}. To connect {them} later: plotkeeper install {}",
         labels(left),
-        ids.join(" ")
+        ids(left)
     )
     .ok();
 }
@@ -1339,29 +1469,53 @@ fn choose(
     terminal: &mut dyn BufRead,
     out: &mut dyn Write,
 ) -> Option<Vec<Harness>> {
-    let ((first, _), (last, _)) = (listed.first()?, listed.last()?);
-    let keys = match listed.len() {
-        1 => "Connect it? Enter = yes · n = no".to_owned(),
-        2 => format!(
-            "Connect them? Enter = all · 1 or {} = only that one · n = none",
-            first.id()
-        ),
-        _ => format!(
-            "Connect them? Enter = all · 1 3 or {} = only those · n = none",
-            first.id()
-        ),
+    let numbered: Vec<_> = (1..).zip(listed.iter().copied()).collect();
+    let (connected, offered): (Vec<_>, Vec<_>) = numbered
+        .iter()
+        .partition(|(_, (_, answer))| *answer == Some(Answer::Wired));
+    // The example is an agent refused, if there is one, as only its number or its name connects it.
+    let refused = offered.iter().find(|(_, (_, answer))| answer.is_some());
+    let (number, (example, _)) = refused.or(offered.first()).or(connected.first())?;
+    let picks = match listed.len() {
+        1 | 2 => format!("{number} or {} = only that one", example.id()),
+        _ => format!("1 3 or {} = only those", example.id()),
     };
-    let list: Vec<_> = (1..)
-        .zip(listed)
-        .map(|(number, (harness, _))| format!("  {number}  {}", harness.label()))
-        .collect();
-    let question = format!(
-        "\n{}\n\n{keys} · ? = what changes\n\
-         Any you leave out stay off, and plotkeeper won't ask about them again.\n\
-         To connect one later: plotkeeper install {}",
-        list.join("\n"),
-        last.id()
-    );
+    let keys = match listed.len() {
+        _ if !unanswered(listed) => {
+            format!("Which to connect? Enter = {KEEP_AND_ADD} · {picks} · n = add none")
+        }
+        1 => "Connect it? Enter = yes · n = no".to_owned(),
+        _ => format!("Connect them? Enter = all · {picks} · n = none"),
+    };
+    let width = listed.iter().map(|(h, _)| h.label().len()).max()?;
+    let mut lines = vec![String::new()];
+    lines.extend(numbered.iter().map(|(number, (harness, answer))| {
+        let mark = match answer {
+            None => "",
+            Some(Answer::Wired) => "connected",
+            Some(Answer::Declined) => "not connected, you said no",
+        };
+        let line = format!("  {number}  {:width$}  {mark}", harness.label());
+        line.trim_end().to_owned()
+    }));
+    lines.extend([String::new(), format!("{keys} · ? = what changes")]);
+    if let Some((_, (harness, _))) = connected.first() {
+        lines.push(format!(
+            "Connected agents stay connected; to disconnect one: plotkeeper uninstall {}",
+            harness.id()
+        ));
+    }
+    if let Some((_, (last, _))) = offered.last() {
+        let others = if connected.is_empty() { "" } else { " others" };
+        lines.push(format!(
+            "Any{others} you leave out stay off, and plotkeeper won't ask about them again."
+        ));
+        lines.push(format!(
+            "To connect one later: plotkeeper install {}",
+            last.id()
+        ));
+    }
+    let question = lines.join("\n");
     let mut said = question.clone();
     loop {
         // Output only: a closed terminal is no error.
@@ -1397,22 +1551,37 @@ enum Reply {
     AskAgain(String),
 }
 
+/// What Enter does once some agents have an answer.
+const KEEP_AND_ADD: &str = "keep connected, add new";
+
+/// Whether none of `listed` has an answer yet, as at the first start, so Enter is all of them.
+fn unanswered(listed: &[(Harness, Option<Answer>)]) -> bool {
+    listed.iter().all(|(_, answer)| answer.is_none())
+}
+
+/// Those of `listed`, each with its present answer, that the user has not refused.
+fn not_refused(listed: &[(Harness, Option<Answer>)]) -> Vec<Harness> {
+    let kept = listed.iter().filter(|(_, a)| *a != Some(Answer::Declined));
+    kept.map(|(harness, _)| *harness).collect()
+}
+
 /// Reads one `line` typed at the question about the agents `listed`, each with its present answer. A yes is every
 /// agent not refused, a no none, and anything else numbers of the list and agents' names. A line with any other word is
 /// asked again, so a typo never refuses an agent.
 fn read_answer(line: &str, listed: &[(Harness, Option<Answer>)]) -> Reply {
-    let not_refused = || {
-        let kept = listed.iter().filter(|(_, a)| *a != Some(Answer::Declined));
-        Reply::Connect(kept.map(|(harness, _)| *harness).collect())
-    };
     let line = line.trim();
     if line.is_empty() {
-        return not_refused();
+        return Reply::Connect(not_refused(listed));
     }
     // Quoted with its control characters escaped, as it goes back to the terminal.
     let ask_again = || {
+        let keys = if unanswered(listed) {
+            "Enter for all, or n for none".to_owned()
+        } else {
+            format!("Enter to {KEEP_AND_ADD}, or n to add none")
+        };
         Reply::AskAgain(format!(
-            "I didn't understand {line:?}. Type numbers or names from the list, Enter for all, or n for none."
+            "I didn't understand {line:?}. Type numbers or names from the list, {keys}."
         ))
     };
     let lower = line.to_lowercase().replace([',', '&', '+'], " ");
@@ -1422,7 +1591,7 @@ fn read_answer(line: &str, listed: &[(Harness, Option<Answer>)]) -> Reply {
         .collect();
     match words[..] {
         [] => return ask_again(),
-        ["y" | "yes" | "all"] => return not_refused(),
+        ["y" | "yes" | "all"] => return Reply::Connect(not_refused(listed)),
         ["n" | "no" | "none"] => return Reply::Connect(Vec::new()),
         ["?"] => return Reply::Explain,
         _ => {}
@@ -1434,11 +1603,7 @@ fn read_answer(line: &str, listed: &[(Harness, Option<Answer>)]) -> Reply {
             let index = first.parse::<usize>().ok()?.checked_sub(1)?;
             Some((listed.get(index)?.0, 1))
         };
-        // The longer name first: "claude code" is one agent, not "claude" and an unknown word.
-        let name = [2, 1]
-            .into_iter()
-            .find_map(|n| Some((Harness::named(&rest.get(..n)?.join(" "))?, n)));
-        let Some((harness, used)) = name.or_else(number) else {
+        let Some((harness, used)) = Harness::leading(rest).or_else(number) else {
             return ask_again();
         };
         if !listed.iter().any(|(h, _)| *h == harness) {
@@ -1503,8 +1668,9 @@ fn rewire_changed(
                 // The others are still rewired, and the asking step still runs.
                 writeln!(
                     out,
-                    "plotkeeper: could not rewire {}: {e}; run plotkeeper install to retry",
-                    harness.label()
+                    "plotkeeper: could not renew {}: {e}; run plotkeeper install {} to retry",
+                    harness.label(),
+                    harness.id()
                 )
                 .ok();
                 continue;
@@ -1513,7 +1679,7 @@ fn rewire_changed(
         // Output only: a closed terminal is no error.
         writeln!(
             out,
-            "plotkeeper: rewired {}, as plotkeeper's hooks for it changed",
+            "plotkeeper: renewed {}, as plotkeeper's hooks for it changed",
             harness.label()
         )
         .ok();
@@ -1784,12 +1950,13 @@ fn install_copilot(
         fs::write(&file, text).map_err(|e| format!("could not write {}: {e}", file.display()))?;
     }
     if state.copilot {
-        // Already gone is fine: the install below puts it back.
-        run(
+        // Already gone is fine: the install below puts it back. One that fails leaves uninstall nothing to undo.
+        let gone = run(
             copilot,
             &["plugin".as_ref(), "uninstall".as_ref(), NAME.as_ref()],
-        )
-        .ok();
+        );
+        state.copilot = gone.is_err();
+        save(home, state)?;
     }
     run(
         copilot,
@@ -2136,6 +2303,63 @@ pub fn uninstall_with(
     }
 }
 
+/// `plotkeeper uninstall` for the harnesses `names` alone: undoes what install recorded for each, and records it as
+/// declined, so a start neither wires it nor asks about it. The other harnesses, the data folder's `bin/` and `plugins/`,
+/// the record and the saved diffs stay. A harness that is not wired is said and is left as it is. A step that fails is
+/// said and stays recorded, as in [`uninstall`], so the same command retries it.
+pub fn uninstall_named(
+    home: &Path,
+    path: Option<&OsStr>,
+    names: &[Harness],
+    out: &mut dyn Write,
+) -> Result<(), String> {
+    let mut state = load(home)?.unwrap_or_default();
+    let (wired, not): (Vec<_>, Vec<_>) = names.iter().copied().partition(|h| h.to_undo(&state));
+    for harness in not {
+        say(out, format!("{}: not connected", harness.label()));
+    }
+    if wired.is_empty() {
+        return Ok(());
+    }
+    // First, so an uninstall that stops or fails partway is not wired again by a start.
+    for harness in &wired {
+        let id = harness.id().to_owned();
+        state.harnesses.insert(id, HarnessRecord::DECLINED);
+    }
+    save(home, &state)?;
+    let mut undo = Undo::new(home, path, cfg!(windows), state, out);
+    let (mut gone, mut failed) = (Vec::new(), Vec::new());
+    for harness in wired {
+        let before = undo.failed;
+        undo.harness(harness);
+        save(home, &undo.state)?;
+        if undo.failed == before {
+            gone.push(harness);
+        } else {
+            failed.push(harness);
+        }
+    }
+    if !gone.is_empty() {
+        let them = if gone.len() == 1 { "it" } else { "them" };
+        // Output only: a closed terminal is no error.
+        writeln!(
+            undo.out,
+            "Disconnected: {}. A session that is open now may still be recorded until it ends. To connect {them} again: plotkeeper install {}",
+            labels(&gone),
+            ids(&gone)
+        )
+        .ok();
+    }
+    if failed.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "could not disconnect {}; run plotkeeper uninstall {} to retry",
+        labels(&failed),
+        ids(&failed)
+    ))
+}
+
 /// [`uninstall`] for entries rendered for native Windows, or not.
 fn unwire(
     home: &Path,
@@ -2144,22 +2368,14 @@ fn unwire(
     out: &mut dyn Write,
 ) -> Result<usize, String> {
     let Some(mut state) = load(home)? else {
-        say(out, "no agent wiring to undo");
+        say(out, "no agent is connected, so there is nothing to undo");
         return Ok(0);
     };
     // Every answer is forgotten, so the next start asks again as on a first run.
     state.harnesses.clear();
-    let mut undo = Undo {
-        home,
-        path,
-        windows,
-        out,
-        backups: record_dir(home).join("backups"),
-        bin: studio_hook::bin_dir(home),
-        state,
-        failed: 0,
-    };
-    undo.hook_files();
+    let mut undo = Undo::new(home, path, windows, state, out);
+    undo.codex();
+    undo.cursor();
     undo.copilot();
     undo.qwen();
     undo.opencode();
@@ -2248,29 +2464,66 @@ struct Undo<'a> {
     failed: usize,
 }
 
-impl Undo<'_> {
+impl<'a> Undo<'a> {
+    fn new(
+        home: &'a Path,
+        path: Option<&'a OsStr>,
+        windows: bool,
+        state: State,
+        out: &'a mut dyn Write,
+    ) -> Undo<'a> {
+        Undo {
+            home,
+            path,
+            windows,
+            out,
+            backups: record_dir(home).join("backups"),
+            bin: studio_hook::bin_dir(home),
+            state,
+            failed: 0,
+        }
+    }
+
     fn fail(&mut self, e: String) {
         say(self.out, format!("failed: {e}"));
         self.failed += 1;
     }
 
-    /// Codex's and Cursor's hooks files.
-    fn hook_files(&mut self) {
-        if let Some(codex) = &self.state.codex {
-            match codex_file(self.home, self.windows)
-                .uninstall(self.home, codex, &self.bin, self.out)
-            {
-                Ok(()) => self.state.codex = None,
-                Err(e) => self.fail(e),
-            }
+    /// The steps of one harness.
+    fn harness(&mut self, harness: Harness) {
+        match harness {
+            Harness::Claude => self.claude(),
+            Harness::Agy => self.agy(),
+            Harness::Codex => self.codex(),
+            Harness::Cursor => self.cursor(),
+            Harness::Copilot => self.copilot(),
+            Harness::Qwen => self.qwen(),
+            Harness::Opencode => self.opencode(),
+            Harness::Cline => self.cline(),
         }
-        if let Some(cursor) = &self.state.cursor {
-            match cursor_file(self.home, self.windows)
-                .uninstall(self.home, cursor, &self.bin, self.out)
-            {
-                Ok(()) => self.state.cursor = None,
-                Err(e) => self.fail(e),
-            }
+    }
+
+    /// Codex's hooks file.
+    fn codex(&mut self) {
+        let Some(codex) = &self.state.codex else {
+            return;
+        };
+        let file = codex_file(self.home, self.windows);
+        match file.uninstall(self.home, codex, &self.bin, self.out) {
+            Ok(()) => self.state.codex = None,
+            Err(e) => self.fail(e),
+        }
+    }
+
+    /// Cursor's hooks file.
+    fn cursor(&mut self) {
+        let Some(cursor) = &self.state.cursor else {
+            return;
+        };
+        let file = cursor_file(self.home, self.windows);
+        match file.uninstall(self.home, cursor, &self.bin, self.out) {
+            Ok(()) => self.state.cursor = None,
+            Err(e) => self.fail(e),
         }
     }
 
@@ -2414,11 +2667,20 @@ impl Undo<'_> {
                     );
                     self.state.agy = false;
                 }
+                // As after an install that failed.
+                Err(_) if !agy_plugin::installed(self.home, agy_plugin::NAME).exists() => {
+                    self.state.agy = false;
+                }
                 Err(e) => self.fail(e),
             }
         }
         let mut left = Vec::new();
         for name in std::mem::take(&mut self.state.agy_backups) {
+            if self.state.agy && name == agy_plugin::NAME {
+                // plotkeeper's own is still in its place, so the rerun would take this one out.
+                left.push(name);
+                continue;
+            }
             match agy_plugin::install(&agy, &self.backups.join("agy").join(&name), self.home) {
                 Ok(()) => say(
                     self.out,
@@ -2851,7 +3113,14 @@ mod tests {
             wired.sort();
 
             for install in ["first", "second"] {
-                let wired_now = wire(&home, &tools, path, None, windows, &mut std::io::sink());
+                let wired_now = wire(
+                    &home,
+                    &tools,
+                    path,
+                    &[harness],
+                    windows,
+                    &mut std::io::sink(),
+                );
                 assert_eq!(wired_now.unwrap().failed, [], "{row}");
                 assert_eq!(found(), wired, "{row}, {install} install");
             }
@@ -2873,7 +3142,7 @@ mod tests {
             wire_on_start(&home, &tools, path, windows, None, &mut out).unwrap();
             let said = String::from_utf8(out).unwrap();
             assert!(
-                said.contains(&format!("rewired {}", harness.label())),
+                said.contains(&format!("renewed {}", harness.label())),
                 "{row}: {said}"
             );
             assert_eq!(found(), wired, "{row}, rewired");
@@ -2916,7 +3185,7 @@ mod tests {
                     let mut yes = &b"y\n"[..];
                     wire_on_start(&home, &tools, path, windows, Some(&mut yes), &mut out).unwrap();
                 } else {
-                    wire(&home, &tools, path, None, windows, &mut out).unwrap();
+                    install_on(&home, &tools, path, &[], windows, None, &mut out).ok();
                 }
                 let said = String::from_utf8(out).unwrap();
 
@@ -2980,7 +3249,9 @@ mod tests {
             home.path(),
             tools.path(),
             Some(tools.path().as_os_str()),
+            &[],
             true,
+            None,
             &mut out,
         )
         .unwrap();
@@ -3010,12 +3281,13 @@ mod tests {
         let shims = tempfile::tempdir().unwrap();
         fs::write(shims.path().join("claude.cmd"), "").unwrap();
         let mut out = Vec::new();
-        wire(
+        install_on(
             home.path(),
             tools.path(),
             Some(shims.path().as_os_str()),
-            None,
+            &[],
             true,
+            None,
             &mut out,
         )
         .unwrap();
@@ -3130,6 +3402,11 @@ mod tests {
             assert_eq!(read_answer(line, &listed), Reply::AskAgain(why));
         }
         assert_eq!(read_answer(" ?\n", &listed), Reply::Explain);
+
+        // Once some have an answer, Enter is not all of them.
+        let answered = [(Claude, Some(Answer::Wired)), (Codex, None)];
+        let why = "I didn't understand \"9\". Type numbers or names from the list, Enter to keep connected, add new, or n to add none.";
+        assert_eq!(read_answer("9", &answered), Reply::AskAgain(why.to_owned()));
 
         // Enter never undoes a refusal; naming the agent does.
         let refused = [
@@ -3253,6 +3530,72 @@ Connect it? Enter = yes · n = no · ? = what changes
                 .sum::<usize>()
                 + 1;
             assert!(rows <= 24, "{rows} rows:\n{question}");
+        }
+    }
+
+    #[test]
+    fn once_agents_are_answered_the_question_marks_them_and_says_what_each_key_does() {
+        use Harness::{Agy, Claude, Codex};
+        const CONNECTED: Option<Answer> = Some(Answer::Wired);
+        const REFUSED: Option<Answer> = Some(Answer::Declined);
+        const KEEPS: &str =
+            "Connected agents stay connected; to disconnect one: plotkeeper uninstall claude";
+        const LEFT_OUT: &str =
+            "Any others you leave out stay off, and plotkeeper won't ask about them again.
+To connect one later: plotkeeper install codex";
+        for (listed, question) in [
+            (
+                &[(Claude, CONNECTED), (Agy, None), (Codex, REFUSED)][..],
+                format!(
+                    "
+  1  Claude Code      connected
+  2  Antigravity CLI
+  3  Codex            not connected, you said no
+
+Which to connect? Enter = keep connected, add new · 1 3 or codex = only those · n = add none · ? = what changes
+{KEEPS}
+{LEFT_OUT}
+> "
+                ),
+            ),
+            (
+                &[(Claude, CONNECTED), (Codex, None)],
+                format!(
+                    "
+  1  Claude Code  connected
+  2  Codex
+
+Which to connect? Enter = keep connected, add new · 2 or codex = only that one · n = add none · ? = what changes
+{KEEPS}
+{LEFT_OUT}
+> "
+                ),
+            ),
+            (
+                &[(Claude, CONNECTED)],
+                format!(
+                    "
+  1  Claude Code  connected
+
+Which to connect? Enter = keep connected, add new · 1 or claude = only that one · n = add none · ? = what changes
+{KEEPS}
+> "
+                ),
+            ),
+            (
+                &[(Codex, REFUSED)],
+                "
+  1  Codex  not connected, you said no
+
+Which to connect? Enter = keep connected, add new · 1 or codex = only that one · n = add none · ? = what changes
+Any you leave out stay off, and plotkeeper won't ask about them again.
+To connect one later: plotkeeper install codex
+> ".to_owned(),
+            ),
+        ] {
+            let mut out = Vec::new();
+            choose(listed, &[], &mut &b"\n"[..], &mut out).unwrap();
+            assert_eq!(String::from_utf8(out).unwrap(), question);
         }
     }
 
