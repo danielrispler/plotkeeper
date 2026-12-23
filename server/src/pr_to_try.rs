@@ -53,23 +53,25 @@ pub fn pr_to_try(app: &App, project: String) -> Result<Option<PrToTry>, String> 
             enough.then_some((landing, parts))
         })
         .collect();
-    // The sort is stable, so each rank keeps the newest first.
+    // Nearest to 2 to 5 parts first, and in that range the person's own first. The sort is stable, so each rank keeps the newest first.
     found.sort_by_key(|(landing, parts)| {
+        let away = 2_usize.saturating_sub(*parts) + parts.saturating_sub(5);
         let mine = !me.is_empty() && landing.author.to_lowercase() == me.to_lowercase();
-        match (2..=5).contains(parts) {
-            true if mine => 0,
-            true => 1,
-            false => 2,
-        }
+        (away, away == 0 && !mine)
     });
     for (landing, parts) in found {
-        if crate::pr_briefs::landed_reason(&app.briefs, &project, &landing.commit)?.is_none() {
-            return Ok(Some(PrToTry {
-                number: landing.number,
-                title: landing.title,
-                landed: landing.commit,
-                parts,
-            }));
+        match crate::pr_briefs::landed_reason(&app.briefs, &project, &landing.commit) {
+            Ok(None) => {
+                return Ok(Some(PrToTry {
+                    number: landing.number,
+                    title: landing.title,
+                    landed: landing.commit,
+                    parts,
+                }));
+            }
+            Ok(Some(_)) => {}
+            // One landing Git cannot read ends no pick.
+            Err(why) => log::warn!("merged PR #{} to try: {why}", landing.number),
         }
     }
     Ok(None)
@@ -109,7 +111,7 @@ fn landings(repo: &Path) -> Result<Vec<Landing>, String> {
         let Some((number, title)) = studio_workbench::landed_pr(subject, body) else {
             continue;
         };
-        if parents.is_empty() && has_parent(repo, commit)? {
+        if parents.is_empty() && has_parent(repo, commit) != Ok(false) {
             continue;
         }
         if let Some(tip) = parents.split(' ').nth(1) {
@@ -348,6 +350,33 @@ mod tests {
                 },
                 good,
             ),
+            // None changes 2 to 5 parts: the nearest to that range, not the newest.
+            (
+                "6 parts before a newer sweep and 7",
+                |r| {
+                    r.commit("Sweep (#1)", "Zoë Me", 9, &SWEEP);
+                    r.commit("Six (#2)", "Other", 9, &SWEEP[..6]);
+                    r.commit("Seven (#3)", "Other", 9, &SWEEP[..7]);
+                    r.commit("Sweep (#4)", "Zoë Me", 9, &SWEEP);
+                },
+                Some((2, "Six", 6)),
+            ),
+            (
+                "one part before a newer 7",
+                |r| {
+                    r.commit("One (#2)", "Other", 90, &["p3/"]);
+                    r.commit("Seven (#3)", "Zoë Me", 9, &SWEEP[..7]);
+                },
+                Some((2, "One", 1)),
+            ),
+            (
+                "one part and 6, as near, the newest",
+                |r| {
+                    r.commit("Six (#1)", "Zoë Me", 9, &SWEEP[..6]);
+                    r.commit("One (#2)", "Other", 90, &["p3/"]);
+                },
+                Some((2, "One", 1)),
+            ),
             (
                 "a 12-part sweep alone",
                 |r| {
@@ -425,6 +454,21 @@ mod tests {
                         "p4/gen.rs linguist-generated\n",
                     );
                     r.commit("Generate (#2)", "Other", 25, &["p3/", "p4/gen.rs"]);
+                },
+                good,
+            ),
+            (
+                "one Git cannot read",
+                |r| {
+                    r.good();
+                    put(r.dir.path(), ".git/info/exclude", "");
+                    put(
+                        r.dir.path(),
+                        ".gitattributes",
+                        "system-map.json diff=broken\n",
+                    );
+                    r.git(&["config", "diff.broken.command", "no-such-program"]);
+                    r.commit("Broken (#2)", "Other", 40, &TWO);
                 },
                 good,
             ),

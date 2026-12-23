@@ -222,7 +222,7 @@ const held = () => {
 };
 
 test("the offer stands alone as a row, or as one line under open PRs, and with nothing to offer nothing is drawn", async () => {
-  const line = "Or a merged PR you may know: #412 Add team invites";
+  const line = "Or merged: #412 Add team invites";
   for (const { name, reply, count, headings, title, note } of [
     { name: "nothing to offer", reply: null, count: 0, headings: [] },
     { name: "alone", reply: team, count: 0, headings: ["Try it on a PR you may know"], title: "Add team invites", note: "#412 · merged · changed 3 parts" },

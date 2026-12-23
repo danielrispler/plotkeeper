@@ -91,7 +91,7 @@ const offerKey = "pr-to-try";
 // The offer's row under its own heading, or its one line under the open PRs (`under`), each with its ×.
 function offerNodes(view: MapView, { number, title, landed, parts }: PrToTry, under: boolean): HTMLElement[] {
   const button = keyed(pressable(text("button", "", under ? "tray-merged small link" : "tray-row row"), null, () => openPrPanel(view.project, number, undefined, landed)), offerKey);
-  if (under) button.append(cut(text("span", `Or a merged PR you may know: #${number} ${title}`)));
+  if (under) button.append(cut(text("span", `Or merged: #${number} ${title}`)));
   else button.append(text("span", title, "tray-title"), text("span", `#${number} · merged · changed ${counted(parts, "part", "parts")}`, "tray-note"));
   hint(button, under ? `Open #${number}: ${title}` : "Open this PR's panel");
   const dismiss = keyed(pressable(text("button", "×", "quiet small"), null, () => {
