@@ -764,6 +764,8 @@ pub struct Costs {
 
 pub(crate) struct FirstMapHistory {
     records: Vec<run_cost::Record>,
+    /// The median pace of the last five Ready builds: a build's wall time over its parts plus 2.5, since its start counts
+    /// as 2.5 parts. A reader adds the 2.5 to its own parts too (`buildRange` in `ui/map-model.ts`).
     pub ms_per_part: Option<u64>,
     plan: PlanKind,
     model: Option<String>,
@@ -851,7 +853,8 @@ impl Costs {
             .into_iter()
             .filter_map(|b| {
                 let elapsed = b.end - b.start?;
-                (elapsed > 0).then_some(elapsed.div_ceil(b.parts))
+                // Both doubled, to keep the 2.5 whole.
+                (elapsed > 0).then_some(elapsed.saturating_mul(2).div_ceil(2 * b.parts + 5))
             })
             .take(5)
             .collect();

@@ -252,20 +252,29 @@ fn ms_per_part_uses_the_last_five_finished_builds_across_projects() {
     assert!(estimate().is_null());
     let log = b.data.join("background-runs.jsonl");
     let mut runs = String::new();
-    // Each build starts two seconds before its first end. The last reviewer overlaps it.
-    for (i, seconds) in [100, 30, 10, 50, 20, 40, 200].into_iter().enumerate() {
+    // Each build starts two seconds before its first end. The last reviewer overlaps it. Its start counts as 2.5 parts.
+    for (i, (seconds, parts)) in [
+        (47, 4),
+        (30, 5),
+        (10, 5),
+        (50, 5),
+        (20, 5),
+        (40, 5),
+        (200, 5),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let start = 1000 + i * 300;
         for (at, duration_ms) in [(start + 2, 2000), (start + seconds, 1500)] {
             let line = json!({"at":at,"kind":"first-map","id":format!("run-{at}"),"project":format!("project-{i}"),
-                "subject":format!("build-{i}"),"duration_ms":duration_ms,"units":(duration_ms == 2000).then_some(5),"model":"opus","cost":0.5,"outcome":"done","update":i==6});
+                "subject":format!("build-{i}"),"duration_ms":duration_ms,"units":(duration_ms == 2000).then_some(parts),"model":"opus","cost":0.5,"outcome":"done","update":i==6});
             writeln!(runs, "{line}").unwrap();
         }
-        if i == 1 {
+        // The pace after each of the first three builds: the median of 47 s over 6.5, 30 s over 7.5 and 10 s over 7.5.
+        if let Some(pace) = [7231, 5615, 4000].get(i) {
             fs::write(&log, &runs).unwrap();
-            assert_eq!(estimate(), 13000);
-        } else if i == 2 {
-            fs::write(&log, &runs).unwrap();
-            assert_eq!(estimate(), 6000);
+            assert_eq!(estimate(), *pace);
         }
     }
     // The newest batch still has an active draft in another project.
@@ -290,9 +299,9 @@ fn ms_per_part_uses_the_last_five_finished_builds_across_projects() {
         }
     }
     fs::write(log, runs).unwrap();
-    assert_eq!(estimate(), 6000);
+    assert_eq!(estimate(), 4000);
     let scan = studio_server::map_scan::map_scan(&b.runner, &b.drafts, b.main.clone()).unwrap();
-    assert_eq!(serde_json::to_value(scan).unwrap()["ms_per_part"], 6000);
+    assert_eq!(serde_json::to_value(scan).unwrap()["ms_per_part"], 4000);
 }
 
 #[test]
