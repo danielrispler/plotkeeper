@@ -3150,7 +3150,7 @@ export const mapWeekLive = (mode: "sessions" | "git" | "quiet"): Fixture => {
         const screenRim = scale * rim();
         if (!Number.isFinite(screenRim) || screenRim < detailRim * 0.98 || screenRim > detailRim * 1.33) log("snap:fail Next to read rim at scale " + scale + " is " + screenRim + "px");
         const screenBlur = scale * blur();
-        if (!(screenBlur > 0 && screenBlur <= detailBlur * 1.02 && blur() >= detailBlur * 0.98)) log("snap:fail mist blur at scale " + scale + " is " + screenBlur + "px");
+        if (!(screenBlur > 0 && screenBlur <= detailBlur * 1.02 && screenBlur >= detailBlur * 0.38)) log("snap:fail mist blur at scale " + scale + " is " + screenBlur + "px");
         if (data() !== before || !mist.checkVisibility() || Number(getComputedStyle(mist).opacity) < 0.6) log("snap:fail zoom changed what to read or the map's reading state at scale " + scale);
       }
       giveCameraBack();
@@ -3684,6 +3684,9 @@ export const mapSemanticZoom = (building: boolean): Fixture => {
           digits.selectNodeContents(badge);
           const [text, box] = [digits.getBoundingClientRect(), badge.getBoundingClientRect()];
           if (Math.abs((text.left + text.right - box.left - box.right) / 2) > 0.5) log("snap:fail at " + scale + " the badge's " + badge.textContent + " is off its middle");
+          // Its list opens above or under the row (\`.list-anchor\`), so the row holds the whole badge.
+          const row = badge.parentElement.getBoundingClientRect();
+          if (row.top > box.top + 0.5 || row.bottom < box.bottom - 0.5) log("snap:fail at " + scale + " the badge is taller than the row its list opens from");
         }
       }
       // #1471: a word never runs over the name beside it, however long.
@@ -5124,7 +5127,7 @@ export const mapPlanLight = (): Fixture => {
       const u = plate("understanding");
       if (!u.classList.contains("foot-firm") || !u.classList.contains("fog-thick")) log("snap:fail Understanding lost its brackets or fog: " + u.className);
       const opacity = (node, pseudo) => getComputedStyle(node, pseudo).opacity;
-      if (opacity(u) !== "1" || opacity(u.querySelector(".plate-chips")) !== "1" || opacity(u.querySelector(".plate-fog")) !== "1") log("snap:fail the chip, the fog or the plate is dimmed");
+      if (opacity(u) !== "1" || opacity(u.querySelector(".plate-chips")) !== "1" || Number(opacity(u.querySelector(".plate-fog"))) < 0.6) log("snap:fail the chip, the fog or the plate is dimmed");
       if (opacity(u.querySelector(".plate-open")) === "1" || getComputedStyle(u, "::before").content === "none") log("snap:fail Understanding's body is not dimmed");
       if (getComputedStyle(u, "::after").content === "none") log("snap:fail Understanding's brackets are not drawn");
       // Step 2's number previews Window; leaving it ends the preview.

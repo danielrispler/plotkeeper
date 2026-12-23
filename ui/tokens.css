@@ -51,7 +51,8 @@
   --settings: 880px; --settings-height: 620px; --select: 140px;
 
   /* The Map view (danielrispler/plotkeeper#306, Treatment C): plates on a quiet chart. The mist is a cool grey, so it and the warm ring
-     of focus or a brief differ by temperature, not hue; thin is about two thirds of thick, a little denser than the prototype's mist. Plate and actor sizes are map-model.ts's. */
+     of focus or a brief differ by temperature, not hue; thin is about two thirds of thick, a little denser than the prototype's mist. Swatches and dots use these flat;
+     a plate's glow has its own strengths, the last for Next to read, and two layers, near and far. Plate and actor sizes are map-model.ts's. */
   --mist: #c4ccd6; --mist-thin: #c4ccd652; --mist-thick: #c4ccd680; --mist-glow-thin: #c4ccd638; --mist-glow-thick: #c4ccd663; --mist-glow-next: #c4ccd6ad;
   --mist-near: 9px; --mist-near-max: 15px; --mist-far: 28px; --mist-far-max: 38px; --mist-rim-w: 1.25px;
   --ring-warm: #e0c08c80;
@@ -86,7 +87,8 @@
   /* The footprint (#549, #559): corner brackets just outside a plate, in the neutral text tone (no hue, no warm, so they read apart from
      fog's cool mist and the warm ring); firm for the spotlit session's latest turn, faint for its earlier turns of the last 7 days. */
   --foot-firm: #e7e5dfb0; --foot-faint: #e7e5df40; --foot-arm: 14px; --foot-gap: 7px;
-  /* Session badges (#562): a count hanging from a plate's corner, dimmed to about a third while another session is spotlit; its list's width. */
+  /* Session badges (#562): a count hanging from a plate's corner, dimmed to about a third while another session is spotlit; how much of it stays inside
+     the plate's edge far out, and how far it may go out and down; its list's width. */
   --badge: 16px; --badge-w: 22px; --badge-in: 28px; --badge-out-max: 32px; --badge-drop: 14px; --badge-edge: #ffffff40; --badge-dim: .33; --badge-list: 320px;
   /* The Map diff (#640, treatment B of spec #634's prototype): no hue, only brightness, line style and words. A new part's lighter fill and firm
      edge in the text tone; a new line bright and thick, a removed one faint and dashed; the word over a plate's top edge, on the map's ground.
