@@ -62,7 +62,7 @@ Turn summaries stay off until a writer you pick in Settings passes its Test: `cl
 
 ## Map languages
 
-The map proves its links from imports in Rust, TypeScript and JavaScript, Go, Python, Java, PHP, Dart, C and C++, and .NET projects (C#, F#, Visual Basic). Other recognised languages (Kotlin, say) get parts with unproven links.
+The map proves its links from imports in Rust, TypeScript and JavaScript, Go, Python, Java, PHP, Elixir, Dart, C and C++, and .NET projects (C#, F#, Visual Basic). Other recognised languages (Kotlin, say) get parts with unproven links.
 
 ## Quick start
 
