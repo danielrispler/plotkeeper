@@ -1230,7 +1230,7 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
      down, the least gaps between plates. The name leaves room for the rest of a badge grown larger than both; a broken law's dot already leaves it more. */
   & .plate .plate-chips { inset: auto 0 0 auto; }
   & .plate .session-badge { translate: min(50% + 50% * var(--now-scale, 1) - var(--sp-5), 50% - 50% * var(--now-scale, 1) + 2 * var(--sp-6)) min(50%, 50% - 50% * var(--now-scale, 1) + var(--sp-6)); }
-  & .plate:not(.broken):has(.session-badge) .plate-name { margin-inline-end: max(0px, var(--badge) * var(--now-effect-size, var(--now-size)) - 2 * var(--sp-6) - var(--sp-5)); }
+  & .plate:not(.broken):has(.session-badge) .plate-name { margin-inline-end: calc(max(var(--sp-5), var(--badge) * var(--now-effect-size, var(--now-size)) - 2 * var(--sp-6)) - var(--sp-5)); }
   & .plate.draft:is(.writer-failed, .reviewer-failed, .flagged) .plate-name { margin-inline-end: calc(var(--dot) * var(--now-effect-size, var(--now-size)) + var(--sp-2)); }
 }
 /* Far out, half the padding leaves two lines room between a zone's plates. */
