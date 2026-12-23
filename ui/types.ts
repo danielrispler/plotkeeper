@@ -524,7 +524,9 @@ export type Camera = { mode?: CameraMode; scale: number; x: number; y: number };
 export type MapLayout = {
   positions?: Record<string, [number, number]>;
   inside?: Record<string, Record<string, [number, number]>>;
-  widths?: Record<string, number>;
+  // A null clears the id's saved size.
+  widths?: Record<string, number | null>;
+  heights?: Record<string, number | null>;
   view?: Camera | null;
 };
 // `view`: the project's saved camera, none until it was first moved.
@@ -532,8 +534,10 @@ export type MapLayout = {
 type Staleness = { since: number | null; parts: Record<string, { at: number; kind: "know" | "refresher" | "catch-up" | "chapter" | "other" }> };
 // `open`: the zones Daniel opened (spec #834), a zone not listed being closed; `inside`: zone id to part id to the part's spot relative to
 // the zone's open frame's corner. A file from before zones has neither.
+// `heights`: only beside a width; a width without one was saved by an earlier build, and that plate's height follows its caption (#1498).
 export type UserMap = {
   widths?: Record<string, number>;
+  heights?: Record<string, number>;
   positions: Record<string, [number, number]>;
   tiers: Record<string, string>;
   fog?: FogState;

@@ -124,3 +124,7 @@ the fingerprints from a draft’s group runs with the stored one.
 
 `map-state-v1/map-state.json` holds one project’s chapter reads by PR number and by landed commit (#1415).
 `server/src/pr_briefs/tests.rs` reads it through the map state loader.
+
+`map-state-v2/map-state.json` holds one project’s layout as written once a resized plate keeps its height (`heights`, spec #1498, ticket
+#1504): one plate with a width and a height, and one with only the width an earlier build saved. `server/src/map/tests.rs` reads it through
+the map state loader; `map-state-v1/`, with no `heights`, reads with none.

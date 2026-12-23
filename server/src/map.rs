@@ -163,6 +163,9 @@ pub struct UserState {
     /// Personal widths of resized parts and closed zones, in world pixels.
     #[serde(default)]
     pub widths: BTreeMap<String, f64>,
+    /// Their heights (spec #1498). A width with no height was saved by an earlier build; a height with no width is ignored.
+    #[serde(default)]
+    pub heights: BTreeMap<String, f64>,
     #[serde(default)]
     pub tiers: BTreeMap<String, String>,
     /// What landed on the default branch since Daniel caught up (`fog.rs`).
@@ -187,8 +190,19 @@ pub struct UserState {
 pub struct Layout {
     positions: BTreeMap<String, [f64; 2]>,
     inside: BTreeMap<String, BTreeMap<String, [f64; 2]>>,
-    widths: BTreeMap<String, f64>,
+    /// A null clears the id's saved size, here and in `heights`.
+    widths: BTreeMap<String, Option<f64>>,
+    heights: BTreeMap<String, Option<f64>>,
     view: Option<View>,
+}
+
+fn merge_sizes(saved: &mut BTreeMap<String, f64>, sizes: BTreeMap<String, Option<f64>>) {
+    for (id, size) in sizes {
+        match size {
+            Some(size) => saved.insert(id, size),
+            None => saved.remove(&id),
+        };
+    }
 }
 
 /// Validates the complete patch before the single locked read, merge and atomic replacement.
@@ -202,8 +216,21 @@ pub fn save_layout(file: &Path, project: &str, layout: Layout) -> Result<UserSta
     {
         return Err("a position must be a number".into());
     }
-    if layout.widths.values().any(|w| !(200.0..=528.0).contains(w)) {
+    if layout
+        .widths
+        .values()
+        .flatten()
+        .any(|w| !(200.0..=528.0).contains(w))
+    {
         return Err("a plate width must be between 200 and 528".into());
+    }
+    if layout
+        .heights
+        .values()
+        .flatten()
+        .any(|h| !(76.0..=304.0).contains(h))
+    {
+        return Err("a plate height must be between 76 and 304".into());
     }
     if layout
         .view
@@ -213,7 +240,9 @@ pub fn save_layout(file: &Path, project: &str, layout: Layout) -> Result<UserSta
     }
     update_user(file, project, |user| {
         user.positions.extend(layout.positions);
-        user.widths.extend(layout.widths);
+        merge_sizes(&mut user.widths, layout.widths);
+        merge_sizes(&mut user.heights, layout.heights);
+        user.heights.retain(|id, _| user.widths.contains_key(id));
         for (zone, spots) in layout.inside {
             user.inside.entry(zone).or_default().extend(spots);
         }

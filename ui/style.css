@@ -1224,7 +1224,7 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 .map-world[data-zoom-band^="overview"] {
   /* `.plate .plate-caption` outweighs the widened plate's wrapped caption. */
   & :is(.plate .plate-caption, .plate-caption, .law-mark, .link-mark, .link-ring, .spot-chip, .plate-stale) { display: none; }
-  /* A widened plate keeps the height its wrapped caption gave it (`showSize`, map.ts). */
+  /* A resized plate keeps its full-size height (`showSize`, map.ts). */
   & .plate.resized { min-height: var(--resized-h); }
   /* The name alone sits in the middle of its plate (#1452). */
   & .plate { justify-content: center; padding-block: var(--sp-5); }
@@ -1282,9 +1282,12 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
          box-shadow: inset 0 0 0 var(--hair) var(--plate-edge), var(--shadow); cursor: grab; transition: box-shadow var(--plate-move); }
 .plate.resized { max-height: calc(2 * var(--plate-h)); }
 .plate.resized .btn.plate-open { min-height: 0; padding-inline-end: var(--sp-4); }
-/* A wrapped caption ends on a whole line with an ellipsis: four lines keep the tallest plate within twice the plate's height. */
+/* A wrapped caption ends on a whole line with an ellipsis. A width saved without a height gets four lines, within twice the plate's height. */
 .plate.resized .plate-caption { white-space: normal; overflow-wrap: anywhere; line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; }
 .plate.resized .plate-count { flex-shrink: 0; }
+/* A plate with a height of its own (spec #1498) keeps it, and its caption takes the whole lines that fit (`measure`, map.ts). */
+.plate.set { min-height: var(--resized-h); max-height: none; }
+.plate.set .plate-caption { -webkit-line-clamp: var(--caption-lines); line-clamp: var(--caption-lines); }
 .btn.plate-resize { position: absolute; right: calc(-1 * var(--sp-2)); top: 50%; transform: translateY(-50%); width: var(--control); height: var(--control); padding: 0; background: transparent; cursor: ew-resize; touch-action: none; }
 .btn.plate-resize::after { content: ""; display: block; margin: auto; width: var(--halo); height: var(--icon); border-inline: var(--hair) solid currentColor; color: var(--muted); }
 .plate.dragging, .actor.dragging { cursor: grabbing; transition: none; }
