@@ -7,7 +7,7 @@ import { cut, failure, hint, invoke, keyed, pageStore, pressable, text } from ".
 import { branchOf } from "./history.js";
 import { studio } from "./state.js";
 import { currentMap, mapShown, onDraw, onMapLanded, registerLayer, showsNow, syncSide, type MapView } from "./map.js";
-import { briefProblem } from "./map-brief.js";
+import { briefProblem, setRowNote } from "./map-brief.js";
 import { counted } from "./map-model.js";
 import { openPrPanel } from "./pr-panel.js";
 import { type Consent, saysWriting } from "./pr-panel-model.js";
@@ -91,9 +91,13 @@ const offerKey = "pr-to-try";
 // The offer's row under its own heading, or its one line under the open PRs (`under`), each with its ×.
 function offerNodes(view: MapView, { number, title, landed, parts }: PrToTry, under: boolean): HTMLElement[] {
   const button = keyed(pressable(text("button", "", under ? "tray-merged small link" : "tray-row row"), null, () => openPrPanel(view.project, number, undefined, landed)), offerKey);
-  if (under) button.append(cut(text("span", `Or merged: #${number} ${title}`)));
-  else button.append(text("span", title, "tray-title"), text("span", `#${number} · merged · changed ${counted(parts, "part", "parts")}`, "tray-note"));
-  hint(button, under ? `Open #${number}: ${title}` : "Open this PR's panel");
+  if (under) {
+    button.append(cut(text("span", `Or merged: #${number} ${title}`)));
+    hint(button, `Open #${number}: ${title}`);
+  } else {
+    button.append(text("span", title, "tray-title"), text("span", "", "tray-note"));
+    setRowNote(button, number, `#${number} · merged · changed ${counted(parts, "part", "parts")}`);
+  }
   const dismiss = keyed(pressable(text("button", "×", "quiet small"), null, () => {
     dismissed.add(view.project);
     dismissal(view.project).set("1");
@@ -114,7 +118,7 @@ const focusPastOffer = ({ slots }: MapView) => ([...slots.tray.querySelectorAll<
 // (`logStop`).
 let watching: (() => void)[] = [];
 
-const limit = 3;
+const limit = 2;
 
 function paint(view: MapView, expanded = false) {
   watching.forEach((stop) => stop());
@@ -144,18 +148,19 @@ function paint(view: MapView, expanded = false) {
   syncSide(view.slots);
 }
 
-// The open PRs: the heading, Show all past the limit, and the rows.
+// The open PRs: the heading with Show all beside it past the limit, and the rows.
 function rowNodes(view: MapView, ready: ReadyPr[], rows: TrayRow[], expanded: boolean): HTMLElement[] {
-  const nodes: HTMLElement[] = [text("h3", "Ready for review", "side-title")];
+  const head = text("div", "", "tray-head");
+  head.append(text("h3", "Ready for review", "side-title"));
   if (rows.length > limit) {
     const toggle = pressable(text("button", expanded ? "Show fewer" : `Show all (${rows.length})`, "tray-toggle"), null);
     toggle.setAttribute("aria-expanded", String(expanded));
-    hint(toggle, expanded ? "Show only the first three PRs" : "Show every PR ready for review");
+    hint(toggle, expanded ? "Show only the first two PRs" : "Show every PR ready for review");
     toggle.addEventListener("click", () => {
       paint(view, !expanded);
       view.slots.tray.querySelector<HTMLButtonElement>(".tray-toggle")?.focus();
     });
-    nodes.push(toggle);
+    head.append(toggle);
   }
 
   const list = text("div", "", "tray-list");
@@ -167,14 +172,13 @@ function rowNodes(view: MapView, ready: ReadyPr[], rows: TrayRow[], expanded: bo
     const brief = pr?.brief;
     if (brief?.chapters.length && !brief.stale && !brief.writing && !brief.failed && !brief.read && !brief.chapters_read?.length) introduce("story");
     const problem = pr ? briefProblem(pr) : null;
-    item.append(text("span", row.title, "tray-title"), text("span", problem ?? row.note, "tray-note"));
-    hint(item, "Open this PR's panel");
+    item.append(text("span", row.title, "tray-title"), text("span", "", "tray-note"));
+    setRowNote(item, row.number, problem ?? row.note);
     item.addEventListener("click", () => openPrPanel(view.project, row.number));
     watching.push(watchSeen(item, { active: mapShown, onSeen: () => logStop("brief-offered", view.project, row.number) }));
     list.append(item);
   }
-  nodes.push(list);
-  return nodes;
+  return [head, list];
 }
 
 const toggleNow = () => currentMap()?.slots.tray.querySelector<HTMLButtonElement>(".tray-toggle");

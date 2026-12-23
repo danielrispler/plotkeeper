@@ -48,6 +48,14 @@ export function briefProblem(pr: ReadyPr): string | null {
   return problems.get(pr.number) ?? null;
 }
 
+/** Sets the note of `row`, PR `number`'s row in the tray, and its hint, which holds the title and the note whole: the row cuts each to one line. */
+export function setRowNote(row: HTMLElement, number: number, words: string) {
+  const [title, note] = [row.querySelector(".tray-title"), row.querySelector(".tray-note")];
+  if (note) note.textContent = words;
+  hint(row, `Open #${number}: ${title?.textContent ?? ""}\n${words}`);
+}
+const trayRow = (number: number) => document.querySelector<HTMLElement>(`#map-tray .tray-row[data-pr="${number}"]`);
+
 // The end-of-story bar of each chapter played since the brief opened (#393), kept so a redraw keeps what is typed; a reopened brief starts
 // them empty.
 const bars = new Map<string, Bar>();
@@ -218,9 +226,9 @@ export async function openBriefOf(project: string, number: number, chapter: numb
   if (!got || !view || view.project !== project) {
     if (!got && !problems.has(number)) problems.set(number, "the brief is not written yet");
     // The tray says why, in the row's place of its note, until the map is drawn again.
-    const note = document.querySelector(`#map-tray .tray-row[data-pr="${number}"] .tray-note`);
+    const row = trayRow(number);
     const problem = problems.get(number);
-    if (note && problem) note.textContent = problem;
+    if (row && problem) setRowNote(row, number, problem);
     return;
   }
   await playBrief(view, project, number, chapter, got, wanted);
@@ -430,8 +438,8 @@ function showWriting(number: number | null, words = "Writing the brief…", name
   waitingCard(box, words, name);
   box.classList.add("open");
   box.hidden = false;
-  const note = number === null ? null : document.querySelector(`#map-tray .tray-row[data-pr="${number}"] .tray-note`);
-  if (note) note.textContent = `#${number} · writing the brief…`;
+  const row = number === null ? null : trayRow(number);
+  if (row && number !== null) setRowNote(row, number, `#${number} · writing the brief…`);
 }
 function hideWriting() {
   const box = panel();

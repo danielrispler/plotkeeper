@@ -2013,7 +2013,7 @@ const written: Record<string, { name: string; caption: string; purpose: string }
   cli: { name: "Command line", caption: "Parses the flags", purpose: "Parses the flags and starts the app with them." },
   lib: { name: "Store", caption: "Reads and writes the store", purpose: "Reads and writes the store on disk, one file a record." },
 };
-const draftOf = (landed: string[], extra: Partial<MapDraft> = {}, edits: Record<string, Record<string, string>> = {}): MapDraft => {
+export const draftOf = (landed: string[], extra: Partial<MapDraft> = {}, edits: Record<string, Record<string, string>> = {}): MapDraft => {
   const map = JSON.parse(mapScanOf().map);
   for (const part of map.parts) Object.assign(part, landed.includes(part.id) ? written[part.id] : {}, edits[part.id] ?? {});
   return { map: JSON.stringify(map), groups: [], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json", ...extra };

@@ -221,6 +221,8 @@ const covered = {
   "#map-build .build-attention": "map-draft.ts: the chip’s hint includes the entire waiting reason",
   "#map-ready span": "map-draft.ts: the summary’s hint includes the whole line and the source of any cost",
   ".map-drafting-why.clamp": "map-draft.ts: a flag's why is cut to a line only when the reviewer gave no summary; the part's header hint holds it whole",
+  ".tray-title": "map-brief.ts: the row's hint holds the PR's whole title (setRowNote)",
+  ".tray-note": "map-brief.ts: the row's hint holds the whole note (setRowNote)",
   ".tray-merged .cut": "map-tray.ts: the merged PR's line under the open PRs scrolls in place (cut()); its button's hint holds the title whole",
   ".round-rows": "rounds.ts: the option rows only round their corners; each row's name, hint and quote wrap",
   ".round-context": "rounds.ts: the quoted context is clamped to 2 lines; its Show more shows it whole in place",
