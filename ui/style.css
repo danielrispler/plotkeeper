@@ -1226,11 +1226,9 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
     font-size: calc(var(--map-text-floor) * var(--now-size));
   }
   & .zone-head .plate-name { flex: 0 1 auto; }
-  /* The badge straddles the plate's bottom right corner: 12 px of it in the plate's padding, and at most 32 px out and 16 px
-     down, the least gaps between plates. The name leaves room for the rest of a badge grown larger than both; a broken law's dot already leaves it more. */
-  & .plate .plate-chips { inset: auto 0 0 auto; }
-  & .plate .session-badge { translate: min(50% + 50% * var(--now-scale, 1) - var(--sp-5), 50% - 50% * var(--now-scale, 1) + 2 * var(--sp-6)) min(50%, 50% - 50% * var(--now-scale, 1) + var(--sp-6)); }
-  & .plate:not(.broken):has(.session-badge) .plate-name { margin-inline-end: calc(max(var(--sp-5), var(--badge) * var(--now-effect-size, var(--now-size)) - 2 * var(--sp-6)) - var(--sp-5)); }
+  /* The name leaves room for the part of the badge that rises beside it: 16 px until the badge can move no further out (below 37%), so a
+     zoom step never wraps it again. A broken law's dot already leaves it more. */
+  & .plate:not(.broken):has(.session-badge) .plate-name { margin-inline-end: max(var(--sp-6), var(--badge-w) * var(--mark-scale) - var(--badge-out-max) - var(--sp-5)); }
   & .plate.draft:is(.writer-failed, .reviewer-failed, .flagged) .plate-name { margin-inline-end: calc(var(--dot) * var(--now-effect-size, var(--now-size)) + var(--sp-2)); }
 }
 /* Far out, half the padding leaves two lines room between a zone's plates. */
@@ -1259,7 +1257,6 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 .map-world[data-zoom-band^="overview-far"] {
   & .plate .plate-name { font-size: calc(var(--map-text-floor) * var(--now-effect-size)); }
   & :is(.zone-head .plate-name, .actor, .zone-toggle) { scale: var(--now-scale); transform-origin: left center; }
-  & .session-badge { scale: var(--now-scale); }
 }
 .map-world[data-zoom-band="overview-far-line"] .plate .plate-name { -webkit-line-clamp: 1; line-clamp: 1; word-break: break-all; }
 .map-world[data-zoom-band="captions"] :is(.actor, .spot-chip) { font-size: var(--size); }
@@ -1307,7 +1304,7 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
                    box-shadow: inset 0 0 0 var(--hair) var(--plate-edge); touch-action: manipulation; }
 .btn.zone-toggle:hover:not(:disabled, [aria-disabled="true"]) { color: var(--fg); }
 .plate.zone .plate-marks { right: calc(var(--sp-4) + var(--zone-toggle) + var(--sp-3)); }
-.plate.zone .plate-chips { bottom: calc(-1 * var(--sp-7)); } /* clear of the part count */
+.plate.zone .spot-chip { translate: 0 var(--sp-6); } /* clear of the part count */
 .plate.zone .btn.plate-open { padding-inline-end: calc(var(--zone-toggle) + var(--sp-3)); }
 /* An open zone's frame (ticket #840), centred on the zone's spot, under the lines and its parts' plates, which are drawn over it; its header
    is the handle a drag moves it by, and the rest of it is the map's, so a drag there pans. */
@@ -1323,12 +1320,14 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 /* The part's open button (#460): the plate's text area, drawn as plain text, so Tab reaches the part and the page's focus ring marks it. */
 .btn.plate-open { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; padding: 0; border-radius: var(--radius-small); text-align: left; cursor: inherit; }
 .btn.plate-open, .btn.plate-open:hover:not(:disabled, [aria-disabled="true"]), .btn.plate-open:active:not(:disabled, [aria-disabled="true"]) { background: none; }
-/* The plate's slots: the mist behind it, the law marks at its top right, and a session badge or the spotlit session's chip along its foot. */
-.plate-fog { position: absolute; inset: calc(-1 * var(--sp-7)); z-index: var(--z-behind); pointer-events: none; }
+/* The plate's slots: the mist behind it, the law marks at its top right, and along its foot the spotlit session's chip, or a session badge at its corner. */
+.plate-fog { position: absolute; inset: 0; border-radius: inherit; z-index: var(--z-behind); pointer-events: none; }
 .map-world:not([data-zoom-band^="overview"]) .plate:has(.plate-unverified) { padding-block: var(--sp-7) var(--sp-3); }
 .map-world:not([data-zoom-band^="overview"]) .plate:has(.plate-unverified) .plate-marks { right: auto; left: var(--sp-5); }
 .plate-marks { position: absolute; top: var(--sp-4); right: var(--sp-5); display: flex; gap: var(--sp-3); align-items: center; }
-.plate-chips { position: absolute; left: var(--sp-4); right: var(--sp-4); bottom: calc(-1 * var(--sp-4)); display: flex; gap: var(--sp-2); }
+.plate-chips { position: absolute; left: var(--sp-4); right: calc(-1 * var(--badge-out)); bottom: calc(-1 * var(--badge-down)); display: flex; gap: var(--sp-2);
+               align-items: flex-end; min-height: calc(var(--badge) * var(--mark-scale)); pointer-events: none; } /* as tall as the scaled badge, whose list opens from it */
+.plate-chips > * { pointer-events: auto; }
 .law-mark { display: inline-block; flex: none; width: var(--law-mark); height: var(--law-mark); transform: rotate(45deg); }
 .law-mark.check { background: var(--law-check); }
 .law-mark.trust { box-shadow: inset 0 0 0 var(--hair) var(--law-trust); }
@@ -1572,27 +1571,30 @@ textarea.map-drafting-in { field-sizing: content; height: auto; min-block-size: 
 .map-legend { display: flex; justify-content: flex-end; align-items: center; gap: var(--sp-3); padding: var(--sp-4) var(--map-gutter); font-size: var(--size-xs); color: var(--faint); }
 .map-legend .law-mark { margin-inline: var(--sp-2); }
 .map-legend .legend-fog:not([hidden]) { display: contents; }
-/* Thin and thick mist keep their densities. Only the next plate to read gets the full mist and rim (#1168).
-   The mask keeps mist away from the name, caption and marks, even as it drifts (#455). */
+/* Mist is a glow around the plate, drawn outside its box alone, so the name, caption and marks stay clear of it (#455). It keeps its width
+   on screen as the map shrinks, up to a cap that keeps it off the neighbours. Each layer spreads by a small share of its blur, so its edge
+   stays soft. Only the next plate to read gets the full mist and rim (#1168). */
 .plate:is(.fog-thin, .fog-thick) .plate-fog {
-  --mist-edge: calc(var(--sp-7) * var(--now-effect-size, var(--now-size, 1)));
-  inset: calc(-1 * var(--mist-edge)); border-radius: var(--radius-fog); filter: blur(calc(var(--sp-5) * var(--now-effect-size, var(--now-size, 1))));
-  mask-image: linear-gradient(to right, var(--mist-mask-solid) calc(var(--mist-edge) - var(--sp-2)), var(--mist-mask-clear) calc(var(--mist-edge) + var(--sp-4)), var(--mist-mask-clear) calc(100% - var(--mist-edge) - var(--sp-4)), var(--mist-mask-solid) calc(100% - var(--mist-edge) + var(--sp-2))),
-              linear-gradient(to bottom, var(--mist-mask-solid) var(--mist-edge), var(--mist-mask-clear) calc(var(--mist-edge) + var(--sp-4)), var(--mist-mask-clear) calc(100% - 2 * var(--mist-edge)), var(--mist-mask-solid) calc(100% - var(--mist-edge)));
+  --near: min(var(--mist-near) / var(--cam-scale, 1), var(--mist-near-max));
+  --far: min(var(--mist-far) / var(--cam-scale, 1), var(--mist-far-max));
+  box-shadow: 0 0 var(--near) calc(var(--near) / 9) var(--mist-glow), 0 0 var(--far) calc(var(--far) / 4.7) var(--mist-glow);
 }
-.plate.fog-thin .plate-fog { background: var(--mist-thin); }
-.plate.fog-thick .plate-fog { background: var(--mist-thick); }
-.plate:is(.fog-thin, .fog-thick):not(.fog-next) .plate-fog { opacity: .4; }
+.plate.fog-thin { --mist-glow: var(--mist-glow-thin); }
+.plate.fog-thick { --mist-glow: var(--mist-glow-thick); }
 .plate.fog-next {
-  --mist-rim: calc(var(--hair) * var(--now-effect-size, var(--now-size, 1)));
+  --mist-glow: var(--mist-glow-next);
+  --mist-rim: calc(var(--mist-rim-w) / var(--cam-scale, 1));
   box-shadow: inset 0 0 0 var(--mist-rim) var(--mist), var(--shadow);
 }
+/* A lit plate's mist thins, so the light's warm ring stays warm. */
+.plate:is(.turn-lit, .plan-lit, .moment-lit, .moment-now), .map-world.briefing .plate.lit { --mist-glow: var(--mist-glow-thin); }
 @media (prefers-reduced-motion: no-preference) {
-  .plate.fog-next .plate-fog:not(.lifting) { animation: mist-drift var(--mist-drift) ease-in-out infinite alternate; }
+  .plate.fog-next .plate-fog:not(.lifting) { animation: mist-breathe var(--mist-breathe) ease-in-out infinite alternate; }
   .plate-fog.lifting { animation: mist-lift var(--mist-lift) forwards; }
 }
-@keyframes mist-drift { from { transform: translateX(calc(-1 * var(--sp-2))); } to { transform: translateX(var(--sp-2)); } }
-@keyframes mist-lift { to { opacity: 0; transform: translateY(calc(-1 * var(--sp-6))); } }
+/* Opacity alone: a glow that moved would show inside the plate, over its text. */
+@keyframes mist-breathe { to { opacity: .6; } }
+@keyframes mist-lift { to { opacity: 0; } }
 .plate.open { box-shadow: inset 0 0 0 var(--hair) var(--ring-warm), var(--shadow); }
 /* Corner brackets share a decorative layer. A spotlit session's footprint (#559) is firm on its latest turn's parts and faint on the rest. */
 .plate.foot-firm::after, .plate.foot-faint::after, .plate.commit-bracket::after,
@@ -1907,20 +1909,24 @@ mark.drawer-line .drawer-n::before { content: "→ " / ""; color: var(--fg); }
   .plate-fog, .plate-fog.lifting { animation: none; }
 }
 
-/* Session badges (#562): one count per part at its foot's end, the number of marked sessions on it; Needs you's colours when one of them
-   needs Daniel, the one coloured thing; dimmed while another session is spotlit, a needs-you badge kept full. */
-.btn.session-badge { --badge-size: calc(var(--badge) * var(--now-size, 1));
-                     flex: none; margin-inline-start: auto; min-width: var(--badge-size); height: var(--badge-size); padding: 0 var(--sp-3); border-radius: calc(var(--badge-size) / 2);
-                     font-size: calc(var(--size-small) * var(--now-size, 1)); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; color: var(--fg); background: var(--raised);
-                     box-shadow: inset 0 0 0 var(--hair) var(--plate-edge), var(--shadow); transition: opacity var(--motion), box-shadow var(--motion); }
-.btn.session-badge:hover:not(:disabled, [aria-disabled="true"]) { background: var(--raised); color: var(--fg); box-shadow: inset 0 0 0 var(--hair) var(--muted), var(--shadow); }
-.btn.session-badge.needs-you, .btn.session-badge.needs-you:hover:not(:disabled, [aria-disabled="true"]) { color: var(--needs-you); background: var(--needs-you-bg); box-shadow: inset 0 0 0 var(--hair) var(--needs-you-line), var(--shadow); }
+/* Session badges (#562): one count per part, a pill hanging from its plate's bottom right corner, the number of marked sessions on it; Needs
+   you's colours when one of them needs Daniel, the one coloured thing; dimmed while another session is spotlit, a needs-you badge kept
+   full. It keeps its size on screen by `scale`, so a zoom step never lays its text out again. Zoomed far out it moves
+   to the right, to leave the name its room, within the least gaps between plates: 32 px to the right and 16 px down. */
+.map-world { --mark-scale: max(1, 1 / var(--cam-scale, 1)); --badge-out: clamp(var(--sp-3), var(--badge-w) * var(--mark-scale) - var(--badge-in), var(--badge-out-max)); --badge-down: min(var(--badge) / 2 * var(--mark-scale), var(--badge-drop)); }
+.btn.session-badge { position: relative; z-index: var(--z-raise); /* over a footprint's brackets */ flex: none; min-width: var(--badge-w); height: var(--badge); padding: 0 var(--sp-2); border-radius: calc(var(--badge) / 2);
+                     font-size: var(--size-small); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; text-align: center; text-box: trim-both cap alphabetic;
+                     color: var(--fg); background: var(--raised); box-shadow: 0 0 0 var(--hair) var(--badge-edge); transition: opacity var(--motion), box-shadow var(--motion);
+                     margin-inline-start: auto; scale: var(--mark-scale); transform-origin: right bottom; }
+.btn.session-badge::before { content: ""; position: absolute; inset: calc((var(--badge) - var(--control)) / 2); } /* a 24 px target around the small pill (#462) */
+.btn.session-badge:hover:not(:disabled, [aria-disabled="true"]) { background: var(--raised); color: var(--fg); box-shadow: 0 0 0 var(--hair) var(--muted); }
+.btn.session-badge.needs-you, .btn.session-badge.needs-you:hover:not(:disabled, [aria-disabled="true"]) { color: var(--needs-you); background: var(--needs-you-bg); box-shadow: 0 0 0 var(--hair) var(--needs-you); }
 .btn.session-badge.dim { opacity: var(--badge-dim); }
 @media (prefers-reduced-motion: reduce) { .btn.session-badge { transition: none; } }
-.btn.session-badge[aria-expanded="true"] { box-shadow: 0 0 0 var(--mark) var(--ring-warm), var(--shadow); }
+.btn.session-badge[aria-expanded="true"] { box-shadow: 0 0 0 var(--mark) var(--ring-warm); }
 /* The spotlit session's chip on its latest turn's parts: its logo, full name, the Needs-you pill when it needs you, and on its home part its
    line; cut to the plate's width, its title holding the whole. */
-.spot-chip { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; max-width: 100%; padding: 0 var(--sp-4); font-size: var(--size-small); line-height: 1.6;
+.spot-chip { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; max-width: calc(100% - var(--badge-out) - var(--sp-4)); padding: 0 var(--sp-4); font-size: var(--size-small); line-height: 1.6;
              border-radius: var(--radius); color: var(--fg); background: var(--raised); box-shadow: inset 0 0 0 var(--hair) var(--plate-edge), var(--shadow); }
 .spot-chip .glyph[data-glyph="pill"] { font-size: inherit; }
 .spot-chip .logo, .spot-chip .logo svg, .badge-list .logo, .badge-list .logo svg { width: var(--logo); height: var(--logo); }

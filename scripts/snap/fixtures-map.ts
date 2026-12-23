@@ -3140,7 +3140,7 @@ export const mapWeekLive = (mode: "sessions" | "git" | "quiet"): Fixture => {
       lendCamera({ x: 64, y: 64, scale: 1 });
       if (${mode === "git"}) await wait(200);
       const detailRim = rim();
-      const blur = () => parseFloat(getComputedStyle(mist).filter.slice(5));
+      const blur = () => parseFloat(/0px 0px ([\\d.]+)px/.exec(getComputedStyle(mist).boxShadow)?.[1]);
       const detailBlur = blur();
       for (const scale of scales) {
         lendCamera({ x: 64, y: 64, scale });
@@ -3150,8 +3150,8 @@ export const mapWeekLive = (mode: "sessions" | "git" | "quiet"): Fixture => {
         const screenRim = scale * rim();
         if (!Number.isFinite(screenRim) || screenRim < detailRim * 0.98 || screenRim > detailRim * 1.33) log("snap:fail Next to read rim at scale " + scale + " is " + screenRim + "px");
         const screenBlur = scale * blur();
-        if (!Number.isFinite(screenBlur) || screenBlur < detailBlur * 0.98 || screenBlur > detailBlur * 1.33) log("snap:fail mist blur at scale " + scale + " is " + screenBlur + "px");
-        if (data() !== before || !mist.checkVisibility() || getComputedStyle(mist).opacity !== "1") log("snap:fail zoom changed what to read or the map's reading state at scale " + scale);
+        if (!(screenBlur > 0 && screenBlur <= detailBlur * 1.02 && screenBlur >= detailBlur * 0.38)) log("snap:fail mist blur at scale " + scale + " is " + screenBlur + "px");
+        if (data() !== before || !mist.checkVisibility() || Number(getComputedStyle(mist).opacity) < 0.6) log("snap:fail zoom changed what to read or the map's reading state at scale " + scale);
       }
       giveCameraBack();
       const readingWrites = ["map_know", "map_set_tier", "map_refresher", "part_catch_up_done", "brief_chapter_done", "brief_since_done"];
@@ -3639,7 +3639,7 @@ export const mapSemanticZoom = (building: boolean): Fixture => {
     }
     const sizeAt = (selector) => shown(selector)[0]?.getBoundingClientRect().height;
     const fog = world.querySelector(".fog-thick .plate-fog");
-    const blurAt = () => parseFloat(getComputedStyle(fog).filter.slice(5)) * view().a;
+    const blurAt = () => parseFloat(/0px 0px ([\\d.]+)px/.exec(getComputedStyle(fog).boxShadow)?.[1]) * view().a;
     const failures = () => ["writer-failed", "reviewer-failed", "flagged"].map((stage) => {
       const opener = world.querySelector("." + stage + " .plate-open");
       if (!opener) return 0;
@@ -3669,11 +3669,24 @@ export const mapSemanticZoom = (building: boolean): Fixture => {
       // #1474: an unchecked plate says so wherever captions show, and nowhere else.
       if (building && shown(".plate-state.unsettled").length !== (scale < 12 / 14 ? 0 : 39)) log("snap:fail unchecked words at " + scale + ": " + shown(".plate-state.unsettled").length);
       {
-        const got = building ? failures() : [sizeAt(".session-badge.needs-you"), sizeAt(".law-broken"), fog && blurAt()];
-        const normal = building ? draftSizes : [badgeSize, failedSize, fogSize];
+        const got = building ? failures() : [sizeAt(".session-badge.needs-you"), sizeAt(".law-broken")];
+        const normal = building ? draftSizes : [badgeSize, failedSize];
         if (normal.some((size) => !size)) log("snap:fail now mark missing at detail");
         if (got.some((size, i) => !held(size, normal[i]))) {
           log("snap:fail now mark size at " + scale + ": " + JSON.stringify({ got, normal }));
+        }
+      }
+      if (!building) {
+        // The mist stays by its plate: never wider on screen than at reading size, nor gone.
+        if (!(blurAt() <= fogSize * 1.02 && blurAt() >= fogSize * 0.5)) log("snap:fail mist blur at " + scale + " is " + blurAt() + ", at reading size " + fogSize);
+        for (const badge of shown(".session-badge")) {
+          const digits = document.createRange();
+          digits.selectNodeContents(badge);
+          const [text, box] = [digits.getBoundingClientRect(), badge.getBoundingClientRect()];
+          if (Math.abs((text.left + text.right - box.left - box.right) / 2) > 0.5) log("snap:fail at " + scale + " the badge's " + badge.textContent + " is off its middle");
+          // Its list opens above or under the row (\`.list-anchor\`), so the row holds the whole badge.
+          const row = badge.parentElement.getBoundingClientRect();
+          if (row.top > box.top + 0.5 || row.bottom < box.bottom - 0.5) log("snap:fail at " + scale + " the badge is taller than the row its list opens from");
         }
       }
       // #1471: a word never runs over the name beside it, however long.
@@ -3689,7 +3702,8 @@ export const mapSemanticZoom = (building: boolean): Fixture => {
         if (!title.checkVisibility() || !hint?.textContent.includes(title.textContent) || style.textOverflow !== "ellipsis") log("snap:fail title or full hint at " + scale + ": " + title.textContent);
       }
       for (const node of shown(".plate-name, .plate-caption, .plate-state, .plate-count, .plate-unverified, .session-badge")) {
-        const size = parseFloat(getComputedStyle(node).fontSize) * view().a;
+        const style = getComputedStyle(node);
+        const size = parseFloat(style.fontSize) * (parseFloat(style.scale) || 1) * view().a;
         if (size < 11.999) log("snap:fail text below 12 px at " + scale + ": " + size + " " + node.textContent);
       }
     }
@@ -4568,18 +4582,20 @@ export const mapFogPlates = (motion: "full" | "reduce" = "full"): Fixture => {
       const plate = (id) => document.querySelector("#map .plate[data-id=" + id + "]");
       const mist = (id) => getComputedStyle(plate(id).querySelector(".plate-fog"));
       const fogged = () => [...document.querySelectorAll("#map .plate.fog-thick, #map .plate.fog-thin")];
-      const full = () => fogged().filter((p) => mist(p.dataset.id).opacity === "1").map((p) => p.dataset.id).join();
-      const drift = () => fogged().filter((p) => mist(p.dataset.id).animationName === "mist-drift").map((p) => p.dataset.id).join();
+      const alpha = (id) => Number(/^rgba\\([^)]*, ([\\d.]+)\\)/.exec(mist(id).boxShadow)?.[1]);
+      const full = () => {
+        const most = Math.max(...fogged().map((p) => alpha(p.dataset.id)));
+        return fogged().filter((p) => alpha(p.dataset.id) === most).map((p) => p.dataset.id).join();
+      };
+      const breathing = () => fogged().filter((p) => mist(p.dataset.id).animationName === "mist-breathe").map((p) => p.dataset.id).join();
       const shadow = (id) => getComputedStyle(plate(id)).boxShadow;
-      const alpha = (id) => Number(/,\\s*([\\d.]+)\\)$/.exec(mist(id).backgroundColor)?.[1] ?? 1) * Number(mist(id).opacity);
       if (full() !== "shell") log("snap:fail full mist on " + full() + ", expected Shell only");
       for (const id of ["window", "core", "hook", "understanding"]) {
-        if (mist(id).opacity !== "0.4") log("snap:fail " + id + " does not have soft mist");
         if (shadow(id) !== shadow("daemon")) log("snap:fail " + id + " has a fog rim");
       }
       if (!(alpha("window") > alpha("core") && alpha("shell") > alpha("window"))) log("snap:fail the fog densities are not distinct");
       if (shadow("shell") === shadow("daemon")) log("snap:fail Shell has no fog rim");
-      if (drift() !== ${JSON.stringify(motion === "full" ? "shell" : "")}) log("snap:fail unexpected drift on " + drift());
+      if (breathing() !== ${JSON.stringify(motion === "full" ? "shell" : "")}) log("snap:fail unexpected mist motion on " + breathing());
       ${motion === "reduce" ? `
         plate("shell").click();
         await wait(300);
@@ -4598,7 +4614,7 @@ export const mapFogPlates = (motion: "full" | "reduce" = "full"): Fixture => {
         await wait(400);
         if (full() !== "window" || shadow("window") === shadow("daemon")) log("snap:fail Window did not take over the full mist and rim");
         if (fogged().some((p) => p.dataset.id === "shell")) log("snap:fail Shell still has fog");
-        if (drift()) log("snap:fail the new next part drifts under reduced motion");
+        if (breathing()) log("snap:fail the new next part's mist moves under reduced motion");
       ` : ""}
       log("fog plates ok");`, { map_state: state }),
     motion,
@@ -5111,7 +5127,7 @@ export const mapPlanLight = (): Fixture => {
       const u = plate("understanding");
       if (!u.classList.contains("foot-firm") || !u.classList.contains("fog-thick")) log("snap:fail Understanding lost its brackets or fog: " + u.className);
       const opacity = (node, pseudo) => getComputedStyle(node, pseudo).opacity;
-      if (opacity(u) !== "1" || opacity(u.querySelector(".plate-chips")) !== "1" || opacity(u.querySelector(".plate-fog")) !== "1") log("snap:fail the chip, the fog or the plate is dimmed");
+      if (opacity(u) !== "1" || opacity(u.querySelector(".plate-chips")) !== "1" || Number(opacity(u.querySelector(".plate-fog"))) < 0.6) log("snap:fail the chip, the fog or the plate is dimmed");
       if (opacity(u.querySelector(".plate-open")) === "1" || getComputedStyle(u, "::before").content === "none") log("snap:fail Understanding's body is not dimmed");
       if (getComputedStyle(u, "::after").content === "none") log("snap:fail Understanding's brackets are not drawn");
       // Step 2's number previews Window; leaving it ends the preview.
