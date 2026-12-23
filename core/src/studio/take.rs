@@ -521,8 +521,6 @@ impl Take<'_> {
         if let Some(card) = card {
             card.status = BlockedStatus::Running;
             card.run = Some(id.to_owned());
-            card.run_at = Some(self.at);
-            card.run_by.clone_from(&event.agent_id);
         }
     }
 
@@ -734,7 +732,6 @@ impl Take<'_> {
                 // A new block: the feed places the card in the turn running now.
                 card.at = at;
                 card.run = None;
-                card.run_at = None;
             }
             None => session.blocked_commands.push(BlockedCommand {
                 call: id.to_owned(),
@@ -745,8 +742,6 @@ impl Take<'_> {
                 at,
                 status: BlockedStatus::Blocked,
                 run: None,
-                run_at: None,
-                run_by: None,
                 exit_code: None,
                 task: None,
             }),

@@ -289,7 +289,6 @@ fn the_matching_pre_tool_use_after_allow_runs_the_card_from_its_start() {
     let card = &session.blocked_commands[0];
     assert_eq!(card.status, BlockedStatus::Running);
     assert_eq!(card.run.as_deref(), Some("toolu_2"));
-    assert_eq!(card.run_at, Some(5_000));
 }
 
 #[test]
@@ -458,13 +457,13 @@ fn a_card_blocked_again_is_blocked_at_the_time_of_the_new_block() {
     );
     let card = &session(&lines).blocked_commands[0];
     assert_eq!(card.status, BlockedStatus::BlockedAgain);
-    assert_eq!((card.at, card.run_at), (8_000, None));
+    assert_eq!((card.at, card.run.as_deref()), (8_000, None));
 
     // Allowed again, the card stays in the turn of that block, which has no retry yet.
     let lines = then(lines, vec![answer(9_000, "toolu_3", COMMAND, "allow")]);
     let card = &session(&lines).blocked_commands[0];
     assert_eq!(card.status, BlockedStatus::Allowed);
-    assert_eq!((card.at, card.run_at), (8_000, None));
+    assert_eq!((card.at, card.run.as_deref()), (8_000, None));
 }
 
 /// An ended session has moved on from its blocks.
@@ -776,18 +775,17 @@ fn a_blocked_check_that_never_ran_leaves_no_check_line() {
 }
 
 #[test]
-fn a_retry_records_which_agent_ran_it_for_its_output() {
+fn a_retry_by_the_session_or_by_the_subagent_runs_the_subagents_card() {
     let parent = then(
         allowed_for_subagent(),
         vec![retry(5_000, "toolu_2", COMMAND)],
     );
     let card = &session(&parent).blocked_commands[0];
     assert_eq!(card.status, BlockedStatus::Running);
-    assert_eq!(card.run_by, None);
     let mut own = retry(5_000, "toolu_2", COMMAND);
     own = own.replace("\"tool_name\"", "\"agent_id\":\"a-7aaaa\",\"tool_name\"");
     let card = &session(&then(allowed_for_subagent(), vec![own])).blocked_commands[0];
-    assert_eq!(card.run_by.as_deref(), Some("a-7aaaa"));
+    assert_eq!(card.status, BlockedStatus::Running);
 }
 
 #[test]

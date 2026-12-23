@@ -121,9 +121,8 @@ export type Subagent = {
   started_at: number;
   last_event_at?: number;
   ended_at: number | null;
-  // Each time its end was received, and each time a step of its own after an end ran it again, with the turn it ran in.
+  // Each time its end was received.
   ends?: number[];
-  resumes?: [number, number | null][];
   last_step: Step | null;
   step_span: Span | null;
   result: string | null;
@@ -337,11 +336,8 @@ export type BlockedCommand = {
   agent: string | null;
   at: number;
   status: BlockedStatus;
-  // The retry's call id once it runs (`check_output` reads its tail), when it started, the agent whose call it is (the
-  // session's own may run a subagent's command), its exit code once finished.
+  // The retry's call id once it runs (`check_output` reads its tail), and its exit code once finished.
   run?: string | null;
-  run_at?: number | null;
-  run_by?: string | null;
   exit_code?: number | null;
   task?: string | null;
 };

@@ -477,15 +477,9 @@ pub struct BlockedCommand {
     /// When it was blocked, in Unix milliseconds: its latest block, which a block again renews.
     pub at: u64,
     pub status: BlockedStatus,
-    /// The retry's `tool_use_id` once it runs, which `check_output` reads the tail by, and when it started.
+    /// The retry's `tool_use_id` once it runs, which `check_output` reads the tail by.
     #[serde(default)]
     pub run: Option<String>,
-    #[serde(default)]
-    pub run_at: Option<u64>,
-    /// The agent whose call the retry is, which its tail is read under: the session's own agent may
-    /// run a subagent's command (`None`).
-    #[serde(default)]
-    pub run_by: Option<String>,
     /// Its exit code once Finished; `None` when it is unknown, as after a background run.
     #[serde(default)]
     pub exit_code: Option<i32>,
@@ -651,9 +645,6 @@ pub struct Subagent {
     /// (danielrispler/plotkeeper#212).
     #[serde(default)]
     pub ends: Vec<u64>,
-    /// Each time a step of its own after an end ran it again (`SendMessage`), with the turn it ran in.
-    #[serde(default)]
-    pub resumes: Vec<(u64, Option<usize>)>,
     /// The first line of its last message, from its `SubagentStop`.
     pub result: Option<String>,
     /// Its whole last message, which its summary reads (danielrispler/Falinks#535); the pane never shows it.
@@ -1148,7 +1139,6 @@ impl Session {
                 None => paths::same(&roots.of(&self.cwd), &root).then(|| self.agent.id.clone()),
             };
             let home = self.new_home(id, event, roots);
-            let turn = self.current_turn();
             let agent = self.agent(id, at);
             agent.agent.last_event_at = agent.agent.last_event_at.max(at);
             if agent.agent_type.is_none() {
@@ -1181,9 +1171,7 @@ impl Session {
                         let step = Step::new(&tool.name, &tool.input, &event.cwd);
                         agent.agent.step(step, id, at);
                         agent.status = Status::Running;
-                        if agent.ended_at.take().is_some() {
-                            agent.resumes.push((at, turn));
-                        }
+                        agent.ended_at = None;
                     }
                     Happened::ToolEnd { id, .. } => {
                         agent.agent.step_done(id, at);
