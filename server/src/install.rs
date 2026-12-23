@@ -851,8 +851,7 @@ fn wire_one(
                     say(
                         out,
                         format!(
-                            "{}: removed the old plugin `{name}` (backup in {})",
-                            harness.label(),
+                            "Antigravity CLI: removed the old plugin `{name}` (backup in {})",
                             backups.display()
                         ),
                     );
@@ -863,10 +862,8 @@ fn wire_one(
             state.agy = true;
             save(home, state)?;
             agy_plugin::install(&agy, &dir, home)?;
-            say(
-                out,
-                format!("{}: agy plugin install {}", harness.label(), dir.display()),
-            );
+            let done = harness.plan(home, windows);
+            done.iter().for_each(|line| say(out, line));
         }
         Harness::Codex => {
             codex_file(home, windows).install(home, bin, state, |s| &mut s.codex, out)?;
@@ -1020,8 +1017,7 @@ impl Harness {
                 format!("Claude Code: claude plugin install {CLAUDE_ID}"),
             ],
             Harness::Agy => vec![format!(
-                "{}: agy plugin install {}",
-                self.label(),
+                "Antigravity CLI: agy plugin install {}",
                 plugins.join("agy").join(agy_plugin::NAME).display()
             )],
             Harness::Codex => vec![format!(
