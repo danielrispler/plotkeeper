@@ -41,25 +41,26 @@ function lastBegun(session: Seen): number {
 
 /**
  * The line for the connected `agents`, null with none waiting, and the keys to keep as "appeared". An agent waits until a session of it
- * starts or gets a prompt, or its row is dismissed; once any has appeared, those that need no step leave with it. `kept` reads what
- * became of a key, an agent's id and when it was connected, so one connected anew waits again.
+ * starts or gets a prompt, or its row is dismissed; one that needs no step also leaves once another connected agent's session does so
+ * after it was connected. `kept` reads what became of a key, an agent's id and when it was connected, so one connected anew waits again.
  */
 export function connectLine(agents: Agent[], sessions: Seen[], kept: (key: string) => string | null): { appeared: string[]; line: Line | null } {
   const all = agents.map((agent) => {
     const key = `${agent.id}@${agent.connected_at}`;
     const was = kept(key);
-    const appeared = was === "appeared" || sessions.some((session) => session.capabilities.agent === agent.id && lastBegun(session) >= agent.connected_at);
+    // A ready agent leaves with any connected agent's session since it was connected itself: one from before says nothing of it.
+    const counts = (session: Seen) => (agent.step ? [agent] : agents).some(({ id }) => id === session.capabilities.agent);
+    const appeared = was === "appeared" || sessions.some((session) => counts(session) && lastBegun(session) >= agent.connected_at);
     return { agent, key, was, appeared };
   });
-  const any = all.some((one) => one.appeared);
-  const gone = all.filter(({ agent, appeared }) => appeared || (any && !agent.step));
-  const waiting = all.filter((one) => one.was === null && !gone.includes(one));
+  const gone = all.filter((one) => one.appeared);
+  const waiting = all.filter((one) => one.was === null && !one.appeared);
   return {
     appeared: gone.filter(({ was }) => was !== "appeared").map(({ key }) => key),
     line: waiting.length
       ? {
           ...closed(waiting.map(({ agent }) => agent)),
-          fresh: !any,
+          fresh: !gone.length,
           rows: waiting.map(({ agent, key }) => ({ key, name: agent.name, lines: agent.next.split("\n").concat(more[agent.id] ?? []) })),
         }
       : null,

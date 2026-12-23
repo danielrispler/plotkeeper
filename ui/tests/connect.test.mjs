@@ -43,6 +43,10 @@ const cases = [
   ["one appeared by a prompt in an old session", { agents: ["claude"], sessions: [session("claude", 500, 1000, 2000)] }, null, [], ["claude@1000"]],
   ["one appeared by a session that started and has no prompt yet", { agents: ["claude"], sessions: [session("claude", 1000, 0, 1000)] }, null, [], ["claude@1000"]],
   ["Codex's hooks changed by an upgrade, after both had appeared", { agents: ["claude", "codex"], at: { codex: 3000 }, sessions: [session("codex", 2000)], kept: { "claude@1000": "appeared", "codex@1000": "appeared" } }, "One step left. Trust plotkeeper's hooks in Codex to see its sessions", ["codex"], []],
+  ["one appeared, and an agent is connected after it", { agents: ["claude", "opencode"], at: { opencode: 3000 }, sessions: [session("claude", 2000)], kept: { "claude@1000": "appeared" } }, ready("OpenCode"), ["opencode"], []],
+  ["one appeared, and another is connected anew", { agents: ["claude", "codex"], at: { claude: 3000 }, sessions: [session("claude", 2000), session("codex", 2000)], kept: { "claude@1000": "appeared", "codex@1000": "appeared" } }, ready("Claude Code"), ["claude"], []],
+  ["one appeared, and its next prompt takes the agent connected after it along", { agents: ["claude", "opencode"], at: { opencode: 3000 }, sessions: [session("claude", 2000, 3000)], kept: { "claude@1000": "appeared" } }, null, [], ["opencode@3000"]],
+  ["a session of an agent that is not connected takes none along", { agents: ["claude"], sessions: [session("agy", 2000)] }, ready("Claude Code"), ["claude"], []],
 ];
 
 test("the line follows the agents that wait", () => {
