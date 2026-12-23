@@ -165,7 +165,8 @@ function fillRows(box: HTMLElement, rows: BadgeRow[]) {
 // the list where it is; a map redraw replaces the row, and the list moves to the new one, or closes when its part has none.
 let listPart: string | null = null;
 let listProject: string | null = null;
-let listWasOpen = false;
+// The part whose list was open at the last pointerdown. Heard on the page, since a neighbour plate's resize band can lie over the badge.
+let pressedOver: string | null = null;
 const badgeList = () => element("map-badge-list");
 const listOpen = () => listPart !== null && badgeList().matches(":popover-open");
 const plateOf = (part: string) => [...(currentMap()?.slots.canvas.querySelectorAll<HTMLElement>(".plate[data-id]") ?? [])].find((plate) => plate.dataset.id === part) ?? null;
@@ -225,15 +226,13 @@ function badgeButton(part: string, badge: Badge, dim: boolean, what = "part"): H
   const count = badge.rows.length;
   const asking = badge.rows.filter((row) => row.session.state === "needs_you").length;
   const button = pressable(text("button", String(count), `session-badge${badge.accent ? " needs-you" : ""}${dim ? " dim" : ""}`), null, (event) => {
-    // A pointer's press reads whether the list was open at its pointerdown, before light dismiss closed it; a keyboard press (no pointerdown,
-    // `detail` 0) reads it now, so a pointer press let go off the badge, which never clicked, leaves nothing behind.
-    const close = (event.detail !== 0 && listWasOpen) || (listOpen() && listPart === part);
-    listWasOpen = false;
+    // A pointer's press reads whose list was open at its pointerdown, before light dismiss closed it; a keyboard press (no pointerdown,
+    // `detail` 0) reads it now.
+    const close = (event.detail !== 0 && pressedOver === part) || (listOpen() && listPart === part);
     logMapAction();
     if (close) return closeBadgeList();
     openList(part, button, badge.rows, event.detail === 0);
   });
-  button.addEventListener("pointerdown", () => (listWasOpen = listOpen() && listPart === part));
   button.addEventListener("click", (event) => event.stopPropagation());
   button.dataset.part = part;
   button.setAttribute("aria-label", `${count} ${count === 1 ? "session" : "sessions"} on this ${what}${asking ? `, ${asking} ${asking === 1 ? "needs" : "need"} you` : ""}`);
@@ -451,6 +450,7 @@ export function startMapAgents(given: AgentDeps) {
     if (listOpen()) anchorList(chipRowOf(listPart ?? ""));
     void refreshAgents();
   });
+  document.addEventListener("pointerdown", () => (pressedOver = listOpen() ? listPart : null), true);
   onWeek((view) => paintFootprint(view, spotOf(view, drawnSessions(view))));
   onCamera(closeBadgeList);
   onOverview(paint);

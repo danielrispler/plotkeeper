@@ -785,10 +785,26 @@ export const mapBadgeList = (): Fixture => {
   const daemon = session("s9", "#420 · Terminal resize", "running", { turns: [{ started_at: Date.now() - 600e3, ended_at: null, prompt: "", id: null, message: null, checks: [], listed: [], files: { files: [{ root: "/w/plotkeeper", path: "daemon/pty.rs", from: null, added: 3, removed: 1, agent: null }], merged: 0 } }] });
   const f = badgeFixture(`
       const sent = [];
+      const batches = [];
       const fetched = window.fetch;
       window.fetch = (url, init) => {
         if (String(url).endsWith("/stop_log")) sent.push(JSON.parse(init.body).kind);
+        if (String(url).endsWith("/map_save_layout")) batches.push(JSON.parse(init.body).layout);
         return fetched(url, init);
+      };
+      // A drag from id's badge resizes from the bottom right corner, the top left still, and leaves the list closed and the sheet too.
+      const pulled = async (id, words, dx, dy, midway) => {
+        const plate = () => document.querySelector("#map .plate[data-id=" + id + "]"), box = () => plate().getBoundingClientRect();
+        const scale = new DOMMatrixReadOnly(getComputedStyle(document.querySelector("#map .map-world")).transform).a;
+        const was = box(), count = batches.length;
+        const want = [was.left, was.top, was.width + dx, was.height + dy];
+        await __snapDrag(badge(id), dx, dy, midway);
+        await wait(100);
+        const now = box(), got = [now.left, now.top, now.width, now.height], batch = batches[count];
+        if (got.some((n, i) => Math.abs(n - want[i]) > 1)) log("snap:fail " + words + " left " + id + " at " + got + ", not " + want);
+        if (batches.length !== count + 1 || Math.abs(batch.widths?.[id] - want[2] / scale) > 1 || Math.abs(batch.heights?.[id] - want[3] / scale) > 1 || !batch.positions?.[id]) log("snap:fail " + words + " saved " + JSON.stringify(batches.slice(count)));
+        if (listOpen() || badge(id).getAttribute("aria-expanded") !== "false") log("snap:fail " + words + " left the list open");
+        if (sheetOpen()) log("snap:fail " + words + " opened a sheet");
       };
       if (badge("core")?.textContent !== "3" || !badge("core").matches(".needs-you")) return log("snap:fail Core's badge: " + badge("core")?.outerHTML);
       if (!document.getElementById(badge("core").getAttribute("interestfor"))?.textContent.includes("Ship PR 286") || badge("core").getAttribute("aria-label") !== "3 sessions on this part, 1 needs you") log("snap:fail Core's badge names: " + document.getElementById(badge("core").getAttribute("interestfor"))?.textContent + " / " + badge("core").getAttribute("aria-label"));
@@ -844,17 +860,36 @@ export const mapBadgeList = (): Fixture => {
       document.querySelector("#map .map-canvas").dispatchEvent(new WheelEvent("wheel", { deltaY: 40, clientX: 400, clientY: 300, bubbles: true, cancelable: true }));
       await wait(60);
       if (listOpen()) log("snap:fail a zoom left the list open");
-      // A press on the open list's badge that is dragged off and let go elsewhere closes the list; the badge's next press, by the keyboard
-      // too, opens it again.
+      // A drag from the badge resizes the plate and closes the list, open before it or not; the badge's next press, by the keyboard too,
+      // opens it again.
+      await pulled("core", "a drag from the badge", -40, 30);
       await __snapClick(badge("core"));
       await wait(60);
-      await __snapDrag(badge("core"), 80, 0);
-      await wait(100);
-      if (listOpen()) log("snap:fail a press let go off the badge left the list open");
+      if (!listOpen()) log("snap:fail after a drag from the badge, its next press did not open its list");
+      await pulled("core", "a drag from the open list's badge", 80, 0);
+      // A session update replaces every badge, before the drag's threshold or after it, and the drag goes on.
+      for (const [words, dx, dy] of [["a session update in a drag from the badge", -80, 40], ["a session update before the drag's threshold", 10, 0]]) await pulled("core", words, dx, dy, async () => {
+        const old = badge("core");
+        __snapEmit("sessions", ${JSON.stringify(emptyTurn(sessions, "s1"))});
+        await wait(150);
+        if (badge("core") === old) log("snap:fail " + words + " kept Core's badge");
+      });
+      __snapEmit("sessions", ${JSON.stringify(sessions)});
+      await wait(250);
+      document.querySelector("#map .plate[data-id=core] .plate-resize").focus();
+      await __snapKey("Enter");
+      await wait(60);
+      // Less than the threshold is a press.
+      const settled = batches.length;
+      await __snapDrag(badge("core"), 3, 2);
+      await wait(60);
+      if (!listOpen() || batches.length !== settled) log("snap:fail a move of 4 px on the badge did not open its list alone");
+      await __snapKey("Escape");
+      await wait(60);
       badge("core").focus();
       await __snapKey("Enter");
       await wait(60);
-      if (!listOpen()) log("snap:fail after a press let go off the badge, its next press did not open its list");
+      if (!listOpen()) log("snap:fail after a drag from the badge, its next press from the keyboard did not open its list");
       await __snapClick(badge("core"));
       await wait(60);
       // Opening another badge's list from the keyboard while one is open leaves the first badge collapsed (outside review).
@@ -980,7 +1015,7 @@ export const mapPartKeys = (): Fixture => {
       for (const plate of plates) {
         const open = plate.querySelector(":scope > button.plate-open");
         const handle = plate.querySelector(".plate-resize");
-        if (!handle || __snapName(handle) !== "Resize " + plate.querySelector(".plate-name").textContent + " with the arrow keys") return log("snap:fail " + plate.dataset.id + "'s resize control is named " + (handle && __snapName(handle)));
+        if (!handle || __snapName(handle) !== "Resize " + plate.querySelector(".plate-name").textContent + " with the arrow keys; Enter restores its automatic size") return log("snap:fail " + plate.dataset.id + "'s resize control is named " + (handle && __snapName(handle)));
         const words = [".plate-name", ".plate-caption"].map((at) => plate.querySelector(at)?.textContent ?? "").filter(Boolean);
         if (!open) { log("snap:fail " + plate.dataset.id + " has no open button"); continue; }
         if (plate.hasAttribute("role") || plate.hasAttribute("tabindex")) log("snap:fail the plate " + plate.dataset.id + " takes a role or a tabindex");
@@ -4074,6 +4109,9 @@ export const mapBriefSwitch = (): Fixture =>
       if (camera() === mine) log("snap:fail the brief did not borrow a camera");
       const core = document.querySelector('#map .plate[data-id="core"] .plate-open');
       await __snapDrag(core, 40, 30);
+      const pill = document.querySelector('#map .plate[data-id="core"] .session-badge');
+      if (!pill) return log("snap:fail the brief hid Core's badge");
+      await __snapDrag(pill, 40, 30);
       if (calls.some(([cmd]) => cmd === "map_save_positions" || cmd === "map_save_layout")) log("snap:fail dragging in a brief wrote a live position");
       document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true }));
       await wait(100);
@@ -4458,9 +4496,15 @@ export const mapSelection = (platform: "mac" | "linux"): Fixture => {
     log("selection ok");`, { map_state: state, platform, realPointer: true, realKeys: true, budget: 9000, snapDone: "selection ok", realTime: true });
 };
 
+// Keeps a saved `layout`'s places and sizes in the fixture's `state`, where a null clears one, as the server does.
+const keepLayout = `for (const key of ["positions", "widths", "heights"]) for (const [id, value] of Object.entries(layout[key] ?? {})) {
+          if (value === null) delete state.user[key]?.[id];
+          else (state.user[key] ??= {})[id] = value;
+        }`;
+
 /**
- * Resizing at 125% (spec #1498): the arrow keys and a drag of each edge and corner, on a top-level part, a part in an open zone and a closed
- * zone, then a reload of the same layout and a brief over it.
+ * Resizing at 125% (spec #1498): the arrow keys, a drag of each edge and corner and the way back to the automatic size, on a top-level part,
+ * a part in an open zone and a closed zone, then a reload of the same layout and a brief over it.
  */
 export const mapResize = (): Fixture => {
   const file = JSON.parse(zonesFile());
@@ -4484,14 +4528,15 @@ export const mapResize = (): Fixture => {
     const media = window.matchMedia.bind(window);
     window.matchMedia = (q) => q.includes("prefers-reduced-motion") ? { ...media(q), matches: true } : media(q);
     const state = ${JSON.stringify(state)}, batches = [];
-    let refuse = false;
+    let refuse = false, held = null;
     const sent = window.fetch;
     window.fetch = async (url, init) => {
       if (String(url).endsWith("/map_save_layout")) {
         const { layout } = JSON.parse(init.body);
         batches.push(layout);
+        await held;
         if (refuse) throw Error("fixture refused the layout");
-        for (const key of ["positions", "widths", "heights"]) Object.assign(state.user[key] ??= {}, layout[key]);
+        ${keepLayout}
         for (const [zone, spots] of Object.entries(layout.inside ?? {})) Object.assign((state.user.inside ??= {})[zone] ??= {}, spots);
       }
       if (String(url).endsWith("/map_state")) return { ok: true, json: async () => structuredClone(state) };
@@ -4519,8 +4564,8 @@ export const mapResize = (): Fixture => {
     // The corner of id that stays still while side is dragged.
     const still = (id, side) => { const [left, top, right, bottom] = edges(id); return [side.includes("west") ? right : left, side.includes("north") ? bottom : top]; };
     // One completed resize of id: its new size, the corner opposite side still, during a drag too (gesture gets the check to run midway), and
-    // one batch with its size, its or its zone's place and the offsets.
-    const resized = async (id, words, gesture, want, side = "south east") => {
+    // one batch with its size (saved, the nulls of a reset), its or its zone's place and the offsets.
+    const resized = async (id, words, gesture, want, side = "south east", saved = want) => {
       const corner = still(id, side), count = batches.length, zone = holder[id], sibling = id === "core" ? "understanding" : "core";
       const beside = zone && center(plate(sibling));
       const say = (what) => log("snap:fail " + id + ", " + words + ": " + what);
@@ -4533,12 +4578,13 @@ export const mapResize = (): Fixture => {
       holds("");
       const batch = batches[count];
       if (batches.length !== count + 1) return say("sent " + (batches.length - count) + " batches");
-      if (!near([batch.widths?.[id], batch.heights?.[id]], want) || !batch.positions?.[zone ?? id]) say("saved " + JSON.stringify(batch));
+      if (!near([batch.widths?.[id], batch.heights?.[id]], saved) || !batch.positions?.[zone ?? id]) say("saved " + JSON.stringify(batch));
       if (zone && (!batch.inside?.[zone]?.[id] || !batch.inside[zone][sibling])) say("saved no offsets: " + JSON.stringify(batch));
       if (zone) {
         const frame = rect(document.querySelector('#map .zone-frame[data-id="' + zone + '"]')), r = rect(plate(id));
         if (r.left < frame.left + 27 * scale() || r.top < frame.top + 47 * scale() || r.right > frame.right - 27 * scale() || r.bottom > frame.bottom - 27 * scale()) say("leaves its zone's frame");
       }
+      if (plate(id).classList.contains("resized") === saved.includes(null)) say("draws as " + plate(id).className);
       if (plate(id).classList.contains("resized")) caption(id);
     };
     const key = (id, name) => async () => { control(id).focus({ preventScroll: true }); await __snapKey(name); if (document.activeElement !== control(id)) log("snap:fail " + name + " lost the focus on " + id); };
@@ -4569,6 +4615,11 @@ export const mapResize = (): Fixture => {
       await pull(id, "south west", 40, 40, [w - 32, h + 32]);
       await pull(id, "south east", 40, -40, [w, h]);
     };
+    // Back to the automatic size want by a double-click on side, or by Enter with none.
+    const reset = (id, want, side) => resized(id, side ? "a double-click on the " + side : "Enter", side ? async () => {
+      await __snapDoubleClick(grip(id, side));
+      if (document.activeElement !== control(id)) log("snap:fail a double-click on the " + side + " lost the focus on " + id);
+    } : key(id, "Enter"), want, "south east", [null, null]);
     const nothing = async (id, words, gesture) => {
       const before = edges(id), count = batches.length;
       await gesture();
@@ -4579,11 +4630,19 @@ export const mapResize = (): Fixture => {
     if (!near(size("shell"), [200, 117]) || caption("shell") !== 4) log("snap:fail a width with no height draws " + size("shell") + " with " + caption("shell") + " lines");
     const automatic = size("plugins");
     if (automatic[0] !== 264 || !near([automatic[1]], [85]) || plate("plugins").classList.contains("resized")) log("snap:fail a height with no width draws " + size("plugins"));
+    await nothing("plugins", "Enter on its automatic size", key("plugins", "Enter"));
+    await nothing("plugins", "a double-click on its automatic size", () => __snapDoubleClick(grip("plugins", "south east")));
     const beside = () => center(plate("understanding"));
     const before = beside();
     if (!handle()) return log("snap:fail no Core resize handle");
-    if (!__snapName(handle()).includes("arrow keys")) log("snap:fail the handle is named " + __snapName(handle()));
+    if (!/arrow keys.*Enter.*automatic size/.test(__snapName(handle()))) log("snap:fail the handle is named " + __snapName(handle()));
     await everySide("core", [264, 76]);
+    // Core is set to the size it has on its own, so only the save changes.
+    await reset("core", [264, 76]);
+    for (const side of ["north", "south", "west", "east", "north west", "north east", "south west", "south east"]) {
+      await resized("core", "Down", key("core", "ArrowDown"), [264, 92]);
+      await reset("core", [264, 76], side);
+    }
     const count = batches.length;
     await resized("core", "a drag of the right edge", () => __snapDrag(grip("core", "east"), -80, 0, async () => {
       const holding = [...document.querySelectorAll("#map .map-canvas *")].find((node) => node.hasPointerCapture(1));
@@ -4668,12 +4727,20 @@ export const mapResize = (): Fixture => {
     const unmoved = edges("shell");
     await pull("hook", "south east", 40, 40, [232, 114]);
     if (selected() !== "hook,shell" || !near(edges("shell"), unmoved)) log("snap:fail a drag of a selected plate's corner left " + selected() + " selected and Shell at " + edges("shell") + ", not " + unmoved);
+    await reset("hook", [264, twoLines]);
+    // A width from an earlier build, with no height, is cleared too.
+    state.user.widths.shell = 200; delete state.user.heights.shell;
+    window.dispatchEvent(new Event("focus")); await wait(220);
+    if (!near(size("shell"), [200, 117])) log("snap:fail Shell's width alone draws " + size("shell"));
+    await reset("shell", [264, 76]);
     // A refused save puts the size and the place back.
     const settled = edges("core"), other = beside();
     refuse = true;
     await key("core", "ArrowDown")(); await wait(200);
     if (!near(edges("core"), settled) || !near(beside(), other)) log("snap:fail a refused resize left Core at " + edges("core") + ", not " + settled);
     if (document.getElementById("error-toast").hidden) log("snap:fail a refused resize says nothing");
+    await key("core", "Enter")(); await wait(200);
+    if (!near(edges("core"), settled) || !near(beside(), other)) log("snap:fail a refused reset left Core at " + edges("core") + ", not " + settled);
     refuse = false;
     window.dispatchEvent(new Event("focus"));
     await wait(220);
@@ -4683,9 +4750,19 @@ export const mapResize = (): Fixture => {
     await everySide("engine", [264, 76]);
     await arrows("engine", [264, 76]);
     await resized("engine", "Down again", key("engine", "ArrowDown"), [264, 92]);
+    // An arrow key pressed before the reset is saved starts from the automatic size.
+    let release;
+    held = new Promise((done) => release = done);
+    await key("engine", "Enter")();
+    await key("engine", "ArrowRight")();
+    if (!near(size("engine"), [280, 76])) log("snap:fail Right on Engine's unsaved reset shows " + size("engine"));
+    release(); held = null; await wait(60);
+    if (!near(size("engine"), [280, 76]) || batches.at(-2).widths?.engine !== null || batches.at(-1).widths?.engine !== 280 || batches.at(-1).heights?.engine !== 76) log("snap:fail Right after Engine's reset saved " + JSON.stringify(batches.slice(-2)));
+    await reset("engine", [264, 76]);
     await __snapClick(toggle()); await wait(250);
-    // The zone has one spot, which its closed plate moved by half of each change: 32 px left and 32 up by the drags, 8 down by the key.
-    if (!near(beside(), [other[0] - 32 * scale(), other[1] - 24 * scale()])) log("snap:fail reopening put Understanding at " + beside() + ", not 32 px left and 24 above " + other);
+    // The zone has one spot, which its closed plate moved by half of each change: 32 px left and 32 up by the drags, 8 down
+    // by the key and 8 up by the reset.
+    if (!near(beside(), [other[0] - 32 * scale(), other[1] - 32 * scale()])) log("snap:fail reopening put Understanding at " + beside() + ", not 32 px left and 32 above " + other);
     ${openBrief()}
     await wait(750);
     const r = rect(core()), canvas = rect(document.querySelector("#map .map-canvas")), brief = rect(document.querySelector("#map-brief"));
@@ -4713,7 +4790,7 @@ export const mapResizeBand = (touch = false): Fixture => {
         if (String(url).endsWith("/map_save_layout")) {
           const { layout } = JSON.parse(init.body);
           batches.push(layout);
-          for (const key of ["positions", "widths", "heights"]) Object.assign(state.user[key] ??= {}, layout[key]);
+          ${keepLayout}
           for (const [zone, spots] of Object.entries(layout.inside ?? {})) Object.assign((state.user.inside ??= {})[zone] ??= {}, spots);
         }
         if (String(url).endsWith("/map_state")) return { ok: true, json: async () => ({ ...structuredClone(state), project: JSON.parse(init.body).project }) };
@@ -4791,7 +4868,17 @@ export const mapResizeBand = (touch = false): Fixture => {
       await __snapClick(spot(pill.right - 2, pill.top + 4));
       await wait(80);
       if (!listOpen() || names().length !== 3) log("snap:fail a press on Core's badge under Understanding's band opened no list");
-      await closeSheet();
+      await __snapClick(spot(pill.right - 2, pill.top + 4));
+      await wait(80);
+      if (listOpen()) log("snap:fail a second press on Core's badge there left its list open");
+      // A drag from there resizes Core and leaves Understanding where it is.
+      const [coreBox, other, count] = [edges("core"), edges("understanding"), batches.length];
+      await __snapDrag(spot(pill.right - 2, pill.top + 4), 12, 12);
+      await wait(80);
+      if (!near(edges("core"), [coreBox[0], coreBox[1], coreBox[2] + 12, coreBox[3] + 12]) || !near(edges("understanding"), other) || batches.length !== count + 1 || listOpen()) log("snap:fail a drag from Core's badge there took it from " + coreBox + " to " + edges("core"));
+      node("core").querySelector(".plate-resize").focus({ preventScroll: true });
+      await __snapKey("Enter"); await wait(80);
+      document.activeElement.blur();
       if (touch) {
         const beside = () => spot(edges("core")[2] - 5, edges("core")[1] + 5);
         if (document.elementFromPoint(...Object.values(beside().getBoundingClientRect()).slice(0, 2))?.closest(".plate") !== node("understanding")) log("snap:fail Understanding's band does not reach Core");
@@ -5702,8 +5789,7 @@ export const mapArrange = (): Fixture => {
           await new Promise((_, reject) => rejectResize = () => reject(Error("fixture refused resize")));
         }
         if (refuse) throw Error("fixture refused the layout");
-        Object.assign(state.user.positions,layout.positions);
-        for (const key of ["widths", "heights"]) Object.assign(state.user[key] ??= {},layout[key]);
+        ${keepLayout}
         for (const [zone, spots] of Object.entries(layout.inside ?? {})) Object.assign(state.user.inside[zone] ??= {}, spots);
         if (layout.view) state.user.view = layout.view;
         written.push("layout");
@@ -5776,6 +5862,14 @@ export const mapArrange = (): Fixture => {
     await __snapClick(arrange); await wait(60);
     const tall = rect("core"), next = rect("understanding");
     if (nodes("core").offsetWidth !== 326 || nodes("core").offsetHeight !== 92 || tall.right > next.left && tall.bottom > next.top) return log("snap:fail Arrange lost Core's set size or its room: " + nodes("core").offsetWidth + " by " + nodes("core").offsetHeight);
+    refuse = true;
+    nodes("core").querySelector(".plate-resize").focus();
+    await __snapKey("Enter"); await wait(60);
+    if (nodes("core").offsetWidth !== 326 || nodes("core").offsetHeight !== 92 || !undo.checkVisibility()) return log("snap:fail a refused reset lost Core's size or Undo");
+    refuse = false;
+    await __snapKey("Enter"); await wait(60);
+    if (nodes("core").offsetWidth !== 264 || undo.checkVisibility()) return log("snap:fail a reset kept Core's size or Undo");
+    await __snapClick(arrange); await wait(60);
     canvas().focus(); await __snapKey("Cmd+A"); await __snapDrag(nodes("hook").querySelector(".plate-open"),15,12);
     if (undo.checkVisibility() || Object.keys(batches.at(-1).positions).length !== top.length) return log("snap:fail a group move retained stale Undo");
     const kept = JSON.stringify(state.user);
