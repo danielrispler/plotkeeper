@@ -21,7 +21,7 @@ export type TrayRow = { number: number; title: string; note: string };
 
 /**
  * The tray's rows (spec #957, ticket #960): one per PR, every one a button; none when nothing is ready, so the tray is not drawn. Left
- * out: a quiet PR (nothing it tracks changed), and a PR with no brief stored whose brief is being written ahead, which appears when the
+ * out: a quiet PR (nothing it tracks changed) with no older brief to read, and a PR with no brief stored whose brief is being written ahead, which appears when the
  * brief lands. A write Daniel started (`asked`) keeps its row. In a project that is not "on" (`consent`, spec #1485) opening a row writes
  * nothing, so the note says what was explained, and no other write is said to run. Without `claude` (`briefs` false) no brief is written, so a PR with none
  * stored says briefs need Claude (spec #320). A stored brief says how far Daniel is: "N of M chapters read", "read", or "brief ready";
@@ -33,7 +33,7 @@ export const trayRows = (ready: ReadyPr[], consent: Consent, briefs = true): Tra
     const title = pr.title || `PR #${pr.number}`;
     const brief = pr.brief;
     const row = (note: string): TrayRow[] => [{ number: pr.number, title, note: `#${pr.number} · ${note}` }];
-    if (brief?.quiet) return [];
+    if (brief?.quiet) return brief.chapters.length ? row("nothing to explain at the newest push") : [];
     if (!brief || brief.chapters.length === 0) {
       if (!briefs) return row("briefs need Claude");
       if (saysWriting(brief, consent)) return brief?.asked ? row("writing the brief…") : [];

@@ -152,6 +152,7 @@ function waitOf(input: PrPanelInput): PrWait {
   const stale = !!brief && !!info?.stale;
   if (isWriting(input)) return { kind: "writing", line: stale ? "Writing the brief again for the newest push…" : "Writing the brief…" };
   if (untold(info, briefs, brief)) return null;
+  if (stale && info?.quiet) return { kind: "none", line: "Nothing you track changed in this PR as of the newest push. The brief below is of an older push." };
   if (stale) return { kind: "behind", line: "This brief is of an older push; PR briefs need Claude to write it again." };
   if (brief) return null;
   if (info?.quiet) return { kind: "none", line: "Nothing you track changed in this PR, so it has no brief." };

@@ -99,6 +99,7 @@ const askCases = [
   ["failed for a newer push: it says so, the older brief readable", { ...behind, info: info({ stale: true, failed: true, chapters: titles }), consent: "ask" }, (got) => [got.ask, got.chapters.length], [block({ failed: true, lead: "The brief could not be written for the newest push; the one below is of an older push.", label: "Try again" }), 3]],
   ["a law-loosening PR's short brief is not its story: the question above it", { ...loosened, consent: "ask" }, (got) => [got.ask, got.chapters.length], [block(), 1]],
   ["without claude that short brief stands in for the story", { ...loosened, consent: "ask", briefs: false }, (got) => got.ask, null],
+  ...["on", "off", "ask"].map((consent) => /** @type {any} */ ([`${consent}: nothing to explain at the newest push: it says why and asks nothing, the older brief readable`, { ...behind, info: info({ stale: true, quiet: true, chapters: titles }), consent }, (got) => [got.ask, got.wait, got.chapters.length], [null, { kind: "none", line: "Nothing you track changed in this PR as of the newest push. The brief below is of an older push." }, 3]])),
   ["a law-loosening PR's short brief of an older push: explained again", { ...loosened, info: { ...loosened.info, stale: true }, consent: "off" }, (got) => got.ask?.label, "Explain it again"],
   ["another short brief is all the PR gets", { ...loosened, brief: { ...loosened.brief, brief: { ...loosened.brief.brief, loosenings: [] } }, consent: "ask" }, (got) => got.ask, null],
   ["a current brief: no question", { info: info({ chapters: titles }), consent: "ask" }, (got) => got.ask, null],
@@ -167,6 +168,7 @@ const writes = [
   ["a merged PR", null, true, false],
   ["without claude", info(), false, false],
   ["not asked", info(), true, false, "ask"],
+  ["a stale brief with nothing to explain now", info({ stale: true, quiet: true, chapters: titles }), true, false],
   ["off, a stale brief", info({ stale: true, chapters: titles }), true, false, "off"],
   ["a law-loosening PR's short brief", loosened.info, true, true, "on", loosened.brief],
 ];

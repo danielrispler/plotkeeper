@@ -233,8 +233,9 @@ impl PrBriefs {
             let writing = claim.as_ref().is_some_and(|c| *c != Claim::Looking);
             let asked = matches!(claim, Some(Claim::Asked | Claim::Pressed));
             let failed = !writing && failed.get(&pr.number) == Some(&pr.head);
+            let quiet = !writing && !failed && quiet.contains(&(pr.number, pr.head.clone()));
             if latest.is_none() && !writing && !failed {
-                if quiet.contains(&(pr.number, pr.head.clone())) {
+                if quiet {
                     pr.brief = Some(BriefInfo {
                         stale: false,
                         writing: false,
@@ -274,7 +275,8 @@ impl PrBriefs {
                     latest.as_ref().map(|b| b.head.as_str()),
                 ),
                 asked,
-                quiet: false,
+                // With an older brief stored, nothing can replace it: the page says why and stops asking (#1485).
+                quiet,
                 failed,
                 // An older brief a lookup left as it is, neither rewritten nor marked for it, has no such note (#1486).
                 note: (latest.as_ref())
@@ -446,7 +448,8 @@ pub(super) fn chapters_read(
 /// brief is being written (`open_in_background`); when the lookup wrote none (it kept the PR as it was, or only marked its brief stale),
 /// `open` makes that open again, told whether it was a press, so it never waits on a write that is not coming: a press is written, and
 /// another open only while the project is still "on" (`pr_brief`). A press is made again after a write too, since a lookup of a project
-/// that is not "on" can store only the short brief of a PR that loosens a law, which is not its story (`is_story`). `landed` tells the
+/// that is not "on" can store only the short brief of a PR that loosens a law, which is not its story (`is_story`), and after a failure, once:
+/// that write has a claim of its own and never ends here. `landed` tells the
 /// page (`map-landed`) when the PR's brief changed or an open was waiting, so the tray stops saying "writing" for a write that ended.
 pub(super) fn end_lookup(
     claim: BusyGuard,
@@ -457,7 +460,9 @@ pub(super) fn end_lookup(
     let held = claim.release();
     let press = held == Some(Claim::Pressed);
     let asked = press || held == Some(Claim::Asked);
-    if asked && matches!(did, Did::Kept | Did::Staled) || press && did == Did::Wrote {
+    if asked && matches!(did, Did::Kept | Did::Staled)
+        || press && matches!(did, Did::Wrote | Did::Failed)
+    {
         open(press);
     }
     if did != Did::Kept || asked {

@@ -67,6 +67,7 @@ const cases = [
   { name: "every chapter read says read", ready: [pr(7, "PR briefs", info({ chapters: three, chapters_read: [0, 1, 2] }))], rows: [[7, "PR briefs", "#7 · read"]] },
   { name: "a brief read as a whole says read", ready: [pr(7, "Fog", info({ read: true }))], rows: [[7, "Fog", "#7 · read"]] },
   { name: "a PR that fogs nothing at the tiers has no row", ready: [pr(7, "Docs", info({ chapters: [], quiet: true }))], rows: [] },
+  { name: "a push that left nothing to explain keeps the row of the older brief", ready: [pr(7, "Docs", info({ stale: true, quiet: true }))], rows: [[7, "Docs", "#7 · nothing to explain at the newest push"]] },
   { name: "a failed write opens to try again", ready: [pr(7, "Fog", info({ chapters: [], failed: true }))], rows: [[7, "Fog", "#7 · the brief could not be written; open it to try again"]] },
   { name: "a failed rewrite of a stale brief opens to try again", ready: [pr(7, "Fog", info({ stale: true, failed: true }))], rows: [[7, "Fog", "#7 · it could not be rewritten; open it to try again"]] },
   { name: "without claude, a PR with no stored brief says briefs need Claude and still opens", ready: [pr(7, "Fog")], briefs: false, rows: [[7, "Fog", "#7 · briefs need Claude"]] },
@@ -135,7 +136,7 @@ const tray = get("map-tray");
 const toggle = () => tray.querySelector(".tray-toggle");
 const show = async (count, project = "/z") => {
   const ready = Array.from({ length: count }, (_, i) => ({ ...pr(i + 1, "Change"), branch: "work-" + (i + 1) }));
-  replies.map_state = { ...state(null), project, ready: [...ready, pr(99, "Quiet", info({ quiet: true }))] };
+  replies.map_state = { ...state(null), project, ready: [...ready, pr(99, "Quiet", info({ chapters: [], quiet: true }))] };
   openMap(project);
   await settle();
 };

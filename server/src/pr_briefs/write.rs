@@ -257,7 +257,7 @@ pub fn on_open(
             match wrote {
                 Wrote::Brief(brief) => Ok(*brief),
                 Wrote::Quiet => {
-                    // The tray row becomes the quiet one, which does not open.
+                    // The tray row becomes the quiet one: gone, or that of an older brief.
                     seen.lock().unwrap().quiet.insert((pr, head.to_string()));
                     Err("Nothing you track changed in this PR, so it has no brief.".into())
                 }

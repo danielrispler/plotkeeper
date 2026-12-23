@@ -743,7 +743,7 @@ fn an_open_marks_its_write_asked_until_it_ends_and_asks_for_a_write_ahead_it_mee
 /// A lookup that holds a PR's claim when Daniel opens it answers the open "writing" (`open_in_background`); when the lookup then writes
 /// no brief (it keeps the PR as it was, or only marks its brief stale), the open's own write starts, so the open never waits on a write that
 /// is not coming. Every end the page must hear of is told (`map-landed`): a changed brief, and an open that was waiting. A press is made
-/// again as a press, whatever open came after it, and after a write too, which can be a short brief that is not the PR's story.
+/// again as a press, whatever open came after it, and after a failure or a write too: the write can be a short brief that is not the PR's story.
 #[test]
 fn a_lookup_that_writes_nothing_while_an_open_waits_on_it_starts_the_opens_write() {
     // The lookup's outcome, the opens that came while it held the claim (true: a press), then the open made again (true: as a press)
@@ -762,7 +762,7 @@ fn a_lookup_that_writes_nothing_while_an_open_waits_on_it_starts_the_opens_write
         (Did::Kept, &[false, true], Some(true), true),
         (Did::Staled, &[true], Some(true), true),
         (Did::Wrote, &[true], Some(true), true),
-        (Did::Failed, &[true], None, true),
+        (Did::Failed, &[true], Some(true), true),
         (Did::Quiet, &[true], None, true),
         (Did::Carried, &[true], None, true),
     ];
@@ -4474,5 +4474,35 @@ fn a_merged_pr_with_a_short_brief_alone_is_offered_and_can_be_told() {
         prs.until(|| state() == "stored");
         assert_eq!(ask("pr_brief_stored")["brief"]["head"], landed, "{case}");
         assert!(ask("pr_to_try").is_null(), "{case}");
+    }
+}
+
+/// A press on "Explain it again" whose new head changes nothing tracked writes nothing: the tray's info says so, and keeps the older
+/// brief's chapters.
+#[test]
+fn a_press_at_a_head_with_nothing_to_explain_says_so_and_keeps_the_older_brief() {
+    let on = r#"{ "prBriefs": { "projects": { "PROJECT": true } } }"#;
+    for settings in [NOT_ON[0], NOT_ON[1], Some(on)] {
+        let mut prs = OpenPrs::new(settings);
+        let law = "// @law: alpha-check\n";
+        let work = format!("{law}{}", "work\n".repeat(40));
+        let told = prs.push_files(1, &[("alpha/law.rs", &work)]);
+        prs.list();
+        prs.open(1, Some(true));
+        let calls = prs.calls();
+        assert_eq!(prs.written(), [1], "{settings:?}");
+        prs.push_files(1, &[("alpha/law.rs", law), ("other.txt", "x\n")]);
+        prs.look();
+        let info = prs.tray(1).unwrap();
+        assert!(info.stale && !info.quiet, "{settings:?}: {info:?}");
+        prs.open(1, Some(true));
+        assert_eq!(prs.calls(), calls, "{settings:?}");
+        let info = prs.tray(1).unwrap();
+        assert!(info.quiet && !info.failed, "{settings:?}: {info:?}");
+        assert!(
+            info.stale && !info.chapters.is_empty(),
+            "{settings:?}: {info:?}"
+        );
+        assert_eq!(prs.store().latest(1).unwrap().head, told, "{settings:?}");
     }
 }
