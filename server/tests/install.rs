@@ -2990,6 +2990,166 @@ fn a_decline_keeps_a_harness_wired_before_answers_that_is_off_the_path() {
     assert!(text.contains("plotkeeper: renewed Codex"), "{text}");
 }
 
+/// Starts `verb` on a thread of `scope` and returns once it runs Claude Code's command, which holds it until half a
+/// second later. A second verb that does not wait for it is done by then.
+fn held<'scope>(
+    scope: &'scope std::thread::Scope<'scope, '_>,
+    machine: &'scope Machine,
+    verb: impl FnOnce() + Send + 'scope,
+) {
+    let hold = machine.tools.join("hold");
+    fs::write(&hold, "").unwrap();
+    let held = Behaviour {
+        hold_while: Some(hold.clone()),
+        ..recording()
+    };
+    claude(&machine.tools, &held, &[]);
+    let calls = machine.calls("claude").len();
+    let verb = scope.spawn(verb);
+    while machine.calls("claude").len() == calls && !verb.is_finished() {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    scope.spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        fs::remove_file(hold).unwrap();
+    });
+}
+
+#[test]
+fn a_verb_waits_for_one_that_runs_so_neither_loses_what_the_other_recorded() {
+    const START: &[&str] = &[];
+    const WIRED: Option<&str> = Some("wired");
+    const DECLINED: Option<&str> = Some("declined");
+    // What is connected before, the two at once, and the answers kept for Claude Code and Codex.
+    for (before, first, second, claude, codex) in [
+        (
+            &[][..],
+            &["install", "claude"][..],
+            &["install", "codex"][..],
+            WIRED,
+            WIRED,
+        ),
+        (
+            &["codex"],
+            &["install", "claude"],
+            &["uninstall", "codex"],
+            WIRED,
+            DECLINED,
+        ),
+        (&["codex"], &["install", "claude"], START, WIRED, WIRED),
+        (
+            &["codex"],
+            &["install", "claude"],
+            &["uninstall"],
+            None,
+            None,
+        ),
+        (
+            &["claude"],
+            &["uninstall", "claude"],
+            &["install", "codex"],
+            DECLINED,
+            WIRED,
+        ),
+        (
+            &["claude"],
+            &["uninstall"],
+            &["install", "codex"],
+            None,
+            WIRED,
+        ),
+        (&["claude"], START, &["install", "codex"], WIRED, WIRED),
+    ] {
+        let machine = Machine::new(true, false).with_codex();
+        for id in before {
+            machine.run_args(&["install", id]);
+            // For a start to renew.
+            set_fingerprint(&machine, id, Some("older"));
+        }
+        let run = |args: &[&str]| match args {
+            START => drop(machine.start_without_terminal()),
+            args => drop(machine.run_args(args)),
+        };
+
+        std::thread::scope(|scope| {
+            held(scope, &machine, || run(first));
+            run(second);
+        });
+
+        let both = format!("{first:?} with {second:?}");
+        let hooks = machine.home.join(".codex/hooks.json");
+        assert_eq!(hooks.exists(), codex == WIRED, "{both}");
+        let in_claude = machine
+            .calls("claude")
+            .last()
+            .unwrap()
+            .contains(" install ");
+        assert_eq!(in_claude, claude == WIRED, "{both}");
+        let recorded = machine.data().join("install/state.json").exists();
+        assert_eq!(recorded, claude.or(codex).is_some(), "{both}");
+        if !recorded {
+            continue;
+        }
+        let record = record(&machine);
+        for (id, answer) in [("claude", claude), ("codex", codex)] {
+            let kept = &record["harnesses"][id];
+            assert_eq!(kept["answer"].as_str(), answer, "{both}: {id}");
+            assert_ne!(kept["fingerprint"], "older", "{both}: {id}");
+        }
+        assert_eq!(record["claude"], claude == WIRED, "{both}");
+        assert_eq!(record["codex"].is_object(), codex == WIRED, "{both}");
+    }
+}
+
+/// A terminal whose user types `n` once `meanwhile` is done.
+struct Meanwhile<F: FnMut()>(F);
+
+impl<F: FnMut()> Read for Meanwhile<F> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        (self.0)();
+        (&b"n\n"[..]).read(buf)
+    }
+}
+
+/// The first start's question, answered `n` once `meanwhile` is done.
+fn left_out_after(machine: &Machine, meanwhile: impl FnMut()) {
+    // SAFETY: nextest runs each test in its own process, and no other thread runs yet.
+    unsafe { std::env::remove_var("XDG_DATA_HOME") };
+    let mut terminal = std::io::BufReader::new(Meanwhile(meanwhile));
+    studio_server::install::wire_on_start(
+        &machine.home,
+        &machine.tools,
+        Some(&machine.path()),
+        cfg!(windows),
+        Some(&mut terminal),
+        &mut Vec::new(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn leaving_agents_out_keeps_what_another_plotkeeper_recorded_meanwhile() {
+    let machine = Machine::new(true, false).with_codex();
+    let answer = |id: &str| record(&machine)["harnesses"][id]["answer"].take();
+
+    // Connected while the question stood.
+    left_out_after(&machine, || drop(machine.run_args(&["install", "codex"])));
+    assert_eq!(answer("codex"), "wired");
+    assert_eq!(answer("claude"), "declined");
+
+    // Being connected when the question is answered.
+    machine.run("uninstall");
+    std::thread::scope(|scope| {
+        left_out_after(&machine, || {
+            held(scope, &machine, || {
+                drop(machine.run_args(&["install", "claude"]));
+            });
+        });
+    });
+    assert_eq!(answer("claude"), "wired");
+    assert_eq!(answer("codex"), "declined");
+}
+
 const SAVED_DIFF: &str = "refs/plotkeeper/turns/session/0/tree-end";
 
 /// Give only uninstall the real Git on PATH. Install sees just the scratch machine's tools.

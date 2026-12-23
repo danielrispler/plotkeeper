@@ -278,6 +278,28 @@ fn save(home: &Path, state: &State) -> Result<(), String> {
         .map_err(|e| format!("could not record the install: {e}"))
 }
 
+/// Waits for any other plotkeeper that changes the record of `home`, and keeps the next one waiting while the value lives:
+/// from reading the record to the last save, so that two at once both stay recorded. Never while a question waits, and
+/// never twice in one process, which would wait for itself. A disk that cannot lock goes without.
+fn hold_record(home: &Path) -> Option<fs::File> {
+    // Outside the data folder, which a full uninstall removes.
+    #[cfg(unix)]
+    let file = fs::File::open(home);
+    // Windows locks no folder.
+    #[cfg(windows)]
+    let file = {
+        let id = fingerprint(&[(home.display().to_string(), String::new())]);
+        fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(std::env::temp_dir().join(format!("plotkeeper-install-{id}.lock")))
+    };
+    let file = file.ok()?;
+    file.lock().ok()?;
+    Some(file)
+}
+
 /// Writes `text` as the whole of `file`, or leaves `file` as it was: the text goes to a temp file in the same folder,
 /// which is then renamed over it, so a crash mid-write never leaves half a `~/.zshrc`. A symlink is resolved first,
 /// so the file it points at is replaced and the link stays a link. The file keeps its permissions.
@@ -761,6 +783,7 @@ fn wire(
     windows: bool,
     out: &mut dyn Write,
 ) -> Result<Wired, String> {
+    let _held = hold_record(home);
     let bin = studio_hook::bin_dir(home);
     match hook_copies::refresh(beside, &bin)
         .map_err(|e| format!("could not copy the hook binaries: {e}"))?
@@ -1409,6 +1432,7 @@ fn decline(home: &Path, harnesses: &[Harness]) -> Result<(), String> {
     if harnesses.is_empty() {
         return Ok(());
     }
+    let _held = hold_record(home);
     let mut state = load(home)?.unwrap_or_default();
     for harness in harnesses {
         let answer = state.harnesses.entry(harness.id().to_owned());
@@ -1627,6 +1651,7 @@ fn rewire_changed(
     windows: bool,
     out: &mut dyn Write,
 ) -> Result<(), String> {
+    let _held = hold_record(home);
     let Some(mut state) = load(home)? else {
         return Ok(());
     };
@@ -2313,6 +2338,7 @@ pub fn uninstall_named(
     names: &[Harness],
     out: &mut dyn Write,
 ) -> Result<(), String> {
+    let _held = hold_record(home);
     let mut state = load(home)?.unwrap_or_default();
     let (wired, not): (Vec<_>, Vec<_>) = names.iter().copied().partition(|h| h.to_undo(&state));
     for harness in not {
@@ -2367,6 +2393,7 @@ fn unwire(
     windows: bool,
     out: &mut dyn Write,
 ) -> Result<usize, String> {
+    let _held = hold_record(home);
     let Some(mut state) = load(home)? else {
         say(out, "no agent is connected, so there is nothing to undo");
         return Ok(0);
