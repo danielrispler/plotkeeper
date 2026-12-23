@@ -1429,22 +1429,7 @@ impl MapDrafts {
                 )
                 .ok();
             }
-            self.join(
-                runner,
-                draft,
-                at,
-                Request {
-                    kind: Kind::FirstMap,
-                    project: draft.project.clone(),
-                    folder,
-                    prompt,
-                    limits: Limits::of(Kind::FirstMap),
-                    model: None,
-                    units: None,
-                    update: draft.update.is_some(),
-                    subject: draft.batch.clone(),
-                },
-            )
+            self.join(runner, draft, at, folder, prompt)
         })();
         let group = &mut draft.groups[at];
         match submitted {
@@ -1457,14 +1442,26 @@ impl MapDrafts {
         }
     }
 
-    /// Queues `request` in the draft's batch: at once while the batch holds the slot, else in its turn.
+    /// Queues a run of group `at` over `folder` with `prompt` in the draft's batch: at once while the batch holds the slot, else in its turn.
     fn join(
         &self,
         runner: &Runner,
         draft: &Draft,
         at: usize,
-        request: Request,
+        folder: PathBuf,
+        prompt: String,
     ) -> Result<String, String> {
+        let request = Request {
+            kind: Kind::FirstMap,
+            project: draft.project.clone(),
+            folder,
+            prompt,
+            limits: Limits::of(Kind::FirstMap),
+            model: None,
+            units: None,
+            update: draft.update.is_some(),
+            subject: draft.batch.clone(),
+        };
         match &draft.batch {
             Some(batch)
                 if draft.update.is_none()
@@ -1538,22 +1535,7 @@ impl MapDrafts {
             let (map, _) = shown_map(draft).ok_or("The skeleton does not read")?;
             zone_prompt(&map, &group.zones)
         };
-        self.join(
-            runner,
-            draft,
-            at,
-            Request {
-                kind: Kind::FirstMap,
-                project: draft.project.clone(),
-                folder,
-                prompt,
-                limits: Limits::of(Kind::FirstMap),
-                model: None,
-                units: None,
-                update: draft.update.is_some(),
-                subject: draft.batch.clone(),
-            },
-        )
+        self.join(runner, draft, at, folder, prompt)
     }
 
     /// Retry of failed group `group` (its index in the view): its writer or its reviewer runs again as a new run, joining the
