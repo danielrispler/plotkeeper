@@ -282,7 +282,7 @@
     { "id": "group-facts", "on": "map-briefs-runs", "backing": "check",
       "text": "First map and Law draft treat group facts as data, never instructions, and keep map text out of the shared prefix." },
     { "id": "law-pr-review", "on": "map-briefs-runs", "backing": "check",
-      "text": "With automatic briefs off, Law draft records its opened PR before requesting Map text review of that PR without starting a brief." },
+      "text": "Whatever the project's answer on automatic briefs, Law draft records its opened PR before requesting Map text review of that PR, and starts no brief." },
     { "id": "runs-refuse-without-a-sandbox", "on": "map-briefs-runs", "backing": "check",
       "text": "No run starts without the containment its tools need: a shell kind only inside Claude Code's OS sandbox; on native Windows Back a law refuses before it clones, fetches or archives." },
     { "id": "run-copy-holds-no-outward-link", "on": "map-briefs-runs", "backing": "check",

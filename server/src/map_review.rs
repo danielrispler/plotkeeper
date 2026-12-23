@@ -1455,7 +1455,7 @@ impl MapReviews {
 
     /// Run `id` of PR `pr`'s review at `head` ended with `outcome`: its answer is kept, the run is dismissed, since its folder holds
     /// a copy of the head that nothing reads any more, and a review the login or a limit stopped is submitted again, to wait in
-    /// the paused queue until Resume.
+    /// the paused queue until Resume, if it would still run.
     fn ended(&self, project: &str, pr: u64, head: &str, id: &str, outcome: &Outcome) {
         let again = self.finish(project, pr, head, id, outcome);
         self.late_verdicts(project, pr);
@@ -1480,7 +1480,7 @@ impl MapReviews {
 
     /// Run `id` of PR `pr`'s review at `head` ended with `outcome`: a finished run's verdicts are kept, and the head is done when
     /// every item has one. A run the login or a usage or rate limit stopped leaves the head waiting with no run: the items it
-    /// still lacks, to submit again. Any other end fails it.
+    /// still lacks, to submit again, or, when nobody asked for it and its project is not "on", not reviewed. Any other end fails it.
     fn finish(
         &self,
         project: &str,
@@ -1496,6 +1496,12 @@ impl MapReviews {
             return None;
         }
         if matches!(outcome.end, End::NotLoggedIn | End::RateLimited) {
+            // Its turn would drop it (`starts`), so it is not submitted again.
+            if !kept.asked && pr_consent(project) != PrConsent::On {
+                record.heads.remove(head);
+                self.write(&record);
+                return None;
+            }
             let missing: Vec<ReviewItem> = kept
                 .items
                 .iter()

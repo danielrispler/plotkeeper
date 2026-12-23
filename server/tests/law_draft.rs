@@ -21,7 +21,7 @@ struct Answers(PathBuf);
 impl Harness for Answers {
     fn command(&self, plan: &Plan) -> Result<HarnessCommand, String> {
         if plan.kind == studio_server::runner::Kind::MapReview {
-            assert!(plan.prompt.contains("law:app-writes-once/text"));
+            assert!(plan.prompt.contains("- law:app-"));
             assert!(!plan.folder.join(".git").exists());
             fs::write(self.0.join("pr-review"), plan.prompt).unwrap();
             let until = Instant::now() + Duration::from_secs(45);
@@ -494,8 +494,7 @@ fn keep_writes_to_the_checkout_or_opens_a_pr_on_the_default_branch() {
             assert_eq!(b.bodies(), [KEPT_BODY]);
             assert_eq!(b.view()["laws"], json!([]));
             assert_eq!(after, seen);
-            // Automatic briefs were never turned on, so Keep asks for the PR's review itself. The bare origin has no pull ref to
-            // fetch, so it runs nothing here.
+            // Keep asks for the PR's review itself.
             assert!(b.kept_review().contains("\"asked\":true"));
         } else if case == "unchanged" {
             result.unwrap();
@@ -536,13 +535,11 @@ fn keep_writes_to_the_checkout_or_opens_a_pr_on_the_default_branch() {
                 assert_eq!(fs::read_to_string(saved).unwrap(), before);
             }
         }
-        assert!(
-            b.runner
-                .runs(&b.main)
-                .runs
-                .iter()
-                .all(|r| r.kind == studio_server::runner::Kind::LawDraft)
-        );
+        let runs = b.runner.runs(&b.main).runs;
+        let reviews = runs
+            .iter()
+            .any(|r| r.kind != studio_server::runner::Kind::LawDraft);
+        assert!(!reviews || case == "moved to default branch", "{case}");
     }
 }
 
@@ -1087,31 +1084,20 @@ fn pickup_starts_a_merged_maps_fill_once_its_pending_file_is_gone() {
 
 // @law: law-pr-review
 #[test]
-fn the_law_pr_requests_only_its_own_review_when_automatic_briefs_are_off() {
-    // A case: `prBriefs` in `settings.json`, whether that is an "on" for the project, and whether its clone follows one branch.
+fn the_law_pr_requests_only_its_own_review_whatever_the_answer_on_automatic_briefs() {
+    // A case: `prBriefs` in `settings.json`, and whether the project's clone follows one branch. The first two are an "on": the review is
+    // asked for all the same, so an "off" before its turn does not drop it.
     type Briefs = fn(&str) -> Value;
-    let cases: [(Briefs, bool, bool); 6] = [
-        (|_| json!({"auto":true}), true, false),
-        (
-            |main| json!({"auto":false,"projects":{main:true}}),
-            true,
-            false,
-        ),
-        (|_| json!({"auto":false}), false, false),
-        (|_| json!({"auto":false}), false, true),
-        (
-            |main| json!({"auto":true,"projects":{main:false}}),
-            false,
-            false,
-        ),
+    let cases: [(Briefs, bool); 6] = [
+        (|_| json!({"auto":true}), false),
+        (|main| json!({"auto":false,"projects":{main:true}}), false),
+        (|_| json!({"auto":false}), false),
+        (|_| json!({"auto":false}), true),
+        (|main| json!({"auto":true,"projects":{main:false}}), false),
         // Not asked.
-        (
-            |_| json!({"projects":{"/somewhere/else":true}}),
-            false,
-            false,
-        ),
+        (|_| json!({"projects":{"/somewhere/else":true}}), false),
     ];
-    for (briefs, auto, single_branch) in cases {
+    for (briefs, single_branch) in cases {
         let mut b = Bench::new();
         let briefs = briefs(&b.main);
         b.pr_flow();
@@ -1147,29 +1133,22 @@ fn the_law_pr_requests_only_its_own_review_when_automatic_briefs_are_off() {
             ],
         );
         let hold_review = b.dir.path().join("hold-review");
-        if !auto {
-            fs::write(&hold_review, "").unwrap();
-        }
+        fs::write(&hold_review, "").unwrap();
         fs::remove_file(hold).unwrap();
-        let view = if auto {
-            b.wait(|v| v["fills"][0]["state"] != "running")
-        } else {
-            // While the review request is still blocked, the fill already shows its PR.
-            b.wait(|_| b.dir.path().join("pr-review").exists());
-            let view = b.view();
-            fs::remove_file(hold_review).unwrap();
-            view
-        };
+        // While the review request is still blocked, the fill already shows its PR.
+        b.wait(|_| b.dir.path().join("pr-review").exists());
+        let view = b.view();
+        fs::remove_file(hold_review).unwrap();
         // An empty Keep waits for delivery, including any review request, to finish.
         b.drafts.keep(&b.main, None).unwrap();
         assert_eq!(
             (
                 &view["fills"][0]["number"],
-                b.dir.path().join("pr-review").exists(),
+                b.kept_review().contains("\"asked\":true"),
                 b.dir.path().join("reviewer").exists(),
                 data.join("pr-briefs").exists(),
             ),
-            (&json!(7), !auto, false, false),
+            (&json!(7), true, false, false),
             "{briefs}, single_branch={single_branch}"
         );
     }

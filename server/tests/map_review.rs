@@ -244,13 +244,18 @@ impl Bench {
         ran.lines().count()
     }
 
-    /// A usage limit stops the review of `head` that `start` starts, and it waits for Resume, its run submitted again.
-    fn limited(&self, start: impl FnOnce()) {
+    /// A usage limit stops the review that `start` starts.
+    fn limit(&self, start: impl FnOnce()) {
         let limited = serde_json::json!({ "type": "result", "subtype": "success", "is_error": true,
             "result": "Claude usage limit reached. Your limit will reset at 5pm.", "total_cost_usd": 0 });
         fs::write(self.root().join("answer.json"), limited.to_string()).unwrap();
         fs::write(self.root().join("fail"), "").unwrap();
         start();
+    }
+
+    /// A usage limit stops the review that `start` starts, and it waits for Resume, its run submitted again.
+    fn limited(&self, start: impl FnOnce()) {
+        self.limit(start);
         until(self, "the review never waited for Resume", || {
             let runs = self.runner.runs(&self.project());
             runs.paused.is_some() && runs.runs.iter().any(|run| run.state == RunState::Queued)
@@ -1331,6 +1336,43 @@ fn a_review_stopped_by_a_usage_limit_waits_and_runs_again_on_resume() {
         "{view:?}"
     );
     assert_eq!(bench.commands().len(), 2);
+}
+
+/// The answer turned off while the review runs, before the limit's end is read: one nobody asked for is not queued again, so its head
+/// goes back to not reviewed at once, with no Resume.
+#[test]
+fn a_review_stopped_by_a_usage_limit_in_a_project_turned_off_waits_only_when_asked_for() {
+    for asked in [false, true] {
+        let bench = bench();
+        bench.author("daniel");
+        let head = bench.first_head();
+        let slow = bench.root().join("slow");
+        fs::write(&slow, "").unwrap();
+        let start = || {
+            if asked {
+                bench.reviews.request(&bench.project(), 7, &head);
+            } else {
+                bench.reviews.brief_stored(&bench.project(), 7, &head);
+            }
+            polled("the review never ran", || bench.ran() == 1);
+            bench.auto(false.into());
+            fs::remove_file(&slow).unwrap();
+        };
+        if asked {
+            bench.limited(start);
+            continue;
+        }
+        bench.limit(start);
+        let idle = || {
+            let view = bench.reviews.view(&bench.project(), 7, &head).unwrap();
+            view.state == ReviewState::Idle
+        };
+        polled("it is still under review", idle);
+        polled("a run waits for it", || {
+            bench.runner.runs(&bench.project()).runs.is_empty()
+        });
+        assert!(idle(), "it is not reviewed, and stays so");
+    }
 }
 
 #[test]
