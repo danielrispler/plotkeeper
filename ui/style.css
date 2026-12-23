@@ -761,7 +761,8 @@ h1 { margin: 0 0 var(--sp-4); }
 /* A file path as the link (a part's held files, a brief's Also touched): the row's own type, not the button's. */
 .btn.editor-link.path-link { margin-top: 0; font: inherit; color: inherit; text-align: start; overflow-wrap: anywhere; }
 .btn.editor-link.path-link:focus-visible { color: var(--fg); }
-.path-link code { font: inherit; }
+/* `code` never wraps and its own `white-space` beats the button's, so a long path wraps by the rule on it. */
+.path-link code { font: inherit; white-space: normal; overflow-wrap: anywhere; }
 .brief-also-copy { margin: var(--sp-2) 0 0; }
 .brief-also-copy:empty { display: none; }
 
@@ -941,7 +942,6 @@ h1 { margin: 0 0 var(--sp-4); }
 .map-drafting-body .sheet-fold-title { margin: 0; }
 .week-pr { justify-self: start; min-block-size: var(--control); padding-inline: 0; color: var(--muted); text-decoration: underline; text-underline-offset: .18em; }
 .week-meta { color: var(--muted); font-variant-numeric: tabular-nums; }
-.week-list .path-link code { white-space: normal; overflow-wrap: anywhere; }
 .week-list .path-link { display: block; max-width: 100%; white-space: normal; }
 .map-ref { font-size: var(--size-small); color: var(--faint); }
 /* Commit map (#1101): beside the ref, its button or the line to push the commit, quiet; why a commit did not go through under the head's row. */
@@ -1081,9 +1081,10 @@ body.resizing { -webkit-user-select: none; user-select: none; cursor: col-resize
 .pr-story { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); }
 .pr-story .pr-quiet, .pr-story-why, .pr-source { color: var(--muted); overflow-wrap: anywhere; }
 .pr-story .run-cost { font-size: var(--size-small); }
-/* The question before a model reads an open PR (#1487): its quiet choices' text lines up with the lines they are described by. */
+/* The question before a model reads an open PR (#1487): its two other choices keep the button's fill at rest, which "Quiet surroundings"
+   takes off the panel's other buttons (#1501). */
 .pr-ask-title { margin: 0; }
-.btn.pr-ask-auto, .btn.pr-ask-no { margin-inline-start: calc(var(--sp-4) * -1); }
+.btn.pr-ask-auto, .btn.pr-ask-no { background: var(--raised); color: inherit; }
 .pr-decision-text { margin: 0; }
 /* A decision Ratify shows is a row's button (#963): its text lines up with the decisions that are not, its hover reaching past them. */
 .btn.pr-decision-open { text-align: start; margin-inline: calc(var(--sp-4) * -1); width: calc(100% + var(--sp-4) * 2); }
@@ -1152,15 +1153,17 @@ body.brief-open .map-panel > *, body.brief-open .map-side > :not(#map-drawer) > 
 /* An open left panel hides the tray at every width (#666), so it never lands in the middle of the map; below 1007 px (`narrow`, main.ts)
    it hides the legend too, in every layout mode (focus too). They show again when it closes. */
 body.panel-open #map-tray, body.narrow.panel-open .map-legend { display: none; }
-.tray-list { display: grid; gap: var(--sp-2); overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
+.tray-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); }
+.tray-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); overflow-y: auto; overscroll-behavior: contain; }
 .tray-row:focus-visible { outline-offset: calc(-1 * var(--mark)); }
-.tray-toggle.btn { align-self: flex-start; font-size: var(--size-small); touch-action: manipulation; }
+.tray-toggle.btn { font-size: var(--size-small); touch-action: manipulation; }
 #map-tray:not(:empty) { max-height: calc(100% - 2 * var(--sp-7)); display: flex; flex-direction: column; gap: var(--sp-2); }
 #map-tray .side-title { margin: 0; font-size: var(--size-xs); font-weight: 400; letter-spacing: .12em; text-transform: uppercase; color: var(--faint); }
 .tray-row { padding: var(--sp-3); border-radius: var(--radius); }
 button.tray-row { display: block; width: 100%; font: inherit; color: inherit; text-align: start; background: none; border: 0; cursor: pointer; }
 .tray-row:hover { background: var(--hover); }
 .tray-title { display: block; font-weight: 500; }
+.tray-title, .tray-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The merged PR to try (#1489): a row of its own, or one line under the open PRs, cut to the tray's width; its × beside it. */
 .tray-offer { flex: none; display: flex; align-items: center; gap: var(--sp-2); }
 .tray-offer > .btn:first-child { flex: 1; min-width: 0; }

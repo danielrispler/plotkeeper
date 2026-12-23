@@ -1,6 +1,6 @@
 // First map advances when a writer group or a review lands. The tick only changes the time left.
 // Update map keeps its size-based estimate and phase list (#1097).
-import { buildMs } from "./map-model.js";
+import { buildRange } from "./map-model.js";
 import type { MapDraft } from "./types.js";
 
 export type Phase = "Reading your code" | "Double-checking" | "Writing" | "Checking" | "Fixing flags" | "Saving your map" | "Not saved" | "Ready";
@@ -117,7 +117,8 @@ function firstMap(start?: number): Progress {
   let shown = 0;
   let completed = 0;
   return (groups, _files, now, msPerPart) => {
-    const total = buildMs(groups.filter(original).reduce((n, group) => n + group.parts.length, 0), msPerPart);
+    // The range's upper end, so a build still inside the range it promised is never said to run long.
+    const [, total] = buildRange(groups.filter(original).reduce((n, group) => n + group.parts.length, 0), msPerPart);
     const active = groups.filter(live);
     const done = active.length > 0 && active.every((group) => group.state === "done");
     const running = stepsRun(active);

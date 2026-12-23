@@ -94,7 +94,7 @@ test("a run whose steps are over is full only when nothing is left to retry: Upd
   }
 });
 
-test("First map advances on landed work and counts down from the expected build time", () => {
+test("First map advances on landed work and counts down from the upper end of the build's range, 1.5 times its estimate", () => {
   const bar = progressRun();
   const group = (id, state, redraft = false) => ({ parts: [id], zones: [], state, redraft, undone: false });
   const writing = [group("a", "writing"), group("b", "writing")];
@@ -103,17 +103,19 @@ test("First map advances on landed work and counts down from the expected build 
   const rewriting = [group("a", "done"), group("b", "done"), group("b", "writing", true)];
   /** @type {[number, any[], string, number, string][]} */
   const rows = [
-    [0, writing, "Reading your code", 0, "about 1 min left"],
-    [10, writing, "Reading your code", 0, "about 1 min left"],
-    [30, partly, "Writing", 30 / 70, "about 40 s left"],
-    [35, partly, "Writing", 30 / 70, "about 35 s left"],
-    [50, checked, "Double-checking", 50 / 70, "about 20 s left"],
-    [60, rewriting, "Double-checking", 60 / 70, "about 10 s left"],
-    [71, rewriting, "Double-checking", 60 / 70, "taking a little longer than usual"],
-    [75, [group("a", "done"), group("b", "done")], "Saving your map", 1, ""],
+    [0, writing, "Reading your code", 0, "about 2 min left"],
+    [30, partly, "Writing", 30 / 135, "about 2 min left"],
+    [80, partly, "Writing", 30 / 135, "about 55 s left"],
+    [90, checked, "Double-checking", 90 / 135, "about 45 s left"],
+    // Past the estimate and still inside the range.
+    [100, rewriting, "Double-checking", 100 / 135, "about 35 s left"],
+    [134, rewriting, "Double-checking", 100 / 135, "a few seconds left"],
+    [135, rewriting, "Double-checking", 100 / 135, "taking a little longer than usual"],
+    [140, [group("a", "done"), group("b", "done")], "Saving your map", 1, ""],
   ];
+  // Two parts at 20 s a part: the estimate is 90 s, its upper end 135 s.
   for (const [seconds, groups, phase, fill, said] of rows) {
-    const result = bar(groups, {}, seconds * 1000, 35000);
+    const result = bar(groups, {}, seconds * 1000, 20000);
     assert.deepEqual([result.phase, result.fill, result.said], [phase, fill, said], String(seconds));
   }
 });

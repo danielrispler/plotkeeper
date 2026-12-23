@@ -117,8 +117,12 @@ export function sitesDrawer(row: Pick<RatifyRow, "text" | "evidence">, open: (si
   };
 }
 
-// A full stop after `words`, unless they already end with one, inside a closing quote or not.
-const stopped = (words: string) => (/[.!?]”?$/.test(words) ? words : `${words}.`);
+// `words` without the space after them, ending in a full stop unless they already end with an end mark, inside closing quotes, brackets or
+// backticks or not. Nothing stays nothing.
+export const stopped = (words: string) => {
+  const said = words.trimEnd();
+  return !said || /[.!?…]["'”’)\]`]*$/.test(said) ? said : `${said}.`;
+};
 
 const kindWords: Record<string, string> = { part: "part", zone: "zone", actor: "outside actor", link: "link", law: "law", flow: "flow", decision: "decision" };
 

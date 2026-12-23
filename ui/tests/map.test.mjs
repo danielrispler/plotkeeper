@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { actorSize, autoPlace, draftPrompt, draftProgress, draftTime, partStage, draftWords, stripWords, described, languagesLine, unrecognisedLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, startWith, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSource, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, arrangement, crossings, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside, resizeInside } from "../../dist/map-model.js";
+import { actorSize, autoPlace, buildTime, draftPrompt, draftProgress, draftTime, partStage, draftWords, stripWords, described, languagesLine, unrecognisedLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, startWith, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSource, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, arrangement, crossings, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside, resizeInside } from "../../dist/map-model.js";
 import { progressRun } from "../../dist/map-progress.js";
 import { cameraRig, firstCamera, fitCamera, revealPan, zoomAt, zoomBand } from "../../dist/map-camera.js";
 import { sessionBadges } from "../../dist/map-live.js";
@@ -253,6 +253,10 @@ test("Start with follows Next to read as mist appears and clears, even with an e
     ["week is empty", undefined, next, "Start with Second: a law, link or flow changed here"],
     ["mist clears", week, null, "Start with First: most of this week's changes, and 1 part depends on it"],
     ["clear and empty", undefined, null, undefined],
+    // No dependents: the count is left out (#1500).
+    ["no dependents", { ...week, dependents: 0 }, null, "Start with First: most of this week's changes"],
+    ["two dependents", { ...week, dependents: 2 }, null, "Start with First: most of this week's changes, and 2 parts depend on it"],
+    ["dependents alone", { ...week, lines: 0 }, null, "Start with First: 1 part depends on it"],
     // A pending edit removed the misted part from the drawn map: the week's part, not no Start with.
     ["mist on a part not drawn", week, { ...next, part: "gone" }, "Start with First: most of this week's changes, and 1 part depends on it"],
   ];
@@ -561,6 +565,36 @@ test("whole durations round to minutes with a one-minute default for past storie
   /** @type {[number | null, string][]} */
   const cases = [[null, "about 1 min"], [65000, "about 1 min"], [120000, "about 2 min"], [30000, "about 30 s"]];
   for (const [ms, hint] of cases) assert.equal(draftTime(ms), hint);
+});
+
+test("a build's time is a range: 10 s and 4 s a part, or this machine's pace with the start as 2.5 parts, over and times 1.5", () => {
+  // (parts, this machine's pace or none, what the scan bar says). At 10 parts the ends are the pace times 8.33 and 18.75.
+  /** @type {[number, number | null, string][]} */
+  const cases = [
+    [1, null, "about 10–30 s"],
+    [4, null, "about 20–40 s"],
+    [8, null, "about 30 s–2 min"],
+    [15, null, "about 1–2 min"],
+    [28, null, "about 1–4 min"],
+    [60, null, "about 3–7 min"],
+    // A pace learned from one build of 4 parts in 47 s.
+    [15, 7231, "about 1–4 min"],
+    // The upper end at 49.99 s and 50.01 s, then at 60 s and just past it.
+    [10, 2666, "about 20–50 s"],
+    [10, 2667, "about 20 s–1 min"],
+    [10, 3200, "about 30 s–1 min"],
+    [10, 3201, "about 30 s–2 min"],
+    // The lower end just under 45 s, then at it.
+    [10, 5399, "about 40 s–2 min"],
+    [10, 5400, "about 1–2 min"],
+    // The lower end at 60 s, and at 90 s.
+    [10, 7200, "about 1–3 min"],
+    [10, 10800, "about 2–4 min"],
+    // So fast that an end falls under 10 s: the lower one, then both, said once.
+    [10, 600, "about 10–20 s"],
+    [10, 500, "about 10 s"],
+  ];
+  assert.deepEqual(cases.map(([parts, pace]) => [parts, pace, buildTime(parts, pace)]), cases);
 });
 
 test("a Map draft's part stands where its latest group not set aside does, a zone where the zone group does, and the progress line counts the parts and adds the zones' item", () => {
@@ -1028,19 +1062,19 @@ test("Build my map shows usage by plan and warns above 15 non-copy parts, or the
   const costWords = (node) => node.find("p").filter((each) => /\brun-cost\b/.test(each.className)).map((each) => each.text);
   const acts = { edit() {}, redraw() {}, note: null, draft() {}, refused: null, placed: [], targets: [], choose() {} };
   const { hintOf } = await import("../../dist/dom.js");
-  const subscription = "Uses your Claude subscription · about 1 min 20 s";
-  const login = "Uses your Claude Code login · about 1 min 20 s";
+  const subscription = "Uses your Claude subscription · about 1–2 min";
+  const login = "Uses your Claude Code login · about 1–2 min";
   const high = "about 20–26% of the 5-hour window";
   const warning = "Large build: may use a large share of your plan's limit";
   /** @type {[any, number, boolean, string][]} */
   const cases = [
-    [figure(high), 15, false, "Uses your Claude subscription · about 1 min 15 s"],
+    [figure(high), 15, false, "Uses your Claude subscription · about 1–2 min"],
     [figure("about 2% of the week"), 16, false, subscription + " " + warning],
     [figure(high), 16, true, subscription],
     [{ text: "$0.50 API price", measured: null }, 16, false, login + " " + warning],
-    [null, 6, false, "Uses your Claude Code login · about 30 s"],
-    [null, 157, false, "Uses your Claude Code login · about 13 min 5 s " + warning],
-    [{ text: "$0.50–$1.20", api: true, measured: null }, 16, false, "about $0.50–$1.20 · Large build · about 1 min 20 s"],
+    [null, 6, false, "Uses your Claude Code login · about 20 s–1 min"],
+    [null, 157, false, "Uses your Claude Code login · about 7–16 min " + warning],
+    [{ text: "$0.50–$1.20", api: true, measured: null }, 16, false, "about $0.50–$1.20 · Large build · about 1–2 min"],
   ];
   for (const [cost, count, copy, line] of cases) {
     const parts = Array.from({ length: count }, (_, i) => ({ paths: [`src/${i}/`] }));

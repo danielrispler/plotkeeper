@@ -15,7 +15,7 @@ import { cut, element, failure, hint, invoke, listen, logUncaught, stopEvents, w
 import { type Actions, dismiss, newestUnseen, nextNeedsYou, paletteEntries, run, stepLine, stepSession, titled, windowBinding } from "./keys.js";
 import { hover, realClock } from "./hover.js";
 import { arrange, listOverlaid, type LayoutMode } from "./layout.js";
-import { currentMap, fitMap, listRead, mapEscape, onDraw, onUnread, openMap, projectsChanged, reloadMap, shownAnswer, shownProject, startMap } from "./map.js";
+import { currentMap, firstMapShows, fitMap, listRead, mapEscape, onDraw, onUnread, openMap, projectsChanged, reloadMap, shownAnswer, shownProject, startMap } from "./map.js";
 import { startMapHistory } from "./map-history.js";
 import { startMapSheet } from "./map-sheet.js";
 import { startRuledOut } from "./map-ruled-out.js";
@@ -300,6 +300,7 @@ startList({
     forgetAsks(listed);
     forgetReplies(listed);
   },
+  drawn: () => placeNotice(),
 });
 startRailBriefs();
 // A project switch closes a PR panel of the project left (#961).
@@ -432,6 +433,10 @@ window.addEventListener("keydown", () => void askOnce(), { once: true });
 listen<{ message: string; save: boolean }>("server-error", showServerError);
 // No card writer can run, or one can again (danielrispler/plotkeeper#51).
 const writerNotice = writerNotices(openSettings);
+// The gate follows the session list and the map's screens (spec #1499).
+const placeNotice = () => writerNotice.place(listOrder().length > 0, firstMapShows());
+onDraw(placeNotice);
+onUnread(placeNotice);
 listen<string | null>("writer-notice", writerNotice.report);
 // Install may have wired a harness since the last focus. The same reply carries any hook refusal from this start.
 const checkWired = () =>

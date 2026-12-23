@@ -141,12 +141,34 @@ const show = async (count, project = "/z") => {
   await settle();
 };
 
-test("the tray counts only visible PRs and offers Show all beyond three", async () => {
+test("the tray counts only visible PRs and offers Show all beyond two, on the heading's line", async () => {
+  const { hintOf } = await import("../../dist/dom.js");
   for (const count of [0, 1, 2, 3, 98]) {
     await show(count);
-    assert.equal(rows().length, Math.min(count, 3));
-    assert.equal(toggle()?.textContent, count === 98 ? "Show all (98)" : undefined);
+    assert.equal(rows().length, Math.min(count, 2), `${count}`);
+    assert.equal(toggle()?.textContent, count > 2 ? `Show all (${count})` : undefined, `${count}`);
+    if (count > 2) assert.ok(toggle().parentNode === tray.querySelector("h3").parentNode && toggle().parentNode !== tray, "beside the heading");
   }
+  toggle().click();
+  assert.equal(hintOf(toggle())?.textContent, "Show only the first two PRs");
+});
+
+test("a row's hint has the PR's number, its whole title and its whole note, in the open list and for the merged PR alone too", async () => {
+  const { hintOf } = await import("../../dist/dom.js");
+  const title = "Keep the selected chapter in view while the map pans under an open panel";
+  const note = "Rewritten after a new push; you had read 1 of 2";
+  const ready = Array.from({ length: 3 }, (_, i) => pr(i + 1, title, info({ note })));
+  replies.map_state = { ...state(null), project: "/hints", ready };
+  openMap("/hints");
+  await settle();
+  for (const count of [2, 3]) {
+    assert.deepEqual(rows().map((row) => hintOf(row)?.textContent), [3, 2, 1].slice(0, count).map((n) => `Open #${n}: ${title}\n#${n} · ${note}`));
+    toggle().click();
+  }
+  replies.pr_to_try = { ...team, title };
+  await live("/hints-alone");
+  assert.equal(hintOf(offered())?.textContent, `Open #412: ${title}\n#412 · merged · changed 3 parts`);
+  replies.pr_to_try = null;
 });
 
 test("project session branches lead both views, newest PR first in each group", async () => {
@@ -155,7 +177,7 @@ test("project session branches lead both views, newest PR first in each group", 
   studio.listed = [session("/z", "work-1"), session("/other", "work-2"), session("/z", "work-3")];
   await show(6);
   const numbers = () => rows().map((row) => Number(row.dataset.pr));
-  assert.deepEqual(numbers(), [3, 1, 6]);
+  assert.deepEqual(numbers(), [3, 1]);
   toggle().click();
   assert.deepEqual(numbers(), [3, 1, 6, 5, 4, 2]);
   toggle().click();
@@ -171,7 +193,7 @@ test("Show fewer and Escape return focus to Show all", async () => {
     assert.equal(rows().length, 98);
     rows()[5].focus();
     close();
-    assert.equal(rows().length, 3);
+    assert.equal(rows().length, 2);
     assert.equal(toggle().textContent, "Show all (98)");
     assert.ok(document.activeElement === toggle());
   }
@@ -187,9 +209,9 @@ test("a redraw keeps the open tray's scroll position until the project changes",
   assert.equal(rows().length, 97);
   assert.equal(rows()[0].parentNode.scrollTop, 420);
   await show(98, "/other");
-  assert.equal(rows().length, 3);
+  assert.equal(rows().length, 2);
   await show(98);
-  assert.equal(rows().length, 3);
+  assert.equal(rows().length, 2);
 });
 
 // The merged PR to try (spec #1485, #1489): what `pr_to_try` answers, and the map it is offered on.
@@ -228,15 +250,15 @@ test("the offer stands alone as a row, or as one line under open PRs, and with n
     { name: "nothing to offer", reply: null, count: 0, headings: [] },
     { name: "alone", reply: team, count: 0, headings: ["Try it on a PR you may know"], title: "Add team invites", note: "#412 · merged · changed 3 parts" },
     { name: "alone, one part", reply: { ...team, parts: 1 }, count: 0, headings: ["Try it on a PR you may know"], title: "Add team invites", note: "#412 · merged · changed 1 part" },
-    { name: "under three", reply: team, count: 3, headings: ["Ready for review"], title: line },
+    { name: "under two", reply: team, count: 2, headings: ["Ready for review"], title: line },
     { name: "under more, not counted", reply: team, count: 5, headings: ["Ready for review"], title: line },
     { name: "open PRs, nothing to offer", reply: null, count: 3, headings: ["Ready for review"] },
   ]) {
     replies.pr_to_try = reply;
     await live("/shown", count, name);
     assert.deepEqual(tray.querySelectorAll("h3").map(text), headings, name);
-    assert.equal(tray.querySelector(".tray-list")?.querySelectorAll(".tray-row").length ?? 0, Math.min(count, 3), name);
-    assert.equal(toggle()?.textContent, count > 3 ? `Show all (${count})` : undefined, name);
+    assert.equal(tray.querySelector(".tray-list")?.querySelectorAll(".tray-row").length ?? 0, Math.min(count, 2), name);
+    assert.equal(toggle()?.textContent, count > 2 ? `Show all (${count})` : undefined, name);
     assert.equal(offered()?.textContent, title && title + (note ?? ""), name);
     assert.equal(tray.childNodes.length > 0, headings.length > 0, name);
   }
@@ -396,4 +418,28 @@ test("pressing the offer opens its panel at the landed commit and asks for no wr
   assert.deepEqual([...new Set(sent.map(([command]) => command))].sort(), ["past_story_gh", "pr_brief_stored", "pr_panel", "pr_ratify"]);
   assert.equal(sent.find(([command]) => command === "pr_panel")[1].landed, team.landed);
   showPanel(null);
+});
+
+test("a brief being written, then why it did not open, takes the place of the row's note, in its hint too, and the why outlasts a redraw", async () => {
+  const { openBriefOf } = await import("../../dist/map-brief.js");
+  const { hintOf } = await import("../../dist/dom.js");
+  replies.pr_to_try = null;
+  await live("/why", 1);
+  const inTray = "#map-tray ";
+  document.querySelector = (selector) => (selector.startsWith(inTray) ? tray.querySelector(selector.slice(inTray.length)) : null);
+  Object.assign(window, { setTimeout });
+  /** @param {string} note @param {string} when */
+  const says = (note, when) => {
+    assert.equal(rows()[0].querySelector(".tray-note").textContent, note, when);
+    assert.equal(hintOf(rows()[0])?.textContent, `Open #1: Change\n${note}`, when);
+  };
+  replies.pr_brief = { writing: true };
+  await openBriefOf("/why", 1, 0);
+  says("#1 · writing the brief…", "being written");
+  const why = "gh pr diff 1: could not find the pull request, or its head was deleted";
+  replies.pr_brief = () => Promise.reject(new Error(why));
+  await openBriefOf("/why", 1, 0);
+  says(why, "failed");
+  await redraw({ note: "again" });
+  says(why, "drawn again");
 });

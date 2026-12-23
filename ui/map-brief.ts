@@ -31,7 +31,7 @@ import { branchOf, lightsMark, looseningMark, mapCheckNode, mapReviewNode, overt
 import { reviewFlags, reviewLine, shownGuard, statusWords, stillTrueFlags } from "./ratify.js";
 import { copyButton, type Prompt } from "./copy-button.js";
 import { type Bar, explainsBack, storyBar } from "./story-bar.js";
-import { agentPrompt, alsoAt, diffArgs, type AlsoRow, awaitedWrite, citeDrawer, figureMax, figureShapes, figureSize, latestReplies, latestRequest, partialFactsLines, prTarget, RATIFY_ALONE, storySteps, type Shape, stepCode, unconfirmed, unconfirmedReasons } from "./map-brief-model.js";
+import { agentPrompt, alsoAt, diffArgs, type AlsoRow, awaitedWrite, citeDrawer, figureMax, figureShapes, figureSize, latestReplies, latestRequest, partialFactsLines, prTarget, RATIFY_ALONE, riskLine, storySteps, type Shape, stepCode, unconfirmed, unconfirmedReasons } from "./map-brief-model.js";
 import { awaitedCatchUp, endWords, finishStream, fogListLines, growStream, markWords, sawStep, stageLabel, streamLine, streamOf, type Stream, takeBetter } from "./map-catch-up.js";
 import { effectiveTier, commitDrawer, own } from "./map-model.js";
 import type { BriefFigure, BriefStep, BriefView, CatchUpDraft, CatchUpEnded, CatchUpOffer, CommitFiles, MapDiff, MapReview, PrBrief, RatifyRow, ReadyPr, StaleBase, StoredCatchUp } from "./types.js";
@@ -47,6 +47,14 @@ export function briefProblem(pr: ReadyPr): string | null {
   if (pr.brief?.writing || awaitedWrite(pr) === "open") problems.delete(pr.number);
   return problems.get(pr.number) ?? null;
 }
+
+/** Sets the note of `row`, PR `number`'s row in the tray, and its hint, which holds the title and the note whole: the row cuts each to one line. */
+export function setRowNote(row: HTMLElement, number: number, words: string) {
+  const [title, note] = [row.querySelector(".tray-title"), row.querySelector(".tray-note")];
+  if (note) note.textContent = words;
+  hint(row, `Open #${number}: ${title?.textContent ?? ""}\n${words}`);
+}
+const trayRow = (number: number) => document.querySelector<HTMLElement>(`#map-tray .tray-row[data-pr="${number}"]`);
 
 // The end-of-story bar of each chapter played since the brief opened (#393), kept so a redraw keeps what is typed; a reopened brief starts
 // them empty.
@@ -218,9 +226,9 @@ export async function openBriefOf(project: string, number: number, chapter: numb
   if (!got || !view || view.project !== project) {
     if (!got && !problems.has(number)) problems.set(number, "the brief is not written yet");
     // The tray says why, in the row's place of its note, until the map is drawn again.
-    const note = document.querySelector(`#map-tray .tray-row[data-pr="${number}"] .tray-note`);
+    const row = trayRow(number);
     const problem = problems.get(number);
-    if (note && problem) note.textContent = problem;
+    if (row && problem) setRowNote(row, number, problem);
     return;
   }
   await playBrief(view, project, number, chapter, got, wanted);
@@ -430,8 +438,8 @@ function showWriting(number: number | null, words = "Writing the brief…", name
   waitingCard(box, words, name);
   box.classList.add("open");
   box.hidden = false;
-  const note = number === null ? null : document.querySelector(`#map-tray .tray-row[data-pr="${number}"] .tray-note`);
-  if (note) note.textContent = `#${number} · writing the brief…`;
+  const row = number === null ? null : trayRow(number);
+  if (row && number !== null) setRowNote(row, number, `#${number} · writing the brief…`);
 }
 function hideWriting() {
   const box = panel();
@@ -551,7 +559,7 @@ export function stepNode(view: MapView, step: BriefStep, pr: number, also: PrBri
   const line = explanationsOn() ? stepLine(step) : undefined;
   words.append(kick, ...explained(text("h3", step.h, "brief-title"), line ?? "", line !== undefined), bodyNode(step.b));
   if (step.list.length) words.append(listNode(step.list));
-  if (step.risks.length) words.append(listNode(step.risks.map((r) => `${part(r.part)}: ${r.trigger} To see it: ${r.check}`)));
+  if (step.risks.length) words.append(listNode(step.risks.map((r) => riskLine(r, part(r.part)))));
   if (step.covered_by) words.append(text("p", `Covered by the test ${step.covered_by}.`, "brief-quiet"));
   if (step.check) words.append(checkNode(view, step, step.check));
   if (step.k === "Ratify") {

@@ -127,7 +127,7 @@ function explainBack(model: Model, gist: string): HTMLElement {
   field.maxLength = LINE_MAX;
   field.name = "explain-back";
   field.autocomplete = "off";
-  field.placeholder = "Say it back in one line, e.g. “Reading a brief clears its parts’ fog”…";
+  field.placeholder = "Say it back in one line…";
   field.dataset.key = "explain-back";
   hint(field, "Optional: say the story back in your own words, then Enter compares it with its gist");
   field.setAttribute("aria-label", "Say this story back in one line");

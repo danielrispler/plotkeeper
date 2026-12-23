@@ -41,7 +41,7 @@ const render = (name) =>
   new Promise((done) => {
     const editWidth = /^mapPermissionEdit(?:Short|Long)(1280|1440)$/.exec(name)?.[1];
     const trayWidth = /^mapTray(?:Closed|Open)(1280|1440)$/.exec(name)?.[1];
-    const messageWidth = /^(?:failedSave(?:Closed|Details)|summariesOff)(1280|1440)$/.exec(name)?.[1];
+    const messageWidth = /^(?:failedSave(?:Closed|Details)|summariesOff(?:Scan)?)(1280|1440)$/.exec(name)?.[1];
     const pageWidth = trayWidth ?? messageWidth ?? /^(?:mapScanCost|mapDraftingNotice)(1280|1440)$/.exec(name)?.[1];
     const size = pageWidth ? (pageWidth === "1280" ? "1280x720" : "1440x900") : editWidth ? `${editWidth}x900` : sizeOf(name);
     const child = spawn(process.execPath, [snap, name, join(folder, `${name}.png`)], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...(size && { SNAP_SIZE: size }) } });

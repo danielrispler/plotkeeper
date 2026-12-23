@@ -10,7 +10,10 @@ import { confirmFirst, mapFile, mapOpened, mapState, runAt } from "./fixtures-sh
 export const mapTray = (): Fixture =>
   mapOpened(`
       const rows = [...document.querySelectorAll("#map-tray .tray-row")];
-      if (rows.length !== 3) return log("snap:fail expected 3 tray rows, saw " + rows.length);
+      if (rows.length !== 2) return log("snap:fail expected 2 tray rows, saw " + rows.length);
+      document.querySelector("#map-tray .tray-toggle").click();
+      rows.splice(0, 2, ...document.querySelectorAll("#map-tray .tray-row"));
+      if (rows.length !== 3) return log("snap:fail expected 3 tray rows in the open list, saw " + rows.length);
       if (rows.some((row) => row.tagName !== "BUTTON")) log("snap:fail a ready PR opens, written or not");
       if (!document.querySelector("#map-tray .side-title")?.textContent.includes("Ready for review")) log("snap:fail the tray has no title");
       if (!rows[2].textContent.includes("#334") || !rows[2].textContent.includes("1 of 3 chapters read")) log("snap:fail row text: " + rows[2].textContent);
@@ -31,6 +34,7 @@ export const mapTray = (): Fixture =>
  */
 export const mapTrayAfterPush = (): Fixture =>
   mapOpened(`
+      document.querySelector("#map-tray .tray-toggle").click();
       const notes = [...document.querySelectorAll("#map-tray .tray-row .tray-note")].map((n) => n.textContent);
       if (notes.length !== 3) return log("snap:fail expected 3 tray rows, saw " + notes.length);
       if (notes[2] !== "#334 · Rebased onto main, nothing new in the PR") log("snap:fail the carried row: " + notes[2]);

@@ -8,7 +8,7 @@ import { El, fakeDocument, tauri } from "./dom.mjs";
 const calls = [];
 tauri(calls, (command) => (command === "set_explanations" ? '{ "explanations": false }' : null));
 globalThis.document = fakeDocument({ body: new El("body") });
-const { BRIEF, BRIEF_HEADINGS, RATIFY, RATIFY_HEADINGS, SHEET, SHEET_FOLDS, ZONE_FOLDS, explained: explainedNodes, stepLine, explainedChoice, explainToggle: toggleNode, explainedLinks, explanationsApplied, onExplanations, startExplanations } = await import("../../dist/explanations.js");
+const { BRIEF, BRIEF_HEADINGS, PR_PANEL, RATIFY, RATIFY_HEADINGS, SHEET, SHEET_FOLDS, ZONE_FOLDS, explained: explainedNodes, stepLine, explainedChoice, explainToggle: toggleNode, explainedLinks, explanationsApplied, onExplanations, startExplanations } = await import("../../dist/explanations.js");
 // The page's nodes here are the stand-in DOM's, which the tests read as such.
 /** @param {Parameters<typeof explainedNodes>} args @returns {any[]} */
 const explained = (...args) => explainedNodes(...args);
@@ -56,6 +56,12 @@ test("every heading the brief's reader and Ratify draw has a line: each step kin
     assert.ok(words(line) <= 12, `over 12 words: ${line}`);
     assert.doesNotMatch(line, /Daniel/);
   }
+  // plotkeeper does not record who wrote a PR, so no line claims an agent made its choices (#1500).
+  assert.equal(SHEET.notYet, "Not yet ratified: a PR added it; Accept keeps, Overturn undoes it.");
+  assert.equal(BRIEF.steps["Not in the plan"], "What this PR did that the spec didn't ask for.");
+  assert.equal(PR_PANEL.decisions, "Choices made in this PR that you may accept or overturn.");
+  assert.ok(words(PR_PANEL.decisions) <= 12);
+  for (const line of [...every(SHEET), ...every(BRIEF), ...every(PR_PANEL), ...every(RATIFY)]) assert.doesNotMatch(line, /\bagent\b/, line);
   // A meaning is worded once: Ratify's "not yet ratified" is the sheet's.
   assert.equal(RATIFY.notYet, SHEET.notYet);
 });

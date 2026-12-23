@@ -1346,7 +1346,7 @@ export const mapFresh = (): Fixture =>
       checkColours("on a fresh install");
       log("base ok");`, { sessions: [], projects: [] });
 
-const draftTimeHint = "Uses your Claude subscription · about 30 s";
+const draftTimeHint = "Uses your Claude subscription · about 10–40 s";
 
 /**
  * A git repository without a map opens on the free scan (#753, ticket #760): its parts as grey plates, each with its folder and file count, no
@@ -1419,8 +1419,8 @@ export const mapScan = (): Fixture =>
 export const mapScanCost = (api = false): Fixture => {
   const estimate = api ? { text: "$0.64–$4.00", api: true, measured: null }
     : { text: "about 1% of the week", measured: "2026-12-01" };
-  const expected = api ? "about $0.64–$4.00 · Large build · about 1 min 20 s"
-    : "Uses your Claude subscription · about 1 min 20 s Large build: may use a large share of your plan's limit";
+  const expected = api ? "about $0.64–$4.00 · Large build · about 1–2 min"
+    : "Uses your Claude subscription · about 1–2 min Large build: may use a large share of your plan's limit";
   const map = JSON.parse(mapScanOf().map);
   const files = { ...mapScanOf().files };
   for (let i = map.parts.length; i < 16; i++) {
@@ -1828,7 +1828,7 @@ export const mapScanZone = (): Fixture =>
     if (!screen) return log("snap:fail no scan screen: " + document.getElementById("map-body").textContent);
     const hintText = (node) => document.getElementById(node?.getAttribute("interestfor") ?? node?.getAttribute("data-hint") ?? "")?.textContent;
     const time = () => screen.querySelector(".map-scan-draft .map-scan-time")?.textContent;
-    if (time() !== "Uses your Claude Code login · about 2 min") log("snap:fail the five-part fallback hint says " + JSON.stringify(time()));
+    if (time() !== "Uses your Claude Code login · about 2–5 min") log("snap:fail the five-part fallback hint says " + JSON.stringify(time()));
     const zoneFrame = screen.querySelector(".zone-frame[data-id='src-lib']");
     if (!zoneFrame) return log("snap:fail the zone is not drawn as a frame");
     const head = zoneFrame.querySelector(".zone-head .plate-open");
@@ -1912,7 +1912,7 @@ export const mapScanZone = (): Fixture =>
     if (screen.querySelector(".map-world").style.transform === initialCamera ||
         Math.abs(Math.min(...bounds.map(b => b.left)) + Math.max(...bounds.map(b => b.right)) - area.left - area.right) > 2)
       log("snap:fail following camera did not refit on fold");
-    if (time() !== "Uses your Claude Code login · about 1 min 12 s") log("snap:fail the three-part fallback hint says " + JSON.stringify(time()));
+    if (time() !== "Uses your Claude Code login · about 1–4 min") log("snap:fail the three-part fallback hint says " + JSON.stringify(time()));
     const lib = screen.querySelector(".plate[data-id=lib]");
     if (lib?.querySelector(".plate-caption")?.textContent !== "src/lib/index.ts +2 · 30 files") log("snap:fail Lib's plate says " + lib?.textContent);
     if (document.activeElement !== lib?.querySelector(".plate-open")) log("snap:fail focus is not on the merged plate, but on " + document.activeElement?.outerHTML.slice(0, 80));
@@ -2013,7 +2013,7 @@ const written: Record<string, { name: string; caption: string; purpose: string }
   cli: { name: "Command line", caption: "Parses the flags", purpose: "Parses the flags and starts the app with them." },
   lib: { name: "Store", caption: "Reads and writes the store", purpose: "Reads and writes the store on disk, one file a record." },
 };
-const draftOf = (landed: string[], extra: Partial<MapDraft> = {}, edits: Record<string, Record<string, string>> = {}): MapDraft => {
+export const draftOf = (landed: string[], extra: Partial<MapDraft> = {}, edits: Record<string, Record<string, string>> = {}): MapDraft => {
   const map = JSON.parse(mapScanOf().map);
   for (const part of map.parts) Object.assign(part, landed.includes(part.id) ? written[part.id] : {}, edits[part.id] ?? {});
   return { map: JSON.stringify(map), groups: [], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json", ...extra };
