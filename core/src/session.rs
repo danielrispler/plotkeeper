@@ -1424,12 +1424,11 @@ impl Session {
         let record = self.record_mut(owner);
         let since = std::mem::take(&mut record.since);
         record.since.at = at;
-        let (base, change) = change.map_or_default(|c| (c.base, Some(c.diff)));
         CardRequest {
             session_id: self.agent.id.clone(),
             id: card_id(owner, at),
-            base,
-            change,
+            base: change.map_or_default(|c| c.base),
+            change: None,
             prompt,
             agent: worker.then(|| owner.into()),
             changed_by: since.by,

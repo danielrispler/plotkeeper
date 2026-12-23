@@ -278,7 +278,6 @@ fn a_helper_whose_command_changed_its_worktree_is_a_worker_from_that_step() {
     assert_eq!(agent(&studio, TREE_SESSION, TREE_REVIEW).kind, Helper);
     let change = Change {
         base: Base::default(),
-        diff: "+fn element<'a>\n".into(),
         head: None,
     };
     studio.apply_with_changes(&command, BTreeMap::from([(TREE_REVIEW.into(), change)]));
@@ -796,7 +795,6 @@ fn helper_in_turn(at: u64) -> Studio {
 fn changed(key: &str) -> BTreeMap<String, Change> {
     let change = Change {
         base: Base::default(),
-        diff: "+fn element<'a>\n".into(),
         head: None,
     };
     BTreeMap::from([(key.into(), change)])

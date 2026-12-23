@@ -16,7 +16,6 @@ const RUN_HELPER: &str = "a551b1ece0a4430ce";
 fn change() -> Change {
     Change {
         base: Base::default(),
-        diff: "--- a/hello.txt\n+++ b/hello.txt\n@@ -0,0 +1 @@\n+hello\n".into(),
         head: Some("c0ffee".into()),
     }
 }
