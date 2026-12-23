@@ -81,6 +81,7 @@ fn every_directive_form_names_its_modules() {
         ("alias A.B\n", &["A.B"]),
         ("alias(A.B)\n", &["A.B"]),
         ("alias A.{B, C.D}\n", &["A.B", "A.C.D"]),
+        ("alias Elixir.{A, C}\n", &["A", "C"]),
         ("alias(A.{B,\n  C})\n", &["A.B", "A.C"]),
         ("alias A.B, as: Z\nZ.f()\n", &["A.B"]),
         ("import A.B\n", &["A.B"]),
@@ -327,7 +328,7 @@ fn a_form_word_that_is_a_name_opens_no_form() {
             &["Top.Mid"],
         ),
         // Without parentheses a directive's module is on its own line.
-        ("x = alias\nTop.Mid.f()\nMid.Leaf\n", &["Top.Mid"]),
+        ("x = alias\nTop.Mid\nMid.Leaf\n", &["Top.Mid"]),
         (
             "alias(\n  Top.Mid\n)\nMid.Leaf\n",
             &["Top.Mid", "Top.Mid.Leaf"],
