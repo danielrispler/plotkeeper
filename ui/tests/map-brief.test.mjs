@@ -469,6 +469,28 @@ test("a Could break step copies as a prompt: the PR and its branch, the step, it
   assert.doesNotMatch(agentPrompt(12, null, { of: "step", step: { ...risky, cites: [] }, files: [] }), /It rests on|Changed files/, "an empty section is left out");
 });
 
+// The step on the map and the copied prompt say a risk alike: its trigger ends before "To see it:" (#1500).
+test("a risk's trigger ends with one full stop before To see it, on the map and in the copied prompt", async () => {
+  const { El, fakeDocument } = await import("./dom.mjs");
+  globalThis.document = fakeDocument({ body: new El("body") });
+  const { stepNode } = await import("../../dist/map-brief.js");
+  const view = /** @type {import("../../dist/map.js").MapView} */ (/** @type {unknown} */ ({ project: "/p", doc: { parts: [{ id: "fog", name: "Fog" }], laws: [] }, scrub: null }));
+  const rows = [
+    ["A second push lands", "A second push lands."],
+    ["A second push lands.", "A second push lands."],
+    ["Does a push land?", "Does a push land?"],
+    ["A push lands!", "A push lands!"],
+    ["It says “read.”", "It says “read.”"],
+  ];
+  for (const [trigger, ended] of rows) {
+    const at = { ...risky, risks: [{ part: "fog", trigger, check: "Push twice." }] };
+    const drawn = /** @type {any} */ (stepNode(view, at, 7)).find("li").map((li) => li.textContent);
+    assert.deepEqual(drawn, [`Fog: ${ended} To see it: Push twice.`], trigger);
+    const prompt = agentPrompt(12, null, { of: "step", step: at, files: [] });
+    assert.ok(prompt.includes(`\n- fog: ${ended} To see it: Push twice.\n`), prompt);
+  }
+});
+
 test("a not-confirmed step adds its reasons, without the mark's own words", () => {
   const now = step("Now", { h: "Reads move to the new head", b: "The read carries over.", cites: [{ from: "PR", quote: "carries the read over" }], flags: ["claim check: the quote is not in the diff", "not confirmed from the facts"] });
   const prompt = agentPrompt(12, null, { of: "step", step: now, files: ["server/src/fog.rs"] });

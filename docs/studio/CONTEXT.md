@@ -409,7 +409,7 @@ A pull request that is open and not a draft. The shell learns it from `gh pr vie
 _Avoid_: Open PR (a draft is open too), review requested
 
 **Ratify**:
-To accept or overturn a change the agent made to the system map or a law, or a decision it declared, offered in the **PR brief**. A **Past PR story** offers it only when some part still has unread changes from that commit at opening. A map change nobody has decided on is **not yet ratified**; it is in effect all the same, since ratifying never blocks. Overturning copies a prompt that quotes the item to the clipboard, for Daniel to paste into his agent.
+To accept or overturn a change a PR made to the system map or a law, or a decision declared in it, offered in the **PR brief**. A **Past PR story** offers it only when some part still has unread changes from that commit at opening. A map change nobody has decided on is **not yet ratified**; it is in effect all the same, since ratifying never blocks. Overturning copies a prompt that quotes the item to the clipboard, for Daniel to paste into his agent.
 _Avoid_: Approve (that is the PR review), sign off
 
 **Map diff**:

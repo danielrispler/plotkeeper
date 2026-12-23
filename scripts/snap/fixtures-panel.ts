@@ -1562,6 +1562,8 @@ const prChapter = (title: string, parts: string[], kinds: string[]): BriefChapte
   behaviour: title, parts, title, flags: [],
   steps: kinds.map((kind, i) => step(kind, `${title}: ${kind.toLowerCase()}`, "The Shell works it out and the Window shows it, with a light along the link.", i === 0 ? [parts[0] ?? "shell"] : parts, i === 1 ? { hops: [["shell-window", false]] } : {})),
 });
+/** Longer than the panel, and with no space to break at (#1500). */
+const prLongPath = "docs/studio/research/windows/platform-neutral-pieces/2026-12/hook-reads-untracked-names-as-text-and-other-findings.md";
 const prHead = "c0ffee5".padEnd(40, "1");
 const prStored = (): BriefView => ({
   partial: false,
@@ -1570,7 +1572,7 @@ const prStored = (): BriefView => ({
     brief: {
       title: "Windows prep, platform-neutral pieces", overview: [],
       chapters: [prChapter("Hook reads untracked names as text", ["hook", "shell"], ["Where", "Now", "Could break"]), prChapter("Non-Mac code now marked Linux", ["daemon"], ["Before", "Must stay true"]), prChapter("API-key writer loses HTTPS on Windows", ["shell", "window", "writer"], ["Where", "Could break", "Your turn"])],
-      also: [], also_groups: [{ kind: "docs", files: [{ path: "docs/studio/research/windows.md", lines: 48 }], lines: 48 }, { kind: "config", files: [{ path: ".github/workflows/windows.yml", lines: 22 }], lines: 22 }],
+      also: [], also_groups: [{ kind: "docs", files: [{ path: prLongPath, lines: 48 }], lines: 48 }, { kind: "config", files: [{ path: ".github/workflows/windows.yml", lines: 22 }], lines: 22 }],
       unseen: [], flags: [],
       decisions: [{ id: "lossy-names", text: "Read untracked names lossily rather than reject them.", flags: [] }, { id: "rustls-everywhere", text: "Use rustls everywhere, not only on Windows.", flags: ["claim check: the diff switches the TLS backend only under cfg(windows)", "not confirmed from the facts"] }],
     },
@@ -1582,7 +1584,7 @@ const prAnswer = (): PrPanel => ({
   map_changes: "3 parts edited, 1 link added.",
   files: [
     { path: "hook/src/main.rs", added: 18, removed: 6 }, { path: "daemon/src/platform.rs", added: 44, removed: 30 }, { path: "writer/src/keys.rs", added: 12, removed: 4 },
-    { path: "shell/src/api.rs", added: 6, removed: 2 }, { path: ".github/workflows/windows.yml", added: 22, removed: 0 }, { path: "docs/studio/research/windows.md", added: 40, removed: 8 }, { path: "ui/icons/windows.png", added: null, removed: null },
+    { path: "shell/src/api.rs", added: 6, removed: 2 }, { path: ".github/workflows/windows.yml", added: 22, removed: 0 }, { path: prLongPath, added: 40, removed: 8 }, { path: "ui/icons/windows.png", added: null, removed: null },
   ],
 });
 const prRows = (): RatifyRow[] => [
@@ -1630,7 +1632,18 @@ const mapPrPanelOf = (check: string, budget?: number, extra: Fixture = {}): Fixt
 export const mapPrPanel = (): Fixture => mapPrPanelOf(`
       if (getComputedStyle(document.querySelector(".pr-section-title")).fontWeight !== "400") log("snap:fail the PR section title is not plain weight");
       const look = getComputedStyle(go);
-      if (look.backgroundColor === "rgba(0, 0, 0, 0)" || Number(look.fontWeight) < 600 || look.opacity !== "1") log("snap:fail Continue reading lost its primary emphasis");`, undefined, { contrast: true });
+      if (look.backgroundColor === "rgba(0, 0, 0, 0)" || Number(look.fontWeight) < 600 || look.opacity !== "1") log("snap:fail Continue reading lost its primary emphasis");
+      // A path longer than the panel wraps in both lists (#1500). An off-screen All files row has no width, so each is scrolled to first.
+      const body = document.getElementById("panel-body");
+      for (const list of [".pr-also", ".pr-files"]) {
+        const label = [...document.querySelectorAll(list + " .path-link code")].find((node) => node.textContent === ${JSON.stringify(prLongPath)});
+        if (!label) { log("snap:fail no long path in " + list); continue; }
+        label.scrollIntoView({ block: "center" });
+        await wait(100);
+        if (body.scrollWidth > body.clientWidth) log("snap:fail " + list + " scrolls the panel sideways: " + body.scrollWidth + " > " + body.clientWidth);
+        if (label.getClientRects().length < 2) log("snap:fail the long path in " + list + " is on one line");
+      }
+      body.scrollTop = 0;`, undefined, { contrast: true });
 /**
  * A chapter playing beside the PR panel: Continue reading plays the third chapter on the map, its step card centred in the band right of the
  * panel; the panel stays open, dimmed with the map, the chapter marked. Esc closes the brief and leaves the panel; the next Esc closes it.

@@ -114,9 +114,9 @@ export function startWith(parts: readonly Part[], week: MapWeek["start"] | undef
   if (next && misted) return { part: misted, label: `Start with ${misted.name}: ${next.why}` };
   const part = week && drawn(week.part);
   if (!week || !part) return undefined;
-  const why = week.lines ? "most of this week's changes, and " : "";
-  const depends = counted(week.dependents, "part depends", "parts depend");
-  return { part, label: `Start with ${part.name}: ${why}${depends} on it` };
+  // The server offers no part with neither (`week.rs`), so a reason always remains.
+  const why = [week.lines ? "most of this week's changes" : "", week.dependents ? `${counted(week.dependents, "part depends", "parts depend")} on it` : ""];
+  return { part, label: `Start with ${part.name}: ${why.filter(Boolean).join(", and ")}` };
 }
 
 // The gap kept between top-level items (spec #834, "Geometry": 52 px, tuned on the prototype), and where the world starts placing.

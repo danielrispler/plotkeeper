@@ -24,7 +24,7 @@ export const SHEET = {
     import: "import: one's code imports the other's code.",
   } satisfies Record<LinkKind, string>,
   // The spec's wording was 13 words; one "it" went to keep the 12-word rule.
-  notYet: "Not yet ratified: the agent added it; Accept keeps, Overturn undoes it.",
+  notYet: "Not yet ratified: a PR added it; Accept keeps, Overturn undoes it.",
   ruled: "Paths earlier sessions rejected for this part, and why",
   history: "Commits that changed this part, newest first.",
   // "This session here" (#561), shown while a session's story is open beside the sheet.
@@ -60,7 +60,7 @@ export const BRIEF = {
     Now: "How it works after this change.",
     "Must stay true": "A law this change must keep true.",
     "Could break": "What this change might break, and the cheapest way to see it.",
-    "Not in the plan": "What the agent did that the spec didn't ask for.",
+    "Not in the plan": "What this PR did that the spec didn't ask for.",
     "Your turn": "A question for you; answer it to check your reading.",
     "Also changed": "Smaller changes here that the story leaves out.",
   } as Record<string, string>,
@@ -72,7 +72,7 @@ export const PR_PANEL = {
   whatsNew: "What changed since you last read this PR, one story each.",
   chapters: "The brief's chapters; each one you read to its end is marked.",
   map: "How this PR changes your map.",
-  decisions: "Choices the agent made on its own, and whether you ratified them.",
+  decisions: "Choices made in this PR that you may accept or overturn.",
   also: BRIEF.also,
   files: "Every file this PR changed; each opens in your editor.",
   writing: "Claude is writing this PR's brief; its chapters show here when it lands. The map stays yours meanwhile.",

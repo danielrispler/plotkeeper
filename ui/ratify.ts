@@ -118,7 +118,7 @@ export function sitesDrawer(row: Pick<RatifyRow, "text" | "evidence">, open: (si
 }
 
 // A full stop after `words`, unless they already end with one, inside a closing quote or not.
-const stopped = (words: string) => (/[.!?]”?$/.test(words) ? words : `${words}.`);
+export const stopped = (words: string) => (/[.!?]”?$/.test(words) ? words : `${words}.`);
 
 const kindWords: Record<string, string> = { part: "part", zone: "zone", actor: "outside actor", link: "link", law: "law", flow: "flow", decision: "decision" };
 

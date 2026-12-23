@@ -110,10 +110,11 @@ test("a hint drawn again for the same trigger keeps one hint and one set of list
   assert.equal(node.listeners.pointerenter, listener);
 });
 
-test("the story bar's explain-back line has a hint, described by it, and no title", async () => {
+test("the story bar's explain-back line has a hint, described by it, no title, and a placeholder with no example", async () => {
   const { storyBar } = await import("../../dist/story-bar.js");
   const bar = /** @type {any} */ (storyBar({ project: "/p", pr: 1, chapter: 0 }, "The gist"));
   const [field] = bar.node.find("input");
+  assert.equal(field.placeholder, "Say it back in one line…");
   assert.match(hintOf(field).textContent, /^Optional: say the story back/);
   assert.equal(field.getAttribute("title"), null);
   assert.equal(field.getAttribute("aria-describedby"), hintOf(field).getAttribute("id"));

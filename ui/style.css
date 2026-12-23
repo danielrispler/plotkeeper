@@ -761,7 +761,8 @@ h1 { margin: 0 0 var(--sp-4); }
 /* A file path as the link (a part's held files, a brief's Also touched): the row's own type, not the button's. */
 .btn.editor-link.path-link { margin-top: 0; font: inherit; color: inherit; text-align: start; overflow-wrap: anywhere; }
 .btn.editor-link.path-link:focus-visible { color: var(--fg); }
-.path-link code { font: inherit; }
+/* `code` never wraps and its own `white-space` beats the button's, so a long path wraps by the rule on it. */
+.path-link code { font: inherit; white-space: normal; overflow-wrap: anywhere; }
 .brief-also-copy { margin: var(--sp-2) 0 0; }
 .brief-also-copy:empty { display: none; }
 
@@ -941,7 +942,6 @@ h1 { margin: 0 0 var(--sp-4); }
 .map-drafting-body .sheet-fold-title { margin: 0; }
 .week-pr { justify-self: start; min-block-size: var(--control); padding-inline: 0; color: var(--muted); text-decoration: underline; text-underline-offset: .18em; }
 .week-meta { color: var(--muted); font-variant-numeric: tabular-nums; }
-.week-list .path-link code { white-space: normal; overflow-wrap: anywhere; }
 .week-list .path-link { display: block; max-width: 100%; white-space: normal; }
 .map-ref { font-size: var(--size-small); color: var(--faint); }
 /* Commit map (#1101): beside the ref, its button or the line to push the commit, quiet; why a commit did not go through under the head's row. */
