@@ -171,6 +171,11 @@ export const trayFixtures = {
       if (tray.querySelectorAll(".tray-list .tray-row").length !== 3 || tray.querySelectorAll("h3").length !== 1 || tray.querySelector(".tray-toggle")) log("snap:fail the open PRs changed");
       const line = offer.querySelector(".cut");
       if (line.scrollWidth <= line.clientWidth || line.offsetHeight > 24) log("snap:fail the line is not cut to one: " + line.offsetHeight);
+      const seen = document.createRange();
+      const words = document.createTreeWalker(line, NodeFilter.SHOW_TEXT).nextNode();
+      seen.setStart(words, 0);
+      seen.setEnd(words, words.data.indexOf("Invite a whole") + "Invite a whole".length);
+      if (seen.getBoundingClientRect().right > line.getBoundingClientRect().right) log("snap:fail the title is cut before its first words");
       if (!document.getElementById(offer.getAttribute("interestfor"))?.textContent.includes("by address or by link")) log("snap:fail the hint has no full title");`),
   mapTrayClosed1280: () => manyPrs(false),
   mapTrayClosed1440: () => manyPrs(false),
@@ -907,6 +912,13 @@ export const mapPanelSettings = (): Fixture =>
       if (!panel.querySelector("#switchboard #open-files-in")) log("snap:fail the Settings panel does not hold the Switchboard section");
       const auto = panel.querySelector("#switchboard #pr-briefs-auto");
       if (!auto?.checked || auto.disabled || !auto.labels[0].textContent.startsWith("Explain PRs automatically in ")) log("snap:fail the switch does not show the shown project's answer");
+      // Another tab's answer, which the map's next state brings.
+      const { core } = window.__TAURI__;
+      const invoke = core.invoke;
+      core.invoke = async (command, args) => ({ ...(await invoke.call(core, command, args)), ...(command === "map_state" ? { pr_consent: "off" } : {}) });
+      await (await import("./map.js")).reloadMap();
+      core.invoke = invoke;
+      if (auto.checked) log("snap:fail the switch does not follow the map's state");
       if (!panel.querySelector("#switchboard .switchboard-snippet")?.textContent.includes("plotkeeper statusline")) log("snap:fail the Switchboard section does not show the status-line snippet");
       document.getElementById("settings-button").click();
       await wait(200);
@@ -1814,8 +1826,7 @@ export const mapPrPanelAskStaleNarrow = (): Fixture => mapPrPanelAskOf(true, `
       const rows = [...document.querySelectorAll(".pr-chapters .pr-row")];
       if (rows.length !== 3 || rows[0].getBoundingClientRect().top < block().getBoundingClientRect().bottom) log("snap:fail the chapters are not under the question: " + rows.length);
       if (sent.length) log("snap:fail opening it sent " + sent);
-      press()[0].focus();
-      await __snapKey("Tab");`);
+      ${tabThrough}`);
 export const mapPrPanelRewriting = (): Fixture => mapPrPanelWritingOf(true);
 
 // ---- A merged PR's story button (spec #1271, ticket #1422): the PR panel of a landed PR, from the server's `past` offer.
