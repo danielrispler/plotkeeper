@@ -112,6 +112,7 @@ fn user() -> UserState {
     UserState {
         positions: BTreeMap::from([("server".into(), [-620.0, 190.5])]),
         widths: BTreeMap::from([("server".into(), 420.0)]),
+        heights: BTreeMap::from([("server".into(), 120.0)]),
         tiers: BTreeMap::from([("core".into(), "core".into())]),
         fog: FogState {
             reviews_started: true,
@@ -626,7 +627,7 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
     samples.extend(edited());
     let layout: Layout = serde_json::from_value(serde_json::json!({
         "positions": {"engine": [-80, -100]}, "inside": {"engine": {"server": [220, 90]}},
-        "widths": {"server": 420}, "view": {"scale": 1.25, "x": -40, "y": 80}
+        "widths": {"server": 420, "core": null}, "heights": {"server": 120, "core": null}, "view": {"scale": 1.25, "x": -40, "y": 80}
     }))
     .unwrap();
     samples.extend(wiring());

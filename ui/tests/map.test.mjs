@@ -877,10 +877,27 @@ test("an open zone's parts sit in the world at its frame's corner plus their spo
   const spot = { x: 700, y: 400 };
   const centers = { a: { x: 552, y: 410 }, b: { x: 848, y: 410 } };
   assert.deepEqual(openSpots(spot, inside), centers);
-  const sizes = { a: { w: 400, h: 140 } };
-  const resized = resizeInside(spot, inside, {}, sizes);
-  assert.deepEqual(resized.inside.a, { x: 228, y: 118 }, "growth at the left and top keeps room for padding and header");
-  assert.deepEqual(openSpots(resized.spot, resized.inside, sizes), centers);
+});
+
+test("a part resized inside an open zone from any side: the opposite side stays still, the frame follows and the other part keeps its place", () => {
+  const inside = zoneGrid(["a", "b"]);
+  // The frame is 616 by 152, centred on (700, 400): a's box is 420 to 684 across and 372 to 448 down, and b's centre is (848, 410).
+  /** @type {[string, { x: number, y: number }, { w: number, h: number }, { x: number, y: number }, { x: number, y: number }, { x: number, y: number }, { w: number, h: number }][]} */
+  const cases = [
+    // (the side dragged, how far a's centre moves, a's size then, the zone's spot then, a's and b's spots inside the frame, the frame's size)
+    ["left", { x: -50, y: 0 }, { w: 364, h: 76 }, { x: 650, y: 400 }, { x: 210, y: 86 }, { x: 556, y: 86 }, { w: 716, h: 152 }],
+    ["right", { x: 50, y: 0 }, { w: 364, h: 76 }, { x: 700, y: 400 }, { x: 210, y: 86 }, { x: 456, y: 86 }, { w: 616, h: 152 }],
+    ["top", { x: 0, y: -20 }, { w: 264, h: 116 }, { x: 700, y: 380 }, { x: 160, y: 106 }, { x: 456, y: 126 }, { w: 616, h: 192 }],
+    ["bottom", { x: 0, y: 20 }, { w: 264, h: 116 }, { x: 700, y: 420 }, { x: 160, y: 106 }, { x: 456, y: 86 }, { w: 616, h: 192 }],
+    ["top left", { x: -50, y: -20 }, { w: 364, h: 116 }, { x: 650, y: 380 }, { x: 210, y: 106 }, { x: 556, y: 126 }, { w: 716, h: 192 }],
+    ["left, narrower", { x: 25, y: 0 }, { w: 214, h: 76 }, { x: 700, y: 400 }, { x: 185, y: 86 }, { x: 456, y: 86 }, { w: 616, h: 152 }],
+  ];
+  for (const [side, shift, a, spot, aInside, bInside, frame] of cases) {
+    const resized = resizeInside({ x: 700, y: 400 }, inside, "a", shift, {}, { a });
+    assert.deepEqual(resized, { spot, inside: { a: aInside, b: bInside } }, side);
+    assert.deepEqual(frameSize(resized.inside, { a }), frame, side);
+    assert.deepEqual(openSpots(resized.spot, resized.inside, { a }), { a: { x: 552 + shift.x, y: 410 + shift.y }, b: { x: 848, y: 410 } }, side);
+  }
 });
 
 test("dragging a part inside an open zone: the frame grows past its right and bottom edge, holds the part at its left and top, and its corner stays still", () => {

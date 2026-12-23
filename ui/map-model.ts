@@ -97,7 +97,7 @@ export const own = <T>(record: Readonly<Record<string, T>> | null | undefined, k
 export const put = <T>(record: Record<string, T>, key: string, value: T) => Object.defineProperty(record, key, { value, enumerable: true, writable: true, configurable: true });
 
 /** Sets each of `spots` on `record` as its own key, as `put` does: `Object.assign` would set `record`'s prototype for a `__proto__` key. */
-const putAll = <T>(record: Record<string, T>, spots: Record<string, T>) => {
+export const putAll = <T>(record: Record<string, T>, spots: Record<string, T>) => {
   for (const [key, value] of Object.entries(spots)) put(record, key, value);
 };
 
@@ -264,10 +264,13 @@ export function arrangeInside(spot: Point, inside: Record<string, Point>, part: 
   return { spot: { x: corner.x + grown.w / 2, y: corner.y + grown.h / 2 }, inside: moved };
 }
 
-/** Rebase the frame around a resized child while preserving every child's world centre. */
-export function resizeInside(spot: Point, inside: Record<string, Point>, before: Sizes, after: Sizes) {
+/**
+ * `part` of an open zone resized from `before` to `after`, its centre moved by `shift`: the frame is rebased around its parts, and the
+ * others keep their place in the world.
+ */
+export function resizeInside(spot: Point, inside: Record<string, Point>, part: string, shift: Point, before: Sizes, after: Sizes) {
   const corner = frameCorner(spot, inside, before);
-  const spots = Object.entries(inside);
+  const spots = Object.entries(inside).map(([id, at]) => [id, id === part ? { x: at.x + shift.x, y: at.y + shift.y } : at] as const);
   const dx = Math.max(0, ...spots.map(([id, at]) => zoneSpacing.pad + sizeOf(after, id).w / 2 - at.x));
   const dy = Math.max(0, ...spots.map(([id, at]) => zoneSpacing.head + sizeOf(after, id).h / 2 - at.y));
   const rebased = Object.fromEntries(spots.map(([id, at]) => [id, { x: at.x + dx, y: at.y + dy }]));
@@ -999,7 +1002,7 @@ export function organicLayout(
   // For loose plates the link-aware placement can sprawl, especially
   // with few links. Try staggered rows (the row packer) only below the
   // writing caption floor, and never trade a clear line for a larger scale.
-  // Sized items (actors, widened plates) are left out and then placed
+  // Sized items (actors, resized plates) are left out and then placed
   // beside their links, as Ready places the actors a build leaves out, so
   // the build and Arrange map decide and pack alike.
   const plates = top.filter(({ id }) => !own(sizes, id));

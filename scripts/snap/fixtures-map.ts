@@ -655,6 +655,7 @@ export const mapDiffZones = (): Fixture => {
       if (!ghost?.classList.contains("d-removed") || tagOf(ghost) !== "Gone") return log("snap:fail IO is not a Gone ghost: " + ghost?.className);
       if (getComputedStyle(ghost).outlineStyle !== "dashed") log("snap:fail the gone zone's edge is not dashed");
       if (ghost.querySelector(".zone-toggle")) log("snap:fail the gone zone has a +");
+      if (document.querySelector("#map .plate-resize, #map .plate-edge")) log("snap:fail a Map diff can resize a plate");
       if (!getComputedStyle(ghost.querySelector(".plate-name")).textDecorationLine.includes("line-through")) log("snap:fail the gone zone's name is not struck");
       if (!surface?.classList.contains("d-added") || tagOf(surface) !== "New") return log("snap:fail Surface is not open and New: " + surface?.className);
       if (getComputedStyle(surface).outlineStyle !== "solid") log("snap:fail the new zone's edge is not a solid outline");
@@ -784,10 +785,26 @@ export const mapBadgeList = (): Fixture => {
   const daemon = session("s9", "#420 · Terminal resize", "running", { turns: [{ started_at: Date.now() - 600e3, ended_at: null, prompt: "", id: null, message: null, checks: [], listed: [], files: { files: [{ root: "/w/plotkeeper", path: "daemon/pty.rs", from: null, added: 3, removed: 1, agent: null }], merged: 0 } }] });
   const f = badgeFixture(`
       const sent = [];
+      const batches = [];
       const fetched = window.fetch;
       window.fetch = (url, init) => {
         if (String(url).endsWith("/stop_log")) sent.push(JSON.parse(init.body).kind);
+        if (String(url).endsWith("/map_save_layout")) batches.push(JSON.parse(init.body).layout);
         return fetched(url, init);
+      };
+      // A drag from id's badge resizes from the bottom right corner, the top left still, and leaves the list closed and the sheet too.
+      const pulled = async (id, words, dx, dy, midway) => {
+        const plate = () => document.querySelector("#map .plate[data-id=" + id + "]"), box = () => plate().getBoundingClientRect();
+        const scale = new DOMMatrixReadOnly(getComputedStyle(document.querySelector("#map .map-world")).transform).a;
+        const was = box(), count = batches.length;
+        const want = [was.left, was.top, was.width + dx, was.height + dy];
+        await __snapDrag(badge(id), dx, dy, midway);
+        await wait(100);
+        const now = box(), got = [now.left, now.top, now.width, now.height], batch = batches[count];
+        if (got.some((n, i) => Math.abs(n - want[i]) > 1)) log("snap:fail " + words + " left " + id + " at " + got + ", not " + want);
+        if (batches.length !== count + 1 || Math.abs(batch.widths?.[id] - want[2] / scale) > 1 || Math.abs(batch.heights?.[id] - want[3] / scale) > 1 || !batch.positions?.[id]) log("snap:fail " + words + " saved " + JSON.stringify(batches.slice(count)));
+        if (listOpen() || badge(id).getAttribute("aria-expanded") !== "false") log("snap:fail " + words + " left the list open");
+        if (sheetOpen()) log("snap:fail " + words + " opened a sheet");
       };
       if (badge("core")?.textContent !== "3" || !badge("core").matches(".needs-you")) return log("snap:fail Core's badge: " + badge("core")?.outerHTML);
       if (!document.getElementById(badge("core").getAttribute("interestfor"))?.textContent.includes("Ship PR 286") || badge("core").getAttribute("aria-label") !== "3 sessions on this part, 1 needs you") log("snap:fail Core's badge names: " + document.getElementById(badge("core").getAttribute("interestfor"))?.textContent + " / " + badge("core").getAttribute("aria-label"));
@@ -843,17 +860,36 @@ export const mapBadgeList = (): Fixture => {
       document.querySelector("#map .map-canvas").dispatchEvent(new WheelEvent("wheel", { deltaY: 40, clientX: 400, clientY: 300, bubbles: true, cancelable: true }));
       await wait(60);
       if (listOpen()) log("snap:fail a zoom left the list open");
-      // A press on the open list's badge that is dragged off and let go elsewhere closes the list; the badge's next press, by the keyboard
-      // too, opens it again.
+      // A drag from the badge resizes the plate and closes the list, open before it or not; the badge's next press, by the keyboard too,
+      // opens it again.
+      await pulled("core", "a drag from the badge", -40, 30);
       await __snapClick(badge("core"));
       await wait(60);
-      await __snapDrag(badge("core"), 80, 0);
-      await wait(100);
-      if (listOpen()) log("snap:fail a press let go off the badge left the list open");
+      if (!listOpen()) log("snap:fail after a drag from the badge, its next press did not open its list");
+      await pulled("core", "a drag from the open list's badge", 80, 0);
+      // A session update replaces every badge, before the drag's threshold or after it, and the drag goes on.
+      for (const [words, dx, dy] of [["a session update in a drag from the badge", -80, 40], ["a session update before the drag's threshold", 10, 0]]) await pulled("core", words, dx, dy, async () => {
+        const old = badge("core");
+        __snapEmit("sessions", ${JSON.stringify(emptyTurn(sessions, "s1"))});
+        await wait(150);
+        if (badge("core") === old) log("snap:fail " + words + " kept Core's badge");
+      });
+      __snapEmit("sessions", ${JSON.stringify(sessions)});
+      await wait(250);
+      document.querySelector("#map .plate[data-id=core] .plate-resize").focus();
+      await __snapKey("Enter");
+      await wait(60);
+      // Less than the threshold is a press.
+      const settled = batches.length;
+      await __snapDrag(badge("core"), 3, 2);
+      await wait(60);
+      if (!listOpen() || batches.length !== settled) log("snap:fail a move of 4 px on the badge did not open its list alone");
+      await __snapKey("Escape");
+      await wait(60);
       badge("core").focus();
       await __snapKey("Enter");
       await wait(60);
-      if (!listOpen()) log("snap:fail after a press let go off the badge, its next press did not open its list");
+      if (!listOpen()) log("snap:fail after a drag from the badge, its next press from the keyboard did not open its list");
       await __snapClick(badge("core"));
       await wait(60);
       // Opening another badge's list from the keyboard while one is open leaves the first badge collapsed (outside review).
@@ -979,7 +1015,7 @@ export const mapPartKeys = (): Fixture => {
       for (const plate of plates) {
         const open = plate.querySelector(":scope > button.plate-open");
         const handle = plate.querySelector(".plate-resize");
-        if (!handle || !__snapName(handle).includes(plate.querySelector(".plate-name").textContent)) return log("snap:fail missing named width handle for " + plate.dataset.id);
+        if (!handle || __snapName(handle) !== "Resize " + plate.querySelector(".plate-name").textContent + " with the arrow keys; Enter restores its automatic size") return log("snap:fail " + plate.dataset.id + "'s resize control is named " + (handle && __snapName(handle)));
         const words = [".plate-name", ".plate-caption"].map((at) => plate.querySelector(at)?.textContent ?? "").filter(Boolean);
         if (!open) { log("snap:fail " + plate.dataset.id + " has no open button"); continue; }
         if (plate.hasAttribute("role") || plate.hasAttribute("tabindex")) log("snap:fail the plate " + plate.dataset.id + " takes a role or a tabindex");
@@ -1010,7 +1046,7 @@ export const mapPartKeys = (): Fixture => {
       const core = document.querySelector("#map .plate[data-id=core] .plate-open");
       const at = walked.indexOf(core);
       if (at < 0 || !walked[at + 1]?.matches("#map .plate[data-id=core] .session-badge")) log("snap:fail Tab did not reach core's button and then its badge");
-      if (!walked[at + 2]?.matches("#map .plate[data-id=core] .plate-resize")) log("snap:fail Core's badge is not followed by its width handle");
+      if (!walked[at + 2]?.matches("#map .plate[data-id=core] .plate-resize")) log("snap:fail Core's badge is not followed by its resize control");
       // Real Enter, then real Space, on the focused button open the part's sheet, and the focus ring shows.
       core.focus();
       await press("Tab");
@@ -3480,6 +3516,7 @@ const nameChecks = (oneLineBelow: number) => `
       const meets = (x, y) => Math.min(x.right, y.right) - Math.max(x.left, y.left) > 0.1 && Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top) > 0.1;
       const within = (x, y) => x.left >= y.left - 0.1 && x.right <= y.right + 0.1 && x.top >= y.top - 0.1 && x.bottom <= y.bottom + 0.1;
       const plates = all(".plate"), names = plates.map((plate) => plate.querySelector(".plate-name"));
+      const corner = (node) => node.querySelector(".plate-edge.north.west"), ink = (node) => getComputedStyle(corner(node), "::after").backgroundColor;
       const centres = {}, whole = new Set();
       let grown = 0;
       for (const scale of [0.24, ${oneLineBelow} - 0.001, ${oneLineBelow}, 0.34, 0.399, 0.4, 0.45, 0.499, 0.5, 0.649, 0.65, 0.85, 12 / 14, 0.959, 0.96, 1, 1.25]) {
@@ -3520,8 +3557,7 @@ const nameChecks = (oneLineBelow: number) => `
           const dot = getComputedStyle(opener, "::after");
           const dotSize = parseFloat(dot.inlineSize) * (parseFloat(dot.scale) || 1);
           if (dot.content !== "none" && text.right > at.right - (parseFloat(dot.right) + dotSize) * scale + 0.1 && text.top < at.top + (parseFloat(dot.top) + dotSize) * scale - 0.1) say(id + "'s dot covers its name");
-          const grip = plate.querySelector(".plate-resize");
-          if (grip && (getComputedStyle(grip, "::after").opacity === "0") !== overview) say(id + "'s grip");
+          if (corner(plate) && ink(plate) !== "rgba(0, 0, 0, 0)") say(id + " has a resize mark at rest");
         });
         const matrix = world.querySelector(".map-links").getScreenCTM();
         const landings = [...boxes, ...frames.map((frame) => frame.box)];
@@ -3531,12 +3567,12 @@ const nameChecks = (oneLineBelow: number) => `
         }
       }
       if (!grown) log("snap:fail no plate grew for its name");
-      const grip = world.querySelector(".plate-resize");
-      if (grip) {
-        lendCamera({ x: 40, y: 40, scale: 0.5 });
-        grip.focus({ preventScroll: true });
-        if (getComputedStyle(grip, "::after").opacity !== "1") log("snap:fail a focused grip is not drawn");
-        grip.blur();
+      const control = world.querySelector(".plate-resize");
+      if (control) for (const scale of [0.24, 0.5, 1.25]) {
+        lendCamera({ x: 40, y: 40, scale });
+        control.focus({ preventScroll: true });
+        if (ink(control) === "rgba(0, 0, 0, 0)") log("snap:fail at " + scale + " a focused resize control shows no marks");
+        control.blur();
       }
       giveCameraBack();
       const camera = () => world.style.transform;
@@ -4073,6 +4109,9 @@ export const mapBriefSwitch = (): Fixture =>
       if (camera() === mine) log("snap:fail the brief did not borrow a camera");
       const core = document.querySelector('#map .plate[data-id="core"] .plate-open');
       await __snapDrag(core, 40, 30);
+      const pill = document.querySelector('#map .plate[data-id="core"] .session-badge');
+      if (!pill) return log("snap:fail the brief hid Core's badge");
+      await __snapDrag(pill, 40, 30);
       if (calls.some(([cmd]) => cmd === "map_save_positions" || cmd === "map_save_layout")) log("snap:fail dragging in a brief wrote a live position");
       document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true }));
       await wait(100);
@@ -4457,85 +4496,486 @@ export const mapSelection = (platform: "mac" | "linux"): Fixture => {
     log("selection ok");`, { map_state: state, platform, realPointer: true, realKeys: true, budget: 9000, snapDone: "selection ok", realTime: true });
 };
 
-/** Resizing an open zone's first child at 125%, reloading the same layout, then reading a brief over it. */
+// Keeps a saved `layout`'s places and sizes in the fixture's `state`, where a null clears one, as the server does.
+const keepLayout = `for (const key of ["positions", "widths", "heights"]) for (const [id, value] of Object.entries(layout[key] ?? {})) {
+          if (value === null) delete state.user[key]?.[id];
+          else (state.user[key] ??= {})[id] = value;
+        }
+        for (const [zone, spots] of Object.entries(layout.inside ?? {})) Object.assign((state.user.inside ??= {})[zone] ??= {}, spots);`;
+
+/**
+ * Resizing at 125% (spec #1498): the arrow keys, a drag of each edge and corner and the way back to the automatic size, on a top-level part,
+ * a part in an open zone and a closed zone, then a reload of the same layout and a brief over it.
+ */
 export const mapResize = (): Fixture => {
   const file = JSON.parse(zonesFile());
-  for (const part of file.parts) if (["core", "understanding"].includes(part.id)) part.caption = "A long caption with enough words to fill the narrowest plate. ".repeat(12);
+  const long = "A long caption with enough words to fill the narrowest plate. ".repeat(12);
+  const names: Record<string, string> = { hook: "Hook that carries each event to the server", plugins: "Plugins that wire each agent to the hook", window: "Window, panels and sheets" };
+  for (const part of file.parts) {
+    if (part.id !== "daemon") part.caption = long;
+    part.name = names[part.id] ?? part.name;
+  }
+  file.parts.find((part: { id: string }) => part.id === "daemon").caption = "Short.";
+  file.zones.find((zone: { id: string }) => zone.id === "engine").caption = long;
   const base = mapState();
   const state = mapState({
-    source: JSON.stringify(file), ready: [{ number: 334, title: "Core", head: "b".repeat(40), brief: { stale: false, writing: false, chapters: ["Core"], quiet: false } }],
-    user: { ...base.user, positions: { ...base.user.positions, engine: at(600, 300) }, open: ["engine"], view: { scale: 1.25, x: -140, y: -80 } },
+    source: JSON.stringify(file), not_verified: { understanding: "Needs another look" },
+    ready: [{ number: 334, title: "Core", head: "b".repeat(40), brief: { stale: false, writing: false, chapters: ["Core"], quiet: false } }],
+    // Shell was widened by an earlier build; a height with no width is not a size.
+    user: { ...base.user, positions: { ...base.user.positions, engine: at(600, 300) }, open: ["engine"], widths: { shell: 200 }, heights: { plugins: 200 },
+      view: { scale: 1.25, x: -140, y: -80 } },
   });
   return mapOpened(`
     const media = window.matchMedia.bind(window);
     window.matchMedia = (q) => q.includes("prefers-reduced-motion") ? { ...media(q), matches: true } : media(q);
     const state = ${JSON.stringify(state)}, batches = [];
+    let refuse = false, held = null;
     const sent = window.fetch;
-    window.fetch = (url, init) => {
+    window.fetch = async (url, init) => {
       if (String(url).endsWith("/map_save_layout")) {
         const { layout } = JSON.parse(init.body);
         batches.push(layout);
-        for (const key of ["positions", "widths", "inside"]) Object.assign(state.user[key] ??= {}, layout[key]);
+        await held;
+        if (refuse) throw Error("fixture refused the layout");
+        ${keepLayout}
       }
-      if (String(url).endsWith("/map_state")) return Promise.resolve({ ok: true, json: async () => state });
+      if (String(url).endsWith("/map_state")) return { ok: true, json: async () => structuredClone(state) };
       return sent(url, init);
     };
     const plate = (id) => document.querySelector('#map .plate[data-id="' + id + '"]');
-    const core = () => plate("core"), handle = () => core().querySelector(".plate-resize");
+    const core = () => plate("core"), control = (id) => plate(id).querySelector(".plate-resize"), handle = () => control("core");
     const rect = (node) => node.getBoundingClientRect();
     const center = (node) => { const r = rect(node); return [r.left + r.width / 2, r.top + r.height / 2]; };
-    const centers = () => JSON.stringify([center(core()), center(plate("understanding"))]);
-    const before = centers();
+    const near = (a, b) => a.every((n, i) => Math.abs(n - b[i]) <= 1);
+    const scale = () => new DOMMatrixReadOnly(getComputedStyle(document.querySelector("#map .map-world")).transform).a;
+    // A plate's left, top, right and bottom on screen, and its size in world pixels.
+    const edges = (id) => { const r = rect(plate(id)); return [r.left, r.top, r.right, r.bottom]; };
+    const size = (id) => { const r = rect(plate(id)); return [r.width / scale(), r.height / scale()]; };
+    const caption = (id) => {
+      const node = plate(id).querySelector(".plate-caption"), line = parseFloat(getComputedStyle(node).lineHeight);
+      const lines = node.clientHeight / line, last = rect(node.parentElement.lastElementChild).bottom;
+      const spare = (rect(plate(id)).bottom - last) / scale() - parseFloat(getComputedStyle(plate(id)).paddingBottom);
+      if (Math.abs(lines - Math.round(lines)) > 0.05) log("snap:fail " + id + "'s caption is cut inside a line: " + lines);
+      if (spare < -1) log("snap:fail " + id + "'s words pass its padding by " + -spare);
+      if (spare > line && node.scrollHeight > node.clientHeight + 1) log("snap:fail " + id + " leaves room for a caption line: " + spare);
+      return Math.round(lines);
+    };
+    const holder = { core: "engine", understanding: "engine" };
+    // The corner of id that stays still while side is dragged.
+    const still = (id, side) => { const [left, top, right, bottom] = edges(id); return [side.includes("west") ? right : left, side.includes("north") ? bottom : top]; };
+    // One completed resize of id: its new size, the corner opposite side still, during a drag too (gesture gets the check to run midway), and
+    // one batch with its size (saved, the nulls of a reset), its or its zone's place and the offsets.
+    const resized = async (id, words, gesture, want, side = "south east", saved = want) => {
+      const corner = still(id, side), count = batches.length, zone = holder[id], sibling = id === "core" ? "understanding" : "core";
+      const beside = zone && center(plate(sibling));
+      const say = (what) => log("snap:fail " + id + ", " + words + ": " + what);
+      const holds = (when) => {
+        if (!near(still(id, side), corner)) say("the corner that stays moved from " + corner + " to " + still(id, side) + when);
+        if (beside && !near(center(plate(sibling)), beside)) say("moved " + sibling + when);
+      };
+      await gesture(async () => holds(" during the drag"));
+      if (!near(size(id), want)) say("is " + size(id) + ", not " + want);
+      holds("");
+      const batch = batches[count];
+      if (batches.length !== count + 1) return say("sent " + (batches.length - count) + " batches");
+      if (!near([batch.widths?.[id], batch.heights?.[id]], saved) || !batch.positions?.[zone ?? id]) say("saved " + JSON.stringify(batch));
+      if (zone && (!batch.inside?.[zone]?.[id] || !batch.inside[zone][sibling])) say("saved no offsets: " + JSON.stringify(batch));
+      if (zone) {
+        const frame = rect(document.querySelector('#map .zone-frame[data-id="' + zone + '"]')), r = rect(plate(id));
+        if (r.left < frame.left + 27 * scale() || r.top < frame.top + 47 * scale() || r.right > frame.right - 27 * scale() || r.bottom > frame.bottom - 27 * scale()) say("leaves its zone's frame");
+      }
+      if (plate(id).classList.contains("resized") === saved.includes(null)) say("draws as " + plate(id).className);
+      if (plate(id).classList.contains("resized")) caption(id);
+    };
+    const key = (id, name) => async () => { control(id).focus({ preventScroll: true }); await __snapKey(name); if (document.activeElement !== control(id)) log("snap:fail " + name + " lost the focus on " + id); };
+    const arrows = async (id, from) => {
+      if (!near(size(id), from)) log("snap:fail " + id + " starts at " + size(id) + ", not " + from);
+      const [w, h] = from;
+      await resized(id, "Right", key(id, "ArrowRight"), [w + 16, h]);
+      await resized(id, "Down", key(id, "ArrowDown"), [w + 16, h + 16]);
+      await resized(id, "Left", key(id, "ArrowLeft"), [w, h + 16]);
+      await resized(id, "Up", key(id, "ArrowUp"), [w, h]);
+    };
+    // A point on the band along side of id's border, 2 px outside it.
+    const grip = (id, side) => {
+      const [left, top, right, bottom] = edges(id);
+      const at = (low, high, from, to) => (side.includes(low) ? from - 2 : side.includes(high) ? to + 2 : (from + to) / 2);
+      return { getBoundingClientRect: () => ({ left: at("west", "east", left, right), top: at("north", "south", top, bottom), width: 0, height: 0 }) };
+    };
+    // With words, the limit the drag goes past: far enough that the check midway, where the still corner is read, is past it already.
+    const pull = (id, side, dx, dy, want, words = "") => resized(id, "a drag of the " + side + words, (midway) => __snapDrag(grip(id, side), dx, dy, async () => {
+      if (words && !near(size(id), want)) log("snap:fail halfway through a drag of the " + side + words + ", " + id + " is " + size(id) + ", not at its limit yet");
+      await midway();
+    }), want, side);
+    // Every edge and corner of id from the size w by h, 40 screen pixels each way it goes, back to that size at the end.
+    const everySide = async (id, [w, h]) => {
+      if (!near(size(id), [w, h])) log("snap:fail " + id + " starts at " + size(id) + ", not " + [w, h]);
+      await pull(id, "north", 0, -40, [w, h + 32]);
+      await pull(id, "south", 0, -40, [w, h]);
+      await pull(id, "west", -40, 0, [w + 32, h]);
+      await pull(id, "east", -40, 0, [w, h]);
+      await pull(id, "north west", -40, -40, [w + 32, h + 32]);
+      await pull(id, "north east", -40, 40, [w, h]);
+      await pull(id, "south west", 40, 40, [w - 32, h + 32]);
+      await pull(id, "south east", 40, -40, [w, h]);
+    };
+    // Back to the automatic size want by a double-click on side, or by Enter with none.
+    const reset = (id, want, side) => resized(id, side ? "a double-click on the " + side : "Enter", side ? async () => {
+      await __snapDoubleClick(grip(id, side));
+      if (document.activeElement !== control(id)) log("snap:fail a double-click on the " + side + " lost the focus on " + id);
+    } : key(id, "Enter"), want, "south east", [null, null]);
+    const nothing = async (id, words, gesture) => {
+      const before = edges(id), count = batches.length;
+      await gesture();
+      if (document.querySelector("#map-sheet .sheet")) log("snap:fail " + id + ", " + words + ": opened a sheet");
+      if (batches.length !== count || !near(edges(id), before)) log("snap:fail " + id + ", " + words + ": moved from " + before + " to " + edges(id) + " with " + (batches.length - count) + " batches");
+    };
+    // Sizes saved before heights were, as an earlier build drew them.
+    if (!near(size("shell"), [200, 117]) || caption("shell") !== 4) log("snap:fail a width with no height draws " + size("shell") + " with " + caption("shell") + " lines");
+    const automatic = size("plugins");
+    if (automatic[0] !== 264 || !near([automatic[1]], [85]) || plate("plugins").classList.contains("resized")) log("snap:fail a height with no width draws " + size("plugins"));
+    await nothing("plugins", "Enter on its automatic size", key("plugins", "Enter"));
+    await nothing("plugins", "a double-click on its automatic size", () => __snapDoubleClick(grip("plugins", "south east")));
+    const beside = () => center(plate("understanding"));
+    const before = beside();
     if (!handle()) return log("snap:fail no Core resize handle");
-    await __snapDrag(handle(), -80, 0, async () => {
-      handle().dispatchEvent(new PointerEvent("lostpointercapture", { pointerId: 99 }));
+    if (!/arrow keys.*Enter.*automatic size/.test(__snapName(handle()))) log("snap:fail the handle is named " + __snapName(handle()));
+    await everySide("core", [264, 76]);
+    // Core is set to the size it has on its own, so only the save changes.
+    await reset("core", [264, 76]);
+    for (const side of ["north", "south", "west", "east", "north west", "north east", "south west", "south east"]) {
+      await resized("core", "Down", key("core", "ArrowDown"), [264, 92]);
+      await reset("core", [264, 76], side);
+    }
+    const count = batches.length;
+    await resized("core", "a drag of the right edge", () => __snapDrag(grip("core", "east"), -80, 0, async () => {
+      const holding = [...document.querySelectorAll("#map .map-canvas *")].find((node) => node.hasPointerCapture(1));
+      if (!holding) return log("snap:fail nothing holds the pointer during a drag of Core's right edge");
+      holding.dispatchEvent(new PointerEvent("lostpointercapture", { pointerId: 99 }));
       if (!document.querySelector("#map .map-canvas.resizing")) return log("snap:fail a different pointer cancelled the resize");
-      plate("understanding").querySelector(".plate-resize").focus({ preventScroll: true });
+      control("understanding").focus({ preventScroll: true });
       await __snapKey("ArrowRight");
-      if (batches.length || plate("understanding").offsetWidth !== 264) log("snap:fail a second resize committed during Core's drag");
-    });
-    if (core().offsetWidth !== 200 || core().offsetHeight <= 76 || core().offsetHeight > 152) return log("snap:fail narrow Core is " + core().offsetWidth + " by " + core().offsetHeight);
-    const caption = core().querySelector(".plate-caption"), lines = caption.clientHeight / parseFloat(getComputedStyle(caption).lineHeight);
-    if (caption.scrollHeight <= caption.clientHeight || Math.abs(lines - Math.round(lines)) > 0.05 || rect(caption).bottom > rect(core()).bottom - 12 * 1.25 + 1) log("snap:fail the long caption was not cut on a whole line: " + lines + " lines");
-    if (batches.length !== 1 || !batches[0].positions?.engine || !batches[0].inside?.engine?.understanding || batches[0].widths?.core !== 200) log("snap:fail incomplete resize batch " + JSON.stringify(batches));
-    if (centers() !== before) log("snap:fail resize moved a child's world centre");
-    // #1452: zoomed out, a drag reserves what the saved width will: a plate never widened before has one height during it, after it, and at
-    // full size, and its name is in its middle.
-    const wheel = (scale) => { const canvas = document.querySelector("#map .map-canvas"), r = rect(canvas), a = new DOMMatrixReadOnly(getComputedStyle(canvas.firstElementChild).transform).a;
-      canvas.dispatchEvent(new WheelEvent("wheel", { ctrlKey: true, cancelable: true, deltaY: -Math.log(scale / a) / 0.012, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 })); };
-    const tall = () => plate("understanding").offsetHeight;
+      if (batches.length !== count || plate("understanding").offsetWidth !== 264) log("snap:fail a second resize committed during Core's drag");
+    }), [200, 76]);
+    await arrows("core", [200, 76]);
+    // Two name lines: the first resize starts from the box on screen.
+    const twoLines = size("hook")[1];
+    if (twoLines < 80) log("snap:fail Hook's name takes one line");
+    await everySide("hook", [264, twoLines]);
+    await arrows("hook", [264, twoLines]);
+    await resized("hook", "Up to the smallest height for two name lines", key("hook", "ArrowUp"), [264, 82]);
+    await nothing("hook", "Up at the smallest height for two name lines", key("hook", "ArrowUp"));
+    await resized("shell", "Right, its first height", key("shell", "ArrowRight"), [216, 118]);
+    if (caption("shell") !== 4) log("snap:fail Shell's first height took its caption from 4 lines to " + caption("shell"));
+    // More height, more caption lines.
+    const few = caption("hook");
+    for (let n = 1; n <= 4; n++) await resized("hook", "Down " + n, key("hook", "ArrowDown"), [264, 82 + 16 * n]);
+    const more = caption("hook");
+    if (few !== 1 || more !== 4) log("snap:fail 64 px more height took the caption from " + few + " to " + more + " lines");
+    // Both limits, from the left and from the top, with the right edge or the bottom still.
+    await pull("hook", "west", 400, 0, [200, 146], " past the smallest width");
+    await pull("hook", "west", -900, 0, [528, 146], " past the largest width");
+    await pull("hook", "north", 0, 300, [528, 76], " past the smallest height, its name on one line");
+    await pull("hook", "north", 0, -600, [528, 304], " past the largest height");
+    await nothing("hook", "a drag past both largest sizes", () => __snapDrag(grip("hook", "north west"), -60, -60));
+    await pull("hook", "north west", 900, 600, [200, 82], " past both smallest sizes");
+    // A press on the band that is not a drag, and one that moves less than 6 px.
+    await nothing("hook", "a press on its right edge", () => __snapClick(grip("hook", "east")));
+    await nothing("hook", "a drag of 5 px", () => __snapDrag(grip("hook", "south east"), 4, 3));
+    // Its own word takes its room first.
+    await resized("understanding", "Down", key("understanding", "ArrowDown"), [264, 92]);
+    if (caption("understanding") !== 2) log("snap:fail Not verified and " + caption("understanding") + " caption lines at 92 px");
+    // Narrowed until its name wraps, Window grows at the bottom, or at the top when its top is the one dragged.
+    await pull("window", "south east", -80, 0, [200, 82]);
+    await pull("window", "south east", 80, -20, [264, 76]);
+    await pull("window", "north east", -80, 0, [200, 82]);
+    await pull("window", "north east", 80, 20, [264, 76]);
+    // The limits, with the top left corner still.
+    await resized("window", "Left", key("window", "ArrowLeft"), [248, 76]);
+    const oneLine = plate("window").querySelector(".plate-name").offsetHeight;
+    let grew = 0;
+    for (let w = 232; w >= 200; w -= 16) {
+      const [, h] = size("window"), [left, top] = edges("window");
+      await key("window", "ArrowLeft")();
+      if (!near(edges("window").slice(0, 2), [left, top])) log("snap:fail narrowing Window to " + w + " moved its corner");
+      if (plate("window").querySelector(".plate-name").offsetHeight > oneLine && size("window")[1] > h) grew++;
+      caption("window");
+    }
+    if (grew !== 1 || plate("window").offsetWidth !== 200) log("snap:fail Window grew " + grew + " times for its second name line, at " + size("window"));
+    await nothing("window", "Left at the smallest width", key("window", "ArrowLeft"));
+    state.user.heights.window = 300;
+    window.dispatchEvent(new Event("focus")); await wait(220);
+    await resized("window", "Down to the largest height", key("window", "ArrowDown"), [200, 304]);
+    await nothing("window", "Down at the largest height", key("window", "ArrowDown"));
+    // #1452: zoomed out, a drag reserves what the saved width will, and a set plate keeps its height with its name in its middle.
+    const wheel = (to) => { const canvas = document.querySelector("#map .map-canvas"), r = rect(canvas);
+      canvas.dispatchEvent(new WheelEvent("wheel", { ctrlKey: true, cancelable: true, deltaY: -Math.log(to / scale()) / 0.012, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 })); };
     wheel(0.45);
     let during;
-    await __snapDrag(plate("understanding").querySelector(".plate-resize"), -10, 0, async () => { during = tall(); });
-    const after = tall(), name = rect(plate("understanding").querySelector(".plate-name")), whole = rect(plate("understanding"));
-    if (Math.abs(name.top + name.bottom - whole.top - whole.bottom) > 2) log("snap:fail a widened plate's name is not in its middle at 45%");
+    await __snapDrag(grip("understanding", "east"), -20, 0, async () => { during = size("understanding"); });
+    const after = size("understanding"), name = rect(plate("understanding").querySelector(".plate-name")), whole = rect(plate("understanding"));
+    if (Math.abs(name.top + name.bottom - whole.top - whole.bottom) > 2) log("snap:fail a set plate's name is not in its middle at 45%");
+    // The first resize of a plate drawn larger for its overview name starts from its own full size.
+    const saves = batches.length;
+    await __snapDrag(grip("plugins", "east"), 9, 0);
+    if (batches.length !== saves + 1 || !near([batches.at(-1).widths?.plugins, batches.at(-1).heights?.plugins], [284, automatic[1]])) log("snap:fail Plugins' first resize at 45% saved " + JSON.stringify(batches.at(-1)));
     wheel(1.25);
-    if (during <= 76 || during !== after || after !== tall()) log("snap:fail a plate resized at 45% is " + during + " high in the drag, " + after + " after it and " + tall() + " at 125%");
-    handle().focus();
-    await __snapKey("ArrowRight");
-    if (core().offsetWidth !== 216 || document.activeElement !== handle()) log("snap:fail right arrow did not widen the focused plate by 16");
-    await __snapKey("ArrowLeft");
-    await __snapDrag(handle(), 75, 0);
-    if (core().offsetWidth !== 320) log("snap:fail moving the edge 75 screen pixels at 125% gave width " + core().offsetWidth);
-    await __snapDrag(handle(), 260, 0);
-    if (core().offsetWidth !== 528) log("snap:fail maximum width was " + core().offsetWidth);
+    // 20 px on screen are 44 in the world, and half of them midway.
+    const [halfway, kept, close] = [during, after, size("understanding")].map((each) => each.map(Math.round));
+    if (String([halfway, kept, close]) !== "242,92,220,92,220,92") log("snap:fail a plate resized at 45% is " + halfway + " in the drag, " + kept + " after it and " + close + " at 125%");
+    const [w] = size("core");
+    await pull("core", "east", 75, 0, [w + 60, 76]);
+    await pull("core", "east", 700, 0, [528, 76], " past the largest width");
+    // A drag of a selected plate's edge resizes that plate alone, and the selection stays.
+    const selected = () => [...document.querySelectorAll("#map .layout-selected")].map((node) => node.dataset.id).sort().join();
+    for (const id of ["shell", "hook"]) await __snapClick(plate(id).querySelector(".plate-open"), { metaKey: true });
+    const unmoved = edges("shell");
+    await pull("hook", "south east", 40, 40, [232, 114]);
+    if (selected() !== "hook,shell" || !near(edges("shell"), unmoved)) log("snap:fail a drag of a selected plate's corner left " + selected() + " selected and Shell at " + edges("shell") + ", not " + unmoved);
+    await reset("hook", [264, twoLines]);
+    // A width from an earlier build, with no height, is cleared too.
+    state.user.widths.shell = 200; delete state.user.heights.shell;
+    window.dispatchEvent(new Event("focus")); await wait(220);
+    if (!near(size("shell"), [200, 117])) log("snap:fail Shell's width alone draws " + size("shell"));
+    await reset("shell", [264, 76]);
+    // Beside its words, such a plate keeps the room it was saved with, so these captions, which would fit one line without it, still take
+    // two: the sizes are what the build before heights drew. The first resize starts from them.
+    const file = JSON.parse(state.source);
+    file.parts.find((part) => part.id === "shell").caption = "Runs the agents' terminals";
+    file.zones.find((zone) => zone.id === "terminals").caption = "Runs each open terminal";
+    state.source = JSON.stringify(file);
+    Object.assign(state.user.widths, { shell: 200, terminals: 200 }); delete state.user.heights.shell;
+    window.dispatchEvent(new Event("focus")); await wait(220);
+    for (const [id, h] of [["shell", 81], ["terminals", 89]]) {
+      if (!near(size(id), [200, h]) || caption(id) !== 2) log("snap:fail " + id + "'s width alone draws " + size(id) + " with " + caption(id) + " caption lines, not 200," + h + " with 2");
+      await resized(id, "Right, its first height", key(id, "ArrowRight"), [216, h]);
+    }
+    // A refused save puts the size and the place back.
+    const settled = edges("core"), other = beside();
+    refuse = true;
+    await key("core", "ArrowDown")(); await wait(200);
+    if (!near(edges("core"), settled) || !near(beside(), other)) log("snap:fail a refused resize left Core at " + edges("core") + ", not " + settled);
+    if (document.getElementById("error-toast").hidden) log("snap:fail a refused resize says nothing");
+    await __snapClick(document.querySelector("#error-toast button"));
+    if (!document.getElementById("error-toast").hidden) log("snap:fail the refused resize's message was not hidden");
+    await key("core", "Enter")(); await wait(200);
+    if (!near(edges("core"), settled) || !near(beside(), other)) log("snap:fail a refused reset left Core at " + edges("core") + ", not " + settled);
+    if (document.getElementById("error-toast").hidden) log("snap:fail a refused reset says nothing");
+    refuse = false;
     window.dispatchEvent(new Event("focus"));
     await wait(220);
-    if (core().offsetWidth !== 528 || centers() !== before) log("snap:fail reloading lost the batch");
+    if (!near(edges("core"), settled) || !near(beside(), other)) log("snap:fail reloading lost the batch");
     const toggle = () => document.querySelector('#map [data-id="engine"] .zone-toggle');
     await __snapClick(toggle()); await wait(250);
-    const closed = plate("engine");
-    if (closed.offsetWidth !== 264) log("snap:fail the closed zone inherited its child's width");
-    closed.querySelector(".plate-resize").focus(); await __snapKey("ArrowRight");
-    if (plate("engine").offsetWidth !== 280) log("snap:fail the closed zone did not resize");
+    await everySide("engine", [264, 76]);
+    await arrows("engine", [264, 76]);
+    await resized("engine", "Down again", key("engine", "ArrowDown"), [264, 92]);
+    // An arrow key pressed before the reset is saved starts from the automatic size.
+    let release;
+    held = new Promise((done) => release = done);
+    await key("engine", "Enter")();
+    await key("engine", "ArrowRight")();
+    if (!near(size("engine"), [280, 76])) log("snap:fail Right on Engine's unsaved reset shows " + size("engine"));
+    release(); held = null; await wait(60);
+    if (!near(size("engine"), [280, 76]) || batches.at(-2).widths?.engine !== null || batches.at(-1).widths?.engine !== 280 || batches.at(-1).heights?.engine !== 76) log("snap:fail Right after Engine's reset saved " + JSON.stringify(batches.slice(-2)));
+    await reset("engine", [264, 76]);
     await __snapClick(toggle()); await wait(250);
-    if (centers() !== before) log("snap:fail reopening changed the children's centres from " + before + " to " + centers());
+    // The zone has one spot, which its closed plate moved by half of each change: 32 px left and 32 up by the drags, 8 down
+    // by the key and 8 up by the reset.
+    if (!near(beside(), [other[0] - 32 * scale(), other[1] - 32 * scale()])) log("snap:fail reopening put Understanding at " + beside() + ", not 32 px left and 32 above " + other);
     ${openBrief()}
     await wait(750);
     const r = rect(core()), canvas = rect(document.querySelector("#map .map-canvas")), brief = rect(document.querySelector("#map-brief"));
     if (core().offsetWidth !== 528 || r.left < canvas.left || r.right > canvas.right || r.top < canvas.top || r.bottom > brief.top + 1) log("snap:fail brief did not frame the resized Core");
-    log("resize ok");`, { map_state: state, realPointer: true, realKeys: true, budget: 9000, snapDone: "resize ok", realTime: true,
+    if (document.querySelector("#map .plate-resize, #map .plate-edge")) log("snap:fail a playing brief can resize a plate");
+    log("resize ok");`, { map_state: state, realPointer: true, realKeys: true, platform: "mac", budget: 15000, snapDone: "resize ok", realTime: true,
     pr_brief: briefOf([step("one", "Core", "Read Core.", ["core"])]) });
+};
+
+/**
+ * The band and the marks of a resize (spec #1498) at 100% and at a Fit far out: what each side's band covers, what wins over it, when the marks
+ * show, and what ends a drag without saving. `touch` is a device with no hover and a coarse pointer. Core and Understanding sit 32 px apart in
+ * the open Engine, Shell lies over Hook, and Window is far away, so that Fit is small.
+ */
+export const mapResizeBand = (touch = false): Fixture => {
+  const state = mapState({
+    source: zonesFile(),
+    user: { tiers: {}, open: ["engine"], view: { scale: 1, x: 0, y: 0 }, inside: { engine: { core: at(160, 86), understanding: at(456, 86) } },
+      positions: { engine: at(900, 300), hook: at(620, 560), shell: at(840, 590), plugins: at(300, 760), window: at(5000, 900), terminals: at(1300, 800), agents: at(200, 560), writer: at(1700, 300), github: at(1700, 800) } },
+  });
+  const f = badgeFixture(`
+      const touch = ${touch}, reach = touch ? 20 : 6, state = ${JSON.stringify(state)}, batches = [];
+      const sent = window.fetch;
+      window.fetch = async (url, init) => {
+        if (String(url).endsWith("/map_save_layout")) {
+          const { layout } = JSON.parse(init.body);
+          batches.push(layout);
+          ${keepLayout}
+        }
+        if (String(url).endsWith("/map_state")) return { ok: true, json: async () => ({ ...structuredClone(state), project: JSON.parse(init.body).project }) };
+        return sent(url, init);
+      };
+      const node = (id) => document.querySelector('#map .map-world > [data-id="' + id + '"]');
+      const canvas = () => document.querySelector("#map .map-canvas");
+      const scale = () => new DOMMatrixReadOnly(getComputedStyle(canvas().firstElementChild).transform).a;
+      const edges = (id) => { const r = node(id).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
+      const near = (a, b) => a.every((n, i) => Math.abs(n - b[i]) <= 1);
+      const spot = (x, y) => ({ getBoundingClientRect: () => ({ left: x, top: y, width: 0, height: 0 }) });
+      // The point off px outside (or, below 0, inside) the middle of one side of id, or its corner.
+      const by = (id, side, off) => {
+        const [left, top, right, bottom] = edges(id);
+        const one = (low, high, from, to) => (side.includes(low) ? from - off : side.includes(high) ? to + off : (from + to) / 2);
+        return [one("west", "east", left, right), one("north", "south", top, bottom)];
+      };
+      const cursors = { north: "ns", south: "ns", west: "ew", east: "ew", "north west": "nwse", "south east": "nwse", "north east": "nesw", "south west": "nesw" };
+      const marks = (id) => [...node(id).querySelectorAll(".plate-resize > *")].map((edge) => getComputedStyle(edge, "::after")).filter((mark) => mark.content !== "none");
+      const inks = (id) => [...new Set(marks(id).map((mark) => mark.backgroundColor))].join(" ");
+      const probe = document.createElement("i");
+      probe.style.color = "var(--muted)";
+      document.body.append(probe);
+      const strong = getComputedStyle(probe).color, clear = "rgba(0, 0, 0, 0)";
+      const sheet = () => document.querySelector("#map-sheet .sheet")?.dataset;
+      // On a slow run the band's hint has opened by now, and Esc closes an open hint first, alone.
+      const closeSheet = async () => { if (document.querySelector(".hint:popover-open")) await __snapKey("Escape"); await __snapKey("Escape"); await wait(80); if (sheet()) log("snap:fail Esc left the sheet open"); };
+      const look = async () => {
+        const say = (words) => log("snap:fail at " + scale() + ": " + words);
+        await __snapMove(spot(...by("plugins", "south", 120)));
+        const rest = inks("plugins");
+        if (touch ? rest === clear || rest === strong : rest !== clear) say("the marks at rest are " + rest);
+        if (marks("plugins").length !== 4 || marks("plugins").some((mark) => Math.abs(parseFloat(mark.width) * scale() - 6) > 0.1)) say("the marks are " + marks("plugins").map((mark) => mark.width));
+        for (const [side, cursor] of Object.entries(cursors)) {
+          for (const off of [reach - 1, -2]) {
+            const hit = document.elementFromPoint(...by("plugins", side, off));
+            if (hit?.closest(".plate") !== node("plugins") || getComputedStyle(hit).cursor !== cursor + "-resize") say(off + " px outside the " + side + " is " + hit?.className);
+          }
+          if (document.elementFromPoint(...by("plugins", side, reach + 2))?.closest(".plate") === node("plugins")) say("the band of the " + side + " reaches past " + reach + " px");
+          if (document.elementFromPoint(...by("plugins", side, -6))?.closest(".plate-resize")) say("the band of the " + side + " reaches 6 px inside");
+        }
+        // The band's own hint, over the plate, leaves all of it in reach.
+        const high = by("plugins", "north", 5.5);
+        await __snapMove(spot(...high));
+        await wait(800);
+        if (!document.querySelector(".hint:popover-open")?.textContent.includes("resize Agent plugins") || !document.elementFromPoint(...high)?.matches(".plate-edge")) say("the band's hint is not open, or covers it");
+        await __snapMove(node("plugins").querySelector(".plate-open"));
+        if (inks("plugins") !== strong || inks("window") !== rest) say("pointed at, the marks are " + inks("plugins") + ", and Window's " + inks("window"));
+        await __snapMove(spot(...by("plugins", "south", 120)));
+        await __snapKey("Tab");
+        node("plugins").querySelector(".plate-resize").focus({ preventScroll: true });
+        if (inks("plugins") !== strong) say("with the keyboard on the control, the marks are " + inks("plugins"));
+        document.activeElement.blur();
+      };
+      await look();
+      document.getElementById("fit-map-button").click();
+      await wait(500);
+      if (scale() > 0.4) return log("snap:fail Fit is at " + scale());
+      await look();
+      // Inside the plate a press opens the sheet and a drag moves, 5 px from the edge.
+      await __snapClick(spot(...by("plugins", "west", -5)));
+      await wait(80);
+      if (sheet()?.part !== "plugins") log("snap:fail a press inside Plugins opened " + JSON.stringify(sheet()));
+      await closeSheet();
+      const moved = async (id, from) => {
+        const before = edges(id), count = batches.length;
+        await __snapDrag(from, 12, 12);
+        await wait(60);
+        if (!near(edges(id), before.map((n) => n + 12)) || batches.length !== count + 1 || batches.at(-1).widths) log("snap:fail a drag inside " + id + " took it from " + before + " to " + edges(id) + " and saved " + JSON.stringify(batches.slice(count)));
+        await __snapDrag(spot(...by(id, "west", -5)), -12, -12);
+      };
+      await moved("plugins", spot(...by("plugins", "north", -5)));
+      // The band of Understanding reaches over Core's badge, and by touch over Core: a press there is Core's.
+      const pill = badge("core").getBoundingClientRect();
+      await __snapClick(spot(pill.right - 2, pill.top + 4));
+      await wait(80);
+      if (!listOpen() || names().length !== 3) log("snap:fail a press on Core's badge under Understanding's band opened no list");
+      await __snapClick(spot(pill.right - 2, pill.top + 4));
+      await wait(80);
+      if (listOpen()) log("snap:fail a second press on Core's badge there left its list open");
+      // A drag from there resizes Core and leaves Understanding where it is.
+      const [coreBox, other, count] = [edges("core"), edges("understanding"), batches.length];
+      await __snapDrag(spot(pill.right - 2, pill.top + 4), 12, 12);
+      await wait(80);
+      if (!near(edges("core"), [coreBox[0], coreBox[1], coreBox[2] + 12, coreBox[3] + 12]) || !near(edges("understanding"), other) || batches.length !== count + 1 || listOpen()) log("snap:fail a drag from Core's badge there took it from " + coreBox + " to " + edges("core"));
+      node("core").querySelector(".plate-resize").focus({ preventScroll: true });
+      await __snapKey("Enter"); await wait(80);
+      document.activeElement.blur();
+      if (touch) {
+        const beside = () => spot(edges("core")[2] - 5, edges("core")[1] + 5);
+        if (document.elementFromPoint(...Object.values(beside().getBoundingClientRect()).slice(0, 2))?.closest(".plate") !== node("understanding")) log("snap:fail Understanding's band does not reach Core");
+        await __snapClick(beside());
+        await wait(80);
+        if (sheet()?.part !== "core") log("snap:fail a press on Core under Understanding's band opened " + JSON.stringify(sheet()));
+        await closeSheet();
+        await moved("core", beside());
+        // The zone's header is the band's neighbour too.
+        await __snapClick(spot((edges("core")[0] + edges("core")[2]) / 2, edges("core")[1] - 8));
+        await wait(80);
+        if (sheet()?.zone !== "engine") log("snap:fail a press on Engine's header under Core's band opened " + JSON.stringify(sheet()));
+        await closeSheet();
+      }
+      // The focus after such a press is where the same press puts it with no band in the way.
+      const bare = document.createElement("style");
+      bare.textContent = "#map .plate-edge { pointer-events: none !important }";
+      const focusAfter = async (at, presses) => {
+        node("plugins").querySelector(".plate-resize").focus({ preventScroll: true });
+        for (let n = 0; n < presses; n++) { await __snapClick(spot(...at)); await wait(80); }
+        const on = document.activeElement, ring = on.matches(":focus-visible");
+        if (sheet()) await closeSheet();
+        return { on, ring };
+      };
+      const sameFocus = async (words, at, want, presses = 1) => {
+        document.head.append(bare);
+        const direct = await focusAfter(at, presses);
+        bare.remove();
+        const through = await focusAfter(at, presses);
+        if (direct.on !== want || through.on !== want || through.ring !== direct.ring) log("snap:fail a press on " + words + " through a band focused " + through.on.className + " (ring " + through.ring + "), not " + direct.on.className + " (ring " + direct.ring + ")");
+      };
+      await sameFocus("Core's badge", [pill.right - 2, pill.top + 4], badge("core"), 2);
+      if (touch) {
+        const [left, top, right] = edges("core");
+        await sameFocus("Core", [right - 5, top + 5], node("core").querySelector(".plate-open"));
+        await sameFocus("Engine's name", [left + 10, top - 8], node("engine").querySelector(".plate-open"));
+        await sameFocus("Engine's header beside its name", [(left + right) / 2, top - 8], canvas());
+      }
+      // A release that never reached the page: the next move, with no button down, ends the press and saves nothing.
+      for (const [words, id, from, dx] of [
+        ["Core's badge", "core", () => badge("core"), 0],
+        ["Plugins' corner", "plugins", () => spot(...by("plugins", "south east", 2)), 60],
+        ["Plugins", "plugins", () => spot(...by("plugins", "west", -5)), 60],
+      ]) {
+        const was = edges(id), count = batches.length, { left, top } = from().getBoundingClientRect();
+        await __snapDrag(from(), dx, dx, async () => {
+          for (const off of [70, 90]) await __snapMove(spot(left + off, top + off));
+          if (canvas().matches(".resizing, .moving") || !near(edges(id), was)) log("snap:fail a move with no button after a press on " + words + " left it at " + edges(id) + ", from " + was + ", on " + canvas().className);
+        });
+        await wait(80);
+        if (batches.length !== count || !near(edges(id), was)) log("snap:fail a lost release on " + words + " saved " + JSON.stringify(batches.slice(count)));
+        if (listOpen()) await __snapKey("Escape");
+      }
+      // Shell lies over Hook, so its band wins there: it can be made smaller again.
+      const [left, , right] = edges("shell"), before = batches.length;
+      if (left > edges("hook")[2]) log("snap:fail Shell is not over Hook");
+      await __snapDrag(spot(...by("shell", "west", 3)), 10, 0);
+      if (batches.length !== before + 1 || !near([edges("shell")[0], edges("shell")[2]], [left + 10, right])) log("snap:fail a drag of Shell's left edge over Hook left it at " + edges("shell") + ", from " + [left, right]);
+      // What ends a drag without saving, and puts the plate back.
+      const held = () => [...document.querySelectorAll("#map .map-canvas *")].find((each) => each.hasPointerCapture(1));
+      const ends = async (words, midway, after = async () => {}) => {
+        // Putting the plate back draws a new canvas, so the one the drag began on tells whether the drag let go of it.
+        const was = edges("plugins"), count = batches.length, began = canvas();
+        await __snapDrag(spot(...by("plugins", "south east", 2)), 60, 40, async () => {
+          if (near(edges("plugins"), was)) log("snap:fail " + words + ": the drag had not begun");
+          await midway();
+        });
+        await after();
+        if (batches.length !== count || !near(edges("plugins"), was)) log("snap:fail " + words + " left Plugins at " + edges("plugins") + ", not " + was + ", with " + (batches.length - count) + " saves");
+        return began.matches(".resizing");
+      };
+      const { lendCamera, giveCameraBack } = await import("./map.js");
+      if (await ends("a lost pointer", async () => held().releasePointerCapture(1))) log("snap:fail a lost pointer left the canvas resizing");
+      await ends("a redraw", async () => { const old = node("plugins"); state.commit = "e".repeat(40); window.dispatchEvent(new Event("focus")); await wait(200); if (node("plugins") === old) log("snap:fail the map was not drawn again"); });
+      if (await ends("a lent camera", async () => lendCamera({ x: 40, y: 40, scale: 0.5 }), async () => giveCameraBack())) log("snap:fail a lent camera left the canvas resizing");
+      const open = async (project) => { document.querySelector('#groups .project-head[data-project="' + project + '"] .project-toggle').click(); await wait(300); };
+      await ends("a project switch", () => open("/w/falinks"), async () => { await open("/w/plotkeeper"); document.getElementById("fit-map-button").click(); await wait(500); });`, touch ? "band touch ok" : "band ok");
+  return { ...f, map_state: state, projects: switchProjects, touch, realTime: true };
 };
 
 /** The Map view with fog (#310): thin and thick fog on Core and interface parts, and the part sheet of a thick one open. */
@@ -4676,11 +5116,11 @@ export const mapQuiet = (): Fixture => mapOpened(`
       return value;
     };
     const fitRest = paint(fit), linkRest = stroke(), lawRest = looks(law).backgroundColor;
-    const handleRest = looks(resize, "::after").color;
+    const corners = () => new Set([...resize.querySelectorAll(".plate-edge:is(.north, .south):is(.west, .east)")].map((edge) => looks(edge, "::after").backgroundColor));
+    if ([...corners()].join() !== clear) log("snap:fail the corners' resize marks are drawn at rest: " + [...corners()]);
     if (fitRest.join() !== [ink("color", "faint"), clear].join()) log("snap:fail the toolbar button is not plain faint text at rest");
     if (linkRest !== ink("color", "link") || linkRest === ink("color", "link-focus")) log("snap:fail the resting link is not its quiet, readable stroke");
     if (lawRest === ink("color", "law-check")) log("snap:fail the resting law is still at full strength");
-    if (handleRest === ink("color", "muted")) log("snap:fail the resting handle is still at full strength");
     const linkLaw = document.querySelector('.map-links [data-mark="law:understanding-answers"]');
     if (looks(linkLaw).opacity === "1") log("snap:fail the resting link law is at full strength");
     const broken = document.querySelector('#map .plate[data-id="shell"] .law-broken');
@@ -4694,6 +5134,7 @@ export const mapQuiet = (): Fixture => mapOpened(`
     const focusedLink = () => document.querySelector('.map-links .link.focus[data-link="shell-core"]');
     if (!focusedLink() || looks(focusedLink()).stroke !== ink("color", "link-focus")) log("snap:fail the hovered part's link is not at full strength");
     if (looks(law).backgroundColor !== ink("color", "law-check")) log("snap:fail the hovered part's law is not at full strength");
+    if ([...corners()].join() !== ink("color", "muted")) log("snap:fail the hovered part's resize marks are " + [...corners()]);
     await __snapMove(document.getElementById("map-ref"));
     await __snapKey("Tab");
     fit.focus();
@@ -4702,7 +5143,7 @@ export const mapQuiet = (): Fixture => mapOpened(`
     resize.focus();
     await wait(250);
     if (!focusedLink() || looks(focusedLink()).stroke !== ink("color", "link-focus")) log("snap:fail the focused part's link is not at full strength");
-    if (looks(law).backgroundColor !== ink("color", "law-check") || looks(resize, "::after").color !== ink("color", "muted")) log("snap:fail keyboard focus did not restore the law and handle");
+    if (looks(law).backgroundColor !== ink("color", "law-check") || [...corners()].join() !== ink("color", "muted")) log("snap:fail keyboard focus did not restore the law and the resize marks");
     resize.blur();
     document.querySelector('#map .plate[data-id="understanding"] .plate-open').focus();
     await wait(250);
@@ -5406,9 +5847,7 @@ export const mapArrange = (): Fixture => {
           await new Promise((_, reject) => rejectResize = () => reject(Error("fixture refused resize")));
         }
         if (refuse) throw Error("fixture refused the layout");
-        Object.assign(state.user.positions,layout.positions);
-        Object.assign(state.user.widths,layout.widths);
-        for (const [zone, spots] of Object.entries(layout.inside ?? {})) Object.assign(state.user.inside[zone] ??= {}, spots);
+        ${keepLayout}
         if (layout.view) state.user.view = layout.view;
         written.push("layout");
       }
@@ -5470,11 +5909,31 @@ export const mapArrange = (): Fixture => {
     if (!rejectResize) return log("snap:fail resize never reached persistence");
     rejectResize(); await wait(120);
     const lastResize = batches.at(-2), lastMove = batches.at(-1);
-    if (nodes("core").offsetWidth !== 326 || lastResize.widths?.core !== 326 || lastMove.inside?.engine?.understanding?.[0] !== 533)
+    if (nodes("core").offsetWidth !== 326 || lastResize.widths?.core !== 326 || lastResize.heights?.core !== 76 || lastMove.inside?.engine?.understanding?.[0] !== 525)
       return log("snap:fail later edits retained rejected width or offsets: " + JSON.stringify([lastResize, lastMove]));
-    if (children[0].join() !== xy("core").join() || Math.abs(children[1][0] - xy("understanding")[0]) > 0.01)
+    // Core's left edge stays still, so its centre moves by half of the one saved step.
+    if (Math.abs(children[0][0] + 8 - xy("core")[0]) > 0.01 || children[0][1] !== xy("core")[1] || Math.abs(children[1][0] - xy("understanding")[0]) > 0.01)
       return log("snap:fail queued edits shifted children after refusal");
-    await __snapClick(arrange);
+    nodes("core").querySelector(".plate-resize").focus();
+    await __snapKey("ArrowDown"); await wait(60);
+    await __snapClick(arrange); await wait(60);
+    const tall = rect("core"), next = rect("understanding");
+    if (nodes("core").offsetWidth !== 326 || nodes("core").offsetHeight !== 92 || tall.right > next.left && tall.bottom > next.top) return log("snap:fail Arrange lost Core's set size or its room: " + nodes("core").offsetWidth + " by " + nodes("core").offsetHeight);
+    refuse = true;
+    nodes("core").querySelector(".plate-resize").focus();
+    await __snapKey("Enter"); await wait(60);
+    if (nodes("core").offsetWidth !== 326 || nodes("core").offsetHeight !== 92 || !undo.checkVisibility()) return log("snap:fail a refused reset lost Core's size or Undo");
+    refuse = false;
+    await __snapKey("Enter"); await wait(60);
+    if (nodes("core").offsetWidth !== 264 || undo.checkVisibility()) return log("snap:fail a reset kept Core's size or Undo");
+    await __snapClick(arrange); await wait(60);
+    // A reset pressed while Core's first resize is still being saved: once that is refused Core is automatic, so the reset sends nothing.
+    holdResize = true;
+    const saves = batches.length;
+    nodes("core").querySelector(".plate-resize").focus();
+    await __snapKey("ArrowRight"); await __snapKey("Enter");
+    rejectResize(); await wait(120);
+    if (batches.length !== saves + 1 || nodes("core").offsetWidth !== 264 || !undo.checkVisibility()) return log("snap:fail a reset behind a refused first resize sent " + JSON.stringify(batches.slice(saves + 1)) + " and left Undo " + undo.checkVisibility());
     canvas().focus(); await __snapKey("Cmd+A"); await __snapDrag(nodes("hook").querySelector(".plate-open"),15,12);
     if (undo.checkVisibility() || Object.keys(batches.at(-1).positions).length !== top.length) return log("snap:fail a group move retained stale Undo");
     const kept = JSON.stringify(state.user);

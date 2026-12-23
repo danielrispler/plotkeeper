@@ -33,7 +33,7 @@ import { hasWords } from "./map-progress.js";
 import { logStop, markMap } from "./stop-rules.js";
 import { availability, confirmed, element, failure, held, hint, invoke, isUnavailable, keyed, listen, mark, messageOf, newest, pageStore, patch, pressable, statusLine, svg, text } from "./dom.js";
 import { cameraRig, type CameraRig, type CanvasArea, firstCamera, fitCamera, offsetManualView, panTo, revealPan, zoomAt, zoomBand } from "./map-camera.js";
-import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, arrangeInside, resizeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openSpots, openAt, own, points, put, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, organicLayout, placement, plateTitle, type Size, type Sizes, actorSize, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
+import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, arrangeInside, resizeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openSpots, openAt, own, points, plateSize, put, putAll, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, organicLayout, placement, plateTitle, type Size, type Sizes, actorSize, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import { askKeep, drawKeep, startKeep } from "./map-keep.js";
 import { type DraftField, drawDraft, finishBuild, keepDraftEditor, startBuildStrip, forgetBar, startBuildBar, openingWords, replaceAsked } from "./map-draft.js";
@@ -51,6 +51,9 @@ import { showErrorToast, unsaved } from "./toast.js";
 import type { Camera, MapDiff, MapDraft, MapScan, MapLayout, MapState, MapWeek, MapTag, ScanEdit, UserMap } from "./types.js";
 
 export type LoadedMap = Extract<MapDoc, { ok: true }>;
+// A plate with a height Daniel set (spec #1498) also has how many caption lines that height holds.
+type PlateSize = Size & { lines?: number };
+type PlateSizes = Readonly<Record<string, PlateSize>>;
 /** What the view holds once a map loaded: its payload, the map as parsed, and every id's centre in the world. */
 export type MapView = {
   project: string;
@@ -58,7 +61,7 @@ export type MapView = {
   week: MapWeek | null;
   doc: LoadedMap;
   positions: Record<string, Point>;
-  sizes: Sizes;
+  sizes: PlateSizes;
   // The past commit this view shows read-only (no fog, no live agents, no CI), null when it shows now (ticket #313).
   scrub: Scrub | null;
   // Timeline mode is on (spec #1085): the view shows one session's moment, with no fog, laws, tray, runs or other sessions.
@@ -1304,33 +1307,66 @@ const place = (node: HTMLElement, at: Point) => {
 
 const pairs = (spots: Record<string, Point>) => Object.fromEntries(Object.entries(spots).map(([id, spot]) => [id, [spot.x, spot.y] as [number, number]]));
 
-function measuredSizes(doc: LoadedMap, of: Record<string, string>, widths: UserMap["widths"]) {
-  const sizes: Record<string, Size> = Object.fromEntries(doc.actors.map((actor) => [actor.id, actorSize]));
-  // Closed zones reserve their children's actual heights, even while those plates are off the canvas.
-  const measured = new Map<string, HTMLElement>();
-  const measure = document.createElement("div");
-  measure.style.visibility = "hidden";
-  const zonesById = new Set(doc.zones.map((zone) => zone.id));
-  for (const item of [...doc.parts, ...doc.zones]) {
-    const width = own(widths, item.id);
-    if (width === undefined) continue;
-    const zone = zonesById.has(item.id);
-    const plate = text("div", "", zone ? "plate zone" : "plate");
+type Shown = Pick<MapView, "state" | "doc" | "zoneOf" | "scrub" | "timeline" | "diff">;
+type Saved = Pick<UserMap, "widths" | "heights">;
+const isBroken = (current: Shown, parts: string[]) => showsNow(current) && parts.some((id) => brokenParts(current.state.ci).has(id));
+// A Map diff's word takes the place of Not verified.
+const isUnverified = (current: Shown, part: string) => !own(current.diff?.parts, part) && showsNow(current) && own(current.state.not_verified, part) !== undefined;
+
+/**
+ * The plates of `items` at 100%, measured off the map, so a size is the same at every zoom (spec #1498, "The size model"). One with nothing in
+ * `saved` rests. One with only a width follows its wrapped caption, as an earlier build drew it. One with both keeps its height, raised to hold
+ * its name, one caption line and its other words. `resting` measures Not verified and a broken law's mark on the first two as well; the layout
+ * never counted them.
+ */
+function measure(current: Shown, items: (Part | Zone)[], saved: Saved, resting: boolean): Record<string, PlateSize> {
+  const sizes: Record<string, PlateSize> = {};
+  const world = text("div", "", "map-world");
+  world.dataset.zoomBand = "detail";
+  // Out of the page's flow, so measuring never moves or scrolls the page.
+  world.style.cssText = "position: absolute; height: 0; visibility: hidden";
+  const zones = new Set(current.doc.zones.map((zone) => zone.id));
+  const plates = items.map((item) => {
+    const width = own(saved.widths, item.id);
+    const height = width === undefined ? undefined : own(saved.heights, item.id);
+    const parts = zones.has(item.id) ? zoneParts(current, item.id).map((part) => part.id) : null;
+    const plate = text("div", "", parts ? "plate zone" : "plate");
     const button = text("button", "", "btn plate-open");
-    button.append(...plateWords(item));
-    if (zone) button.append(text("span", counted(doc.parts.filter((part) => of[part.id] === item.id).length, "part", "parts"), "plate-count"));
+    if (resting || height !== undefined) {
+      plate.classList.toggle("broken", isBroken(current, parts ?? [item.id]));
+      if (!parts && isUnverified(current, item.id)) button.append(text("span", "Not verified", "plate-unverified"));
+    }
+    const [name, caption] = plateWords(item);
+    button.append(name, caption);
+    if (parts) button.append(text("span", counted(parts.length, "part", "parts"), "plate-count"));
     plate.append(button);
-    showWidth(plate, width);
-    measure.append(plate);
-    measured.set(item.id, plate);
+    // With no height of its own and one caption line, a set plate is as small as it can be.
+    if (width !== undefined) showSize(plate, { w: width, h: 0, ...(height !== undefined && { lines: 1 }) });
+    world.append(plate);
+    return { id: item.id, plate, caption, height };
+  });
+  if (!plates.length) return sizes;
+  document.body.append(world);
+  for (const { id, plate, caption, height } of plates) {
+    const w = plate.offsetWidth, words = plate.getBoundingClientRect().height;
+    if (height === undefined) {
+      // A resize starts from a whole pixel that still holds every line.
+      put(sizes, id, { w, h: resting ? Math.ceil(words) : plate.offsetHeight });
+      continue;
+    }
+    const h = Math.max(height, plateSize.h, Math.ceil(words));
+    // The hundredth covers the browser's rounding of a line.
+    put(sizes, id, { w, h, lines: 1 + Math.floor((h - words) / parseFloat(getComputedStyle(caption).lineHeight) + 0.01) });
   }
-  if (measured.size) {
-    document.body.append(measure);
-    for (const [id, plate] of measured) put(sizes, id, { w: plate.offsetWidth, h: plate.offsetHeight });
-    measure.remove();
-  }
+  world.remove();
   return sizes;
 }
+
+// The sizes the layout uses: the actors' and the resized plates'. A closed zone reserves its parts' heights, even while they are not drawn.
+const measuredSizes = (current: Shown, saved: Saved): Record<string, PlateSize> => ({
+  ...Object.fromEntries(current.doc.actors.map((actor) => [actor.id, actorSize])),
+  ...measure(current, [...current.doc.parts, ...current.doc.zones].filter((item) => own(saved.widths, item.id) !== undefined), saved, false),
+});
 
 // The positions of the parts, actors and zones: the saved ones, and the rest placed once. A past commit's map is read-only: what it places
 // is not saved. In a Map diff (#640) an added part's spot is saved too, so it stays put once the PR lands; a ghost, a gone zone's too, keeps
@@ -1338,7 +1374,7 @@ function measuredSizes(doc: LoadedMap, of: Record<string, string>, widths: UserM
 // saved (ticket #840); a part in an open zone is drawn in its frame, one in a closed zone as its zone.
 function placeAll(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub | null, shown: MapDiff | null, of: Record<string, string>, open: Set<string>, built?: ReturnType<typeof organicLayout>) {
   const saved = points(state.user.positions);
-  const sizes = measuredSizes(doc, of, state.user.widths);
+  const sizes = measuredSizes({ state, doc, zoneOf: of, scrub: past, timeline, diff: shown }, state.user);
   const items = [...doc.parts, ...doc.actors];
   const ghosts = shown ? [...Object.entries(shown.parts), ...Object.entries(shown.zones), ...Object.entries(shown.actors)].flatMap(([id, tag]) => (tag === "removed" ? [id] : [])) : [];
   const membership = doc.zones.map(({ id }) => ({ id, parts: doc.parts.flatMap(part => of[part.id] === id ? [part.id] : []) }));
@@ -1412,7 +1448,7 @@ function plateNode(part: Part, current: MapView, links: SVGElement): HTMLElement
     return node;
   }));
   // A test that backs a law failed on main: one coarse mark, never naming the law. Red, beside Needs you the only loud colour.
-  if (showsNow(current) && brokenParts(state.ci).has(part.id)) {
+  if (isBroken(current, [part.id])) {
     marks.append(brokenMark(part.id));
     plate.classList.add("broken");
   }
@@ -1421,7 +1457,7 @@ function plateNode(part: Part, current: MapView, links: SVGElement): HTMLElement
   const open = pressable(text("button", "", "btn plate-open"), null);
   // The tag's word is the button's first, so the part's name reads after it ("New Install").
   if (tag) open.append(text("span", tagWord(tag), "plate-tag"));
-  if (!tag && showsNow(current) && own(state.not_verified, part.id) !== undefined) {
+  if (isUnverified(current, part.id)) {
     open.append(text("span", "Not verified", "plate-unverified"));
   }
   open.append(...plateWords(part));
@@ -1431,13 +1467,13 @@ function plateNode(part: Part, current: MapView, links: SVGElement): HTMLElement
   const context: PlateContext = { view: current, part, tier, plate, fog, marks, chips };
   plateHooks.forEach((hook) => hook(context));
   plate.addEventListener("click", () => clickHooks.forEach((hook) => hook(context)));
-  widthHandle(plate, part, current, links);
+  resizeHandle(plate, part, current, links);
   pointable(plate, part.id, current, links);
   return plate;
 }
 
 /** The parts of `zone`, in the map file's order. */
-export const zoneParts = (current: MapView, zone: string): Part[] => current.doc.parts.filter((part) => current.zoneOf[part.id] === zone);
+export const zoneParts = (current: Pick<MapView, "doc" | "zoneOf">, zone: string): Part[] => current.doc.parts.filter((part) => current.zoneOf[part.id] === zone);
 
 // A zone's closed plate (spec #834): a part's size with a stacked edge, its name, caption and part count, its parts not drawn, and the +
 // that opens it (none on a past commit's map, which is read-only). It has no tier, laws or fog of its own; `onZone`'s hooks fill its slots,
@@ -1453,7 +1489,7 @@ function zoneNode(zone: Zone, current: MapView, links: SVGElement): HTMLElement 
   plate.dataset.id = zone.id;
   plate.dataset.mark = `zone:${zone.id}`;
   const [fog, marks, chips] = [text("div", "", "plate-fog"), text("div", "", "plate-marks"), text("div", "", "plate-chips")];
-  if (showsNow(current) && parts.some((part) => brokenParts(current.state.ci).has(part.id))) {
+  if (isBroken(current, parts.map((part) => part.id))) {
     marks.append(brokenMark(zone.id));
     plate.classList.add("broken");
   }
@@ -1463,21 +1499,26 @@ function zoneNode(zone: Zone, current: MapView, links: SVGElement): HTMLElement 
   const context: ZoneContext = { view: current, zone, parts, plate, fog, marks, chips };
   zoneHooks.forEach((hook) => hook(context));
   plate.addEventListener("click", () => zoneClickHooks.forEach((hook) => hook({ view: current, zone, parts, plate, open: false })));
-  widthHandle(plate, zone, current, links);
+  resizeHandle(plate, zone, current, links);
   pointable(plate, zone.id, current, links);
   return plate;
 }
 
-const plateWords = (item: Part | Zone) => [text("span", item.name, "plate-name"), text("span", item.caption, "plate-caption")];
+const plateWords = (item: Part | Zone): [HTMLElement, HTMLElement] => [text("span", item.name, "plate-name"), text("span", item.caption, "plate-caption")];
 
-function showWidth(plate: HTMLElement, width: number) {
-  plate.classList.add("resized");
-  plate.style.width = `${width}px`;
-}
-// The overview hides the caption, so the plate is told the height it keeps (`style.css`).
-function showSize(plate: HTMLElement, { w, h }: Size) {
-  showWidth(plate, w);
+// The overview hides the caption, so the plate is told the height it keeps, and a set one how many caption lines that holds (`style.css`).
+// With no size it is automatic.
+function showSize(plate: HTMLElement, size: PlateSize | undefined) {
+  plate.classList.toggle("resized", !!size);
+  plate.classList.toggle("set", size?.lines !== undefined);
+  if (!size) {
+    plate.style.removeProperty("width");
+    return;
+  }
+  const { w, h, lines } = size;
+  plate.style.width = `${w}px`;
   plate.style.setProperty("--resized-h", `${h}px`);
+  if (lines !== undefined) plate.style.setProperty("--caption-lines", String(lines));
 }
 
 // Keep each project’s camera, automatic placements and manual layout edits in the order they were made.
@@ -1485,16 +1526,20 @@ const layoutWrites = new Map<string, Promise<unknown>>();
 function queueLayout(path: string, write: () => Promise<unknown>) {
   layoutWrites.set(path, (layoutWrites.get(path) ?? Promise.resolve()).then(write));
 }
+const mergedSizes = (saved: UserMap["widths"], sizes: MapLayout["widths"]) =>
+  Object.fromEntries(Object.entries({ ...saved, ...sizes }).flatMap(([id, size]) => (size === null ? [] : [[id, size]])));
 function applyLayout(user: UserMap, layout: MapLayout) {
   if (layout.positions) user.positions = { ...user.positions, ...layout.positions };
-  if (layout.widths) user.widths = { ...user.widths, ...layout.widths };
+  if (layout.widths) user.widths = mergedSizes(user.widths, layout.widths);
+  if (layout.heights) user.heights = mergedSizes(user.heights, layout.heights);
   if (layout.inside) user.inside = { ...user.inside, ...Object.fromEntries(Object.entries(layout.inside).map(([id, spots]) => [id, { ...own(user.inside, id), ...spots }])) };
 }
 
 const pendingEdits = new Map<string, { count: number; redraw: boolean }>();
 
-// Gestures preview on the canvas. Resolve each delta against acknowledged geometry when its turn to write comes.
-function saveEdit(current: MapView, redraw: boolean, edit: (user: UserMap) => MapLayout) {
+// Gestures preview on the canvas. Resolve each delta against acknowledged geometry when its turn to write comes; one with nothing left to
+// save by then resolves to null.
+function saveEdit(current: MapView, redraw: boolean, edit: (user: UserMap) => MapLayout | null) {
   const path = current.project, user = current.state.user;
   const batch = pendingEdits.get(path) ?? { count: 0, redraw: false };
   pendingEdits.set(path, batch);
@@ -1503,6 +1548,7 @@ function saveEdit(current: MapView, redraw: boolean, edit: (user: UserMap) => Ma
   queueLayout(path, async () => {
     try {
       const layout = edit(user);
+      if (!layout) return;
       await invoke("map_save_layout", { project: path, layout });
       applyLayout(user, layout);
       batch.redraw ||= view !== current;
@@ -1537,79 +1583,152 @@ function sizeFrame(current: MapView, zone: string, spot: Point) {
   place(frame, spot);
 }
 
-const clampWidth = (width: number) => Math.max(200, Math.min(528, Math.round(width)));
+/** What stays where it is while a plate is resized: the side or corner opposite the one dragged, and the top or left on an axis not dragged. */
+type Still = { x: "left" | "right"; y: "top" | "bottom" };
+const within = (least: number, most: number, size: number) => Math.max(least, Math.min(most, Math.round(size)));
+const sameSize = (a: Size, b: Size) => a.w === b.w && a.h === b.h;
 
-function finishResize(current: MapView, id: string, zone: string | undefined, delta: number) {
-  saveEdit(current, true, user => {
-    const sizes = measuredSizes(current.doc, current.zoneOf, user.widths);
-    const width = clampWidth(sizeOf(sizes, id).w + delta);
-    const layout: MapLayout = { widths: { [id]: width } };
-    const at = zone && own(user.positions, zone);
-    if (zone && at) {
-      const after = { ...sizes, ...measuredSizes(current.doc, current.zoneOf, layout.widths) };
-      const resized = resizeInside({ x: at[0], y: at[1] }, storedZone(current, user, zone), sizes, after);
-      layout.positions = pairs({ [zone]: resized.spot });
-      layout.inside = { [zone]: pairs(resized.inside) };
-    }
-    return layout;
-  });
+// The box a resize starts from: the size the plate was set to, else the one it draws at 100%, a second name line included. A plate not in
+// `sizes` is automatic, also while the reset that made it so is not saved yet.
+const startSize = (current: MapView, item: Part | Zone, sizes: PlateSizes, saved: Saved): Size => {
+  const set = own(sizes, item.id);
+  return set?.lines ? set : own(measure(current, [item], set ? saved : {}, true), item.id) ?? plateSize;
+};
+
+// `item` taken from the size `from` to the nearest to `want` it may have, or to its automatic size with none, in the layout `at`. Its centre moves
+// by half the change, away from `still`; in an open zone the frame follows, and the zone's spot and every offset in it change with it.
+function resizeTo(current: MapView, item: Part | Zone, from: Size, want: Size | null, still: Still, at: Pick<MapView, "sizes" | "positions" | "inside">) {
+  const { id } = item, zone = own(current.zoneOf, id);
+  const wanted = want ? { widths: { [id]: within(200, 528, want.w) }, heights: { [id]: within(plateSize.h, 304, want.h) } } : {};
+  const size = own(measure(current, [item], wanted, true), id) ?? from;
+  const sizes = { ...at.sizes, [id]: size };
+  if (!want) delete sizes[id];
+  const shift = { x: (still.x === "left" ? 1 : -1) * (size.w - from.w) / 2, y: (still.y === "top" ? 1 : -1) * (size.h - from.h) / 2 };
+  const spot = own(at.positions, zone ?? id);
+  if (!spot) throw Error("The resized item is no longer on the map.");
+  if (!zone) return { size, sizes, positions: { [id]: { x: spot.x + shift.x, y: spot.y + shift.y } }, inside: {} };
+  const moved = resizeInside(spot, own(at.inside, zone) ?? {}, id, shift, at.sizes, sizes);
+  return { size, sizes, positions: { [zone]: moved.spot }, inside: { [zone]: moved.inside } };
 }
 
-const resizeStart = (current: MapView, id: string, zone: string | undefined) => ({
-  width: sizeOf(current.sizes, id).w, sizes: current.sizes,
-  zoneSpot: zone ? own(current.positions, zone) : undefined,
-  inside: zone ? own(current.inside, zone) : undefined,
-});
+/**
+ * Starts a resize of `item`'s plate with `still` staying where it is (spec #1498); every gesture goes through it. `to` previews the size wanted,
+ * within the limits, or the automatic one for null, with the place it leads to. `end` saves both in one batch, or puts the plate back when the
+ * gesture is not kept.
+ */
+function startResize(plate: HTMLElement, item: Part | Zone, current: MapView, links: Element, still: Still) {
+  const { id } = item, zone = own(current.zoneOf, id);
+  const start = { sizes: current.sizes, positions: { ...current.positions }, inside: { ...current.inside } };
+  const from = startSize(current, item, current.sizes, current.state.user);
+  let size = from, previewed = false, automatic = false;
+  return {
+    from,
+    to(want: Size | null) {
+      const next = resizeTo(current, item, from, want, still, start);
+      if (want && sameSize(next.size, size)) return;
+      size = next.size;
+      automatic = !want;
+      previewed = true;
+      current.sizes = next.sizes;
+      putAll(current.positions, next.positions);
+      putAll(current.inside, next.inside);
+      showSize(plate, own(next.sizes, id));
+      const frame = zone && own(current.positions, zone);
+      if (frame) {
+        openAt(current.positions, [zone], current.inside, current.sizes);
+        sizeFrame(current, zone, frame);
+      }
+      const spot = own(current.positions, id);
+      if (spot) place(plate, spot);
+      drawLinks(links, current);
+    },
+    end(keep: boolean) {
+      if (current !== view) return;
+      if (!keep || (!automatic && sameSize(size, from))) {
+        if (previewed) draw();
+        return;
+      }
+      const grown = { w: size.w - from.w, h: size.h - from.h };
+      saveEdit(current, true, (user) => {
+        const at = { sizes: measuredSizes(current, user), positions: points(user.positions), inside: zone ? { [zone]: storedZone(current, user, zone) } : {} };
+        // The resize this reset followed was refused, so the plate is automatic already.
+        if (automatic && !own(at.sizes, id)) return null;
+        const was = startSize(current, item, at.sizes, user);
+        const next = resizeTo(current, item, was, automatic ? null : { w: was.w + grown.w, h: was.h + grown.h }, still, at);
+        return { widths: { [id]: automatic ? null : next.size.w }, heights: { [id]: automatic ? null : next.size.h }, positions: pairs(next.positions), inside: insidePairs(next.inside) };
+      });
+    },
+  };
+}
 
-function widthHandle(plate: HTMLElement, item: Part | Zone, current: MapView, links: SVGElement) {
+// The arrow keys' change of a plate's width and height, in world pixels.
+const resizeSteps: Partial<Record<string, Size>> = { ArrowLeft: { w: -16, h: 0 }, ArrowRight: { w: 16, h: 0 }, ArrowUp: { w: 0, h: -16 }, ArrowDown: { w: 0, h: 16 } };
+
+const movable = ".plate, .actor, .zone-head";
+
+// What a press on the map is for. Zoomed out, a plate's resize band reaches over the next item: a press there is that item's, unless the two
+// overlap, where the band is the only way to make the upper plate smaller again.
+function pressed(event: MouseEvent): Element {
+  const target = event.target as Element;
+  if (!target.matches(".plate-edge")) return target;
+  const under = document.elementsFromPoint(event.clientX, event.clientY).find((node) => node.closest(movable) && !node.closest(".plate-resize"));
+  const [plate, next] = [target.closest(".plate"), under?.closest(movable)];
+  if (!under || !plate || !next || next === plate) return target;
+  const [a, b] = [plate.getBoundingClientRect(), next.getBoundingClientRect()];
+  return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom ? target : under;
+}
+
+// The browser focuses the control of the band it pressed; a press meant for the item under it focuses what that item's own press would.
+function focusPressed(event: MouseEvent) {
+  const under = pressed(event);
+  if (under === event.target) return;
+  event.preventDefault();
+  under.closest<HTMLElement>("button, [tabindex]")?.focus({ preventScroll: true, focusVisible: false });
+}
+
+// The band along a plate's border, corners last so that they win (`style.css`).
+const plateEdges = ["north", "south", "west", "east", "north west", "north east", "south west", "south east"];
+
+const gestureBlocked = (current: MapView) => arranging.has(current.project) || rig?.lent() || current.slots.canvas.matches(".resizing, .moving");
+
+// A plate's one resize control: the keyboard's button, around the pointer's edges and corners, which are neither in the Tab order nor named
+// (`resizeDrags` takes their press).
+function resizeHandle(plate: HTMLElement, item: Part | Zone, current: MapView, links: SVGElement) {
   const id = item.id;
-  const saved = own(current.state.user.widths, id);
-  if (saved !== undefined) showSize(plate, sizeOf(current.sizes, id));
+  const saved = own(current.state.user.widths, id) !== undefined && own(current.sizes, id);
+  if (saved) showSize(plate, saved);
   if (current.scrub || lit || current.diff) return;
   const handle = pressable(text("button", "", "btn plate-resize"), null);
   handle.dataset.key = `resize ${id}`;
-  handle.setAttribute("aria-label", `Resize ${item.name} with the left and right arrows`);
-  hint(handle, `Drag to resize ${item.name}, or use the left and right arrows`);
-  handle.addEventListener("click", (event) => event.stopPropagation());
+  handle.setAttribute("aria-label", `Resize ${item.name} with the arrow keys; Enter restores its automatic size`);
+  hint(handle, `Drag an edge or a corner to resize ${item.name}, or use the arrow keys; double-click or press Enter for its automatic size`);
+  handle.append(...plateEdges.map((side) => text("span", "", `plate-edge ${side}`)));
+  handle.addEventListener("click", (event) => {
+    event.stopPropagation();
+    // `grab` clicks a plate or a header under the band; a badge or a zone's + there is pressed here, as the pointer's own press.
+    const under = pressed(event);
+    if (under !== event.target) under.closest("button")?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: event.detail }));
+    // Enter's click, or a screen reader's press; a pointer's has a `detail`.
+    else if (!event.detail) reset();
+  });
+  handle.addEventListener("dblclick", (event) => pressed(event) === event.target && reset());
   plate.append(handle);
 
-  const zone = own(current.zoneOf, id);
-  const preview = (from: ReturnType<typeof resizeStart>, width: number) => {
-    width = clampWidth(width);
-    if (width === sizeOf(current.sizes, id).w) return;
-    // Measured off the map, as the saved width will be: the plate's own height follows the zoom.
-    current.sizes = { ...from.sizes, ...measuredSizes(current.doc, current.zoneOf, { [id]: width }) };
-    showSize(plate, sizeOf(current.sizes, id));
-    if (zone && from.zoneSpot && from.inside) {
-      const resized = resizeInside(from.zoneSpot, from.inside, from.sizes, current.sizes);
-      put(current.positions, zone, resized.spot);
-      put(current.inside, zone, resized.inside);
-      sizeFrame(current, zone, resized.spot);
-    }
-    drawLinks(links, current);
+  const reset = () => {
+    // An automatic plate has no size of its own here.
+    if (gestureBlocked(current) || !own(current.sizes, id)) return;
+    const resize = startResize(plate, item, current, links, { x: "left", y: "top" });
+    resize.to(null);
+    resize.end(true);
   };
-  handle.addEventListener("pointerdown", (event) => {
-    const canvas = current.slots.canvas;
-    if (event.button !== 0 || !event.isPrimary || arranging.has(current.project) || canvas.matches(".resizing, .moving") || rig?.lent()) return;
-    const from = resizeStart(current, id, zone);
-    const x = event.clientX, scale = rig?.shown().scale ?? 1;
-    canvas.classList.add("resizing");
-    captureGesture(handle, event.pointerId, next => {
-      if (current === view) preview(from, from.width + 2 * (next.clientX - x) / scale);
-    }, end => {
-      canvas.classList.remove("resizing");
-      if (current !== view) return;
-      if (end.type === "pointerup" && sizeOf(current.sizes, id).w !== from.width) finishResize(current, id, zone, sizeOf(current.sizes, id).w - from.width);
-      else if (current.sizes !== from.sizes) draw();
-    });
-  });
   handle.addEventListener("keydown", (event) => {
-    if (arranging.has(current.project) || rig?.lent() || current.slots.canvas.matches(".resizing, .moving") || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+    const step = resizeSteps[event.key];
+    if (!step || gestureBlocked(current)) return;
     event.preventDefault();
     event.stopPropagation();
-    const from = resizeStart(current, id, zone);
-    preview(from, from.width + (event.key === "ArrowLeft" ? -16 : 16));
-    if (sizeOf(current.sizes, id).w !== from.width) finishResize(current, id, zone, sizeOf(current.sizes, id).w - from.width);
+    const resize = startResize(plate, item, current, links, { x: "left", y: "top" });
+    resize.to({ w: resize.from.w + step.w, h: resize.from.h + step.h });
+    resize.end(true);
   });
 }
 
@@ -2003,7 +2122,7 @@ function saveMove(current: MapView, id: string, scope: string | undefined, ids: 
     const positions = points(user.positions);
     if (scope) {
       const center = own(positions, scope);
-      const sizes = measuredSizes(current.doc, current.zoneOf, user.widths);
+      const sizes = measuredSizes(current, user);
       const inside = storedZone(current, user, scope);
       const at = center && own(openSpots(center, inside, sizes), id);
       if (!center || !at) throw Error("The moved part is no longer in its zone.");
@@ -2016,19 +2135,70 @@ function saveMove(current: MapView, id: string, scope: string | undefined, ids: 
   });
 }
 
+// The pointer's resizes: a drag of a plate's edge or corner, and one from its session badge, which is its bottom right corner (spec #1498).
+function resizeDrags(current: MapView, links: Element) {
+  const canvas = current.slots.canvas;
+  canvas.addEventListener("pointerdown", (event) => {
+    const target = pressed(event), badge = target.closest(".session-badge");
+    const edge = badge ? badge.closest(".plate")?.querySelector<HTMLElement>(".plate-edge.south.east") : target.closest<HTMLElement>(".plate-edge");
+    const plate = edge?.closest<HTMLElement>(".plate");
+    const item = [...current.doc.parts, ...current.doc.zones].find(({ id }) => id === plate?.dataset.id);
+    if (event.button !== 0 || !event.isPrimary || !edge || !plate || !item || gestureBlocked(current)) return;
+    const side = edge.classList;
+    const across = side.contains("west") ? -1 : side.contains("east") ? 1 : 0, down = side.contains("north") ? -1 : side.contains("south") ? 1 : 0;
+    const resize = startResize(plate, item, current, links, { x: across < 0 ? "right" : "left", y: down < 0 ? "bottom" : "top" });
+    const scale = rig?.shown().scale ?? 1;
+    let drag = dragStart(item.id, { x: event.clientX, y: event.clientY }, { x: 0, y: 0 });
+    const move = (next: PointerEvent) => {
+      if (current !== view) return;
+      if (rig?.lent()) return edge.releasePointerCapture(event.pointerId);
+      const step = dragMove(drag, { x: next.clientX, y: next.clientY });
+      drag = step.drag;
+      if (step.to) resize.to({ w: resize.from.w + across * step.to.x / scale, h: resize.from.h + down * step.to.y / scale });
+    };
+    const hold = () => {
+      canvas.classList.add("resizing");
+      captureGesture(edge, event.pointerId, move, (end) => {
+        canvas.classList.remove("resizing");
+        swallow = true;
+        resize.end(end.type === "pointerup" && !rig?.lent());
+      });
+    };
+    if (!badge) return hold();
+    // A press on the badge stays the badge's own until it is a drag. Each session update replaces the badge, so the corner holds the pointer then.
+    const press = new AbortController();
+    const follow = (next: PointerEvent) => {
+      if (next.pointerId !== event.pointerId) return;
+      // A move without the button means the release never reached the page.
+      const moves = next.type === "pointermove" && !!(next.buttons & 1);
+      if (moves && !dragMove(drag, { x: next.clientX, y: next.clientY }).to) return;
+      press.abort();
+      if (!moves || current !== view || gestureBlocked(current)) return;
+      layers.badges?.close();
+      hold();
+      move(next);
+    };
+    for (const type of ["pointermove", "pointerup", "pointercancel"] as const) window.addEventListener(type, follow, { signal: press.signal });
+  });
+}
+
+// Whether the click a browser may send after a finished gesture is that gesture's, and no press.
+let swallow = false;
+
 // Move the selection from its original positions on every preview. Only a release on this view changes personal state.
 function grab(current: MapView, nodes: Map<string, HTMLElement>, links: Element) {
+  resizeDrags(current, links);
   const canvas = current.slots.canvas;
-  let swallow = false;
   canvas.addEventListener("click", (event) => {
     if (swallow && event.detail) event.stopPropagation();
     swallow = false;
   }, true);
+  canvas.addEventListener("mousedown", focusPressed);
   canvas.addEventListener("pointerdown", (event) => {
     swallow = false;
-    if (event.button !== 0 || !event.isPrimary || arranging.has(current.project) || canvas.matches(".resizing, .moving") || current.scrub || current.diff || lit || rig?.lent()) return;
-    const target = event.target as HTMLElement;
-    const handle = target.closest<HTMLElement>(".plate, .actor, .zone-head");
+    if (event.button !== 0 || !event.isPrimary || gestureBlocked(current) || current.scrub || current.diff || lit) return;
+    const target = pressed(event);
+    const handle = target.closest<HTMLElement>(movable);
     if (!handle || target.closest("button:not(.plate-open)")) return;
     const item = handle.closest<HTMLElement>("[data-id]");
     const id = item?.dataset.id;
@@ -2069,6 +2239,8 @@ function grab(current: MapView, nodes: Map<string, HTMLElement>, links: Element)
         if (!picked.delete(id)) picked.add(id);
         selectLayout(nodes, scope, picked);
       }
+      // Pressed through another plate's band, so the browser's own click goes to neither.
+      else if (target !== event.target) item.querySelector<HTMLElement>(".plate-open")?.click();
     });
   });
 }

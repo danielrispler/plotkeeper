@@ -67,6 +67,9 @@
   /* An open zone's frame (ticket #840): a faint panel under its parts, its header's line, and the +/− in a zone's corner, a 24 px target. */
   --zone-frame: #ffffff08; --zone-frame-edge: #ffffff22; --zone-head: 40px; --zone-toggle: 24px;
   --plate-w: 264px; --plate-h: 76px; --actor-w: 120px; --actor-h: 28px; --map-grid: 28px; --law-mark: 7px; --link-width: 1.5px;
+  /* A plate's resize band (spec #1498), on screen: how far it reaches outside the border, by mouse no further than its own hint, which would
+     cover it, and how far inside. The corners' marks, and how far in from the corner their middle sits, on the plate's rounded edge. */
+  --band-out: var(--hint-gap); --band-out-touch: 20px; --band-in: 4px; --plate-mark: 6px; --plate-mark-in: 3px;
   /* The dot before the catch-up card's eyebrow (#636), a law mark's size. */
   --catch-up-dot: var(--law-mark);
   --map-gutter: 32px; --map-sheet: 360px; --map-sheet-min: 300px; --sheet-handle: 6px; --drawer-code: 280px; --tray: 300px;
