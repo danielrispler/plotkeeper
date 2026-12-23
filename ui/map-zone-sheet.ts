@@ -9,7 +9,6 @@ import { ZONE_FOLDS } from "./explanations.js";
 import { type MapView, nameIn, sheetLawRow, zoneParts } from "./map.js";
 import { unreadCommits } from "./map-catch-up.js";
 import { brokenParts, counted, type LinkKind, type MapLink, own, type Part, type Zone, type ZoneFoldKey, zoneFoldTitles } from "./map-model.js";
-import { unreadList } from "./map-week.js";
 import { type Fold, fold, type FoldFamily, openAsKept } from "./map-sheet-folds.js";
 
 /** The zone sheet's folds: its own page store, and Parts open the first time. */
@@ -127,12 +126,10 @@ function partRow(view: MapView, part: Part, show: (part: Part) => void): HTMLEle
   button.addEventListener("click", () => show(part));
   button.append(text("span", part.name, "sheet-zone-name"), text("span", part.caption, "sheet-zone-caption"));
   const misted = !view.scrub && own(view.state.fog, part.id) !== undefined;
-  const commits = misted ? unreadCommits(view.state, part.id) : [];
   if (!view.scrub) {
-    button.append(text("span", misted ? counted(Math.max(1, commits.length), "change", "changes") : "Caught up", `sheet-zone-state${misted ? " fogged" : ""}`));
+    button.append(text("span", misted ? counted(Math.max(1, unreadCommits(view.state, part.id).length), "change", "changes") : "Caught up", `sheet-zone-state${misted ? " fogged" : ""}`));
   }
   row.append(button);
-  if (commits.length) row.append(unreadList(view.project, commits));
   return row;
 }
 
