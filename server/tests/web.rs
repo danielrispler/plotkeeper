@@ -835,7 +835,10 @@ fn only_an_error_of_the_servers_own_reaches_the_page_as_server_error() {
         ("save the card store: disk full", true),
         ("keep the replayed state: ", true),
         ("keep the worktree roots: ", true),
-        ("background run r1: a module told of its end panicked", false),
+        (
+            "background run r1: a module told of its end panicked",
+            false,
+        ),
     ];
     assert_eq!(sent.len(), expected.len(), "{sent:?}");
     for (event, (prefix, save)) in sent.iter().zip(expected) {
