@@ -1559,13 +1559,13 @@ fn choose(
         write!(out, "{said}\n> ").ok();
         // Output only: a closed terminal is no error.
         out.flush().ok();
-        let mut line = String::new();
-        if terminal.read_line(&mut line).unwrap_or(0) == 0 {
+        let mut line = Vec::new();
+        if terminal.read_until(b'\n', &mut line).unwrap_or(0) == 0 {
             // Output only: a closed terminal is no error.
             writeln!(out).ok();
             return None;
         }
-        match read_answer(&line, listed) {
+        match read_answer(&String::from_utf8_lossy(&line), listed) {
             Reply::Connect(picked) => return Some(picked),
             Reply::Explain => {
                 changes.iter().for_each(|change| say(out, change));
@@ -3455,6 +3455,19 @@ mod tests {
             let read = read_answer(line, &refused);
             assert_eq!(read, Reply::Connect(agents.to_vec()), "{line:?}");
         }
+    }
+
+    #[test]
+    fn a_line_that_is_not_utf_8_is_asked_again() {
+        let mut out = Vec::new();
+        let listed = [(Harness::Claude, None), (Harness::Codex, None)];
+        let picked = choose(&listed, &[], &mut &b"cod\xe9x\n2\n"[..], &mut out);
+        assert_eq!(picked, Some(vec![Harness::Codex]));
+        let said = String::from_utf8(out).unwrap();
+        assert!(
+            said.contains("I didn't understand \"cod\u{fffd}x\"."),
+            "{said}"
+        );
     }
 
     #[test]
