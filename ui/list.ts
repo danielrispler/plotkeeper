@@ -373,7 +373,7 @@ const landedClear = clearing(
   {
     landed: stillLanded,
     commit: (session) =>
-      invoke("clear_session", { id: session.id, last_event_at: session.last_event_at }).catch((e) => {
+      invoke("clear_session", { id: session.id, lastEventAt: session.last_event_at }).catch((e) => {
         failure("clear_session", "error")(e);
         throw e;
       }),

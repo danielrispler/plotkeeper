@@ -84,7 +84,7 @@ test("Clear landed's commit calls clear_session and moves the row to the open Hi
   page.sent("idle");
   page.button().click();
   t.mock.timers.tick(CLEAR_WINDOW_MS);
-  assert.deepEqual(page.written(), [["clear_session", { id: "s1", last_event_at: 1 }]]);
+  assert.deepEqual(page.written(), [["clear_session", { id: "s1", lastEventAt: 1 }]]);
   const cleared = { list: [], link: "History · 1", history: 1, chip: "" };
   page.sent("idle", { off_list: true });
   assert.deepEqual(page.shows(), cleared);
@@ -112,7 +112,7 @@ test("a cleared row stays hidden until a later event of its session, which puts 
   page.sent("idle", { last_event_at: 3 });
   assert.deepEqual(page.shows().list, [], "an event inside the window");
   t.mock.timers.tick(CLEAR_WINDOW_MS);
-  assert.deepEqual(page.written().at(-1), ["clear_session", { id: "s1", last_event_at: 3 }]);
+  assert.deepEqual(page.written().at(-1), ["clear_session", { id: "s1", lastEventAt: 3 }]);
 });
 
 test("a landed session that ended is in History already, so Clear landed is not offered for it (#1521)", () => {
