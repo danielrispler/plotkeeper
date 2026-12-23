@@ -196,8 +196,8 @@ impl Machine {
             .stderr(Stdio::piped());
     }
 
-    /// A bare `plotkeeper` start in a terminal, given through `/usr/bin/script` (`in_terminal`): each `Wire these? [Y/n]` it
-    /// asks is answered with the next of `answers`, and once it prints its address it is stopped with Ctrl+C. Returns
+    /// A bare `plotkeeper` start in a terminal, given through `/usr/bin/script` (`in_terminal`): each `> ` it
+    /// asks at is answered with the next of `answers`, and once it prints its address it is stopped with Ctrl+C. Returns
     /// all it printed, with the terminal's line endings made plain.
     // Unix only: `/usr/bin/script` gives the terminal; Windows has its own `start` below.
     #[cfg(unix)]
@@ -208,7 +208,7 @@ impl Machine {
         let mut stdin = child.stdin.take().unwrap();
         let mut answered = 0;
         let text = served(&mut child, |_, text, up| {
-            let asked = text.matches("Wire these? [Y/n]").count();
+            let asked = text.replace('\r', "").matches("\n> ").count();
             while answered < asked.min(answers.len()) {
                 writeln!(stdin, "{}", answers[answered]).unwrap();
                 answered += 1;
@@ -1685,19 +1685,20 @@ fn groups(text: &str) -> Vec<&str> {
         .collect()
 }
 
-/// What a start says when it wires nothing and asks nothing, so a test can tell a start that asked.
-const ASK: &str = "Wire these? [Y/n]";
+/// In the question for one agent and for several, so a test can tell a start that asked.
+const ASK: &str = "? = what changes";
+
+/// Ctrl+D at the terminal, which closes it. Windows' `start` types it as one more line not understood, then ends.
+const CLOSE: &str = "\x04";
 
 #[test]
 fn a_first_start_answered_yes_wires_every_harness_found_and_serves() {
     let machine = Machine::new(true, false).with_codex();
     let text = machine.start(&["y"]);
-    assert!(text.contains(ASK), "{text}");
+    assert_eq!(text.matches(ASK).count(), 1, "{text}");
     for line in [
-        "Claude Code: claude plugin install plotkeeper@plotkeeper",
-        "Codex: add plotkeeper's hooks to",
-        "Antigravity CLI: `agy` not found, skipped",
-        &machine.bin(),
+        "  1  Claude Code\n  2  Codex\n",
+        "  Not found: Antigravity CLI, ",
         "the record stays on this machine",
         "to the provider behind Claude Code only when you ask",
         "https://plotkeeper.dev/privacy.html",
@@ -1730,29 +1731,32 @@ fn a_yes_past_a_failed_harness_names_it_wires_the_rest_and_serves() {
     failing_claude(&machine);
     let text = machine.start(&["y"]);
     assert!(
-        text.contains("plotkeeper: could not wire Claude Code")
-            && text.contains("run plotkeeper install to retry"),
+        text.contains("plotkeeper: could not connect Claude Code")
+            && text.contains("run plotkeeper install claude to retry"),
         "{text}"
     );
     assert_eq!(groups(&text), ["One step left: Codex"], "{text}");
-    assert!(!text.contains("wiring stopped"), "{text}");
+    assert!(!text.contains("connecting stopped"), "{text}");
     assert!(!codex_commands(&machine).0.is_empty(), "{text}");
     assert!(text.contains("plotkeeper: http"), "{text}");
 }
 
 #[test]
-fn a_yes_says_each_step_once_and_the_question_stands_after_a_blank_line() {
+fn what_changes_is_said_when_asked_and_not_again_after_a_yes() {
     let machine = Machine::new(true, false).with_codex();
-    let text = machine.start(&["y"]);
-    assert!(text.contains(&format!("\n\n{ASK}")), "{text}");
+    let text = machine.start(&["?", "y"]);
+    assert_eq!(text.matches(ASK).count(), 2, "{text}");
+    assert_eq!(text.matches("\n\nConnect them?").count(), 2, "{text}");
     for line in [
         "Claude Code: claude plugin install plotkeeper@plotkeeper",
-        "hook binaries:",
+        "Codex: add plotkeeper's hooks to",
+        "Antigravity CLI: `agy` not found, skipped",
+        &format!("hook binaries: copied into {}", machine.bin()),
         TRUST,
     ] {
         assert_eq!(text.matches(line).count(), 1, "{line:?} in:\n{text}");
     }
-    let asked = text.find(ASK).unwrap();
+    let asked = text.rfind(ASK).unwrap();
     let connecting = text.find("Connecting…\n").unwrap();
     let connected = text.find("Connected: ").unwrap();
     assert!(asked < connecting && connecting < connected, "{text}");
@@ -1764,23 +1768,46 @@ fn a_yes_says_each_step_once_and_the_question_stands_after_a_blank_line() {
 }
 
 #[test]
-fn a_first_start_answered_no_wires_nothing_serves_and_never_asks_again() {
-    let machine = Machine::new(true, false).with_codex();
-    let text = machine.start(&["n"]);
-    assert!(text.contains(ASK), "{text}");
-    assert!(text.contains("plotkeeper: http"), "{text}");
-    assert!(
-        machine.calls("claude").is_empty(),
-        "{:?}",
-        machine.calls("claude")
-    );
-    assert!(!machine.home.join(".codex/hooks.json").exists());
+fn a_first_start_connects_only_the_agents_picked_serves_and_never_asks_about_the_rest() {
+    const NOT_UNDERSTOOD: &str = r#"I didn't understand "all but codex". Type numbers or names from the list, Enter for all, or n for none."#;
+    let codex_left = "Not connected: Codex. To connect it later: plotkeeper install codex\n";
+    let both_left = "Not connected: Claude Code, Codex. To connect them later: plotkeeper install claude codex\n";
+    for (answers, claude, left, not_understood) in [
+        (&["n"][..], "declined", both_left, 0),
+        (&["1"], "wired", codex_left, 0),
+        (&["all but codex", "1"], "wired", codex_left, 1),
+        (
+            &["all but codex", "all but codex", "n"],
+            "declined",
+            both_left,
+            2,
+        ),
+    ] {
+        let machine = Machine::new(true, false).with_codex();
+        let text = machine.start(answers);
+        assert_eq!(text.matches(ASK).count(), 1, "{answers:?}: {text}");
+        assert_eq!(
+            text.matches(NOT_UNDERSTOOD).count(),
+            not_understood,
+            "{text}"
+        );
+        assert!(text.contains(left), "{answers:?}: {text}");
+        assert!(text.contains("plotkeeper: http"), "{text}");
+        let picked = claude == "wired";
+        assert_eq!(text.contains("Connecting…"), picked, "{text}");
+        assert_eq!(groups(&text).len(), usize::from(picked), "{text}");
+        assert_eq!(record(&machine)["harnesses"]["claude"]["answer"], claude);
+        assert_eq!(record(&machine)["harnesses"]["codex"]["answer"], "declined");
+        let calls = machine.calls("claude");
+        assert_eq!(!calls.is_empty(), picked, "{answers:?}: {calls:?}");
+        assert!(!machine.home.join(".codex/hooks.json").exists());
 
-    // Answer an unexpected question so a regression fails at the assertion.
-    let text = machine.start(&["n"]);
-    assert!(!text.contains(ASK), "{text}");
-    assert!(text.contains("plotkeeper: http"), "{text}");
-    assert!(machine.calls("claude").is_empty());
+        // Answer an unexpected question so a regression fails at the assertion.
+        let text = machine.start(&["n"]);
+        assert!(!text.contains(ASK), "{answers:?}: {text}");
+        assert!(text.contains("plotkeeper: http"), "{text}");
+        assert_eq!(machine.calls("claude"), calls, "{answers:?}");
+    }
 }
 
 #[test]
@@ -1792,8 +1819,7 @@ fn a_harness_found_after_the_first_start_is_asked_about_alone() {
 
     let text = machine.start(&["y"]);
     assert_eq!(text.matches(ASK).count(), 1, "{text}");
-    assert!(text.contains("Codex: add plotkeeper's hooks to"), "{text}");
-    assert!(!text.contains("Claude Code: claude plugin"), "{text}");
+    assert!(text.contains("\n\n  1  Codex\n\nConnect it?"), "{text}");
     assert_eq!(
         machine.calls("claude").len(),
         calls,
@@ -1803,14 +1829,20 @@ fn a_harness_found_after_the_first_start_is_asked_about_alone() {
 }
 
 #[test]
-fn a_start_with_no_terminal_never_asks_wires_or_stores_an_answer() {
+fn a_start_with_no_terminal_or_one_closed_before_an_answer_wires_and_stores_nothing() {
     let machine = Machine::new(true, false).with_codex();
-    let text = machine.start_without_terminal();
-    assert!(!text.contains(ASK), "{text}");
-    assert!(text.contains("plotkeeper install --yes"), "{text}");
-    assert!(text.contains("plotkeeper: http"), "{text}");
-    assert!(machine.calls("claude").is_empty());
-    assert!(!machine.home.join(".codex/hooks.json").exists());
+    let without = machine.start_without_terminal();
+    assert!(!without.contains(ASK), "{without}");
+    for text in [
+        without,
+        machine.start(&[CLOSE]),
+        machine.start(&["all but codex", CLOSE]),
+    ] {
+        assert!(text.contains("plotkeeper install --yes"), "{text}");
+        assert!(text.contains("plotkeeper: http"), "{text}");
+        assert!(machine.calls("claude").is_empty());
+        assert!(!machine.home.join(".codex/hooks.json").exists());
+    }
 
     // No answer was stored, so a start in a terminal asks.
     let text = machine.start(&["n"]);
@@ -1833,11 +1865,7 @@ fn install_yes_wires_without_a_question_and_after_uninstall_a_start_asks_again()
     machine.run("uninstall");
     let text = machine.start(&["n"]);
     assert!(text.contains(ASK), "{text}");
-    assert!(
-        text.contains("Claude Code: claude plugin install"),
-        "{text}"
-    );
-    assert!(text.contains("Codex: add plotkeeper's hooks to"), "{text}");
+    assert!(text.contains("  1  Claude Code\n  2  Codex\n"), "{text}");
 }
 
 #[test]
@@ -2314,7 +2342,7 @@ fn a_start_after_an_uninstall_that_failed_partway_never_rewires_and_asks_again()
         [] as [String; 0],
         "{text}"
     );
-    assert!(text.contains("Claude Code not wired"), "{text}");
+    assert!(text.contains("Claude Code not connected"), "{text}");
 }
 
 #[test]
@@ -2350,7 +2378,7 @@ fn a_rewire_that_fails_for_one_harness_still_rewires_the_others_and_asks_about_n
     assert!(text.contains("plotkeeper: rewired Codex"), "{text}");
     assert_eq!(codex_commands(&machine), codex_new);
     #[cfg(unix)]
-    assert!(text.contains("Cursor not wired"), "{text}");
+    assert!(text.contains("Cursor not connected"), "{text}");
 }
 
 // Unix only: it redirects stdout within a real terminal using /bin/sh.
@@ -2392,7 +2420,7 @@ fn with_stdout_sent_to_a_file_the_question_still_reaches_the_terminal_and_stdout
     });
     let logged = fs::read_to_string(&log).unwrap();
     assert!(text.contains(ASK), "{text}");
-    assert!(text.contains("plotkeeper: not wired"), "{text}");
+    assert!(text.contains("Not connected: Claude Code. "), "{text}");
     assert!(logged.starts_with("plotkeeper: http"), "{logged}");
     assert!(!logged.contains("Claude Code"), "{logged}");
 }
@@ -2420,7 +2448,7 @@ fn a_start_with_no_terminal_says_what_it_did_not_wire_on_stderr_and_prints_only_
     // Only reaps the child; its exit status is not used.
     child.wait().ok();
     assert!(first.starts_with("plotkeeper: http"), "{first}");
-    assert!(errors.contains("Claude Code not wired"), "{errors}");
+    assert!(errors.contains("Claude Code not connected"), "{errors}");
 }
 
 /// Leaves install's record as a build before answers (#434) wrote it: its flags, no answers and no marker.
@@ -2452,7 +2480,7 @@ fn a_harness_wired_before_answers_stays_wired_when_a_start_saves_without_it_on_t
 
     let text = machine.start_without_terminal();
 
-    assert!(!text.contains("not wired"), "{text}");
+    assert!(!text.contains("not connected"), "{text}");
     assert!(text.contains("plotkeeper: rewired Codex"), "{text}");
 }
 
@@ -2470,7 +2498,7 @@ fn a_decline_keeps_a_harness_wired_before_answers_that_is_off_the_path() {
 
     let text = machine.start_without_terminal();
 
-    assert!(!text.contains("not wired"), "{text}");
+    assert!(!text.contains("not connected"), "{text}");
     assert!(text.contains("plotkeeper: rewired Codex"), "{text}");
 }
 
