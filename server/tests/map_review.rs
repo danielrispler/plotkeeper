@@ -13,7 +13,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Arc, mpsc},
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 use studio_server::map_review::{
@@ -136,12 +136,36 @@ impl Harness for Reviewer {
     }
 }
 
+/// The home's `settings.json`, which holds the projects' answers to automatic briefs: never Daniel's own ([`isolated_home`]).
+fn settings_file() -> PathBuf {
+    let data = studio_hook::data_dir(&std::env::home_dir().unwrap());
+    fs::create_dir_all(&data).unwrap();
+    data.join("settings.json")
+}
+
+/// PR 7's file in the reviews' store `store`.
+fn stored_file(store: &Path) -> Option<PathBuf> {
+    (fs::read_dir(store).into_iter().flatten())
+        .map(|entry| entry.unwrap().path().join("7.json"))
+        .find(|file| file.is_file())
+}
+
+fn stored_in(store: &Path) -> String {
+    stored_file(store)
+        .and_then(|file| fs::read_to_string(file).ok())
+        .unwrap_or_default()
+}
+
+type Meanwhile = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
 struct Bench {
     origin: PathBuf,
     project: PathBuf,
     runner: Arc<Runner>,
     reviews: Arc<MapReviews>,
     changes: mpsc::Receiver<String>,
+    /// Done once, the next time the runner says its runs changed, before the reviews hear of it: a submission says so before it returns.
+    meanwhile: Meanwhile,
     /// Stops the launchers the test left running. Declared after the runner, so it drops once nothing can start another,
     /// and before `dir`, so it drops while their folders are still there.
     _guard: LauncherGuard,
@@ -201,6 +225,51 @@ impl Bench {
         write(&self.origin, "system-map.json", map);
         git(&self.origin, &["commit", "-qam", "a new base"]);
         git(&self.project, &["pull", "-q"]);
+    }
+
+    /// The project's own answer to automatic briefs, as `settings.json` holds it.
+    fn auto(&self, value: serde_json::Value) {
+        let text = serde_json::json!({ "prBriefs": { "projects": { self.project(): value } } });
+        fs::write(settings_file(), text.to_string()).unwrap();
+    }
+
+    /// PR 7's reviews as the store keeps them; empty before the first.
+    fn stored(&self) -> String {
+        stored_in(&self.root().join("data/map-reviews"))
+    }
+
+    /// How many runs the harness has run.
+    fn ran(&self) -> usize {
+        let ran = fs::read_to_string(self.root().join("ran")).unwrap_or_default();
+        ran.lines().count()
+    }
+
+    /// A usage limit stops the review that `start` starts.
+    fn limit(&self, start: impl FnOnce()) {
+        let limited = serde_json::json!({ "type": "result", "subtype": "success", "is_error": true,
+            "result": "Claude usage limit reached. Your limit will reset at 5pm.", "total_cost_usd": 0 });
+        fs::write(self.root().join("answer.json"), limited.to_string()).unwrap();
+        fs::write(self.root().join("fail"), "").unwrap();
+        start();
+    }
+
+    /// A usage limit stops the review that `start` starts, and it waits for Resume, its run submitted again.
+    fn limited(&self, start: impl FnOnce()) {
+        self.limit(start);
+        until(self, "the review never waited for Resume", || {
+            let runs = self.runner.runs(&self.project());
+            runs.paused.is_some() && runs.runs.iter().any(|run| run.state == RunState::Queued)
+        });
+        fs::remove_file(self.root().join("fail")).unwrap();
+        self.all_supported();
+    }
+
+    /// plotkeeper stops, and starts again with its queues not paused: each queued run has its turn.
+    fn restart(&mut self) {
+        fs::remove_file(self.root().join("runs/paused.json")).ok();
+        (self.runner, self.reviews, self.changes, self.meanwhile) = start(self.dir.path());
+        self.runner.pick_up();
+        self.reviews.pick_up();
     }
 
     fn author(&self, login: &str) {
@@ -299,7 +368,6 @@ impl Bench {
 }
 
 fn bench() -> Bench {
-    // `prBriefs.auto` is read from the home's `settings.json`: never Daniel's own.
     isolated_home::set();
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_path_buf();
@@ -338,8 +406,35 @@ fn bench() -> Bench {
     )
     .unwrap();
     fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let (runner, reviews, changes, meanwhile) = start(&root);
+    runner.pick_up();
+    let bench = Bench {
+        _guard: LauncherGuard::new(root.join("runs")),
+        dir,
+        origin,
+        project,
+        runner,
+        reviews,
+        changes,
+        meanwhile,
+    };
+    // A stored brief starts a review only for a project that is "on".
+    bench.auto(true.into());
+    bench
+}
+
+/// The runner and the reviews of the bench in `root`, wired as the server's are, and the projects the reviews tell of.
+fn start(
+    root: &Path,
+) -> (
+    Arc<Runner>,
+    Arc<MapReviews>,
+    mpsc::Receiver<String>,
+    Meanwhile,
+) {
+    let data = root.join("data");
     let script = format!(
-        "[ -e .git ] && touch '{0}/saw-git'\nwhile [ -e '{0}/slow' ]; do sleep 0.05; done\ncat '{0}/answer.json'\n[ ! -e '{0}/fail' ]\n",
+        "[ -e .git ] && touch '{0}/saw-git'\necho ran >> '{0}/ran'\nwhile [ -e '{0}/slow' ]; do sleep 0.05; done\ncat '{0}/answer.json'\n[ ! -e '{0}/fail' ]\n",
         root.display()
     );
     let runner = Runner::new(Config {
@@ -357,7 +452,7 @@ fn bench() -> Bench {
     let reviews = MapReviews::new(
         ReviewConfig {
             store: data.join("map-reviews"),
-            gh: Some(gh),
+            gh: Some(root.join("gh")),
             ratify: data.join("ratify.json"),
         },
         &runner,
@@ -365,21 +460,18 @@ fn bench() -> Bench {
     let (tell, changes) = mpsc::channel();
     reviews.on_change(move |project| drop(tell.send(project.to_string())));
     let told = Arc::downgrade(&reviews);
+    let meanwhile = Meanwhile::default();
+    let next = meanwhile.clone();
     runner.on_change(move |project| {
+        let next = next.lock().unwrap().take();
+        if let Some(next) = next {
+            next();
+        }
         if let Some(reviews) = told.upgrade() {
             reviews.runs_changed(project);
         }
     });
-    runner.pick_up();
-    Bench {
-        _guard: LauncherGuard::new(root.join("runs")),
-        dir,
-        origin,
-        project,
-        runner,
-        reviews,
-        changes,
-    }
+    (runner, reviews, changes, meanwhile)
 }
 
 /// A base whose part Core holds four items, one on another file, one with no paths and one with no text, with a law of each
@@ -737,24 +829,174 @@ fn a_stored_brief_only_auto_reviews_own_changed_map_text_and_a_stranger_can_be_r
 }
 
 #[test]
-fn with_automatic_briefs_off_a_stored_brief_starts_no_review_but_review_map_text_runs() {
+fn without_an_on_a_stored_brief_starts_no_review_but_review_map_text_runs() {
     let bench = bench();
     bench.author("daniel");
     bench.all_supported();
-    let data = studio_hook::data_dir(&std::env::home_dir().unwrap());
-    fs::create_dir_all(&data).unwrap();
-    fs::write(
-        data.join("settings.json"),
-        r#"{ "prBriefs": { "auto": false } }"#,
-    )
-    .unwrap();
     let head = bench.first_head();
-    bench.reviews.brief_stored(&bench.project(), 7, &head);
-    assert!(bench.commands().is_empty(), "{:?}", bench.commands());
+    // Not asked, off for every project, off for this one, and on for another.
+    for settings in [
+        String::new(),
+        r#"{ "prBriefs": { "auto": false } }"#.into(),
+        serde_json::json!({ "prBriefs": { "auto": true, "projects": { bench.project(): false } } })
+            .to_string(),
+        r#"{ "prBriefs": { "projects": { "/somewhere/else": true } } }"#.into(),
+    ] {
+        fs::write(settings_file(), &settings).unwrap();
+        bench.reviews.brief_stored(&bench.project(), 7, &head);
+        assert!(
+            bench.commands().is_empty(),
+            "{settings}: {:?}",
+            bench.commands()
+        );
+    }
     bench.reviews.request(&bench.project(), 7, &head);
     let view = bench.settled(&head);
     assert_eq!(view.state, ReviewState::Done, "{view:?}");
     assert_eq!(bench.commands().len(), 1);
+}
+
+/// The answer is saved off while a stored brief's review is being started: it is off by the review's turn, which comes before its run is
+/// written down.
+#[test]
+fn a_review_is_dropped_at_a_turn_that_comes_while_it_is_being_submitted() {
+    for pressed in [false, true] {
+        let bench = bench();
+        bench.all_supported();
+        let head = bench.first_head();
+        // Who wrote the PR is not answered until the test says so.
+        let author = bench.root().join("author");
+        let made = Command::new("mkfifo").arg(&author).status().unwrap();
+        assert!(made.success());
+        std::thread::scope(|scope| {
+            let (reviews, project, head) = (&bench.reviews, bench.project(), &head);
+            scope.spawn(move || reviews.brief_stored(&project, 7, head));
+            let calls = bench.root().join("gh.calls");
+            polled("the author was never asked", || {
+                fs::read_to_string(&calls).is_ok_and(|calls| calls.contains("pr view 7"))
+            });
+            bench.auto(false.into());
+            if pressed {
+                // Between the drop and the end of the submission, "Review map text" claims the head again.
+                let (reviews, project) = (bench.reviews.clone(), bench.project());
+                let (head, root) = (head.clone(), bench.root().join("data/map-reviews"));
+                *bench.meanwhile.lock().unwrap() = Some(Box::new(move || {
+                    std::thread::spawn(move || reviews.request(&project, 7, &head));
+                    polled("it never claimed the head", || {
+                        stored_in(&root).contains("asked")
+                    });
+                }));
+            }
+            fs::write(&author, "daniel").unwrap();
+        });
+        let view = bench.settled(&head);
+        if pressed {
+            assert_eq!(view.state, ReviewState::Done, "{view:?}");
+            assert_eq!(bench.ran(), 1);
+        } else {
+            assert_eq!((view.state, view.line), (ReviewState::Idle, None));
+            assert_eq!(bench.ran(), 0);
+            assert!(bench.runner.runs(&bench.project()).runs.is_empty());
+        }
+    }
+}
+
+/// plotkeeper stopped between a review's claim of its head and its run: one nobody asked for is not reviewed at the next start, unless
+/// the project is "on".
+#[test]
+fn a_review_that_never_reached_the_queue_fails_at_a_start_only_when_it_would_have_run() {
+    for (asked, on, state) in [
+        (false, false, ReviewState::Idle),
+        (false, true, ReviewState::Failed),
+        (true, false, ReviewState::Failed),
+    ] {
+        let mut bench = bench();
+        bench.all_supported();
+        let head = bench.first_head();
+        bench.reviews.request(&bench.project(), 7, &head);
+        bench.settled(&head);
+        let mut stored: serde_json::Value = serde_json::from_str(&bench.stored()).unwrap();
+        stored["verdicts"] = serde_json::json!([]);
+        stored["heads"][&head]["state"] = "reviewing".into();
+        stored["heads"][&head]["asked"] = asked.into();
+        fs::write(
+            stored_file(&bench.root().join("data/map-reviews")).unwrap(),
+            stored.to_string(),
+        )
+        .unwrap();
+        bench.auto(on.into());
+        bench.restart();
+        let view = bench.reviews.view(&bench.project(), 7, &head).unwrap();
+        assert_eq!(view.state, state, "asked {asked}, on {on}: {view:?}");
+    }
+}
+
+/// A review that waits in the queue when the project's answer changes (spec #1485, "Reviews already queued follow the answer too").
+#[test]
+fn a_queued_review_nobody_asked_for_is_dropped_at_its_turn_unless_the_project_is_on() {
+    use serde_json::json;
+    // A case: whether "Review map text" started it, whether it was pressed once it was queued, the project's own answer by its
+    // turn, whether that turn comes at a restart or on Resume, and whether it runs.
+    let cases = [
+        (false, false, json!(false), false, false),
+        (false, false, json!(false), true, false),
+        // A hand edit.
+        (false, false, json!("yes"), false, false),
+        (false, false, json!(true), false, true),
+        (false, false, json!(true), true, true),
+        (true, false, json!(false), false, true),
+        (true, false, json!(false), true, true),
+        (false, true, json!(false), false, true),
+        (false, true, json!(false), true, true),
+    ];
+    for (asked, pressed, answer, restart, runs) in cases {
+        let case = format!("asked {asked}, pressed {pressed}, {answer}, restart {restart}");
+        let mut bench = bench();
+        bench.author("daniel");
+        let head = bench.first_head();
+        bench.limited(|| {
+            if asked {
+                bench.reviews.request(&bench.project(), 7, &head);
+            } else {
+                bench.reviews.brief_stored(&bench.project(), 7, &head);
+            }
+        });
+        if pressed {
+            bench.reviews.request(&bench.project(), 7, &head);
+        }
+        // One nobody asked for is stored as a build from before kept every review.
+        let stored = bench.stored();
+        assert_eq!(
+            stored.contains("asked"),
+            asked || pressed,
+            "{case}: {stored}"
+        );
+        bench.auto(answer);
+        if restart {
+            bench.restart();
+        } else {
+            bench.runner.resume();
+        }
+        let view = bench.settled(&head);
+        if runs {
+            assert_eq!(view.state, ReviewState::Done, "{case}: {view:?}");
+            assert_eq!(bench.ran(), 2, "{case}");
+        } else {
+            assert_eq!(
+                (view.state, view.line),
+                (ReviewState::Idle, None),
+                "{case}: not reviewed, and not failed"
+            );
+            assert_eq!(bench.ran(), 1, "{case}");
+            assert!(
+                bench.runner.runs(&bench.project()).runs.is_empty(),
+                "{case}: its run is gone"
+            );
+            // It can be asked for.
+            bench.reviews.request(&bench.project(), 7, &head);
+            assert_eq!(bench.settled(&head).state, ReviewState::Done, "{case}");
+        }
+    }
 }
 
 #[test]
@@ -949,62 +1191,87 @@ fn a_late_brief_of_an_older_head_neither_cancels_the_current_heads_review_nor_st
     assert_eq!(bench.settled(&second).state, ReviewState::Done);
 }
 
+/// A fetch that hangs holds up no other review: the one "Review map text" asks for, and the one of a review a limit stopped, whose
+/// head a `git gc` took meanwhile, since no ref keeps a fork's commits.
 #[test]
 fn a_review_whose_run_is_cancelled_while_another_projects_review_fetches_still_fails() {
-    let bench = bench();
-    bench.author("daniel");
-    bench.all_supported();
-    fs::write(bench.root().join("slow"), "").unwrap();
-    let head = bench.first_head();
-    bench.reviews.brief_stored(&bench.project(), 7, &head);
-    let run = bench.runner.runs(&bench.project()).runs[0].id.clone();
-    // A second project, whose fetch of its PR's head waits until it is let go.
-    let other = bench.root().join("other");
-    git(
-        bench.root(),
-        &[
-            "clone",
-            "-q",
-            &bench.origin.to_string_lossy(),
-            &other.to_string_lossy(),
-        ],
-    );
-    git(&other, &["fetch", "-q", "origin", "refs/pull/7/head"]);
-    let upload = bench.root().join("slow-upload-pack");
-    fs::write(
-        &upload,
-        format!(
-            "#!/bin/sh\ntouch '{0}/fetching'\nwhile [ -e '{0}/hold-fetch' ]; do sleep 0.05; done\nexec git-upload-pack \"$@\"\n",
-            bench.root().display()
-        ),
-    )
-    .unwrap();
-    fs::set_permissions(&upload, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    git(
-        &other,
-        &[
-            "config",
-            "remote.origin.uploadpack",
-            &upload.to_string_lossy(),
-        ],
-    );
-    fs::write(bench.root().join("hold-fetch"), "").unwrap();
-    let reviews = bench.reviews.clone();
-    let project = other.to_string_lossy().into_owned();
-    let at = head.clone();
-    let fetch = std::thread::spawn(move || reviews.request(&project, 7, &at));
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !bench.root().join("fetching").exists() {
-        assert!(Instant::now() < deadline, "the other project never fetched");
-        std::thread::sleep(Duration::from_millis(20));
+    for stopped in [false, true] {
+        let bench = bench();
+        bench.author("daniel");
+        bench.all_supported();
+        fs::write(bench.root().join("slow"), "").unwrap();
+        let head = bench.first_head();
+        // A second project, which lacks the PR's head.
+        let other = bench.root().join("other");
+        let origin = bench.origin.to_string_lossy();
+        let clone = ["clone", "-q", "--no-local", &origin, "other"];
+        git(bench.root(), &clone);
+        let project = other.to_string_lossy().into_owned();
+        if stopped {
+            assert!(bench.reviews.request(&project, 7, &head).is_some());
+            polled("the other project's review never ran", || bench.ran() == 1);
+            git(&other, &["gc", "-q", "--prune=now"]);
+            assert!(review_items(&other, &head).is_empty(), "the head is gone");
+        }
+        // From here on the other project's fetch waits until it is let go.
+        let upload = bench.root().join("slow-upload-pack");
+        fs::write(
+            &upload,
+            format!(
+                "#!/bin/sh\ntouch '{0}/fetching'\nwhile [ -e '{0}/hold-fetch' ]; do sleep 0.05; done\nexec git-upload-pack \"$@\"\n",
+                bench.root().display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&upload, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let upload = upload.to_string_lossy();
+        git(&other, &["config", "remote.origin.uploadpack", &upload]);
+        fs::write(bench.root().join("hold-fetch"), "").unwrap();
+        let asked = if stopped {
+            bench.limit(|| fs::remove_file(bench.root().join("slow")).unwrap());
+            None
+        } else {
+            let (reviews, project, head) = (bench.reviews.clone(), project.clone(), head.clone());
+            Some(std::thread::spawn(move || {
+                reviews.request(&project, 7, &head)
+            }))
+        };
+        polled("the other project never fetched", || {
+            bench.root().join("fetching").exists()
+        });
+        // Meanwhile the first project's review starts, and Daniel cancels it in the Runs tray.
+        let (reviews, runner) = (bench.reviews.clone(), bench.runner.clone());
+        let (first, at) = (bench.project(), head.clone());
+        std::thread::spawn(move || {
+            reviews.brief_stored(&first, 7, &at);
+            let run = runner.runs(&first).runs[0].id.clone();
+            runner.cancel(&run).unwrap();
+        });
+        polled("the fetch held up the first project's review", || {
+            let view = bench.reviews.view(&bench.project(), 7, &head);
+            view.unwrap().state == ReviewState::Failed
+        });
+        fs::remove_file(bench.root().join("hold-fetch")).unwrap();
+        if let Some(asked) = asked {
+            fs::remove_file(bench.root().join("slow")).unwrap();
+            let view = asked.join().unwrap();
+            assert!(view.is_some(), "it reviews the head it fetched");
+        } else {
+            polled("the stopped review never waited for Resume", || {
+                let runs = bench.runner.runs(&project).runs;
+                runs.iter().any(|run| run.state == RunState::Queued)
+            });
+        }
     }
-    // Daniel cancels the first project's review in the Runs tray while the other one fetches.
-    bench.runner.cancel(&run).unwrap();
-    fs::remove_file(bench.root().join("hold-fetch")).unwrap();
-    fs::remove_file(bench.root().join("slow")).unwrap();
-    fetch.join().unwrap();
-    let view = bench.reviews.view(&bench.project(), 7, &head).unwrap();
-    assert_eq!(view.state, ReviewState::Failed, "{view:?}");
+}
+
+/// Waits until `done`, of which nothing tells.
+fn polled(what: &str, done: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !done() {
+        assert!(Instant::now() < deadline, "{what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// Waits, on the reviews' own change notices, until `done` holds.
@@ -1066,24 +1333,14 @@ fn a_finished_reviews_run_is_dismissed_once_its_answer_is_kept() {
 fn a_review_stopped_by_a_usage_limit_waits_and_runs_again_on_resume() {
     let bench = bench();
     bench.author("daniel");
-    let limited = serde_json::json!({ "type": "result", "subtype": "success", "is_error": true,
-        "result": "Claude usage limit reached. Your limit will reset at 5pm.", "total_cost_usd": 0 });
-    fs::write(bench.root().join("answer.json"), limited.to_string()).unwrap();
-    fs::write(bench.root().join("fail"), "").unwrap();
     let head = bench.first_head();
-    bench.reviews.brief_stored(&bench.project(), 7, &head);
-    until(&bench, "the review never waited for Resume", || {
-        let runs = bench.runner.runs(&bench.project());
-        runs.paused.is_some() && runs.runs.iter().any(|run| run.state == RunState::Queued)
-    });
+    bench.limited(|| bench.reviews.brief_stored(&bench.project(), 7, &head));
     let view = bench.reviews.view(&bench.project(), 7, &head).unwrap();
     assert_eq!(
         view.state,
         ReviewState::Reviewing,
         "it waits, as a queued run does: {view:?}"
     );
-    fs::remove_file(bench.root().join("fail")).unwrap();
-    bench.all_supported();
     bench.runner.resume();
     let view = bench.settled(&head);
     assert_eq!(
@@ -1092,6 +1349,43 @@ fn a_review_stopped_by_a_usage_limit_waits_and_runs_again_on_resume() {
         "{view:?}"
     );
     assert_eq!(bench.commands().len(), 2);
+}
+
+/// The answer turned off while the review runs, before the limit's end is read: one nobody asked for is not queued again, so its head
+/// goes back to not reviewed at once, with no Resume.
+#[test]
+fn a_review_stopped_by_a_usage_limit_in_a_project_turned_off_waits_only_when_asked_for() {
+    for asked in [false, true] {
+        let bench = bench();
+        bench.author("daniel");
+        let head = bench.first_head();
+        let slow = bench.root().join("slow");
+        fs::write(&slow, "").unwrap();
+        let start = || {
+            if asked {
+                bench.reviews.request(&bench.project(), 7, &head);
+            } else {
+                bench.reviews.brief_stored(&bench.project(), 7, &head);
+            }
+            polled("the review never ran", || bench.ran() == 1);
+            bench.auto(false.into());
+            fs::remove_file(&slow).unwrap();
+        };
+        if asked {
+            bench.limited(start);
+            continue;
+        }
+        bench.limit(start);
+        let idle = || {
+            let view = bench.reviews.view(&bench.project(), 7, &head).unwrap();
+            view.state == ReviewState::Idle
+        };
+        polled("it is still under review", idle);
+        polled("a run waits for it", || {
+            bench.runner.runs(&bench.project()).runs.is_empty()
+        });
+        assert!(idle(), "it is not reviewed, and stays so");
+    }
 }
 
 #[test]

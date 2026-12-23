@@ -105,6 +105,7 @@ body[data-layout="focus"] .list { visibility: hidden; }
 .writer-hint, .writer-outcome, .writer-briefs { margin: 0; color: var(--muted); font-size: var(--size-small); overflow-wrap: anywhere; }
 .writer-field { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); font-size: var(--size-small); }
 .writer-auto { display: flex; flex-direction: column; gap: var(--sp-1); }
+.writer-auto .writer-label { min-width: 0; overflow-wrap: anywhere; }
 .writer-auto a { color: var(--fg); text-decoration: underline; text-underline-offset: .2em; }
 .writer-field select, .writer-model-input input { width: calc(var(--select) * 1.6); }
 .writers .writer-test { align-self: flex-start; }
@@ -1080,6 +1081,9 @@ body.resizing { -webkit-user-select: none; user-select: none; cursor: col-resize
 .pr-story { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); }
 .pr-story .pr-quiet, .pr-story-why, .pr-source { color: var(--muted); overflow-wrap: anywhere; }
 .pr-story .run-cost { font-size: var(--size-small); }
+/* The question before a model reads an open PR (#1487): its quiet choices' text lines up with the lines they are described by. */
+.pr-ask-title { margin: 0; }
+.btn.pr-ask-auto, .btn.pr-ask-no { margin-inline-start: calc(var(--sp-4) * -1); }
 .pr-decision-text { margin: 0; }
 /* A decision Ratify shows is a row's button (#963): its text lines up with the decisions that are not, its hover reaching past them. */
 .btn.pr-decision-open { text-align: start; margin-inline: calc(var(--sp-4) * -1); width: calc(100% + var(--sp-4) * 2); }
@@ -1157,6 +1161,10 @@ body.panel-open #map-tray, body.narrow.panel-open .map-legend { display: none; }
 button.tray-row { display: block; width: 100%; font: inherit; color: inherit; text-align: start; background: none; border: 0; cursor: pointer; }
 .tray-row:hover { background: var(--hover); }
 .tray-title { display: block; font-weight: 500; }
+/* The merged PR to try (#1489): a row of its own, or one line under the open PRs, cut to the tray's width; its × beside it. */
+.tray-offer { flex: none; display: flex; align-items: center; gap: var(--sp-2); }
+.tray-offer > .btn:first-child { flex: 1; min-width: 0; }
+.tray-merged .cut { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The rail's quiet row for a waiting PR brief (#344): small, muted, no colour. */
 .brief-ready { display: block; margin: 0 0 var(--sp-4); padding: var(--sp-2) 0; font-size: var(--size-small); color: var(--muted); text-align: start; }
 /* A turn's word on the map (#560): a past-the-cut turn's quiet line, and the newest turn's "Show on map". */

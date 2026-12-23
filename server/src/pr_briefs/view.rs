@@ -21,7 +21,8 @@ pub struct BriefInfo {
     /// see (spec #957): a read at an older head does not count, and a read at the stored head still does once the PR's head moved on (stale).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub chapters_read: Vec<usize>,
-    /// The write running now (`writing`) was asked for by an open of Daniel's (`pr_brief`), not written ahead by a lookup (spec #957).
+    /// The write running now (`writing`) was asked for by a press, or by an open in a project that is "on" (`pr_brief`), not written ahead by a
+    /// lookup (spec #957).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub asked: bool,
     /// The PR touches no part that would fog at Daniel's tiers, so it gets no brief.
@@ -55,6 +56,9 @@ pub struct PrPanel {
     pub merged: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub past: Option<PastOffer>,
+    /// What explaining the PR uses, while it is open; a merged one has it in `past`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage: Option<ExplainUsage>,
     /// The head of the latest stored brief, the one Daniel can see, stale or not; none when no brief is stored.
     pub brief_head: Option<String>,
     /// The chapters of that brief read to their end at its head, by index in the brief's order.
@@ -75,6 +79,14 @@ pub enum PastGh {
     Missing,
     Installed,
     Account,
+}
+
+/// What one brief of a PR uses and takes, from the past stories' figures (spec #1485, "The question"): a range, and the median time in
+/// milliseconds, none with nothing recorded.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ExplainUsage {
+    pub estimate: crate::run_cost::Figure,
+    pub median_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

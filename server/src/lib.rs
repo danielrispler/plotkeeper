@@ -59,6 +59,7 @@ pub mod part_lines;
 mod personal_map;
 pub mod plan;
 pub mod pr_briefs;
+pub mod pr_to_try;
 pub mod pre_flight;
 pub mod projects;
 pub mod prs;
@@ -315,9 +316,11 @@ impl App {
     ) -> io::Result<App> {
         // The PR briefs' writer is Claude whatever `summaries.writer` says, and never the fake of the checks. Without
         // `claude` there is none, so only a short brief, made by code, is stored, and the page says briefs need Claude (spec #320, #634).
+        // The first-run journey's `claude` is itself a fake, which keeps each call in its inbox, so there it stays the writer.
+        let journey = std::env::var_os("PLOTKEEPER_JOURNEY_INBOX").is_some();
         let briefs =
             pr_briefs::PrBriefs::new(match std::env::var("PLOTKEEPER_CARD_WRITER").as_deref() {
-                Ok("fake") => None,
+                Ok("fake") if !journey => None,
                 _ => ClaudeWriter::beside(log)
                     .ok()
                     .filter(ClaudeWriter::claude_found)

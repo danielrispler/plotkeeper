@@ -7,15 +7,16 @@
 // its buttons do, so a redraw keeps the focus, and a press reads the brief at press time, since a kept button may be of a draw before a
 // brief landed. The map's draws (a brief opening or closing) mark what plays, and `map-landed` (a chapter read to its end) reads the PR
 // again.
-// Opening an open PR with no brief stored, a failed write or a stale brief writes it (`pr_brief`, ticket #962), when `claude` can: the
+// Opening an open PR with no current story writes it (`pr_brief`, ticket #962) only in a project that is "on", when `claude` can: the
 // chapters section shows the waiting card (`waitingCard`), a stale brief's chapters readable beside it, played as stored
-// (`playStoredBrief`). When the brief lands (`map-landed`) the panel fills in and nothing plays; a failed write says so, with Try again.
+// (`playStoredBrief`). When the brief lands (`map-landed`) the panel fills in and nothing plays. In any other project the section asks
+// (`askNodes`, spec #1485): only a press on its buttons, whose lines say what is sent, writes it.
 // Map changes' Ratify and a decision's press play the Ratify step alone (#963) from the stored brief, writing nothing; when the brief closes
 // the panel reads the PR again, so what was ratified shows.
 
-import { availability, code, failure, held, hint, invoke, isUnavailable, keyed, listen, messageOf, patch, pressable, text } from "./dom.js";
+import { availability, code, failure, held, hint, invoke, isUnavailable, keyed, listen, messageOf, patch, pressable, statusLine, text } from "./dom.js";
 import { pathLink } from "./editor-link.js";
-import { explained, explanationsOn, explainToggle, onExplanations, PR_PANEL, pressToggle } from "./explanations.js";
+import { explained, explanationsOn, explainToggle, onExplanations, PR_PANEL, pressToggle, settingsSaved } from "./explanations.js";
 import { currentMap, nameIn, onDraw, reloadMap, shownProject } from "./map.js";
 import { openBriefOf, playStoredBrief, waitingCard } from "./map-brief.js";
 import { latestRequest, prTarget, RATIFY_ALONE, unconfirmedReasons } from "./map-brief-model.js";
@@ -23,20 +24,38 @@ import { player, playingBrief, readingRatify } from "./map-brief-player.js";
 import { openDrawer } from "./map-drawer.js";
 import { commitDrawer, draftTime } from "./map-model.js";
 import { panelShown, showPanel } from "./panel.js";
-import { briefInfoOf, type PrPanelView, type PrPlaying, prPanelView, writesOnOpen } from "./pr-panel-model.js";
+import { briefInfoOf, type Consent, type Cost, type PrPanelView, type PrPlaying, prPanelView, standsIn, writesOnOpen } from "./pr-panel-model.js";
+import { sessionProjectName } from "./projects.js";
 import { buildUsage, withHover } from "./run-cost.js";
+import { studio } from "./state.js";
 import type { BriefInfo, BriefView, MapReview, PastGh, PrDiffArgs, PrPanel, RatifyRow } from "./types.js";
 import { briefsWritten } from "./writers.js";
 
 type Got = { panel: PrPanel; brief: BriefView | null; rows: RatifyRow[] | null; review: MapReview | null };
 // The panel shown: its box (made anew by each draw of the left panel), the PR, what was read of it, why a read failed, the line an editor
-// link said, and its `?`, kept across draws so a press keeps the focus. `asking`: the write it asked for, from the ask until the map's
-// state read after its answer, which shows that write or how it ended. `played`: the brief played this PR at the map's last draw.
+// link said, and its `?`, kept across draws so a press keeps the focus. `opening`: opened in a project that is "on" with no write yet, until
+// the first read says whether its stored brief is its story. `asking`: a merged PR's story was asked for and its answer is not read yet.
+// `played`: the brief played this PR at the map's last draw.
 type Shown = {
-  box: HTMLElement; landed: string | undefined; project: string; number: number; got: Got | null; problem: string | null; said: string; toggle: HTMLElement; asking: boolean; played: boolean; gh: PastGh | "failed" | null; ghAsking: boolean;
+  box: HTMLElement; landed: string | undefined; project: string; number: number; got: Got | null; problem: string | null; said: string; toggle: HTMLElement; opening: boolean; asking: boolean; played: boolean; gh: PastGh | "failed" | null; ghAsking: boolean;
 };
 let shown: Shown | null = null;
 const latest = latestRequest();
+
+// What was pressed for an open PR, by PR, so the panel opened again or drawn afresh takes no second press meanwhile. `write`: the write
+// asked for, from the ask until the map's state read after its answer, which shows that write or how it ended. `unsaved` and `unwritten`
+// say what the last press could not do.
+type Pressed = { write: { press: boolean } | null; unsaved: string | null; unwritten: string | null };
+const presses = new Map<string, Pressed>();
+function pressedOf(at: Shown): Pressed {
+  const key = `${at.number} ${at.project}`;
+  const found = presses.get(key) ?? { write: null, unsaved: null, unwritten: null };
+  presses.set(key, found);
+  return found;
+}
+// The projects whose answer is being saved, and the answers saved that the map's state may not have yet.
+const saving = new Set<string>();
+const answered = new Map<string, Consent>();
 
 const landedOf = (at: Shown) => at.landed ?? (at.got?.panel.merged ? at.got.panel.head : undefined);
 
@@ -48,9 +67,12 @@ const isShown = (at: Shown) => {
 /** Draws PR `number` of `project` into `box`, the left panel's `pr` kind (`panel.ts`), and reads it; opening it writes its brief when due. */
 export function prPanelIn(box: HTMLElement, project: string, number: number, landed?: string) {
   const same = shown?.project === project && shown.number === number && landedOf(shown) === landed ? shown : null;
-  shown = { box, project, number, landed, got: same?.got ?? null, problem: null, said: "", toggle: same?.toggle ?? explainToggle(explanationsOn()), asking: false, played: same?.played ?? false, gh: same?.gh ?? null, ghAsking: false };
+  shown = { box, project, number, landed, got: same?.got ?? null, problem: null, said: "", toggle: same?.toggle ?? explainToggle(explanationsOn()), opening: false, asking: false, played: same?.played ?? false, gh: same?.gh ?? null, ghAsking: false };
   hear();
-  if (writesOnOpen(infoOf(shown), briefsWritten())) void write(shown);
+  if (consentOf(shown) === "on" && !pressedOf(shown).write) {
+    if (writesOnOpen(infoOf(shown), briefsWritten(), "on", null)) void write(shown, false);
+    else shown.opening = true;
+  }
   draw();
   void read();
 }
@@ -61,21 +83,56 @@ function infoOf(at: Shown): BriefInfo | null {
   return !landedOf(at) && view?.project === at.project ? briefInfoOf(view.state.ready ?? [], at.number) : null;
 }
 
+// The project's answer to automatic briefs, as its map's state has it. The question stands until an answer is saved.
+function consentOf({ project }: Shown): Consent {
+  const view = currentMap();
+  const now = view?.project === project ? view.state.pr_consent : "ask";
+  if (now !== "ask") answered.delete(project);
+  return saving.has(project) ? "ask" : (answered.get(project) ?? now);
+}
+
 // Writes the PR's full brief in the background, as the brief's own open does, but plays nothing when it lands: the panel fills in. The
 // panel says it is written until the map's state is read again after the answer: that state shows the write, or how it ended (a write
-// that failed at once may reach the map before the answer does), and the panel follows it from then on.
-async function write(at: Shown) {
-  at.asking = true;
+// that failed at once may reach the map before the answer does), and the panel follows it from then on. `press`: Daniel pressed for it, so
+// it is written whatever the project's answer to automatic briefs (#1486).
+async function write(at: Shown, press: boolean) {
+  const pressed = pressedOf(at);
+  if (pressed.write?.press) return;
+  const mine = { press };
+  pressed.write = mine;
+  pressed.unwritten = null;
   draw();
   try {
-    const got = await invoke("pr_brief", { project: at.project, number: at.number, full: true });
+    const got = await invoke("pr_brief", { project: at.project, number: at.number, full: true, ...(press && { press }) });
     // A brief came at once (one stored meanwhile): it is read.
     if (got && !("writing" in got)) void read();
     await reloadMap().catch(failure("map"));
   } catch (e) {
     failure("pr_brief")(e);
+    pressed.unwritten = `The brief could not be written: ${messageOf(e)}`;
   }
-  at.asking = false;
+  if (pressed.write === mine) pressed.write = null;
+  draw();
+}
+
+// Saves the project's answer, and after a yes writes this PR. The question stays, muted for the whole project (so one save at a time), until
+// the answer is saved.
+async function answer(at: Shown, on: boolean) {
+  const { project } = at;
+  const pressed = pressedOf(at);
+  pressed.unsaved = null;
+  saving.add(project);
+  draw();
+  const text = await invoke("set_pr_briefs_auto", { project, on, expected: studio.texts.settings }).catch((e: unknown) => {
+    failure("set_pr_briefs_auto")(e);
+    pressed.unsaved = `Your answer could not be saved: ${messageOf(e)}`;
+    return null;
+  });
+  saving.delete(project);
+  if (text === null) return draw();
+  answered.set(project, on ? "on" : "off");
+  settingsSaved(text);
+  if (on) return write(at, true);
   draw();
 }
 
@@ -107,6 +164,8 @@ async function read() {
     const offer = rows === undefined ? (panel.merged && brief?.brief.head === panel.head ? null : []) : rows;
     at.got = { panel, brief: brief && panel.merged ? { ...brief, landed: panel.head } : brief, rows: offer, review };
     at.problem = null;
+    if (at.opening && writesOnOpen(infoOf(at), briefsWritten(), consentOf(at), brief)) void write(at, false);
+    at.opening = false;
   } catch (e) {
     if (!wanted() || shown !== at) return;
     at.problem = messageOf(e);
@@ -115,11 +174,11 @@ async function read() {
   void askGh(at);
 }
 
-// Whether gh holds an account decides two of the story's words (#1422), so it is asked after the panel drew, and only when the offer shows
-// them: a button to press, or a commit-only story that could be written again. A failed question leaves the button as it is.
+// Whether gh holds an account decides the story's words on what is sent and from what it is told (#1422, #1487), so it is asked after the
+// panel drew, and only when the offer shows them: a button to press, Try again's too, or a commit-only story that could be written again. A failed question leaves the button as it is.
 async function askGh(at: Shown) {
   const past = at.got?.panel.past;
-  if (at.ghAsking || !past || !at.got?.panel.merged || !((past.state === "ready" && !past.reason) || (past.state === "stored" && past.rewrite_with_gh))) return;
+  if (at.ghAsking || !past || !at.got?.panel.merged || !(((past.state === "ready" || past.state === "failed") && !past.reason) || (past.state === "stored" && past.rewrite_with_gh))) return;
   at.ghAsking = true;
   at.gh = await invoke("past_story_gh", { project: at.project }).catch((e: unknown) => {
     failure("past_story_gh")(e);
@@ -166,12 +225,19 @@ function draw() {
   }
   const got = at.got;
   const reading = readingRatify(at.project, got.brief);
-  const sections = prPanelView({ ...got, rows: reading === undefined ? got.rows : reading, playing: playingOf(at), nameOf, info: infoOf(at), briefs: briefsWritten(), asking: at.asking, gh: at.gh, map: view?.state ?? null });
+  const consent = consentOf(at);
+  const { write: asked } = pressedOf(at);
+  const asking = at.asking || (!!asked && (asked.press || consent === "on"));
+  const sections = prPanelView({ ...got, rows: reading === undefined ? got.rows : reading, playing: playingOf(at), nameOf, info: infoOf(at), briefs: briefsWritten(), consent, asking, gh: at.gh, map: view?.state ?? null });
   head.append(...headerNodes(sections));
   // Ratify alone plays the stored brief as it is, whatever its head: it writes nothing. A press reads the brief at press time, as every
   // listener here does: `patch` keeps a keyed button and its listener from the draw that made it, and a brief may have landed since.
   const ratify = got.brief ? () => void (at.got?.brief && playStoredBrief(at.project, at.number, RATIFY_ALONE, at.got.brief)) : null;
+  const chapters = at.box.querySelector(".pr-chapters");
+  const focused = chapters?.contains(document.activeElement) ? chapters : null;
   patch(at.box, [head, ...whatsNewNodes(at, sections), chaptersNode(at, sections, got), mapNode(sections, ratify), ...decisionsNodes(sections, ratify), ...alsoNodes(at, sections, got.panel), filesNode(at, sections, got.panel), saidNode(at)]);
+  // A draw that took the focused button away, such as an answered choice, leaves the focus on the button left, else on the heading.
+  if (focused && !focused.contains(document.activeElement)) (focused.querySelector<HTMLElement>(".pr-story-button") ?? focused.querySelector<HTMLElement>(".pr-section-title"))?.focus();
 }
 
 function headerNodes(sections: PrPanelView): HTMLElement[] {
@@ -234,9 +300,9 @@ function whatsNewNodes(at: Shown, sections: PrPanelView): HTMLElement[] {
   return [box];
 }
 
-// The brief's state while there is no current brief to read (#962): the waiting card while it is written, a failure with Try again, or
-// why there is none; under the explanations setting, a line on the waiting and failed states.
-function waitNodes(at: Shown, sections: PrPanelView): HTMLElement[] {
+// The brief's state while there is no current brief to read (#962): the waiting card while it is written, or why there is none; under the
+// explanations setting, a line on the waiting state.
+function waitNodes(sections: PrPanelView): HTMLElement[] {
   const wait = sections.wait;
   if (!wait) return [];
   if (wait.kind === "writing") {
@@ -245,22 +311,77 @@ function waitNodes(at: Shown, sections: PrPanelView): HTMLElement[] {
     waitingCard(host, wait.line);
     return explained(host, PR_PANEL.writing, explanationsOn());
   }
-  if (wait.kind === "failed") {
-    const row = keyed(text("div", "", "pr-failed"), "failed");
-    // The waiting card takes the button's place: the focus moves to the Chapters heading, not the page.
-    const retry = () => {
-      void write(at);
-      at.box.querySelector(".pr-chapters")?.querySelector<HTMLElement>(".pr-section-title")?.focus();
-    };
-    const again = keyed(pressable(text("button", "Try again", "primary pr-retry"), null, retry), `retry-${at.number}`);
-    hint(again, "Write this PR's brief again");
-    row.append(text("p", wait.line, "pr-line"), again);
-    return explained(row, PR_PANEL.failed, explanationsOn());
-  }
   return [keyed(text("p", wait.line, "pr-quiet"), `wait-${wait.kind}`)];
 }
 
-// A merged PR's story (#1422): its button with the cost line under it, muted with its reason beside it, never hidden; or the waiting card, or the
+// What a button that explains a PR uses and what its press sends: the two lines that describe it. `share`, of the plan, is the hover.
+function usageOf(cost: Cost | null): { lines: HTMLElement[]; share: string | null } {
+  if (!cost) return { lines: [], share: null };
+  const { line, share } = buildUsage(cost.figure, draftTime(cost.ms));
+  const node = text("p", line, "run-cost pr-story-cost");
+  node.id = "pr-usage";
+  return { lines: [withHover(node, share)], share };
+}
+function sentLine(words: string): HTMLElement {
+  const node = keyed(text("p", words, "pr-quiet"), "sent");
+  node.id = "pr-sent";
+  return node;
+}
+
+// An open PR with no current story, before a model reads it (spec #1485, "The question"): the heading and three choices while the project
+// has no answer, else the first button alone. Each button is one keyed node, so a redraw keeps its focus, and is described by the line
+// under it.
+function askNodes(at: Shown, sections: PrPanelView): HTMLElement[] {
+  const ask = sections.ask;
+  const pressed = pressedOf(at);
+  if (!ask) {
+    // Nothing left to ask: what an earlier press could not do is over, and a later push must not bring it back.
+    pressed.unsaved = pressed.unwritten = null;
+    return [];
+  }
+  const { unsaved, unwritten } = pressed;
+  const choice = (words: string, look: string, says: string, describedBy: string | null, run: () => void) => {
+    const button = keyed(
+      pressable(text("button", words, look), null, () => {
+        // Safari does not focus a clicked button; the draw after the press finds the focus here (`draw`).
+        button.focus();
+        if (!isUnavailable(button)) run();
+      }),
+      `${look}-${at.number}`,
+    );
+    if (describedBy) button.setAttribute("aria-describedby", describedBy);
+    availability(button, says, saving.has(at.project) ? "Saving your answer…" : null);
+    return button;
+  };
+  const block = keyed(text("div", "", "pr-story pr-ask"), "ask");
+  if (ask.lead) block.append(...explained(keyed(text("p", ask.lead, "pr-line"), "lead"), PR_PANEL.failed, ask.failed && explanationsOn()));
+  if (unwritten) block.append(keyed(statusLine("error", unwritten), "unwritten"));
+  const { lines: usage, share } = usageOf(ask.cost);
+  const sent = sentLine(ask.sent);
+  const explain = choice(ask.label, "primary pr-story-button", share ?? "Write this PR's brief with Claude Code", [...usage, sent].map((line) => line.id).join(" "), () => void write(at, true));
+  if (!ask.question) {
+    block.append(explain, ...usage, sent);
+    return [block];
+  }
+  const title = keyed(text("h4", "Explain this PR?", "pr-ask-title"), "title");
+  title.id = "pr-ask-title";
+  block.setAttribute("role", "group");
+  block.setAttribute("aria-labelledby", title.id);
+  const project = text("b", sessionProjectName(at));
+  project.translate = false;
+  const auto = keyed(text("p", "", "pr-quiet"), "auto");
+  auto.id = "pr-auto";
+  auto.append("New PRs in ", project, ", whoever wrote them, and again after each push. Each explanation uses about the same. When your own PR changes the map's text, Claude Code also gets a read-only copy of the project's files to check it. Change this in Settings.");
+  block.append(
+    title, sent, explain, ...usage,
+    choice("Explain PRs automatically", "quiet pr-ask-auto", "Write this one now, and this project's new PRs from here on", auto.id, () => void answer(at, true)), auto,
+    choice("Not now", "quiet pr-ask-no", "Don't ask again in this project; you can still explain a PR", null, () => void answer(at, false)),
+  );
+  if (unsaved) block.append(keyed(statusLine("error", unsaved), "unsaved"));
+  return [block];
+}
+
+// A merged PR's story (#1422): its button with what it uses and sends under it, muted with its reason beside it, never hidden; or the waiting card, or the
 // failure with Try again. The button is one keyed node whatever it says, so a redraw keeps its focus.
 function storyNodes(at: Shown, sections: PrPanelView): HTMLElement[] {
   const story = sections.story;
@@ -275,28 +396,29 @@ function storyNodes(at: Shown, sections: PrPanelView): HTMLElement[] {
   };
   const why = story.why ? [text("p", story.why, "pr-quiet pr-story-why")] : [];
   const again = keyed(pressable(text("button", story.kind === "failed" ? "Try again" : story.label, "primary pr-story-button"), null, press), "story-button");
+  const { lines, share } = usageOf(story.cost);
+  if (story.sent) {
+    lines.push(sentLine(story.sent));
+    again.setAttribute("aria-describedby", lines.map((line) => line.id).join(" "));
+  }
   if (story.kind === "failed") {
-    const row = keyed(text("div", "", "pr-failed"), "failed");
+    const row = keyed(text("div", "", "pr-story pr-failed"), "failed");
     availability(again, "Write this PR's story again", story.why);
-    row.append(text("p", story.line, "pr-line"), again, ...why);
+    row.append(text("p", story.line, "pr-line"), again, ...why, ...lines);
     return explained(row, PR_PANEL.failed, explanationsOn());
   }
   const block = keyed(text("div", "", "pr-story"), "story");
-  const { line, share } = story.cost ? buildUsage(story.cost.figure, draftTime(story.cost.ms)) : { line: "", share: null };
   availability(again, share ?? "Write this PR's story with Claude Code", story.why);
-  block.append(again, ...why);
-  if (story.cost) {
-    block.append(withHover(text("p", line, "run-cost pr-story-cost"), share));
-  }
+  block.append(again, ...why, ...lines);
   if (story.note) block.append(text("p", story.note, "pr-quiet pr-story-note"));
   return [block];
 }
 
 function chaptersNode(at: Shown, sections: PrPanelView, got: Got): HTMLElement {
   const box = section("chapters", "Chapters", PR_PANEL.chapters, sections.read ?? "");
-  // Focusable by code alone, for Try again's press.
+  // Focusable by code alone, for a press whose button goes.
   box.querySelector(".pr-section-title")?.setAttribute("tabindex", "-1");
-  box.append(...waitNodes(at, sections));
+  box.append(...waitNodes(sections), ...askNodes(at, sections));
   const story = storyNodes(at, sections);
   if (!got.brief || !sections.chapters.length) {
     box.append(...story);
@@ -475,13 +597,13 @@ export function openPrPanel(project: string, number: number, chapter?: number, l
 
 /**
  * Plays `chapter` of PR `number`'s full brief beside its panel (past a "Since you read" story) through the brief's own open; a stale
- * brief's as stored (`stored`, the brief read already, else read now), so the press writes nothing and nothing waits on the rewrite that
+ * brief's, or one that only stands in for the story, as stored (`stored`, the brief read already, else read now), so the press writes nothing and nothing waits on the rewrite that
  * opening the panel starts: when that lands the panel fills in and nothing plays. Every chapter the panel or a way in plays comes here.
  */
 async function playChapter(project: string, number: number, chapter: number, stored: BriefView | null = null, landed = stored?.landed) {
   const view = currentMap();
   const info = view?.project === project ? briefInfoOf(view.state.ready ?? [], number) : null;
-  if (!landed && !info?.stale) return openBriefOf(project, number, chapter, true);
+  if (!landed && !info?.stale && !standsIn(stored, briefsWritten())) return openBriefOf(project, number, chapter, true);
   const brief =
     stored ??
     (await invoke("pr_brief_stored", prTarget(project, number, landed)).catch((e: unknown) => {

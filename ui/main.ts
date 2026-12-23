@@ -15,7 +15,7 @@ import { cut, element, failure, hint, invoke, listen, logUncaught, stopEvents, w
 import { type Actions, dismiss, newestUnseen, nextNeedsYou, paletteEntries, run, stepLine, stepSession, titled, windowBinding } from "./keys.js";
 import { hover, realClock } from "./hover.js";
 import { arrange, listOverlaid, type LayoutMode } from "./layout.js";
-import { currentMap, fitMap, listRead, mapEscape, onDraw, onUnread, openMap, projectsChanged, shownProject, startMap } from "./map.js";
+import { currentMap, fitMap, listRead, mapEscape, onDraw, onUnread, openMap, projectsChanged, reloadMap, shownAnswer, shownProject, startMap } from "./map.js";
 import { startMapHistory } from "./map-history.js";
 import { startMapSheet } from "./map-sheet.js";
 import { startRuledOut } from "./map-ruled-out.js";
@@ -448,7 +448,13 @@ window.addEventListener("focus", checkWired);
 startWriters({
   summaries: () => studio.files.settings.summaries,
   openFilesIn: () => studio.files.settings.openFilesIn,
-  prBriefsAuto: () => studio.files.settings.prBriefsAuto,
+  answer: shownAnswer,
+  // Every draw, with a map or without one, so the switch follows a project change and an answer given elsewhere (`map-landed`).
+  onMap: (run) => {
+    onDraw(run);
+    onUnread(run);
+  },
+  reload: reloadMap,
   plan: () => studio.files.settings.plan,
   texts: () => studio.texts,
   saved: (settings) => applySettings({ settings, keymap: studio.texts.keymap }),

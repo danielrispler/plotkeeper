@@ -8,8 +8,8 @@ use crate::map::{Fetched, Fetches};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    path::Path,
-    sync::{Arc, Mutex},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
     time::{Duration, Instant},
 };
 use studio_workbench::run::{self, RunError, run_until};
@@ -208,6 +208,27 @@ impl Prs {
         (seq, ready_of(&found, project))
     }
 
+    /// The number and head of every open PR known of `project`, drafts included.
+    pub fn open(&self, project: &str) -> Vec<(u64, String)> {
+        let found = self.found.lock().unwrap();
+        (found.get(project).into_iter())
+            .flat_map(|branches| branches.values())
+            .filter(|pr| pr.state == "OPEN")
+            .map(|pr| (pr.number, pr.head.clone()))
+            .collect()
+    }
+
+    /// The head of `project`'s ready PR `number`, fetched when the clone lacks it ([`have_head`]). A failed fetch is logged: what is
+    /// read of the head then says nothing of it.
+    pub fn open_head(&self, project: &str, number: u64) -> Option<String> {
+        let ready = self.ready(project);
+        let head = ready.into_iter().find(|pr| pr.number == number)?.head;
+        if let Err(why) = have_head(Path::new(project), number, &head) {
+            log::warn!("{why}");
+        }
+        Some(head)
+    }
+
     /// The ready PRs of `project`, by number.
     pub fn ready(&self, project: &str) -> Vec<Ready> {
         ready_of(&self.found.lock().unwrap(), project)
@@ -231,6 +252,99 @@ fn ready_of(found: &HashMap<String, BTreeMap<String, Pr>>, project: &str) -> Vec
         .collect();
     ready.sort_by_key(|r| r.number);
     ready
+}
+
+/// The longest a fetch of one PR's head may take.
+const FETCH_LIMIT: Duration = Duration::from_secs(60);
+
+type Fetching = HashMap<(PathBuf, String), Arc<OnceLock<Result<(), String>>>>;
+/// The heads being fetched, by repository. The PR panel reads a PR through several commands at once, which share one fetch.
+static FETCHING: Mutex<Option<Fetching>> = Mutex::new(None);
+
+fn fetching() -> MutexGuard<'static, Option<Fetching>> {
+    FETCHING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Has commit `head` of PR `number` in the clone `repo`. A fork's branch is no branch of `origin`, so no other fetch brings its commits:
+/// they are fetched from `refs/pull/<number>/head`, only when `head` is missing. The default branch's remote-tracking ref comes up to
+/// date with them, since the PR may hold commits of it newer than the clone's; no other ref is written. Never call it with a lock held.
+pub fn have_head(repo: &Path, number: u64, head: &str) -> Result<(), String> {
+    have_head_within(repo, number, head, FETCH_LIMIT)
+}
+
+/// [`have_head`], its fetch ended after `limit`.
+pub fn have_head_within(
+    repo: &Path,
+    number: u64,
+    head: &str,
+    limit: Duration,
+) -> Result<(), String> {
+    let commit = format!("{head}^{{commit}}");
+    let held = || crate::map::git(repo, &["cat-file", "-e", &commit]).is_ok();
+    if held() {
+        return Ok(());
+    }
+    let key = (repo.to_path_buf(), head.to_string());
+    let fetch = fetching()
+        .get_or_insert_default()
+        .entry(key.clone())
+        .or_default()
+        .clone();
+    let fetched = fetch.get_or_init(|| {
+        let fetched = fetch_head(repo, number, limit);
+        let fetched = if held() {
+            // The commits came, and only the default branch's ref did not move: another fetch was moving it, most likely.
+            fetched.unwrap_or_else(|why| log::warn!("PR #{number}: {why}"));
+            Ok(())
+        } else {
+            fetched.and_then(|()| {
+                let head: String = head.chars().take(7).collect();
+                Err(format!("`origin` does not have its commit {head}: the PR was pushed to since, or is in another repository"))
+            })
+        };
+        // The next ask after this one tries again.
+        fetching().get_or_insert_default().remove(&key);
+        fetched
+    });
+    fetched
+        .clone()
+        .map_err(|why| format!("The commits of PR #{number} are not in this clone, and {why}"))
+}
+
+fn fetch_head(repo: &Path, number: u64, limit: Duration) -> Result<(), String> {
+    if crate::map::git(repo, &["remote", "get-url", "origin"]).is_err() {
+        return Err("it has no remote `origin` to fetch them from".into());
+    }
+    let pull = format!("refs/pull/{number}/head");
+    let fetch = |main: Option<&str>| {
+        let mut fetch = run::git(repo);
+        fetch.args(["fetch", "-q", "--no-tags", "--no-recurse-submodules"]);
+        // Neither `FETCH_HEAD` nor a ref the user's own refspecs would map the PR's to.
+        fetch.args(["--no-write-fetch-head", "--refmap=", "origin", &pull]);
+        // Its errors are read below.
+        run_until(fetch.args(main).env("LC_ALL", "C"), limit)
+    };
+    // The branch a PR is compared with (`map::default_ref`). With no `origin/HEAD` that is the user's own local branch, left as it is.
+    let main = crate::map::default_ref(repo)
+        .and_then(|(name, _)| Some(name.strip_prefix("origin/")?.to_string()))
+        .map(|name| format!("+refs/heads/{name}:refs/remotes/origin/{name}"));
+    let fetched = match fetch(main.as_deref()) {
+        // `origin` renamed its default branch or dropped it, which is no reason not to read the PR.
+        Err(e)
+            if e.to_string()
+                .contains("couldn't find remote ref refs/heads/") =>
+        {
+            fetch(None)
+        }
+        fetched => fetched,
+    };
+    match fetched {
+        Ok(_) => Ok(()),
+        Err(e) if e.to_string().contains("couldn't find remote ref") => Err(format!(
+            "`origin` has no {pull}: is it the GitHub repository the PR is in?"
+        )),
+        Err(e) => Err(format!("`git fetch origin {pull}` failed: {e}")),
+    }
 }
 
 /// Runs `gh pr view <branch>` in `cwd`, as Daniel with its own login; no credential file is read.

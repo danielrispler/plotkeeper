@@ -1,5 +1,7 @@
 //! Background run refusals through the same entry points on every platform.
 
+mod isolated_home;
+
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -265,6 +267,15 @@ fn update_map_scope_gives_the_reason_the_run_cannot_start() {
 
 #[test]
 fn an_automatic_review_skips_even_a_pr_by_the_signed_in_author() {
+    // The project is "on", so nothing but the missing sandbox stops the review.
+    isolated_home::set();
+    let data = studio_hook::data_dir(&std::env::home_dir().unwrap());
+    fs::create_dir_all(&data).unwrap();
+    fs::write(
+        data.join("settings.json"),
+        r#"{ "prBriefs": { "auto": true } }"#,
+    )
+    .unwrap();
     let (_checkout, project, head) = changed_map();
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path();

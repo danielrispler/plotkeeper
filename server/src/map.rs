@@ -14,7 +14,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use studio_workbench::run::{self, run_until};
+use studio_workbench::run::{self, RunError, run_until};
 
 /// The map file's name at the repository's root.
 const MAP_FILE: &str = system_map::MAP_FILE;
@@ -100,6 +100,9 @@ pub struct MapState {
     pub ci: Option<crate::ci_laws::Ci>,
     /// The PRs ready for review (open, not a draft), as last asked (`prs.rs`); the "Ready for review" tray lists them.
     pub ready: Vec<crate::prs::Ready>,
+    /// The project's answer to "may its PRs be explained automatically?" (spec #1485, "Consent"), the only reading of that setting the
+    /// page has.
+    pub pr_consent: crate::settings::PrConsent,
     /// The items the part sheet says are not yet ratified (`ratify.rs`): the map changes that landed after the first run without a
     /// record, and the ones marked so by hand.
     pub ratify: Vec<crate::ratify::Pending>,
@@ -315,6 +318,27 @@ pub fn default_ref(repo: &Path) -> Option<(String, Option<String>)> {
     })
 }
 
+/// Where `head`, an open PR's, left the default branch ([`default_ref`]), else why that cannot be told.
+pub(crate) fn branch_base(repo: &Path, head: &str) -> Result<String, String> {
+    let (reference, _) = default_ref(repo).ok_or("the repository has no default branch")?;
+    let mut base = run::git(repo);
+    match run_until(base.args(["merge-base", &reference, head]), GIT_READ_LIMIT) {
+        Ok(out) => Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string()),
+        // git's answer for two commits with none in common; a commit it does not have is another code.
+        Err(RunError::Failed(out)) if out.status.code() == Some(1) => {
+            let shallow = git(repo, &["rev-parse", "--is-shallow-repository"]);
+            Err(if shallow.is_ok_and(|said| said == "true") {
+                format!(
+                    "This clone is shallow: its history does not reach back to where the PR left {reference}. `git fetch --unshallow` gets the rest."
+                )
+            } else {
+                format!("The PR and {reference} have no commit in common.")
+            })
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// [`default_ref`], with the local branch of the same name when it is `origin`'s (`origin/main`: `refs/heads/main`, which may not
 /// exist).
 pub(crate) fn default_refs(repo: &Path) -> Option<(String, Option<String>)> {
@@ -504,6 +528,7 @@ fn read_from(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapS
         next: None,
         ci: None,
         ready: Vec::new(),
+        pr_consent: crate::settings::PrConsent::Ask,
         ratify: Vec::new(),
         runs: crate::runner::Runs::default(),
         catch_ups: BTreeMap::new(),
@@ -861,6 +886,7 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     }
     state.ci = cache.get(&project);
     state.ready = app.prs.ready(&project);
+    state.pr_consent = crate::settings::pr_consent(&project);
     app.briefs.annotate(&project, &mut state.ready);
     state.ratify = crate::ratify::file()
         .and_then(|file| crate::ratify::start(&file, &project, crate::ratify::now()))
@@ -972,6 +998,7 @@ pub fn pr_diff(args: PrDiffArgs) -> Result<crate::history::Commit, String> {
         let parent = crate::history::parent_of(repo, &commit);
         (commit, Some(parent))
     } else {
+        crate::prs::have_head(repo, number, &head)?;
         (head, base)
     };
     // A story written at the landing lights today's parts. Earlier briefs still use the head map.

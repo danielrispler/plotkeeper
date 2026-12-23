@@ -149,27 +149,12 @@ impl Cache {
         };
         let changes = self.changes(repo, now_ms / 1000)?;
         let origin = git(repo, &["remote", "get-url", "origin"]).ok();
-        let paths = changes
-            .iter()
-            .flat_map(|(_, files)| files.keys().cloned())
-            .collect::<Vec<_>>();
-        let owned = system_map::touched_for_map(&map, &paths).parts;
-        let owners: BTreeMap<_, _> = owned
-            .iter()
-            .flat_map(|part| {
-                part.files
-                    .iter()
-                    .map(|path| (path.as_str(), part.id.as_str()))
-            })
-            .collect();
-        let excluded = excluded_by_attributes(repo, owners.keys().copied())?;
+        let owners = counted_owners(repo, &map, changes.iter().map(|(_, files)| files))?;
         for (entry, files) in changes.iter() {
             let mut by_part: BTreeMap<_, (u64, Vec<String>)> = BTreeMap::new();
             for (path, lines) in files {
-                if let Some(part) = owners.get(path.as_str())
-                    && !excluded.contains(path)
-                {
-                    let (total, paths) = by_part.entry(*part).or_default();
+                if let Some(part) = owners.get(path) {
+                    let (total, paths) = by_part.entry(part).or_default();
                     *total += lines;
                     paths.push(path.clone());
                 }
@@ -225,7 +210,27 @@ fn session_parts(
     system_map::touched_for_map(map, &paths).parts.len()
 }
 
-type FileLines = BTreeMap<String, u64>;
+/// Each path a commit changed, with its changed lines.
+pub(crate) type FileLines = BTreeMap<String, u64>;
+
+/// The part of `map` that owns each path of `changes`, without the paths `.gitattributes` leaves out of This week.
+pub(crate) fn counted_owners<'a>(
+    repo: &Path,
+    map: &system_map::Map,
+    changes: impl Iterator<Item = &'a FileLines>,
+) -> Result<BTreeMap<String, String>, String> {
+    let paths = changes
+        .flat_map(|files| files.keys().cloned())
+        .collect::<Vec<_>>();
+    let mut owners: BTreeMap<_, _> = system_map::touched_for_map(map, &paths)
+        .parts
+        .into_iter()
+        .flat_map(|part| part.files.into_iter().map(move |p| (p, part.id.clone())))
+        .collect();
+    let excluded = excluded_by_attributes(repo, owners.keys().map(String::as_str))?;
+    owners.retain(|path, _| !excluded.contains(path));
+    Ok(owners)
+}
 
 fn git_week(repo: &Path, head: String, now: u64) -> Result<History, String> {
     let mut expires = u64::MAX;
@@ -305,25 +310,46 @@ pub(crate) fn counted_lines(repo: &Path, sha: &str) -> Result<FileLines, String>
 }
 
 fn changed_lines(repo: &Path, sha: &str) -> Result<FileLines, String> {
+    Ok(changed_lines_of(repo, &[sha])?
+        .remove(sha)
+        .unwrap_or_default())
+}
+
+/// [`changed_lines`] of each of `shas`, at least one, in one read of Git.
+pub(crate) fn changed_lines_of(
+    repo: &Path,
+    shas: &[&str],
+) -> Result<BTreeMap<String, FileLines>, String> {
     // Each change is measured against its first parent, or the empty tree for the root.
-    let stat = git(
-        repo,
-        &[
-            "show",
-            "--format=",
-            "--root",
-            "--diff-merges=first-parent",
-            "--numstat",
-            "-z",
-            "-w",
-            "-M",
-            "--no-ext-diff",
-            "--no-textconv",
-            sha,
-            "--",
-        ],
-    )?;
-    Ok(studio_understanding::parse_numstat(&stat)
+    let mut args = vec![
+        "show",
+        "--format=%x00%x00%H",
+        "--root",
+        "--diff-merges=first-parent",
+        "--numstat",
+        "-z",
+        "-w",
+        "-M",
+        "--no-ext-diff",
+        "--no-textconv",
+    ];
+    args.extend(shas);
+    args.push("--");
+    // No path is empty, so two NULs in a row only ever start a commit. A line break stands before its files, even with all of them
+    // left out by `-w`.
+    Ok(git(repo, &args)?
+        .split("\0\0")
+        .filter_map(|commit| {
+            let commit = commit.trim_matches('\0');
+            let (sha, stat) = commit.split_once('\0').unwrap_or((commit, ""));
+            let files = file_lines(stat.trim_start_matches('\n'));
+            (!sha.is_empty()).then(|| (sha.to_owned(), files))
+        })
+        .collect())
+}
+
+fn file_lines(stat: &str) -> FileLines {
+    studio_understanding::parse_numstat(stat)
         .into_iter()
         .filter_map(|file| {
             let lines = file.added? + file.removed?;
@@ -331,7 +357,7 @@ fn changed_lines(repo: &Path, sha: &str) -> Result<FileLines, String> {
             (lines > 0 && !lockfile(name) && !folders.split('/').any(system_map::is_vendor_folder))
                 .then_some((file.path, lines))
         })
-        .collect())
+        .collect()
 }
 
 fn lockfile(name: &str) -> bool {

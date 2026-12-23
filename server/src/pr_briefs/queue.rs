@@ -1,7 +1,8 @@
 //! The briefs being written: the writer, the claims on each PR and the start's picks.
 
-use super::{BriefInfo, BriefView, Did, Seen, chapter_titles, store_of};
+use super::{BriefInfo, BriefView, Did, JudgedBy, Seen, chapter_titles, store_of};
 use crate::prs::Ready;
+use crate::settings::{PrConsent, pr_consent};
 use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet, hash_map::Entry},
@@ -23,8 +24,13 @@ type SharedWriter = Arc<dyn BriefWriter + Send + Sync>;
 /// Who a write is for: written ahead by a lookup, or asked for by an open of Daniel's (spec #957), which the tray says.
 #[derive(Debug, Clone, PartialEq)]
 enum Claim {
+    /// A lookup that may not write (no `claude`, or a project that is not "on"): nothing is said to be written (#1486).
+    Looking,
     Ahead,
+    /// Asked for by an open, which holds only while the project is "on".
     Asked,
+    /// Asked for by a press on a button that says what is sent, which holds whatever the project's answer.
+    Pressed,
     Past(Stage),
     Failed,
 }
@@ -66,9 +72,29 @@ pub struct Startup {
     asked: HashSet<String>,
     /// Ready PRs the first lookup left for Daniel to open, per project.
     waiting: HashSet<(String, u64)>,
+    /// The projects turned on before `gh pr list` first answered: the PRs that answer finds were open already.
+    leaving: HashSet<String>,
 }
 
 impl Startup {
+    /// `project` was turned on: its PRs that are open are left unwritten at their present heads (`PrBriefs::turned_on`), so none waits
+    /// for its opening past its next push.
+    fn turned_on(&mut self, project: &str) {
+        self.waiting.retain(|(p, _)| p != project);
+        if !self.asked.contains(project) {
+            self.leaving.insert(project.to_string());
+        }
+    }
+
+    /// Whether the PRs `gh pr list` has now answered with for `project` are to be left, as `turned_on` could not know them. Once.
+    fn leaves(&mut self, project: &str) -> bool {
+        let leaves = self.asked.contains(project) && self.leaving.remove(project);
+        if leaves {
+            self.waiting.retain(|(p, _)| p != project);
+        }
+        leaves
+    }
+
     /// The numbers of `ready` (of `project`) this lookup may write. `answered`: `gh pr list` has answered for the project, so
     /// `ready` is what is really open. `head_ms` is when a PR's head commit was made, if known; `fresh` whether a brief of the
     /// PR's head is stored and not stale.
@@ -201,13 +227,25 @@ impl PrBriefs {
             let seen = seen.lock().unwrap();
             (seen.quiet.clone(), seen.failed.clone())
         };
+        // Read once, and only when a PR was found quiet.
+        let judged_by = std::cell::OnceCell::new();
+        let judged_by = || {
+            judged_by.get_or_init(|| {
+                user.map(|user| JudgedBy::now(project, user))
+                    .unwrap_or_default()
+            })
+        };
         for pr in ready {
             let latest = store.latest(pr.number);
             let claim = busy.get(&key(pr.number)).cloned();
-            let (writing, asked) = (claim.is_some(), claim == Some(Claim::Asked));
+            let writing = claim.as_ref().is_some_and(|c| *c != Claim::Looking);
+            let asked = matches!(claim, Some(Claim::Asked | Claim::Pressed));
             let failed = !writing && failed.get(&pr.number) == Some(&pr.head);
+            let quiet = !writing
+                && !failed
+                && (quiet.get(&(pr.number, pr.head.clone()))).is_some_and(|by| by == judged_by());
             if latest.is_none() && !writing && !failed {
-                if quiet.contains(&(pr.number, pr.head.clone())) {
+                if quiet {
                     pr.brief = Some(BriefInfo {
                         stale: false,
                         writing: false,
@@ -247,9 +285,14 @@ impl PrBriefs {
                     latest.as_ref().map(|b| b.head.as_str()),
                 ),
                 asked,
-                quiet: false,
+                // With an older brief stored, nothing can replace it: the page says why and stops asking (#1485).
+                quiet,
                 failed,
-                note: seen.lock().unwrap().note(pr.number, &pr.head),
+                // An older brief a lookup left as it is, neither rewritten nor marked for it, has no such note (#1486).
+                note: (latest.as_ref())
+                    .is_none_or(|b| b.stale || b.head == pr.head)
+                    .then(|| seen.lock().unwrap().note(pr.number, &pr.head))
+                    .flatten(),
                 since: story.as_ref().map(|story| story.brief.title.clone()),
                 since_chapters: story
                     .as_ref()
@@ -261,10 +304,11 @@ impl PrBriefs {
         }
     }
 
-    /// Claims `pr` of `project` as being written ahead: `None` when it already is. The claim ends when the guard drops, a panic of the
-    /// write included, so a dead write never leaves the PR busy.
-    pub(super) fn claim(&self, project: &str, pr: u64) -> Option<BusyGuard> {
-        self.claim_target(project, Target::Open(pr), Claim::Ahead)
+    /// Claims `pr` of `project` for a lookup, which writes ahead when it `writes`: `None` when the PR is claimed already. The claim ends
+    /// when the guard drops, a panic of the write included, so a dead write never leaves the PR busy.
+    pub(super) fn claim(&self, project: &str, pr: u64, writes: bool) -> Option<BusyGuard> {
+        let claim = if writes { Claim::Ahead } else { Claim::Looking };
+        self.claim_target(project, Target::Open(pr), claim)
     }
 
     pub(super) fn claim_past(&self, project: &str, commit: &str) -> Option<BusyGuard> {
@@ -301,16 +345,20 @@ impl PrBriefs {
         Some(self.guard(key))
     }
 
-    /// Claims `pr` of `project` as being written because Daniel opened it: as `claim`, and the tray says the write was asked for.
-    /// When the PR is being written already, that write is marked asked, since Daniel has now asked for it, and the answer is `None`.
-    pub(super) fn claim_asked(&self, project: &str, pr: u64) -> Option<BusyGuard> {
+    /// Claims `pr` of `project` as being written because Daniel opened it, or pressed for it: as `claim`, and the tray says the write was
+    /// asked for. When the PR is claimed already, that claim is marked asked, since Daniel has now asked for it, and the answer is
+    /// `None`. A press is never forgotten for a later open.
+    pub(super) fn claim_asked(&self, project: &str, pr: u64, press: bool) -> Option<BusyGuard> {
         let key = (project.to_string(), Target::Open(pr));
+        let claim = if press { Claim::Pressed } else { Claim::Asked };
         match self.busy.lock().unwrap().entry(key.clone()) {
             Entry::Occupied(mut held) => {
-                held.insert(Claim::Asked);
+                if *held.get() != Claim::Pressed {
+                    held.insert(claim);
+                }
                 return None;
             }
-            Entry::Vacant(free) => free.insert(Claim::Asked),
+            Entry::Vacant(free) => free.insert(claim),
         };
         Some(self.guard(key))
     }
@@ -330,12 +378,57 @@ impl PrBriefs {
         &self,
         project: &str,
         pr: u64,
+        press: bool,
         write: impl FnOnce(BusyGuard) + Send + 'static,
     ) -> Opened {
-        if let Some(claim) = self.claim_asked(project, pr) {
+        if let Some(claim) = self.claim_asked(project, pr, press) {
             std::thread::spawn(move || write(claim));
         }
         Opened::Writing { writing: true }
+    }
+
+    /// Saves `project`'s answer with `save`. Turning automatic on writes no PR that is `open` already: each is left as it is at its
+    /// present head, for a press or its next push (spec #1485, "Turning automatic on"). `startup` is held across the save and the
+    /// marks, so a lookup that reads the new answer (`answer`) finds them.
+    pub(super) fn save_answer(
+        &self,
+        project: &str,
+        on: bool,
+        open: impl FnOnce() -> Vec<(u64, String)>,
+        save: impl FnOnce() -> Result<String, String>,
+    ) -> Result<String, String> {
+        let mut startup = self.startup.lock().unwrap();
+        let turned_on = on && pr_consent(project) != PrConsent::On;
+        let text = save()?;
+        if turned_on {
+            startup.turned_on(project);
+            self.leave(project, open());
+        }
+        drop(startup);
+        Ok(text)
+    }
+
+    /// `project`'s answer as a lookup reads it, never between an "on" and its marks (`save_answer`).
+    pub(super) fn answer(&self, project: &str) -> PrConsent {
+        let _saving = self.startup.lock().unwrap();
+        pr_consent(project)
+    }
+
+    /// After `Startup::allowed` told a lookup what it may write: leaves `ready` as it is when the project was turned on before these
+    /// PRs were known.
+    pub(super) fn leave_first(
+        &self,
+        startup: &mut Startup,
+        project: &str,
+        ready: &[(u64, String)],
+    ) {
+        if startup.leaves(project) && pr_consent(project) == PrConsent::On {
+            self.leave(project, ready.to_vec());
+        }
+    }
+
+    fn leave(&self, project: &str, open: Vec<(u64, String)>) {
+        self.seen_of(project).lock().unwrap().unwritten.extend(open);
     }
 
     pub(super) fn seen_of(&self, project: &str) -> Arc<Mutex<Seen>> {
@@ -363,12 +456,24 @@ pub(super) fn chapters_read(
 
 /// Ends a lookup's claim on a PR, after the lookup did `did`. An open of Daniel's that came while the lookup held the claim was told the
 /// brief is being written (`open_in_background`); when the lookup wrote none (it kept the PR as it was, or only marked its brief stale),
-/// `open` starts that open's own write, so it never waits on a write that is not coming. `landed` tells the page (`map-landed`) when the
-/// PR's brief changed or an open was waiting, so the tray stops saying "writing" for a write that ended.
-pub(super) fn end_lookup(claim: BusyGuard, did: Did, open: impl FnOnce(), landed: impl FnOnce()) {
-    let asked = claim.release();
-    if asked && matches!(did, Did::Kept | Did::Staled) {
-        open();
+/// `open` makes that open again, told whether it was a press, so it never waits on a write that is not coming: a press is written, and
+/// another open only while the project is still "on" (`pr_brief`). A press is made again after a write too, since a lookup of a project
+/// that is not "on" can store only the short brief of a PR that loosens a law, which is not its story (`is_story`), and after a failure, once:
+/// that write has a claim of its own and never ends here. `landed` tells the
+/// page (`map-landed`) when the PR's brief changed or an open was waiting, so the tray stops saying "writing" for a write that ended.
+pub(super) fn end_lookup(
+    claim: BusyGuard,
+    did: Did,
+    open: impl FnOnce(bool),
+    landed: impl FnOnce(),
+) {
+    let held = claim.release();
+    let press = held == Some(Claim::Pressed);
+    let asked = press || held == Some(Claim::Asked);
+    if asked && matches!(did, Did::Kept | Did::Staled)
+        || press && matches!(did, Did::Wrote | Did::Failed)
+    {
+        open(press);
     }
     if did != Did::Kept || asked {
         landed();
@@ -399,10 +504,10 @@ impl BusyGuard {
         }
     }
 
-    /// Ends the claim: true when an open of Daniel's asked for the write while it was held.
-    pub(super) fn release(mut self) -> bool {
-        let key = self.key.take();
-        key.and_then(|key| self.busy.lock().unwrap().remove(&key)) == Some(Claim::Asked)
+    /// Ends the claim, and says who it was for at its end.
+    fn release(mut self) -> Option<Claim> {
+        let key = self.key.take()?;
+        self.busy.lock().unwrap().remove(&key)
     }
 }
 

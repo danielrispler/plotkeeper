@@ -73,6 +73,7 @@ function git(args, gitEnv = env) {
   return execFileSync("git", args, { cwd: checkout, env: gitEnv, encoding: "utf8", timeout: 10_000 }).trim();
 }
 
+const merged = "Name what amber and birch keep (#14)";
 function makeCheckout() {
   git(["init", "-q", "-b", "main"]);
   git(["config", "maintenance.auto", "false"]);
@@ -86,9 +87,13 @@ function makeCheckout() {
     const date = new Date(now - days * 86_400_000).toISOString();
     const message = days === 3
       ? "Connect the parts (#12)\n\nCo-authored-by: Claude <noreply@anthropic.com>"
-      : `Update the fixture, day ${7 - days}`;
+      : days === 2 ? merged : `Update the fixture, day ${7 - days}`;
     // Longer activity on amber also gives the open details a useful scroll range.
     writeFileSync(join(checkout, "amber/activity.ts"), `export const day = ${days};\n`);
+    // The one PR here worth a look: 40 lines in two parts.
+    if (days === 2) for (const part of ["amber", "birch"]) {
+      writeFileSync(join(checkout, part, "names.ts"), Array.from({ length: 20 }, (_, i) => `export const name${i} = "${part} ${i}";\n`).join(""));
+    }
     git(["add", "."]);
     git(["commit", "-qm", message, "--date", date], { ...env, GIT_COMMITTER_DATE: date });
   }
@@ -684,7 +689,17 @@ async function readyBuild() {
 
   step = "10-start-with";
   await exploreBeforeText();
-  const firstDraw = await finishBuild(second, true, false, readWhileChecked);
+  const firstDraw = await finishBuild(second, true, false, async () => {
+    await readWhileChecked();
+    await page(() => {
+      const send = window.fetch;
+      window.fetch = async (url, init) => {
+        if (url === "/api/pr_to_try") await new Promise((resolve) => { window.releaseOffer = resolve; });
+        return send(url, init);
+      };
+      window.restoreFetch = () => { window.fetch = send; };
+    });
+  });
   step = "10-ready-personal";
   await visibleText('#map-sheet .sheet[data-part="amber"]', purpose("amber"));
   const saved = await personal();
@@ -695,6 +710,11 @@ async function readyBuild() {
   // Report the Ready layout together with the completed recovery checks, even when the camera changes on handoff.
   const ready = await page(geometry);
   checkVisual(() => boxesStay(firstDraw, ready.plates, "First draw to Ready"));
+  // #1489: all of Ready came while the merged PR to try was still being picked.
+  await until("the question for a merged PR", () => page(() => !!window.releaseOffer));
+  assert.equal(await page(() => document.querySelector("#map-tray .tray-offer")), null, "The held offer showed");
+  await page(() => { window.restoreFetch(); window.releaseOffer(); });
+  await visibleText("#map-tray .tray-offer", "#14 · merged · changed 2 parts");
   return saved;
 }
 
@@ -794,10 +814,40 @@ async function editsAcrossReady() {
   console.log("snap:journey A, B and C saved across Ready");
 }
 
+// #1489: the live map offers one merged PR. Opening it reads; no page request and no `claude` call writes its story.
+async function tryAMergedPr() {
+  step = "16-pr-to-try";
+  await visibleText("#map-tray h3", "Try it on a PR you may know");
+  await visibleText("#map-tray .tray-offer", `${merged.replace(" (#14)", "")}#14 · merged · changed 2 parts`);
+  await shot("16-pr-to-try");
+  step = "17-merged-pr";
+  const calls = () => readdirSync(env.PLOTKEEPER_JOURNEY_INBOX).length;
+  const before = calls();
+  await page(() => {
+    const send = window.fetch;
+    window.sentToServer = [];
+    window.fetch = (url, init) => {
+      window.sentToServer.push(url);
+      return send(url, init);
+    };
+  });
+  await click("#map-tray .tray-offer .tray-row");
+  await visibleText('#map-panel[data-kind="pr"]', `merged · ${git(["rev-parse", "HEAD~2"]).slice(0, 7)}`);
+  await visibleText("#map-panel button", "Write this PR's story");
+  await delay(1_000, undefined, { signal: interrupt.signal });
+  const sent = await page(() => window.sentToServer);
+  assert(sent.includes("/api/pr_panel"), "The spy on the page's requests saw nothing");
+  console.log(`snap:journey opening the merged PR asked for ${[...new Set(sent)].sort().join(", ")}`);
+  assert.deepEqual(sent.filter((url) => ["/api/pr_brief", "/api/write_past_story", "/api/set_pr_briefs_auto"].includes(url)), [], "Opening the merged PR sent a write");
+  assert.equal(calls(), before, "Opening the merged PR called claude");
+  await shot("17-merged-pr");
+}
+
 async function journey() {
   await editAndStop(await scanAndOpenWriter());
   await recover(await readyBuild());
   await editsAcrossReady();
+  await tryAMergedPr();
   step = "visual checks";
   assert(!visualFailures.length, visualFailures.join("\n"));
 }

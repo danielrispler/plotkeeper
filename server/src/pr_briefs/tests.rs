@@ -46,7 +46,7 @@ fn stale_map() -> serde_json::Value {
         { "id": "f2", "name": "Two", "hops": [{ "link": "bg", "text": "Beta asks gamma." }] }] })
 }
 
-fn put(dir: &Path, path: &str, text: &str) {
+pub(crate) fn put(dir: &Path, path: &str, text: &str) {
     let file = dir.join(path);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(file, text).unwrap();
@@ -458,7 +458,7 @@ fn opening_a_pr_that_fogs_nothing_tells_the_tray_it_is_quiet() {
     );
     assert!(opened.is_err());
     assert!(
-        seen.lock().unwrap().is_quiet(7, "aaa"),
+        seen.lock().unwrap().quiet_by(7, "aaa").is_some(),
         "the row becomes the quiet one"
     );
 }
@@ -630,7 +630,7 @@ fn the_tray_is_annotated_while_a_brief_is_being_written() {
     let (done_tx, done_rx) = channel();
     std::thread::scope(|scope| {
         scope.spawn(|| {
-            let claim = briefs.claim("/p", 7).expect("free at first");
+            let claim = briefs.claim("/p", 7, true).expect("free at first");
             let with = Writing {
                 writer: Some(&blocking),
                 model: "opus",
@@ -667,7 +667,7 @@ fn opening_a_pr_to_write_returns_at_once_and_the_pr_stays_claimed_until_the_writ
     let (returned_tx, returned_rx) = channel();
     std::thread::scope(|scope| {
         scope.spawn(|| {
-            let opened = briefs.open_in_background("/p", 7, move |claim| {
+            let opened = briefs.open_in_background("/p", 7, false, move |claim| {
                 // A closed channel or a timeout both mean carry on.
                 release_rx.recv_timeout(Duration::from_secs(10)).ok();
                 drop(claim);
@@ -682,19 +682,19 @@ fn opening_a_pr_to_write_returns_at_once_and_the_pr_stays_claimed_until_the_writ
             Opened::Writing { writing: true }
         ));
         assert!(
-            briefs.claim("/p", 7).is_none(),
+            briefs.claim("/p", 7, true).is_none(),
             "the PR is claimed while written"
         );
         // A second open meanwhile is told it is being written, and starts nothing.
         assert!(matches!(
-            briefs.open_in_background("/p", 7, |_| panic!("a second write")),
+            briefs.open_in_background("/p", 7, false, |_| panic!("a second write")),
             Opened::Writing { writing: true }
         ));
         release_tx.send(()).unwrap();
         done_rx.recv_timeout(Duration::from_secs(10)).unwrap();
     });
     // The claim ended with the write.
-    assert!(briefs.claim("/p", 7).is_some());
+    assert!(briefs.claim("/p", 7, true).is_some());
 }
 
 /// An open's write is asked until it ends (it lands or fails, and the claim drops either way); an open while a write ahead runs asks for
@@ -713,7 +713,7 @@ fn an_open_marks_its_write_asked_until_it_ends_and_asks_for_a_write_ahead_it_mee
     };
     let (release_tx, release_rx) = channel::<()>();
     let (done_tx, done_rx) = channel();
-    briefs.open_in_background("/p", 7, move |claim| {
+    briefs.open_in_background("/p", 7, false, move |claim| {
         release_rx.recv_timeout(Duration::from_secs(10)).ok();
         drop(claim);
         done_tx.send(()).unwrap();
@@ -723,44 +723,71 @@ fn an_open_marks_its_write_asked_until_it_ends_and_asks_for_a_write_ahead_it_mee
     done_rx.recv_timeout(Duration::from_secs(10)).unwrap();
     assert_eq!(tray(7), None, "the write ended: no row info is left");
     // A write ahead, then Daniel opens the PR: the write is his now.
-    let ahead = briefs.claim("/p", 8).unwrap();
+    let ahead = briefs.claim("/p", 8, true).unwrap();
     assert_eq!(tray(8), Some((true, false)));
-    briefs.open_in_background("/p", 8, |_| panic!("a second write"));
+    briefs.open_in_background("/p", 8, false, |_| panic!("a second write"));
     assert_eq!(tray(8), Some((true, true)));
     drop(ahead);
     assert_eq!(tray(8), None);
+    // A lookup that may not write says nothing, until Daniel asks for the write.
+    for press in [false, true] {
+        let looking = briefs.claim("/p", 9, false).unwrap();
+        assert_eq!(tray(9), None);
+        briefs.open_in_background("/p", 9, press, |_| panic!("a second write"));
+        assert_eq!(tray(9), Some((true, true)), "a press: {press}");
+        drop(looking);
+        assert_eq!(tray(9), None);
+    }
 }
 
 /// A lookup that holds a PR's claim when Daniel opens it answers the open "writing" (`open_in_background`); when the lookup then writes
 /// no brief (it keeps the PR as it was, or only marks its brief stale), the open's own write starts, so the open never waits on a write that
-/// is not coming. Every end the page must hear of is told (`map-landed`): a changed brief, and an open that was waiting.
+/// is not coming. Every end the page must hear of is told (`map-landed`): a changed brief, and an open that was waiting. A press is made
+/// again as a press, whatever open came after it, and after a failure or a write too: the write can be a short brief that is not the PR's story.
 #[test]
 fn a_lookup_that_writes_nothing_while_an_open_waits_on_it_starts_the_opens_write() {
-    // The lookup's outcome, whether an open came while it held the claim, then whether the open's write started and the page was told.
+    // The lookup's outcome, the opens that came while it held the claim (true: a press), then the open made again (true: as a press)
+    // and whether the page was told.
     let rows = [
-        (Did::Kept, false, (false, false)),
-        (Did::Staled, false, (false, true)),
-        (Did::Kept, true, (true, true)),
-        (Did::Staled, true, (true, true)),
-        (Did::Wrote, true, (false, true)),
-        (Did::Failed, true, (false, true)),
-        (Did::Quiet, true, (false, true)),
-        (Did::Carried, true, (false, true)),
+        (Did::Kept, &[][..], None, false),
+        (Did::Staled, &[], None, true),
+        (Did::Kept, &[false], Some(false), true),
+        (Did::Staled, &[false], Some(false), true),
+        (Did::Wrote, &[false], None, true),
+        (Did::Failed, &[false], None, true),
+        (Did::Quiet, &[false], None, true),
+        (Did::Carried, &[false], None, true),
+        (Did::Kept, &[true], Some(true), true),
+        (Did::Kept, &[true, false], Some(true), true),
+        (Did::Kept, &[false, true], Some(true), true),
+        (Did::Staled, &[true], Some(true), true),
+        (Did::Wrote, &[true], Some(true), true),
+        (Did::Failed, &[true], Some(true), true),
+        (Did::Quiet, &[true], None, true),
+        (Did::Carried, &[true], None, true),
     ];
-    for (did, open, want) in rows {
+    for (did, opens, again, told) in rows {
         let briefs = PrBriefs::new(None);
-        let claim = briefs.claim("/p", 7).unwrap();
-        if open {
-            briefs.open_in_background("/p", 7, |_| panic!("a second write"));
+        let claim = briefs.claim("/p", 7, true).unwrap();
+        for press in opens {
+            briefs.open_in_background("/p", 7, *press, |_| panic!("a second write"));
         }
-        let (opened, landed) = (Cell::new(false), Cell::new(false));
-        end_lookup(claim, did, || opened.set(true), || landed.set(true));
+        let (opened, landed) = (Cell::new(None), Cell::new(false));
+        end_lookup(
+            claim,
+            did,
+            |press| opened.set(Some(press)),
+            || landed.set(true),
+        );
         assert_eq!(
             (opened.get(), landed.get()),
-            want,
-            "{did:?}, an open waiting: {open}"
+            (again, told),
+            "{did:?}, the opens waiting: {opens:?}"
         );
-        assert!(briefs.claim("/p", 7).is_some(), "{did:?}: the claim ended");
+        assert!(
+            briefs.claim("/p", 7, true).is_some(),
+            "{did:?}: the claim ended"
+        );
     }
 }
 
@@ -915,8 +942,8 @@ fn tray_of(
     let briefs = PrBriefs::new(None);
     let _claim = match running {
         Running::Nothing => None,
-        Running::Ahead => briefs.claim("/p", 7),
-        Running::Asked => briefs.claim_asked("/p", 7),
+        Running::Ahead => briefs.claim("/p", 7, true),
+        Running::Asked => briefs.claim_asked("/p", 7, false),
     };
     let mut tray = [ready_pr(7, head)];
     briefs.annotate_with("/p", &store, Some(&user), &mut tray);
@@ -989,13 +1016,16 @@ fn the_parts_a_chapter_lights_are_its_steps_not_its_declared_parts() {
 fn a_write_that_panics_leaves_the_pr_free_to_write_again() {
     let briefs = PrBriefs::new(None);
     let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _claim = briefs.claim("/p", 7).expect("free at first");
-        assert!(briefs.claim("/p", 7).is_none(), "claimed while written");
+        let _claim = briefs.claim("/p", 7, true).expect("free at first");
+        assert!(
+            briefs.claim("/p", 7, true).is_none(),
+            "claimed while written"
+        );
         panic!("the writer died");
     }));
     assert!(panicked.is_err());
     assert!(
-        briefs.claim("/p", 7).is_some(),
+        briefs.claim("/p", 7, true).is_some(),
         "the claim ended with the panic"
     );
 }
@@ -1127,12 +1157,12 @@ fn a_brief_of_an_older_head_or_marked_stale_is_not_fresh() {
     let dir = tempfile::tempdir().unwrap();
     let store = BriefStore::open(dir.path()).unwrap();
     let (seen, fake) = (Mutex::new(Seen::default()), Fake::new());
-    assert!(!has_fresh_brief(&store, &ready_pr(7, "aaa")));
+    assert!(!has_fresh_brief(&store, &ready_pr(7, "aaa"), true));
     lookup(&store, &seen, &fake, "aaa");
-    assert!(has_fresh_brief(&store, &ready_pr(7, "aaa")));
-    assert!(!has_fresh_brief(&store, &ready_pr(7, "bbb")));
+    assert!(has_fresh_brief(&store, &ready_pr(7, "aaa"), true));
+    assert!(!has_fresh_brief(&store, &ready_pr(7, "bbb"), true));
     store.mark_stale(7, "aaa").unwrap();
-    assert!(!has_fresh_brief(&store, &ready_pr(7, "aaa")));
+    assert!(!has_fresh_brief(&store, &ready_pr(7, "aaa"), true));
 }
 
 #[test]
@@ -2650,7 +2680,7 @@ fn store_map(repo: &Path) -> String {
 }
 
 #[derive(Default)]
-struct StoryWriter(Mutex<Vec<String>>);
+pub(crate) struct StoryWriter(pub Mutex<Vec<String>>);
 
 impl BriefWriter for StoryWriter {
     fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, String> {
@@ -3296,7 +3326,7 @@ fn past_story_samples_keep_the_fields_older_builds_read() {
     assert_eq!(crate::fog::chapters_read_at(&user, 488, "open"), [0]);
 }
 
-fn story_app() -> crate::App {
+pub(crate) fn story_app() -> crate::App {
     use std::sync::Arc;
     use studio_understanding::{CardStore, FakeWriter, RiskNotes};
     struct Silent;
@@ -3522,6 +3552,7 @@ fn past_story_offer_counts_placed_and_unowned_files_on_todays_map() {
                 .contains("0.19")
         );
         assert_eq!(panel["past"]["median_ms"], json!(null));
+        assert_eq!(panel.get("usage"), None);
         if !expected.is_null() {
             let shared = std::sync::Arc::new(app);
             let reply = crate::api::call(
@@ -3540,7 +3571,7 @@ fn past_story_offer_counts_placed_and_unowned_files_on_todays_map() {
     }
 }
 
-struct NoPage;
+pub(crate) struct NoPage;
 impl crate::api::Page for NoPage {
     fn focus(&self, _: bool) {}
 }
@@ -3707,4 +3738,1051 @@ fn past_story_command_reports_progress_failure_retry_and_storage() {
         assert_eq!(stored["past"]["rewrite_with_gh"], false, "{case}");
         assert_eq!(press_on(number, landed)["kind"], "stored", "{case}");
     }
+}
+
+/// The map [`OpenPrs`]' `main` holds: a core part, and a law a test tags.
+const LAW_MAP: &str = r#"{ "version": 2,
+  "parts": [{ "id": "alpha", "name": "Alpha", "caption": "c", "purpose": "p", "holds": [], "tier": "core", "paths": ["alpha/"] }],
+  "actors": [], "links": [], "ignored": ["docs/", "system-map.json"], "flows": [],
+  "laws": [{ "id": "alpha-check", "on": "alpha", "backing": "check", "text": "Alpha keeps order." }] }"#;
+
+/// An app over a repository with open PRs, each of which changes `alpha`, and a `gh` that answers for them; its writer counts what it is
+/// asked (spec #1485, "Consent").
+struct OpenPrs {
+    app: std::sync::Arc<crate::App>,
+    writer: std::sync::Arc<StoryWriter>,
+    repo: Repo,
+    bin: tempfile::TempDir,
+    heads: std::collections::BTreeMap<u64, String>,
+    drafts: BTreeSet<u64>,
+    /// GitHub's copy of the repository, once a fork's PR needs one.
+    origin: Option<tempfile::TempDir>,
+}
+
+impl OpenPrs {
+    /// With `settings.json` holding `settings` (none: no file), where PROJECT is this project's folder.
+    fn new(settings: Option<&str>) -> Self {
+        use std::sync::Arc;
+        let bin = tempfile::tempdir().unwrap();
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let folders = [bin.path().to_path_buf()]
+            .into_iter()
+            .chain(std::env::split_paths(&path));
+        let paths = std::env::join_paths(folders).unwrap();
+        // SAFETY: nextest runs each test in its own process, and this one's earlier apps, if any, are idle. `gh` is this one's fake,
+        // by name, since no login shell is there to say where another is.
+        unsafe {
+            std::env::set_var("PATH", paths);
+            std::env::set_var("SHELL", bin.path().join("no-shell"));
+        }
+        let writer = Arc::new(StoryWriter::default());
+        let repo = Repo::new();
+        repo.git(&["checkout", "-q", "main"]);
+        repo.commit(&[
+            ("system-map.json", LAW_MAP),
+            ("alpha/law.rs", "// @law: alpha-check\n"),
+        ]);
+        let prs = Self {
+            app: Self::start(&writer),
+            writer,
+            repo,
+            bin,
+            heads: Default::default(),
+            drafts: Default::default(),
+            origin: None,
+        };
+        prs.settings(settings);
+        prs
+    }
+
+    fn start(writer: &std::sync::Arc<StoryWriter>) -> std::sync::Arc<crate::App> {
+        let mut app = story_app();
+        app.briefs = PrBriefs::new(Some(writer.clone()));
+        std::sync::Arc::new(app)
+    }
+
+    /// plotkeeper stops and starts again: what is only in memory is gone.
+    fn restart(&mut self) {
+        self.app = Self::start(&self.writer);
+    }
+
+    fn settings(&self, text: Option<&str>) {
+        let [file, _] = crate::settings::paths().unwrap();
+        std::fs::remove_file(&file).ok();
+        if let Some(text) = text {
+            std::fs::write(&file, for_project(text, &self.repo.path)).unwrap();
+        }
+    }
+
+    fn settings_text(&self) -> Option<String> {
+        std::fs::read_to_string(&crate::settings::paths().unwrap()[0]).ok()
+    }
+
+    /// The answer the person gives: `set_pr_briefs_auto`, as the page sends it.
+    fn answer(&self, on: bool) {
+        let expected = self.settings_text();
+        let args = serde_json::json!({ "project": self.repo.path, "on": on, "expected": expected });
+        let saved = crate::api::call(&self.app, &NoPage, "set_pr_briefs_auto", args);
+        assert!(saved.is_ok(), "{saved:?}");
+    }
+
+    /// PR `number`, opened with a change to `alpha`, or pushed to again; its head.
+    fn push(&mut self, number: u64) -> String {
+        let text = format!("{number} {:?}", self.heads.get(&number));
+        self.push_files(number, &[(&format!("alpha/{number}.rs"), &text)])
+    }
+
+    /// PR `number`, whose map change makes the check pass: it drops the law with its tag. Its head.
+    fn loosen(&mut self, number: u64) -> String {
+        let mut map: serde_json::Value = serde_json::from_str(LAW_MAP).unwrap();
+        map["laws"] = serde_json::json!([]);
+        let map = map.to_string();
+        self.push_files(number, &[("system-map.json", &map), ("alpha/law.rs", "\n")])
+    }
+
+    fn push_files(&mut self, number: u64, files: &[(&str, &str)]) -> String {
+        let branch = format!("pr-{number}");
+        if self.heads.contains_key(&number) {
+            self.repo.git(&["checkout", "-q", &branch]);
+        } else {
+            self.repo.git(&["checkout", "-q", "-b", &branch]);
+        }
+        self.repo.commit(files);
+        self.pushed(number)
+    }
+
+    /// The folder of GitHub's copy of the repository, cloned at the first ask.
+    fn origin(&mut self) -> std::path::PathBuf {
+        use studio_test_support::git;
+        if self.origin.is_none() {
+            let dir = tempfile::tempdir().unwrap();
+            // Not `repo.path`: on Windows it is a verbatim path (`canonicalize`), which git cannot clone.
+            let from = self.repo.dir.path().to_string_lossy();
+            git(dir.path(), &["clone", "-q", &from, "."]);
+            let url = dir.path().to_string_lossy().replace('\\', "/");
+            self.repo.git(&["remote", "add", "origin", &url]);
+            self.origin = Some(dir);
+        }
+        self.origin.as_ref().unwrap().path().to_path_buf()
+    }
+
+    /// PR `number` of a fork, opened or pushed to again with `files`: its commits are only under `origin`'s `refs/pull/`, as GitHub
+    /// keeps them. Its head.
+    fn fork(&mut self, number: u64, files: &[(&str, &str)]) -> String {
+        use studio_test_support::git;
+        let origin = &self.origin();
+        let from = self.heads.get(&number).map_or("main", String::as_str);
+        git(origin, &["checkout", "-q", "--detach", from]);
+        for (path, text) in files {
+            put(origin, path, text);
+        }
+        git(origin, &["add", "-A"]);
+        git(origin, &["commit", "-q", "-m", "change"]);
+        let head = git(origin, &["rev-parse", "HEAD"]);
+        let name = format!("refs/pull/{number}/head");
+        git(origin, &["update-ref", &name, &head]);
+        self.heads.insert(number, head.clone());
+        self.gh(true);
+        head
+    }
+
+    /// PR `number` is squashed onto `main`; its landed commit.
+    fn merge(&mut self, number: u64) -> String {
+        self.repo
+            .git(&["merge", "-q", "--squash", &format!("pr-{number}")]);
+        let title = format!("Work (#{number})");
+        self.repo.git(&["commit", "-q", "-m", &title]);
+        self.heads.remove(&number);
+        self.gh(true);
+        self.list();
+        self.repo.head()
+    }
+
+    fn holds(&self, commit: &str) -> bool {
+        let commit = format!("{commit}^{{commit}}");
+        crate::map::git(Path::new(&self.repo.path), &["cat-file", "-e", &commit]).is_ok()
+    }
+
+    /// `main` moves on and PR `number` is rebased onto it, the same patch as before; its head.
+    fn rebase(&mut self, number: u64) -> String {
+        let text = self.repo.head();
+        self.repo.commit(&[("docs/main.md", &text)]);
+        self.repo.git(&["checkout", "-q", &format!("pr-{number}")]);
+        self.repo.git(&["rebase", "-q", "main"]);
+        self.pushed(number)
+    }
+
+    fn pushed(&mut self, number: u64) -> String {
+        let head = self.repo.head();
+        self.repo.git(&["checkout", "-q", "main"]);
+        self.heads.insert(number, head.clone());
+        self.gh(true);
+        head
+    }
+
+    /// Whether `gh` holds its answers back.
+    fn hold_gh(&self, hold: bool) {
+        let file = self.bin.path().join("hold");
+        if hold {
+            std::fs::write(file, "").unwrap();
+        } else {
+            std::fs::remove_file(file).unwrap();
+        }
+    }
+
+    /// How often `gh` was asked about PR `number`.
+    fn asked(&self, number: u64) -> usize {
+        let gh = self
+            .bin
+            .path()
+            .join(if cfg!(windows) { "gh.exe" } else { "gh" });
+        let view = ["pr".to_string(), "view".into(), number.to_string()];
+        let calls = studio_test_support::calls(&gh);
+        calls.iter().filter(|c| c.args.starts_with(&view)).count()
+    }
+
+    /// The person reads the brief stored for PR `number` at `head` to its end.
+    fn read(&self, number: u64, head: &str) {
+        let args = serde_json::json!({ "project": self.repo.path, "number": number, "chapter": 0, "head": head });
+        let done = crate::api::call(&self.app, &NoPage, "brief_chapter_done", args);
+        assert!(done.is_ok(), "{done:?}");
+    }
+
+    /// What `gh` answers from now on: each PR as it is, or, not `up`, a failure.
+    fn gh(&self, up: bool) {
+        use studio_test_support::fake::{Behaviour, fake_by_args};
+        let fields =
+            "title,body,headRefOid,mergedAt,createdAt,statusCheckRollup,closingIssuesReferences";
+        let known = self.heads.iter().filter(|_| up);
+        let known: Vec<(String, &String)> = known.map(|(n, head)| (n.to_string(), head)).collect();
+        let args: Vec<[&str; 5]> = known
+            .iter()
+            .map(|(number, _)| ["pr", "view", number, "--json", fields])
+            .collect();
+        let answer = |(number, head): &(String, &String)| Behaviour {
+            stdout: serde_json::json!({
+                "title": format!("PR {number}"), "body": "", "headRefOid": head,
+                "statusCheckRollup": [], "closingIssuesReferences": []
+            })
+            .to_string(),
+            hold_while: Some(self.bin.path().join("hold")),
+            ..Default::default()
+        };
+        let asked: Vec<(&[&str], Behaviour)> = args
+            .iter()
+            .zip(&known)
+            .map(|(args, pr)| (args.as_slice(), answer(pr)))
+            .collect();
+        let offline = Behaviour {
+            stderr: "error connecting to api.github.com".into(),
+            code: 1,
+            record: true,
+            ..Default::default()
+        };
+        fake_by_args(self.bin.path(), "gh", &offline, &asked);
+    }
+
+    /// `gh pr list` answers with every PR.
+    fn list(&self) {
+        let list: Vec<_> = self
+            .heads
+            .iter()
+            .map(|(number, head)| {
+                serde_json::json!({ "number": number, "title": format!("PR {number}"), "state": "OPEN",
+                    "isDraft": self.drafts.contains(number),
+                    "headRefOid": head, "headRefName": format!("pr-{number}") })
+            })
+            .collect();
+        self.app.prs.ask(
+            &self.repo.path,
+            crate::prs::Trigger::TurnEnd,
+            std::time::Instant::now(),
+            &[],
+            |_| crate::prs::Looked::Failed,
+            || Some(serde_json::json!(list).to_string()),
+        );
+    }
+
+    /// One lookup, waited for to its end.
+    fn look(&self) {
+        self.list();
+        let (seq, ready) = self.app.prs.ready_seq(&self.repo.path);
+        for thread in lookup_later(&self.app, &self.repo.path, ready, seq) {
+            thread.join().unwrap();
+        }
+    }
+
+    /// Opens PR `number`'s brief as the page does, waiting for a write it starts: the reply, null for none.
+    fn open(&self, number: u64, press: Option<bool>) -> serde_json::Value {
+        let reply = self.ask(number, press);
+        self.settle(number);
+        reply
+    }
+
+    fn ask(&self, number: u64, press: Option<bool>) -> serde_json::Value {
+        let args = serde_json::json!({ "project": self.repo.path, "number": number, "full": true, "press": press });
+        let reply = crate::api::call(&self.app, &NoPage, "pr_brief", args);
+        serde_json::to_value(reply.unwrap_or_else(|e| panic!("{e:?}"))).unwrap()
+    }
+
+    /// Waits for a write of PR `number` that runs.
+    fn settle(&self, number: u64) {
+        let free = || self.app.briefs.claim(&self.repo.path, number, false);
+        self.until(|| free().is_some());
+    }
+
+    fn until(&self, done: impl Fn() -> bool) {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !done() {
+            assert!(std::time::Instant::now() < end, "never came");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    fn store(&self) -> BriefStore {
+        store_of(&self.repo.path).unwrap()
+    }
+
+    fn calls(&self) -> usize {
+        self.writer.0.lock().unwrap().len()
+    }
+
+    /// The numbers of the PRs whose briefs were written, in order.
+    fn written(&self) -> Vec<u64> {
+        self.store().records().iter().map(|r| r.pr).collect()
+    }
+
+    fn tray(&self, number: u64) -> Option<BriefInfo> {
+        let mut ready = self.app.prs.ready(&self.repo.path);
+        self.app.briefs.annotate(&self.repo.path, &mut ready);
+        ready.into_iter().find(|r| r.number == number)?.brief
+    }
+}
+
+/// Not asked, and off: the answers under which nothing about a PR of PROJECT starts by itself.
+const NOT_ON: [Option<&str>; 2] = [
+    None,
+    Some(r#"{ "prBriefs": { "auto": true, "projects": { "PROJECT": false } } }"#),
+];
+
+#[test]
+fn without_an_on_a_pr_goes_to_the_writer_only_when_a_person_presses_for_it() {
+    for settings in NOT_ON {
+        let mut prs = OpenPrs::new(settings);
+        let first = prs.push(1);
+        prs.push(2);
+        // At a start, and at the same head seen again.
+        prs.look();
+        prs.look();
+        // An open that is no press, as a chapter's or the panel's: there is no brief, and none is written.
+        for press in [None, Some(false)] {
+            assert!(prs.open(1, press).is_null(), "{settings:?}");
+        }
+        assert_eq!(prs.calls(), 0, "{settings:?}");
+        assert_eq!(prs.tray(1), None, "{settings:?}: nothing is said of it");
+        // The panel has what explaining it uses, which a merged PR's offer has in `past`.
+        let panel = pr_panel(&prs.app, prs.repo.path.clone(), 1, None).unwrap();
+        let panel = serde_json::json!(panel);
+        let estimate = panel["usage"]["estimate"]["text"]
+            .as_str()
+            .unwrap_or("none");
+        assert!(estimate.contains("0.19"), "{panel}");
+        assert_eq!(
+            panel["usage"].get("median_ms"),
+            Some(&serde_json::Value::Null)
+        );
+        assert_eq!(panel.get("past"), None);
+        // The press writes this one, once, and saves nothing.
+        assert_eq!(prs.open(1, Some(true))["writing"], true, "{settings:?}");
+        assert_eq!(prs.written(), [1], "{settings:?}");
+        assert_eq!(prs.open(1, Some(true))["brief"]["head"], first);
+        assert_eq!(prs.written(), [1], "{settings:?}: it is stored");
+        assert_eq!(
+            prs.settings_text(),
+            settings.map(|text| for_project(text, &prs.repo.path))
+        );
+        // The next PR, and the next head of this one, seen twice: still nothing by itself, and the older story stays to be read.
+        let calls = prs.calls();
+        prs.push(3);
+        let pushed = prs.push(1);
+        prs.look();
+        prs.look();
+        for number in [2, 3] {
+            assert!(prs.open(number, None).is_null(), "{settings:?} {number}");
+        }
+        assert_eq!(prs.open(1, None)["brief"]["head"], first, "{settings:?}");
+        // One whose write failed.
+        prs.gh(false);
+        assert_eq!(prs.open(1, Some(true))["writing"], true);
+        assert!(prs.tray(1).unwrap().failed, "{settings:?}");
+        assert_eq!(prs.open(1, None)["brief"]["head"], first, "{settings:?}");
+        assert!(
+            prs.tray(1).unwrap().failed,
+            "{settings:?}: the open left it"
+        );
+        assert_eq!(prs.calls(), calls, "{settings:?}");
+        // The person tries again.
+        prs.gh(true);
+        prs.open(1, Some(true));
+        assert_eq!(prs.open(1, None)["brief"]["head"], pushed, "{settings:?}");
+        assert_eq!(prs.written(), [1, 1], "{settings:?}");
+    }
+}
+
+/// A press while a lookup of a project that is not "on" holds the PR's claim: the lookup stores what needs no writer, and the press then
+/// has the story written; an open that is no press gets what is stored, and starts nothing.
+#[test]
+fn without_an_on_a_press_during_a_lookup_is_written_when_the_lookup_ends_and_an_open_is_not() {
+    for settings in NOT_ON {
+        let mut prs = OpenPrs::new(settings);
+        let head = prs.push(1);
+        // It loosens a law too, so the lookup stores the short brief that stands in for the story when there is no writer.
+        let loosened = prs.loosen(2);
+        prs.list();
+        // The lookup of each is held where it asks `gh`.
+        prs.hold_gh(true);
+        let (seq, ready) = prs.app.prs.ready_seq(&prs.repo.path);
+        let looking = lookup_later(&prs.app, &prs.repo.path, ready, seq);
+        for number in [1, 2] {
+            prs.until(|| prs.asked(number) > 0);
+            assert!(prs.ask(number, None).is_null(), "{settings:?} {number}");
+            assert_eq!(
+                prs.tray(number),
+                None,
+                "{settings:?} {number}: only looked at"
+            );
+        }
+        assert_eq!(prs.ask(2, Some(true))["writing"], true);
+        let tray = prs.tray(2).unwrap();
+        assert_eq!((tray.writing, tray.asked), (true, true), "{settings:?}");
+        // Another open of it is told of the same write, and does not make the press less.
+        prs.ask(2, None);
+        prs.hold_gh(false);
+        for thread in looking {
+            thread.join().unwrap();
+        }
+        prs.settle(2);
+        assert_eq!(prs.written(), [2], "{settings:?}");
+        let story = prs.store().get(2, &loosened).unwrap();
+        assert!(!story.short, "{settings:?}: the full brief");
+        assert!(prs.store().get(1, &head).is_none(), "{settings:?}");
+    }
+}
+
+/// A lookup of a project that is not "on" still does what needs no writer (spec #1485, "Opening is not asking").
+#[test]
+fn without_an_on_a_lookup_does_what_needs_no_writer_and_marks_nothing_failed() {
+    let mut prs = OpenPrs::new(None);
+    let loosened = prs.loosen(2);
+    // `gh` fails: nothing failed for the person, who asked for nothing, and the next lookup asks again.
+    prs.gh(false);
+    prs.look();
+    assert_eq!(prs.tray(2), None);
+    prs.gh(true);
+    prs.look();
+    let short = prs.store().get(2, &loosened).expect("the short brief");
+    assert!(short.short && !short.loosenings.is_empty());
+    assert_eq!(prs.calls(), 0);
+    // It opens, and is not the PR's story: a press writes that.
+    assert_eq!(prs.open(2, None)["brief"]["short"], true);
+    assert_eq!(prs.open(2, Some(true))["writing"], true);
+    assert_eq!(prs.open(2, None)["brief"]["head"], loosened);
+    assert!(!prs.store().get(2, &loosened).unwrap().short);
+    assert_eq!(prs.written(), [2]);
+    // A story read to its end is carried over a rebase, with no call; one whose PR changed too stays as it is, to be read.
+    let first = prs.push(1);
+    prs.list();
+    prs.open(1, Some(true));
+    prs.read(1, &first);
+    let calls = prs.calls();
+    let rebased = prs.rebase(1);
+    prs.read(2, &loosened);
+    prs.rebase(2);
+    prs.push(2);
+    prs.look();
+    prs.look();
+    let opened = prs.open(1, None);
+    assert_eq!(opened["brief"]["head"], rebased);
+    let row = prs.tray(1).unwrap();
+    assert!(row.read && !row.stale, "{row:?}");
+    let left = prs.tray(2).unwrap();
+    assert_eq!(
+        (left.stale, left.note),
+        (true, None),
+        "not rewritten, so no word of it"
+    );
+    assert!(!prs.store().get(2, &loosened).unwrap().stale);
+    assert_eq!(prs.calls(), calls);
+    // At a start too, for a PR the start leaves for opening: these three moved last.
+    let again = prs.rebase(1);
+    for number in 3..=5 {
+        prs.push(number);
+    }
+    prs.restart();
+    prs.look();
+    assert_eq!(prs.open(1, None)["brief"]["head"], again);
+    assert_eq!(prs.calls(), calls);
+}
+
+#[test]
+fn an_on_starts_nothing_elsewhere_and_leaves_the_prs_already_open_until_their_next_push() {
+    // On for another project alone.
+    let mut prs = OpenPrs::new(Some(
+        r#"{ "prBriefs": { "projects": { "/somewhere/else": true } } }"#,
+    ));
+    for number in 1..=4 {
+        prs.push(number);
+    }
+    prs.push(5);
+    prs.drafts.insert(5);
+    // The start looks at three and leaves PR 1 for opening.
+    prs.look();
+    assert_eq!(prs.calls(), 0);
+    // PR 2 has a story, of an older head.
+    prs.open(2, Some(true));
+    prs.push(2);
+    prs.look();
+    let calls = prs.calls();
+    let answer = || {
+        let state = crate::map::map_state(prs.repo.path.clone(), false, &prs.app).unwrap();
+        serde_json::json!(state)["pr_consent"].clone()
+    };
+    assert_eq!(answer(), "ask");
+    prs.answer(false);
+    assert_eq!(answer(), "off");
+    prs.answer(true);
+    assert_eq!(answer(), "on");
+    prs.look();
+    prs.look();
+    // Ready for review is no push.
+    prs.drafts.clear();
+    prs.look();
+    prs.look();
+    assert_eq!(prs.calls(), calls, "{:?}", prs.written());
+    assert!(!prs.store().latest(2).unwrap().stale);
+    // Each is written once it is pushed to: a first brief at once, an older one when the head is seen twice.
+    for number in [1, 2, 3, 5] {
+        prs.push(number);
+    }
+    prs.look();
+    prs.look();
+    let mut written = prs.written();
+    written.sort();
+    assert_eq!(written, [1, 2, 2, 3, 5]);
+    // Opening writes it, as ever.
+    assert_eq!(prs.open(4, None)["writing"], true);
+    assert!(prs.written().contains(&4));
+}
+
+#[test]
+fn an_on_given_before_the_first_list_leaves_what_that_list_finds() {
+    let mut prs = OpenPrs::new(None);
+    for number in 1..=4 {
+        prs.push(number);
+    }
+    prs.answer(true);
+    prs.look();
+    prs.look();
+    assert_eq!(prs.calls(), 0);
+    // A push to one, PR 1 the start would have left for opening, and a PR opened since.
+    prs.push(1);
+    prs.push(6);
+    prs.look();
+    let mut written = prs.written();
+    written.sort();
+    assert_eq!(written, [1, 6]);
+    // The same answer again leaves nothing: a project that is on goes on.
+    prs.push(7);
+    prs.list();
+    prs.answer(true);
+    prs.look();
+    assert!(prs.written().contains(&7), "{:?}", prs.written());
+    // Off is read at the next start.
+    prs.answer(false);
+    prs.push(8);
+    prs.look();
+    assert!(!prs.written().contains(&8));
+}
+
+/// A fork's PR is on GitHub alone until something reads it: each command that reads an open PR's head has it fetched, and leaves the
+/// repository's branches and refs as they were.
+#[test]
+fn a_forks_pr_opens_wherever_its_head_is_read() {
+    use serde_json::json;
+    let mut map: serde_json::Value = serde_json::from_str(LAW_MAP).unwrap();
+    map["parts"][0]["purpose"] = "Folds in order.".into();
+    let map = map.to_string();
+    let mut prs = OpenPrs::new(None);
+    let refs = |prs: &OpenPrs| {
+        let git = Path::new(&prs.repo.path).join(".git");
+        (
+            prs.repo.git(&["for-each-ref"]),
+            git.join("FETCH_HEAD").exists(),
+        )
+    };
+    // A clone set up to keep every PR's head as a ref of its own keeps none that is only read here.
+    prs.origin();
+    let pulls = "+refs/pull/*:refs/remotes/pull/*";
+    prs.repo
+        .git(&["config", "--add", "remote.origin.fetch", pulls]);
+    let before = refs(&prs);
+    let cases = [
+        ("pr_panel", "/files/1/path", json!("system-map.json")),
+        ("pr_map_diff", "/parts/alpha", json!("edited")),
+        ("pr_ratify", "/0/id", json!("alpha")),
+        ("pr_map_review", "/state", json!("idle")),
+        ("pr_diff", "/files/1/path", json!("system-map.json")),
+    ];
+    for (number, (command, at, want)) in (1..).zip(cases) {
+        let file = format!("alpha/{number}.rs");
+        let head = prs.fork(number, &[(&file, "1\n"), ("system-map.json", &map)]);
+        prs.list();
+        assert!(!prs.holds(&head), "{command}");
+        let args = json!({ "project": prs.repo.path, "number": number, "head": head, "title": "" });
+        let reply = crate::api::call(&prs.app, &NoPage, command, args);
+        let reply = reply.unwrap_or_else(|e| panic!("{command}: {e:?}"));
+        assert_eq!(reply.pointer(at), Some(&want), "{command}: {reply}");
+        assert_eq!(refs(&prs), before, "{command}");
+    }
+    assert_eq!(prs.calls(), 0);
+}
+
+/// The clone's `origin/main` can be older than the `main` a fork's PR starts from: what others merged since is not the PR's.
+#[test]
+fn a_forks_pr_ahead_of_the_clones_main_shows_its_own_files_alone() {
+    use studio_test_support::git;
+    type Setup<'a> = &'a dyn Fn(&OpenPrs, &Path);
+    let as_cloned: Setup = &|_, _| {};
+    let cases: [(&str, bool, Setup, bool); 4] = [
+        ("it starts from the newer main", false, as_cloned, true),
+        ("it merged the newer main", true, as_cloned, true),
+        (
+            "the clone fetches one other branch",
+            false,
+            &|prs, _| {
+                let one = "+refs/heads/other:refs/remotes/origin/other";
+                prs.repo.git(&["config", "remote.origin.fetch", one]);
+            },
+            true,
+        ),
+        (
+            "`origin` renamed its main",
+            false,
+            &|_, origin| drop(git(origin, &["branch", "-m", "main", "trunk"])),
+            false,
+        ),
+    ];
+    for (case, merges, setup, own_alone) in cases {
+        let mut prs = OpenPrs::new(Some(ON));
+        let origin = prs.origin();
+        prs.repo.git(&["fetch", "-q", "origin"]);
+        prs.repo.git(&["remote", "set-head", "origin", "main"]);
+        std::fs::remove_file(Path::new(&prs.repo.path).join(".git").join("FETCH_HEAD")).unwrap();
+        if merges {
+            prs.fork(1, &[("docs/mine.md", "1\n")]);
+        }
+        git(&origin, &["checkout", "-q", "main"]);
+        put(&origin, "alpha/theirs.rs", "2\n");
+        git(&origin, &["add", "-A"]);
+        git(&origin, &["commit", "-q", "-m", "theirs"]);
+        let main = git(&origin, &["rev-parse", "main"]);
+        if merges {
+            git(&origin, &["checkout", "-q", "--detach", &prs.heads[&1]]);
+            git(&origin, &["merge", "-q", "--no-edit", "main"]);
+            let merged = git(&origin, &["rev-parse", "HEAD"]);
+            prs.heads.insert(1, merged);
+        }
+        prs.fork(1, &[("docs/mine.md", "3\n")]);
+        setup(&prs, &origin);
+        let refs = || {
+            let refs = prs.repo.git(&["for-each-ref", "--format=%(refname)"]);
+            let git = Path::new(&prs.repo.path).join(".git");
+            (refs, git.join("FETCH_HEAD").exists())
+        };
+        let (before, local) = (refs(), prs.repo.git(&["rev-parse", "main"]));
+        prs.list();
+        prs.open(1, Some(true));
+        let panel = pr_panel(&prs.app, prs.repo.path.clone(), 1, None).unwrap();
+        let files: Vec<&str> = panel.files.iter().map(|f| f.path.as_str()).collect();
+        assert!(files.contains(&"docs/mine.md"), "{case}: {files:?}");
+        assert_eq!(files.len() == 1, own_alone, "{case}: {files:?}");
+        assert_eq!(prs.calls() == 0, own_alone, "{case}: a brief of theirs");
+        let tracked = prs.repo.git(&["rev-parse", "origin/main"]);
+        assert_eq!(tracked == main, own_alone, "{case}");
+        assert_eq!(refs(), before, "{case}");
+        assert_eq!(prs.repo.git(&["rev-parse", "main"]), local, "{case}");
+    }
+}
+
+/// An open PR the clone cannot compare with the default branch says why, and leaves the clone as deep as it is.
+#[test]
+fn an_open_pr_with_no_commit_in_common_with_the_default_branch_says_why() {
+    for (shallow, want) in [
+        (true, "This clone is shallow"),
+        (false, "no commit in common"),
+    ] {
+        let mut prs = OpenPrs::new(None);
+        let origin = prs.origin();
+        let edge = prs.repo.git(&["rev-parse", "main"]);
+        if shallow {
+            let from = prs.repo.git(&["rev-parse", "main~1"]);
+            prs.heads.insert(1, from);
+            let file = Path::new(&prs.repo.path).join(".git").join("shallow");
+            std::fs::write(file, format!("{edge}\n")).unwrap();
+        } else {
+            studio_test_support::git(&origin, &["checkout", "-q", "--orphan", "alone"]);
+            studio_test_support::git(&origin, &["commit", "-q", "-m", "alone"]);
+            let alone = studio_test_support::git(&origin, &["rev-parse", "HEAD"]);
+            prs.heads.insert(1, alone);
+        }
+        prs.fork(1, &[("alpha/1.rs", "1\n")]);
+        prs.list();
+        let why = pr_panel(&prs.app, prs.repo.path.clone(), 1, None).unwrap_err();
+        assert!(why.contains(want), "{why}");
+        let still = prs.repo.git(&["rev-parse", "--is-shallow-repository"]);
+        assert_eq!(still, shallow.to_string());
+        assert_eq!(
+            prs.repo.git(&["rev-list", "--count", "main"]) == "1",
+            shallow
+        );
+    }
+}
+
+/// The story of a fork's PR, and a read of it carried over a push, need no one to have opened its panel first.
+#[test]
+fn a_forks_pr_is_written_and_its_read_carried_over() {
+    let mut prs = OpenPrs::new(None);
+    let head = prs.fork(1, &[("alpha/1.rs", "1\n")]);
+    prs.list();
+    prs.open(1, Some(true));
+    assert_eq!(prs.written(), [1]);
+    prs.read(1, &head);
+    let calls = prs.calls();
+    // It touches nothing on the map.
+    let pushed = prs.fork(1, &[("docs/1.md", "1\n")]);
+    prs.look();
+    assert_eq!(prs.open(1, None)["brief"]["head"], pushed);
+    assert_eq!(prs.calls(), calls);
+    prs.answer(true);
+    let second = prs.fork(2, &[("alpha/2.rs", "2\n")]);
+    prs.look();
+    assert!(prs.store().get(2, &second).is_some(), "written ahead");
+}
+
+/// A head that cannot be fetched says why, and is asked for again at the next read.
+#[test]
+fn a_forks_pr_whose_head_cannot_be_fetched_says_why() {
+    let mut prs = OpenPrs::new(None);
+    let head = prs.fork(7, &[("alpha/7.rs", "7\n")]);
+    prs.list();
+    let origin = prs.origin.as_ref().unwrap().path().to_path_buf();
+    let url = prs.repo.git(&["remote", "get-url", "origin"]);
+    let panel = |prs: &OpenPrs| pr_panel(&prs.app, prs.repo.path.clone(), 7, None);
+    let gone = format!("{url}-gone");
+    let moved = studio_test_support::git(&origin, &["rev-parse", "main"]);
+    let point = |to: &str| {
+        studio_test_support::git(&origin, &["update-ref", "refs/pull/7/head", to]);
+    };
+    type Setup<'a> = &'a dyn Fn(&OpenPrs);
+    let cases: [(&str, Setup, &str); 4] = [
+        (
+            "no origin",
+            &|prs| drop(prs.repo.git(&["remote", "remove", "origin"])),
+            "has no remote `origin`",
+        ),
+        (
+            "out of reach",
+            &|prs| drop(prs.repo.git(&["remote", "add", "origin", &gone])),
+            "`git fetch origin refs/pull/7/head` failed: ",
+        ),
+        (
+            "no such PR",
+            &|prs| {
+                prs.repo.git(&["remote", "set-url", "origin", &url]);
+                studio_test_support::git(&origin, &["update-ref", "-d", "refs/pull/7/head"]);
+            },
+            "`origin` has no refs/pull/7/head",
+        ),
+        (
+            "pushed to since",
+            &|_| point(&moved),
+            &format!("does not have its commit {}", &head[..7]),
+        ),
+    ];
+    for (case, setup, want) in cases {
+        setup(&prs);
+        let why = panel(&prs).unwrap_err();
+        assert!(
+            why.starts_with("The commits of PR #7 are not in this clone") && why.contains(want),
+            "{case}: {why}"
+        );
+    }
+    point(&head);
+    assert_eq!(panel(&prs).unwrap().head, head);
+}
+
+/// Code's short brief of a PR while it was open is no story of it once merged: the picker, the panel and the write agree (spec #1485, "A
+/// merged PR to try").
+#[test]
+fn a_merged_pr_with_a_short_brief_alone_is_offered_and_can_be_told() {
+    use serde_json::json;
+    let work = "work\n".repeat(40);
+    let edited = LAW_MAP.replace("\"purpose\": \"p\"", "\"purpose\": \"q\"");
+    type Open<'a> = &'a dyn Fn(&mut OpenPrs) -> String;
+    let cases: [(&str, Open, bool); 3] = [
+        (
+            "it loosens a law",
+            &|prs| {
+                let head = prs.loosen(1);
+                prs.look();
+                prs.push_files(1, &[("alpha/1.rs", &work)]);
+                prs.look();
+                prs.look();
+                head
+            },
+            true,
+        ),
+        (
+            "its first head changed the map alone",
+            &|prs| {
+                let head = prs.push_files(1, &[("system-map.json", &edited)]);
+                prs.look();
+                prs.push_files(1, &[("alpha/1.rs", &work)]);
+                prs.look();
+                head
+            },
+            true,
+        ),
+        // There is nothing more to tell of it: its short brief stands, with no button.
+        (
+            "it changed the map alone",
+            &|prs| {
+                let head = prs.push_files(1, &[("system-map.json", &edited)]);
+                prs.look();
+                head
+            },
+            false,
+        ),
+    ];
+    for (case, open, told) in cases {
+        let mut prs = OpenPrs::new(None);
+        prs.app.briefs.gh.set("no-gh".into()).unwrap();
+        let head = open(&mut prs);
+        assert!(prs.store().get(1, &head).unwrap().short, "{case}");
+        let landed = prs.merge(1);
+        let ask = |command: &str| {
+            let args = json!({ "project": prs.repo.path, "number": 1, "landed": landed });
+            let reply = crate::api::call(&prs.app, &NoPage, command, args);
+            reply.unwrap_or_else(|e| panic!("{case}: {command}: {e:?}"))
+        };
+        let state = || ask("pr_panel")["past"]["state"].clone();
+        // The short brief can still be read.
+        assert_eq!(ask("pr_brief_stored")["brief"]["short"], true, "{case}");
+        if !told {
+            assert!(ask("pr_to_try").is_null(), "{case}");
+            assert_eq!(state(), "stored", "{case}");
+            continue;
+        }
+        assert_eq!(ask("pr_to_try")["landed"], landed, "{case}");
+        assert_eq!(state(), "ready", "{case}");
+        assert_eq!(ask("write_past_story")["kind"], "started", "{case}");
+        prs.until(|| state() == "stored");
+        assert_eq!(ask("pr_brief_stored")["brief"]["head"], landed, "{case}");
+        assert!(ask("pr_to_try").is_null(), "{case}");
+    }
+}
+
+/// A press on "Explain it again" whose new head changes nothing tracked writes nothing: the tray's info says so, and keeps the older
+/// brief's chapters.
+#[test]
+fn a_press_at_a_head_with_nothing_to_explain_says_so_and_keeps_the_older_brief() {
+    for settings in [NOT_ON[0], NOT_ON[1], Some(ON)] {
+        let mut prs = OpenPrs::new(settings);
+        let law = "// @law: alpha-check\n";
+        let work = format!("{law}{}", "work\n".repeat(40));
+        let told = prs.push_files(1, &[("alpha/law.rs", &work)]);
+        prs.list();
+        prs.open(1, Some(true));
+        let calls = prs.calls();
+        assert_eq!(prs.written(), [1], "{settings:?}");
+        prs.push_files(1, &[("alpha/law.rs", law), ("other.txt", "x\n")]);
+        prs.look();
+        let info = prs.tray(1).unwrap();
+        assert!(info.stale && !info.quiet, "{settings:?}: {info:?}");
+        prs.open(1, Some(true));
+        assert_eq!(prs.calls(), calls, "{settings:?}");
+        let info = prs.tray(1).unwrap();
+        assert!(info.quiet && !info.failed, "{settings:?}: {info:?}");
+        assert!(
+            info.stale && !info.chapters.is_empty(),
+            "{settings:?}: {info:?}"
+        );
+        assert_eq!(prs.store().latest(1).unwrap().head, told, "{settings:?}");
+    }
+}
+
+/// "Nothing to explain" holds at the tiers and the map it was judged by, and until a brief is stored.
+#[test]
+fn a_pr_with_nothing_to_explain_is_judged_again_when_the_tiers_or_the_map_change() {
+    type Put<'a> = &'a dyn Fn(&OpenPrs, &str);
+    // The tier of `alpha` as each case sets it.
+    let by_tier: Put = &|prs, tier| {
+        let file = crate::map::state_file().unwrap();
+        crate::map::update_user(&file, &prs.repo.path, |user| {
+            user.tiers.insert("alpha".into(), tier.into());
+        })
+        .unwrap();
+    };
+    let by_map: Put = &|prs, tier| {
+        let map = LAW_MAP.replace("core", tier);
+        put(prs.repo.dir.path(), "system-map.json", &map);
+    };
+    for (case, set) in [("tier", by_tier), ("uncommitted map", by_map)] {
+        for settings in [NOT_ON[0], NOT_ON[1], Some(ON)] {
+            let case = format!("{case}, {settings:?}");
+            let mut prs = OpenPrs::new(settings);
+            if case.starts_with("uncommitted") {
+                prs.repo.git(&["rm", "-q", "system-map.json"]);
+                prs.repo.git(&["commit", "-q", "-m", "no map"]);
+            }
+            let head = prs.push(1);
+            set(&prs, "black-box");
+            prs.list();
+            let quiet = || prs.tray(1).is_some_and(|info| info.quiet);
+            prs.open(1, Some(true));
+            assert!(quiet(), "{case}: {:?}", prs.tray(1));
+            prs.look();
+            assert!(quiet(), "{case}: the same tiers and map");
+            assert_eq!(prs.calls(), 0, "{case}");
+            set(&prs, "core");
+            assert_eq!(prs.tray(1), None, "{case}: it can be explained");
+            if settings == Some(ON) {
+                prs.look();
+            } else {
+                prs.open(1, Some(true));
+            }
+            assert!(prs.store().get(1, &head).is_some(), "{case}");
+            // The brief is there to read, whatever the tier is now.
+            set(&prs, "black-box");
+            assert!(!quiet(), "{case}: {:?}", prs.tray(1));
+        }
+    }
+}
+
+/// `settings` with PROJECT as `path`, escaped as a JSON text: a Windows path has backslashes.
+fn for_project(settings: &str, path: &str) -> String {
+    settings.replace("PROJECT", &path.replace('\\', r"\\"))
+}
+
+const ON: &str = r#"{ "prBriefs": { "projects": { "PROJECT": true } } }"#;
+
+type First = Mutex<Option<Box<dyn FnOnce() + Send>>>;
+
+/// Writes as `writer` does, after `first`, done once, at the first call.
+struct Meanwhile {
+    writer: std::sync::Arc<StoryWriter>,
+    first: First,
+}
+
+impl BriefWriter for Meanwhile {
+    fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, String> {
+        let first = self.first.lock().unwrap().take();
+        if let Some(first) = first {
+            first();
+        }
+        self.writer.write(model, prompt)
+    }
+}
+
+/// An open in a project that is "on" writes the "Since you read" story, then the full brief. Turned off between the two, the second model
+/// call is not made, unless a person pressed.
+#[test]
+fn an_answer_turned_off_during_a_since_story_stops_the_full_brief_an_open_would_write_next() {
+    for (off, press, full) in [
+        (false, false, true),
+        (true, false, false),
+        (true, true, true),
+    ] {
+        let case = format!("turned off {off}, pressed {press}");
+        let mut prs = OpenPrs::new(Some(ON));
+        let read = prs.push(1);
+        prs.look();
+        prs.read(1, &read);
+        let [file, _] = crate::settings::paths().unwrap();
+        let answer =
+            for_project(ON, &prs.repo.path).replace("true", if off { "false" } else { "true" });
+        let mut app = story_app();
+        app.briefs = PrBriefs::new(Some(std::sync::Arc::new(Meanwhile {
+            writer: prs.writer.clone(),
+            first: Mutex::new(Some(Box::new(move || {
+                std::fs::write(file, answer).unwrap();
+            }))),
+        })));
+        prs.app = std::sync::Arc::new(app);
+        let head = prs.push(1);
+        prs.list();
+        let args = serde_json::json!({ "project": prs.repo.path, "number": 1, "press": press });
+        let reply = crate::api::call(&prs.app, &NoPage, "pr_brief", args).unwrap();
+        assert_eq!(reply["writing"], true, "{case}");
+        prs.until(|| prs.store().since(1, &head).is_some());
+        let told = prs.calls();
+        if full {
+            prs.until(|| prs.store().get(1, &head).is_some());
+        } else {
+            // Time for a write that should not start to take its claim.
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            prs.settle(1);
+            assert_eq!(prs.calls(), told, "{case}");
+        }
+        assert_eq!(prs.store().get(1, &head).is_some(), full, "{case}");
+    }
+}
+
+/// An "on" saved while a lookup runs is not the answer that lookup began under: the short brief it stores starts no Map text review, which
+/// would first ask `gh` whose PR it is.
+#[test]
+fn an_on_saved_during_a_lookup_starts_no_review_after_its_brief() {
+    let edited = LAW_MAP.replace("\"purpose\": \"p\"", "\"purpose\": \"q\"");
+    for (settings, during) in [(Some(ON), false), (None, true)] {
+        let mut prs = OpenPrs::new(settings);
+        let head = prs.push_files(1, &[("system-map.json", &edited)]);
+        prs.list();
+        prs.hold_gh(true);
+        let (seq, ready) = prs.app.prs.ready_seq(&prs.repo.path);
+        let looking = lookup_later(&prs.app, &prs.repo.path, ready, seq);
+        prs.until(|| prs.asked(1) > 0);
+        if during {
+            prs.answer(true);
+        }
+        prs.hold_gh(false);
+        for thread in looking {
+            thread.join().unwrap();
+        }
+        assert!(prs.store().get(1, &head).unwrap().short, "{settings:?}");
+        // The write asks for the PR and for its author.
+        assert_eq!(prs.asked(1), if during { 2 } else { 3 }, "{settings:?}");
+    }
+}
+
+/// A short brief that only stands in for a PR's story counts as none at a start of a project that is "on": the start tells the three PRs
+/// that moved last, at its first lookup, and leaves the other for opening.
+#[test]
+fn a_start_with_an_on_tells_the_newest_prs_whose_short_brief_stands_in() {
+    let mut prs = OpenPrs::new(None);
+    for number in 1..=4 {
+        prs.loosen(number);
+        prs.push(number);
+        prs.look();
+    }
+    let short = |prs: &OpenPrs| {
+        (1..=4)
+            .filter(|number| prs.store().latest(*number).is_some_and(|brief| brief.short))
+            .collect::<Vec<u64>>()
+    };
+    assert_eq!(short(&prs), [1, 2, 3, 4]);
+    prs.settings(Some(ON));
+    prs.restart();
+    prs.look();
+    assert_eq!(short(&prs), [1]);
+    assert_eq!(prs.written().len(), 3);
 }

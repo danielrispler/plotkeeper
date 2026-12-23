@@ -848,12 +848,9 @@ impl LawDrafts {
         result.map(|(pr, _)| pr)
     }
 
-    /// With automatic briefs off, nothing else requests this review. Keep the normal head
-    /// guards, verdict reuse and paused queue. A review failure never reopens the PR.
+    /// A person pressed for it, so it is asked for with automatic briefs on too: left to the brief, turning them off before its turn
+    /// would drop it. Keep the normal head guards, verdict reuse and paused queue. A review failure never reopens the PR.
     fn request_review(&self, main: &str, pr: &map_draft::OpenedPr, delivery: &Delivery) {
-        if crate::settings::pr_briefs_auto() {
-            return;
-        }
         let remote = format!("refs/remotes/origin/{}", branch(delivery));
         let repo = Path::new(main);
         let head = map::git(repo, &["rev-parse", "--verify", &remote]).or_else(|_| {

@@ -22,6 +22,7 @@ use studio_server::{
     ratify::Pending,
     run_cost::{Figure, PlanKind},
     runner::{End, Kind, RunState, RunView, Runs},
+    settings::PrConsent,
     staleness::{Activity, Staleness, Touch},
 };
 
@@ -321,6 +322,7 @@ fn empty(status: Status) -> MapState {
         next: None,
         ci: None,
         ready: Vec::new(),
+        pr_consent: PrConsent::Ask,
         ratify: Vec::new(),
         runs: Runs::default(),
         catch_ups: BTreeMap::new(),
@@ -541,6 +543,7 @@ fn wiring() -> [Sample; 2] {
 
 // @law: wire-types-agree
 #[test]
+#[allow(clippy::too_many_lines, reason = "a list of samples, one per shape")]
 fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
     let mut samples: Vec<Sample> = vec![
         ("MapState", json(empty(Status::None))),
@@ -548,6 +551,7 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
             "MapState",
             json(MapState {
                 note: Some("system-map.json does not read: expected a value".into()),
+                pr_consent: PrConsent::Off,
                 reference: Some("origin/main".into()),
                 commit: Some(COMMIT.into()),
                 ..empty(Status::Unreadable)
@@ -569,6 +573,7 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
                 user: user(),
                 ci: Some(ci),
                 ready: ready(),
+                pr_consent: PrConsent::On,
                 ratify: vec![Pending {
                     pr: 306,
                     kind: "law".into(),
@@ -905,9 +910,10 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         micro_worlds::Explored,
         part_catch_ups::Opened as CatchUpOpened,
         pr_briefs::{
-            BriefView, ChangedFile, Opened as BriefOpened, PastGh, PastOffer, PastReason,
-            PastStart, PastState, PrPanel, StaleBase, Waiting,
+            BriefView, ChangedFile, ExplainUsage, Opened as BriefOpened, PastGh, PastOffer,
+            PastReason, PastStart, PastState, PrPanel, StaleBase, Waiting,
         },
+        pr_to_try::PrToTry,
         pre_flight::OpenIssue,
         projects::Project,
         ratify::{
@@ -1207,6 +1213,10 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             // An open PR's panel (spec #957): its brief partly read, a two-chapter story since the read, the map changed, and a binary file.
             json(PrPanel {
                 past: None,
+                usage: Some(ExplainUsage {
+                    estimate: figure("$0.19–$0.34", false),
+                    median_ms: Some(42000),
+                }),
                 number: 334,
                 title: "PR briefs".into(),
                 branch: Some("issue-334-pr-briefs".into()),
@@ -1245,6 +1255,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                     estimate: figure("$0.19–$0.34", false),
                     median_ms: Some(42000),
                 }),
+                usage: None,
                 number: 336,
                 title: "Ready for review tray".into(),
                 branch: None,
@@ -1265,6 +1276,15 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             }),
         ),
         ("PastGh", json(PastGh::Account)),
+        (
+            "PrToTry",
+            json(PrToTry {
+                number: 412,
+                title: "Add team invites".into(),
+                landed: COMMIT.into(),
+                parts: 3,
+            }),
+        ),
         ("PastStart", json(PastStart::Started)),
         (
             "PastStart",
@@ -1694,6 +1714,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             "BriefView",
             "PrPanel",
             "PastGh",
+            "PrToTry",
             "PastStart",
             "WaitingBriefs",
             "RatifyRow",

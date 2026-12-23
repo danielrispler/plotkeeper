@@ -1,7 +1,7 @@
 use super::{
-    brief_backfill_in, edit_text, plain_json, pr_briefs_auto_in, pr_briefs_effort_in,
-    pr_briefs_model_in, run_settings_in, save_explanations_in, save_writer_in, summary_writer_in,
-    write_in,
+    PrConsent, brief_backfill_in, edit_text, plain_json, pr_briefs_effort_in, pr_briefs_model_in,
+    pr_consent_in, run_settings_in, save_explanations_in, save_pr_briefs_auto_in, save_writer_in,
+    summary_writer_in, write_in,
 };
 use serde_json::json;
 use studio_understanding::WriterKind;
@@ -323,25 +323,265 @@ fn the_brief_backfill_reads_its_new_key_first_and_the_old_catch_up_key_when_it_i
 }
 
 #[test]
-fn automatic_pr_briefs_are_on_unless_the_settings_turn_them_off_or_cannot_be_read() {
-    for (text, on) in [
-        ("", true),
-        ("{}", true),
-        (r#"{ "prBriefs": { "model": "sonnet" } }"#, true),
+#[allow(clippy::too_many_lines, reason = "a table of cases, one per row")]
+fn a_projects_answer_is_its_own_then_the_saved_auto_then_not_asked() {
+    use PrConsent::{Ask, Off, On};
+    // A case: the file, and the answers of the project /w/app, of its neighbour /w/tool, and of the folder /w/app/ui.
+    for (text, app, tool, inside) in [
+        // Nothing answered.
+        ("", Ask, Ask, Ask),
+        (" \n", Ask, Ask, Ask),
+        ("{}", Ask, Ask, Ask),
+        (r#"{ "prBriefs": { "model": "sonnet" } }"#, Ask, Ask, Ask),
+        (r#"{ "prBriefs": { "projects": {} } }"#, Ask, Ask, Ask),
+        // A file that cannot be read as settings.
+        ("not json", Off, Off, Off),
+        ("// only a comment", Off, Off, Off),
+        ("[]", Off, Off, Off),
+        ("null", Off, Off, Off),
+        (r#"{ "prBriefs": { "auto": true"#, Off, Off, Off),
+        (r#"{ "prBriefs": 5 }"#, Off, Off, Off),
+        (r#"{ "prBriefs": null }"#, Off, Off, Off),
+        (r#"{ "prBriefs": [] }"#, Off, Off, Off),
         (
-            r#"{ // on
-            "prBriefs": { "auto": true, }, }"#,
-            true,
+            r#"{ "prBriefs": { "auto": true, "projects": ["/w/app"] } }"#,
+            Off,
+            Off,
+            Off,
         ),
-        (r#"{ "prBriefs": { "auto": false } }"#, false),
-        (r#"{ "prBriefs": { "auto": "yes" } }"#, false),
-        (r#"{ "prBriefs": { "auto": null } }"#, false),
-        (r#"{ "prBriefs": { "auto": false"#, false),
-        (r#"{ "prBriefs": 5 }"#, false),
-        ("not json", false),
+        (
+            r#"{ "prBriefs": { "auto": true, "projects": null } }"#,
+            Off,
+            Off,
+            Off,
+        ),
+        // The project's own value, which no other project and no folder inside it takes.
+        (
+            r#"{ "prBriefs": { "projects": { "/w/app": true } } }"#,
+            On,
+            Ask,
+            Ask,
+        ),
+        (
+            r#"{ "prBriefs": { "projects": { "/w/app/": true, }, }, } // on"#,
+            On,
+            Ask,
+            Ask,
+        ),
+        (
+            r#"{ "prBriefs": { "projects": { "/w/app": false } } }"#,
+            Off,
+            Ask,
+            Ask,
+        ),
+        (
+            r#"{ "prBriefs": { "projects": { "/w/app": "yes" } } }"#,
+            Off,
+            Ask,
+            Ask,
+        ),
+        (
+            r#"{ "prBriefs": { "projects": { "/w/app": null } } }"#,
+            Off,
+            Ask,
+            Ask,
+        ),
+        (
+            r#"{ "prBriefs": { "projects": { "/w": true } } }"#,
+            Ask,
+            Ask,
+            Ask,
+        ),
+        (
+            r#"{ "prBriefs": { "projects": { "": true, "/": true } } }"#,
+            Ask,
+            Ask,
+            Ask,
+        ),
+        (
+            r#"{ "prBriefs": { "projects": { "/w/app": true, "/w/tool": false } } }"#,
+            On,
+            Off,
+            Ask,
+        ),
+        // `auto`, for the projects with no value of their own.
+        (r#"{ "prBriefs": { "auto": true } }"#, On, On, On),
+        (r#"{ "prBriefs": { "auto": false } }"#, Off, Off, Off),
+        (r#"{ "prBriefs": { "auto": "yes" } }"#, Off, Off, Off),
+        (r#"{ "prBriefs": { "auto": null } }"#, Off, Off, Off),
+        (
+            r#"{ "prBriefs": { "auto": true, "projects": { "/w/app": false } } }"#,
+            Off,
+            On,
+            On,
+        ),
+        (
+            r#"{ "prBriefs": { "auto": false, "projects": { "/w/app": true } } }"#,
+            On,
+            Off,
+            Off,
+        ),
+        (
+            r#"{ "prBriefs": { "auto": 1, "projects": { "/w/app": true } } }"#,
+            On,
+            Off,
+            Off,
+        ),
+        // Two keys that name one folder: `false` wins, in either order, and the same key twice.
+        (
+            r#"{ "prBriefs": { "projects": { "/w/app": true, "/w/app/": false } } }"#,
+            Off,
+            Ask,
+            Ask,
+        ),
+        (
+            r#"{ "prBriefs": { "projects": { "/w/app": false, "/w/app/": true } } }"#,
+            Off,
+            Ask,
+            Ask,
+        ),
+        (
+            r#"{ "prBriefs": { "projects": { "/w/app": true, "/w/app/": true } } }"#,
+            On,
+            Ask,
+            Ask,
+        ),
+        // The very same key twice is no exception.
+        (
+            r#"{ "prBriefs": { "projects": { "/w/app": false, "/w/app": true } } }"#,
+            Off,
+            Ask,
+            Ask,
+        ),
+        (
+            r#"{ "prBriefs": { "projects": { "/w/app": true, "/w/app": false } } }"#,
+            Off,
+            Ask,
+            Ask,
+        ),
+        // Any other key twice: the last holds, as every JSON reader takes it.
+        (
+            r#"{ "prBriefs": { "auto": true, "auto": false } }"#,
+            Off,
+            Off,
+            Off,
+        ),
+        (
+            r#"{ "prBriefs": { "auto": false, "auto": true } }"#,
+            On,
+            On,
+            On,
+        ),
+        (
+            r#"{ "prBriefs": { "auto": true }, "prBriefs": { "auto": false } }"#,
+            Off,
+            Off,
+            Off,
+        ),
+        (
+            r#"{ "prBriefs": { "auto": true }, "prBriefs": {} }"#,
+            Ask,
+            Ask,
+            Ask,
+        ),
+        (
+            r#"{ "prBriefs": { "auto": true }, "prBriefs": 5 }"#,
+            Off,
+            Off,
+            Off,
+        ),
+        (
+            r#"{ "prBriefs": { "projects": { "/w/app": true }, "projects": { "/w/app": false } } }"#,
+            Off,
+            Ask,
+            Ask,
+        ),
     ] {
-        assert_eq!(pr_briefs_auto_in(text), on, "{text}");
+        let answers =
+            ["/w/app", "/w/tool", "/w/app/ui"].map(|project| pr_consent_in(text, project));
+        assert_eq!(answers, [app, tool, inside], "{text}");
     }
+    // A Windows path, as `checks` compares it: either slash, any case, the long prefix.
+    let windows = r#"{ "prBriefs": { "projects": { "\\\\?\\c:\\X\\app": true, "D:/w": false } } }"#;
+    for (project, answer) in [
+        ("C:/x/app", On),
+        (r"C:\x\APP", On),
+        ("C:/x/app/ui", Ask),
+        ("C:/x", Ask),
+        ("d:/W", Off),
+    ] {
+        assert_eq!(pr_consent_in(windows, project), answer, "{project}");
+    }
+}
+
+#[test]
+fn an_answer_is_saved_to_the_key_that_names_the_folder_and_takes_effect() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.json");
+    // A case: the file, the project, and what is saved for "on" and "off" (the text with ON in place of the value).
+    for (text, project, saved) in [
+        ("{}", "/w/app", r#"{"prBriefs":{"projects":{"/w/app":ON}}}"#),
+        (
+            r#"{ "prBriefs": { "auto": false, "projects": { "/w/tool": true } } }"#,
+            "/w/app",
+            r#"{"prBriefs":{"auto":false,"projects":{"/w/tool":true,"/w/app":ON}}}"#,
+        ),
+        (
+            r#"{ "prBriefs": { "projects": { "/w/app/": "yes", "/w": false } } }"#,
+            "/w/app",
+            r#"{"prBriefs":{"projects":{"/w/app/":ON,"/w":false}}}"#,
+        ),
+        (
+            r#"{ "prBriefs": { "projects": { "/w/app/": true, "/w/app": false } } }"#,
+            "/w/app",
+            r#"{"prBriefs":{"projects":{"/w/app/":ON,"/w/app":ON}}}"#,
+        ),
+        // Every repeat of the folder's key is written, since a `false` left among them would win.
+        (
+            r#"{ "prBriefs": { "projects": { "/w/app": false, "/w/app/": 1, "/w/app": true, "/w/app": false } } }"#,
+            "/w/app",
+            r#"{"prBriefs":{"projects":{"/w/app":ON,"/w/app/":ON}}}"#,
+        ),
+        // Of any other key written twice, the one that is read is the one written.
+        (
+            r#"{ "prBriefs": { "auto": 1 }, "prBriefs": { "projects": { "/w/app": 1 }, "projects": {} } }"#,
+            "/w/app",
+            r#"{"prBriefs":{"projects":{"/w/app":ON}}}"#,
+        ),
+        (
+            r#"{ "prBriefs": { "projects": {} }, "prBriefs": { "projects": { "/w/app": 1 } } }"#,
+            "/w/app",
+            r#"{"prBriefs":{"projects":{"/w/app":ON}}}"#,
+        ),
+        (
+            r#"{ "prBriefs": { "projects": { "/w/app": false } }, "prBriefs": { "auto": false, "auto": true, "projects": { "/w/app": 1 }, "projects": { "/w/app": true, "/w/app": false } } }"#,
+            "/w/app",
+            r#"{"prBriefs":{"auto":true,"projects":{"/w/app":ON}}}"#,
+        ),
+        (
+            r#"{ "prBriefs": { "projects": { "c:\\X\\app": false } } }"#,
+            "C:/x/app",
+            r#"{"prBriefs":{"projects":{"c:\\X\\app":ON}}}"#,
+        ),
+    ] {
+        for (on, answer) in [(true, PrConsent::On), (false, PrConsent::Off)] {
+            std::fs::write(&file, text).unwrap();
+            let written = save_pr_briefs_auto_in(&file, Some(text), project, on).unwrap();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), written);
+            let saved: serde_json::Value =
+                serde_json::from_str(&saved.replace("ON", &on.to_string())).unwrap();
+            assert_eq!(parsed(&written), saved, "{text} {on}");
+            assert_eq!(pr_consent_in(&written, project), answer, "{text} {on}");
+        }
+    }
+    // Refused, the file left as it is: a text the page did not read, and a `projects` that is not an object.
+    let broken = r#"{ "prBriefs": { "projects": 5 } }"#;
+    std::fs::write(&file, broken).unwrap();
+    let refused = save_pr_briefs_auto_in(&file, Some("{}"), "/w/app", true).unwrap_err();
+    assert!(refused.contains("changed since"), "{refused}");
+    let refused = save_pr_briefs_auto_in(&file, Some(broken), "/w/app", true).unwrap_err();
+    assert_eq!(refused, "prBriefs.projects is not an object");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), broken);
 }
 
 #[test]
@@ -464,6 +704,17 @@ fn a_key_whose_parent_is_missing_is_inserted_with_it() {
         parsed(&edited),
         json!({ "terminal": { "other": 1, "font_size": 15 } })
     );
+}
+
+#[test]
+fn of_two_equal_keys_the_last_is_edited_and_both_are_reset() {
+    let text = r#"{ "zoom": 1, "a": { "b": 1 }, "zoom": 2, "a": { "b": 2 } }"#;
+    let edited = edit_text(text, &path(&["zoom"]), Some(&json!(3))).unwrap();
+    assert_eq!(parsed(&edited)["zoom"], 3, "{edited}");
+    let edited = edit_text(text, &path(&["a", "b"]), Some(&json!(3))).unwrap();
+    assert_eq!(parsed(&edited)["a"]["b"], 3, "{edited}");
+    let edited = edit_text(text, &path(&["zoom"]), None).unwrap();
+    assert_eq!(parsed(&edited), json!({ "a": { "b": 2 } }), "{edited}");
 }
 
 #[test]

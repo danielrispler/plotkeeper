@@ -137,7 +137,46 @@ const manyPrs = (expanded: boolean): Fixture => mapPanel(`
     })) }),
   });
 
+/** The merged PR to try (#1489): under its own heading with no open PR, or as one cut line under three; both controls take the keyboard. */
+const mergedPr = (open: number, title: string, check: string): Fixture => ({
+  ...mapOpened(`
+      const calm = document.createElement("style");
+      calm.textContent = "*, *::before, *::after { transition: none !important; }";
+      document.head.append(calm);
+      await wait(300);
+      const tray = document.getElementById("map-tray");
+      const [offer, dismiss] = tray.querySelectorAll(".tray-offer button");
+      if (!offer || !dismiss) return log("snap:fail no merged PR is offered");
+      const box = tray.getBoundingClientRect();
+      if (tray.scrollWidth > tray.clientWidth || box.bottom > innerHeight || dismiss.getBoundingClientRect().right > box.right) log("snap:fail the offer does not fit the tray");
+      ${check}
+      offer.focus();
+      for (const node of [offer, dismiss]) {
+        if (document.activeElement !== node || !node.matches(":focus-visible") || getComputedStyle(node).outlineStyle === "none") log("snap:fail no keyboard focus on " + node.textContent);
+        if (node === offer) await __snapKey("Tab");
+      }
+      log("merged pr ok");`, {
+    map_state: mapState({ ready: Array.from({ length: open }, (_, i) => ({ number: 400 + i, title: ["Keep the selected chapter in view", "Show changes to the map", "Restore the last session"][i % 3] ?? "", head: "b".repeat(40), brief: null })) }),
+    pr_to_try: { number: 412, title, landed: prHead, parts: 3 },
+    snapDone: "merged pr ok",
+  }),
+  contrast: true,
+  realKeys: true,
+});
+
 export const trayFixtures = {
+  mapTrayMergedAlone: () => mergedPr(0, "Add team invites", `
+      if (tray.innerText.replace(/\\s+/g, " ").toLowerCase() !== "try it on a pr you may know add team invites #412 · merged · changed 3 parts ×") log("snap:fail the tray reads " + tray.innerText);`),
+  mapTrayMergedUnder: () => mergedPr(3, "Invite a whole team at once from the members page, by address or by link", `
+      if (tray.querySelectorAll(".tray-list .tray-row").length !== 3 || tray.querySelectorAll("h3").length !== 1 || tray.querySelector(".tray-toggle")) log("snap:fail the open PRs changed");
+      const line = offer.querySelector(".cut");
+      if (line.scrollWidth <= line.clientWidth || line.offsetHeight > 24) log("snap:fail the line is not cut to one: " + line.offsetHeight);
+      const seen = document.createRange();
+      const words = document.createTreeWalker(line, NodeFilter.SHOW_TEXT).nextNode();
+      seen.setStart(words, 0);
+      seen.setEnd(words, words.data.indexOf("Invite a whole") + "Invite a whole".length);
+      if (seen.getBoundingClientRect().right > line.getBoundingClientRect().right) log("snap:fail the title is cut before its first words");
+      if (!document.getElementById(offer.getAttribute("interestfor"))?.textContent.includes("by address or by link")) log("snap:fail the hint has no full title");`),
   mapTrayClosed1280: () => manyPrs(false),
   mapTrayClosed1440: () => manyPrs(false),
   mapTrayOpen1280: () => manyPrs(true),
@@ -871,6 +910,15 @@ export const mapPanelSettings = (): Fixture =>
       if (document.getElementById("settings-button").ariaPressed !== "true") log("snap:fail the gear does not show pressed");
       if (!panel.querySelector("#writers #writer-pick")) log("snap:fail the Settings panel does not hold the writer section");
       if (!panel.querySelector("#switchboard #open-files-in")) log("snap:fail the Settings panel does not hold the Switchboard section");
+      const auto = panel.querySelector("#switchboard #pr-briefs-auto");
+      if (!auto?.checked || auto.disabled || !auto.labels[0].textContent.startsWith("Explain PRs automatically in ")) log("snap:fail the switch does not show the shown project's answer");
+      // Another tab's answer, which the map's next state brings.
+      const { core } = window.__TAURI__;
+      const invoke = core.invoke;
+      core.invoke = async (command, args) => ({ ...(await invoke.call(core, command, args)), ...(command === "map_state" ? { pr_consent: "off" } : {}) });
+      await (await import("./map.js")).reloadMap();
+      core.invoke = invoke;
+      if (auto.checked) log("snap:fail the switch does not follow the map's state");
       if (!panel.querySelector("#switchboard .switchboard-snippet")?.textContent.includes("plotkeeper statusline")) log("snap:fail the Switchboard section does not show the status-line snippet");
       document.getElementById("settings-button").click();
       await wait(200);
@@ -1702,6 +1750,83 @@ const mapPrPanelWritingOf = (stale: boolean): Fixture =>
     snapDone: "pr panel writing ok",
   });
 export const mapPrPanelWriting = (): Fixture => mapPrPanelWritingOf(false);
+/**
+ * The PR panel before a model reads the PR (spec #1485, #1487), in a project that gave no answer to automatic briefs: opening #955 sends
+ * nothing, and the block fits the panel. `check` runs once it is drawn; `press` is the block's buttons, `sent` the commands that write or save.
+ */
+const mapPrPanelAskOf = (stale: boolean, check: string): Fixture => ({
+  ...mapOpened(`
+      const calm = document.createElement("style");
+      calm.textContent = "*, *::before, *::after { transition: none !important; animation: none !important; }";
+      document.head.append(calm);
+      const sent = [];
+      const { core } = window.__TAURI__;
+      const invoke = core.invoke.bind(core);
+      core.invoke = (command, args) => {
+        if (["pr_brief", "set_pr_briefs_auto"].includes(command)) sent.push(command + (command === "pr_brief" ? " " + !!args.press : " " + args.on));
+        return invoke(command, args);
+      };
+      await (await import("./pr-panel.js")).openPrPanel("/w/plotkeeper", 955);
+      await wait(500);
+      const panel = document.getElementById("map-panel");
+      if (panel.hidden || document.body.dataset.panel !== "pr") return log("snap:fail the PR panel did not open");
+      const block = () => document.querySelector(".pr-chapters .pr-ask");
+      const press = () => [...block().querySelectorAll("button")];
+      const fits = () => {
+        const body = document.getElementById("panel-body");
+        if (panel.offsetWidth !== 380) log("snap:fail the panel is not at its narrowest, 380 px: " + panel.offsetWidth);
+        if (body.scrollWidth > body.clientWidth) log("snap:fail the block is wider than the panel: " + body.scrollWidth + " > " + body.clientWidth);
+        for (const node of block().children) if (node.scrollWidth > node.clientWidth + 1) log("snap:fail cut: " + node.textContent);
+      };
+      const ring = (node, name) => {
+        const style = getComputedStyle(node);
+        if (document.activeElement !== node || !node.matches(":focus-visible") || style.outlineStyle === "none") log("snap:fail no keyboard focus on " + name + ": " + document.activeElement?.textContent);
+      };
+      if (!block()) return log("snap:fail the panel does not ask");
+      if (document.querySelector(".pr-chapters .brief-writing")) log("snap:fail a brief is said to be written");
+      if (press().map((each) => each.textContent).join("/") !== ${JSON.stringify(`${stale ? "Explain it again" : "Explain this PR"}/Explain PRs automatically/Not now`)}) log("snap:fail the choices: " + press().map((each) => each.textContent).join("/"));
+      fits();
+      ${check}
+      log("pr panel asks ok");`, {
+    map_state: { ...writingState(stale ? { stale: true, writing: false, chapters: prStored().brief.brief.chapters.map((c) => c.title), chapters_read: [0], quiet: false } : null), pr_consent: "ask" },
+    pr_panel: { ...prAnswer(), since_chapters: [], usage: { estimate: { text: "1–3% of the 5-hour window", measured: "2026-12-01" }, median_ms: 65000 }, ...(stale ? { brief_head: "0ld0ld0".padEnd(40, "0"), chapters_read: [0] } : { brief_head: null, chapters_read: [] }) },
+    pr_brief_stored: stale ? { ...prStored(), brief: { ...prStored().brief, head: "0ld0ld0".padEnd(40, "0") } } : null,
+    pr_ratify: prRows(),
+    set_pr_briefs_auto: "{}",
+    snapDone: "pr panel asks ok",
+    budget: 9000,
+  }),
+  contrast: true,
+  realKeys: true,
+});
+// Tab goes through the choices in reading order, the usage line between them for its hover.
+const tabThrough = `
+      press()[0].focus();
+      await __snapKey("Tab");
+      ring(document.getElementById("pr-usage"), "the usage line");
+      await __snapKey("Tab");
+      ring(press()[1], "Explain PRs automatically");
+      await __snapKey("Tab");
+      ring(press()[2], "Not now");`;
+/** The question. */
+export const mapPrPanelAskNarrow = (): Fixture => mapPrPanelAskOf(false, `${tabThrough}
+      if (sent.length) log("snap:fail opening it sent " + sent);`);
+/** Not now, pressed by keyboard: the first button alone, focused, with what it uses and sends. */
+export const mapPrPanelAskOffNarrow = (): Fixture => mapPrPanelAskOf(false, `${tabThrough}
+      await __snapKey("Enter");
+      await wait(300);
+      if (sent.join("/") !== "set_pr_briefs_auto false") log("snap:fail Not now sent " + sent.join("/"));
+      if (press().length !== 1) return log("snap:fail the question stays after Not now");
+      ring(press()[0], "Explain this PR");
+      if (!block().textContent.includes("Sends Claude Code the PR's description")) log("snap:fail the off block does not say what is sent");
+      fits();`);
+/** A brief of an older push: the question above its chapters, which stay readable. */
+export const mapPrPanelAskStaleNarrow = (): Fixture => mapPrPanelAskOf(true, `
+      if (!block().textContent.startsWith("This brief is of an older push.")) log("snap:fail the stale brief is not marked");
+      const rows = [...document.querySelectorAll(".pr-chapters .pr-row")];
+      if (rows.length !== 3 || rows[0].getBoundingClientRect().top < block().getBoundingClientRect().bottom) log("snap:fail the chapters are not under the question: " + rows.length);
+      if (sent.length) log("snap:fail opening it sent " + sent);
+      ${tabThrough}`);
 export const mapPrPanelRewriting = (): Fixture => mapPrPanelWritingOf(true);
 
 // ---- A merged PR's story button (spec #1271, ticket #1422): the PR panel of a landed PR, from the server's `past` offer.
@@ -1738,6 +1863,7 @@ const focusButton = `
 export const mapPastStoryButton = (): Fixture => pastStoryOf(pastOffer({ median_ms: 65000 }), "account", `
       if (button?.textContent !== "Write this PR's story" || button.getAttribute("aria-disabled")) log("snap:fail the button: " + button?.textContent);
       if (!document.querySelector(".pr-story-cost")?.textContent.includes("about 1 min")) log("snap:fail the cost line: " + document.querySelector(".pr-story-cost")?.textContent);
+      if (!document.getElementById("pr-sent")?.textContent.startsWith("Sends Claude Code the PR's description")) log("snap:fail what is sent: " + document.getElementById("pr-sent")?.textContent);
       if (document.querySelector(".pr-story-note")) log("snap:fail a gh note with an account");
       ${focusButton}`);
 /** Muted, with its reason beside it. */
@@ -1751,6 +1877,7 @@ export const mapPastStoryMuted = (): Fixture => pastStoryOf(pastOffer({ reason: 
 export const mapPastStoryNoGh = (): Fixture => pastStoryOf(pastOffer(), "installed", `
       const note = document.querySelector(".pr-story-note")?.textContent;
       if (note !== "From the commit and diff only: gh isn't signed in") log("snap:fail the gh note: " + note);
+      if (!document.getElementById("pr-sent")?.textContent.startsWith("Sends Claude Code the commit's message")) log("snap:fail what is sent: " + document.getElementById("pr-sent")?.textContent);
       if (button.getAttribute("aria-disabled")) log("snap:fail gh missing mutes the button");
       ${focusButton}`);
 export const mapPastStoryWriting = (): Fixture => pastStoryOf(pastOffer({ state: "writing", stage: { kind: "checking" } }), "account", `

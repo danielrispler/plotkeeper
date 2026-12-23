@@ -1122,11 +1122,7 @@ pub fn pr_ratify(
 ) -> Result<Option<Vec<Row>>, String> {
     let prs = &app.prs;
     let mine = start(&file()?, &project, now())?;
-    let open = prs
-        .ready(&project)
-        .into_iter()
-        .find(|r| r.number == number)
-        .map(|r| r.head);
+    let open = prs.open_head(&project, number);
     let store = crate::pr_briefs::store_of(&project);
     let state = crate::map::state_file()?;
     pr_rows(
@@ -1195,12 +1191,7 @@ pub fn pr_map_diff(
     number: u64,
     landed: Option<String>,
 ) -> Result<Option<crate::map_diff::MapDiff>, String> {
-    let open = app
-        .prs
-        .ready(&project)
-        .into_iter()
-        .find(|r| r.number == number)
-        .map(|r| r.head);
+    let open = app.prs.open_head(&project, number);
     Ok(crate::map_diff::of(
         Path::new(&project),
         number,

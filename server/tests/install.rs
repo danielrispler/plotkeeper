@@ -1652,8 +1652,8 @@ fn install_with_and_without_yes_says_what_leaves_the_machine_and_links_the_priva
         let out = machine.run_args(args);
         let text = String::from_utf8_lossy(&out.stdout);
         for line in [
-            "send code to the provider behind Claude Code by default",
-            "turn them off in Settings",
+            "to the provider behind Claude Code only when you ask",
+            "or turn them on for a project",
             "https://plotkeeper.dev/privacy.html",
         ] {
             assert!(text.contains(line), "{args:?}: {line:?} not in:\n{text}");
@@ -1675,7 +1675,7 @@ fn a_first_start_answered_yes_wires_every_harness_found_and_serves() {
         "agy: `agy` not found, skipped",
         &machine.bin(),
         "the record stays on this machine",
-        "send code to the provider behind Claude Code by default",
+        "to the provider behind Claude Code only when you ask",
         "https://plotkeeper.dev/privacy.html",
         "plotkeeper uninstall",
     ] {

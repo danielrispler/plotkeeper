@@ -2,7 +2,7 @@
 // prediction check, and the prompts its copy icons write. Split from `map-model.ts` by concern.
 
 import type { Drawer, Rect } from "./map-model.js";
-import type { AlsoGroup, AlsoKind, BriefFigure, BriefStep, BriefView, Camera, PartialFacts, PrBrief, PrDiffArgs, ReadyPr } from "./types.js";
+import type { AlsoGroup, AlsoKind, BriefFigure, BriefStep, BriefView, Camera, MapState, PartialFacts, PrBrief, PrDiffArgs, ReadyPr } from "./types.js";
 
 // ---- The PR brief view (spec danielrispler/plotkeeper#334, ticket #339): what `map-brief.ts` draws, as pure logic.
 
@@ -367,15 +367,16 @@ export function orderRun(key: string[], links: { id: string; from: string; to: s
 /**
  * What an open waiting on its brief's write does when the map draws `pr` (the ready PR, gone when undefined): "open" once the brief of
  * its head is stored, "stop" when the write failed, the PR is quiet or no longer ready, and "wait" while it is written or the map still
- * shows how it stood before the write started.
+ * shows how it stood before the write started. Without `consent` "on" only a write he asked for is coming (#1487).
  */
-export function awaitedWrite(pr: ReadyPr | undefined, full = false): "open" | "stop" | "wait" {
+export function awaitedWrite(pr: ReadyPr | undefined, full = false, consent: MapState["pr_consent"] = "on"): "open" | "stop" | "wait" {
   const brief = pr?.brief;
   if (!pr || brief?.quiet || (brief?.failed && !brief.writing)) return "stop";
   // A "Since you read" story (#497) opens once stored, whatever head the full brief is of and while it is written after the story;
   // asking for the full brief waits for that.
   if (!full && brief?.since) return "open";
-  return brief && !brief.writing && !brief.stale && brief.chapters.length > 0 ? "open" : "wait";
+  if (brief && !brief.writing && !brief.stale && brief.chapters.length > 0) return "open";
+  return consent === "on" || brief?.asked ? "wait" : "stop";
 }
 
 // ---- Copy for the agent (#493): a prompt code writes, with no model, that stands alone for any agent.

@@ -156,11 +156,11 @@ pub(crate) fn compared(
         crate::history::landed(repo, number, commit).ok()?;
         return Some((crate::history::parent_of(repo, commit), commit.to_string()));
     }
-    let (reference, _) = default_ref(repo)?;
     if let Some(head) = open_head {
-        let base = git(repo, &["merge-base", &reference, head]).ok()?;
+        let base = crate::map::branch_base(repo, head).ok()?;
         return Some((base, head.to_string()));
     }
+    let (reference, _) = default_ref(repo)?;
     let landed = first_parents(repo, &reference, WALK, crate::stop_rules::merge_number)
         .into_iter()
         .find(|l| l.pr == Some(number))?;
