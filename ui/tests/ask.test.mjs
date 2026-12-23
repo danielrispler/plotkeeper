@@ -56,7 +56,7 @@ test("Ask on a renamed file reads the hunk with the file's old path", async () =
   assert.deepEqual(calls.find(([c]) => c === "turn_file_hunk"), ["turn_file_hunk", { session: "s1", turn: 3, root: "/r", path: "new.rs", from: "old.rs" }]);
 });
 
-test("a failed question says why in its own box, where it can be asked again, and shows no toast", async () => {
+test("a failed question says why in its own box, with a Retry that asks again, and shows no toast", async (t) => {
   const calls = [];
   tauri(calls, (command) => {
     if (command === "ask_facts") return { sections: [] };
@@ -64,21 +64,24 @@ test("a failed question says why in its own box, where it can be asked again, an
   });
   const toast = connect(new Live("div"));
   const { getElementById } = document;
+  t.after(() => (document.getElementById = getElementById));
   document.getElementById = (id) => (id === "reply-toast" ? toast : getElementById(id));
   const { askAnchor } = await import("../../dist/ask.js");
-  const box = /** @type {any} */ (askAnchor("s2", { kind: "headline", turn: 0 }, "this turn"));
-  const press = (label) => box.find("button").find((button) => button.text === label).listeners.click();
-  for (const [command, field, ask, again] of [
-    ["ask_anchor", "textarea", "Ask", "Retry"],
-    ["ask_why_not", "input", "Why didn't it touch this?", "Why didn't it touch this?"],
-  ]) {
+  for (const [turn, [command, field, ask]] of [
+    ["ask_anchor", "textarea", "Ask"],
+    ["ask_why_not", "input", "Why didn't it touch this?"],
+  ].entries()) {
+    // A box of its own, so no row reads another's answer.
+    const box = /** @type {any} */ (askAnchor("s2", { kind: "headline", turn }, "this turn"));
     box.find(field)[0].value = "main.ts";
     calls.length = 0;
-    press(ask);
-    await new Promise((done) => setTimeout(done));
-    assert.ok(box.find("p").some((p) => p.text === "No answer: usage limit reached."), command);
-    press(again);
-    await new Promise((done) => setTimeout(done));
+    for (const label of [ask, "Retry"]) {
+      const button = box.find("button").find((each) => each.text === label);
+      assert.ok(button, `${command}: ${label}`);
+      button.listeners.click();
+      await new Promise((done) => setTimeout(done));
+      assert.deepEqual(box.find("p").filter((p) => p.className === "ask-error").map((p) => p.text), ["No answer: usage limit reached."], command);
+    }
     assert.deepEqual(calls.map(([c]) => c), [command, command]);
     assert.equal(toast.text, "", command);
   }
