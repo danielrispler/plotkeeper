@@ -563,7 +563,7 @@ A cool mist on a part with changes Daniel has yet to catch up on. It follows the
 _Avoid_: Stale, unread, debt
 
 **Next to read**:
-The misted part the server ranks first by thick mist, then most unread changed lines, most distinct dependent parts and alphabetical part ID. Its plate carries full-strength **Fog** and a bright rim, and its mist drifts when motion is enabled. A closed zone carries that mark for the part inside it. **Start with** uses the same pick and reason while there is mist, and returns to this week’s starting part when it clears.
+The misted part the server ranks first by thick mist, then most unread changed lines, most distinct dependent parts and alphabetical part ID. Its plate carries full-strength **Fog** and a bright rim, and its mist slowly fades and brightens when motion is enabled. A closed zone carries that mark for the part inside it. **Start with** uses the same pick and reason while there is mist, and returns to this week’s starting part when it clears.
 
 **Footprint**:
 Every **Part** a session's **Turn**s of the last 7 days changed, its **Worker**s' files included, drawn on the **Map view** as corner brackets just outside each plate: firm for the parts of its **Now** turns (with a Running session's edit in flight), faint for its other turns'. A turn counts when its end, or its start if it never ended, is within 7 days, whatever files it still holds; files owned by no part and ignored files mark nothing. Only the **Spotlit session**'s footprint shows, one at a time.

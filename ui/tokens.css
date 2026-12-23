@@ -36,7 +36,7 @@
 
   /* Lines, radii and motion. */
   --hair: 1px; --mark: 2px; --halo: 3px;
-  --radius-small: 4px; --radius: 6px; --radius-pane: 10px; --radius-fog: 24px;
+  --radius-small: 4px; --radius: 6px; --radius-pane: 10px;
   --motion: 120ms ease-out; --spin: 900ms;
 
   /* The window's parts (Treatment C's frame, #386). The list's and the strip's widths are layout.ts's too; the rail's is the left panel's. */
@@ -52,7 +52,9 @@
 
   /* The Map view (danielrispler/plotkeeper#306, Treatment C): plates on a quiet chart. The mist is a cool grey, so it and the warm ring
      of focus or a brief differ by temperature, not hue; thin is about two thirds of thick, a little denser than the prototype's mist. Plate and actor sizes are map-model.ts's. */
-  --mist: #c4ccd6; --mist-thin: #c4ccd652; --mist-thick: #c4ccd680; --ring-warm: #e0c08c80;
+  --mist: #c4ccd6; --mist-thin: #c4ccd652; --mist-thick: #c4ccd680; --mist-glow-thin: #c4ccd638; --mist-glow-thick: #c4ccd663; --mist-glow-next: #c4ccd6ad;
+  --mist-near: 9px; --mist-near-max: 15px; --mist-far: 28px; --mist-far-max: 38px; --mist-rim-w: 1.25px;
+  --ring-warm: #e0c08c80;
   --map-bg: #131416; --map-dot: #ffffff0a;
   --plate: #202226; --plate-core: #25272b; --plate-edge: #ffffff1a; --plate-black: #121315; --plate-black-edge: #ffffff0d;
   --map-selection: var(--muted);
@@ -79,14 +81,13 @@
   /* The catch-up card (#449): its text's 56ch measure at reading size plus its padding, a share of the map's height above which its step
      scrolls, and one width for Next, Check and Done so Back never shifts. */
   --brief-width: 528px; --brief-max: 62%; --brief-next: 64px; --brief-blur: 22px; --brief-arrive: 320ms ease-out; --brief-dot: 18px; --brief-dot-at: 30px; --brief-fig-w: 292px; --brief-fig-ratio: 292 / 150; --brief-light: #f0ece1; --ord: 20px; --brief-dim: .38; --brief-camera: 450ms cubic-bezier(.2,.7,.2,1);
-  --mist-mask-solid: #000; --mist-mask-clear: #0000;
   --brief-trail-width: 2px; --brief-spark-radius: 5px;
-  --strip-height: 240px; --mist-lift: 900ms ease-out; --mist-drift: 14s; --plate-move: 160ms ease-out;
+  --strip-height: 240px; --mist-lift: 900ms ease-out; --mist-breathe: 7s; --plate-move: 160ms ease-out;
   /* The footprint (#549, #559): corner brackets just outside a plate, in the neutral text tone (no hue, no warm, so they read apart from
      fog's cool mist and the warm ring); firm for the spotlit session's latest turn, faint for its earlier turns of the last 7 days. */
   --foot-firm: #e7e5dfb0; --foot-faint: #e7e5df40; --foot-arm: 14px; --foot-gap: 7px;
-  /* Session badges (#562): a count at a plate's foot, dimmed to about a third while another session is spotlit; its list's width. */
-  --badge: 20px; --badge-dim: .33; --badge-list: 320px;
+  /* Session badges (#562): a count hanging from a plate's corner, dimmed to about a third while another session is spotlit; its list's width. */
+  --badge: 16px; --badge-w: 22px; --badge-in: 28px; --badge-out-max: 32px; --badge-drop: 14px; --badge-edge: #ffffff40; --badge-dim: .33; --badge-list: 320px;
   /* The Map diff (#640, treatment B of spec #634's prototype): no hue, only brightness, line style and words. A new part's lighter fill and firm
      edge in the text tone; a new line bright and thick, a removed one faint and dashed; the word over a plate's top edge, on the map's ground.
      A lit ghost's dashed outline sits outside the brief's warm halo (--sp-2) by --diff-ghost-gap. */
