@@ -85,7 +85,7 @@ function openFilesInField(hooks: SwitchboardHooks): HTMLElement {
 function autoBriefsHelp(): HTMLElement {
   const help = text(
     "p",
-    "When on, each new PR of this project, whoever wrote it, is explained without asking, and again after each push. Claude Code gets the PR's description, linked issue and check results, up to 64 KB of its diff, and your map, and sends them to its provider, normally Anthropic. It uses your Claude subscription. When your own PR changes the map's text, Claude Code also gets a read-only copy of the project's files to check it. ",
+    "When on, each new PR of this project, whoever wrote it, is explained without asking, and again after each push. Claude Code gets the PR's description, linked issue and check results, up to 64 KB of its diff, and your map, and sends them to its provider, normally Anthropic. It uses your Claude Code login: your plan's limits, or your API credit. When your own PR changes the map's text, Claude Code also gets a read-only copy of the project's files to check it. ",
     "writer-hint",
   );
   help.id = "pr-briefs-auto-help";

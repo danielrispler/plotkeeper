@@ -245,8 +245,10 @@ function whyNotBox(session: string, turn: number): HTMLElement {
       const result = await invoke("ask_why_not", { session, turn, name });
       out.replaceChildren(whyNotElement(name, result));
     } catch (e) {
-      failure("ask_why_not", "error")(e);
-      out.replaceChildren(text("p", `No answer: ${messageOf(e)}.`, "ask-error"));
+      failure("ask_why_not")(e);
+      const retry = hint(button("Retry"), "Ask about the same name again");
+      retry.addEventListener("click", run);
+      out.replaceChildren(text("p", `No answer: ${messageOf(e)}.`, "ask-error"), retry);
     }
     availability(go, goHover);
   };

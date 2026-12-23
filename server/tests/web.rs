@@ -762,9 +762,30 @@ fn a_hand_edit_of_settings_json_reaches_the_page_and_its_next_save_succeeds() {
 
 #[test]
 fn only_an_error_of_the_servers_own_reaches_the_page_as_server_error() {
-    let f = fixture();
-    // Another test of this binary may have set it already.
-    log::set_logger(&studio_server::LOGGER).ok();
+    /// plotkeeper's logger, keeping what it writes to stderr.
+    struct Kept(Mutex<Vec<String>>);
+    impl log::Log for Kept {
+        fn enabled(&self, metadata: &log::Metadata) -> bool {
+            studio_server::LOGGER.enabled(metadata)
+        }
+        fn log(&self, record: &log::Record) {
+            if self.enabled(record.metadata()) {
+                let line = format!("[{}] {}", record.level(), record.args());
+                self.0.lock().unwrap().push(line);
+            }
+            studio_server::LOGGER.log(record);
+        }
+        fn flush(&self) {}
+    }
+    static KEPT: Kept = Kept(Mutex::new(Vec::new()));
+    struct LimitedWriter;
+    impl CardWriter for LimitedWriter {
+        fn ask(&self, _: &str, _: &[String], _: &str) -> Result<String, String> {
+            Err("usage limit reached".into())
+        }
+    }
+    let f = fixture_with(|_| LOG.into(), Arc::new(LimitedWriter), Arc::new(NoEffects));
+    log::set_logger(&KEPT).unwrap();
     log::set_max_level(log::LevelFilter::Trace);
     studio_server::LOGGER.send_errors_to(f.web.sink());
     let stream = open_stream(f.web.port());
@@ -775,12 +796,35 @@ fn only_an_error_of_the_servers_own_reaches_the_page_as_server_error() {
     let log = file.path().join("events");
     studio_server::save_state(&log, b"state");
     studio_server::save_roots(&log, &Default::default());
-    log::error!("no answer on s: writer unavailable");
+    log::error!("background run r1: a module told of its end panicked");
     log::warn!("prune the event log: busy");
     log::error!(target: "ureq::unit", "x-api-key: secret");
     // The page shows its own errors itself, so they are not sent back to it.
     let own = r#"{"level":"error","line":"delete_session: gone"}"#;
     assert_eq!(post(&f, "log", own).status, 200);
+    // A failed question's reason is its own box's to show, so it is only a warning on stderr.
+    let anchor = serde_json::json!({ "kind": "headline", "turn": 0 });
+    for (command, about) in [
+        ("ask", serde_json::json!({ "item": "a" })),
+        (
+            "ask_anchor",
+            serde_json::json!({ "anchor": anchor, "what": "this turn" }),
+        ),
+    ] {
+        let mut body = about;
+        body["session"] = FIRST.into();
+        body["question"] = "why?".into();
+        let reply = post(&f, command, &body.to_string());
+        assert_eq!(
+            (reply.status, reply.body.as_str()),
+            (500, r#""usage limit reached""#),
+            "{command}"
+        );
+    }
+    let mut kept = KEPT.0.lock().unwrap().clone();
+    kept.retain(|line| line.contains("no answer"));
+    let warned = format!("[WARN] no answer on {FIRST}: usage limit reached");
+    assert_eq!(kept, [warned.clone(), warned]);
 
     let sent: Vec<_> = events_to_ping(&f, stream)
         .into_iter()
@@ -791,7 +835,10 @@ fn only_an_error_of_the_servers_own_reaches_the_page_as_server_error() {
         ("save the card store: disk full", true),
         ("keep the replayed state: ", true),
         ("keep the worktree roots: ", true),
-        ("no answer on s: writer unavailable", false),
+        (
+            "background run r1: a module told of its end panicked",
+            false,
+        ),
     ];
     assert_eq!(sent.len(), expected.len(), "{sent:?}");
     for (event, (prefix, save)) in sent.iter().zip(expected) {

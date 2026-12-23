@@ -46,7 +46,7 @@ The writer you pick decides who gets them:
 - **One PR's brief,** when you press Explain this PR, Explain PRs automatically, Explain it again or Try again on an open PR: the same as for a PR brief. Explain PRs automatically sends the PR on the screen and turns the project on. In a project you turned on, opening an open PR that has no current brief sends it too.
 - **Review map text** or **Run again** on a PR: the same as for a map text review.
 - **The story of a merged PR,** when you press Write this PR's story, Try again or Write it again with the PR's description: the same as for a PR brief. When `gh` can't give the PR's text, the commit's message goes in place of the title, description, issue and check results.
-- **A question you ask on the page:** the question and the record it is about.
+- **A question you ask on the page:** the question, the record it is about, and one line from each of the agent's replies in the session's latest turn.
 - **Pre-flight:** the issue or the text you give it, and the map.
 - **First map, Update map, Draft laws, Back a law and Explore this:** Claude Code gets a copy of the project's files, or the map's text, for the job you started. One press can start several runs, such as a writer and a reviewer. For Update map and Draft laws the copy can include files you have not committed, but not those Git ignores. Back a law and Explore this can also write files in that copy.
 - **Guard with a law:** the stored PR brief and the map.
