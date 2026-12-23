@@ -692,8 +692,9 @@ pub fn resume(studio: &Mutex<Studio>, log: &Path) -> Option<studio_core::Positio
 }
 
 /// Renames the saved state beside the log `log`, when there is one, to `studio-state.format-<n>.<unix ms>.json`, `<n>`
-/// from its header or `unknown`, never over a file already there: it may be the only copy of its sessions (#1522).
-pub(crate) fn set_state_aside(log: &Path) -> io::Result<()> {
+/// from its header or `unknown` and the time `now` or the first after it with no file already there: that file may be the
+/// only copy of its sessions (#1522).
+pub(crate) fn set_state_aside(log: &Path, now: u64) -> io::Result<()> {
     use std::io::Read;
     let state = studio_hook::state_file(log);
     if !state.try_exists()? {
@@ -707,7 +708,7 @@ pub(crate) fn set_state_aside(log: &Path) -> io::Result<()> {
         .and_then(|rest| rest.split_once('\n')?.0.parse::<u32>().ok())
         .filter(|_| read.is_ok())
         .map_or("unknown".to_owned(), |n| n.to_string());
-    let mut ms = studio_understanding::millis();
+    let mut ms = now;
     let aside = loop {
         let aside = state.with_file_name(format!("studio-state.format-{format}.{ms}.json"));
         if !aside.try_exists()? {

@@ -50,7 +50,7 @@ pub fn migrate(
             fs::remove_file(&legacy)?;
         }
         // Before the parts move in, so no state of the log before them is taken after.
-        crate::set_state_aside(log)?;
+        crate::set_state_aside(log, now)?;
         match fs::remove_file(log.with_file_name("events-archive.jsonl")) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
             _ => {}

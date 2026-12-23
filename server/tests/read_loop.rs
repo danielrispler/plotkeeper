@@ -546,8 +546,8 @@ enum Before<'a> {
     /// A migration stopped while it moved its parts in: `legacy.jsonl` is deleted, the first day's migrated part of these
     /// lines is moved in, each later day's is still in `events/migrating/`, and the old state is still there.
     Placing(&'a [(&'a str, u64)]),
-    /// A start migrated an old log of the first lines, which set its state aside; then a hook appended `live` to 2026-12-02's live file, and a hook
-    /// still running the old binary wrote the old log again, of the second lines, with a state and an archive.
+    /// A start at the same moment, `today`, migrated an old log of the first lines, which set its state aside; then a hook
+    /// appended `live` to 2026-12-02's live file, and a hook still running the old binary wrote the old log again, of the second lines, with a state and an archive.
     Again(&'a [(&'a str, Option<u64>)], &'a [(&'a str, Option<u64>)]),
     /// The old log, `plotkeeper-answer` missing beside plotkeeper.
     OldHooks,
@@ -710,7 +710,7 @@ fn a_start_resumes_from_the_saved_state_when_its_day_file_holds_its_position() {
             ),
         ),
         (
-            "a second migration adds to the parts of the first",
+            "a second migration adds to the parts of the first, and its state takes no name of the first's",
             Again(
                 &[("a", Some(dec2 + HOUR)), ("b", Some(dec2 + 2 * HOUR))],
                 &[("late", Some(dec2 + 4 * HOUR))],
@@ -901,7 +901,7 @@ fn make(data: &Path, before: &Before) -> (Result<(), String>, Option<std::fs::Fi
         }
         Before::Again(first, then) => {
             old_log(&log, first);
-            migrate::migrate(&log, Ok(()), MIDNIGHT, &mut Vec::new()).unwrap();
+            migrate::migrate(&log, Ok(()), MIDNIGHT + DAY_MS / 2, &mut Vec::new()).unwrap();
             append(
                 &log.join("2026-12-02.jsonl"),
                 &prompt("s", "live", MIDNIGHT + 3 * HOUR),
@@ -1084,8 +1084,19 @@ enum Fails {
     Rename,
     /// The new state can't be written.
     Save,
-    /// A day can't be read: a folder has its name.
+    /// A day can't be read: a folder has its name, which Unix opens and then can't read, and Windows can't open.
     Read,
+    /// A day can't be opened: a link to itself has its name.
+    // Unix only: a link on Windows needs a right the runner may lack, and `Read` fails to open there.
+    #[cfg(unix)]
+    Open,
+}
+
+impl Fails {
+    /// Whether what fails is one day, not the data folder.
+    fn at_a_day(&self) -> bool {
+        !matches!(self, Fails::Rename | Fails::Save)
+    }
 }
 
 /// A start that can't set a refused state aside, can't save its own, or can't read a day leaves the state on disk as it
@@ -1096,6 +1107,8 @@ fn a_start_that_saves_no_state_keeps_the_old_one_and_every_day_it_has_not_read()
         ("a failed rename", Fails::Rename),
         ("a failed save", Fails::Save),
         ("an unread day", Fails::Read),
+        #[cfg(unix)]
+        ("a day that does not open", Fails::Open),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let log = dir.path().join("events");
@@ -1117,13 +1130,16 @@ fn a_start_that_saves_no_state_keeps_the_old_one_and_every_day_it_has_not_read()
         }
         let before = std::fs::read(&state).unwrap();
         let unread = log.join(day_file(2));
-        if matches!(fails, Fails::Read) {
-            std::fs::create_dir(&unread).unwrap();
+        match fails {
+            Fails::Rename | Fails::Save => {}
+            Fails::Read => std::fs::create_dir(&unread).unwrap(),
+            #[cfg(unix)]
+            Fails::Open => std::os::unix::fs::symlink(&unread, &unread).unwrap(),
         }
         let clock = Arc::new(AtomicU64::new(far(40) + 2 * HOUR));
         {
             let (app, _sink) = app(&log);
-            let mut stuck = (!matches!(fails, Fails::Read)).then(|| Stuck::new(dir.path()));
+            let mut stuck = (!fails.at_a_day()).then(|| Stuck::new(dir.path()));
             let now = clock.clone();
             let now = Box::new(move || now.load(Ordering::Acquire));
             let mut follower = Follower::with_clock(&app, &log, now);
@@ -1145,8 +1161,12 @@ fn a_start_that_saves_no_state_keeps_the_old_one_and_every_day_it_has_not_read()
         }
 
         let mut expected = vec!["s/p0", "s/p1", "s/p2"];
-        if matches!(fails, Fails::Read) {
-            std::fs::remove_dir(&unread).unwrap();
+        if fails.at_a_day() {
+            if unread.is_dir() {
+                std::fs::remove_dir(&unread).unwrap();
+            } else {
+                std::fs::remove_file(&unread).unwrap();
+            }
             write(2, "late");
             expected.insert(2, "s/late");
         }

@@ -305,7 +305,8 @@ pub struct Follower {
     /// The day file the saved state on disk stops in, which the start's save thread moves on; `None` when none is there
     /// that this start took or saved. A prune keeps every day from it on, and with none it deletes nothing (#1522).
     saved_to: Arc<Mutex<Option<String>>>,
-    /// The UTC day of the last prune, and the clock that tells when the day changes, in Unix milliseconds.
+    /// The UTC day of the last prune, and the clock that tells when the day changes and names a refused state, in Unix
+    /// milliseconds.
     pruned: String,
     clock: Box<dyn Fn() -> u64 + Send>,
     roots_saved: usize,
@@ -333,11 +334,11 @@ impl Follower {
         Self::with_clock(app, log, Box::new(move || now))
     }
 
-    /// [`Follower::start`] with the prune's clock given, for a test whose days pass while it runs.
+    /// [`Follower::start`] with the clock of the prune and of a refused state's name given, for a test whose days pass while it runs.
     pub fn with_clock(app: &Arc<App>, log: &Path, clock: Box<dyn Fn() -> u64 + Send>) -> Self {
         let read_to = resume(&app.core, log);
         let saves = read_to.is_some()
-            || match set_state_aside(log) {
+            || match set_state_aside(log, clock()) {
                 Ok(()) => true,
                 Err(e) => {
                     log::error!(
