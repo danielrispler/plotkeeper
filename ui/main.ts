@@ -300,6 +300,7 @@ startList({
     forgetAsks(listed);
     forgetReplies(listed);
   },
+  drawn: () => placeNotice(),
 });
 startRailBriefs();
 // A project switch closes a PR panel of the project left (#961).
@@ -385,7 +386,6 @@ element("remove-project").addEventListener("click", () => {
 const showList = (sessions: Session[]) => {
   listUnread(null);
   showSessions(sessions);
-  placeNotice();
   showToast();
 };
 listen<Session[]>("sessions", showList);

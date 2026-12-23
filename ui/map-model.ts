@@ -366,7 +366,8 @@ export function unrecognisedLine(seen: MapScan["unrecognised"]): string | null {
 
 /**
  * The shortest and longest a build of `parts` parts is said to take, in ms: its estimate over and times 1.5. The estimate is a pace times the
- * parts and a start worth 2.5 more: this machine's pace (`ms_per_part`, which counts the start the same way), else 4 s, so 10 s and 4 s a part.
+ * parts and a start worth 2.5 more: this machine's pace (`ms_per_part`, for which `Costs::first_map` in `server/src/runner.rs` counts the start
+ * as 2.5 parts too), else 4 s, so 10 s and 4 s a part.
  */
 export function buildRange(parts: number, msPerPart?: number | null): [number, number] {
   const estimate = (parts + 2.5) * (msPerPart || 4000);

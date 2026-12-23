@@ -470,24 +470,38 @@ test("a Could break step copies as a prompt: the PR and its branch, the step, it
 });
 
 // The step on the map and the copied prompt say a risk alike: its trigger ends before "To see it:" (#1500).
-test("a risk's trigger ends with one full stop before To see it, on the map and in the copied prompt", async () => {
+test("a risk's trigger ends with one end mark before To see it, on the map and in the copied prompt", async () => {
   const { El, fakeDocument } = await import("./dom.mjs");
   globalThis.document = fakeDocument({ body: new El("body") });
   const { stepNode } = await import("../../dist/map-brief.js");
   const view = /** @type {import("../../dist/map.js").MapView} */ (/** @type {unknown} */ ({ project: "/p", doc: { parts: [{ id: "fog", name: "Fog" }], laws: [] }, scrub: null }));
   const rows = [
-    ["A second push lands", "A second push lands."],
-    ["A second push lands.", "A second push lands."],
-    ["Does a push land?", "Does a push land?"],
-    ["A push lands!", "A push lands!"],
-    ["It says “read.”", "It says “read.”"],
+    ["A second push lands", "A second push lands. To see it:"],
+    ["A second push lands.", "A second push lands. To see it:"],
+    ["Does a push land?", "Does a push land? To see it:"],
+    ["A push lands!", "A push lands! To see it:"],
+    ["It says “read.”", "It says “read.” To see it:"],
+    ["A push lands. ", "A push lands. To see it:"],
+    ["A push lands.\n", "A push lands. To see it:"],
+    ["A push lands ", "A push lands. To see it:"],
+    ["A push lands…", "A push lands… To see it:"],
+    ['It says "read."', 'It says "read." To see it:'],
+    ["It says 'read.'", "It says 'read.' To see it:"],
+    ["It says ‘read.’", "It says ‘read.’ To see it:"],
+    ["(A push lands.)", "(A push lands.) To see it:"],
+    ["[A push lands.]", "[A push lands.] To see it:"],
+    ["It runs `git add .`", "It runs `git add .` To see it:"],
+    ["(It says “read.”)", "(It says “read.”) To see it:"],
+    ["It runs `clear()`", "It runs `clear()`. To see it:"],
+    ["", "To see it:"],
+    [" \n", "To see it:"],
   ];
-  for (const [trigger, ended] of rows) {
+  for (const [trigger, said] of rows) {
     const at = { ...risky, risks: [{ part: "fog", trigger, check: "Push twice." }] };
     const drawn = /** @type {any} */ (stepNode(view, at, 7)).find("li").map((li) => li.textContent);
-    assert.deepEqual(drawn, [`Fog: ${ended} To see it: Push twice.`], trigger);
+    assert.deepEqual(drawn, [`Fog: ${said} Push twice.`], trigger);
     const prompt = agentPrompt(12, null, { of: "step", step: at, files: [] });
-    assert.ok(prompt.includes(`\n- fog: ${ended} To see it: Push twice.\n`), prompt);
+    assert.ok(prompt.includes(`\n- fog: ${said} Push twice.\n`), prompt);
   }
 });
 
@@ -516,7 +530,7 @@ test("a not-confirmed decision and the No part group copy as prompts too", () =>
   assert.equal(
     agentPrompt(12, "fog-fix", { of: "decision", text: "Briefs are kept per project.", flags: ["not confirmed from the facts", "the diff keeps one store"] }),
     [
-      "In PR #12 (branch fog-fix), you declared a decision the checks could not confirm from the facts. Check it against the code, correct it or say why it holds, and tell me what you changed.",
+      "In PR #12 (branch fog-fix), this PR declares a decision the checks could not confirm from the facts. Check it against the code, correct it or say why it holds, and tell me what you changed.",
       "Decided: Briefs are kept per project.",
       "Why it is not confirmed:",
       "- the diff keeps one store",

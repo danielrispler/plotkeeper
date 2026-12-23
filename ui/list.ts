@@ -51,8 +51,10 @@ type ListDeps = {
   lastHeadline(session: Pick<Session, "turns">): string | null;
   // What the page keeps of sessions, pruned to those listed whenever the list arrives.
   forget(sessions: Session[]): void;
+  // The sessions shown were drawn, so `listOrder` may have changed: an arrival, Clear landed or its Undo.
+  drawn(): void;
 };
-let deps: ListDeps = { pressSession: () => {}, askDelete: async () => {}, lastHeadline: () => null, forget: () => {} };
+let deps: ListDeps = { pressSession: () => {}, askDelete: async () => {}, lastHeadline: () => null, forget: () => {}, drawn: () => {} };
 
 /** Wires the list to the page: what it asks of it, and its project dots read again when the window gains focus. */
 export function startList(given: ListDeps) {
@@ -584,4 +586,5 @@ function drawShown() {
   stripped = shown.map(({ id }) => id);
   patch(element("strip"), strip(live, shown));
   showTitle(live.filter((session) => session.unseen).length);
+  deps.drawn();
 }

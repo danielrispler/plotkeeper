@@ -420,7 +420,7 @@ test("pressing the offer opens its panel at the landed commit and asks for no wr
   showPanel(null);
 });
 
-test("why a brief did not open takes the place of the row's note, in its hint too", async () => {
+test("a brief being written, then why it did not open, takes the place of the row's note, in its hint too, and the why outlasts a redraw", async () => {
   const { openBriefOf } = await import("../../dist/map-brief.js");
   const { hintOf } = await import("../../dist/dom.js");
   replies.pr_to_try = null;
@@ -428,9 +428,18 @@ test("why a brief did not open takes the place of the row's note, in its hint to
   const inTray = "#map-tray ";
   document.querySelector = (selector) => (selector.startsWith(inTray) ? tray.querySelector(selector.slice(inTray.length)) : null);
   Object.assign(window, { setTimeout });
+  /** @param {string} note @param {string} when */
+  const says = (note, when) => {
+    assert.equal(rows()[0].querySelector(".tray-note").textContent, note, when);
+    assert.equal(hintOf(rows()[0])?.textContent, `Open #1: Change\n${note}`, when);
+  };
+  replies.pr_brief = { writing: true };
+  await openBriefOf("/why", 1, 0);
+  says("#1 · writing the brief…", "being written");
   const why = "gh pr diff 1: could not find the pull request, or its head was deleted";
   replies.pr_brief = () => Promise.reject(new Error(why));
   await openBriefOf("/why", 1, 0);
-  assert.equal(rows()[0].querySelector(".tray-note").textContent, why);
-  assert.equal(hintOf(rows()[0])?.textContent, `Open #1: Change\n${why}`);
+  says(why, "failed");
+  await redraw({ note: "again" });
+  says(why, "drawn again");
 });
