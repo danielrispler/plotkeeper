@@ -130,7 +130,10 @@ impl Studio {
             !e.has(|h| {
                 matches!(
                     h,
-                    Happened::Renamed(_) | Happened::PromptNamed(_) | Happened::Deleted
+                    Happened::Renamed(_)
+                        | Happened::PromptNamed(_)
+                        | Happened::Deleted
+                        | Happened::TakenOffList
                 )
             })
         });

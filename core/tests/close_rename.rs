@@ -137,3 +137,63 @@ fn a_deleted_session_stays_deleted_while_its_events_keep_arriving() {
     studio.apply(&event("SessionStart", 4_000, json!({ "source": "resume" })));
     assert_eq!(studio.sessions().len(), 1, "a resume does");
 }
+
+/// Whether the list sends the session, and with which `off_list`.
+fn sent_off_list(studio: &Studio) -> Vec<Value> {
+    let sent = serde_json::to_value(studio.sessions()).unwrap();
+    let off = |s: &Value| s["off_list"].clone();
+    sent.as_array().unwrap().iter().map(off).collect()
+}
+
+// Clear landed: a `StudioClear` line takes the session off the list and leaves it in the reply, for
+// History, after a restart too; its next prompt or start puts it back, and no other event does (#1523).
+#[test]
+fn a_cleared_session_is_sent_off_the_list_until_its_next_prompt_or_start() {
+    let clear =
+        json!({ "session_id": ID, "hook_event_name": "StudioClear", "studio_received_ms": 3_000 })
+            .to_string();
+    let log = [
+        event("SessionStart", 1_000, json!({ "source": "startup" })),
+        event(
+            "UserPromptSubmit",
+            2_000,
+            json!({ "prompt": "Go.", "prompt_id": "p-1" }),
+        ),
+        event("Stop", 2_500, json!({ "prompt_id": "p-1" })),
+    ];
+    let cleared = || Studio::replayed(log.iter().chain([&clear]));
+    let mut live = Studio::replayed(&log);
+    live.select(ID);
+    assert_eq!(sent_off_list(&live), [false]);
+    assert_eq!(live.fingerprint_folders(&clear), []);
+    assert!(live.apply(&clear).is_empty());
+    assert_eq!(sent_off_list(&live), [true]);
+    assert!(live.selected().is_some(), "its story still shows");
+    let last = live.session(ID).unwrap().agent.last_event_at;
+    assert_eq!(last, 2_500, "the line is no event of the session");
+    assert_eq!(sent_off_list(&cleared()), [true], "a full replay");
+
+    let bash = json!({ "tool_name": "Bash", "tool_input": { "command": "ls" }, "tool_use_id": "t-1", "prompt_id": "p-1" });
+    for (name, extra, off_list) in [
+        ("SessionEnd", json!({ "reason": "other" }), true),
+        ("PreToolUse", bash, true),
+        ("Stop", json!({ "prompt_id": "p-1" }), true),
+        (
+            "UserPromptSubmit",
+            json!({ "prompt": "More.", "prompt_id": "p-2" }),
+            false,
+        ),
+        ("SessionStart", json!({ "source": "resume" }), false),
+    ] {
+        let mut studio = cleared();
+        studio.apply(&event(name, 4_000, extra));
+        assert_eq!(sent_off_list(&studio), [off_list], "{name}");
+    }
+
+    let nobody = json!({ "session_id": "nobody", "hook_event_name": "StudioClear", "studio_received_ms": 1 });
+    let studio = Studio::replayed([nobody.to_string()]);
+    assert!(
+        studio.sessions().is_empty(),
+        "an unknown session's adds none"
+    );
+}

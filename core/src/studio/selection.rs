@@ -17,7 +17,8 @@ impl Studio {
             .get(self.rows.get(id).map_or(id, String::as_str))
     }
 
-    /// The session list: every session Daniel has not deleted, grouped in `State` order, the newest first in each group.
+    /// The session list: every session Daniel has not deleted, those he cleared (`Session::off_list`) too, grouped in
+    /// `State` order, the newest first in each group.
     /// A session with no folder and no prompt of an agent whose capabilities say it starts
     /// sessions from an empty window: the one Cursor.app's empty window starts at its launch, until its
     /// first prompt (#427).

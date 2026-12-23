@@ -369,6 +369,10 @@ pub const INTERRUPTED: &str = "StudioInterrupted";
 /// at once and after a restart, until a `SessionStart` of it brings it back. Its cards stay.
 pub const DELETE: &str = "StudioDelete";
 
+/// The event the shell appends to the log when Daniel clears a landed session (#1523): it leaves the list and stays in
+/// History, at once and after a restart, until its next prompt or start.
+pub const CLEAR: &str = "StudioClear";
+
 /// The line the answer hook appends when Daniel answers from the plotkeeper card (danielrispler/Falinks#478): the call's hook
 /// payload under this name, with `studio_asked_by` (the event that asked) and `studio_answer`. An
 /// answer in the terminal leaves none.

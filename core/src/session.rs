@@ -75,6 +75,9 @@ pub struct Session {
     /// Daniel deleted it: the list leaves it out until it starts again.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub(crate) deleted: bool,
+    /// Daniel cleared it off the list (#1523): only History shows it until its next prompt or start.
+    #[serde(default)]
+    pub off_list: bool,
     /// The tool calls whose `PreToolUse` landed and whose `PostToolUse` has not.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub(crate) running: Vec<Call>,

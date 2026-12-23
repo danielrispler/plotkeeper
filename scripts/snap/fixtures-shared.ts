@@ -9,7 +9,7 @@ export const session = (id: string, name: string, state: SessionState, extra: Pa
   return {
     id, capabilities: { agent: "claude", asks: true, background_tasks: true, replies: true, permission_mode: true, durations: true, transcript_version: true, transcript_model: true, context: true, turn_trees: true },
     model: null, cwd: `/w/plotkeeper/.claude/worktrees/${id}`, project: "/w/plotkeeper", folder_name: id, name, prompt_name: null,
-    resume_id: id, permission_mode: null, cleared: [], landed: false, last_step: null,
+    resume_id: id, permission_mode: null, cleared: [], landed: false, off_list: false, last_step: null,
     started_at: now - 3600e3, last_event_at: now - 60e3, turn_span: null, step_span: null, state, agents: [], asker: null,
     prompts: [], turns: [], since_looked: { turns: 0, files: 0, passed: 0, failed: 0, ran: 0 }, questions: [], stopped_waiting: [], blocked_commands: [], returned: null,
     transcript: { intention: null, steps_ago: 0, responses: [], unavailable: null, context: null, branch: null, model: null, effort: null },

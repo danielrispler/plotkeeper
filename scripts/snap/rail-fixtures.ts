@@ -127,7 +127,7 @@ const session = (state: SessionState, { running = false, question = false } = {}
   return {
     id: "s1", capabilities, model: null, cwd, project: "/Users/danielrispler/work/plotkeeper", folder_name: "issue-56-row-controls", name: null,
     prompt_name: "Row controls", resume_id: "s1", permission_mode: "auto", cleared: [],
-    landed: false, last_step: ended ? { tool: "Bash", detail: "Run the full check", command: "npm run check" } : stepTools,
+    landed: false, off_list: false, last_step: ended ? { tool: "Bash", detail: "Run the full check", command: "npm run check" } : stepTools,
     started_at: now - 5 * 60 * MIN, last_event_at: now - 30e3, turn_span: running ? { start: now - 14 * MIN, end: null } : null,
     step_span: running ? { start: now - 90e3, end: null } : null, state, agents: (running ? (all: Subagent[]) => all.filter((a) => a.id !== "a2") : (all: Subagent[]) => all)([
       helper("a2", "Write tests for the fold toggle", "Write node tests for the fold toggle in ui/list.ts", "general-purpose", "Added 4 tests; all pass.", 1, 4 * 60 * MIN - 5 * MIN),
