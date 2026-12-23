@@ -219,6 +219,8 @@ mod running {
         )
         .unwrap();
         let mut hook = Running::start(&bin, "plotkeeper-hook");
+        // Install copies the hooks for an agent it connects; Codex's own command is never run.
+        fake(&from, "codex", &Behaviour::default());
         let done = install(
             home.path(),
             &from,
@@ -279,6 +281,7 @@ mod running {
         let home = tempfile::tempdir().unwrap();
         let from = beside(home.path(), "v1");
         let bin = studio_hook::bin_dir(home.path());
+        fake(&from, "codex", &Behaviour::default());
         let path = Some(from.as_os_str());
         install(home.path(), &from, path, &[], None, &mut Vec::new()).unwrap();
         let _answer = Running::start(&bin, "plotkeeper-answer");

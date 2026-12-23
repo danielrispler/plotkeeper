@@ -690,13 +690,11 @@ fn install_on(
     writeln!(out, "plotkeeper install").ok();
     privacy_notice(out);
     let (mut picked, mut left, mut refused) = (names.to_vec(), Vec::new(), Vec::new());
-    let mut asked = false;
     if names.is_empty() {
         let state = load(home)?.unwrap_or_default();
         let listed: Vec<_> = found.iter().map(|h| (*h, h.answer(&state))).collect();
         picked = match terminal {
             Some((answers, question)) if !found.is_empty() => {
-                asked = true;
                 say_not_found(home, path, windows, question);
                 let changes = changes(home, path, &found, windows);
                 choose(&listed, &changes, answers, question).ok_or(
@@ -719,7 +717,7 @@ fn install_on(
         }
     }
     let mut failed = Vec::new();
-    if !(asked && picked.is_empty()) {
+    if !picked.is_empty() {
         connecting(out);
         let wired = wire(home, beside, path, &picked, windows, out)?;
         crate::hook_check::check(&studio_hook::bin_dir(home), windows, true, out);

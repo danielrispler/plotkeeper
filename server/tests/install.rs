@@ -528,11 +528,9 @@ fn install_then_uninstall_leaves_every_file_byte_identical() {
             setup(&machine);
             let before = files(&machine.home);
             machine.run("install");
-            assert_ne!(
-                files(&machine.home),
-                before,
-                "{name}: install changed nothing"
-            );
+            // With no agent found there is nothing to connect.
+            let changed = files(&machine.home) != before;
+            assert_eq!(changed, claude, "{name}: whether install changed anything");
             // Agents go and come back one at a time first: a full uninstall still restores everything.
             for args in [
                 &["uninstall", "codex", "agy", "opencode", "claude"][..],
@@ -575,6 +573,9 @@ fn a_harness_not_found_is_skipped_with_one_line() {
             .count();
         assert_eq!(lines, 1, "{label}: {text}");
     }
+    // With none found there is nothing to connect.
+    assert!(text.contains("Nothing was changed."), "{text}");
+    assert!(files(&machine.home).is_empty(), "{text}");
 }
 
 /// The commands of a `hooks.json`, with the event each sits under.
@@ -2001,8 +2002,13 @@ fn a_declined_harness_is_wired_by_name_alone_and_the_round_trip_stays_byte_ident
     machine.write(".codex/hooks.json", CODEX_OWN);
     machine.start(&["n"]);
     let before = files(&machine.home);
+    // As a sign that nothing is copied again.
+    fs::remove_dir_all(machine.bin()).unwrap();
     for args in [&["install"][..], &["install", "--yes"]] {
         let text = said(&machine.run_args(args));
+        assert!(text.contains("Nothing was changed."), "{args:?}: {text}");
+        assert!(!text.contains("Connecting…"), "{args:?}: {text}");
+        assert!(!Path::new(&machine.bin()).exists(), "{args:?}: {text}");
         assert!(text.contains(skipped), "{args:?}: {text}");
         assert!(text.contains("Claude Code: skipped, "), "{args:?}: {text}");
         assert_eq!(groups(&text), [""; 0], "{args:?}: {text}");
