@@ -53,6 +53,12 @@ fn session(lines: &[String]) -> studio_core::Session {
     studio.session(SESSION).unwrap().clone()
 }
 
+/// How many of `session`'s blocked commands wait on Daniel: blocked, also again, and not moved on (#572).
+fn waiting_in(session: &studio_core::Session) -> usize {
+    let blocked = session.blocked_commands.iter();
+    blocked.filter(|c| c.status.waits()).count()
+}
+
 fn then(mut lines: Vec<String>, more: Vec<String>) -> Vec<String> {
     lines.extend(more);
     lines
@@ -118,17 +124,14 @@ fn a_block_outlasts_its_turns_end_until_daniels_next_prompt() {
         ],
     );
     let stopped = session(&lines);
-    assert_eq!(
-        (stopped.state, stopped.blocked_waiting()),
-        (State::NeedsYou, 1)
-    );
+    assert_eq!((stopped.state, waiting_in(&stopped)), (State::NeedsYou, 1));
     let prompt = line(
         "UserPromptSubmit",
         5_000,
         json!({ "prompt": "I ran it.", "prompt_id": "p-2" }),
     );
     let moved = session(&then(lines, vec![prompt]));
-    assert_eq!((moved.state, moved.blocked_waiting()), (State::Running, 0));
+    assert_eq!((moved.state, waiting_in(&moved)), (State::Running, 0));
     assert_eq!(moved.blocked_commands[0].status, BlockedStatus::MovedOn);
 }
 
@@ -399,7 +402,7 @@ fn an_allowed_command_whose_turn_ends_without_the_retry_is_allowed_not_run_and_w
         session.blocked_commands[0].status,
         BlockedStatus::AllowedNotRun
     );
-    assert_eq!(session.blocked_waiting(), 0);
+    assert_eq!(waiting_in(&session), 0);
 }
 
 #[test]
@@ -477,7 +480,7 @@ fn an_ended_session_has_no_waiting_block() {
         ],
     );
     let s = session(&lines);
-    assert_eq!((s.state, s.blocked_waiting()), (State::Ended, 0));
+    assert_eq!((s.state, waiting_in(&s)), (State::Ended, 0));
 }
 
 /// A subagent `a-7aaaa`'s block of `COMMAND`, which Daniel allowed.
@@ -862,7 +865,7 @@ fn a_wake_up_reporting_two_background_retries_finishes_both_cards() {
 
 /// How many blocked commands wait after `lines`.
 fn waiting(lines: &[String]) -> usize {
-    session(lines).blocked_waiting()
+    waiting_in(&session(lines))
 }
 
 /// The count through one block's life (#572): it waits on Daniel until its agent moves on. `agent` is the subagent
@@ -888,7 +891,7 @@ fn count_through_a_blocks_life(agent: Option<&str>) {
         blocked.clone(),
         vec![line("PreToolUse", 3_100, step)],
     ));
-    assert_eq!(moved.blocked_waiting(), 0);
+    assert_eq!(waiting_in(&moved), 0);
     assert_eq!(moved.blocked_commands[0].status, BlockedStatus::MovedOn);
     // The session's own turn's end leaves it waiting; a subagent's end moves its block on.
     let stopped = then(blocked, vec![stop(6_000, agent)]);

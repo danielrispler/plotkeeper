@@ -1746,12 +1746,6 @@ impl Session {
         self.stopped_waiting = stopped.map(Block::call).collect();
     }
 
-    /// How many blocked commands wait on Daniel: blocked, also again, and the session has not moved on (#572).
-    pub fn blocked_waiting(&self) -> usize {
-        let waits = |c: &&BlockedCommand| c.status.waits();
-        self.blocked_commands.iter().filter(waits).count()
-    }
-
     /// Its workers that failed: they ended with a status other than `completed`, such as `killed`.
     pub(crate) fn failed_workers(&self) -> Vec<String> {
         self.agents
