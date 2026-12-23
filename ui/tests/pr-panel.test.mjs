@@ -20,7 +20,12 @@ const decided = (id, status) => ({ pr: 955, kind: "decision", id, text: id, chan
 // `info`: the ready PR's brief info from the map's state, null once merged; `briefs`: whether `claude` writes briefs; `asking`: the
 // panel asked for a write the map has not shown yet.
 // `review`: the PR's Map text review, null when its head changed no map text.
-const view = ({ panel = answer(), brief = stored(), rows = [], review = null, playing = null, info = null, briefs = true, asking = false, gh = null } = {}) => prPanelView({ panel, brief, rows, review, playing, nameOf, info, briefs, asking, gh });
+const view = ({ panel = answer(), brief = stored(), rows = [], review = null, playing = null, info = null, briefs = true, asking = false, gh = null, map = null } = {}) => prPanelView({ panel, brief, rows, review, playing, nameOf, info, briefs, asking, gh, map });
+// The live map's state as Guard with a law reads it: its source, with `laws`, and the project's law patches.
+const mapOf = (laws = [], patches = []) => ({ source: JSON.stringify({ parts: [], actors: [], links: [], laws }), law_patches: /** @type {any[]} */ (patches) });
+const elsewhere = { id: "server-law", on: "server", backing: "check", text: "On a part the PR did not touch." };
+const newLaw = (state, extra = {}) => ({ id: "n1", project: "/p", law: "hook-new", state, line: null, at: 1, diff: null, proof: null, text: "A new one.", guards: 955, ...extra });
+const guarded = stored({}, { guard: { parts: ["hook"] } });
 const info = (extra = {}) => ({ stale: false, writing: false, chapters: [], quiet: false, ...extra });
 const titles = three.map((c) => c.title);
 const chapters = (got) => got.chapters.map((c) => [c.title, c.read, c.playing]);
@@ -50,7 +55,13 @@ const cases = [
   // Ratify on its own (#963): Map changes offers it while the Ratify step has something to show, as the last chapter's end would.
   ["Ratify: a row not yet ratified offers it", { rows: [decided("d1", "ratified"), decided("d2", "accepted")] }, (got) => got.ratify, { offered: true, playing: false }],
   ["Ratify: everything ratified, no Guard, no head line: not offered", { rows: [decided("d1", "ratified")] }, (got) => got.ratify, { offered: false, playing: false }],
-  ["Ratify: Guard with a law alone offers it", { brief: stored({}, { guard: { parts: ["hook"], laws: [] } }) }, (got) => got.ratify?.offered, true],
+  // Guard with a law shows only to who uses laws (#1273): a law on the map, or a new-law run this PR started.
+  ["Ratify: Guard with a law alone offers it, with any law on the map", { brief: guarded, map: mapOf([elsewhere]) }, (got) => got.ratify?.offered, true],
+  ["Ratify: Guard with a law alone, on a map with no laws: not offered", { brief: guarded, map: mapOf() }, (got) => got.ratify?.offered, false],
+  ["Ratify: Guard with a law alone, with no map: not offered", { brief: guarded }, (got) => got.ratify?.offered, false],
+  ["Ratify: a hidden Guard with a law leaves the rows' offer", { brief: guarded, map: mapOf(), rows: [decided("d1", "not-yet")] }, (got) => got.ratify?.offered, true],
+  ...["proving", "rejected", "proven", "opened", "out-of-date"].map((state) => /** @type {any} */ ([`Ratify: no laws, this PR's new-law run ${state}: offered`, { brief: guarded, map: mapOf([], [newLaw(state)]) }, (got) => got.ratify?.offered, true])),
+  ["Ratify: no laws, another PR's new-law run: not offered", { brief: guarded, map: mapOf([], [newLaw("proven", { guards: 7 })]) }, (got) => got.ratify?.offered, false],
   ["Ratify: the map check failing at the head offers it", { brief: stored({}, { map_problems: ["stray.ts is tracked but no part owns it"] }) }, (got) => got.ratify?.offered, true],
   ["Ratify: the Map text review's line or a Still true? flag offers it", { review: { head: "h2", state: "done", checked: 0, flagged: 0, line: null, left_out: 0, items: [], changed: false, still_true: [{ id: "part:hook/purpose", verdict: "overreach", why: "", cites: [], name: "Hook", text: "Hooks.", ratify_id: "part:hook/purpose@h2", decided: false }] } }, (got) => got.ratify?.offered, true],
   ["Ratify: no stored brief offers none", { brief: null, panel: answer({ brief_head: null }), rows: [{ ...decided("d1", "not-yet"), kind: "part" }] }, (got) => got.ratify?.offered, false],
@@ -138,7 +149,7 @@ const heard = {};
 let reply = () => null;
 const later = () => new Promise((done) => setTimeout(done, 20));
 const asked = (command) => calls.filter(([name]) => name === command).map(([, args]) => args);
-const state = (project, ready = []) => ({ project, status: "loaded", source: JSON.stringify({ version: 2, zones: [], parts: [{ id: "hook", name: "Hook", caption: "", purpose: "", holds: [], tier: "core", paths: [] }], actors: [], links: [], laws: [] }), from: "default-branch", pending: null, problems: [], reference: null, commit: null, note: null, user: { tiers: {}, positions: { hook: [300, 200] } }, fog: {}, ci: null, ready, ratify: [], runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {} });
+const state = (project, ready = [], laws = /** @type {any[]} */ ([]), patches = /** @type {any[]} */ ([])) => ({ project, law_patches: patches, status: "loaded", source: JSON.stringify({ version: 2, zones: [], parts: [{ id: "hook", name: "Hook", caption: "", purpose: "", holds: [], tier: "core", paths: [] }], actors: [], links: [], laws }), from: "default-branch", pending: null, problems: [], reference: null, commit: null, note: null, user: { tiers: {}, positions: { hook: [300, 200] } }, fog: {}, ci: null, ready, ratify: [], runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {} });
 /** The PRs the tray lists under `answers`; a test sets them. @type {any[]} */
 const trayReady = [];
 /** @type {(command: string, args: any) => unknown} */
@@ -281,6 +292,7 @@ const waysIn = [
   { name: "the history strip and banner open the PR by landing, playing no chapter", start: "/r",
     ready: [{ ...staleReady[0], number: 8 }],
     replies: {
+      map_state: state("/r", [{ ...staleReady[0], number: 8 }], [elsewhere]),
       map_at: { pr: 8, placement: "own", parts: ["hook"], removed: 0, unowned: 0, commit: "1".repeat(40), short: "1111111", label: "#8 Earlier", source: state("/r").source },
       map_commit: { commit: "1".repeat(40), short: "1111111", label: "#8 Earlier", files: [{ path: "hook.rs", diff: "+older" }] },
       pr_panel: answer({ merged: true, branch: null, head: "2".repeat(40), number: 8 }), pr_brief_stored: stored({}, { pr: 8, guard: { parts: ["hook"] } }), guard_draft: { on: "hook", id: "law", text: "A law." } },
@@ -382,6 +394,54 @@ for (const way of waysIn) {
     player.close();
   });
 }
+
+// #1273: the open reader and panel follow the live map's laws. The brief's Map diff holds a law the PR adds, which is not on the map yet.
+test("Guard with a law comes and goes with the live map's laws and the PR's new-law run, while its brief is open", async () => {
+  const { openMap, openPrPanel, box } = await page;
+  const { player, steps } = await import("../../dist/map-brief-player.js");
+  const { currentMap, reloadMap } = await import("../../dist/map.js");
+  const { stepNode } = await import("../../dist/map-brief.js");
+  const own = { id: "hook-law", on: "hook", backing: "trust", text: "Hooks stay small." };
+  const withAdded = { ...JSON.parse(state("/g").source), laws: [own] };
+  let [laws, patches] = [/** @type {any[]} */ ([]), /** @type {any[]} */ ([])];
+  reply = (command, args) =>
+    command === "map_state" ? state(args.project, [], laws, patches)
+    : command === "pr_panel" ? answer({ number: 955, merged: true, branch: null, head: "1".repeat(40) })
+    : command === "pr_brief_stored" ? guarded
+    : command === "pr_map_diff" ? { pr: 955, base: "h1", head: "h2", source: JSON.stringify(withAdded), parts: {}, zones: {}, actors: {}, lines: [], laws: { "hook-law": "added" } }
+    : answers(command, args);
+  calls.length = 0;
+  openMap("/g");
+  await later();
+  openPrPanel("/g", 955, 2, "1".repeat(40));
+  // The first step's words cross over in 130 ms.
+  await new Promise((done) => setTimeout(done, 200));
+  const shows = () => ({ kinds: steps().map((step) => step.k), at: player.current()?.step, row: find(els.get("map-brief")).some((node) => node.className === "guard-row"), ratify: box().querySelectorAll(".pr-ratify").length });
+  const offers = () => asked("stop_log").filter((args) => args.kind === "guard-offered").length;
+  const own3 = ["Where", "Could break", "Your turn"];
+  const redraw = async (/** @type {any[]} */ nextLaws, /** @type {any[]} */ nextPatches) => {
+    [laws, patches] = [nextLaws, nextPatches];
+    await reloadMap();
+    await later();
+  };
+  player.go(2, 3);
+  await redraw([], []);
+  assert.deepEqual(shows(), { kinds: own3, at: 2, row: false, ratify: 0 }, "no laws: no step, no row, no Ratify");
+  assert.equal(offers(), 0, "a hidden offer is not logged");
+  await redraw([own], []);
+  assert.deepEqual(shows(), { kinds: [...own3, "Ratify"], at: 2, row: false, ratify: 1 }, "a first law brings the step");
+  const ratifyStep = /** @type {any} */ (steps().at(-1));
+  player.go(1, 4);
+  await redraw([], [newLaw("proving", { project: "/g" })]);
+  assert.deepEqual(shows(), { kinds: [...own3, "Ratify"], at: 3, row: true, ratify: 1 }, "with no laws, this PR's run keeps the row");
+  assert.equal(offers(), 1);
+  await redraw([], []);
+  assert.deepEqual(shows(), { kinds: own3, at: 2, row: false, ratify: 0 }, "the last run dismissed: the reader goes to the step before");
+  // Ratify's own rows still bring the step, which then holds no Guard with a law.
+  const drawn = /** @type {any} */ (stepNode(/** @type {any} */ (currentMap()), ratifyStep, 955));
+  assert.equal(find(drawn).some((node) => node.className === "guard-row"), false, "a step the rows bring has no row either");
+  player.close();
+});
 
 // #962: opening a PR with no brief stored writes it, and the panel's chapters section shows the waiting card; when the brief lands
 // (`map-landed`) the panel fills in with its chapters, and nothing plays.

@@ -6,15 +6,15 @@
 // (#400) opens a draft PR from a temporary worktree; the row then says its PR, or "Out of date, run again" when the patch no longer applies.
 //
 // Guard with a law (#401): the brief of a PR that closed a bug-labelled issue and added or changed no tagged test (the server reads both
-// from the brief's facts) ends with a row beside Ratify, before and after the PR merges. It offers back a law on each on-trust law of a part
-// the PR touched, or a new law: the no-tools writer drafts its sentence from the PR's facts, Daniel confirms or edits it, and only what he
-// confirmed reaches the run, which adds the law to the map with its tagged test in one patch, proven and reviewed like back a law.
+// from the brief's facts) ends with a row beside Ratify, before and after the PR merges, when the project uses laws (`shownGuard`). It
+// offers back a law on each on-trust law of a part the PR touched, or a new law: the no-tools writer drafts its sentence from the PR's
+// facts, Daniel confirms or edits it, and only what he confirmed reaches the run, which adds the law to the map with its tagged test in one patch, proven and reviewed like back a law.
 
 import { confirmed, failure, hint, invoke, messageOf, pressable, promptBox, scrollingPre, text, type Confirm } from "./dom.js";
 import { diffLines } from "./diff.js";
 import { currentMap, onDraw, registerLayer, reloadMap, shownProject } from "./map.js";
 import { prTarget } from "./map-brief-model.js";
-import { copyOverturn, overturnReport } from "./ratify.js";
+import { copyOverturn, newLawOf, overturnReport } from "./ratify.js";
 import { showNotice } from "./notice.js";
 import { logStop } from "./stop-rules.js";
 import { holdsFocus, overlayFocus } from "./overlay-focus.js";
@@ -248,7 +248,7 @@ export type GuardOffer = { back: { id: string; text: string }[]; added: LawPatch
 export function guardOffer(guard: Guard, pr: number, laws: Law[], patches: LawPatch[] | null | undefined): GuardOffer {
   const added = new Map<string, LawPatch>();
   for (const patch of patches ?? []) {
-    if (patch.guards !== pr || !patch.text) continue;
+    if (!newLawOf(patch, pr)) continue;
     const seen = added.get(patch.law);
     if (!seen || seen.at < patch.at) added.set(patch.law, patch);
   }
