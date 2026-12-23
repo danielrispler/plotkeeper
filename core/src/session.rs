@@ -75,6 +75,14 @@ pub struct Session {
     /// Daniel deleted it: the list leaves it out until it starts again.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub(crate) deleted: bool,
+    /// Daniel cleared it off the list (#1523): only History shows it until its next prompt or start.
+    #[serde(default)]
+    pub off_list: bool,
+    /// When its latest prompt or start came, in Unix milliseconds, which a clear sent before the page knew of it does not
+    /// undo (#1521). 0 from a state saved before the field, so `FORMAT` stays: a page that opens on such a state has seen
+    /// every prompt in it.
+    #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
+    pub(crate) called_at: u64,
     /// The tool calls whose `PreToolUse` landed and whose `PostToolUse` has not.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub(crate) running: Vec<Call>,
@@ -1421,12 +1429,11 @@ impl Session {
         let record = self.record_mut(owner);
         let since = std::mem::take(&mut record.since);
         record.since.at = at;
-        let (base, change) = change.map_or_default(|c| (c.base, Some(c.diff)));
         CardRequest {
             session_id: self.agent.id.clone(),
             id: card_id(owner, at),
-            base,
-            change,
+            base: change.map_or_default(|c| c.base),
+            change: None,
             prompt,
             agent: worker.then(|| owner.into()),
             changed_by: since.by,

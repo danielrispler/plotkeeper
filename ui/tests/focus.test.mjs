@@ -70,6 +70,18 @@ test("a block in the focused session shows no toast", () => {
   assert.equal(toastFor([asking("a", "Mine?")], "a", new Set()), null);
 });
 
+test("a cleared session that needs you shows no toast until its next prompt (#1524)", () => {
+  studio.selection = null;
+  const says = (/** @type {any} */ row) => {
+    studio.listed = [row];
+    showToast();
+    return !document.getElementById("toast")?.hidden;
+  };
+  assert.equal(says({ ...asking("b", "One?"), off_list: true }), false);
+  assert.equal(says({ ...asking("b", "One?"), off_list: false }), true);
+  assert.equal(says(session("b")), false);
+});
+
 test("a dismissed block stays dismissed; the toast goes once Daniel acts", () => {
   assert.equal(toastFor([asking("b", "One?")], "a", new Set(["b"])), null);
   assert.equal(toastFor([session("b", "your_turn")], "a", new Set()), null);

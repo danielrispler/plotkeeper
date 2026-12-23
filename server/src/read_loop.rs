@@ -6,7 +6,8 @@
 
 use crate::{
     App, CardsKey, PROCESS_CHECK, append_to, cards, current_cards_key, process_ends,
-    refresh_landed, report, resume, save_roots, save_state, selected, sessions, unsaved, warn_log,
+    refresh_landed, report, resume, save_roots, save_state, selected, sessions, set_state_aside,
+    unsaved, warn_log,
 };
 use std::{
     collections::HashMap,
@@ -142,21 +143,23 @@ fn keep_turn_files(kept: &Path, line: &KeptTurnFiles) {
     }
 }
 
-/// Rewrites `kept` without the lines of turns out of the window turns are diffed in at `now`, and without a line that does not
-/// parse, such as one a crash cut short, which the next append would run onto; through a new file that takes the old one's place,
-/// and only when that changes it.
-fn prune_kept(kept: &Path, now: u64) {
-    let before = std::fs::read_to_string(kept).unwrap_or_default();
+/// Rewrites `kept` without a line that does not parse, such as one a crash cut short, which the next append would run
+/// onto; through a new file that takes the old one's place, and only when that changes it. A line stays whatever its age:
+/// it is the only copy of its turn's files (#1522).
+fn drop_torn(kept: &Path) {
+    let before = std::fs::read(kept).unwrap_or_default();
     let mut after = String::new();
-    for line in read_kept(kept).iter().filter(|l| l.recent(now)) {
-        after.push_str(&serde_json::to_string(line).expect("kept turn files serialize"));
-        after.push('\n');
+    for line in String::from_utf8_lossy(&before).lines() {
+        if serde_json::from_str::<KeptTurnFiles>(line).is_ok() {
+            after.push_str(line);
+            after.push('\n');
+        }
     }
-    if after == before {
+    if after.as_bytes() == before {
         return;
     }
     if let Err(e) = studio_workbench::write_atomic(kept, after.as_bytes()) {
-        log::warn!("prune the kept turn files: {e}");
+        log::warn!("drop the kept turn files' torn lines: {e}");
     }
 }
 
@@ -224,9 +227,14 @@ impl Effects for ServerEffects {
 }
 
 /// Adds a notice on session `session_id`'s line, naming its subagent `agent`, if any; the read loop
-/// shows it. Called without the core's lock held.
+/// shows it. A cleared session has none until its next prompt or start (#1524). Called without the core's lock held.
 pub fn tell(app: &App, notice: Notice, session_id: &str, agent: Option<&str>) {
-    let body = app.core().notice_body(session_id, agent);
+    let studio = app.core();
+    if studio.session(session_id).is_some_and(|s| s.off_list) {
+        return;
+    }
+    let body = studio.notice_body(session_id, agent);
+    drop(studio);
     let mut notices = app.notices();
     match notice {
         Notice::Titled(title) => notices.push(title, session_id, body, uptime()),
@@ -291,7 +299,14 @@ pub struct Follower {
     log: PathBuf,
     /// Where the next read starts: a day file, by name, and the offset in it; `None` before the first file.
     read_to: Option<studio_core::Position>,
-    /// The UTC day of the last prune, and the clock that tells when the day changes, in Unix milliseconds.
+    /// Whether the start saves its state: not over a refused one it could not set aside, nor past a day it could not read,
+    /// so the next start tries both again (#1522).
+    saves: bool,
+    /// The day file the saved state on disk stops in, which the start's save thread moves on; `None` when none is there
+    /// that this start took or saved. A prune keeps every day from it on, and with none it deletes nothing (#1522).
+    saved_to: Arc<Mutex<Option<String>>>,
+    /// The UTC day of the last prune, and the clock that tells when the day changes and names a refused state, in Unix
+    /// milliseconds.
     pruned: String,
     clock: Box<dyn Fn() -> u64 + Send>,
     roots_saved: usize,
@@ -306,8 +321,9 @@ pub struct Follower {
 }
 
 impl Follower {
-    /// Prunes the log, then takes the saved state, when there is one that fits it, which starts the replay from where it
-    /// stopped (danielrispler/plotkeeper#134). The log is pruned again each time the UTC day changes.
+    /// Takes the saved state, when there is one that fits the log, which starts the replay from where it stopped
+    /// (danielrispler/plotkeeper#134). The first pass reads the log and saves the state, and only then is the log pruned
+    /// (#1522), and again each time the UTC day changes.
     pub fn start(app: &Arc<App>, log: &Path) -> Self {
         Self::with_clock(app, log, Box::new(millis))
     }
@@ -318,14 +334,27 @@ impl Follower {
         Self::with_clock(app, log, Box::new(move || now))
     }
 
-    fn with_clock(app: &Arc<App>, log: &Path, clock: Box<dyn Fn() -> u64 + Send>) -> Self {
-        // Before the state is taken, which is refused when the prune deleted the day it stops in.
-        let pruned = prune(log, clock());
+    /// [`Follower::start`] with the clock of the prune and of a refused state's name given, for a test whose days pass while it runs.
+    pub fn with_clock(app: &Arc<App>, log: &Path, clock: Box<dyn Fn() -> u64 + Send>) -> Self {
+        let read_to = resume(&app.core, log);
+        let saves = read_to.is_some()
+            || match set_state_aside(log, clock()) {
+                Ok(()) => true,
+                Err(e) => {
+                    log::error!(
+                        target: crate::SAVE_TARGET,
+                        "set the refused state aside, so this start saves none: {e}"
+                    );
+                    false
+                }
+            };
         Follower {
             app: app.clone(),
             log: log.to_path_buf(),
-            read_to: resume(&app.core, log),
-            pruned,
+            saves,
+            saved_to: Arc::new(Mutex::new(read_to.as_ref().map(|at| at.file.clone()))),
+            read_to,
+            pruned: studio_workbench::clock::utc_date(clock()),
             clock,
             roots_saved: 0,
             live: false,
@@ -342,8 +371,15 @@ impl Follower {
         let shared = self.app.clone();
         let app: &App = &shared;
         let now = (self.clock)();
-        if studio_workbench::clock::utc_date(now) != self.pruned {
-            self.pruned = prune(&self.log, now);
+        let today = studio_workbench::clock::utc_date(now);
+        // Not before the start's own read and save.
+        if self.live && today != self.pruned {
+            let saved_to = self.saved_to.lock().unwrap().clone();
+            if let Some(file) = saved_to {
+                prune(&self.log, now, &file);
+            }
+            drop_torn(&kept_file(&self.log));
+            self.pruned = today;
         }
         let read = self.read_log();
         // A session whose agent is gone ends within about 30 s (#330); the lines are read on the next pass.
@@ -443,11 +479,14 @@ impl Follower {
             Err(e) if e.kind() == ErrorKind::NotFound => return false,
             Err(e) => {
                 log::warn!("read the event log's {}: {e}", at.file);
+                self.saves = false;
                 return false;
             }
             Ok(file) => file,
         };
-        if file.seek(SeekFrom::Start(at.offset)).is_err() {
+        if let Err(e) = file.seek(SeekFrom::Start(at.offset)) {
+            log::warn!("read the event log's {}: {e}", at.file);
+            self.saves = false;
             return false;
         }
         let mut reader = BufReader::new(file);
@@ -455,7 +494,16 @@ impl Follower {
         let read_from = at.offset;
         // The core is locked per line, and not while the fingerprint runs `git`, so the pane's
         // commands do not wait on it.
-        while reader.read_until(b'\n', &mut line).unwrap_or(0) > 0 && line.ends_with(b"\n") {
+        loop {
+            match reader.read_until(b'\n', &mut line) {
+                Ok(_) if line.ends_with(b"\n") => {}
+                Ok(_) => break,
+                Err(e) => {
+                    log::warn!("read the event log's {}: {e}", at.file);
+                    self.saves = false;
+                    break;
+                }
+            }
             at.offset += line.len() as u64;
             let text = String::from_utf8_lossy(&line);
             if self.live {
@@ -486,11 +534,22 @@ impl Follower {
         drop((store, studio));
         // A prompt replayed raised no output, so the rounds it answered are read now (spec #967).
         app.writing.replayed();
-        let log = self.log.clone();
-        thread::spawn(move || save_state(&log, &replayed));
+        // A log with no day file makes no state, which the next start would refuse.
+        if let Some(at) = self.read_to.clone().filter(|_| self.saves) {
+            let (log, now) = (self.log.clone(), (self.clock)());
+            let saved_to = self.saved_to.clone();
+            thread::spawn(move || {
+                if save_state(&log, &replayed) {
+                    *saved_to.lock().unwrap() = Some(at.file.clone());
+                    prune(&log, now, &at.file);
+                }
+            });
+        }
         // The final files a run before kept, so this pass diffs only the turns whose trees changed since (#1082).
-        let kept = read_kept(&kept_file(&self.log));
-        app.core().restore_turn_files(kept);
+        let kept = kept_file(&self.log);
+        // Before this pass appends, which would run onto a torn last line.
+        drop_torn(&kept);
+        app.core().restore_turn_files(read_kept(&kept));
         app.core().tick(millis());
         self.sent.list(app);
         // The sink hears the replay is done before this pass's `git` work, which can take a minute
@@ -582,18 +641,16 @@ impl Follower {
     }
 }
 
-/// Prunes the log `log` by the clock's `now`, in Unix milliseconds, and the turn files kept beside it, and returns the
-/// UTC day it pruned on. A failed prune is said and tried again when the day changes.
-fn prune(log: &Path, now: u64) -> String {
-    match studio_hook::prune(log, now) {
+/// Prunes the log `log` by the clock's `now`, in Unix milliseconds, but for the days from `read_to` on, the day file the
+/// saved state on disk stops in. A failed prune is said and tried again when the day changes.
+fn prune(log: &Path, now: u64, read_to: &str) {
+    match studio_hook::prune(log, now, read_to) {
         Ok(deleted) if !deleted.is_empty() => {
             log::info!("pruned the event log: {} day files deleted", deleted.len());
         }
         Ok(_) => {}
         Err(e) => log::warn!("prune the event log: {e}"),
     }
-    prune_kept(&kept_file(log), now);
-    studio_workbench::clock::utc_date(now)
 }
 
 /// Removes the asks whose block the core saw open and then close, which ends their hooks' waits (#892).

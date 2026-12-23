@@ -3,6 +3,7 @@
 // project. The page never derives a project from a session's folder. The server keeps them as the saved project list
 // (`server/src/projects.rs`), so a project keeps its header after its sessions go; the Map view lists the same.
 
+import { sidebarSessions } from "./list-model.js";
 import { pathKey, samePath } from "./paths.js";
 import { studio } from "./state.js";
 import type { SavedProject, Session, SessionState } from "./types.js";
@@ -18,7 +19,7 @@ export type ProjectGroup<S> = {
   states: StateGroup<S>[];
   // Its folder was moved or deleted.
   gone: boolean;
-  // It has a live session, also one Clear landed hid from the list.
+  // It has a live session, also one Clear landed took off the list.
   live: boolean;
 };
 
@@ -33,20 +34,24 @@ export const sessionProjectName = (session: Pick<Session, "project">): string =>
 const urgency = (sessions: Pick<Session, "state">[]): Rollup =>
   sessions.some(({ state }) => state === "needs_you") ? "needs_you" : sessions.some(({ state }) => state === "running") ? "running" : null;
 
+type Row = Pick<Session, "project" | "state" | "id"> & Partial<Pick<Session, "off_list">>;
+
 // The sidebar's groups: one per repository, in the order its first live session is listed, then each saved project with no
 // live session, as a header only, in the saved order, but for one that is gone or temporary (spec #659), which the server still lists so a
 // gone one comes back with its folder. Inside a group the sessions are by state, and the header's rollup is its most urgent state. Ended
-// sessions are in History. The sessions in `hidden` (Clear landed's, #382) are left out of the groups, but still make their project live.
+// sessions are in History. Those Clear landed took off the list (`hidden` in its Undo window, #382, then `off_list`) are left out of the
+// groups, but still make their project live.
 // A Windows folder is one group whichever case each spelled it in (`pathKey`, #936), keyed by the saved project's spelling, else by its
 // first session's.
-export function projectGroups<S extends Pick<Session, "project" | "state" | "id">>(sessions: S[], saved: SavedProject[] = [], hidden: ReadonlySet<string> = new Set()): ProjectGroup<S>[] {
+export function projectGroups<S extends Row>(sessions: S[], saved: SavedProject[] = [], hidden: ReadonlySet<string> = new Set()): ProjectGroup<S>[] {
   const by = new Map<string, { key: string; members: S[] }>();
   const live = new Set<string>();
   const spelled = new Map(saved.map((project) => [pathKey(project.path), project.path]));
+  const shown = new Set(sidebarSessions(sessions, hidden));
   for (const session of sessions.filter(({ state }) => liveStates.includes(state))) {
     const folded = pathKey(session.project);
     live.add(folded);
-    if (hidden.has(session.id)) continue;
+    if (!shown.has(session)) continue;
     const group = by.get(folded) ?? { key: spelled.get(folded) ?? session.project, members: [] };
     by.set(folded, { ...group, members: [...group.members, session] });
   }
@@ -94,12 +99,12 @@ export function holdGroups<S extends Pick<Session, "state" | "id">>(last: Projec
   });
 }
 
-// The sessions in the sidebar's real order: project by project, by state, without ended ones, as the map's session badges read them. The
+// The sessions in the sidebar's real order: project by project, by state, without ended or cleared ones, as the map's session badges read them. The
 // session keys step over the list's order on screen instead, which holds under the pointer (`listOrder` in `list.ts`).
-export const sidebarOrder = <S extends Pick<Session, "project" | "state" | "id">>(sessions: S[]): S[] =>
+export const sidebarOrder = <S extends Row>(sessions: S[]): S[] =>
   projectGroups(sessions).flatMap((group) => group.states.flatMap((state) => state.sessions));
 
-// The saved projects, so the Map view reaches a project whose sessions all ended or were deleted.
+// The saved projects, so the Map view reaches a project whose sessions all ended or were hidden.
 export const knownProjects = (): string[] => studio.projects.map((project) => project.path);
 
 // The saved projects the list shows, in the saved order: not one that is gone or temporary with no live session (spec #659), for the

@@ -26,7 +26,7 @@ import { briefOpen } from "./map-brief-player.js";
 import { openPreFlight, startPreFlight } from "./map-pre-flight.js";
 import { startMapAgents } from "./map-agents.js";
 import { drawSidebar, holdList, listOrder, listUnread, showSessions, staleDots, startList } from "./list.js";
-import { listSpace, secondLine, sessionName } from "./list-model.js";
+import { listSpace, secondLine, sessionName, sidebarSessions } from "./list-model.js";
 import { deselect, openTurn, pressSession, select, sessionKept, show } from "./selection.js";
 import { diffIn, historyIn, logIn, startPanes } from "./panes.js";
 import { besideSheet, closePanel, panelShown, showHistory, showPanel, startPanel } from "./panel.js";
@@ -40,7 +40,7 @@ import { wantRoundFull } from "./rounds.js";
 import { startPlanLight } from "./map-plan-light.js";
 import { reload } from "./settings.js";
 import { setFocus, setMissed, setProjects, setSettings, studio } from "./state.js";
-import { askAboutNewest, askDelete, drawFeed, forgetStories, lastHeadline, showCards, showTurn, showView, startStory, turnHeadline } from "./story.js";
+import { askAboutNewest, askHide, drawFeed, forgetStories, lastHeadline, showCards, showTurn, showView, startStory, turnHeadline } from "./story.js";
 import { startRailBriefs } from "./rail-brief.js";
 import { barKeyDown } from "./story-bar.js";
 import { startWriters } from "./writers.js";
@@ -201,7 +201,7 @@ const named: Record<string, (arg?: string) => void> = {
   "studio::FitMap": () => fitMap(),
   // Pre-flight (#394): the parts a piece of work will likely cross, framed on the map; again, it closes.
   "studio::PreFlight": () => openPreFlight(),
-  // History (#94), in the left panel over the map (#385): the ended sessions, searchable.
+  // History (#94), in the left panel over the map (#385): the ended and cleared sessions, searchable.
   "studio::ShowHistory": () => showHistory(),
   // Settings (#385), in the left panel over the map; the gear in the top bar toggles it.
   "studio::ShowSettings": () => void openSettings(),
@@ -218,7 +218,7 @@ const actions: Actions = new Map(Object.entries(named));
 let updatePalette: ReturnType<typeof showPalette>;
 onDraw(() => updatePalette?.(true));
 onUnread(() => updatePalette?.(false));
-// Esc in a modal dialog (rename, delete, confirm) is the dialog's, as the palette's is (#458): it closes the dialog, and the window's Esc,
+// Esc in a modal dialog (rename, hide, confirm) is the dialog's, as the palette's is (#458): it closes the dialog, and the window's Esc,
 // which peels the map's layers, does not see it (#452's outside review).
 for (const dialog of document.querySelectorAll("dialog")) {
   dialog.addEventListener("keydown", (event) => {
@@ -227,7 +227,7 @@ for (const dialog of document.querySelectorAll("dialog")) {
 }
 window.addEventListener("keydown", (event) => {
   const target = event.target as HTMLElement;
-  // A modal dialog open (rename, delete, confirm) holds the keys without Cmd as a text field does, so none acts on the page under it.
+  // A modal dialog open (rename, hide, confirm) holds the keys without Cmd as a text field does, so none acts on the page under it.
   const typing = document.querySelector("dialog:modal") !== null || target.isContentEditable || target.matches?.("input, textarea, select") === true;
   const inList = target.closest?.(".list") != null;
   // The end-of-story bar on screen takes its digits and its skip key (#393), after a docked card's answer keys. A picked
@@ -292,7 +292,7 @@ onDraw(() => drawPlanView(studio.selection));
 startPlanLight({ briefOpen, goTo });
 startList({
   pressSession,
-  askDelete,
+  askHide,
   lastHeadline,
   forget: (sessions) => {
     forgetStories(sessions);
@@ -337,16 +337,16 @@ hint(element("settings-button"), "Settings");
 // The buttons the page's HTML holds, with the words their titles had.
 for (const [id, words] of [
   ["remove-project", "Take this project off the list; its sessions stay in History"],
-  ["rail-more", "Rename, mark unseen or delete this session"],
+  ["rail-more", "Rename, mark unseen or hide this session"],
   ["rename", "Give this session a name of your own"],
   ["mark-unseen", "Mark this session unseen, to come back to it"],
-  ["delete", "Remove this session from the list; its cards are kept"],
+  ["hide", "Take this session off the list and out of History; its data stays"],
   ["keep-current-button", "Snippets for your agent instructions and CI that keep the map true"],
   ["pre-flight-button", "Before you start: the parts this work will likely cross"],
   ["rename-dialog-save", "Save this name (↩)"],
   ["rename-dialog-cancel", "Keep the old name (Esc)"],
-  ["delete-dialog-delete", "Remove it from the list"],
-  ["delete-dialog-cancel", "Keep it (Esc)"],
+  ["hide-dialog-hide", "Take it off the list and out of History"],
+  ["hide-dialog-cancel", "Keep it (Esc)"],
   ["confirm-yes", "Go ahead; this cannot be undone"],
   ["confirm-dialog-cancel", "Keep it (Esc)"],
   ["connection-reload", "Load this tab again from the plotkeeper that runs now"],
@@ -358,7 +358,7 @@ list.addEventListener("click", (event) => listSpace(event.target as HTMLElement)
 // The needs-you chip (danielrispler/Falinks#572) selects the first session that needs Daniel, and opens its round full size when it waits
 // on one (spec #998, ticket #1005).
 element("needs-you").addEventListener("click", () => {
-  const first = studio.listed.find((session) => session.state === "needs_you");
+  const first = sidebarSessions(studio.listed).find((session) => session.state === "needs_you");
   if (!first) return;
   wantRoundFull(first.id);
   void select(first.id);

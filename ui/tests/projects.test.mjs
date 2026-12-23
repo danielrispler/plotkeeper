@@ -80,6 +80,10 @@ test("a project whose only live sessions Clear landed hid shows no sessions and 
     [["/r/p", 0, true], ["/r/quiet", 0, false]],
   );
   assert.equal(projectGroups([at("a", "idle", "/r/p")])[0].live, true);
+  // Once the clear is written the session itself says so (#1524), and the map's badges, which read this order, leave it out too.
+  const cleared = { ...at("a", "needs_you", "/r/p"), off_list: true };
+  assert.deepEqual(projectGroups([cleared], saved).map((g) => [g.key, g.states.length, g.rollup, g.live]), [["/r/p", 0, null, true], ["/r/quiet", 0, null, false]]);
+  assert.deepEqual(sidebarOrder([cleared, at("b", "idle", "/r/p")]).map((s) => s.id), ["b"]);
 });
 
 test("the Map view's projects are the saved ones, and the selected session's is its own", () => {
@@ -155,7 +159,7 @@ test("while held, a session whose state changed keeps its place, and so does its
 test("while held, a session no longer listed leaves, and a group with nothing left goes unless it is a saved header", () => {
   const saved = [{ path: "/r/s", gone: false, temporary: false }];
   const last = projectGroups([at("a", "running", "/r/p"), at("b", "running", "/r/p"), at("c", "idle", "/r/q")], saved);
-  // b was deleted, c ended: q's group has no live session and is not saved, so it goes; the saved header stays.
+  // b was hidden, c ended: q's group has no live session and is not saved, so it goes; the saved header stays.
   const now = projectGroups([at("a", "running", "/r/p"), at("c", "ended", "/r/q")], saved);
   assert.deepEqual(shown(holdGroups(last, now)), [["/r/p", [["running", [["a", "running"]]]]], ["/r/s", []]]);
 });

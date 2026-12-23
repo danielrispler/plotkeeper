@@ -157,7 +157,6 @@ fn a_reply_that_lands_after_its_stop_is_still_its_turns_and_asks_for_its_summary
     let edited = || {
         let change = Change {
             base: Default::default(),
-            diff: "--- a/calc.py\n+++ b/calc.py\n".into(),
             head: None,
         };
         [("d07b".to_owned(), change)].into_iter().collect()

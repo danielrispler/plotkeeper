@@ -40,6 +40,8 @@ The writer you pick decides who gets them:
 | Anthropic API key | Anthropic, at `api.anthropic.com` |
 | OpenAI-compatible API | The base URL you set, or `api.openai.com` if you set none. A local Ollama keeps it on your computer |
 
+**Copies on your computer.** The Antigravity, Copilot and Cursor CLIs may also keep their own copy of what plotkeeper sends them. plotkeeper runs `claude` and `codex` for these texts so that they save no session of the run. Earlier versions of plotkeeper did not do this for `claude`: those copies stay until Claude Code removes them, after 30 days by default.
+
 ### Only when you ask
 
 - **Part catch-ups,** when you press Catch up: the commits' messages, the map, and up to 64 KB of the diff.
@@ -84,7 +86,7 @@ These use your own `gh` and `git`, with your own login.
 
 ## How to delete your data
 
-Event files are deleted once they are more than 30 days old, when plotkeeper starts or while it runs. Summaries, notes and briefs stay until you delete them. To delete everything:
+Event files are deleted once they are more than 30 days old and plotkeeper has saved what it read from them, when plotkeeper starts or while it runs. It saves that only when it starts, so a plotkeeper left running for over 30 days deletes the old days at its next start. The saved state of your sessions stays until you delete it. So do the lists of files each turn changed, and the older copies of that state (`studio-state.format-….json`), which plotkeeper keeps when an update or a damaged file means it can't use one. Summaries, notes and briefs also stay until you delete them. To delete everything:
 
 1. In Settings, remove any API key you saved.
 2. Stop plotkeeper and run `plotkeeper uninstall` in a terminal. It removes the hooks and keeps your recorded history. If it finds saved diffs, answer yes when it asks whether to delete them. Your Git commits and branches stay. Saved diffs are local Git refs that a normal `git push` skips and `git push --mirror` sends.

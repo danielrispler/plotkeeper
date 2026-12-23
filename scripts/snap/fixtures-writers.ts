@@ -46,14 +46,22 @@ const writersOpen = (extra: Partial<Fixture>, check: string, press = false): Fix
   snapDone: "writers ok",
 });
 
-/** Unconfigured, with Claude and agy found and Cursor refused: preset to Claude, summaries off until a Test passes. */
+/** Unconfigured, with Claude and agy found and Cursor refused: preset to Claude, summaries off until a Test passes; picking agy tells of its copies. */
 export const writersList = () =>
   writersOpen({ writers: { writers: [claudeWriter, agyWriter, cursorWriter], summaries_on: false, briefs: true, keys: [], base_url: null, key_store: "the Windows Credential Manager" } }, `
     const picks = [...document.querySelectorAll("#writer-pick option")].map((o) => o.textContent + (o.disabled ? "!" : ""));
     if (picks.join() !== "Claude,agy,Cursor (not on native Windows yet)!") log("snap:fail the writers listed: " + picks.join());
     if (document.getElementById("writer-pick").value !== "claude") log("snap:fail the preset is not Claude");
     if (document.getElementById("writer-model").value !== "haiku") log("snap:fail the preset model is not haiku");
-    if (!document.querySelector("#writer-toast p")?.textContent.startsWith("Summaries are off: ")) log("snap:fail the gate's notice is not shown");`);
+    if (!document.querySelector("#writer-toast p")?.textContent.startsWith("Summaries are off: ")) log("snap:fail the gate's notice is not shown");
+    // Picking agy shows that it may keep a copy of what it is sent, as the picker's description too (#1526).
+    if (document.getElementById("writer-copies")) log("snap:fail Claude is said to keep a copy");
+    const pick = document.getElementById("writer-pick");
+    pick.value = "agy";
+    pick.dispatchEvent(new Event("change"));
+    await wait(100);
+    if (!document.getElementById("writer-copies")?.textContent.startsWith("agy may keep its own copy")) log("snap:fail agy's copies are not told");
+    if (!document.getElementById("writer-pick").getAttribute("aria-describedby")?.split(" ").includes("writer-copies")) log("snap:fail the note does not describe the picker");`);
 /** A passed Test of Codex, the first writer found. */
 export const writersPassed = () =>
   writersOpen({

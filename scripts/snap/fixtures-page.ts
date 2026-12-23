@@ -117,7 +117,7 @@ export const listClearLanded = (): Fixture => ({
       if (document.title === title) log("snap:fail the tab's title still counts the cleared session: " + title);
       if (clear()) log("snap:fail Clear landed shows with nothing landed left");
       const toast = document.getElementById("clear-toast");
-      if (toast.hidden || !/Cleared 2 landed/.test(toast.textContent) || !/Undo/.test(toast.textContent)) log("snap:fail the toast: " + toast.textContent);
+      if (toast.hidden || !/Cleared 1 landed/.test(toast.textContent) || !/Undo/.test(toast.textContent)) log("snap:fail the toast: " + toast.textContent);
       toast.querySelector("button").click();
       await wait(100);
       if (!document.querySelector('#groups .session-row[data-key="s5 "]') || !clear()) log("snap:fail Undo did not bring the landed row back");
@@ -370,7 +370,7 @@ export const toastKeys = (): Fixture => {
       if (open("toast")) log("snap:fail Enter on the needs-you toast's × left it open");
       if (document.activeElement !== before) log("snap:fail after the last toast's × the focus is on " + name(document.activeElement) + ", not where it was");
       // A modal dialog holds a new note back until it closes.
-      const dialog = byId("delete-dialog");
+      const dialog = byId("hide-dialog");
       dialog.showModal();
       window.__snapEmit("finished", ["s4"]);
       await wait(50);
@@ -383,13 +383,13 @@ export const toastKeys = (): Fixture => {
       await press("Tab");
       await press("Enter");
       if (open("note-toast") || document.body.dataset.panel !== "story") log("snap:fail Enter on the note did not open its session: panel " + document.body.dataset.panel);
-      // A real Esc in Delete's question closes the question alone, and the story under it stays.
-      byId("delete").click();
+      // A real Esc in Hide's question closes the question alone, and the story under it stays.
+      byId("hide").click();
       await wait(50);
       await press("Escape");
       await wait(50);
-      if (dialog.open) log("snap:fail a real Esc did not close Delete's question");
-      if (document.body.dataset.panel !== "story") log("snap:fail a real Esc in Delete's question also closed the story: panel " + document.body.dataset.panel);
+      if (dialog.open) log("snap:fail a real Esc did not close Hide's question");
+      if (document.body.dataset.panel !== "story") log("snap:fail a real Esc in Hide's question also closed the story: panel " + document.body.dataset.panel);
       // Enter on the needs-you toast of a new block jumps to it and leaves focus mode.
       window.__snapEmit("sessions", ${JSON.stringify([...sessions, blocked])});
       await wait(50);
@@ -1454,7 +1454,7 @@ export const renameCap = (): Fixture =>
   });
 
 /**
- * A name stored before the cap (#1049): 4,800 characters, a long word among them. The rename and Delete dialogs wrap it and keep inside the
+ * A name stored before the cap (#1049): 4,800 characters, a long word among them. The rename and Hide dialogs wrap it and keep inside the
  * window, their buttons visible, scrolling the name inside the dialog. `…Phone` is drawn at 390x800.
  */
 const longName = (): Fixture => {
@@ -1480,14 +1480,16 @@ const longName = (): Fixture => {
       if (!rename.open) return log("snap:fail the rename dialog did not open");
       inside(rename, "rename");
       rename.close("cancel");
-      document.getElementById("delete").click();
-      const remove = document.getElementById("delete-dialog");
+      document.getElementById("hide").click();
+      const hide = document.getElementById("hide-dialog");
       await wait(100);
-      if (!remove.open) return log("snap:fail the Delete dialog did not open");
-      inside(remove, "Delete");
-      const said = remove.querySelector("form > p");
-      if (said.scrollHeight <= said.clientHeight + 1) log("snap:fail the Delete dialog's text does not scroll its long name");
-      if (remove.scrollHeight > remove.clientHeight + 1) log("snap:fail the whole Delete dialog scrolls, so its buttons can leave the view");
+      if (!hide.open) return log("snap:fail the Hide dialog did not open");
+      inside(hide, "Hide");
+      const words = hide.textContent.replace(/\\s+/g, " ");
+      for (const want of ["Hide session?", " leaves the list and History. Its data stays on this computer, and it comes back if the session starts again."]) if (!words.includes(want)) log("snap:fail the Hide dialog does not say " + want);
+      const said = hide.querySelector("form > p");
+      if (said.scrollHeight <= said.clientHeight + 1) log("snap:fail the Hide dialog's text does not scroll its long name");
+      if (hide.scrollHeight > hide.clientHeight + 1) log("snap:fail the whole Hide dialog scrolls, so its buttons can leave the view");
       log("long name ok");`,
     snapDone: "long name ok",
   }, name);

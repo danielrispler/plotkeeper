@@ -1,5 +1,5 @@
 //! `Studio::take_event`: one event into its session. It keeps the row and the marks Daniel made
-//! (a rename, a prompt's name, a delete) on the studio, then hands the event to a `Take`, whose
+//! (a rename, a prompt's name, a delete, a clear) on the studio, then hands the event to a `Take`, whose
 //! handlers each follow one kind of `Happened`, and settles the session's state from what they did.
 
 use super::{Roots, Studio};
@@ -132,7 +132,7 @@ impl Studio {
         }]
     }
 
-    /// Takes a rename, a prompt's name or a delete, which each name a known session and are none
+    /// Takes a rename, a prompt's name, a delete or a clear, which each name a known session and are none
     /// of its events. Returns whether the event was one.
     fn take_mark(&mut self, event: &Event) -> bool {
         if let Some(name) = event.happened.iter().find_map(|h| match h {
@@ -162,6 +162,18 @@ impl Studio {
             if self.selected.as_deref() == Some(&event.session_id) {
                 self.selected = None;
                 self.viewed = None;
+            }
+            return true;
+        }
+        if let Some(seen) = event.happened.iter().find_map(|h| match h {
+            Happened::TakenOffList(seen) => Some(*seen),
+            _ => None,
+        }) {
+            // A prompt or start the page had not heard of when it sent the clear began work it must not hide (#1521).
+            if let Some(session) = self.sessions.get_mut(&event.session_id)
+                && seen.is_none_or(|seen| session.called_at <= seen)
+            {
+                session.off_list = true;
             }
             return true;
         }
@@ -217,6 +229,11 @@ impl Take<'_> {
         let (session, event) = (&mut *self.session, self.event);
         // A deleted session that starts again, by a resume, is back in the list; a late end is not.
         session.deleted &= !event.session_starts();
+        // A cleared one is back at its next prompt too, so running work is never invisible (#1523).
+        if event.session_starts() || event.prompt().is_some() {
+            session.off_list = false;
+            session.called_at = session.called_at.max(event.studio_received_ms);
+        }
         // An agent that was quiet for a day and speaks again is not gone; one of the studio's own
         // lines or a late end says nothing of it (#854).
         if session.ended_stale

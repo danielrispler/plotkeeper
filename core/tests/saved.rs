@@ -130,6 +130,18 @@ fn resumed_pid() -> (String, Vec<String>) {
     ("resumed pid".into(), lines.into())
 }
 
+/// A session Daniel cleared off the list, then ended.
+fn cleared() -> (String, Vec<String>) {
+    let line = |name: &str, ms: u64, extra| crate::common::event("s", name, "/w", ms, extra);
+    let lines = [
+        line("UserPromptSubmit", 10, json!({ "prompt": "Go." })),
+        line("Stop", 20, json!({})),
+        line(studio_core::CLEAR, 30, json!({})),
+        line("SessionEnd", 40, json!({ "reason": "other" })),
+    ];
+    ("cleared, built here".into(), lines.into())
+}
+
 /// The planning session's saved state holds its round's block: resumed before the newer round, it needs Daniel since
 /// that round.
 /// A round's block, and Codex's question (#1435), which no call holds.
@@ -168,7 +180,10 @@ fn saved_state_holds_a_block_that_no_call_holds() {
 #[test]
 fn a_launch_with_saved_state_gives_what_a_full_replay_gives() {
     let mut run_again = false;
-    for (name, lines) in [resumed_pid(), planning()].into_iter().chain(fixtures()) {
+    for (name, lines) in [resumed_pid(), planning(), cleared()]
+        .into_iter()
+        .chain(fixtures())
+    {
         let studio = replayed(&file(&lines));
         run_again |= (studio.sessions().iter())
             .flat_map(|s| s.turns.iter().flat_map(|t| &t.checks))
@@ -288,13 +303,13 @@ fn a_logs_terminal_fields_replay_as_if_absent() {
     }
 }
 
-/// The saved state `saved` as the build before spec #659 wrote it: its sessions have no project folder.
-fn without_projects(saved: &[u8]) -> Vec<u8> {
+/// The saved state `saved` as a build from before the session field `field` wrote it: its sessions lack it.
+fn without(field: &str, saved: &[u8]) -> Vec<u8> {
     let at = saved.iter().position(|b| *b == b'\n').unwrap() + 1;
     let mut state: serde_json::Value = serde_json::from_slice(&saved[at..]).unwrap();
     let sessions = state["sessions"].as_object_mut().unwrap();
     for session in sessions.values_mut() {
-        session.as_object_mut().unwrap().remove("project").unwrap();
+        session.as_object_mut().unwrap().remove(field).unwrap();
     }
     let mut old = saved[..at].to_vec();
     old.extend(serde_json::to_vec(&state).unwrap());
@@ -306,7 +321,7 @@ fn without_projects(saved: &[u8]) -> Vec<u8> {
 #[test]
 fn saved_state_before_the_project_folder_gives_each_session_the_project_of_its_saved_folder() {
     let log = crate::common::TWO;
-    let old = without_projects(&replayed(log).save());
+    let old = without("project", &replayed(log).save());
     let mut studio = Studio::default();
     assert_eq!(
         studio.resume(&old, len_of(log)).map(|at| at.offset),
@@ -332,6 +347,18 @@ fn saved_state_before_the_project_folder_gives_each_session_the_project_of_its_s
             ),
         ]
     );
+}
+
+/// A saved state of the build before Clear landed had a line of its own (#1523) has no session cleared.
+#[test]
+fn saved_state_before_the_clear_line_reads_with_no_session_cleared() {
+    let log = crate::common::TWO;
+    let replayed = replayed(log);
+    let mut studio = Studio::default();
+    let from = studio.resume(&without("off_list", &replayed.save()), len_of(log));
+    assert_eq!(from.map(|at| at.offset), Some(log.len() as u64), "it reads");
+    let off_list: Vec<bool> = studio.sessions().iter().map(|s| s.off_list).collect();
+    assert_eq!(off_list, [false, false]);
 }
 
 /// A saved state of the build before this one, at the same format: each subagent kept when it ran again, and each

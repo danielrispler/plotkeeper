@@ -137,3 +137,111 @@ fn a_deleted_session_stays_deleted_while_its_events_keep_arriving() {
     studio.apply(&event("SessionStart", 4_000, json!({ "source": "resume" })));
     assert_eq!(studio.sessions().len(), 1, "a resume does");
 }
+
+/// Whether the list sends the session, and with which `off_list`.
+fn sent_off_list(studio: &Studio) -> Vec<Value> {
+    let sent = serde_json::to_value(studio.sessions()).unwrap();
+    let off = |s: &Value| s["off_list"].clone();
+    sent.as_array().unwrap().iter().map(off).collect()
+}
+
+// Clear landed: a `StudioClear` line takes the session off the list and leaves it in the reply, for
+// History, after a restart too; its next prompt or start puts it back, and no other event does (#1523).
+#[test]
+fn a_cleared_session_is_sent_off_the_list_until_its_next_prompt_or_start() {
+    let clear =
+        json!({ "session_id": ID, "hook_event_name": "StudioClear", "studio_received_ms": 3_000 })
+            .to_string();
+    let log = [
+        event("SessionStart", 1_000, json!({ "source": "startup" })),
+        event(
+            "UserPromptSubmit",
+            2_000,
+            json!({ "prompt": "Go.", "prompt_id": "p-1" }),
+        ),
+        event("Stop", 2_500, json!({ "prompt_id": "p-1" })),
+    ];
+    let cleared = || Studio::replayed(log.iter().chain([&clear]));
+    let mut live = Studio::replayed(&log);
+    live.select(ID);
+    assert_eq!(sent_off_list(&live), [false]);
+    assert_eq!(live.fingerprint_folders(&clear), []);
+    assert!(live.apply(&clear).is_empty());
+    assert_eq!(sent_off_list(&live), [true]);
+    assert!(live.selected().is_some(), "its story still shows");
+    let last = live.session(ID).unwrap().agent.last_event_at;
+    assert_eq!(last, 2_500, "the line is no event of the session");
+    assert_eq!(sent_off_list(&cleared()), [true], "a full replay");
+
+    let bash = json!({ "tool_name": "Bash", "tool_input": { "command": "ls" }, "tool_use_id": "t-1", "prompt_id": "p-1" });
+    for (name, extra, off_list) in [
+        ("SessionEnd", json!({ "reason": "other" }), true),
+        ("PreToolUse", bash, true),
+        ("Stop", json!({ "prompt_id": "p-1" }), true),
+        (
+            "UserPromptSubmit",
+            json!({ "prompt": "More.", "prompt_id": "p-2" }),
+            false,
+        ),
+        ("SessionStart", json!({ "source": "resume" }), false),
+    ] {
+        let mut studio = cleared();
+        studio.apply(&event(name, 4_000, extra));
+        assert_eq!(sent_off_list(&studio), [off_list], "{name}");
+    }
+
+    let nobody = json!({ "session_id": "nobody", "hook_event_name": "StudioClear", "studio_received_ms": 1 });
+    let studio = Studio::replayed([nobody.to_string()]);
+    assert!(
+        studio.sessions().is_empty(),
+        "an unknown session's adds none"
+    );
+}
+
+// A clear the page sent before it knew of a prompt or a start: the work that began is never hidden (#1521, story 22).
+#[test]
+fn a_clear_from_before_the_sessions_last_prompt_or_start_is_ignored_live_and_after_each_restart() {
+    let day = "2026-12-02.jsonl";
+    let prompt = json!({ "prompt": "More.", "prompt_id": "p-2" });
+    let resume = json!({ "source": "resume" });
+    let end = json!({ "reason": "other" });
+    // The event the session got at 4,000, the `last_event_at` the page saw, and whether the clear takes it off the list.
+    for (name, extra, seen, off_list) in [
+        ("UserPromptSubmit", &prompt, Some(2_500), false),
+        ("SessionStart", &resume, Some(2_500), false),
+        ("UserPromptSubmit", &prompt, Some(4_000), true),
+        ("SessionEnd", &end, Some(2_500), true),
+        // A line from before the field.
+        ("UserPromptSubmit", &prompt, None, true),
+    ] {
+        let before = [
+            event("SessionStart", 1_000, json!({ "source": "startup" })),
+            event("Stop", 2_500, json!({ "prompt_id": "p-1" })),
+            event(name, 4_000, extra.clone()),
+        ];
+        let mut clear = json!({ "session_id": ID, "hook_event_name": "StudioClear", "studio_received_ms": 5_000 });
+        if let Some(seen) = seen {
+            clear["studio_last_event_at"] = seen.into();
+        }
+        let clear = clear.to_string();
+        let case = format!("{name}, seen {seen:?}");
+
+        let mut live = Studio::default();
+        live.next_file(day);
+        for line in &before {
+            live.apply(line);
+        }
+        let mut restarted = Studio::default();
+        assert!(restarted.resume(&live.save(), |_| Some(u64::MAX)).is_some());
+        for (how, studio) in [("live", &mut live), ("after a restart", &mut restarted)] {
+            studio.apply(&clear);
+            assert_eq!(sent_off_list(studio), [off_list], "{case}, {how}");
+        }
+        let replayed = Studio::replayed(before.iter().chain([&clear]));
+        assert_eq!(
+            sent_off_list(&replayed),
+            [off_list],
+            "{case}, a full replay"
+        );
+    }
+}

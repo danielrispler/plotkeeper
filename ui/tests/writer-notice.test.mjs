@@ -100,7 +100,7 @@ test("Clear landed takes the notice away with the list's last session, and its U
   const { notice, says } = page();
   notice.gate(true);
   // As `main.ts` wires the two.
-  startList({ pressSession() {}, askDelete: async () => {}, lastHeadline: () => null, forget() {}, drawn: () => notice.place(listOrder().length > 0, false) });
+  startList({ pressSession() {}, askHide: async () => {}, lastHeadline: () => null, forget() {}, drawn: () => notice.place(listOrder().length > 0, false) });
   showSessions([/** @type {any} */ ({ id: "s1", state: "idle", landed: true, unseen: false, project: "/p", name: null, folder_name: "p", identity: { issue: null, name: "p" }, agents: [], questions: [], turns: [], transcript: {}, blocked_commands: [], capabilities: { agent: "claude" } })]);
   assert.equal(says(), OFF, "a session is listed");
   /** @type {any} */ (document.getElementById("history-link")).querySelector(".clear-landed").click();

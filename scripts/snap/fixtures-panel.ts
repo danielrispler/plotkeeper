@@ -530,7 +530,7 @@ export const mapPanelAskStays = (): Fixture => {
   });
 };
 /**
- * The rail with no session picked (#526): the story's session is picked no more while its panel shows, as when it is deleted elsewhere. The
+ * The rail with no session picked (#526): the story's session is picked no more while its panel shows, as when it is hidden elsewhere. The
  * rail's empty screen says what will show there, under "Pick a session in the list."; the panel closes with the selection (`followSelection`),
  * so since #385 that screen is not drawn and this checks its words, not its pixels.
  */
@@ -771,7 +771,7 @@ export const mapListFold = (): Fixture =>
       const mapBox = () => document.getElementById("map").getBoundingClientRect();
       const wide = mapBox().width;
       if (document.body.dataset.layout !== "full" || !shows(full) || shows(stripNode)) return log("snap:fail the wide window does not open on the full list");
-      // Behind a modal dialog, such as Delete's, a key without Cmd does nothing (spec #658's review).
+      // Behind a modal dialog, such as Hide's, a key without Cmd does nothing (spec #658's review).
       const dialog = document.getElementById("confirm-dialog");
       dialog.showModal();
       await bracket();
@@ -832,7 +832,23 @@ export const mapPanelHistory = (): Fixture =>
       document.querySelector("#history-link .history-link").click();
       await wait(300);
       if (!panelOpen() || panel.querySelector(".panel-title")?.textContent !== "History") return log("snap:fail the History link did not open History in the left panel");
-      if (panel.querySelectorAll(".history .row").length !== 2) log("snap:fail History lists " + panel.querySelectorAll(".history .row").length + " ended sessions");
+      if (panel.querySelectorAll(".history .row").length !== 2) log("snap:fail History lists " + panel.querySelectorAll(".history .row").length + " sessions");
+      if (panel.querySelector('.history .item[data-key="e1"] .hide')?.getAttribute("aria-label") !== "Hide Map view drawer, #312…") log("snap:fail the History row's Hide is named " + panel.querySelector('.history .item[data-key="e1"] .hide')?.getAttribute("aria-label"));
+      // A cleared session with its agent open (#1524) moves from the list to the open History, with no chip or badge though it needs you,
+      // and its next prompt moves it back.
+      const sent = ${JSON.stringify(historySessions)};
+      const where = async (extra) => {
+        window.__snapEmit("sessions", sent.map((s) => (s.id === "s2" ? { ...s, ...extra } : { ...s, state: s.state === "needs_you" ? "running" : s.state })));
+        await wait(150);
+        const shown = (root) => !!document.querySelector(root + ' .row[data-key="s2 "]');
+        return [shown("#groups") && "list", shown("#panel-body .history") && "History", !document.getElementById("needs-you").hidden && "chip", document.querySelector("#map .session-badge.needs-you") && "badge"].filter(Boolean).join();
+      };
+      for (const [extra, want] of [[{ state: "needs_you", off_list: true }, "History"], [{ state: "running", off_list: false }, "list"]]) {
+        const got = await where(extra);
+        if (got !== want) log("snap:fail a session " + JSON.stringify(extra) + " shows in " + got + ", not " + want);
+      }
+      window.__snapEmit("sessions", sent);
+      await wait(150);
       // The tray hides while a left panel is open, at every width (#666), and comes back when it closes.
       const trayShown = () => document.getElementById("map-tray").getClientRects().length > 0;
       if (trayShown()) log("snap:fail the tray shows beside the open panel");

@@ -7,6 +7,7 @@ mod contract;
 mod decisions;
 mod drift;
 mod fingerprint;
+mod fingerprint_reference;
 mod http_writer;
 mod part_catch_up;
 mod part_lines;

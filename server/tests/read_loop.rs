@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 use studio_server::{App, Follower, Notice, Sink, hook_copies, migrate, tell};
@@ -120,6 +120,87 @@ fn the_replay_sends_the_list_once_and_a_live_line_sends_it_again() {
     let lists = sink.take("sessions");
     assert_eq!(lists.len(), 1);
     assert!(ids(&lists[0]).contains(&"third"));
+}
+
+struct NoPage;
+
+impl studio_server::api::Page for NoPage {
+    fn focus(&self, _: bool) {}
+}
+
+/// Clear landed's commit (#1523): one line of the log, which takes the session off the list at once, after a restart
+/// from the saved state, and after one that reads the whole log.
+#[test]
+fn a_cleared_session_is_sent_off_the_list_live_and_after_each_kind_of_restart() {
+    isolated_home::set();
+    let log = studio_hook::event_log(&std::env::home_dir().unwrap());
+    std::fs::create_dir_all(&log).unwrap();
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
+    let line = serde_json::json!({
+        "session_id": "s1", "cwd": "/nowhere", "hook_event_name": "SessionStart", "studio_received_ms": now,
+    });
+    studio_server::append(&[line]).unwrap();
+    let lines = || -> Vec<serde_json::Value> {
+        let files = studio_hook::day_files(&log).unwrap().into_iter();
+        let text: String = files.map(|f| std::fs::read_to_string(f).unwrap()).collect();
+        text.lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    };
+    let last_sent = |sink: &FakeSink| {
+        let list = sink.take("sessions").pop().unwrap();
+        let rows = list.as_array().unwrap().iter();
+        rows.map(|row| {
+            (
+                row["id"].as_str().unwrap().to_owned(),
+                row["off_list"].clone(),
+            )
+        })
+        .collect::<Vec<_>>()
+    };
+    let state = studio_hook::state_file(&log);
+    let written_at = || {
+        let written = std::fs::metadata(&state).and_then(|state| state.modified());
+        written.ok()
+    };
+    // A start saves on a thread: the next one must not meet the state of the start before, nor race its save.
+    let first_pass = |follower: &mut Follower| {
+        let before = written_at();
+        follower.pass();
+        wait_for("no state saved", || written_at() != before);
+    };
+    let (live, sink) = app(&log);
+    let mut follower = Follower::start_at(&live, &log, now);
+    first_pass(&mut follower);
+    assert_eq!(last_sent(&sink), [("s1".to_owned(), false.into())]);
+
+    let args = serde_json::json!({ "id": "s1", "lastEventAt": now });
+    studio_server::api::call(&live, &NoPage, "clear_session", args).unwrap();
+    let written = lines();
+    assert_eq!(written.len(), 2, "one line");
+    assert_eq!(written[1]["hook_event_name"], "StudioClear");
+    assert_eq!(written[1]["session_id"], "s1");
+    assert_eq!(
+        written[1]["studio_last_event_at"], now,
+        "as the page saw it"
+    );
+    follower.pass();
+    let cleared = [("s1".to_owned(), true.into())];
+    assert_eq!(last_sent(&sink), cleared);
+
+    for (start, whole_log) in [
+        ("a state from before the clear", false),
+        ("a state that holds it", false),
+        ("no state", true),
+    ] {
+        if whole_log {
+            std::fs::remove_file(&state).unwrap();
+        }
+        assert_ne!(state.exists(), whole_log, "{start}");
+        let (again, sink) = app(&log);
+        first_pass(&mut Follower::start_at(&again, &log, now));
+        assert_eq!(last_sent(&sink), cleared, "{start}");
+    }
 }
 
 #[test]
@@ -242,27 +323,33 @@ fn kept(turn: usize, at: u64) -> String {
     serde_json::to_string(&kept).unwrap()
 }
 
+/// A start keeps every turn's kept files, whatever their age (#1522), and drops only a line that does not parse, before
+/// it appends any.
 #[test]
-fn a_start_prunes_the_kept_turn_files_to_the_last_seven_days_and_drops_a_torn_last_line() {
+fn a_start_keeps_every_turns_kept_files_and_drops_a_torn_last_line() {
     const WEEK: u64 = 7 * 24 * 60 * 60 * 1000;
-    let (recent, old) = (kept(1, NOW - WEEK), kept(0, NOW - WEEK - 1));
-    for (row, before, after) in [
-        ("old", format!("{old}\n{recent}\n"), format!("{recent}\n")),
+    let (recent, old) = (kept(1, NOW - WEEK), kept(0, NOW - 60 * WEEK));
+    let whole = format!("{old}\n{recent}\n");
+    for (row, before) in [
+        ("kept", whole.clone().into_bytes()),
         // A start after a crash mid-append: the next append must not run onto the torn line.
         (
             "torn",
-            format!("{recent}\n{{\"session_id\":\"s\",\"tu"),
-            format!("{recent}\n"),
+            format!("{whole}{{\"session_id\":\"s\",\"tu").into_bytes(),
         ),
-        ("kept", format!("{recent}\n"), format!("{recent}\n")),
+        (
+            "torn inside a character",
+            [whole.as_bytes(), b"{\"session_id\":\"\xd7"].concat(),
+        ),
+        ("only its newline missing", whole.trim_end().into()),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let (log, _) = fixture_log(dir.path());
         let file = dir.path().join("turn-files.jsonl");
         std::fs::write(&file, before).unwrap();
-        let (app, _) = app(&log);
-        Follower::start_at(&app, &log, NOW);
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), after, "{row}");
+        let (app, _sink) = app(&log);
+        Follower::start_at(&app, &log, NOW).pass();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), whole, "{row}");
     }
 }
 
@@ -329,6 +416,45 @@ fn a_due_notice_goes_to_the_page_as_an_event_only_while_it_is_unfocused() {
         sink.take("notification").is_empty(),
         "a focused tab looks at the page itself"
     );
+}
+
+/// A cleared session says nothing until its next prompt (#1524).
+#[test]
+fn a_cleared_session_is_left_out_of_the_notices_until_its_next_prompt() {
+    isolated_home::set();
+    let log = studio_hook::event_log(&std::env::home_dir().unwrap());
+    std::fs::create_dir_all(&log).unwrap();
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
+    let write = |session: &str, name: &str| {
+        let line = serde_json::json!({
+            "session_id": session, "cwd": "/nowhere", "hook_event_name": name, "prompt": "Go on.", "prompt_id": "p-1",
+            "studio_received_ms": now,
+        });
+        studio_server::append(&[line]).unwrap();
+    };
+    write("s1", "SessionStart");
+    write("s2", "SessionStart");
+    let (app, sink) = app(&log);
+    let mut follower = Follower::start_at(&app, &log, now);
+    follower.pass();
+    // Two notices, one of them on s1, told after its line `name`.
+    let mut told_after = |name: &str| {
+        write("s1", name);
+        follower.pass();
+        sink.take("notification");
+        for session in ["s1", "s2"] {
+            tell(&app, Notice::Titled("A command waits"), session, None);
+        }
+        // Notices wait 3 seconds to be combined.
+        std::thread::sleep(std::time::Duration::from_millis(3200));
+        follower.pass();
+        let sent = sink.take("notification");
+        assert_eq!(sent.len(), 1, "{name}");
+        sent[0]["session"].clone()
+    };
+    // One notice names its session, a combined one none.
+    assert_eq!(told_after("StudioClear"), "s2");
+    assert_eq!(told_after("UserPromptSubmit"), serde_json::Value::Null);
 }
 
 const MIDNIGHT: u64 = 1_796_169_600_000; // 2026-12-02T00:00:00Z
@@ -412,8 +538,8 @@ enum Change {
     ShortenSecond,
     /// Its second day file is deleted and a third holds `new`.
     DeleteSecond,
-    /// Its first day file is emptied, `new` is appended to its second, and the state is of the format before day files.
-    OldFormat,
+    /// Its first day file is emptied, `new` is appended to its second, and the state's bytes are made these.
+    State(fn(&[u8]) -> Vec<u8>),
 }
 
 /// What the data folder holds before a start.
@@ -430,8 +556,8 @@ enum Before<'a> {
     /// A migration stopped while it moved its parts in: `legacy.jsonl` is deleted, the first day's migrated part of these
     /// lines is moved in, each later day's is still in `events/migrating/`, and the old state is still there.
     Placing(&'a [(&'a str, u64)]),
-    /// A start migrated an old log of the first lines; then a hook appended `live` to 2026-12-02's live file, and a hook
-    /// still running the old binary wrote the old log again, of the second lines, with a state and an archive.
+    /// A start at the same moment, `today`, migrated an old log of the first lines, which set its state aside; then a hook
+    /// appended `live` to 2026-12-02's live file, and a hook still running the old binary wrote the old log again, of the second lines, with a state and an archive.
     Again(&'a [(&'a str, Option<u64>)], &'a [(&'a str, Option<u64>)]),
     /// The old log, `plotkeeper-answer` missing beside plotkeeper.
     OldHooks,
@@ -450,8 +576,9 @@ enum Then<'a> {
 
 /// A start runs the migration, when the old log is there, and then takes the state the start before it saved when its
 /// day file is there to its position, and reads on from there, never from byte 0; a prune that deleted an older day
-/// changes nothing of that (the slow restarts, spec #1072). A state whose day file is gone or shorter, or of the old
-/// format, is refused and the log is read in full. The migration moves the old log into migrated parts by its lines'
+/// changes nothing of that (the slow restarts, spec #1072). A state whose day file is gone or shorter, of the old
+/// format or that does not parse, is refused and the log is read in full. A state it refuses, or that the migration
+/// finds, is kept beside the log, byte for byte (#1522). The migration moves the old log into migrated parts by its lines'
 /// days, trimmed, takes the lock only to set the old log aside, so a hook holding it never stops it, finishes one that
 /// stopped midway, and does not run while the hooks' copies are not this build's.
 #[test]
@@ -492,8 +619,23 @@ fn a_start_resumes_from_the_saved_state_when_its_day_file_holds_its_position() {
             Reads(&["new/p1", "old/p1"]),
         ),
         (
-            "the old format is ignored",
-            Saved(Change::OldFormat),
+            "the old format is refused",
+            Saved(Change::State(|state| {
+                let body = state.iter().position(|b| *b == b'\n').unwrap();
+                [b"studio-state 14", &state[body..]].concat()
+            })),
+            first_start,
+            Reads(&["kept/p1", "new/p1"]),
+        ),
+        (
+            "a state cut short is refused",
+            Saved(Change::State(|state| state[..state.len() / 2].to_vec())),
+            first_start,
+            Reads(&["kept/p1", "new/p1"]),
+        ),
+        (
+            "a state with no header is refused",
+            Saved(Change::State(|_| b"studio-state 1".to_vec())),
             first_start,
             Reads(&["kept/p1", "new/p1"]),
         ),
@@ -578,7 +720,7 @@ fn a_start_resumes_from_the_saved_state_when_its_day_file_holds_its_position() {
             ),
         ),
         (
-            "a second migration adds to the parts of the first",
+            "a second migration adds to the parts of the first, and its state takes no name of the first's",
             Again(
                 &[("a", Some(dec2 + HOUR)), ("b", Some(dec2 + 2 * HOUR))],
                 &[("late", Some(dec2 + 4 * HOUR))],
@@ -607,6 +749,16 @@ fn start(name: &str, before: &Before, now: u64, then: Then) {
     let archive = dir.path().join("events-archive.jsonl");
     let (copies, held) = make(dir.path(), before);
     let old_text = std::fs::read(&old).ok();
+    let mut kept = backups(dir.path());
+    let taken = matches!(
+        before,
+        Before::Saved(Change::EmptyFirst | Change::AppendNew)
+    );
+    if let Some(state) = std::fs::read(&state).ok().filter(|_| !taken) {
+        let head = String::from_utf8_lossy(&state);
+        let format = head.split_once('\n').map(|(head, _)| &head[13..]);
+        kept.push((format.unwrap_or("unknown").to_owned(), state.clone()));
+    }
 
     let migrating = {
         let log = log.clone();
@@ -645,6 +797,7 @@ fn start(name: &str, before: &Before, now: u64, then: Then) {
                 "{name}: events.jsonl touched"
             );
             assert_eq!(day_prompts(&log), [], "{name}");
+            assert!(state.exists(), "{name}: the state moved");
             return;
         }
         Then::Reads(reads) => {
@@ -674,12 +827,31 @@ fn start(name: &str, before: &Before, now: u64, then: Then) {
     Follower::start_at(&app, &log, now).pass();
 
     assert_eq!(turns(&app), reads, "{name}");
+    assert_eq!(backups(dir.path()), kept, "{name}");
     if matches!(before, Before::Saved(Change::AppendNew)) {
-        assert!(
-            !log.join("2026-11-01.jsonl").exists(),
-            "{name}: the prune deleted the old day"
-        );
+        wait_for("the prune left the old day", || {
+            !log.join("2026-11-01.jsonl").exists()
+        });
     }
+}
+
+/// The states set aside in the data folder `data`, oldest first, each with the format its name gives.
+fn backups(data: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut found: Vec<(u64, String, Vec<u8>)> = std::fs::read_dir(data)
+        .unwrap()
+        .filter_map(|entry| {
+            let path = entry.unwrap().path();
+            let name = path.file_name()?.to_str()?;
+            let name = name.strip_prefix("studio-state.format-")?;
+            let (format, ms) = name.strip_suffix(".json")?.split_once('.')?;
+            let bytes = std::fs::read(&path).unwrap();
+            Some((ms.parse().unwrap(), format.to_owned(), bytes))
+        })
+        .collect();
+    found.sort();
+    (found.into_iter())
+        .map(|(_, format, bytes)| (format, bytes))
+        .collect()
 }
 
 /// Makes the data folder `data` hold `before`; returns what the start knows of the hooks' copies, and the lock a hook
@@ -739,7 +911,7 @@ fn make(data: &Path, before: &Before) -> (Result<(), String>, Option<std::fs::Fi
         }
         Before::Again(first, then) => {
             old_log(&log, first);
-            migrate::migrate(&log, Ok(()), MIDNIGHT, &mut Vec::new()).unwrap();
+            migrate::migrate(&log, Ok(()), MIDNIGHT + DAY_MS / 2, &mut Vec::new()).unwrap();
             append(
                 &log.join("2026-12-02.jsonl"),
                 &prompt("s", "live", MIDNIGHT + 3 * HOUR),
@@ -797,13 +969,220 @@ fn saved(log: &Path, change: &Change) {
             std::fs::remove_file(&second).unwrap();
             append(&log.join("2026-11-21.jsonl"), &new);
         }
-        Change::OldFormat => {
+        Change::State(make) => {
             std::fs::write(&first, "").unwrap();
             append(&second, &new);
-            let saved = std::fs::read(&state).unwrap();
-            let body = &saved[saved.iter().position(|b| *b == b'\n').unwrap()..];
-            std::fs::write(&state, [b"studio-state 14".as_slice(), body].concat()).unwrap();
+            std::fs::write(&state, make(&std::fs::read(&state).unwrap())).unwrap();
         }
+    }
+}
+
+/// Waits up to 10 s for `done`, which a start's save thread makes true; `what` it waits for names a failure.
+fn wait_for(what: &str, done: impl Fn() -> bool) {
+    let began = std::time::Instant::now();
+    while !done() {
+        assert!(
+            began.elapsed() < std::time::Duration::from_secs(10),
+            "{what}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// Midnight of a day `days` days into a span the real clock is not in, so no pass ends a session as idle.
+fn far(days: u64) -> u64 {
+    MIDNIGHT + (18_250 + days) * DAY_MS
+}
+
+/// The name of the day file of [`far`]'s day.
+fn day_file(days: u64) -> String {
+    format!("{}.jsonl", studio_workbench::clock::utc_date(far(days)))
+}
+
+/// A start 40 days after the last one reads every day the saved state has not read before it deletes any, and a
+/// plotkeeper left running keeps the days from its saved state's position on, so the next start still takes that state.
+#[test]
+fn a_long_break_or_a_long_run_loses_no_session_and_no_event() {
+    for (name, runs) in [("a long break", false), ("a long run", true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("events");
+        std::fs::create_dir_all(&log).unwrap();
+        let write = |day: u64, p: &str| {
+            let ms = far(day) + HOUR;
+            append(&log.join(day_file(day)), &prompt("s", p, ms));
+        };
+        write(0, "p0");
+        write(1, "p1");
+        let clock = Arc::new(AtomicU64::new(far(1) + 2 * HOUR));
+        let start = || {
+            let (app, _sink) = app(&log);
+            let clock = clock.clone();
+            let clock = Box::new(move || clock.load(Ordering::Acquire));
+            let mut follower = Follower::with_clock(&app, &log, clock);
+            follower.pass();
+            (app, follower)
+        };
+        let (_app, mut follower) = start();
+        wait_for("no state saved", || studio_hook::state_file(&log).exists());
+        // Unread by the saved state: its own day's tail, days that turn over 30 days old, and a recent one.
+        for (day, p) in [(1, "p2"), (2, "p3"), (5, "p4"), (32, "p5"), (41, "p6")] {
+            write(day, p);
+            clock.store(far(day) + 2 * HOUR, Ordering::Release);
+            if runs {
+                follower.pass();
+            }
+        }
+        drop(follower);
+        let read = log.join(day_file(0));
+        assert_eq!(read.exists(), !runs, "{name}: the day the state has read");
+
+        let (app, _follower) = start();
+
+        let expected = ["s/p0", "s/p1", "s/p2", "s/p3", "s/p4", "s/p5", "s/p6"];
+        assert_eq!(turns(&app), expected, "{name}");
+        wait_for("the read days over 30 days old stay", || {
+            let files = studio_hook::day_files(&log).unwrap();
+            files == [log.join(day_file(32)), log.join(day_file(41))]
+        });
+    }
+}
+
+/// While it lives, the saved state in a data folder can be read but not renamed or replaced, as on a full or read-only
+/// disk, and the log's own folder still takes writes.
+struct Stuck {
+    #[cfg(unix)]
+    data: PathBuf,
+    #[cfg(windows)]
+    _open: std::fs::File,
+}
+
+impl Stuck {
+    #[cfg(unix)]
+    fn new(data: &Path) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(data, std::fs::Permissions::from_mode(0o555)).unwrap();
+        Stuck { data: data.into() }
+    }
+
+    /// Holds the state open without sharing its deletion, which a rename of it or over it needs.
+    #[cfg(windows)]
+    fn new(data: &Path) -> Self {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        let state = studio_hook::state_file(&data.join("events"));
+        let open = std::fs::File::options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(state);
+        Stuck {
+            _open: open.unwrap(),
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Stuck {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&self.data, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+/// What keeps a start from saving its state.
+enum Fails {
+    /// The state is refused and can't be renamed.
+    Rename,
+    /// The new state can't be written.
+    Save,
+    /// A day can't be read: a folder has its name, which Unix opens and then can't read, and Windows can't open.
+    Read,
+    /// A day can't be opened: a link to itself has its name.
+    // Unix only: a link on Windows needs a right the runner may lack, and `Read` fails to open there.
+    #[cfg(unix)]
+    Open,
+}
+
+impl Fails {
+    /// Whether what fails is one day, not the data folder.
+    fn at_a_day(&self) -> bool {
+        !matches!(self, Fails::Rename | Fails::Save)
+    }
+}
+
+/// A start that can't set a refused state aside, can't save its own, or can't read a day leaves the state on disk as it
+/// was and deletes no day that state has not read, also when the UTC day changes; the next start loses nothing.
+#[test]
+fn a_start_that_saves_no_state_keeps_the_old_one_and_every_day_it_has_not_read() {
+    for (name, fails) in [
+        ("a failed rename", Fails::Rename),
+        ("a failed save", Fails::Save),
+        ("an unread day", Fails::Read),
+        #[cfg(unix)]
+        ("a day that does not open", Fails::Open),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("events");
+        std::fs::create_dir_all(&log).unwrap();
+        let write = |day: u64, p: &str| {
+            append(&log.join(day_file(day)), &prompt("s", p, far(day) + HOUR));
+        };
+        write(0, "p0");
+        let state = studio_hook::state_file(&log);
+        {
+            let (app, _sink) = app(&log);
+            Follower::start_at(&app, &log, far(0) + 2 * HOUR).pass();
+            wait_for("no state saved", || state.exists());
+        }
+        write(1, "p1");
+        write(40, "p2");
+        if matches!(fails, Fails::Rename) {
+            std::fs::write(&state, "studio-state 14\n{}").unwrap();
+        }
+        let before = std::fs::read(&state).unwrap();
+        let unread = log.join(day_file(2));
+        match fails {
+            Fails::Rename | Fails::Save => {}
+            Fails::Read => std::fs::create_dir(&unread).unwrap(),
+            #[cfg(unix)]
+            Fails::Open => std::os::unix::fs::symlink(&unread, &unread).unwrap(),
+        }
+        let clock = Arc::new(AtomicU64::new(far(40) + 2 * HOUR));
+        {
+            let (app, _sink) = app(&log);
+            let mut stuck = (!fails.at_a_day()).then(|| Stuck::new(dir.path()));
+            let now = clock.clone();
+            let now = Box::new(move || now.load(Ordering::Acquire));
+            let mut follower = Follower::with_clock(&app, &log, now);
+            if matches!(fails, Fails::Rename) {
+                // The disk is well again by the time the start would save.
+                stuck = None;
+            }
+            follower.pass();
+            // A save would be over by then.
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            clock.store(far(41) + 2 * HOUR, Ordering::Release);
+            follower.pass();
+            drop(stuck);
+        }
+        assert_eq!(std::fs::read(&state).unwrap(), before, "{name}: the state");
+        assert_eq!(backups(dir.path()), [], "{name}");
+        for day in [1, 40] {
+            assert!(log.join(day_file(day)).exists(), "{name}: day {day}");
+        }
+
+        let mut expected = vec!["s/p0", "s/p1", "s/p2"];
+        if fails.at_a_day() {
+            if unread.is_dir() {
+                std::fs::remove_dir(&unread).unwrap();
+            } else {
+                std::fs::remove_file(&unread).unwrap();
+            }
+            write(2, "late");
+            expected.insert(2, "s/late");
+        }
+        let (app, _sink) = app(&log);
+        Follower::start_at(&app, &log, far(41) + 2 * HOUR).pass();
+        assert_eq!(turns(&app), expected, "{name}");
     }
 }
 

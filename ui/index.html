@@ -46,7 +46,7 @@
         <div id="project-actions" class="menu project-actions" popover>
           <button id="remove-project" class="btn small" type="button">Remove project</button>
         </div>
-        <!-- "History · N" (#94): the ended sessions, which are not in the list. -->
+        <!-- "History · N" (#94): the ended and cleared sessions, which are not in the list. -->
         <div class="list-foot">
           <div id="history-link"></div>
         </div>
@@ -61,7 +61,7 @@
       <!-- Two lines (#444). Line 1: the agent's logo, the session's name on one line, cut by CSS with "…" (the full name stays in the page
            and is its hover text), then "⋯". In Context mode Details folds the ordinary facts on line 2. The permission mode unless default
            (danielrispler/Falinks#541) and a Needs you verdict with its block stay visible. The times (danielrispler/Falinks#473) and the
-           model show on hover. Rename, Mark unseen and Delete wait in the "⋯" menu. -->
+           model show on hover. Rename, Mark unseen and Hide wait in the "⋯" menu. -->
       <div class="rail-h">
         <div id="headline" class="headline">
           <p class="line-1"><span id="mark" class="mark"></span><span id="session-name" class="session-name"></span></p>
@@ -77,7 +77,7 @@
           <button id="rename" class="btn small" type="button" hidden>Rename</button>
           <!-- Unseen (danielrispler/Falinks#556): the row's mark comes back until Daniel selects it again. -->
           <button id="mark-unseen" class="btn small" type="button" hidden>Mark unseen</button>
-          <button id="delete" class="btn small" type="button" hidden>Delete</button>
+          <button id="hide" class="btn small" type="button" hidden>Hide</button>
         </div>
         <div id="session-disclosure" hidden>
           <button id="session-details" class="btn quiet small" type="button" aria-expanded="false" aria-controls="session-meta session-panel">Details</button>
@@ -247,12 +247,12 @@
       <div class="ask-buttons"><button id="rename-dialog-save" type="submit" class="btn" value="rename">Rename</button><button id="rename-dialog-cancel" type="submit" class="btn" value="cancel">Cancel</button></div>
     </form>
   </dialog>
-  <!-- Delete: the row leaves the list; its cards are kept. -->
-  <dialog id="delete-dialog" class="ask" aria-labelledby="delete-heading">
+  <!-- Hide: the session leaves the list and History; its data is kept. -->
+  <dialog id="hide-dialog" class="ask" aria-labelledby="hide-heading">
     <form method="dialog">
-      <h2 id="delete-heading" class="ask-title">Delete session?</h2>
-      <p>Delete <strong id="delete-name"></strong> from the list? Its cards are kept.</p>
-      <div class="ask-buttons"><button id="delete-dialog-delete" type="submit" class="btn" value="delete">Delete</button><button id="delete-dialog-cancel" type="submit" class="btn" value="cancel" autofocus>Cancel</button></div>
+      <h2 id="hide-heading" class="ask-title">Hide session?</h2>
+      <p><strong id="hide-name"></strong> leaves the list and History. Its data stays on this computer, and it comes back if the session starts again.</p>
+      <div class="ask-buttons"><button id="hide-dialog-hide" type="submit" class="btn" value="hide">Hide</button><button id="hide-dialog-cancel" type="submit" class="btn" value="cancel" autofocus>Cancel</button></div>
     </form>
   </dialog>
   <!-- A confirm before a button destroys something (#459): its heading, what is lost and the verb come from \`confirmed\` in dom.ts. -->

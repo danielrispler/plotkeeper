@@ -76,8 +76,8 @@ pub struct LiveFacts {
     pub seen: BTreeMap<String, usize>,
 }
 
-/// A session's change since its last card (danielrispler/Falinks#369, decision 10), with what the card writer needs: the
-/// diff, not the payloads. The card store keeps it with its card.
+/// A session's change since its last card (danielrispler/Falinks#369, decision 10), with what the card writer needs. The card store keeps it
+/// with its card.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CardRequest {
     pub session_id: String,
@@ -85,9 +85,8 @@ pub struct CardRequest {
     /// was written at.
     pub id: String,
     pub base: Base,
-    /// The diff of each file that changed since the base, commits included. A request with none of
-    /// its own writes no card (danielrispler/plotkeeper#260); older stored cards hold their workers'
-    /// text here instead.
+    /// The change's diff in a card stored before danielrispler/plotkeeper#1525, or its workers' text in an older one.
+    /// `None` since: a change carries no diff.
     #[serde(default)]
     pub change: Option<String>,
     /// When the hook received the prompt of Daniel's that the card belongs to: its session's latest
@@ -234,7 +233,7 @@ impl Default for CatchUp {
 }
 
 impl CardRequest {
-    /// The change the writer reads: the diff, or the workers' text; empty when there is none.
+    /// The diff, or the workers' text, that an older stored card holds; empty when there is none.
     pub fn diff(&self) -> &str {
         self.change.as_deref().unwrap_or_default()
     }
@@ -263,7 +262,7 @@ pub struct Fingerprint {
 pub struct Base {
     /// `HEAD`'s sha, or `None` before the first commit.
     pub head: Option<String>,
-    /// The files `git status` listed, whose content the fingerprint kept in memory.
+    /// The files `git status` listed, whose content's hash the fingerprint kept in memory.
     pub files: Vec<String>,
 }
 
@@ -271,8 +270,6 @@ pub struct Base {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Change {
     pub base: Base,
-    /// The diff of each file that changed, commits included.
-    pub diff: String,
     /// `HEAD`'s sha now, so that a commit since the base shows as `head` other than `base.head`.
     pub head: Option<String>,
 }
@@ -368,6 +365,11 @@ pub const INTERRUPTED: &str = "StudioInterrupted";
 /// The event the shell appends to the log when Daniel deletes a session: its row leaves the list,
 /// at once and after a restart, until a `SessionStart` of it brings it back. Its cards stay.
 pub const DELETE: &str = "StudioDelete";
+
+/// The event the shell appends to the log when Daniel clears a landed session (#1523): it leaves the list and stays in
+/// History, at once and after a restart, until its next prompt or start. Its `studio_last_event_at` is the session's
+/// `last_event_at` as the page saw it: the core ignores a clear when a prompt or start came after that (#1521).
+pub const CLEAR: &str = "StudioClear";
 
 /// The line the answer hook appends when Daniel answers from the plotkeeper card (danielrispler/Falinks#478): the call's hook
 /// payload under this name, with `studio_asked_by` (the event that asked) and `studio_answer`. An

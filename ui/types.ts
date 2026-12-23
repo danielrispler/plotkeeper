@@ -235,6 +235,8 @@ export type Session = {
   cleared: number[];
   // Its task has landed (the core's rule): shown as a check mark once the session is at your turn, idle or ended.
   landed: boolean;
+  // Clear landed took it off the list (#1523): only History shows it, until its next prompt or start.
+  off_list: boolean;
   last_step: Step | null;
   // When its first and latest events came, its latest turn's and its last step's times (danielrispler/Falinks#473).
   started_at: number;
@@ -1230,6 +1232,7 @@ export interface Commands {
   cards: { args: None; reply: SessionCards };
   check_lists: { args: { lists: Record<string, string[]> }; reply: void };
   check_output: { args: { session: string; agent?: string | null; call: string }; reply: CheckOutput | null };
+  clear_session: { args: { id: string; lastEventAt: number }; reply: void };
   delete_session: { args: { id: string }; reply: void };
   failed_check_name: { args: { tail: string; suite: string; worktree: string }; reply: string };
   map_place: { args: Project & { groups: Record<string, string[]> }; reply: Record<string, string[]> };

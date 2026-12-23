@@ -12,7 +12,7 @@
 import { cut, element, hint, logLine, messageOf, pressable, text } from "./dom.js";
 import { jump, jumpLabel } from "./jump.js";
 import type { LayoutMode } from "./layout.js";
-import { sessionName } from "./list-model.js";
+import { sessionName, sidebarSessions } from "./list-model.js";
 import { setFocus, studio } from "./state.js";
 import { titled } from "./keys.js";
 import type { MapPrOpened, Session } from "./types.js";
@@ -54,14 +54,17 @@ export function watchToasts(selectSession: (id: string) => unknown) {
   watchToastStack(hint);
 }
 
+// A cleared session toasts nothing until its next prompt or start (#1524).
+const listed = () => sidebarSessions(studio.listed);
+
 /** Draws the toast from the list, the selection and the layout. */
 export function showToast() {
   const mode = (document.body.dataset.layout ?? "full") as LayoutMode;
   const focused = studio.selection?.session.id ?? null;
-  const blocked = new Set(studio.listed.filter((s) => s.state === "needs_you").map((s) => s.id));
+  const blocked = new Set(listed().filter((s) => s.state === "needs_you").map((s) => s.id));
   // A block Daniel acted on is forgotten, so the session's next one toasts again.
   for (const id of dismissed) if (!blocked.has(id)) dismissed.delete(id);
-  shown = toastShows(mode) ? toastFor(studio.listed, focused, dismissed) : null;
+  shown = toastShows(mode) ? toastFor(listed(), focused, dismissed) : null;
   const toast = element("toast");
   toast.hidden = shown === null;
   if (shown) {
@@ -111,7 +114,7 @@ function showJump(toast: HTMLElement, main: HTMLElement, session: Session) {
 // The ×: every block shown is dismissed, so the toast comes back only for a new one.
 function dismissToast() {
   const focused = studio.selection?.session.id ?? null;
-  for (const s of studio.listed) if (toasted(s, focused)) dismissed.add(s.id);
+  for (const s of listed()) if (toasted(s, focused)) dismissed.add(s.id);
   showToast();
 }
 

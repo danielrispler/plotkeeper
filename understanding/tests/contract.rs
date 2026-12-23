@@ -58,6 +58,7 @@ fn the_claude_command_has_no_tools_a_schema_and_the_internal_mark() {
             "",
             "--strict-mcp-config",
             "--safe-mode",
+            "--no-session-persistence",
             "--model",
             "m1",
             "--effort",

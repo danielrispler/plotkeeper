@@ -1,49 +1,118 @@
 //! The worktree fingerprint (danielrispler/Falinks#328, module 5; danielrispler/Falinks#369, decision 10): `HEAD`, and the files `git status
-//! --porcelain` lists in a worktree, with their content. The worktree changed when a file listed
+//! --porcelain` lists in a worktree, with a hash of their content (danielrispler/plotkeeper#1525). The worktree changed when a file listed
 //! before or now, or one a commit since changed, has other content, or now exists or is gone.
 //! Ignored files are never listed, and a commit alone leaves every file's content as it was. A file
-//! over 1 MiB is compared by size and modification time, and its diff is one line that names it, so
-//! neither the record nor the card writer gets it. Only the agent's own commits count; a pull, a
+//! that is gone and an empty one count as the same. Only the agent's own commits count; a pull, a
 //! rebase, a checkout, a reset or a merge moves the base instead (danielrispler/Falinks#434, decisions 12 to 14). Files
 //! the operating system writes, such as `.DS_Store`, are never listed (danielrispler/Falinks#568).
 
-use similar::TextDiff;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    fs,
+    fs::{self, File, Metadata},
+    hash::{DefaultHasher, Hasher},
+    io::{self, Read},
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 use studio_core::{Base, Change, Fingerprint, Purpose, paths};
 
 /// A worktree's `HEAD`, and the files `git status` listed, by path from the worktree's root, with
-/// their content: `None` for a file that is gone.
+/// the hash of their content.
 #[derive(Clone)]
 struct Record {
     head: Option<String>,
-    files: BTreeMap<String, Option<Content>>,
+    files: BTreeMap<String, u64>,
     /// The length in bytes of `HEAD`'s reflog, so the next change reads only the moves since.
     log: u64,
 }
 
-/// A file's content, or a large file's size and modification time.
-#[derive(Clone, PartialEq)]
-enum Content {
-    Bytes(Vec<u8>),
-    Large(u64, Option<SystemTime>),
+/// What stays the same while a file is not written: its size, modification time, change time (both in nanoseconds since
+/// 1970) and inode.
+type Stamp = (u64, i128, i128, u64);
+
+/// A file's hash, and its stamp when a later look may reuse the hash while the stamp is the same.
+type Hashed = (Option<Stamp>, u64);
+
+/// How old a file's times must be when it is hashed for the hash to be reused: a file system may keep times as coarse
+/// as 2 seconds, so a younger file could be written again with the same ones.
+const MARGIN: Duration = Duration::from_secs(2);
+
+/// The hashes of the files each worktree's last look listed, by the worktree's root, for every session's next look.
+static HASHES: Mutex<BTreeMap<PathBuf, BTreeMap<String, Hashed>>> = Mutex::new(BTreeMap::new());
+
+#[cfg(unix)]
+fn stamp(meta: &Metadata) -> Option<Stamp> {
+    use std::os::unix::fs::MetadataExt;
+    let nanos = |secs: i64, nanos: i64| i128::from(secs) * 1_000_000_000 + i128::from(nanos);
+    Some((
+        meta.len(),
+        nanos(meta.mtime(), meta.mtime_nsec()),
+        nanos(meta.ctime(), meta.ctime_nsec()),
+        meta.ino(),
+    ))
 }
 
-/// The size above which a file counts as large: 1 MiB.
-const LARGE: usize = 1 << 20;
+/// Windows: every file is hashed at each look, since stable Rust has no change time there (rust-lang/rust#121478), and
+/// an edit can keep the size and the modification time.
+#[cfg(windows)]
+fn stamp(_: &Metadata) -> Option<Stamp> {
+    None
+}
 
-/// The file at `path`, or `None` when it is gone.
-fn read(path: &Path) -> Option<Content> {
-    let meta = fs::metadata(path).ok()?;
-    if meta.len() > LARGE as u64 {
-        return Some(Content::Large(meta.len(), meta.modified().ok()));
+/// The hash of the file at `path`: `kept`'s when its stamp is still the file's, else of the content read now.
+fn hash_file(path: &Path, kept: Option<Hashed>, margin: Duration) -> Hashed {
+    // A folder, such as a nested repository's, has no content of its own.
+    match fs::metadata(path) {
+        Ok(meta) if meta.is_file() => hash_stamped(path, stamp(&meta), kept, margin),
+        _ => (None, no_content()),
     }
-    fs::read(path).ok().map(Content::Bytes)
+}
+
+/// [`hash_file`] of a file whose stamp is `stamp`.
+fn hash_stamped(
+    path: &Path,
+    stamp: Option<Stamp>,
+    kept: Option<Hashed>,
+    margin: Duration,
+) -> Hashed {
+    if let Some(kept) = kept.filter(|(was, _)| was.is_some() && *was == stamp) {
+        return kept;
+    }
+    // The clock is read before the file, so a write during the read is later than it.
+    let margin = i128::try_from(margin.as_millis()).unwrap_or(i128::MAX);
+    let quiet = (i128::from(studio_workbench::clock::now_ms()) - margin) * 1_000_000;
+    let stamp = stamp.filter(|(_, modified, changed, _)| *modified.max(changed) < quiet);
+    // Only the length it had when it was opened, so a look at a file still being written ends. What is written after that
+    // changes the stamp, and with none (Windows) the next look hashes the file again anyway.
+    let hashed = File::open(path).and_then(|file| {
+        let len = file.metadata()?.len();
+        hash(file, len)
+    });
+    match hashed {
+        Ok(hash) => (stamp, hash),
+        Err(_) => (None, no_content()),
+    }
+}
+
+/// The hash of the first `len` bytes `content` reads, 64 KiB at a time.
+fn hash(content: impl Read, len: u64) -> io::Result<u64> {
+    let mut content = content.take(len);
+    let mut hasher = DefaultHasher::new();
+    let mut piece = vec![0; 64 << 10];
+    loop {
+        match content.read(&mut piece) {
+            Ok(0) => return Ok(hasher.finish()),
+            Ok(n) => hasher.write(&piece[..n]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// The hash of an empty file, and of one that is gone.
+fn no_content() -> u64 {
+    DefaultHasher::new().finish()
 }
 
 /// Takes the fingerprints `looks` asks for, each in its key's own `Fingerprints` in `prints`, and
@@ -61,10 +130,7 @@ pub fn fingerprint_changes(
         let Some(found) = found.filter(|_| look.purpose != Purpose::Base) else {
             continue;
         };
-        match changes.get_mut(&look.key) {
-            Some(joined) => joined.diff += &found.diff,
-            None => _ = changes.insert(look.key, found),
-        }
+        changes.entry(look.key).or_insert(found);
     }
     changes
 }
@@ -136,7 +202,6 @@ fn listed_root<'a>(at: &str, roots: &'a [String]) -> Option<&'a String> {
 }
 
 /// Each worktree's latest record, by the worktree's root.
-#[derive(Default)]
 pub struct Fingerprints {
     records: HashMap<PathBuf, Record>,
     /// Each folder's worktree root, once a lookup found one; a folder with none is asked again.
@@ -144,9 +209,27 @@ pub struct Fingerprints {
     /// The Unix second of the first look, which a worktree made later counts from its creation
     /// (danielrispler/plotkeeper#204).
     began: Option<u64>,
+    /// How old a file must be when it is hashed for its hash to be reused.
+    margin: Duration,
+}
+
+impl Default for Fingerprints {
+    fn default() -> Self {
+        Self::with_margin(MARGIN)
+    }
 }
 
 impl Fingerprints {
+    /// Fingerprints that reuse a hash of a file that was `margin` old when hashed, for a test that cannot wait 2 seconds.
+    pub fn with_margin(margin: Duration) -> Self {
+        Self {
+            records: HashMap::new(),
+            roots: HashMap::new(),
+            began: None,
+            margin,
+        }
+    }
+
     /// Records the worktree that holds `folder` and returns its change since its previous record,
     /// which is the change's base. `None` when nothing changed, when this is the worktree's first
     /// record, or when `folder` is in no git worktree.
@@ -188,12 +271,18 @@ impl Fingerprints {
             "--no-renames",
         ];
         // Each entry is `XY path`, with the path from the root.
-        let files = split_paths(&git(&root, &status)?, 3)
+        let listed = git(&root, &status)?;
+        let hashes = || HASHES.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = hashes().remove(&root).unwrap_or_default();
+        let hashed: BTreeMap<String, Hashed> = split_paths(&listed, 3)
             .map(|path| {
-                let content = read(&root.join(&path));
-                (path, content)
+                let hashed = hash_file(&root.join(&path), kept.remove(&path), self.margin);
+                (path, hashed)
             })
             .collect();
+        let files = hashed.iter().map(|(path, (_, hash))| (path.clone(), *hash));
+        let files = files.collect();
+        hashes().insert(root.clone(), hashed);
         let log = reflog(&root).and_then(|log| fs::metadata(log).ok());
         let log = log.map_or(0, |meta| meta.len());
         let record = Record { head, files, log };
@@ -326,7 +415,9 @@ pub(crate) fn is_own(subject: &str) -> bool {
 /// a conflicted merge adds its resolution.
 fn change(root: &Path, previous: &Record, record: &Record) -> Option<Change> {
     let mut start = previous.head.clone();
-    let mut diff = String::new();
+    let mut changed = false;
+    // The files the agent's commits before a move may have changed, each as the commits before and after it have it.
+    let mut own: Vec<String> = Vec::new();
     let mut moved = false;
     if previous.head != record.head {
         for (old, new, subject) in moves(root, previous.log) {
@@ -335,11 +426,13 @@ fn change(root: &Path, previous: &Record, record: &Record) -> Option<Change> {
             }
             let unborn = old.bytes().all(|byte| byte == b'0');
             if !unborn && start.as_deref() != Some(&old) {
-                diff += &between(root, start.as_deref(), &old);
+                for path in names(root, start.as_deref(), &old) {
+                    own.extend([object(start.as_deref(), &path), object(Some(&old), &path)]);
+                }
             }
             if subject.starts_with("commit (merge):") {
                 let resolution = ["show", "--remerge-diff", "--format=", &new];
-                diff += &String::from_utf8_lossy(&git(root, &resolution).unwrap_or_default());
+                changed |= git(root, &resolution).is_some_and(|diff| !diff.is_empty());
             }
             start = Some(new);
             moved = true;
@@ -361,26 +454,33 @@ fn change(root: &Path, previous: &Record, record: &Record) -> Option<Change> {
     };
     let listed = previous.files.keys().chain(record.files.keys());
     let paths: BTreeSet<&String> = listed.chain(&committed).collect();
-    let rest: String = paths
-        .into_iter()
-        .filter_map(|path| {
+    // The files with no kept hash, each as `start` has it, with its hash now.
+    let mut asked: Vec<(String, u64)> = Vec::new();
+    for path in paths {
+        if changed {
+            break;
+        }
+        let now = record.files.get(path).copied();
+        let now = now.unwrap_or_else(|| hash_file(&root.join(path), None, MARGIN).1);
+        match previous.files.get(path).filter(|_| !touched.contains(path)) {
+            Some(before) => changed = *before != now,
             // A file the previous record does not list was clean then: as its `HEAD` had it.
-            let kept = previous.files.get(path).filter(|_| !touched.contains(path));
-            let before = kept
-                .cloned()
-                .unwrap_or_else(|| show(root, start.as_deref(), path));
-            let after = record.files.get(path).cloned();
-            let after = after.unwrap_or_else(|| read(&root.join(path)));
-            (before != after).then(|| unified(path, before, after))
-        })
-        .collect();
-    diff += &rest;
+            None => asked.push((object(start.as_deref(), path), now)),
+        }
+    }
+    if !changed {
+        let objects = own.iter().chain(asked.iter().map(|(object, _)| object));
+        let hashes = hash_objects(root, &objects.map(String::as_str).collect::<Vec<_>>());
+        let (own, before) = hashes.split_at(own.len());
+        changed = own.chunks(2).any(|pair| pair[0] != pair[1])
+            || before.iter().zip(&asked).any(|(was, (_, now))| was != now);
+    }
     let base = Base {
         head: start,
         files: previous.files.keys().cloned().collect(),
     };
     let head = record.head.clone();
-    (!diff.is_empty()).then_some(Change { base, diff, head })
+    changed.then_some(Change { base, head })
 }
 
 /// The paths that differ between commits, or trees, `from` and `to`; every path of `to` when `from` is `None`.
@@ -395,19 +495,96 @@ pub(crate) fn names(root: &Path, from: Option<&str>, to: &str) -> Vec<String> {
     out.map_or_else(Vec::new, |out| split_paths(&out, 0).collect())
 }
 
-/// The file at `path` in commit `sha`, or `None` when it has none.
-fn show(root: &Path, sha: Option<&str>, path: &str) -> Option<Content> {
-    git(root, &["show", &format!("{}:{path}", sha?)]).map(Content::Bytes)
+/// How `git cat-file` is asked for the file at `path` in commit `sha`: with no commit, by an empty name, which names
+/// nothing.
+fn object(sha: Option<&str>, path: &str) -> String {
+    sha.map_or_default(|sha| format!("{sha}:{path}"))
 }
 
-/// The change between commits `from` and `to`, file by file.
-fn between(root: &Path, from: Option<&str>, to: &str) -> String {
-    let names = names(root, from, to).into_iter();
-    let changed = names.filter_map(|path| {
-        let (before, after) = (show(root, from, &path), show(root, Some(to), &path));
-        (before != after).then(|| unified(&path, before, after))
+/// The hash of each of `objects`, in order. One `git` does not have, or did not give, hashes as a file that is gone.
+fn hash_objects(root: &Path, objects: &[&str]) -> Vec<u64> {
+    // shortcut: a path with a line break needs `-Z`, which git has from 2.42 on; before it such a file counts as gone in
+    // every commit. Ask for those by blob id when someone meets it.
+    let breaks = |object: &&str| object.contains(['\n', '\r']);
+    let (broken, plain): (Vec<&str>, Vec<&str>) = objects.iter().partition(|object| breaks(object));
+    let mut broken = hash_batch(root, &broken, true).into_iter();
+    let mut plain = hash_batch(root, &plain, false).into_iter();
+    let hashes = objects.iter().map(|object| {
+        let of = if breaks(object) {
+            &mut broken
+        } else {
+            &mut plain
+        };
+        of.next().expect("a hash for each object")
     });
-    changed.collect()
+    hashes.collect()
+}
+
+/// [`hash_objects`] by one `git cat-file --batch`, with `-Z` when `zero`: names that end in a zero byte, not a line break.
+fn hash_batch(root: &Path, objects: &[&str], zero: bool) -> Vec<u64> {
+    use studio_workbench::run::{git, run_until_streamed};
+    if objects.is_empty() {
+        return Vec::new();
+    }
+    let (format, end) = if zero {
+        ("-Z", "\0")
+    } else {
+        ("--buffer", "\n")
+    };
+    let input: String = objects.iter().flat_map(|object| [object, end]).collect();
+    let mut batch = Batch {
+        end: end.as_bytes()[0],
+        header: Vec::new(),
+        object: None,
+        hashes: Vec::new(),
+    };
+    let mut heard = |piece: &[u8]| batch.take(piece);
+    let mut command = git(root);
+    command.args(["cat-file", "--batch", format]);
+    // A failure leaves the objects it did not give as gone.
+    run_until_streamed(&mut command, input.as_bytes(), GIT_LIMIT, &mut heard).ok();
+    batch.hashes.resize(objects.len(), no_content());
+    batch.hashes
+}
+
+/// Reads the output of `git cat-file --batch` as it comes: for each object `<id> <type> <size>`, `end`, its content and
+/// `end`, or a line that ends in no size for one that is missing.
+struct Batch {
+    end: u8,
+    header: Vec<u8>,
+    /// The object being read: how many bytes of it are left, and the hash of those before.
+    object: Option<(usize, DefaultHasher)>,
+    hashes: Vec<u64>,
+}
+
+impl Batch {
+    fn take(&mut self, mut piece: &[u8]) {
+        while !piece.is_empty() {
+            if let Some((left, hasher)) = &mut self.object {
+                let (content, rest) = piece.split_at(piece.len().min(*left));
+                hasher.write(content);
+                *left -= content.len();
+                piece = rest;
+                // The byte after the content is `end`.
+                if !piece.is_empty() {
+                    piece = &piece[1..];
+                    self.hashes.push(hasher.finish());
+                    self.object = None;
+                }
+                continue;
+            }
+            let at = piece.iter().position(|byte| *byte == self.end);
+            self.header.extend(&piece[..at.unwrap_or(piece.len())]);
+            let Some(at) = at else { return };
+            piece = &piece[at + 1..];
+            let header = String::from_utf8_lossy(&self.header);
+            match header.rsplit(' ').next().and_then(|size| size.parse().ok()) {
+                Some(size) => self.object = Some((size, DefaultHasher::new())),
+                None => self.hashes.push(no_content()),
+            }
+            self.header.clear();
+        }
+    }
 }
 
 /// The paths in `git`'s `-z` output, each after `skip` bytes, without the operating system's own
@@ -441,29 +618,43 @@ pub(crate) fn git(folder: &Path, args: &[&str]) -> Option<Vec<u8>> {
 /// The longest a read of a worktree may take.
 const GIT_LIMIT: Duration = Duration::from_secs(30);
 
-/// One file's change as a unified diff, as `git diff` shows it.
-fn unified(path: &str, before: Option<Content>, after: Option<Content>) -> String {
-    // A large committed file reaches here as its bytes, from `git show`.
-    let bytes = |content: Option<Content>| match content {
-        None => Some(Vec::new()),
-        Some(Content::Bytes(bytes)) if bytes.len() <= LARGE => Some(bytes),
-        Some(_) => None,
-    };
-    let (Some(before), Some(after)) = (bytes(before), bytes(after)) else {
-        return format!("Large file {path} changed\n");
-    };
-    let (Ok(before), Ok(after)) = (str::from_utf8(&before), str::from_utf8(&after)) else {
-        return format!("Binary file {path} changed\n");
-    };
-    TextDiff::from_lines(before, after)
-        .unified_diff()
-        .header(&format!("a/{path}"), &format!("b/{path}"))
-        .to_string()
-}
-
 #[cfg(test)]
 mod tests {
-    use super::listed_root;
+    use super::{Duration, MARGIN, fs, hash, hash_stamped, listed_root};
+
+    /// A clock that ticks once a second, as an older file system's does, gives both writes the same stamp.
+    #[test]
+    fn a_file_written_again_in_the_tick_it_was_hashed_in_is_hashed_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        let now = i128::from(studio_workbench::clock::now_ms()) * 1_000_000;
+        let tick = now - now % 1_000_000_000;
+        // How long before the tick the file was last written, and whether its hash is reused.
+        for (age, reused) in [(Duration::ZERO, false), (MARGIN * 2, true)] {
+            let written = tick - i128::try_from(age.as_nanos()).unwrap();
+            // The stamp of both writes, by a modification time put back to long ago.
+            let stamp = Some((4, 0, written, 1));
+            fs::write(&path, "one\n").unwrap();
+            let first = hash_stamped(&path, stamp, None, MARGIN);
+            fs::write(&path, "two\n").unwrap();
+            let second = hash_stamped(&path, stamp, Some(first), MARGIN);
+            assert_eq!(first.1 == second.1, reused, "written {age:?} before");
+        }
+    }
+
+    /// A file still being written gives a read more than it held when it was opened.
+    #[test]
+    fn a_file_that_grows_while_it_is_hashed_is_hashed_at_the_length_it_had() {
+        let grown = vec![b'a'; 200_000];
+        for len in [0, 3, 100_000, 200_000] {
+            let had = &grown[..len];
+            assert_eq!(
+                hash(&grown[..], len as u64).unwrap(),
+                hash(had, u64::MAX).unwrap(),
+                "{len}"
+            );
+        }
+    }
 
     #[test]
     fn a_canonical_folder_belongs_to_its_deepest_listed_worktree() {

@@ -339,18 +339,23 @@ pub fn state_file(log: &Path) -> PathBuf {
 }
 
 /// Deletes the files of each day of the log `log`, its live file and its migrated part, once the day is more than
-/// [`KEEP`] before `now`'s UTC day, `now` in Unix milliseconds, under the log's lock (spec #1072, "The prune"). It moves
-/// no line, so the saved state's positions in the days it keeps stay good, and it never deletes the state. Returns the
-/// files it deleted.
-pub fn prune(log: &Path, now: u64) -> io::Result<Vec<PathBuf>> {
-    let cutoff = studio_workbench::clock::utc_date(now.saturating_sub(KEEP.as_millis() as u64));
+/// [`KEEP`] before `now`'s UTC day, `now` in Unix milliseconds, under the log's lock (spec #1072, "The prune"), and is
+/// before the day of `read_to`, the day file the saved state on disk stops in: that state has not read the days from it
+/// on (#1522). It moves no line, so the saved state's positions in the days it keeps stay good, and it never deletes the
+/// state. Returns the files it deleted.
+pub fn prune(log: &Path, now: u64, read_to: &str) -> io::Result<Vec<PathBuf>> {
+    let Some((unread, _)) = day_of(read_to) else {
+        return Ok(Vec::new());
+    };
+    let old = studio_workbench::clock::utc_date(now.saturating_sub(KEEP.as_millis() as u64));
+    let cutoff = unread.min(old.as_str());
     let _held = hold(log, Duration::from_secs(60))?.ok_or(io::ErrorKind::TimedOut)?;
     let mut deleted = Vec::new();
     for file in day_files(log)? {
         let day = file
             .file_name()
             .and_then(|n| Some(day_of(n.to_str()?)?.0.to_owned()));
-        if day.is_some_and(|day| day < cutoff) {
+        if day.is_some_and(|day| day.as_str() < cutoff) {
             match fs::remove_file(&file) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
                 _ => deleted.push(file),

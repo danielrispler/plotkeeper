@@ -4172,7 +4172,7 @@ export const mapDotsOrder = (): Fixture =>
       await wait(700);
       if (dot()) log("snap:fail the older read's answer landed over the newer one's");`, { map_marks: [] });
 /**
- * Small gaps (#462): a real Shift+Tab from a row reaches the row before's delete, hidden only by opacity; the fold and delete boxes are
+ * Small gaps (#462): a real Shift+Tab from a row reaches the row before's Hide, hidden only by opacity; the fold and Hide boxes are
  * at least 24×24; the drawer's jumps are links to a new tab; a real Tab reaches the drawer's code block, which has a name; and the panels,
  * overlays and dialogs keep their scroll to themselves.
  */
@@ -4181,15 +4181,15 @@ export const mapSmallGaps = (): Fixture => ({
       const press = async (key) => { await __snapKey(key); await wait(50); };
       const named = (node) => (node?.className || node?.tagName) + " " + (node?.getAttribute?.("aria-label") ?? "");
       const items = [...document.querySelectorAll("#groups .item")];
-      const pair = items.findIndex((item, i) => item.querySelector(":scope > .delete") && !item.querySelector(":scope > .row[aria-pressed=true]")
+      const pair = items.findIndex((item, i) => item.querySelector(":scope > .hide") && !item.querySelector(":scope > .row[aria-pressed=true]")
         && items[i + 1] === item.nextElementSibling && items[i + 1].firstElementChild?.matches(".row"));
-      if (pair < 0) return log("snap:fail no unselected row with a delete before a row with no fold");
-      const remove = items[pair].querySelector(":scope > .delete");
-      if (getComputedStyle(remove).opacity !== "0") log("snap:fail an unselected row's delete shows before hover or focus: opacity " + getComputedStyle(remove).opacity);
+      if (pair < 0) return log("snap:fail no unselected row with a Hide before a row with no fold");
+      const remove = items[pair].querySelector(":scope > .hide");
+      if (getComputedStyle(remove).opacity !== "0") log("snap:fail an unselected row's Hide shows before hover or focus: opacity " + getComputedStyle(remove).opacity);
       items[pair + 1].firstElementChild.focus();
       await press("Shift+Tab");
-      if (document.activeElement !== remove) log("snap:fail Shift+Tab from the next row focused " + named(document.activeElement) + ", not the row before's delete");
-      for (const control of document.querySelectorAll("#groups .item > .fold, #groups .item > .delete")) {
+      if (document.activeElement !== remove) log("snap:fail Shift+Tab from the next row focused " + named(document.activeElement) + ", not the row before's Hide");
+      for (const control of document.querySelectorAll("#groups .item > .fold, #groups .item > .hide")) {
         const box = control.getBoundingClientRect();
         if (box.width < 24 || box.height < 24) { log("snap:fail a row's " + control.className + " is " + box.width + "x" + box.height + ", under 24x24"); break; }
       }
@@ -4207,13 +4207,13 @@ export const mapSmallGaps = (): Fixture => ({
       if (document.activeElement !== code) log("snap:fail Tab from the drawer's × focused " + named(document.activeElement) + ", not its code block");
       if (!code.getAttribute("aria-label")) log("snap:fail the drawer's code block has no name");
       document.body.classList.add("list-open");
-      const contained = ["#panel-body", "#map-pre-flight", "#map-patch-review", "#palette", "nav.list", "nav.list .full", "#rename-dialog", "#delete-dialog"];
+      const contained = ["#panel-body", "#map-pre-flight", "#map-patch-review", "#palette", "nav.list", "nav.list .full", "#rename-dialog", "#hide-dialog"];
       const loose = contained.filter((selector) => getComputedStyle(document.querySelector(selector)).overscrollBehaviorY !== "contain");
       document.body.classList.remove("list-open");
       if (loose.length) log("snap:fail these scroll the page behind them at their ends: " + loose.join(", "));
       // A ::backdrop honours overscroll-behavior only as a scroll container, so it needs overflow hidden too (modern-web-guidance,
       // prevent-page-scroll-under-modal-dialog).
-      const leaky = ["#rename-dialog", "#delete-dialog", "#confirm-dialog"].filter((selector) => {
+      const leaky = ["#rename-dialog", "#hide-dialog", "#confirm-dialog"].filter((selector) => {
         const backdrop = getComputedStyle(document.querySelector(selector), "::backdrop");
         return backdrop.overflowY !== "hidden" || backdrop.overscrollBehaviorY !== "contain";
       });
