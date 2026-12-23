@@ -185,14 +185,15 @@ fn appends_on_either_side_of_a_utc_midnight_land_in_their_days_files_in_lock_ord
 }
 
 /// A prune deletes a day's files, its live file and its migrated part, once the day is more than 30 days before today in
-/// UTC, and nothing else: not a newer day, not a file of another name in the log's folder, not the saved state beside it.
+/// UTC and before the day the saved state stops in, and nothing else: not a newer day, not a file of another name in the log's folder, not the saved state beside it.
 #[test]
-fn a_prune_deletes_the_days_more_than_30_days_before_today() {
+fn a_prune_deletes_the_days_more_than_30_days_before_today_that_the_saved_state_has_read() {
     const TODAY: u64 = 1_796_169_600_000 + 12 * 60 * 60 * 1000; // 2026-12-02T12:00:00Z
-    type Case<'a> = (&'a str, &'a [&'a str], &'a [&'a str]);
-    let cases: [Case; 3] = [
+    type Case<'a> = (&'a str, &'a str, &'a [&'a str], &'a [&'a str]);
+    let cases: [Case; 5] = [
         (
             "old days",
+            "2026-12-02.jsonl",
             &[
                 "2026-10-01.migrated.jsonl",
                 "2026-11-01.migrated.jsonl",
@@ -202,10 +203,36 @@ fn a_prune_deletes_the_days_more_than_30_days_before_today() {
             ],
             &["2026-11-02.jsonl", "2026-12-02.jsonl"],
         ),
-        ("no old day", &["2026-11-02.jsonl"], &["2026-11-02.jsonl"]),
-        ("no folder", &[], &[]),
+        (
+            "a state that stops in an old day",
+            "2026-10-30.jsonl",
+            &[
+                "2026-10-29.jsonl",
+                "2026-10-30.migrated.jsonl",
+                "2026-10-30.jsonl",
+                "2026-10-31.jsonl",
+            ],
+            &[
+                "2026-10-30.migrated.jsonl",
+                "2026-10-30.jsonl",
+                "2026-10-31.jsonl",
+            ],
+        ),
+        (
+            "a position that names no day",
+            "",
+            &["2026-10-01.jsonl"],
+            &["2026-10-01.jsonl"],
+        ),
+        (
+            "no old day",
+            "2026-11-02.jsonl",
+            &["2026-11-02.jsonl"],
+            &["2026-11-02.jsonl"],
+        ),
+        ("no folder", "2026-12-02.jsonl", &[], &[]),
     ];
-    for (name, files, kept) in cases {
+    for (name, read_to, files, kept) in cases {
         let home = scratch(&format!("days-{}", name.replace(' ', "-")));
         let log = studio_hook::event_log(&home);
         for file in files {
@@ -218,7 +245,7 @@ fn a_prune_deletes_the_days_more_than_30_days_before_today() {
             fs::write(log.join("legacy.jsonl"), "{}\n").unwrap();
         }
 
-        prune(&log, TODAY).unwrap();
+        prune(&log, TODAY, read_to).unwrap();
 
         let left: Vec<String> = studio_hook::day_files(&log)
             .unwrap()
@@ -414,7 +441,8 @@ fn a_prune_deletes_old_days_only_while_it_holds_the_lock() {
     let mut held = hold(&log);
     let pruning = {
         let log = log.clone();
-        thread::spawn(move || prune(&log, now))
+        let read_to = today(&log);
+        thread::spawn(move || prune(&log, now, read_to.file_name().unwrap().to_str().unwrap()))
     };
     thread::sleep(Duration::from_millis(300));
     assert!(!pruning.is_finished(), "the prune ran without the lock");

@@ -12,10 +12,10 @@ use std::{fs, io, io::Write, path::Path};
 ///
 /// Its steps: under the lock, it renames `events.jsonl` to `events/legacy.jsonl`; with no lock, it splits that into
 /// the days' migrated parts in `events/migrating/`, each after the day's part an earlier migration left; it deletes
-/// `legacy.jsonl`, then the old state and the archive, and moves the parts in. A start that finds `legacy.jsonl` starts
-/// again at the split, which writes the same parts again; one that finds only `events/migrating/` moves the rest of
-/// the parts in. An old log a hook still running the old binary wrote again is migrated by the next start, after the
-/// parts of this one.
+/// `legacy.jsonl`, sets the old state aside, deletes the archive, and moves the parts in. A start that finds
+/// `legacy.jsonl` starts again at the split, which writes the same parts again; one that finds only
+/// `events/migrating/` moves the rest of the parts in. An old log a hook still running the old binary wrote again is
+/// migrated by the next start, after the parts of this one.
 pub fn migrate(
     log: &Path,
     copies: Result<(), String>,
@@ -50,14 +50,10 @@ pub fn migrate(
             fs::remove_file(&legacy)?;
         }
         // Before the parts move in, so no state of the log before them is taken after.
-        for file in [
-            studio_hook::state_file(log),
-            log.with_file_name("events-archive.jsonl"),
-        ] {
-            match fs::remove_file(file) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-                _ => {}
-            }
+        crate::set_state_aside(log)?;
+        match fs::remove_file(log.with_file_name("events-archive.jsonl")) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
         }
         studio_hook::place_migrated(log)
     })();

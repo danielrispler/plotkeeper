@@ -1,15 +1,15 @@
 //! NEVER EDIT A FROZEN SAMPLE in `tests/fixtures/stored/`. Each one is a stored file as some build of Studio wrote it,
 //! and today's code must keep loading it: a sample that fails is fixed in the reading code (a `#[serde(default)]`, an
-//! `Option`, a tolerant enum), or, for a deliberate format bump, by testing the move-aside instead. When a stored type
-//! changes, add a new sample beside the old ones (see the folder's `README.md`).
+//! `Option`, a tolerant enum). When a stored type changes, add a new sample beside the old ones, and when the saved
+//! state's `FORMAT` does, also the code that reads a session of the format before (see the folder's `README.md`).
 //!
-//! The files are the ones `CardStore::open` reads at Studio's start, where a parse failure stops the start
+//! But for the saved state, the files are the ones `CardStore::open` reads at Studio's start, where a parse failure stops the start
 //! (`.expect("read the card store")`). The samples are hand-made, never copied from a real data folder.
 
 use std::fs;
 use std::path::Path;
 use studio_core::CheckStatus as Status;
-use studio_core::{PlanMode, Source};
+use studio_core::{PlanMode, Source, State, Studio};
 use studio_understanding::{AnswerSource, CardStore, Level, Pick, PromptFrom, Reason, RoundStatus};
 use studio_understanding::{CheckResult, RiskLevel, RiskNotes, RiskView, Surface, Tag, Tap, You};
 
@@ -817,4 +817,57 @@ fn the_sample_of_the_ruled_out_notes_loads_with_its_values() {
         let (_data, store) = open(sample);
         assert!(store.ruled_out().is_empty(), "{sample}");
     }
+}
+
+/// The saved state of format 19 gives back every session. Once `FORMAT` moves on, a start refuses this sample, and this
+/// test calls the reader of a format 19 session instead.
+// @law: old-stored-files-load
+#[test]
+fn the_saved_state_of_format_19_loads_with_its_sessions() {
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/stored/state-v19/studio-state.json");
+    let mut studio = Studio::default();
+
+    let at = studio.resume(&fs::read(sample).unwrap(), |file| {
+        (file == "2026-12-01.jsonl").then_some(14_384)
+    });
+
+    let at = at.expect("the sample is taken");
+    assert_eq!((at.file.as_str(), at.offset), ("2026-12-01.jsonl", 14_384));
+    let session = |id: &str| studio.session(id).unwrap_or_else(|| panic!("{id}"));
+    let turns = |id: &str| -> Vec<_> {
+        let turns = session(id).turns.iter();
+        turns
+            .map(|t| (t.prompt.clone(), t.ended_at.is_some()))
+            .collect()
+    };
+
+    let claude = session("sess-1");
+    assert_eq!(claude.name.as_deref(), Some("Sample name"));
+    assert_eq!(claude.state, State::NeedsYou);
+    assert_eq!(
+        turns("sess-1"),
+        [
+            ("Add a counter.".to_owned(), true),
+            ("Now document it.".to_owned(), false)
+        ]
+    );
+    assert!(studio.turn_roots().any(|root| root == "/w/app"));
+    assert_eq!(claude.ledger.rows().len(), 9);
+    assert_eq!(claude.agents[0].agent.id, "worker-1");
+    assert_eq!(claude.decisions.len(), 2);
+    assert_eq!(claude.blocked_commands.len(), 1);
+
+    let cleared = session("sess-2");
+    assert_eq!(turns("sess-2"), [("/triage 7".to_owned(), true)]);
+    assert_eq!(cleared.resume_id, "sess-2-cleared");
+    assert_eq!(cleared.project, "/w/app");
+    assert_eq!(cleared.identity.issue, Some(7));
+
+    assert_eq!(session("sess-3").state, State::NeedsYou);
+    assert_eq!(turns("sess-3"), [("Pick a theme.".to_owned(), false)]);
+    assert_eq!(session("sess-4").ledger.rows().len(), 1);
+    // Hidden, so no list has it, and still there.
+    assert_eq!(studio.sessions().len(), 4);
+    assert_eq!(turns("sess-5"), [("Old work.".to_owned(), true)]);
 }

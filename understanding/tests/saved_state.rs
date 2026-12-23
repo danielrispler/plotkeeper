@@ -116,7 +116,7 @@ fn after_a_prune_the_saved_state_stays_and_each_row_of_a_kept_day_reads_its_deta
     let studio = replayed(&days());
     fs::write(state_file(&path), studio.save()).unwrap();
 
-    let deleted = prune(&path, NOW).unwrap();
+    let deleted = prune(&path, NOW, "2026-12-01.jsonl").unwrap();
 
     assert_eq!(deleted, [path.join("2026-10-23.jsonl")]);
     assert!(state_file(&path).exists(), "the saved state stays");
