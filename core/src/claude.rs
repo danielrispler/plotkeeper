@@ -127,6 +127,8 @@ struct Raw {
     /// On the studio's `StudioRound` line, the turn whose reply asks Daniel (`RoundRequest::id`).
     #[serde(default)]
     studio_turn: String,
+    /// On the studio's `StudioClear` line, the session's `last_event_at` as the page saw it; `None` on an older line.
+    studio_last_event_at: Option<u64>,
     /// On the answer hook's `StudioAnswer` line, Daniel's answer from the card: `answers` for a
     /// question, `decision` for a plan or a permission.
     #[serde(default)]
@@ -297,7 +299,7 @@ fn adapt(raw: Raw) -> Event {
         PROMPT_NAME => happened.push(Happened::PromptNamed(raw.studio_name.clone())),
         ROUND => happened.push(Happened::RoundExtracted(raw.studio_turn.clone())),
         DELETE => happened.push(Happened::Deleted),
-        CLEAR => happened.push(Happened::TakenOffList),
+        CLEAR => happened.push(Happened::TakenOffList(raw.studio_last_event_at)),
         INTERRUPTED => happened.push(Happened::Interrupted),
         "PermissionDenied" if tool(&raw).kind == ToolKind::Command => {
             happened.push(Happened::CommandBlocked {

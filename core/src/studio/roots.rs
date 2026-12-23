@@ -133,7 +133,7 @@ impl Studio {
                     Happened::Renamed(_)
                         | Happened::PromptNamed(_)
                         | Happened::Deleted
-                        | Happened::TakenOffList
+                        | Happened::TakenOffList(_)
                 )
             })
         });

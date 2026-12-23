@@ -367,7 +367,8 @@ pub const INTERRUPTED: &str = "StudioInterrupted";
 pub const DELETE: &str = "StudioDelete";
 
 /// The event the shell appends to the log when Daniel clears a landed session (#1523): it leaves the list and stays in
-/// History, at once and after a restart, until its next prompt or start.
+/// History, at once and after a restart, until its next prompt or start. Its `studio_last_event_at` is the session's
+/// `last_event_at` as the page saw it: the core ignores a clear when a prompt or start came after that (#1521).
 pub const CLEAR: &str = "StudioClear";
 
 /// The line the answer hook appends when Daniel answers from the plotkeeper card (danielrispler/Falinks#478): the call's hook

@@ -163,12 +163,16 @@ fn a_cleared_session_is_sent_off_the_list_live_and_after_each_kind_of_restart() 
     follower.pass();
     assert_eq!(last_sent(&sink), [("s1".to_owned(), false.into())]);
 
-    let args = serde_json::json!({ "id": "s1" });
+    let args = serde_json::json!({ "id": "s1", "last_event_at": now });
     studio_server::api::call(&live, &NoPage, "clear_session", args).unwrap();
     let written = lines();
     assert_eq!(written.len(), 2, "one line");
     assert_eq!(written[1]["hook_event_name"], "StudioClear");
     assert_eq!(written[1]["session_id"], "s1");
+    assert_eq!(
+        written[1]["studio_last_event_at"], now,
+        "as the page saw it"
+    );
     follower.pass();
     let cleared = [("s1".to_owned(), true.into())];
     assert_eq!(last_sent(&sink), cleared);

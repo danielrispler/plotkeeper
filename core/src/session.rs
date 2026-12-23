@@ -78,6 +78,11 @@ pub struct Session {
     /// Daniel cleared it off the list (#1523): only History shows it until its next prompt or start.
     #[serde(default)]
     pub off_list: bool,
+    /// When its latest prompt or start came, in Unix milliseconds, which a clear sent before the page knew of it does not
+    /// undo (#1521). 0 from a state saved before the field, so `FORMAT` stays: a page that opens on such a state has seen
+    /// every prompt in it.
+    #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
+    pub(crate) called_at: u64,
     /// The tool calls whose `PreToolUse` landed and whose `PostToolUse` has not.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub(crate) running: Vec<Call>,

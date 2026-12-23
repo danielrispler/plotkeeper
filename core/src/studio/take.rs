@@ -165,8 +165,14 @@ impl Studio {
             }
             return true;
         }
-        if event.has(|h| matches!(h, Happened::TakenOffList)) {
-            if let Some(session) = self.sessions.get_mut(&event.session_id) {
+        if let Some(seen) = event.happened.iter().find_map(|h| match h {
+            Happened::TakenOffList(seen) => Some(*seen),
+            _ => None,
+        }) {
+            // A prompt or start the page had not heard of when it sent the clear began work it must not hide (#1521).
+            if let Some(session) = self.sessions.get_mut(&event.session_id)
+                && seen.is_none_or(|seen| session.called_at <= seen)
+            {
                 session.off_list = true;
             }
             return true;
@@ -224,7 +230,10 @@ impl Take<'_> {
         // A deleted session that starts again, by a resume, is back in the list; a late end is not.
         session.deleted &= !event.session_starts();
         // A cleared one is back at its next prompt too, so running work is never invisible (#1523).
-        session.off_list &= !(event.session_starts() || event.prompt().is_some());
+        if event.session_starts() || event.prompt().is_some() {
+            session.off_list = false;
+            session.called_at = session.called_at.max(event.studio_received_ms);
+        }
         // An agent that was quiet for a day and speaks again is not gone; one of the studio's own
         // lines or a late end says nothing of it (#854).
         if session.ended_stale

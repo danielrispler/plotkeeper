@@ -1232,7 +1232,7 @@ export interface Commands {
   cards: { args: None; reply: SessionCards };
   check_lists: { args: { lists: Record<string, string[]> }; reply: void };
   check_output: { args: { session: string; agent?: string | null; call: string }; reply: CheckOutput | null };
-  clear_session: { args: { id: string }; reply: void };
+  clear_session: { args: { id: string; last_event_at: number }; reply: void };
   delete_session: { args: { id: string }; reply: void };
   failed_check_name: { args: { tail: string; suite: string; worktree: string }; reply: string };
   map_place: { args: Project & { groups: Record<string, string[]> }; reply: Record<string, string[]> };

@@ -197,3 +197,51 @@ fn a_cleared_session_is_sent_off_the_list_until_its_next_prompt_or_start() {
         "an unknown session's adds none"
     );
 }
+
+// A clear the page sent before it knew of a prompt or a start: the work that began is never hidden (#1521, story 22).
+#[test]
+fn a_clear_from_before_the_sessions_last_prompt_or_start_is_ignored_live_and_after_each_restart() {
+    let day = "2026-12-02.jsonl";
+    let prompt = json!({ "prompt": "More.", "prompt_id": "p-2" });
+    let resume = json!({ "source": "resume" });
+    let end = json!({ "reason": "other" });
+    // The event the session got at 4,000, the `last_event_at` the page saw, and whether the clear takes it off the list.
+    for (name, extra, seen, off_list) in [
+        ("UserPromptSubmit", &prompt, Some(2_500), false),
+        ("SessionStart", &resume, Some(2_500), false),
+        ("UserPromptSubmit", &prompt, Some(4_000), true),
+        ("SessionEnd", &end, Some(2_500), true),
+        // A line from before the field.
+        ("UserPromptSubmit", &prompt, None, true),
+    ] {
+        let before = [
+            event("SessionStart", 1_000, json!({ "source": "startup" })),
+            event("Stop", 2_500, json!({ "prompt_id": "p-1" })),
+            event(name, 4_000, extra.clone()),
+        ];
+        let mut clear = json!({ "session_id": ID, "hook_event_name": "StudioClear", "studio_received_ms": 5_000 });
+        if let Some(seen) = seen {
+            clear["studio_last_event_at"] = seen.into();
+        }
+        let clear = clear.to_string();
+        let case = format!("{name}, seen {seen:?}");
+
+        let mut live = Studio::default();
+        live.next_file(day);
+        for line in &before {
+            live.apply(line);
+        }
+        let mut restarted = Studio::default();
+        assert!(restarted.resume(&live.save(), |_| Some(u64::MAX)).is_some());
+        for (how, studio) in [("live", &mut live), ("after a restart", &mut restarted)] {
+            studio.apply(&clear);
+            assert_eq!(sent_off_list(studio), [off_list], "{case}, {how}");
+        }
+        let replayed = Studio::replayed(before.iter().chain([&clear]));
+        assert_eq!(
+            sent_off_list(&replayed),
+            [off_list],
+            "{case}, a full replay"
+        );
+    }
+}

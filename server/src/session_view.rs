@@ -136,11 +136,13 @@ pub fn delete_session(id: String) -> Result<(), String> {
 }
 
 /// Daniel cleared landed session `id` (#1523): a `StudioClear` line in the event log, which takes it off the list and
-/// leaves it in History, now and after a restart.
-pub fn clear_session(id: String) -> Result<(), String> {
+/// leaves it in History, now and after a restart. `last_event_at` is the session's as the page saw it: the clear does
+/// nothing when a prompt or start came after it (#1521).
+pub fn clear_session(id: String, last_event_at: u64) -> Result<(), String> {
     append(&[serde_json::json!({
         "session_id": id,
         "hook_event_name": studio_core::CLEAR,
+        "studio_last_event_at": last_event_at,
         "studio_received_ms": millis(),
     })])
 }
