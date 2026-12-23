@@ -580,16 +580,17 @@ fn user_state_round_trips_and_keeps_other_projects() {
         u.positions.insert("x".into(), [1.0, 2.0]);
     })
     .unwrap();
-    // A pre-widths build stored no width map for either project.
+    // Older builds stored no width or height map.
     let mut old: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-    old["projects"]["/p"]
-        .as_object_mut()
-        .unwrap()
-        .remove("widths");
+    for field in ["widths", "heights"] {
+        let saved = old["projects"]["/p"].as_object_mut().unwrap().remove(field);
+        assert!(saved.is_some(), "{field} is stored");
+    }
     std::fs::write(&file, serde_json::to_vec(&old).unwrap()).unwrap();
     let previous = read_user(&file, "/p");
     assert!(previous.widths.is_empty());
+    assert!(previous.heights.is_empty());
     let other = read_user(&file, "/q");
     // An interrupted replacement leaves its temporary bytes beside the complete layout, under the name `write_atomic`'s
     // temporary file takes (`.tmp` and six random characters, in the same folder), cut off mid-way through a newer layout.
@@ -598,10 +599,13 @@ fn user_state_round_trips_and_keeps_other_projects() {
     assert_eq!(read_user(&file, "/p"), previous);
     let batch = serde_json::json!({
         "positions": {"core": [-10.0, -20.5]}, "inside": {"zone": {"child": [200.0, 80.0]}},
-        "widths": {"child": 350.0}, "view": {"scale": 1.25, "x": -30.0, "y": 20.0}
+        "widths": {"child": 350.0, "zone": 280.0, "bare": null}, "heights": {"child": 304.0, "zone": 76.0, "bare": 90.0},
+        "view": {"scale": 1.25, "x": -30.0, "y": 20.0}
     });
     for invalid in [
         serde_json::json!({"widths": {"child": 529}}),
+        serde_json::json!({"heights": {"child": 304.5}}),
+        serde_json::json!({"heights": {"child": 75}}),
         serde_json::json!({"view": {"scale": 0, "x": 0, "y": 0}}),
     ] {
         let mut refused = batch.clone();
@@ -618,7 +622,13 @@ fn user_state_round_trips_and_keeps_other_projects() {
     );
     let p = read_user(&file, "/p");
     assert_eq!(p.positions["core"], [-10.0, -20.5]);
-    assert_eq!(p.widths["child"], 350.0);
+    let sizes = |of: [(&str, f64); 2]| BTreeMap::from(of.map(|(id, size)| (id.to_string(), size)));
+    assert_eq!(p.widths, sizes([("child", 350.0), ("zone", 280.0)]));
+    assert_eq!(
+        p.heights,
+        sizes([("child", 304.0), ("zone", 76.0)]),
+        "a height with no width is not written"
+    );
     assert_eq!(p.inside["zone"]["child"], [200.0, 80.0]);
     assert_eq!(p.view.unwrap().scale, 1.25);
     assert_eq!(p.tiers["hook"], "black-box");
@@ -627,6 +637,25 @@ fn user_state_round_trips_and_keeps_other_projects() {
         abandoned.exists(),
         "a save leaves another write's temporary file alone"
     );
+    let reset = serde_json::json!({"widths": {"child": null}, "heights": {"child": null}});
+    save_layout(&file, "/p", serde_json::from_value(reset).unwrap()).unwrap();
+    let p = read_user(&file, "/p");
+    let only_zone = |size| BTreeMap::from([("zone".to_string(), size)]);
+    assert_eq!(p.widths, only_zone(280.0), "a null clears one id only");
+    assert_eq!(p.heights, only_zone(76.0));
+}
+
+// @law: old-stored-files-load
+#[test]
+fn frozen_map_state_with_plate_heights_loads() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../understanding/tests/fixtures/stored/map-state-v2/map-state.json");
+    let user = read_user(&path, "/example");
+    assert_eq!(user.widths["alpha"], 320.0);
+    assert_eq!(user.heights["alpha"], 148.0);
+    // Widened by an earlier build, so it has no height.
+    assert_eq!(user.widths["beta"], 410.0);
+    assert!(!user.heights.contains_key("beta"));
 }
 
 #[test]
