@@ -224,7 +224,7 @@ What the bar is given goes to `stop-rules.jsonl` through `story_bar` (`server/sr
 - `explain-back-given`: an explain-back line was kept, with `line`, trimmed; one per bar.
 - `explain-back-marked`: the line was marked, with `mark` (`got-it`, `partly` or `missed`); a changed mark logs again.
 
-The server refuses a line that is not one of these kinds, including the removed `rating-offered`, `rating-given`, `rating-skipped` and `note-given`, which an older log's lines now read as an unknown kind that counts for nothing; it also refuses one that keys no story or both kinds of story, or carries a line or mark that does not belong to its kind. The review counts these kinds like any other; only the explain-back row reads one: explain-back is kept at 3 or more `explain-back-given` in the window, with no exception.
+The server refuses a line that is not one of these kinds, including the removed `rating-offered`, `rating-given`, `rating-skipped` and `note-given`, which an older log's lines now read as an unknown kind; it also refuses one that keys no story or both kinds of story, or carries a line or mark that does not belong to its kind.
 
 ## Fog clearing
 
@@ -286,7 +286,7 @@ Secondary controls in the PR panel and the brief and catch-up steps rest as fain
 
 ## Stop rules
 
-The brief's use is counted quietly in `stop-rules.jsonl`, with no setting and nothing shown, beside the map's own events ([map doc, Stop rules](map.md)). Each brief event names its project and PR:
+The brief's use is logged quietly in `stop-rules.jsonl`, with no setting and nothing shown, beside the map's own events ([map doc, Stop rules](map.md)). Each brief event names its project and PR:
 
 - `brief-offered`: the PR's tray row was seen (`watchSeen`), once per PR; the server keeps the offer to one line however often the tray is drawn or Studio restarts. Every row opens the PR panel, so every row offers.
 - `brief-opened`: a brief began to play, from the PR panel (a chapter, Continue reading, a What's new entry or Ratify alone) or a part sheet's chapter. Opening the panel alone is not it.
@@ -294,7 +294,7 @@ The brief's use is counted quietly in `stop-rules.jsonl`, with no setting and no
 - `check-answered`: a check was graded.
 - `ratify`: Accept or Overturn was pressed, from the brief or the part sheet.
 - `unconfirmed-seen`: a "not confirmed from the facts" mark was seen, once per PR in a window.
-- `guard-offered`, `guard-started`: a brief's Guard with a law row was drawn (once per PR, kept to one line by the server as `brief-offered` is), or a run was started from it, backing a law or adding a new one. Started is an entered action.
-- `catch-up-offered`, `catch-up-opened`, `catch-up-done`: a part catch-up was offered on a part's sheet (once per part in a window), opened, or read to its end. Opened and done are entered actions; the sheet's **Mark as caught up** (once "I know this") stays `know`, counted apart.
+- `guard-offered`, `guard-started`: a brief's Guard with a law row was drawn (once per PR, kept to one line by the server as `brief-offered` is), or a run was started from it, backing a law or adding a new one.
+- `catch-up-offered`, `catch-up-opened`, `catch-up-done`: a part catch-up was offered on a part's sheet (once per part in a window), opened, or read to its end. The sheet's **Mark as caught up** (once "I know this") stays `know`, logged apart.
 
-The page logs these events as it did before the little-used review was retired. The server still counts offers and opens among PRs merged since tracking began.
+The page logs these events as it did before the little-used review was retired; nothing in plotkeeper counts them.

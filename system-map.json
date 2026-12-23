@@ -92,7 +92,7 @@
         { "name": "Map edits", "text": "Checkout edits refresh the backup and support Undo. Pending edits replay over the default branch when it moves.", "paths": ["server/src/map_edits.rs"] },
         { "name": "Map setup and Commit map", "text": "Previews optional agent instructions and CI, reads the checkout map’s Git state and commits the map locally on request.", "paths": ["server/src/map_setup.rs"] },
         { "name": "First map browser journey", "text": "Checks the first frame, stable plates and late edits through a Personal save and recovery, with a real server and fake Claude.", "paths": ["scripts/snap/journey.mjs", "test-support/src/bin/fake-claude.rs"] },
-        { "name": "The quiet log", "text": "Keeps usage counts, dismissals and local timings for the first map, one event per line.", "paths": ["server/src/stop_rules.rs", "server/src/stop_rules/"] }
+        { "name": "The quiet log", "text": "Keeps what you use of the map and the briefs, and local timings for the first map, one event per line.", "paths": ["server/src/stop_rules.rs", "server/src/stop_rules/"] }
       ],
       "tier": "core",
       "zone": "server-crate",

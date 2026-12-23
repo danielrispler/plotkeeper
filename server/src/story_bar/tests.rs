@@ -17,7 +17,7 @@ fn lines(file: &Path) -> Vec<serde_json::Value> {
 }
 
 #[test]
-fn an_explain_back_line_and_its_mark_are_kept_and_counted_and_anything_else_with_them_refused() {
+fn an_explain_back_line_and_its_mark_are_kept_and_read_and_anything_else_with_them_refused() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("stop-rules.jsonl");
     let day = "2026-11-23";
@@ -66,9 +66,9 @@ fn an_explain_back_line_and_its_mark_are_kept_and_counted_and_anything_else_with
         ]
     );
     assert_eq!(kept[1]["part"], "shell");
-    let facts = stop_rules::facts(&stop_rules::read(&file), "/p", 0);
-    assert_eq!(facts.counts.get(&Kind::ExplainBackGiven), Some(&1));
-    assert_eq!(facts.counts.get(&Kind::ExplainBackMarked), Some(&3));
+    let kinds: Vec<Kind> = stop_rules::read(&file).iter().map(|e| e.kind).collect();
+    assert_eq!(kinds[0], Kind::ExplainBackGiven);
+    assert_eq!(kinds[1..], [Kind::ExplainBackMarked; 3]);
 
     let other = dir.path().join("other.jsonl");
     for (kind, given) in [

@@ -1425,12 +1425,13 @@ fn a_partial_read_rewrites_the_brief_and_says_how_much_was_read() {
     assert_eq!(repo.push(None, &h1, &h2), Push::Rewrite(None));
 }
 
-/// A fake `gh` that says the PR is by someone other than Daniel and records each call.
-fn fake_gh(dir: &Path) -> String {
+/// A fake `gh` that says PR 7 is by `author` and that `me` is logged in, fails on an empty login, and records each call.
+pub(crate) fn fake_gh(dir: &Path, author: &str, me: &str) -> std::path::PathBuf {
     use studio_test_support::fake::{Behaviour, fake_by_args};
 
-    let login = |name| Behaviour {
+    let login = |name: &str| Behaviour {
         stdout: format!("{name}\n"),
+        code: i32::from(name.is_empty()),
         ..Behaviour::default()
     };
     fake_by_args(
@@ -1452,13 +1453,17 @@ fn fake_gh(dir: &Path) -> String {
                     "--jq",
                     ".author.login",
                 ],
-                login("someone"),
+                login(author),
             ),
-            (&["api", "user", "--jq", ".login"], login("daniel")),
+            (&["api", "user", "--jq", ".login"], login(me)),
         ],
     )
-    .to_string_lossy()
-    .into_owned()
+}
+
+/// [`fake_gh`] of a PR by someone other than Daniel, as a [`GitReading`] names it.
+fn others_gh(dir: &Path) -> String {
+    let gh = fake_gh(dir, "someone", "daniel");
+    gh.to_string_lossy().into_owned()
 }
 
 /// Daniel's read kept in a state file, as the server's `Reading`.
@@ -1480,7 +1485,7 @@ impl Rig {
             project: self.repo.path.clone(),
             file: self.state.path().join("map-state.json"),
             reference: Some("main".into()),
-            gh: fake_gh(self.state.path()),
+            gh: others_gh(self.state.path()),
         }
     }
     fn user(&self) -> crate::map::UserState {
@@ -2544,7 +2549,7 @@ fn a_short_brief_read_in_full_is_carried_over_a_quiet_push_and_counts_the_new_he
             project: repo.path().canonicalize().unwrap().display().to_string(),
             file: state.path().join("map-state.json"),
             reference: Some("main".into()),
-            gh: fake_gh(state.path()),
+            gh: others_gh(state.path()),
         };
         let h1 = source.meta.head.clone();
         let dir = tempfile::tempdir().unwrap();

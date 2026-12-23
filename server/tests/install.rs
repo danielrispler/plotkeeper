@@ -1378,48 +1378,55 @@ fn add_own_hook(machine: &Machine, rel: &str, event: &str, entry: serde_json::Va
     fs::write(&path, serde_json::to_string_pretty(&file).unwrap()).unwrap();
 }
 
+/// Between two installs of one template, and after an older template's install.
 #[test]
 fn a_hook_the_user_added_between_two_installs_stays_at_uninstall() {
-    let machine = Machine::new(false, false).with_codex().with_cursor();
-    machine.write(".codex/hooks.json", CODEX_OWN);
-    machine.write(".cursor/hooks.json", CURSOR_OWN);
-    machine.run("install");
-    add_own_hook(
-        &machine,
-        ".codex/hooks.json",
-        "Stop",
-        serde_json::json!({ "hooks": [{ "type": "command", "command": "say done" }] }),
-    );
-    add_own_hook(
-        &machine,
-        ".cursor/hooks.json",
-        "stop",
-        serde_json::json!({ "command": "say done" }),
-    );
-    machine.run("install");
-    machine.run("uninstall");
+    for older_template in [false, true] {
+        let machine = Machine::new(false, false).with_codex().with_cursor();
+        machine.write(".codex/hooks.json", CODEX_OWN);
+        machine.write(".cursor/hooks.json", CURSOR_OWN);
+        machine.run("install");
+        if older_template {
+            as_an_older_template_left_it(&machine, ".codex/hooks.json", "codex", "Notification");
+            as_an_older_template_left_it(&machine, ".cursor/hooks.json", "cursor", "afterFileEdit");
+        }
+        add_own_hook(
+            &machine,
+            ".codex/hooks.json",
+            "Stop",
+            serde_json::json!({ "hooks": [{ "type": "command", "command": "say done" }] }),
+        );
+        add_own_hook(
+            &machine,
+            ".cursor/hooks.json",
+            "stop",
+            serde_json::json!({ "command": "say done" }),
+        );
+        machine.run("install");
+        machine.run("uninstall");
 
-    let (ours, theirs) = codex_commands(&machine);
-    assert!(ours.is_empty(), "{ours:?}");
-    assert_eq!(
-        theirs,
-        [
-            (
-                "Stop".to_owned(),
-                "python3 ~/.codex/hooks/stop.py".to_owned()
-            ),
-            ("Stop".to_owned(), "say done".to_owned())
-        ]
-    );
-    let (ours, theirs) = cursor_commands(&machine);
-    assert!(ours.is_empty(), "{ours:?}");
-    assert_eq!(
-        theirs,
-        [
-            ("stop".to_owned(), "./hooks/audit.sh".to_owned()),
-            ("stop".to_owned(), "say done".to_owned())
-        ]
-    );
+        let (ours, theirs) = codex_commands(&machine);
+        assert!(ours.is_empty(), "older template {older_template}: {ours:?}");
+        assert_eq!(
+            theirs,
+            [
+                (
+                    "Stop".to_owned(),
+                    "python3 ~/.codex/hooks/stop.py".to_owned()
+                ),
+                ("Stop".to_owned(), "say done".to_owned())
+            ]
+        );
+        let (ours, theirs) = cursor_commands(&machine);
+        assert!(ours.is_empty(), "older template {older_template}: {ours:?}");
+        assert_eq!(
+            theirs,
+            [
+                ("stop".to_owned(), "./hooks/audit.sh".to_owned()),
+                ("stop".to_owned(), "say done".to_owned())
+            ]
+        );
+    }
 }
 
 #[test]
@@ -1962,52 +1969,6 @@ fn install_then_a_reinstall_after_a_template_change_then_uninstall_leaves_the_ho
     machine.run("install");
     machine.run("uninstall");
     assert_eq!(files(&machine.home), before);
-}
-
-#[test]
-fn a_hook_the_user_added_after_an_older_template_stays_alone_at_uninstall() {
-    let machine = Machine::new(false, false).with_codex().with_cursor();
-    machine.write(".codex/hooks.json", CODEX_OWN);
-    machine.write(".cursor/hooks.json", CURSOR_OWN);
-    machine.run("install");
-    as_an_older_template_left_it(&machine, ".codex/hooks.json", "codex", "Notification");
-    as_an_older_template_left_it(&machine, ".cursor/hooks.json", "cursor", "afterFileEdit");
-    add_own_hook(
-        &machine,
-        ".codex/hooks.json",
-        "Stop",
-        serde_json::json!({ "hooks": [{ "type": "command", "command": "say done" }] }),
-    );
-    add_own_hook(
-        &machine,
-        ".cursor/hooks.json",
-        "stop",
-        serde_json::json!({ "command": "say done" }),
-    );
-    machine.run("install");
-    machine.run("uninstall");
-
-    let (ours, theirs) = codex_commands(&machine);
-    assert!(ours.is_empty(), "{ours:?}");
-    assert_eq!(
-        theirs,
-        [
-            (
-                "Stop".to_owned(),
-                "python3 ~/.codex/hooks/stop.py".to_owned()
-            ),
-            ("Stop".to_owned(), "say done".to_owned())
-        ]
-    );
-    let (ours, theirs) = cursor_commands(&machine);
-    assert!(ours.is_empty(), "{ours:?}");
-    assert_eq!(
-        theirs,
-        [
-            ("stop".to_owned(), "./hooks/audit.sh".to_owned()),
-            ("stop".to_owned(), "say done".to_owned())
-        ]
-    );
 }
 
 /// Sets the fingerprint install's record holds for `harness` to `value`, or takes it out with `None`, as a record

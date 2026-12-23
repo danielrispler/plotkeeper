@@ -920,7 +920,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             Detail, Evidence, HeldDetail, LinkDetail, PartDetail, Row, SiteSnippet,
             Status as Ratified, Words, ZoneDetail,
         },
-        stop_rules::{Facts, Kind as StopKind},
+        stop_rules::Kind as StopKind,
     };
     use studio_understanding::part_catch_up::{Draft, FogEntry, StoredCatchUp, Summary};
     use studio_understanding::pr_brief_check::Stage;
@@ -1039,7 +1039,6 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         StopKind::Scrub,
         StopKind::Proof,
         StopKind::Know,
-        StopKind::Dismissed,
         StopKind::BriefOffered,
         StopKind::BriefOpened,
         StopKind::ChapterDone,
@@ -1456,25 +1455,6 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             }),
         ),
         (
-            "StopFacts",
-            json(Facts {
-                active_days: 5,
-                merged_prs: 4,
-                engaged_days: 3,
-                scrubs: 2,
-                proofs: 1,
-                knows: 1,
-                dismissed: vec!["history".into()],
-                briefs_offered: 4,
-                briefs_opened: 2,
-                chapters_done: 3,
-                counts: kinds.into_iter().map(|k| (k, 1)).collect(),
-                began: Some("2026-11-03".into()),
-                stale_since: Some(1_761_743_990),
-            }),
-        ),
-        ("StopFacts", json(Facts::default())),
-        (
             "BriefOpened",
             json(BriefOpened::Brief(Box::new(view(None)))),
         ),
@@ -1679,6 +1659,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         ),
     ];
     samples.extend(rounds().into_iter().map(|round| ("Round", json(round))));
+    samples.extend(kinds.map(|kind| ("StopKind", json(kind))));
     samples.extend(ruled_out().into_iter().map(|n| ("RuledOutNote", json(n))));
     samples.extend(
         session_calls()
@@ -1723,7 +1704,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             "PlanFiles",
             "SendGuard",
             "Round",
-            "StopFacts",
+            "StopKind",
             "BriefOpened",
             "CatchUpOpened",
             "OpenIssue",

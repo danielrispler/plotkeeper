@@ -3603,18 +3603,9 @@ fn keep_and_undo_rewrite(flagged: &str, reviewer: &str, keep: bool) {
         bench.drafts.retry_save(&bench.project()).err(),
         bench.drafts.keep(&bench.project(), "b").err(),
         bench.drafts.undo(&bench.project(), "b").err(),
-        bench.drafts.place(&bench.project(), Vec::new()).err(),
     ];
     let is_update = Some("This is an Update map run: keep or undo each text it wrote".to_string());
-    assert_eq!(
-        refused,
-        [
-            is_update.clone(),
-            is_update.clone(),
-            is_update.clone(),
-            is_update
-        ]
-    );
+    assert_eq!(refused, [is_update.clone(), is_update.clone(), is_update]);
 
     if !keep {
         bench.drafts.update_undo(&bench.project(), "b").unwrap();

@@ -5,13 +5,12 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
     sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
 use studio_server::micro_worlds::{CSP, Explored, MicroWorlds, Phase, Subject, Topic, flow_topic};
 use studio_server::runner::{Config, Harness, HarnessCommand, Plan, Runner};
-use studio_test_support::{Behaviour, LauncherGuard, fake::fake_writing};
+use studio_test_support::{Behaviour, LauncherGuard, fake::fake_writing, git};
 
 /// What a run's harness does.
 enum Run<'a> {
@@ -99,30 +98,6 @@ struct Bench {
     /// and before `dir`, so it drops while their folders are still there.
     _guard: LauncherGuard,
     dir: tempfile::TempDir,
-}
-
-fn git(repo: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@example.com",
-            "-c",
-            "maintenance.auto=false",
-            "-c",
-            "gc.auto=0",
-        ])
-        .args(args)
-        .current_dir(repo)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
 /// Commits `file` with `text` in the bench's repository: the new commit.

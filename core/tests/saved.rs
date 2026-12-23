@@ -1,6 +1,7 @@
 //! Saved state (danielrispler/plotkeeper#134): a launch that takes the state a replay made, and
 //! replays only the log's tail, gives what a full replay of the log gives.
 
+use serde_json::json;
 use std::{fs, path::PathBuf};
 use studio_core::{Position, Studio};
 
@@ -331,4 +332,46 @@ fn saved_state_before_the_project_folder_gives_each_session_the_project_of_its_s
             ),
         ]
     );
+}
+
+/// A saved state of the build before this one, at the same format: each subagent kept when it ran again, and each
+/// blocked command when and by whom it was retried. Nothing read them, so it reads as if it lacked them.
+#[test]
+fn saved_state_with_the_retry_and_resume_fields_reads_without_them() {
+    let line = |name: &str, at: u64, extra: serde_json::Value| {
+        crate::common::event("s-1", name, "/work/repo", at, extra)
+    };
+    let log = file(&[
+        line("SessionStart", 1_000, json!({ "source": "startup" })),
+        line(
+            "UserPromptSubmit",
+            2_000,
+            json!({ "prompt": "Go.", "prompt_id": "p-1" }),
+        ),
+        line(
+            "PermissionDenied",
+            3_000,
+            json!({ "tool_name": "Bash", "tool_use_id": "toolu_1", "prompt_id": "p-1", "agent_id": "a-7aaaa",
+                "tool_input": { "command": "claude -p x" }, "reason": "Blocked.", "permission_mode": "auto" }),
+        ),
+    ]);
+    let replayed = replayed(&log);
+    let saved = replayed.save();
+    let at = saved.iter().position(|b| *b == b'\n').unwrap() + 1;
+    let mut state: serde_json::Value = serde_json::from_slice(&saved[at..]).unwrap();
+    let session = &mut state["sessions"]["s-1"];
+    session["agents"][0]
+        .as_object_mut()
+        .unwrap()
+        .insert("resumes".into(), json!([[2_500, 0], [2_600, null]]));
+    let card = session["blocked_commands"][0].as_object_mut().unwrap();
+    card.insert("run_at".into(), json!(2_700));
+    card.insert("run_by".into(), json!("a-7aaaa"));
+    let mut old = saved[..at].to_vec();
+    old.extend(serde_json::to_vec(&state).unwrap());
+
+    let mut studio = Studio::default();
+    let from = studio.resume(&old, len_of(&log)).map(|at| at.offset);
+    assert_eq!(from, Some(log.len() as u64), "it reads");
+    assert_eq!(format!("{studio:#?}"), format!("{replayed:#?}"));
 }

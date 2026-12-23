@@ -588,7 +588,7 @@ When a turn first lights parts, an unread PR story first becomes ready, or a map
 
 ## Stop rules
 
-Studio always keeps a quiet count of what Daniel uses of the map, with no setting and nothing shown (`server/src/stop_rules.rs`, `ui/stop-rules.ts`). The window tells the server, which appends one line per event to `stop-rules.jsonl` in the data folder; a line this build cannot read is skipped, so an older or newer log never breaks it. The page also records four local First map intervals with an optional `ms` field. `map-scan-clickable` starts at page open. `map-first-words` and `map-live-clickable` start at the Build my map click. `map-first-interaction` starts at the live map and ends on the first part opened, including through the starting line, or story played. Reloading loses the page’s start marks. Older events omit `ms`.
+Studio always keeps a quiet log of what Daniel uses of the map, with no setting and nothing shown (`server/src/stop_rules.rs`, `ui/stop-rules.ts`). The window tells the server, which appends one line per event to `stop-rules.jsonl` in the data folder; a line this build cannot read is skipped, so an older or newer log never breaks it. The page also records four local First map intervals with an optional `ms` field. `map-scan-clickable` starts at page open. `map-first-words` and `map-live-clickable` start at the Build my map click. `map-first-interaction` starts at the live map and ends on the first part opened, including through the starting line, or story played. Reloading loses the page’s start marks. Older events omit `ms`.
 
 Events, each with its local calendar day and, bar the first, its project:
 
@@ -599,11 +599,9 @@ Events, each with its local calendar day and, bar the first, its project:
 - `proof`: the drawer opened, from "See the proof", the CI log or a commit's files.
 - `know`: the sheet's `Mark as caught up` (once "I know this", hence the name) cleared a part's fog. Logged separately from reading a brief or catch-up.
 - `refresher-entered`: a part's refresher was entered. `stale-entered`, beside it, when the part had a staleness band; a part catch-up entered from a stale part logs it too.
-- `dismissed`: a stored dismissal of one module of the former little-used review; the line names the module. An older line with no module, from when dismissal was one flag per project, counts as dismissing the modules of its time (Map view, history strip, See the proof, PR briefs and the skipping note).
-- `pre-flight-run`: a pre-flight framed its parts on the map, predicted or picked by hand. An entered action.
-- `back-law-started`: a back a law run was started from a law on trust in a part's sheet ([Background runs](background-runs.md#back-a-law)). An entered action.
+- `dismissed`, in an older log only: a dismissal of the retired little-used review. This build never writes it, and reads the line as an event of no known kind, as it does an older log's `mark-seen`.
+- `pre-flight-run`: a pre-flight framed its parts on the map, predicted or picked by hand.
+- `back-law-started`: a back a law run was started from a law on trust in a part's sheet ([Background runs](background-runs.md#back-a-law)).
 - The PR brief's events (`brief-offered`, `brief-opened`, `chapter-done`, `check-answered`, `ratify`, `unconfirmed-seen`), each with its PR, and the part catch-up's (`catch-up-offered`, `catch-up-opened`, `catch-up-done`) are in [PR briefs](pr-briefs.md#stop-rules).
 
-An **active day** is a local calendar day with a `session` or `map-open` event. An **engaged day** is an active day with at least one entered action on the project's map: `map-action`, `scrub`, `proof`, `know`, `brief-opened`, `chapter-done`, `check-answered`, `ratify`, `refresher-entered`, `stale-entered`, `catch-up-opened`, `catch-up-done`, `pre-flight-run` or `back-law-started`. A day the map was only open on is not one, and an older log's `mark-seen` lines count for nothing. A project's merged PRs are the first-parent commits on its default branch whose subject ends `(#N)` or starts `Merge pull request #N`, counted since the first event was logged, so the count starts when tracking does.
-
-The little-used review and its Clear fog note were retired from the page in #1167. The server still exposes the counts and stored dismissals through `stop_facts` and accepts `stop_dismiss`. The page sends usage events through `stop_log`.
+The page sends these events through `stop_log`, and nothing in plotkeeper counts them: the log is there to be read by hand. The little-used review that once read the counts was retired in #1167, and its commands `stop_facts` and `stop_dismiss` went after it.
