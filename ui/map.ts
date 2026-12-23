@@ -1507,9 +1507,15 @@ function zoneNode(zone: Zone, current: MapView, links: SVGElement): HTMLElement 
 const plateWords = (item: Part | Zone): [HTMLElement, HTMLElement] => [text("span", item.name, "plate-name"), text("span", item.caption, "plate-caption")];
 
 // The overview hides the caption, so the plate is told the height it keeps, and a set one how many caption lines that holds (`style.css`).
-function showSize(plate: HTMLElement, { w, h, lines }: PlateSize) {
-  plate.classList.add("resized");
-  plate.classList.toggle("set", lines !== undefined);
+// With no size it is automatic.
+function showSize(plate: HTMLElement, size: PlateSize | undefined) {
+  plate.classList.toggle("resized", !!size);
+  plate.classList.toggle("set", size?.lines !== undefined);
+  if (!size) {
+    plate.style.removeProperty("width");
+    return;
+  }
+  const { w, h, lines } = size;
   plate.style.width = `${w}px`;
   plate.style.setProperty("--resized-h", `${h}px`);
   if (lines !== undefined) plate.style.setProperty("--caption-lines", String(lines));
@@ -1580,19 +1586,21 @@ type Still = { x: "left" | "right"; y: "top" | "bottom" };
 const within = (least: number, most: number, size: number) => Math.max(least, Math.min(most, Math.round(size)));
 const sameSize = (a: Size, b: Size) => a.w === b.w && a.h === b.h;
 
-// The box a resize starts from: the size the plate was set to, else the one it draws at 100%, a second name line included.
+// The box a resize starts from: the size the plate was set to, else the one it draws at 100%, a second name line included. A plate not in
+// `sizes` is automatic, also while the reset that made it so is not saved yet.
 const startSize = (current: MapView, item: Part | Zone, sizes: PlateSizes, saved: Saved): Size => {
   const set = own(sizes, item.id);
-  return set?.lines ? set : own(measure(current, [item], saved, true), item.id) ?? plateSize;
+  return set?.lines ? set : own(measure(current, [item], set ? saved : {}, true), item.id) ?? plateSize;
 };
 
-// `item` taken from the size `from` to the nearest to `want` it may have, in the layout `at`. Its centre moves by half the change, away from
-// `still`; in an open zone the frame follows, and the zone's spot and every offset in it change with it.
-function resizeTo(current: MapView, item: Part | Zone, from: Size, want: Size, still: Still, at: Pick<MapView, "sizes" | "positions" | "inside">) {
+// `item` taken from the size `from` to the nearest to `want` it may have, or to its automatic size with none, in the layout `at`. Its centre moves
+// by half the change, away from `still`; in an open zone the frame follows, and the zone's spot and every offset in it change with it.
+function resizeTo(current: MapView, item: Part | Zone, from: Size, want: Size | null, still: Still, at: Pick<MapView, "sizes" | "positions" | "inside">) {
   const { id } = item, zone = own(current.zoneOf, id);
-  const wanted = { widths: { [id]: within(200, 528, want.w) }, heights: { [id]: within(plateSize.h, 304, want.h) } };
+  const wanted = want ? { widths: { [id]: within(200, 528, want.w) }, heights: { [id]: within(plateSize.h, 304, want.h) } } : {};
   const size = own(measure(current, [item], wanted, true), id) ?? from;
   const sizes = { ...at.sizes, [id]: size };
+  if (!want) delete sizes[id];
   const shift = { x: (still.x === "left" ? 1 : -1) * (size.w - from.w) / 2, y: (still.y === "top" ? 1 : -1) * (size.h - from.h) / 2 };
   const spot = own(at.positions, zone ?? id);
   if (!spot) throw Error("The resized item is no longer on the map.");
@@ -1603,24 +1611,26 @@ function resizeTo(current: MapView, item: Part | Zone, from: Size, want: Size, s
 
 /**
  * Starts a resize of `item`'s plate with `still` staying where it is (spec #1498); every gesture goes through it. `to` previews the size wanted,
- * within the limits, with the place it leads to. `end` saves both in one batch, or puts the plate back when the gesture is not kept.
+ * within the limits, or the automatic one for null, with the place it leads to. `end` saves both in one batch, or puts the plate back when the
+ * gesture is not kept.
  */
 function startResize(plate: HTMLElement, item: Part | Zone, current: MapView, links: Element, still: Still) {
   const { id } = item, zone = own(current.zoneOf, id);
   const start = { sizes: current.sizes, positions: { ...current.positions }, inside: { ...current.inside } };
   const from = startSize(current, item, current.sizes, current.state.user);
-  let size = from, previewed = false;
+  let size = from, previewed = false, automatic = false;
   return {
     from,
-    to(want: Size) {
+    to(want: Size | null) {
       const next = resizeTo(current, item, from, want, still, start);
-      if (sameSize(next.size, size)) return;
+      if (want && sameSize(next.size, size)) return;
       size = next.size;
+      automatic = !want;
       previewed = true;
       current.sizes = next.sizes;
       putAll(current.positions, next.positions);
       putAll(current.inside, next.inside);
-      showSize(plate, next.size);
+      showSize(plate, own(next.sizes, id));
       const frame = zone && own(current.positions, zone);
       if (frame) {
         openAt(current.positions, [zone], current.inside, current.sizes);
@@ -1632,7 +1642,7 @@ function startResize(plate: HTMLElement, item: Part | Zone, current: MapView, li
     },
     end(keep: boolean) {
       if (current !== view) return;
-      if (!keep || sameSize(size, from)) {
+      if (!keep || (!automatic && sameSize(size, from))) {
         if (previewed) draw();
         return;
       }
@@ -1640,8 +1650,8 @@ function startResize(plate: HTMLElement, item: Part | Zone, current: MapView, li
       saveEdit(current, true, (user) => {
         const at = { sizes: measuredSizes(current, user), positions: points(user.positions), inside: zone ? { [zone]: storedZone(current, user, zone) } : {} };
         const was = startSize(current, item, at.sizes, user);
-        const next = resizeTo(current, item, was, { w: was.w + grown.w, h: was.h + grown.h }, still, at);
-        return { widths: { [id]: next.size.w }, heights: { [id]: next.size.h }, positions: pairs(next.positions), inside: insidePairs(next.inside) };
+        const next = resizeTo(current, item, was, automatic ? null : { w: was.w + grown.w, h: was.h + grown.h }, still, at);
+        return { widths: { [id]: automatic ? null : next.size.w }, heights: { [id]: automatic ? null : next.size.h }, positions: pairs(next.positions), inside: insidePairs(next.inside) };
       });
     },
   };
@@ -1667,7 +1677,10 @@ function pressed(event: MouseEvent): Element {
 // The band along a plate's border, corners last so that they win (`style.css`).
 const plateEdges = ["north", "south", "west", "east", "north west", "north east", "south west", "south east"];
 
-// A plate's one resize control: the keyboard's button, around the pointer's edges and corners, which are neither in the Tab order nor named.
+const gestureBlocked = (current: MapView) => arranging.has(current.project) || rig?.lent() || current.slots.canvas.matches(".resizing, .moving");
+
+// A plate's one resize control: the keyboard's button, around the pointer's edges and corners, which are neither in the Tab order nor named
+// (`resizeDrags` takes their press).
 function resizeHandle(plate: HTMLElement, item: Part | Zone, current: MapView, links: SVGElement) {
   const id = item.id;
   const saved = own(current.state.user.widths, id) !== undefined && own(current.sizes, id);
@@ -1675,41 +1688,30 @@ function resizeHandle(plate: HTMLElement, item: Part | Zone, current: MapView, l
   if (current.scrub || lit || current.diff) return;
   const handle = pressable(text("button", "", "btn plate-resize"), null);
   handle.dataset.key = `resize ${id}`;
-  handle.setAttribute("aria-label", `Resize ${item.name} with the arrow keys`);
-  hint(handle, `Drag an edge or a corner to resize ${item.name}, or use the arrow keys`);
+  handle.setAttribute("aria-label", `Resize ${item.name} with the arrow keys; Enter restores its automatic size`);
+  hint(handle, `Drag an edge or a corner to resize ${item.name}, or use the arrow keys; double-click or press Enter for its automatic size`);
   handle.append(...plateEdges.map((side) => text("span", "", `plate-edge ${side}`)));
   handle.addEventListener("click", (event) => {
     event.stopPropagation();
-    // `grab` clicks a plate or a header under the band; a badge or a zone's + there is pressed here.
+    // `grab` clicks a plate or a header under the band; a badge or a zone's + there is pressed here, as the pointer's own press.
     const under = pressed(event);
-    if (under !== event.target) under.closest("button")?.click();
+    if (under !== event.target) under.closest("button")?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: event.detail }));
+    // Enter's click, or a screen reader's press; a pointer's has a `detail`.
+    else if (!event.detail) reset();
   });
+  handle.addEventListener("dblclick", (event) => pressed(event) === event.target && reset());
   plate.append(handle);
 
-  const busy = () => arranging.has(current.project) || rig?.lent() || current.slots.canvas.matches(".resizing, .moving");
-  handle.addEventListener("pointerdown", (event) => {
-    const edge = event.target as HTMLElement;
-    if (event.button !== 0 || !event.isPrimary || busy() || pressed(event) !== edge) return;
-    const canvas = current.slots.canvas, side = edge.classList;
-    const across = side.contains("west") ? -1 : side.contains("east") ? 1 : 0, down = side.contains("north") ? -1 : side.contains("south") ? 1 : 0;
-    const resize = startResize(plate, item, current, links, { x: across < 0 ? "right" : "left", y: down < 0 ? "bottom" : "top" });
-    const scale = rig?.shown().scale ?? 1;
-    let drag = dragStart(id, { x: event.clientX, y: event.clientY }, { x: 0, y: 0 });
-    canvas.classList.add("resizing");
-    captureGesture(edge, event.pointerId, (next) => {
-      if (current !== view) return;
-      if (rig?.lent()) return edge.releasePointerCapture(event.pointerId);
-      const step = dragMove(drag, { x: next.clientX, y: next.clientY });
-      drag = step.drag;
-      if (step.to) resize.to({ w: resize.from.w + across * step.to.x / scale, h: resize.from.h + down * step.to.y / scale });
-    }, (end) => {
-      canvas.classList.remove("resizing");
-      resize.end(end.type === "pointerup" && !rig?.lent());
-    });
-  });
+  const reset = () => {
+    // An automatic plate has no size of its own here.
+    if (gestureBlocked(current) || !own(current.sizes, id)) return;
+    const resize = startResize(plate, item, current, links, { x: "left", y: "top" });
+    resize.to(null);
+    resize.end(true);
+  };
   handle.addEventListener("keydown", (event) => {
     const step = resizeSteps[event.key];
-    if (!step || busy()) return;
+    if (!step || gestureBlocked(current)) return;
     event.preventDefault();
     event.stopPropagation();
     const resize = startResize(plate, item, current, links, { x: "left", y: "top" });
@@ -2121,10 +2123,59 @@ function saveMove(current: MapView, id: string, scope: string | undefined, ids: 
   });
 }
 
+// The pointer's resizes: a drag of a plate's edge or corner, and one from its session badge, which is its bottom right corner (spec #1498).
+function resizeDrags(current: MapView, links: Element) {
+  const canvas = current.slots.canvas;
+  canvas.addEventListener("pointerdown", (event) => {
+    const target = pressed(event), badge = target.closest(".session-badge");
+    const edge = badge ? badge.closest(".plate")?.querySelector<HTMLElement>(".plate-edge.south.east") : target.closest<HTMLElement>(".plate-edge");
+    const plate = edge?.closest<HTMLElement>(".plate");
+    const item = [...current.doc.parts, ...current.doc.zones].find(({ id }) => id === plate?.dataset.id);
+    if (event.button !== 0 || !event.isPrimary || !edge || !plate || !item || gestureBlocked(current)) return;
+    const side = edge.classList;
+    const across = side.contains("west") ? -1 : side.contains("east") ? 1 : 0, down = side.contains("north") ? -1 : side.contains("south") ? 1 : 0;
+    const resize = startResize(plate, item, current, links, { x: across < 0 ? "right" : "left", y: down < 0 ? "bottom" : "top" });
+    const scale = rig?.shown().scale ?? 1;
+    let drag = dragStart(item.id, { x: event.clientX, y: event.clientY }, { x: 0, y: 0 });
+    const move = (next: PointerEvent) => {
+      if (current !== view) return;
+      if (rig?.lent()) return edge.releasePointerCapture(event.pointerId);
+      const step = dragMove(drag, { x: next.clientX, y: next.clientY });
+      drag = step.drag;
+      if (step.to) resize.to({ w: resize.from.w + across * step.to.x / scale, h: resize.from.h + down * step.to.y / scale });
+    };
+    const hold = () => {
+      canvas.classList.add("resizing");
+      captureGesture(edge, event.pointerId, move, (end) => {
+        canvas.classList.remove("resizing");
+        swallow = true;
+        resize.end(end.type === "pointerup" && !rig?.lent());
+      });
+    };
+    if (!badge) return hold();
+    // A press on the badge stays the badge's own until it is a drag. Each session update replaces the badge, so the corner holds the pointer then.
+    const press = new AbortController();
+    const follow = (next: PointerEvent) => {
+      if (next.pointerId !== event.pointerId) return;
+      const moves = next.type === "pointermove";
+      if (moves && !dragMove(drag, { x: next.clientX, y: next.clientY }).to) return;
+      press.abort();
+      if (!moves || current !== view || gestureBlocked(current)) return;
+      layers.badges?.close();
+      hold();
+      move(next);
+    };
+    for (const type of ["pointermove", "pointerup", "pointercancel"] as const) window.addEventListener(type, follow, { signal: press.signal });
+  });
+}
+
+// Whether the click a browser may send after a finished gesture is that gesture's, and no press.
+let swallow = false;
+
 // Move the selection from its original positions on every preview. Only a release on this view changes personal state.
 function grab(current: MapView, nodes: Map<string, HTMLElement>, links: Element) {
+  resizeDrags(current, links);
   const canvas = current.slots.canvas;
-  let swallow = false;
   canvas.addEventListener("click", (event) => {
     if (swallow && event.detail) event.stopPropagation();
     swallow = false;
