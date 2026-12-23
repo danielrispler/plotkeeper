@@ -108,6 +108,10 @@ fn every_writer_run_is_in_safe_mode_and_leaves_no_transcript() {
         assert!(command.output().unwrap().status.success(), "{name}");
         names.push(name);
     }
+    writer
+        .name(&setup(), "a prompt", None, "/work/repo")
+        .unwrap();
+    names.push("session name");
     writer.test(WriterKind::Claude, "haiku", "").unwrap();
     names.push("test");
 

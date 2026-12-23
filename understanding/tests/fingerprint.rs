@@ -9,7 +9,7 @@ use std::{
     process::Command,
     time::{Duration, SystemTime},
 };
-use studio_core::{Base, Purpose};
+use studio_core::{Base, Change, Purpose};
 use studio_test_support::git;
 #[cfg(unix)]
 use studio_test_support::{Behaviour, fake::fake_by_args};
@@ -127,13 +127,26 @@ fn two_worktrees_each_give_their_own_change() {
     );
     assert!(!changed(&mut prints, &worker));
     assert!(!changed(&mut prints, dir.path()));
+    let start = git(dir.path(), &["rev-parse", "HEAD"]);
 
     fs::write(dir.path().join("lib.rs"), "fn main_side() {}\n").unwrap();
     fs::write(worker.join("lib.rs"), "fn worker_side() {}\n").unwrap();
     git(&worker, &["commit", "-qam", "Worker side"]);
+    let committed = git(&worker, &["rev-parse", "HEAD"]);
+    assert_ne!(start, committed);
 
-    assert!(changed(&mut prints, dir.path()));
-    assert!(changed(&mut prints, &worker));
+    // Each is found once, from its own base to its own `HEAD`: the worker's commit moved only the worker's.
+    for (worktree, head) in [(dir.path(), &start), (&*worker, &committed)] {
+        let change = Change {
+            base: Base {
+                head: Some(start.clone()),
+                files: vec![],
+            },
+            head: Some(head.clone()),
+        };
+        assert_eq!(prints.take(worktree), Some(change), "{worktree:?}");
+        assert_eq!(prints.take(worktree), None, "{worktree:?}, again");
+    }
 }
 
 /// danielrispler/Falinks#369, decision 11: a worker's step looks for a commit. The change it sees stays in the next one
@@ -378,44 +391,62 @@ fn a_clean_merge_gives_no_change() {
     assert!(!changed(&mut prints, dir.path()));
 }
 
-/// danielrispler/Falinks#434, decision 13: a conflicted merge is a change for its resolution, as git's remerge diff
-/// shows it.
+/// danielrispler/Falinks#434, decision 13: a conflicted merge is a change for its resolution alone, as git's remerge
+/// diff shows it. The files upstream brought are in its base; a merge whose commit the agent made with nothing to resolve
+/// has only those.
 #[test]
-fn a_conflicted_merge_is_a_change_for_its_resolution() {
-    let (dir, mut prints) = repo();
-    git(dir.path(), &["checkout", "-qb", "other"]);
-    fs::write(dir.path().join("lib.rs"), "fn theirs() {}\n").unwrap();
-    fs::write(dir.path().join("other.rs"), "fn other() {}\n").unwrap();
-    git(dir.path(), &["add", "."]);
-    git(dir.path(), &["commit", "-qm", "Theirs"]);
-    git(dir.path(), &["checkout", "-q", "-"]);
-    fs::write(dir.path().join("lib.rs"), "fn ours() {}\n").unwrap();
-    git(dir.path(), &["commit", "-qam", "Ours"]);
-    assert!(changed(&mut prints, dir.path()));
+fn a_conflicted_merge_is_a_change_for_its_resolution_and_not_for_upstreams_other_files() {
+    for (ours, conflicts) in [("lib.rs", true), ("mine.rs", false)] {
+        let (dir, mut prints) = repo();
+        git(dir.path(), &["checkout", "-qb", "other"]);
+        fs::write(dir.path().join("lib.rs"), "fn theirs() {}\n").unwrap();
+        fs::write(dir.path().join("other.rs"), "fn other() {}\n").unwrap();
+        git(dir.path(), &["add", "."]);
+        git(dir.path(), &["commit", "-qm", "Theirs"]);
+        git(dir.path(), &["checkout", "-q", "-"]);
+        fs::write(dir.path().join(ours), "fn ours() {}\n").unwrap();
+        git(dir.path(), &["add", "."]);
+        git(dir.path(), &["commit", "-qm", "Ours"]);
+        assert!(changed(&mut prints, dir.path()));
 
-    let merge = Command::new("git")
-        .args([
-            "-c",
-            "user.name=Studio",
-            "-c",
-            "user.email=studio@example.com",
-            "-c",
-            "maintenance.auto=false",
-            "-c",
-            "gc.auto=0",
-        ])
-        .args(["merge", "-q", "other"])
-        .current_dir(dir.path())
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .output()
-        .unwrap();
-    assert!(!merge.status.success(), "the merge conflicts");
-    fs::write(dir.path().join("lib.rs"), "fn resolved() {}\n").unwrap();
-    git(dir.path(), &["add", "lib.rs"]);
-    git(dir.path(), &["commit", "-q", "--no-edit"]);
+        let merge = Command::new("git")
+            .args([
+                "-c",
+                "user.name=Studio",
+                "-c",
+                "user.email=studio@example.com",
+                "-c",
+                "maintenance.auto=false",
+                "-c",
+                "gc.auto=0",
+            ])
+            .args(["merge", "-q", "--no-commit", "other"])
+            .current_dir(dir.path())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert_eq!(merge.status.success(), !conflicts, "{ours}");
+        if conflicts {
+            fs::write(dir.path().join("lib.rs"), "fn resolved() {}\n").unwrap();
+            git(dir.path(), &["add", "lib.rs"]);
+        }
+        git(dir.path(), &["commit", "-q", "--no-edit"]);
 
-    assert!(changed(&mut prints, dir.path()));
+        let merged = Some(git(dir.path(), &["rev-parse", "HEAD"]));
+        let resolution = Change {
+            base: Base {
+                head: merged.clone(),
+                files: vec![],
+            },
+            head: merged,
+        };
+        assert_eq!(
+            prints.take(dir.path()),
+            conflicts.then_some(resolution),
+            "{ours}"
+        );
+    }
 }
 
 /// danielrispler/Falinks#434, decision 14: the first commit of a new repository is all its files, also those that were
