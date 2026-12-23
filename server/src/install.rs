@@ -145,12 +145,13 @@ struct OpencodeRecord {
 }
 
 /// Install's record of one harness.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct HarnessRecord {
     answer: Answer,
     /// For a wired harness, the fingerprint of what install rendered for it (#438), which a start compares with what
-    /// it would render now. A wired record with none, from a build before #438 or rewritten by one, is rewired once by
-    /// the next start, which then stores it. An older build ignores the field.
+    /// it would render now. A wired record with none, from a build before #438 or rewritten by one, or of a renewal of
+    /// the same hooks that did not finish ([`wire_and_record`]), is rewired by the next start, which then stores it. An
+    /// older build ignores the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     fingerprint: Option<String>,
     /// For a wired harness, since when it is connected, in Unix ms (#1549): when it went from not connected to
@@ -202,30 +203,29 @@ impl HarnessRecord {
         connected_at: None,
     };
 
-    /// The record of `harness` just wired to the hook binaries in `bin`, carrying over from the `earlier` one since when
+    /// The record of `harness` just wired with the hooks of `fingerprint`, carrying over from the `earlier` one since when
     /// it is connected.
     fn wired(
         harness: Harness,
-        home: &Path,
-        bin: &Path,
-        windows: bool,
+        fingerprint: String,
         earlier: Option<&HarnessRecord>,
-    ) -> Result<HarnessRecord, String> {
-        let fingerprint = Some(harness.fingerprint(home, bin, windows)?);
+    ) -> HarnessRecord {
+        // One with a time and no fingerprint is of a renewal of the same hooks that did not finish.
+        let same = |e: &HarnessRecord| match &e.fingerprint {
+            Some(before) => *before == fingerprint,
+            None => e.connected_at.is_some(),
+        };
         let connected_at = match earlier {
-            Some(earlier)
-                if earlier.answer == Answer::Wired
-                    && (harness != Harness::Codex || earlier.fingerprint == fingerprint) =>
-            {
-                earlier.connected_at
+            Some(e) if e.answer == Answer::Wired && (harness != Harness::Codex || same(e)) => {
+                e.connected_at
             }
             _ => Some(now_ms()),
         };
-        Ok(HarnessRecord {
+        HarnessRecord {
             answer: Answer::Wired,
-            fingerprint,
+            fingerprint: Some(fingerprint),
             connected_at,
-        })
+        }
     }
 }
 
@@ -855,34 +855,19 @@ fn wire(
         if !harnesses.contains(&harness) {
             continue;
         }
-        let wired =
-            wire_one(harness, home, &bin, path, windows, &mut state, out).and_then(|note| {
-                let id = harness.id();
-                let earlier = state.harnesses.get(id);
-                let record = HarnessRecord::wired(harness, home, &bin, windows, earlier)?;
-                let new = earlier.is_none_or(|e| e.connected_at != record.connected_at);
-                state.harnesses.insert(id.to_owned(), record);
-                save(home, &state)?;
+        match wire_and_record(harness, home, &bin, path, windows, &mut state, out) {
+            Ok((note, new)) => {
                 if new {
                     connected.push(harness);
                 } else {
                     renewed.push(harness);
                 }
-                Ok(note)
-            });
-        match wired {
-            Ok(note) => {
                 if let Some(note) = note {
                     say(out, &note);
                     notes.push(note);
                 }
             }
             Err(e) => {
-                // One that was connected may have lost its hooks, so the next start wires it again.
-                if let Some(record) = state.harnesses.get_mut(harness.id()) {
-                    record.fingerprint = None;
-                    save(home, &state)?;
-                }
                 say(out, format!("{}: failed: {e}", harness.label()));
                 failed.push((harness, e));
             }
@@ -894,6 +879,36 @@ fn wire(
         failed,
         notes,
     })
+}
+
+/// [`wire_one`], and records `harness` as wired in `state`. Gives its line, and whether it is newly connected, as Codex is
+/// too when its hooks changed.
+fn wire_and_record(
+    harness: Harness,
+    home: &Path,
+    bin: &Path,
+    path: Option<&OsStr>,
+    windows: bool,
+    state: &mut State,
+    out: &mut dyn Write,
+) -> Result<(Option<String>, bool), String> {
+    let id = harness.id();
+    let fingerprint = harness.fingerprint(home, bin, windows)?;
+    let earlier = state.harnesses.get(id).cloned();
+    // The steps below may take the old plugin out first. Without its fingerprint, the next start wires it again should
+    // they fail or be killed; one of other hooks does the same, and keeps saying that they changed.
+    if let Some(record) = state.harnesses.get_mut(id)
+        && record.fingerprint.as_ref() == Some(&fingerprint)
+    {
+        record.fingerprint = None;
+        save(home, state)?;
+    }
+    let note = wire_one(harness, home, bin, path, windows, state, out)?;
+    let record = HarnessRecord::wired(harness, fingerprint, earlier.as_ref());
+    let new = earlier.is_none_or(|e| e.connected_at != record.connected_at);
+    state.harnesses.insert(id.to_owned(), record);
+    save(home, state)?;
+    Ok((note, new))
 }
 
 /// Wires one harness found on `path` to the hook binaries in `bin`, recording each step in `state` for uninstall.
@@ -1694,35 +1709,21 @@ fn rewire_changed(
         if harness.answer(&state) != Some(Answer::Wired) {
             continue;
         }
-        let mut note = None;
         let rewired = harness.fingerprint(home, &bin, windows).and_then(|now| {
             let stored = state
                 .harnesses
                 .get(harness.id())
                 .and_then(|r| r.fingerprint.as_deref());
             if stored == Some(now.as_str()) {
-                return Ok(false);
+                return Ok(None);
             }
             // Its steps are install's; the start says it in one line.
-            note = wire_one(
-                harness,
-                home,
-                &bin,
-                path,
-                windows,
-                &mut state,
-                &mut std::io::sink(),
-            )?;
-            let id = harness.id();
-            let record =
-                HarnessRecord::wired(harness, home, &bin, windows, state.harnesses.get(id))?;
-            state.harnesses.insert(id.to_owned(), record);
-            save(home, &state)?;
-            Ok(true)
+            let quiet = &mut std::io::sink();
+            wire_and_record(harness, home, &bin, path, windows, &mut state, quiet).map(Some)
         });
-        match rewired {
-            Ok(true) => {}
-            Ok(false) => continue,
+        let (note, new) = match rewired {
+            Ok(Some(rewired)) => rewired,
+            Ok(None) => continue,
             Err(e) => {
                 // The others are still rewired, and the asking step still runs.
                 say_line(
@@ -1735,7 +1736,7 @@ fn rewire_changed(
                 );
                 continue;
             }
-        }
+        };
         say_line(
             out,
             format!(
@@ -1746,7 +1747,7 @@ fn rewire_changed(
         if let Some(note) = note {
             say(out, note);
         }
-        if harness == Harness::Codex {
+        if harness == Harness::Codex && new {
             // Codex skips a changed hook until it is trusted again.
             say_next(harness, out);
         }

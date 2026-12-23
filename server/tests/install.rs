@@ -2721,9 +2721,11 @@ fn a_start_with_nothing_changed_runs_no_harness_cli() {
 fn a_record_without_fingerprints_is_rewired_once_without_asking() {
     let machine = Machine::new(true, false).with_codex();
     machine.start(&["y"]);
-    // As a build before #438 left it: answers, no fingerprints.
-    set_fingerprint(&machine, "claude", None);
-    set_fingerprint(&machine, "codex", None);
+    // As a build before #438 left it: answers, no fingerprints and no times.
+    for id in ["claude", "codex"] {
+        set_fingerprint(&machine, id, None);
+        set_field(&machine, id, "connected_at", None);
+    }
     let calls = machine.calls("claude").len();
 
     let text = machine.start(&[]);
@@ -2731,6 +2733,9 @@ fn a_record_without_fingerprints_is_rewired_once_without_asking() {
     assert!(text.contains("plotkeeper: renewed Claude Code"), "{text}");
     assert!(text.contains("plotkeeper: renewed Codex"), "{text}");
     assert!(machine.calls("claude").len() > calls);
+    // Its hooks may be others now.
+    assert!(text.contains(TRUST), "{text}");
+    assert!(connected_at(&machine, "codex").is_some());
 
     let calls = machine.calls("claude").len();
     let text = machine.start(&[]);
@@ -2928,9 +2933,20 @@ fn a_rewire_that_fails_for_one_harness_still_rewires_the_others_and_asks_about_n
 
 #[test]
 fn a_renewal_that_failed_in_install_is_said_and_tried_again_by_each_start_until_it_works() {
-    for (id, label) in [("claude", "Claude Code"), ("codex", "Codex")] {
+    const SAME: Option<&str> = None;
+    // The hooks before, and whether the agent then waits for its step again: Codex does only when its hooks changed.
+    for (id, label, before, waits) in [
+        ("claude", "Claude Code", SAME, false),
+        ("claude", "Claude Code", Some("older"), false),
+        ("codex", "Codex", SAME, false),
+        ("codex", "Codex", Some("older"), true),
+    ] {
         let machine = Machine::new(true, false).with_codex();
         machine.run("install");
+        set_field(&machine, id, "connected_at", Some(1000.into()));
+        if before.is_some() {
+            set_fingerprint(&machine, id, before);
+        }
         let hooks = machine.home.join(".codex/hooks.json");
         let ours = fs::read(&hooks).unwrap();
         match id {
@@ -2942,11 +2958,67 @@ fn a_renewal_that_failed_in_install_is_said_and_tried_again_by_each_start_until_
         let text = machine.start_without_terminal();
         let failed = format!("could not renew {label}: ");
         assert!(text.contains(&failed), "{text}");
+        assert_eq!(connected_at(&machine, id), Some(1000), "{id}, {before:?}");
 
         claude(&machine.tools, &recording(), &[]);
         fs::write(&hooks, ours).unwrap();
         let text = machine.start_without_terminal();
         assert!(text.contains(&format!("renewed {label}, ")), "{text}");
+        assert_eq!(text.contains("trust the 8"), waits, "{before:?}: {text}");
+        let kept = connected_at(&machine, id) == Some(1000);
+        assert_eq!(kept, !waits, "{id}, {before:?}");
+        let text = machine.start_without_terminal();
+        assert!(!text.contains("renew"), "{text}");
+    }
+}
+
+/// Killed while the agent's own command runs, which may have taken the old plugin out already.
+#[test]
+fn a_renewal_that_was_killed_is_done_by_the_next_start() {
+    for (id, label) in [
+        ("claude", "Claude Code"),
+        ("agy", "Antigravity CLI"),
+        ("copilot", "Copilot"),
+        ("qwen", "Qwen Code"),
+        ("cline", "Cline"),
+    ] {
+        let machine = Machine::new(true, true)
+            .with_copilot()
+            .with_qwen()
+            .with_cline();
+        machine.run_args(&["install", id]);
+        let connected = record(&machine);
+        let calls = machine.calls(id).len();
+        let hold = machine.tools.join("hold");
+        fs::write(&hold, "").unwrap();
+        let held = Behaviour {
+            hold_while: Some(hold.clone()),
+            ..recording()
+        };
+        let behaves = |as_: &Behaviour| match id {
+            "claude" => claude(&machine.tools, as_, &[]),
+            _ => drop(fake(&machine.tools, id, as_)),
+        };
+        behaves(&held);
+        let mut renewing = machine.command();
+        let mut renewing = renewing.args(["install", id]).spawn().unwrap();
+        while machine.calls(id).len() == calls {
+            assert!(renewing.try_wait().unwrap().is_none(), "{id}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        renewing.kill().unwrap();
+        renewing.wait().unwrap();
+        fs::remove_file(hold).unwrap();
+        behaves(&recording());
+
+        let text = machine.start_without_terminal();
+
+        assert!(text.contains(&format!("renewed {label}, ")), "{text}");
+        assert!(
+            machine.calls(id).last().unwrap().contains("install "),
+            "{id}"
+        );
+        assert_eq!(record(&machine), connected, "{id}");
         let text = machine.start_without_terminal();
         assert!(!text.contains("renew"), "{text}");
     }
