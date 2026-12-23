@@ -174,11 +174,12 @@ test("a page without a script logs nothing while the hover rule holds, and has n
 
 // A stand-in element for the hover check (#220): its tag, label, own title and own hint. `hint` is the words of its own hint
 // (spec #582): its `interestfor` names a hint of those words, or, with `listener`, its `data-hint` does. No ancestor's title or hint counts.
-const control = (label, { title = null, pointer = "auto", hint = null, listener = false } = {}) => ({
+const control = (label, { title = null, pointer = "auto", hint = null, listener = false, parts = [] } = {}) => ({
   tagName: "BUTTON", id: "", className: "btn", textContent: label, title: title ?? "", pointer,
   getAttribute: (name) => (name === (listener ? "data-hint" : "interestfor") && hint !== null ? `hint:${hint}` : name === "title" ? title : null),
   hasAttribute: (name) => name === "title" && title !== null,
   closest: () => null,
+  querySelectorAll: () => parts,
 });
 // What the rule says of a page, one line each, without the element it names.
 const hoverLines = (logged) => logged.filter((line) => line.startsWith("snap:fail hover")).map((line) => line.replace(/ on .*/, ""));
@@ -192,12 +193,14 @@ test("the hover check fails a control without a hint of its own, a leftover titl
   const mark = control("", { hint: "Backed by a check", listener: true });
   const titledMark = control("", { title: "Backed by a check" });
   const markOutOfReach = control("", { hint: "On trust", listener: true, pointer: "none" });
-  const { logged } = await runHead({}, { controls: [silent, inheritedTitle, repeats, fine, unreachable, mark], titled: [titledMark, inheritedTitle], hinted: [fine, repeats, unreachable, mark, markOutOfReach] });
+  const reachedByAPart = control("", { hint: "Drag an edge to resize", pointer: "none", parts: [control("")] });
+  const partsOutOfReach = control("", { hint: "Drag a corner to resize", pointer: "none", parts: [control("", { pointer: "none" })] });
+  const { logged } = await runHead({}, { controls: [silent, inheritedTitle, repeats, fine, unreachable, mark], titled: [titledMark, inheritedTitle], hinted: [fine, repeats, unreachable, mark, markOutOfReach, reachedByAPart, partsOutOfReach] });
   // The accessibility pass runs after it on the same page (a11y.mjs); only the hover rule's lines are this test's.
   assert.deepEqual(hoverLines(logged), [
     "snap:fail hover: no hover", "snap:fail hover: no hover", "snap:fail hover: repeats its label",
     "snap:fail hover: a title is left", "snap:fail hover: a title is left",
-    "snap:fail hover: out of the pointer's reach", "snap:fail hover: out of the pointer's reach",
+    "snap:fail hover: out of the pointer's reach", "snap:fail hover: out of the pointer's reach", "snap:fail hover: out of the pointer's reach",
   ]);
   assert.ok(failed(logged));
 });

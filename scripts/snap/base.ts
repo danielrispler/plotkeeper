@@ -14,8 +14,9 @@ type ReadCommand = { [C in Command]: Reply<C> extends void ? (void extends Reply
 
 // Beside the replies, the harness's own keys: errors for the log and a script that runs once the UI has drawn (page.mjs). `motion`
 // pins `prefers-reduced-motion` for a fixture that tests motion, since the machine's own setting differs (CI's macOS runner asks for reduce).
+// `touch` draws the page as on a device with no hover and a coarse pointer.
 // `budget` is the page's virtual time in ms, for a fixture whose script runs past the default 5 s (snap.mjs).
-export type Fixture = { [C in Command]?: Reply<C> | ByArg<Reply<C>> } & { appErrors?: { message: string; save: boolean }[]; snapSetup?: string; snapScript?: string; snapDone?: string; realPointer?: boolean; realKeys?: boolean; realTime?: boolean; platform?: Platform; motion?: "full" | "reduce"; contrast?: boolean; budget?: number; portLine?: boolean; storage?: Record<string, string> };
+export type Fixture = { [C in Command]?: Reply<C> | ByArg<Reply<C>> } & { appErrors?: { message: string; save: boolean }[]; snapSetup?: string; snapScript?: string; snapDone?: string; realPointer?: boolean; realKeys?: boolean; realTime?: boolean; platform?: Platform; motion?: "full" | "reduce"; contrast?: boolean; touch?: boolean; budget?: number; portLine?: boolean; storage?: Record<string, string> };
 
 const noSelection: Selection | null = null;
 

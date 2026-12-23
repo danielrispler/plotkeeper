@@ -1645,6 +1645,24 @@ function startResize(plate: HTMLElement, item: Part | Zone, current: MapView, li
 // The arrow keys' change of a plate's width and height, in world pixels.
 const resizeSteps: Partial<Record<string, Size>> = { ArrowLeft: { w: -16, h: 0 }, ArrowRight: { w: 16, h: 0 }, ArrowUp: { w: 0, h: -16 }, ArrowDown: { w: 0, h: 16 } };
 
+const movable = ".plate, .actor, .zone-head";
+
+// What a press on the map is for. Zoomed out, a plate's resize band reaches over the next item: a press there is that item's, unless the two
+// overlap, where the band is the only way to make the upper plate smaller again.
+function pressed(event: MouseEvent): Element {
+  const target = event.target as Element;
+  if (!target.matches(".plate-edge")) return target;
+  const under = document.elementsFromPoint(event.clientX, event.clientY).find((node) => node.closest(movable) && !node.closest(".plate-resize"));
+  const [plate, next] = [target.closest(".plate"), under?.closest(movable)];
+  if (!under || !plate || !next || next === plate) return target;
+  const [a, b] = [plate.getBoundingClientRect(), next.getBoundingClientRect()];
+  return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom ? target : under;
+}
+
+// The band along a plate's border, corners last so that they win (`style.css`).
+const plateEdges = ["north", "south", "west", "east", "north west", "north east", "south west", "south east"];
+
+// A plate's one resize control: the keyboard's button, around the pointer's edges and corners, which are neither in the Tab order nor named.
 function resizeHandle(plate: HTMLElement, item: Part | Zone, current: MapView, links: SVGElement) {
   const id = item.id;
   const saved = own(current.state.user.widths, id) !== undefined && own(current.sizes, id);
@@ -1653,22 +1671,35 @@ function resizeHandle(plate: HTMLElement, item: Part | Zone, current: MapView, l
   const handle = pressable(text("button", "", "btn plate-resize"), null);
   handle.dataset.key = `resize ${id}`;
   handle.setAttribute("aria-label", `Resize ${item.name} with the arrow keys`);
-  hint(handle, `Drag to resize ${item.name}, or use the arrow keys`);
-  handle.addEventListener("click", (event) => event.stopPropagation());
+  hint(handle, `Drag an edge or a corner to resize ${item.name}, or use the arrow keys`);
+  handle.append(...plateEdges.map((side) => text("span", "", `plate-edge ${side}`)));
+  handle.addEventListener("click", (event) => {
+    event.stopPropagation();
+    // `grab` clicks a plate or a header under the band; a badge or a zone's + there is pressed here.
+    const under = pressed(event);
+    if (under !== event.target) under.closest("button")?.click();
+  });
   plate.append(handle);
 
   const busy = () => arranging.has(current.project) || rig?.lent() || current.slots.canvas.matches(".resizing, .moving");
   handle.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0 || !event.isPrimary || busy()) return;
-    const canvas = current.slots.canvas;
-    const resize = startResize(plate, item, current, links, { x: "left", y: "top" });
-    const x = event.clientX, scale = rig?.shown().scale ?? 1;
+    const edge = event.target as HTMLElement;
+    if (event.button !== 0 || !event.isPrimary || busy() || pressed(event) !== edge) return;
+    const canvas = current.slots.canvas, side = edge.classList;
+    const across = side.contains("west") ? -1 : side.contains("east") ? 1 : 0, down = side.contains("north") ? -1 : side.contains("south") ? 1 : 0;
+    const resize = startResize(plate, item, current, links, { x: across < 0 ? "right" : "left", y: down < 0 ? "bottom" : "top" });
+    const scale = rig?.shown().scale ?? 1;
+    let drag = dragStart(id, { x: event.clientX, y: event.clientY }, { x: 0, y: 0 });
     canvas.classList.add("resizing");
-    captureGesture(handle, event.pointerId, (next) => {
-      if (current === view) resize.to({ w: resize.from.w + (next.clientX - x) / scale, h: resize.from.h });
+    captureGesture(edge, event.pointerId, (next) => {
+      if (current !== view) return;
+      if (rig?.lent()) return edge.releasePointerCapture(event.pointerId);
+      const step = dragMove(drag, { x: next.clientX, y: next.clientY });
+      drag = step.drag;
+      if (step.to) resize.to({ w: resize.from.w + across * step.to.x / scale, h: resize.from.h + down * step.to.y / scale });
     }, (end) => {
       canvas.classList.remove("resizing");
-      resize.end(end.type === "pointerup");
+      resize.end(end.type === "pointerup" && !rig?.lent());
     });
   });
   handle.addEventListener("keydown", (event) => {
@@ -2096,8 +2127,8 @@ function grab(current: MapView, nodes: Map<string, HTMLElement>, links: Element)
   canvas.addEventListener("pointerdown", (event) => {
     swallow = false;
     if (event.button !== 0 || !event.isPrimary || arranging.has(current.project) || canvas.matches(".resizing, .moving") || current.scrub || current.diff || lit || rig?.lent()) return;
-    const target = event.target as HTMLElement;
-    const handle = target.closest<HTMLElement>(".plate, .actor, .zone-head");
+    const target = pressed(event);
+    const handle = target.closest<HTMLElement>(movable);
     if (!handle || target.closest("button:not(.plate-open)")) return;
     const item = handle.closest<HTMLElement>("[data-id]");
     const id = item?.dataset.id;
@@ -2138,6 +2169,8 @@ function grab(current: MapView, nodes: Map<string, HTMLElement>, links: Element)
         if (!picked.delete(id)) picked.add(id);
         selectLayout(nodes, scope, picked);
       }
+      // Pressed through another plate's band, so the browser's own click goes to neither.
+      else if (target !== event.target) item.querySelector<HTMLElement>(".plate-open")?.click();
     });
   });
 }
