@@ -675,11 +675,7 @@ pub fn pr_files(
             repo,
             &["rev-parse", "--verify", &format!("{since}^{{commit}}")],
         )?,
-        None => {
-            let (reference, _) =
-                crate::map::default_ref(repo).ok_or("the repository has no default branch")?;
-            git(repo, &["merge-base", &reference, &full])?
-        }
+        None => crate::map::branch_base(repo, &full)?,
     };
     Ok(Commit {
         short: full.chars().take(7).collect(),

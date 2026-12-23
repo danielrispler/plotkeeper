@@ -266,8 +266,19 @@ fn fetching() -> MutexGuard<'static, Option<Fetching>> {
 }
 
 /// Has commit `head` of PR `number` in the clone `repo`. A fork's branch is no branch of `origin`, so no other fetch brings its commits:
-/// they are fetched from `refs/pull/<number>/head`, only when `head` is missing, and no ref is written. Never call it with a lock held.
+/// they are fetched from `refs/pull/<number>/head`, only when `head` is missing. The default branch's remote-tracking ref comes up to
+/// date with them, since the PR may hold commits of it newer than the clone's; no other ref is written. Never call it with a lock held.
 pub fn have_head(repo: &Path, number: u64, head: &str) -> Result<(), String> {
+    have_head_within(repo, number, head, FETCH_LIMIT)
+}
+
+/// [`have_head`], its fetch ended after `limit`.
+pub fn have_head_within(
+    repo: &Path,
+    number: u64,
+    head: &str,
+    limit: Duration,
+) -> Result<(), String> {
     let commit = format!("{head}^{{commit}}");
     let held = || crate::map::git(repo, &["cat-file", "-e", &commit]).is_ok();
     if held() {
@@ -280,12 +291,17 @@ pub fn have_head(repo: &Path, number: u64, head: &str) -> Result<(), String> {
         .or_default()
         .clone();
     let fetched = fetch.get_or_init(|| {
-        let fetched = fetch_head(repo, number).and_then(|()| {
-            held().then_some(()).ok_or_else(|| {
+        let fetched = fetch_head(repo, number, limit);
+        let fetched = if held() {
+            // The commits came, and only the default branch's ref did not move: another fetch was moving it, most likely.
+            fetched.unwrap_or_else(|why| log::warn!("PR #{number}: {why}"));
+            Ok(())
+        } else {
+            fetched.and_then(|()| {
                 let head: String = head.chars().take(7).collect();
-                format!("`origin` does not have its commit {head}: the PR was pushed to since, or is in another repository")
+                Err(format!("`origin` does not have its commit {head}: the PR was pushed to since, or is in another repository"))
             })
-        });
+        };
         // The next ask after this one tries again.
         fetching().get_or_insert_default().remove(&key);
         fetched
@@ -295,17 +311,34 @@ pub fn have_head(repo: &Path, number: u64, head: &str) -> Result<(), String> {
         .map_err(|why| format!("The commits of PR #{number} are not in this clone, and {why}"))
 }
 
-fn fetch_head(repo: &Path, number: u64) -> Result<(), String> {
+fn fetch_head(repo: &Path, number: u64, limit: Duration) -> Result<(), String> {
     if crate::map::git(repo, &["remote", "get-url", "origin"]).is_err() {
         return Err("it has no remote `origin` to fetch them from".into());
     }
     let pull = format!("refs/pull/{number}/head");
-    let args = ["fetch", "-q", "--no-tags", "--no-recurse-submodules"];
-    let mut fetch = run::git(repo);
-    fetch.args(args);
-    // Neither `FETCH_HEAD` nor a ref the user's own refspecs would map it to.
-    fetch.args(["--no-write-fetch-head", "--refmap=", "origin", &pull]);
-    match run_until(&mut fetch, FETCH_LIMIT) {
+    let fetch = |main: Option<&str>| {
+        let mut fetch = run::git(repo);
+        fetch.args(["fetch", "-q", "--no-tags", "--no-recurse-submodules"]);
+        // Neither `FETCH_HEAD` nor a ref the user's own refspecs would map the PR's to.
+        fetch.args(["--no-write-fetch-head", "--refmap=", "origin", &pull]);
+        // Its errors are read below.
+        run_until(fetch.args(main).env("LC_ALL", "C"), limit)
+    };
+    // The branch a PR is compared with (`map::default_ref`). With no `origin/HEAD` that is the user's own local branch, left as it is.
+    let main = crate::map::default_ref(repo)
+        .and_then(|(name, _)| Some(name.strip_prefix("origin/")?.to_string()))
+        .map(|name| format!("+refs/heads/{name}:refs/remotes/origin/{name}"));
+    let fetched = match fetch(main.as_deref()) {
+        // `origin` renamed its default branch or dropped it, which is no reason not to read the PR.
+        Err(e)
+            if e.to_string()
+                .contains("couldn't find remote ref refs/heads/") =>
+        {
+            fetch(None)
+        }
+        fetched => fetched,
+    };
+    match fetched {
         Ok(_) => Ok(()),
         Err(e) if e.to_string().contains("couldn't find remote ref") => Err(format!(
             "`origin` has no {pull}: is it the GitHub repository the PR is in?"

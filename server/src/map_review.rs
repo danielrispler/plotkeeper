@@ -32,6 +32,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
     thread,
+    time::Duration,
 };
 
 /// Where the reviews are kept and the `gh` they ask.
@@ -806,6 +807,9 @@ pub(crate) fn merged_verdicts(
     Some((id, verdicts))
 }
 
+/// How long the fetch of a PR's head for its review may take: longer than a read of the PR panel's, which a person waits for.
+const FETCH_LIMIT: Duration = Duration::from_secs(120);
+
 /// What a run's prompt says of the run: the sentence naming what the reviewer's folder holds, and the heading over the items the
 /// run wrote.
 #[derive(Clone, Copy, PartialEq)]
@@ -1143,7 +1147,7 @@ impl MapReviews {
     /// in the queue, which is asked for now. The page offers "Review map text" only on a head with changed text, so a stranger's PR
     /// with still-true items alone starts nothing.
     pub fn request(&self, project: &str, pr: u64, head: &str) -> Option<ReviewView> {
-        if let Err(why) = crate::prs::have_head(Path::new(project), pr, head) {
+        if let Err(why) = crate::prs::have_head_within(Path::new(project), pr, head, FETCH_LIMIT) {
             log::warn!("{why}");
         }
         let items = review_items(Path::new(project), head);
@@ -1194,7 +1198,7 @@ impl MapReviews {
 
     /// Starts the review of `items` at PR `pr`'s `head`: only the items with no verdict yet go to the run, and with none left the
     /// head is done at once. A head being reviewed or done is left alone, but for whether it was `asked` for by a person, and so is a
-    /// head the PR has moved on from. The lock is held only to read and write the PR's file, never across the fetch, the archive or a
+    /// head the PR has moved on from. The lock is held only to read and write the PR's file, never across the archive or a
     /// call to the runner.
     fn start(&self, project: &str, pr: u64, head: &str, items: Vec<ReviewItem>, asked: bool) {
         let guard = self.lock();
@@ -1287,7 +1291,7 @@ impl MapReviews {
         self.write(&record);
     }
 
-    /// Fetches PR `pr`'s head, fills a new run's folder with `head`'s files and submits the run: its id.
+    /// Fills a new run's folder with `head`'s files and submits the run: its id.
     fn submit(
         &self,
         project: &str,
@@ -1298,7 +1302,6 @@ impl MapReviews {
         let runner = self.runner.upgrade().ok_or("plotkeeper is stopping")?;
         runner.require_sandbox(Kind::MapReview)?;
         let repo = Path::new(project);
-        crate::prs::have_head(repo, pr, head)?;
         let folder = runner.new_folder()?;
         crate::run_copy::fill(repo, crate::run_copy::Files::At(head), &folder)?;
         runner
@@ -1462,7 +1465,9 @@ impl MapReviews {
         self.cancel_runs(pr, vec![id.to_string()]);
         self.store.release(id);
         if let Some(missing) = again {
-            let submitted = self.submit(project, pr, head, &missing);
+            // No ref keeps a fork's commits, so a `git gc` since the run started may have taken them.
+            let held = crate::prs::have_head_within(Path::new(project), pr, head, FETCH_LIMIT);
+            let submitted = held.and_then(|()| self.submit(project, pr, head, &missing));
             self.started(project, pr, head, submitted);
         }
         // A run that ended while this one was read is read now.

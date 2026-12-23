@@ -397,10 +397,22 @@ fn a_head_asked_for_by_many_at_once_is_fetched_once() {
     let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("git://{}/repo", server.local_addr().unwrap());
     studio_test_support::git(dir.path(), &["remote", "add", "origin", &url]);
+    server.set_nonblocking(true).unwrap();
+    // The next fetch to reach the server, waited for: none is a failure, not a wait without end.
+    let fetch = || {
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            match server.accept() {
+                Ok((fetch, _)) => return fetch,
+                Err(e) => assert!(std::time::Instant::now() < end, "no fetch came: {e}"),
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
     let ask = || have_head(Path::new(&project), 7, &"a".repeat(40));
     std::thread::scope(|scope| {
         let asked: Vec<_> = (0..4).map(|_| scope.spawn(ask)).collect();
-        let (first, _) = server.accept().unwrap();
+        let first = fetch();
         // Time for the others to ask too, while the fetch waits for its answer.
         std::thread::sleep(Duration::from_millis(500));
         drop(first);
@@ -408,13 +420,11 @@ fn a_head_asked_for_by_many_at_once_is_fetched_once() {
             assert!(one.join().unwrap().is_err());
         }
     });
-    server.set_nonblocking(true).unwrap();
     assert!(server.accept().is_err(), "a second fetch");
-    server.set_nonblocking(false).unwrap();
     // A later ask tries again.
     std::thread::scope(|scope| {
         let again = scope.spawn(ask);
-        drop(server.accept().unwrap());
+        drop(fetch());
         assert!(again.join().unwrap().is_err());
     });
 }

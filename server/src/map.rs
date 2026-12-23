@@ -14,7 +14,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use studio_workbench::run::{self, run_until};
+use studio_workbench::run::{self, RunError, run_until};
 
 /// The map file's name at the repository's root.
 const MAP_FILE: &str = system_map::MAP_FILE;
@@ -316,6 +316,27 @@ pub fn default_ref(repo: &Path) -> Option<(String, Option<String>)> {
             )),
         ))
     })
+}
+
+/// Where `head`, an open PR's, left the default branch ([`default_ref`]), else why that cannot be told.
+pub(crate) fn branch_base(repo: &Path, head: &str) -> Result<String, String> {
+    let (reference, _) = default_ref(repo).ok_or("the repository has no default branch")?;
+    let mut base = run::git(repo);
+    match run_until(base.args(["merge-base", &reference, head]), GIT_READ_LIMIT) {
+        Ok(out) => Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string()),
+        // git's answer for two commits with none in common; a commit it does not have is another code.
+        Err(RunError::Failed(out)) if out.status.code() == Some(1) => {
+            let shallow = git(repo, &["rev-parse", "--is-shallow-repository"]);
+            Err(if shallow.is_ok_and(|said| said == "true") {
+                format!(
+                    "This clone is shallow: its history does not reach back to where the PR left {reference}. `git fetch --unshallow` gets the rest."
+                )
+            } else {
+                format!("The PR and {reference} have no commit in common.")
+            })
+        }
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 /// [`default_ref`], with the local branch of the same name when it is `origin`'s (`origin/main`: `refs/heads/main`, which may not

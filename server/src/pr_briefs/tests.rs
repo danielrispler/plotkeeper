@@ -3851,9 +3851,8 @@ impl OpenPrs {
         self.pushed(number)
     }
 
-    /// PR `number` of a fork, opened or pushed to again with `files`: its commits are only under `origin`'s `refs/pull/`, as GitHub
-    /// keeps them. Its head.
-    fn fork(&mut self, number: u64, files: &[(&str, &str)]) -> String {
+    /// The folder of GitHub's copy of the repository, cloned at the first ask.
+    fn origin(&mut self) -> std::path::PathBuf {
         use studio_test_support::git;
         if self.origin.is_none() {
             let dir = tempfile::tempdir().unwrap();
@@ -3864,7 +3863,14 @@ impl OpenPrs {
             self.repo.git(&["remote", "add", "origin", &url]);
             self.origin = Some(dir);
         }
-        let origin = self.origin.as_ref().unwrap().path();
+        self.origin.as_ref().unwrap().path().to_path_buf()
+    }
+
+    /// PR `number` of a fork, opened or pushed to again with `files`: its commits are only under `origin`'s `refs/pull/`, as GitHub
+    /// keeps them. Its head.
+    fn fork(&mut self, number: u64, files: &[(&str, &str)]) -> String {
+        use studio_test_support::git;
+        let origin = &self.origin();
         let from = self.heads.get(&number).map_or("main", String::as_str);
         git(origin, &["checkout", "-q", "--detach", from]);
         for (path, text) in files {
@@ -4314,6 +4320,11 @@ fn a_forks_pr_opens_wherever_its_head_is_read() {
             git.join("FETCH_HEAD").exists(),
         )
     };
+    // A clone set up to keep every PR's head as a ref of its own keeps none that is only read here.
+    prs.origin();
+    let pulls = "+refs/pull/*:refs/remotes/pull/*";
+    prs.repo
+        .git(&["config", "--add", "remote.origin.fetch", pulls]);
     let before = refs(&prs);
     let cases = [
         ("pr_panel", "/files/1/path", json!("system-map.json")),
@@ -4334,6 +4345,107 @@ fn a_forks_pr_opens_wherever_its_head_is_read() {
         assert_eq!(refs(&prs), before, "{command}");
     }
     assert_eq!(prs.calls(), 0);
+}
+
+/// The clone's `origin/main` can be older than the `main` a fork's PR starts from: what others merged since is not the PR's.
+#[test]
+fn a_forks_pr_ahead_of_the_clones_main_shows_its_own_files_alone() {
+    use studio_test_support::git;
+    type Setup<'a> = &'a dyn Fn(&OpenPrs, &Path);
+    let as_cloned: Setup = &|_, _| {};
+    let cases: [(&str, bool, Setup, bool); 4] = [
+        ("it starts from the newer main", false, as_cloned, true),
+        ("it merged the newer main", true, as_cloned, true),
+        (
+            "the clone fetches one other branch",
+            false,
+            &|prs, _| {
+                let one = "+refs/heads/other:refs/remotes/origin/other";
+                prs.repo.git(&["config", "remote.origin.fetch", one]);
+            },
+            true,
+        ),
+        (
+            "`origin` renamed its main",
+            false,
+            &|_, origin| drop(git(origin, &["branch", "-m", "main", "trunk"])),
+            false,
+        ),
+    ];
+    for (case, merges, setup, own_alone) in cases {
+        let mut prs = OpenPrs::new(Some(ON));
+        let origin = prs.origin();
+        prs.repo.git(&["fetch", "-q", "origin"]);
+        prs.repo.git(&["remote", "set-head", "origin", "main"]);
+        std::fs::remove_file(Path::new(&prs.repo.path).join(".git").join("FETCH_HEAD")).unwrap();
+        if merges {
+            prs.fork(1, &[("docs/mine.md", "1\n")]);
+        }
+        git(&origin, &["checkout", "-q", "main"]);
+        put(&origin, "alpha/theirs.rs", "2\n");
+        git(&origin, &["add", "-A"]);
+        git(&origin, &["commit", "-q", "-m", "theirs"]);
+        let main = git(&origin, &["rev-parse", "main"]);
+        if merges {
+            git(&origin, &["checkout", "-q", "--detach", &prs.heads[&1]]);
+            git(&origin, &["merge", "-q", "--no-edit", "main"]);
+            let merged = git(&origin, &["rev-parse", "HEAD"]);
+            prs.heads.insert(1, merged);
+        }
+        prs.fork(1, &[("docs/mine.md", "3\n")]);
+        setup(&prs, &origin);
+        let refs = || {
+            let refs = prs.repo.git(&["for-each-ref", "--format=%(refname)"]);
+            let git = Path::new(&prs.repo.path).join(".git");
+            (refs, git.join("FETCH_HEAD").exists())
+        };
+        let (before, local) = (refs(), prs.repo.git(&["rev-parse", "main"]));
+        prs.list();
+        prs.open(1, Some(true));
+        let panel = pr_panel(&prs.app, prs.repo.path.clone(), 1, None).unwrap();
+        let files: Vec<&str> = panel.files.iter().map(|f| f.path.as_str()).collect();
+        assert!(files.contains(&"docs/mine.md"), "{case}: {files:?}");
+        assert_eq!(files.len() == 1, own_alone, "{case}: {files:?}");
+        assert_eq!(prs.calls() == 0, own_alone, "{case}: a brief of theirs");
+        let tracked = prs.repo.git(&["rev-parse", "origin/main"]);
+        assert_eq!(tracked == main, own_alone, "{case}");
+        assert_eq!(refs(), before, "{case}");
+        assert_eq!(prs.repo.git(&["rev-parse", "main"]), local, "{case}");
+    }
+}
+
+/// An open PR the clone cannot compare with the default branch says why, and leaves the clone as deep as it is.
+#[test]
+fn an_open_pr_with_no_commit_in_common_with_the_default_branch_says_why() {
+    for (shallow, want) in [
+        (true, "This clone is shallow"),
+        (false, "no commit in common"),
+    ] {
+        let mut prs = OpenPrs::new(None);
+        let origin = prs.origin();
+        let edge = prs.repo.git(&["rev-parse", "main"]);
+        if shallow {
+            let from = prs.repo.git(&["rev-parse", "main~1"]);
+            prs.heads.insert(1, from);
+            let file = Path::new(&prs.repo.path).join(".git").join("shallow");
+            std::fs::write(file, format!("{edge}\n")).unwrap();
+        } else {
+            studio_test_support::git(&origin, &["checkout", "-q", "--orphan", "alone"]);
+            studio_test_support::git(&origin, &["commit", "-q", "-m", "alone"]);
+            let alone = studio_test_support::git(&origin, &["rev-parse", "HEAD"]);
+            prs.heads.insert(1, alone);
+        }
+        prs.fork(1, &[("alpha/1.rs", "1\n")]);
+        prs.list();
+        let why = pr_panel(&prs.app, prs.repo.path.clone(), 1, None).unwrap_err();
+        assert!(why.contains(want), "{why}");
+        let still = prs.repo.git(&["rev-parse", "--is-shallow-repository"]);
+        assert_eq!(still, shallow.to_string());
+        assert_eq!(
+            prs.repo.git(&["rev-list", "--count", "main"]) == "1",
+            shallow
+        );
+    }
 }
 
 /// The story of a fork's PR, and a read of it carried over a push, need no one to have opened its panel first.
@@ -4509,6 +4621,54 @@ fn a_press_at_a_head_with_nothing_to_explain_says_so_and_keeps_the_older_brief()
     }
 }
 
+/// "Nothing to explain" holds at the tiers and the map it was judged by, and until a brief is stored.
+#[test]
+fn a_pr_with_nothing_to_explain_is_judged_again_when_the_tiers_or_the_map_change() {
+    type Put<'a> = &'a dyn Fn(&OpenPrs, &str);
+    // The tier of `alpha` as each case sets it.
+    let by_tier: Put = &|prs, tier| {
+        let file = crate::map::state_file().unwrap();
+        crate::map::update_user(&file, &prs.repo.path, |user| {
+            user.tiers.insert("alpha".into(), tier.into());
+        })
+        .unwrap();
+    };
+    let by_map: Put = &|prs, tier| {
+        let map = LAW_MAP.replace("core", tier);
+        put(prs.repo.dir.path(), "system-map.json", &map);
+    };
+    for (case, set) in [("tier", by_tier), ("uncommitted map", by_map)] {
+        for settings in [NOT_ON[0], NOT_ON[1], Some(ON)] {
+            let case = format!("{case}, {settings:?}");
+            let mut prs = OpenPrs::new(settings);
+            if case.starts_with("uncommitted") {
+                prs.repo.git(&["rm", "-q", "system-map.json"]);
+                prs.repo.git(&["commit", "-q", "-m", "no map"]);
+            }
+            let head = prs.push(1);
+            set(&prs, "black-box");
+            prs.list();
+            let quiet = || prs.tray(1).is_some_and(|info| info.quiet);
+            prs.open(1, Some(true));
+            assert!(quiet(), "{case}: {:?}", prs.tray(1));
+            prs.look();
+            assert!(quiet(), "{case}: the same tiers and map");
+            assert_eq!(prs.calls(), 0, "{case}");
+            set(&prs, "core");
+            assert_eq!(prs.tray(1), None, "{case}: it can be explained");
+            if settings == Some(ON) {
+                prs.look();
+            } else {
+                prs.open(1, Some(true));
+            }
+            assert!(prs.store().get(1, &head).is_some(), "{case}");
+            // The brief is there to read, whatever the tier is now.
+            set(&prs, "black-box");
+            assert!(!quiet(), "{case}: {:?}", prs.tray(1));
+        }
+    }
+}
+
 /// `settings` with PROJECT as `path`, escaped as a JSON text: a Windows path has backslashes.
 fn for_project(settings: &str, path: &str) -> String {
     settings.replace("PROJECT", &path.replace('\\', r"\\"))
@@ -4621,54 +4781,6 @@ fn a_start_with_an_on_tells_the_newest_prs_whose_short_brief_stands_in() {
     };
     assert_eq!(short(&prs), [1, 2, 3, 4]);
     prs.settings(Some(ON));
-/// "Nothing to explain" holds at the tiers and the map it was judged by, and until a brief is stored.
-#[test]
-fn a_pr_with_nothing_to_explain_is_judged_again_when_the_tiers_or_the_map_change() {
-    type Put<'a> = &'a dyn Fn(&OpenPrs, &str);
-    // The tier of `alpha` as each case sets it.
-    let by_tier: Put = &|prs, tier| {
-        let file = crate::map::state_file().unwrap();
-        crate::map::update_user(&file, &prs.repo.path, |user| {
-            user.tiers.insert("alpha".into(), tier.into());
-        })
-        .unwrap();
-    };
-    let by_map: Put = &|prs, tier| {
-        let map = LAW_MAP.replace("core", tier);
-        put(prs.repo.dir.path(), "system-map.json", &map);
-    };
-    for (case, set) in [("tier", by_tier), ("uncommitted map", by_map)] {
-        for settings in [NOT_ON[0], NOT_ON[1], Some(ON)] {
-            let case = format!("{case}, {settings:?}");
-            let mut prs = OpenPrs::new(settings);
-            if case.starts_with("uncommitted") {
-                prs.repo.git(&["rm", "-q", "system-map.json"]);
-                prs.repo.git(&["commit", "-q", "-m", "no map"]);
-            }
-            let head = prs.push(1);
-            set(&prs, "black-box");
-            prs.list();
-            let quiet = || prs.tray(1).is_some_and(|info| info.quiet);
-            prs.open(1, Some(true));
-            assert!(quiet(), "{case}: {:?}", prs.tray(1));
-            prs.look();
-            assert!(quiet(), "{case}: the same tiers and map");
-            assert_eq!(prs.calls(), 0, "{case}");
-            set(&prs, "core");
-            assert_eq!(prs.tray(1), None, "{case}: it can be explained");
-            if settings == Some(ON) {
-                prs.look();
-            } else {
-                prs.open(1, Some(true));
-            }
-            assert!(prs.store().get(1, &head).is_some(), "{case}");
-            // The brief is there to read, whatever the tier is now.
-            set(&prs, "black-box");
-            assert!(!quiet(), "{case}: {:?}", prs.tray(1));
-        }
-    }
-}
-
     prs.restart();
     prs.look();
     assert_eq!(short(&prs), [1]);

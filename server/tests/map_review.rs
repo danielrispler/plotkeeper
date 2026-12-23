@@ -1191,65 +1191,78 @@ fn a_late_brief_of_an_older_head_neither_cancels_the_current_heads_review_nor_st
     assert_eq!(bench.settled(&second).state, ReviewState::Done);
 }
 
+/// A fetch that hangs holds up no other review: the one "Review map text" asks for, and the one of a review a limit stopped, whose
+/// head a `git gc` took meanwhile, since no ref keeps a fork's commits.
 #[test]
 fn a_review_whose_run_is_cancelled_while_another_projects_review_fetches_still_fails() {
-    let bench = bench();
-    bench.author("daniel");
-    bench.all_supported();
-    fs::write(bench.root().join("slow"), "").unwrap();
-    let head = bench.first_head();
-    bench.reviews.brief_stored(&bench.project(), 7, &head);
-    let run = bench.runner.runs(&bench.project()).runs[0].id.clone();
-    // A second project, which lacks the PR's head and whose fetch of it waits until it is let go.
-    let other = bench.root().join("other");
-    git(
-        bench.root(),
-        &[
-            "clone",
-            "-q",
-            "--no-local",
-            &bench.origin.to_string_lossy(),
-            &other.to_string_lossy(),
-        ],
-    );
-    let upload = bench.root().join("slow-upload-pack");
-    fs::write(
-        &upload,
-        format!(
-            "#!/bin/sh\ntouch '{0}/fetching'\nwhile [ -e '{0}/hold-fetch' ]; do sleep 0.05; done\nexec git-upload-pack \"$@\"\n",
-            bench.root().display()
-        ),
-    )
-    .unwrap();
-    fs::set_permissions(&upload, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    git(
-        &other,
-        &[
-            "config",
-            "remote.origin.uploadpack",
-            &upload.to_string_lossy(),
-        ],
-    );
-    fs::write(bench.root().join("hold-fetch"), "").unwrap();
-    let reviews = bench.reviews.clone();
-    let project = other.to_string_lossy().into_owned();
-    let at = head.clone();
-    let fetch = std::thread::spawn(move || reviews.request(&project, 7, &at));
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !bench.root().join("fetching").exists() {
-        assert!(Instant::now() < deadline, "the other project never fetched");
-        std::thread::sleep(Duration::from_millis(20));
+    for stopped in [false, true] {
+        let bench = bench();
+        bench.author("daniel");
+        bench.all_supported();
+        fs::write(bench.root().join("slow"), "").unwrap();
+        let head = bench.first_head();
+        // A second project, which lacks the PR's head.
+        let other = bench.root().join("other");
+        let origin = bench.origin.to_string_lossy();
+        let clone = ["clone", "-q", "--no-local", &origin, "other"];
+        git(bench.root(), &clone);
+        let project = other.to_string_lossy().into_owned();
+        if stopped {
+            assert!(bench.reviews.request(&project, 7, &head).is_some());
+            polled("the other project's review never ran", || bench.ran() == 1);
+            git(&other, &["gc", "-q", "--prune=now"]);
+            assert!(review_items(&other, &head).is_empty(), "the head is gone");
+        }
+        // From here on the other project's fetch waits until it is let go.
+        let upload = bench.root().join("slow-upload-pack");
+        fs::write(
+            &upload,
+            format!(
+                "#!/bin/sh\ntouch '{0}/fetching'\nwhile [ -e '{0}/hold-fetch' ]; do sleep 0.05; done\nexec git-upload-pack \"$@\"\n",
+                bench.root().display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&upload, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let upload = upload.to_string_lossy();
+        git(&other, &["config", "remote.origin.uploadpack", &upload]);
+        fs::write(bench.root().join("hold-fetch"), "").unwrap();
+        let asked = if stopped {
+            bench.limit(|| fs::remove_file(bench.root().join("slow")).unwrap());
+            None
+        } else {
+            let (reviews, project, head) = (bench.reviews.clone(), project.clone(), head.clone());
+            Some(std::thread::spawn(move || {
+                reviews.request(&project, 7, &head)
+            }))
+        };
+        polled("the other project never fetched", || {
+            bench.root().join("fetching").exists()
+        });
+        // Meanwhile the first project's review starts, and Daniel cancels it in the Runs tray.
+        let (reviews, runner) = (bench.reviews.clone(), bench.runner.clone());
+        let (first, at) = (bench.project(), head.clone());
+        std::thread::spawn(move || {
+            reviews.brief_stored(&first, 7, &at);
+            let run = runner.runs(&first).runs[0].id.clone();
+            runner.cancel(&run).unwrap();
+        });
+        polled("the fetch held up the first project's review", || {
+            let view = bench.reviews.view(&bench.project(), 7, &head);
+            view.unwrap().state == ReviewState::Failed
+        });
+        fs::remove_file(bench.root().join("hold-fetch")).unwrap();
+        if let Some(asked) = asked {
+            fs::remove_file(bench.root().join("slow")).unwrap();
+            let view = asked.join().unwrap();
+            assert!(view.is_some(), "it reviews the head it fetched");
+        } else {
+            polled("the stopped review never waited for Resume", || {
+                let runs = bench.runner.runs(&project).runs;
+                runs.iter().any(|run| run.state == RunState::Queued)
+            });
+        }
     }
-    // Daniel cancels the first project's review in the Runs tray while the other one fetches.
-    bench.runner.cancel(&run).unwrap();
-    fs::remove_file(bench.root().join("hold-fetch")).unwrap();
-    fs::remove_file(bench.root().join("slow")).unwrap();
-    assert!(
-        fetch.join().unwrap().is_some(),
-        "it reviews the head it fetched"
-    );
-    let view = bench.reviews.view(&bench.project(), 7, &head).unwrap();
-    assert_eq!(view.state, ReviewState::Failed, "{view:?}");
 }
 
 /// Waits until `done`, of which nothing tells.

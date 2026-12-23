@@ -110,9 +110,7 @@ fn source_of(project: &str, number: u64) -> Result<PrSource, String> {
 /// diff marks (`map_diff::counts`), which a PR that fogs nothing gets a short brief from (#644).
 pub(super) fn gathered(project: &str, meta: PrMeta, trusted: bool) -> Result<PrSource, String> {
     let repo = Path::new(project);
-    let (reference, _) =
-        crate::map::default_ref(repo).ok_or("the repository has no default branch")?;
-    let base = crate::map::git(repo, &["merge-base", &reference, &meta.head])?;
+    let base = crate::map::branch_base(repo, &meta.head)?;
     let head = meta.head.clone();
     // A repository that never committed a map still gets a brief: the map read from the checkout or a pending PR places it, and
     // the gather gives it no map diff (#753, "PR briefs while the map is not committed").
@@ -647,9 +645,11 @@ pub(super) fn panel_of(
 ) -> Result<PrPanel, String> {
     let ready = open.is_some();
     let open = open.filter(|_| landed.is_none());
-    let (base, head) =
-        crate::map_diff::compared(repo, number, open.map(|pr| pr.head.as_str()), landed)
-            .ok_or_else(|| format!("#{number} is neither open nor on the default branch"))?;
+    let (base, head) = match open {
+        Some(pr) => (crate::map::branch_base(repo, &pr.head)?, pr.head.clone()),
+        None => crate::map_diff::compared(repo, number, None, landed)
+            .ok_or_else(|| format!("#{number} is neither open nor on the default branch"))?,
+    };
     let (title, branch) = match open {
         Some(pr) => (pr.title.clone(), Some(pr.branch.clone())),
         None => (crate::history::landed(repo, number, &head)?.0, None),
