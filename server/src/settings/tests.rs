@@ -598,6 +598,8 @@ fn the_pr_briefs_model_is_opus_unless_the_settings_name_another() {
     );
     let set = "{ // the briefs\n \"prBriefs\": { \"model\": \"sonnet\", }, }";
     assert_eq!(pr_briefs_model_in(set), "sonnet");
+    let commented = "{\n  \"prBriefs\": { \"model\": \"sonnet\" }, // cheaper\n}\n";
+    assert_eq!(pr_briefs_model_in(commented), "sonnet");
     // The summaries' model is its own setting.
     assert_eq!(
         pr_briefs_model_in(r#"{ "summaries": { "model": "haiku" } }"#),
@@ -647,6 +649,38 @@ fn the_summary_writer_is_claude_unless_the_settings_say_agy() {
     );
     assert_eq!(summary_writer_in("not json"), WriterKind::Claude);
     assert_eq!(summary_writer_in(""), WriterKind::Claude);
+}
+
+#[test]
+fn a_comma_is_trailing_when_only_spaces_and_comments_stand_before_the_end() {
+    for (text, value) in [
+        ("{ \"a\": 1, // note\n}", json!({ "a": 1 })),
+        ("{ \"a\": 1, /* note */ }", json!({ "a": 1 })),
+        ("[1, // note\n]", json!([1])),
+        ("[1, /* note */]", json!([1])),
+        (
+            "{ \"a\": 1, // one\n // two\n /* three */ /* four */\n}",
+            json!({ "a": 1 }),
+        ),
+        ("[1, /* one */ // two\n // three\n]", json!([1])),
+        // A comma or a bracket in the comment is the comment's.
+        ("[1, /* ,] */ // ,}\n]", json!([1])),
+        // Another value follows: the comma stays.
+        ("[1, // note\n 2]", json!([1, 2])),
+        (
+            "{ \"a\": 1, /* note */ \"b\": 2 }",
+            json!({ "a": 1, "b": 2 }),
+        ),
+        // In a string they are text.
+        (
+            r#"["a, // b", "/* c */", ",]", ","]"#,
+            json!(["a, // b", "/* c */", ",]", ","]),
+        ),
+        (r#"{ "a,}": "\", // }" }"#, json!({ "a,}": "\", // }" })),
+    ] {
+        let read: Result<serde_json::Value, _> = serde_json::from_str(&plain_json(text));
+        assert_eq!(read.ok(), Some(value), "{text}");
+    }
 }
 
 #[test]

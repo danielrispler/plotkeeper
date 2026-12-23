@@ -712,11 +712,12 @@ fn plain_json(text: &str) -> String {
                     last = c;
                 }
             }
-            ',' => {
-                let rest = chars.clone().find(|c| !c.is_whitespace());
-                if !matches!(rest, Some('}' | ']')) {
-                    out.push(c);
+            '}' | ']' => {
+                // `out` holds no comments, so a comma that ends it is a trailing one.
+                if let Some(before) = out.trim_end().strip_suffix(',') {
+                    out.truncate(before.len());
                 }
+                out.push(c);
             }
             _ => out.push(c),
         }
