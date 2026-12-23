@@ -610,7 +610,7 @@ function recordingLine(expected: string) {
 const connected = (...ids: ("claude" | "codex" | "copilot")[]): Reply<"wired"> => {
   const all = {
     claude: { id: "claude", name: "Claude Code", next: "Send your next prompt there, and the session shows in plotkeeper.", step: false },
-    codex: { id: "codex", name: "Codex", next: "Codex runs new hooks only after you trust them.\nNew session: when Codex asks, choose \"Review hooks\" and trust the 8 that run plotkeeper-hook.\nSession already open: /fork, then /hooks, and trust the same 8. This keeps the conversation.", step: true },
+    codex: { id: "codex", name: "Codex", next: "Codex runs new hooks only after you trust them.\nNew session: when Codex asks, choose \"Review hooks\" and trust the 8 that run plotkeeper-hook.\nSession already open: /fork, then /hooks, and trust the same 8. This keeps the conversation.\nOne at a time: Enter on its event, then t. In the list of events, t trusts every hook, not only these.\nThen send a prompt, and the session shows in plotkeeper.", step: true },
     copilot: { id: "copilot", name: "Copilot", next: "Copilot session already open: /new, then a prompt. A new session needs nothing.", step: true },
   };
   return { wired: true, blocked: null, agents: ids.map((id) => ({ ...all[id], connected_at: Date.now() - 60_000, tried: true })) };

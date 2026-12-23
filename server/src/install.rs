@@ -1086,7 +1086,9 @@ impl Harness {
             Harness::Codex => (
                 "Codex runs new hooks only after you trust them.\n\
                  New session: when Codex asks, choose \"Review hooks\" and trust the 8 that run plotkeeper-hook.\n\
-                 Session already open: /fork, then /hooks, and trust the same 8. This keeps the conversation.",
+                 Session already open: /fork, then /hooks, and trust the same 8. This keeps the conversation.\n\
+                 One at a time: Enter on its event, then t. In the list of events, t trusts every hook, not only these.\n\
+                 Then send a prompt, and the session shows in plotkeeper.",
                 true,
                 true,
             ),
@@ -3308,6 +3310,8 @@ mod tests {
         const CODEX: &str = "  Codex runs new hooks only after you trust them.
   New session: when Codex asks, choose \"Review hooks\" and trust the 8 that run plotkeeper-hook.
   Session already open: /fork, then /hooks, and trust the same 8. This keeps the conversation.
+  One at a time: Enter on its event, then t. In the list of events, t trusts every hook, not only these.
+  Then send a prompt, and the session shows in plotkeeper.
 ";
         use Harness::{Agy, Claude, Cline, Codex, Copilot, Cursor, Opencode, Qwen};
         let cases: [(&[Harness], String); 7] = [

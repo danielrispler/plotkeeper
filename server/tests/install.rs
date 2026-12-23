@@ -2782,7 +2782,7 @@ fn the_server_says_nothing_is_wired_after_a_declined_start_and_wired_after_insta
         "id": "codex",
         "name": "Codex",
         "connected_at": connected_at(&machine, "codex").unwrap(),
-        "next": "Codex runs new hooks only after you trust them.\nNew session: when Codex asks, choose \"Review hooks\" and trust the 8 that run plotkeeper-hook.\nSession already open: /fork, then /hooks, and trust the same 8. This keeps the conversation.",
+        "next": "Codex runs new hooks only after you trust them.\nNew session: when Codex asks, choose \"Review hooks\" and trust the 8 that run plotkeeper-hook.\nSession already open: /fork, then /hooks, and trust the same 8. This keeps the conversation.\nOne at a time: Enter on its event, then t. In the list of events, t trusts every hook, not only these.\nThen send a prompt, and the session shows in plotkeeper.",
         "step": true,
         "tried": true,
     });
