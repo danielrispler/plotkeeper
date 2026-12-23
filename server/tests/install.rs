@@ -2330,7 +2330,10 @@ fn an_agy_plugin_moved_aside_comes_back_once_and_as_it_was_last() {
     let own = ".gemini/config/plugins/plotkeeper";
     machine.write(&format!("{own}/plugin.json"), "{}");
     machine.write(&format!("{own}/old.json"), "{}");
-    let backup = machine.data().join("install/backups/agy/plotkeeper");
+    // A part at a time, as its path is compared with the one agy is given.
+    let backup = ["install", "backups", "agy", "plotkeeper"]
+        .iter()
+        .fold(machine.data(), |path, part| path.join(part));
     let put_back = |machine: &Machine| {
         let install = format!("plugin install {}", backup.display());
         machine
