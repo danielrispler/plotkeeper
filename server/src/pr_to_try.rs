@@ -254,6 +254,29 @@ mod tests {
                 )
                 .unwrap();
             }
+            self.import(&stream);
+            assert_eq!(self.git(&["log", "-1", "--format=%s"]), subject);
+        }
+
+        /// A PR with 40 lines in each of two parts, whose author has no name.
+        fn nameless(&self, subject: &str) {
+            let size = subject.len();
+            let text = "line\n".repeat(40);
+            let file =
+                |path: &str| format!("M 100644 inline {path}\ndata {}\n{text}\n", text.len());
+            self.import(&format!(
+                "commit refs/heads/main\nauthor <them@example.com> 1700000000 +0000\ncommitter Fill <f@example.com> 1700000000 +0000\ndata {size}\n{subject}\nfrom refs/heads/main^0\n{}{}\n",
+                file("p3/a.rs"),
+                file("p4/a.rs")
+            ));
+            self.git(&["reset", "-q", "--hard"]);
+            assert_eq!(
+                self.git(&["log", "-1", "--format=%an|%s"]),
+                format!("|{subject}")
+            );
+        }
+
+        fn import(&self, stream: &str) {
             let mut import = Command::new("git")
                 .args(["fast-import", "--quiet"])
                 .current_dir(self.dir.path())
@@ -264,7 +287,6 @@ mod tests {
             input.write_all(stream.as_bytes()).unwrap();
             drop(input);
             assert!(import.wait().unwrap().success());
-            assert_eq!(self.git(&["log", "-1", "--format=%s"]), subject);
         }
 
         fn good(&self) {
@@ -542,6 +564,15 @@ mod tests {
                 |r| {
                     r.git(&["config", "--unset", "user.name"]);
                     r.commit("Mine (#2)", "Zoë Me", 40, &TWO);
+                    r.good();
+                },
+                good,
+            ),
+            (
+                "no user.name, and an author with none",
+                |r| {
+                    r.git(&["config", "--unset", "user.name"]);
+                    r.nameless("Nobody's (#2)");
                     r.good();
                 },
                 good,

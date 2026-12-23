@@ -4481,8 +4481,7 @@ fn a_merged_pr_with_a_short_brief_alone_is_offered_and_can_be_told() {
 /// brief's chapters.
 #[test]
 fn a_press_at_a_head_with_nothing_to_explain_says_so_and_keeps_the_older_brief() {
-    let on = r#"{ "prBriefs": { "projects": { "PROJECT": true } } }"#;
-    for settings in [NOT_ON[0], NOT_ON[1], Some(on)] {
+    for settings in [NOT_ON[0], NOT_ON[1], Some(ON)] {
         let mut prs = OpenPrs::new(settings);
         let law = "// @law: alpha-check\n";
         let work = format!("{law}{}", "work\n".repeat(40));
@@ -4505,4 +4504,115 @@ fn a_press_at_a_head_with_nothing_to_explain_says_so_and_keeps_the_older_brief()
         );
         assert_eq!(prs.store().latest(1).unwrap().head, told, "{settings:?}");
     }
+}
+
+const ON: &str = r#"{ "prBriefs": { "projects": { "PROJECT": true } } }"#;
+
+/// Writes as `writer` does, after `first`, done once, at the first call.
+struct Meanwhile {
+    writer: std::sync::Arc<StoryWriter>,
+    first: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+impl BriefWriter for Meanwhile {
+    fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, String> {
+        if let Some(first) = self.first.lock().unwrap().take() {
+            first();
+        }
+        self.writer.write(model, prompt)
+    }
+}
+
+/// An open in a project that is "on" writes the "Since you read" story, then the full brief. Turned off between the two, the second model
+/// call is not made, unless a person pressed.
+#[test]
+fn an_answer_turned_off_during_a_since_story_stops_the_full_brief_an_open_would_write_next() {
+    for (off, press, full) in [
+        (false, false, true),
+        (true, false, false),
+        (true, true, true),
+    ] {
+        let case = format!("turned off {off}, pressed {press}");
+        let mut prs = OpenPrs::new(Some(ON));
+        let read = prs.push(1);
+        prs.look();
+        prs.read(1, &read);
+        let [file, _] = crate::settings::paths().unwrap();
+        let answer = ON
+            .replace("PROJECT", &prs.repo.path)
+            .replace("true", if off { "false" } else { "true" });
+        let mut app = story_app();
+        app.briefs = PrBriefs::new(Some(std::sync::Arc::new(Meanwhile {
+            writer: prs.writer.clone(),
+            first: Mutex::new(Some(Box::new(move || {
+                std::fs::write(file, answer).unwrap()
+            }))),
+        })));
+        prs.app = std::sync::Arc::new(app);
+        let head = prs.push(1);
+        prs.list();
+        let args = serde_json::json!({ "project": prs.repo.path, "number": 1, "press": press });
+        let reply = crate::api::call(&prs.app, &NoPage, "pr_brief", args).unwrap();
+        assert_eq!(reply["writing"], true, "{case}");
+        prs.until(|| prs.store().since(1, &head).is_some());
+        let told = prs.calls();
+        if full {
+            prs.until(|| prs.store().get(1, &head).is_some());
+        } else {
+            // Time for a write that should not start to take its claim.
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            prs.settle(1);
+            assert_eq!(prs.calls(), told, "{case}");
+        }
+        assert_eq!(prs.store().get(1, &head).is_some(), full, "{case}");
+    }
+}
+
+/// An "on" saved while a lookup runs is not the answer that lookup began under: the short brief it stores starts no Map text review, which
+/// would first ask `gh` whose PR it is.
+#[test]
+fn an_on_saved_during_a_lookup_starts_no_review_after_its_brief() {
+    let edited = LAW_MAP.replace("\"purpose\": \"p\"", "\"purpose\": \"q\"");
+    for (settings, during) in [(Some(ON), false), (None, true)] {
+        let mut prs = OpenPrs::new(settings);
+        let head = prs.push_files(1, &[("system-map.json", &edited)]);
+        prs.list();
+        prs.hold_gh(true);
+        let (seq, ready) = prs.app.prs.ready_seq(&prs.repo.path);
+        let looking = lookup_later(&prs.app, &prs.repo.path, ready, seq);
+        prs.until(|| prs.asked(1) > 0);
+        if during {
+            prs.answer(true);
+        }
+        prs.hold_gh(false);
+        for thread in looking {
+            thread.join().unwrap();
+        }
+        assert!(prs.store().get(1, &head).unwrap().short, "{settings:?}");
+        // The write asks for the PR and for its author.
+        assert_eq!(prs.asked(1), if during { 2 } else { 3 }, "{settings:?}");
+    }
+}
+
+/// A short brief that only stands in for a PR's story counts as none at a start of a project that is "on": the start tells the three PRs
+/// that moved last, at its first lookup, and leaves the other for opening.
+#[test]
+fn a_start_with_an_on_tells_the_newest_prs_whose_short_brief_stands_in() {
+    let mut prs = OpenPrs::new(None);
+    for number in 1..=4 {
+        prs.loosen(number);
+        prs.push(number);
+        prs.look();
+    }
+    let short = |prs: &OpenPrs| {
+        (1..=4)
+            .filter(|number| prs.store().latest(*number).is_some_and(|brief| brief.short))
+            .collect::<Vec<u64>>()
+    };
+    assert_eq!(short(&prs), [1, 2, 3, 4]);
+    prs.settings(Some(ON));
+    prs.restart();
+    prs.look();
+    assert_eq!(short(&prs), [1]);
+    assert_eq!(prs.written().len(), 3);
 }

@@ -792,10 +792,17 @@ const askPage = async (project, { consent = "ask", brief = info(), story = null,
   };
   reply = async (command, args) => {
     if (command === "map_state") return { ...state(args.project, numbers.map((number) => ({ number, title: "Keys", head: "h3", branch: "keys", brief: server.brief }))), pr_consent: server.consent };
-    if (command === "pr_panel") return openPr({ number: args.number, brief_head: server.story ? "h2" : null, ...panel });
+    if (command === "pr_panel") {
+      await held(command);
+      return openPr({ number: args.number, brief_head: server.story ? "h2" : null, ...panel });
+    }
     if (command === "pr_brief_stored") return server.story;
     if (command === "pr_ratify") return [];
     if (command === "set_pr_briefs_auto") {
+      if (server.early) {
+        server.consent = args.on ? "on" : "off";
+        land();
+      }
       await held(command);
       if (!server.lags) server.consent = args.on ? "on" : "off";
       land();
@@ -1031,6 +1038,40 @@ test("a save still running when its PR is left holds the project's questions, an
   assert.deepEqual(sent(), [saved(project, true), written(project, true)], "#40, not the PR shown now");
   assert.equal(button(NOT_NOW), undefined, "the answer is the project's");
   assert.ok(box().querySelector(".pr-ask") || box().querySelector(".brief-writing"));
+});
+
+for (const words of [AUTO, NOT_NOW]) test(`an answer the map's state has before its save replied leaves the question, muted, until the reply: ${words}`, async () => {
+  const project = `/early-${words}`;
+  const { server, button, press, sent } = await askPage(project);
+  Object.assign(server, { early: true, slow: "set_pr_briefs_auto" });
+  await press(words);
+  const answers = [saved(project, words === AUTO)];
+  for (const each of [EXPLAIN, AUTO, NOT_NOW]) assert.equal(button(each)?.getAttribute("aria-disabled"), "true", each);
+  assert.deepEqual(sent(), answers);
+  server.release();
+  await later();
+  assert.equal(button(NOT_NOW), undefined);
+  assert.deepEqual(sent(), words === AUTO ? [...answers, written(project, true)] : answers);
+});
+
+for (const consent of /** @type {const} */ (["on", "off", "ask"])) test(`a PR opened while the project is on is written after its first read only if it still is: ${consent}`, async () => {
+  const project = `/changed-${consent}`;
+  // Its short brief only stands in for the story, which the first read says.
+  const { server, show, land, sent } = await askPage(project, { consent: "on", brief: info({ chapters: ["The map in this PR"], short: true }), story: shortStory, numbers: [41, 40] });
+  server.brief = info({ chapters: ["The map in this PR"], short: true });
+  land();
+  await later();
+  const before = sent().length;
+  server.slow = "pr_panel";
+  await show(40);
+  server.consent = consent;
+  server.slow = null;
+  const { release } = server;
+  await (await import("../../dist/map.js")).reloadMap();
+  assert.equal(sent().length, before, "nothing before the read");
+  release();
+  await later();
+  assert.deepEqual(sent().slice(before), consent === "on" ? [written(project, false)] : []);
 });
 
 test("a save that fails after its PR was left says so when that PR is opened again", async () => {
