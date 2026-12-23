@@ -21,6 +21,7 @@ use std::{ffi::OsStr, os::unix::fs::FileTypeExt};
 #[cfg(target_os = "macos")]
 use std::os::unix::fs::PermissionsExt;
 use studio_test_support::fake::{Behaviour, calls, fake, fake_by_args};
+use studio_workbench::clock::now_ms;
 
 /// The data folder, relative to the home, where `plotkeeper` puts it with no `XDG_DATA_HOME`, which no start here has.
 #[cfg(target_os = "macos")]
@@ -2025,18 +2026,18 @@ fn a_declined_harness_is_wired_by_name_alone_and_the_round_trip_stays_byte_ident
 }
 
 #[test]
-fn install_in_a_terminal_marks_each_agent_only_adds_and_keeps_a_refusal() {
+fn install_in_a_terminal_marks_each_agent_only_adds_and_keeps_a_decline() {
     const RENEWED: &str = "Renewed: Claude Code\n";
-    const CODEX_REFUSED: &str =
+    const CODEX_DECLINED: &str =
         "Codex: skipped, as you said no; to connect it: plotkeeper install codex\n";
     const COPILOT_LEFT: &str =
         "Not connected: Copilot. To connect it later: plotkeeper install copilot\n";
-    // Claude Code is connected, Codex refused and Copilot was never asked about: each answer, what it says, and the
+    // Claude Code is connected, Codex declined and Copilot was never asked about: each answer, what it says, and the
     // answers kept for Codex and Copilot.
     for (answers, says, codex, copilot) in [
         (
             &[""][..],
-            &[RENEWED, "One step left: Copilot\n", CODEX_REFUSED][..],
+            &[RENEWED, "One step left: Copilot\n", CODEX_DECLINED][..],
             Some("declined"),
             Some("wired"),
         ),
@@ -2054,7 +2055,7 @@ fn install_in_a_terminal_marks_each_agent_only_adds_and_keeps_a_refusal() {
         ),
         (
             &["n"],
-            &[CODEX_REFUSED, COPILOT_LEFT],
+            &[CODEX_DECLINED, COPILOT_LEFT],
             Some("declined"),
             Some("declined"),
         ),
@@ -2084,8 +2085,8 @@ fn install_in_a_terminal_marks_each_agent_only_adds_and_keeps_a_refusal() {
             "{text}"
         );
         assert_eq!(
-            text.contains(CODEX_REFUSED),
-            says.contains(&CODEX_REFUSED),
+            text.contains(CODEX_DECLINED),
+            says.contains(&CODEX_DECLINED),
             "{text}"
         );
         let after = record(&machine);
@@ -2169,7 +2170,7 @@ fn install_by_name_leaves_the_rest_of_the_record_as_it_was() {
 }
 
 #[test]
-fn uninstall_by_name_disconnects_that_agent_alone_and_keeps_it_refused() {
+fn uninstall_by_name_disconnects_that_agent_alone_and_declines_it() {
     let machine = Machine::new(true, false).with_codex();
     machine.write(".codex/hooks.json", CODEX_OWN);
     let before = files(&machine.home);
@@ -2609,24 +2610,14 @@ fn connected_at(machine: &Machine, harness: &str) -> Option<u64> {
     record(machine)["harnesses"][harness]["connected_at"].as_u64()
 }
 
-/// Now, in Unix ms.
-fn now() -> u64 {
-    std::time::UNIX_EPOCH
-        .elapsed()
-        .unwrap()
-        .as_millis()
-        .try_into()
-        .unwrap()
-}
-
 #[test]
 fn since_when_an_agent_is_connected_is_kept_by_a_rewire_except_codexs() {
     let machine = Machine::new(true, false).with_codex().with_copilot();
-    let begun = now();
+    let begun = now_ms();
     machine.start(&["y"]);
     for harness in ["claude", "codex", "copilot"] {
         let at = connected_at(&machine, harness).unwrap();
-        assert!((begun..=now()).contains(&at), "{harness}: {at}");
+        assert!((begun..=now_ms()).contains(&at), "{harness}: {at}");
     }
 
     // Connected again with the same hooks, by the verb: nothing is new, and nothing is said of a next step.
@@ -2644,7 +2635,7 @@ fn since_when_an_agent_is_connected_is_kept_by_a_rewire_except_codexs() {
         set_fingerprint(&machine, harness, Some("older"));
     }
     set_field(&machine, "copilot", "connected_at", None);
-    let begun = now();
+    let begun = now_ms();
     let text = machine.start(&[]);
     assert!(text.contains("renewed Claude Code"), "{text}");
     assert!(text.contains("renewed Copilot"), "{text}");
@@ -3428,7 +3419,7 @@ fn uninstall_finds_saved_diffs_only_turns_named_in_state_and_the_log_tail() {
         .to_string()
     };
     // Let a real start save the first turn, then drop its day and append the second turn.
-    let now = studio_workbench::clock::now_ms();
+    let now = now_ms();
     let day = |ms| log.join(format!("{}.jsonl", studio_workbench::clock::utc_date(ms)));
     let earlier = day(now - 86_400_000);
     fs::write(&earlier, format!("{}\n", prompt("first", &saved))).unwrap();

@@ -255,7 +255,7 @@ fn beside() -> std::io::Result<std::path::PathBuf> {
 fn connect(home: &Path, args: &[&str]) -> Result<(), String> {
     let mut names = args.to_vec();
     names.retain(|arg| *arg != "--yes");
-    let agents = install::named(&names)?;
+    let agents = install::parse_names(&names)?;
     let beside = beside().map_err(|e| format!("could not find its own executable ({e})"))?;
     let path = std::env::var_os("PATH");
     let asks = names.len() == args.len() && std::io::stdin().is_terminal();
@@ -267,7 +267,7 @@ fn connect(home: &Path, args: &[&str]) -> Result<(), String> {
 
 /// `plotkeeper uninstall [names…]`: with names, those agents alone, and the saved diffs stay without a question.
 fn disconnect(home: &Path, names: &[&str]) -> Result<(), String> {
-    let agents = install::named(names)?;
+    let agents = install::parse_names(names)?;
     let path = std::env::var_os("PATH");
     let mut out = std::io::stdout();
     println!("plotkeeper uninstall");
