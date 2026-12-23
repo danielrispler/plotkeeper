@@ -41,7 +41,7 @@ pub struct KeptTurnFiles {
     pub session_id: String,
     /// The turn's index in `Session::turns`.
     pub turn: usize,
-    /// When the turn ended, or started when it never ended: what the prune ages the line by.
+    /// When the turn ended, or started when it never ended.
     pub at: u64,
     /// Each worktree's start and end tree: a turn whose trees are no longer these is diffed again.
     pub trees: BTreeMap<String, (String, Option<String>)>,
@@ -49,7 +49,7 @@ pub struct KeptTurnFiles {
 }
 
 impl KeptTurnFiles {
-    /// Whether its turn is still in the window turns are diffed in at `now` (`SINCE_MS`), so the prune keeps it.
+    /// Whether its turn is still in the window turns are diffed in at `now` (`SINCE_MS`).
     pub fn recent(&self, now: u64) -> bool {
         self.at + SINCE_MS >= now
     }

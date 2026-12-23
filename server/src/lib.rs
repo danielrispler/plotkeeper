@@ -689,12 +689,42 @@ pub fn resume(studio: &Mutex<Studio>, log: &Path) -> Option<studio_core::Positio
     Some(at)
 }
 
-/// Keeps the replayed state beside the log, through a new file that takes the old one's place.
-pub fn save_state(log: &Path, state: &[u8]) {
+/// Renames the saved state beside the log `log`, when there is one, to `studio-state.format-<n>.<unix ms>.json`, `<n>`
+/// from its header or `unknown`, never over a file already there: it may be the only copy of its sessions (#1522).
+pub(crate) fn set_state_aside(log: &Path) -> io::Result<()> {
+    use std::io::Read;
+    let state = studio_hook::state_file(log);
+    if !state.try_exists()? {
+        return Ok(());
+    }
+    let mut head = Vec::new();
+    // A state that can't be read is kept too, as `unknown`.
+    let read = std::fs::File::open(&state).and_then(|file| file.take(64).read_to_end(&mut head));
+    let head = String::from_utf8_lossy(&head);
+    let format = (head.strip_prefix("studio-state "))
+        .and_then(|rest| rest.split_once('\n')?.0.parse::<u32>().ok())
+        .filter(|_| read.is_ok())
+        .map_or("unknown".to_owned(), |n| n.to_string());
+    let mut ms = studio_understanding::millis();
+    let aside = loop {
+        let aside = state.with_file_name(format!("studio-state.format-{format}.{ms}.json"));
+        if !aside.try_exists()? {
+            break aside;
+        }
+        ms += 1;
+    };
+    std::fs::rename(&state, &aside)?;
+    log::info!("the saved state is kept as {}", aside.display());
+    Ok(())
+}
+
+/// Keeps the replayed state beside the log, through a new file that takes the old one's place. Returns whether it did.
+pub fn save_state(log: &Path, state: &[u8]) -> bool {
     let saved = studio_workbench::write_atomic(&studio_hook::state_file(log), state);
-    if let Err(e) = saved {
+    if let Err(e) = &saved {
         log::error!(target: SAVE_TARGET, "keep the replayed state: {e}");
     }
+    saved.is_ok()
 }
 
 /// Keeps `roots` beside the log, through a new file that takes the old one's place.

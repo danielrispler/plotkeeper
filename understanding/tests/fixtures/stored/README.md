@@ -8,7 +8,9 @@ checks that today's code still loads it, so a change that can no longer read an 
 - `minimal/` holds the same seven with only the fields that are required today.
 
 A sample that fails is fixed in the reading code (a `#[serde(default)]`, an `Option`, a tolerant enum), never by
-rewriting the sample. For a deliberate format bump, test that the old file is moved aside instead of loading it.
+rewriting the sample. The saved state has a format of its own, `FORMAT` in `core/src/saved.rs`, and a start refuses another one and
+keeps it as a backup (#1522). So a change that bumps `FORMAT` adds, in the same PR, a sample of the new format (`state-v20/`) and
+the code that reads a session of the format before, which its sample's test then calls: no format's sessions become unreadable.
 
 When a stored type changes (a field added, renamed or made required), add a new folder here (for example
 `full-2/` and `minimal-2/`) with samples written in the new shape, add a test for it beside the existing ones, and keep the
@@ -128,3 +130,9 @@ the fingerprints from a draft’s group runs with the stored one.
 `map-state-v2/map-state.json` holds one project’s layout as written once a resized plate keeps its height (`heights`, spec #1498, ticket
 #1504): one plate with a width and a height, and one with only the width an earlier build saved. `server/src/map/tests.rs` reads it through
 the map state loader; `map-state-v1/`, with no `heights`, reads with none.
+
+`state-v19/` holds `studio-state.json`, the saved state as `Studio::save` writes it at format 19 (spec #1521, ticket #1522), its header
+line first. It is the replay of a made-up log: a Claude Code session with two turns, a worker, a failed and a passed check, an answered
+question, an accepted plan, a command auto mode blocked and an open permission; one in a task's worktree that triages, asks a round and
+was cleared; a Codex session waiting on its question; an agy session; and an ended one, hidden. `understanding/tests/stored_fixtures.rs`
+loads it.

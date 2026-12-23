@@ -430,7 +430,7 @@ fn an_ended_turns_kept_files_answer_it_after_a_restart_while_its_trees_are_the_s
     assert_eq!(files(&moved), None);
     assert_eq!(ask(&mut moved, AT + 40_000).len(), 1);
 
-    // The prune keeps a line while its turn is in the 7 days a turn is diffed in, by the turn's end.
+    // A line is recent while its turn is in the 7 days a turn is diffed in, by the turn's end.
     let week = 7 * 24 * 60 * 60 * 1000;
     assert!(kept.recent(AT + 9_000 + week));
     assert!(!kept.recent(AT + 9_000 + week + 1));
