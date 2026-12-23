@@ -3073,6 +3073,9 @@ fn a_decline_keeps_a_harness_wired_before_answers_that_is_off_the_path() {
     assert!(text.contains("plotkeeper: renewed Codex"), "{text}");
 }
 
+const WAITING: &str =
+    "Waiting for another plotkeeper to finish connecting or disconnecting agents…";
+
 /// Starts `verb` on a thread of `scope` and returns once it runs Claude Code's command, which holds it until half a
 /// second later. A second verb that does not wait for it is done by then.
 fn held<'scope>(
@@ -3119,7 +3122,6 @@ fn a_verb_waits_for_one_that_runs_so_neither_loses_what_the_other_recorded() {
             WIRED,
             DECLINED,
         ),
-        (&["codex"], &["install", "claude"], START, WIRED, WIRED),
         (
             &["codex"],
             &["install", "claude"],
@@ -3150,16 +3152,17 @@ fn a_verb_waits_for_one_that_runs_so_neither_loses_what_the_other_recorded() {
             set_fingerprint(&machine, id, Some("older"));
         }
         let run = |args: &[&str]| match args {
-            START => drop(machine.start_without_terminal()),
-            args => drop(machine.run_args(args)),
+            START => machine.start_without_terminal(),
+            args => said(&machine.run_args(args)),
         };
 
-        std::thread::scope(|scope| {
-            held(scope, &machine, || run(first));
-            run(second);
+        let text = std::thread::scope(|scope| {
+            held(scope, &machine, || drop(run(first)));
+            run(second)
         });
 
         let both = format!("{first:?} with {second:?}");
+        assert_eq!(text.matches(WAITING).count(), 1, "{both}: {text}");
         let hooks = machine.home.join(".codex/hooks.json");
         assert_eq!(hooks.exists(), codex == WIRED, "{both}");
         let in_claude = machine
@@ -3184,30 +3187,71 @@ fn a_verb_waits_for_one_that_runs_so_neither_loses_what_the_other_recorded() {
     }
 }
 
-/// A terminal whose user types `n` once `meanwhile` is done.
-struct Meanwhile<F: FnMut()>(F);
+#[test]
+fn a_start_serves_while_another_plotkeeper_connects_an_agent_and_the_next_start_renews() {
+    let machine = Machine::new(true, false).with_codex().with_copilot();
+    machine.run_args(&["install", "codex"]);
+    set_fingerprint(&machine, "codex", Some("older"));
+    let hold = machine.tools.join("hold");
+    fs::write(&hold, "").unwrap();
+    let hangs = Behaviour {
+        hold_while: Some(hold.clone()),
+        ..recording()
+    };
+    claude(&machine.tools, &hangs, &[]);
+    let before = record(&machine);
+    let mut connecting = machine.command();
+    let mut connecting = connecting.args(["install", "claude"]).spawn().unwrap();
+    while machine.calls("claude").is_empty() {
+        assert!(connecting.try_wait().unwrap().is_none());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let text = machine.start(&[]);
+
+    let skipped = "plotkeeper: another plotkeeper is connecting or disconnecting agents, so this start leaves yours as they are; the next one renews or asks about them\n";
+    assert!(text.contains(skipped), "{text}");
+    assert!(
+        !text.contains(ASK) && !text.contains("not connected"),
+        "{text}"
+    );
+    assert!(connecting.try_wait().unwrap().is_none(), "{text}");
+    assert_eq!(record(&machine), before);
+
+    fs::remove_file(hold).unwrap();
+    assert!(connecting.wait().unwrap().success());
+    let text = machine.start(&["n"]);
+    assert!(text.contains("plotkeeper: renewed Codex"), "{text}");
+    assert!(text.contains("Not connected: Copilot. "), "{text}");
+    assert!(!text.contains("another plotkeeper"), "{text}");
+}
+
+/// A terminal whose user types a line once `.1` is done.
+struct Meanwhile<F: FnMut()>(&'static str, F);
 
 impl<F: FnMut()> Read for Meanwhile<F> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        (self.0)();
-        (&b"n\n"[..]).read(buf)
+        (self.1)();
+        self.0.as_bytes().read(buf)
     }
 }
 
-/// The first start's question, answered `n` once `meanwhile` is done.
-fn left_out_after(machine: &Machine, meanwhile: impl FnMut()) {
+/// What the first start says when its question gets `line` once `meanwhile` is done.
+fn answered_after(machine: &Machine, line: &'static str, meanwhile: impl FnMut()) -> String {
     // SAFETY: nextest runs each test in its own process, and no other thread runs yet.
     unsafe { std::env::remove_var("XDG_DATA_HOME") };
-    let mut terminal = std::io::BufReader::new(Meanwhile(meanwhile));
+    let mut out = Vec::new();
+    let mut terminal = std::io::BufReader::new(Meanwhile(line, meanwhile));
     studio_server::install::wire_on_start(
         &machine.home,
         &machine.tools,
         Some(&machine.path()),
         cfg!(windows),
         Some(&mut terminal),
-        &mut Vec::new(),
+        &mut out,
     )
     .unwrap();
+    String::from_utf8(out).unwrap()
 }
 
 #[test]
@@ -3216,21 +3260,26 @@ fn leaving_agents_out_keeps_what_another_plotkeeper_recorded_meanwhile() {
     let answer = |id: &str| record(&machine)["harnesses"][id]["answer"].take();
 
     // Connected while the question stood.
-    left_out_after(&machine, || drop(machine.run_args(&["install", "codex"])));
+    answered_after(&machine, "n\n", || {
+        drop(machine.run_args(&["install", "codex"]));
+    });
     assert_eq!(answer("codex"), "wired");
     assert_eq!(answer("claude"), "declined");
 
-    // Being connected when the question is answered.
-    machine.run("uninstall");
-    std::thread::scope(|scope| {
-        left_out_after(&machine, || {
-            held(scope, &machine, || {
-                drop(machine.run_args(&["install", "claude"]));
-            });
+    // Being connected when the question is answered, which the start waits for.
+    for (line, codex) in [("n\n", "declined"), ("codex\n", "wired")] {
+        machine.run("uninstall");
+        let text = std::thread::scope(|scope| {
+            answered_after(&machine, line, || {
+                held(scope, &machine, || {
+                    drop(machine.run_args(&["install", "claude"]));
+                });
+            })
         });
-    });
-    assert_eq!(answer("claude"), "wired");
-    assert_eq!(answer("codex"), "declined");
+        assert_eq!(text.matches(WAITING).count(), 1, "{line}: {text}");
+        assert_eq!(answer("claude"), "wired", "{line}");
+        assert_eq!(answer("codex"), codex, "{line}");
+    }
 }
 
 const SAVED_DIFF: &str = "refs/plotkeeper/turns/session/0/tree-end";

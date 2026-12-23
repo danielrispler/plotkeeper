@@ -278,10 +278,23 @@ fn save(home: &Path, state: &State) -> Result<(), String> {
         .map_err(|e| format!("could not record the install: {e}"))
 }
 
-/// Waits for any other plotkeeper that changes the record of `home`, and keeps the next one waiting while the value lives:
-/// from reading the record to the last save, so that two at once both stay recorded. Never while a question waits, and
-/// never twice in one process, which would wait for itself. A disk that cannot lock goes without.
-fn hold_record(home: &Path) -> Option<fs::File> {
+/// Waits for any other plotkeeper that changes the record of `home`, which it says to `out`, and keeps the next one
+/// waiting while the value lives: from reading the record to the last save, so that two at once both stay recorded. Never
+/// while a question waits, and never twice in one process, which would wait for itself.
+fn hold_record(home: &Path, out: &mut dyn Write) -> Option<fs::File> {
+    try_hold_record(home).unwrap_or_else(|taken| {
+        say_line(
+            out,
+            "Waiting for another plotkeeper to finish connecting or disconnecting agents…",
+        );
+        // A disk that cannot lock goes without.
+        taken.lock().ok();
+        Some(taken)
+    })
+}
+
+/// [`hold_record`] with no wait: an error, the file to lock, while another holds it. None on a disk that cannot lock.
+fn try_hold_record(home: &Path) -> Result<Option<fs::File>, fs::File> {
     // Outside the data folder, which a full uninstall removes.
     #[cfg(unix)]
     let file = fs::File::open(home);
@@ -295,9 +308,14 @@ fn hold_record(home: &Path) -> Option<fs::File> {
             .truncate(false)
             .open(std::env::temp_dir().join(format!("plotkeeper-install-{id}.lock")))
     };
-    let file = file.ok()?;
-    file.lock().ok()?;
-    Some(file)
+    let Ok(file) = file else {
+        return Ok(None);
+    };
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(fs::TryLockError::WouldBlock) => Err(file),
+        Err(fs::TryLockError::Error(_)) => Ok(None),
+    }
 }
 
 /// Writes `text` as the whole of `file`, or leaves `file` as it was: the text goes to a temp file in the same folder,
@@ -724,7 +742,10 @@ fn install_on(
     let mut failed = Vec::new();
     if !picked.is_empty() {
         connecting(out);
-        let wired = wire(home, beside, path, &picked, windows, out)?;
+        let wired = {
+            let _held = hold_record(home, out);
+            wire(home, beside, path, &picked, windows, out)?
+        };
         crate::hook_check::check(&studio_hook::bin_dir(home), windows, true, out);
         say_connected(&wired.connected, out);
         if !wired.renewed.is_empty() {
@@ -778,7 +799,8 @@ struct Wired {
 
 /// Wires `harnesses`, found on `path`, in install's order, and records each as wired. A harness that fails is said to
 /// `out` and goes on to the next; the failed ones come back with their errors, and the notes said to `out` come back
-/// too. An error before the harnesses (the hook copies, the record) stops it all.
+/// too. An error before the harnesses (the hook copies, the record) stops it all. The caller holds the record
+/// ([`hold_record`]).
 fn wire(
     home: &Path,
     beside: &Path,
@@ -787,7 +809,6 @@ fn wire(
     windows: bool,
     out: &mut dyn Write,
 ) -> Result<Wired, String> {
-    let _held = hold_record(home);
     let bin = studio_hook::bin_dir(home);
     match hook_copies::refresh(beside, &bin)
         .map_err(|e| format!("could not copy the hook binaries: {e}"))?
@@ -1375,6 +1396,7 @@ pub fn claude_wired(record: &Path) -> bool {
 /// `path` that have no answer yet to connect ([`choose`]), wires those with the hook binaries from `beside`, and records
 /// the others as declined. With no terminal, or one closed before an answer, it wires nothing, records nothing and prints
 /// the command that wires. When every harness found has an answer and an equal fingerprint, it runs no harness CLI.
+/// While another plotkeeper holds the record, it says so and does none of this.
 pub fn wire_on_start(
     home: &Path,
     beside: &Path,
@@ -1384,7 +1406,17 @@ pub fn wire_on_start(
     out: &mut dyn Write,
 ) -> Result<(), String> {
     let found = found(home, path);
-    rewire_changed(home, path, &found, windows, out)?;
+    match try_hold_record(home) {
+        Ok(_held) => rewire_changed(home, path, &found, windows, out)?,
+        // The other may be stuck in an agent's own command, and the page must not wait for that.
+        Err(_) => {
+            say_line(
+                out,
+                "plotkeeper: another plotkeeper is connecting or disconnecting agents, so this start leaves yours as they are; the next one renews or asks about them",
+            );
+            return Ok(());
+        }
+    }
     let state = load(home)?.unwrap_or_default();
     let mut unasked = found;
     unasked.retain(|h| h.answer(&state).is_none());
@@ -1424,7 +1456,10 @@ pub fn wire_on_start(
             failed,
             notes,
             ..
-        } = wire(home, beside, path, &picked, windows, &mut std::io::sink())?;
+        } = {
+            let _held = hold_record(home, out);
+            wire(home, beside, path, &picked, windows, &mut std::io::sink())?
+        };
         say_connected(&connected, out);
         notes.iter().for_each(|note| say(out, note));
         for (harness, e) in &failed {
@@ -1448,7 +1483,7 @@ fn decline(home: &Path, left: &[Harness], out: &mut dyn Write) -> Result<(), Str
     if left.is_empty() {
         return Ok(());
     }
-    let _held = hold_record(home);
+    let _held = hold_record(home, out);
     let mut state = load(home)?.unwrap_or_default();
     for harness in left {
         let answer = state.harnesses.entry(harness.id().to_owned());
@@ -1643,7 +1678,7 @@ fn read_answer(line: &str, listed: &[(Harness, Option<Answer>)]) -> Reply {
 /// Rewires, without asking, each harness found on `path` that is wired and whose fingerprint differs from what install
 /// would render for it now, or that has none (#438), saying so in one line each; for Codex, also that its hooks must
 /// be trusted again. Runs no harness CLI when every fingerprint is equal. A declined harness is never rewired. One
-/// that fails to rewire is said, and the rest are still rewired.
+/// that fails to rewire is said, and the rest are still rewired. The caller holds the record ([`try_hold_record`]).
 fn rewire_changed(
     home: &Path,
     path: Option<&OsStr>,
@@ -1651,7 +1686,6 @@ fn rewire_changed(
     windows: bool,
     out: &mut dyn Write,
 ) -> Result<(), String> {
-    let _held = hold_record(home);
     let Some(mut state) = load(home)? else {
         return Ok(());
     };
@@ -2335,7 +2369,7 @@ pub fn uninstall_named(
     names: &[Harness],
     out: &mut dyn Write,
 ) -> Result<(), String> {
-    let _held = hold_record(home);
+    let _held = hold_record(home, out);
     let mut state = load(home)?.unwrap_or_default();
     let (wired, not): (Vec<_>, Vec<_>) = names.iter().copied().partition(|h| h.to_undo(&state));
     for harness in not {
@@ -2390,7 +2424,7 @@ fn unwire(
     windows: bool,
     out: &mut dyn Write,
 ) -> Result<usize, String> {
-    let _held = hold_record(home);
+    let _held = hold_record(home, out);
     let Some(mut state) = load(home)? else {
         say(out, "no agent is connected, so there is nothing to undo");
         return Ok(0);
