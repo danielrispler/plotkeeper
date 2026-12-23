@@ -223,7 +223,7 @@ impl HarnessRecord {
     }
 }
 
-/// The user's answer for a harness: `plotkeeper install` and a yes record it wired, a no declined.
+/// The user's answer for a harness: `plotkeeper install` and picking it at a start record it wired, leaving it out declined.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Answer {
@@ -942,6 +942,16 @@ impl Harness {
         }
     }
 
+    /// The agent a user calls `name`, in any case: by its command, or by its name in full.
+    fn named(name: &str) -> Option<Harness> {
+        let name = name.to_lowercase();
+        HARNESSES.into_iter().find(|h| {
+            name == h.id()
+                || name == h.label().to_lowercase()
+                || (*h == Harness::Agy && name == "antigravity")
+        })
+    }
+
     /// What it needs once connected.
     fn next_step(self) -> NextStep {
         let (next, step, tried) = match self {
@@ -1174,11 +1184,10 @@ pub fn claude_wired(record: &Path) -> bool {
 }
 
 /// The wiring step of a bare `plotkeeper` start (#434). First it rewires, without asking, each wired harness whose
-/// fingerprint changed (#438), with or without a terminal. Then, for the harnesses found on `path` that have no answer yet, it
-/// prints what wiring them would change and asks `Wire these? [Y/n]` on `terminal`, then wires them on yes, with the
-/// hook binaries from `beside`, or records them as declined on no. With no terminal it asks nothing, wires nothing,
-/// records nothing and prints the command that wires. When every harness found has an answer and an equal fingerprint, it
-/// runs no harness CLI.
+/// fingerprint changed (#438), with or without a terminal. Then it asks on `terminal` which of the harnesses found on
+/// `path` that have no answer yet to connect ([`choose`]), wires those with the hook binaries from `beside`, and records
+/// the others as declined. With no terminal, or one closed before an answer, it wires nothing, records nothing and prints
+/// the command that wires. When every harness found has an answer and an equal fingerprint, it runs no harness CLI.
 pub fn wire_on_start(
     home: &Path,
     beside: &Path,
@@ -1192,60 +1201,40 @@ pub fn wire_on_start(
         .filter(|h| h.found(home, path))
         .collect();
     rewire_changed(home, path, &found, windows, out)?;
-    let mut state = load(home)?.unwrap_or_default();
+    let state = load(home)?.unwrap_or_default();
     let mut unasked = found;
     unasked.retain(|h| h.answer(&state).is_none());
     if unasked.is_empty() {
         return Ok(());
     }
-    let names = labels(&unasked);
-    let not_asked = |out: &mut dyn Write| {
+    let picked = terminal.and_then(|terminal| {
         // Output only: a closed terminal is no error.
         writeln!(
             out,
-            "plotkeeper: {names} not wired, as there is no terminal to ask in; to wire, run: plotkeeper install --yes"
+            "plotkeeper shows your coding agents on a map of your code.\n\
+             To see them, it adds its hooks to each agent you connect."
+        )
+        .ok();
+        privacy_notice(out);
+        say(out, "to undo it: plotkeeper uninstall");
+        say_not_found(home, path, windows, out);
+        let listed: Vec<_> = unasked.iter().map(|h| (*h, None)).collect();
+        let changes = changes(home, path, &unasked, windows);
+        choose(&listed, &changes, terminal, out)
+    });
+    let Some(picked) = picked else {
+        // Output only: a closed terminal is no error.
+        writeln!(
+            out,
+            "plotkeeper: {} not connected, as there is no terminal to ask in; to connect, run: plotkeeper install --yes",
+            labels(&unasked)
         ).ok();
-    };
-    let Some(terminal) = terminal else {
-        not_asked(out);
         return Ok(());
     };
-    // Output only: a closed terminal is no error.
-    writeln!(
-        out,
-        "plotkeeper can record these agents by wiring its hooks into them:"
-    )
-    .ok();
-    for harness in &unasked {
-        for line in harness.plan(home, windows) {
-            say(out, line);
-        }
-    }
-    for line in skips(home, path, windows) {
-        say(out, line);
-    }
-    say(
-        out,
-        format!(
-            "hook binaries: copied into {}",
-            studio_hook::bin_dir(home).display()
-        ),
-    );
-    privacy_notice(out);
-    say(out, "to undo it: plotkeeper uninstall");
-    // Output only: a closed terminal is no error.
-    write!(out, "\nWire these? [Y/n] ").ok();
-    // Output only: a closed terminal is no error.
-    out.flush().ok();
-    let mut answer = String::new();
-    if terminal.read_line(&mut answer).unwrap_or(0) == 0 {
-        // The terminal closed before an answer.
-        writeln!(out).ok();
-        not_asked(out);
-        return Ok(());
-    }
-    if matches!(answer.trim().to_lowercase().as_str(), "" | "y" | "yes") {
-        // The summary above already said each step, so they are not said again as they run.
+    let mut left = unasked;
+    left.retain(|h| !picked.contains(h));
+    if !picked.is_empty() {
+        // `?` says each step, so they are not said as they run.
         connecting(out);
         let Wired {
             connected,
@@ -1255,7 +1244,7 @@ pub fn wire_on_start(
             home,
             beside,
             path,
-            Some(&unasked),
+            Some(&picked),
             windows,
             &mut std::io::sink(),
         )?;
@@ -1265,14 +1254,26 @@ pub fn wire_on_start(
             // Output only: a closed terminal is no error.
             writeln!(
                 out,
-                "plotkeeper: could not wire {}: {e}; run plotkeeper install to retry",
-                harness.label()
+                "plotkeeper: could not connect {}: {e}; run plotkeeper install {} to retry",
+                harness.label(),
+                harness.id()
             )
             .ok();
         }
+    }
+    // Last, so a wiring that stopped refuses nothing and the next start asks about them all.
+    decline(home, &left)?;
+    say_left(&left, out);
+    Ok(())
+}
+
+/// Records each of `harnesses` as declined, so a start never asks about it again.
+fn decline(home: &Path, harnesses: &[Harness]) -> Result<(), String> {
+    if harnesses.is_empty() {
         return Ok(());
     }
-    for harness in &unasked {
+    let mut state = load(home)?.unwrap_or_default();
+    for harness in harnesses {
         state.harnesses.insert(
             harness.id().to_owned(),
             HarnessRecord {
@@ -1282,19 +1283,172 @@ pub fn wire_on_start(
             },
         );
     }
-    save(home, &state)?;
+    save(home, &state)
+}
+
+/// Says which agents the user left out, `left`, and the command that connects them.
+fn say_left(left: &[Harness], out: &mut dyn Write) {
+    if left.is_empty() {
+        return;
+    }
+    let them = if left.len() == 1 { "it" } else { "them" };
+    let ids: Vec<_> = left.iter().map(|h| h.id()).collect();
     // Output only: a closed terminal is no error.
     writeln!(
         out,
-        "plotkeeper: not wired; plotkeeper will not ask again. To wire later, run: plotkeeper install"
-    ).ok();
-    Ok(())
+        "Not connected: {}. To connect {them} later: plotkeeper install {}",
+        labels(left),
+        ids.join(" ")
+    )
+    .ok();
 }
 
-/// The line a start's question says for each harness it will not wire, as not found on `path`.
-fn skips(home: &Path, path: Option<&OsStr>, windows: bool) -> Vec<String> {
+/// Says the agents not found on `path` in one line. Claude Code on Windows keeps its own, as it says what to install.
+fn say_not_found(home: &Path, path: Option<&OsStr>, windows: bool, out: &mut dyn Write) {
+    let mut missing: Vec<_> = HARNESSES
+        .into_iter()
+        .filter(|h| !h.found(home, path))
+        .collect();
+    if windows && missing.contains(&Harness::Claude) {
+        say(out, Harness::Claude.skipped(windows));
+        missing.retain(|h| *h != Harness::Claude);
+    }
+    if !missing.is_empty() {
+        say(out, format!("Not found: {}", labels(&missing)));
+    }
+}
+
+/// What connecting `harnesses` would change, a line each, then the agents not found on `path` and why, and where the
+/// hook binaries go.
+fn changes(home: &Path, path: Option<&OsStr>, harnesses: &[Harness], windows: bool) -> Vec<String> {
     let missing = HARNESSES.into_iter().filter(|h| !h.found(home, path));
-    missing.map(|h| h.skipped(windows)).collect()
+    let bin = studio_hook::bin_dir(home);
+    harnesses
+        .iter()
+        .flat_map(|h| h.plan(home, windows))
+        .chain(missing.map(|h| h.skipped(windows)))
+        .chain([format!("hook binaries: copied into {}", bin.display())])
+        .collect()
+}
+
+/// Asks on `terminal` which of the agents `listed`, each with its present answer, to connect, until a line is
+/// understood ([`read_answer`]), and gives those picked. `?` says `changes`. None when the terminal closes first.
+fn choose(
+    listed: &[(Harness, Option<Answer>)],
+    changes: &[String],
+    terminal: &mut dyn BufRead,
+    out: &mut dyn Write,
+) -> Option<Vec<Harness>> {
+    let ((first, _), (last, _)) = (listed.first()?, listed.last()?);
+    let keys = match listed.len() {
+        1 => "Connect it? Enter = yes · n = no".to_owned(),
+        2 => format!(
+            "Connect them? Enter = all · 1 or {} = only that one · n = none",
+            first.id()
+        ),
+        _ => format!(
+            "Connect them? Enter = all · 1 3 or {} = only those · n = none",
+            first.id()
+        ),
+    };
+    let list: Vec<_> = (1..)
+        .zip(listed)
+        .map(|(number, (harness, _))| format!("  {number}  {}", harness.label()))
+        .collect();
+    let question = format!(
+        "\n{}\n\n{keys} · ? = what changes\n\
+         Any you leave out stay off, and plotkeeper won't ask about them again.\n\
+         To connect one later: plotkeeper install {}",
+        list.join("\n"),
+        last.id()
+    );
+    let mut said = question.clone();
+    loop {
+        // Output only: a closed terminal is no error.
+        write!(out, "{said}\n> ").ok();
+        // Output only: a closed terminal is no error.
+        out.flush().ok();
+        let mut line = String::new();
+        if terminal.read_line(&mut line).unwrap_or(0) == 0 {
+            // Output only: a closed terminal is no error.
+            writeln!(out).ok();
+            return None;
+        }
+        match read_answer(&line, listed) {
+            Reply::Connect(picked) => return Some(picked),
+            Reply::Explain => {
+                changes.iter().for_each(|change| say(out, change));
+                said.clone_from(&question);
+            }
+            // The list still stands just above.
+            Reply::AskAgain(why) => said = why,
+        }
+    }
+}
+
+/// What a line typed at the agents' question says.
+#[derive(PartialEq, Eq, Debug)]
+enum Reply {
+    /// Connect these, in the list's order; empty for none.
+    Connect(Vec<Harness>),
+    /// Say what connecting would change.
+    Explain,
+    /// Not understood: the line that says why.
+    AskAgain(String),
+}
+
+/// Reads one `line` typed at the question about the agents `listed`, each with its present answer. A yes is every
+/// agent not refused, a no none, and anything else numbers of the list and agents' names. A line with any other word is
+/// asked again, so a typo never refuses an agent.
+fn read_answer(line: &str, listed: &[(Harness, Option<Answer>)]) -> Reply {
+    let not_refused = || {
+        let kept = listed.iter().filter(|(_, a)| *a != Some(Answer::Declined));
+        Reply::Connect(kept.map(|(harness, _)| *harness).collect())
+    };
+    let line = line.trim();
+    if line.is_empty() {
+        return not_refused();
+    }
+    // Quoted with its control characters escaped, as it goes back to the terminal.
+    let ask_again = || {
+        Reply::AskAgain(format!(
+            "I didn't understand {line:?}. Type numbers or names from the list, Enter for all, or n for none."
+        ))
+    };
+    let lower = line.to_lowercase().replace([',', '&', '+'], " ");
+    let words: Vec<_> = lower
+        .split_whitespace()
+        .filter(|word| !["and", "only", "just", "connect", "please"].contains(word))
+        .collect();
+    match words[..] {
+        [] => return ask_again(),
+        ["y" | "yes" | "all"] => return not_refused(),
+        ["n" | "no" | "none"] => return Reply::Connect(Vec::new()),
+        ["?"] => return Reply::Explain,
+        _ => {}
+    }
+    let mut picked = Vec::new();
+    let mut rest = &words[..];
+    while let [first, ..] = rest {
+        let number = || {
+            let index = first.parse::<usize>().ok()?.checked_sub(1)?;
+            Some((listed.get(index)?.0, 1))
+        };
+        // The longer name first: "claude code" is one agent, not "claude" and an unknown word.
+        let name = [2, 1]
+            .into_iter()
+            .find_map(|n| Some((Harness::named(&rest.get(..n)?.join(" "))?, n)));
+        let Some((harness, used)) = name.or_else(number) else {
+            return ask_again();
+        };
+        if !listed.iter().any(|(h, _)| *h == harness) {
+            return ask_again();
+        }
+        picked.push(harness);
+        rest = &rest[used..];
+    }
+    let agents = listed.iter().map(|(harness, _)| *harness);
+    Reply::Connect(agents.filter(|h| picked.contains(h)).collect())
 }
 
 /// Rewires, without asking, each harness found on `path` that is wired and whose fingerprint differs from what install
@@ -2924,6 +3078,182 @@ mod tests {
         let hooks: Value = serde_json::from_str(CODEX_HOOKS_JSON).unwrap();
         assert_eq!(hooks["hooks"].as_object().unwrap().len(), 8);
         assert!(!said(&HARNESSES).contains("Trust all"));
+    }
+
+    #[test]
+    fn a_line_picks_agents_from_the_list_or_is_asked_again() {
+        use Harness::{Agy, Claude, Codex, Qwen};
+        let listed = [Claude, Agy, Codex, Qwen].map(|h| (h, None));
+        for (line, agents) in [
+            ("", &[Claude, Agy, Codex, Qwen][..]),
+            ("  \r\n", &[Claude, Agy, Codex, Qwen]),
+            ("y", &[Claude, Agy, Codex, Qwen]),
+            ("Yes please", &[Claude, Agy, Codex, Qwen]),
+            ("ALL\n", &[Claude, Agy, Codex, Qwen]),
+            ("n", &[]),
+            ("No", &[]),
+            ("none", &[]),
+            ("1", &[Claude]),
+            ("1,3", &[Claude, Codex]),
+            ("1 and 3", &[Claude, Codex]),
+            ("3+1 & codex", &[Claude, Codex]),
+            ("only claude", &[Claude]),
+            ("just connect 2", &[Agy]),
+            ("Claude Code", &[Claude]),
+            ("antigravity cli", &[Agy]),
+            ("antigravity 3", &[Agy, Codex]),
+            ("agy", &[Agy]),
+            ("claude codex", &[Claude, Codex]),
+            ("qwen claude code", &[Claude, Qwen]),
+            ("qwen code", &[Qwen]),
+        ] {
+            let read = read_answer(line, &listed);
+            assert_eq!(read, Reply::Connect(agents.to_vec()), "{line:?}");
+        }
+        for line in [
+            "only",
+            ",",
+            "0",
+            "9",
+            "all codex",
+            "n codex",
+            "not codex",
+            "all but codex",
+            "all except codex",
+            "cursor",
+            "code",
+            "? codex",
+        ] {
+            let why = format!(
+                "I didn't understand \"{line}\". Type numbers or names from the list, Enter for all, or n for none."
+            );
+            assert_eq!(read_answer(line, &listed), Reply::AskAgain(why));
+        }
+        assert_eq!(read_answer(" ?\n", &listed), Reply::Explain);
+
+        // Enter never undoes a refusal; naming the agent does.
+        let refused = [
+            (Claude, Some(Answer::Wired)),
+            (Codex, Some(Answer::Declined)),
+        ];
+        for (line, agents) in [("", &[Claude][..]), ("codex", &[Codex])] {
+            let read = read_answer(line, &refused);
+            assert_eq!(read, Reply::Connect(agents.to_vec()), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn the_question_names_the_agents_and_fits_a_small_terminal() {
+        use Harness::{Agy, Claude, Codex, Copilot, Cursor};
+        const NOTICES: &str = "\
+plotkeeper shows your coding agents on a map of your code.
+To see them, it adds its hooks to each agent you connect.
+  the record stays on this machine, in plotkeeper's data folder
+  PR briefs and map text reviews send a PR's code to the provider behind Claude Code only when you ask, or turn them on for a project
+  privacy policy: https://plotkeeper.dev/privacy.html
+  to undo it: plotkeeper uninstall
+";
+        const LEFT_OUT: &str =
+            "Any you leave out stay off, and plotkeeper won't ask about them again.\n";
+        for (windows, found, rest) in [
+            (
+                false,
+                &[Claude, Agy, Codex][..],
+                format!(
+                    "  Not found: Cursor, Copilot, Qwen Code, OpenCode, Cline
+
+  1  Claude Code
+  2  Antigravity CLI
+  3  Codex
+
+Connect them? Enter = all · 1 3 or claude = only those · n = none · ? = what changes
+{LEFT_OUT}To connect one later: plotkeeper install codex
+"
+                ),
+            ),
+            (
+                false,
+                &HARNESSES,
+                format!(
+                    "
+  1  Claude Code
+  2  Antigravity CLI
+  3  Codex
+  4  Cursor
+  5  Copilot
+  6  Qwen Code
+  7  OpenCode
+  8  Cline
+
+Connect them? Enter = all · 1 3 or claude = only those · n = none · ? = what changes
+{LEFT_OUT}To connect one later: plotkeeper install cline
+"
+                ),
+            ),
+            (
+                true,
+                &[Codex, Cursor, Copilot],
+                format!(
+                    "  Claude Code: `claude.exe` not found, skipped. Install Claude Code's native build (claude.exe).
+  Not found: Antigravity CLI, Qwen Code, OpenCode, Cline
+
+  1  Codex
+  2  Cursor
+  3  Copilot
+
+Connect them? Enter = all · 1 3 or codex = only those · n = none · ? = what changes
+{LEFT_OUT}To connect one later: plotkeeper install copilot
+"
+                ),
+            ),
+            (
+                false,
+                &[Claude, Codex],
+                format!(
+                    "  Not found: Antigravity CLI, Cursor, Copilot, Qwen Code, OpenCode, Cline
+
+  1  Claude Code
+  2  Codex
+
+Connect them? Enter = all · 1 or claude = only that one · n = none · ? = what changes
+{LEFT_OUT}To connect one later: plotkeeper install codex
+"
+                ),
+            ),
+            (
+                false,
+                &[Agy],
+                format!(
+                    "  Not found: Claude Code, Codex, Cursor, Copilot, Qwen Code, OpenCode, Cline
+
+  1  Antigravity CLI
+
+Connect it? Enter = yes · n = no · ? = what changes
+{LEFT_OUT}To connect one later: plotkeeper install agy
+"
+                ),
+            ),
+        ] {
+            let quiet = studio_test_support::fake::Behaviour::default();
+            let (_root, home, tools) = machine(found[0].id(), &quiet);
+            for harness in &found[1..] {
+                studio_test_support::fake::fake(&tools, harness.id(), &quiet);
+            }
+            let mut out = Vec::new();
+            let mut closed = &b""[..];
+            let path = Some(tools.as_os_str());
+            wire_on_start(&home, &tools, path, windows, Some(&mut closed), &mut out).unwrap();
+            let said = String::from_utf8(out).unwrap();
+            let (question, _) = said.split_once("> ").unwrap();
+            assert_eq!(question, format!("{NOTICES}{rest}"));
+            // A line over 80 columns wraps; the last row is the `>`.
+            let rows = question
+                .lines()
+                .map(|line| line.chars().count().div_ceil(80).max(1))
+                .sum::<usize>()
+                + 1;
+            assert!(rows <= 24, "{rows} rows:\n{question}");
+        }
     }
 
     /// A record of `harnesses` as an older build reads and writes it: #436's an answer alone, #438's with a fingerprint.

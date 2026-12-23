@@ -369,13 +369,13 @@ fn uninstall_diffs(home: &Path) -> usize {
 }
 
 /// The first start's wiring step (#434): rewires the wired harnesses whose fingerprint changed (#438), then asks in the
-/// terminal, when stdin is one, about the harnesses found with no answer, and wires them on yes. A failure is said and
-/// the server starts anyway.
+/// terminal, when stdin is one, which of the harnesses found with no answer to connect, and wires those. A failure is
+/// said and the server starts anyway.
 fn wire_on_start(home: &std::path::Path) {
     let beside = match beside() {
         Ok(beside) => beside,
         Err(e) => {
-            eprintln!("plotkeeper: could not find its own executable ({e}); nothing was wired");
+            eprintln!("plotkeeper: could not find its own executable ({e}); nothing was connected");
             return;
         }
     };
@@ -398,7 +398,7 @@ fn wire_on_start(home: &std::path::Path) {
         // first line stays the page's address and `plotkeeper > log` still shows the question.
         &mut std::io::stderr(),
     ) {
-        eprintln!("plotkeeper: wiring stopped: {e}; run plotkeeper install to retry");
+        eprintln!("plotkeeper: connecting stopped: {e}; run plotkeeper install to retry");
     }
 }
 
