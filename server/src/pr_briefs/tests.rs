@@ -4369,7 +4369,8 @@ fn a_forks_pr_whose_head_cannot_be_fetched_says_why() {
     let point = |to: &str| {
         studio_test_support::git(&origin, &["update-ref", "refs/pull/7/head", to]);
     };
-    let cases: [(&str, &dyn Fn(&OpenPrs), &str); 4] = [
+    type Setup<'a> = &'a dyn Fn(&OpenPrs);
+    let cases: [(&str, Setup, &str); 4] = [
         (
             "no origin",
             &|prs| drop(prs.repo.git(&["remote", "remove", "origin"])),
@@ -4508,15 +4509,18 @@ fn a_press_at_a_head_with_nothing_to_explain_says_so_and_keeps_the_older_brief()
 
 const ON: &str = r#"{ "prBriefs": { "projects": { "PROJECT": true } } }"#;
 
+type First = Mutex<Option<Box<dyn FnOnce() + Send>>>;
+
 /// Writes as `writer` does, after `first`, done once, at the first call.
 struct Meanwhile {
     writer: std::sync::Arc<StoryWriter>,
-    first: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    first: First,
 }
 
 impl BriefWriter for Meanwhile {
     fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, String> {
-        if let Some(first) = self.first.lock().unwrap().take() {
+        let first = self.first.lock().unwrap().take();
+        if let Some(first) = first {
             first();
         }
         self.writer.write(model, prompt)
@@ -4545,7 +4549,7 @@ fn an_answer_turned_off_during_a_since_story_stops_the_full_brief_an_open_would_
         app.briefs = PrBriefs::new(Some(std::sync::Arc::new(Meanwhile {
             writer: prs.writer.clone(),
             first: Mutex::new(Some(Box::new(move || {
-                std::fs::write(file, answer).unwrap()
+                std::fs::write(file, answer).unwrap();
             }))),
         })));
         prs.app = std::sync::Arc::new(app);
