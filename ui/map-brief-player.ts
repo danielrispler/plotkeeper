@@ -3,7 +3,7 @@
 // step and `map-brief-check.ts` answers its step's check.
 
 import { element, failure, invoke } from "./dom.js";
-import { currentScrub } from "./map.js";
+import { currentMap, currentScrub } from "./map.js";
 import { scrubTo } from "./map-history.js";
 import { watchSeen } from "./seen.js";
 import { logStop } from "./stop-rules.js";
@@ -93,9 +93,9 @@ export const steps = (): BriefStep[] => {
   if (!playing || !now) return [];
   const stored = playing.brief;
   const brief = stored.brief;
-  // The ratify step ends the last chapter (the only one of a single story), and holds Guard with a law's row when the brief offers it (#401)
+  // The ratify step ends the last chapter (the only one of a single story), and holds Guard with a law's row when the brief shows it (#401)
   // and its head's lines when they bring it: the map check failing (#641), the Map text review running or flagging (#645).
-  const ratify = (list: BriefStep[]) => briefRatify(stored, ratifyRows(now.pr), review, [...new Set(list.flatMap((step) => step.on))]);
+  const ratify = (list: BriefStep[]) => briefRatify(stored, ratifyRows(now.pr), review, [...new Set(list.flatMap((step) => step.on))], currentMap()?.state);
   if (now.chapter === RATIFY_ALONE) {
     const alone = ratify([...brief.overview, ...brief.chapters.flatMap((chapter) => chapter.steps)]);
     return alone ? [alone] : [];
