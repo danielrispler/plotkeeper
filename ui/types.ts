@@ -1247,8 +1247,6 @@ export interface Commands {
   map_commit: { args: Project & { commit: string }; reply: CommitFiles };
   map_marks: { args: { projects: string[] }; reply: ProjectMark[] };
   stop_log: { args: { kind: StopKind; ms?: number; project?: string | null; day: string; pr?: number | null }; reply: null };
-  stop_facts: { args: Project; reply: StopFacts };
-  stop_dismiss: { args: { projects: string[]; modules: string[]; day: string }; reply: null };
   story_bar: {
     args: Project & {
       kind: "explain-back-given" | "explain-back-marked";
@@ -1408,26 +1406,5 @@ export type Args<C extends Command> = Commands[C]["args"];
 /** What the server replies to command `C`. */
 export type Reply<C extends Command> = Commands[C]["reply"];
 
-/** What the server counts of Daniel's use (`stop_rules.rs`), one line per event; the page shows none of it. */
+/** What the page tells the server of Daniel's use (`stop_rules.rs`), one line per event; the page shows none of it. */
 export type StopKind = "map-scan-clickable" | "map-first-words" | "map-live-clickable" | "map-first-interaction" | "session" | "map-open" | "map-action" | "scrub" | "proof" | "know" | "brief-offered" | "brief-opened" | "chapter-done" | "check-answered" | "ratify" | "unconfirmed-seen" | "explain-back-given" | "explain-back-marked" | "refresher-entered" | "stale-entered" | "catch-up-offered" | "catch-up-opened" | "catch-up-done" | "pre-flight-run" | "micro-world-opened" | "back-law-started" | "guard-offered" | "guard-started";
-export type StopFacts = {
-  active_days: number;
-  merged_prs: number;
-  // Active days with at least one entered action on the map.
-  engaged_days: number;
-  scrubs: number;
-  proofs: number;
-  knows: number;
-  // The modules whose review was dismissed (an older log's project-wide dismissal names the modules of its time).
-  dismissed: string[];
-  briefs_offered: number;
-  briefs_opened: number;
-  chapters_done: number;
-  // Every kind's count for the project.
-  // `dismissed` counts too: a review dismissed through `stop_dismiss`, never through `logStop`.
-  counts: Partial<Record<StopKind | "dismissed", number>>;
-  // The local day of the project's first event, where a calendar wait starts at the latest; null when it has none.
-  began: string | null;
-  // When the project's staleness baselines were set (unix seconds): its first map shown with the staleness build (#392); null before.
-  stale_since: number | null;
-};

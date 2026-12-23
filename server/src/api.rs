@@ -508,7 +508,6 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "pr")?,
             arg(a, "ms")?,
         )),
-        "stop_facts" => res(stop_rules::stop_facts(arg(a, "project")?)),
         "story_bar" => res(crate::story_bar::story_bar(
             arg(a, "kind")?,
             arg(a, "project")?,
@@ -518,11 +517,6 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
                 line: arg(a, "line")?,
                 mark: arg(a, "mark")?,
             },
-        )),
-        "stop_dismiss" => res(stop_rules::stop_dismiss(
-            arg(a, "projects")?,
-            arg(a, "modules")?,
-            arg(a, "day")?,
         )),
         "watch" => res(server_answer::watch(arg(a, "session")?, &app.watching)),
         "alive" => done!(server_answer::alive(&app.watching)),

@@ -1,15 +1,11 @@
 //! Always-on stop-rule tracking (spec danielrispler/plotkeeper#306, ticket #314): the window tells the shell what Daniel uses, and the
-//! shell appends one line per event to `stop-rules.jsonl` in the data folder (no setting, nothing shown). `facts` counts them;
-//! no review is shown from the counts any more (#1167).
+//! shell appends one line per event to `stop-rules.jsonl` in the data folder (no setting, nothing shown). Nothing counts them in
+//! the app: the log is there to be read by hand.
 //!
-//! A day is a local calendar day the window names (`2026-11-03`); the shell has no clock zone of its own. An active day is one with a
-//! `session` or a `map-open` event; an engaged day is an active day with an entered action on the project's map (spec #380, "Stop
-//! rules"), so a day the map was only open on is not one. Merged PRs are counted on the default branch's first-parent commits since the first event was
-//! logged, so the count starts when tracking does.
+//! A day is a local calendar day the window names (`2026-11-03`); the shell has no clock zone of its own.
 
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet},
     io::Write,
     path::{Path, PathBuf},
     sync::Mutex,
@@ -18,13 +14,10 @@ use std::{
 /// The log's file, in the data folder.
 const LOG_FILE: &str = "stop-rules.jsonl";
 
-/// The modules an older `dismissed` line with no module dismissed: the review's modules when dismissal was one flag per project.
-const LEGACY_MODULES: [&str; 5] = ["map", "history", "proof", "briefs", "skips"];
-
-/// What happened. A kind this build does not know reads as `Other` and counts for nothing, so an older build tolerates a newer log, and
+/// What happened. A kind this build does not know reads as `Other`, so an older build tolerates a newer log, and
 /// the kinds of the bar's rating and note, removed by #448 (`rating-offered`, `rating-given`, `rating-skipped`, `note-given`), read as
-/// `Other` from an older log and are refused when sent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+/// `Other` from an older log and are refused when sent. So does `dismissed`, a dismissal of the review retired by #1167.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Kind {
     /// The session list had a session on the day.
@@ -44,9 +37,6 @@ pub enum Kind {
     Proof,
     /// "I know this" cleared a part's fog; tracked apart, with no threshold in project 2.
     Know,
-    /// The review of one module (`module`) was dismissed for the project; an older line with no module dismissed the modules of its
-    /// time (`LEGACY_MODULES`).
-    Dismissed,
     /// A PR's brief had a row in the tray and the row was seen (once per PR).
     BriefOffered,
     /// A tray row opened the PR's brief on the map.
@@ -100,37 +90,8 @@ pub struct Event {
     /// The PR a brief event is about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr: Option<u64>,
-    /// The module a `dismissed` event is about.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub module: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ms: Option<u64>,
-}
-
-/// What was counted of one project. Counts only; the window shows none of them.
-#[derive(Debug, Default, Clone, PartialEq, Serialize)]
-pub struct Facts {
-    pub active_days: u32,
-    pub merged_prs: u32,
-    /// Active days with at least one entered action on the project's map.
-    pub engaged_days: u32,
-    pub scrubs: u32,
-    pub proofs: u32,
-    pub knows: u32,
-    /// The modules whose review was dismissed, sorted.
-    pub dismissed: Vec<String>,
-    /// Merged PRs of the project whose brief was offered, and how many of those had it opened.
-    pub briefs_offered: u32,
-    pub briefs_opened: u32,
-    /// Chapters read to their end, to set against `knows`.
-    pub chapters_done: u32,
-    /// Every kind's count for the project (kinds with none are left out).
-    pub counts: BTreeMap<Kind, u32>,
-    /// The local day of the project's first event, where a module's calendar wait starts at the latest.
-    pub began: Option<String>,
-    /// When the project's staleness baselines were set (unix seconds; `staleness.rs`), where the refresher's and staleness bands'
-    /// calendar wait starts; none before its first map with that build.
-    pub stale_since: Option<u64>,
 }
 
 /// Serialises appends, so two events never share a line.
@@ -182,126 +143,6 @@ pub fn read(file: &Path) -> Vec<Event> {
         .collect()
 }
 
-/// Whether `kind` is an entered action on the map, not something only seen or opened: a part's sheet opened or a session badge pressed
-/// (`MapAction`), a scrub, a proof, a brief entered and what is done inside a sheet or a brief.
-fn entered(kind: Kind) -> bool {
-    matches!(
-        kind,
-        Kind::MapAction
-            | Kind::Scrub
-            | Kind::Proof
-            | Kind::Know
-            | Kind::BriefOpened
-            | Kind::ChapterDone
-            | Kind::CheckAnswered
-            | Kind::Ratify
-            | Kind::CatchUpOpened
-            | Kind::CatchUpDone
-            | Kind::RefresherEntered
-            | Kind::StaleEntered
-            | Kind::PreFlightRun
-            | Kind::MicroWorldOpened
-            | Kind::BackLawStarted
-            | Kind::GuardStarted
-    )
-}
-
-/// When `project`'s first event was logged: merged PRs count from then, not from the first event of any project.
-fn began(events: &[Event], project: &str) -> Option<u64> {
-    events
-        .iter()
-        .filter(|e| e.project.as_deref() == Some(project))
-        .map(|e| e.at)
-        .min()
-}
-
-/// Where merged PRs are counted from for `project`: its own first event, else the Studio-wide start of tracking (the log's first
-/// event); `None` for an empty log.
-fn counted_from(events: &[Event], project: &str) -> Option<u64> {
-    began(events, project).or_else(|| events.iter().map(|e| e.at).min())
-}
-
-/// The counts for `project`; `merged_prs` is read from git by the caller.
-pub fn facts(events: &[Event], project: &str, merged_prs: u32) -> Facts {
-    let count = |kind| {
-        events
-            .iter()
-            .filter(|e| e.kind == kind && e.project.as_deref() == Some(project))
-            .count() as u32
-    };
-    let active: BTreeSet<&str> = events
-        .iter()
-        .filter(|e| matches!(e.kind, Kind::Session | Kind::MapOpen))
-        .map(|e| e.day.as_str())
-        .collect();
-    let engaged: BTreeSet<&str> = events
-        .iter()
-        .filter(|e| entered(e.kind) && e.project.as_deref() == Some(project))
-        .map(|e| e.day.as_str())
-        .filter(|day| active.contains(day))
-        .collect();
-    Facts {
-        active_days: active.len() as u32,
-        merged_prs,
-        engaged_days: engaged.len() as u32,
-        scrubs: count(Kind::Scrub),
-        proofs: count(Kind::Proof),
-        knows: count(Kind::Know),
-        dismissed: dismissed(events, project),
-        briefs_offered: 0,
-        briefs_opened: 0,
-        chapters_done: count(Kind::ChapterDone),
-        counts: events
-            .iter()
-            .filter(|e| e.kind != Kind::Other && e.project.as_deref() == Some(project))
-            .fold(BTreeMap::new(), |mut counts, e| {
-                *counts.entry(e.kind).or_insert(0) += 1;
-                counts
-            }),
-        began: events
-            .iter()
-            .filter(|e| e.project.as_deref() == Some(project))
-            .min_by_key(|e| e.at)
-            .map(|e| e.day.clone()),
-        stale_since: None,
-    }
-}
-
-/// The modules whose review `project` dismissed, sorted.
-fn dismissed(events: &[Event], project: &str) -> Vec<String> {
-    let mut modules = BTreeSet::new();
-    for e in events
-        .iter()
-        .filter(|e| e.kind == Kind::Dismissed && e.project.as_deref() == Some(project))
-    {
-        match &e.module {
-            Some(module) => {
-                modules.insert(module.clone());
-            }
-            None => modules.extend(LEGACY_MODULES.map(String::from)),
-        }
-    }
-    modules.into_iter().collect()
-}
-
-/// Of the merged PRs `merged` (numbers), how many had a brief offered for `project`, and how many of those had it opened.
-pub fn brief_use(events: &[Event], project: &str, merged: &BTreeSet<u64>) -> (u32, u32) {
-    let of = |kind| -> BTreeSet<u64> {
-        events
-            .iter()
-            .filter(|e| e.kind == kind && e.project.as_deref() == Some(project))
-            .filter_map(|e| e.pr)
-            .filter(|pr| merged.contains(pr))
-            .collect()
-    };
-    let offered = of(Kind::BriefOffered);
-    let opened = of(Kind::BriefOpened);
-    (
-        offered.len() as u32,
-        offered.intersection(&opened).count() as u32,
-    )
-}
-
 /// Appends `event` unless the log already holds one of its kind for the same project and PR: a PR's brief is offered once.
 pub fn append_once(file: &Path, event: &Event) -> Result<bool, String> {
     let same = |e: &Event| e.kind == event.kind && e.project == event.project && e.pr == event.pr;
@@ -311,25 +152,6 @@ pub fn append_once(file: &Path, event: &Event) -> Result<bool, String> {
         return Ok(false);
     }
     append_held(file, event).map(|()| true)
-}
-
-/// The PRs merged on `repo`'s default branch at or after `since` (unix seconds), newest first: its first-parent commits whose
-/// subject ends `(#N)` (a squash) or starts `Merge pull request #N`.
-pub fn merged_numbers_since(repo: &Path, since: u64) -> Vec<u64> {
-    let Some((reference, _)) = crate::map::default_ref(repo) else {
-        return Vec::new();
-    };
-    // Not `git log --since=N`: git reads a small N as a relative date ("0" is now), so the cut is made here on `%ct`.
-    let log = crate::map::git(
-        repo,
-        &["log", "--first-parent", "--format=%ct %s", &reference],
-    )
-    .unwrap_or_default();
-    log.lines()
-        .filter_map(|line| line.split_once(' '))
-        .filter(|(at, _)| at.parse::<u64>().is_ok_and(|at| at >= since))
-        .filter_map(|(_, subject)| merge_number(subject))
-        .collect()
 }
 
 /// The PR a squash (`... (#N)`) or merge (`Merge pull request #N ...`) subject lands.
@@ -350,7 +172,7 @@ pub fn stop_log(
     pr: Option<u64>,
     ms: Option<u64>,
 ) -> Result<(), String> {
-    if matches!(kind, Kind::Other | Kind::Dismissed) {
+    if kind == Kind::Other {
         return Err("not an event the window logs".into());
     }
     let event = Event {
@@ -359,7 +181,6 @@ pub fn stop_log(
         kind,
         project,
         pr,
-        module: None,
         ms,
     };
     let file = log_file()?;
@@ -367,61 +188,6 @@ pub fn stop_log(
         return append_once(&file, &event).map(drop);
     }
     append(&file, &event)
-}
-
-/// The counts for `project`.
-pub fn stop_facts(project: String) -> Result<Facts, String> {
-    let mut found = facts_in(&log_file()?, &project);
-    found.stale_since = crate::map::read_user(&crate::map::state_file()?, &project)
-        .staleness
-        .since;
-    Ok(found)
-}
-
-/// The counts for `project` from the log `file`, with its merged PRs read from git.
-fn facts_in(file: &Path, project: &str) -> Facts {
-    let events = read(file);
-    let from = counted_from(&events, project).unwrap_or(now());
-    let merged = merged_numbers_since(Path::new(project), from);
-    let mut found = facts(&events, project, merged.len() as u32);
-    (found.briefs_offered, found.briefs_opened) =
-        brief_use(&events, project, &merged.into_iter().collect());
-    found
-}
-
-/// Dismisses the review of `modules` in each of `projects`; a module not named is still reviewed when it falls due, and the log goes on.
-pub fn stop_dismiss(
-    projects: Vec<String>,
-    modules: Vec<String>,
-    day: String,
-) -> Result<(), String> {
-    dismiss_in(&log_file()?, &projects, &modules, &day)
-}
-
-/// `stop_dismiss`, into the log `file`.
-fn dismiss_in(
-    file: &Path,
-    projects: &[String],
-    modules: &[String],
-    day: &str,
-) -> Result<(), String> {
-    for project in projects {
-        for module in modules {
-            append(
-                file,
-                &Event {
-                    at: now(),
-                    day: day.into(),
-                    kind: Kind::Dismissed,
-                    project: Some(project.clone()),
-                    pr: None,
-                    ms: None,
-                    module: Some(module.clone()),
-                },
-            )?;
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

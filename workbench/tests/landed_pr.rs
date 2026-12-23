@@ -12,6 +12,7 @@ fn a_landed_commit_names_its_pr_and_title() {
         (merge, "A title\nMore", Some((13, "A title"))),
         (merge, "", Some((13, merge))),
         ("A plain commit", "", None),
+        ("Mentions (#14) mid-line", "", None),
         (r#"Revert "A change (#9)""#, "", None),
         ("Ends in a word (#x)", "", None),
     ] {
