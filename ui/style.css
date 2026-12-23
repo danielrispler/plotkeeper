@@ -1214,9 +1214,10 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
   --now-effect-size: calc(var(--now-size) * var(--now-scale));
 }
 .map-world[data-zoom-band^="overview"] {
+  /* `.plate .plate-caption` outweighs the widened plate's wrapped caption. */
   & :is(.plate .plate-caption, .plate-caption, .law-mark, .link-mark, .link-ring, .spot-chip, .plate-stale) { display: none; }
   /* A widened plate keeps the height its wrapped caption gave it (`showSize`, map.ts). */
-  & .plate.resized { min-height: var(--resized-h, var(--plate-h)); }
+  & .plate.resized { min-height: var(--resized-h); }
   /* The name alone sits in the middle of its plate (#1452). */
   & .plate { justify-content: center; padding-block: var(--sp-5); }
   /* An unchecked text's word goes where the captions go. */
@@ -1225,9 +1226,11 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
     font-size: calc(var(--map-text-floor) * var(--now-size));
   }
   & .zone-head .plate-name { flex: 0 1 auto; }
-  /* The badge straddles the plate's bottom right corner, over the name's margin and never the name, at any size of badge. */
+  /* The badge straddles the plate's bottom right corner: 12 px of it in the plate's padding, and at most 32 px out and 16 px
+     down, the least gaps between plates. The name leaves room for the rest of a badge grown larger than both; a broken law's dot already leaves it more. */
   & .plate .plate-chips { inset: auto 0 0 auto; }
-  & .plate .session-badge { translate: calc(50% + 50% * var(--now-scale, 1) - var(--sp-5)) 50%; }
+  & .plate .session-badge { translate: min(50% + 50% * var(--now-scale, 1) - var(--sp-5), 50% - 50% * var(--now-scale, 1) + 2 * var(--sp-6)) min(50%, 50% - 50% * var(--now-scale, 1) + var(--sp-6)); }
+  & .plate:not(.broken):has(.session-badge) .plate-name { margin-inline-end: max(0px, var(--badge) * var(--now-effect-size, var(--now-size)) - 2 * var(--sp-6) - var(--sp-5)); }
   & .plate.draft:is(.writer-failed, .reviewer-failed, .flagged) .plate-name { margin-inline-end: calc(var(--dot) * var(--now-effect-size, var(--now-size)) + var(--sp-2)); }
 }
 /* Far out, half the padding leaves two lines room between a zone's plates. */
@@ -1255,8 +1258,8 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
    size, so it wraps and ends inside its plate (#1452); the rest only in the compositor. */
 .map-world[data-zoom-band^="overview-far"] {
   & .plate .plate-name { font-size: calc(var(--map-text-floor) * var(--now-effect-size)); }
-  & :is(.zone-head .plate-name, .actor, .session-badge, .zone-toggle) { scale: var(--now-scale); transform-origin: left center; }
-  & .session-badge { transform-origin: center; }
+  & :is(.zone-head .plate-name, .actor, .zone-toggle) { scale: var(--now-scale); transform-origin: left center; }
+  & .session-badge { scale: var(--now-scale); }
 }
 .map-world[data-zoom-band="overview-far-line"] .plate .plate-name { -webkit-line-clamp: 1; line-clamp: 1; word-break: break-all; }
 .map-world[data-zoom-band="captions"] :is(.actor, .spot-chip) { font-size: var(--size); }
@@ -1276,7 +1279,7 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 .plate.resized .btn.plate-open { min-height: 0; padding-inline-end: var(--sp-4); }
 /* A wrapped caption ends on a whole line with an ellipsis: four lines keep the tallest plate within twice the plate's height. */
 .plate.resized .plate-caption { white-space: normal; overflow-wrap: anywhere; line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; }
-.plate.resized :is(.plate-name, .plate-count) { flex-shrink: 0; }
+.plate.resized .plate-count { flex-shrink: 0; }
 .btn.plate-resize { position: absolute; right: calc(-1 * var(--sp-2)); top: 50%; transform: translateY(-50%); width: var(--control); height: var(--control); padding: 0; background: transparent; cursor: ew-resize; touch-action: none; }
 .btn.plate-resize::after { content: ""; display: block; margin: auto; width: var(--halo); height: var(--icon); border-inline: var(--hair) solid currentColor; color: var(--muted); }
 .plate.dragging, .actor.dragging { cursor: grabbing; transition: none; }
@@ -1289,7 +1292,7 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 .plate-caption { font-size: var(--size); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plate.tier-black-box .plate-caption { color: var(--faint); }
 /* A zone's closed plate (spec #834): a part's size on a stack of two plates, its part count under the caption, and no tier. */
-.plate.zone { padding-block: var(--sp-4); box-shadow: inset 0 0 0 var(--hair) var(--plate-edge), var(--zone-stack), var(--shadow); }
+.plate.zone { padding-block: var(--sp-4) var(--sp-3); box-shadow: inset 0 0 0 var(--hair) var(--plate-edge), var(--zone-stack), var(--shadow); }
 /* A closed zone's rolled-up marks keep its stacked edge (#843). */
 .plate.zone.fog-next { box-shadow: inset 0 0 0 var(--mist-rim) var(--mist), var(--zone-stack), var(--shadow); }
 .plate.zone.broken { box-shadow: inset 0 0 0 var(--hair) var(--failed), var(--zone-stack), var(--shadow); }

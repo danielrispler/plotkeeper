@@ -3469,9 +3469,8 @@ export const mapFirstCamera = (): Fixture => {
   });
 };
 
-// One organically laid-out document at both acceptance sizes, in the draft and on the live map.
 // #1452: a name takes two lines at most, its plate grows around a fixed centre, and nothing meets anything else, at every band and just
-// either side of the one-line limit. Drawn with the brief's camera, which can go below the wheel's floor. Leaves the camera as it was.
+// either side of the one-line limit. Drawn with the brief's camera, which can go below the wheel's floor. Ends on the fitted map.
 const nameChecks = (oneLineBelow: number) => `
     {
       const { lendCamera, giveCameraBack } = await import("./map.js");
@@ -3510,10 +3509,14 @@ const nameChecks = (oneLineBelow: number) => `
           const cut = name.scrollWidth > name.clientWidth + 1 || name.scrollHeight > name.clientHeight + 1;
           if (cut && whole.has(id)) say(id + " was whole further out and is cut");
           if (!cut) whole.add(id);
+          if (cut && id === "area10" && scale >= 0.5) say("a name of 34 characters is cut");
           const opener = plate.querySelector(".plate-open");
           const hint = document.getElementById(opener.getAttribute("interestfor") ?? opener.getAttribute("data-hint"));
           if (!hint?.textContent.includes(name.textContent)) say(id + "'s hint lacks its name");
-          for (const mark of plate.querySelectorAll(".session-badge, .law-broken")) if (mark.checkVisibility() && meets(text, box(mark))) say(id + "'s " + mark.className + " covers its name");
+          for (const mark of plate.querySelectorAll(".session-badge, .law-broken")) if (mark.checkVisibility()) {
+            if (meets(text, box(mark))) say(id + "'s " + mark.className + " covers its name");
+            if (overview && boxes.some((other, j) => j !== i && meets(other, box(mark)))) say(id + "'s " + mark.className + " reaches another plate");
+          }
           const dot = getComputedStyle(opener, "::after");
           const dotSize = parseFloat(dot.inlineSize) * (parseFloat(dot.scale) || 1);
           if (dot.content !== "none" && text.right > at.right - (parseFloat(dot.right) + dotSize) * scale + 0.1 && text.top < at.top + (parseFloat(dot.top) + dotSize) * scale - 0.1) say(id + "'s dot covers its name");
@@ -3528,7 +3531,6 @@ const nameChecks = (oneLineBelow: number) => `
         }
       }
       if (!grown) log("snap:fail no plate grew for its name");
-      if (centres.area10 && !whole.has("area10")) log("snap:fail a name of 34 characters is never whole");
       const grip = world.querySelector(".plate-resize");
       if (grip) {
         lendCamera({ x: 40, y: 40, scale: 0.5 });
@@ -3538,14 +3540,11 @@ const nameChecks = (oneLineBelow: number) => `
       }
       giveCameraBack();
       const camera = () => world.style.transform;
-      const before = camera(), fit = document.getElementById("fit-map-button");
+      const fit = document.getElementById("fit-map-button");
       fit.click();
       const first = camera();
       fit.click();
       if (camera() !== first) log("snap:fail Fit pressed twice moved from " + first + " to " + camera());
-      const { a, e, f } = new DOMMatrixReadOnly(before);
-      lendCamera({ x: e, y: f, scale: a });
-      giveCameraBack();
     }`;
 
 // 40 parts in 5 zones with 60-character names, but Area 10's 34, which two lines hold.
@@ -3579,10 +3578,11 @@ export const mapSemanticZoomNames = (on: "scan" | "flat" | "closed"): Fixture =>
     motion: "reduce", snapDone: "names ok",
     ...(on === "scan" ? { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ placements: [], map, files: Object.fromEntries(parts.map(({ id }) => [id, 3])) }) }
       : { map_state: mapState({ source: on === "flat" ? flat : map, user: { positions: {}, tiers: {} }, fog: { area0: "thick" }, ci: { ...brokenCi, parts: ["area0"] } }),
-        sessions: busySessions(), map_place: { ...busyPlace(), "hook/src/main.rs": ["area0"] } }),
+        sessions: busySessions(), map_place: { ...busyPlace(), "hook/src/main.rs": parts.map(({ id }) => id) } }),
   });
 };
 
+// One organically laid-out document at both acceptance sizes, in the draft and on the live map.
 export const mapSemanticZoom = (building: boolean): Fixture => {
   const { parts, zones, map } = longNames();
   const state = mapState({
@@ -4446,7 +4446,7 @@ export const mapSelection = (platform: "mac" | "linux"): Fixture => {
 /** Resizing an open zone's first child at 125%, reloading the same layout, then reading a brief over it. */
 export const mapResize = (): Fixture => {
   const file = JSON.parse(zonesFile());
-  file.parts.find((part: { id: string }) => part.id === "core").caption = "A long caption with enough words to fill the narrowest plate. ".repeat(12);
+  for (const part of file.parts) if (["core", "understanding"].includes(part.id)) part.caption = "A long caption with enough words to fill the narrowest plate. ".repeat(12);
   const base = mapState();
   const state = mapState({
     source: JSON.stringify(file), ready: [{ number: 334, title: "Core", head: "b".repeat(40), brief: { stale: false, writing: false, chapters: ["Core"], quiet: false } }],
@@ -4485,23 +4485,18 @@ export const mapResize = (): Fixture => {
     if (caption.scrollHeight <= caption.clientHeight || Math.abs(lines - Math.round(lines)) > 0.05 || rect(caption).bottom > rect(core()).bottom - 12 * 1.25 + 1) log("snap:fail the long caption was not cut on a whole line: " + lines + " lines");
     if (batches.length !== 1 || !batches[0].positions?.engine || !batches[0].inside?.engine?.understanding || batches[0].widths?.core !== 200) log("snap:fail incomplete resize batch " + JSON.stringify(batches));
     if (centers() !== before) log("snap:fail resize moved a child's world centre");
-    // #1452: zoomed out, a drag reserves what the saved width will: the zone's frame has one height during it, after it, and at full size.
-    const { lendCamera, giveCameraBack } = await import("./map.js");
-    const frameHeight = () => document.querySelector('#map .zone-frame[data-id="engine"]').style.height;
-    const narrow = frameHeight(), coreHeight = core().offsetHeight;
-    lendCamera({ x: 0, y: 0, scale: 0.45 });
-    if (Math.abs(core().offsetHeight - coreHeight) > 1) log("snap:fail widened Core is " + core().offsetHeight + " high at 45%, " + coreHeight + " at 125%");
-    const name = rect(core().querySelector(".plate-name")), whole = rect(core());
-    if (Math.abs(name.top + name.bottom - whole.top - whole.bottom) > 2) log("snap:fail widened Core's name is not in its middle at 45%");
-    giveCameraBack();
+    // #1452: zoomed out, a drag reserves what the saved width will: a plate never widened before has one height during it, after it, and at
+    // full size, and its name is in its middle.
     const wheel = (scale) => { const canvas = document.querySelector("#map .map-canvas"), r = rect(canvas), a = new DOMMatrixReadOnly(getComputedStyle(canvas.firstElementChild).transform).a;
       canvas.dispatchEvent(new WheelEvent("wheel", { ctrlKey: true, cancelable: true, deltaY: -Math.log(scale / a) / 0.012, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 })); };
+    const tall = () => plate("understanding").offsetHeight;
     wheel(0.45);
     let during;
-    await __snapDrag(handle(), 9, 0, async () => { during = frameHeight(); });
-    await __snapDrag(handle(), -40, 0, async () => { during = frameHeight(); });
-    if (core().offsetWidth !== 200 || during !== narrow || frameHeight() !== narrow) log("snap:fail at 45% Core's zone is " + during + " high in the drag and " + frameHeight() + " after, " + narrow + " at 125%");
+    await __snapDrag(plate("understanding").querySelector(".plate-resize"), -10, 0, async () => { during = tall(); });
+    const after = tall(), name = rect(plate("understanding").querySelector(".plate-name")), whole = rect(plate("understanding"));
+    if (Math.abs(name.top + name.bottom - whole.top - whole.bottom) > 2) log("snap:fail a widened plate's name is not in its middle at 45%");
     wheel(1.25);
+    if (during <= 76 || during !== after || after !== tall()) log("snap:fail a plate resized at 45% is " + during + " high in the drag, " + after + " after it and " + tall() + " at 125%");
     handle().focus();
     await __snapKey("ArrowRight");
     if (core().offsetWidth !== 216 || document.activeElement !== handle()) log("snap:fail right arrow did not widen the focused plate by 16");
