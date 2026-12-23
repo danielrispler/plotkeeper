@@ -125,7 +125,7 @@ pub fn rename(id: String, name: String) -> Result<(), String> {
     })])
 }
 
-/// Daniel deleted session `id`: a `StudioDelete` line in the event log, which hides its row now and
+/// Daniel hid session `id` (the page's Hide): a `StudioDelete` line in the event log, which hides its row now and
 /// after a restart.
 pub fn delete_session(id: String) -> Result<(), String> {
     append(&[serde_json::json!({

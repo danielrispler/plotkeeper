@@ -212,7 +212,7 @@ export function stripLabels(sessions: Pick<Session, "name" | "identity" | "folde
 
 /**
  * Clear landed (#244): Clear hides every landed row and offers Undo for CLEAR_WINDOW_MS. When the window closes each hidden session
- * that is still landed goes through today's Delete (`commit`); Undo commits nothing. `changed` hears the sessions still pending.
+ * that is still landed is cleared for good (`commit`); Undo commits nothing. `changed` hears the sessions still pending.
  */
 export type Clock = { set(run: () => void, ms: number): unknown; clear(id: unknown): void };
 export const CLEAR_WINDOW_MS = 8000;
@@ -220,14 +220,14 @@ type ClearDeps = { landed(id: string): Session | undefined; commit(session: Sess
 // What Clear holds: the rows it hides, and those in its window (`pending`).
 type ClearState = { hidden: Set<string>; pending: Map<string, Session>; tell(): void };
 
-// The window closed: each session still landed goes through Delete, and one whose Delete failed comes back.
+// The window closed: each session still landed is committed, and one whose commit failed comes back.
 function commitDue({ hidden, pending, tell }: ClearState, deps: ClearDeps) {
   const due = [...pending.keys()].map((id) => ({ id, session: deps.landed(id) }));
   pending.clear();
   tell();
   for (const { id, session } of due) {
     if (!session) hidden.delete(id);
-    // A row whose Delete failed comes back.
+    // A row whose commit failed comes back.
     else
       void Promise.resolve(deps.commit(session)).catch(() => {
         hidden.delete(id);
@@ -245,7 +245,7 @@ export function clearing(time: Clock, deps: ClearDeps, hidden = new Set<string>(
     timer = null;
   };
   return {
-    // The rows Clear hides: those pending and those committed, until they leave the list.
+    // The rows Clear hides: those pending and those committed, until the server says they are off the list.
     hidden,
     clear(sessions: Session[]) {
       for (const s of sessions) {
@@ -289,13 +289,22 @@ export function listSpace(target: { closest(selector: string): unknown }): boole
   return ![".item", "summary", ".project-head", "button"].some((selector) => target.closest(selector));
 }
 
-/** The sessions the list shows: all but the ended ones, which are in History (#94), and those Clear landed hid (`hidden`, #382). */
-export const sidebarSessions = <T extends Pick<Session, "state" | "id">>(sessions: T[], hidden: ReadonlySet<string> = new Set()): T[] =>
-  sessions.filter((session) => session.state !== "ended" && !hidden.has(session.id));
+// What tells the list from History: `off_list` is a cleared session's (#1524).
+type Placed = Pick<Session, "state"> & Partial<Pick<Session, "off_list">>;
 
-/** The sessions "Clear landed" would clear: every landed one it has not hidden yet; none, and the list shows no Clear landed. */
-export const landedToClear = <T extends Pick<Session, "state" | "id" | "landed">>(sessions: T[], hidden: ReadonlySet<string>): T[] =>
-  sessions.filter((session) => showsLanded(session.state, session.landed) && !hidden.has(session.id));
+/** Whether History holds the session: it ended (#94), or Clear landed took it off the list, its agent still open or not (#1524). */
+export const inHistory = (session: Placed): boolean => session.state === "ended" || !!session.off_list;
+
+/**
+ * The sessions the page shows outside History, in the list, the strip, the map's badges, the Needs you chip and the toasts: all but
+ * History's, and those Clear landed hid for its Undo window (`hidden`, #382).
+ */
+export const sidebarSessions = <T extends Placed & Pick<Session, "id">>(sessions: T[], hidden: ReadonlySet<string> = new Set()): T[] =>
+  sessions.filter((session) => !inHistory(session) && !hidden.has(session.id));
+
+/** The sessions "Clear landed" would clear: every landed one it has not hidden or cleared yet; none, and the list shows no Clear landed. */
+export const landedToClear = <T extends Placed & Pick<Session, "id" | "landed">>(sessions: T[], hidden: ReadonlySet<string> = new Set()): T[] =>
+  sessions.filter((session) => showsLanded(session.state, session.landed) && !session.off_list && !hidden.has(session.id));
 
 /** A row's hover text with the footprint's note as its last line, or without it: a row kept across redraws may carry an older one. */
 export function withNote(title: string, note: string | null): string {

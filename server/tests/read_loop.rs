@@ -404,6 +404,45 @@ fn a_due_notice_goes_to_the_page_as_an_event_only_while_it_is_unfocused() {
     );
 }
 
+/// A cleared session says nothing until its next prompt (#1524).
+#[test]
+fn a_cleared_session_is_left_out_of_the_notices_until_its_next_prompt() {
+    isolated_home::set();
+    let log = studio_hook::event_log(&std::env::home_dir().unwrap());
+    std::fs::create_dir_all(&log).unwrap();
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
+    let write = |session: &str, name: &str| {
+        let line = serde_json::json!({
+            "session_id": session, "cwd": "/nowhere", "hook_event_name": name, "prompt": "Go on.", "prompt_id": "p-1",
+            "studio_received_ms": now,
+        });
+        studio_server::append(&[line]).unwrap();
+    };
+    write("s1", "SessionStart");
+    write("s2", "SessionStart");
+    let (app, sink) = app(&log);
+    let mut follower = Follower::start_at(&app, &log, now);
+    follower.pass();
+    // Two notices, one of them on s1, told after its line `name`.
+    let mut told_after = |name: &str| {
+        write("s1", name);
+        follower.pass();
+        sink.take("notification");
+        for session in ["s1", "s2"] {
+            tell(&app, Notice::Titled("A command waits"), session, None);
+        }
+        // Notices wait 3 seconds to be combined.
+        std::thread::sleep(std::time::Duration::from_millis(3200));
+        follower.pass();
+        let sent = sink.take("notification");
+        assert_eq!(sent.len(), 1, "{name}");
+        sent[0]["session"].clone()
+    };
+    // One notice names its session, a combined one none.
+    assert_eq!(told_after("StudioClear"), "s2");
+    assert_eq!(told_after("UserPromptSubmit"), serde_json::Value::Null);
+}
+
 const MIDNIGHT: u64 = 1_796_169_600_000; // 2026-12-02T00:00:00Z
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 const HOUR: u64 = 60 * 60 * 1000;

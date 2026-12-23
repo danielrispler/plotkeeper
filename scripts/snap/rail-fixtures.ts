@@ -1171,9 +1171,9 @@ export const railFixtures = {
   railHeaderNeeds: () => withHeader(build("needs_you", { ask: questionAsk }), false),
   railHeaderRunning: () => withHeader(build("running"), true),
   railTip: () => ({ ...build("running"), snapScript: tipScript }),
-  railMenu: () => ({ ...seen(build("your_turn")), snapScript: menuScript(["Rename", "Mark unseen", "Delete"], false) }),
-  railMenuRunning: () => ({ ...build("running"), snapScript: menuScript(["Rename", "Delete"], false) }),
-  railMenuFlip: () => ({ ...seen(build("your_turn")), snapScript: menuScript(["Rename", "Mark unseen", "Delete"], true) }),
+  railMenu: () => ({ ...seen(build("your_turn")), snapScript: menuScript(["Rename", "Mark unseen", "Hide"], false) }),
+  railMenuRunning: () => ({ ...build("running"), snapScript: menuScript(["Rename", "Hide"], false) }),
+  railMenuFlip: () => ({ ...seen(build("your_turn")), snapScript: menuScript(["Rename", "Mark unseen", "Hide"], true) }),
   railContextIdle: () => ({ ...withContext(build("idle", { withBrief: true }), (s) => {
     s.work.planning = "triage";
   }), snapScript: contextIdleScript }),

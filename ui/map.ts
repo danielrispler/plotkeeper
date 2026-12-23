@@ -327,7 +327,7 @@ function showEnded(shown: boolean) {
   line.hidden = !shown;
   if (!shown) return line.replaceChildren();
   const history = pressable(text("button", "History", "quiet small"), null, () => deps.history());
-  line.replaceChildren("That session has ended. ", hint(history, "Show the ended sessions"));
+  line.replaceChildren("That session has ended. ", hint(history, "Show the ended and cleared sessions"));
 }
 
 /** Shows `path`'s map. */

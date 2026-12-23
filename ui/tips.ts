@@ -38,7 +38,7 @@ export const TIPS: Tip[] = [
   { id: "unseen", text: "Jump to unseen ({key}) opens the newest unseen.", action: "studio::JumpToUnseen" },
   { id: "next-session", text: "Next session ({key}) steps down the session list.", action: "studio::NextSession" },
   { id: "list", text: "Toggle list ({key}) opens or hides the list.", action: "studio::ToggleList" },
-  { id: "history", text: "Show history ({key}) lists ended sessions.", action: "studio::ShowHistory" },
+  { id: "history", text: "Show history ({key}) lists past sessions.", action: "studio::ShowHistory" },
   { id: "ask", text: "Ask about ({key}) asks a side question.", action: "studio::AskAbout" },
   { id: "fit-map", text: "Fit map ({key}) puts the whole map in view.", action: "studio::FitMap", when: "map" },
   { id: "pre-flight", text: "Pre-flight ({key}) frames a task's parts.", action: "studio::PreFlight", when: "map" },

@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fakeDocument } from "./dom.mjs";
-import { row, strip, projectHead, deleting } from "../../dist/list.js";
+import { row, strip, projectHead, hiding } from "../../dist/list.js";
 import { hintOf } from "../../dist/dom.js";
 import { studio } from "../../dist/state.js";
 
@@ -40,9 +40,10 @@ test("the strip's buttons have hints, and the open button's hint adds to its nam
   for (const button of [open, first]) assert.equal(button.getAttribute("title"), null);
 });
 
-test("a session's delete and a project's header have hints and no title", () => {
-  const remove = deleting(session);
-  assert.equal(words(remove), "Delete this session from the list…");
+test("a session's Hide and a project's header have hints and no title", () => {
+  const remove = hiding(session);
+  assert.equal(words(remove), "Hide this session from the list and History…");
+  assert.equal(remove.getAttribute("aria-label"), "Hide Fix the build…");
   assert.equal(remove.getAttribute("title"), null);
   const head = projectHead(/** @type {any} */ ({ key: "/a/repo", name: "repo", rollup: null, states: [], live: false }));
   const [toggle, more] = /** @type {HTMLElement[]} */ (/** @type {unknown} */ (head.childNodes));

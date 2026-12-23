@@ -67,7 +67,7 @@ export function logUncaught(target: Pick<Window, "addEventListener">) {
 export type Confirm = { heading: string; lost: string; verb: string };
 
 /**
- * Opens the confirm dialog with Cancel focused, as Delete's is (`story.ts`), and resolves to true only when Daniel confirms; Cancel, Esc
+ * Opens the confirm dialog with Cancel focused, as Hide's is (`story.ts`), and resolves to true only when Daniel confirms; Cancel, Esc
  * or any other close resolve to false. The answer comes from the button that submitted the form and from the dialog's cancel, which fire
  * with the press, not from its close event, which Chrome fires at the next frame and snap's Chrome never draws. Since it comes a frame
  * late, a close that finds the dialog open is an earlier ask's, after the dialog was opened again; it leaves this ask waiting.

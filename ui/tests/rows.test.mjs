@@ -119,31 +119,32 @@ test("second lines by state: the question, the Intention, the last Headline, and
   for (const state of /** @type {const} */ (["your_turn", "idle", "ended"])) assert.equal(secondLine(row("s", state), headline), null);
 });
 
-// Clear landed at the list's end (#382, #244): it hides the landed rows, Undo brings them back, and nothing is deleted inside the window.
-test("Clear landed hides the landed rows, Undo restores them, and nothing is deleted inside the window", () => {
+// Clear landed at the list's end (#382, #244): it hides the landed rows, Undo brings them back, and nothing is cleared inside the window.
+test("Clear landed hides the landed rows, Undo restores them, and nothing is cleared inside the window", () => {
   const listed = /** @type {Session[]} */ ([
     { id: "r", state: "running", landed: false },
     { id: "a", state: "idle", landed: true },
     { id: "b", state: "your_turn", landed: true },
     { id: "e", state: "ended", landed: true },
+    { id: "c", state: "idle", landed: true, off_list: true },
   ]);
   const ids = (sessions) => sessions.map((s) => s.id);
   let due = null;
   const time = { set: (run) => (due = run), clear: () => (due = null) };
-  const deleted = [];
-  const m = clearing(time, { landed: (id) => listed.find((s) => s.id === id && s.landed), commit: (s) => void deleted.push(s.id), changed() {} });
-  // Before Clear the list shows the landed rows, and offers Clear for every landed session, ended ones too.
+  const cleared = [];
+  const m = clearing(time, { landed: (id) => listed.find((s) => s.id === id && s.landed), commit: (s) => void cleared.push(s.id), changed() {} });
+  // Before Clear the list shows the landed rows, and offers Clear for every landed session, ended ones too, but not one cleared before.
   assert.deepEqual(ids(sidebarSessions(listed, m.hidden)), ["r", "a", "b"]);
   assert.deepEqual(ids(landedToClear(listed, m.hidden)), ["a", "b", "e"]);
   m.clear(landedToClear(listed, m.hidden));
   assert.deepEqual(ids(sidebarSessions(listed, m.hidden)), ["r"]);
   // With nothing landed left in view, Clear landed is not shown.
   assert.deepEqual(landedToClear(listed, m.hidden), []);
-  assert.deepEqual(deleted, []);
+  assert.deepEqual(cleared, []);
   m.undo();
   assert.deepEqual(ids(sidebarSessions(listed, m.hidden)), ["r", "a", "b"]);
   assert.equal(due, null, "Undo stops the window");
-  assert.deepEqual(deleted, []);
+  assert.deepEqual(cleared, []);
   assert.equal(CLEAR_WINDOW_MS, 8000);
 });
 
@@ -177,50 +178,50 @@ function clearMachine(sessions) {
     },
   };
   const live = new Map(sessions.map((s) => [s.id, s]));
-  const deleted = [];
+  const cleared = [];
   const pending = [];
   const commits = [];
   const m = clearing(time, {
     landed: (id) => (live.get(id)?.landed ? live.get(id) : undefined),
     commit: (s) => {
-      deleted.push(s.id);
+      cleared.push(s.id);
       return new Promise((resolve, reject) => commits.push({ id: s.id, resolve, reject }));
     },
     changed: (list) => void pending.push(list.map((s) => s.id)),
   });
-  return { m, time, live, deleted, pending, commits };
+  return { m, time, live, cleared, pending, commits };
 }
 const live = (id, state, extra = {}) => /** @type {Session} */ ({ id, state, unseen: false, landed: false, turns: [], questions: [], transcript: {}, ...extra });
 const landed = (id) => live(id, "idle", { landed: true });
 
-test("Clear hides every landed row, and the window's end deletes each once", () => {
-  const { m, time, deleted } = clearMachine([landed("a"), landed("b")]);
+test("Clear hides every landed row, and the window's end clears each once", () => {
+  const { m, time, cleared } = clearMachine([landed("a"), landed("b")]);
   m.clear([landed("a"), landed("b")]);
   assert.deepEqual([...m.hidden], ["a", "b"]);
   time.tick(CLEAR_WINDOW_MS - 1);
-  assert.deepEqual(deleted, []);
+  assert.deepEqual(cleared, []);
   time.tick(1);
-  assert.deepEqual(deleted, ["a", "b"]);
+  assert.deepEqual(cleared, ["a", "b"]);
   time.tick(CLEAR_WINDOW_MS * 3);
-  assert.deepEqual(deleted, ["a", "b"]);
+  assert.deepEqual(cleared, ["a", "b"]);
 });
 
 test("committed rows stay hidden until they leave the list, and a Clear before then does not commit them again", () => {
-  const { m, time, live: sessions, deleted } = clearMachine([landed("a"), landed("b")]);
+  const { m, time, live: sessions, cleared } = clearMachine([landed("a"), landed("b")]);
   m.clear([landed("a")]);
   time.tick(CLEAR_WINDOW_MS);
   assert.deepEqual([...m.hidden], ["a"]);
   // The list offers only the rows still shown, which leave "a" out.
   m.clear([landed("b")]);
   time.tick(CLEAR_WINDOW_MS);
-  assert.deepEqual(deleted, ["a", "b"]);
-  // The delete lands: the sessions leave the list and their rows stop being hidden.
+  assert.deepEqual(cleared, ["a", "b"]);
+  // The clear lands: the sessions leave the list and their rows stop being hidden.
   sessions.clear();
   m.sync();
   assert.deepEqual([...m.hidden], []);
 });
 
-test("a failed delete brings the row back", async () => {
+test("a failed clear brings the row back", async () => {
   const { m, time, commits } = clearMachine([landed("a"), landed("b")]);
   m.clear([landed("a"), landed("b")]);
   time.tick(CLEAR_WINDOW_MS);
@@ -230,23 +231,23 @@ test("a failed delete brings the row back", async () => {
   assert.deepEqual([...m.hidden], ["a"]);
 });
 
-test("Undo restores the rows and nothing is ever deleted", () => {
-  const { m, time, deleted, pending } = clearMachine([landed("a")]);
+test("Undo restores the rows and nothing is ever cleared", () => {
+  const { m, time, cleared, pending } = clearMachine([landed("a")]);
   m.clear([landed("a")]);
   m.undo();
   assert.deepEqual([...m.hidden], []);
   time.tick(CLEAR_WINDOW_MS * 3);
-  assert.deepEqual(deleted, []);
+  assert.deepEqual(cleared, []);
   assert.deepEqual(pending, [["a"], []]);
 });
 
 test("a session no longer landed when the window closes is spared", () => {
-  const { m, time, live: sessions, deleted } = clearMachine([landed("a"), landed("b")]);
+  const { m, time, live: sessions, cleared } = clearMachine([landed("a"), landed("b")]);
   m.clear([landed("a"), landed("b")]);
   sessions.set("b", live("b", "running", { landed: false }));
   sessions.delete("a");
   time.tick(CLEAR_WINDOW_MS);
-  assert.deepEqual(deleted, []);
+  assert.deepEqual(cleared, []);
 });
 
 test("sync forgets a session that stopped being landed, so the shell commits only the rest", () => {
@@ -259,14 +260,14 @@ test("sync forgets a session that stopped being landed, so the shell commits onl
 });
 
 test("a second Clear inside the window restarts it and keeps the first rows hidden", () => {
-  const { m, time, deleted } = clearMachine([landed("a"), landed("b")]);
+  const { m, time, cleared } = clearMachine([landed("a"), landed("b")]);
   m.clear([landed("a")]);
   time.tick(CLEAR_WINDOW_MS - 1);
   m.clear([landed("b")]);
   time.tick(CLEAR_WINDOW_MS - 1);
-  assert.deepEqual(deleted, []);
+  assert.deepEqual(cleared, []);
   time.tick(1);
-  assert.deepEqual(deleted, ["a", "b"]);
+  assert.deepEqual(cleared, ["a", "b"]);
 });
 
 // The spotlit session's chip on the map reads the row's own second line (#562): a seen Idle or Ended session has none, and never asks

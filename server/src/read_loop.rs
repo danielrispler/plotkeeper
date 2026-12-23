@@ -227,9 +227,14 @@ impl Effects for ServerEffects {
 }
 
 /// Adds a notice on session `session_id`'s line, naming its subagent `agent`, if any; the read loop
-/// shows it. Called without the core's lock held.
+/// shows it. A cleared session has none until its next prompt or start (#1524). Called without the core's lock held.
 pub fn tell(app: &App, notice: Notice, session_id: &str, agent: Option<&str>) {
-    let body = app.core().notice_body(session_id, agent);
+    let studio = app.core();
+    if studio.session(session_id).is_some_and(|s| s.off_list) {
+        return;
+    }
+    let body = studio.notice_body(session_id, agent);
+    drop(studio);
     let mut notices = app.notices();
     match notice {
         Notice::Titled(title) => notices.push(title, session_id, body, uptime()),

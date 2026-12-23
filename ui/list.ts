@@ -31,30 +31,30 @@ import {
   drawn,
   folds,
   heldAgents,
+  inHistory,
   landedToClear,
   rowMark,
   rowText,
   rowTime,
   secondLine,
   sessionName,
-  showsLanded,
   sidebarSessions,
   status,
   stripLabels,
   withNote,
 } from "./list-model.js";
 
-/** What the list asks of the page above it, given by `main.ts`: a press on a row, a row's delete, and a session's last Headline. */
+/** What the list asks of the page above it, given by `main.ts`: a press on a row, a row's Hide, and a session's last Headline. */
 type ListDeps = {
   pressSession(id: string, agent: string | null): unknown;
-  askDelete(session: Session): Promise<void>;
+  askHide(session: Session): Promise<void>;
   lastHeadline(session: Pick<Session, "turns">): string | null;
   // What the page keeps of sessions, pruned to those listed whenever the list arrives.
   forget(sessions: Session[]): void;
   // The sessions shown were drawn, so `listOrder` may have changed: an arrival, Clear landed or its Undo.
   drawn(): void;
 };
-let deps: ListDeps = { pressSession: () => {}, askDelete: async () => {}, lastHeadline: () => null, forget: () => {}, drawn: () => {} };
+let deps: ListDeps = { pressSession: () => {}, askHide: async () => {}, lastHeadline: () => null, forget: () => {}, drawn: () => {} };
 
 /** Wires the list to the page: what it asks of it, and its project dots read again when the window gains focus. */
 export function startList(given: ListDeps) {
@@ -269,7 +269,7 @@ function icon(name: string, path: string, click: () => void): HTMLElement {
 }
 
 /**
- * A row in the list: its toggle, when anything is drawn under it, then the row, then its PR brief's mark (#630) and its delete. They
+ * A row in the list: its toggle, when anything is drawn under it, then the row, then its PR brief's mark (#630) and its Hide. They
  * are the row's siblings, as a button holds no button, so pressing them does not select the row.
  */
 export function item(key: string, depth: number, toggle: { open: boolean; hiding: number } | null, row: HTMLElement, remove: HTMLElement | null, brief: HTMLElement | null = null) {
@@ -296,14 +296,14 @@ export function item(key: string, depth: number, toggle: { open: boolean; hiding
   return node;
 }
 
-/** A session row's delete (decision of the session list's fold and delete): the rail's dialog, asked from the row. */
-export function deleting(session: Session): HTMLElement | null {
+/** A session row's Hide (decision of the session list's fold and delete, renamed by #1524): the rail's dialog, asked from the row. */
+export function hiding(session: Session): HTMLElement | null {
   // `patch` keeps the first button and its listener, so the press reads the session as it is now.
   const now = () => studio.listed.find((listed) => listed.id === session.id) ?? session;
-  const button = icon("delete", CROSS, () => void deps.askDelete(now()).catch(failure("delete", "error")));
-  button.dataset.key = `${session.id} delete`;
-  button.setAttribute("aria-label", `Delete ${sessionName(session)}…`);
-  hint(button, "Delete this session from the list…", "start");
+  const button = icon("hide", CROSS, () => void deps.askHide(now()).catch(failure("hide", "error")));
+  button.dataset.key = `${session.id} hide`;
+  button.setAttribute("aria-label", `Hide ${sessionName(session)}…`);
+  hint(button, "Hide this session from the list and History…", "start");
   return button;
 }
 
@@ -326,7 +326,7 @@ function tree(session: Session, token: string | null): HTMLElement[] {
   const unattached = rows("unattached", 2, under);
   const label = text("p", "Unattached", "unattached");
   const brief = briefMarkFor(session, waitingOf(session, drawSidebar), openBriefOnMap);
-  const top = item(rowKey(session, "session"), 0, folds(session, children, ["session", "unattached"], shut), row(session, children, token), deleting(session), brief);
+  const top = item(rowKey(session, "session"), 0, folds(session, children, ["session", "unattached"], shut), row(session, children, token), hiding(session), brief);
   return [top, ...rows("session", 1, under), ...(unattached.length ? [label, ...unattached] : [])];
 }
 
@@ -365,16 +365,16 @@ export function strip(sessions: Session[], shown = sessions.filter((session) => 
 }
 
 
-// The page's one Clear: the list's "Clear landed" (#244, #382), and the toast offers Undo. A commit is today's Delete: the row
-// dropped, the cards kept.
-const stillLanded = (id: string) => studio.listed.find((s) => s.id === id && showsLanded(s.state, s.landed));
+// The page's one Clear: the list's "Clear landed" (#244, #382), and the toast offers Undo. Its commit moves the
+// sessions to History (#1524).
+const stillLanded = (id: string) => landedToClear(studio.listed).find((s) => s.id === id);
 const landedClear = clearing(
   { set: (run, ms) => setTimeout(run, ms), clear: (id) => clearTimeout(id as number) },
   {
     landed: stillLanded,
     commit: (session) =>
-      invoke("delete_session", { id: session.id }).catch((e) => {
-        failure("delete_session", "error")(e);
+      invoke("clear_session", { id: session.id }).catch((e) => {
+        failure("clear_session", "error")(e);
         throw e;
       }),
     changed: (pending) => {
@@ -529,13 +529,13 @@ export function drawSidebar() {
   patch(element("history-link"), [...historyLink(studio.listed), ...clearLanded(landedToClear(studio.listed, landedClear.hidden))]);
 }
 
-// The session list's link: "History · N", with N ended sessions; none when none ended. It opens History in the left panel.
-function historyLink(sessions: Pick<Session, "state">[]): HTMLElement[] {
-  const count = sessions.filter((s) => s.state === "ended").length;
+// The session list's link: "History · N", with N ended or cleared sessions; none with none of them. It opens History in the left panel.
+function historyLink(sessions: Session[]): HTMLElement[] {
+  const count = sessions.filter(inHistory).length;
   if (!count) return [];
   const link = pressable(text("button", `History · ${count}`, "history-link"), null, showHistory);
   link.dataset.key = "history";
-  return [hint(link, "Show the ended sessions", "start")];
+  return [hint(link, "Show the ended and cleared sessions", "start")];
 }
 
 // "Clear landed" at the list's end (#382), quiet, only while a landed session shows: Home's Clear (#244), with its Undo.
@@ -548,7 +548,7 @@ function clearLanded(landed: Session[]): HTMLElement[] {
 
 /**
  * The sessions are grouped by project, then by state: needs you, running, your turn, idle; the idle ones
- * fold. Ended ones are in History. The rows carry their state by shape, so the groups have no heading
+ * fold. Ended and cleared ones are in History. The rows carry their state by shape, so the groups have no heading
  * (danielrispler/Falinks#572).
  */
 export function showSessions(sessions: Session[]) {
@@ -562,7 +562,7 @@ export function showSessions(sessions: Session[]) {
   // History, in the left panel, is drawn again when the list changed under it.
   redrawPanel();
   drawShown();
-  drawChip(sessions);
+  drawChip(sidebarSessions(sessions));
 }
 
 /** The top bar's Needs you chip: how many sessions need Daniel, hidden when none, with its hint. */

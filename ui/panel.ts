@@ -120,7 +120,7 @@ export function showPanel(content: PanelContent | null, keepSelection = false) {
 
 export const closePanel = () => showPanel(null);
 
-/** History (`history.ts`), in the left panel: the ended sessions, searchable. Clicking a row selects the session. */
+/** History (`history.ts`), in the left panel: the ended and cleared sessions, searchable. Clicking a row selects the session. */
 export const showHistory = () => showPanel({ kind: "history" });
 
 /** A sheet is opening on plate `plate` (a part or a zone): below 1007 px, or over the widened diff, it takes the panel's place. */

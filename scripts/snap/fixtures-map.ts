@@ -4207,13 +4207,13 @@ export const mapSmallGaps = (): Fixture => ({
       if (document.activeElement !== code) log("snap:fail Tab from the drawer's × focused " + named(document.activeElement) + ", not its code block");
       if (!code.getAttribute("aria-label")) log("snap:fail the drawer's code block has no name");
       document.body.classList.add("list-open");
-      const contained = ["#panel-body", "#map-pre-flight", "#map-patch-review", "#palette", "nav.list", "nav.list .full", "#rename-dialog", "#delete-dialog"];
+      const contained = ["#panel-body", "#map-pre-flight", "#map-patch-review", "#palette", "nav.list", "nav.list .full", "#rename-dialog", "#hide-dialog"];
       const loose = contained.filter((selector) => getComputedStyle(document.querySelector(selector)).overscrollBehaviorY !== "contain");
       document.body.classList.remove("list-open");
       if (loose.length) log("snap:fail these scroll the page behind them at their ends: " + loose.join(", "));
       // A ::backdrop honours overscroll-behavior only as a scroll container, so it needs overflow hidden too (modern-web-guidance,
       // prevent-page-scroll-under-modal-dialog).
-      const leaky = ["#rename-dialog", "#delete-dialog", "#confirm-dialog"].filter((selector) => {
+      const leaky = ["#rename-dialog", "#hide-dialog", "#confirm-dialog"].filter((selector) => {
         const backdrop = getComputedStyle(document.querySelector(selector), "::backdrop");
         return backdrop.overflowY !== "hidden" || backdrop.overscrollBehaviorY !== "contain";
       });

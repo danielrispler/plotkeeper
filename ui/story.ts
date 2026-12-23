@@ -203,7 +203,7 @@ function showJump(session: Session) {
 // The "⋯" menu's actions, for a session's own view.
 function showActions(session: Session, agent: Subagent | null) {
   const own = agent === null;
-  // Rename and Delete give the focus back to ⋯ when their dialog closes (spec #1035): it is focused before the dialog opens, and a
+  // Rename and Hide give the focus back to ⋯ when their dialog closes (spec #1035): it is focused before the dialog opens, and a
   // closing modal dialog puts the focus back where it was.
   const fromMenu = (ask: () => unknown) => () => {
     element("rail-more").focus();
@@ -213,8 +213,8 @@ function showActions(session: Session, agent: Subagent | null) {
   element("rename").onclick = fromMenu(() => askName(session));
   element("mark-unseen").hidden = !own || session.state !== "your_turn" || session.unseen === true;
   element("mark-unseen").onclick = () => void invoke("mark_unseen", { id: session.id }).catch(failure("mark_unseen", "error"));
-  element("delete").hidden = !own;
-  element("delete").onclick = fromMenu(() => askDelete(session).catch(report));
+  element("hide").hidden = !own;
+  element("hide").onclick = fromMenu(() => askHide(session).catch(report));
 }
 
 // The step the agent is on: its tool, its detail with long paths shortened, and its full command, folded.
@@ -1045,9 +1045,9 @@ function askName(session: Session) {
   dialog.showModal();
 }
 
-// Shows a failed delete's reason over the story.
+// Shows a failed hide's reason over the story.
 function report(error: unknown) {
-  failure("delete", "error")(error);
+  failure("hide", "error")(error);
 }
 
 // Opens `dialog` and resolves to the button Daniel chose, "" for Esc.
@@ -1059,11 +1059,11 @@ function choice(dialog: HTMLDialogElement): Promise<string> {
   });
 }
 
-/** Delete: asks, then drops the row; the cards are kept. */
-export async function askDelete(session: Session) {
-  const dialog = element("delete-dialog", HTMLDialogElement);
-  element("delete-name").textContent = sessionName(session);
-  if ((await choice(dialog)) !== "delete") return;
+/** Hide: asks, then takes the session off the list and out of History; its data is kept. */
+export async function askHide(session: Session) {
+  const dialog = element("hide-dialog", HTMLDialogElement);
+  element("hide-name").textContent = sessionName(session);
+  if ((await choice(dialog)) !== "hide") return;
   await invoke("delete_session", { id: session.id });
 }
 
