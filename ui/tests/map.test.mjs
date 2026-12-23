@@ -401,14 +401,16 @@ test("the open live map retires its weekly brackets when the project has shown m
 });
 
 test("map zoom crosses only the text thresholds and overview bands", () => {
-  /** @type {[number, string][]} */
+  /** @type {[number, string, boolean?][]} */
   const bands = [
     [1, "detail"], [0.96, "detail"], [0.959, "captions"], [12 / 14, "captions"],
     [0.85, "overview-near"], [0.7, "overview-near"], [0.65, "overview-near"],
-    [0.649, "overview-middle"], [0.5, "overview-middle"], [0.499, "overview-far"], [0.2, "overview-far"],
+    [0.649, "overview-middle"], [0.5, "overview-middle"], [0.499, "overview-far"],
+    [0.33, "overview-far"], [0.329, "overview-far-line"], [0.2, "overview-far-line"],
+    [0.4, "overview-far", true], [0.399, "overview-far-line", true], [0.5, "overview-middle", true],
   ];
-  for (const [scale, expected] of bands) {
-    assert.equal(zoomBand(scale), expected, `at scale ${scale}`);
+  for (const [scale, expected, zoneOpen = false] of bands) {
+    assert.equal(zoomBand(scale, zoneOpen), expected, `at scale ${scale}, ${zoneOpen ? "a zone open" : "no zone open"}`);
   }
 });
 

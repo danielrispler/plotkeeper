@@ -3469,8 +3469,86 @@ export const mapFirstCamera = (): Fixture => {
   });
 };
 
-// One organically laid-out document at both acceptance sizes, in the draft and on the live map.
-export const mapSemanticZoom = (building: boolean): Fixture => {
+// #1452: a name takes two lines at most, its plate grows around a fixed centre, and nothing meets anything else, at every band and just
+// either side of the one-line limit. Drawn with the brief's camera, which can go below the wheel's floor. Ends on the fitted map.
+const nameChecks = (oneLineBelow: number) => `
+    {
+      const { lendCamera, giveCameraBack } = await import("./map.js");
+      const world = document.querySelector("#map-body .map-world");
+      const all = (selector) => [...world.querySelectorAll(selector)].filter((node) => node.checkVisibility());
+      const box = (node) => node.getBoundingClientRect();
+      const meets = (x, y) => Math.min(x.right, y.right) - Math.max(x.left, y.left) > 0.1 && Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top) > 0.1;
+      const within = (x, y) => x.left >= y.left - 0.1 && x.right <= y.right + 0.1 && x.top >= y.top - 0.1 && x.bottom <= y.bottom + 0.1;
+      const plates = all(".plate"), names = plates.map((plate) => plate.querySelector(".plate-name"));
+      const centres = {}, whole = new Set();
+      let grown = 0;
+      for (const scale of [0.24, ${oneLineBelow} - 0.001, ${oneLineBelow}, 0.34, 0.399, 0.4, 0.45, 0.499, 0.5, 0.649, 0.65, 0.85, 12 / 14, 0.959, 0.96, 1, 1.25]) {
+        lendCamera({ x: 40, y: 40, scale });
+        const say = (words) => log("snap:fail names at " + scale + ": " + words);
+        const boxes = plates.map(box), overview = scale < 12 / 14;
+        const frames = all(".zone-frame").map((node) => ({ box: box(node), head: box(node.querySelector(".zone-head")) }));
+        plates.forEach((plate, i) => {
+          const at = boxes[i], id = plate.dataset.id, name = names[i], text = box(name);
+          const twin = boxes.findIndex((other, j) => j > i && meets(at, other));
+          if (twin >= 0) say(id + " meets " + plates[twin].dataset.id);
+          if (frames.some(({ head }) => meets(at, head))) say(id + " reaches a zone's header");
+          if (frames.length && !frames.some((frame) => within(at, frame.box))) say(id + " leaves its zone");
+          const centre = [(at.left + at.right) / 2, (at.top + at.bottom) / 2].map((each) => (each - 40) / scale);
+          const area = box(world.parentElement);
+          centre[0] -= area.left / scale; centre[1] -= area.top / scale;
+          centres[id] ??= centre;
+          if (centre.some((each, j) => Math.abs(each - centres[id][j]) > 0.6)) say(id + " moved from " + centres[id] + " to " + centre);
+          const height = at.height / scale;
+          if (height < 75.9) say(id + " is only " + height + " high");
+          if (height > 77) grown++;
+          const lines = name.clientHeight / parseFloat(getComputedStyle(name).lineHeight);
+          if (lines > (scale < ${oneLineBelow} ? 1.1 : 2.1)) say(id + " has " + lines + " lines");
+          if (!within(text, at)) say(id + "'s name passes its plate");
+          if (parseFloat(getComputedStyle(name).fontSize) * scale < 11.999) say(id + "'s name is below 12 px");
+          if (overview && Math.abs((text.top + text.bottom - at.top - at.bottom) / 2) > 1) say(id + "'s name is not in the middle");
+          const cut = name.scrollWidth > name.clientWidth + 1 || name.scrollHeight > name.clientHeight + 1;
+          if (cut && whole.has(id)) say(id + " was whole further out and is cut");
+          if (!cut) whole.add(id);
+          if (cut && id === "area10" && scale >= 0.5) say("a name of 34 characters is cut");
+          const opener = plate.querySelector(".plate-open");
+          const hint = document.getElementById(opener.getAttribute("interestfor") ?? opener.getAttribute("data-hint"));
+          if (!hint?.textContent.includes(name.textContent)) say(id + "'s hint lacks its name");
+          for (const mark of plate.querySelectorAll(".session-badge, .law-broken")) if (mark.checkVisibility()) {
+            if (meets(text, box(mark))) say(id + "'s " + mark.className + " covers its name");
+            if (overview && boxes.some((other, j) => j !== i && meets(other, box(mark)))) say(id + "'s " + mark.className + " reaches another plate");
+          }
+          const dot = getComputedStyle(opener, "::after");
+          const dotSize = parseFloat(dot.inlineSize) * (parseFloat(dot.scale) || 1);
+          if (dot.content !== "none" && text.right > at.right - (parseFloat(dot.right) + dotSize) * scale + 0.1 && text.top < at.top + (parseFloat(dot.top) + dotSize) * scale - 0.1) say(id + "'s dot covers its name");
+          const grip = plate.querySelector(".plate-resize");
+          if (grip && (getComputedStyle(grip, "::after").opacity === "0") !== overview) say(id + "'s grip");
+        });
+        const matrix = world.querySelector(".map-links").getScreenCTM();
+        const landings = [...boxes, ...frames.map((frame) => frame.box)];
+        for (const line of all(".map-links line.link")) for (const end of ["1", "2"]) {
+          const p = new DOMPoint(line["x" + end].baseVal.value, line["y" + end].baseVal.value).matrixTransform(matrix);
+          if (!landings.some((at) => p.x >= at.left - 1 && p.x <= at.right + 1 && p.y >= at.top - 1 && p.y <= at.bottom + 1)) say(line.dataset.link + " ends beside its plate");
+        }
+      }
+      if (!grown) log("snap:fail no plate grew for its name");
+      const grip = world.querySelector(".plate-resize");
+      if (grip) {
+        lendCamera({ x: 40, y: 40, scale: 0.5 });
+        grip.focus({ preventScroll: true });
+        if (getComputedStyle(grip, "::after").opacity !== "1") log("snap:fail a focused grip is not drawn");
+        grip.blur();
+      }
+      giveCameraBack();
+      const camera = () => world.style.transform;
+      const fit = document.getElementById("fit-map-button");
+      fit.click();
+      const first = camera();
+      fit.click();
+      if (camera() !== first) log("snap:fail Fit pressed twice moved from " + first + " to " + camera());
+    }`;
+
+// 40 parts in 5 zones with 60-character names, but Area 10's 34, which two lines hold.
+const longNames = () => {
   const doc = JSON.parse(mapScanOf().map);
   const zones = Array.from({ length: 5 }, (_, i) => ({
     id: "zone" + i, name: ("Zone " + i + " · User-facing workflows and supporting services").padEnd(60, "–"),
@@ -3478,7 +3556,7 @@ export const mapSemanticZoom = (building: boolean): Fixture => {
   }));
   const parts = Array.from({ length: 40 }, (_, i) => ({
     ...doc.parts[0], id: "area" + i, zone: zones[Math.floor(i / 8)].id,
-    name: ("Area " + i + " · Integration and configuration for this part").padEnd(60, "–"),
+    name: i === 10 ? "Area 10 · Integration and settings" : ("Area " + i + " · Integration and configuration for this part").padEnd(60, "–"),
     caption: "Coordinates the work of this part", purpose: "Does the work of this part.", paths: ["area" + i + "/"],
   }));
   const map = JSON.stringify({
@@ -3486,6 +3564,27 @@ export const mapSemanticZoom = (building: boolean): Fixture => {
     links: zones.slice(1).map((_, i) => ({ id: "link" + i, from: parts[i * 8].id, to: parts[(i + 1) * 8].id, kind: "import" })),
     laws: [{ id: "area-law", on: "area0", text: "A part keeps its own records.", backing: "trust" }],
   });
+  return { parts, zones, map };
+};
+
+/** #1452: the same names on the scan, on a live map without zones, whose one-line limit is lower, and on closed zones' plates. */
+export const mapSemanticZoomNames = (on: "scan" | "flat" | "closed"): Fixture => {
+  const { parts, map } = longNames();
+  const flat = JSON.stringify({ ...JSON.parse(map), zones: [], parts: parts.map(({ zone: _, ...part }) => part) });
+  return mapOpened(`
+    if (document.querySelectorAll("#map-body .plate").length !== ${on === "closed" ? 5 : 40}) return log("snap:fail the plates drawn");
+    ${nameChecks(on === "scan" ? 0.4 : 0.33)}
+    log("names ok");`, {
+    motion: "reduce", snapDone: "names ok",
+    ...(on === "scan" ? { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ placements: [], map, files: Object.fromEntries(parts.map(({ id }) => [id, 3])) }) }
+      : { map_state: mapState({ source: on === "flat" ? flat : map, user: { positions: {}, tiers: {} }, fog: { area0: "thick" }, ci: { ...brokenCi, parts: ["area0"] } }),
+        sessions: busySessions(), map_place: { ...busyPlace(), "hook/src/main.rs": parts.map(({ id }) => id) } }),
+  });
+};
+
+// One organically laid-out document at both acceptance sizes, in the draft and on the live map.
+export const mapSemanticZoom = (building: boolean): Fixture => {
+  const { parts, zones, map } = longNames();
   const state = mapState({
     source: map, user: { positions: {}, tiers: {}, open: zones.map(({ id }) => id) },
     fog: { area0: "thick" }, not_verified: { area0: "Needs another look" },
@@ -3577,19 +3676,17 @@ export const mapSemanticZoom = (building: boolean): Fixture => {
           log("snap:fail now mark size at " + scale + ": " + JSON.stringify({ got, normal }));
         }
       }
-      // #1471: a word never runs over the name beside it, however long, and leaves the plates their size.
+      // #1471: a word never runs over the name beside it, however long.
       if (building) {
         for (const state of shown(".plate-state:not(.visually-hidden)")) {
           if (intersects(state, state.parentElement.querySelector(".plate-name"))) log("snap:fail at " + scale + " " + state.textContent + " runs over " + state.parentElement.querySelector(".plate-name").textContent);
         }
-        if (plates.some((plate) => Math.abs(plate.offsetHeight - 76) > 1)) log("snap:fail plate heights at " + scale + ": " + plates.map((plate) => plate.offsetHeight));
       }
       for (const title of titles) {
         const style = getComputedStyle(title);
         const opener = title.closest("button");
         const hint = document.getElementById(opener.getAttribute("interestfor") ?? opener.getAttribute("data-hint"));
-        if (!title.checkVisibility() || !hint?.textContent.includes(title.textContent) || style.textOverflow !== "ellipsis" ||
-          (title.closest(".plate") && title.scrollWidth <= title.clientWidth)) log("snap:fail title or full hint at " + scale + ": " + title.textContent);
+        if (!title.checkVisibility() || !hint?.textContent.includes(title.textContent) || style.textOverflow !== "ellipsis") log("snap:fail title or full hint at " + scale + ": " + title.textContent);
       }
       for (const node of shown(".plate-name, .plate-caption, .plate-state, .plate-count, .plate-unverified, .session-badge")) {
         const size = parseFloat(getComputedStyle(node).fontSize) * view().a;
@@ -3604,6 +3701,7 @@ export const mapSemanticZoom = (building: boolean): Fixture => {
       log("snap:fail wheel within a band changed a class, band or text layout");
     }
     observer.disconnect();
+    ${nameChecks(0.4)}
     if (!building) {
       ${openBrief()}
       await wait(300);
@@ -4348,7 +4446,7 @@ export const mapSelection = (platform: "mac" | "linux"): Fixture => {
 /** Resizing an open zone's first child at 125%, reloading the same layout, then reading a brief over it. */
 export const mapResize = (): Fixture => {
   const file = JSON.parse(zonesFile());
-  file.parts.find((part: { id: string }) => part.id === "core").caption = "A long caption with enough words to fill the narrowest plate. ".repeat(12);
+  for (const part of file.parts) if (["core", "understanding"].includes(part.id)) part.caption = "A long caption with enough words to fill the narrowest plate. ".repeat(12);
   const base = mapState();
   const state = mapState({
     source: JSON.stringify(file), ready: [{ number: 334, title: "Core", head: "b".repeat(40), brief: { stale: false, writing: false, chapters: ["Core"], quiet: false } }],
@@ -4387,6 +4485,18 @@ export const mapResize = (): Fixture => {
     if (caption.scrollHeight <= caption.clientHeight || Math.abs(lines - Math.round(lines)) > 0.05 || rect(caption).bottom > rect(core()).bottom - 12 * 1.25 + 1) log("snap:fail the long caption was not cut on a whole line: " + lines + " lines");
     if (batches.length !== 1 || !batches[0].positions?.engine || !batches[0].inside?.engine?.understanding || batches[0].widths?.core !== 200) log("snap:fail incomplete resize batch " + JSON.stringify(batches));
     if (centers() !== before) log("snap:fail resize moved a child's world centre");
+    // #1452: zoomed out, a drag reserves what the saved width will: a plate never widened before has one height during it, after it, and at
+    // full size, and its name is in its middle.
+    const wheel = (scale) => { const canvas = document.querySelector("#map .map-canvas"), r = rect(canvas), a = new DOMMatrixReadOnly(getComputedStyle(canvas.firstElementChild).transform).a;
+      canvas.dispatchEvent(new WheelEvent("wheel", { ctrlKey: true, cancelable: true, deltaY: -Math.log(scale / a) / 0.012, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 })); };
+    const tall = () => plate("understanding").offsetHeight;
+    wheel(0.45);
+    let during;
+    await __snapDrag(plate("understanding").querySelector(".plate-resize"), -10, 0, async () => { during = tall(); });
+    const after = tall(), name = rect(plate("understanding").querySelector(".plate-name")), whole = rect(plate("understanding"));
+    if (Math.abs(name.top + name.bottom - whole.top - whole.bottom) > 2) log("snap:fail a widened plate's name is not in its middle at 45%");
+    wheel(1.25);
+    if (during <= 76 || during !== after || after !== tall()) log("snap:fail a plate resized at 45% is " + during + " high in the drag, " + after + " after it and " + tall() + " at 125%");
     handle().focus();
     await __snapKey("ArrowRight");
     if (core().offsetWidth !== 216 || document.activeElement !== handle()) log("snap:fail right arrow did not widen the focused plate by 16");

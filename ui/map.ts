@@ -400,7 +400,7 @@ function applyCamera(glide: boolean) {
   const world = surface?.firstElementChild as HTMLElement | null;
   if (!surface || !rig || !world) return;
   const { scale, x, y } = rig.shown();
-  const band = zoomBand(scale);
+  const band = zoomBand(scale, world.querySelector(".zone-frame") !== null);
   const previousBand = world.dataset.zoomBand;
   if (previousBand !== band) {
     world.dataset.zoomBand = band;
@@ -468,13 +468,21 @@ const drawnSize = (current: Pick<MapView, "sizes" | "open" | "inside">, id: stri
   return inside ? frameSize(inside, current.sizes) : sizeOf(current.sizes, id);
 };
 
-// Use the drawn nodes, so a deleted part's saved spot and the children of a closed zone cannot enlarge Fit.
-export function drawnBounds(current: { slots: { canvas: HTMLElement }; positions: Record<string, Point> }, ids?: ReadonlySet<string>) {
+type Drawn = { slots: { canvas: HTMLElement } } & Pick<MapView, "positions" | "sizes" | "open" | "inside">;
+// The scan and the build as drawn: standard plates, every zone open.
+function drawnScan(canvas: HTMLElement): Drawn {
+  const { at, inside } = scanSpots(canvas) ?? { at: {}, inside: {} };
+  return { slots: { canvas }, positions: at, sizes: {}, open: new Set(Object.keys(inside)), inside };
+}
+
+// Use the drawn nodes, so a deleted part's saved spot and the children of a closed zone cannot enlarge Fit. Their sizes are the layout's:
+// a plate's drawn height follows the zoom, which would make a second Fit differ from the first.
+export function drawnBounds(current: Drawn, ids?: ReadonlySet<string>) {
   const nodes = current.slots.canvas.querySelectorAll<HTMLElement>(".plate, .zone-frame, .actor");
   const boxes = [...nodes].flatMap((node) => {
     const id = node.dataset.id;
     const at = id && own(current.positions, id);
-    return at && (!ids || ids.has(id)) ? [{ ...at, w: node.offsetWidth, h: node.offsetHeight }] : [];
+    return at && (!ids || ids.has(id)) ? [{ ...at, ...drawnSize(current, id) }] : [];
   });
   return boxes.length ? boundsOf(boxes) : null;
 }
@@ -489,7 +497,7 @@ function boundsOf(boxes: (Point & Size)[]) {
 function fittedCamera(current = view, first = false) {
   const canvas = current?.slots.canvas ?? surface;
   if (!canvas?.clientWidth || !canvas.clientHeight) return null;
-  const box = drawnBounds(current ?? { slots: { canvas }, positions: scanSpots(canvas)?.at ?? {} });
+  const box = drawnBounds(current ?? drawnScan(canvas));
   if (!box) return unmoved;
   const bar = canvas.parentElement?.querySelector(".map-scan-card");
   const top = bar ? bar.getBoundingClientRect().bottom - canvas.getBoundingClientRect().top : 0;
@@ -629,7 +637,7 @@ function revealOnCanvas(ids: string[]) {
   if (!canvas?.clientWidth || !rig || rig.lent()) return;
   const bounds = shown
     ? drawnBounds(shown, new Set(ids.map((id) => drawnAs(shown.zoneOf, id, shown.open))))
-    : drawnBounds({ slots: { canvas }, positions: scanSpots(canvas)?.at ?? {} }, new Set(ids));
+    : drawnBounds(drawnScan(canvas), new Set(ids));
   if (!bounds) return;
   const to = revealPan(rig.user(), bounds.x0, bounds.x1, clearBand(canvas), mapGutter);
   if (to !== rig.user()) moveCamera(to, true);
@@ -1459,6 +1467,11 @@ function showWidth(plate: HTMLElement, width: number) {
   plate.classList.add("resized");
   plate.style.width = `${width}px`;
 }
+// The overview hides the caption, so the plate is told the height it keeps (`style.css`).
+function showSize(plate: HTMLElement, { w, h }: Size) {
+  showWidth(plate, w);
+  plate.style.setProperty("--resized-h", `${h}px`);
+}
 
 // Keep each project’s camera, automatic placements and manual layout edits in the order they were made.
 const layoutWrites = new Map<string, Promise<unknown>>();
@@ -1544,7 +1557,7 @@ const resizeStart = (current: MapView, id: string, zone: string | undefined) => 
 function widthHandle(plate: HTMLElement, item: Part | Zone, current: MapView, links: SVGElement) {
   const id = item.id;
   const saved = own(current.state.user.widths, id);
-  if (saved !== undefined) showWidth(plate, saved);
+  if (saved !== undefined) showSize(plate, sizeOf(current.sizes, id));
   if (current.scrub || lit || current.diff) return;
   const handle = pressable(text("button", "", "btn plate-resize"), null);
   handle.dataset.key = `resize ${id}`;
@@ -1557,8 +1570,9 @@ function widthHandle(plate: HTMLElement, item: Part | Zone, current: MapView, li
   const preview = (from: ReturnType<typeof resizeStart>, width: number) => {
     width = clampWidth(width);
     if (width === sizeOf(current.sizes, id).w) return;
-    showWidth(plate, width);
-    current.sizes = { ...from.sizes, [id]: { w: width, h: plate.offsetHeight } };
+    // Measured off the map, as the saved width will be: the plate's own height follows the zoom.
+    current.sizes = { ...from.sizes, ...measuredSizes(current.doc, current.zoneOf, { [id]: width }) };
+    showSize(plate, sizeOf(current.sizes, id));
     if (zone && from.zoneSpot && from.inside) {
       const resized = resizeInside(from.zoneSpot, from.inside, from.sizes, current.sizes);
       put(current.positions, zone, resized.spot);

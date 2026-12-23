@@ -38,12 +38,13 @@ export function firstCamera(box: Rect, area: { w: number; h: number }, gutter: n
 }
 
 // 12 px over `--size-small` (12.5px) and `--size` (14px) in tokens.css.
-export function zoomBand(scale: number) {
+// The last band holds each name to one line: two would reach the next plate, or an open zone's header sooner (#1452).
+export function zoomBand(scale: number, zoneOpen: boolean) {
   if (scale >= 12 / 12.5) return "detail";
   if (scale >= 12 / 14) return "captions";
   if (scale >= 0.65) return "overview-near";
   if (scale >= 0.5) return "overview-middle";
-  return "overview-far";
+  return scale >= (zoneOpen ? 0.4 : 0.33) ? "overview-far" : "overview-far-line";
 }
 
 /**
