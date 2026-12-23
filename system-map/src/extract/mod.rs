@@ -8,6 +8,7 @@ mod cargo;
 mod contract;
 mod dart;
 mod dotnet;
+mod elixir;
 mod folders;
 mod go;
 mod java;

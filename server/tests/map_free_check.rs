@@ -1178,4 +1178,15 @@ fn only_parts_whose_code_is_all_skipped_tests_explain_missing_imports() {
     bench.commit("python/helper_test.ts", "export const x = 1;\n");
     assert!(bench.focus());
     assert_eq!(bench.state()["skipped_test_parts"], json!([]));
+
+    // Elixir: `*_test.exs` files and a skipped `test` folder are tests; a part of migrations, `.exs` too, is not.
+    map["extractors"] = json!(["elixir-references"]);
+    map["parts"][0]["paths"] = json!(["elixir/"]);
+    map["parts"][1]["paths"] = json!(["migrations/"]);
+    write(&bench.main, "elixir/app_test.exs", "App\n");
+    write(&bench.main, "elixir/test/support/case.ex", "App\n");
+    write(&bench.main, "migrations/1_create.exs", "App\n");
+    bench.commit("system-map.json", &map.to_string());
+    assert!(bench.focus());
+    assert_eq!(bench.state()["skipped_test_parts"], json!(["a"]));
 }

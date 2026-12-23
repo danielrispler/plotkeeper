@@ -612,8 +612,15 @@ fn a_language_no_extractor_reads_is_detected_and_named() {
                 ("lib/a.ex".to_string(), "x\n"),
                 ("lib/b.exs".to_string(), "x\n"),
             ],
-            vec![],
             vec!["Elixir"],
+            vec![],
+            vec!["elixir-references"],
+        ),
+        (
+            "a Scala repository",
+            vec![("src/A.scala".to_string(), "x\n")],
+            vec![],
+            vec!["Scala"],
             vec![],
         ),
         (

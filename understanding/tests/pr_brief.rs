@@ -317,6 +317,11 @@ fn a_language_counts_as_unread_by_the_maps_extractors() {
         .unwrap(),
         [".kt"]
     );
+    // `.exs` files are the Elixir extractor's too, though it skips them all.
+    let elixir = paths(&["alpha/a.ex", "beta/b.exs"]);
+    assert_eq!(no_extractor(&none, &elixir).unwrap(), [".ex", ".exs"]);
+    let named = map(r#""extractors": ["elixir-references"],"#);
+    assert!(no_extractor(&named, &elixir).unwrap().is_empty());
     let mixed = paths(&[
         "alpha/a.py",
         "alpha/a.kt",
