@@ -388,6 +388,8 @@ const chromeArgs = [
   ...(process.env.SNAP_SCROLLBARS === "overlay" ? ["--hide-scrollbars"] : []),
   ...(process.env.SNAP_SCROLLBARS === "classic" ? ["--disable-features=OverlayScrollbar"] : []),
   ...(fixture.motion ? [fixture.motion === "reduce" ? "--force-prefers-reduced-motion" : "--force-prefers-no-reduced-motion"] : []),
+  // Blink's own numbers: hover "none" is 1, and a coarse pointer 2.
+  ...(fixture.touch ? ["--blink-settings=primaryHoverType=1,availableHoverTypes=1,primaryPointerType=2,availablePointerTypes=2"] : []),
   `http://127.0.0.1:${server.address().port}/index.html`,
 ];
 // A screenshot left from an earlier run must not pass for this one's.

@@ -1241,9 +1241,6 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 }
 /* Far out, half the padding leaves two lines room between a zone's plates. */
 .map-world[data-zoom-band^="overview-far"] .plate { padding-block: var(--sp-3); }
-@media (hover: hover) {
-  .map-world[data-zoom-band^="overview"] .plate:not(:hover, :focus-within) > .plate-resize::after { opacity: 0; }
-}
 /* The attention dot remains when the draft's state words become too small. */
 .map-world :is(.plate.draft, .zone-head):is(.writer-failed, .reviewer-failed, .flagged) .plate-open::after {
   content: "";
@@ -1281,15 +1278,41 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
          display: flex; flex-direction: column; gap: var(--sp-1); border-radius: var(--radius-pane); background: var(--plate); touch-action: none; user-select: none;
          box-shadow: inset 0 0 0 var(--hair) var(--plate-edge), var(--shadow); cursor: grab; transition: box-shadow var(--plate-move); }
 .plate.resized { max-height: calc(2 * var(--plate-h)); }
-.plate.resized .btn.plate-open { min-height: 0; padding-inline-end: var(--sp-4); }
+.plate.resized .btn.plate-open { min-height: 0; }
 /* A wrapped caption ends on a whole line with an ellipsis. A width saved without a height gets four lines, within twice the plate's height. */
 .plate.resized .plate-caption { white-space: normal; overflow-wrap: anywhere; line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; }
 .plate.resized .plate-count { flex-shrink: 0; }
 /* A plate with a height of its own (spec #1498) keeps it, and its caption takes the whole lines that fit (`measure`, map.ts). */
 .plate.set { min-height: var(--resized-h); max-height: none; }
 .plate.set .plate-caption { -webkit-line-clamp: var(--caption-lines); line-clamp: var(--caption-lines); }
-.btn.plate-resize { position: absolute; right: calc(-1 * var(--sp-2)); top: 50%; transform: translateY(-50%); width: var(--control); height: var(--control); padding: 0; background: transparent; cursor: ew-resize; touch-action: none; }
-.btn.plate-resize::after { content: ""; display: block; margin: auto; width: var(--halo); height: var(--icon); border-inline: var(--hair) solid currentColor; color: var(--muted); }
+/* A plate's resize control (spec #1498): a box the plate's size for the keyboard's focus ring, which takes no press itself, under all the
+   plate holds. The band along its border does: mostly outside the edge, one size on screen at every zoom. */
+.btn.plate-resize, .btn.plate-resize:hover:not(:disabled, [aria-disabled="true"]), .btn.plate-resize:active:not(:disabled, [aria-disabled="true"]) { background: none; }
+.btn.plate-resize { position: absolute; inset: 0; z-index: var(--z-behind); padding: 0; border-radius: inherit; pointer-events: none; --mark-ink: color-mix(in srgb, var(--muted) 50%, transparent); }
+/* The corners' marks show while the plate is pointed at or its control has the keyboard; a device without hover keeps them, fainter. */
+@media (hover: hover) {
+  .btn.plate-resize { --mark-ink: transparent; }
+}
+.plate:hover > .plate-resize, .btn.plate-resize:focus-visible { --mark-ink: var(--muted); }
+.plate-edge { --out: calc(var(--band-out) / var(--cam-scale, 1)); --in: calc(var(--band-in) / var(--cam-scale, 1)); --half-mark: calc(var(--plate-mark) / 2 / var(--cam-scale, 1));
+              position: absolute; inset: 0; pointer-events: auto; touch-action: none; }
+@media (pointer: coarse) {
+  .plate-edge { --band-out: var(--band-out-touch); }
+}
+.plate-edge.north { inset-block: calc(-1 * var(--out)) calc(100% - var(--in)); }
+.plate-edge.south { inset-block: calc(100% - var(--in)) calc(-1 * var(--out)); }
+.plate-edge.west { inset-inline: calc(-1 * var(--out)) calc(100% - var(--in)); }
+.plate-edge.east { inset-inline: calc(100% - var(--in)) calc(-1 * var(--out)); }
+.plate-edge:is(.north, .south) { cursor: ns-resize; }
+.plate-edge:is(.west, .east) { cursor: ew-resize; }
+.plate-edge:is(.north.west, .south.east) { cursor: nwse-resize; }
+.plate-edge:is(.north.east, .south.west) { cursor: nesw-resize; }
+.plate-edge:is(.north, .south):is(.west, .east)::after { content: ""; position: absolute; width: calc(2 * var(--half-mark)); height: calc(2 * var(--half-mark)); background: var(--mark-ink); }
+.plate-edge::after { pointer-events: none; }
+.plate-edge.north::after { bottom: calc(var(--in) - var(--half-mark) - var(--plate-mark-in)); }
+.plate-edge.south::after { top: calc(var(--in) - var(--half-mark) - var(--plate-mark-in)); }
+.plate-edge.west::after { right: calc(var(--in) - var(--half-mark) - var(--plate-mark-in)); }
+.plate-edge.east::after { left: calc(var(--in) - var(--half-mark) - var(--plate-mark-in)); }
 .plate.dragging, .actor.dragging { cursor: grabbing; transition: none; }
 .plate.tier-core { background: var(--plate-core); }
 .plate.tier-black-box { background: var(--plate-black); box-shadow: inset 0 0 0 var(--hair) var(--plate-black-edge); color: var(--muted); }
@@ -2443,7 +2466,6 @@ body.timeline-on .map-legend { display: none; }
     --law-check: color-mix(in srgb, var(--fg) 55%, transparent);
     --law-trust: color-mix(in srgb, var(--muted) 55%, transparent);
   }
-  & > .plate-resize::after { color: color-mix(in srgb, var(--muted) 50%, transparent); }
 }
 
 /* A folded live project still has a chevron. Only an inactive header with no live sessions loses weight. */

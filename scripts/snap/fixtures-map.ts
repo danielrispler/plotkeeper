@@ -655,6 +655,7 @@ export const mapDiffZones = (): Fixture => {
       if (!ghost?.classList.contains("d-removed") || tagOf(ghost) !== "Gone") return log("snap:fail IO is not a Gone ghost: " + ghost?.className);
       if (getComputedStyle(ghost).outlineStyle !== "dashed") log("snap:fail the gone zone's edge is not dashed");
       if (ghost.querySelector(".zone-toggle")) log("snap:fail the gone zone has a +");
+      if (document.querySelector("#map .plate-resize, #map .plate-edge")) log("snap:fail a Map diff can resize a plate");
       if (!getComputedStyle(ghost.querySelector(".plate-name")).textDecorationLine.includes("line-through")) log("snap:fail the gone zone's name is not struck");
       if (!surface?.classList.contains("d-added") || tagOf(surface) !== "New") return log("snap:fail Surface is not open and New: " + surface?.className);
       if (getComputedStyle(surface).outlineStyle !== "solid") log("snap:fail the new zone's edge is not a solid outline");
@@ -979,7 +980,7 @@ export const mapPartKeys = (): Fixture => {
       for (const plate of plates) {
         const open = plate.querySelector(":scope > button.plate-open");
         const handle = plate.querySelector(".plate-resize");
-        if (!handle || !__snapName(handle).includes(plate.querySelector(".plate-name").textContent)) return log("snap:fail missing named width handle for " + plate.dataset.id);
+        if (!handle || __snapName(handle) !== "Resize " + plate.querySelector(".plate-name").textContent + " with the arrow keys") return log("snap:fail " + plate.dataset.id + "'s resize control is named " + (handle && __snapName(handle)));
         const words = [".plate-name", ".plate-caption"].map((at) => plate.querySelector(at)?.textContent ?? "").filter(Boolean);
         if (!open) { log("snap:fail " + plate.dataset.id + " has no open button"); continue; }
         if (plate.hasAttribute("role") || plate.hasAttribute("tabindex")) log("snap:fail the plate " + plate.dataset.id + " takes a role or a tabindex");
@@ -1010,7 +1011,7 @@ export const mapPartKeys = (): Fixture => {
       const core = document.querySelector("#map .plate[data-id=core] .plate-open");
       const at = walked.indexOf(core);
       if (at < 0 || !walked[at + 1]?.matches("#map .plate[data-id=core] .session-badge")) log("snap:fail Tab did not reach core's button and then its badge");
-      if (!walked[at + 2]?.matches("#map .plate[data-id=core] .plate-resize")) log("snap:fail Core's badge is not followed by its width handle");
+      if (!walked[at + 2]?.matches("#map .plate[data-id=core] .plate-resize")) log("snap:fail Core's badge is not followed by its resize control");
       // Real Enter, then real Space, on the focused button open the part's sheet, and the focus ring shows.
       core.focus();
       await press("Tab");
@@ -3480,6 +3481,7 @@ const nameChecks = (oneLineBelow: number) => `
       const meets = (x, y) => Math.min(x.right, y.right) - Math.max(x.left, y.left) > 0.1 && Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top) > 0.1;
       const within = (x, y) => x.left >= y.left - 0.1 && x.right <= y.right + 0.1 && x.top >= y.top - 0.1 && x.bottom <= y.bottom + 0.1;
       const plates = all(".plate"), names = plates.map((plate) => plate.querySelector(".plate-name"));
+      const corner = (node) => node.querySelector(".plate-edge.north.west"), ink = (node) => getComputedStyle(corner(node), "::after").backgroundColor;
       const centres = {}, whole = new Set();
       let grown = 0;
       for (const scale of [0.24, ${oneLineBelow} - 0.001, ${oneLineBelow}, 0.34, 0.399, 0.4, 0.45, 0.499, 0.5, 0.649, 0.65, 0.85, 12 / 14, 0.959, 0.96, 1, 1.25]) {
@@ -3520,8 +3522,7 @@ const nameChecks = (oneLineBelow: number) => `
           const dot = getComputedStyle(opener, "::after");
           const dotSize = parseFloat(dot.inlineSize) * (parseFloat(dot.scale) || 1);
           if (dot.content !== "none" && text.right > at.right - (parseFloat(dot.right) + dotSize) * scale + 0.1 && text.top < at.top + (parseFloat(dot.top) + dotSize) * scale - 0.1) say(id + "'s dot covers its name");
-          const grip = plate.querySelector(".plate-resize");
-          if (grip && (getComputedStyle(grip, "::after").opacity === "0") !== overview) say(id + "'s grip");
+          if (corner(plate) && ink(plate) !== "rgba(0, 0, 0, 0)") say(id + " has a resize mark at rest");
         });
         const matrix = world.querySelector(".map-links").getScreenCTM();
         const landings = [...boxes, ...frames.map((frame) => frame.box)];
@@ -3531,12 +3532,12 @@ const nameChecks = (oneLineBelow: number) => `
         }
       }
       if (!grown) log("snap:fail no plate grew for its name");
-      const grip = world.querySelector(".plate-resize");
-      if (grip) {
-        lendCamera({ x: 40, y: 40, scale: 0.5 });
-        grip.focus({ preventScroll: true });
-        if (getComputedStyle(grip, "::after").opacity !== "1") log("snap:fail a focused grip is not drawn");
-        grip.blur();
+      const control = world.querySelector(".plate-resize");
+      if (control) for (const scale of [0.24, 0.5, 1.25]) {
+        lendCamera({ x: 40, y: 40, scale });
+        control.focus({ preventScroll: true });
+        if (ink(control) === "rgba(0, 0, 0, 0)") log("snap:fail at " + scale + " a focused resize control shows no marks");
+        control.blur();
       }
       giveCameraBack();
       const camera = () => world.style.transform;
@@ -4458,8 +4459,8 @@ export const mapSelection = (platform: "mac" | "linux"): Fixture => {
 };
 
 /**
- * Resizing at 125% (spec #1498): the arrow keys and the grip on a top-level part, a part in an open zone and a closed zone, then a reload of
- * the same layout and a brief over it.
+ * Resizing at 125% (spec #1498): the arrow keys and a drag of each edge and corner, on a top-level part, a part in an open zone and a closed
+ * zone, then a reload of the same layout and a brief over it.
  */
 export const mapResize = (): Fixture => {
   const file = JSON.parse(zonesFile());
@@ -4497,7 +4498,7 @@ export const mapResize = (): Fixture => {
       return sent(url, init);
     };
     const plate = (id) => document.querySelector('#map .plate[data-id="' + id + '"]');
-    const core = () => plate("core"), grip = (id) => plate(id).querySelector(".plate-resize"), handle = () => grip("core");
+    const core = () => plate("core"), control = (id) => plate(id).querySelector(".plate-resize"), handle = () => control("core");
     const rect = (node) => node.getBoundingClientRect();
     const center = (node) => { const r = rect(node); return [r.left + r.width / 2, r.top + r.height / 2]; };
     const near = (a, b) => a.every((n, i) => Math.abs(n - b[i]) <= 1);
@@ -4515,26 +4516,32 @@ export const mapResize = (): Fixture => {
       return Math.round(lines);
     };
     const holder = { core: "engine", understanding: "engine" };
-    // One completed resize of id: its new size, its top left corner still, and one batch with its size, its or its zone's place and the offsets.
-    const resized = async (id, words, gesture, want) => {
-      const [left, top] = edges(id), count = batches.length, zone = holder[id], sibling = id === "core" ? "understanding" : "core";
+    // The corner of id that stays still while side is dragged.
+    const still = (id, side) => { const [left, top, right, bottom] = edges(id); return [side.includes("west") ? right : left, side.includes("north") ? bottom : top]; };
+    // One completed resize of id: its new size, the corner opposite side still, during a drag too (gesture gets the check to run midway), and
+    // one batch with its size, its or its zone's place and the offsets.
+    const resized = async (id, words, gesture, want, side = "south east") => {
+      const corner = still(id, side), count = batches.length, zone = holder[id], sibling = id === "core" ? "understanding" : "core";
       const beside = zone && center(plate(sibling));
-      await gesture();
       const say = (what) => log("snap:fail " + id + ", " + words + ": " + what);
+      const holds = (when) => {
+        if (!near(still(id, side), corner)) say("the corner that stays moved from " + corner + " to " + still(id, side) + when);
+        if (beside && !near(center(plate(sibling)), beside)) say("moved " + sibling + when);
+      };
+      await gesture(async () => holds(" during the drag"));
       if (!near(size(id), want)) say("is " + size(id) + ", not " + want);
-      if (!near(edges(id).slice(0, 2), [left, top])) say("its corner moved from " + [left, top] + " to " + edges(id).slice(0, 2));
+      holds("");
       const batch = batches[count];
       if (batches.length !== count + 1) return say("sent " + (batches.length - count) + " batches");
       if (!near([batch.widths?.[id], batch.heights?.[id]], want) || !batch.positions?.[zone ?? id]) say("saved " + JSON.stringify(batch));
       if (zone && (!batch.inside?.[zone]?.[id] || !batch.inside[zone][sibling])) say("saved no offsets: " + JSON.stringify(batch));
-      if (beside && !near(center(plate(sibling)), beside)) say("moved " + sibling);
       if (zone) {
         const frame = rect(document.querySelector('#map .zone-frame[data-id="' + zone + '"]')), r = rect(plate(id));
         if (r.left < frame.left + 27 * scale() || r.top < frame.top + 47 * scale() || r.right > frame.right - 27 * scale() || r.bottom > frame.bottom - 27 * scale()) say("leaves its zone's frame");
       }
       if (plate(id).classList.contains("resized")) caption(id);
     };
-    const key = (id, name) => async () => { grip(id).focus({ preventScroll: true }); await __snapKey(name); if (document.activeElement !== grip(id)) log("snap:fail " + name + " lost the focus on " + id); };
+    const key = (id, name) => async () => { control(id).focus({ preventScroll: true }); await __snapKey(name); if (document.activeElement !== control(id)) log("snap:fail " + name + " lost the focus on " + id); };
     const arrows = async (id, from) => {
       if (!near(size(id), from)) log("snap:fail " + id + " starts at " + size(id) + ", not " + from);
       const [w, h] = from;
@@ -4543,9 +4550,29 @@ export const mapResize = (): Fixture => {
       await resized(id, "Left", key(id, "ArrowLeft"), [w, h + 16]);
       await resized(id, "Up", key(id, "ArrowUp"), [w, h]);
     };
+    // A point on the band along side of id's border, 2 px outside it.
+    const grip = (id, side) => {
+      const [left, top, right, bottom] = edges(id);
+      const at = (low, high, from, to) => (side.includes(low) ? from - 2 : side.includes(high) ? to + 2 : (from + to) / 2);
+      return { getBoundingClientRect: () => ({ left: at("west", "east", left, right), top: at("north", "south", top, bottom), width: 0, height: 0 }) };
+    };
+    const pull = (id, side, dx, dy, want, words = "") => resized(id, "a drag of the " + side + words, (midway) => __snapDrag(grip(id, side), dx, dy, midway), want, side);
+    // Every edge and corner of id from the size w by h, 40 screen pixels each way it goes, back to that size at the end.
+    const everySide = async (id, [w, h]) => {
+      if (!near(size(id), [w, h])) log("snap:fail " + id + " starts at " + size(id) + ", not " + [w, h]);
+      await pull(id, "north", 0, -40, [w, h + 32]);
+      await pull(id, "south", 0, -40, [w, h]);
+      await pull(id, "west", -40, 0, [w + 32, h]);
+      await pull(id, "east", -40, 0, [w, h]);
+      await pull(id, "north west", -40, -40, [w + 32, h + 32]);
+      await pull(id, "north east", -40, 40, [w, h]);
+      await pull(id, "south west", 40, 40, [w - 32, h + 32]);
+      await pull(id, "south east", 40, -40, [w, h]);
+    };
     const nothing = async (id, words, gesture) => {
       const before = edges(id), count = batches.length;
       await gesture();
+      if (document.querySelector("#map-sheet .sheet")) log("snap:fail " + id + ", " + words + ": opened a sheet");
       if (batches.length !== count || !near(edges(id), before)) log("snap:fail " + id + ", " + words + ": moved from " + before + " to " + edges(id) + " with " + (batches.length - count) + " batches");
     };
     // Sizes saved before heights were, as an earlier build drew them.
@@ -4556,17 +4583,22 @@ export const mapResize = (): Fixture => {
     const before = beside();
     if (!handle()) return log("snap:fail no Core resize handle");
     if (!__snapName(handle()).includes("arrow keys")) log("snap:fail the handle is named " + __snapName(handle()));
-    await resized("core", "a drag of the right edge", () => __snapDrag(handle(), -80, 0, async () => {
-      handle().dispatchEvent(new PointerEvent("lostpointercapture", { pointerId: 99 }));
+    await everySide("core", [264, 76]);
+    const count = batches.length;
+    await resized("core", "a drag of the right edge", () => __snapDrag(grip("core", "east"), -80, 0, async () => {
+      const holding = [...document.querySelectorAll("#map .map-canvas *")].find((node) => node.hasPointerCapture(1));
+      if (!holding) return log("snap:fail nothing holds the pointer during a drag of Core's right edge");
+      holding.dispatchEvent(new PointerEvent("lostpointercapture", { pointerId: 99 }));
       if (!document.querySelector("#map .map-canvas.resizing")) return log("snap:fail a different pointer cancelled the resize");
-      grip("understanding").focus({ preventScroll: true });
+      control("understanding").focus({ preventScroll: true });
       await __snapKey("ArrowRight");
-      if (batches.length || plate("understanding").offsetWidth !== 264) log("snap:fail a second resize committed during Core's drag");
+      if (batches.length !== count || plate("understanding").offsetWidth !== 264) log("snap:fail a second resize committed during Core's drag");
     }), [200, 76]);
     await arrows("core", [200, 76]);
     // Two name lines: the first resize starts from the box on screen.
     const twoLines = size("hook")[1];
     if (twoLines < 80) log("snap:fail Hook's name takes one line");
+    await everySide("hook", [264, twoLines]);
     await arrows("hook", [264, twoLines]);
     await resized("hook", "Up to the smallest height for two name lines", key("hook", "ArrowUp"), [264, 82]);
     await nothing("hook", "Up at the smallest height for two name lines", key("hook", "ArrowUp"));
@@ -4577,9 +4609,24 @@ export const mapResize = (): Fixture => {
     for (let n = 1; n <= 4; n++) await resized("hook", "Down " + n, key("hook", "ArrowDown"), [264, 82 + 16 * n]);
     const more = caption("hook");
     if (few !== 1 || more !== 4) log("snap:fail 64 px more height took the caption from " + few + " to " + more + " lines");
+    // Both limits, from the left and from the top, with the right edge or the bottom still.
+    await pull("hook", "west", 400, 0, [200, 146], " past the smallest width");
+    await pull("hook", "west", -600, 0, [528, 146], " past the largest width");
+    await pull("hook", "north", 0, 300, [528, 76], " past the smallest height, its name on one line");
+    await pull("hook", "north", 0, -400, [528, 304], " past the largest height");
+    await nothing("hook", "a drag past both largest sizes", () => __snapDrag(grip("hook", "north west"), -60, -60));
+    await pull("hook", "north west", 600, 400, [200, 82], " past both smallest sizes");
+    // A press on the band that is not a drag, and one that moves less than 6 px.
+    await nothing("hook", "a press on its right edge", () => __snapClick(grip("hook", "east")));
+    await nothing("hook", "a drag of 5 px", () => __snapDrag(grip("hook", "south east"), 4, 3));
     // Its own word takes its room first.
     await resized("understanding", "Down", key("understanding", "ArrowDown"), [264, 92]);
     if (caption("understanding") !== 2) log("snap:fail Not verified and " + caption("understanding") + " caption lines at 92 px");
+    // Narrowed until its name wraps, Window grows at the bottom, or at the top when its top is the one dragged.
+    await pull("window", "south east", -80, 0, [200, 82]);
+    await pull("window", "south east", 80, -20, [264, 76]);
+    await pull("window", "north east", -80, 0, [200, 82]);
+    await pull("window", "north east", 80, 20, [264, 76]);
     // The limits, with the top left corner still.
     await resized("window", "Left", key("window", "ArrowLeft"), [248, 76]);
     const oneLine = plate("window").querySelector(".plate-name").offsetHeight;
@@ -4603,18 +4650,24 @@ export const mapResize = (): Fixture => {
     const tall = () => plate("understanding").offsetHeight;
     wheel(0.45);
     let during;
-    await __snapDrag(grip("understanding"), -10, 0, async () => { during = tall(); });
+    await __snapDrag(grip("understanding", "south east"), -10, 0, async () => { during = tall(); });
     const after = tall(), name = rect(plate("understanding").querySelector(".plate-name")), whole = rect(plate("understanding"));
     if (Math.abs(name.top + name.bottom - whole.top - whole.bottom) > 2) log("snap:fail a set plate's name is not in its middle at 45%");
     // The first resize of a plate drawn larger for its overview name starts from its own full size.
     const saves = batches.length;
-    await __snapDrag(grip("plugins"), 9, 0);
+    await __snapDrag(grip("plugins", "east"), 9, 0);
     if (batches.length !== saves + 1 || !near([batches.at(-1).widths?.plugins, batches.at(-1).heights?.plugins], [284, automatic[1]])) log("snap:fail Plugins' first resize at 45% saved " + JSON.stringify(batches.at(-1)));
     wheel(1.25);
     if (during !== 92 || during !== after || after !== tall()) log("snap:fail a plate resized at 45% is " + during + " high in the drag, " + after + " after it and " + tall() + " at 125%");
     const [w] = size("core");
-    await resized("core", "75 screen pixels at 125%", () => __snapDrag(handle(), 75, 0), [w + 60, 76]);
-    await resized("core", "a drag past the largest width", () => __snapDrag(handle(), 500, 0), [528, 76]);
+    await pull("core", "east", 75, 0, [w + 60, 76]);
+    await pull("core", "east", 500, 0, [528, 76], " past the largest width");
+    // A drag of a selected plate's edge resizes that plate alone, and the selection stays.
+    const selected = () => [...document.querySelectorAll("#map .layout-selected")].map((node) => node.dataset.id).sort().join();
+    for (const id of ["shell", "hook"]) await __snapClick(plate(id).querySelector(".plate-open"), { metaKey: true });
+    const unmoved = edges("shell");
+    await pull("hook", "south east", 40, 40, [232, 114]);
+    if (selected() !== "hook,shell" || !near(edges("shell"), unmoved)) log("snap:fail a drag of a selected plate's corner left " + selected() + " selected and Shell at " + edges("shell") + ", not " + unmoved);
     // A refused save puts the size and the place back.
     const settled = edges("core"), other = beside();
     refuse = true;
@@ -4627,17 +4680,155 @@ export const mapResize = (): Fixture => {
     if (!near(edges("core"), settled) || !near(beside(), other)) log("snap:fail reloading lost the batch");
     const toggle = () => document.querySelector('#map [data-id="engine"] .zone-toggle');
     await __snapClick(toggle()); await wait(250);
+    await everySide("engine", [264, 76]);
     await arrows("engine", [264, 76]);
     await resized("engine", "Down again", key("engine", "ArrowDown"), [264, 92]);
     await __snapClick(toggle()); await wait(250);
-    // The zone has one spot, which its closed plate's 16 px moved by half.
-    if (!near(beside(), [other[0], other[1] + 8 * scale()])) log("snap:fail reopening put Understanding at " + beside() + ", not 8 px under " + other);
+    // The zone has one spot, which its closed plate moved by half of each change: 32 px left and 32 up by the drags, 8 down by the key.
+    if (!near(beside(), [other[0] - 32 * scale(), other[1] - 24 * scale()])) log("snap:fail reopening put Understanding at " + beside() + ", not 32 px left and 24 above " + other);
     ${openBrief()}
     await wait(750);
     const r = rect(core()), canvas = rect(document.querySelector("#map .map-canvas")), brief = rect(document.querySelector("#map-brief"));
     if (core().offsetWidth !== 528 || r.left < canvas.left || r.right > canvas.right || r.top < canvas.top || r.bottom > brief.top + 1) log("snap:fail brief did not frame the resized Core");
-    log("resize ok");`, { map_state: state, realPointer: true, realKeys: true, budget: 15000, snapDone: "resize ok", realTime: true,
+    if (document.querySelector("#map .plate-resize, #map .plate-edge")) log("snap:fail a playing brief can resize a plate");
+    log("resize ok");`, { map_state: state, realPointer: true, realKeys: true, platform: "mac", budget: 15000, snapDone: "resize ok", realTime: true,
     pr_brief: briefOf([step("one", "Core", "Read Core.", ["core"])]) });
+};
+
+/**
+ * The band and the marks of a resize (spec #1498) at 100% and at a Fit far out: what each side's band covers, what wins over it, when the marks
+ * show, and what ends a drag without saving. `touch` is a device with no hover and a coarse pointer. Core and Understanding sit 32 px apart in
+ * the open Engine, Shell lies over Hook, and Window is far away, so that Fit is small.
+ */
+export const mapResizeBand = (touch = false): Fixture => {
+  const state = mapState({
+    source: zonesFile(),
+    user: { tiers: {}, open: ["engine"], view: { scale: 1, x: 0, y: 0 }, inside: { engine: { core: at(160, 86), understanding: at(456, 86) } },
+      positions: { engine: at(900, 300), hook: at(620, 560), shell: at(840, 590), plugins: at(300, 760), window: at(5000, 900), terminals: at(1300, 800), agents: at(200, 560), writer: at(1700, 300), github: at(1700, 800) } },
+  });
+  const f = badgeFixture(`
+      const touch = ${touch}, reach = touch ? 20 : 6, state = ${JSON.stringify(state)}, batches = [];
+      const sent = window.fetch;
+      window.fetch = async (url, init) => {
+        if (String(url).endsWith("/map_save_layout")) {
+          const { layout } = JSON.parse(init.body);
+          batches.push(layout);
+          for (const key of ["positions", "widths", "heights"]) Object.assign(state.user[key] ??= {}, layout[key]);
+          for (const [zone, spots] of Object.entries(layout.inside ?? {})) Object.assign((state.user.inside ??= {})[zone] ??= {}, spots);
+        }
+        if (String(url).endsWith("/map_state")) return { ok: true, json: async () => ({ ...structuredClone(state), project: JSON.parse(init.body).project }) };
+        return sent(url, init);
+      };
+      const node = (id) => document.querySelector('#map .map-world > [data-id="' + id + '"]');
+      const canvas = () => document.querySelector("#map .map-canvas");
+      const scale = () => new DOMMatrixReadOnly(getComputedStyle(canvas().firstElementChild).transform).a;
+      const edges = (id) => { const r = node(id).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
+      const near = (a, b) => a.every((n, i) => Math.abs(n - b[i]) <= 1);
+      const spot = (x, y) => ({ getBoundingClientRect: () => ({ left: x, top: y, width: 0, height: 0 }) });
+      // The point off px outside (or, below 0, inside) the middle of one side of id, or its corner.
+      const by = (id, side, off) => {
+        const [left, top, right, bottom] = edges(id);
+        const one = (low, high, from, to) => (side.includes(low) ? from - off : side.includes(high) ? to + off : (from + to) / 2);
+        return [one("west", "east", left, right), one("north", "south", top, bottom)];
+      };
+      const cursors = { north: "ns", south: "ns", west: "ew", east: "ew", "north west": "nwse", "south east": "nwse", "north east": "nesw", "south west": "nesw" };
+      const marks = (id) => [...node(id).querySelectorAll(".plate-resize > *")].map((edge) => getComputedStyle(edge, "::after")).filter((mark) => mark.content !== "none");
+      const inks = (id) => [...new Set(marks(id).map((mark) => mark.backgroundColor))].join(" ");
+      const probe = document.createElement("i");
+      probe.style.color = "var(--muted)";
+      document.body.append(probe);
+      const strong = getComputedStyle(probe).color, clear = "rgba(0, 0, 0, 0)";
+      const sheet = () => document.querySelector("#map-sheet .sheet")?.dataset;
+      const closeSheet = async () => { await __snapKey("Escape"); await wait(80); if (sheet()) log("snap:fail Esc left the sheet open"); };
+      const look = async () => {
+        const say = (words) => log("snap:fail at " + scale() + ": " + words);
+        await __snapMove(spot(...by("plugins", "south", 120)));
+        const rest = inks("plugins");
+        if (touch ? rest === clear || rest === strong : rest !== clear) say("the marks at rest are " + rest);
+        if (marks("plugins").length !== 4 || marks("plugins").some((mark) => Math.abs(parseFloat(mark.width) * scale() - 6) > 0.1)) say("the marks are " + marks("plugins").map((mark) => mark.width));
+        for (const [side, cursor] of Object.entries(cursors)) {
+          for (const off of [reach - 1, -2]) {
+            const hit = document.elementFromPoint(...by("plugins", side, off));
+            if (hit?.closest(".plate") !== node("plugins") || getComputedStyle(hit).cursor !== cursor + "-resize") say(off + " px outside the " + side + " is " + hit?.className);
+          }
+          if (document.elementFromPoint(...by("plugins", side, reach + 2))?.closest(".plate") === node("plugins")) say("the band of the " + side + " reaches past " + reach + " px");
+          if (document.elementFromPoint(...by("plugins", side, -6))?.closest(".plate-resize")) say("the band of the " + side + " reaches 6 px inside");
+        }
+        // The band's own hint, over the plate, leaves all of it in reach.
+        const high = by("plugins", "north", 5.5);
+        await __snapMove(spot(...high));
+        await wait(800);
+        if (!document.querySelector(".hint:popover-open")?.textContent.includes("resize Agent plugins") || !document.elementFromPoint(...high)?.matches(".plate-edge")) say("the band's hint is not open, or covers it");
+        await __snapMove(node("plugins").querySelector(".plate-open"));
+        if (inks("plugins") !== strong || inks("window") !== rest) say("pointed at, the marks are " + inks("plugins") + ", and Window's " + inks("window"));
+        await __snapMove(spot(...by("plugins", "south", 120)));
+        await __snapKey("Tab");
+        node("plugins").querySelector(".plate-resize").focus({ preventScroll: true });
+        if (inks("plugins") !== strong) say("with the keyboard on the control, the marks are " + inks("plugins"));
+        document.activeElement.blur();
+      };
+      await look();
+      document.getElementById("fit-map-button").click();
+      await wait(500);
+      if (scale() > 0.4) return log("snap:fail Fit is at " + scale());
+      await look();
+      // Inside the plate a press opens the sheet and a drag moves, 5 px from the edge.
+      await __snapClick(spot(...by("plugins", "west", -5)));
+      await wait(80);
+      if (sheet()?.part !== "plugins") log("snap:fail a press inside Plugins opened " + JSON.stringify(sheet()));
+      await closeSheet();
+      const moved = async (id, from) => {
+        const before = edges(id), count = batches.length;
+        await __snapDrag(from, 12, 12);
+        await wait(60);
+        if (!near(edges(id), before.map((n) => n + 12)) || batches.length !== count + 1 || batches.at(-1).widths) log("snap:fail a drag inside " + id + " took it from " + before + " to " + edges(id) + " and saved " + JSON.stringify(batches.slice(count)));
+        await __snapDrag(spot(...by(id, "west", -5)), -12, -12);
+      };
+      await moved("plugins", spot(...by("plugins", "north", -5)));
+      // The band of Understanding reaches over Core's badge, and by touch over Core: a press there is Core's.
+      const pill = badge("core").getBoundingClientRect();
+      await __snapClick(spot(pill.right - 2, pill.top + 4));
+      await wait(80);
+      if (!listOpen() || names().length !== 3) log("snap:fail a press on Core's badge under Understanding's band opened no list");
+      await closeSheet();
+      if (touch) {
+        const beside = () => spot(edges("core")[2] - 5, edges("core")[1] + 5);
+        if (document.elementFromPoint(...Object.values(beside().getBoundingClientRect()).slice(0, 2))?.closest(".plate") !== node("understanding")) log("snap:fail Understanding's band does not reach Core");
+        await __snapClick(beside());
+        await wait(80);
+        if (sheet()?.part !== "core") log("snap:fail a press on Core under Understanding's band opened " + JSON.stringify(sheet()));
+        await closeSheet();
+        await moved("core", beside());
+        // The zone's header is the band's neighbour too.
+        await __snapClick(spot((edges("core")[0] + edges("core")[2]) / 2, edges("core")[1] - 8));
+        await wait(80);
+        if (sheet()?.zone !== "engine") log("snap:fail a press on Engine's header under Core's band opened " + JSON.stringify(sheet()));
+        await closeSheet();
+      }
+      // Shell lies over Hook, so its band wins there: it can be made smaller again.
+      const [left, , right] = edges("shell"), before = batches.length;
+      if (left > edges("hook")[2]) log("snap:fail Shell is not over Hook");
+      await __snapDrag(spot(...by("shell", "west", 3)), 10, 0);
+      if (batches.length !== before + 1 || !near([edges("shell")[0], edges("shell")[2]], [left + 10, right])) log("snap:fail a drag of Shell's left edge over Hook left it at " + edges("shell") + ", from " + [left, right]);
+      // What ends a drag without saving, and puts the plate back.
+      const held = () => [...document.querySelectorAll("#map .map-canvas *")].find((each) => each.hasPointerCapture(1));
+      const ends = async (words, midway, after = async () => {}) => {
+        const was = edges("plugins"), count = batches.length;
+        await __snapDrag(spot(...by("plugins", "south east", 2)), 60, 40, async () => {
+          if (near(edges("plugins"), was)) log("snap:fail " + words + ": the drag had not begun");
+          await midway();
+        });
+        await after();
+        if (batches.length !== count || !near(edges("plugins"), was)) log("snap:fail " + words + " left Plugins at " + edges("plugins") + ", not " + was + ", with " + (batches.length - count) + " saves");
+        if (canvas().matches(".resizing")) log("snap:fail " + words + " left the canvas resizing");
+      };
+      const { lendCamera, giveCameraBack } = await import("./map.js");
+      await ends("a lost pointer", async () => held().releasePointerCapture(1));
+      await ends("a redraw", async () => { const old = node("plugins"); state.commit = "e".repeat(40); window.dispatchEvent(new Event("focus")); await wait(200); if (node("plugins") === old) log("snap:fail the map was not drawn again"); });
+      await ends("a lent camera", async () => lendCamera({ x: 40, y: 40, scale: 0.5 }), async () => giveCameraBack());
+      const open = async (project) => { document.querySelector('#groups .project-head[data-project="' + project + '"] .project-toggle').click(); await wait(300); };
+      await ends("a project switch", () => open("/w/falinks"), async () => { await open("/w/plotkeeper"); document.getElementById("fit-map-button").click(); await wait(500); });`, touch ? "band touch ok" : "band ok");
+  return { ...f, map_state: state, projects: switchProjects, touch, realTime: true };
 };
 
 /** The Map view with fog (#310): thin and thick fog on Core and interface parts, and the part sheet of a thick one open. */
@@ -4779,11 +4970,11 @@ export const mapQuiet = (): Fixture => mapOpened(`
       return value;
     };
     const fitRest = paint(fit), linkRest = stroke(), lawRest = looks(law).backgroundColor;
-    const handleRest = looks(resize, "::after").color;
+    const corners = () => new Set([...resize.querySelectorAll(".plate-edge:is(.north, .south):is(.west, .east)")].map((edge) => looks(edge, "::after").backgroundColor));
+    if ([...corners()].join() !== clear) log("snap:fail the corners' resize marks are drawn at rest: " + [...corners()]);
     if (fitRest.join() !== [ink("color", "faint"), clear].join()) log("snap:fail the toolbar button is not plain faint text at rest");
     if (linkRest !== ink("color", "link") || linkRest === ink("color", "link-focus")) log("snap:fail the resting link is not its quiet, readable stroke");
     if (lawRest === ink("color", "law-check")) log("snap:fail the resting law is still at full strength");
-    if (handleRest === ink("color", "muted")) log("snap:fail the resting handle is still at full strength");
     const linkLaw = document.querySelector('.map-links [data-mark="law:understanding-answers"]');
     if (looks(linkLaw).opacity === "1") log("snap:fail the resting link law is at full strength");
     const broken = document.querySelector('#map .plate[data-id="shell"] .law-broken');
@@ -4797,6 +4988,7 @@ export const mapQuiet = (): Fixture => mapOpened(`
     const focusedLink = () => document.querySelector('.map-links .link.focus[data-link="shell-core"]');
     if (!focusedLink() || looks(focusedLink()).stroke !== ink("color", "link-focus")) log("snap:fail the hovered part's link is not at full strength");
     if (looks(law).backgroundColor !== ink("color", "law-check")) log("snap:fail the hovered part's law is not at full strength");
+    if ([...corners()].join() !== ink("color", "muted")) log("snap:fail the hovered part's resize marks are " + [...corners()]);
     await __snapMove(document.getElementById("map-ref"));
     await __snapKey("Tab");
     fit.focus();
@@ -4805,7 +4997,7 @@ export const mapQuiet = (): Fixture => mapOpened(`
     resize.focus();
     await wait(250);
     if (!focusedLink() || looks(focusedLink()).stroke !== ink("color", "link-focus")) log("snap:fail the focused part's link is not at full strength");
-    if (looks(law).backgroundColor !== ink("color", "law-check") || looks(resize, "::after").color !== ink("color", "muted")) log("snap:fail keyboard focus did not restore the law and handle");
+    if (looks(law).backgroundColor !== ink("color", "law-check") || [...corners()].join() !== ink("color", "muted")) log("snap:fail keyboard focus did not restore the law and the resize marks");
     resize.blur();
     document.querySelector('#map .plate[data-id="understanding"] .plate-open').focus();
     await wait(250);

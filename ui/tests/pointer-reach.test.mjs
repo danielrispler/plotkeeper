@@ -13,6 +13,8 @@ const reasons = {
   ".map-light": "the PR brief's light runs over the links and is no control; the plates under it take the pointer",
   ".map-side": "the side area's empty space over the map lets the pointer reach the map; its sheet, drawer and not placed line turn pointer events back on",
   ".plate-fog": "the mist behind a plate holds no control, and the plate over it takes the pointer",
+  ".btn.plate-resize": "the resize control's box covers its plate for the focus ring alone; the band along its border turns pointer events back on, with the control's hint (#1505)",
+  ".plate-edge::after": "a corner's resize mark reaches further into the plate than the band it belongs to, and the plate under it takes the pointer (#1505)",
   ".plate-chips": "the row's empty space runs along the plate's foot and lets the pointer reach the plate; its badge and chip turn pointer events back on",
   ".plate.commit-bracket::after": "a past commit’s brackets decorate the plate edge; the plate takes the pointer",
   ".plate.foot-firm::after": "a footprint's corner brackets lie around the plate's edge and hold no control; the plate and its badge take the pointer",

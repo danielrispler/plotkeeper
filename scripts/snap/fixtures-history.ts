@@ -203,7 +203,7 @@ function markedCommit(placement: HistoricalMap["placement"], overview: boolean):
 
     await pressCommit(${JSON.stringify(target)});
     if (!document.querySelector("#map-edits").hidden || document.querySelector("#map .plate[data-id=shell]").textContent.includes("Pending shell rename")) return log("snap:fail pending edits appear in the scrub");
-    if (document.querySelector("#map .fog-thick, #map .session-badge, #map .foot-faint, #map .foot-firm, #map .week-bracket, #map .zone-toggle")) return log("snap:fail live marks or controls appear in the scrub");
+    if (document.querySelector("#map .fog-thick, #map .session-badge, #map .foot-faint, #map .foot-firm, #map .week-bracket, #map .zone-toggle, #map .plate-resize, #map .plate-edge")) return log("snap:fail live marks or controls appear in the scrub");
     if (!!document.querySelector("#map .plate[data-id=workbench]") !== ${placement === "today"}) return log("snap:fail wrong map source");
 
     const canvas = document.querySelector("#map-body .map-canvas");
