@@ -72,7 +72,8 @@ function storyOf(panel: PrPanel, brief: BriefView | null, asking: boolean, gh: P
   const price = why ? { cost: null, sent: null } : { cost: { figure: past.estimate, ms: past.median_ms }, sent: gh === "missing" || gh === "installed" ? SENDS_COMMIT : SENDS_PR };
   if (past.state === "failed") return { kind: "failed", line: "The story could not be written.", why, ...price };
   if (past.state === "stored") return past.rewrite_with_gh && gh === "account" ? { kind: "button", label: "Write it again with the PR's description", why, note: null, again: true, ...price } : null;
-  if (brief) return null;
+  // A short brief, which code wrote while the PR was open, stays to be read beside the button.
+  if (brief && !brief.brief.short) return null;
   return { kind: "button", label: "Write this PR's story", why, note: why || !gh || gh === "account" || gh === "failed" ? null : GH_NOTE[gh], again: false, ...price };
 }
 

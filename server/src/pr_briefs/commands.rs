@@ -473,7 +473,8 @@ pub fn write_past_story(
     };
     // Check under the claim, even if the page saw no story. Another tab may have finished one.
     let open = app.prs.ready(&project).iter().any(|r| r.number == number);
-    let stored = stored_for(repo, &store, number, open, Some(&landed));
+    // A short brief, which code wrote while the PR was open, is no story of it (`BriefStore::has_story`).
+    let stored = stored_for(repo, &store, number, open, Some(&landed)).filter(|b| !b.short);
     let rewrite = stored.as_ref().is_some_and(wants_gh);
     if stored.is_some() && !rewrite {
         return Ok(PastStart::Stored);
@@ -538,24 +539,20 @@ pub fn pr_panel(
         // Read the claim before the story. A write that finished during the Git
         // reads must leave the panel either writing or stored, never ready again.
         let state = app.briefs.past_state(&project, &panel.head);
-        let story = store.past(number, &panel.head);
-        if story.is_some() && panel.brief_head.is_none() {
-            panel.brief_head = Some(panel.head.clone());
-        }
+        let repo = Path::new(&project);
+        let stored = stored_for(repo, &store, number, open.is_some(), Some(&panel.head));
+        panel.brief_head = stored.as_ref().map(|brief| brief.head.clone());
+        let reason = past_reason(&app.briefs, repo, &user, &panel.head, &panel.files)?;
+        // A short brief stands for the story only of a PR that cannot be told.
+        let told = (stored.as_ref()).is_some_and(|brief| !brief.short || reason.is_some());
         panel.past = Some(PastOffer {
-            reason: past_reason(
-                &app.briefs,
-                Path::new(&project),
-                &user,
-                &panel.head,
-                &panel.files,
-            )?,
-            state: state.unwrap_or(if panel.brief_head.is_some() {
+            reason,
+            state: state.unwrap_or(if told {
                 PastState::Stored
             } else {
                 PastState::Ready
             }),
-            rewrite_with_gh: story.as_ref().is_some_and(wants_gh),
+            rewrite_with_gh: stored.as_ref().is_some_and(wants_gh),
             estimate,
             median_ms,
         });

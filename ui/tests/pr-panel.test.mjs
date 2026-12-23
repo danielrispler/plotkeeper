@@ -122,6 +122,7 @@ const withCommitOnly = (commit_only) => stored({}, { partial_facts: { commit_onl
 const storyCases = [
   ["a merged PR with no story: the button, its cost and no waiting line", { ...merged(offer()) }, (got) => [got.story, got.wait], [button(), null]],
   ["the button's time is the median of the same runs", { ...merged(offer({ median_ms: 90000 })) }, (got) => got.story?.cost, { figure, ms: 90000 }],
+  ["a short brief is no story: the button, and its chapters stay", { ...merged(offer(), stored({}, { short: true })) }, (got) => [got.story, got.chapters.length], [button(), 3]],
   ["an open PR has no story button", { panel: answer({ past: offer() }) }, (got) => got.story, null],
   ["gh is not installed: said before the press, the button still works", { ...merged(offer()), gh: "missing" }, (got) => got.story, button({ note: "From the commit and diff only: gh isn't installed", sent: SENT_COMMIT })],
   ["gh has no account: said before the press", { ...merged(offer()), gh: "installed" }, (got) => [got.story?.note, got.story?.sent], ["From the commit and diff only: gh isn't signed in", SENT_COMMIT]],

@@ -3878,6 +3878,18 @@ impl OpenPrs {
         head
     }
 
+    /// PR `number` is squashed onto `main`; its landed commit.
+    fn merge(&mut self, number: u64) -> String {
+        self.repo
+            .git(&["merge", "-q", "--squash", &format!("pr-{number}")]);
+        let title = format!("Work (#{number})");
+        self.repo.git(&["commit", "-q", "-m", &title]);
+        self.heads.remove(&number);
+        self.gh(true);
+        self.list();
+        self.repo.head()
+    }
+
     fn holds(&self, commit: &str) -> bool {
         let commit = format!("{commit}^{{commit}}");
         crate::map::git(Path::new(&self.repo.path), &["cat-file", "-e", &commit]).is_ok()
@@ -4392,4 +4404,75 @@ fn a_forks_pr_whose_head_cannot_be_fetched_says_why() {
     }
     point(&head);
     assert_eq!(panel(&prs).unwrap().head, head);
+}
+
+/// Code's short brief of a PR while it was open is no story of it once merged: the picker, the panel and the write agree (spec #1485, "A
+/// merged PR to try").
+#[test]
+fn a_merged_pr_with_a_short_brief_alone_is_offered_and_can_be_told() {
+    use serde_json::json;
+    let work = "work\n".repeat(40);
+    let edited = LAW_MAP.replace("\"purpose\": \"p\"", "\"purpose\": \"q\"");
+    type Open<'a> = &'a dyn Fn(&mut OpenPrs) -> String;
+    let cases: [(&str, Open, bool); 3] = [
+        (
+            "it loosens a law",
+            &|prs| {
+                let head = prs.loosen(1);
+                prs.look();
+                prs.push_files(1, &[("alpha/1.rs", &work)]);
+                prs.look();
+                prs.look();
+                head
+            },
+            true,
+        ),
+        (
+            "its first head changed the map alone",
+            &|prs| {
+                let head = prs.push_files(1, &[("system-map.json", &edited)]);
+                prs.look();
+                prs.push_files(1, &[("alpha/1.rs", &work)]);
+                prs.look();
+                head
+            },
+            true,
+        ),
+        // There is nothing more to tell of it: its short brief stands, with no button.
+        (
+            "it changed the map alone",
+            &|prs| {
+                let head = prs.push_files(1, &[("system-map.json", &edited)]);
+                prs.look();
+                head
+            },
+            false,
+        ),
+    ];
+    for (case, open, told) in cases {
+        let mut prs = OpenPrs::new(None);
+        prs.app.briefs.gh.set("no-gh".into()).unwrap();
+        let head = open(&mut prs);
+        assert!(prs.store().get(1, &head).unwrap().short, "{case}");
+        let landed = prs.merge(1);
+        let ask = |command: &str| {
+            let args = json!({ "project": prs.repo.path, "number": 1, "landed": landed });
+            let reply = crate::api::call(&prs.app, &NoPage, command, args);
+            reply.unwrap_or_else(|e| panic!("{case}: {command}: {e:?}"))
+        };
+        let state = || ask("pr_panel")["past"]["state"].clone();
+        // The short brief can still be read.
+        assert_eq!(ask("pr_brief_stored")["brief"]["short"], true, "{case}");
+        if !told {
+            assert!(ask("pr_to_try").is_null(), "{case}");
+            assert_eq!(state(), "stored", "{case}");
+            continue;
+        }
+        assert_eq!(ask("pr_to_try")["landed"], landed, "{case}");
+        assert_eq!(state(), "ready", "{case}");
+        assert_eq!(ask("write_past_story")["kind"], "started", "{case}");
+        prs.until(|| state() == "stored");
+        assert_eq!(ask("pr_brief_stored")["brief"]["head"], landed, "{case}");
+        assert!(ask("pr_to_try").is_null(), "{case}");
+    }
 }
