@@ -11,6 +11,8 @@ use std::{
 };
 use studio_core::{Base, Purpose};
 use studio_test_support::git;
+#[cfg(unix)]
+use studio_test_support::{Behaviour, fake::fake_by_args};
 use studio_understanding::{Fingerprints, live_roots, worktree_root};
 
 /// Whether the worktree that holds `folder` changed since its previous fingerprint.
@@ -222,6 +224,46 @@ fn a_file_whose_name_has_a_line_break_is_compared_with_its_commit_like_any_other
         git(dir.path(), &["reset", "-q", "--hard", "HEAD~1"]);
         assert!(!changed(&mut prints, dir.path()), "{name:?} reset");
     }
+}
+
+/// Before 2.42 `git cat-file` has no `-Z`, so only the file with a line break in its name counts as gone in the commit.
+// Unix only: Windows allows no line break in a file's name.
+#[cfg(unix)]
+#[test]
+fn a_name_with_a_line_break_takes_no_other_files_answer_on_a_git_before_2_42() {
+    let path = std::env::var_os("PATH").unwrap();
+    let real = std::env::split_paths(&path).map(|folder| folder.join("git"));
+    let real = real.into_iter().find(|git| git.is_file()).unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let no_option = Behaviour {
+        code: 129,
+        ..Behaviour::default()
+    };
+    let today = Behaviour {
+        real: Some(real),
+        ..Behaviour::default()
+    };
+    fake_by_args(bin.path(), "git", &today, &[(&["-Z"], no_option)]);
+    let folders = [bin.path().to_owned()].into_iter();
+    let folders = folders.chain(std::env::split_paths(&path));
+    // SAFETY: nextest runs this test in its own process, before any other thread starts.
+    unsafe { std::env::set_var("PATH", std::env::join_paths(folders).unwrap()) };
+
+    let (dir, mut prints) = repo();
+    let write = |content: &str| {
+        for name in ["two\nlines.txt", "lib.rs"] {
+            fs::write(dir.path().join(name), content).unwrap();
+        }
+    };
+    write("one\n");
+    git(dir.path(), &["add", "."]);
+    git(dir.path(), &["commit", "-qm", "Edit one and add the other"]);
+    write("two\n");
+    assert!(changed(&mut prints, dir.path()));
+
+    // The move changed both files, so each is compared with the commit it moved to, which has only `lib.rs`.
+    git(dir.path(), &["reset", "-q", "--hard", "HEAD~1"]);
+    assert!(!changed(&mut prints, dir.path()));
 }
 
 #[test]

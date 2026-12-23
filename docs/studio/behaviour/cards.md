@@ -14,11 +14,11 @@ A subagent's home is the worktree it works in. An isolated worker's is the one i
 
 Each subagent gets its own fingerprint too, of the folder of its first event: its base. A helper is also fingerprinted right before each Bash step: a change across that step makes it a worker, while what others changed in a shared worktree before it does not. After a restart the app fingerprints the turns still open and the subagents still running, so their next look can be compared.
 
-Ignored files do not count, and a commit alone changes nothing. A file of any size is compared by its content's hash alone, so an edit that puts the file's time back is a change and a touch is not. A file that is gone and an empty one count as the same. What a file held in an earlier commit is hashed too, all of it read through one `git cat-file --batch` for each check.
+Ignored files do not count, and a commit alone changes nothing. A file of any size is compared by its content's hash alone, so an edit that puts the file's time back is a change and a touch is not. A file that is gone and an empty one count as the same. What a file held in an earlier commit is hashed too, all of it read through one `git cat-file --batch` for each check, and a second for the names with a line break.
 
 On macOS and Linux a check reuses a listed file's hash, whichever session's check made it, while the file's size, modification time, change time and inode are the same, provided both times were at least 2 seconds old when it was hashed: a file system may keep times that coarse, so a younger file could be written again with the same ones. On Windows, where Rust gives no change time, each check hashes every listed file.
 
-Known limits: a program that writes through a memory map is noticed once it closes the file. On Windows `git status` itself may not list a tracked file whose size and time were both kept. A file of several GB that keeps changing costs half a second or more at each check. A file whose name has a line break needs git 2.42 or later to be compared with its commit.
+Known limits: a program that writes through a memory map is noticed once it closes the file. On Windows `git status` itself may not list a tracked file whose size and time were both kept. A file of several GB that keeps changing costs half a second or more at each check. A file whose name has a line break needs git 2.42 or later to be compared with its commit: before it, that file, and no other, counts as gone in every commit.
 
 The writer's limits are in [PR briefs](pr-briefs.md#the-writers-limits): it runs `claude -p` on your subscription with no tools and no MCP servers, and it gets at most the first 64 KiB of what it reads.
 

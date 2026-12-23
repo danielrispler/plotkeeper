@@ -83,14 +83,21 @@ fn hash_stamped(
     let margin = i128::try_from(margin.as_millis()).unwrap_or(i128::MAX);
     let quiet = (i128::from(studio_workbench::clock::now_ms()) - margin) * 1_000_000;
     let stamp = stamp.filter(|(_, modified, changed, _)| *modified.max(changed) < quiet);
-    match File::open(path).and_then(hash) {
+    // Only the length it had when it was opened, so a look at a file still being written ends. What is written after that
+    // changes the stamp, and with none (Windows) the next look hashes the file again anyway.
+    let hashed = File::open(path).and_then(|file| {
+        let len = file.metadata()?.len();
+        hash(file, len)
+    });
+    match hashed {
         Ok(hash) => (stamp, hash),
         Err(_) => (None, no_content()),
     }
 }
 
-/// The hash of what `content` reads, 64 KiB at a time.
-fn hash(mut content: impl Read) -> io::Result<u64> {
+/// The hash of the first `len` bytes `content` reads, 64 KiB at a time.
+fn hash(content: impl Read, len: u64) -> io::Result<u64> {
+    let mut content = content.take(len);
     let mut hasher = DefaultHasher::new();
     let mut piece = vec![0; 64 << 10];
     loop {
@@ -494,17 +501,32 @@ fn object(sha: Option<&str>, path: &str) -> String {
     sha.map_or_default(|sha| format!("{sha}:{path}"))
 }
 
-/// The hash of each of `objects`, in order, all read by one `git cat-file --batch`. One `git` does not have, or did not
-/// give, hashes as a file that is gone.
+/// The hash of each of `objects`, in order. One `git` does not have, or did not give, hashes as a file that is gone.
 fn hash_objects(root: &Path, objects: &[&str]) -> Vec<u64> {
+    // shortcut: a path with a line break needs `-Z`, which git has from 2.42 on; before it such a file counts as gone in
+    // every commit. Ask for those by blob id when someone meets it.
+    let breaks = |object: &&str| object.contains(['\n', '\r']);
+    let (broken, plain): (Vec<&str>, Vec<&str>) = objects.iter().partition(|object| breaks(object));
+    let mut broken = hash_batch(root, &broken, true).into_iter();
+    let mut plain = hash_batch(root, &plain, false).into_iter();
+    let hashes = objects.iter().map(|object| {
+        let of = if breaks(object) {
+            &mut broken
+        } else {
+            &mut plain
+        };
+        of.next().expect("a hash for each object")
+    });
+    hashes.collect()
+}
+
+/// [`hash_objects`] by one `git cat-file --batch`, with `-Z` when `zero`: names that end in a zero byte, not a line break.
+fn hash_batch(root: &Path, objects: &[&str], zero: bool) -> Vec<u64> {
     use studio_workbench::run::{git, run_until_streamed};
     if objects.is_empty() {
         return Vec::new();
     }
-    // shortcut: a path with a line break needs `-Z`, which git has from 2.42 on; before it such a check's files all count
-    // as gone. Ask for those by blob id when someone meets it.
-    let breaks = objects.iter().any(|object| object.contains(['\n', '\r']));
-    let (format, end) = if breaks {
+    let (format, end) = if zero {
         ("-Z", "\0")
     } else {
         ("--buffer", "\n")
@@ -598,7 +620,7 @@ const GIT_LIMIT: Duration = Duration::from_secs(30);
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, MARGIN, fs, hash_stamped, listed_root};
+    use super::{Duration, MARGIN, fs, hash, hash_stamped, listed_root};
 
     /// A clock that ticks once a second, as an older file system's does, gives both writes the same stamp.
     #[test]
@@ -617,6 +639,20 @@ mod tests {
             fs::write(&path, "two\n").unwrap();
             let second = hash_stamped(&path, stamp, Some(first), MARGIN);
             assert_eq!(first.1 == second.1, reused, "written {age:?} before");
+        }
+    }
+
+    /// A file still being written gives a read more than it held when it was opened.
+    #[test]
+    fn a_file_that_grows_while_it_is_hashed_is_hashed_at_the_length_it_had() {
+        let grown = vec![b'a'; 200_000];
+        for len in [0, 3, 100_000, 200_000] {
+            let had = &grown[..len];
+            assert_eq!(
+                hash(&grown[..], len as u64).unwrap(),
+                hash(had, u64::MAX).unwrap(),
+                "{len}"
+            );
         }
     }
 

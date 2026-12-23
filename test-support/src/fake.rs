@@ -28,6 +28,9 @@ pub struct Behaviour {
     /// A program it starts before printing and leaves running, with no input: a credential helper or a daemon that
     /// outlives the command. Its id is read back with [`helper_pid`].
     pub helper: Option<Helper>,
+    /// A program it hands the call to, with its arguments, input and output, and exits as, so that `fake_by_args` can
+    /// change what a real program does with some arguments.
+    pub real: Option<PathBuf>,
 }
 
 /// A fake's [`Behaviour::helper`].
@@ -171,6 +174,7 @@ fn spec(behaviour: &Behaviour) -> Value {
             "program": h.program.display().to_string(),
             "holds_output": h.holds_output,
         })),
+        "real": behaviour.real,
     })
 }
 
@@ -333,6 +337,11 @@ fn act_as_a_fake_when_started_as_one() {
             write["text"].as_str().unwrap(),
         )
         .unwrap();
+    }
+    if let Some(real) = spec["real"].as_str() {
+        let mut real = std::process::Command::new(real);
+        let status = real.args(std::env::args_os().skip(1)).status().unwrap();
+        std::process::exit(status.code().unwrap_or(1));
     }
     std::io::stdout()
         .write_all(spec["stdout"].as_str().unwrap().as_bytes())
