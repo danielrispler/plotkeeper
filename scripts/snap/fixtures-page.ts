@@ -669,7 +669,7 @@ export const connectOpen = (gone = false): Fixture => ({
     await __snapKey("Tab");
     const on = () => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.id;
     if (on() !== "Dismiss Codex") return log("snap:fail two Tabs reach " + on());
-    __snapEmit("sessions", ${JSON.stringify([session("s1", "#56 · Row controls", "running", { last_event_at: Date.now() + 60_000 })])});
+    __snapEmit("sessions", ${JSON.stringify([session("s1", "#56 · Row controls", "running", { started_at: Date.now(), last_event_at: Date.now() + 60_000 })])});
     await wait(100);
     expect("One step left. Codex and Copilot each need a step", "after Claude Code's session");
     if (!line.open || rows() !== "Codex, Copilot" || on() !== "Dismiss Codex") log("snap:fail the session left the line " + line.open + ", " + rows() + ", the focus on " + on());
