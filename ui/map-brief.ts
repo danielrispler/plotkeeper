@@ -27,7 +27,7 @@ import { expectedLine } from "./map-pre-flight.js";
 import { exploreRow } from "./micro-world.js";
 import { guardRow } from "./patch-review.js";
 import { branchOf, lightsMark, looseningMark, mapCheckNode, mapReviewNode, overturnNote, ratifyActions, ratifyDetail, ratifyEvidence, ratifyHead, unlightMarks } from "./map-ratify.js";
-import { reviewFlags, reviewLine, statusWords, stillTrueFlags } from "./ratify.js";
+import { reviewFlags, reviewLine, shownGuard, statusWords, stillTrueFlags } from "./ratify.js";
 import { copyButton, type Prompt } from "./copy-button.js";
 import { type Bar, explainsBack, storyBar } from "./story-bar.js";
 import { agentPrompt, alsoAt, diffArgs, type AlsoRow, awaitedWrite, citeDrawer, figureMax, figureShapes, figureSize, latestReplies, latestRequest, partialFactsLines, prTarget, RATIFY_ALONE, storySteps, type Shape, stepCode, unconfirmed, unconfirmedReasons } from "./map-brief-model.js";
@@ -557,7 +557,7 @@ export function stepNode(view: MapView, step: BriefStep, pr: number, also: PrBri
     const head = ratifyHead([review, check].filter((line): line is HTMLElement => line !== null), playing?.brief.loosenings);
     if (head) words.append(head);
     words.append(ratifyNode(view, ratifyRows(pr) ?? []));
-    const guard = playing?.brief.guard;
+    const guard = playing && shownGuard(playing.brief, view.state);
     if (guard && pr > 0 && !view.scrub) words.append(guardRow(view, pr, guard, () => {
       const now = currentMap();
       if (now) show(now, true);

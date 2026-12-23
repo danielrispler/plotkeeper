@@ -705,9 +705,9 @@ test("a Still true? row decided while the brief plays stays drawn, decided, with
   player.close();
 });
 
-// Ratify on its own (#963): the PR panel's Map changes and a decision play the Ratify step alone, with Guard with a law and its head's
+// Ratify on its own (#963): the PR panel's Map changes and a decision play the Ratify step alone, with its head's
 // lines as at the end of the last chapter, which still ends with it. It lights the parts the whole brief lights and reads no chapter.
-test("Ratify alone shows only the Ratify step, with Guard and the head's lines when the brief brings them; the last chapter still ends with Ratify", async () => {
+test("Ratify alone shows only the Ratify step, with the head's lines when the brief brings them; the last chapter still ends with Ratify", async () => {
   const { RATIFY_ALONE } = await import("../../dist/map-brief-model.js");
   const { gateOf, setPlaying, setReview, steps, player } = await import("../../dist/map-brief-player.js");
   const two = brief({ overview: [step("Where", { on: ["hook"] })], chapters: [chapter("Fog", "Now"), { ...chapter("Laws", "Before", "Could break"), steps: [step("Before", { on: ["server"] }), step("Could break", { on: ["server", "ui"] })] }] });
@@ -717,7 +717,8 @@ test("Ratify alone shows only the Ratify step, with Guard and the head's lines w
   /** @type {[string, { chapter: number; rows?: any[]; guard?: any; problems?: string[]; mapLoosening?: string }, [string, string][]][]} */
   const cases = [
     ["alone, with a row to ratify", { chapter: RATIFY_ALONE, rows: [row] }, [["Ratify", "Accept or overturn"]]],
-    ["alone, with Guard with a law and nothing to ratify", { chapter: RATIFY_ALONE, rows: [ratified], guard }, [["Ratify", "Guard with a law"]]],
+    // No map is drawn here, so nothing says the project uses laws (#1273); `pr-panel.test.mjs` plays it on a map.
+    ["alone, with a Guard with a law no map lets show", { chapter: RATIFY_ALONE, rows: [ratified], guard }, []],
     ["alone, with the head's lines and nothing to ratify", { chapter: RATIFY_ALONE, problems: ["stray.ts is tracked but no part owns it"] }, [["Ratify", "The map at this head"]]],
     ["alone, with a map-level loosening and no rows", { chapter: RATIFY_ALONE, mapLoosening: "The src import has no link" }, [["Ratify", "The map at this head"]]],
     ["alone, with nothing to show", { chapter: RATIFY_ALONE, rows: [ratified] }, []],
