@@ -389,7 +389,7 @@ pub fn ask(app: &App, session: String, item: String, question: String) -> Result
         &question,
     );
     if let Err(line) = &answer {
-        log::error!("no answer on {session}: {}", scrubbed(line));
+        log::warn!("no answer on {session}: {}", scrubbed(line));
     }
     answer
 }
@@ -455,7 +455,7 @@ pub fn ask_anchor(
         &question,
     );
     if let Err(line) = &answer {
-        log::error!("no answer on {session}: {}", scrubbed(line));
+        log::warn!("no answer on {session}: {}", scrubbed(line));
     }
     answer
 }
