@@ -203,6 +203,37 @@ fn a_session_with_a_pid_is_never_stale_and_a_dead_pid_still_ends_process_gone() 
     assert_eq!(studio.gone(table(&[])), [SESSION]);
 }
 
+/// Off the page is not off the sweeps (#1523): a hidden or cleared session whose agent is gone, or silent for a day,
+/// ends as a listed one does, and its end puts it back nowhere.
+#[test]
+fn a_hidden_or_cleared_session_ends_as_any_other() {
+    for (mark, sent) in [(studio_core::DELETE, 0), (studio_core::CLEAR, 1)] {
+        for (pid, reason) in [(Some(4001), "process_gone"), (None, "stale")] {
+            let mut studio = Studio::replayed(&[
+                started(SESSION, pid),
+                event(SESSION, mark, START + 1, json!({})),
+            ]);
+            let due =
+                |studio: &Studio| [studio.gone(table(&[])), studio.stale(START + DAY)].concat();
+            assert_eq!(due(&studio), [SESSION], "{mark}, {reason}");
+            studio.apply(&event(
+                SESSION,
+                "SessionEnd",
+                START + DAY,
+                json!({ "reason": reason }),
+            ));
+            assert_eq!(
+                studio.session(SESSION).unwrap().state,
+                State::Ended,
+                "{mark}, {reason}"
+            );
+            assert!(due(&studio).is_empty(), "{mark}, {reason}: once");
+            let listed: Vec<bool> = studio.sessions().iter().map(|s| s.off_list).collect();
+            assert_eq!(listed, vec![true; sent], "{mark}, {reason}");
+        }
+    }
+}
+
 #[test]
 fn an_ended_session_is_not_stale() {
     let end = event(

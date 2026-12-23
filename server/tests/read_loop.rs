@@ -122,6 +122,73 @@ fn the_replay_sends_the_list_once_and_a_live_line_sends_it_again() {
     assert!(ids(&lists[0]).contains(&"third"));
 }
 
+struct NoPage;
+
+impl studio_server::api::Page for NoPage {
+    fn focus(&self, _: bool) {}
+}
+
+/// Clear landed's commit (#1523): one line of the log, which takes the session off the list at once, after a restart
+/// from the saved state, and after one that reads the whole log.
+#[test]
+fn a_cleared_session_is_sent_off_the_list_live_and_after_each_kind_of_restart() {
+    isolated_home::set();
+    let log = studio_hook::event_log(&std::env::home_dir().unwrap());
+    std::fs::create_dir_all(&log).unwrap();
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
+    let line = serde_json::json!({
+        "session_id": "s1", "cwd": "/nowhere", "hook_event_name": "SessionStart", "studio_received_ms": now,
+    });
+    studio_server::append(&[line]).unwrap();
+    let lines = || -> Vec<serde_json::Value> {
+        let files = studio_hook::day_files(&log).unwrap().into_iter();
+        let text: String = files.map(|f| std::fs::read_to_string(f).unwrap()).collect();
+        text.lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    };
+    let last_sent = |sink: &FakeSink| {
+        let list = sink.take("sessions").pop().unwrap();
+        let rows = list.as_array().unwrap().iter();
+        rows.map(|row| {
+            (
+                row["id"].as_str().unwrap().to_owned(),
+                row["off_list"].clone(),
+            )
+        })
+        .collect::<Vec<_>>()
+    };
+    let (live, sink) = app(&log);
+    let mut follower = Follower::start_at(&live, &log, now);
+    follower.pass();
+    assert_eq!(last_sent(&sink), [("s1".to_owned(), false.into())]);
+
+    let args = serde_json::json!({ "id": "s1" });
+    studio_server::api::call(&live, &NoPage, "clear_session", args).unwrap();
+    let written = lines();
+    assert_eq!(written.len(), 2, "one line");
+    assert_eq!(written[1]["hook_event_name"], "StudioClear");
+    assert_eq!(written[1]["session_id"], "s1");
+    follower.pass();
+    let cleared = [("s1".to_owned(), true.into())];
+    assert_eq!(last_sent(&sink), cleared);
+
+    let state = studio_hook::state_file(&log);
+    for (start, whole_log) in [
+        ("a state from before the clear", false),
+        ("a state that holds it", false),
+        ("no state", true),
+    ] {
+        if whole_log {
+            std::fs::remove_file(&state).unwrap();
+        }
+        assert_ne!(state.exists(), whole_log, "{start}");
+        let (again, sink) = app(&log);
+        Follower::start_at(&again, &log, now).pass();
+        assert_eq!(last_sent(&sink), cleared, "{start}");
+    }
+}
+
 #[test]
 fn version_changes_are_logged_without_sending_the_page_a_notice() {
     struct Warnings(Mutex<Vec<String>>);

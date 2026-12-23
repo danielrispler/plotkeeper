@@ -650,9 +650,11 @@ pub fn resume(studio: &Mutex<Studio>, log: &Path) -> Option<studio_core::Positio
     let at = studio.resume(&saved, file_len)?;
     #[cfg(windows)]
     if let Some(first) = studio
-        .sessions()
-        .into_iter()
-        .filter(|s| s.state != studio_core::State::Ended && s.pid.is_some())
+        // Hidden sessions too: the process check watches them (#1523).
+        .live_keys()
+        .iter()
+        .filter_map(|id| studio.session(id))
+        .filter(|s| s.pid.is_some())
         .map(|s| s.agent.started_at)
         .min()
     {

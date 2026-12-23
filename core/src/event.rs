@@ -160,6 +160,8 @@ pub(crate) enum Happened {
     /// the studio's line, which makes the session need him.
     RoundExtracted(String),
     Deleted,
+    /// Daniel cleared the session off the list (`crate::CLEAR`), which is no `/clear`.
+    TakenOffList,
     /// Daniel answered from the studio's card.
     Answered {
         tool: Tool,

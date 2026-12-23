@@ -34,10 +34,12 @@ pub(crate) const QUESTION_TOOL: &str = "AskUserQuestion";
 pub(crate) const PLAN_TOOL: &str = "ExitPlanMode";
 
 /// The line the shell appends when Daniel renames a session (`crate::RENAME`), deletes one
-/// (`crate::DELETE`), answers from a card (`crate::STUDIO_ANSWER`), stops waiting for one
-/// (`crate::STUDIO_WAIT_ENDED`), or interrupted a turn (`crate::INTERRUPTED`), and the one that says a turn's round holds
-/// questions (`crate::ROUND`).
-use crate::{DELETE, INTERRUPTED, PROMPT_NAME, RENAME, ROUND, STUDIO_ANSWER, STUDIO_WAIT_ENDED};
+/// (`crate::DELETE`), clears one off the list (`crate::CLEAR`), answers from a card (`crate::STUDIO_ANSWER`), stops
+/// waiting for one (`crate::STUDIO_WAIT_ENDED`), or interrupted a turn (`crate::INTERRUPTED`), and the one that says a
+/// turn's round holds questions (`crate::ROUND`).
+use crate::{
+    CLEAR, DELETE, INTERRUPTED, PROMPT_NAME, RENAME, ROUND, STUDIO_ANSWER, STUDIO_WAIT_ENDED,
+};
 
 /// The four fields of a tool response the core reads (danielrispler/Falinks#410, decision 20). The rest, file contents
 /// included, is skipped without building a JSON tree.
@@ -295,6 +297,7 @@ fn adapt(raw: Raw) -> Event {
         PROMPT_NAME => happened.push(Happened::PromptNamed(raw.studio_name.clone())),
         ROUND => happened.push(Happened::RoundExtracted(raw.studio_turn.clone())),
         DELETE => happened.push(Happened::Deleted),
+        CLEAR => happened.push(Happened::TakenOffList),
         INTERRUPTED => happened.push(Happened::Interrupted),
         "PermissionDenied" if tool(&raw).kind == ToolKind::Command => {
             happened.push(Happened::CommandBlocked {

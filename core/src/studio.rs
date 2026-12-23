@@ -169,7 +169,7 @@ impl Studio {
     /// reported it. If pruning removed every observation before a restart, the last event is an upper bound.
     pub fn gone(&self, alive: impl Fn(u32, u64) -> bool) -> Vec<String> {
         let gone: Vec<&Session> = (self.sessions.values())
-            .filter(|s| !s.ended && !s.deleted)
+            .filter(|s| !s.ended)
             .filter(|s| {
                 s.pid.is_some_and(|pid| {
                     !alive(pid, s.pid_first_seen.unwrap_or(s.agent.last_event_at))
@@ -185,7 +185,7 @@ impl Studio {
     /// `now`, whatever their state (#854).
     pub fn stale(&self, now: u64) -> Vec<String> {
         let mut ids: Vec<String> = (self.sessions.values())
-            .filter(|s| !s.ended && !s.deleted && s.pid.is_none())
+            .filter(|s| !s.ended && s.pid.is_none())
             .filter(|s| now.saturating_sub(s.agent.last_event_at) >= STALE_AFTER_MS)
             .map(|s| s.resume_id.clone())
             .collect();
