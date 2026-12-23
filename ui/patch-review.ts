@@ -8,7 +8,8 @@
 // Guard with a law (#401): the brief of a PR that closed a bug-labelled issue and added or changed no tagged test (the server reads both
 // from the brief's facts) ends with a row beside Ratify, before and after the PR merges, when the project uses laws (`shownGuard`). It
 // offers back a law on each on-trust law of a part the PR touched, or a new law: the no-tools writer drafts its sentence from the PR's
-// facts, Daniel confirms or edits it, and only what he confirmed reaches the run, which adds the law to the map with its tagged test in one patch, proven and reviewed like back a law.
+// facts, Daniel confirms or edits it, and only what he confirmed reaches the run, which adds the law to the map with its tagged test in
+// one patch, proven and reviewed like back a law.
 
 import { confirmed, failure, hint, invoke, messageOf, pressable, promptBox, scrollingPre, text, type Confirm } from "./dom.js";
 import { diffLines } from "./diff.js";

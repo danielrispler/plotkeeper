@@ -6,8 +6,8 @@
 
 import { type AlsoRow, alsoRows, commitOnlyLine, RATIFY_ALONE } from "./map-brief-model.js";
 import { counted } from "./map-model.js";
-import { briefRatify, statusWords, stillTrueRows } from "./ratify.js";
-import type { BriefInfo, BriefView, Figure, MapReview, MapState, PastGh, PastReason, PrPanel, RatifyRow, ReadyPr } from "./types.js";
+import { briefRatify, type LawsInUse, statusWords, stillTrueRows } from "./ratify.js";
+import type { BriefInfo, BriefView, Figure, MapReview, PastGh, PastReason, PrPanel, RatifyRow, ReadyPr } from "./types.js";
 
 /**
  * What the brief plays now, when it is this PR's: a chapter of the full brief, or of the "Since you read" story (`since`); `chapter` is
@@ -20,7 +20,7 @@ export type PrPlaying = { chapter: number; since: boolean } | null;
  * does not show yet; `map`: the live map's state, null with none drawn, which says whether Guard with a law shows (`shownGuard`).
  */
 export type PrPanelInput = {
-  panel: PrPanel; brief: BriefView | null; rows: RatifyRow[] | null; review: MapReview | null; playing: PrPlaying; nameOf: (id: string) => string; info: BriefInfo | null; briefs: boolean; asking: boolean; gh?: PastGh | "failed" | null; map: Pick<MapState, "source" | "law_patches"> | null;
+  panel: PrPanel; brief: BriefView | null; rows: RatifyRow[] | null; review: MapReview | null; playing: PrPlaying; nameOf: (id: string) => string; info: BriefInfo | null; briefs: boolean; asking: boolean; gh?: PastGh | "failed" | null; map: LawsInUse | null;
 };
 /**
  * Why there is no current brief to read: `writing` shows the waiting card, its words the stage; `failed` offers Try again; `behind` marks a

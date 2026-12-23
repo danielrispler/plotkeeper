@@ -62,6 +62,7 @@ const cases = [
   ["Ratify: a hidden Guard with a law leaves the rows' offer", { brief: guarded, map: mapOf(), rows: [decided("d1", "not-yet")] }, (got) => got.ratify?.offered, true],
   ...["proving", "rejected", "proven", "opened", "out-of-date"].map((state) => /** @type {any} */ ([`Ratify: no laws, this PR's new-law run ${state}: offered`, { brief: guarded, map: mapOf([], [newLaw(state)]) }, (got) => got.ratify?.offered, true])),
   ["Ratify: no laws, another PR's new-law run: not offered", { brief: guarded, map: mapOf([], [newLaw("proven", { guards: 7 })]) }, (got) => got.ratify?.offered, false],
+  ["Ratify: no laws, a run this PR started to back a law since removed: not offered", { brief: guarded, map: mapOf([], [newLaw("proven", { text: null })]) }, (got) => got.ratify?.offered, false],
   ["Ratify: the map check failing at the head offers it", { brief: stored({}, { map_problems: ["stray.ts is tracked but no part owns it"] }) }, (got) => got.ratify?.offered, true],
   ["Ratify: the Map text review's line or a Still true? flag offers it", { review: { head: "h2", state: "done", checked: 0, flagged: 0, line: null, left_out: 0, items: [], changed: false, still_true: [{ id: "part:hook/purpose", verdict: "overreach", why: "", cites: [], name: "Hook", text: "Hooks.", ratify_id: "part:hook/purpose@h2", decided: false }] } }, (got) => got.ratify?.offered, true],
   ["Ratify: no stored brief offers none", { brief: null, panel: answer({ brief_head: null }), rows: [{ ...decided("d1", "not-yet"), kind: "part" }] }, (got) => got.ratify?.offered, false],
@@ -395,52 +396,75 @@ for (const way of waysIn) {
   });
 }
 
-// #1273: the open reader and panel follow the live map's laws. The brief's Map diff holds a law the PR adds, which is not on the map yet.
-test("Guard with a law comes and goes with the live map's laws and the PR's new-law run, while its brief is open", async () => {
+// #1273: the open reader and panel follow the live map's laws. The brief's Map diff holds `hookLaw`, which the PR adds, so it is not on the
+// live map until `redraw` puts it there. `guardPage` shows such a brief's panel, with no laws and `patches` on the map.
+const hookLaw = { id: "hook-law", on: "hook", backing: "trust", text: "Hooks stay small." };
+// A step's words cross over in 130 ms.
+const crossed = () => new Promise((done) => setTimeout(done, 200));
+async function guardPage(/** @type {string} */ project, /** @type {any[]} */ patches) {
   const { openMap, openPrPanel, box } = await page;
-  const { player, steps } = await import("../../dist/map-brief-player.js");
-  const { currentMap, reloadMap } = await import("../../dist/map.js");
-  const { stepNode } = await import("../../dist/map-brief.js");
-  const own = { id: "hook-law", on: "hook", backing: "trust", text: "Hooks stay small." };
-  const withAdded = { ...JSON.parse(state("/g").source), laws: [own] };
-  let [laws, patches] = [/** @type {any[]} */ ([]), /** @type {any[]} */ ([])];
-  reply = (command, args) =>
-    command === "map_state" ? state(args.project, [], laws, patches)
-    : command === "pr_panel" ? answer({ number: 955, merged: true, branch: null, head: "1".repeat(40) })
-    : command === "pr_brief_stored" ? guarded
-    : command === "pr_map_diff" ? { pr: 955, base: "h1", head: "h2", source: JSON.stringify(withAdded), parts: {}, zones: {}, actors: {}, lines: [], laws: { "hook-law": "added" } }
-    : answers(command, args);
+  const { reloadMap } = await import("../../dist/map.js");
+  let shown = state(project, [], [], patches);
+  const diff = { pr: 955, base: "h1", head: "h2", source: state(project, [], [hookLaw]).source, parts: {}, zones: {}, actors: {}, lines: [], laws: { "hook-law": "added" } };
+  const replies = { pr_panel: answer({ number: 955, merged: true, branch: null, head: "1".repeat(40) }), pr_brief_stored: guarded, pr_map_diff: diff };
+  reply = (command, args) => (command === "map_state" ? shown : (replies[command] ?? answers(command, args)));
   calls.length = 0;
-  openMap("/g");
+  openMap(project);
   await later();
-  openPrPanel("/g", 955, 2, "1".repeat(40));
-  // The first step's words cross over in 130 ms.
-  await new Promise((done) => setTimeout(done, 200));
-  const shows = () => ({ kinds: steps().map((step) => step.k), at: player.current()?.step, row: find(els.get("map-brief")).some((node) => node.className === "guard-row"), ratify: box().querySelectorAll(".pr-ratify").length });
-  const offers = () => asked("stop_log").filter((args) => args.kind === "guard-offered").length;
-  const own3 = ["Where", "Could break", "Your turn"];
-  const redraw = async (/** @type {any[]} */ nextLaws, /** @type {any[]} */ nextPatches) => {
-    [laws, patches] = [nextLaws, nextPatches];
+  const open = async (/** @type {number | undefined} */ chapter) => {
+    openPrPanel(project, 955, chapter, "1".repeat(40));
+    await crossed();
+  };
+  const redraw = async (/** @type {any[]} */ laws, /** @type {any[]} */ next) => {
+    shown = state(project, [], laws, next);
     await reloadMap();
     await later();
   };
+  return { open, redraw, box };
+}
+const hasGuardRow = (node) => find(node).some((each) => each.className === "guard-row");
+
+test("Guard with a law comes and goes with the live map's laws and the PR's new-law run, while its brief is open", async () => {
+  const { open, redraw, box } = await guardPage("/g", []);
+  const { player, steps } = await import("../../dist/map-brief-player.js");
+  const { currentMap } = await import("../../dist/map.js");
+  const { stepNode } = await import("../../dist/map-brief.js");
+  await open(2);
+  const shows = () => ({ kinds: steps().map((step) => step.k), at: player.current()?.step, row: hasGuardRow(els.get("map-brief")), ratify: box().querySelectorAll(".pr-ratify").length });
+  const offers = () => asked("stop_log").filter((args) => args.kind === "guard-offered").length;
+  const chapterSteps = ["Where", "Could break", "Your turn"];
   player.go(2, 3);
-  await redraw([], []);
-  assert.deepEqual(shows(), { kinds: own3, at: 2, row: false, ratify: 0 }, "no laws: no step, no row, no Ratify");
+  assert.deepEqual(shows(), { kinds: chapterSteps, at: 2, row: false, ratify: 0 }, "no laws: no step, no row, no Ratify");
   assert.equal(offers(), 0, "a hidden offer is not logged");
-  await redraw([own], []);
-  assert.deepEqual(shows(), { kinds: [...own3, "Ratify"], at: 2, row: false, ratify: 1 }, "a first law brings the step");
+  await redraw([hookLaw], []);
+  assert.deepEqual(shows(), { kinds: [...chapterSteps, "Ratify"], at: 2, row: false, ratify: 1 }, "a first law brings the step");
   const ratifyStep = /** @type {any} */ (steps().at(-1));
   player.go(1, 4);
   await redraw([], [newLaw("proving", { project: "/g" })]);
-  assert.deepEqual(shows(), { kinds: [...own3, "Ratify"], at: 3, row: true, ratify: 1 }, "with no laws, this PR's run keeps the row");
+  assert.deepEqual(shows(), { kinds: [...chapterSteps, "Ratify"], at: 3, row: true, ratify: 1 }, "with no laws, this PR's run keeps the row");
   assert.equal(offers(), 1);
   await redraw([], []);
-  assert.deepEqual(shows(), { kinds: own3, at: 2, row: false, ratify: 0 }, "the last run dismissed: the reader goes to the step before");
+  assert.deepEqual(shows(), { kinds: chapterSteps, at: 2, row: false, ratify: 0 }, "the last run dismissed: the reader goes to the step before");
   // Ratify's own rows still bring the step, which then holds no Guard with a law.
-  const drawn = /** @type {any} */ (stepNode(/** @type {any} */ (currentMap()), ratifyStep, 955));
-  assert.equal(find(drawn).some((node) => node.className === "guard-row"), false, "a step the rows bring has no row either");
+  assert.equal(hasGuardRow(stepNode(/** @type {any} */ (currentMap()), ratifyStep, 955)), false, "a step the rows bring has no row either");
   player.close();
+});
+
+// Closing draws the map again inside the draw, and what draws after the brief (a part's sheet) must end on the live map.
+test("Ratify alone closes when the new-law run that held it goes, and the page ends on the live map, not the brief's Map diff", async () => {
+  const { open, redraw, box } = await guardPage("/h", [newLaw("proven", { project: "/h" })]);
+  const { player, steps } = await import("../../dist/map-brief-player.js");
+  const { currentMap, onDraw } = await import("../../dist/map.js");
+  await open(undefined);
+  box().querySelector(".pr-ratify").click();
+  await crossed();
+  assert.deepEqual(steps().map((step) => step.h), ["Guard with a law"]);
+  assert.equal(currentMap()?.doc.laws.length, 1, "the brief draws the law its PR adds");
+  let last = /** @type {any} */ (null);
+  onDraw((view) => (last = view));
+  await redraw([], []);
+  assert.equal(player.current(), null);
+  assert.equal(last.doc.laws.length, 0);
 });
 
 // #962: opening a PR with no brief stored writes it, and the panel's chapters section shows the waiting card; when the brief lands

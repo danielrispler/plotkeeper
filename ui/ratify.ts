@@ -192,6 +192,8 @@ export const ratifyStep = (rows: RatifyRow[], on: string[] = [], guard = false, 
   return head ? { ...step, h: "The map at this head", b: "Nothing here to accept or overturn." } : null;
 };
 
+/** What says whether Guard with a law shows: the live map's source and the project's law patches. */
+export type LawsInUse = Pick<MapState, "source" | "law_patches">;
 /** Whether `patch` is a new law's, started from PR `pr`'s Guard with a law. */
 export const newLawOf = (patch: LawPatch, pr: number): boolean => patch.guards === pr && !!patch.text;
 
@@ -200,7 +202,7 @@ export const newLawOf = (patch: LawPatch, pr: number): boolean => patch.guards =
  * law, whose patch has no other row yet. The laws are the live map's (`map.source`): the drawn one may be a past commit's, or hold the PR's
  * Map diff.
  */
-export function shownGuard(stored: Pick<BriefView["brief"], "pr" | "guard">, map: Pick<MapState, "source" | "law_patches"> | null | undefined): Guard | null {
+export function shownGuard(stored: Pick<BriefView["brief"], "pr" | "guard">, map: LawsInUse | null | undefined): Guard | null {
   if (!stored.guard || !map) return null;
   if (map.law_patches?.some((patch) => newLawOf(patch, stored.pr))) return stored.guard;
   const doc = map.source === null ? null : parseMap(map.source);
@@ -212,7 +214,7 @@ export function shownGuard(stored: Pick<BriefView["brief"], "pr" | "guard">, map
  * Guard with a law it shows on the live map `map`, and its head's lines from its map check, loosenings and Map text review `review`; null with
  * none of them. The last chapter ends with it, and the PR panel plays it alone (#963).
  */
-export const briefRatify = (stored: Pick<BriefView["brief"], "pr" | "guard" | "map_problems" | "loosenings">, rows: RatifyRow[] | null, review: MapReview | null, on: string[], map: Parameters<typeof shownGuard>[1]): BriefStep | null =>
+export const briefRatify = (stored: Pick<BriefView["brief"], "pr" | "guard" | "map_problems" | "loosenings">, rows: RatifyRow[] | null, review: MapReview | null, on: string[], map: LawsInUse | null | undefined): BriefStep | null =>
   rows === null ? null : ratifyStep(rows.filter((row) => row.status !== "ratified"), on, !!shownGuard(stored, map), headBrings(stored.map_problems, review) || !!mapLooseningLine(stored.loosenings));
 
 // A link the part sheet marks, as an item to ratify: its ends by id as the brief's row says them, and its kind and reason as the new side

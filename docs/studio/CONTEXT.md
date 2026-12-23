@@ -477,7 +477,7 @@ A small interactive page, built by a **Background run** from the project's real 
 _Avoid_: Demo, simulation, explainer (an explainer is the dsh-visual page of a diff)
 
 **Guard with a law**:
-The offer at the end of the **PR brief** of a bug fix that neither adds nor changes a test tied to a **Law**: back a law on trust of a part the PR touched, or add a new law, so a check keeps the bug from coming back. It shows only when the project's map already has a law or this PR already started a new one; **Draft laws** on a part's sheet is the way to a first law. Either starts a back a law **Background run**, and Daniel sees its test only once plotkeeper has proved it fails when the law is broken.
+The offer at the end of the **PR brief** of a bug fix that neither adds nor changes a test tied to a **Law**: back a law on trust of a part the PR touched, or add a new law, so a check keeps the bug from coming back. It shows only when the project's map already has a law or the PR has a patch for a new law it started; the Draft laws button on a part's sheet (**Law draft**) is the way to a first law. Either starts a back a law **Background run**, and Daniel sees its test only once plotkeeper has proved it fails when the law is broken.
 _Avoid_: Regression test (alone), incident drill (deferred)
 
 **Pre-flight**:

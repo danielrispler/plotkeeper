@@ -1775,6 +1775,9 @@ function startCamera(canvas: HTMLElement, partsChanged = false) {
   applyCamera(false);
 }
 
+// A hook may draw the map again (a brief that closes). That draw ran every hook on the newer view, so the rest skip this one.
+const runDrawHooks = (current: MapView) => drawHooks.forEach((hook) => view === current && hook(current));
+
 // Draws the parts as plates, the actors as labels and the links between them, placing what has no saved position once.
 function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub | null, shown: MapDiff | null, built: HTMLElement | null) {
   const reading = built && finishBuild(state.project, scanned?.draft && scanned.draft !== "asking" ? scanned.draft : null);
@@ -1820,7 +1823,7 @@ function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub
   arrangementControls();
   startCamera(canvas);
   grab(current, nodes, links);
-  drawHooks.forEach((hook) => hook(current));
+  runDrawHooks(current);
   drawLiveWeek(current);
   if (kept && onBadge) keepBadgeFocus(nodes.get(kept));
   if (read !== null) {
