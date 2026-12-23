@@ -193,6 +193,15 @@ fn an_alias_holds_to_the_end_of_its_block() {
         // `Mid` is no alias of the part that is written.
         ("alias Top.Mid.unquote(x)\nMid.Leaf\n", &["Top.Mid"]),
     ]);
+    // `as:` is found past brackets nested 256 deep and no deeper, so nested directives take no quadratic time.
+    let deep = |n: usize| {
+        format!(
+            "alias unquote({}{}), as: C\nA\n",
+            "[".repeat(n),
+            "]".repeat(n)
+        )
+    };
+    check(&[(&deep(255), &["A"]), (&deep(256), &["A", "C"])]);
 }
 
 #[test]
@@ -373,7 +382,26 @@ fn a_form_word_that_is_a_name_opens_no_form() {
 /// Each row: what `b/lib/lib.ex` declares, the name `MAIN` writes, and whether they pair.
 #[test]
 fn the_index_holds_what_defmodule_and_defprotocol_declare() {
+    // A name of 255 characters, Elixir's limit, and one past it: whole, nested in `M`, and in a group of `M`.
+    let top = |name: &str| format!("defmodule {name} do\nend\n");
+    let [at, past] = [255, 256].map(|n| "É".repeat(n));
+    let [in_at, in_past] = [253, 254].map(|n| "A".repeat(n));
+    let nested = |name: &str| format!("defmodule M do\n  {}end\n", top(name));
+    let [m_at, m_past] = [&in_at, &in_past].map(|n| format!("M.{n}"));
+    let [group_at, group_past] = [&in_at, &in_past].map(|n| format!("alias M.{{{n}}}"));
+    let below_past = format!(
+        "defmodule M do\n  defmodule {in_past} do\n    {}  end\nend\n",
+        top("Elixir.Q")
+    );
     let rows = [
+        (&*top(&at), &*at, true),
+        (&top(&past), &past, false),
+        (&nested(&in_at), &m_at, true),
+        (&nested(&in_past), &m_past, false),
+        (&nested(&in_at), &group_at, true),
+        (&nested(&in_past), &group_past, false),
+        // A module past the limit is none, so what is nested in it is not declared.
+        (&below_past, "Q", false),
         ("defprotocol Q do\nend\n", "Q", true),
         ("defmodule Q, do: nil\n", "Q", true),
         ("defmodule(Q) do\nend\n", "Q", true),
@@ -420,11 +448,16 @@ fn the_index_holds_what_defmodule_and_defprotocol_declare() {
         // One file declaring a name twice counts once.
         ("defmodule Q do\nend\ndefmodule Q do\nend\n", "Q", true),
     ];
-    for (declares, name, pair) in rows {
-        let found = elixir_pairs(&[(MAIN, name), ("b/lib/lib.ex", declares)]);
-        let want: &[String] = &[format!("{MAIN}>b/lib/lib.ex")];
-        assert_eq!(found, want[..usize::from(pair)], "{declares:?} {name}");
-    }
+    let wrong: Vec<String> = rows
+        .iter()
+        .filter(|(declares, name, pair)| {
+            let found = elixir_pairs(&[(MAIN, name), ("b/lib/lib.ex", declares)]);
+            let want: &[String] = &[format!("{MAIN}>b/lib/lib.ex")];
+            found != want[..usize::from(*pair)]
+        })
+        .map(|(declares, name, pair)| format!("{declares:?} {name}: want pair {pair}"))
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]

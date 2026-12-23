@@ -196,19 +196,27 @@ fn segments(tokens: &Tokens, mut at: usize) -> (Vec<&str>, usize) {
     (found, at)
 }
 
+/// The longest module name, in characters: Elixir takes no longer atom, and a crafted file would hold one many times.
+const MAX_NAME: usize = 255;
+
+/// `name`, or none when it is longer than [`MAX_NAME`].
+fn capped(name: String) -> Option<String> {
+    (name.chars().count() <= MAX_NAME).then_some(name)
+}
+
 /// The full name `segments` stands for where `frames` are open: the first segment replaced by the alias in scope,
-/// `__MODULE__` by the enclosing module, and a leading `Elixir` dropped.
+/// `__MODULE__` by the enclosing module, and a leading `Elixir` dropped; none when that is no module's name.
 fn expand(segments: &[&str], frames: &[Frame]) -> Option<String> {
     let (&first, rest) = segments.split_first()?;
     let first = match first {
-        "Elixir" => return (!rest.is_empty()).then(|| rest.join(".")),
+        "Elixir" => return capped(rest.join(".")).filter(|name| !name.is_empty()),
         "__MODULE__" => frames.last()?.module.clone()?,
         _ => match frames.iter().rev().find_map(|f| f.aliases.get(first)) {
             Some(alias) => alias.clone()?,
             None => first.to_string(),
         },
     };
-    Some(
+    capped(
         std::iter::once(first.as_str())
             .chain(rest.iter().copied())
             .collect::<Vec<_>>()
@@ -219,22 +227,28 @@ fn expand(segments: &[&str], frames: &[Frame]) -> Option<String> {
 /// The names written at `at`, a module word: one, or each member of a grouped `A.{B, C.D}`; and the token after them.
 fn names(tokens: &Tokens, at: usize, frames: &[Frame]) -> (Vec<Named>, usize) {
     let (base, mut end) = segments(tokens, at);
-    let named = |parts: &[&str], line| Named {
-        full: expand(parts, frames),
+    let named = |full, parts: &[&str], line| Named {
+        full,
         last: parts.last().map_or_else(String::new, ToString::to_string),
         line,
     };
+    let prefix = expand(&base, frames);
     if !(is_dot(tokens, end) && is_punct(tokens, end + 1, '{')) {
-        return (vec![named(&base, tokens[at].1)], end);
+        return (vec![named(prefix, &base, tokens[at].1)], end);
     }
     end += 2;
+    // Each member would copy the prefix, however long: one that is no name, but for a lone `Elixir`, gives none.
+    let written = prefix.is_some() || base == ["Elixir"];
     let mut found = Vec::new();
     while end < tokens.len() && !is_punct(tokens, end, '}') {
         let (member, next) = segments(tokens, end);
         if member.is_empty() {
             end += 1;
         } else {
-            found.push(named(&[&base[..], &member[..]].concat(), tokens[end].1));
+            let full = written
+                .then(|| [&base[..], &member[..]].concat())
+                .and_then(|parts| expand(&parts, frames));
+            found.push(named(full, &member, tokens[end].1));
             end = next;
         }
     }
@@ -486,9 +500,9 @@ impl Walk<'_> {
         let first = name[0];
         match self.frame().module.clone() {
             Some(outer) if first != "Elixir" && first != "__MODULE__" => {
-                let short = format!("{outer}.{first}");
-                self.frame().aliases.insert(first.to_string(), Some(short));
-                Some(format!("{outer}.{}", name.join(".")))
+                let short = capped(format!("{outer}.{first}"));
+                self.frame().aliases.insert(first.to_string(), short);
+                capped(format!("{outer}.{}", name.join(".")))
             }
             _ => expand(name, &self.frames),
         }
