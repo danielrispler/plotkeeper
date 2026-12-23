@@ -8,7 +8,9 @@ const { connectLine, drawConnect } = await import("../../dist/connect.js");
 // The `wired` reply's agents, connected at 1000; the server's words are its own tests' (`server/src/install.rs`).
 const names = { claude: "Claude Code", agy: "Antigravity CLI", opencode: "OpenCode", cursor: "Cursor", codex: "Codex", copilot: "Copilot", cline: "Cline", qwen: "Qwen Code" };
 const agent = (id, connected_at = 1000) => ({ id, name: names[id], connected_at, next: `${id} first\n${id} second`, step: ["codex", "copilot", "cline", "qwen"].includes(id), tried: id !== "cursor" });
-const session = (id, last_event_at) => /** @type {any} */ ({ capabilities: { agent: id }, last_event_at });
+// A session of `id` that started, last got a prompt and last had an event then; an ended one's last event is its end.
+const session = (id, started_at, prompted = started_at, last_event_at = prompted, state = "running") =>
+  /** @type {any} */ ({ capabilities: { agent: id }, started_at, turn_span: prompted ? { start: prompted, end: null } : null, last_event_at, state });
 
 const ready = (where) => `Connected. Send your next prompt in ${where} to see it in the session list`;
 // Each case: the connected agents, the sessions, what the browser kept, then the closed line (null for none), the rows' agents, and the
@@ -36,6 +38,10 @@ const cases = [
   ["hidden after appearing", { agents: ["claude"], kept: { "claude@1000": "appeared" } }, null, [], []],
   ["connected anew", { agents: ["claude"], at: { claude: 3000 }, sessions: [session("claude", 2000)], kept: { "claude@1000": "appeared" } }, ready("Claude Code"), ["claude"], []],
   ["an old event before connected_at", { agents: ["claude"], sessions: [session("claude", 999)] }, ready("Claude Code"), ["claude"], []],
+  ["an old session ends after connected_at", { agents: ["claude"], sessions: [session("claude", 500, 600, 2000, "ended")] }, ready("Claude Code"), ["claude"], []],
+  ["a session of which only the end was recorded", { agents: ["claude"], sessions: [session("claude", 2000, 0, 2000, "ended")] }, ready("Claude Code"), ["claude"], []],
+  ["one appeared by a prompt in an old session", { agents: ["claude"], sessions: [session("claude", 500, 1000, 2000)] }, null, [], ["claude@1000"]],
+  ["one appeared by a session that started and has no prompt yet", { agents: ["claude"], sessions: [session("claude", 1000, 0, 1000)] }, null, [], ["claude@1000"]],
   ["Codex's hooks changed by an upgrade, after both had appeared", { agents: ["claude", "codex"], at: { codex: 3000 }, sessions: [session("codex", 2000)], kept: { "claude@1000": "appeared", "codex@1000": "appeared" } }, "One step left. Trust plotkeeper's hooks in Codex to see its sessions", ["codex"], []],
 ];
 

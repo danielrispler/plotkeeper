@@ -47,7 +47,7 @@ At start it applies the writer `settings.json` names (`summaries.writer`, `claud
 
 The `wired` reply names each connected agent with a known `connected_at`. `ui/connect.ts` works out which of them still wait, and one line under the map's head says what makes them show (spec #1548, #1552). It never shows beside "Not recording", which comes first.
 
-- **An agent waits** from its `connected_at` until a session of it, in any project, has an event at or after that time, or until its row is dismissed. Once any agent has appeared, the agents that need only a prompt leave the line with it; one that needs a step stays.
+- **An agent waits** from its `connected_at` until a session of it, in any project, starts or gets a prompt at or after that time, or until its row is dismissed. The end of an older session does not count. Once any agent has appeared, the agents that need only a prompt leave the line with it; one that needs a step stays.
 - **The closed line** starts with **Connected.** when a waiting agent needs only a prompt, and with **One step left.** when all of them need more. It promises the session list, not the map: a session is in the list from its next prompt, and on the map only once it changes a file.
 - **Opened**, it has a row for each waiting agent: its name, its next step in the server's words, and Dismiss. The page adds `/reload-plugins` for Claude Code and what Codex's count of 8 new hooks means.
 - **What became of an agent** is kept in `localStorage` under `connect:<id>@<connected_at>`, as `appeared` or `dismissed`. So its row does not come back, also when its session is hidden, until the agent is connected anew. Codex is, when an upgrade changes its hooks.

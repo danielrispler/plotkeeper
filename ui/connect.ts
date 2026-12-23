@@ -3,7 +3,7 @@ import { element, glyphOnly, hint, keyed, pageStore, patch, pressable, prose, te
 import type { Session, Wired } from "./types.js";
 
 type Agent = Wired["agents"][number];
-type Seen = Pick<Session, "capabilities" | "last_event_at">;
+type Seen = Pick<Session, "capabilities" | "started_at" | "turn_span" | "last_event_at" | "state">;
 type Row = { key: string; name: string; lines: string[] };
 /** `words` hold their commands in backticks; `fresh` until any agent has appeared. */
 type Line = { lead: "Connected." | "One step left."; words: string; fresh: boolean; rows: Row[] };
@@ -33,16 +33,22 @@ function closed(waiting: Agent[]): Pick<Line, "lead" | "words"> {
   return { lead: "Connected.", words: `Send your next prompt in ${where} to see it in the session list${left && `. ${left}`}` };
 }
 
+/** When `session` started or last got a prompt. Its end is neither: plotkeeper writes one itself, and it can be all that is recorded of it. */
+function lastBegun(session: Seen): number {
+  const onlyEnded = session.state === "ended" && session.last_event_at === session.started_at;
+  return Math.max(onlyEnded ? 0 : session.started_at, session.turn_span?.start ?? 0);
+}
+
 /**
- * The line for the connected `agents`, null with none waiting, and the keys to keep as "appeared". An agent waits until a session of it is
- * recorded or its row is dismissed; once any has appeared, those that need no step leave with it. `kept` reads what became of a key, an
- * agent's id and when it was connected, so one connected anew waits again.
+ * The line for the connected `agents`, null with none waiting, and the keys to keep as "appeared". An agent waits until a session of it
+ * starts or gets a prompt, or its row is dismissed; once any has appeared, those that need no step leave with it. `kept` reads what
+ * became of a key, an agent's id and when it was connected, so one connected anew waits again.
  */
 export function connectLine(agents: Agent[], sessions: Seen[], kept: (key: string) => string | null): { appeared: string[]; line: Line | null } {
   const all = agents.map((agent) => {
     const key = `${agent.id}@${agent.connected_at}`;
     const was = kept(key);
-    const appeared = was === "appeared" || sessions.some((session) => session.capabilities.agent === agent.id && session.last_event_at >= agent.connected_at);
+    const appeared = was === "appeared" || sessions.some((session) => session.capabilities.agent === agent.id && lastBegun(session) >= agent.connected_at);
     return { agent, key, was, appeared };
   });
   const any = all.some((one) => one.appeared);
