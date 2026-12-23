@@ -217,35 +217,38 @@ export function stripLabels(sessions: Pick<Session, "name" | "identity" | "folde
 export type Clock = { set(run: () => void, ms: number): unknown; clear(id: unknown): void };
 export const CLEAR_WINDOW_MS = 8000;
 type ClearDeps = { landed(id: string): Session | undefined; commit(session: Session): Promise<unknown> | void; changed(pending: Session[]): void };
-// What Clear holds: the rows it hides, and those in its window (`pending`).
-type ClearState = { hidden: Set<string>; pending: Map<string, Session>; tell(): void };
+// What Clear holds: the rows it hides, those in its window (`pending`), and each committed one's `last_event_at` then.
+type ClearState = { hidden: Set<string>; pending: Map<string, Session>; committed: Map<string, number>; tell(): void };
 
 // The window closed: each session still landed is committed, and one whose commit failed comes back.
-function commitDue({ hidden, pending, tell }: ClearState, deps: ClearDeps) {
+function commitDue({ hidden, pending, committed, tell }: ClearState, deps: ClearDeps) {
   const due = [...pending.keys()].map((id) => ({ id, session: deps.landed(id) }));
   pending.clear();
   tell();
   for (const { id, session } of due) {
-    if (!session) hidden.delete(id);
+    if (!session) {
+      hidden.delete(id);
+      continue;
+    }
+    committed.set(id, session.last_event_at);
     // A row whose commit failed comes back.
-    else
-      void Promise.resolve(deps.commit(session)).catch(() => {
-        hidden.delete(id);
-        tell();
-      });
+    void Promise.resolve(deps.commit(session)).catch(() => {
+      hidden.delete(id);
+      tell();
+    });
   }
 }
 
 export function clearing(time: Clock, deps: ClearDeps, hidden = new Set<string>()) {
-  const state: ClearState = { hidden, pending: new Map(), tell: () => deps.changed([...state.pending.values()]) };
-  const { pending, tell } = state;
+  const state: ClearState = { hidden, pending: new Map(), committed: new Map(), tell: () => deps.changed([...state.pending.values()]) };
+  const { pending, committed, tell } = state;
   let timer: unknown = null;
   const stop = () => {
     if (timer !== null) time.clear(timer);
     timer = null;
   };
   return {
-    // The rows Clear hides: those pending and those committed, until the server says they are off the list.
+    // The rows Clear hides: those pending and those committed, until the server says they are off the list or sends a later event.
     hidden,
     clear(sessions: Session[]) {
       for (const s of sessions) {
@@ -266,11 +269,13 @@ export function clearing(time: Clock, deps: ClearDeps, hidden = new Set<string>(
       tell();
     },
     // A session that left the list, or stopped being landed, is no longer hidden; one still pending is left alone: it comes back and is
-    // not committed.
+    // not committed. A committed one is no longer hidden either once it has a later event: a prompt or start may have undone its clear
+    // before the page heard of it (#1521).
     sync() {
       let dropped = false;
       for (const id of [...hidden]) {
-        if (deps.landed(id)) continue;
+        const session = deps.landed(id);
+        if (session && (pending.has(id) || session.last_event_at === committed.get(id))) continue;
         hidden.delete(id);
         dropped = pending.delete(id) || dropped;
       }
@@ -302,9 +307,9 @@ export const inHistory = (session: Placed): boolean => session.state === "ended"
 export const sidebarSessions = <T extends Placed & Pick<Session, "id">>(sessions: T[], hidden: ReadonlySet<string> = new Set()): T[] =>
   sessions.filter((session) => !inHistory(session) && !hidden.has(session.id));
 
-/** The sessions "Clear landed" would clear: every landed one it has not hidden or cleared yet; none, and the list shows no Clear landed. */
+/** The sessions "Clear landed" would clear: every landed one in the list, so none that History holds; with none, the list shows no Clear landed. */
 export const landedToClear = <T extends Placed & Pick<Session, "id" | "landed">>(sessions: T[], hidden: ReadonlySet<string> = new Set()): T[] =>
-  sessions.filter((session) => showsLanded(session.state, session.landed) && !session.off_list && !hidden.has(session.id));
+  sidebarSessions(sessions, hidden).filter((session) => showsLanded(session.state, session.landed));
 
 /** A row's hover text with the footprint's note as its last line, or without it: a row kept across redraws may carry an older one. */
 export function withNote(title: string, note: string | null): string {

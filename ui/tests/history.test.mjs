@@ -1,5 +1,5 @@
-// History (#94, spec #90): the ended sessions newest first, the search over name, project and branch, idle staying
-// in the list and ended leaving it. Run: `npm test`.
+// History (#94, spec #90): the ended and cleared sessions newest first, the search over name, project and branch, idle staying
+// in the list and those leaving it. Run: `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { branchOf, drawHistory, historyRows, matches, projectName } from "../../dist/history.js";
@@ -84,7 +84,7 @@ test("Clear landed's commit calls clear_session and moves the row to the open Hi
   page.sent("idle");
   page.button().click();
   t.mock.timers.tick(CLEAR_WINDOW_MS);
-  assert.deepEqual(page.written(), [["clear_session", { id: "s1" }]]);
+  assert.deepEqual(page.written(), [["clear_session", { id: "s1", last_event_at: 1 }]]);
   const cleared = { list: [], link: "History · 1", history: 1, chip: "" };
   page.sent("idle", { off_list: true });
   assert.deepEqual(page.shows(), cleared);
@@ -93,6 +93,33 @@ test("Clear landed's commit calls clear_session and moves the row to the open Hi
   assert.deepEqual(page.shows(), cleared, "nothing says it needs you");
   page.sent("running", { landed: false });
   assert.deepEqual(page.shows(), listed, "its next prompt");
+});
+
+// What the server read in one pass (#1521): the clear and a start after it, or a prompt and its turn's end, which the clear came too late
+// for. Neither is ever sent as cleared.
+test("a cleared row stays hidden until a later event of its session, which puts it back in the list", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const page = clearPage();
+  page.sent("idle");
+  page.button().click();
+  t.mock.timers.tick(CLEAR_WINDOW_MS);
+  page.sent("idle");
+  assert.deepEqual(page.shows().list, [], "the clear is on its way");
+  page.sent("idle", { last_event_at: 2 });
+  assert.deepEqual(page.shows(), listed);
+  // Cleared again: an event inside the window does not end it, and the call names the session as the page last saw it.
+  page.button().click();
+  page.sent("idle", { last_event_at: 3 });
+  assert.deepEqual(page.shows().list, [], "an event inside the window");
+  t.mock.timers.tick(CLEAR_WINDOW_MS);
+  assert.deepEqual(page.written().at(-1), ["clear_session", { id: "s1", last_event_at: 3 }]);
+});
+
+test("a landed session that ended is in History already, so Clear landed is not offered for it (#1521)", () => {
+  const page = clearPage();
+  page.sent("ended");
+  assert.deepEqual(page.shows(), { list: [], link: "History · 1", history: 1, chip: "" });
+  assert.equal(page.button(), null);
 });
 
 test("the project is the name of the session's project folder, not of the folder it ended in", () => {
@@ -113,15 +140,16 @@ test("the search matches name, project and branch, as a case-insensitive substri
   assert.equal(matches(a, ""), true);
 });
 
-test("the rows are the ended sessions that match, newest first", () => {
+test("the rows are the ended and cleared sessions that match, newest first", () => {
   const all = [
     session("a", "ended", 10, { name: "alpha" }),
     session("b", "ended", 30, { name: "alpha two" }),
     session("c", "idle", 40, { name: "alpha idle" }),
     session("d", "ended", 20, { name: "beta" }),
+    session("e", "idle", 25, { name: "alpha cleared", off_list: true }),
   ];
-  assert.deepEqual(ids(historyRows(all, "ALPHA")), ["b", "a"]);
-  assert.deepEqual(ids(historyRows(all, "")), ["b", "d", "a"]);
+  assert.deepEqual(ids(historyRows(all, "ALPHA")), ["b", "e", "a"]);
+  assert.deepEqual(ids(historyRows(all, "")), ["b", "e", "d", "a"]);
 });
 
 test("Show history is a palette action with no default key", () => {

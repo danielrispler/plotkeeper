@@ -133,9 +133,9 @@ test("Clear landed hides the landed rows, Undo restores them, and nothing is cle
   const time = { set: (run) => (due = run), clear: () => (due = null) };
   const cleared = [];
   const m = clearing(time, { landed: (id) => listed.find((s) => s.id === id && s.landed), commit: (s) => void cleared.push(s.id), changed() {} });
-  // Before Clear the list shows the landed rows, and offers Clear for every landed session, ended ones too, but not one cleared before.
+  // Before Clear the list shows the landed rows, and offers Clear for those, not for one ended or cleared before, which is in History.
   assert.deepEqual(ids(sidebarSessions(listed, m.hidden)), ["r", "a", "b"]);
-  assert.deepEqual(ids(landedToClear(listed, m.hidden)), ["a", "b", "e"]);
+  assert.deepEqual(ids(landedToClear(listed, m.hidden)), ["a", "b"]);
   m.clear(landedToClear(listed, m.hidden));
   assert.deepEqual(ids(sidebarSessions(listed, m.hidden)), ["r"]);
   // With nothing landed left in view, Clear landed is not shown.

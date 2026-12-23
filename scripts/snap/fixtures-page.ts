@@ -117,7 +117,7 @@ export const listClearLanded = (): Fixture => ({
       if (document.title === title) log("snap:fail the tab's title still counts the cleared session: " + title);
       if (clear()) log("snap:fail Clear landed shows with nothing landed left");
       const toast = document.getElementById("clear-toast");
-      if (toast.hidden || !/Cleared 2 landed/.test(toast.textContent) || !/Undo/.test(toast.textContent)) log("snap:fail the toast: " + toast.textContent);
+      if (toast.hidden || !/Cleared 1 landed/.test(toast.textContent) || !/Undo/.test(toast.textContent)) log("snap:fail the toast: " + toast.textContent);
       toast.querySelector("button").click();
       await wait(100);
       if (!document.querySelector('#groups .session-row[data-key="s5 "]') || !clear()) log("snap:fail Undo did not bring the landed row back");
