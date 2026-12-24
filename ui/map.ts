@@ -409,6 +409,9 @@ export function resumeRuns() {
 
 // The gutter around the plates when the camera reveals or fits them: `--map-gutter` in tokens.css.
 const mapGutter = 32;
+// The room over the topmost plate, for the agents that stand on its edge (`--lift` in map-crew.css): at most 33 px of avatar with its "!"
+// bubble, over a plate that grew for a second name line (#1591).
+const mapHeadroom = 52;
 // An empty map has no bounds to frame.
 const unmoved: Camera = { scale: 1, x: 0, y: 0 };
 
@@ -512,6 +515,13 @@ function boundsOf(boxes: (Point & Size)[]) {
   };
 }
 
+// `box` in `canvas`, `over` px from its top, with room for the agents on its topmost part.
+function framed(frame: typeof fitCamera, box: ReturnType<typeof boundsOf>, canvas: { w: number; h: number }, over = 0): Camera {
+  const top = over + mapHeadroom - mapGutter;
+  const fit = frame(box, { w: canvas.w, h: canvas.h - top }, mapGutter);
+  return { ...fit, y: fit.y + top };
+}
+
 function fittedCamera(current = view, first = false) {
   const canvas = current?.slots.canvas ?? surface;
   if (!canvas?.clientWidth || !canvas.clientHeight) return null;
@@ -519,9 +529,7 @@ function fittedCamera(current = view, first = false) {
   if (!box) return unmoved;
   const over = canvas.parentElement?.querySelector(".map-scan-box");
   const top = over ? over.getBoundingClientRect().bottom - canvas.getBoundingClientRect().top : 0;
-  const frame = first ? firstCamera : fitCamera;
-  const fit = frame(box, { w: canvas.clientWidth, h: canvas.clientHeight - top }, mapGutter);
-  return { ...fit, y: fit.y + top };
+  return framed(first ? firstCamera : fitCamera, box, canvasSize(canvas), top);
 }
 
 /** `0` and the palette's Fit map: the whole map in the area. */
@@ -579,7 +587,7 @@ function arrangeMap(undo: boolean) {
     const { save, inside } = organicLayout(items, doc.links, zones, current.open, area, sizes);
     // Fit the new frames, whose dimensions may differ from the ones still on screen.
     const boxes = Object.entries(save).map(([id, at]) => ({ ...at, ...drawnSize({ ...current, inside }, id) }));
-    const fitted = fitCamera(boundsOf(boxes), area, mapGutter);
+    const fitted = framed(fitCamera, boundsOf(boxes), area);
     next = { positions: pairs(save), inside: insidePairs(inside), view: { ...fitted, mode: "fitted" } };
   }
   if (!next) return;
@@ -1889,8 +1897,15 @@ function revealUnderHead(grown: number) {
   const camera = rig.user();
   if (!box || box.y0 * camera.scale + camera.y >= 0) return;
   const band = { left: 0, right: view.slots.canvas.clientHeight };
-  const to = revealPan({ ...camera, x: camera.y }, box.y0, box.y0, band, mapGutter);
+  const to = revealPan({ ...camera, x: camera.y }, box.y0, box.y0, band, mapHeadroom);
   rig.setUser({ ...camera, y: Math.min(camera.y + grown, to.x) });
+}
+
+// Whether the topmost part has less room over it than a fit leaves, so that the head's new line cuts off its agents (#1591).
+function underHead() {
+  const box = surface && drawnBounds(view ?? drawnScan(surface));
+  const camera = rig?.user();
+  return !!box && !!camera && box.y0 * camera.scale + camera.y < mapHeadroom - 0.5;
 }
 
 // ResizeObserver reports the canvas after layout, including a new row in the
@@ -1904,7 +1919,7 @@ function measureCanvas(partsChanged = false) {
   if (!rig && saved && (!saved.mode || saved.mode === "yours")) rig = cameraRig(offsetManualView(saved, -headHeight));
   if (!surface.clientWidth || !surface.clientHeight) return;
   // Update map can grow twice, first while reading the scope and then with
-  // the estimate. The strip, ready and week lines must never trigger a reveal.
+  // the estimate. The strip, ready and week lines never pan a view the user chose.
   const panels = document.querySelectorAll<HTMLElement>(".map-head > .map-place:not([hidden])");
   const panelHeight = [...panels].reduce((sum, panel) => sum + panel.offsetHeight, 0);
   const next = { x, y, w: surface.clientWidth, h: surface.clientHeight, windowWidth: innerWidth, windowHeight: innerHeight, panelHeight, headHeight };
@@ -1918,6 +1933,7 @@ function measureCanvas(partsChanged = false) {
   } else if (area) {
     rig.resize(area, next, fit);
     if (panelHeight > area.panelHeight && y > area.y) revealUnderHead(y - area.y);
+    else if (y > area.y && mode !== "yours" && underHead()) rig.setUser({ ...fit(), mode });
   }
   area = next;
   if (before !== rig.user()) {
