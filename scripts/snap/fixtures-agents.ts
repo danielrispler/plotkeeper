@@ -634,6 +634,23 @@ const mapAgentTripCut = (): Fixture => {
       await half("window", "shell", "a drag");
       await __snapDrag(plateOf("shell").querySelector(".plate-open"), 40, 20, async () => over("a drag", "shell"));
       await wait(300);
+      // A neighbour leaves meanwhile and the seats close up: it lands where it was going, and closes up from there.
+      const neighbour = { ...on.shell, id: "a2" };
+      await tell(on.hook, neighbour);
+      await settled();
+      await tell(on.shell, neighbour);
+      await play(0.4);
+      if (!trip("a1")) log("snap:fail to a part with a neighbour it does not travel");
+      await tell(on.shell);
+      let [last, apart] = [null, null];
+      await settled(() => {
+        const going = trip("a1")?.querySelector(".avatar, .trip-dot");
+        if (going) return void (last = middle(going));
+        const at = middle(avatar("a1").querySelector(".avatar-face"));
+        apart ??= Math.hypot(at.x - last.x, at.y - last.y);
+      });
+      if (!(apart < 8)) log("snap:fail its neighbour gone, it lands " + Math.round(apart) + " px from where it travelled to");
+      if (avatar("a1").style.getPropertyValue("--seat") !== "0") log("snap:fail its neighbour gone, it does not close up");
       // Called on twice: the first goal, then the last alone.
       await half("hook", "shell", "called on");
       await go("window");

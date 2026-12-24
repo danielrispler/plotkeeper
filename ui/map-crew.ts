@@ -72,8 +72,9 @@ let stood = new Map<string, Stood>();
 const shownChange = new Map<string, string>();
 // The agent each changed file was last drawn for.
 let changers: Changers = new Map();
-// The agents on their way, by key, and the part each goes to: called on meanwhile it finishes the trip, then goes to where it is by then.
-type Going = { part: string; trip: Trip | null; leaves: HTMLElement | null; arrives: HTMLElement | null };
+// The agents on their way, by key, and the part and seat each goes to: called on meanwhile it finishes the trip, then goes to where it is by then,
+// and its avatar waits in that seat, to close up from there when the others did.
+type Going = { part: string; seat: number; trip: Trip | null; leaves: HTMLElement | null; arrives: HTMLElement | null };
 const going = new Map<string, Going>();
 // The map last drawn on, where its plates were, their widths, and who stood there.
 let drawn: { surface: MapSurface; crew: Crew } | null = null;
@@ -214,13 +215,15 @@ function seat(one: Standing, plate: string, at: number, found: string | null): {
   }
   const avatar = known ?? avatarOf(one, plate);
   const from = known && known.plate === plate ? avatar.seat : at;
-  Object.assign(avatar, { one, plate, seat: at });
+  const trip = going.get(one.key);
+  const sits = trip?.trip ? trip.seat : at;
+  Object.assign(avatar, { one, plate, seat: sits });
   const { node } = avatar;
   if (focused?.node === node) focused.plate = plate;
   dress(node, one);
   attribute(node, "aria-label", `${whoIs(one)}: ${lookWords[one.look].toLowerCase()}`);
-  prop(node, "--seat", String(at));
-  flag(node, "travels", going.has(one.key));
+  prop(node, "--seat", String(sits));
+  flag(node, "travels", trip !== undefined);
   flag(node, "found", one.session.id === found);
   return { avatar, came: known === undefined || moved, from };
 }
@@ -408,7 +411,7 @@ function departing(surface: MapSurface, crew: Crew, plateOf: Map<string, HTMLEle
     return !going.has(one.key) && goal && left && idOf(left) === from.plate && from.part !== one.part && goal !== left;
   });
   if (!leave.length || !isLaidOut(surface)) return [];
-  for (const one of leave) going.set(one.key, { part: one.part, trip: null, leaves: null, arrives: null });
+  for (const one of leave) going.set(one.key, { part: one.part, seat: 0, trip: null, leaves: null, arrives: null });
   return leave;
 }
 
@@ -435,6 +438,7 @@ function send(surface: MapSurface, crew: Crew, one: Standing, plateOf: Map<strin
   picture.append(faceOf(one));
   dress(picture, one);
   const { id, seat } = placeOn(goal, one.key);
+  to.seat = seat;
   to.arrives = avatars.get(one.key)?.node ?? null;
   to.trip = travel({
     surface, picture, leaves: to.leaves, arrives: to.arrives, faint: one.look === "reading",
