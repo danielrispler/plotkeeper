@@ -150,7 +150,7 @@ export const snapFrames = (): Fixture => ({
  */
 export const snapRealKeys = (): Fixture => ({
   ...base,
-  realTime: "on GitHub's Macs its virtual time stops for good in the middle of a press",
+  realTime: "on GitHub's Macs its virtual time can stop in the middle of a press",
   snapScript: `
       const wait = (ms) => new Promise((done) => setTimeout(done, ms));
       const press = async (key) => { await __snapKey(key); await wait(50); };

@@ -146,6 +146,18 @@ Median 72.5 s for the first 20 and 76 s for the last ten.
 
 The first Mac count was stopped after 6 clean runs, since the fixture changed.
 
-## macOS CI, in full Chrome
+## macOS CI
 
-Not part of this proof, and open when it was written: on GitHub's Macs, in full Chrome, a page can stop for good in the middle of a real press, with Chrome taking no more input. On virtual time that happened to `mapResize`, `mapArrange`, `mapSelectionMac`, `mapSelectionLinux`, `snapRealKeys`, `mapSessionPanelTurnCardOpen` and `mapSignedDrag`, and once to `mapResize` on the real clock. It happened neither on Daniel's Mac nor on Ubuntu. #1583, which moves the Release PR's macOS shards to this runner, settles it first.
+On GitHub's Macs a page on virtual time could stop for good in the middle of a real press. It happened to nine fixtures, a different one or two in most runs, and neither on Daniel's Mac nor on Ubuntu. The cause, found in #1583 (**verified** there by a trial that logged each stopped page):
+
+- The page waits for an answer that the runner has sent. Chrome counts that request as open, holds virtual time while any request is open, and delivers the answer only once time moves.
+- Giving the page more time woke none that stood so. Letting time move for a moment without waiting for requests woke every one it was tried on.
+
+The runner now does the latter to a page that stands still while no answer is owed to it, and says at its end which pages that were and how often. Two self-check pages, whose answer is held on purpose, prove that such a page goes on and still reports its failures.
+
+That does not save a fixture with many real presses. On virtual time a single mouse move there could also wait up to 15 s and more for Chrome to take it, in the headless shell as in full Chrome, so `mapResize`, with its 154 inputs, ran past 90 s in all 31 runs tried, alone in the browser. Only with Chrome's frame-rate limit off did it pass (3 of 3, in 50 to 54 s), and with that the self-check fails. Why Chrome holds such a move back is **unknown**. It is not the display's timing, the GPU, a sleeping screen or a slow machine alone: each was tried ([one](https://github.com/danielrispler/plotkeeper/actions/runs/51688236075), [two](https://github.com/danielrispler/plotkeeper/actions/runs/51692813297)). On the real clock no input waited longer than 0.8 s, and `mapResize` took 26 to 40 s in 6 of 6 runs.
+
+So `mapResize` and `mapArrange` stay on the real clock. Two things had failed them there:
+
+- With 5 pages at once on 3 cores, `mapResize` took 88 to 108 s of its 90. GitHub's Macs now draw 3 at once.
+- `mapArrange` waited for set times, which were too short on a slow Mac. It now waits for each save and for the map to stand still.

@@ -236,7 +236,7 @@
     "skills-lock.json", ".gitattributes", ".out-of-scope/",
     "docs/", "scripts/agents/", "scripts/check/", "scripts/review/", "scripts/system-map/", "scripts/wire/", "archive/",
     "scripts/snap/fixtures*.ts", "scripts/snap/map-diff/", "scripts/snap/rail-*.mjs", "scripts/snap/rail-fixtures.ts",
-    "scripts/snap/a11y.mjs", "scripts/snap/all.mjs", "scripts/snap/base.ts", "scripts/snap/browser.mjs", "scripts/snap/contrast.mjs", "scripts/snap/hover.mjs", "scripts/snap/input.mjs",
+    "scripts/snap/a11y.mjs", "scripts/snap/base.ts", "scripts/snap/browser.mjs", "scripts/snap/contrast.mjs", "scripts/snap/hover.mjs", "scripts/snap/input.mjs",
     "scripts/snap/launch.mjs", "scripts/snap/load.mjs", "scripts/snap/movie.mjs", "scripts/snap/page.mjs", "scripts/snap/readme.mjs", "scripts/snap/shard.mjs", "scripts/snap/shared.mjs",
     "scripts/snap/snap.mjs", "scripts/snap/tsconfig.json",
     "wayfinder/", "test-support/Cargo.toml", "test-support/src/fake.rs", "test-support/src/lib.rs", "test-support/src/mock_api.rs", "test-support/tests/"

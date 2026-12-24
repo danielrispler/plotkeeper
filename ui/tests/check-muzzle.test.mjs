@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const script = join(import.meta.dirname, "../../scripts/check/muzzle.sh");
-const limits = 'echo "$CARGO_BUILD_JOBS|$NEXTEST_TEST_THREADS|$SNAP_JOBS"; exit 3';
+const limits = 'echo "$CARGO_BUILD_JOBS|$NEXTEST_TEST_THREADS"; exit 3';
 
 /** A folder with a `bin/` for PATH; `muzzle` is the fake's script body, or none for a PATH without muzzle. */
 const scratch = (muzzle) => {
@@ -26,18 +26,18 @@ const admits = 'printf "%s\\n" "$@" > "$(dirname "$0")/../args"\nwhile [ "$1" !=
 
 const gate = (dir, rule, env = {}) => {
   const base = { ...process.env, PATH: `${join(dir, "bin")}:/usr/bin:/bin` };
-  for (const name of ["IN_MUZZLE", "MUZZLE_HOLD", "GATE_REPORT", "CARGO_BUILD_JOBS", "NEXTEST_TEST_THREADS", "SNAP_JOBS"]) delete base[name];
+  for (const name of ["IN_MUZZLE", "MUZZLE_HOLD", "GATE_REPORT", "CARGO_BUILD_JOBS", "NEXTEST_TEST_THREADS"]) delete base[name];
   return spawnSync("/bin/sh", [script, rule, "/bin/sh", "-c", limits], { cwd: dir, env: { ...base, ...env }, encoding: "utf8" });
 };
 
 test("without muzzle on PATH the command runs as before, its exit code passed through and its limits untouched", () => {
   const ran = gate(scratch(), "rust-full");
   assert.equal(ran.status, 3, ran.stderr);
-  assert.equal(ran.stdout, "||\n");
+  assert.equal(ran.stdout, "|\n");
   assert.equal(ran.stderr, "check: muzzle is not on PATH, so rust-full runs without its queue\n");
 });
 
-for (const [rule, want] of [["rust-full", "5|4|"], ["snap-all", "9||2"], ["snap-focused", "9||1"]]) {
+for (const [rule, want] of [["rust-full", "5|4"], ["snap-all", "9|"], ["snap-focused", "9|"]]) {
   test(`with muzzle, ${rule} queues by its rule with both timeouts, then runs with its limits set after admission`, () => {
     const dir = scratch(admits);
     const report = join(dir, "a report.json");

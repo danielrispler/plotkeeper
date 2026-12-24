@@ -1,5 +1,5 @@
-// The self-check `snap:shared` renders before the real fixtures (#1579): one page for each way a fixture can fail, which must be reported as
-// failed with its own reason, and two that must pass. The errors come after the script's end, and the two `reloaded` pages fail on their second load only. A run whose self-check goes wrong stops there, since its other results prove nothing.
+// The self-check `snap:all` renders before the real fixtures (#1579): one page for each way a fixture can fail, which must be reported as
+// failed with its own reason, and three that must pass. The two `held` pages have their time stopped and started again. The errors come after the script's end, and the two `reloaded` pages fail on their second load only. A run whose self-check goes wrong stops there, since its other results prove nothing.
 
 import { base, type Fixture } from "./base.ts";
 
@@ -33,6 +33,9 @@ export const selfCheck: Record<string, { fixture: () => Fixture; reason: RegExp 
   noName: { fixture: () => page(put(`<button data-hint="selfcheck-hint"></button>${hinted}`)), reason: /^snap:fail a11y: no accessible name on button/ },
   reloaded: { fixture: () => page(again(`${put(`<button data-hint="selfcheck-hint"></button>${hinted}`)} log("loaded again");`), { snapDone: "loaded again" }), reason: /^snap:fail a11y: no accessible name on button/ },
   reloadedNeverEnds: { fixture: () => page(again(`await new Promise(() => {});`)), reason: /^the page never reached its end/ },
+  // The error comes 50 ms after the last line, which itself comes only in the drawn frames after the page's time.
+  heldError: { fixture: () => page(`await __snapKey("Tab"); for (let i = 0; i < 6; i++) await new Promise((done) => requestAnimationFrame(done)); setTimeout(() => { throw new Error("late on purpose"); }, 50); log("frames ok");`, { realKeys: true, heldAnswer: true, snapDone: "frames ok" }), reason: /^Uncaught Error: late on purpose/ },
+  heldReload: { fixture: () => page(`await __snapKey("Tab"); ${again(`log("loaded again");`).replace("setTimeout(() => location.reload(), 50)", "location.reload()")}`, { realKeys: true, heldAnswer: true, snapDone: "loaded again" }), reason: null },
   ownStorageOne: { fixture: () => alone("one", "two"), reason: null },
   ownStorageTwo: { fixture: () => alone("two", "one"), reason: null },
 };

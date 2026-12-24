@@ -1818,7 +1818,7 @@ export const mapUnsaved = (): Fixture => ({
         if (!review()?.innerText.includes(words)) log("snap:fail missing " + words + " " + when);
       }
     };
-    if (!location.search) {
+    if (!sessionStorage.reloaded) {
       document.getElementById("build-details").click();
       answer("map_draft_edit", { refuse: refusal });
       const caption = field("app", "caption");
@@ -1851,7 +1851,8 @@ export const mapUnsaved = (): Fixture => ({
       if (note()?.checkVisibility() || review()?.checkVisibility()) log("snap:fail another project shows these edits");
       await visit("plotkeeper", saved);
       check("after returning");
-      location.search = "?reload";
+      sessionStorage.reloaded = "yes";
+      location.reload();
       return;
     }
     answer("map_state", saved);
@@ -1897,7 +1898,7 @@ export const mapUnsaved = (): Fixture => ({
     map_state: mapState({ status: "none", source: null, from: null }),
     map_draft: draftOf(["app"], { groups: [group(["app"], "done"), group(["cli", "lib"], "writing")] }),
   }),
-  snapDone: "unsaved edits ok", realTime: "it opens the page again at another address, where snap:all's virtual time hangs",
+  snapDone: "unsaved edits ok",
 });
 
 const weekCommit = {
@@ -3364,7 +3365,7 @@ export const mapSignedDrag = (): Fixture => {
     if (!document.elementFromPoint(mid, y)?.closest(".link-mark")) log("snap:fail the law mark outside the world origin could not be hit");
     await __snapClick(core().querySelector(".plate-open"));
     if (!document.querySelector('#map-sheet [data-part="core"]')) log("snap:fail the reloaded signed plate could not be opened");
-    log("signed drag ok");`, { map_state: state, realPointer: true, realKeys: true, snapDone: "signed drag ok" });
+    log("signed drag ok");`, { map_state: state, realPointer: true, realKeys: true, snapDone: "signed drag ok", realTime: "on GitHub's Macs its virtual time can stop in the middle of a press" });
 };
 
 /** The same scoped selection gestures with the shortcuts of each platform. */
@@ -3474,7 +3475,7 @@ export const mapSelection = (platform: "mac" | "linux"): Fixture => {
     if (selected() || node("core")) return log("snap:fail folding kept an inaccessible selection");
     await __snapClick(button("hook"));
     if (!document.querySelector('#map-sheet [data-part="hook"]')) return log("snap:fail ordinary click lost Hook's sheet");
-    log("selection ok");`, { map_state: state, platform, realPointer: true, realKeys: true, budget: 9000, snapDone: "selection ok", realTime: "on GitHub's Macs its virtual time stops for good in the middle of a press" });
+    log("selection ok");`, { map_state: state, platform, realPointer: true, realKeys: true, budget: 9000, snapDone: "selection ok", realTime: "on GitHub's Macs its virtual time can stop in the middle of a press" });
 };
 
 // Keeps a saved `layout`'s places and sizes in the fixture's `state`, where a null clears one, as the server does.
@@ -3778,7 +3779,7 @@ export const mapResize = (): Fixture => {
     const r = rect(core()), canvas = rect(document.querySelector("#map .map-canvas")), brief = rect(document.querySelector("#map-brief"));
     if (core().offsetWidth !== 528 || r.left < canvas.left || r.right > canvas.right || r.top < canvas.top || r.bottom > brief.top + 1) log("snap:fail brief did not frame the resized Core");
     if (document.querySelector("#map .plate-resize, #map .plate-edge")) log("snap:fail a playing brief can resize a plate");
-    log("resize ok");`, { map_state: state, realPointer: true, realKeys: true, platform: "mac", budget: 15000, snapDone: "resize ok", realTime: "on GitHub's Macs its virtual time stops for good in the middle of a press",
+    log("resize ok");`, { map_state: state, realPointer: true, realKeys: true, platform: "mac", budget: 15000, snapDone: "resize ok", realTime: "on GitHub's Macs its virtual time can stop in the middle of a press",
     pr_brief: briefOf([step("one", "Core", "Read Core.", ["core"])]) });
 };
 
@@ -4803,6 +4804,13 @@ export const mapArrange = (): Fixture => {
     widths: { core: 310 }, inside: { engine: { core: at(185, 121), understanding: at(490, 128) } },
     positions: { engine: at(440, 155), hook: at(1380, 155), shell: at(440, 660), person: at(1380, 660) }, view: { x: 30, y: 10, scale: 0.9 } } });
   return mapOpened(`
+    ${settledHarness}
+    // Waits up to 5 s for what comes next, and then until nothing on the map moves; the check after it says what is wrong if it never came.
+    const until = async (shown) => {
+      const end = performance.now() + 5000;
+      while (!shown() && performance.now() < end) await new Promise(requestAnimationFrame);
+      await settled(document.getElementById("map"));
+    };
     const state = ${JSON.stringify(state)}, original = structuredClone(state.user);
     const arrange = document.getElementById("arrange-map-button"), undo = document.getElementById("undo-arrangement-button");
     if (!arrange?.checkVisibility() || undo?.checkVisibility()) return log("snap:fail Arrange must be available beside Fit before an arrangement");
@@ -4862,12 +4870,12 @@ export const mapArrange = (): Fixture => {
       await __snapDrag({getBoundingClientRect:()=>({left:r.right-65,top:r.top+12,width:0,height:0})},20,12);
     };
     const camera = () => canvas().firstElementChild.style.transform;
-    await pan(); await wait(460);
+    await pan(); await until(() => release);
     if (!release) return log("snap:fail the pan did not start a delayed camera save");
     const before = camera();
     document.getElementById("fit-map-button").focus(); await __snapKey("Tab");
     if (document.activeElement !== arrange) return log("snap:fail Arrange did not follow Fit in Tab order");
-    await __snapKey("Enter"); release(); await wait(210);
+    await __snapKey("Enter"); release(); await until(() => written.length === 2);
     if (written.join() !== "camera,layout") return log("snap:fail a late camera save overtook Arrange: " + written);
     const arranged = positions(), framed = camera(), first = batches[0];
     const shape = layout => Object.keys(layout ?? {}).sort().join() === "inside,positions,view" && Object.keys(layout.inside.engine).sort().join() === "core,understanding" && Object.keys(layout.positions).sort().join() === [...top].sort().join();
@@ -4886,13 +4894,13 @@ export const mapArrange = (): Fixture => {
     if (childOffsets() === offsets || nodes("core").offsetWidth !== 310 || xy("understanding")[1] - xy("core")[1] !== 12 ||
         first.inside.engine.understanding[1] - first.inside.engine.core[1] !== 12) return log("snap:fail Arrange missed the stagger or changed a child's width");
     const staggered = childOffsets();
-    const old = nodes("hook"); window.dispatchEvent(new Event("focus")); await wait(180);
+    const old = nodes("hook"); window.dispatchEvent(new Event("focus")); await until(() => old !== nodes("hook"));
     if (old === nodes("hook") || childOffsets() !== staggered || JSON.stringify(positions()) !== JSON.stringify(arranged) || camera() !== framed) return log("snap:fail stubbed reload lost arrangement");
     await pan();
     if (camera() === framed || !undo.checkVisibility()) return log("snap:fail pan retired Undo");
     arrange.focus(); await __snapKey("Tab");
     if (document.activeElement !== undo) return log("snap:fail Undo did not follow Arrange");
-    await __snapKey("Space"); await wait(450);
+    await __snapKey("Space"); await until(() => written.length === 3);
     if (childOffsets() !== offsets || JSON.stringify(batches[1]?.inside) !== JSON.stringify(original.inside) || camera() !== before || !shape(batches[1]) || JSON.stringify(positions()) !== JSON.stringify(original.positions) || written.join() !== "camera,layout,layout") return log("snap:fail Undo did not restore the prior layout and camera");
     if (document.activeElement !== arrange || undo.checkVisibility()) return log("snap:fail keyboard Undo lost focus");
     await __snapClick(arrange); await __snapClick(arrange); await __snapClick(undo);
@@ -4910,7 +4918,7 @@ export const mapArrange = (): Fixture => {
     await __snapKey("ArrowRight");
     await __snapDrag(nodes("understanding").querySelector(".plate-open"), 0, 28);
     if (!rejectResize) return log("snap:fail resize never reached persistence");
-    rejectResize(); await wait(120);
+    rejectResize(); await until(() => batches.at(-2)?.widths?.core === 326);
     const lastResize = batches.at(-2), lastMove = batches.at(-1);
     if (nodes("core").offsetWidth !== 326 || lastResize.widths?.core !== 326 || lastResize.heights?.core !== 76 || lastMove.inside?.engine?.understanding?.[0] !== 525)
       return log("snap:fail later edits retained rejected width or offsets: " + JSON.stringify([lastResize, lastMove]));
@@ -4918,43 +4926,43 @@ export const mapArrange = (): Fixture => {
     if (Math.abs(children[0][0] + 8 - xy("core")[0]) > 0.01 || children[0][1] !== xy("core")[1] || Math.abs(children[1][0] - xy("understanding")[0]) > 0.01)
       return log("snap:fail queued edits shifted children after refusal");
     nodes("core").querySelector(".plate-resize").focus();
-    await __snapKey("ArrowDown"); await wait(60);
-    await __snapClick(arrange); await wait(60);
+    await __snapKey("ArrowDown"); await until(() => nodes("core").offsetHeight === 92);
+    await __snapClick(arrange); await wait(60); await until(() => undo.checkVisibility());
     const tall = rect("core"), next = rect("understanding");
     if (nodes("core").offsetWidth !== 326 || nodes("core").offsetHeight !== 92 || tall.right > next.left && tall.bottom > next.top) return log("snap:fail Arrange lost Core's set size or its room: " + nodes("core").offsetWidth + " by " + nodes("core").offsetHeight);
     refuse = true;
     nodes("core").querySelector(".plate-resize").focus();
-    await __snapKey("Enter"); await wait(60);
+    await __snapKey("Enter"); await wait(60); await until(() => nodes("core").offsetWidth === 326);
     if (nodes("core").offsetWidth !== 326 || nodes("core").offsetHeight !== 92 || !undo.checkVisibility()) return log("snap:fail a refused reset lost Core's size or Undo");
     refuse = false;
-    await __snapKey("Enter"); await wait(60);
+    await __snapKey("Enter"); await until(() => nodes("core").offsetWidth === 264 && !undo.checkVisibility());
     if (nodes("core").offsetWidth !== 264 || undo.checkVisibility()) return log("snap:fail a reset kept Core's size or Undo");
-    await __snapClick(arrange); await wait(60);
+    await __snapClick(arrange); await until(() => undo.checkVisibility());
     // A reset pressed while Core's first resize is still being saved: once that is refused Core is automatic, so the reset sends nothing.
     holdResize = true;
     const saves = batches.length;
     nodes("core").querySelector(".plate-resize").focus();
     await __snapKey("ArrowRight"); await __snapKey("Enter");
-    rejectResize(); await wait(120);
+    rejectResize(); await wait(120); await until(() => nodes("core").offsetWidth === 264);
     if (batches.length !== saves + 1 || nodes("core").offsetWidth !== 264 || !undo.checkVisibility()) return log("snap:fail a reset behind a refused first resize sent " + JSON.stringify(batches.slice(saves + 1)) + " and left Undo " + undo.checkVisibility());
     canvas().focus(); await __snapKey("Cmd+A"); await __snapDrag(nodes("hook").querySelector(".plate-open"),15,12);
     if (undo.checkVisibility() || Object.keys(batches.at(-1).positions).length !== top.length) return log("snap:fail a group move retained stale Undo");
     const kept = JSON.stringify(state.user);
-    refuse = true; await __snapClick(arrange); await wait(120);
+    refuse = true; await __snapClick(arrange); await wait(120); await until(() => !document.getElementById("error-toast").hidden);
     if (document.getElementById("error-toast").hidden || JSON.stringify(state.user) !== kept) return log("snap:fail refusal lost the prior saved layout or feedback");
     refuse = false; await __snapClick(arrange);
     const changed = JSON.parse(state.source);
     changed.actors = []; changed.links = changed.links.filter(l => l.to !== "person"); state.source = JSON.stringify(changed);
-    window.dispatchEvent(new Event("focus")); await wait(180);
+    window.dispatchEvent(new Event("focus")); await until(() => !nodes("person"));
     if (nodes("person") || undo.checkVisibility()) return log("snap:fail removing the actor kept its stale Undo");
     // A first visit on another machine must produce what Arrange did, including the stagger.
     state.source = ${JSON.stringify(state.source)};
     state.user = { tiers: {}, positions: {}, widths: original.widths, inside: {}, open: ["engine"] };
-    window.dispatchEvent(new Event("focus")); await wait(200);
+    window.dispatchEvent(new Event("focus")); await until(() => JSON.stringify(state.user.inside) === JSON.stringify(first.inside));
     if (childOffsets() !== staggered || JSON.stringify(positions()) !== JSON.stringify(arranged)) return log("snap:fail first visit differs from Arrange");
     if (!top.every(id => String(state.user.positions[id]) === String(arranged[id])) ||
         JSON.stringify(state.user.inside) !== JSON.stringify(first.inside)) return log("snap:fail first visit did not save both levels");
-    log("arrange ok");`, { map_state: state, realKeys: true, realPointer: true, platform: "mac", budget: 11000, snapDone: "arrange ok", realTime: "on GitHub's Macs its virtual time stops for good in the middle of a press" });
+    log("arrange ok");`, { map_state: state, realKeys: true, realPointer: true, platform: "mac", budget: 11000, snapDone: "arrange ok", realTime: "on GitHub's Macs its virtual time can stop in the middle of a press" });
 };
 
 /** Draft laws on a part sheet, with the estimate, availability and checkout review rows. */
