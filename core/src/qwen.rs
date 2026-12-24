@@ -107,6 +107,7 @@ fn tool(raw: &Raw) -> Tool {
         path: (kind == ToolKind::Edit)
             .then(|| input["file_path"].as_str().map(Into::into))
             .flatten(),
+        read: None,
         command: (kind == ToolKind::Command)
             .then(|| input["command"].as_str().map(Into::into))
             .flatten(),

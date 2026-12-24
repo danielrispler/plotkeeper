@@ -694,11 +694,26 @@ pub struct Agent {
     pub last_event_at: u64,
     /// When its last step started, and ended at its result or its turn's end (danielrispler/Falinks#461, decision 13).
     pub step_span: Option<Span>,
+    /// The last file it changed this turn, or else the last it read; `None` before either, and in a state saved before the
+    /// field, so `FORMAT` stays (spec #1556, "What the server says").
+    #[serde(default)]
+    pub last_touch: Option<Touch>,
     /// The last step's `tool_use_id`, whose result ends it.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     step_call: String,
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub(crate) since: Since,
+}
+
+/// A file an agent read or changed, which is where the map shows the agent (spec #1556).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Touch {
+    /// As recorded, a relative one joined to its call's folder.
+    pub path: String,
+    /// Whether the agent changed it, this turn. A subagent's turn is its whole run: its session's next prompt is not its own.
+    pub changed: bool,
+    /// When, in Unix milliseconds.
+    pub at: u64,
 }
 
 /// When something started and ended, in Unix milliseconds as the hook received them; `end` is `None`
@@ -716,6 +731,15 @@ impl Agent {
             started_at: at,
             last_event_at: at,
             ..Agent::default()
+        }
+    }
+
+    /// Takes `touch` unless what it is on stands: a file it changed this turn outlasts any read, and of two alike the
+    /// later stands, so events that land out of order leave it where they would have in order.
+    pub(crate) fn touch(&mut self, touch: Touch) {
+        let order = |t: &Touch| (t.changed, t.at);
+        if self.last_touch.as_ref().map(order) < Some(order(&touch)) {
+            self.last_touch = Some(touch);
         }
     }
 
@@ -1412,6 +1436,15 @@ impl Session {
         match self.agents.iter_mut().find(|a| a.agent.id == key) {
             Some(a) => &mut a.agent,
             None => &mut self.agent,
+        }
+    }
+
+    /// The agent whose call or change `id` made: that subagent, `None` when it is not one of the session's, or with no id
+    /// the session's own.
+    pub(crate) fn toucher(&mut self, id: Option<&str>) -> Option<&mut Agent> {
+        match id {
+            Some(id) => (self.agents.iter_mut().map(|a| &mut a.agent)).find(|a| a.id == id),
+            None => Some(&mut self.agent),
         }
     }
 

@@ -14,7 +14,7 @@ pub use tasks::{BranchQuery, TaskFacts, TaskQuery};
 use crate::{
     AGY_CAPABILITIES, AgyDrift, AgyDriftKind, Bytes, CardRequest, Change, CheckLists, FactFile,
     Facts, Fingerprint, Kind, LiveFacts, MIN_HISTORY, Outcome, Output, Position, Purpose, RootDiff,
-    Row, Session, State, Status, Subagent, SubagentLog, SubagentLogFile, TranscriptFormat,
+    Row, Session, State, Status, Subagent, SubagentLog, SubagentLogFile, Touch, TranscriptFormat,
     TurnDiff, TurnFiles, TurnFilesSnapshot, TurnTrees, Work, agy, checks, claude, cline, codex,
     compute_turn_files, copilot, cursor,
     event::{Event, Happened, Start, ToolKind},
@@ -24,7 +24,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{
     cmp::Reverse,
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
 };
 
 /// Who reads a line that is not Claude's: agy, when its hook entry named agy or named no agent (a

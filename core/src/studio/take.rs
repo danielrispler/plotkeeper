@@ -6,10 +6,11 @@ use super::{Roots, Studio};
 use crate::{
     Agent, Answer, BlockedCommand, BlockedStatus, Change, CheckLists, Decision, Fingerprint, Kind,
     NameRequest, Output, PlanMode, Prompt, Purpose, Question, RoundRequest, Sender, Session,
-    Source, Span, State, Step, Stopped, Transcript, Turn, WaitingOn, agy,
+    Source, Span, State, Step, Stopped, Touch, Transcript, Turn, WaitingOn, agy,
     checks::{self, matched},
     claude,
     event::{Event, Happened, Origin, Start, Tool, ToolKind, TranscriptFormat},
+    ledger::file_of,
     output::{Call, is_bare_command},
     session::{Block, Cause, STALE_AFTER_MS, card_id, claimed},
     transcript, wants_summary,
@@ -408,6 +409,10 @@ impl Take<'_> {
             });
             session.touched.clear();
             session.trees.clear();
+            // What the last turn changed, this one has not. A change after `at` is this turn's, landed before its prompt.
+            if let Some(last) = session.agent.last_touch.as_mut().filter(|t| t.at <= at) {
+                last.changed = false;
+            }
         }
         if self.own {
             for (root, tree) in &event.studio_turn_start {
@@ -1323,6 +1328,9 @@ impl Take<'_> {
             }
         }
         session.running.retain(|c| c.id != self.id);
+        if !failed {
+            self.touch(tool, turn);
+        }
         self.decided_in_terminal(tool, failed);
         self.question_answered(tool, failed);
         // A denied or interrupted call, or a failed Edit or Write, changed nothing: only a
@@ -1343,6 +1351,22 @@ impl Take<'_> {
             let command = tool.command.as_deref().unwrap_or_default();
             self.durations
                 .record(list, command, ended.saturating_sub(began));
+        }
+    }
+
+    /// A call of turn `turn` that succeeded puts its agent on the file it changed or read (spec #1556, "What the server
+    /// says"). One of an earlier turn, landing late, is a change no longer this turn's, or a read that says nothing now.
+    fn touch(&mut self, tool: &Tool, turn: Option<usize>) {
+        let now = !self.own || turn == self.session.current_turn();
+        let (path, changed) = match (&tool.path, &tool.read) {
+            (Some(path), _) => (path, now),
+            (None, Some(path)) if now => (path, false),
+            _ => return,
+        };
+        let (path, at) = (file_of(self.event, path), self.at);
+        // An internal fork has no subagent, and its files are not its session's.
+        if let Some(agent) = self.session.toucher(self.event.agent_id.as_deref()) {
+            agent.touch(Touch { path, changed, at });
         }
     }
 

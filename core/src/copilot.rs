@@ -132,6 +132,7 @@ fn tool(raw: &Raw) -> Tool {
         .or_else(|| input.as_str().and_then(crate::codex::patched_file));
     Tool {
         path: (kind == ToolKind::Edit).then_some(path).flatten(),
+        read: None,
         command: (kind == ToolKind::Command)
             .then(|| input["command"].as_str().map(Into::into))
             .flatten(),

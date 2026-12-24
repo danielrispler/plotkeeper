@@ -174,6 +174,7 @@ fn tool(name: &str, input: &Value, cwd: &str) -> Tool {
     }
     Tool {
         path: (kind == ToolKind::Edit).then_some(path).flatten(),
+        read: None,
         command: (kind == ToolKind::Command)
             .then(|| input["command"].as_str().map(Into::into))
             .flatten(),

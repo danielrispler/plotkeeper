@@ -1165,11 +1165,18 @@ pub fn map_set_tier(
 /// The parts each group of paths touches, by the map on `repo`'s default branch: group key to part ids, in the map's order.
 /// A group whose paths are all ignored or owned by no part maps to no part; with no readable map every group does.
 pub fn place(repo: &Path, groups: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, Vec<String>> {
-    let map = project_map(repo);
+    place_on(project_map(repo).as_ref(), groups)
+}
+
+/// `place` by `map`.
+fn place_on(
+    map: Option<&system_map::Map>,
+    groups: &BTreeMap<String, Vec<String>>,
+) -> BTreeMap<String, Vec<String>> {
     groups
         .iter()
         .map(|(key, paths)| {
-            let parts = map.as_ref().map_or_else(Vec::new, |map| {
+            let parts = map.map_or_else(Vec::new, |map| {
                 let found = system_map::touched_for_map(map, paths);
                 found.parts.into_iter().map(|part| part.id).collect()
             });
@@ -1300,11 +1307,17 @@ fn plan_relative(root: &str, named: &Path) -> Option<String> {
 }
 
 /// Which parts each live agent's current turn touched (ticket #311): the window sends its changed paths by agent key.
+/// `map` is the text of the map it shows, a scan's or a draft's (spec #1556), and an error when it does not parse; without
+/// one the project's own map places them, as `place` does.
 pub fn map_place(
     project: String,
     groups: BTreeMap<String, Vec<String>>,
-) -> BTreeMap<String, Vec<String>> {
-    place(Path::new(&project), &groups)
+    map: Option<String>,
+) -> Result<BTreeMap<String, Vec<String>>, String> {
+    let Some(text) = map else {
+        return Ok(place(Path::new(&project), &groups));
+    };
+    Ok(place_on(Some(&system_map::parse_lenient(&text)?), &groups))
 }
 
 /// Whether a lookup of a task is a transition to merged: the task was looked up before and was not merged. A task first seen
