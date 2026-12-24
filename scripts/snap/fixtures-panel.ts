@@ -2504,15 +2504,21 @@ export const panelTimeline = (s: Session, check: string, extra: Fixture = {}, be
       document.activeElement?.blur();
       await wait(200);`, { session_calls: timelineCalls(), turn_reply: timelineReply, budget: 9000, ...extra });
 
-export const panelTimelineNoMap = (): Fixture =>
-  panelTimeline(panelSession(), `
-    const title = document.querySelector("#map-body .map-empty-title");
-    const bar = document.getElementById("map-timeline-banner");
-    if (title?.textContent !== "No map yet" || !bar.checkVisibility()) return log("snap:fail the Timeline bar or No map yet is missing");
-    if (bar.getBoundingClientRect().bottom > title.getBoundingClientRect().top) log("snap:fail the Timeline bar covers No map yet");
-    if (!title.checkVisibility()) log("snap:fail No map yet is hidden");`, {
+// Timeline mode over the free map (#1566): the banner has a row of its own above it, over nothing, and what shows only for now goes: the agents,
+// the not placed line and the legend's "?".
+export const panelTimelineNoMap = (): Fixture => {
+  const at = (path: string): Partial<Session> => ({ last_touch: { path: `/w/plotkeeper/${path}`, changed: false, at: Date.now() } });
+  const shown = `[...document.querySelectorAll("#map .plate .avatar:not(.leaving), #map-not-placed .not-placed-line, #map-legend-button")].filter((one) => one.checkVisibility()).map((one) => (one.matches(".avatar") ? "avatar" : one.id || one.classList[0])).sort().join()`;
+  return panelTimeline(panelSession(), `
+    const [canvas, bar] = [document.querySelector("#map .map-scan > .map-canvas"), document.getElementById("map-timeline-banner")];
+    if (!canvas?.querySelector(".plate") || !bar.checkVisibility()) return log("snap:fail the Timeline bar or the free map is missing");
+    if (bar.getBoundingClientRect().bottom > canvas.getBoundingClientRect().top) log("snap:fail the Timeline bar covers the free map");
+    if (${shown}) log("snap:fail Timeline mode over the free map shows " + ${shown});`, {
     map_state: mapState({ status: "none", source: null, from: null }),
-  });
+    map_place: { "src/app/main.ts": ["app"], "README.md": [] },
+    sessions: [panelSession(), session("f1", "Smoother laser trail", "running", at("src/app/main.ts")), session("f2", "Which Ruby?", "needs_you", at("README.md"))],
+  }, `if (${shown} !== "avatar,map-legend-button,not-placed-line") log("snap:fail before Timeline mode the free map shows " + ${shown});`);
+};
 
 /**
  * ▶ enters at the first unseen turn, turn 4 of 9: the panel shows its card alone, "Turn 4 of 9 · time · ✗ 1 failed", the writer's
