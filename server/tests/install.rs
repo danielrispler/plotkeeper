@@ -2239,30 +2239,43 @@ fn agy_backup(machine: &Machine) -> PathBuf {
 
 #[test]
 fn an_uninstall_by_name_that_fails_is_said_and_can_be_run_again() {
-    let fails = Behaviour {
-        code: 1,
-        stderr: "no network".into(),
-        ..recording()
-    };
-    // Each agent with the step of its own command that fails.
-    for (id, label, words) in [
+    const NO_NETWORK: &str = "no network";
+    // Each agent with the step of its own command that fails and its error, which may say that something else is missing.
+    for (id, label, words, error) in [
         (
             "claude",
             "Claude Code",
             &["uninstall", "plotkeeper@plotkeeper"][..],
+            "Plugin \"other@plotkeeper\" not found in installed plugins",
         ),
         (
             "claude",
             "Claude Code",
             &["marketplace", "remove", "plotkeeper"],
+            "Marketplace 'other' not found",
         ),
-        ("agy", "Antigravity CLI", &["uninstall", "plotkeeper"]),
+        (
+            "agy",
+            "Antigravity CLI",
+            &["uninstall", "plotkeeper"],
+            NO_NETWORK,
+        ),
         // plotkeeper's goes, and the user's own does not come back.
-        ("agy", "Antigravity CLI", &["put back"]),
-        ("copilot", "Copilot", &["uninstall", "plotkeeper"]),
-        ("qwen", "Qwen Code", &["uninstall", "plotkeeper"]),
-        ("cline", "Cline", &["uninstall", "plotkeeper"]),
-        ("codex", "Codex", &[]),
+        ("agy", "Antigravity CLI", &["put back"], NO_NETWORK),
+        (
+            "copilot",
+            "Copilot",
+            &["uninstall", "plotkeeper"],
+            "node@22 is not installed",
+        ),
+        (
+            "qwen",
+            "Qwen Code",
+            &["uninstall", "plotkeeper"],
+            "Extension not found in the registry",
+        ),
+        ("cline", "Cline", &["uninstall", "plotkeeper"], NO_NETWORK),
+        ("codex", "Codex", &[], NO_NETWORK),
     ] {
         let machine = Machine::new(true, true)
             .with_codex()
@@ -2289,7 +2302,12 @@ fn an_uninstall_by_name_that_fails_is_said_and_can_be_run_again() {
                 ["put back"] => &["install", backup.to_str().unwrap()],
                 words => words,
             };
-            fake_by_args(&machine.tools, id, &recording(), &[(words, fails.clone())]);
+            let fails = Behaviour {
+                code: 1,
+                stderr: error.into(),
+                ..recording()
+            };
+            fake_by_args(&machine.tools, id, &recording(), &[(words, fails)]);
         }
 
         let out = machine.run_with(&["uninstall", id]);

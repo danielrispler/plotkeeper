@@ -388,7 +388,8 @@ fn run(program: &Path, args: &[&OsStr]) -> Result<(), String> {
 }
 
 /// [`run`] of a harness's own command that takes plotkeeper's plugin out. `gone`, the harness's words for one it does not
-/// have, as when the user took it out, counts as done.
+/// have, as when the user took it out, counts as done: with the plugin's name where they give it, as an error can say that
+/// something else is missing.
 fn take_out(program: &Path, args: &[&OsStr], gone: &str) -> Result<(), String> {
     run(program, args).or_else(|e| if e.contains(gone) { Ok(()) } else { Err(e) })
 }
@@ -1877,7 +1878,7 @@ fn uninstall_qwen(qwen: &Path) -> Result<(), String> {
     take_out(
         qwen,
         &["extensions".as_ref(), "uninstall".as_ref(), NAME.as_ref()],
-        "Extension not found",
+        "Extension not found.",
     )
 }
 
@@ -2603,7 +2604,7 @@ impl<'a> Undo<'a> {
                 take_out(
                     &copilot,
                     &["plugin".as_ref(), "uninstall".as_ref(), NAME.as_ref()],
-                    "is not installed",
+                    r#"Plugin "plotkeeper" is not installed"#,
                 )
             });
         match done {
@@ -2771,7 +2772,7 @@ impl<'a> Undo<'a> {
             match take_out(
                 &claude,
                 &["plugin".as_ref(), "uninstall".as_ref(), CLAUDE_ID.as_ref()],
-                "not found in installed plugins",
+                r#"Plugin "plotkeeper@plotkeeper" not found in installed plugins"#,
             ) {
                 Ok(()) => {
                     say(
