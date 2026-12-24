@@ -344,9 +344,10 @@ export const toastKeys = (): Fixture => {
       if (document.activeElement !== before) log("snap:fail a press on Undo moved the focus to " + name(document.activeElement));
       document.querySelector(".list .clear-landed").click();
       await wait(50);
-      if (!open("clear-toast")) return log("snap:fail the Clear toast did not show again");
+      for (const id of ["toast", "note-toast", "clear-toast"]) if (!open(id)) return log("snap:fail #" + id + " is not open once the Clear toast shows again");
       before.focus();
-      const buttons = [...region.querySelectorAll("button")];
+      // The open toasts' buttons: a toast with nothing to say stays hidden with its × in it, and Tab passes it by.
+      const buttons = [...region.querySelectorAll(".toast:popover-open button")];
       const reached = [];
       for (let i = 0; i < buttons.length; i++) {
         await press("Tab");
