@@ -3349,10 +3349,16 @@ fn leaving_agents_out_keeps_what_another_plotkeeper_recorded_meanwhile() {
     let machine = Machine::new(true, false).with_codex();
     let answer = |id: &str| record(&machine)["harnesses"][id]["answer"].take();
 
-    // Connected while the question stood.
-    answered_after(&machine, "n\n", || {
+    // Connected while the question stood: all of them, then one.
+    let text = answered_after(&machine, "n\n", || drop(machine.run("install")));
+    assert!(!text.contains("Not connected"), "{text}");
+    assert_eq!(answer("claude"), "wired");
+    machine.run("uninstall");
+    let text = answered_after(&machine, "n\n", || {
         drop(machine.run_args(&["install", "codex"]));
     });
+    let left = "Not connected: Claude Code. To connect it later: plotkeeper install claude\n";
+    assert!(text.contains(left), "{text}");
     assert_eq!(answer("codex"), "wired");
     assert_eq!(answer("claude"), "declined");
 

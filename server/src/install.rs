@@ -1494,25 +1494,29 @@ pub fn wire_on_start(
 
 /// Records each of `left`, the agents the user left out, as declined, so a start never asks about it again, and says so
 /// with the command that connects them. One answered meanwhile, as by another plotkeeper while the question stood, keeps
-/// that answer. Called last, so a wiring that stopped declines nothing and the next start asks about them all.
+/// that answer and is not named unless it is declined. Called last, so a wiring that stopped declines nothing and the next start asks about them all.
 fn decline(home: &Path, left: &[Harness], out: &mut dyn Write) -> Result<(), String> {
     if left.is_empty() {
         return Ok(());
     }
     let _held = hold_record(home, out);
     let mut state = load(home)?.unwrap_or_default();
-    for harness in left {
+    let mut declined = left.to_vec();
+    declined.retain(|harness| {
         let answer = state.harnesses.entry(harness.id().to_owned());
-        answer.or_insert(HarnessRecord::DECLINED);
-    }
+        answer.or_insert(HarnessRecord::DECLINED).answer == Answer::Declined
+    });
     save(home, &state)?;
+    if declined.is_empty() {
+        return Ok(());
+    }
     say_line(
         out,
         format!(
             "Not connected: {}. To connect {} later: plotkeeper install {}",
-            labels(left),
-            it_or_them(left),
-            ids(left)
+            labels(&declined),
+            it_or_them(&declined),
+            ids(&declined)
         ),
     );
     Ok(())
