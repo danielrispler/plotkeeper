@@ -146,11 +146,12 @@ function avatarOf(one: Standing, plate: string): Avatar {
     focused = { node, plate: avatar.plate };
     if (node.matches(":focus-visible")) deps.find(avatar.one.session.id, node);
   });
-  // Once a draw that took it out of the page has put it back. On the page and without the focus, the keyboard has left it.
+  // Once a draw that took it out of the page has put it back. On the page and without the focus, the keyboard has left it. What the pointer
+  // has found since, another avatar or a session's row, stays found.
   node.addEventListener("blur", () => queueMicrotask(() => {
     if (document.activeElement === node) return;
     if (node.isConnected && focused?.node === node) focused = null;
-    deps.find(null);
+    if (drawn?.crew.at === node) deps.find(null);
   }));
   avatars.set(one.key, avatar);
   return avatar;
@@ -170,6 +171,7 @@ function seat(one: Standing, plate: string, at: number, found: string | null): {
   const from = known && known.plate === plate ? avatar.seat : at;
   Object.assign(avatar, { one, plate, seat: at });
   const { node } = avatar;
+  if (focused?.node === node) focused.plate = plate;
   attribute(node, "data-look", one.look);
   attribute(node, "data-agent", one.key);
   attribute(node, "aria-label", `${whoIs(one)}: ${lookWords[one.look].toLowerCase()}`);
