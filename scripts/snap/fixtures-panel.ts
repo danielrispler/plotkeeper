@@ -1300,7 +1300,7 @@ export const mapSheetDetails = (): Fixture => {
       map_state: mapState({ source: JSON.stringify(doc) }),
       storage: { "map-sheet-folds": JSON.stringify(["holds"]) },
     }),
-    realTime: true,
+    realTime: "it opens the page again at another address, where snap:all's virtual time hangs",
     motion: "reduce",
     snapDone: "details ok",
   };
@@ -1484,7 +1484,8 @@ export const mapSheetClose = (): Fixture => ({
 /**
  * An open sheet keeps still while sessions start and stop needing Daniel (#472, #694): the not placed line is one line, "N need you · not on the
  * map", present only while an unplaced session needs him, and its slot keeps its height while a sheet is open, even with no line. Seven unseen
- * Your turn sessions, which the session list already marks, and Running ones place no line. The closed slot has no glass and no rows.
+ * Your turn sessions, which the session list already marks, and Running ones place no line. The closed slot has no glass and no rows. Motion is
+ * reduced, so that the sheet's own slide as it opens is not read as a move.
  */
 export const mapSheetStill = (): Fixture => {
   const idle = session("s7", "#55 · Delete default", "your_turn");
@@ -1514,7 +1515,7 @@ export const mapSheetStill = (): Fixture => {
     const row = slot.querySelector(".not-placed-line").getBoundingClientRect().height;
     if (slot.getBoundingClientRect().height !== row) log("snap:fail the not placed slot is " + slot.getBoundingClientRect().height + " px tall, not its one line's " + row);
     log("sheet still ok");`, { map_state: mapState(), map_place: {} });
-  return { ...f, sessions: [idle], selected: { session: idle, agent: null }, snapDone: "sheet still ok" };
+  return { ...f, sessions: [idle], selected: { session: idle, agent: null }, motion: "reduce", snapDone: "sheet still ok" };
 };
 /**
  * #571: the panel's close is ×, named Close, on its views' header line, within 1 px of the story's "⋯" and of the History, Settings and
@@ -2140,7 +2141,7 @@ export const panelDetails = (): Fixture => {
         if (expanded() !== "true" || !document.getElementById("state").checkVisibility()) log("snap:fail the next session lost Details");
         location.search = "?session-details-reloaded";
         return;
-      }`, { realTime: true, realKeys: true, storage: { "map-sheet-details": "true" } });
+      }`, { realTime: "it opens the page again at another address, where snap:all's virtual time hangs", realKeys: true, storage: { "map-sheet-details": "true" } });
 };
 
 /** An expanded row (#1023): turn 5's detail, once each: what was asked, its files, the failed check, what came back, its subagent and one Ask. */

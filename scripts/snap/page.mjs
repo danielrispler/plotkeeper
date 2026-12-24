@@ -11,9 +11,10 @@ import { hoverAudit } from "./hover.mjs";
 
 export const stubSource = (fixture, { frames = false } = {}) => `(() => {
   const fixture = ${JSON.stringify(fixture)};
-  // Set the app's shortcut platform before its modules read the browser. Chrome itself keeps the host's native behavior.
-  if (fixture.platform) {
-    const mac = fixture.platform === "mac";
+  // The page is on a Mac unless its fixture names another platform, so a fixture draws the same wherever it is rendered (#1581). Set before
+  // the app's modules read the browser. Chrome itself keeps the host's native behavior.
+  {
+    const mac = (fixture.platform ?? "mac") === "mac";
     Object.defineProperty(navigator, "platform", { value: mac ? "MacIntel" : "Linux x86_64" });
     const userAgentData = navigator.userAgentData;
     if (userAgentData) {

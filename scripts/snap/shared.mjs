@@ -54,7 +54,8 @@ const asked = (() => {
     return usage(why.message);
   }
 })();
-const lanes = asked.some ? { virtual: 1, clock: 1 } : { virtual: 3, clock: 4 };
+// On GitHub's Ubuntu runner 2 on the real clock take as long as 4, since the other lane ends last, and at 4 more fixtures ran late (#1581).
+const lanes = asked.some ? { virtual: 1, clock: 1 } : { virtual: 3, clock: process.env.CI ? 2 : 4 };
 const say = (line) => console.log(`${asked.command}: ${line}`);
 
 const wait = (ms, value) => new Promise((done) => setTimeout(() => done(value), ms));
@@ -179,7 +180,9 @@ const program = process.env.SNAP_DEVTOOLS ? null : await browserPath().catch((wh
 });
 // SNAP_DEVTOOLS=<address> uses a browser that already listens there, and SNAP_ANSWER_MS is `answerLimit`: both are for the tests, not a setting.
 const start = (...flags) => connect(program === null ? process.env.SNAP_DEVTOOLS : launch(program, flags));
-// Touch is a setting given at start, so a fixture with `touch` runs in a second browser. Blink's own numbers: hover "none" is 1, and a coarse pointer 2.
+// What the page is told it is pointed at with is a setting given at start, so a fixture with `touch` runs in a second browser. Blink's own
+// numbers: hover "none" is 1 and "hover" 2, a coarse pointer 2 and a fine one 4. A headless browser on Linux reports no mouse by itself.
+const mouse = "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4";
 let touching;
 const touch = () => {
   touching ??= start("--blink-settings=primaryHoverType=1,availableHoverTypes=1,primaryPointerType=2,availablePointerTypes=2");
@@ -394,7 +397,7 @@ const selfChecked = async () => {
 };
 
 const began = Date.now();
-const browser = start();
+const browser = start(mouse);
 const results = [];
 let passed = false;
 try {
