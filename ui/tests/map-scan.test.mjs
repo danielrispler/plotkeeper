@@ -127,3 +127,28 @@ test("why a start or a change failed is said once, by a status that stays", () =
   draw();
   assert.deepEqual(status.map((one) => one.textContent), [""]);
 });
+
+test("Make parts from these folders gives the focus to the first part made; one that failed leaves it alone, also at the next change", () => {
+  const unknown = { ...none, unrecognised: [{ folder: "lib/", extension: "xyz", count: 2 }] };
+  const make = () => {
+    button(box() ?? body, "Make parts from these folders").focus();
+    button(box() ?? body, "Make parts from these folders").click();
+  };
+  const first = () => body.querySelector(".map-canvas .plate-open");
+  draw({ scan: unknown });
+  make();
+  draw();
+  assert.equal(document.activeElement, first());
+  // The same scan again, with why it did not apply.
+  body = connect(new Live("div"));
+  const same = scanOf(unknown);
+  const again = (note) => drawScan(body, /** @type {any} */ (stateOf()), /** @type {any} */ (same), /** @type {any} */ (actsOf({ note })));
+  again(null);
+  make();
+  again("the disk is full");
+  const adjust = button(box(), "Adjust parts");
+  adjust.focus();
+  draw();
+  assert.notEqual(first(), null);
+  assert.notEqual(document.activeElement, first());
+});
