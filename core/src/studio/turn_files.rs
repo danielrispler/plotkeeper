@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::paths;
-use crate::turn_files::{self, KeptTurnFiles};
+use crate::turn_files::{self, KeptTurnFiles, TurnFile};
 
 impl Studio {
     /// Worktrees named by recorded turns, even in deleted sessions and outside the diff window.
@@ -220,16 +220,20 @@ impl Studio {
     /// turn's `Stop` held until then (spec #967, "Extraction"): its round request while the session is still in planning
     /// or triage after them, then its summary request.
     pub fn store_turn_files(&mut self, ask: &TurnDiff, found: Option<TurnFiles>) -> Vec<Output> {
+        if let Some(found) = &found {
+            self.touch_changed(&ask.session_id, ask.turn, found);
+        }
         let Some(session) = self.sessions.get_mut(&ask.session_id) else {
             return Vec::new();
         };
         let mut held = Vec::new();
-        if let Some(found) = &found {
-            touch_changed(session, ask.turn, found, &self.roots);
-        }
         if let Some(turn) = session.turns.get_mut(ask.turn) {
             let paths = found.iter().flat_map(|f| &f.files).map(|f| f.path.as_str());
             session.work.turn_changed(turn.started_at, paths);
+            turn.files_before = match found {
+                Some(_) => None,
+                None => turn.files.take().or(turn.files_before.take()),
+            };
             turn.files = found;
             held = release(&mut turn.held, session.work.planning.is_some());
         }
@@ -261,16 +265,16 @@ impl Studio {
             last.insert((line.session_id.clone(), line.turn), line);
         }
         for ((session_id, index), line) in last {
+            let turn = self.session(&session_id).and_then(|s| s.turns.get(index));
+            if turn.is_none_or(|turn| {
+                turn.trees != line.trees || matches!(turn.files_asked, Some((_, true)))
+            }) {
+                continue;
+            }
+            self.touch_changed(&session_id, index, &line.files);
             let Some(session) = self.sessions.get_mut(&session_id) else {
                 continue;
             };
-            let Some(turn) = session.turns.get_mut(index) else {
-                continue;
-            };
-            if turn.trees != line.trees || matches!(turn.files_asked, Some((_, true))) {
-                continue;
-            }
-            touch_changed(session, index, &line.files, &self.roots);
             let turn = &mut session.turns[index];
             let paths = line.files.files.iter().map(|f| f.path.as_str());
             session.work.turn_changed(turn.started_at, paths);
@@ -278,6 +282,143 @@ impl Studio {
             turn.files_asked = Some((0, true));
             session.update_unseen();
         }
+    }
+
+    /// Puts each agent of session `id` on the file a command of its changed in turn `turn`, by the turn's new answer `found`
+    /// (spec #1556, "What the server says").
+    fn touch_changed(&mut self, id: &str, turn: usize, found: &TurnFiles) {
+        let touches = self
+            .sessions
+            .get(id)
+            .map_or_default(|session| self.changed_by_commands(session, turn, found));
+        let Some(session) = self.sessions.get_mut(id) else {
+            return;
+        };
+        for (agent, path, at) in touches {
+            session.touch(agent.as_deref(), Some(turn), (path, true), at);
+        }
+    }
+
+    /// The file that a command of each agent last changed, of those that `found` has and the answer before did not, or not
+    /// so. A file is as old as the end of the last command of its agent that names it. Of several as old, it is the one
+    /// with most changed lines, then the first by path.
+    fn changed_by_commands(
+        &self,
+        session: &Session,
+        turn: usize,
+        found: &TurnFiles,
+    ) -> Vec<(Option<String>, String, u64)> {
+        let Some(kept) = session.turns.get(turn) else {
+            return Vec::new();
+        };
+        // When the shell looked: it was asked then, or the turn was over. An answer kept from before a restart, or one new
+        // trees overtook, has no ask.
+        let asked = kept
+            .files_asked
+            .map_or(session.agent.last_event_at, |(at, _)| at);
+        let until = asked.min(session.trees_window(turn).1);
+        // A file names its agent by name. shortcut: of two of one name neither moves; keep the id in `TurnFile` if that shows.
+        let named = |name: &str| {
+            let own = (session.capabilities.agent == name).then_some(None);
+            let spawned = session.agents.iter().filter(|a| a.turn == Some(turn));
+            let mut all = spawned
+                .filter(|a| a.name == name)
+                .map(|a| Some(a.agent.id.clone()))
+                .chain(own);
+            all.next().filter(|_| all.next().is_none())
+        };
+        let before = kept.files.as_ref().or(kept.files_before.as_ref());
+        let before: HashMap<_, _> = (before.into_iter().flat_map(|f| &f.files))
+            .map(|f| ((&f.root, &f.path), f))
+            .collect();
+        // An agent whose touch is newer than any this answer could give is left out, so that a restart, which takes every
+        // kept answer of a week, matches only the last ones.
+        let stands = |id: &Option<String>| {
+            let agent = match id {
+                Some(id) => session.subagent(id).map(|a| &a.agent),
+                None => Some(&session.agent),
+            };
+            let now = id.is_some() || session.current_turn() == Some(turn);
+            let touch = agent.and_then(|a| a.last_touch.as_ref());
+            touch.is_some_and(|t| (t.changed, t.at) >= (now, until))
+        };
+        let new = (found.files.iter())
+            .filter(|f| before.get(&(&f.root, &f.path)) != Some(f))
+            .filter_map(|f| Some((f, f.agent.as_deref().and_then(named)?)))
+            .filter(|(_, agent)| !stands(agent));
+        let mut by_root: BTreeMap<&str, Vec<(&TurnFile, Option<String>)>> = BTreeMap::new();
+        for (file, agent) in new {
+            by_root.entry(&file.root).or_default().push((file, agent));
+        }
+        if by_root.is_empty() {
+            return Vec::new();
+        }
+        let commands: Vec<&Row> = (session.ledger.turn(turn))
+            .filter(|r| r.kind == ToolKind::Command && made(r))
+            .filter(|r| r.at().is_none_or(|at| at <= until))
+            .collect();
+        // A file that an edit call names, any agent's or another session's while the turn ran, is that call's: its own
+        // event says who changed it and when, and a command that names it may only have read it.
+        let edits: Vec<&Row> = (session.ledger.turn(turn))
+            .chain(self.other_rows(&session.agent.id, turn, session.trees_window(turn)))
+            .filter(|r| r.edits() && made(r))
+            .collect();
+        let ended = |rows: &[&Row], agent: &Option<String>| {
+            let own = rows.iter().filter(|r| r.agent == *agent);
+            own.map(|r| {
+                // A server left in the background changes nothing more.
+                let started = r.at().filter(|_| r.background);
+                r.finished().or(started).unwrap_or(until).min(until)
+            })
+            .max()
+        };
+        let mut last = BTreeMap::new();
+        for (root, new) in by_root {
+            let paths = edits.iter().filter_map(|r| r.file.as_deref());
+            let edited: HashSet<_> = paths
+                .filter_map(|path| Some(paths::key(root, self.roots.inside(root, path)?)))
+                .collect();
+            let files: Vec<&TurnFile> = new.iter().map(|(file, _)| *file).collect();
+            let naming = turn_files::naming_rows(&commands, root, &files);
+            for ((file, agent), naming) in new.into_iter().zip(naming) {
+                if edited.contains(&paths::key(root, &file.path)) {
+                    continue;
+                }
+                let at = ended(&naming, &agent).or_else(|| ended(&commands, &agent));
+                let lines = file.added.unwrap_or(0) + file.removed.unwrap_or(0);
+                let path = format!("{}/{}", root.trim_end_matches('/'), file.path);
+                let worker = agent.as_deref().and_then(|id| session.subagent(id));
+                let folder = worker.map_or(&session.cwd, |worker| &worker.root);
+                if !session.places(&path, folder, &self.roots) {
+                    continue;
+                }
+                let this = (Reverse(at.unwrap_or(until)), Reverse(lines), path);
+                let first = last.entry(agent).or_insert_with(|| this.clone());
+                if this < *first {
+                    *first = this;
+                }
+            }
+        }
+        last.into_iter()
+            .map(|(agent, (Reverse(at), _, path)): (_, (_, Reverse<u64>, _))| (agent, path, at))
+            .collect()
+    }
+
+    /// The calls made from `since` until `until` that are not of turn `turn` of session `id`: another session's, or another
+    /// turn's of its own.
+    fn other_rows<'a>(
+        &'a self,
+        id: &'a str,
+        turn: usize,
+        (since, until): (u64, u64),
+    ) -> impl Iterator<Item = &'a Row> {
+        let rows = |s: &'a Session| s.ledger.rows().iter().map(move |r| (s, r));
+        self.sessions
+            .values()
+            .flat_map(rows)
+            .filter(move |(s, r)| s.agent.id != id || r.turn != Some(turn))
+            .map(|(_, r)| r)
+            .filter(move |r| r.at().is_some_and(|at| (since..=until).contains(&at)))
     }
 
     /// What the matching of the files of `ask` among `diffs` reads: the calls that touched the same
@@ -289,19 +430,8 @@ impl Studio {
         let Some(session) = self.sessions.get(session_id) else {
             return TurnFilesSnapshot::default();
         };
-        let (since, until) = session.trees_window(turn);
-        let others: Vec<&Row> = (self.sessions.values())
-            .flat_map(|s| {
-                s.ledger
-                    .rows()
-                    .iter()
-                    .map(move |r| (s.agent.id == *session_id, r))
-            })
-            .filter(|(own, r)| !*own || r.turn != Some(turn))
-            .map(|(_, r)| r)
-            .filter(|r| made(r))
-            .filter(|r| r.at().is_some_and(|at| (since..=until).contains(&at)))
-            .collect();
+        let others = self.other_rows(session_id, turn, session.trees_window(turn));
+        let others: Vec<&Row> = others.filter(|r| made(r)).collect();
         let ours: Vec<&Row> = (session.ledger.turn(turn)).filter(|r| made(r)).collect();
         let name = |agent: &Option<String>| match agent {
             Some(id) => session.agent_name(id).to_string(),
@@ -321,77 +451,6 @@ impl Studio {
             |row| name(&row.agent),
             worker,
         )
-    }
-}
-
-/// Puts each agent on the file a command of its changed in turn `turn`, by the turn's new answer `found` (spec #1556,
-/// "What the server says"). With several, the one with most changed lines, then the first by path.
-fn touch_changed(session: &mut Session, turn: usize, found: &TurnFiles, roots: &Roots) {
-    let Some(kept) = session.turns.get(turn) else {
-        return;
-    };
-    // When the shell looked: it was asked then, or the turn was over. An answer kept from before a restart, or one new
-    // trees overtook, has no ask.
-    let asked = kept.files_asked.map(|(at, _)| at).filter(|at| *at > 0);
-    let asked = asked.unwrap_or(session.agent.last_event_at);
-    let until = asked.min(session.trees_window(turn).1);
-    // A file names its agent by name. shortcut: of two of one name neither moves; keep the id in `TurnFile` if that shows.
-    let named = |name: &str| {
-        let own = (session.capabilities.agent == name).then_some(None);
-        let spawned = session.agents.iter().filter(|a| a.turn == Some(turn));
-        let mut all = spawned
-            .filter(|a| a.name == name)
-            .map(|a| Some(a.agent.id.clone()))
-            .chain(own);
-        all.next().filter(|_| all.next().is_none())
-    };
-    let files = kept.files.iter().flat_map(|f| &f.files);
-    let before: HashMap<_, _> = files.map(|f| ((&f.root, &f.path), f)).collect();
-    // An edit's own event says when it changed its file.
-    let mut edited = HashSet::new();
-    for root in found.files.iter().map(|f| &f.root).collect::<HashSet<_>>() {
-        for row in session.ledger.turn(turn).filter(|r| r.edits() && made(r)) {
-            let path = row.file.as_deref().and_then(|p| roots.inside(root, p));
-            edited.extend(path.map(|p| (&row.agent, root, paths::key(root, p))));
-        }
-    }
-    let mut most: BTreeMap<Option<String>, (Reverse<u64>, String)> = BTreeMap::new();
-    for file in &found.files {
-        if before.get(&(&file.root, &file.path)) == Some(&file) {
-            continue;
-        }
-        let Some(agent) = file.agent.as_deref().and_then(named) else {
-            continue;
-        };
-        if edited.contains(&(&agent, &file.root, paths::key(&file.root, &file.path))) {
-            continue;
-        }
-        let lines = file.added.unwrap_or(0) + file.removed.unwrap_or(0);
-        let path = format!("{}/{}", file.root.trim_end_matches('/'), file.path);
-        let this = (Reverse(lines), path);
-        let first = most.entry(agent).or_insert_with(|| this.clone());
-        if this < *first {
-            *first = this;
-        }
-    }
-    for (agent, (_, path)) in most {
-        // The change is no later than its agent's last command, so an edit since then stands.
-        let commands = (session.ledger.turn(turn))
-            .filter(|r| r.agent == agent && r.kind == ToolKind::Command && made(r))
-            .filter(|r| r.at().is_none_or(|at| at <= until));
-        let ends = commands.map(|r| {
-            // A server left in the background changes nothing more.
-            let started = r.at().filter(|_| r.background);
-            r.finished().or(started).unwrap_or(until).min(until)
-        });
-        let touch = Touch {
-            path,
-            changed: agent.is_some() || session.current_turn() == Some(turn),
-            at: ends.max().unwrap_or(until),
-        };
-        if let Some(agent) = session.toucher(agent.as_deref()) {
-            agent.touch(touch);
-        }
     }
 }
 

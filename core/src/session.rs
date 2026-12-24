@@ -334,6 +334,9 @@ pub struct Turn {
     /// The files its agent and workers changed, `None` until the shell has diffed its trees, and
     /// for an agent that reports no trees (danielrispler/plotkeeper#111).
     pub files: Option<TurnFiles>,
+    /// The files of the answer before, while git has failed to give one since.
+    #[serde(skip)]
+    pub(crate) files_before: Option<TurnFiles>,
     /// The tree the hook recorded of each worktree it touched, at its first touch and at its end,
     /// by root: the start, and the end once it came.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
@@ -736,7 +739,7 @@ impl Agent {
 
     /// Takes `touch` unless what it is on stands: a file it changed this turn outlasts any read, and of two alike the
     /// later stands, so events that land out of order leave it where they would have in order.
-    pub(crate) fn touch(&mut self, touch: Touch) {
+    fn touch(&mut self, touch: Touch) {
         let order = |t: &Touch| (t.changed, t.at);
         if self.last_touch.as_ref().map(order) < Some(order(&touch)) {
             self.last_touch = Some(touch);
@@ -1439,12 +1442,40 @@ impl Session {
         }
     }
 
-    /// The agent whose call or change `id` made: that subagent, `None` when it is not one of the session's, or with no id
-    /// the session's own.
-    pub(crate) fn toucher(&mut self, id: Option<&str>) -> Option<&mut Agent> {
-        match id {
+    /// Whether `path` lies where the page places a file of the session's (`relPath` in `ui/timeline-model.ts`), as a call
+    /// in folder `cwd` names it: in the call's repository, its main checkout with the worktrees under it, or in the
+    /// session's project or folder. The call's own folder counts too: it may be spelled through a symlink, which the
+    /// repository, git's spelling, is not.
+    pub(crate) fn places(&self, path: &str, cwd: &str, roots: &Roots) -> bool {
+        let repository = roots.of(cwd);
+        let homes = [project_of(&repository), cwd, &self.project, &self.cwd];
+        let inside = |home: &&str| paths::inside(path, home).is_some_and(|rest| !rest.is_empty());
+        // Only a call that names no folder leaves its path relative.
+        !paths::absolute(path) || homes.iter().any(|home| !home.is_empty() && inside(home))
+    }
+
+    /// Puts an agent on file `path`, which its call or command of turn `turn` read, or `edited`, at `at`: subagent `id`,
+    /// or with none the session's own. An id that is no subagent's is an internal fork's, whose files are not its
+    /// session's. Of a turn already past, a read says nothing now, and a change, which is not this turn's, gives way to
+    /// all this turn touched, however late it lands.
+    pub(crate) fn touch(
+        &mut self,
+        id: Option<&str>,
+        turn: Option<usize>,
+        (path, edited): (String, bool),
+        at: u64,
+    ) {
+        let now = id.is_some() || turn == self.current_turn();
+        let started = self.turns.last().map_or(0, |turn| turn.started_at);
+        let agent = match id {
             Some(id) => (self.agents.iter_mut().map(|a| &mut a.agent)).find(|a| a.id == id),
             None => Some(&mut self.agent),
+        };
+        let Some(agent) = agent else { return };
+        let since = agent.last_touch.as_ref().is_some_and(|t| t.at >= started);
+        if now || edited && !since {
+            let changed = edited && now;
+            agent.touch(Touch { path, changed, at });
         }
     }
 

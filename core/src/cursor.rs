@@ -150,9 +150,15 @@ fn adapt(raw: Raw) -> Event {
     if let Some(model) = raw.model.clone().filter(|m| !m.is_empty()) {
         happened.push(Happened::Model(model));
     }
-    let cwd = raw
-        .cwd
-        .filter(|cwd| !cwd.is_empty())
+    // A `Shell` call names the folder it ran in, which may lie outside every root.
+    // hook/src/lib.rs's `cursor_shaped` keeps a copy, as the hook does not depend on core.
+    let ran_in = (raw.tool_name.as_deref() == Some("Shell"))
+        .then(|| raw.tool_input["cwd"].as_str().map(String::from))
+        .flatten();
+    let cwd = [ran_in, raw.cwd]
+        .into_iter()
+        .flatten()
+        .find(|cwd| !cwd.is_empty())
         .or_else(|| raw.workspace_roots.first().cloned())
         .unwrap_or_default();
     let cwd = paths::read(&cwd, raw.studio_windows).into_owned();
