@@ -340,7 +340,7 @@ function firstFrameText() {
     .map((node) => ({ words: node.textContent, size: Number.parseFloat(getComputedStyle(node).fontSize) *
       scale * Number.parseFloat(getComputedStyle(node).scale === "none" ? "1" : getComputedStyle(node).scale) }));
   const area = canvas.getBoundingClientRect();
-  const bar = document.querySelector(".map-scan-card")?.getBoundingClientRect();
+  const bar = document.querySelector(".map-scan-box")?.getBoundingClientRect();
   const clipped = [...world.querySelectorAll(".plate")].filter((plate) => {
     const box = plate.getBoundingClientRect();
     return box.left < area.left || box.right > area.right || box.top < Math.max(area.top, bar?.bottom ?? area.top) || box.bottom > area.bottom;
@@ -450,7 +450,7 @@ async function openBuildPanel() {
 async function startBuild() {
   await visibleText(".map-scan .plate .plate-caption", "file");
   const scan = await page(geometry);
-  await click(".map-scan button", "Explain my map");
+  await click("#map-explain button", "Explain my map");
   await visibleText("#map-build", "Details");
   assert(await page(() => !document.querySelector(".map-drafting-panel").checkVisibility()), "Build opened its panel before Details");
   const build = await page(geometry);
@@ -479,7 +479,7 @@ async function startOver() {
   await click("#map-start-over", "Start over");
   await visibleText("#confirm-dialog[open]", "Start over?");
   await click("#confirm-yes", "Start over");
-  await visibleText(".map-scan-card", "No map yet");
+  await visibleText("#map-explain", "Explain my map");
   assert(!existsSync(join(checkout, "system-map.json")), "Start over left the checkout map in place");
 }
 
@@ -734,10 +734,10 @@ async function recover(saved) {
   const path = join(checkout, "system-map.json");
   rmSync(path);
   await reload();
-  await visibleText(".map-scan-card", "Restore your map");
+  await visibleText(".map-scan-box", "Restore your map");
   await shot("11-restore-offer");
   step = "12-restored";
-  await click(".map-scan-card button", "Restore your map");
+  await click(".map-scan-box button", "Restore your map");
   assert.equal(await personal(), saved, "Restore did not reproduce the saved map");
   await shot("12-restored");
 

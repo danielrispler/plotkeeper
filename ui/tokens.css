@@ -97,6 +97,8 @@
   --plan-panel: 500px; --plan-rail: 44px; --plan-num: 26px; --plan-num-gap: 18px; --plan-ring: 1.5px; --plan-part: 110px;
   /* The plan's light on the map (#900), in the brief's cream light: a planned part's dashed outline, a lit link, and a step's badge. */
   --plan-dash: color-mix(in srgb, var(--brief-light) 50%, transparent); --plan-link: color-mix(in srgb, var(--brief-light) 80%, transparent); --plan-badge: 17px;
+  /* The free map's box at its widest, and the legend's "?" button, its marks' column and an agent's disc in it (#1566). */
+  --free-box: 28rem; --legend-button: 30px; --legend-mark: 32px; --legend-face: 26px;
   /* The catch-up card (#449): its text's 56ch measure at reading size plus its padding, a share of the map's height above which its step
      scrolls, and one width for Next, Check and Done so Back never shifts. */
   --brief-width: 528px; --brief-max: 62%; --brief-next: 64px; --brief-blur: 22px; --brief-arrive: 320ms ease-out; --brief-dot: 18px; --brief-dot-at: 30px; --brief-fig-w: 292px; --brief-fig-ratio: 292 / 150; --brief-light: #f0ece1; --ord: 20px; --brief-dim: .38; --brief-camera: 450ms cubic-bezier(.2,.7,.2,1);

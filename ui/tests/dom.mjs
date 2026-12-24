@@ -31,9 +31,19 @@ class MarkupNode extends TextNode {
 
 const node = (item) => (typeof item === "string" ? new TextNode(item) : item);
 
-// Whether `el` fits `selector`: a comma list of compounds, each a tag or `*`, then any `.class`, `[name]`, `[name="value"]` and
-// `:not(compound)`. No combinators: what the page's code under test asks of one node.
-const fits = (el, selector) => splitList(selector).some((one) => fitsCompound(el, one.trim()));
+// Whether `el` fits `selector`: a comma list of compounds, each a tag or `*`, then any `.class`, `[name]`, `[name="value"]`,
+// `:not(compound)` and `:is(compound)`, after any ancestors' compounds with a space between them. No other combinator: what the page's code under test asks.
+const fits = (el, selector) => splitList(selector).some((one) => {
+  const [own, ...above] = one.trim().split(/ +(?![^[(]*[\])])/).reverse();
+  if (!fitsCompound(el, own)) return false;
+  let at = held.get(el);
+  for (const compound of above) {
+    while (at && !fitsCompound(at, compound)) at = held.get(at);
+    if (!at) return false;
+    at = held.get(at);
+  }
+  return true;
+});
 const splitList = (selector) => {
   const out = [""];
   let depth = 0;
@@ -58,6 +68,7 @@ function fitsCompound(el, compound) {
     { pattern: /^\[([\w-]+)(?:="([^"]*)")?\]/, test: (m) => (m[2] === undefined ? el.hasAttribute(m[1]) : el.getAttribute(m[1]) === m[2]) },
     { pattern: /^\[([\w-]+)~="([^"]*)"\]/, test: (m) => (el.getAttribute(m[1]) ?? "").split(" ").includes(m[2]) },
     { pattern: /^:not\(((?:[^()]|\([^()]*\))*)\)/, test: (m) => !fits(el, m[1]) },
+    { pattern: /^:is\(((?:[^()]|\([^()]*\))*)\)/, test: (m) => fits(el, m[1]) },
   ];
   while (rest) {
     const found = simple.map(({ pattern, test }) => ({ m: pattern.exec(rest), test })).find(({ m }) => m);
@@ -242,6 +253,9 @@ class StandIn {
   }
   hidePopover() {
     this.popoverOpen = false;
+  }
+  checkVisibility() {
+    return true;
   }
   matches(selector) {
     return selector === ":popover-open" && this.popoverOpen;
