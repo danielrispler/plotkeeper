@@ -1,8 +1,8 @@
 # Issue tracker: query and claim
 
-Issues and specs for `danielrispler/plotkeeper` live as GitHub issues. Use the `gh` CLI for all operations. `gh` infers the repo from `git remote -v` when run inside a clone.
+Issues and specs for `danielrispler/plotkeeper` live as GitHub issues. Use the `gh` CLI for all operations. `gh` infers the repo from `git remote -v` when run inside a clone. GitHub stays authoritative.
 
-This file covers lookups, claims, Wayfinder startup and the routing of tickets to workers. To create, edit or resolve tickets, read `docs/agents/ticket-authoring.md`; it covers `wayfinder-startup --publish`, which creates a spec's tickets from a folder.
+This file covers lookups, Wayfinder startup, claims, running a spec with `/implement-spec`, the correctness pass, the routing of tickets to workers, and merging. To create, edit or resolve tickets, read `docs/agents/ticket-authoring.md`; it covers `wayfinder-startup --publish`, which creates a spec's tickets from a folder.
 
 ## Read and list
 
@@ -27,7 +27,7 @@ Used by `/wayfinder`. The **map** is one issue. Its **child** issues are the tic
    - Without a number it uses the newest open issue labelled `wayfinder:map`.
    - With no open map it exits non-zero and lists recent maps. It never falls back to a closed map.
    - An explicit closed or missing map is an error.
-   - The studio tickets (the control-room effort, titled `Studio:`) are children of map #3, the newest open map, so no number is needed.
+   - Studio work runs by spec since the control-room map (#3) closed on 2026-11-28. With no open map, list what can run with `--all` (**Frontier** below).
    - It reads the map once, then the open children in map order. Each row shows the assignees, the open blocker numbers (`blocked_by`) and `frontier`. This repo uses native GitHub sub-issues and dependencies; missing blocker metadata is an error.
    - It prints the map title and URL, then the rows. Add `--body` to append the map body, which holds Decisions-so-far and the implementation progress log.
 2. Use the named ticket, or the first row with `frontier: true`. Claim it before any work (see **Claim** below). Then work in the worktree path it prints.
@@ -49,7 +49,50 @@ Used by `/wayfinder`. The **map** is one issue. Its **child** issues are the tic
 - It prints the worktree path.
 - After the PR merges, `--done <n>` run from the main checkout removes that worktree and branch; `--help` lists what it refuses.
 
-Daniel picks how parallel tickets run: separate sessions he starts (one `--claim <n>` command and one prompt per terminal), or `/implement-spec` over a spec's tickets. Every ticket runs in auto mode, whatever its Touches `Session:` line says, and `/implement-spec` takes every ticket of the spec. When auto mode blocks a command the work needs (a nested `claude -p`, a sandbox run, a push), the agent stops at that command and guides Daniel: what the command is, why the work needs it, and how to run it (`AGENTS.md`, "Blocked commands go to Daniel"). Once he has allowed or run it, the agent carries on in auto mode. An implementer subagent that hits a block reports the command and stops; the orchestrator passes it to Daniel and resumes the implementer after. On an integration branch, implementers do not run `freeze`; it runs once after the last merge. Merge `origin/main` into the integration branch at the start of each pass, so it carries `main`'s fixes. Name it `issue-<spec>-<slug>`. Push it when you create it. Its PR stays a draft while tickets merge. `studio.yml` skips drafts and `snap.yml` runs on a Release PR alone, so each implementer's and merger's own `npm run check` is their only check until the PR is marked ready; `windows.yml` runs on `main`, on a Release PR and by hand. It runs once per spec, not after each merge: once the last ticket and the final review's fixes are merged into the integration branch, the orchestrator starts it (`gh workflow run windows.yml --ref <branch>`) and waits on that run (`gh run watch` on it, as a background task) before marking the PR ready; a red run goes to a fix implementer on `strong`, with the merged tickets' commits as leads. Each implementer's `npm run check:windows` (`AGENTS.md`, "Checks") stays the per-ticket Windows check. An implementer whose ticket adds Windows-only test rows (`cfg(windows)`) pushes its own `issue-*` ticket branch, Daniel approving the push when auto mode stops it, starts `windows.yml` on it by hand, and shows each row red, then green, in those runs before the merge. Never spawn background implementers unasked. Each implementer builds in its own worktree's `target/` (`AGENTS.md`, "Checks"). Spawn a ticket's implementer once its blockers are merged into the integration branch, as the branch's `git log` shows (in #102's run, #126 started before #125 landed). Before spawning a ticket's implementer, refresh its Reading and Touches against `origin/main` (`ticket-authoring.md`, Ticket context): in #53's run the tickets cited `ui/places.ts` after #41 renamed it. Then re-check its route and spawn its worker by **Routing** below. Run integration merges one at a time: four parallel mergers had pushes rejected up to three times, each costing a full re-check. Put this sentence in every implementer and fix brief: "Run each new test red, an assertion failure, not an import failure, before writing its fix." A brief for a ticket with a real agent trial also says "Read `docs/studio/research/agent-trials.md` before the trial and add what it teaches you." When a criterion of a ticket stays unmet, move it to a follow-up ticket that says how often the case happens in the real event log (`domain.md`) before the PR closes the ticket (#111's worktree edits, 55% of Edit/Write calls, became #142). Run a correctness pass on every PR that changes Rust or TypeScript (docs-only PRs skip it); in a spec's final review it covers the whole branch beside the standards and spec axes: `/code-review high`, or a reviewer told to trace state, ordering and concurrency across components. Its brief asks the reviewer to run the tests it reasons about; to check stored data both ways, the new build reading what the previous build wrote and the previous build reading what the new build writes (#273's `"status":"running"`, #253's `Tap::NotNow`); to follow the work queued behind a job that crashes or is skipped (#274's dropped queue); and to review again the commits made to fix review findings (#274's queue bug came from one). Its brief also holds these two rules (#864's outside review found five bugs the pass missed):
+Daniel picks how parallel tickets run: separate sessions he starts (one `--claim <n>` command and one prompt per terminal), or `/implement-spec` over a spec's tickets. Every ticket runs in auto mode, whatever its Touches `Session:` line says, and `/implement-spec` takes every ticket of the spec.
+
+When auto mode blocks a command the work needs (a nested `claude -p`, a sandbox run, a push), the agent stops at that command and guides Daniel: what the command is, why the work needs it, and how to run it (`AGENTS.md`, "Blocked commands go to Daniel"). Once he has allowed or run it, the agent carries on in auto mode.
+
+## Implementing a spec
+
+The rules for `/implement-spec`'s orchestrator, implementers and mergers.
+
+### Integration branch
+
+- Name it `issue-<spec>-<slug>`. Push it when you create it. Its PR stays a draft while tickets merge.
+- Merge `origin/main` into the integration branch at the start of each pass, so it carries `main`'s fixes.
+- Run integration merges one at a time: four parallel mergers had pushes rejected up to three times, each costing a full re-check.
+- On an integration branch, implementers do not run `freeze`; it runs once after the last merge.
+- `studio.yml` skips drafts and `snap.yml` runs on a Release PR alone, so each implementer's and merger's own `npm run check` is their only check until the PR is marked ready; `windows.yml` runs on `main`, on a Release PR and by hand.
+- Run `windows.yml` once per spec, not after each merge: once the last ticket and the final review's fixes are merged into the integration branch, the orchestrator starts it (`gh workflow run windows.yml --ref <branch>`) and waits on that run (`gh run watch` on it, as a background task) before marking the PR ready; a red run goes to a fix implementer on `strong`, with the merged tickets' commits as leads.
+
+### Implementers
+
+- Never spawn background implementers unasked.
+- Spawn a ticket's implementer once its blockers are merged into the integration branch, as the branch's `git log` shows (in #102's run, #126 started before #125 landed).
+- Before spawning a ticket's implementer, refresh its Reading and Touches against `origin/main` (`ticket-authoring.md`, Ticket context): in #53's run the tickets cited `ui/places.ts` after #41 renamed it. Then re-check its route and spawn its worker by **Routing** below.
+- Each implementer builds in its own worktree's `target/` (`AGENTS.md`, "Checks").
+- Put this sentence in every implementer and fix brief: "Run each new test red, an assertion failure, not an import failure, before writing its fix."
+- A brief for a ticket with a real agent trial also says "Read `docs/studio/research/agent-trials.md` before the trial and add what it teaches you."
+- An implementer subagent that hits a block reports the command and stops; the orchestrator passes it to Daniel and resumes the implementer after.
+- Each implementer's `npm run check:windows` (`AGENTS.md`, "Checks") stays the per-ticket Windows check. An implementer whose ticket adds Windows-only test rows (`cfg(windows)`) pushes its own `issue-*` ticket branch, Daniel approving the push when auto mode stops it, starts `windows.yml` on it by hand, and shows each row red, then green, in those runs before the merge.
+
+### Unmet criteria
+
+When a criterion of a ticket stays unmet, move it to a follow-up ticket that says how often the case happens in the real event log (`domain.md`) before the PR closes the ticket (#111's worktree edits, 55% of Edit/Write calls, became #142).
+
+## Correctness pass
+
+Run a correctness pass on every PR that changes Rust or TypeScript (docs-only PRs skip it): `/code-review high`, or a reviewer told to trace state, ordering and concurrency across components. In a spec's final review it covers the whole branch beside the standards and spec axes.
+
+Its brief asks the reviewer:
+
+- to run the tests it reasons about;
+- to check stored data both ways, the new build reading what the previous build wrote and the previous build reading what the new build writes (#273's `"status":"running"`, #253's `Tap::NotNow`);
+- to follow the work queued behind a job that crashes or is skipped (#274's dropped queue);
+- to review again the commits made to fix review findings (#274's queue bug came from one).
+
+Its brief also holds these two rules (#864's outside review found five bugs the pass missed):
 
 - When a diff applies one construct to several agents or adapters, check each copy, and check that a fix to one copy reached the others (agy's late turn start, Cline's `run_commands` paths).
 - For each test row added or changed by a commit that fixes review findings, and each row whose assertions have a fallback that could hide a break (an `unwrap_or`, a default, a field the row may not strip), break the behaviour it guards for a moment and show every assertion of the row can fail. A red run proves only that the row fails for one reason.
@@ -57,8 +100,6 @@ Daniel picks how parallel tickets run: separate sessions he starts (one `--claim
 A fix brief names the construct it changes and asks for it in every adapter that has it, never fencing off "other agents" ("without changing other agents' behaviour" left agy's question notice on every running call while Cline's and Copilot's moved).
 
 Reviewers that read code only let through 21, 10 and 5 defects on #253, #273 and #274. Check each finding against the code before fixing it (in #102's run, outside reviews found cross-component bugs both axes passed, PR #140).
-
-GitHub stays authoritative.
 
 ## Routing
 
@@ -86,17 +127,17 @@ Use `$ticket-routing` when drafting tickets or launching implementers. Follow Pl
 
 A well-specified ticket outside the risk areas of rule 3 that misses another rule is `medium`. Presentational UI is `medium` when it meets the other conditions of a `medium` ticket; rule 3 still keeps it out of `cheap`. A ticket in any other risk area, risky UI, or with any design left open, is `strong`. File count, a new module and hand-checked trials raise the tier to `medium`, never the effort (#770).
 
-**Effort.** Effort is `medium`, on every tier. It is `high` only when the route's reason names a risk area of rule 3, a risky-UI trigger, or an edge case the stated tests cannot check. A `cheap` ticket is therefore `medium`, since rules 2 and 3 leave it no risk to name. Effort is never `low`, so every worker reads `AGENTS.md`'s rules. `wayfinder-startup --publish` refuses a `cheap` route whose **Files** names UI or more than three source files, and an `effort high` whose reason names none of persistence, stored, queue, concurrency, wire, redraw, layout, handler, trust boundary or untested edge case (`ticket-authoring.md`, Publish). It warns, without refusing, on a `strong` route whose reason names none of those terms and none of the words open, choice, choices, undecided or Daniel, and prints the longest blocker chain with the **Files** paths each of its edges shares.
+**Effort.** Effort is `medium`, on every tier. It is `high` only when the route's reason names a risk area of rule 3, a risky-UI trigger, or an edge case the stated tests cannot check. A `cheap` ticket is therefore `medium`, since rules 2 and 3 leave it no risk to name. Effort is never `low`, so every worker reads `AGENTS.md`'s rules. `wayfinder-startup --publish` refuses a `cheap` route whose **Files** names UI (a path under `ui/` or `scripts/snap/`, or an `.html` or `.css` file) or more than three source files (not counting Markdown, paths under a `tests/` folder, `tests.rs` files and `.test.` files), and an `effort high` whose reason names none of persistence, stored, queue, concurrency, wire, redraw, layout, handler, trust boundary or untested edge case (`ticket-authoring.md`, Publish). It warns, without refusing, on a `strong` route whose reason names none of those terms and none of the words open, choice, choices, undecided or Daniel, and prints the longest blocker chain with the **Files** paths each of its edges shares.
 
 **Re-audit of presentational UI.** After 10 `medium` UI tickets, run the audit of 2026-11-26 (#689) again with the **Route outcome** query below. When `medium` UI tickets get more confirmed review findings per ticket than `strong` UI tickets, UI goes back to `strong`. A run's report to Daniel counts the `medium` UI tickets so far.
 
-**At spawn time.** After refreshing Reading and Touches (**Claim** above), re-check the route by the five rules. When the ticket grew, raise its tier and say why in the run's report to Daniel; only Daniel lowers a tier. Read a route that is missing or malformed as `strong · effort high`.
+**At spawn time.** After refreshing Reading and Touches (**Implementers** above), re-check the route by the five rules. When the ticket grew, raise its tier and say why in the run's report to Daniel; only Daniel lowers a tier. Read a route that is missing or malformed as `strong · effort high`.
 
 **Start of a run.** Follow the active harness's pre-run checks in `ticket-routing`.
 
 **Spawning.** Use the model and launch instructions in `ticket-routing` for the active harness on every tier, including retries and escalations. Start each worker in its own worktree from the integration branch's tip. Follow the skill's model resolution when a model is missing or unavailable.
 
-**Escalation.** On a red check, resume the same implementer once with the check's failing tail. A second red check, or an implementer that ends with an error, escalates the ticket one tier up at the same effort: remove its worktree and branch, and spawn the next tier's implementer in a fresh worktree from the integration branch's tip. A `strong` ticket has no tier above it: report it to Daniel and move its unmet criteria to a follow-up (**Claim** above). The implementer that fixes the final review's findings runs on `strong`, as before.
+**Escalation.** On a red check, resume the same implementer once with the check's failing tail. A second red check, or an implementer that ends with an error, escalates the ticket one tier up at the same effort: remove its worktree and branch, and spawn the next tier's implementer in a fresh worktree from the integration branch's tip. A `strong` ticket has no tier above it: report it to Daniel and move its unmet criteria to a follow-up (**Unmet criteria** above). The implementer that fixes the final review's findings runs on `strong`, as before.
 
 **Route outcome.** Each routed ticket's resolution comment carries one line of its own, starting exactly `Route outcome:`, with no bullet or bold. It lists each attempt's tier·effort and candidate, then its result (`pass`, `red`, `silent`, `limit`, `error`, `conflict` or `stop`), joined by `→`, and after `|` one time per worker run:
 
