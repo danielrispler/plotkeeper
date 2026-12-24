@@ -5,7 +5,7 @@
 // pointer on it and the keyboard's focus, and a draw that changes nothing touches nothing. An agent that comes or goes fades; one that
 // moves to another part fades out there and in here. Its place is its seat's number and the map's size (`map-crew.css`), so a zoom writes to the canvas alone.
 
-import { element, hint, place, pressable, text } from "./dom.js";
+import { element, hint, place, pressable, text, unhint } from "./dom.js";
 import { agentColours, logoKey, logoMark } from "./logos.js";
 import { type Look, lookWords, pixelsOn, SEAT_GAP, seated, seatRoom, type Seats, type Standing } from "./map-live.js";
 import type { MapSurface } from "./map-surface.js";
@@ -13,9 +13,9 @@ import type { Session } from "./types.js";
 
 /**
  * Who stands on the map: the agents, the parts a plate stands for, the session the pointer or the keyboard found, and the avatar or the list's
- * row it is on (`at`). `quiet`, while a brief plays: no light and no pixels.
+ * row it is on (`at`). `placed`: the server has said where they stand on this map. `quiet`, while a brief plays: no light and no pixels.
  */
-export type Crew = { agents: Standing[]; parts: (plate: string) => string[]; found: string | null; at: Element | null; quiet: boolean };
+export type Crew = { agents: Standing[]; parts: (plate: string) => string[]; found: string | null; at: Element | null; placed: boolean; quiet: boolean };
 type CrewDeps = {
   name: (session: Session) => string;
   /** The pointer or the keyboard is on an avatar of `session`, or left it (null). */
@@ -90,8 +90,9 @@ const colour = (node: HTMLElement, session: Session) => {
 // How long a thing takes to come and to go, in milliseconds; with reduced motion an agent fades in a third of a second and nothing slides.
 const TIMES = { avatar: [240, 220], light: [460, 760], reduced: 333, slide: 420 } as const;
 const SLIDE = "cubic-bezier(.5, 0, .2, 1)";
-// Whether this draw animates: the map was here before it, and somebody can see it.
+// Whether this draw animates: the map was here before it, with everybody in place (`settled`), and somebody can see it.
 let moving = false;
+let settled = false;
 const animates = (node: Element) => moving && !document.hidden && node.isConnected && typeof node.animate === "function";
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -144,8 +145,12 @@ function avatarOf(one: Standing, plate: string): Avatar {
     focused = { node, plate: avatar.plate };
     if (node.matches(":focus-visible")) deps.find(avatar.one.session.id, node);
   });
-  // Once the draw that took it out of the page has put it back.
-  node.addEventListener("blur", () => queueMicrotask(() => document.activeElement !== node && deps.find(null)));
+  // Once a draw that took it out of the page has put it back. On the page and without the focus, the keyboard has left it.
+  node.addEventListener("blur", () => queueMicrotask(() => {
+    if (document.activeElement === node) return;
+    if (node.isConnected && focused?.node === node) focused = null;
+    deps.find(null);
+  }));
   avatars.set(one.key, avatar);
   return avatar;
 }
@@ -179,7 +184,8 @@ const asking = (looks: { look: Look }[]) => looks.filter((one) => one.look === "
 // The count of those who wait for a seat on `plate`, made or kept: the last of them gone, none.
 function count(on: OnPlate, plate: string, waiting: Standing[], given: { found: string | null; zone: boolean }): HTMLElement | null {
   if (!waiting.length) {
-    if (on.count) goes(on.count);
+    // Its hint, open while the keyboard is on it, goes with it.
+    if (on.count) goes(unhint(on.count));
     return null;
   }
   const node = on.count ?? pressable(text("button", "", "crew-count"), null, (event) => {
@@ -223,6 +229,7 @@ function lights(on: OnPlate, here: Standing[], parts: string[], found: string | 
     if (by[0]) colour(node, by[0].session);
     prop(node, "--seat", String(Math.min(...by.map(seatOf))));
     prop(node, "--span", `${Math.round(150 / lit.size ** 0.6)}%`);
+    prop(node, "--lit", `${Math.round(46 / lit.size ** 0.6)}%`);
     flag(node, "shared", lit.size > 1);
     flag(node, "found", by.some((one) => one.session.id === found));
     return node;
@@ -242,7 +249,7 @@ function pixels(on: OnPlate, parts: string[], width: number, { agents, found, qu
   const fits = all.length > most ? most - 2 : all.length;
   const row = on.row ?? text("span", "", "crew-pixels");
   on.row = row;
-  row.setAttribute("aria-hidden", "true");
+  attribute(row, "aria-hidden", "true");
   const kept = new Map<string, HTMLElement>();
   for (const { path, agent, done } of all) {
     const node = on.pixels.get(path) ?? text("i", "", "crew-pixel");
@@ -304,9 +311,14 @@ function fit(surface: MapSurface, all: HTMLElement[]): number {
 /** Draws `crew` on `surface`, the map that shows, changing only what differs from what stands there; null, no map shows. */
 export function drawCrew(surface: MapSurface | null, crew: Crew) {
   const before = drawn?.surface;
-  moving = !!surface && before?.kind === surface.kind && before.project === surface.project && before.now === surface.now;
+  const same = !!surface && before?.kind === surface.kind && before.project === surface.project && before.now === surface.now;
+  moving = same && settled;
+  settled = moving || crew.placed;
   // Another project's parts are other parts, whatever their ids.
-  if (before?.project !== surface?.project) for (const id of [...plates.keys()]) dropPlate(id);
+  if (before?.project !== surface?.project) {
+    focused = null;
+    for (const id of [...plates.keys()]) dropPlate(id);
+  }
   drawn = surface ? { surface, crew } : null;
   const all = surface ? platesOf(surface) : [];
   const scale = surface ? fit(surface, all) : 1;

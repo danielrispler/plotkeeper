@@ -1949,15 +1949,14 @@ function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub
   const read = editing ? null : reading;
   const fromPanel = read !== null && !!body.querySelector(".map-drafting-panel")?.contains(active);
   const onCanvas = active === view?.slots.canvas || holdsFocus(body.querySelector(".map-drafting"));
-  const onHandle = document.activeElement?.matches(".plate-resize");
-  const { kept, onAgent } = fromPanel ? { kept: read, onAgent: false } : focusedPart(body);
+  const { kept, onAgent, control } = fromPanel ? { kept: read, onAgent: false, control: ".plate-open" } : focusedPart(body);
   canvas.replaceChildren(world);
   if (editing) {
     if (built) body.prepend(canvas);
     else body.firstElementChild?.replaceWith(canvas);
   } else body.replaceChildren(canvas);
   if (onCanvas) canvas.focus({ preventScroll: true });
-  const focusPart = () => kept && nodes.get(kept)?.querySelector<HTMLElement>(onHandle ? ".plate-resize" : ".plate-open")?.focus({ preventScroll: true });
+  const focusPart = () => kept && nodes.get(kept)?.querySelector<HTMLElement>(control)?.focus({ preventScroll: true });
   if (!onAgent) focusPart();
   drawLinks(links, current);
   // A fold a playing brief still holds open flies nothing: the frame folds when the brief closes.
@@ -1978,12 +1977,12 @@ function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub
   syncSide(slots);
 }
 
-// The keyboard on a part's button stays on that part's new button (#452's review): the part whose button has the focus in `body`, or whose
-// avatar or count has (`onAgent`), which the redraw puts back with its focus (`map-crew.ts`).
-function focusedPart(body: HTMLElement): { kept: string | undefined; onAgent: boolean } {
+// The keyboard on a part's button stays on that part's new button (#452's review): the part whose button, `control`, has the focus in `body`,
+// or whose avatar or count has (`onAgent`), which the redraw puts back with its focus (`map-crew.ts`).
+function focusedPart(body: HTMLElement): { kept: string | undefined; onAgent: boolean; control: string } {
   const focused = document.activeElement;
   const kept = focused?.matches(".plate-open, button[data-on-plate], .plate-resize") && body.contains(focused) ? focused.closest<HTMLElement>(".plate, .zone-frame")?.dataset.id : undefined;
-  return { kept, onAgent: focused?.matches("button[data-on-plate]") === true };
+  return { kept, onAgent: focused?.matches("button[data-on-plate]") === true, control: focused?.matches(".plate-resize") ? ".plate-resize" : ".plate-open" };
 }
 
 // The map area's own input: a drag of the empty background pans Daniel's view, and a wheel, a two-finger scroll or a pinch (a wheel
@@ -2198,65 +2197,70 @@ function grab(current: MapView, nodes: Map<string, HTMLElement>, links: Element)
     swallow = false;
   }, true);
   canvas.addEventListener("mousedown", focusPressed);
-  canvas.addEventListener("pointerdown", (event) => {
-    swallow = false;
-    if (event.button !== 0 || !event.isPrimary || gestureBlocked(current) || current.scrub || current.diff || lit) return;
-    const target = pressed(event);
-    const handle = target.closest<HTMLElement>(movable);
-    if (!handle || target.closest("button:not(.plate-open, [data-on-plate])")) return;
-    const item = handle.closest<HTMLElement>("[data-id]");
-    const id = item?.dataset.id;
-    if (!item || id === undefined) return;
-    const scope = own(current.zoneOf, id);
-    const ids = selection.has(id) ? new Set(selection) : new Set([id]);
-    const preview = moveGroup(current, id, scope, ids, nodes);
-    const scale = rig?.shown().scale ?? 1;
-    const toggle = primary(event);
-    const from = { x: event.clientX, y: event.clientY };
-    let delta = { x: 0, y: 0 };
-    let drag = dragStart(id, from, delta);
-    const move = (next: PointerEvent) => {
-      if (current !== view) return;
-      const step = dragMove(drag, { x: next.clientX, y: next.clientY });
-      drag = step.drag;
-      if (!step.to) return;
-      delta = { x: step.to.x / scale, y: step.to.y / scale };
-      preview(delta.x, delta.y);
-      item.classList.add("dragging");
-      drawLinks(links, current);
-      surfaceMoved();
-    };
-    const hold = () => {
-      canvas.classList.add("moving");
-      captureGesture(handle, event.pointerId, move, end);
-    };
-    const end = (next: PointerEvent) => {
-      canvas.classList.remove("moving");
-      item.classList.remove("dragging");
-      if (current !== view) return;
-      if (next.type !== "pointerup") {
-        if (drag.moved) draw();
-        return;
-      }
-      swallow = drag.moved || toggle;
-      if (drag.moved) {
-        saveMove(current, id, scope, ids, delta.x, delta.y);
-        if (links.parentNode) patch(links.parentNode, [held(links), ...orderedNodes(current, nodes).map(held)]);
-      }
-      else if (toggle) {
-        const picked = selectionScope === scope ? new Set(selection) : new Set<string>();
-        if (!picked.delete(id)) picked.add(id);
-        selectLayout(nodes, scope, picked);
-      }
-      // Pressed through another plate's band, so the browser's own click goes to neither.
-      else if (target !== event.target) item.querySelector<HTMLElement>(".plate-open")?.click();
-    };
-    if (!target.closest("[data-on-plate]")) return hold();
-    whenDragged(event, (next) => {
-      if (current !== view || gestureBlocked(current)) return;
-      hold();
-      move(next);
-    });
+  canvas.addEventListener("pointerdown", (event) => grabItem(event, current, nodes, links));
+}
+
+function togglePicked(nodes: Map<string, HTMLElement>, scope: string | undefined, id: string) {
+  const picked = selectionScope === scope ? new Set(selection) : new Set<string>();
+  if (!picked.delete(id)) picked.add(id);
+  selectLayout(nodes, scope, picked);
+}
+
+// A press on a plate, a zone or an actor: a drag moves it, and with it the selection it is in.
+function grabItem(event: PointerEvent, current: MapView, nodes: Map<string, HTMLElement>, links: Element) {
+  swallow = false;
+  if (event.button !== 0 || !event.isPrimary || gestureBlocked(current) || current.scrub || current.diff || lit) return;
+  const target = pressed(event);
+  const handle = target.closest<HTMLElement>(movable);
+  if (!handle || target.closest("button:not(.plate-open, [data-on-plate])")) return;
+  const item = handle.closest<HTMLElement>("[data-id]");
+  const id = item?.dataset.id;
+  if (!item || id === undefined) return;
+  const scope = own(current.zoneOf, id);
+  const ids = selection.has(id) ? new Set(selection) : new Set([id]);
+  const preview = moveGroup(current, id, scope, ids, nodes);
+  const scale = rig?.shown().scale ?? 1;
+  const toggle = primary(event);
+  const from = { x: event.clientX, y: event.clientY };
+  let delta = { x: 0, y: 0 };
+  let drag = dragStart(id, from, delta);
+  const move = (next: PointerEvent) => {
+    if (current !== view) return;
+    const step = dragMove(drag, { x: next.clientX, y: next.clientY });
+    drag = step.drag;
+    if (!step.to) return;
+    delta = { x: step.to.x / scale, y: step.to.y / scale };
+    preview(delta.x, delta.y);
+    item.classList.add("dragging");
+    drawLinks(links, current);
+    surfaceMoved();
+  };
+  const hold = () => {
+    current.slots.canvas.classList.add("moving");
+    captureGesture(handle, event.pointerId, move, end);
+  };
+  const end = (next: PointerEvent) => {
+    current.slots.canvas.classList.remove("moving");
+    item.classList.remove("dragging");
+    if (current !== view) return;
+    if (next.type !== "pointerup") {
+      if (drag.moved) draw();
+      return;
+    }
+    swallow = drag.moved || toggle;
+    if (drag.moved) {
+      saveMove(current, id, scope, ids, delta.x, delta.y);
+      if (links.parentNode) patch(links.parentNode, [held(links), ...orderedNodes(current, nodes).map(held)]);
+    }
+    else if (toggle) togglePicked(nodes, scope, id);
+    // Pressed through another plate's band, so the browser's own click goes to neither.
+    else if (target !== event.target) item.querySelector<HTMLElement>(".plate-open")?.click();
+  };
+  if (!target.closest("[data-on-plate]")) return hold();
+  whenDragged(event, (next) => {
+    if (current !== view || gestureBlocked(current)) return;
+    hold();
+    move(next);
   });
 }
 

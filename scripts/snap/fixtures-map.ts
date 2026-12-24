@@ -2,7 +2,7 @@
 
 import type { Ci, MapDraft, MapDraftState, MapReviewItem, MapRewrite, MapScan, MapState, MapWeek, RuledOutNote, StoredCatchUp } from "../../ui/types.ts";
 import { base, type Fixture } from "./base.ts";
-import { mapBusy, badgeFixture, badgePlace, badgeSessions } from "./fixtures-agents.ts";
+import { crewHarness, crowdFixture, crowdPlace, crowdSessions, mapBusy } from "./fixtures-agents.ts";
 import { planWaiting } from "./rail-fixtures.ts";
 import { at, brief, briefOf, busyPlace, busySessions, confirmFirst, mapBrief, mapFile, list, mapOpened, mapScanOf, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, withSaved } from "./fixtures-shared.ts";
 
@@ -578,15 +578,16 @@ export const mapZoneOpen = (): Fixture => {
   });
 };
 /**
- * A closed zone's marks (spec #834, ticket #843): Engine, with thick fog on Core and the session badges of Core and Understanding, carries
- * the thick mist and one badge counting their distinct sessions, accented since one needs Daniel; Terminals, whose Workbench has a broken law
+ * A closed zone's marks (spec #834, ticket #843): Engine, with thick fog on Core, carries the thick mist and the agents of Core and
+ * Understanding (#1563), left of its + and with the yellow edge since one needs Daniel; Terminals, whose Workbench has a broken law
  * and whose daemon is picked by hand, carries the dot, the rim, the dashed frame and its word. Hovering a session of Engine's parts puts its
- * chip, with its line, where Engine's badge was, and its footprint's brackets round Engine; the picture is taken with that hover.
+ * footprint's brackets round Engine; the picture is taken with that hover.
  */
 export const mapZoneMarks = (): Fixture => {
-  const sessions = badgeSessions();
+  const sessions = crowdSessions();
   const base = mapState();
   const f = mapOpened(`
+      ${crewHarness}
       const zone = (id) => document.querySelector("#map .plate.zone[data-id=" + id + "]");
       const list = document.getElementById("map-badge-list");
       await wait(300);
@@ -594,28 +595,26 @@ export const mapZoneMarks = (): Fixture => {
       if (!engine || !terminals) return log("snap:fail the zones are not drawn closed");
       if (!engine.classList.contains("fog-thick") || engine.querySelector(".plate-fog") === null) log("snap:fail Engine has no thick mist");
       if (terminals.classList.contains("fog-thick") || terminals.classList.contains("fog-thin")) log("snap:fail Terminals has mist");
-      const badge = engine.querySelector(".session-badge");
-      if (badge?.textContent !== "3" || !badge.matches(".needs-you")) log("snap:fail Engine's badge: " + badge?.textContent + " " + badge?.className);
-      if (terminals.querySelector(".session-badge")) log("snap:fail Terminals has a badge");
+      standing("engine:+2 s10-reading s1-editing s2-needs-you|hook:s6-needs-you|shell:s1 w1-editing", "the agents in the zones");
+      if (!engine.querySelector(".plate-chips.asks")) log("snap:fail Engine has no yellow edge");
+      const [first, plus] = [avatar("s2"), engine.querySelector(".zone-toggle")].map((one) => one.getBoundingClientRect());
+      if (first.right > plus.left || plus.left - first.right > 12) log("snap:fail Engine's first seat is not left of its +: " + JSON.stringify([first, plus]));
       if (!terminals.classList.contains("broken") || !terminals.querySelector(".law-broken")) log("snap:fail Terminals lacks the broken law's dot and rim");
       if (engine.classList.contains("broken")) log("snap:fail Engine is broken");
       if (!terminals.classList.contains("predicted") || terminals.querySelector(".plate-predicted")?.textContent !== "picked") log("snap:fail Terminals lacks the pre-flight's frame and word");
       if (getComputedStyle(terminals).outlineStyle !== "dashed") log("snap:fail the pre-flight's frame is not dashed");
       if (!getComputedStyle(terminals).boxShadow.includes("8px 8px")) log("snap:fail a mark dropped the stacked edge");
       if (engine.querySelector(".law-mark, .plate-stale") || /tier-/.test(engine.className)) log("snap:fail Engine carries a law diamond, a band or a tier");
-      // The badge's press opens the list a part's badge opens.
-      await __snapClick(badge);
+      // The count's press opens the list of everybody in the zone.
+      await __snapClick(count("engine"));
       await wait(100);
-      if (!list.matches(":popover-open") || list.querySelectorAll(".session-pick:not(.worker)").length !== 3) log("snap:fail Engine's list: " + list.textContent);
+      if (!list.matches(":popover-open") || list.querySelectorAll(".agent-pick").length !== 5) log("snap:fail Engine's list: " + list.textContent);
       await __snapKey("Escape");
       await wait(100);
       const row = document.querySelector('#groups .session-row[data-key="s1 "]');
       row.dispatchEvent(new PointerEvent("pointerenter"));
       await wait(150);
-      const chip = engine.querySelector(".spot-chip");
-      if (!chip || engine.querySelector(".session-badge")) log("snap:fail Engine shows no chip in place of its badge");
       if (!engine.classList.contains("foot-firm")) log("snap:fail Engine has no firm brackets");
-      if (!chip?.querySelector(".spot-chip-line")) log("snap:fail the chip lacks its line");
       log("zone marks ok");`, {
     map_state: mapState({
       source: zonesFile(),
@@ -624,7 +623,7 @@ export const mapZoneMarks = (): Fixture => {
       pre_flight: { issue: null, title: "", parts: ["daemon"], predicted: false, at: 0 },
       user: base.user,
     }),
-    map_place: badgePlace(),
+    map_place: crowdPlace(),
     select: { __by: "id", values: Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }])) },
   });
   return { ...f, sessions, selected: { session: sessions[6], agent: null }, realPointer: true, realKeys: true, snapDone: "zone marks ok" };
@@ -695,7 +694,7 @@ export const mapPartKeys = (): Fixture => {
   const f = mapBusy();
   return {
     ...f,
-    snapScript: (f.snapScript ?? "").replace(/log\("badges ok, not placed " \+ rest\.length\);/, `
+    snapScript: (f.snapScript ?? "").replace(/log\("agents ok, not placed " \+ rest\.length\);/, `
       const press = async (key) => { await __snapKey(key); await wait(80); };
       const sheetPart = () => document.querySelector("#map-sheet .sheet")?.dataset.part;
       const plates = [...document.querySelectorAll("#map .plate[data-id]")];
@@ -706,8 +705,8 @@ export const mapPartKeys = (): Fixture => {
         const words = [".plate-name", ".plate-caption"].map((at) => plate.querySelector(at)?.textContent ?? "").filter(Boolean);
         if (!open) { log("snap:fail " + plate.dataset.id + " has no open button"); continue; }
         if (plate.hasAttribute("role") || plate.hasAttribute("tabindex")) log("snap:fail the plate " + plate.dataset.id + " takes a role or a tabindex");
-        if (open.parentElement !== plate.querySelector(".plate-chips")?.parentElement) log("snap:fail " + plate.dataset.id + "'s open button is not a sibling of its badge's slot");
-        if (open.contains(plate.querySelector(".session-badge"))) log("snap:fail " + plate.dataset.id + "'s open button holds a badge");
+        if (open.parentElement !== plate.querySelector(".plate-chips")?.parentElement) log("snap:fail " + plate.dataset.id + "'s open button is not a sibling of its agents' slot");
+        if (open.contains(plate.querySelector(".avatar"))) log("snap:fail " + plate.dataset.id + "'s open button holds an agent");
         if (!words.length || words.some((word) => !open.textContent.includes(word))) log("snap:fail " + plate.dataset.id + "'s open button is not named " + words.join(", "));
       }
       // Reading order: each next button is a row lower (half a plate or more), or on the same row and to the right.
@@ -716,7 +715,7 @@ export const mapPartKeys = (): Fixture => {
         const before = boxes[i].box;
         if (!(box.top - before.top >= box.height / 2 || (Math.abs(box.top - before.top) < box.height / 2 && box.left > before.left))) log("snap:fail " + id + " comes after " + boxes[i].id + " out of reading order");
       });
-      // Real Tab from the first part's button walks the map: every part's button, then its session badge, and no actor.
+      // Real Tab from the first part's button walks the map: every part's button, then its agents, and no actor.
       const first = document.querySelector("#map .plate-open");
       if (!first) return log("snap:fail the map has no open button");
       first.focus();
@@ -726,14 +725,14 @@ export const mapPartKeys = (): Fixture => {
         if (!document.activeElement?.closest("#map .map-world")) break;
         walked.push(document.activeElement);
       }
-      const expected = [...document.querySelectorAll("#map .plate-open, #map .plate .session-badge, #map .plate-resize")];
-      const named = (node) => node.closest(".plate, .actor")?.dataset.id + (node.matches(".session-badge") ? " badge" : "");
+      const expected = [...document.querySelectorAll("#map .plate-open, #map .plate .avatar, #map .plate-resize")];
+      const named = (node) => node.closest(".plate, .actor")?.dataset.id + (node.matches(".avatar") ? " " + node.dataset.agent : "");
       if (walked.map(named).join() !== expected.map(named).join()) log("snap:fail Tab walked " + walked.map(named).join() + ", not " + expected.map(named).join());
       if (walked.some((node) => node.closest(".actor"))) log("snap:fail Tab reached an actor");
       const core = document.querySelector("#map .plate[data-id=core] .plate-open");
       const at = walked.indexOf(core);
-      if (at < 0 || !walked[at + 1]?.matches("#map .plate[data-id=core] .session-badge")) log("snap:fail Tab did not reach core's button and then its badge");
-      if (!walked[at + 2]?.matches("#map .plate[data-id=core] .plate-resize")) log("snap:fail Core's badge is not followed by its resize control");
+      if (at < 0 || !walked[at + 1]?.matches("#map .plate[data-id=core] .avatar")) log("snap:fail Tab did not reach core's button and then its agent");
+      if (!walked[at + 2]?.matches("#map .plate[data-id=core] .plate-resize")) log("snap:fail Core's agent is not followed by its resize control");
       // Real Enter, then real Space, on the focused button open the part's sheet, and the focus ring shows.
       core.focus();
       await press("Tab");
@@ -757,14 +756,14 @@ export const mapPartKeys = (): Fixture => {
 
 /**
  * A map redraw, here at a landed push that thins Core's fog, keeps the keyboard on the same part's button (#452's review), and then at
- * the window's focus on the same part's session badge (#562).
+ * the window's focus on the same avatar (#1563).
  */
 export const mapPartRedraw = (): Fixture => {
   const f = mapBusy();
   return {
     ...f,
     map_state: { __by: "fetch", values: { true: mapState(), false: mapState({ fog: { core: "thin" } }) } } as never,
-    snapScript: (f.snapScript ?? "").replace(/log\("badges ok, not placed " \+ rest\.length\);/, `
+    snapScript: (f.snapScript ?? "").replace(/log\("agents ok, not placed " \+ rest\.length\);/, `
       const hook = document.querySelector("#map .plate[data-id=hook] > .plate-open");
       hook.focus();
       __snapEmit("map-landed", "/w/plotkeeper");
@@ -772,15 +771,17 @@ export const mapPartRedraw = (): Fixture => {
       const redrawn = document.activeElement;
       if (hook.isConnected) log("snap:fail the landed push did not draw the map again");
       if (!redrawn?.matches("#map .plate[data-id=hook] > .plate-open")) log("snap:fail after a map redraw focus is on " + (redrawn?.className || redrawn?.tagName) + ", not hook's button");
-      // The keyboard on a part's session badge stays on that part's new badge (#562).
-      const hookBadge = document.querySelector("#map .plate[data-id=hook] .session-badge");
-      hookBadge.focus();
+      // The keyboard on an avatar stays on it: the redraw puts the same button on the part's new plate (#1563).
+      const one = avatar("s2"), holds = (when) => { if (document.activeElement !== one || !one.closest(".plate[data-id=hook]")) log("snap:fail " + when + " focus is on " + (document.activeElement?.className || document.activeElement?.tagName) + ", not hook's avatar"); };
+      let drawn = plateOf("hook");
+      one.focus();
       // The window's focus reads the map again, which has Core's fog back.
       window.dispatchEvent(new Event("focus"));
       await wait(300);
-      if (hookBadge.isConnected) log("snap:fail the window's focus did not draw the map again");
-      if (!document.activeElement?.matches("#map .plate[data-id=hook] .session-badge")) log("snap:fail after a map redraw focus is on " + (document.activeElement?.className || document.activeElement?.tagName) + ", not hook's badge");
-      // A redraw at a new commit asks map_place again, so the badges come after the map: the badge gets the keyboard back when they do.
+      if (plateOf("hook") === drawn) log("snap:fail the window's focus did not draw the map again");
+      holds("after a map redraw");
+      // A redraw at a new commit too, whose places the server is slow to say.
+      drawn = plateOf("hook");
       const fetched = window.fetch;
       window.fetch = async (url, init) => {
         const reply = await fetched(url, init);
@@ -789,11 +790,10 @@ export const mapPartRedraw = (): Fixture => {
         const state = await reply.json();
         return { ...reply, json: async () => ({ ...state, commit: "f".repeat(40) }) };
       };
-      const before = document.activeElement;
       window.dispatchEvent(new Event("focus"));
       await wait(500);
-      if (before.isConnected) log("snap:fail the new commit did not draw the map again");
-      if (!document.activeElement?.matches("#map .plate[data-id=hook] .session-badge")) log("snap:fail after a new commit's redraw focus is on " + (document.activeElement?.className || document.activeElement?.tagName) + ", not hook's badge");
+      if (plateOf("hook") === drawn) log("snap:fail the new commit did not draw the map again");
+      holds("after a new commit's redraw");
       log("part redraw ok");`),
     snapDone: "part redraw ok",
   };
@@ -810,7 +810,7 @@ export const mapSheetFocus = (): Fixture => {
   return {
     ...f,
     map_state: { __by: "fetch", values: { true: mapState(), false: mapState({ fog: { core: "thin" } }) } } as never,
-    snapScript: (f.snapScript ?? "").replace(/log\("badges ok, not placed " \+ rest\.length\);/, `
+    snapScript: (f.snapScript ?? "").replace(/log\("agents ok, not placed " \+ rest\.length\);/, `
       const press = async (key) => { await __snapKey(key); await wait(150); };
       const sheetPart = () => document.querySelector("#map-sheet .sheet")?.dataset.part;
       const openOf = (id) => document.querySelector("#map .plate[data-id=" + id + "] > .plate-open");
@@ -842,7 +842,7 @@ export const mapSheetFocus = (): Fixture => {
   };
 };
 
-// A map whose default branch's CI failed in a test that backs a law of the shell (#312): the red mark beside a Needs-you badge, at the
+// A map whose default branch's CI failed in a test that backs a law of the shell (#312): the red mark beside an agent that needs you, at the
 // size of the busy fixture; `drawer` opens the proof of a law, `log` the broken-law drill-down.
 export const brokenCi: Ci = {
   status: "broken", run_url: "https://github.com/danielrispler/plotkeeper/actions/runs/9", commit: "35745b1693c5d061e5aea891e98a58515942a12d", earlier: false,
@@ -945,10 +945,11 @@ export const mapBroken = (open: "none" | "sheet" | "proof" | "log"): Fixture => 
       await wait(400);
       const marked = [...document.querySelectorAll("#map .plate .law-broken")].map((m) => m.closest(".plate").dataset.id);
       if (marked.join() !== "shell") log("snap:fail the broken-law mark is on " + marked);
-      if (!document.querySelector("#map .session-badge.needs-you")) log("snap:fail no needs-you badge beside the mark");
+      const asking = document.querySelector('#map .avatar[data-look="needs-you"]');
+      if (!asking) return log("snap:fail no agent that needs you beside the mark");
       const red = getComputedStyle(document.querySelector("#map .plate .law-broken")).backgroundColor;
-      const yellow = getComputedStyle(document.querySelector("#map .session-badge.needs-you")).color;
-      if (red === yellow) log("snap:fail the broken mark and Needs you are one colour");
+      const ring = getComputedStyle(asking.querySelector(".avatar-face"), "::after").boxShadow;
+      if (ring.includes(red)) log("snap:fail the broken mark and Needs you are one colour");
       ${opened}
       log("broken " + marked.join());`, {
     map_state: mapState({ ci: brokenCi }),
@@ -2510,9 +2511,14 @@ const nameChecks = (oneLineBelow: number) => `
           const opener = plate.querySelector(".plate-open");
           const hint = document.getElementById(opener.getAttribute("interestfor") ?? opener.getAttribute("data-hint"));
           if (!hint?.textContent.includes(name.textContent)) say(id + "'s hint lacks its name");
-          for (const mark of plate.querySelectorAll(".session-badge, .law-broken")) if (mark.checkVisibility()) {
+          for (const mark of plate.querySelectorAll(".avatar, .crew-count, .law-broken")) if (mark.checkVisibility()) {
             if (meets(text, box(mark))) say(id + "'s " + mark.className + " covers its name");
-            if (overview && boxes.some((other, j) => j !== i && meets(other, box(mark)))) say(id + "'s " + mark.className + " reaches another plate");
+            // An agent hangs over its part's edge, so in a packed map it reaches the plate above, but no name there until, below half
+            // size, that plate is no taller than an agent.
+            if (!mark.matches(".law-broken")) {
+              const over = names.findIndex((other, j) => j !== i && meets(box(other), box(mark)));
+              if (over >= 0 && scale >= 0.5) say(id + "'s " + mark.className + " covers the name of " + plates[over].dataset.id);
+            } else if (overview && boxes.some((other, j) => j !== i && meets(other, box(mark)))) say(id + "'s " + mark.className + " reaches another plate");
           }
           const dot = getComputedStyle(opener, "::after");
           const dotSize = parseFloat(dot.inlineSize) * (parseFloat(dot.scale) || 1);
@@ -2622,7 +2628,7 @@ export const mapSemanticZoom = (building: boolean): Fixture => {
     };
     const overlap = (nodes) => nodes.some((a, i) => nodes.slice(i + 1).some((b) => intersects(a, b)));
     const shown = (selector) => [...world.querySelectorAll(selector)].filter((node) => node.checkVisibility());
-    const marks = ".plate-state, .plate-count, .law-mark, .spot-chip, .plate-unverified";
+    const marks = ".plate-state, .plate-count, .law-mark, .plate-unverified";
     if (plates.length !== 40 || frames.length !== 5 || titles.length !== 45) return log("snap:fail expected forty plates and five frames");
     const boxes = frames.map((node) => node.getBoundingClientRect());
     const span = (start, end) => (Math.max(...boxes.map((box) => box[end])) - Math.min(...boxes.map((box) => box[start]))) / fit.a;
@@ -2648,12 +2654,13 @@ export const mapSemanticZoom = (building: boolean): Fixture => {
       if (getComputedStyle(plates[3].querySelector(".plate-open"), "::after").content !== "none") log("snap:fail a part left out has the failure dot");
     }
     zoom(1);
-    const badgeSize = sizeAt(".session-badge.needs-you");
+    // An agent's avatar is 24 to 33 px at every scale (#1563), a mark as tall as at detail or a third more.
+    const agentSize = () => sizeAt('.avatar[data-look="needs-you"]');
     const failedSize = sizeAt(".law-broken");
     const fogSize = fog ? blurAt() : 0;
     const draftSizes = building ? failures() : [];
-    if (!building && (!badgeSize || !failedSize || !fogSize || !shown(".plate-unverified").length || !shown(".law-mark").length)) {
-      log("snap:fail live fixture lacks its session badge, broken law, fog, unverified mark or law");
+    if (!building && (!agentSize() || !failedSize || !fogSize || !shown(".plate-unverified").length || !shown(".law-mark").length)) {
+      log("snap:fail live fixture lacks its agent, broken law, fog, unverified mark or law");
     }
     const held = (measured, reference) => Number.isFinite(measured) && measured >= reference * 0.98 && measured <= reference * 1.33;
     for (const [scale, captions] of [[1, building ? 40 : 45], [0.9, building ? 37 : 40], [0.66, 0], [0.51, 0], [0.41, 0]]) {
@@ -2665,8 +2672,8 @@ export const mapSemanticZoom = (building: boolean): Fixture => {
       // #1474: an unchecked plate says so wherever captions show, and nowhere else.
       if (building && shown(".plate-state.unsettled").length !== (scale < 12 / 14 ? 0 : 39)) log("snap:fail unchecked words at " + scale + ": " + shown(".plate-state.unsettled").length);
       {
-        const got = building ? failures() : [sizeAt(".session-badge.needs-you"), sizeAt(".law-broken")];
-        const normal = building ? draftSizes : [badgeSize, failedSize];
+        const got = building ? failures() : [sizeAt(".law-broken")];
+        const normal = building ? draftSizes : [failedSize];
         if (normal.some((size) => !size)) log("snap:fail now mark missing at detail");
         if (got.some((size, i) => !held(size, normal[i]))) {
           log("snap:fail now mark size at " + scale + ": " + JSON.stringify({ got, normal }));
@@ -2675,15 +2682,7 @@ export const mapSemanticZoom = (building: boolean): Fixture => {
       if (!building) {
         // The mist stays by its plate: never wider on screen than at reading size, nor gone.
         if (!(blurAt() <= fogSize * 1.02 && blurAt() >= fogSize * 0.5)) log("snap:fail mist blur at " + scale + " is " + blurAt() + ", at reading size " + fogSize);
-        for (const badge of shown(".session-badge")) {
-          const digits = document.createRange();
-          digits.selectNodeContents(badge);
-          const [text, box] = [digits.getBoundingClientRect(), badge.getBoundingClientRect()];
-          if (Math.abs((text.left + text.right - box.left - box.right) / 2) > 0.5) log("snap:fail at " + scale + " the badge's " + badge.textContent + " is off its middle");
-          // Its list opens above or under the row (\`.list-anchor\`), so the row holds the whole badge.
-          const row = badge.parentElement.getBoundingClientRect();
-          if (row.top > box.top + 0.5 || row.bottom < box.bottom - 0.5) log("snap:fail at " + scale + " the badge is taller than the row its list opens from");
-        }
+        if (!(agentSize() >= 23.9 && agentSize() <= 33.1)) log("snap:fail an avatar at " + scale + " is " + agentSize() + " px");
       }
       // #1471: a word never runs over the name beside it, however long. #1561: a plate's marks and words stand at the right of its foot, clear
       // of its two-line name, its caption, the count and each other; live, on the narrowest plate, with all of them.
@@ -2700,7 +2699,7 @@ export const mapSemanticZoom = (building: boolean): Fixture => {
           const at = foot.getBoundingClientRect(), caption = plate.querySelector(".plate-caption").getBoundingClientRect();
           if (at.top < caption.bottom - 0.5 || at.bottom > box.bottom || at.right > box.right || (feet.length === 1 && at.right < box.right - 30 * scale)) log("snap:fail at " + scale + " " + id + "'s " + foot.className + " is not at the right of its foot");
         }
-        const held = [...feet, ...[...plate.querySelectorAll(".plate-name, .plate-caption, .session-badge")].filter((node) => node.checkVisibility())];
+        const held = [...feet, ...[...plate.querySelectorAll(".plate-name, .plate-caption, .avatar")].filter((node) => node.checkVisibility())];
         held.forEach((node, i) => held.slice(i + 1).forEach((other) => {
           if (intersects(node, other)) log("snap:fail at " + scale + " " + id + "'s " + node.className + " meets its " + other.className);
         }));
@@ -2711,7 +2710,7 @@ export const mapSemanticZoom = (building: boolean): Fixture => {
         const hint = document.getElementById(opener.getAttribute("interestfor") ?? opener.getAttribute("data-hint"));
         if (!title.checkVisibility() || !hint?.textContent.includes(title.textContent) || style.textOverflow !== "ellipsis") log("snap:fail title or full hint at " + scale + ": " + title.textContent);
       }
-      for (const node of shown(".plate-name, .plate-caption, .plate-state, .plate-count, .plate-unverified, .session-badge")) {
+      for (const node of shown(".plate-name, .plate-caption, .plate-state, .plate-count, .plate-unverified")) {
         const style = getComputedStyle(node);
         const size = parseFloat(style.fontSize) * (parseFloat(style.scale) || 1) * view().a;
         if (size < 11.999) log("snap:fail text below 12 px at " + scale + ": " + size + " " + node.textContent);
@@ -3027,20 +3026,20 @@ export const mapSwitchSavesViews = (): Fixture =>
       const saved = calls.filter(([command]) => command === "map_save_view").map(([, args]) => args.project).sort().join();
       if (saved !== "/w/falinks,/w/plotkeeper") log("snap:fail the views saved were of " + JSON.stringify(saved));`, { realPointer: true, platform: "mac" });
 /**
- * A badge list open from the keyboard when another project shows (#1045): the list closes, and the keyboard is left alone, never put on
+ * A part's list open from the keyboard when another project shows (#1045): the list closes, and the keyboard is left alone, never put on
  * the new map's plate of the same id.
  */
 export const mapBadgeSwitch = (): Fixture =>
   switching(`
       const list = document.getElementById("map-badge-list");
-      document.querySelector("#map .plate[data-id=core] .session-badge")?.focus();
+      document.querySelector("#map .plate[data-id=core] .crew-count")?.focus();
       await __snapKey("Enter");
       await wait(60);
-      if (!list.contains(document.activeElement)) return log("snap:fail Enter on Core's badge left the keyboard on " + document.activeElement?.className);
+      if (!list.contains(document.activeElement)) return log("snap:fail Enter on Core's count left the keyboard on " + document.activeElement?.className);
       await open("/w/falinks");
       await wait(300);
       if (list.matches(":popover-open")) log("snap:fail the list stayed open over falinks");
-      if (document.activeElement?.closest("#map .plate")) log("snap:fail the switch put the keyboard on falinks' " + document.activeElement.closest("#map .plate").dataset.id);`, { realKeys: true });
+      if (document.activeElement?.closest("#map .plate")) log("snap:fail the switch put the keyboard on falinks' " + document.activeElement.closest("#map .plate").dataset.id);`, { realKeys: true, sessions: crowdSessions(), map_place: crowdPlace() });
 /** A map that appeared over a build on one project, heard after another project shows: the other project hears nothing of it (#1268). */
 export const mapAppearedSwitch = (): Fixture =>
   switching(`
@@ -3083,9 +3082,9 @@ export const mapBriefSwitch = (): Fixture =>
       if (camera() === mine) log("snap:fail the brief did not borrow a camera");
       const core = document.querySelector('#map .plate[data-id="core"] .plate-open');
       await __snapDrag(core, 40, 30);
-      const pill = document.querySelector('#map .plate[data-id="core"] .session-badge');
-      if (!pill) return log("snap:fail the brief hid Core's badge");
-      await __snapDrag(pill, 40, 30);
+      const one = document.querySelector('#map .plate[data-id="core"] .avatar');
+      if (!one) return log("snap:fail the brief hid Core's agent");
+      await __snapDrag(one, 40, 30);
       if (calls.some(([cmd]) => cmd === "map_save_positions" || cmd === "map_save_layout")) log("snap:fail dragging in a brief wrote a live position");
       document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true }));
       await wait(100);
@@ -3779,7 +3778,7 @@ export const mapResizeBand = (touch = false): Fixture => {
     user: { tiers: {}, open: ["engine"], view: { scale: 1, x: 0, y: 0 }, inside: { engine: { core: at(160, 86), understanding: at(456, 86) } },
       positions: { engine: at(900, 300), hook: at(620, 560), shell: at(840, 590), plugins: at(300, 760), window: at(5000, 900), terminals: at(1300, 800), agents: at(200, 560), writer: at(1700, 300), github: at(1700, 800) } },
   });
-  const f = badgeFixture(`
+  const f = crowdFixture(`
       const touch = ${touch}, reach = touch ? 20 : 6, state = ${JSON.stringify(state)}, batches = [];
       const sent = window.fetch;
       window.fetch = async (url, init) => {
@@ -3858,22 +3857,24 @@ export const mapResizeBand = (touch = false): Fixture => {
         await __snapDrag(spot(...by(id, "west", -5)), -12, -12);
       };
       await moved("plugins", spot(...by("plugins", "north", -5)));
-      // The band of Understanding reaches over Core's badge, and by touch over Core: a press there is Core's.
-      const pill = badge("core").getBoundingClientRect();
-      await __snapClick(spot(pill.right - 2, pill.top + 4));
-      await wait(80);
-      if (!listOpen() || names().length !== 3) log("snap:fail a press on Core's badge under Understanding's band opened no list");
-      await __snapClick(spot(pill.right - 2, pill.top + 4));
-      await wait(80);
-      if (listOpen()) log("snap:fail a second press on Core's badge there left its list open");
-      // A drag from there resizes Core and leaves Understanding where it is.
-      const [coreBox, other, count] = [edges("core"), edges("understanding"), batches.length];
-      await __snapDrag(spot(pill.right - 2, pill.top + 4), 12, 12);
-      await wait(80);
-      if (!near(edges("core"), [coreBox[0], coreBox[1], coreBox[2] + 12, coreBox[3] + 12]) || !near(edges("understanding"), other) || batches.length !== count + 1 || listOpen()) log("snap:fail a drag from Core's badge there took it from " + coreBox + " to " + edges("core"));
-      node("core").querySelector(".plate-resize").focus({ preventScroll: true });
-      await __snapKey("Enter"); await wait(80);
+      // The band of Understanding reaches by touch over Core's first agent, and over Core: a press there is theirs.
+      const seat = () => avatars("core").at(-1);
+      const onSeat = () => { const box = seat().getBoundingClientRect(); return spot(box.right - 2, box.top + box.height / 2); };
+      const story = () => document.getElementById("map-panel").hidden ? "" : document.getElementById("session-name").textContent;
+      const closeStory = async () => { if (story()) document.getElementById("panel-close").click(); await wait(300); };
+      await __snapClick(onSeat());
+      await wait(300);
+      if (story() !== "Ship PR 286" || sheet()) log("snap:fail a press on Core's agent under Understanding's band opened " + story() + " " + JSON.stringify(sheet()));
+      if (document.activeElement !== seat()) log("snap:fail a press on Core's agent through a band focused " + document.activeElement.className);
+      await closeStory();
       document.activeElement.blur();
+      // The story's panel panned the map to its parts.
+      const refit = async () => { document.getElementById("fit-map-button").click(); await wait(500); };
+      await refit();
+      // A drag from there moves Core and leaves Understanding where it is.
+      const other = edges("understanding");
+      await moved("core", onSeat());
+      if (!near(edges("understanding"), other) || story() || listOpen()) log("snap:fail a drag from Core's agent moved Understanding or opened something");
       if (touch) {
         const beside = () => spot(edges("core")[2] - 5, edges("core")[1] + 5);
         if (document.elementFromPoint(...Object.values(beside().getBoundingClientRect()).slice(0, 2))?.closest(".plate") !== node("understanding")) log("snap:fail Understanding's band does not reach Core");
@@ -3883,7 +3884,7 @@ export const mapResizeBand = (touch = false): Fixture => {
         await closeSheet();
         await moved("core", beside());
         // The zone's header is the band's neighbour too.
-        await __snapClick(spot((edges("core")[0] + edges("core")[2]) / 2, edges("core")[1] - 8));
+        await __snapClick(spot(edges("core")[0] - 3, edges("core")[1] - 8));
         await wait(80);
         if (sheet()?.zone !== "engine") log("snap:fail a press on Engine's header under Core's band opened " + JSON.stringify(sheet()));
         await closeSheet();
@@ -3891,30 +3892,31 @@ export const mapResizeBand = (touch = false): Fixture => {
       // The focus after such a press is where the same press puts it with no band in the way.
       const bare = document.createElement("style");
       bare.textContent = "#map .plate-edge { pointer-events: none !important }";
-      const focusAfter = async (at, presses) => {
+      const focusAfter = async (at) => {
         node("plugins").querySelector(".plate-resize").focus({ preventScroll: true });
-        for (let n = 0; n < presses; n++) { await __snapClick(spot(...at)); await wait(80); }
+        await __snapClick(spot(...at));
+        await wait(80);
         const on = document.activeElement, ring = on.matches(":focus-visible");
         if (sheet()) await closeSheet();
         return { on, ring };
       };
-      const sameFocus = async (words, at, want, presses = 1) => {
+      const sameFocus = async (words, at, want) => {
         document.head.append(bare);
-        const direct = await focusAfter(at, presses);
+        const direct = await focusAfter(at);
         bare.remove();
-        const through = await focusAfter(at, presses);
+        const through = await focusAfter(at);
         if (direct.on !== want || through.on !== want || through.ring !== direct.ring) log("snap:fail a press on " + words + " through a band focused " + through.on.className + " (ring " + through.ring + "), not " + direct.on.className + " (ring " + direct.ring + ")");
       };
-      await sameFocus("Core's badge", [pill.right - 2, pill.top + 4], badge("core"), 2);
       if (touch) {
         const [left, top, right] = edges("core");
         await sameFocus("Core", [right - 5, top + 5], node("core").querySelector(".plate-open"));
-        await sameFocus("Engine's name", [left + 10, top - 8], node("engine").querySelector(".plate-open"));
-        await sameFocus("Engine's header beside its name", [(left + right) / 2, top - 8], canvas());
+        await sameFocus("Engine's name", [left - 3, top - 8], node("engine").querySelector(".plate-open"));
+        const next = edges("understanding");
+        await sameFocus("Engine's header beside its name", [(next[0] + next[2]) / 2, next[1] - 8], canvas());
       }
       // A release that never reached the page: the next move, with no button down, ends the press and saves nothing.
       for (const [words, id, from, dx] of [
-        ["Core's badge", "core", () => badge("core"), 0],
+        ["Core's agent", "core", seat, 0],
         ["Plugins' corner", "plugins", () => spot(...by("plugins", "south east", 2)), 60],
         ["Plugins", "plugins", () => spot(...by("plugins", "west", -5)), 60],
       ]) {
@@ -3923,9 +3925,9 @@ export const mapResizeBand = (touch = false): Fixture => {
           for (const off of [70, 90]) await __snapMove(spot(left + off, top + off));
           if (canvas().matches(".resizing, .moving") || !near(edges(id), was)) log("snap:fail a move with no button after a press on " + words + " left it at " + edges(id) + ", from " + was + ", on " + canvas().className);
         });
-        await wait(80);
+        await closeStory();
+        await refit();
         if (batches.length !== count || !near(edges(id), was)) log("snap:fail a lost release on " + words + " saved " + JSON.stringify(batches.slice(count)));
-        if (listOpen()) await __snapKey("Escape");
       }
       // Shell lies over Hook, so its band wins there: it can be made smaller again.
       const [left, , right] = edges("shell"), before = batches.length;
@@ -4539,11 +4541,11 @@ export const mapPlanLight = (): Fixture => {
       const badges = (id) => plate(id)?.querySelector(".plan-badges")?.textContent ?? "";
       if (badges("core") !== "1" || badges("shell") !== "1+1 new" || badges("window") !== "2+1 new") log("snap:fail badges: " + ["core", "shell", "window"].map(badges).join(" | "));
       if (getComputedStyle(plate("window")).outlineStyle !== "dashed") log("snap:fail Window's outline is not dashed");
-      // A dimmed plate's body dims; its chip, brackets and fog do not.
+      // A dimmed plate's body dims; its agents, brackets and fog do not.
       const u = plate("understanding");
       if (!u.classList.contains("foot-firm") || !u.classList.contains("fog-thick")) log("snap:fail Understanding lost its brackets or fog: " + u.className);
       const opacity = (node, pseudo) => getComputedStyle(node, pseudo).opacity;
-      if (opacity(u) !== "1" || opacity(u.querySelector(".plate-chips")) !== "1" || Number(opacity(u.querySelector(".plate-fog"))) < 0.6) log("snap:fail the chip, the fog or the plate is dimmed");
+      if (opacity(u) !== "1" || opacity(u.querySelector(".plate-chips")) !== "1" || Number(opacity(u.querySelector(".plate-fog"))) < 0.6) log("snap:fail the agents, the fog or the plate is dimmed");
       if (opacity(u.querySelector(".plate-open")) === "1" || getComputedStyle(u, "::before").content === "none") log("snap:fail Understanding's body is not dimmed");
       if (getComputedStyle(u, "::after").content === "none") log("snap:fail Understanding's brackets are not drawn");
       // Step 2's number previews Window; leaving it ends the preview.

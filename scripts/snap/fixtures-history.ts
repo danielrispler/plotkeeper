@@ -16,7 +16,7 @@ export const mapScrubbed = (): Fixture => {
       await wait(100);`;
   const f = mapOpened(`
       await wait(200);
-      if (!document.querySelector("#map .plate .law-broken") || !document.querySelector("#map .session-badge")) return log("snap:fail the live map lacks its mark or badges");
+      if (!document.querySelector("#map .plate .law-broken") || !document.querySelector("#map .avatar")) return log("snap:fail the live map lacks its mark or agents");
       document.querySelector("#map .plate[data-id=shell]").click();
       await wait(200);
       if (!document.querySelector("#map-sheet .catch-up-card")) return log("snap:fail the live sheet has no catch-up card");
@@ -31,7 +31,7 @@ export const mapScrubbed = (): Fixture => {
       await wait(200);
       const banner = document.getElementById("map-banner");
       if (!banner.textContent.includes("The map as it was at #150 · changed 1 part") || !banner.textContent.includes("Back to now")) return log("snap:fail banner: " + banner.textContent);
-      if (document.querySelector("#map .session-badge, #map .spot-chip, #map-not-placed .not-placed-line")) log("snap:fail a live session shows in the past");
+      if (document.querySelector("#map .avatar, #map .crew-pixels, #map .crew-light, #map-not-placed .not-placed-line")) log("snap:fail a live session shows in the past");
       if (document.querySelector("#map .plate .law-broken")) log("snap:fail a broken-law mark shows in the past");
       if (document.querySelector("#map .plate:is(.fog-thin, .fog-thick, .fog-next)")) log("snap:fail fog shows in the past");
       if (document.querySelector("#map .plate[data-id=workbench]")) log("snap:fail the workbench was not yet there");
@@ -203,7 +203,7 @@ function markedCommit(placement: HistoricalMap["placement"], overview: boolean):
 
     await pressCommit(${JSON.stringify(target)});
     if (!document.querySelector("#map-edits").hidden || document.querySelector("#map .plate[data-id=shell]").textContent.includes("Pending shell rename")) return log("snap:fail pending edits appear in the scrub");
-    if (document.querySelector("#map .fog-thick, #map .session-badge, #map .foot-faint, #map .foot-firm, #map .week-bracket, #map .zone-toggle, #map .plate-resize, #map .plate-edge")) return log("snap:fail live marks or controls appear in the scrub");
+    if (document.querySelector("#map .fog-thick, #map .avatar, #map .foot-faint, #map .foot-firm, #map .week-bracket, #map .zone-toggle, #map .plate-resize, #map .plate-edge")) return log("snap:fail live marks or controls appear in the scrub");
     if (!!document.querySelector("#map .plate[data-id=workbench]") !== ${placement === "today"}) return log("snap:fail wrong map source");
 
     const canvas = document.querySelector("#map-body .map-canvas");

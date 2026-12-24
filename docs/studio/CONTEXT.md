@@ -569,7 +569,7 @@ The latest finished run, on a project's default branch, of the CI job that runs 
 _Avoid_: Check (a command run in one worktree), main's build
 
 **Broken law**:
-A law backed by a check whose tagged test failed in the latest CI on the default branch, read from the run's failing tests and their files. It marks the law's part, without naming the law, and is the only loud colour beside Needs you. A red run whose law tests failed in no tagged file, or never ran, is no broken law.
+A law backed by a check whose tagged test failed in the latest CI on the default branch, read from the run's failing tests and their files. It marks the law's part, without naming the law, and is a loud colour, as Needs you is, and, on the map, the agents where they work, whose colours are never those of Needs you. A red run whose law tests failed in no tagged file, or never ran, is no broken law.
 
 **Tier**:
 How much of a part Daniel wants in his head: Core, Interface-only or Black box. The system map holds each part's default; his own choice is his state, outside the repository.
@@ -585,20 +585,24 @@ The misted part the server ranks first by thick mist, then most unread changed l
 Every **Part** a session's **Turn**s of the last 7 days changed, its **Worker**s' files included, drawn on the **Map view** as corner brackets just outside each plate: firm for the parts of its **Now** turns (with a Running session's edit in flight), faint for its other turns'. A turn counts when its end, or its start if it never ended, is within 7 days, whatever files it still holds; files owned by no part and ignored files mark nothing. Only the **Spotlit session**'s footprint shows, one at a time.
 _Avoid_: Trail, history (**History** holds the ended and cleared sessions)
 
-**Session badge**:
-The one count on a **Part**'s plate of the sessions with an agent standing there, on the live map, the free map and the **Map draft**: a marked session's own agent (Running, Needs you, or Your turn or Idle while unseen) and any session's running subagents, whatever its state, never an Ended one's. An agent stands on the part of the file it last touched. A session counts once a plate, in Needs you's colours only where the agent that needs Daniel stands. Pressing it opens a list of those sessions, each with its full name, state and second line, its running subagents (Workers or Helpers) on the part under it. It replaced the per-session agent chips (#562).
-_Avoid_: Agent chip (retired), mark, pin
+**Avatar**:
+One agent at work, on the **Part** where it works: a round disc with its agent's logo at the plate's top right corner, on the live map, the free map and the **Map draft**. A marked session's own agent has one (Running, Needs you, or Your turn or Idle while unseen), and so has each running subagent of any session, a smaller one; never an Ended one. An agent stands on the part of the file it last touched. Its look says its state: reading, editing, needs you or finished. Up to three stand in a row, each keeping its seat, and the others wait in a count, "+3", which opens the list of everybody there. Pressing it opens the session's story, or the subagent's log. It replaced the count of sessions on a part (#1563).
+_Avoid_: Session badge, agent chip (both retired), mark, pin
+
+**File pixel**:
+A small square on a **Part**'s lower edge for one file of it that an agent on the map changed in its **Now** turns, in the colour of the agent that changed it last. It stays when that agent goes on to another part, dims to half once the agent is finished, and goes with it.
+_Avoid_: Dot, commit mark (a commit's changes are **This week**'s brackets)
 
 **Not placed line**:
 The one line beside the **Map view** for the sessions that need Daniel while the agent that needs them stands on no **Part**, "N need you · not on the map" (#694). Pressing it opens the story of the next such session after the open one, wrapping. It shows nothing for the other unplaced sessions, which the **Session list** already marks, and it is not a list.
 _Avoid_: Not placed list (retired)
 
 **Now**:
-A session's latest **Turn** and every turn of it within the 7-day cut whose spawned subagents still run; the **Map view** reads it for the **Footprint**'s firm brackets and the chips. A turn that spawned a running subagent counts all of its files, a finished sibling's included, whether or not it is the latest; once its last subagent finishes it drops back to past unless it is the latest. A subagent with no event for 2 hours, or whose spawning turn is unknown or older than the cut, does not count.
+A session's latest **Turn** and every turn of it within the 7-day cut whose spawned subagents still run; the **Map view** reads it for the **Footprint**'s firm brackets and the **File pixel**s. A turn that spawned a running subagent counts all of its files, a finished sibling's included, whether or not it is the latest; once its last subagent finishes it drops back to past unless it is the latest. A subagent with no event for 2 hours, or whose spawning turn is unknown or older than the cut, does not count.
 _Avoid_: Current turn
 
 **Spotlit session**:
-The session the **Map view** turns to, with its **Footprint**, its chip on its **Now** parts and its line on its home part, the other **Session badge**s dimmed: the one whose row in the **Session list**, **History** or a **Session badge**'s list the pointer is on, else the one open in the **Left panel**; none while a **PR brief** plays or a past commit shows. A hover ends when the pointer leaves the row, and also when the row leaves the page or its session leaves the shown project.
+The session the **Map view** turns to, with its **Footprint**: the one whose row in the **Session list**, **History** or a part's agent list, or whose **Avatar**, the pointer or the keyboard's focus is on, else the one open in the **Left panel**; none while a **PR brief** plays or a past commit shows. While it is pointed at, not only open, its **Avatar**s stay lit under a tag with its name and state and the other agents dim. A hover ends when the pointer leaves it, and also when the row or the avatar leaves the page or its session leaves the shown project.
 _Avoid_: Focused session (**Focus mode** is the layout), isolated session (isolation means a Worker's worktree)
 
 **plotkeeper**:

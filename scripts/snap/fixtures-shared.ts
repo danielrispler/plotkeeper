@@ -287,6 +287,8 @@ export const panelChecks = `
       document.body.append(probe);
       const allowed = ["--needs-you", "--needs-you-bg", "--needs-you-line", "--failed"].map((token) => { probe.style.color = "var(" + token + ")"; return rgb(getComputedStyle(probe).color).slice(0, 3).join(); });
       probe.remove();
+      // An agent has its colour where it works on the map, never the colour of what needs you (the law, #1563).
+      const ofAgents = (node) => !!node.closest("#map :is(.avatar, .crew-light, .crew-pixels), #map-badge-list .avatar-face");
       // A colour is a fill or a line whose channels differ by more than the cool mist's and the brief's warm light do.
       const checkColours = (when) => {
         const seen = new Set();
@@ -297,7 +299,11 @@ export const panelChecks = `
           for (const prop of ["color", "backgroundColor", "borderTopColor", "fill", "stroke"]) {
             const c = rgb(style[prop]);
             if (!c || c[3] === 0 || (prop === "color" && !node.textContent.trim())) continue;
-            if ((Math.max(c[0], c[1], c[2]) - Math.min(c[0], c[1], c[2])) * c[3] <= 24 || allowed.includes(c.slice(0, 3).join())) continue;
+            if ((Math.max(c[0], c[1], c[2]) - Math.min(c[0], c[1], c[2])) * c[3] <= 24 || allowed.includes(c.slice(0, 3).join())) {
+              if (c[3] && ofAgents(node) && allowed.includes(c.slice(0, 3).join())) seen.add("an agent in the colour of what needs you, " + node.className);
+              continue;
+            }
+            if (ofAgents(node)) continue;
             seen.add(prop + " " + style[prop] + " on " + node.tagName + "." + [...node.classList].join("."));
           }
         }

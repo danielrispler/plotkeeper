@@ -125,17 +125,21 @@ test("an argument-keyed reply answers by that argument", async () => {
 
 // Runs a page's head script in a stand-in page: `load` fires, then the timers run.
 // `nodes`: what the page's hover check finds, by selector (none by default). The page has its one `main` and `h1` (#461).
-/** @type {(options: any, nodes?: { controls?: any[]; titled?: any[]; hinted?: any[]; svgTitles?: any[] }) => Promise<{ logged: string[]; added: string[] }>} */
+/** @type {(options: any, nodes?: { controls?: any[]; titled?: any[]; hinted?: any[]; svgTitles?: any[]; avatars?: any[] }) => Promise<{ logged: string[]; added: string[] }>} */
 const runHead = (options, nodes = { controls: [] }) => {
   const logged = [];
   const added = [];
   const handlers = {};
   const timers = [];
   const querySelectorAll = (selector) =>
-    selector === "[title]" ? (nodes.titled ?? []) : selector === "svg title" ? (nodes.svgTitles ?? []) : selector === "[interestfor], [data-hint]" ? (nodes.hinted ?? []) : selector === "main" || selector === "h1" ? [{}] : nodes.controls;
-  const document = { body: { classList: { add: (...names) => added.push(...names) } }, marker: "drawn", querySelectorAll, getElementById: (id) => (id.startsWith("hint:") ? { textContent: id.slice(5) } : null) };
+    selector === "[title]" ? (nodes.titled ?? []) : selector === "svg title" ? (nodes.svgTitles ?? []) : selector === "[interestfor], [data-hint]" ? (nodes.hinted ?? []) : selector === "main" || selector === "h1" ? [{}] : selector.startsWith(".avatar") ? (selector.includes("tagged") ? [] : (nodes.avatars ?? [])) : nodes.controls;
+  // The one tag over an avatar, which the pointer on it opens with its words.
+  const tag = { textContent: "", matches: () => tag.textContent !== "" };
+  class PointerEvent { constructor(type) { this.type = type; } }
+  for (const one of nodes.avatars ?? []) one.dispatchEvent = ({ type }) => (tag.textContent = type === "pointerenter" ? one.tag : "");
+  const document = { body: { classList: { add: (...names) => added.push(...names) } }, marker: "drawn", querySelectorAll, getElementById: (id) => (id.startsWith("hint:") ? { textContent: id.slice(5) } : id === "map-crew-tag" ? tag : null) };
   vm.runInNewContext(headSource(options), {
-    document, console: { log: (line) => logged.push(line) }, getComputedStyle: (node) => ({ pointerEvents: node.pointer ?? "auto" }),
+    document, PointerEvent, console: { log: (line) => logged.push(line) }, getComputedStyle: (node) => ({ pointerEvents: node.pointer ?? "auto" }),
     addEventListener: (name, run) => (handlers[name] = run),
     setTimeout: (run) => timers.push(run),
   });
@@ -208,6 +212,12 @@ test("the hover check fails a control without a hint of its own, a leftover titl
 test("the hover check fails an SVG title, and holds a page whose controls each have a hint", async () => {
   const { logged } = await runHead({}, { controls: [control("+", { hint: "Start a new session (⌘N)" })], svgTitles: [{ textContent: "On trust", parentNode: { tagName: "rect", getAttribute: () => null } }] });
   assert.deepEqual(hoverLines(logged), ["snap:fail hover: a title is left"]);
+});
+
+test("the hover check fails an avatar that brings no tag over it, and wants no hint of its own from one that does", async () => {
+  const avatars = [{ ...control(""), tag: "Smoother laser trail Reading" }, { ...control(""), tag: "" }];
+  const { logged } = await runHead({}, { controls: [], avatars });
+  assert.deepEqual(hoverLines(logged), ["snap:fail hover: no tag over button.btn \"\" null"]);
 });
 
 test("the hover check runs after a script that returns early or throws", async () => {

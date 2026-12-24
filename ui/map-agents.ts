@@ -168,8 +168,8 @@ function fillRows(box: HTMLElement, rows: AgentHere[]) {
 }
 
 // The list of everybody on a part (#562), those that need the user first, which its count opens: one element, kept outside the transformed
-// map world, a native popover in the top layer, closed by any camera move. The browser places it (spec #1035) by the open count
-// (`map-crew.css`), one button through every redraw, so the list stays while the part has a count and closes with it.
+// map world, a native popover in the top layer, closed by any camera move. The browser places it (spec #1035) under the
+// part whose count is open (`map-crew.css`); the count is one button through every redraw, so the list stays with it and closes with it.
 let listPart: string | null = null;
 let listProject: string | null = null;
 // The part whose list was open at the last pointerdown.
@@ -389,7 +389,7 @@ export function paint() {
   const parts = (plate: string) => (surface ? standsFor(surface, plate) : []);
   const unplaced = surface ? stand(surface) : [];
   if (!surface) agents = [];
-  drawCrew(surface, { agents, parts, found: hovered, at: hoveredRow, quiet: surface !== null && deps.briefOpen() });
+  drawCrew(surface, { agents, parts, found: hovered, at: hoveredRow, placed: surface !== null && placedFor?.rests === ownership(surface), quiet: surface !== null && deps.briefOpen() });
   lightRow();
   if (!surface) {
     closeAgentList();
