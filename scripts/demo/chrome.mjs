@@ -73,8 +73,11 @@ export async function startChrome(profile) {
   const hearers = new Map();
   const { send, closed } = await connect(address, (method, params, session) => hearers.get(session)?.(method, params));
 
-  /** A page of its own, with no cookie or storage of another's: `script` runs in it before its own code, `heard` gets its events. */
-  const tab = async ({ script, heard, width = 1440, height = 900 }) => {
+  /**
+   * A page of its own, with no cookie or storage of another's: `script` runs in it before its own code, `heard` gets its events. `visitor` is
+   * how someone sees it: with a finger ("touch") or a mouse, and with the focus where they press. Without, it is always seen and focused.
+   */
+  const tab = async ({ script = "", heard = () => {}, width = 1440, height = 900, visitor }) => {
     const { browserContextId } = await send("Target.createBrowserContext");
     const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
     const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
@@ -82,9 +85,10 @@ export async function startChrome(profile) {
     const own = (method, params) => send(method, params, sessionId);
     await own("Page.enable");
     await own("Runtime.enable");
-    await own("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    await own("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: visitor === "touch" });
+    if (visitor === "touch") await own("Emulation.setTouchEmulationEnabled", { enabled: true });
     // Seen and focused, whichever tab is in front.
-    await own("Emulation.setFocusEmulationEnabled", { enabled: true });
+    if (!visitor) await own("Emulation.setFocusEmulationEnabled", { enabled: true });
     await own("Page.addScriptToEvaluateOnNewDocument", { source: script });
     return { send: own, js: (expression) => evaluate(own, expression), address: `ws://127.0.0.1:${new URL(address).port}/devtools/page/${targetId}` };
   };

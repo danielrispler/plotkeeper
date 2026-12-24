@@ -57,6 +57,8 @@ async function answered(name, args) {
     // Only while time passes can the page wait for what an event made the recorded page ask.
     const found = answer(name, args, clock.recorded(), clock.runs() ? toldAt : Infinity);
     if (found?.from) {
+      // Someone reads what a press opened, and time stands still for it: it would never come.
+      if (drawn && !jumping && !clock.runs()) misses.push(`${name} ${JSON.stringify({ ...args, map: undefined })}, before its answer`);
       asking--;
       await new Promise((ask) => {
         coming.push({ at: found.from, ask, name });
@@ -117,12 +119,19 @@ function standIn() {
 const layoutName = () => options.get("layout") ?? (innerWidth < 640 ? "phone" : "wide");
 const layoutNow = () => layouts[layoutName()];
 let laidOut = layoutName();
+// Another width can ask for another arrangement. The page around the frame keeps its camera, and hears when it can measure the parts again.
 async function layOut() {
-  if (layoutName() === laidOut) return;
-  laidOut = layoutName();
+  const name = layoutName();
+  if (!drawn || name === laidOut) return;
+  laidOut = name;
   await page.map.reloadMap();
-  page.map.fitMap();
+  if (name !== laidOut) return;
+  if (leads()) lend(false);
+  else page.map.fitMap();
+  say("arranged");
 }
+// Tells the page around the frame.
+const say = (name) => embed && window.frameElement?.dispatchEvent(new Event(name));
 
 // ---- What is open, and whether time passes.
 
@@ -174,7 +183,7 @@ function rest() {
   if (words === said && change === saidChange) return;
   const differs = words !== said;
   [said, saidChange] = [words, change];
-  if (differs && drawn && embed) window.frameElement?.dispatchEvent(new Event("state"));
+  if (differs && drawn) say("state");
   for (const hook of hooks) hook();
 }
 
@@ -251,10 +260,12 @@ function atEnd() {
   if (!read && !shown.open && !jumping) void jump(0);
   else rest();
 }
-function replay() {
+async function replay() {
   closeAll();
   paused = null;
-  return jump(0);
+  await jump(0);
+  // The parts that were opened moved the map aside.
+  if (!led) page.map.fitMap();
 }
 
 // ---- The change that is ready.
@@ -299,6 +310,8 @@ function closeAll() {
 // ---- The camera of the page around it.
 
 let [led, lending] = [null, false];
+// It leads but while a visitor reads the explanation, which frames its own parts.
+const leads = () => led !== null && !(shown.open === "change" && shown.by === byVisitor);
 // `glide` as the page's own camera does; one that follows a scroll is there at once.
 function lend(glide) {
   const canvas = stage();
@@ -334,7 +347,7 @@ function lead(run) {
 const demo = {
   camera({ x, y, scale }) {
     led = { x, y, scale };
-    if (drawn && !(shown.open === "change" && shown.by === byVisitor)) lend(false);
+    if (drawn && leads()) lend(false);
   },
   parts: () => {
     const view = page?.map.currentMap();
@@ -383,7 +396,7 @@ async function start() {
   startInput({ embed, openChange: () => void openChange(byVisitor, false) });
   const own = (name) => import(new URL(`../${name}.js`, import.meta.url));
   await own("main");
-  const [map, model, agents, sheet, brief, story, logos] = await Promise.all(["map", "map-model", "map-agents", "map-sheet", "map-brief-player", "map-brief", "logos"].map(own));
+  const [map, surface, model, agents, sheet, brief, story, logos] = await Promise.all(["map", "map-surface", "map-model", "map-agents", "map-sheet", "map-brief-player", "map-brief", "logos"].map(own));
   page = { map, model, agents, sheet, brief, story, logos };
   map.onCamera(() => { if (led && !lending && opening?.by === byPage && page.brief.player.current()) lend(false); });
   const watch = new MutationObserver(look);
@@ -397,9 +410,18 @@ async function start() {
     rest();
   }).observe(root);
   do await settled(); while (!map.currentMap());
-  if (led) lend(false);
   drawn = true;
-  if (embed) window.frameElement?.dispatchEvent(new Event("ready"));
+  // A line that comes or goes above the map moves its canvas, and a redraw can bring another canvas.
+  const sized = new ResizeObserver(() => { if (leads()) lend(false); });
+  sized.observe(stage());
+  surface.onSurface(() => {
+    sized.disconnect();
+    if (stage()) sized.observe(stage());
+  });
+  if (leads()) lend(false);
+  say("ready");
+  // The width can have changed while it loaded.
+  void layOut();
   rest();
 }
 window.demo = demo;
