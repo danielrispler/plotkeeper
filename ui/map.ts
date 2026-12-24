@@ -45,7 +45,7 @@ import { drawEdits } from "./map-edits.js";
 import { drawNewFiles } from "./map-place.js";
 import { mapLawDraft } from "./law-draft.js";
 import { drawUpdate, updateLanded } from "./map-update.js";
-import { showSurface, surfaceMoved, surfaceZoomed } from "./map-surface.js";
+import { currentSurface, showSurface, surfaceMoved, surfaceZoomed } from "./map-surface.js";
 import { drawScan, mapCanvas, scanSpots, type PlacedRow, placedRows, replayScan, restorePlacements } from "./map-scan.js";
 import { recheckSeen } from "./seen.js";
 import { knownProjects, listedProjects, projectGone } from "./projects.js";
@@ -95,6 +95,11 @@ const plateHooks: ((context: PlateContext) => void)[] = [];
 const clickHooks: ((context: PlateContext) => void)[] = [];
 const drawHooks: ((view: MapView) => void)[] = [];
 const layers: Partial<Record<LayerName, Layer>> = {};
+// The free map's own: a press on a part, and its week as it is read or read again (`map-here.ts`).
+const freePressHooks: ((part: string) => void)[] = [];
+export const onFreePress = (hook: (part: string) => void) => void freePressHooks.push(hook);
+const freeWeekHooks: (() => void)[] = [];
+export const onFreeWeek = (hook: () => void) => void freeWeekHooks.push(hook);
 export const onPlate = (hook: (context: PlateContext) => void) => void plateHooks.push(hook);
 export const onPlateClick = (hook: (context: PlateContext) => void) => void clickHooks.push(hook);
 const zoneHooks: ((context: ZoneContext) => void)[] = [];
@@ -958,6 +963,22 @@ function makeParts() {
 const placedTargets = (asked: Scanned | null): string[] => {
   const doc = asked?.base ? parseMap(asked.base.map) : null;
   return doc?.ok ? doc.parts.map((part) => part.id) : [];
+};
+
+// The week of the free map that shows, null until it is read.
+let freeWeek: MapWeek | null = null;
+/** What the free map knows of its parts beside their text: each one's number of files, and the week; null while no scan is held. */
+export const freeFacts = () => (scanned?.scan && scanned.scan !== "asking" ? { files: scanned.scan.files, week: freeWeek } : null);
+// The press's part is brought clear of the panel its hook opened over the map's right.
+const freeActs = {
+  open: (part: string) => {
+    freePressHooks.forEach((hook) => hook(part));
+    revealOnCanvas([part]);
+  },
+  week: (answer: MapWeek | null) => {
+    freeWeek = answer;
+    freeWeekHooks.forEach((hook) => hook());
+  },
 };
 
 // The Map draft of a project that may hold one, once `scanFor` asked it.
@@ -1893,7 +1914,6 @@ function measureCanvas(partsChanged = false) {
   }
   area = next;
   if (before !== rig.user()) {
-    surface.querySelector<HTMLElement>(".map-scan-actions:popover-open")?.hidePopover();
     applyCamera(false);
   }
 }
@@ -2002,10 +2022,10 @@ function keepBadgeFocus(plate: HTMLElement | undefined) {
 
 // The map area's own input: a drag of the empty background pans Daniel's view, and a wheel, a two-finger scroll or a pinch (a wheel
 // with Ctrl held, as Chrome reports it) zooms around the pointer and never scrolls the page.
-// A press that never moved past `clickSlop` before its release is a click on the empty map: it closes the part's sheet and its drawer (#445).
+// A press that never moved past `clickSlop` before its release is a click on the empty map: it closes the part's sheet and its drawer (#445), or the free map's panel.
 function pan(canvas: HTMLElement) {
   canvas.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0 || !event.isPrimary || canvas.matches(".resizing, .moving") || !rig || rig.lent() || (event.target as Element).closest(".plate, .actor, .zone-head, .menu")) return;
+    if (event.button !== 0 || !event.isPrimary || canvas.matches(".resizing, .moving") || !rig || rig.lent() || (event.target as Element).closest(".plate, .actor, .zone-head")) return;
     const [start, from] = [rig.user(), { x: event.clientX, y: event.clientY }];
     const current = view;
     const boxing = current && event.shiftKey && !current.scrub && !lit && !current.diff;
@@ -2030,8 +2050,8 @@ function pan(canvas: HTMLElement) {
     }, (ended) => {
       canvas.classList.remove("panning");
       box?.remove();
-      if (ended.type !== "pointerup" || !current || current !== view) return;
-      if (box) {
+      if (ended.type !== "pointerup" || current !== view) return;
+      if (box && current) {
         const r = bounds(ended);
         const nodes = new Map([...canvas.querySelectorAll<HTMLElement>(".plate, .zone-frame, .actor")].flatMap(node => node.dataset.id ? [[node.dataset.id, node] as const] : []));
         const hit = [...nodes].filter(([id, node]) => {
@@ -2050,7 +2070,6 @@ function pan(canvas: HTMLElement) {
     });
   });
   canvas.addEventListener("wheel", (event) => {
-    if ((event.target as Element).closest(".menu")) return;
     event.preventDefault();
     if (!rig || rig.lent()) return;
     const box = canvas.getBoundingClientRect();
@@ -2365,7 +2384,7 @@ function drawFirstMap(body: HTMLElement, unreadable: MapState | null) {
   const files = scanned?.scan && scanned.scan !== "asking" ? scanned.scan.files : {};
   const drafted = unreadable && scanned && draft && draft !== "asking" && drawDraft(body, unreadable, draft, draftActs(scanned), files);
   // The empty view explains an unreadable map or offers a prompt when the scan could not run.
-  const acts = { edit: editScan, redraw: draw, note: scanned?.note ?? null, draft: startDraft, restore: restoreMap, refused: scanned?.refused ?? null, placed: scanned?.placed ?? [], targets: placedTargets(scanned), choose: choosePlaced, makeParts };
+  const acts = { ...freeActs, edit: editScan, redraw: draw, note: scanned?.note ?? null, draft: startDraft, restore: restoreMap, refused: scanned?.refused ?? null, placed: scanned?.placed ?? [], targets: placedTargets(scanned), choose: choosePlaced, makeParts };
   // A build draws the live map's own week line, which Ready then keeps in sight.
   if (!drafted) element("map-week").hidden = true;
   const free = !drafted && unreadable && scan && scan !== "asking" && draft !== "asking" && drawScan(body, unreadable, scan, acts);
@@ -2378,9 +2397,11 @@ function drawFirstMap(body: HTMLElement, unreadable: MapState | null) {
     if (body.querySelector(".plate-open")) markMap("scan", unreadable.project);
   } else drawEmpty(body, unreadable);
   const canvas = body.querySelector<HTMLElement>(".map-scan .map-canvas");
+  // In the sheet's place the free map has its part's panel, which stays across its draws and goes by itself (`map-here.ts`).
+  const wasFree = currentSurface()?.kind === "scan";
   if (canvas) {
     // The sheet open on the map this scan or build replaces must not come back at Ready.
-    layers.sheet?.close();
+    if (!wasFree) layers.sheet?.close();
     startCamera(canvas, !drafted && previousParts !== canvas.dataset.parts);
   } else {
     observing?.disconnect();
@@ -2389,7 +2410,7 @@ function drawFirstMap(body: HTMLElement, unreadable: MapState | null) {
   }
   const slots = sideSlots();
   // Clear the previous map’s overlays. The banner keeps its live region across draws.
-  [slots.notPlaced, slots.tray, slots.runs, slots.sheet, slots.drawer].forEach((slot) => slot.replaceChildren());
+  [slots.notPlaced, slots.tray, slots.runs, ...(wasFree ? [] : [slots.sheet]), slots.drawer].forEach((slot) => slot.replaceChildren());
   syncSide(slots);
   // A scrubbed commit whose map cannot be read still shows the way back to now.
   unreadHooks.forEach((hook) => hook(slots.banner, scrub));

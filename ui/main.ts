@@ -16,7 +16,7 @@ import { cut, element, failure, hint, invoke, listen, logUncaught, stopEvents, w
 import { type Actions, dismiss, newestUnseen, nextNeedsYou, paletteEntries, run, stepLine, stepSession, titled, windowBinding } from "./keys.js";
 import { hover, realClock } from "./hover.js";
 import { arrange, listOverlaid, type LayoutMode } from "./layout.js";
-import { currentMap, firstMapShows, fitMap, listRead, mapEscape, onDraw, onUnread, openMap, projectsChanged, reloadMap, shownAnswer, shownProject, startMap } from "./map.js";
+import { currentMap, firstMapShows, fitMap, freeFacts, listRead, mapEscape, onDraw, onUnread, openMap, projectsChanged, reloadMap, shownAnswer, shownProject, startMap } from "./map.js";
 import { startMapHistory } from "./map-history.js";
 import { startMapSheet } from "./map-sheet.js";
 import { startRuledOut } from "./map-ruled-out.js";
@@ -26,6 +26,7 @@ import { startMicroWorld } from "./micro-world.js";
 import { briefOpen } from "./map-brief-player.js";
 import { openPreFlight, startPreFlight } from "./map-pre-flight.js";
 import { startMapAgents } from "./map-agents.js";
+import { refreshHereNow, startMapHere } from "./map-here.js";
 import { drawSidebar, holdList, listOrder, listUnread, showSessions, staleDots, startList } from "./list.js";
 import { listSpace, secondLine, sessionName, sidebarSessions } from "./list-model.js";
 import { deselect, openTurn, pressSession, select, sessionKept, show } from "./selection.js";
@@ -301,7 +302,11 @@ startList({
     forgetAsks(listed);
     forgetReplies(listed);
   },
-  drawn: () => placeNotice(),
+  drawn: () => {
+    placeNotice();
+    // A rename changes no agent's place, so `onAgents` does not tell of it.
+    refreshHereNow();
+  },
 });
 startRailBriefs();
 // A project switch closes a PR panel of the project left (#961).
@@ -330,6 +335,8 @@ startMapAgents({
     drawSidebar();
   },
 });
+// Who is on a part (#1564), after the agents it reads.
+startMapHere({ facts: freeFacts, besideSheet });
 // The left panel over the map (#385): History, a turn's diff and a worker's log; closing a story or a log selects none and leaves the bare map.
 startPanel({ history: historyIn, diff: diffIn, log: logIn, pr: prPanelIn, deselect: () => void deselect() });
 const openSettings = () => showPanel({ kind: "settings" });

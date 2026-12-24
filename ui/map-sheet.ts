@@ -1,7 +1,7 @@
 // The part sheet of the Map view (spec danielrispler/plotkeeper#306, ticket #310): a click on a plate opens it over the map's right, in the
 // side area's `sheet` slot, in the glass the left panel shares (#385). `map-model.ts`'s `sheetOf` is what it shows; Esc closes it (the
-// `sheet` layer). The name and purpose lead into the catch-up card and then the folds. Details reveals the tier, passing CI, edits,
-// the fog source, and closed folds with nothing in them. CI that needs attention and the drifted note are always visible on the live map.
+// `sheet` layer). The name and purpose lead into Here now (`map-here.ts`, #1564), the catch-up card and then the folds. Details
+// reveals the tier, passing CI, edits, the fog source, and closed folds with nothing in them. CI that needs attention and the drifted note are always visible on the live map.
 //
 // A fogged part's Decide card gives the count, the waiting catch-up's title and its Must stay true step. Its main button opens the
 // catch-up or the one PR brief chapter that lights it; Mark as caught up lifts the mist. While none is stored for the current fog, "Read the one
@@ -26,6 +26,7 @@ import { drawStrip } from "./map-history.js";
 import { overturnNote, ratifyActions } from "./map-ratify.js";
 import { sheetLinkItem, sheetPending, statusWords } from "./ratify.js";
 import { currentPlacement } from "./map-agents.js";
+import { closeFreePart, freePart, hereSlot } from "./map-here.js";
 import { sessionHere } from "./map-live.js";
 import { studio } from "./state.js";
 import type { Session } from "./types.js";
@@ -141,14 +142,16 @@ function handle() {
   return bar;
 }
 
-/** The plate whose sheet is open on the shown map, a part's or a zone's id, null with none. */
+/** The plate whose sheet is open on the shown map, a part's or a zone's id, null with none; on the free map, the part whose panel is. */
 export function sheetPlate(): string | null {
+  if (freePart() !== null) return freePart();
   const project = currentMap()?.project;
   if (open && open.project === project) return open.part;
   return openedZone && openedZone.project === project ? openedZone.zone : null;
 }
 
 export function closeSheet() {
+  if (freePart() !== null) return closeFreePart();
   const view = currentMap();
   open = null;
   openedZone = null;
@@ -306,7 +309,7 @@ export function sheetCard(view: MapView, part: Part): { card: HTMLElement; extra
     : text("p", sheet.caption, "sheet-caption");
   const card = text("div", "", "sheet");
   card.dataset.part = part.id;
-  card.append(header, description, ...verificationNotes(view, part.id), ...driftedNotes(view, part.id), ...(catchUp ? [catchUp] : []), ...(warning ? [warning] : []), folds, content);
+  card.append(header, description, hereSlot(part.id), ...verificationNotes(view, part.id), ...driftedNotes(view, part.id), ...(catchUp ? [catchUp] : []), ...(warning ? [warning] : []), folds, content);
 
   bindDetails(details, content, empty);
   const overturned = overturnNote(view.project, (item) =>
@@ -848,8 +851,8 @@ export function startMapSheet(given: SheetDeps) {
     if (view && open) drawSheet(view);
   });
   registerLayer("sheet", {
-    open: () => (open !== null || openedZone !== null) && currentMap() !== null,
+    open: () => freePart() !== null || ((open !== null || openedZone !== null) && currentMap() !== null),
     close: closeSheet,
-    holdsFocus: () => holdsFocus(currentMap()?.slots.sheet ?? null),
+    holdsFocus: () => holdsFocus(element("map-sheet")),
   });
 }

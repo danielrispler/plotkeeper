@@ -288,10 +288,11 @@ export const panelChecks = `
       const allowed = ["--needs-you", "--needs-you-bg", "--needs-you-line", "--failed"].map((token) => { probe.style.color = "var(" + token + ")"; return rgb(getComputedStyle(probe).color).slice(0, 3).join(); });
       probe.remove();
       // A colour is a fill or a line whose channels differ by more than the cool mist's and the brief's warm light do.
+      // An agent's logo in Here now is on its own colour, as the law's text in spec #1556 has it.
       const checkColours = (when) => {
         const seen = new Set();
         for (const node of document.querySelectorAll("body *")) {
-          if (!node.getClientRects().length) continue;
+          if (!node.getClientRects().length || node.closest(".here-disc")) continue;
           const style = getComputedStyle(node);
           if (style.visibility !== "visible" || style.display === "none") continue;
           for (const prop of ["color", "backgroundColor", "borderTopColor", "fill", "stroke"]) {
