@@ -3196,7 +3196,7 @@ fn a_verb_waits_for_one_that_runs_so_neither_loses_what_the_other_recorded() {
     const START: &[&str] = &[];
     const WIRED: Option<&str> = Some("wired");
     const DECLINED: Option<&str> = Some("declined");
-    // What is connected before, the two at once, and the answers kept for Claude Code and Codex.
+    // What runs before, the two at once, and the answers kept for Claude Code and Codex.
     for (before, first, second, claude, codex) in [
         (
             &[][..],
@@ -3206,40 +3206,56 @@ fn a_verb_waits_for_one_that_runs_so_neither_loses_what_the_other_recorded() {
             WIRED,
         ),
         (
-            &["codex"],
+            &["install codex"],
             &["install", "claude"],
             &["uninstall", "codex"],
             WIRED,
             DECLINED,
         ),
         (
-            &["codex"],
+            &["install codex"],
             &["install", "claude"],
             &["uninstall"],
             None,
             None,
         ),
         (
-            &["claude"],
+            &["install claude"],
             &["uninstall", "claude"],
             &["install", "codex"],
             DECLINED,
             WIRED,
         ),
         (
-            &["claude"],
+            &["install claude"],
             &["uninstall"],
             &["install", "codex"],
             None,
             WIRED,
         ),
-        (&["claude"], START, &["install", "codex"], WIRED, WIRED),
+        (
+            &["install claude"],
+            START,
+            &["install", "codex"],
+            WIRED,
+            WIRED,
+        ),
+        // The first forgets that Codex was declined.
+        (
+            &["install claude codex", "uninstall codex"],
+            &["uninstall"],
+            &["install", "--yes"],
+            WIRED,
+            WIRED,
+        ),
     ] {
         let machine = Machine::new(true, false).with_codex();
-        for id in before {
-            machine.run_args(&["install", id]);
-            // For a start to renew.
-            set_fingerprint(&machine, id, Some("older"));
+        for command in before {
+            machine.run_args(&command.split(' ').collect::<Vec<_>>());
+        }
+        if first == START {
+            // For it to renew.
+            set_fingerprint(&machine, "claude", Some("older"));
         }
         let run = |args: &[&str]| match args {
             START => machine.start_without_terminal(),

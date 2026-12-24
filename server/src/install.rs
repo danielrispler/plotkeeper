@@ -713,19 +713,22 @@ fn install_on(
     }
     say_line(out, "plotkeeper install");
     privacy_notice(out);
+    let terminal = terminal.filter(|_| names.is_empty() && !found.is_empty());
+    // With no question to wait for, the answers are read once no other plotkeeper changes them.
+    let held = terminal.is_none().then(|| hold_record(home, out));
     let (mut picked, mut left, mut declined) = (names.to_vec(), Vec::new(), Vec::new());
     if names.is_empty() {
         let state = load(home)?.unwrap_or_default();
         let listed: Vec<_> = found.iter().map(|h| (*h, h.answer(&state))).collect();
         picked = match terminal {
-            Some((answers, question)) if !found.is_empty() => {
+            Some((answers, question)) => {
                 say_not_found(home, path, windows, question);
                 let changes = changes(home, path, &found, windows);
                 choose(&listed, &changes, answers, question).ok_or(
                     "no answer, so nothing was changed; to connect without a question, run plotkeeper install --yes",
                 )?
             }
-            _ => {
+            None => {
                 let missing = HARNESSES.iter().filter(|h| !found.contains(h));
                 missing.for_each(|h| say(out, h.skipped(windows)));
                 not_declined(&listed)
@@ -744,7 +747,7 @@ fn install_on(
     if !picked.is_empty() {
         connecting(out);
         let wired = {
-            let _held = hold_record(home, out);
+            let _held = held.unwrap_or_else(|| hold_record(home, out));
             wire(home, beside, path, &picked, windows, out)?
         };
         crate::hook_check::check(&studio_hook::bin_dir(home), windows, true, out);
