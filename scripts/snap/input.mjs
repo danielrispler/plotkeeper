@@ -1,5 +1,5 @@
 // What `snap.mjs` and `all.mjs` share with any other runner of the fixtures: the DevTools calls a page's input request stands for, a PNG
-// read into pixels, and the size a fixture is drawn at.
+// read into pixels, and the size and the time a fixture is given.
 import { inflateSync } from "node:zlib";
 import { readmeSize } from "./fixtures-readme.ts";
 
@@ -140,3 +140,11 @@ export const sizeOf = (name) => {
   const pageWidth = trayWidth ?? messageWidth ?? /^(?:mapScanCost|mapDraftingNotice)(1280|1440)$/.exec(name)?.[1];
   return pageWidth ? (pageWidth === "1280" ? "1280x720" : "1440x900") : editWidth ? `${editWidth}x900` : sizeByName(name);
 };
+
+/**
+ * The page's time a fixture may take, in ms: 5 s, and a second more for one with `contrast`, whose pass runs after a script written against
+ * the 5 s. A fixture with a long script names its own `budget`. One that sends real input gets a minute at least: each time the page asks
+ * whether Chrome has taken an input yet it lets its own time run, so a slow machine spends more of the budget on the same script, and
+ * a budget that runs out mid-input leaves Chrome unable to take its screenshot until snap kills it. Unused virtual time costs nothing.
+ */
+export const budgetOf = (fixture) => Math.max(fixture.budget ?? (fixture.contrast ? 6000 : 5000), fixture.realPointer || fixture.realKeys ? 60000 : 0);
