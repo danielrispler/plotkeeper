@@ -1073,7 +1073,7 @@ test("a click closes the open panel unless it lands in the panel or in what work
   for (const [name, panel, moved, inside, closes] of rows) assert.equal(press(panel, moved, ...inside), closes, name);
 });
 
-test("Build my map shows usage by plan and warns above 15 non-copy parts, or the server’s reason when the run is unavailable (#1056, #1156)", async () => {
+test("Explain my map shows usage by plan and warns above 15 non-copy parts, or the server’s reason when the run is unavailable (#1056, #1156)", async () => {
   const { draftBlock } = await import("../../dist/map-scan.js");
   const figure = (words) => ({ text: words, measured: "2026-12-01" });
   const costWords = (node) => node.find("p").filter((each) => /\brun-cost\b/.test(each.className)).map((each) => each.text);
@@ -1082,7 +1082,7 @@ test("Build my map shows usage by plan and warns above 15 non-copy parts, or the
   const subscription = "Uses your Claude subscription · about 1–2 min";
   const login = "Uses your Claude Code login · about 1–2 min";
   const high = "about 20–26% of the 5-hour window";
-  const warning = "Large build: may use a large share of your plan's limit";
+  const warning = "Large map: may use a large share of your plan's limit";
   /** @type {[any, number, boolean, string][]} */
   const cases = [
     [figure(high), 15, false, "Uses your Claude subscription · about 1–2 min"],
@@ -1091,7 +1091,7 @@ test("Build my map shows usage by plan and warns above 15 non-copy parts, or the
     [{ text: "$0.50 API price", measured: null }, 16, false, login + " " + warning],
     [null, 6, false, "Uses your Claude Code login · about 20 s–1 min"],
     [null, 157, false, "Uses your Claude Code login · about 7–16 min " + warning],
-    [{ text: "$0.50–$1.20", api: true, measured: null }, 16, false, "about $0.50–$1.20 · Large build · about 1–2 min"],
+    [{ text: "$0.50–$1.20", api: true, measured: null }, 16, false, "about $0.50–$1.20 · Large map · about 1–2 min"],
   ];
   for (const [cost, count, copy, line] of cases) {
     const parts = Array.from({ length: count }, (_, i) => ({ paths: [`src/${i}/`] }));
@@ -1130,7 +1130,7 @@ test("a failed Map draft group shows its Retry's usage by plan, and the ready dr
   /** @type {[string, (estimate: any) => HTMLElement[]][]} */
   const lines = [
     ["Retry", (estimate) => failedOf(draft([group("writer-failed", estimate)], false, null), doc, acts)],
-    ["Build my map", (estimate) => [draftBlock({ estimate, ignore_candidates: [] }, [], null, /** @type {any} */ ({ draft() {}, refused: null }))]],
+    ["Explain my map", (estimate) => [draftBlock({ estimate, ignore_candidates: [] }, [], null, /** @type {any} */ ({ draft() {}, refused: null }))]],
   ];
   for (const [name, nodesOf] of lines) {
     const box = /** @type {any} */ (document.createElement("div"));

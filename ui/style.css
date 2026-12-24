@@ -1396,7 +1396,7 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-draft-row { display: flex; align-items: start; gap: var(--sp-2); }
 .map-draft { max-width: var(--dialog); margin: 0; padding: var(--sp-5) var(--sp-5); text-align: start; white-space: pre-wrap; font: var(--size-small)/1.6 var(--mono);
              color: var(--muted); background: var(--chrome); border-radius: var(--radius-pane); }
-/* The canvas fills the stage. Neither the scan bar nor the build panel takes a column. */
+/* The canvas fills the stage. Neither the scan bar nor the progress panel takes a column. */
 .map-scan { position: absolute; inset: 0; container-type: inline-size; }
 .map-drafting-panel { position: absolute; inset: var(--inset) var(--inset) var(--inset) auto; width: min(var(--rail), calc(100% - 2 * var(--inset))); }
 /* Its gutter is kept whether or not it scrolls, so rows never rewrap when a landing makes it start to. */

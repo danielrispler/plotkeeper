@@ -549,7 +549,7 @@ export function startBuildStrip(resumeRuns: () => void) {
   };
   const details = element("build-details");
   details.onclick = () => showPanel(details.getAttribute("aria-expanded") === "false");
-  hint(details, "Show or hide the build panel");
+  hint(details, "Show or hide the progress");
   hint(element("build-stop"), "Keep the written parts, or return to the scan if none are written");
 }
 
@@ -586,7 +586,7 @@ export function finishBuild(project: string, saved: MapDraft | null): string | n
     document.querySelector<HTMLElement>("#map-body .map-canvas")?.focus({ preventScroll: true });
   });
   dismiss.setAttribute("aria-label", "Dismiss map ready");
-  ready.replaceChildren(line, hint(dismiss, "Dismiss the build summary"));
+  ready.replaceChildren(line, hint(dismiss, "Dismiss the summary"));
   ready.hidden = false;
   return read ?? null;
 }
@@ -695,8 +695,8 @@ function drawStrip({ project, runs }: MapState, draft: ShownDraft, doc: Doc, act
   stop.onclick = () => {
     if (!isUnavailable(stop)) acts.stop();
   };
-  const reason = draft.save ? "The build has ended. Only the save remains." : acts.stopping ? "Stopping the build…" : null;
-  availability(stop, "Keep the written parts, or return to the scan if none are written", reason);
+  const reason = draft.save ? "It has ended. Only the save remains." : acts.stopping ? STOP_HINT : null;
+  availability(stop, STOP_HINT, reason);
 }
 
 function saveStatus(draft: MapDraft, acts: DraftActs) {
@@ -734,7 +734,7 @@ function panelOf(draft: MapDraft, doc: Doc, acts: DraftActs, project: string, no
     event.preventDefault();
     closePanel();
   };
-  panel.append(closeButton("Close the build panel", closePanel, "small build-close"));
+  panel.append(closeButton("Close the progress", closePanel, "small build-close"));
   panel.setAttribute("aria-label", "Map draft");
   panel.append(...headOf(draft, doc, key, now, files, bar), scanWeekLine());
   const save = draft.save;
@@ -763,6 +763,9 @@ function panelOf(draft: MapDraft, doc: Doc, acts: DraftActs, project: string, no
   return panel;
 }
 
+// Stop's hint, also while its label says "Stopping…": a hint that only repeats the label says nothing.
+const STOP_HINT = "Keep the written parts, or return to the scan if none are written";
+
 function actionsOf(acts: DraftActs, building: boolean): HTMLElement {
   const actions = text("div", "", "map-drafting-actions");
   actions.dataset.key = "draft actions";
@@ -773,7 +776,7 @@ function actionsOf(acts: DraftActs, building: boolean): HTMLElement {
       if (!isUnavailable(stop)) actsNow(acts).stop();
     });
     stop.dataset.key = "draft stop";
-    availability(stop, "Keep the written parts, or return to the scan if none are written", acts.stopping ? "Stopping the build…" : null);
+    availability(stop, STOP_HINT, acts.stopping ? STOP_HINT : null);
     actions.append(stop);
   }
   // Why the last press did not go through, beside the buttons pressed, until the next press answers.
