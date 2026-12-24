@@ -116,7 +116,13 @@ fn a_file_that_is_not_json_fails() {
 fn an_unknown_field_fails_and_names_it() {
     let mut map = base();
     map["parts"][0]["colour"] = json!("red");
-    assert!(has(&failing(map), &["colour"]));
+    let found = failing(map);
+    let causes = "fix the name if it is a typo, or update plotkeeper if a newer one wrote it";
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        has(&found, &["unknown field `colour`", causes]),
+        "{found:?}"
+    );
 }
 
 #[test]
@@ -199,9 +205,46 @@ fn a_hop_on_a_link_that_is_absent_fails() {
 
 #[test]
 fn a_version_other_than_two_fails_and_names_it() {
-    let mut map = base();
-    map["version"] = json!(3);
-    assert!(has(&failing(map), &["version", "3", "version 2"]));
+    let versioned = |version: u32, edit: fn(&mut Value)| {
+        let mut map = base();
+        map["version"] = json!(version);
+        edit(&mut map);
+        map
+    };
+    let newer = "system-map.json: version 3 needs a newer plotkeeper; this one reads version 2. Update plotkeeper and run \
+                 the check again; leave the map as it is";
+    let cases = [
+        ("newer, no new field", versioned(3, |_| {}), newer),
+        (
+            "newer, a new field on a part",
+            versioned(3, |map| map["parts"][0]["behaviours"] = json!([])),
+            newer,
+        ),
+        (
+            "newer, a field of another shape",
+            versioned(3, |map| map["parts"][0]["purpose"] = json!({ "text": "p" })),
+            newer,
+        ),
+        (
+            "newer, an id used twice",
+            versioned(3, |map| map["parts"][1]["id"] = json!("alpha")),
+            newer,
+        ),
+        (
+            "version 1",
+            versioned(1, |_| {}),
+            "system-map.json: version 1 is not one this checker reads; it reads version 2, so set \"version\" to 2 and give \
+             each part a \"purpose\" and \"holds\" in place of its \"description\"",
+        ),
+        (
+            "version 0",
+            versioned(0, |_| {}),
+            "system-map.json: version 0 is not one this checker reads; it reads version 2, so set \"version\" to 2",
+        ),
+    ];
+    for (case, map, problem) in cases {
+        assert_eq!(failing(map), [problem], "{case}");
+    }
 }
 
 mod lenient {
@@ -226,11 +269,15 @@ mod lenient {
 
     #[test]
     fn unknown_fields_are_ignored_by_the_lenient_parser_and_refused_by_the_strict() {
-        let text = with_extras().to_string();
-        assert!(parse(&text).is_err());
-        let map = parse_lenient(&text).expect("lenient parse");
-        let got = touched_for_map(&map, &["alpha/a.rs".to_string()]);
-        assert_eq!(got.parts[0].id, "alpha");
+        for version in [2, 3] {
+            let mut map = with_extras();
+            map["version"] = json!(version);
+            let text = map.to_string();
+            assert!(parse(&text).is_err());
+            let map = parse_lenient(&text).expect("lenient parse");
+            let got = touched_for_map(&map, &["alpha/a.rs".to_string()]);
+            assert_eq!(got.parts[0].id, "alpha", "version {version}");
+        }
     }
 
     #[test]

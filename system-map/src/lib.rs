@@ -540,21 +540,40 @@ fn missing_map() -> String {
     format!("{MAP_FILE}: missing; add a {MAP_FILE} at the repository's root")
 }
 
-/// Parses map text strictly, as `check` does: an unknown field is an error.
+/// Parses map text strictly, as `check` does: an unknown field is an error, and so is a version above 2, whatever else the
+/// file holds, since the fields of a newer map are a newer plotkeeper's to read (#1520).
 pub fn parse(text: &str) -> Result<Map, String> {
-    if serde_json::from_str::<serde_json::Value>(text).is_ok_and(|map| map["version"] == 1) {
-        return Err(format!(
+    let version = serde_json::from_str::<serde_json::Value>(text)
+        .ok()
+        .and_then(|map| map["version"].as_u64());
+    match version {
+        Some(1) => Err(format!(
             "{MAP_FILE}: version 1 is not one this checker reads; it reads version 2, so set \"version\" to 2 and give each \
              part a \"purpose\" and \"holds\" in place of its \"description\""
-        ));
+        )),
+        Some(newer @ 3..) => Err(format!(
+            "{MAP_FILE}: version {newer} needs a newer plotkeeper; this one reads version 2. Update plotkeeper and run the \
+             check again; leave the map as it is"
+        )),
+        _ => read(text),
     }
-    serde_json::from_str(text).map_err(|error| {
+}
+
+/// Reads map text in version 2's shape, whatever version it names.
+fn read(text: &str) -> Result<Map, String> {
+    serde_json::from_str(text).map_err(|error: serde_json::Error| {
         let kind = if error.is_syntax() || error.is_eof() {
             "is not valid JSON"
         } else {
             "does not match the map's shape"
         };
-        format!("{MAP_FILE}: {kind}: {error}; fix the file")
+        let error = error.to_string();
+        let advice = if error.starts_with("unknown field") {
+            "fix the name if it is a typo, or update plotkeeper if a newer one wrote it"
+        } else {
+            "fix the file"
+        };
+        format!("{MAP_FILE}: {kind}: {error}; {advice}")
     })
 }
 
@@ -651,7 +670,7 @@ pub fn parse_lenient(text: &str) -> Result<Map, String> {
             }
         }
     }
-    parse(&value.to_string())
+    read(&value.to_string())
 }
 
 /// Drops the keys of an object that are not in `known`; anything else is left as it is.
