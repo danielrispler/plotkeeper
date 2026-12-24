@@ -43,7 +43,7 @@ struct Raw {
     conversation_id: String,
     hook_event_name: String,
     generation_id: Option<String>,
-    /// A tool event's folder; other events name only the workspace's roots.
+    /// A tool event's folder, which the CLI leaves empty on a `Shell`; other events name only the workspace's roots.
     cwd: Option<String>,
     #[serde(default)]
     workspace_roots: Vec<String>,
@@ -100,11 +100,10 @@ fn tool(raw: &Raw) -> Tool {
     let input = &raw.tool_input;
     let kind = kind(&name);
     let text = |key: &str| input[key].as_str().map(String::from);
+    let file = || text("file_path").or_else(|| text("path"));
     Tool {
-        path: (kind == ToolKind::Edit)
-            .then(|| text("file_path").or_else(|| text("path")))
-            .flatten(),
-        read: None,
+        path: (kind == ToolKind::Edit).then(file).flatten(),
+        read: (name == "Read").then(file).flatten(),
         command: (kind == ToolKind::Command)
             .then(|| text("command"))
             .flatten(),
@@ -153,6 +152,7 @@ fn adapt(raw: Raw) -> Event {
     }
     let cwd = raw
         .cwd
+        .filter(|cwd| !cwd.is_empty())
         .or_else(|| raw.workspace_roots.first().cloned())
         .unwrap_or_default();
     let cwd = paths::read(&cwd, raw.studio_windows).into_owned();

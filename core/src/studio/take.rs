@@ -12,8 +12,8 @@ use crate::{
     event::{Event, Happened, Origin, Start, Tool, ToolKind, TranscriptFormat},
     ledger::file_of,
     output::{Call, is_bare_command},
-    session::{Block, Cause, STALE_AFTER_MS, card_id, claimed},
-    transcript, wants_summary,
+    session::{Block, Cause, STALE_AFTER_MS, card_id, claimed, project_of},
+    shell_reads, transcript, wants_summary,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -1355,15 +1355,22 @@ impl Take<'_> {
     }
 
     /// A call of turn `turn` that succeeded puts its agent on the file it changed or read (spec #1556, "What the server
-    /// says"). One of an earlier turn, landing late, is a change no longer this turn's, or a read that says nothing now.
+    /// says"); a command reads the last file it names to a program that prints one. One of an earlier turn, landing late,
+    /// is a change no longer this turn's, or a read that says nothing now.
     fn touch(&mut self, tool: &Tool, turn: Option<usize>) {
         let now = !self.own || turn == self.session.current_turn();
-        let (path, changed) = match (&tool.path, &tool.read) {
-            (Some(path), _) => (path, now),
-            (None, Some(path)) if now => (path, false),
-            _ => return,
+        let cwd = &self.event.cwd;
+        let shell_read = || {
+            let command = tool.command.as_deref()?;
+            shell_reads::last_read(command, cwd, project_of(&self.roots.of(cwd)))
         };
-        let (path, at) = (file_of(self.event, path), self.at);
+        let (path, changed) = match &tool.path {
+            Some(path) => (Some(path.clone()), now),
+            None if now => (tool.read.clone().or_else(shell_read), false),
+            None => return,
+        };
+        let Some(path) = path else { return };
+        let (path, at) = (file_of(self.event, &path), self.at);
         // An internal fork has no subagent, and its files are not its session's.
         if let Some(agent) = self.session.toucher(self.event.agent_id.as_deref()) {
             agent.touch(Touch { path, changed, at });
