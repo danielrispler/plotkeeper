@@ -15,6 +15,23 @@ fn sample(file: &str, lines: usize) -> Vec<String> {
     log.lines().take(lines).map(String::from).collect()
 }
 
+/// Lines `numbers` of the recorded log `fixtures/<file>`, counted from 1: a call whose turn had changed a file before it
+/// is played without that change, which would hold its agent.
+fn lines(file: &str, numbers: &[usize]) -> Vec<String> {
+    let log = sample(file, usize::MAX);
+    numbers.iter().map(|n| log[n - 1].clone()).collect()
+}
+
+/// `log` with each text of `swaps` replaced: a call no sample holds, in the shape its agent records one like it.
+fn reshaped(log: Vec<String>, swaps: &[(&str, &str)]) -> Vec<String> {
+    let mut log = log.join("\n");
+    for (old, new) in swaps {
+        assert!(log.contains(old), "the sample has {old}");
+        log = log.replace(old, new);
+    }
+    log.lines().map(String::from).collect()
+}
+
 /// The last touch of subagent `who`, or of the session's own agent, in the session that spoke last; and that session's
 /// agent, by its capabilities' name.
 fn last_touch<'a>(studio: &'a Studio, who: Option<&str>) -> (&'static str, At<'a>) {
@@ -93,6 +110,199 @@ fn a_call_that_reads_or_edits_a_file_puts_its_agent_there() {
             log: sample("codex/trial.jsonl", 11),
             who: None,
             want: Some(("/w/trial/calc.py", true, 1_795_514_966_806)),
+        },
+        Row {
+            agent: "codex",
+            does: "an external server's read_file",
+            log: lines("codex/run.jsonl", &[4, 8, 11, 12]),
+            who: None,
+            want: None,
+        },
+        Row {
+            agent: "cursor",
+            does: "Read",
+            log: sample("cursor/trial.jsonl", 3),
+            who: None,
+            want: Some(("/w/trial/calc.py", false, 1_795_512_654_381)),
+        },
+        Row {
+            agent: "cursor",
+            does: "Read in the desktop app on Windows",
+            log: sample("cursor/trial-windows.jsonl", 5),
+            who: None,
+            want: Some((
+                "C:/Users/me/cursor trial/hello/hello.txt",
+                false,
+                1_797_409_650_841,
+            )),
+        },
+        Row {
+            agent: "cursor",
+            does: "Write",
+            log: sample("cursor/trial.jsonl", 7),
+            who: None,
+            want: Some(("/w/trial/calc.py", true, 1_795_512_664_811)),
+        },
+        Row {
+            agent: "cursor",
+            does: "an external server's read_file",
+            log: lines("cursor/run.jsonl", &[3, 6, 9]),
+            who: None,
+            want: None,
+        },
+        Row {
+            agent: "agy",
+            does: "read_file",
+            log: sample("agy/needs-you.jsonl", 6),
+            who: None,
+            want: Some(("/Users/me/work/ask/a.txt", false, 1_795_949_144_329)),
+        },
+        Row {
+            agent: "agy",
+            does: "edit_file",
+            log: sample("agy/needs-you.jsonl", 10),
+            who: None,
+            want: Some(("/Users/me/work/ask/a.txt", true, 1_795_949_148_051)),
+        },
+        Row {
+            agent: "qwen",
+            does: "read_file",
+            log: sample("qwen/trial.jsonl", 5),
+            who: None,
+            want: Some(("/w/trial/calc.py", false, 1_795_948_588_664)),
+        },
+        Row {
+            agent: "qwen",
+            does: "edit",
+            log: sample("qwen/trial.jsonl", 7),
+            who: None,
+            want: Some(("/w/trial/calc.py", true, 1_795_948_590_424)),
+        },
+        Row {
+            agent: "opencode",
+            does: "read",
+            log: sample("opencode/asks.jsonl", 3),
+            who: None,
+            want: Some(("/Users/me/work/asks/hello.txt", false, 1_795_734_460_805)),
+        },
+        Row {
+            agent: "opencode",
+            does: "write",
+            log: sample("opencode/asks.jsonl", 6),
+            who: None,
+            want: Some(("/Users/me/work/asks/hello.txt", true, 1_795_734_463_375)),
+        },
+        Row {
+            agent: "copilot",
+            does: "view",
+            log: sample("copilot/trial.jsonl", 8),
+            who: None,
+            want: Some(("/Users/me/work/edits/a.txt", false, 1_795_945_890_449)),
+        },
+        Row {
+            agent: "copilot",
+            does: "Read, in a snake_case payload",
+            log: lines("copilot/run.jsonl", &[4, 7, 9, 11]),
+            who: None,
+            want: Some(("/Users/me/work/other/README.md", false, 1_794_700_006_500)),
+        },
+        Row {
+            agent: "copilot",
+            does: "read_file by VS Code's agent: no sample, so its recorded edit reshaped",
+            log: reshaped(
+                sample("copilot/vscode.jsonl", 3),
+                &[("insert_edit_into_file", "read_file")],
+            ),
+            who: None,
+            want: Some(("/Users/me/work/vscode/hello.txt", false, 3)),
+        },
+        Row {
+            agent: "copilot",
+            does: "apply_patch",
+            log: sample("copilot/trial.jsonl", 10),
+            who: None,
+            want: Some(("/Users/me/work/edits/a.txt", true, 1_795_945_892_304)),
+        },
+        Row {
+            agent: "copilot",
+            does: "insert_edit_into_file by VS Code's agent",
+            log: sample("copilot/vscode.jsonl", 3),
+            who: None,
+            want: Some(("/Users/me/work/vscode/hello.txt", true, 3)),
+        },
+        Row {
+            agent: "cline",
+            does: "read_files, the last of its two",
+            log: lines("cline/batch.jsonl", &[1, 10, 12]),
+            who: None,
+            want: Some(("/Users/me/work/edits/b.txt", false, 1_795_944_540_816)),
+        },
+        Row {
+            agent: "cline",
+            does: "editor",
+            log: sample("cline/run.jsonl", 6),
+            who: None,
+            want: Some(("/Users/me/work/hello/hello.txt", true, 1_795_785_554_530)),
+        },
+        Row {
+            agent: "claude",
+            does: "an external server's read_file: no sample, so its recorded read reshaped",
+            log: reshaped(
+                sample("times.jsonl", 11),
+                &[("\"Read\"", "\"mcp__filesystem__read_file\"")],
+            ),
+            who: None,
+            want: None,
+        },
+        Row {
+            agent: "agy",
+            does: "an external server's read_file: no sample, so its recorded read reshaped, its name a guess",
+            log: reshaped(
+                sample("agy/needs-you.jsonl", 6),
+                &[("\"read_file\"", "\"mcp_filesystem_read_file\"")],
+            ),
+            who: None,
+            want: None,
+        },
+        Row {
+            agent: "qwen",
+            does: "an external server's read_file: no sample, so its recorded read reshaped",
+            log: reshaped(
+                sample("qwen/trial.jsonl", 5),
+                &[("\"read_file\"", "\"mcp__filesystem__read_file\"")],
+            ),
+            who: None,
+            want: None,
+        },
+        Row {
+            agent: "opencode",
+            does: "an external server's read_file: no sample, so its recorded read reshaped",
+            log: reshaped(
+                sample("opencode/asks.jsonl", 3),
+                &[("\"read\"", "\"filesystem_read_file\"")],
+            ),
+            who: None,
+            want: None,
+        },
+        Row {
+            agent: "copilot",
+            does: "an external server's read_file: no sample, so its recorded read reshaped",
+            log: reshaped(
+                lines("copilot/trial.jsonl", &[1, 2, 7, 8]),
+                &[("\"view\"", "\"filesystem-read_file\"")],
+            ),
+            who: None,
+            want: None,
+        },
+        Row {
+            agent: "cline",
+            does: "an external server's read_file: no sample, so its recorded read reshaped",
+            log: reshaped(
+                lines("cline/batch.jsonl", &[1, 10, 12]),
+                &[("\"read_files\"", "\"filesystem__read_files\"")],
+            ),
+            who: None,
+            want: None,
         },
     ];
     for Row {

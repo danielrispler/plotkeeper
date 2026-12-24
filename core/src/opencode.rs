@@ -173,8 +173,8 @@ fn tool(name: &str, input: &Value, cwd: &str) -> Tool {
         input["path"] = path.as_str().into();
     }
     Tool {
-        path: (kind == ToolKind::Edit).then_some(path).flatten(),
-        read: None,
+        read: path.clone().filter(|_| name == "read"),
+        path: path.filter(|_| kind == ToolKind::Edit),
         command: (kind == ToolKind::Command)
             .then(|| input["command"].as_str().map(Into::into))
             .flatten(),

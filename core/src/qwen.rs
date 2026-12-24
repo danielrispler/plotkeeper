@@ -103,11 +103,10 @@ fn tool(raw: &Raw) -> Tool {
     let name = raw.tool_name.clone().unwrap_or_default();
     let input = &raw.tool_input;
     let kind = kind(&name);
+    let file = || input["file_path"].as_str().map(Into::into);
     Tool {
-        path: (kind == ToolKind::Edit)
-            .then(|| input["file_path"].as_str().map(Into::into))
-            .flatten(),
-        read: None,
+        path: (kind == ToolKind::Edit).then(file).flatten(),
+        read: (name == "read_file").then(file).flatten(),
         command: (kind == ToolKind::Command)
             .then(|| input["command"].as_str().map(Into::into))
             .flatten(),

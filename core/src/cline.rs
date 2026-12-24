@@ -159,6 +159,10 @@ fn tool(name: &str, input: &Value) -> Tool {
             .and_then(patched_file),
         _ => None,
     };
+    // The last of the files `read_files` reads.
+    let read = (name == "read_files")
+        .then(|| input["files"].as_array()?.last()?["path"].as_str())
+        .flatten();
     // `run_commands` runs each of its commands in turn, one a line here.
     let command = (kind == ToolKind::Command).then(|| {
         let commands = input["commands"].as_array().into_iter().flatten();
@@ -167,7 +171,7 @@ fn tool(name: &str, input: &Value) -> Tool {
     });
     Tool {
         path,
-        read: None,
+        read: read.map(Into::into),
         command,
         input: input.clone(),
         name: name.to_owned(),
