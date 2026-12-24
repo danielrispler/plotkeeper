@@ -4,7 +4,7 @@ Daniel's, confirmed on 2026-12-24 from the Notes of the closed control-room map 
 
 ## Product
 
-- **Colour is only for needs you.** In the UI, every other state is shown by shape (danielrispler/Falinks#565, decision 1).
+- **Colour is only for needs you.** In the UI, every other state is shown by shape (#5, decision 1). As built, a failure is also red outside the session list (`docs/studio/behaviour/sessions.md`).
 - **Borrow, and say what differs.** Borrow the best of each competitor, and say for each borrowed feature what plotkeeper does differently.
 - **Normal permission prompts.** Agents that plotkeeper starts use them, never bypass mode by default.
 

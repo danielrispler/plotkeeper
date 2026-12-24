@@ -64,7 +64,7 @@ The rules for `/implement-spec`'s orchestrator, implementers and mergers.
 - Run integration merges one at a time: four parallel mergers had pushes rejected up to three times, each costing a full re-check.
 - On an integration branch, implementers do not run `freeze`; it runs once after the last merge.
 - `studio.yml` skips drafts and `snap.yml` runs on a Release PR alone, so each implementer's and merger's own `npm run check` is their only check until the PR is marked ready; `windows.yml` runs on `main`, on a Release PR and by hand.
-- Run `windows.yml` once per spec, not after each merge: once the last ticket and the final review's fixes are merged into the integration branch, the orchestrator starts it (`gh workflow run windows.yml --ref <branch>`) and waits on that run (`gh run watch` on it, as a background task) before marking the PR ready; a red run goes to a fix implementer on `strong`, with the merged tickets' commits as leads.
+- Run `windows.yml` once per spec, not after each merge: once the last ticket and the final review's fixes are merged into the integration branch, the orchestrator starts it (`gh workflow run windows.yml --ref <branch>`) and waits on that run (`gh run watch` on it, as a background task) before marking the PR ready; a red run goes to a fix implementer on `strong`, with the merged tickets' commits as leads. A ticket with `cfg(windows)` test rows also runs it on its own branch (**Implementers** below).
 
 ### Implementers
 
