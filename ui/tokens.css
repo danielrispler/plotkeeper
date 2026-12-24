@@ -112,7 +112,7 @@
   --done-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 13 13'%3E%3Ccircle cx='6.5' cy='6.5' r='6.5' fill='%23e9e7e1'/%3E%3Cpath d='M3.7 6.7 5.8 8.8 9.4 4.5' fill='none' stroke='%2317181b' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   /* A part's light and its yellow edge, and its file pixels. */
   --light-glow: 0 0 24px -7px; --asks-edge: inset 0 0 0 1.5px var(--needs-you), 0 0 18px -6px var(--needs-you);
-  --pixel: 7px; --radius-pixel: 1.5px; --pixels-in: 8.5px; --pixel-edge: 0 0 0 1px #111214; --pixel-glow: 0 0 8px;
+  --pixel: 7px; --radius-pixel: 1.5px; --pixels-in: 8.5px; --pixel-edge: 0 0 0 1px #111214; --pixel-glow: 0 0 8px; --pixel-hot: 0 0 14px 4px;
   /* The list of a part's agents: its width, and its discs'. */
   --badge-list: 320px; --pick-face: 26px;
   /* The Map diff (#640, treatment B of spec #634's prototype): no hue, only brightness, line style and words. A new part's lighter fill and firm

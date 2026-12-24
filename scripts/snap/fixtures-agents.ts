@@ -4,7 +4,7 @@
 
 import type { MapDraft, Session, Subagent } from "../../ui/types.ts";
 import type { Fixture } from "./base.ts";
-import { briefOf, busyPlace, busySessions, mapBrief, mapOpened, mapScanOf, mapState, session, storySteps, subagent } from "./fixtures-shared.ts";
+import { briefOf, busyPlace, busySessions, mapBrief, mapFile, mapOpened, mapScanOf, mapState, openBrief, session, storySteps, subagent } from "./fixtures-shared.ts";
 
 /**
  * What a script asks of the agents on the map: `plateOf(id)`, its `avatars(id)` from left to right and its `count(id)`, without those that are
@@ -13,7 +13,7 @@ import { briefOf, busyPlace, busySessions, mapBrief, mapOpened, mapScanOf, mapSt
 export const crewHarness = `
       const plateOf = (id) => document.querySelector("#map .plate[data-id=" + id + "]");
       const avatars = (id) => [...(plateOf(id)?.querySelectorAll(".avatar:not(.leaving)") ?? [])];
-      const avatar = (key) => [...document.querySelectorAll("#map .avatar:not(.leaving)")].find((one) => one.dataset.agent === key) ?? null;
+      const avatar = (key) => [...document.querySelectorAll("#map .plate .avatar:not(.leaving)")].find((one) => one.dataset.agent === key) ?? null;
       const count = (id) => plateOf(id)?.querySelector(".crew-count:not(.leaving)") ?? null;
       const pixels = (id) => [...(plateOf(id)?.querySelectorAll(".crew-pixels:not(.leaving) > .crew-pixel") ?? [])];
       const lit = (id) => plateOf(id)?.querySelectorAll(".crew-light:not(.leaving)").length ?? 0;
@@ -453,6 +453,251 @@ const mapAgentBrief = (): Fixture => {
   return { ...f, sessions, selected: { session: sessions[6], agent: null }, map_place: crowdPlace(), select: selects(sessions), budget: 9000 } as Fixture;
 };
 
+/**
+ * Steps the map's animations frame by frame, 60 a second, on no clock but its own (#1565): `frame()` moves each on by one and ends what is
+ * over; `play(seconds, each)` runs `each` after every frame, and `settled(each)` until nothing moves, three seconds at most.
+ */
+const stepper = `
+      const canvas = () => document.querySelector("#map .map-canvas");
+      const running = () => canvas().getAnimations({ subtree: true });
+      const frame = async () => {
+        let ended = false;
+        for (const one of running()) {
+          if (one.playState !== "paused") one.pause();
+          const at = Number(one.currentTime ?? 0) + 1000 / 60;
+          if (at < one.effect.getComputedTiming().endTime) one.currentTime = at;
+          else { one.finish(); ended = true; }
+        }
+        // Chrome tells of an end with its next frame.
+        if (ended) await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      };
+      const play = async (seconds, each = () => {}) => { for (let i = 0; i < Math.round(seconds * 60); i++) { await frame(); each(); } };
+      const settled = async (each) => {
+        for (let i = 0; i < 180 && running().length; i++) { await frame(); each?.(); }
+        if (running().length) log("snap:fail still animated: " + running().map((one) => one.effect.target?.className + (one.effect.pseudoElement ?? "")).join("|"));
+        if (document.querySelector("#map :is(.leaving, .crew-trip)")) log("snap:fail something is left of what went");
+      };
+      // An agent on its way, by its key, and how many trips are drawn, those whose line still fades included.
+      const trip = (key) => [...document.querySelectorAll("#map .crew-trip")].find((one) => one.dataset.agent === key && one.querySelector(".avatar, .trip-dot")) ?? null;
+      const trips = () => document.querySelectorAll("#map .crew-trip").length;
+      const middle = (node) => { const box = node.getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; };
+`;
+/** What a scene's script tells the page: its sessions after each event, `[seconds, sessions]`. */
+type Scene = { before: Session[]; events: [number, Session[]][] };
+/**
+ * Seven agents of one kind of day over the 28 parts: they come to one part along lines (b, c, f) and with none (e, g), two of them together, wait
+ * in its count, one there asks, and they leave again; a is called on to a third part while it travels to the second.
+ */
+const denseScene = (): Scene => {
+  const from = Date.now() - 600e3;
+  let changes = 0;
+  const names = { a: "Tables in the editor", b: "Portal keeps the cart", c: "Shared date helpers", e: "Koenig on touch", f: "Which nodes render?", g: "Members can pause" };
+  const agents = { a: "claude", b: "codex", c: "claude", e: "agy", f: "codex", g: "claude" };
+  type Id = keyof typeof names;
+  const now = {} as Record<Id, Session>;
+  const goes = (id: Id, part: number, changed = true, state: Session["state"] = "running") => {
+    const path = `d${part}/${id}.ts`;
+    changes += 1;
+    const had = now[id]?.turns[0]?.files?.files.map((file) => file.path) ?? [];
+    now[id] = session(id, names[id], state, { ...by(agents[id]), last_touch: { path: `/w/plotkeeper/${path}`, changed, at: from + changes * 1000 }, turns: turnOf(...new Set([...had, ...(changed ? [path] : [])])) });
+  };
+  goes("a", 11); goes("b", 8); goes("c", 9); goes("e", 26); goes("f", 17); goes("g", 21, false);
+  const scene: Scene = { before: Object.values(now), events: [] };
+  const then = (seconds: number, ...given: Parameters<typeof goes>) => { goes(...given); scene.events.push([seconds, Object.values(now)]); };
+  then(0.6, "b", 11); then(2, "c", 11); then(3.3, "e", 11); then(3.45, "f", 11); then(4.8, "g", 11, false);
+  then(6.4, "e", 11, true, "needs_you"); then(7.2, "a", 11); then(8, "b", 8); then(9.6, "c", 9); then(9.75, "a", 16); then(10.1, "a", 18); then(12.4, "e", 26);
+  return scene;
+};
+/**
+ * The scene stepped frame by frame (#1565): over the parts no two agents meet, none covers a count or a part's name, and nothing moves once it is
+ * over. A traveller is under every part. With reduced motion (`still`) nothing travels and nothing slides.
+ */
+const mapAgentTrip = (on: "live" | "free", still = false): Fixture => {
+  const map = denseMap(), ids = denseNames.map((_, i) => "d" + i), { before, events } = denseScene();
+  const f = mapOpened(`
+      ${crewHarness}
+      ${stepper}
+      await wait(500);
+      const said = new Set();
+      const say = (words) => { if (!said.has(words)) { said.add(words); log("snap:fail " + words + ", first at " + clock.toFixed(2) + " s"); } };
+      const seen = (node) => { let o = 1; for (let at = node; at && !at.matches(".plate"); at = at.parentElement) o *= Number(getComputedStyle(at).opacity); return o; };
+      const text = (node) => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect(); };
+      const travelled = new Map(), kinds = { line: new Set(), dot: new Set() };
+      let clock = 0;
+      const check = () => {
+        clock += 1 / 60;
+        const names = [...document.querySelectorAll("#map .plate-name")].map((node) => ({ words: node.textContent, box: text(node) }));
+        const discs = [...document.querySelectorAll("#map .plate .avatar")].filter((node) => seen(node) > 0.35).map((node) => ({ id: node.dataset.agent, node, r: node.querySelector(".avatar-face").getBoundingClientRect() }));
+        const over = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+        discs.forEach((one, i) => {
+          for (const other of discs.slice(i + 1)) {
+            const [p, q] = [middle(one.node.querySelector(".avatar-face")), middle(other.node.querySelector(".avatar-face"))];
+            if (one.id !== other.id && (one.r.width + other.r.width) / 2 - Math.hypot(p.x - q.x, p.y - q.y) > 0.5) say(one.id + " meets " + other.id);
+          }
+          for (const node of document.querySelectorAll("#map .crew-count")) if (seen(node) > 0.35 && over(one.r, node.getBoundingClientRect())) say(one.id + " covers the count");
+          for (const name of names) if (over(one.r, name.box)) say(one.id + " covers " + name.words);
+          if (${still} && getComputedStyle(one.node).transform !== "none") say(one.id + " slides with reduced motion");
+        });
+        for (const box of document.querySelectorAll("#map .crew-trip")) {
+          const key = box.dataset.agent;
+          if (box.closest(".plate") || getComputedStyle(box.parentElement).zIndex !== "auto" || getComputedStyle(box.parentElement).isolation !== "isolate" || !(box.compareDocumentPosition(document.querySelector("#map .plate")) & Node.DOCUMENT_POSITION_FOLLOWING)) say(key + " does not travel under the parts");
+          if (box.querySelector(".trip-tail")) kinds.line.add(key);
+          if (box.querySelector(".trip-dot")) kinds.dot.add(key);
+          if (box.querySelector(".avatar, .trip-dot")) travelled.set(box, (travelled.get(box) ?? 0) + 1 / 60);
+        }
+      };
+      const events = ${JSON.stringify(events)};
+      events.push([15, null]);
+      for (const [then, sessions] of events) {
+        await play(then - clock, check);
+        if (sessions) { __snapEmit("sessions", sessions); await wait(20); }
+      }
+      await settled();
+      standing("d11:f-editing g-reading|d18:a-editing|d26:e-editing|d8:b-editing|d9:c-editing", "at the end");
+      const times = [...travelled.values()].map((time) => time.toFixed(2));
+      if (${still} ? travelled.size : travelled.size !== 10 || times.some((time) => time < 0.72 || time > 1.32)) log("snap:fail the trips took " + times.join());
+      if (${!still} && ([...kinds.line].sort().join() !== "a,b,c,f" || [...kinds.dot].sort().join() !== "a,e,g")) log("snap:fail along a line " + [...kinds.line].sort().join() + ", as a dot " + [...kinds.dot].sort().join());
+      log("agent trips ok");`, {
+    map_state: on === "live" ? { ...mapState({ source: map }), user: { tiers: {}, positions: {} } } : mapState({ status: "none", source: null, from: null }),
+    map_place: Object.fromEntries(ids.flatMap((id) => Object.keys({ a: 0, b: 0, c: 0, e: 0, f: 0, g: 0 }).map((file) => [`${id}/${file}.ts`, [id]]))),
+    ...(on === "free" ? { map_scan: mapScanOf({ placements: [], map, files: Object.fromEntries(ids.map((id) => [id, 3])) }) } : {}),
+    select: selects(before),
+  });
+  return { ...f, sessions: before, selected: { session: before[0] as Session, agent: null }, motion: still ? "reduce" : "full", realTime: true, snapDone: "agent trips ok" };
+};
+
+/**
+ * What can cut a trip short or outlive it (#1565), one agent's, held still by the stepper: a redraw lets it arrive; a zoom, a drag, a zone that
+ * closes on it, a hidden window and reduced motion end it at once where the agent goes; called on, it finishes and then goes to the last place
+ * alone; and it goes with an agent that leaves. The light and the file's pixel are never there before the agent, and always once it is.
+ */
+const mapAgentTripCut = (): Fixture => {
+  const paths = { core: "core/lib.rs", window: "ui/map.ts", shell: "shell/run.rs", hook: "hook/src/main.rs", plugins: "plugin/a.json" };
+  const on = Object.fromEntries(Object.entries(paths).map(([part, path]) => [part, session("a1", "Smoother laser trail", "running", { ...touch(path), turns: turnOf(path) })]));
+  const rest = session("a0", "#55 · Delete default", "your_turn");
+  const map = JSON.parse(mapFile);
+  map.zones = [{ id: "engine", name: "Engine", caption: "Events into what you read", purpose: "Holds the rules." }];
+  map.parts = map.parts.map((part: { id: string }) => (part.id === "core" || part.id === "understanding" ? { ...part, zone: "engine" } : part));
+  const source = JSON.stringify(map);
+  const f = mapOpened(`
+      ${crewHarness}
+      ${stepper}
+      const on = ${JSON.stringify(on)}, rest = ${JSON.stringify(rest)};
+      let changes = Date.now();
+      const tell = async (...sessions) => { __snapEmit("sessions", [rest, ...sessions]); await wait(30); };
+      const go = (part) => tell({ ...on[part], last_touch: { ...on[part].last_touch, at: ++changes } });
+      const shows = (when, part, there) => {
+        const got = [stands(), lit(part), pixels(part).length].join(" "), want = there ? part + ":a1-editing 1 1" : part + ":a1-editing 0 0";
+        if (got !== want) log("snap:fail " + when + " it shows " + got + ", not " + want);
+      };
+      // Settled on one part and half way to the next.
+      const half = async (from, to, when) => {
+        await go(from);
+        await settled();
+        shows(when + ", before", from, true);
+        await go(to);
+        await play(0.4);
+        if (!trip("a1")) log("snap:fail " + when + ": it does not travel");
+        shows(when + ", half way", to, false);
+        if (lit(from)) log("snap:fail " + when + ": the light it left still shines");
+      };
+      const over = (when, part) => {
+        if (trips()) log("snap:fail " + when + " leaves the trip under way");
+        if (avatar("a1")?.getAnimations().length) log("snap:fail " + when + " leaves its avatar moving");
+        shows(when, part, true);
+      };
+      await go("hook");
+      await settled();
+      await half("hook", "shell", "a redraw");
+      const [box, plate] = [trip("a1"), plateOf("shell")];
+      __snapEmit("map-landed", "/w/plotkeeper");
+      await wait(300);
+      if (plateOf("shell") === plate) log("snap:fail the landed push did not draw the map again");
+      if (trip("a1") !== box || !box.isConnected) log("snap:fail a redraw ended the trip");
+      shows("after a redraw", "shell", false);
+      await play(0.9);
+      if (trip("a1")) log("snap:fail a trip that was drawn again does not arrive");
+      shows("arrived", "shell", true);
+      if (!plateOf("shell").querySelector(".plate-chips").getAnimations({ subtree: true }).some((one) => one.effect.pseudoElement === "::before")) log("snap:fail the change does not brighten its part as the agent lands");
+      await settled();
+      await half("shell", "window", "a zoom");
+      canvas().dispatchEvent(new WheelEvent("wheel", { ctrlKey: true, cancelable: true, deltaY: 10, clientX: 700, clientY: 400 }));
+      over("a zoom", "window");
+      await half("window", "shell", "a drag");
+      await __snapDrag(plateOf("shell").querySelector(".plate-open"), 40, 20, async () => over("a drag", "shell"));
+      await wait(300);
+      // Called on twice: the first goal, then the last alone.
+      await half("hook", "shell", "called on");
+      await go("window");
+      await go("plugins");
+      const visits = new Set();
+      await play(3, () => visits.add(avatar("a1").closest(".plate").dataset.id + (trip("a1") ? "" : " there")));
+      if ([...visits].join() !== "shell,shell there,plugins,plugins there" && [...visits].join() !== "shell,plugins,plugins there") log("snap:fail called on, it goes " + [...visits].join());
+      await settled();
+      shows("called on, at the end", "plugins", true);
+      // The zone opens for the trip, and closes on it.
+      const toggle = () => document.querySelector("#map [data-id=engine] .zone-toggle").click();
+      toggle();
+      await wait(400);
+      await half("shell", "core", "a zone that closes");
+      toggle();
+      await wait(30);
+      over("a zone that closes", "engine");
+      await settled();
+      // The keyboard stays with it on its way, and goes to the part it was going to when it leaves.
+      await go("hook");
+      await settled();
+      avatar("a1").focus();
+      await go("shell");
+      await play(0.4);
+      if (document.activeElement !== avatar("a1") || !trip("a1")) log("snap:fail on its way it lost the keyboard to " + document.activeElement?.className);
+      await tell();
+      if (stands() || trip("a1")?.inert !== true) log("snap:fail an agent that left half way still travels: " + stands());
+      if (document.activeElement !== plateOf("shell").querySelector(".plate-open")) log("snap:fail once it left the keyboard is on " + document.activeElement?.className);
+      await settled();
+      document.activeElement.blur();
+      // Hidden half way: there at once, and nothing moves until it shows again, nor then.
+      let hidden = false;
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+      const hide = (now) => { hidden = now; document.dispatchEvent(new Event("visibilitychange")); };
+      await half("hook", "shell", "a hidden window");
+      hide(true);
+      over("a hidden window", "shell");
+      await settled();
+      await go("window");
+      if (running().some((one) => !(one instanceof CSSTransition))) log("snap:fail a hidden window starts an animation");
+      over("in a hidden window", "window");
+      hide(false);
+      if (running().some((one) => !(one instanceof CSSTransition))) log("snap:fail shown again, the window animates what it missed");
+      over("shown again", "window");
+      await half("hook", "shell", "reduced motion");
+      __still(true);
+      over("reduced motion", "shell");
+      await settled();
+      await go("window");
+      if (trips()) log("snap:fail with reduced motion it travels");
+      await settled();
+      over("with reduced motion", "window");
+      __still(false);
+      await half("hook", "shell", "a brief");
+      ${openBrief()}
+      await wait(30);
+      if (trips() || lit("shell") || pixels("shell").length) log("snap:fail a brief leaves a trip or a light");
+      log("agent trips cut ok");`, {
+    map_state: { __by: "fetch", values: { true: mapState({ source }), false: mapState({ source, fog: { hook: "thin" } }) } } as never,
+    map_place: Object.fromEntries(Object.entries(paths).map(([part, path]) => [path, [part]])),
+    pr_brief: briefOf(storySteps()),
+    select: selects([rest]),
+  });
+  // What the system says of motion, changed under the page.
+  const snapSetup = `
+    const read = window.matchMedia.bind(window), told = [];
+    let still = false;
+    window.matchMedia = (query) => query.includes("prefers-reduced-motion") ? { matches: still, addEventListener: (_, hook) => told.push(hook) } : read(query);
+    window.__still = (now) => { still = now; told.forEach((hook) => hook()); };`;
+  return { ...f, sessions: [rest], selected: { session: rest, agent: null }, snapSetup, realPointer: true, realTime: true, motion: "full", snapDone: "agent trips cut ok" };
+};
+
 export const agentFixtures = {
   // The Map view busy (#311, #562): an agent on each part one works on, a Worker's among them, one that needs you, and the not placed line for
   // the one that needs Daniel (the others have no files yet, are agy, status-only Codex or ignored-only edits); a Helper with no file and a finished session never show.
@@ -468,6 +713,12 @@ export const agentFixtures = {
   mapAgentOverview: () => mapAgentDense("overview"),
   mapAgentFree: () => mapAgentDense("free"),
   mapAgentDraft: () => mapAgentDense("draft"),
+  // A scene of agents that move, stepped frame by frame (#1565): on the live map, on the free map, and with reduced motion.
+  mapAgentTrip: () => mapAgentTrip("live"),
+  mapAgentTripFree: () => mapAgentTrip("free"),
+  mapAgentTripStill: () => mapAgentTrip("live", true),
+  // What ends a trip, and what does not (#1565).
+  mapAgentTripCut,
   // The avatars while a PR brief plays: no light, no pixels (#1563).
   mapAgentBrief,
   // A seen Your-turn orchestrator whose Workers and Helper still run (spec #999), the open list over them.

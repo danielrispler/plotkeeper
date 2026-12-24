@@ -19,6 +19,8 @@
 .btn:is(.avatar, .crew-count) { position: absolute; top: 0; right: 0; z-index: var(--z-raise); padding: 0; pointer-events: auto; cursor: pointer; scale: var(--crew-inv); transform-origin: right top;
   --along: calc((var(--seats-out) - var(--seat) * var(--seat-step)) * var(--crew-inv) - var(--seat-start)); transition: opacity var(--crew-find); }
 .btn.avatar { display: grid; place-items: center; width: var(--avatar); height: var(--avatar); border-radius: 50%; --face: var(--avatar); translate: var(--along) calc(var(--avatar) * -1 * var(--lift) * var(--crew-inv)); }
+.btn.avatar.travels { pointer-events: none; }
+.btn.avatar.unseen { visibility: hidden; }
 .btn.avatar, .btn.avatar:is(:hover, :active):not(:disabled, [aria-disabled="true"]) { background: none; }
 .btn.avatar.sub { --face: max(var(--avatar-least), var(--avatar) * .7); }
 /* An agent's disc: dark, with the logo in its colour in a dashed ring, while it has only read; filled from its first change. */
@@ -41,6 +43,9 @@
 .avatar[data-look="finished"]::after { left: calc(50% + var(--face) * .16); top: calc(50% + var(--face) * .16); width: calc(var(--face) * .4); aspect-ratio: 1; border-radius: 50%; background: var(--done-mark) center / contain no-repeat; box-shadow: 0 0 0 var(--avatar-edge) var(--map-bg); }
 .btn.avatar:focus-visible { outline: none; }
 .btn.avatar:focus-visible > .avatar-face { outline: var(--mark) solid var(--fg); outline-offset: var(--halo); }
+/* A halo round an agent as it changes a file. */
+.btn.avatar::before { content: ""; position: absolute; z-index: var(--z-behind); width: calc(var(--face) * 1.875); aspect-ratio: 1; border-radius: 50%; opacity: 0;
+                      background: radial-gradient(closest-side, color-mix(in srgb, var(--disc) 70%, transparent) 50%, transparent); }
 /* The count of those with no seat, one seat further, level with the avatars. */
 .btn.crew-count { width: var(--crew-count-w); height: var(--control); border-radius: calc(var(--control) / 2); font-size: var(--size-small); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; text-align: center;
                   color: var(--fg); background: var(--crew-count); box-shadow: 0 0 0 var(--avatar-edge) var(--map-bg), inset 0 0 0 var(--hair) var(--hover), var(--avatar-shadow); translate: var(--along) calc((var(--avatar) * (.5 - var(--lift)) - var(--control) / 2) * var(--crew-inv)); }
@@ -57,6 +62,9 @@
               background: radial-gradient(var(--span) 210% at var(--from) -12%, color-mix(in srgb, var(--disc) var(--lit), transparent), color-mix(in srgb, var(--disc) 17%, transparent) 55%, var(--last));
               box-shadow: var(--light-glow) color-mix(in srgb, var(--disc) 62%, transparent); }
 .crew-light.shared { --last: transparent 92%; }
+/* One change: the part brightens once from its agent, and settles. */
+.plate-chips::before { content: ""; position: absolute; inset: 0; z-index: var(--z-behind); border-radius: inherit; opacity: 0;
+                       background: radial-gradient(130% 230% at calc(100% + (var(--seats-out) - var(--seat) * var(--seat-step) - var(--avatar) / 2) * var(--crew-inv) - var(--seat-start)) -10%, color-mix(in srgb, var(--disc) 62%, transparent), transparent 78%); }
 /* What a lit part says stays readable: its quieter words take the text's own colour. */
 .map-world .plate:has(> .plate-chips > .crew-light) :is(.plate-name, .plate-caption, .plate-count, .plate-unverified, .plate-state) { color: var(--fg); }
 .crew-light::before { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: var(--hair); background: linear-gradient(var(--disc), color-mix(in srgb, var(--disc) 55%, transparent)); opacity: .85;
@@ -69,12 +77,25 @@
 .crew-pixels { position: absolute; left: 0; bottom: 0; display: flex; align-items: center; gap: var(--halo); height: var(--pixel); padding-inline-start: var(--pixels-in); scale: var(--crew-inv); transform-origin: left bottom;
                translate: 0 calc(var(--pixel) / 2 * var(--crew-inv)); }
 .crew-pixels[data-more]::after { content: attr(data-more); font-size: var(--size-xs); font-weight: 600; line-height: 0; white-space: nowrap; color: var(--muted); }
-.crew-pixel { flex: none; width: var(--pixel); height: var(--pixel); border-radius: var(--radius-pixel); background: color-mix(in srgb, var(--disc) 78%, white); box-shadow: var(--pixel-edge), var(--pixel-glow) color-mix(in srgb, var(--disc) 65%, transparent);
+.crew-pixel { position: relative; flex: none; width: var(--pixel); height: var(--pixel); border-radius: var(--radius-pixel); background: color-mix(in srgb, var(--disc) 78%, white); box-shadow: var(--pixel-edge), var(--pixel-glow) color-mix(in srgb, var(--disc) 65%, transparent);
               transition: opacity var(--crew-turn); }
 .crew-pixel.done { opacity: .5; }
+.crew-pixel::after { content: ""; position: absolute; inset: 0; border-radius: inherit; opacity: 0; background: white; box-shadow: var(--pixel-hot) var(--disc); }
+
+/* The agents on their way (`map-trips.ts`), over the lines and under every part, in the map's own pixels: the agent, or the dot it folds into, the
+   tail behind it and its line in its colour. */
+.crew-trips, .crew-trip { position: absolute; left: 0; top: 0; }
+.crew-trips { isolation: isolate; }
+.crew-trip > * { position: absolute; left: 0; top: 0; }
+.crew-trip > .btn.avatar { right: auto; translate: none; scale: none; transform-origin: center; margin: calc(var(--avatar) / -2) 0 0 calc(var(--avatar) / -2); transition: none; }
+.trip-line, .trip-tail { background: var(--disc); opacity: 0; }
+.trip-line { transform-origin: 0 50%; }
+.trip-tail { transform-origin: 100% 50%; clip-path: polygon(0 46%, 100% 0, 100% 100%, 0 54%);
+             background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--disc) 55%, transparent) 55%, color-mix(in srgb, var(--disc) 82%, white)); }
+.trip-dot { width: var(--pixel); height: var(--pixel); margin: calc(var(--pixel) / -2) 0 0 calc(var(--pixel) / -2); border-radius: 50%; background: var(--disc); box-shadow: var(--pixel-glow) color-mix(in srgb, var(--disc) 60%, transparent); }
 
 /* The found session's agents stay, the others step back; its row in the session list is lit. */
-.map-canvas.finding :is(.avatar, .crew-count, .crew-light, .crew-pixel):not(.found) { opacity: var(--crew-dim); }
+.map-canvas.finding :is(.avatar, .crew-count, .crew-light, .crew-pixel, .crew-trip):not(.found) { opacity: var(--crew-dim); }
 .list .session-row.found:not([aria-pressed="true"]) { background: var(--hover); }
 /* Its name and state, over its avatar: a popover in the top layer, which the browser keeps there. */
 .avatar.tagged { anchor-name: --crew-tag; }

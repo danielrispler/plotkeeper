@@ -335,6 +335,13 @@ export function pixelsOn(agents: Standing[], parts: string[], before: string[]):
   });
 }
 
+/** The last change of a file by an agent, null while it has made none this turn: its path, and an `id` no other change of its has. */
+export function lastChange({ session, subagent }: Pick<Standing, "session" | "subagent">): { path: string; id: string } | null {
+  const touch = (subagent ?? session).last_touch;
+  const path = touchedPath(subagent ?? session, session);
+  return touch?.changed && path !== null ? { path, id: `${touch.at} ${path}` } : null;
+}
+
 // The sessions among those no part holds that need Daniel: the only ones the map says anything about (#694), since the session list already
 // shows the rest.
 const askingOf = <T extends Pick<Session, "state">>(notPlaced: T[]): T[] => notPlaced.filter((session) => session.state === "needs_you");
