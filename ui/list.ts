@@ -112,10 +112,11 @@ const projectOpen = (key: string) => !shut.has(key);
 
 
 
-// The name's hover, only for a prompt-named session: its full name, then the identity's PR and worktree, which the prompt
-// name leaves out. Any other name is in the row's own hint.
+// The name's hover, only for a session named from its first prompt, by a writer or by its words: its full name, then the identity's PR
+// and worktree, which that name leaves out. Any other name is in the row's own hint.
 function nameTitle(session: Session): string {
-  return session.name || !session.prompt_name ? "" : `${sessionName(session)} · ${session.identity.name}`;
+  const [name, identity] = [sessionName(session), session.identity.name];
+  return session.name || !identity || name === identity ? "" : `${name} · ${identity}`;
 }
 
 // The name's node: cut text that scrolls in place, keyed before its hint, which only a prompt-named session has.
@@ -135,10 +136,10 @@ function markNode(session: Session): HTMLElement {
 }
 
 
-// A status's glyph, named by its word, so the shape is never alone. The pill shows its word.
+// A status's glyph, named by its word, so the shape is never alone.
 function glyph(where: string, state: string, unseen = false, landed = false, unwatched = false): HTMLElement {
   const [shape, word] = status(state, unseen, landed, unwatched);
-  const node = text("span", shape === "pill" ? word : "", "glyph");
+  const node = text("span", "", "glyph");
   node.dataset.glyph = shape;
   node.setAttribute("role", "img");
   node.setAttribute("aria-label", word);

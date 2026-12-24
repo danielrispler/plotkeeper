@@ -98,6 +98,9 @@ test("a prompt-named row's hint is its name and status, as its title was; the na
   assert.equal(hintOf(button)?.textContent, `${long} · Running`);
   const name = path(button, "name")?.at(-1);
   assert.equal(hintOf(name)?.textContent, `${long} · PR #9 · issue-9`);
+  // Named by its first prompt's words, with no written name (#1560).
+  const prompt = row({ ...session, prompt_name: null, turns: /** @type {any} */ ([{ prompt: "Fix the list", wake_up: false }]) }, new Map(), token);
+  assert.equal(hintOf(path(prompt, "name")?.at(-1))?.textContent, "Fix the list · PR #9 · issue-9");
 });
 
 test("a named session's name needs no title of its own: the row's hint holds it", () => {
