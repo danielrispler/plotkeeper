@@ -6,13 +6,13 @@ use super::{Roots, Studio};
 use crate::{
     Agent, Answer, BlockedCommand, BlockedStatus, Change, CheckLists, Decision, Fingerprint, Kind,
     NameRequest, Output, PlanMode, Prompt, Purpose, Question, RoundRequest, Sender, Session,
-    Source, Span, State, Step, Stopped, Touch, Transcript, Turn, WaitingOn, agy,
+    Source, Span, State, Step, Stopped, Transcript, Turn, WaitingOn, agy,
     checks::{self, matched},
     claude,
     event::{Event, Happened, Origin, Start, Tool, ToolKind, TranscriptFormat},
     ledger::file_of,
     output::{Call, is_bare_command},
-    session::{Block, Cause, STALE_AFTER_MS, card_id, claimed, project_of},
+    session::{Block, Cause, STALE_AFTER_MS, card_id, claimed},
     shell_reads, transcript, wants_summary,
 };
 use serde::Deserialize;
@@ -1355,25 +1355,19 @@ impl Take<'_> {
     }
 
     /// A call of turn `turn` that succeeded puts its agent on the file it changed or read (spec #1556, "What the server
-    /// says"); a command reads the last file it names to a program that prints one. One of an earlier turn, landing late,
-    /// is a change no longer this turn's, or a read that says nothing now.
+    /// says"); a command reads the last file it names to a program that prints one. A file outside the session's
+    /// repository moves nobody on the page, so it touches nothing.
     fn touch(&mut self, tool: &Tool, turn: Option<usize>) {
-        let now = !self.own || turn == self.session.current_turn();
-        let cwd = &self.event.cwd;
-        let shell_read = || {
-            let command = tool.command.as_deref()?;
-            shell_reads::last_read(command, cwd, project_of(&self.roots.of(cwd)))
+        let (session, event) = (&mut *self.session, self.event);
+        let inside = |path: &str| session.places(path, &event.cwd, self.roots);
+        let shell_read = || shell_reads::last_read(tool.command.as_deref()?, &event.cwd, inside);
+        let path = tool.path.clone().or_else(|| tool.read.clone());
+        let Some(path) = path.or_else(shell_read).map(|path| file_of(event, &path)) else {
+            return;
         };
-        let (path, changed) = match &tool.path {
-            Some(path) => (Some(path.clone()), now),
-            None if now => (tool.read.clone().or_else(shell_read), false),
-            None => return,
-        };
-        let Some(path) = path else { return };
-        let (path, at) = (file_of(self.event, &path), self.at);
-        // An internal fork has no subagent, and its files are not its session's.
-        if let Some(agent) = self.session.toucher(self.event.agent_id.as_deref()) {
-            agent.touch(Touch { path, changed, at });
+        if inside(&path) {
+            let file = (path, tool.path.is_some());
+            session.touch(event.agent_id.as_deref(), turn, file, self.at);
         }
     }
 

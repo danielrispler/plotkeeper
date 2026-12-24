@@ -266,21 +266,13 @@ impl<'a> Partition<'a> {
         partition
     }
 
-    /// The first command to name the file, by its absolute path or a path from the root.
-    fn naming(&self, absolute: &str, path: &str) -> Option<usize> {
-        let by_absolute = self
-            .absolute
-            .iter()
-            .find(|(_, text)| mentions(text, absolute));
-        let by_relative = path
-            .contains('/')
-            .then(|| self.relative.iter().find(|(_, text)| mentions(text, path)))
-            .flatten();
-        [by_absolute, by_relative]
-            .into_iter()
-            .flatten()
+    /// The commands that name the file, by its absolute path or a path from the root.
+    fn naming(&self, absolute: &str, path: &str) -> impl Iterator<Item = usize> {
+        let by_absolute = self.absolute.iter().filter(|c| mentions(&c.1, absolute));
+        let relative = self.relative.iter().filter(|_| path.contains('/'));
+        by_absolute
+            .chain(relative.filter(|c| mentions(&c.1, path)))
             .map(|(seq, _)| *seq)
-            .min()
     }
 }
 
@@ -314,13 +306,13 @@ pub fn compute_turn_files(snapshot: &TurnFilesSnapshot, diffs: Vec<RootDiff>) ->
                 .collect();
             let named = paths.iter().any(|(_, key, abs)| {
                 other_edits.is_some_and(|e| e.contains(key.as_ref()))
-                    || others.naming(abs, key).is_some()
+                    || others.naming(abs, key).next().is_some()
             });
             let moved = paths.iter().any(|(p, _, _)| moved.contains(p));
             // The first of the turn's calls to name the file, by its path and then its old path.
             let calling = |(_, key, abs): &(&str, Cow<'_, str>, String)| {
                 let edit = our_edits.and_then(|e| e.get(key.as_ref())).copied();
-                [edit, ours.naming(abs, key)].into_iter().flatten().min()
+                edit.into_iter().chain(ours.naming(abs, key)).min()
             };
             let call = paths.iter().find_map(calling);
             if named && call.is_none() {
@@ -344,6 +336,35 @@ pub fn compute_turn_files(snapshot: &TurnFilesSnapshot, diffs: Vec<RootDiff>) ->
         }
     }
     found
+}
+
+/// Of `rows`, a turn's commands, those that name each of `files`, all of worktree `root`, as `compute_turn_files` finds
+/// them: by its path or its old one.
+pub(crate) fn naming_rows<'a>(
+    rows: &[&'a Row],
+    root: &str,
+    files: &[&TurnFile],
+) -> Vec<Vec<&'a Row>> {
+    let command = |(seq, row): (usize, &&Row)| Command {
+        seq,
+        text: row.command.clone().unwrap_or_default(),
+        windows_line: row.windows_line,
+        roots: row.roots.clone(),
+    };
+    let commands: Vec<Command> = rows.iter().enumerate().map(command).collect();
+    let prefix = format!("{}/", paths::key(root, root.trim_end_matches('/')));
+    let named = Partition::of(&commands, root, &prefix);
+    let naming = |file: &&TurnFile| {
+        let paths = [Some(&file.path), file.from.as_ref()].into_iter().flatten();
+        let seqs = paths.flat_map(|path| {
+            let key = paths::key(root, path);
+            named
+                .naming(&format!("{prefix}{key}"), &key)
+                .collect::<Vec<_>>()
+        });
+        seqs.map(|seq| rows[seq]).collect()
+    };
+    files.iter().map(naming).collect()
 }
 
 /// How long a running turn's files stay as they are before the shell is asked again.
