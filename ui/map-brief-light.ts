@@ -113,7 +113,8 @@ export async function runLight(view: MapView, hops: [string, boolean][]) {
     await new Promise<void>((done) => {
       const tick = (now: number) => {
         if (mine !== run) return done();
-        const k = Math.min(1, (now - started) / time);
+        // A frame's time can be earlier than `started`: the light waits at the start of its link (#1571).
+        const k = Math.min(1, Math.max(0, now - started) / time);
         spark.setAttribute("cx", String(leg.from.x + (leg.to.x - leg.from.x) * k));
         spark.setAttribute("cy", String(leg.from.y + (leg.to.y - leg.from.y) * k));
         trail.setAttribute("x2", String(leg.from.x + (leg.to.x - leg.from.x) * k));

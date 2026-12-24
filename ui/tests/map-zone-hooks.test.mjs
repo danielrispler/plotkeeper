@@ -291,6 +291,47 @@ test("a playing brief opens the zones it needs unsaved, draws its hops' and the 
   assert.deepEqual(saved(), []);
 });
 
+// A frame's time can be earlier than the clock the light started on, far earlier where one Chrome draws several pages (#1571).
+test("the light waits at the start of its link until a frame's time passes its start, then travels to the end and goes on to the next", async (t) => {
+  /** @type {any} */ (globalThis).CSS = { escape: (/** @type {string} */ id) => id };
+  const { runLight } = await import("../../dist/map-brief-light.js");
+  const canvas = new El("div");
+  const root = new El("div");
+  const links = new El("svg");
+  // 420 px at 420 px a second: each link takes the light 1000 ms.
+  for (const [id, from, x1, x2] of [["ab", "a", 100, 520], ["bc", "b", 520, 940]]) {
+    const line = new El("line");
+    for (const [name, value] of Object.entries({ "data-link": id, "data-from": from, x1, y1: 50, x2, y2: 50 })) line.setAttribute(name, String(value));
+    links.append(line);
+  }
+  links.setAttribute("class", "map-links");
+  root.append(links);
+  canvas.append(root);
+  /** @type {((now: number) => void)[]} */
+  const frames = [];
+  const before = { frame: globalThis.requestAnimationFrame };
+  t.after(() => Object.assign(globalThis, { requestAnimationFrame: before.frame }));
+  globalThis.requestAnimationFrame = /** @type {any} */ ((run) => frames.push(run));
+  let clock = 5000;
+  t.mock.method(performance, "now", () => clock);
+  const view = /** @type {any} */ ({ slots: { canvas }, doc: { links: [{ id: "ab", from: "a", to: "b" }, { id: "bc", from: "b", to: "c" }] } });
+  const done = runLight(view, [["ab", false], ["bc", false]]);
+  // Where the spark and the end of the last line are, once the frame given has run.
+  const at = async (now) => {
+    clock = Math.max(clock, now);
+    frames.shift()?.(now);
+    await new Promise(setImmediate);
+    return [root.querySelector(".light-spark")?.getAttribute("cx") ?? null, root.querySelectorAll(".light-trail").at(-1)?.getAttribute("x2")];
+  };
+  for (const [now, x] of [[0, "100"], [4990, "100"], [5000, "100"], [5500, "310"]]) assert.deepEqual(await at(now), [x, x], `at ${now}`);
+  // Past the end: the light is at the first link's end. The second link's line is there too, drawn whole until its own first frame.
+  assert.equal((await at(6200))[0], "520");
+  assert.equal(root.querySelectorAll(".light-trail")[0].getAttribute("x2"), "520");
+  assert.deepEqual(await at(6100), ["520", "520"], "a frame before the second link's start");
+  assert.deepEqual(await at(7300), [null, "940"], "the light ends");
+  await done;
+});
+
 test("folding a zone saved open that a playing brief still holds open saves the fold and flies nothing; its frame folds when the brief closes", async () => {
   const { setBrief } = await import("../../dist/map.js");
   await showZones({ open: ["win"] });
