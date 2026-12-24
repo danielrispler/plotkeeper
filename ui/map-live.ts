@@ -207,11 +207,12 @@ function mostOf(paths: string[], partOf: (path: string) => string | undefined, o
  * On the map: a session's own agent while the session is `marked`, and its running subagents until it ends, also when it is done and
  * seen. An agent stands on the part of its last touch; while no part owns that file, or `placed` does not say yet, where it stood; else,
  * as on a fresh page or in a state saved before the core kept the last touch, on the part with most of the files it changed in its latest
- * turn that changed any. The mark of a session that needs the user is on the subagent that asks, else on the session's own agent.
+ * turn that changed any. The mark of a session that needs the user is on the subagent that asks, else on the session's own agent. One whose
+ * files `placed` does not all have yet is not `unplaced`, unless they are `failed`: asked about, with no answer to come.
  */
-export function standing(sessions: Session[], placed: Placement, kept: Kept, now: number, order: string[], inProject: (project: string) => boolean): { agents: Standing[]; kept: Kept; unplaced: Session[] } {
+export function standing(sessions: Session[], placed: Placement, kept: Kept, now: number, order: string[], inProject: (project: string) => boolean, failed: ReadonlySet<string> = new Set()): { agents: Standing[]; kept: Kept; unplaced: Session[] } {
   const partOf = (path: string) => (Object.hasOwn(placed, path) ? placed[path]?.find((part) => order.includes(part)) : undefined);
-  const waiting = (session: Session) => Object.keys(placeGroups([session], now)).some((path) => !Object.hasOwn(placed, path));
+  const waiting = (session: Session) => Object.keys(placeGroups([session], now)).some((path) => !Object.hasOwn(placed, path) && !failed.has(path));
   const next: Record<string, string> = { ...kept };
   const agents: Standing[] = [];
   const unplaced: Session[] = [];

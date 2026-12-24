@@ -36,6 +36,8 @@ let deps: AgentDeps;
 // `map_place`'s answers by path, and what they rest on (`ownership`). Until another map of the project is answered for, the old one's stand in.
 let placed: Placement = {};
 let placedFor: { project: string; rests: string } | null = null;
+// The paths asked about for the map that shows with no answer yet: `going`, on their way; `failed`, whose last ask had none.
+let asked = { rests: "", going: new Set<string>(), failed: new Set<string>() };
 // The last placement, for the story's turn rules (`turnParts`): a path asked for no part is not in it yet.
 export const currentPlacement = (): Placement => placed;
 
@@ -361,7 +363,7 @@ function keepList(surface: MapSurface) {
 // Says where every agent stands now. While the answers are still another map's, who stood stays, and no path that placed one is kept.
 function stand(surface: MapSurface) {
   const parts = surface.doc.parts.map((part) => part.id);
-  const found = standing(sidebarOrder(drawnSessions(surface, surface.now)), placed, kept, Date.now(), parts, () => true);
+  const found = standing(sidebarOrder(drawnSessions(surface, surface.now)), placed, kept, Date.now(), parts, () => true, asked.failed);
   if (surface.now && placedFor?.rests === ownership(surface)) {
     const listed = new Set(deps.sessions().map((session) => session.id));
     kept = Object.fromEntries(Object.entries(found.kept).filter(([key]) => listed.has(key.split(" ")[0] ?? "")));
@@ -378,14 +380,10 @@ function tellAgents() {
   agentHooks.forEach((hook) => hook());
 }
 
-// The map last painted: a map drawn anew is painted at once, with the answers there are.
-let painted: MapSurface | null = null;
-
 // Draws the agents on the map that shows, the not placed line in its slot and, on the live map, the spotlit session's footprint, from what the
 // last refresh found; keeps the open list while its part still has a count. Also called when a brief opens or closes.
 export function paint() {
   const surface = currentSurface();
-  painted = surface;
   if (rowGone()) [hovered, hoveredRow] = [null, null];
   const parts = (plate: string) => (surface ? standsFor(surface, plate) : []);
   const unplaced = surface ? stand(surface) : [];
@@ -407,8 +405,8 @@ export function paint() {
   tellAgents();
 }
 
-// Asks which parts of the map that shows own the shown project's paths it has no answer for, and draws the agents. Called when the sessions
-// change and when a map draws.
+// Draws the agents with the answers there are, asks which parts of the map that shows own the shown project's paths it has no answer for, and
+// draws them again. Called when the sessions change and when a map draws.
 export async function refreshAgents() {
   const surface = currentSurface();
   if (!surface) return paint();
@@ -417,25 +415,32 @@ export async function refreshAgents() {
   if (placedFor?.project !== project) [placed, placedFor] = [{}, null];
   // One group per path (#559): every file of the shown project's turns within the cut, each Running session's in-flight edit, each agent's
   // last touch and the path that last placed it.
-  const groups = Object.entries(placeGroups(shownSessions(project), Date.now(), kept)).filter(([path]) => placedFor?.rests !== rests || !Object.hasOwn(placed, path));
-  const answered = placedFor?.rests === rests && !groups.length;
-  if (!answered) {
-    if (painted !== surface && groups.length) paint();
-    // Asked with the map on screen: a draft's or a scan's is no project's own. One the server cannot read places nobody new, and is asked
-    // again with the next update or draw; it is never asked without the text, which would answer for the project's own map.
-    const found = groups.length ? await invoke("map_place", { project, map, groups: Object.fromEntries(groups) }).catch(failure("map_place")) : {};
-    // Late: another map shows, whose parts the answer is not about.
-    const shows = currentSurface();
-    if (!shows || ownership(shows) !== rests) return;
-    if (found) {
-      placed = placedFor?.rests === rests ? { ...placed, ...found } : found;
-      placedFor = { project, rests };
-      paint();
-      // A new answer reaches what else reads the placement: the story's "Show on map" and the sheet's "This session here".
-      return deps.placed();
-    }
-  }
+  const wanted = () => placeGroups(shownSessions(project), Date.now(), kept);
+  const missing = Object.entries(wanted()).filter(([path]) => placedFor?.rests !== rests || !Object.hasOwn(placed, path));
+  if (asked.rests !== rests) asked = { rests, going: new Set(), failed: new Set() };
+  const { going, failed } = asked;
+  const groups = missing.filter(([path]) => !going.has(path));
   paint();
+  if (missing.length ? !groups.length : placedFor?.rests === rests) return;
+  // Asked with the map on screen: a draft's or a scan's is no project's own. One the server cannot read places nobody new, and is asked
+  // again with the next update or draw; it is never asked without the text, which would answer for the project's own map.
+  for (const [path] of groups) going.add(path);
+  const found = groups.length ? await invoke("map_place", { project, map, groups: Object.fromEntries(groups) }).catch(failure("map_place")) : {};
+  for (const [path] of groups) {
+    going.delete(path);
+    if (!found) failed.add(path);
+  }
+  // Late: another map shows, whose parts the answer is not about.
+  const shows = currentSurface();
+  if (!shows || ownership(shows) !== rests) return;
+  if (!found) return paint();
+  // Only the answers for paths still asked about are kept: an agent reads files for as long as it works.
+  const now = wanted();
+  placed = Object.fromEntries(Object.entries(placedFor?.rests === rests ? { ...placed, ...found } : found).filter(([path]) => Object.hasOwn(now, path)));
+  placedFor = { project, rests };
+  paint();
+  // A new answer reaches what else reads the placement: the story's "Show on map" and the sheet's "This session here".
+  deps.placed();
 }
 
 // Wires the drawing: a map that draws, whichever of the three, gets its agents, one that zooms or whose plates move has them sized and seated

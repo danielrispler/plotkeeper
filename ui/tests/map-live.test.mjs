@@ -253,7 +253,7 @@ test("each agent at work stands on the part of its last change, else of its last
     const seen = agents.map((one) => [one.subagent ? `${one.session.id}/${one.subagent.id}` : one.session.id, one.part, one.look, one.files.filter((file) => file.part === one.part).map((file) => file.path)]);
     return [name, seen, unplaced.map((one) => one.id)];
   });
-  assert.deepEqual(got, standingCases.map(({ name, want, unplaced }, i) => [name, want, unplaced ?? got[i][2]]));
+  assert.deepEqual(got, standingCases.map(({ name, want, unplaced = [] }) => [name, want, unplaced]));
   for (const { name, sessions, kept = {}, keeps } of standingCases) if (keeps) assert.deepEqual(standing(sessions, placed, kept, now, order, here).kept, keeps, name);
 });
 
