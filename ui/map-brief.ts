@@ -20,7 +20,7 @@ import { currentMap, nameIn, onDraw, registerLayer, setBrief, type MapView } fro
 import { saysWriting } from "./pr-panel-model.js";
 import { closeDrawer, openDrawer } from "./map-drawer.js";
 import { holdsFocus, overlayFocus } from "./overlay-focus.js";
-import { paint as paintBadges } from "./map-agents.js";
+import { paint as paintAgents } from "./map-agents.js";
 import { pathLink } from "./editor-link.js";
 import { watchSeen } from "./seen.js";
 import { logStop, markMap } from "./stop-rules.js";
@@ -488,7 +488,7 @@ function closeBrief() {
   closeDrawer();
   overlayFocus("brief", panel(), null);
   // The spotlit session's footprint comes back (#559).
-  paintBadges();
+  paintAgents();
 }
 
 // ---- the panel.
@@ -855,7 +855,7 @@ function show(view: MapView, same: boolean) {
   const pr = now.pr;
   document.body.classList.add("brief-open");
   // No footprint while a brief plays (#559).
-  paintBadges();
+  paintAgents();
   if (!box.classList.contains("open") || !box.firstElementChild) buildPanel(view, list);
   box.hidden = false;
   // A reflow first, so the panel rises from where it was hidden.

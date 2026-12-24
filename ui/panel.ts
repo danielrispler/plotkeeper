@@ -170,7 +170,7 @@ export function startPanel(given: PanelDeps) {
     press = null;
     if (began && pressClosesPanel(panelShown(), (selector) => began.within.some((node) => node.matches(selector)), moved)) closePanel();
   });
-  // A redraw of the map draws its badges again: the open session stays spotlit.
+  // A redraw of the map draws its plates again: the open session stays spotlit.
   onDraw(() => openAgents(panelSession(panelShown())));
   registerLayer("panel", { open: () => panelShown() !== null, close: closePanel, holdsFocus: () => holdsFocus(element("map-panel")) });
 }

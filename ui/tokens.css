@@ -105,9 +105,16 @@
   /* The footprint (#549, #559): corner brackets just outside a plate, in the neutral text tone (no hue, no warm, so they read apart from
      fog's cool mist and the warm ring); firm for the spotlit session's latest turn, faint for its earlier turns of the last 7 days. */
   --foot-firm: #e7e5dfb0; --foot-faint: #e7e5df40; --foot-arm: 14px; --foot-gap: 7px;
-  /* Session badges (#562): a count hanging from a plate's corner, dimmed to about a third while another session is spotlit; how much of it stays inside
-     the plate's edge far out, and how far it may go out and down; its list's width. */
-  --badge: 16px; --badge-w: 22px; --badge-in: 28px; --badge-out-max: 32px; --badge-drop: 14px; --badge-edge: #ffffff40; --badge-dim: .33; --badge-list: 320px;
+  /* The agents on the map (#1563), in screen pixels: how far the seats pass the plate's right edge, where they start on it, the least size of a
+     subagent's avatar, its rims and shadow; the count's width and colours; how far the others step back while one is found. */
+  --seats-out: 5px; --seat-start: 0px; --avatar-least: 20px; --avatar-edge: 1.5px; --avatar-gloss: #ffffff85; --avatar-shadow: 0 2px 8px #0007;
+  --crew-count-w: 28px; --crew-count: #34363c; --crew-count-on: #4a4d55; --crew-dim: .26; --crew-find: 180ms ease-out; --crew-turn: 420ms ease-out;
+  --done-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 13 13'%3E%3Ccircle cx='6.5' cy='6.5' r='6.5' fill='%23e9e7e1'/%3E%3Cpath d='M3.7 6.7 5.8 8.8 9.4 4.5' fill='none' stroke='%2317181b' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  /* A part's light and its yellow edge, and its file pixels. */
+  --light-glow: 0 0 24px -7px; --asks-edge: inset 0 0 0 1.5px var(--needs-you), 0 0 18px -6px var(--needs-you);
+  --pixel: 7px; --radius-pixel: 1.5px; --pixels-in: 8.5px; --pixel-edge: 0 0 0 1px #111214; --pixel-glow: 0 0 8px;
+  /* The list of a part's agents: its width, and its discs'. */
+  --badge-list: 320px; --pick-face: 26px;
   /* The Map diff (#640, treatment B of spec #634's prototype): no hue, only brightness, line style and words. A new part's lighter fill and firm
      edge in the text tone; a new line bright and thick, a removed one faint and dashed; the word over a plate's top edge, on the map's ground.
      A lit ghost's dashed outline sits outside the brief's warm halo (--sp-2) by --diff-ghost-gap. */

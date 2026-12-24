@@ -137,19 +137,19 @@ test("a step's light: its parts lit and the links between them, the plan's other
   }
 });
 
-test("the session's footprint brackets, session badge and fog stay on a dimmed plate, and only the plate's body dims", async () => {
+test("the session's footprint brackets, its avatar and fog stay on a dimmed plate, and only the plate's body dims", async () => {
   await show({ fog: { sheet: "thick" } });
   setPlan(plan(0));
   await settle();
-  // Its session's badge, undimmed; spotlit, its chip and its footprint's brackets.
-  const badge = plate("sheet").querySelector(".session-badge");
-  assert.deepEqual([classes(plate("sheet")).includes("plan-dim"), badge?.textContent, classes(badge).includes("dim")], [true, "1", false]);
+  // Its session's avatar; found, still there, with its footprint's brackets.
+  const avatar = plate("sheet").querySelector(".avatar");
+  assert.deepEqual([classes(plate("sheet")).includes("plan-dim"), avatar?.dataset.agent], [true, "a"]);
   hoverAgents("a");
   await settle();
   const sheet = plate("sheet");
   assert.deepEqual(["plan-dim", "foot-firm", "fog-thick"].map((c) => classes(sheet).includes(c)), [true, true, true]);
-  assert.ok(sheet.querySelector(".spot-chip"));
-  // The page's rules dim a plate's body only: never the plate itself, its chips (the session's badge or chip) or its brackets (::after).
+  assert.equal(sheet.querySelector(".avatar"), avatar);
+  // The page's rules dim a plate's body only: never the plate itself, its agents or its brackets (::after).
   const rules = styles().match(/[^{}]*plan-dim[^{}]*\{[^}]*\}/g) ?? [];
   assert.ok(rules.length > 0);
   for (const rule of rules) {

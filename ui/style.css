@@ -223,15 +223,13 @@ h1 { margin: 0 0 var(--sp-4); }
 /* A landed task's session: a monochrome check mark, no colour (#53). */
 .glyph[data-glyph="check"]::after { content: "✓"; color: var(--muted); font-size: var(--size-xs); line-height: 1; }
 /* Status by shape (danielrispler/Falinks#572): a spinner while running, a dot at your turn, a filled dot once unseen, a ring
-   when idle or ended, and the "!" bubble when it needs you, the only colour (#1560). The pill is the map's spotlit chip's. */
+   when idle or ended, and the "!" bubble when it needs you, the only colour (#1560). */
 .glyph { flex: none; width: var(--glyph); height: var(--glyph); border-radius: 50%; display: grid; place-items: center; }
 .glyph[data-glyph="dot"]::after { content: ""; width: var(--dot); height: var(--dot); border-radius: 50%; background: var(--muted); }
 .glyph[data-glyph="filled"] { background: var(--fg); }
 .glyph[data-glyph="ring"] { box-shadow: inset 0 0 0 var(--hair) var(--faint); }
 .glyph[data-glyph="spinner"] { border: var(--mark) solid var(--line); border-top-color: var(--fg); animation: spin var(--spin) steps(12) infinite; }
 .glyph[data-glyph="bubble"] { width: var(--bubble); height: auto; aspect-ratio: 24 / 22; border-radius: 0; background: var(--needs-you-mark) center / contain no-repeat; }
-.glyph[data-glyph="pill"] { width: auto; height: auto; border-radius: var(--radius); padding: 0 var(--sp-3); font-size: var(--size-xs);
-                            font-weight: 600; line-height: 1.6; color: var(--needs-you); background: var(--needs-you-bg); }
 @keyframes spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { .glyph[data-glyph="spinner"] { animation: none; } }
 
@@ -2142,15 +2140,15 @@ body[data-panel="pr"] .map-brief { margin-inline-start: max(0%, min(var(--inset)
 .plate.broken:is(.turn-lit, .plan-lit, .moment-lit, .moment-now) { box-shadow: inset 0 0 0 var(--hair) var(--failed), 0 0 0 var(--sp-2) color-mix(in srgb, var(--ring-warm) 35%, transparent), var(--shadow); }
 /* The plan's light (#900), in the brief's own light and no colour of its own: the current step's parts take the brief's ring (above) and
    the links between them its light; the plan's other parts a dashed cream outline, solid while their step's number is hovered. Every
-   other plate's body dims to the brief's dim, its background under a veil of the map and its text and marks faded, while its chips (the
-   session's badge or chip), its footprint brackets (::after) and its mist keep their usual strength. Each planned part's steps and new files sit under it. */
+   other plate's body dims to the brief's dim, its background under a veil of the map and its text and marks faded, while the
+   agents on it, its footprint brackets (::after) and its mist keep their usual strength. Each planned part's steps and new files sit under it. */
 .plate:is(.plan-planned, .plan-preview) { outline: var(--hair) dashed var(--plan-dash); outline-offset: var(--halo); }
 .plate.plan-preview { outline-style: solid; }
 .map-links .link.plan-lit { stroke: var(--plan-link); stroke-width: var(--link-focus-width); }
 .plate.plan-dim::before { content: ""; position: absolute; inset: 0; z-index: var(--z-behind-2); border-radius: inherit; background: var(--map-bg); opacity: calc(1 - var(--brief-dim)); }
 .plate.plan-dim > :is(.plate-open, .plate-marks, .zone-toggle), .actor.plan-dim { opacity: var(--brief-dim); }
 .plan-badges { position: absolute; left: var(--sp-4); top: calc(100% + var(--sp-5)); display: flex; gap: var(--sp-1); }
-.plate.zone .plan-badges { top: calc(100% + var(--sp-7) + var(--sp-2)); } /* under the zone's chips */
+.plate.zone .plan-badges { top: calc(100% + var(--sp-7) + var(--sp-2)); } /* under the zone's stack */
 .plan-badges > :is(.plan-num, .plan-new) { min-width: var(--plan-badge); height: var(--plan-badge); padding: 0 var(--sp-2); border-radius: calc(var(--plan-badge) / 2); display: grid; place-items: center;
                        font: 600 var(--size-small) / 1 var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); background: var(--raised); box-shadow: inset 0 0 0 var(--hair) var(--plate-edge); }
 .plan-badges > .plan-num.on { color: var(--bg); background: var(--brief-light); box-shadow: none; }

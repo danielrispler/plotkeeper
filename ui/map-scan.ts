@@ -1,5 +1,5 @@
 // The scan screen (spec danielrispler/plotkeeper#753, "The free scan"; tickets #760, #761): a git repository with no map opens on its free scan. The
-// proposed parts are grey plates, each with its folder and file count and the badge of the agents on it (#1562, `map-agents.ts`), with no fog
+// proposed parts are grey plates, each with its folder and file count and the agents on it (#1562, `map-agents.ts`), with no fog
 // or footprints, and the import links the readers computed are lines between them, below a card: the title, one line, Draft the map with its recommendation, and two drawers' openers.
 // The card says how many loose files the scan's placement rule placed (spec #1092, "Placement"), and the Adjust drawer lists them, a row a
 // folder with its reason and a choice to change it (Placed for you), and the folders left out; the other holds the copy-prompt for another agent. A plate's press opens its
@@ -315,7 +315,7 @@ export function plateCanvas(body: HTMLElement, doc: Doc, previous: HTMLElement |
 
 // The grey plates, the zones' frames and the lines; a plate's press, or a frame header's, opens its actions.
 function drawCanvas(body: HTMLElement, doc: Doc, scan: MapScan, acts: ScanActs, previous: HTMLElement | null = null): HTMLElement {
-  // The actions of the plate last pressed: one popover in the top layer, beside its opener by the rule the badges' list follows (`style.css`).
+  // The actions of the plate last pressed: one popover in the top layer, beside its opener by the rule the list of a part's agents follows (`style.css`).
   const menu = text("div", "", "menu map-scan-actions");
   menu.setAttribute("popover", "auto");
   menu.setAttribute("aria-label", "Change this part");

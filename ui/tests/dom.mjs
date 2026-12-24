@@ -100,7 +100,10 @@ class StandIn {
       typeof name === "string" && this.hasAttribute(dataName(name)) ? { value: this.getAttribute(dataName(name)), enumerable: true, configurable: true, writable: true } : undefined,
   });
   // `setProperty` sets a custom property as a field, out of the fields a test compares.
-  style = Object.defineProperty({}, "setProperty", { value(/** @type {string} */ name, /** @type {string} */ value) { this[name] = value; } });
+  style = Object.defineProperties({}, {
+    setProperty: { value(/** @type {string} */ name, /** @type {string} */ value) { this[name] = value; } },
+    getPropertyValue: { value(/** @type {string} */ name) { return this[name] ?? ""; } },
+  });
   // Reads and writes `className`, so a class a draw adds or drops is seen by `.cls` selectors and by tests.
   classList = {
     contains: (/** @type {string} */ name) => this.className.split(/\s+/).includes(name),
@@ -144,6 +147,10 @@ class StandIn {
   }
   get firstElementChild() {
     return this.childNodes.find((c) => c instanceof StandIn) ?? null;
+  }
+  get nextElementSibling() {
+    const beside = held.get(this)?.childNodes ?? [];
+    return beside.slice(beside.indexOf(this) + 1).find((c) => c instanceof StandIn) ?? null;
   }
   removeAttribute(name) {
     this.attrs.delete(name);
@@ -297,7 +304,11 @@ class LiveStandIn extends FieldStandIn {
   // Its inline style writes its `style` attribute, as a browser's does, so `patch` copies a new draw's style onto a kept node; a custom
   // property set by `setProperty` is written the same way.
   style = new Proxy(/** @type {Record<string, string>} */ ({}), {
-    get: (props, name) => (name === "setProperty" ? (/** @type {string} */ key, /** @type {string} */ value) => (this.style[key] = value) : props[/** @type {string} */ (name)]),
+    get: (props, name) => {
+      if (name === "setProperty") return (/** @type {string} */ key, /** @type {string} */ value) => (this.style[key] = value);
+      if (name === "getPropertyValue") return (/** @type {string} */ key) => props[key] ?? "";
+      return props[/** @type {string} */ (name)];
+    },
     set: (props, name, value) => {
       props[/** @type {string} */ (name)] = value;
       this.setAttribute("style", Object.entries(props).map(([k, v]) => `${k}: ${v}`).join("; "));

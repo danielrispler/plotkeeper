@@ -2,7 +2,7 @@
 // the spotlit session, run on the `tsc` output.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { footprint, footprintNote, homePart, spotlightView, marked, notPlacedLine, notPlacedTarget, placeGroups, agentsOn, badgeOf, standing, sessionHere, spotlit, turnLight, oldTurn, OLD_TURN } from "../../dist/map-live.js";
+import { footprint, footprintNote, marked, notPlacedLine, notPlacedTarget, pixelsOn, placeGroups, agentsOn, seated, seatRoom, standing, sessionHere, spotlit, turnLight, oldTurn, OLD_TURN } from "../../dist/map-live.js";
 
 const day = 24 * 60 * 60 * 1000;
 const now = 100 * day;
@@ -265,83 +265,77 @@ test("a session that left the map comes back at its next prompt where it stood",
   assert.deepEqual(at(seen.kept, "running", read("stray.txt")).agents.map((one) => [one.part, one.look]), [["core", "reading"]]);
 });
 
-// What a plate shows: a part's agents, or a closed zone's, whose parts' agents all stand on its plate (#1562), and the count badge they make.
-test("a plate has the agents of its parts, each with its files there, and its badge counts their sessions once", () => {
+// What a plate shows: a part's agents, or a closed zone's, whose parts' agents all stand on its plate (#1562).
+test("a plate has the agents of its parts, each with its files there", () => {
   const { agents } = standing([
     session("a", "running", { ...edited("core/x.rs"), agents: [worker("w1", read("ui/w.ts")), worker("w2", read("core/y.rs"))], turns: [turn(["ui/w.ts", "core/x.rs"])] }),
     session("b", "running", read("core/y.rs")),
     session("c", "needs_you", { ...read("hook/h.rs"), asker: { agent: "w3", since: 1 }, agents: [worker("w3", read("ui/w.ts"))] }),
   ], placed, {}, now, order, here);
-  /** @type {{ name: string, parts: string[], want: [string, string, string[]][], badge: [string, string[], boolean][] | undefined }[]} */
+  /** @type {{ name: string, parts: string[], want: [string, string, string[]][] }[]} */
   const cases = [
-    { name: "a part", parts: ["core"], want: [["a", "editing", ["core/x.rs"]], ["a w2", "reading", []], ["b", "reading", []]], badge: [["a", ["w2"], false], ["b", [], false]] },
-    { name: "a part with only subagents, one of them asking", parts: ["window"], want: [["c w3", "needs-you", []], ["a w1", "reading", []]], badge: [["c", ["w3"], true], ["a", ["w1"], false]] },
-    { name: "the asking subagent's session carries no accent", parts: ["hook"], want: [["c", "reading", []]], badge: [["c", [], false]] },
-    { name: "a closed zone", parts: ["core", "window"], want: [["c w3", "needs-you", []], ["a", "editing", ["ui/w.ts", "core/x.rs"]], ["a w1", "reading", []], ["a w2", "reading", []], ["b", "reading", []]],
-      badge: [["c", ["w3"], true], ["a", ["w1", "w2"], false], ["b", [], false]] },
-    { name: "nobody there", parts: ["server"], want: [], badge: undefined },
+    { name: "a part", parts: ["core"], want: [["a", "editing", ["core/x.rs"]], ["a w2", "reading", []], ["b", "reading", []]] },
+    { name: "a part with only subagents, one of them asking", parts: ["window"], want: [["c w3", "needs-you", []], ["a w1", "reading", []]] },
+    { name: "the asking subagent's session does not ask", parts: ["hook"], want: [["c", "reading", []]] },
+    { name: "a closed zone", parts: ["core", "window"], want: [["c w3", "needs-you", []], ["a", "editing", ["ui/w.ts", "core/x.rs"]], ["a w1", "reading", []], ["a w2", "reading", []], ["b", "reading", []]] },
+    { name: "nobody there", parts: ["server"], want: [] },
   ];
-  for (const { name, parts, want, badge } of cases) {
-    const on = agentsOn(agents, parts);
-    assert.deepEqual(on.map((one) => [one.key, one.look, one.files]), want, name);
-    const made = badgeOf(on);
-    assert.deepEqual(made?.rows.map((row) => [row.session.id, row.subagents.map((each) => each.id), row.asks]), badge, name);
-    if (made) assert.equal(made.accent, badge?.some(([, , asking]) => asking), name);
+  for (const { name, parts, want } of cases) assert.deepEqual(agentsOn(agents, parts).map((one) => [one.key, one.look, one.files]), want, name);
+});
+
+// Who has which seat (spec #1556, "Several agents on one part"), as sequences: each step is who stands on the part, in `agentsOn`'s order
+// ("b!" needs the user), and how many seats it has room for, and what it leaves: the seats from the right corner leftwards, then the count.
+test("the first to come has the corner, a seat is kept until its agent leaves, and one that needs you does not wait while another could", () => {
+  /** @type {{ name: string, steps: [string, number, string][] }[]} */
+  const cases = [
+    { name: "arrivals take the next seat, then the count, and move nobody", steps: [["a", 3, "a"], ["a b", 3, "a b"], ["a b c", 3, "a b c"], ["a b c d", 3, "a b c +d"], ["a b c d e", 3, "a b c +d e"]] },
+    { name: "one that arrives first in the session list's order is seated last all the same", steps: [["b", 3, "b"], ["a b", 3, "b a"], ["c! a b", 3, "b a c"]] },
+    { name: "with nobody waiting the others close up", steps: [["a b c", 3, "a b c"], ["b c", 3, "b c"], ["c", 3, "c"]] },
+    { name: "with somebody waiting the free seat is theirs, first come first, and nobody else moves", steps: [["a b c d e", 3, "a b c +d e"], ["b c d e", 3, "d b c +e"], ["b d e", 3, "d b e"]] },
+    { name: "a leaver and an arriver in one update: the arriver takes the free seat", steps: [["a b c", 3, "a b c"], ["b c d", 3, "d b c"]] },
+    { name: "the same with somebody waiting: the one who waits has it, and the arriver waits", steps: [["a b c d", 3, "a b c +d"], ["a c d e", 3, "a d c +e"]] },
+    { name: "one in the count that comes to need you takes the seat beside the count, whose agent waits first", steps: [["a b c d e", 3, "a b c +d e"], ["e! a b c d", 3, "a b e +c d"], ["a b c d e", 3, "a b e +c d"], ["b c d e", 3, "c b e +d"]] },
+    { name: "two at once take the two seats beside it", steps: [["a b c d e", 3, "a b c +d e"], ["d! e! a b c", 3, "a e d +b c"]] },
+    { name: "one that has a seat keeps it when it needs you", steps: [["a b c d", 3, "a b c +d"], ["a! b c d", 3, "a b c +d"]] },
+    { name: "it takes no seat from another that needs you", steps: [["a b c d", 3, "a b c +d"], ["c! d! a b", 3, "a d c +b"]] },
+    { name: "when every seated agent needs you, one more waits, and has the next free seat before those who came first", steps: [["a! b! c!", 3, "a b c"], ["a! b! c! d e", 3, "a b c +d e"], ["a! b! c! e! d", 3, "a b c +d e"], ["a! c! e! d", 3, "a e c +d"]] },
+    { name: "a free seat goes to one that needs you before those who came first", steps: [["a b c d e", 3, "a b c +d e"], ["e! a c d", 3, "a e c +d"]] },
+    { name: "a part that gets narrower keeps the first seats, and wider again gives the others theirs back", steps: [["a b c", 3, "a b c"], ["a b c", 1, "a +b c"], ["a b c", 2, "a b +c"], ["a b c", 3, "a b c"]] },
+    { name: "one that needs you keeps a seat as the part gets narrower", steps: [["a b c", 3, "a b c"], ["c! a b", 2, "a c +b"], ["c! a b", 1, "c +a b"], ["c! a b", 3, "c a b"]] },
+    { name: "one that ends while it waits is gone from the count, and comes back last", steps: [["a b c d e", 3, "a b c +d e"], ["a b c e", 3, "a b c +e"], ["a b c d e", 3, "a b c +e d"]] },
+    { name: "everybody leaves, and the next one has the corner", steps: [["a b", 3, "a b"], ["", 3, ""], ["b a", 3, "b a"]] },
+  ];
+  for (const { name, steps } of cases) {
+    /** @type {import("../../dist/map-live.js").Seats | undefined} */
+    let seats;
+    for (const [i, [who, room, want]] of steps.entries()) {
+      seats = seated(seats, who.split(" ").filter(Boolean).map((one) => ({ key: one.replace("!", ""), look: one.endsWith("!") ? "needs-you" : "reading" })), room);
+      assert.equal([...seats.seats, ...(seats.waiting.length ? [`+${seats.waiting.join(" ")}`] : [])].join(" "), want, `${name}, step ${i + 1}`);
+    }
   }
 });
 
-// The home part (#562): where the spotlit session's line sits. Each row: the session, the map's reading order, the home part it gets, and
-// the chips' parts where the row says them (the home is always one of them).
-test("the home part is a Running session's in-flight edit's part, else the part with most counted files, a tie to reading order", () => {
-  const turns = [turn(["core/x.rs", "core/y.rs", "server/s.rs"])];
-  const tie = [turn(["core/x.rs", ["ui/w.ts", "w1"], "server/s.rs"])];
-  const done = [turn(["core/x.rs", ["server/s.rs", "w2"]])];
-  /** @type {{ name: string, s: import("../../dist/types.js").Session, order?: string[], want: string | null, chips?: string[] }[]} */
-  const cases = [
-    { name: "Running with an edit in flight in a part: that part, though core holds more files", want: "hook",
-      s: session("a", "running", { turns, last_step: { tool: "Edit", detail: "/w/p/hook/h.rs" } }) },
-    { name: "an in-flight file no part owns falls through to most files", want: "core",
-      s: session("a", "running", { turns, last_step: { tool: "Write", detail: "/w/p/stray.txt" } }) },
-    { name: "a stale last edit of a session that is not Running falls through too", want: "core",
-      s: session("a", "needs_you", { turns, last_step: { tool: "Edit", detail: "/w/p/hook/h.rs" } }) },
-    { name: "a tie goes to the map's reading order", want: "window", s: session("a", "running", { agents: [worker("w1")], turns: tie }) },
-    { name: "a tie goes to the map's reading order, another order", want: "server", order: ["server", "core", "window"], s: session("a", "running", { agents: [worker("w1")], turns: tie }) },
-    // A finished Worker's files count no more than they do for the chips, so the home is always one of the chips' parts (outside review).
-    { name: "a finished Worker's files do not count", want: "core", chips: ["core"], s: session("a", "running", { agents: [worker("w2", { status: "completed" })], turns: done }) },
-    { name: "no part: no home", want: null, s: session("a", "running", { turns: [turn(["stray.txt"])] }) },
-    // The new row (spec #999): the home follows the files of every now turn, not the latest turn's alone.
-    { name: "the home follows the now turns' files, a wake-up turn's included", want: "core", chips: ["core", "server", "hook"],
-      s: session("a", "your_turn", { agents: [worker("w1", { turn: 0 })], turns: [turn(["core/x.rs", "core/y.rs", ["server/s.rs", "w1"]], day), turn(["hook/h.rs"])] }) },
-    { name: "a path in two now turns counts once", want: "core", order: ["core", "window"],
-      s: session("a", "your_turn", { agents: [worker("w1", { turn: 0 })], turns: [turn([["ui/w.ts", "w1"], ["core/x.rs", "w1"]], day), turn(["ui/w.ts"])] }) },
-  ];
-  assert.deepEqual(cases.map(({ name, s, order: given }) => [name, homePart(s, placed, now, given ?? order)]), cases.map(({ name, want }) => [name, want]));
-  for (const { name, s, chips } of cases) if (chips) assert.deepEqual(spotlightView({}, s, placed, now, order).chips.sort(), chips.sort(), name);
+// The prototype's measures: 33 px avatars 3 px apart, a count 28 px wide, on a plate 147 px wide on screen (1440 px wide), 129 at 1280 and
+// 92 on a map of 28 parts, whose avatars are 24.
+test("a part has room for three and a count, a narrow one for fewer, and any part for one", () => {
+  const cases = [[147, 33, 3, 3], [147, 33, 6, 3], [129, 29, 6, 3], [92, 24, 1, 3], [92, 24, 3, 3], [92, 24, 4, 2], [40, 24, 2, 1], [0, 24, 5, 1]];
+  assert.deepEqual(cases.map(([width, size, agents]) => [width, size, agents, seatRoom(width, size, agents)]), cases);
 });
 
-// The spotlight's view (#562): each row a spotlit session (null for none), the badges' sessions the others make, and what the view says.
-test("a spotlit session's chips replace its badges on its now parts; the other badges dim, a Needs-you one stays full", () => {
-  const others = [session("b", "running", read("core/x.rs")), session("d", "running", read("hook/h.rs")), session("c", "needs_you", read("server/s.rs"))];
-  const hookOnly = [session("b", "running", read("hook/h.rs"))];
-  /** @type {{ name: string, spot: import("../../dist/types.js").Session | null, others: import("../../dist/types.js").Session[], want: { chips: string[], home: string | null, dimmed: string[] } }[]} */
-  const cases = [
-    // Core's badge gives way to the chip; hook dims; server needs you and stays full.
-    { name: "the latest turn's parts get chips, the badges of the rest dim but a Needs-you one", others, want: { chips: ["core", "window"], home: "core", dimmed: ["hook"] },
-      spot: session("a", "idle", { turns: [turn(["server/s.rs"], 2 * day), turn(["core/x.rs", "core/y.rs", "ui/w.ts"])] }) },
-    { name: "with no spotlit session nothing changes", spot: null, others, want: { chips: [], home: null, dimmed: [] } },
-    { name: "a session with no part in its latest turn has no chip and no home, and still dims the badges", others: hookOnly, want: { chips: [], home: null, dimmed: ["hook"] },
-      spot: session("a", "ended", { turns: [turn(["core/x.rs"], 3 * day), turn([])] }) },
-    // The new row (spec #999): the chips follow the now turns.
-    { name: "the chips follow the now turns, a spawning turn that is not the latest included", others: hookOnly, want: { chips: ["core", "window"], home: "window", dimmed: ["hook"] },
-      spot: session("a", "your_turn", { agents: [worker("w1", { turn: 0 })], turns: [turn(["core/x.rs", ["ui/w.ts", "w1"]], day), turn([])] }) },
-  ];
-  const got = cases.map(({ name, spot, others: rest }) => {
-    const { agents } = standing(rest, placed, {}, now, order, here);
-    const byPart = Object.fromEntries(order.flatMap((part) => { const badge = badgeOf(agentsOn(agents, [part])); return badge ? [[part, badge]] : []; }));
-    const view = spotlightView(byPart, spot, placed, now, order);
-    return [name, { ...view, chips: view.chips.sort() }];
-  });
-  assert.deepEqual(got, cases.map(({ name, want }) => [name, want]));
+// The file pixels of a part: one a file its agents changed in their current work, wherever each stands now, in the colour of the one that
+// changed it last, kept in the order they first showed.
+test("a part has a pixel for each file changed there, by the agent that changed it last, and a finished agent's are done", () => {
+  const at = (path, time) => ({ last_touch: { path: `/w/p/${path}`, changed: true, at: time } });
+  const a = session("a", "running", { ...at("ui/w.ts", 5), agents: [worker("w1", at("core/y.rs", 3))], turns: [turn(["core/x.rs", "ui/w.ts", ["core/y.rs", "w1"]])] });
+  const shows = (sessions, parts, before = []) => pixelsOn(standing(sessions, placed, {}, now, order, here).agents, parts, before).map((one) => [one.path, one.agent.key, one.done]);
+  assert.deepEqual(shows([a], ["core"]), [["core/x.rs", "a", false], ["core/y.rs", "a w1", false]], "a left core, and its file is still changed there");
+  assert.deepEqual(shows([a], ["hook"]), []);
+  assert.deepEqual(shows([a], ["core", "window"]).length, 3, "a closed zone has its parts'");
+  // Another session changes core/x.rs after a did, and needs the user, so it is listed first: the colour changes, the order does not.
+  const b = session("b", "needs_you", { ...at("core/x.rs", 9), turns: [turn(["core/x.rs", "core/y.rs"])] });
+  assert.deepEqual(shows([a, b], ["core"], ["core/x.rs", "core/y.rs"]), [["core/x.rs", "b", false], ["core/y.rs", "a w1", false]]);
+  assert.deepEqual(shows([a, b], ["core"], ["core/y.rs", "core/gone.rs"]), [["core/y.rs", "a w1", false], ["core/x.rs", "b", false]], "a file gone leaves no gap");
+  assert.deepEqual(shows([{ ...b, state: "your_turn", unseen: true }], ["core"]).map(([, , done]) => done), [true, true]);
 });
 
 test("the not placed line counts only the unplaced sessions that need you, and is absent with none (#694)", () => {

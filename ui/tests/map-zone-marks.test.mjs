@@ -1,21 +1,21 @@
-// A closed zone's marks (spec #834, ticket #843): the mist, one session badge or the spotlit session's chip, the footprint brackets, the
+// A closed zone's marks (spec #834, ticket #843): the mist, the agents on its parts (#1563), the footprint brackets, the
 // broken-law dot and rim, a story turn's light and pre-flight's frame roll up from its parts; opening the zone moves each to the parts and
 // the frame carries none, folding it brings them back. Drawn whole on the tests' small DOM (`dom.mjs`).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { El, fakeDocument, tauri } from "./dom.mjs";
+import { connect, fakeDocument, Live, tauri } from "./dom.mjs";
 
 const els = new Map();
 const get = (id) => {
-  if (!els.has(id)) els.set(id, Object.assign(new El("div"), { hidden: false }));
+  if (!els.has(id)) els.set(id, connect(Object.assign(new Live("div"), { hidden: false })));
   return els.get(id);
 };
 const body = { classList: { contains: () => true, add() {}, remove() {}, toggle() {} } };
-globalThis.document = fakeDocument({ getElementById: get, body, createElementNS: (_ns, tag) => new El(tag) });
+globalThis.document = fakeDocument({ getElementById: get, body, createElementNS: (_ns, tag) => new Live(tag) }, Live);
 globalThis.history = /** @type {any} */ ({ replaceState() {} });
 globalThis.location = /** @type {any} */ ({ hash: "", pathname: "/", search: "" });
 globalThis.matchMedia = /** @type {any} */ (() => ({ matches: false }));
-El.prototype.animate = () => {};
+Live.prototype.animate = () => ({ finished: Promise.resolve() });
 
 const part = (id, zone) => ({ id, name: id, caption: "", purpose: "", holds: [], tier: "core", paths: [], ...(zone ? { zone } : {}) });
 // srv holds server and install, win holds sheet and hook; page stands alone.
@@ -133,21 +133,28 @@ test("pre-flight's dashed frame and word: a closed zone holding a predicted or p
   assert.deepEqual(read(), closed);
 });
 
-test("one session badge: the count of distinct sessions on any part, accented when one needs Daniel, on the closed zone only; Tab reaches it after the +/−", async () => {
-  // a stands on server, b on install, c on hook.
+// Who stands on a plate, from left to right as Tab goes: the count's words, then the avatars' agents.
+const stands = (node) => (node?.querySelectorAll("button[data-on-plate]") ?? []).map((one) => one.dataset.agent ?? one.textContent).join(" ");
+
+test("the agents on a closed zone's parts stand on its plate, and on their own parts once it opens; Tab reaches them after the +/−", async () => {
+  // a stands on server, b (needs you) on install, c on hook. A plate that is not measured has one seat.
   await show({}, {}, [sessions[0], { ...sessions[1], ...touching("s/install.rs") }, session("c", "running", ["w/hook.ts"])]);
-  const badge = (node) => node?.querySelector(".session-badge");
-  const read = () => [badge(zonePlate("srv"))?.textContent ?? null, classes(badge(zonePlate("srv"))).includes("needs-you"), badge(zonePlate("win"))?.textContent ?? null, badge(plate("server"))?.textContent ?? null, badge(frame("srv")) ?? null];
+  const read = () => [zonePlate("srv"), zonePlate("win"), plate("server"), plate("install"), frame("srv")].map(stands);
   const marks = await cycle(read);
-  // One badge counting the two sessions on srv's parts; win holds c's hook. A session is on one part, however many its turn changed.
-  assert.deepEqual(marks.closed, ["2", true, "1", null, null]);
-  assert.deepEqual(marks.open, [null, false, "1", "1", null]);
+  // An agent is on one part, however many its turn changed.
+  assert.deepEqual(marks.closed, ["+1 b", "c", "", "", ""]);
+  assert.deepEqual(marks.open, ["", "c", "a", "b", ""]);
   assert.deepEqual(marks.folded, marks.closed);
-  const order = zonePlate("srv").querySelectorAll("button").map((b) => b.getAttribute("data-key") ?? (b.className.includes("session-badge") ? "badge" : ""));
-  assert.deepEqual(order, ["zone srv", "zone-toggle srv", "badge", "resize srv"]);
-  // Its press opens the list a part's badge opens, of the zone's sessions.
-  press(badge(zonePlate("srv")));
-  assert.deepEqual(get("map-badge-list").querySelectorAll(".session-pick").map((row) => row.dataset.session), ["b", "a"]);
+  const order = zonePlate("srv").querySelectorAll("button").map((b) => b.getAttribute("data-key") ?? b.dataset.agent);
+  assert.deepEqual(order, ["zone srv", "zone-toggle srv", "crew-count srv", "b", "resize srv"]);
+  // The count's press opens the list of everybody in the zone.
+  press(zonePlate("srv").querySelector(".crew-count"));
+  assert.deepEqual(get("map-badge-list").querySelectorAll(".agent-pick").map((row) => row.dataset.session), ["b", "a"]);
+  // A move between two of its parts moves nobody on it.
+  const avatar = zonePlate("srv").querySelector(".avatar");
+  liveSessions = [sessions[0], { ...sessions[1], ...touching("s/server.rs") }];
+  paint();
+  assert.equal(zonePlate("srv").querySelector(".avatar"), avatar);
 });
 
 test("the footprint brackets: a closed zone shows firm when any of its parts is in the spotlit session's latest turn, faint when it holds only older ones", async () => {
@@ -159,21 +166,6 @@ test("the footprint brackets: a closed zone shows firm when any of its parts is 
   const marks = await cycle(read);
   assert.deepEqual(marks.closed, ["foot-faint", "foot-firm", "", ""]);
   assert.deepEqual(marks.open, ["", "foot-firm", "", "foot-faint"]);
-  assert.deepEqual(marks.folded, marks.closed);
-  hoverAgents(null);
-});
-
-test("the spotlight: a closed zone holding a part of the spotlit session's latest turn shows its chip in place of its badge, with its line when the home part is inside; other badges dim", async () => {
-  await show({}, {}, [sessions[0], { ...sessions[1], ...touching("w/sheet.ts") }]);
-  hoverAgents("a");
-  await settle();
-  const chip = (node) => node?.querySelector(".spot-chip") ?? null;
-  const read = () => [Boolean(chip(zonePlate("srv"))), chip(zonePlate("srv"))?.querySelector(".spot-chip-line")?.textContent ?? null, zonePlate("srv")?.querySelector(".session-badge") ?? null, zonePlate("win")?.querySelector(".session-badge")?.className.includes("dim") ?? null, Boolean(chip(plate("server"))), chip(plate("server"))?.querySelector(".spot-chip-line")?.textContent ?? null, chip(plate("page"))?.querySelector(".spot-chip-line")?.textContent ?? null, Boolean(chip(frame("srv")))];
-  const marks = await cycle(read);
-  // a's latest turn is server (inside srv) and page; srv comes first in reading order, so its home part, server, holds the line. win's badge
-  // needs Daniel (b) and is not dimmed.
-  assert.deepEqual(marks.closed, [true, "editing", null, false, false, null, null, false]);
-  assert.deepEqual(marks.open, [false, null, null, false, true, "editing", null, false]);
   assert.deepEqual(marks.folded, marks.closed);
   hoverAgents(null);
 });
@@ -205,19 +197,20 @@ const orchestrator = (status2 = "running") => {
   return { ...session("o", "your_turn", []), agents: [sub("w1"), sub("w2", status2)], turns: [spawning, turn(["w/sheet.ts"])] };
 };
 
-test("a badge's open list loses a subagent that finishes, with the list open and the map not redrawn", async () => {
-  await show({}, {}, [orchestrator()]);
+test("the open list loses a subagent that finishes, with the list open and the map not redrawn", async () => {
+  const third = { ...sub("w3"), last_touch: { path: "/z/s/server.rs", changed: false, at: now } };
+  const three = (status) => ({ ...orchestrator(status), agents: [...orchestrator(status).agents, third] });
+  await show({}, {}, [three("running")]);
   const closedZone = zonePlate("srv");
-  const badge = closedZone.querySelector(".session-badge");
-  assert.equal(badge?.textContent, "1", "the seen Your-turn session is badged for its running subagents");
-  assert.equal(classes(badge).includes("needs-you"), false);
-  press(badge);
+  const count = closedZone.querySelector(".crew-count");
+  assert.equal(stands(closedZone), "+2 o w1", "the seen Your-turn session is not there, its running subagents are");
+  press(count);
   const list = get("map-badge-list");
-  const rows = () => list.querySelectorAll(".session-pick").map((row) => (row.dataset.session ? "session" : row.querySelector(".session-pick-name")?.textContent));
-  assert.deepEqual(rows(), ["session", "worker w1", "worker w2"]);
-  liveSessions = [orchestrator("completed")];
+  const rows = () => list.querySelectorAll(".agent-pick-name").map((row) => row.textContent);
+  assert.deepEqual(rows(), ["worker w1", "worker w2", "worker w3"]);
+  liveSessions = [three("completed")];
   paint();
-  assert.deepEqual(rows(), ["session", "worker w1"]);
+  assert.deepEqual(rows(), ["worker w1", "worker w3"]);
   assert.equal(list.matches(":popover-open"), true, "the list stays open");
   assert.equal(zonePlate("srv"), closedZone, "the plate was not redrawn");
   list.hidePopover();

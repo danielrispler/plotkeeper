@@ -639,9 +639,11 @@ function settle(node: Node) {
   }
 }
 
-// Puts `node` before `at` in `parent`, at its end for null: by `moveBefore` when both are in the page and the browser has it (Chrome
-// 133+), so a moved node keeps its focus and state; else by `insertBefore`, which takes it out of the page first.
-function place(parent: Node, node: Node, at: Node | null) {
+/**
+ * Puts `node` before `at` in `parent`, at its end for null: by `moveBefore` when both are in the page and the browser has it (Chrome
+ * 133+), so a moved node keeps its focus and state; else by `insertBefore`, which takes it out of the page first.
+ */
+export function place(parent: Node, node: Node, at: Node | null) {
   const into = parent as Node & { moveBefore?: (node: Node, at: Node | null) => void };
   if (into.moveBefore && node.isConnected && parent.isConnected) into.moveBefore(node, at);
   else parent.insertBefore(node, at);

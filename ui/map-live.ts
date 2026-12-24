@@ -139,7 +139,9 @@ export function oldTurn(turn: Pick<Turn, "started_at" | "ended_at">, trees: bool
 // Where the agents stand (spec #1556, ticket #1562): who is on the map, on which part, with which look and which changed files.
 
 // How an agent looks where it stands: it has changed nothing this turn, it has, it needs the user, or it is done and nobody has looked.
-type Look = "reading" | "editing" | "needs-you" | "finished";
+export type Look = "reading" | "editing" | "needs-you" | "finished";
+/** A look in words, for an avatar's name and tag and a list's row: no state is said by colour or shape alone. */
+export const lookWords: Record<Look, string> = { reading: "Reading", editing: "Editing", "needs-you": "Needs you", finished: "Finished" };
 // An agent on the map: a session's own (`subagent` null) or a running subagent, its `agentKey`, the part it stands on and the files its
 // current work changed that a part holds, each with that part.
 export type Standing = { key: string; session: Session; subagent: Subagent | null; part: string; look: Look; files: { path: string; part: string }[] };
@@ -263,42 +265,76 @@ export const agentsOn = (agents: Standing[], parts: string[]): AgentHere[] =>
   agents.flatMap(({ key, session, subagent, look, part, files }) =>
     parts.includes(part) ? [{ key, session, subagent, look, files: files.filter((file) => parts.includes(file.part)).map((file) => file.path) }] : []);
 
-// A badge's session: the session, its running subagents there, and whether one of its agents there needs the user.
-export type BadgeRow = { session: Session; subagents: Subagent[]; asks: boolean };
-// A plate's count badge: the sessions of the agents on it, each once; `accent` when one of those agents needs the user.
-export type Badge = { rows: BadgeRow[]; accent: boolean };
-export function badgeOf(agents: AgentHere[]): Badge | undefined {
-  const rows = new Map<string, BadgeRow>();
-  for (const { session, subagent, look } of agents) {
-    const row = rows.get(session.id) ?? { session, subagents: [], asks: false };
-    rows.set(session.id, row);
-    if (subagent) row.subagents.push(subagent);
-    row.asks ||= look === "needs-you";
+// Who sits where on a plate: the agents' keys from its right corner leftwards, and those who wait in the count, the first to come first.
+export type Seats = { seats: string[]; waiting: string[] };
+
+/**
+ * The seats of a plate with `room` of them, now that `here` stands on it (spec #1556, "Several agents on one part"). A seat is kept until its
+ * agent leaves; it is then the longest waiting one's, and only when nobody waits do the others close up. One that needs the user waits
+ * only while every seat is another such one's: it takes a free seat before the rest, else the one nearest the count of an agent that does
+ * not ask, which then waits first. So an arrival moves nobody but the one whose seat it takes.
+ */
+export function seated(before: Seats | undefined, here: Pick<AgentHere, "key" | "look">[], room: number): Seats {
+  const on = new Set(here.map((one) => one.key));
+  const asks = new Set(here.flatMap((one) => (one.look === "needs-you" ? [one.key] : [])));
+  const kept = (before?.seats ?? []).map((key) => (on.has(key) ? key : null));
+  const known = new Set([...(before?.seats ?? []), ...(before?.waiting ?? [])]);
+  const seats = Array.from({ length: room }, (_, i) => kept[i] ?? null);
+  const waiting = [...kept.slice(room).filter((key) => key !== null), ...(before?.waiting ?? []).filter((key) => on.has(key)), ...[...on].filter((key) => !known.has(key))];
+  const sit = (key: string, seat: number) => {
+    const from = seats[seat] ?? null;
+    seats[seat] = key;
+    waiting.splice(waiting.indexOf(key), 1);
+    if (from !== null) waiting.unshift(from);
+  };
+  for (const key of waiting.filter((one) => asks.has(one))) {
+    const free = seats.indexOf(null);
+    const seat = free >= 0 ? free : seats.reduce((last, one, i) => (one !== null && !asks.has(one) ? i : last), -1);
+    if (seat >= 0) sit(key, seat);
   }
-  return rows.size ? { rows: [...rows.values()], accent: [...rows.values()].some((row) => row.asks) } : undefined;
+  for (let seat = seats.indexOf(null); seat >= 0 && waiting[0] !== undefined; seat = seats.indexOf(null)) sit(waiting[0], seat);
+  return { seats: seats.filter((key) => key !== null), waiting };
 }
 
-// The home part of a session, where its line sits while it is spotlit: while Running, the part that owns the in-flight edit's file; else the
-// part holding most of its now turns' counted paths, each once (`nowFiles`, so always one of the chips' parts); a tie goes to the map's reading
-// `order`. Null with no part.
-export function homePart(session: Session, placed: Placement, now: number, order: string[]): string | null {
-  const flight = inFlight(session);
-  const owner = flight ? placed[flight]?.[0] : undefined;
-  if (owner !== undefined) return owner;
-  const count = new Map<string, number>();
-  for (const path of new Set(nowFiles(session, now).map((file) => file.path))) for (const part of placed[path] ?? []) count.set(part, (count.get(part) ?? 0) + 1);
-  const rank = (part: string) => (order.includes(part) ? order.indexOf(part) : order.length);
-  return [...count].sort(([a, x], [b, y]) => y - x || rank(a) - rank(b))[0]?.[0] ?? null;
+// The most avatars on one part, how far apart they stand, the room the count takes beside them, and how far the row may pass the plate's
+// edges, the two together: pixels on screen.
+const MOST_SEATS = 3;
+/** The room between two avatars, and between the last and the count, in pixels on screen. */
+export const SEAT_GAP = 3;
+const COUNT_ROOM = 30;
+const PAST_EDGES = 10;
+/** The seats a plate `width` wide has room for, both on screen, for `agents` avatars of `size`: three, fewer where a count needs the room, never none. */
+export function seatRoom(width: number, size: number, agents: number): number {
+  for (let seats = MOST_SEATS; seats > 1; seats--) {
+    if (seats * (size + SEAT_GAP) - SEAT_GAP + (agents > seats ? COUNT_ROOM : 0) <= width + PAST_EDGES) return seats;
+  }
+  return 1;
 }
 
-// The spotlight's view while a session is spotlit: its chip on the parts of its now (`chips`, replacing their badges), its line on `home`, and
-// the other badges `dimmed`, but a badge with the Needs-you accent.
-export type SpotlightView = { chips: string[]; home: string | null; dimmed: string[] };
-export function spotlightView(byPart: Record<string, Badge>, spot: Session | null, placed: Placement, now: number, order: string[]): SpotlightView {
-  if (!spot) return { chips: [], home: null, dimmed: [] };
-  const chips = nowParts(spot, placed, now);
-  const dimmed = Object.entries(byPart).flatMap(([part, badge]) => (chips.includes(part) || badge.accent ? [] : [part]));
-  return { chips, home: chips.length ? homePart(spot, placed, now, order) : null, dimmed };
+// A file pixel: a file changed on a plate's parts, the agent whose colour it has, and whether that agent is done.
+export type Pixel = { path: string; agent: Standing; done: boolean };
+/**
+ * The file pixels of `parts`: one a file the agents changed there in their current work, wherever each stands now. The agent that changed a
+ * file last is the one whose last touch it is, the latest of them; between agents that have both gone on, the first listed. The files of
+ * `before` keep their order and new ones follow, so a pixel never moves past another.
+ */
+export function pixelsOn(agents: Standing[], parts: string[], before: string[]): Pixel[] {
+  const by = new Map<string, { agent: Standing; at: number }>();
+  for (const agent of agents) {
+    const { last_touch: touch } = agent.subagent ?? agent.session;
+    const touched = touchedPath(agent.subagent ?? agent.session, agent.session);
+    for (const { path, part } of agent.files) {
+      if (!parts.includes(part)) continue;
+      const at = touch && touched === path ? touch.at : 0;
+      const known = by.get(path);
+      if (!known || at > known.at) by.set(path, { agent, at });
+    }
+  }
+  const paths = [...before.filter((path) => by.has(path)), ...[...by.keys()].filter((path) => !before.includes(path))];
+  return paths.flatMap((path) => {
+    const agent = by.get(path)?.agent;
+    return agent ? [{ path, agent, done: agent.look === "finished" }] : [];
+  });
 }
 
 // The sessions among those no part holds that need Daniel: the only ones the map says anything about (#694), since the session list already

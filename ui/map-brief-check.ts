@@ -66,7 +66,7 @@ export function checkNode(view: MapView, step: BriefStep, check: BriefCheck) {
   return box;
 }
 
-// Redraws the check where it is, the Check button and the map's badges with it.
+// Redraws the check where it is, the Check button and the map's agents with it.
 function redrawCheck(view: MapView, step: BriefStep) {
   if (step.check && runs.get(step.check)?.run.answered()) gateOf()?.answered();
   const old = panel().querySelector(".brief-check");
