@@ -100,8 +100,8 @@
       <section class="spot" id="break" tabindex="-1" aria-labelledby="break-title">
         <h2 id="break-title">See what could break</h2>
         <p>Let Claude Code explain a pull request on your map, step by step. The last step says what could fail, and how to check.</p>
-        <p class="cost"><b>Needs Claude Code</b>, an explained map and the GitHub CLI. About $0.15 to $0.67 for each pull request, at API prices.</p>
-        <p class="made">We made this change for the demo. It is not a bug in Excalidraw.</p>
+        <p class="cost"><b>Needs Claude Code</b>, an explained map and the GitHub CLI. <span class="more">About $0.15 to $0.67 for each pull request, at API prices.</span></p>
+        <p class="made more">We made this change for the demo. It is not a bug in Excalidraw.</p>
       </section>
 
       <section class="spot" id="missed" tabindex="-1" aria-labelledby="missed-title">
@@ -148,17 +148,17 @@
       <p class="works"><span>Works with</span> Claude Code, Codex, Antigravity CLI, Cursor, OpenCode, Qwen Code, GitHub Copilot and Cline. <small>Not affiliated with or endorsed by their makers.</small></p>
     </section>
 
-    <section class="flow asks" id="asks" aria-labelledby="asks-title">
-      <h2 id="asks-title">Fair questions</h2>
+    <section class="flow asks" id="asks">
+      <h2>Fair questions</h2>
       <dl>
-        <div><dt>Is this real?</dt><dd>Yes. The map on this page is the product itself, playing back a recorded session on a copy of Excalidraw’s code, with its waits shortened. You can press any part of it.</dd></div>
+        <div><dt>Is this real?</dt><dd>Yes. The map on this page is the product itself, playing back a recorded session on a copy of Excalidraw’s code, with its waits shortened. You can press any part of it. We made the change it explains for this page: it is not a bug in Excalidraw.</dd></div>
         <div><dt>Does it send my code anywhere?</dt><dd>The map and the agents on it stay on your computer. Your code goes to a model only when you ask for an explanation or turn on summaries. The <a href="privacy.html">privacy policy</a> lists everything.</dd></div>
         <div><dt>Doesn’t my agent already do this?</dt><dd>Your agent tells you about its own work, in its own terminal. plotkeeper shows all of them in one place, on your code.</dd></div>
         <div><dt>Is it ever wrong?</dt><dd>Files and changes come from git and your agents’ hooks. Explanations come from a model and can be wrong, so each one links to the code.</dd></div>
       </dl>
     </section>
 
-    <section class="flow end" id="end" aria-label="Start plotkeeper">
+    <section class="flow end" id="end">
       <div class="whole" id="whole"></div>
       <p class="big"><span class="copy">
         <button type="button" class="cmd huge" command="--copy" commandfor="cmd-end" aria-label="Copy npx plotkeeper"><code id="cmd-end" translate="no">npx plotkeeper</code></button>

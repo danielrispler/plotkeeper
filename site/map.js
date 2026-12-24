@@ -1,18 +1,22 @@
 // The page is one map. Its words lie on the map, and scrolling moves the camera over both. The map itself is /play/, the product's own page
 // playing a recording, which this script leads through the `demo` object on its window. Until that has drawn, a picture of the same map
 // stands in its place, under the same camera. On a screen too low for this, and without this script, the page is plain text and the picture.
-import { around, between, clamp, ease, fit, rest } from "./camera.js";
+import { around, between, clamp, ease, fit, rest, union } from "./camera.js";
 
 // The piece of the map that each picture shows, in the map's units.
 const HOME = { wide: [-24, -34, 866, 600], phone: [-8, -14, 462, 588] };
 
-// How much of the map each topic shows at least, on a wide screen and on a phone, and what it opens there.
+// How much of the map each topic shows at least, on a wide screen and on a phone, how large at most, and what it opens there.
 const TOPICS = {
+  top: { most: 1.5 },
   who: { wide: [640, 400], phone: [462, 588], most: 1.3 },
   changed: { wide: [470, 330], phone: [462, 210], most: 1.2, opens: "part" },
   break: { wide: [540, 150], phone: [462, 116], most: 1.15, opens: "change" },
   missed: { wide: [506, 326], phone: [462, 210], most: 1.05, opens: "part" },
 };
+
+// On a phone a map that would be drawn smaller than this runs out of the screen's foot instead, so its names stay readable.
+const READABLE = 0.66;
 
 const byId = (id) => document.getElementById(id);
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -44,6 +48,8 @@ let viewport = null;
 
 const flying = () => root.classList.contains("fly");
 const home = () => (phone.matches ? HOME.phone : HOME.wide);
+// The whole map: the live one may have parts beyond the pictures' edge.
+const world = () => (demo ? union([home(), ...Object.values(demo.parts())]) : home());
 const end = () => tale.offsetHeight - size[1];
 const place = () => clamp(scrollY / end()) * last;
 
@@ -54,15 +60,15 @@ function measure() {
   const parts = demo?.parts() ?? {};
   words = spots.map((el) => ({ x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight }));
   cameras = spots.map((el, n) => {
-    const { wide, phone: narrow, most = 1.2, opens } = TOPICS[el.id] ?? {};
+    const { wide, phone: narrow, most, opens } = TOPICS[el.id];
     const ids = (about[el.id] ?? []).filter((id) => parts[id]);
-    const box = n && ids.length ? around(ids.map((id) => parts[id]), phone.matches ? narrow : wide, home()) : home();
+    const box = n && ids.length ? around(union(ids.map((id) => parts[id])), phone.matches ? narrow : wide, home()) : home();
     const { x, y, w: width, h: height } = words[n];
     const open = demo ? opens : null;
     if (tall) {
       const top = y + height + (n ? 18 : 10);
       const foot = { change: h * 0.485, part: h * 0.45 }[open] ?? 40;
-      return fit(box, [14, top, w - 28, Math.max(90, h - top - foot)], most);
+      return fit(box, [14, top, w - 28, Math.max(90, h - top - foot)], most, phone.matches ? READABLE : 0);
     }
     const from = x + width + (n ? 44 : 22);
     const side = open === "part" ? 400 : 0;
@@ -102,7 +108,7 @@ function cameraAt(at, past, area) {
   const from = Math.min(last - 1, Math.floor(at));
   const way = calm.matches ? Math.round(at - from) : rest(at - from, 0.17);
   // At the page's end the whole map comes up with it. Between the story and the end the map scrolls away as a page does.
-  if (area) return fit(home(), [tall ? 14 : 28, area.top, size[0] - (tall ? 28 : 56), area.height], tall ? 1.1 : 0.9);
+  if (area) return fit(world(), [tall ? 14 : 28, area.top, size[0] - (tall ? 28 : 56), area.height], tall ? 1.1 : 0.9);
   const camera = between(cameras[from], cameras[from + 1], way, ...size);
   return past > 0 ? { ...camera, y: camera.y - past } : camera;
 }
@@ -253,7 +259,7 @@ function drawMini() {
     into.append(el);
     return el;
   };
-  const [x, y, w, h] = HOME.wide;
+  const [x, y, w, h] = world();
   const svg = make("svg", { viewBox: `${x - 36} ${y - 36} ${w + 94} ${h + 90}`, width: 128, height: 92 }, byId("mini"));
   for (const [px, py, width, height] of Object.values(demo.parts())) make("rect", { class: "part", x: px, y: py, width, height, rx: 10 }, svg);
   viewport = make("rect", { class: "view", rx: 16 }, svg);
@@ -279,7 +285,8 @@ function subjects() {
   demo.light(lit);
   const plain = changed.filter((id) => !unread.includes(id));
   const busy = [plain.find((id) => working.includes(id)) ?? plain[0] ?? working[0]].filter(Boolean);
-  const found = { who: working, changed: busy, break: risk, missed: unread.slice(0, 1) };
+  const quiet = unread.find((id) => !working.includes(id)) ?? unread[0];
+  const found = { who: working, changed: busy, break: risk, missed: quiet ? [quiet] : [] };
   about = Object.fromEntries(Object.entries(found).map(([topic, ids]) => [topic, about[topic]?.length ? about[topic] : ids]));
   again();
 }
