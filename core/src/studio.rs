@@ -14,7 +14,7 @@ pub use tasks::{BranchQuery, TaskFacts, TaskQuery};
 use crate::{
     AGY_CAPABILITIES, AgyDrift, AgyDriftKind, Bytes, CardRequest, Change, CheckLists, FactFile,
     Facts, Fingerprint, Kind, LiveFacts, MIN_HISTORY, Outcome, Output, Position, Purpose, RootDiff,
-    Row, Session, State, Status, Subagent, SubagentLog, SubagentLogFile, Touch, TranscriptFormat,
+    Row, Session, State, Status, Subagent, SubagentLog, SubagentLogFile, TranscriptFormat,
     TurnDiff, TurnFiles, TurnFilesSnapshot, TurnTrees, Work, agy, checks, claude, cline, codex,
     compute_turn_files, copilot, cursor,
     event::{Event, Happened, Start, ToolKind},
