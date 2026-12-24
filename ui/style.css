@@ -83,11 +83,11 @@ body[data-layout="focus"] .list { visibility: hidden; }
    hint's sentence, the connection line and the port line (cut text, `cut()` in dom.ts) shrink to nothing and end in "…", so every button stays inside the window. The
    spacer takes the rest. The connection line gives way last: while it shows it quiets the reply toast's unreachable error (#1046), so it is
    the one message that must stay readable. The other text shrinks first, each to nothing, before it does; in a phone-width window the bar's
-   gaps tighten, so it keeps "Lost connection…" beside the buttons. */
+   gaps tighten and the Needs you chip keeps its words without its bubble, so it keeps "Lost connection…" beside the buttons. */
 .top > :not(.sp):not(.menu) { flex: none; }
 .top > :is(.bar-project, #port-line), #install-hint > .cut { flex: 0 1000 auto; min-width: 0; }
 .top > #connection { flex: 0 1 auto; min-width: 0; }
-@media (max-width: 30em) { .top { gap: var(--sp-3); } }
+@media (max-width: 30em) { .top { gap: var(--sp-3); } .top .chip::before { display: none; } }
 /* The install hint's line gives its sentence and buttons to the bar as items of their own, so the sentence shrinks and the buttons do not. */
 #install-hint:not([hidden]) { display: contents; }
 .connection.cut, #port-line.cut, #install-hint > .cut { overflow: hidden; text-overflow: ellipsis; }
