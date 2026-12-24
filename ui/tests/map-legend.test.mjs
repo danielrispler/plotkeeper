@@ -95,6 +95,9 @@ test("an open legend follows its map, and goes with it, its focus to the map", (
   live = liveOf({ timeline: true });
   show(surface("live", false));
   assert.deepEqual([button.hidden, legend.popoverOpen, document.activeElement], [true, false, canvas]);
+  live = null;
+  show(surface("scan", false));
+  assert.deepEqual([button.hidden, legend.popoverOpen, document.activeElement], [true, false, canvas], "over the free map too");
   show(null);
   assert.deepEqual([button.hidden, legend.popoverOpen, document.activeElement], [true, false, get("map")]);
   showSurface(surface("scan"));

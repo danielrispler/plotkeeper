@@ -131,6 +131,78 @@ test("map_place is asked only for the paths it has not answered for this map's p
   assert.deepEqual(asks().map((args) => Object.keys(args.groups)), [["core/x.rs"], ["ui/w.ts"]]);
 });
 
+test("a path on its way is not asked again, an update beside it draws at once, and an answer keeps only the paths still asked about", async () => {
+  const { currentPlacement } = await import("../../dist/map-agents.js");
+  /** @type {(() => void)[]} */
+  const releases = [];
+  const surface = drawn("scan", scan);
+  await show(surface);
+  await update(session("a", "running", "core/x.rs"));
+  before = () => new Promise((done) => releases.push(() => done()));
+  const next = async (/** @type {any[]} */ ...sessions) => {
+    void update(...sessions);
+    await settle();
+  };
+  await next(session("a", "running", "ui/w.ts"));
+  await next(session("a", "needs_you", "ui/w.ts"), session("b", "running", "ui/v.ts"));
+  assert.deepEqual(asks().map((args) => Object.keys(args.groups)), [["core/x.rs"], ["ui/w.ts"], ["ui/v.ts"]]);
+  assert.deepEqual([stands(surface), agentsHere(["core"]).map((one) => one.look)], [{ core: "a" }, ["needs-you"]], "a asks where it stands");
+  // The answers come in the other order.
+  releases[1]?.();
+  await settle();
+  assert.deepEqual(stands(surface), { core: "a", ui: "b" });
+  releases[0]?.();
+  await settle();
+  assert.deepEqual(stands(surface), { ui: "a b" });
+  before = () => {};
+  await update(session("a", "running", "ui/w.ts"), session("b", "running", "ui/u.ts"));
+  await update(session("a", "running", "ui/w.ts"), session("b", "running", "ui/t.ts"));
+  assert.deepEqual(Object.keys(currentPlacement()).sort(), ["ui/t.ts", "ui/u.ts", "ui/w.ts"], "the last one and the one that placed b, not every file read");
+});
+
+test("a map swapped away and back while its paths are on their way asks them anew, and either answer places them", async () => {
+  /** @type {(() => void)[]} */
+  const releases = [];
+  before = () => new Promise((done) => releases.push(() => done()));
+  live = [session("a", "running", "core/x.rs")];
+  await show(drawn("scan", scan));
+  await show(drawn("draft", mapOf([part("core", "lib/"), part("ui", "core/")])));
+  const back = drawn("scan", scan);
+  await show(back);
+  assert.deepEqual([asks().length, stands(back)], [3, {}]);
+  releases[1]?.();
+  await settle();
+  assert.deepEqual(stands(back), {}, "the other map's answer");
+  releases[0]?.();
+  await settle();
+  assert.deepEqual(stands(back), { core: "a" });
+});
+
+test("a session that needs you, whose file could not be asked about, is counted beside the map until an answer places it", async () => {
+  const refused = drawn("draft", mapOf([part("core", "core/"), part("ui", "ui/")], { refused: true }));
+  const line = () => get("map-not-placed").textContent;
+  /** @type {() => void} */
+  let release = () => {};
+  before = () => new Promise((done) => (release = () => done()));
+  await show(refused);
+  live = [session("a", "needs_you", "ui/w.ts")];
+  void refreshAgents();
+  await settle();
+  assert.equal(line(), "", "not answered yet");
+  release();
+  await settle();
+  assert.equal(line(), "1 needs you \u00B7 not on the map", "asked, and failed");
+  void refreshAgents();
+  await settle();
+  assert.deepEqual([asks().length, line()], [2, "1 needs you \u00B7 not on the map"], "while it is asked again");
+  release();
+  await settle();
+  before = () => {};
+  const whole = drawn("draft", mapOf([part("core", "core/"), part("ui", "ui/")]));
+  await show(whole);
+  assert.deepEqual([stands(whole), line()], [{ ui: "a" }, ""]);
+});
+
 test("a map whose text map_place refuses places nobody new and keeps who stands, and is asked again at the next update", async () => {
   await show(drawn("scan", scan));
   await update(session("a", "running", "core/x.rs"));

@@ -59,7 +59,7 @@ function drawLegend() {
   const [button, legend, surface] = [element("map-legend-button"), element("map-legend"), currentSurface()];
   const live = surface?.kind === "live" ? deps.live() : null;
   // The Map draft has its own panel there, and Timeline mode its strip.
-  if (!surface || surface.kind === "draft" || live?.timeline) {
+  if (!surface || surface.kind === "draft" || (live ? live.timeline : !surface.now)) {
     if (legend.matches(":popover-open")) legend.hidePopover();
     const focused = document.activeElement === button;
     button.hidden = true;

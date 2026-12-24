@@ -45,7 +45,7 @@ import { drawEdits } from "./map-edits.js";
 import { drawNewFiles } from "./map-place.js";
 import { mapLawDraft } from "./law-draft.js";
 import { drawUpdate, updateLanded } from "./map-update.js";
-import { currentSurface, showSurface, surfaceMoved, surfaceZoomed } from "./map-surface.js";
+import { currentSurface, firstShowsNow, showSurface, surfaceMoved, surfaceZoomed } from "./map-surface.js";
 import { drawScan, mapCanvas, openScanDrawer, scanSpots, type PlacedRow, placedRows, replayScan, restorePlacements } from "./map-scan.js";
 import { recheckSeen } from "./seen.js";
 import { knownProjects, listedProjects, projectGone } from "./projects.js";
@@ -2394,6 +2394,7 @@ function drawFirstMap(body: HTMLElement, unreadable: MapState | null) {
   const wasBuilding = surface?.parentElement?.classList.contains("map-drafting");
   const scan = scanFor(unreadable);
   const draft = draftFor(unreadable);
+  firstShowsNow(showsNow({ scrub, timeline }));
   // The build stays until the server verifies the save or Stop returns to the scan.
   const files = scanned?.scan && scanned.scan !== "asking" ? scanned.scan.files : {};
   const drafted = unreadable && scanned && draft && draft !== "asking" && drawDraft(body, unreadable, draft, draftActs(scanned), files);
@@ -2425,8 +2426,8 @@ function drawFirstMap(body: HTMLElement, unreadable: MapState | null) {
     if (unreadable?.status === "none") rig = null;
   }
   const slots = sideSlots();
-  // Clear the previous map’s overlays. The banner keeps its live region across draws.
-  [slots.notPlaced, slots.tray, slots.runs, ...(wasFree ? [] : [slots.sheet]), slots.drawer].forEach((slot) => slot.replaceChildren());
+  // Clear the previous map’s overlays. The banner keeps its live region across draws, and the not placed line, which a map's agents draw, its focus.
+  [...(drafted || free ? [] : [slots.notPlaced]), slots.tray, slots.runs, ...(wasFree ? [] : [slots.sheet]), slots.drawer].forEach((slot) => slot.replaceChildren());
   syncSide(slots);
   // A scrubbed commit whose map cannot be read still shows the way back to now.
   unreadHooks.forEach((hook) => hook(slots.banner, scrub));
