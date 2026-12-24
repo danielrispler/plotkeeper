@@ -346,7 +346,8 @@ export const toastKeys = (): Fixture => {
       await wait(50);
       if (!open("clear-toast")) return log("snap:fail the Clear toast did not show again");
       before.focus();
-      const buttons = [...region.querySelectorAll("button")];
+      // The open toasts' buttons: a toast with nothing to say stays hidden with its × in it, and Tab passes it by.
+      const buttons = [...region.querySelectorAll(".toast:popover-open button")];
       const reached = [];
       for (let i = 0; i < buttons.length; i++) {
         await press("Tab");

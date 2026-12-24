@@ -183,12 +183,10 @@ export const snapPage = (index, fixture, options = {}) =>
     () => `${fixture.portLine ? "" : "<style>#port-line { display: none !important; }</style>\n  "}<script>${stubSource(fixture, options)}${headSource({ script: fixture.snapScript ?? null, contrast: !!fixture.contrast, ...options })}</script>\n  <script type="module"`,
   );
 
-// The lines of Chrome's stderr that are page console output, as the page logged them.
+// The page's console messages in Chrome's stderr, as the page logged them. Chrome writes a message with line breaks over several
+// lines, so a message is read up to its `", source: `, not to the end of its line (#1570).
 export const consoleLines = (stderr) =>
-  stderr.split("\n").flatMap((line) => {
-    const match = /CONSOLE[^\]]*\] "(.*)", source: /.exec(line);
-    return match ? [match[1].replace(/\\"/g, '"').replace(/\\n/g, "\n")] : [];
-  });
+  [...stderr.matchAll(/CONSOLE[^\]\n]*\] "([\s\S]*?)", source: /g)].map(([, said]) => said.replace(/\\"/g, '"').replace(/\\n/g, "\n"));
 
 // Whether the run failed: a log line that starts `snap:fail`, or an uncaught exception or unhandled rejection in the page,
 // which Chrome logs as `Uncaught …` (#144).
