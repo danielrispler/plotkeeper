@@ -387,7 +387,8 @@ const denseSessions = () => {
 };
 /**
  * Agents over 28 parts (#1563): the live map as it opens and pulled out to its overview, the free map, and a draft whose plates say their stage.
- * At each scale an avatar is one size, 24 to 33 px, a press area of 24 px at the least, and meets no name, no stage word and no other agent.
+ * At each scale an avatar is one size, 24 to 33 px, a press area of 24 px at the least, and meets no name, no stage word and no other agent. A file
+ * pixel is half under its plate's lower edge, and wholly under it in the overview.
  */
 const mapAgentDense = (on: "live" | "overview" | "free" | "draft"): Fixture => {
   const map = denseMap(), ids = denseNames.map((_, i) => "d" + i), sessions = denseSessions();
@@ -422,6 +423,13 @@ const mapAgentDense = (on: "live" | "overview" | "free" | "draft"): Fixture => {
           for (const other of crew.slice(i + 1)) if (meets(one.box, other.box)) say(one.id + " meets " + other.id);
           for (const word of words) if (meets(one.box, text(word))) say(one.id + " covers " + word.textContent);
         });
+        // Far out a name may fill its plate, in another system's font too, so a part's file pixels hang under the plate (#1595).
+        const far = world.dataset.zoomBand.startsWith("overview");
+        for (const pixel of document.querySelectorAll("#map .crew-pixel")) {
+          const box = pixel.getBoundingClientRect(), plate = pixel.closest(".plate").getBoundingClientRect();
+          if (Math.abs(box.top + (far ? 0 : box.height / 2) - plate.bottom) > 0.5) say("a file pixel is at " + box.top + " on a plate that ends at " + plate.bottom);
+          for (const one of crew) if (meets(box, one.box)) say(one.id + " covers a file pixel");
+        }
       };
       check();
       if (document.querySelectorAll("#map .asks").length !== 1 || !plateOf("d8").querySelector(".asks")) log("snap:fail only Portal has the yellow edge");
