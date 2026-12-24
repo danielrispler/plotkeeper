@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fixtures } from "./fixtures.ts";
-import { inputCalls, inputNames, pixels } from "./input.mjs";
+import { budgetOf, inputCalls, inputNames, pixels } from "./input.mjs";
 import { chromeFailure, consoleLines, failed, snapPage } from "./page.mjs";
 
 const [name, out] = process.argv.slice(2);
@@ -255,12 +255,7 @@ const server = createServer(async (req, res) => {
   }
 });
 await new Promise((done) => server.listen(0, "127.0.0.1", done));
-// The page's time: 5 s, and a second more for a fixture with `contrast`, whose pass runs after a script written against the 5 s.
-// A fixture with a long script names its own `budget`, in ms. One that sends real input gets a minute at least: each time the page asks
-// whether Chrome has taken an input yet it lets its own time run, so a slow machine spends more of the budget on the same script, and
-// a budget that runs out mid-input leaves Chrome unable to take its screenshot until snap kills it. Unused virtual time costs nothing.
-const inputBudget = fixture.realPointer || fixture.realKeys ? 60000 : 0;
-const budget = Math.max(fixture.budget ?? (fixture.contrast ? 6000 : 5000), inputBudget);
+const budget = budgetOf(fixture);
 // A fixture with `realTime` runs on the clock, with no virtual time: on CI's macOS runner a long real-input script could freeze Chrome's
 // virtual time mid-gesture, the page idle and Chrome taking no input, until snap killed it. Its screenshot is taken through the DevTools
 // port once the script logs its `snapDone` line, a `snap:fail` or an uncaught error.

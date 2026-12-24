@@ -8,6 +8,8 @@
     "snap": "sh scripts/check/muzzle.sh snap-focused node scripts/snap/snap.mjs",
     "snap:journey": "node scripts/snap/journey.mjs",
     "snap:all": "sh scripts/check/muzzle.sh snap-all node scripts/snap/all.mjs",
+    "snap:shared": "sh scripts/check/muzzle.sh snap-all node scripts/snap/shared.mjs",
+    "snap:some": "sh scripts/check/muzzle.sh snap-focused node scripts/snap/shared.mjs --some",
     "snap:rail": "node scripts/snap/rail-all.mjs",
     "snap:readme": "node scripts/snap/readme.mjs",
     "snap:launch": "node scripts/snap/launch.mjs",
@@ -25,6 +27,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.8",
+    "@puppeteer/browsers": "3.3.3",
     "@types/node": "^22.20.5",
     "knip": "6.44.2",
     "typescript": "^7.0.2"
