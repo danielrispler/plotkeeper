@@ -50,7 +50,7 @@ const blanked = (session) => blank(session, {
   questions: [], stopped_waiting: [], asker: blank(session.asker, { text: null }),
   blocked_commands: session.blocked_commands?.map((blocked) => blank(blocked, { command: null, reason: null })),
   stopped: blank(session.stopped, { message: null }),
-  transcript: blank(session.transcript, { responses: [] }),
+  transcript: blank(session.transcript, { intention: null, responses: [] }),
   turns: session.turns.map((turn) => blank(turn, { message: null, listed: [] })),
   agents: session.agents.map((agent) => blank(agent, { asked: null, result: null, last_step: stepOf(agent.last_step) })),
 });

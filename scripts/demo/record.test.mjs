@@ -35,7 +35,7 @@ const savedSession = {
   blocked_commands: [{ call: "c1", command: null, cwd: project, reason: null, agent: null, at: 4, status: "blocked" }],
   turns: [{ started_at: 1, prompt: "Faster redraw", message: null, listed: [], files: null }, { started_at: 2, prompt: "And now?", message: null, listed: [], files: null }],
   agents: [{ id: "w1", name: "reviewer", asked: null, last_step: { tool: "Bash", detail: null, command: null }, result: null }, { id: "w2", name: "writer", asked: null, last_step: null, result: null }],
-  transcript: { intention: "Reading the timer", responses: [], branch: "main" },
+  transcript: { intention: null, responses: [], branch: "main" },
 };
 const bare = { id: "a2", project, turns: [], agents: [] };
 
