@@ -21,14 +21,14 @@ type Opener = { node: HTMLElement; ownerId: string | null };
 const shown = new Map<string, { subject: string; opener: Opener | null }>();
 
 function openerOf(node: HTMLElement): Opener {
-  const ownerId = node.matches(".plate-open, .session-badge") ? (node.closest<HTMLElement>(".plate[data-id], .zone-frame[data-id]")?.dataset.id ?? null) : null;
+  const ownerId = node.matches(".plate-open, button[data-on-plate]") ? (node.closest<HTMLElement>(".plate[data-id], .zone-frame[data-id]")?.dataset.id ?? null) : null;
   return { node, ownerId };
 }
 
 function stillThere({ node, ownerId }: Opener): HTMLElement | null {
   if (node.isConnected) return node;
   if (ownerId === null) return null;
-  const kind = node.matches(".session-badge") ? ".session-badge" : ".plate-open";
+  const kind = node.matches("[data-on-plate]") ? "button[data-on-plate]" : ".plate-open";
   return document.querySelector<HTMLElement>(`.plate[data-id="${CSS.escape(ownerId)}"] ${kind}, .zone-frame[data-id="${CSS.escape(ownerId)}"] ${kind}`);
 }
 

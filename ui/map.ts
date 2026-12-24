@@ -5,7 +5,8 @@
 // Where the next tickets plug in, so they add to this file rather than reshape it:
 // - `onPlate(fn)`: runs for each plate each time it is drawn, with the plate's slots: `fog` behind the name, `marks` at its top
 //   right (law marks sit there; a broken-law mark joins them), `chips` along its foot (a session badge or the spotlit session's chip, #562).
-//   A ticket fills a slot.
+//   A ticket fills a slot. What stands on a plate of the sessions carries `data-on-plate`, and that is all this file knows of it (#1561):
+//   a button that has it keeps its own press and, across a redraw, the keyboard's focus.
 // - `onPlateClick(fn)`: a click on a plate that was not a drag, such as one that opens the part's sheet. A click on the empty map closes
 //   the `drawer` and `sheet` layers (#445).
 // - `onZone(fn)` and `onZoneClick(fn)` (spec #834): the same for a zone's closed plate, with its parts and the same slots, so a zone's
@@ -1964,14 +1965,14 @@ function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub
 // the part whose button or badge has the focus in `body`, and whether it is the badge.
 function focusedPart(body: HTMLElement): { kept: string | undefined; onBadge: boolean } {
   const focused = document.activeElement;
-  const kept = focused?.matches(".plate-open, .session-badge, .plate-resize") && body.contains(focused) ? focused.closest<HTMLElement>(".plate, .zone-frame")?.dataset.id : undefined;
-  return { kept, onBadge: focused?.matches(".session-badge") === true };
+  const kept = focused?.matches(".plate-open, button[data-on-plate], .plate-resize") && body.contains(focused) ? focused.closest<HTMLElement>(".plate, .zone-frame")?.dataset.id : undefined;
+  return { kept, onBadge: focused?.matches("button[data-on-plate]") === true };
 }
 
 // The badges are drawn by a hook; a part that lost its badge keeps the focus on its button. Badges that come later, once a new placement
 // is answered, take it back while it is still there (`wantsBadge`, read by `map-agents.ts`).
 function keepBadgeFocus(plate: HTMLElement | undefined) {
-  const badge = plate?.querySelector<HTMLElement>(".session-badge");
+  const badge = plate?.querySelector<HTMLElement>("button[data-on-plate]");
   const button = plate?.querySelector<HTMLElement>(".plate-open");
   if (badge) badge.focus({ preventScroll: true });
   else if (button && document.activeElement === button) {
@@ -2139,7 +2140,7 @@ function saveMove(current: MapView, id: string, scope: string | undefined, ids: 
 function resizeDrags(current: MapView, links: Element) {
   const canvas = current.slots.canvas;
   canvas.addEventListener("pointerdown", (event) => {
-    const target = pressed(event), badge = target.closest(".session-badge");
+    const target = pressed(event), badge = target.closest("button[data-on-plate]");
     const edge = badge ? badge.closest(".plate")?.querySelector<HTMLElement>(".plate-edge.south.east") : target.closest<HTMLElement>(".plate-edge");
     const plate = edge?.closest<HTMLElement>(".plate");
     const item = [...current.doc.parts, ...current.doc.zones].find(({ id }) => id === plate?.dataset.id);
