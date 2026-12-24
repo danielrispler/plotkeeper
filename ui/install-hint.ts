@@ -31,9 +31,9 @@ const showNotices = (installShowing: boolean) => {
 export function startInstallHint() {
   const line = element("install-hint");
   let saved: InstallPrompt | null = null;
-  const first = firstDay.get() ?? localDay();
-  firstDay.set(first);
-  const offer = () => showNotices(saved !== null && localDay() > first && dismissed.get() === null && !matchMedia("(display-mode: standalone)").matches);
+  const first = () => firstDay.get() ?? localDay();
+  firstDay.set(first());
+  const offer = () => showNotices(saved !== null && localDay() > first() && dismissed.get() === null && !matchMedia("(display-mode: standalone)").matches);
   const close = () => {
     saved = null;
     dismissed.set("1");

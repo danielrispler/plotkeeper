@@ -427,7 +427,8 @@ export async function refreshAgents() {
   const found = groups.length ? await invoke("map_place", { project, map, groups: Object.fromEntries(groups) }).catch(failure("map_place")) : {};
   for (const [path] of groups) {
     going.delete(path);
-    if (!found) failed.add(path);
+    if (found) failed.delete(path);
+    else failed.add(path);
   }
   // Late: another map shows, whose parts the answer is not about.
   const shows = currentSurface();

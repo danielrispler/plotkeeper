@@ -230,6 +230,22 @@ test("a session that needs you, whose file could not be asked about, is counted 
   const whole = drawn("draft", mapOf([part("core", "core/"), part("ui", "ui/")]));
   await show(whole);
   assert.deepEqual([stands(whole), line()], [{ ui: "a" }, ""]);
+  // A path that failed and was answered later has not failed: asked about again, once nobody had it, its session is not counted meanwhile.
+  before = () => Promise.reject(new Error("no answer"));
+  await update(session("b", "needs_you", "core/y.rs"));
+  assert.equal(line(), "1 needs you \u00B7 not on the map");
+  before = () => {};
+  await update(session("b", "needs_you", "core/y.rs"));
+  assert.deepEqual([stands(whole), line()], [{ core: "b" }, ""]);
+  await update(session("a", "running", "ui/z.ts"));
+  before = () => new Promise((done) => (release = () => done()));
+  live = [session("c", "needs_you", "core/y.rs")];
+  void refreshAgents();
+  await settle();
+  assert.equal(line(), "", "not answered yet");
+  release();
+  await settle();
+  assert.deepEqual([stands(whole), line()], [{ core: "c" }, ""]);
 });
 
 test("a map whose text map_place refuses places nobody new and keeps who stands, and is asked again at the next update", async () => {
