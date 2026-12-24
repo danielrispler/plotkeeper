@@ -260,12 +260,10 @@ function atEnd() {
   if (!read && !shown.open && !jumping) void jump(0);
   else rest();
 }
-async function replay() {
+function replay() {
   closeAll();
   paused = null;
-  await jump(0);
-  // The parts that were opened moved the map aside.
-  if (!led) page.map.fitMap();
+  return jump(0);
 }
 
 // ---- The change that is ready.

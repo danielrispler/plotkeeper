@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { after, before, test } from "node:test";
+import { after, before, describe, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { startChrome, until } from "./chrome.mjs";
 import { linesOf } from "./player/replies.mjs";
@@ -15,7 +15,9 @@ import { serve } from "./serve.mjs";
 
 const seconds = 10;
 let scene, recording, server;
-const chromes = [];
+// Walked side by side, each in a Chrome of its own, since only one window of a Chrome has the focus.
+const walks = [];
+const walk = (what, run) => walks.push([what, run]);
 
 for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => process.exit(1));
 
@@ -53,8 +55,7 @@ before(async () => {
   server = await serve(scene.work, { "/mouse": around("play", 1120, 700), "/finger": around("play", 390, 700), "/led": around("late-play", 1120, 700) });
 });
 
-after(async () => {
-  for (const chrome of chromes) await chrome.stop();
+after(() => {
   server?.close();
   scene?.stop();
 });
@@ -84,12 +85,11 @@ const watching = `import(new URL("player/player.mjs", document.baseURI)).then(as
 })`;
 
 /** A visitor at `path` with a mouse or a finger. `js` runs in the playable's window, `outside` in the page around it. */
-async function visit(path, { width, height, visitor, media }) {
-  // A Chrome each, since only one window of it has the focus.
-  const profile = join(scene.work, `chrome-${chromes.length}`);
+async function visit(t, path, { width, height, visitor, media }) {
+  const profile = join(scene.work, `chrome-${t.name}`);
   mkdirSync(profile);
   const chrome = await startChrome(profile);
-  chromes.push(chrome);
+  t.after(() => chrome.stop());
   const errors = [];
   const heard = (method, params) => {
     if (method === "Runtime.exceptionThrown") errors.push(params.exceptionDetails.exception?.description ?? params.exceptionDetails.text);
@@ -255,8 +255,8 @@ for (const [what, path, given] of [
   ["on a phone", "/play/", { width: 390, height: 844, visitor: "touch" }],
   ["in a frame", "/mouse", { width: 1300, height: 900, visitor: "mouse" }],
 ]) {
-  test(`two rounds ${what}`, { timeout: 180_000 }, async () => {
-    const page = await visit(path, given);
+  walk(`two rounds ${what}`, async (t) => {
+    const page = await visit(t, path, given);
     await twoRounds(page);
     await clean(page);
   });
@@ -264,8 +264,8 @@ for (const [what, path, given] of [
 
 // ---- A visitor's keyboard, Pause and reduced motion.
 
-test("the keys that pass, and what opens while it is paused", { timeout: 60_000 }, async () => {
-  const page = await visit("/play/", { width: 1440, height: 900, visitor: "mouse" });
+walk("the keys that pass, and what opens while it is paused", async (t) => {
+  const page = await visit(t, "/play/", { width: 1440, height: 900, visitor: "mouse" });
   await page.js("player.pause()");
   assert.deepEqual(await state(page), { clock: "playing", paused: true, open: null, by: null });
   const stood = await page.js("player.recorded()");
@@ -295,8 +295,8 @@ test("the keys that pass, and what opens while it is paused", { timeout: 60_000 
   assert.deepEqual(page.errors, []);
 });
 
-test("with reduced motion it stands still on its first frame until Play", { timeout: 60_000 }, async () => {
-  const page = await visit("/play/", { width: 1440, height: 900, visitor: "mouse", media: { name: "prefers-reduced-motion", value: "reduce" } });
+walk("with reduced motion it stands still on its first frame until Play", async (t) => {
+  const page = await visit(t, "/play/", { width: 1440, height: 900, visitor: "mouse", media: { name: "prefers-reduced-motion", value: "reduce" } });
   const { from } = JSON.parse(readFileSync(join(recording, "cut.json"), "utf8"));
   await delay(1000);
   assert.deepEqual([await state(page), await page.js("player.recorded()")], [{ clock: "playing", paused: true, open: null, by: null }, from]);
@@ -321,9 +321,8 @@ const bare = (page) => page.js(`(() => {
   }
 })()`);
 
-test("a frame leaves the scroll to the page around it, and its first press works", { timeout: 60_000 }, async () => {
-  const page = await visit("/mouse", { width: 1300, height: 900, visitor: "mouse" });
-  await page.js(`addEventListener("focus", ({ target }) => { if (target === window) window.wrong.push("the page hears of the focus"); }, true)`);
+walk("a frame leaves the scroll to the page around it, and its first press works", async (t) => {
+  const page = await visit(t, "/mouse", { width: 1300, height: 900, visitor: "mouse" });
   await page.js("player.pause()");
   const [stood, spot] = [await place(page, "cart"), await bare(page)];
   await page.tab.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: spot[0], y: spot[1], deltaX: 0, deltaY: 50 });
@@ -337,6 +336,7 @@ test("a frame leaves the scroll to the page around it, and its first press works
   await until("the playable", () => page.js("!!window.demo").catch(() => false));
   await page.js(watching);
   await page.js("player.pause()");
+  await page.js(`addEventListener("focus", ({ target }) => { if (target === window) window.wrong.push("the page hears of the focus"); }, true)`);
   assert.equal(await page.js("document.hasFocus()"), false, "the frame has no focus yet");
   await press(page, plate("cart"));
   await opens(page, "part");
@@ -348,11 +348,17 @@ test("a frame leaves the scroll to the page around it, and its first press works
   assert.deepEqual([page.errors, await page.js("window.wrong")], [[], []]);
 });
 
-test("a finger that swipes up from a part scrolls the page around the frame", { timeout: 60_000 }, async () => {
-  const page = await visit("/finger", { width: 390, height: 844, visitor: "touch" });
+walk("a finger that swipes up from a part scrolls the page around the frame", async (t) => {
+  const page = await visit(t, "/finger", { width: 390, height: 844, visitor: "touch" });
   const [x, y] = await spotOf(page, plate("cart"));
   await touch(page, Array.from({ length: 12 }, (_, i) => [x, y - i * 15]));
-  await until("the page scrolls", async () => await page.outside("scrollY") > 50, 2000);
+  let [last, now] = [0, 0];
+  // Until it glides no more: a finger down on a page that still moves only stops it.
+  await until("the page has scrolled", async () => {
+    [last, now] = [now, await page.outside("scrollY")];
+    await delay(100);
+    return now > 50 && now === last;
+  }, 4000);
   assert.equal((await state(page)).open, null, "a swipe is no press");
   await press(page, plate("cart"));
   await opens(page, "part");
@@ -443,8 +449,8 @@ async function holds(page) {
   assert.equal((await state(page)).clock, "playing");
 }
 
-test("the page around a frame leads it, and is no visitor", { timeout: 90_000 }, async () => {
-  const page = await visit("/led", { width: 1300, height: 900, visitor: "mouse" });
+walk("the page around a frame leads it, and is no visitor", async (t) => {
+  const page = await visit(t, "/led", { width: 1300, height: 900, visitor: "mouse" });
   await leadsTheCamera(page);
   assert.equal(await page.outside("document.activeElement === frame"), false, "the focus stays outside");
   // Nothing a visitor opened: it goes round.
@@ -463,8 +469,8 @@ test("the page around a frame leads it, and is no visitor", { timeout: 90_000 },
   assert.deepEqual([page.errors, await page.js("window.wrong"), await page.js("player.misses")], [[], [], []]);
 });
 
-test("a height of its own moves no camera", { timeout: 60_000 }, async () => {
-  const page = await visit("/mouse", { width: 1300, height: 900, visitor: "mouse" });
+walk("a height of its own moves no camera", async (t) => {
+  const page = await visit(t, "/mouse", { width: 1300, height: 900, visitor: "mouse" });
   const foot = () => page.js(`innerHeight; document.documentElement.clientHeight - document.getElementById("map-tray").getBoundingClientRect().bottom`);
   const [stood, under] = [await place(page, "cart"), await foot()];
   await page.outside(`void (frame.style.height = "660px")`);
@@ -472,6 +478,10 @@ test("a height of its own moves no camera", { timeout: 60_000 }, async () => {
   near(await place(page, "cart"), stood, "the map");
   near([await foot()], [under], "the panels stay at the foot");
   assert.deepEqual(page.errors, []);
+});
+
+describe("someone at the playable", { concurrency: 4 }, () => {
+  for (const [what, run] of walks) test(what, { timeout: 180_000 }, run);
 });
 
 test("a recording that may not be published is refused, with what and where", () => {

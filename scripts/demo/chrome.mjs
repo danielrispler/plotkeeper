@@ -96,6 +96,8 @@ export async function startChrome(profile) {
     const gone = child.exitCode === null && child.signalCode === null ? once(child, "exit") : null;
     await Promise.race([send("Browser.close").catch(() => {}), delay(2000)]);
     if (gone) await Promise.race([gone, delay(3000).then(() => { kill(); return gone; })]);
+    // Its updater and its crash handler outlive it, and hold this open.
+    child.stderr.destroy();
   };
   return { tab, closed, stop };
 }
