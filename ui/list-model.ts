@@ -1,7 +1,7 @@
 // The session list's pure parts (spec #548, Group 4): what a row, the strip and the chip say, which subagents are drawn under a row,
 // and Clear landed's window. `list.ts` draws them.
 
-import { blockedWaits, stateLabels, type BlockedCommand, type Context, type Session, type SessionState, type Subagent } from "./types.js";
+import { blockedWaits, stateLabels, type BlockedCommand, type Context, type Session, type SessionState, type Subagent, type Turn } from "./types.js";
 import { times, type Time } from "./times.js";
 import { shortPaths } from "./paths.js";
 import { NO_FOOTPRINT } from "./map-live.js";
@@ -12,16 +12,24 @@ function stripLabel(folder: string): string {
   return /^issue-(\d+)/.exec(folder)?.[1] ?? folder.slice(0, 4);
 }
 
+/** What names a session: a session's own fields, its turns when they are loaded. */
+type Named = Pick<Session, "name" | "identity" | "folder_name"> & { prompt_name?: string | null; turns?: readonly Pick<Turn, "prompt" | "wake_up">[] };
+
+// The first words of Daniel's first prompt, up to 40 characters, cut at a word; "" without one. A wake-up's turn is not his prompt.
+function firstWords(turns: Named["turns"] = []): string {
+  const prompt = turns.find((turn) => turn.prompt && !turn.wake_up)?.prompt.trim().replace(/\s+/g, " ") ?? "";
+  return (/^.{1,40}(?= |$)/u.exec(prompt) ?? /^.{1,40}/u.exec(prompt))?.[0] ?? "";
+}
+
 /**
- * What a session is called: Daniel's name for it, else the name written from its first prompt with
- * the identity's issue in front ("#37 · One event internal"), else its issue, PR and worktree
+ * What a session is called: Daniel's name for it, else the name written from its first prompt, else that prompt's first words (#1560),
+ * these two with the identity's issue in front ("#37 · One event internal"), else its issue, PR and worktree
  * (danielrispler/Falinks#480), else its folder.
  */
-export function sessionName(
-  session: Pick<Session, "name" | "identity" | "folder_name"> & { prompt_name?: string | null },
-): string {
+export function sessionName(session: Named): string {
   if (session.name) return session.name;
-  if (session.prompt_name) return session.identity.issue === null ? session.prompt_name : `#${session.identity.issue} · ${session.prompt_name}`;
+  const about = session.prompt_name || firstWords(session.turns);
+  if (about) return session.identity.issue === null ? about : `#${session.identity.issue} · ${about}`;
   return session.identity.name || session.folder_name;
 }
 
@@ -48,11 +56,11 @@ export function agentState(session: Session, agent: Subagent): [string, string] 
 }
 
 /**
- * A status's shape and its word (danielrispler/Falinks#572): a "Needs you" pill, the only colour (danielrispler/Falinks#565, decision 1); a
+ * A status's shape and its word (danielrispler/Falinks#572): a "!" bubble when it needs you, the only colour (danielrispler/Falinks#565, decision 1); a
  * spinner while running; a dot at your turn, filled once it finished unseen, idle too (danielrispler/Falinks#556); a ring when idle,
  * ended or, for a subagent, done.
  */
-export type Glyph = "pill" | "spinner" | "dot" | "filled" | "ring" | "check";
+export type Glyph = "bubble" | "spinner" | "dot" | "filled" | "ring" | "check";
 /** A landed task's session at your turn, idle or ended shows a check mark and these words instead (#53, Landed). */
 export const landedWord = "Landed — safe to delete";
 export const showsLanded = (state: string, landed: boolean) => landed && ["your_turn", "idle", "ended"].includes(state);
@@ -60,7 +68,7 @@ export const showsLanded = (state: string, landed: boolean) => landed && ["your_
 export function status(state: string, unseen = false, landed = false, unwatched = false): [Glyph, string] {
   const label = (stateLabels[state as SessionState] ?? state) + (state === "idle" && unwatched ? "?" : "");
   if (showsLanded(state, landed)) return ["check", landedWord];
-  if (state === "needs_you") return ["pill", label];
+  if (state === "needs_you") return ["bubble", label];
   if (state === "running") return ["spinner", label];
   // The core marks a turn unseen only at your turn and once idle after it, which keeps the mark.
   if (unseen) return ["filled", `${label}, not seen`];
@@ -198,7 +206,7 @@ export function agentLine(state: string, details: (string | null)[]): string | n
  * The strip's labels, one per session, from its name: its issue number, else the name's first
  * letters; sessions whose labels would match are numbered, so none reads "Fali" five times (danielrispler/Falinks#572).
  */
-export function stripLabels(sessions: Pick<Session, "name" | "identity" | "folder_name">[]): string[] {
+export function stripLabels(sessions: Named[]): string[] {
   const base = sessions.map((session) =>
     session.identity.issue === null ? stripLabel(sessionName(session)) : String(session.identity.issue),
   );
@@ -301,7 +309,7 @@ type Placed = Pick<Session, "state"> & Partial<Pick<Session, "off_list">>;
 export const inHistory = (session: Placed): boolean => session.state === "ended" || !!session.off_list;
 
 /**
- * The sessions the page shows outside History, in the list, the strip, the map's badges, the Needs you chip and the toasts: all but
+ * The sessions the page shows outside History, in the list, the strip, the map's agents, the Needs you chip and the toasts: all but
  * History's, and those Clear landed hid for its Undo window (`hidden`, #382).
  */
 export const sidebarSessions = <T extends Placed & Pick<Session, "id">>(sessions: T[], hidden: ReadonlySet<string> = new Set()): T[] =>

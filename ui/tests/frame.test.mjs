@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { styles } from "./css.mjs";
 
 const ui = new URL("../", import.meta.url);
 const read = (name) => fs.readFileSync(new URL(name, ui), "utf8");
@@ -17,7 +18,7 @@ test("the token file names sizes, spacing and colours", () => {
 test("no style outside the token file uses a raw size, spacing or colour", () => {
   const offending = [
     // Comments go first: they cite issues, such as danielrispler/Falinks#463, which read as colours.
-    ...read("style.css").replace(/\/\*[\s\S]*?\*\//g, "").split("\n").map((line) => ["style.css", line]),
+    ...styles().split("\n").map((line) => ["the stylesheets", line]),
     ...read("index.html").split("\n").filter((line) => /style=/.test(line)).map((line) => ["index.html", line]),
     ...scripts.flatMap((name) => read(name).split("\n").map((line, i) => [`${name}:${i + 1}`, line]))
       .filter(([, line]) => /\.style\b|setProperty/.test(line)),
@@ -52,7 +53,7 @@ test("every button the scripts build is the button component", () => {
 
 // Spec #1035, "Buttons": one white primary and its light modifier own every `primary` rule, and no rule re-colours a disabled button.
 test("the stylesheet has one primary variant, its light modifier, and no disabled override", () => {
-  const lines = stripped().split("\n").filter((line) => /\bprimary\b/.test(line));
+  const lines = styles().split("\n").filter((line) => /\bprimary\b/.test(line));
   assert.ok(lines.length > 0);
   assert.deepEqual(lines.filter((line) => !/^\.btn\.primary(\.light)?(:hover|:active)?(:not\(:disabled, \[aria-disabled="true"\]\))? \{/.test(line)), []);
   const disabled = rules().filter(({ selector }) => /:disabled|\[aria-disabled="true"\]/.test(selector.replace(/:not\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/g, "")));
@@ -61,17 +62,15 @@ test("the stylesheet has one primary variant, its light modifier, and no disable
 });
 
 test("the base button's hover is the selected fill and its press the pressed one", () => {
-  const css = read("style.css");
+  const css = styles();
   assert.match(css, /^\.btn:hover:not\([^)]*\) \{ background: var\(--selected\); \}$/m);
   assert.match(css, /^\.btn:active:not\([^)]*\) \{ background: var\(--pressed\); \}$/m);
 });
 
-// Spec #1035, "The design system": z-index only through the scale, no spacing token as a radius, one voice in the words.
-const stripped = () => read("style.css").replace(/\/\*[\s\S]*?\*\//g, "");
 // Every rule's selector and own declarations, over however many lines; a nested rule is one of its own, its selector as written.
 const rules = () => {
   const found = [], open = [];
-  for (const [, words, mark] of stripped().matchAll(/([^{};]*)([{};])/g)) {
+  for (const [, words, mark] of styles().matchAll(/([^{};]*)([{};])/g)) {
     if (mark === "{") found.push(open[open.push({ selector: words.trim(), own: "" }) - 1]);
     else if (open.length) open.at(-1).own += words.trim() + ";";
     if (mark === "}") open.pop();
@@ -79,8 +78,9 @@ const rules = () => {
   return found;
 };
 
+// Spec #1035, "The design system": z-index only through the scale, no spacing token as a radius, one voice in the words.
 test("z-index is only ever a --z-* token", () => {
-  const offending = stripped().split("\n").filter((line) => /z-index\s*:/.test(line))
+  const offending = styles().split("\n").filter((line) => /z-index\s*:/.test(line))
     .flatMap((line) => [...line.matchAll(/z-index\s*:\s*([^;}]*)/g)].map((m) => m[1].trim()))
     .filter((value) => !/^var\(--z-[a-z0-9-]+\)$/.test(value));
   assert.deepEqual(offending, []);
@@ -89,7 +89,7 @@ test("z-index is only ever a --z-* token", () => {
 });
 
 test("a radius is a radius token, never a spacing one", () => {
-  const offending = stripped().split("\n").filter((line) => /radius\s*:[^;}]*var\(--(sp-\d|mark|hair|halo)\)/.test(line));
+  const offending = styles().split("\n").filter((line) => /radius\s*:[^;}]*var\(--(sp-\d|mark|hair|halo)\)/.test(line));
   assert.deepEqual(offending, []);
 });
 
@@ -111,5 +111,5 @@ test("✕ is only the failed-check mark", () => {
 
 test("failure red is the --failed token, and the old name is gone", () => {
   assert.match(read("tokens.css"), /--failed:/);
-  assert.doesNotMatch(read("tokens.css") + read("style.css"), /--conflict/);
+  assert.doesNotMatch(read("tokens.css") + styles(), /--conflict/);
 });

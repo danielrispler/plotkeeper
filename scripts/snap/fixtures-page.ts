@@ -260,11 +260,12 @@ export const whatsNewToast = (): Fixture => ({
   snapDone: "whats new ok",
 });
 /**
- * The install line (#885): before Chrome says it can install (`beforeinstallprompt`) the top bar has none; after it, one quiet line with
+ * The install line (#885): before Chrome says it can install (`beforeinstallprompt`) the top bar has none; after it, from the second day of use, one quiet line with
  * Install and ×. The screenshot is the line shown. Its presses are the page test's (`app-window.test.mjs`).
  */
 export const installHint = (): Fixture => ({
   ...list(),
+  storage: { "first-day": "2026-01-01" },
   contrast: true,
   snapScript: `
       const wait = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -1387,6 +1388,7 @@ export const listEscNarrow = (): Fixture => escList(true);
  */
 const topBar = (): Fixture => ({
   ...list(),
+  storage: { "first-day": "2026-01-01" },
   snapScript: `
       const wait = (ms) => new Promise((done) => setTimeout(done, ms));
       await wait(300);

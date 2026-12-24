@@ -138,7 +138,7 @@ Replayed on #1108's inputs (Opus, 4 parts, no records), the estimate becomes $0.
 
 Spec #1428 (F11) uses 20 Opus builds from #1403’s baseline and #1409’s acceptance. The local sources are `local-evidence/2026-12-21-scan-baseline/results.json` and `local-evidence/2026-12-21-scan-acceptance/results.json`. Divide each build’s `cost` and `ready_s` by `parts`. The spec rounds the range to $0.04–$0.25 and 3.3–8 seconds per part. The files also include comparison runs, so taking the minimum across all 29 rows would include an older `obs-old` build at $0.018 per part.
 
-First map starts at five seconds per part with a 30-second minimum. Local Ready builds supply the median time per part of the latest five. From three priced Ready builds in the model family, the lowest and highest per-part costs of the latest 20 replace the starting range for Build my map and Retry.
+First map starts at five seconds per part with a 30-second minimum. Local Ready builds supply the median time per part of the latest five. From three priced Ready builds in the model family, the lowest and highest per-part costs of the latest 20 replace the starting range for Explain my map and Retry.
 
 ## The trial's figures for the cost estimate
 

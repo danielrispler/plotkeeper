@@ -15,7 +15,7 @@ import { closePanel, panelShown, redrawPanel, showHistory } from "./panel.js";
 import { isSelected, setListed, studio } from "./state.js";
 import { titled } from "./keys.js";
 import { stateLabels, type MarkWhy, type ProjectMark, type Session, type SessionState, type Subagent } from "./types.js";
-import { hoverAgents, refreshAgents, rowNote } from "./map-agents.js";
+import { hoverAgents, isFound, refreshAgents, rowNote } from "./map-agents.js";
 import { showTitle } from "./alerts.js";
 import { briefMarkFor, openBriefOnMap, waitingOf } from "./rail-brief.js";
 import {
@@ -62,6 +62,10 @@ export function startList(given: ListDeps) {
   window.addEventListener("focus", () => {
     staleDots();
     drawSidebar();
+  });
+  // The rows' spinners step together, whenever each row came: a step is a drawing of the page, almost all it costs at rest, and theirs is one (#1565).
+  document.addEventListener("animationstart", ({ animationName, target }) => {
+    if (animationName === "spin") for (const turn of (target as Element).getAnimations()) turn.startTime = 0;
   });
 }
 
@@ -112,10 +116,11 @@ const projectOpen = (key: string) => !shut.has(key);
 
 
 
-// The name's hover, only for a prompt-named session: its full name, then the identity's PR and worktree, which the prompt
-// name leaves out. Any other name is in the row's own hint.
+// The name's hover, only for a session named from its first prompt, by a writer or by its words: its full name, then the identity's PR
+// and worktree, which that name leaves out. Any other name is in the row's own hint.
 function nameTitle(session: Session): string {
-  return session.name || !session.prompt_name ? "" : `${sessionName(session)} · ${session.identity.name}`;
+  const [name, identity] = [sessionName(session), session.identity.name];
+  return session.name || !identity || name === identity ? "" : `${name} · ${identity}`;
 }
 
 // The name's node: cut text that scrolls in place, keyed before its hint, which only a prompt-named session has.
@@ -135,10 +140,10 @@ function markNode(session: Session): HTMLElement {
 }
 
 
-// A status's glyph, named by its word, so the shape is never alone. The pill shows its word.
+// A status's glyph, named by its word, so the shape is never alone.
 function glyph(where: string, state: string, unseen = false, landed = false, unwatched = false): HTMLElement {
   const [shape, word] = status(state, unseen, landed, unwatched);
-  const node = text("span", shape === "pill" ? word : "", "glyph");
+  const node = text("span", "", "glyph");
   node.dataset.glyph = shape;
   node.setAttribute("role", "img");
   node.setAttribute("aria-label", word);
@@ -196,6 +201,7 @@ function selecting(id: string, agent: string | null, key = `${id} ${agent ?? ""}
 export function row(session: Session, children: Children, token: string | null = null): HTMLElement {
   const button = selecting(session.id, null);
   button.classList.add("row", "session-row");
+  button.classList.toggle("found", isFound(session.id));
   const line = secondLine(session, deps.lastHeadline);
   const turn = line === null ? null : rowTime(session, isSelected(session.id));
   const clock = text("span", "", "clock");
@@ -211,7 +217,7 @@ export function row(session: Session, children: Children, token: string | null =
     !session.pid,
     rowNote(session.id),
   );
-  // Hovering the row spotlights its session on the map (#382, #562) and shows its footprint (#559); a session that touched no part in the
+  // Hovering the row finds its session on the map (#382, #1563) and shows its footprint (#559); a session that touched no part in the
   // last 7 days says so in the row's hint, built when the row is drawn. The placement can arrive after the row: the sidebar is drawn again then.
   button.addEventListener("pointerenter", () => hoverAgents(session.id, button));
   button.addEventListener("pointerleave", () => hoverAgents(null));
@@ -565,6 +571,17 @@ export function showSessions(sessions: Session[]) {
   drawChip(sidebarSessions(sessions));
 }
 
+/** The sessions changed in a tab nobody sees: only what shows outside the page follows, its title and the Dock badge. */
+export function listedAway(sessions: Session[]) {
+  setListed(sessions);
+  if (sessions.length) logStop("session");
+  countUnseen();
+  drawChip(sidebarSessions(sessions));
+}
+
+// The tab's title counts the unseen sessions the list shows.
+const countUnseen = (live = sidebarSessions(studio.listed, landedClear.hidden)) => showTitle(live.filter((session) => session.unseen).length);
+
 /** The top bar's Needs you chip: how many sessions need Daniel, hidden when none, with its hint. */
 export function drawChip(sessions: Pick<Session, "state">[]) {
   const chip = element("needs-you");
@@ -585,6 +602,6 @@ function drawShown() {
   const shown = [...kept, ...now.filter((session) => !kept.includes(session))];
   stripped = shown.map(({ id }) => id);
   patch(element("strip"), strip(live, shown));
-  showTitle(live.filter((session) => session.unseen).length);
+  countUnseen(live);
   deps.drawn();
 }

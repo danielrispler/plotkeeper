@@ -3,8 +3,8 @@
 // element has an empty `title`. Run: `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import { createRequire } from "node:module";
+import { styles } from "./css.mjs";
 import { El, fakeDocument } from "./dom.mjs";
 import { row, projectHead } from "../../dist/list.js";
 import * as dom from "../../dist/dom.js";
@@ -98,6 +98,9 @@ test("a prompt-named row's hint is its name and status, as its title was; the na
   assert.equal(hintOf(button)?.textContent, `${long} · Running`);
   const name = path(button, "name")?.at(-1);
   assert.equal(hintOf(name)?.textContent, `${long} · PR #9 · issue-9`);
+  // Named by its first prompt's words, with no written name (#1560).
+  const prompt = row({ ...session, prompt_name: null, turns: /** @type {any} */ ([{ prompt: "Fix the list", wake_up: false }]) }, new Map(), token);
+  assert.equal(hintOf(path(prompt, "name")?.at(-1))?.textContent, "Fix the list · PR #9 · issue-9");
 });
 
 test("a named session's name needs no title of its own: the row's hint holds it", () => {
@@ -213,8 +216,6 @@ const covered = {
   ".map-panel": "panel.ts: the left panel's body scrolls, so nothing in it is cut; the panel only rounds its corners",
   ".plate-name": "map.ts: the plate's title holds the name, caption and purpose",
   ".plate-caption": "map.ts: the plate's title holds the name, caption and purpose",
-  ".spot-chip-name": "map-agents.ts: the spotlit session's chip's title holds its name, state and line",
-  ".spot-chip-line": "map-agents.ts: the spotlit session's chip's title holds its name, state and line",
   ".sheet-link-text": "map-sheet.ts: the other end's full name scrolls in place (cut())",
   ".sheet-here-headline": "map-sheet.ts: a This session here row's Headline holds its full text as its title",
   ".ask::backdrop": "style.css: a dialog's backdrop holds no text; overflow hidden only makes it a scroll container that keeps its scroll",
@@ -246,7 +247,7 @@ const covered = {
 };
 
 test("every CSS rule that cuts text is covered by the full-text rule", () => {
-  const css = fs.readFileSync(new URL("../style.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const css = styles();
   const cutting = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)]
     .filter(([, , body]) => /text-overflow:\s*ellipsis|overflow:\s*hidden/.test(body))
     .flatMap(([, selector]) => selector.split(",").map((s) => s.trim().replace(/\s+/g, " ")));

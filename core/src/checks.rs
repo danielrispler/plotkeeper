@@ -97,17 +97,26 @@ pub(crate) struct Statement<'a> {
 }
 
 /// A word of a statement: its text as written, and whether it holds no quote or escape.
-struct Word {
-    text: String,
+pub(crate) struct Word {
+    pub text: String,
     plain: bool,
 }
 
 /// A statement before it is read: its words, and its joiners.
-struct Raw {
-    words: Vec<Word>,
+pub(crate) struct Raw {
+    pub words: Vec<Word>,
     before: Option<Joiner>,
     after: Option<Joiner>,
     group: usize,
+    pub nesting: Nesting,
+}
+
+/// How deep in parentheses a statement starts, and the least deep the command was since the start of the one before it: a
+/// `cd` deeper than that was in a subshell that has ended.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Nesting {
+    pub depth: usize,
+    pub least: usize,
 }
 
 /// Reads a command one character at a time into statements (`split`): the statements done, the
@@ -123,6 +132,9 @@ struct Reader {
     in_word: bool,
     group: usize,
     before: Option<Joiner>,
+    /// The nesting of the statement being read, and the command's since that one started.
+    nesting: Nesting,
+    since: Nesting,
     /// Each heredoc's delimiter, and whether `<<-` strips tabs.
     heredocs: Vec<(String, bool)>,
 }
@@ -139,6 +151,8 @@ impl Reader {
             in_word: false,
             group: 0,
             before: None,
+            nesting: Nesting::default(),
+            since: Nesting::default(),
             heredocs: Vec::new(),
         }
     }
@@ -156,6 +170,10 @@ impl Reader {
     }
 
     fn push(&mut self, c: char, plain: bool) {
+        if self.words.is_empty() && !self.in_word {
+            self.nesting = self.since;
+            self.since.least = self.since.depth;
+        }
         self.word.push(c);
         self.in_word = true;
         self.plain &= plain;
@@ -172,6 +190,7 @@ impl Reader {
             before: self.before,
             after: Some(joiner),
             group: self.group,
+            nesting: self.nesting,
         });
         self.before = Some(joiner);
         // `;` and `&` each end a group: what follows runs in the foreground, after it.
@@ -288,6 +307,7 @@ impl Reader {
                 before: self.before,
                 after: None,
                 group: self.group,
+                nesting: self.nesting,
             });
         }
         self.done
@@ -296,7 +316,7 @@ impl Reader {
 
 /// Splits `command` into statements at `;`, line breaks, `&&`, `||`, `|` and `&` outside quoted
 /// text. A heredoc's body is skipped, and a backslash-escaped quote does not end quoted text.
-fn split(command: &str) -> Vec<Raw> {
+pub(crate) fn split(command: &str) -> Vec<Raw> {
     let mut reader = Reader::new(command);
     while reader.i < reader.chars.len() {
         let c = reader.chars[reader.i];
@@ -346,7 +366,17 @@ fn split(command: &str) -> Vec<Raw> {
             {
                 reader.heredoc();
             }
-            c if c == ' ' || c == '\t' || c == '\r' || c == '(' || c == ')' => reader.end_word(),
+            '(' => {
+                reader.end_word();
+                reader.since.depth += 1;
+            }
+            ')' => {
+                reader.end_word();
+                let depth = reader.since.depth.saturating_sub(1);
+                reader.since.depth = depth;
+                reader.since.least = reader.since.least.min(depth);
+            }
+            c if c == ' ' || c == '\t' || c == '\r' => reader.end_word(),
             c => reader.push(c, true),
         }
     }
@@ -354,7 +384,7 @@ fn split(command: &str) -> Vec<Raw> {
 }
 
 /// `words` without its redirections (`2>&1`, `> out`, `< in`) and the file each names.
-fn without_redirections(words: Vec<Word>) -> Vec<Word> {
+pub(crate) fn without_redirections(words: Vec<Word>) -> Vec<Word> {
     let mut kept = Vec::new();
     let mut words = words.into_iter();
     while let Some(word) = words.next() {
@@ -390,7 +420,7 @@ fn is_assignment(word: &str) -> bool {
 }
 
 /// Where a statement's command starts among its words, past what may stand before it.
-fn command_at(words: &[Word]) -> usize {
+pub(crate) fn command_at(words: &[Word]) -> usize {
     let mut at = 0;
     // A variable's value may be quoted: only the name before the `=` must be plain.
     while let Some(word) = words.get(at) {

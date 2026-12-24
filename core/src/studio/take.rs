@@ -10,9 +10,10 @@ use crate::{
     checks::{self, matched},
     claude,
     event::{Event, Happened, Origin, Start, Tool, ToolKind, TranscriptFormat},
+    ledger::file_of,
     output::{Call, is_bare_command},
     session::{Block, Cause, STALE_AFTER_MS, card_id, claimed},
-    transcript, wants_summary,
+    shell_reads, transcript, wants_summary,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -408,6 +409,10 @@ impl Take<'_> {
             });
             session.touched.clear();
             session.trees.clear();
+            // What the last turn changed, this one has not. A change after `at` is this turn's, landed before its prompt.
+            if let Some(last) = session.agent.last_touch.as_mut().filter(|t| t.at <= at) {
+                last.changed = false;
+            }
         }
         if self.own {
             for (root, tree) in &event.studio_turn_start {
@@ -1323,6 +1328,9 @@ impl Take<'_> {
             }
         }
         session.running.retain(|c| c.id != self.id);
+        if !failed {
+            self.touch(tool, turn);
+        }
         self.decided_in_terminal(tool, failed);
         self.question_answered(tool, failed);
         // A denied or interrupted call, or a failed Edit or Write, changed nothing: only a
@@ -1343,6 +1351,23 @@ impl Take<'_> {
             let command = tool.command.as_deref().unwrap_or_default();
             self.durations
                 .record(list, command, ended.saturating_sub(began));
+        }
+    }
+
+    /// A call of turn `turn` that succeeded puts its agent on the file it changed or read (spec #1556, "What the server
+    /// says"); a command reads the last file it names to a program that prints one. A file outside the session's
+    /// repository moves nobody on the page, so it touches nothing.
+    fn touch(&mut self, tool: &Tool, turn: Option<usize>) {
+        let (session, event) = (&mut *self.session, self.event);
+        let inside = |path: &str| session.places(path, &event.cwd, self.roots);
+        let shell_read = || shell_reads::last_read(tool.command.as_deref()?, &event.cwd, inside);
+        let path = tool.path.clone().or_else(|| tool.read.clone());
+        let Some(path) = path.or_else(shell_read).map(|path| file_of(event, &path)) else {
+            return;
+        };
+        if inside(&path) {
+            let file = (path, tool.path.is_some());
+            session.touch(event.agent_id.as_deref(), turn, file, self.at);
         }
     }
 

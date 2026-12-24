@@ -99,7 +99,7 @@ export function holdGroups<S extends Pick<Session, "state" | "id">>(last: Projec
   });
 }
 
-// The sessions in the sidebar's real order: project by project, by state, without ended or cleared ones, as the map's session badges read them. The
+// The sessions in the sidebar's real order: project by project, by state, without ended or cleared ones, as the map's agents are listed. The
 // session keys step over the list's order on screen instead, which holds under the pointer (`listOrder` in `list.ts`).
 export const sidebarOrder = <S extends Row>(sessions: S[]): S[] =>
   projectGroups(sessions).flatMap((group) => group.states.flatMap((state) => state.sessions));

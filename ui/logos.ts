@@ -38,18 +38,38 @@ const marks: Record<string, Mark> = {
   generic,
 };
 
+// An agent's colours on the map (#1561), as values for a style: its disc's, and its dark logo's on it. The tokens are in tokens.css.
+export const agentColours = (key: LogoKey) => {
+  const token = `--agent-${logoKey(key)}`;
+  return { disc: `var(${token})`, logo: `var(${token}-logo)` };
+};
+
+/** `node`, whose styles draw in `key`'s agent's colours: `--disc`, and `--ink`, its logo's on the disc. */
+export function inAgentColours<T extends HTMLElement>(node: T, key: LogoKey): T {
+  const { disc, logo } = agentColours(key);
+  node.style.setProperty("--disc", disc);
+  node.style.setProperty("--ink", logo);
+  return node;
+}
+
 // The note on the logo of an agent that reports no context size, taken from its capabilities (never its name).
 export const noContextNote = (session: Pick<Session, "capabilities">): string =>
   session.capabilities.agent && !session.capabilities.context ? "This agent reports no context size" : "";
 
-// The logo's element, named by its title so the shape is never alone; `place` is its hint's, as `hint` takes it.
-export function logo(key: LogoKey, title = (marks[key] ?? generic).title, where = key, place?: Place): HTMLElement {
+/** The logo's shape alone, for a control that says in its own words whose it is. */
+export function logoMark(key: LogoKey): HTMLElement {
   const node = document.createElement("span");
   node.className = "logo";
   node.setAttribute("data-logo", key);
-  node.setAttribute("data-key", `logo-${where}`);
   const { box, path, stroke } = marks[key] ?? generic;
   const paint = stroke ? 'fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"' : 'fill="currentColor"';
   node.innerHTML = `<svg viewBox="${box}" aria-hidden="true" ${paint}><path d="${path}"/></svg>`;
+  return node;
+}
+
+// The logo's element, named by its title so the shape is never alone; `place` is its hint's, as `hint` takes it.
+export function logo(key: LogoKey, title = (marks[key] ?? generic).title, where = key, place?: Place): HTMLElement {
+  const node = logoMark(key);
+  node.setAttribute("data-key", `logo-${where}`);
   return mark(node, title, place);
 }

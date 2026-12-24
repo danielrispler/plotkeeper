@@ -9,7 +9,7 @@ export const session = (id: string, name: string, state: SessionState, extra: Pa
   return {
     id, capabilities: { agent: "claude", asks: true, background_tasks: true, replies: true, permission_mode: true, durations: true, transcript_version: true, transcript_model: true, context: true, turn_trees: true },
     model: null, cwd: `/w/plotkeeper/.claude/worktrees/${id}`, project: "/w/plotkeeper", folder_name: id, name, prompt_name: null,
-    resume_id: id, permission_mode: null, cleared: [], landed: false, off_list: false, last_step: null,
+    resume_id: id, permission_mode: null, cleared: [], landed: false, off_list: false, last_step: null, last_touch: null,
     started_at: now - 3600e3, last_event_at: now - 60e3, turn_span: null, step_span: null, state, agents: [], asker: null,
     prompts: [], turns: [], since_looked: { turns: 0, files: 0, passed: 0, failed: 0, ran: 0 }, questions: [], stopped_waiting: [], blocked_commands: [], returned: null,
     transcript: { intention: null, steps_ago: 0, responses: [], unavailable: null, context: null, branch: null, model: null, effort: null },
@@ -21,7 +21,7 @@ export const session = (id: string, name: string, state: SessionState, extra: Pa
 
 export const subagent = (id: string, name: string): Subagent => ({
   id, parent: "session", kind: "worker", name, asked: null, agent_type: null, status: "running",
-  started_at: Date.now() - 600e3, ended_at: null, last_step: null, step_span: null, result: null, failed: false, opened: false, faded: false, turn: null,
+  started_at: Date.now() - 600e3, ended_at: null, last_step: null, last_touch: null, step_span: null, result: null, failed: false, opened: false, faded: false, turn: null,
 });
 
 
@@ -237,22 +237,24 @@ export const busySessions = () => {
     // A turn of `paths`: a path, or a path and the Worker whose file it is.
     const touched = (...paths: (string | [string, string])[]) => [{ started_at: Date.now() - 600e3, ended_at: null, prompt: "", id: null, message: null, checks: [], listed: [], files: { files: paths.map((given) => { const [path, agent] = typeof given === "string" ? [given, null] : given; return { root: "/w/plotkeeper", path, from: null, added: 3, removed: 1, agent }; }), merged: 0 } }];
     const agy = { agent: "agy", asks: false, background_tasks: false, replies: false, permission_mode: false, durations: false, transcript_version: false, transcript_model: false, context: false, turn_trees: false };
-    const w = { ...subagent("w1", "Map chips"), kind: "worker" as const };
+    // Where each agent stands (#1562): the file it last changed.
+    const changed = (path: string) => ({ last_touch: { path: `/w/plotkeeper/${path}`, changed: true, at: Date.now() - 60e3 } });
+    const w = { ...subagent("w1", "Map chips"), kind: "worker" as const, ...changed("shell/run.rs") };
     const h = { ...subagent("h1", "Read the log"), kind: "helper" as const };
     const sessions = [
-      session("s1", "#311 · Live agents", "running", { turns: touched("core/lib.rs", "ui/map.ts", ["shell/run.rs", "w1"]), agents: [w, h] }),
-      session("s2", "Ship PR 286", "needs_you", { turns: touched("hook/src/main.rs") }),
+      session("s1", "#311 · Live agents", "running", { ...changed("core/lib.rs"), turns: touched("core/lib.rs", "ui/map.ts", ["shell/run.rs", "w1"]), agents: [w, h] }),
+      session("s2", "Ship PR 286", "needs_you", { ...changed("hook/src/main.rs"), turns: touched("hook/src/main.rs") }),
       session("s3", "#312 · CI marks", "running"),
       session("s4", "agy · Name from the prompt", "running", { capabilities: agy }),
       session("s5", "codex · plotkeeper", "running", { capabilities: { ...agy, agent: "codex" }, turns: [] }),
-      session("s6", "#313 · Docs", "needs_you", { turns: touched("docs/notes.md") }),
+      session("s6", "#313 · Docs", "needs_you", { ...changed("docs/notes.md"), turns: touched("docs/notes.md") }),
       session("s7", "#55 · Delete default", "your_turn"),
     ];
     return sessions;
   };
 /**
  * The left panel over the map (#385). Each script fails when a part's saved position changes as a panel opens or closes, when a colour other
- * than Needs you orange or failure red shows, when a card over the map lacks the shared glass class, or when a layer covers the map where
+ * than Needs you yellow or failure red shows, when a card over the map lacks the shared glass class, or when a layer covers the map where
  * no card is. It runs at both sizes: below 1007 px only one overlay is open, so what it expects there differs.
  */
 export const panelChecks = `
@@ -285,7 +287,11 @@ export const panelChecks = `
       document.body.append(probe);
       const allowed = ["--needs-you", "--needs-you-bg", "--needs-you-line", "--failed"].map((token) => { probe.style.color = "var(" + token + ")"; return rgb(getComputedStyle(probe).color).slice(0, 3).join(); });
       probe.remove();
+      // The one exemption, the law's: an agent has its colour on the map, where it works (its avatar, light and file pixels) and in what the map
+      // view opens over it (a part's agent list and its sheet's Here now), never the colour of what needs you.
+      const ofAgents = (node) => !!node.closest(":is(.avatar, .avatar-face, .crew-light, .crew-pixels, .crew-pixel, .here-disc)");
       // A colour is a fill or a line whose channels differ by more than the cool mist's and the brief's warm light do.
+      // An agent's logo in Here now is on its own colour, as the law's text in spec #1556 has it.
       const checkColours = (when) => {
         const seen = new Set();
         for (const node of document.querySelectorAll("body *")) {
@@ -295,7 +301,11 @@ export const panelChecks = `
           for (const prop of ["color", "backgroundColor", "borderTopColor", "fill", "stroke"]) {
             const c = rgb(style[prop]);
             if (!c || c[3] === 0 || (prop === "color" && !node.textContent.trim())) continue;
-            if ((Math.max(c[0], c[1], c[2]) - Math.min(c[0], c[1], c[2])) * c[3] <= 24 || allowed.includes(c.slice(0, 3).join())) continue;
+            if ((Math.max(c[0], c[1], c[2]) - Math.min(c[0], c[1], c[2])) * c[3] <= 24 || allowed.includes(c.slice(0, 3).join())) {
+              if (c[3] && ofAgents(node) && allowed.includes(c.slice(0, 3).join())) seen.add("an agent in the colour of what needs you, " + node.className);
+              continue;
+            }
+            if (ofAgents(node)) continue;
             seen.add(prop + " " + style[prop] + " on " + node.tagName + "." + [...node.classList].join("."));
           }
         }
@@ -311,8 +321,8 @@ export const panelChecks = `
       // Where no card is, the map itself is under the pointer: a hidden layer (a closed panel, the rail's column) never covers it.
       const checkHit = (when) => {
         const area = document.querySelector("#map .map-canvas").getBoundingClientRect();
-        // The scan shares the canvas. Probe bare map below its glass bar.
-        const top = document.querySelector("#map .map-scan-card")?.getBoundingClientRect().bottom ?? area.top;
+        // The scan shares the canvas. Probe bare map below its box.
+        const top = document.querySelector("#map .map-scan-box")?.getBoundingClientRect().bottom ?? area.top;
         const left = panelOpen() ? panel.getBoundingClientRect().right + 8 : area.left + 8;
         const side = document.getElementById("map-side");
         const right = side.hidden ? area.right - 8 : side.getBoundingClientRect().left - 8;

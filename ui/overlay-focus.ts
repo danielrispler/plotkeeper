@@ -2,7 +2,7 @@
 // keyboard takes the focus, so Daniel never Tabs past every later part to reach it; one opened with the pointer leaves the focus where it
 // is, so rings do not jump under the pointer. Closing gives the focus back to what opened it when the focus was inside the overlay or
 // lost, so the next Tab carries on from where he was. The part and zone sheets, the drawer, the left panel, a PR brief, the pre-flight,
-// the micro-world and the patch review call `overlayFocus` at each paint; a session badge's list does the same on its own
+// the micro-world and the patch review call `overlayFocus` at each paint; the list of a part's agents does the same on its own
 // (`map-agents.ts`). Esc prefers the layer holding the focus (`escapeMap`), which only works because opening takes it.
 
 // Whether Daniel is on the keyboard: the last press was a key's (a shortcut, or Enter or Space on a button) rather than the pointer's. Esc
@@ -16,20 +16,19 @@ globalThis.document?.addEventListener?.("pointerdown", () => {
 }, true);
 
 // Each overlay's subject (what it shows, null while closed) and what opened it. A map redraw replaces the parts' buttons, so an opener on
-// a part or a zone is found again by its owner's id.
+// a part or a zone is found again by its owner's id; an agent's avatar that is gone (`map-crew.ts` keeps the others) gives way to its part's.
 type Opener = { node: HTMLElement; ownerId: string | null };
 const shown = new Map<string, { subject: string; opener: Opener | null }>();
 
 function openerOf(node: HTMLElement): Opener {
-  const ownerId = node.matches(".plate-open, .session-badge") ? (node.closest<HTMLElement>(".plate[data-id], .zone-frame[data-id]")?.dataset.id ?? null) : null;
+  const ownerId = node.matches(".plate-open, button[data-on-plate]") ? (node.closest<HTMLElement>(".plate[data-id], .zone-frame[data-id]")?.dataset.id ?? null) : null;
   return { node, ownerId };
 }
 
 function stillThere({ node, ownerId }: Opener): HTMLElement | null {
   if (node.isConnected) return node;
   if (ownerId === null) return null;
-  const kind = node.matches(".session-badge") ? ".session-badge" : ".plate-open";
-  return document.querySelector<HTMLElement>(`.plate[data-id="${CSS.escape(ownerId)}"] ${kind}, .zone-frame[data-id="${CSS.escape(ownerId)}"] ${kind}`);
+  return document.querySelector<HTMLElement>(`.plate[data-id="${CSS.escape(ownerId)}"] .plate-open, .zone-frame[data-id="${CSS.escape(ownerId)}"] .plate-open`);
 }
 
 /** An overlay's close button, named "Close" (`closeButton`), which takes the focus by default. */

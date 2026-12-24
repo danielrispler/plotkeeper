@@ -557,12 +557,11 @@ export const mapPanelStory = (): Fixture =>
       if (!panelOpen() || !document.querySelector("#panel-body > .rail")) return log("snap:fail a row's press did not open its story in the left panel");
       if (document.getElementById("map").hidden) return log("snap:fail the row's press left the Map view");
       const hook = document.querySelector("#map .plate[data-id=hook]");
-      const scale = new DOMMatrixReadOnly(getComputedStyle(hook.closest(".map-world")).transform).a;
-      const needsYou = hook.querySelector(scale < 12 / 14 ? ".session-badge.needs-you" : ".spot-chip");
+      const needsYou = hook.querySelector('.avatar[data-look="needs-you"]');
       if (!needsYou?.checkVisibility()) log("snap:fail the open session's needs-you signal is not on its part");
       // Below 1007 px the open panel leaves no room for the legend (the prototype's scene narrow), and the tray never lies on a plate.
       const checkFoot = (when) => {
-        if (narrow && panelOpen() && document.getElementById("map-legend").getClientRects().length) log("snap:fail the legend shows beside the open panel below 1007 px " + when);
+        if (narrow && panelOpen() && document.getElementById("map-legend-button").getClientRects().length) log("snap:fail the legend shows beside the open panel below 1007 px " + when);
         const tray = document.getElementById("map-tray");
         const over = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
         if (!tray.getClientRects().length) return;
@@ -581,7 +580,7 @@ export const mapPanelStory = (): Fixture =>
       }
       checkFoot("with the story and the sheet");
       checkAll("with the story and the sheet");
-      if (!narrow && document.querySelector("#map .plate[data-id=hook] .spot-chip") === null) log("snap:fail the open session's chip went out");
+      if (!narrow && !document.querySelector("#map .plate[data-id=hook].foot-firm")) log("snap:fail the open session's footprint went out");
       log("panel ok");`);
 /** Focus mode below 1007 px (#380's review): the open panel hides the legend and the Ready-for-review tray there as in the strip layout. */
 export const mapPanelFocus = (): Fixture =>
@@ -592,7 +591,7 @@ export const mapPanelFocus = (): Fixture =>
       if (!document.getElementById("map-tray").getClientRects().length) return log("snap:fail the tray is hidden with no panel open");
       await press(row("s2"));
       if (!panelOpen()) return log("snap:fail a row's press did not open its story in focus mode");
-      for (const id of ["map-legend", "map-tray"]) if (narrow && document.getElementById(id).getClientRects().length) log("snap:fail #" + id + " shows beside the open panel below 1007 px in focus mode");
+      for (const id of ["map-legend-button", "map-tray"]) if (narrow && document.getElementById(id).getClientRects().length) log("snap:fail #" + id + " shows beside the open panel below 1007 px in focus mode");
       log("panel ok");`);
 /** Esc peels the sheet, then the panel, then nothing of the panel is left; a second press on the open row closes its story. */
 export const mapPanelPeel = (): Fixture =>
@@ -600,7 +599,7 @@ export const mapPanelPeel = (): Fixture =>
       await press(row("s2"));
       await press(row("s2"));
       if (panelOpen()) return log("snap:fail a second press on the same row did not close its story");
-      if (document.querySelector("#map .spot-chip")) log("snap:fail the chip stays after the story closed");
+      if (document.querySelector("#map .foot-firm")) log("snap:fail the footprint stays after the story closed");
       checkAll("after the second press");
       await press(row("s2"));
       await plate("understanding");
@@ -692,7 +691,7 @@ export const mapPanelChangeEsc = (): Fixture => {
 };
 /**
  * The panel closes as the part sheet does (spec #1035), with the real pointer: a drag of the empty map pans it and leaves the panel open; a
- * press on a part's session badge keeps the panel and opens the badge's list; a click without a drag on the empty map closes it.
+ * press on an agent on the map puts its story in the panel; a click without a drag on the empty map closes it.
  */
 export const mapPanelLightDismiss = (): Fixture => ({
   ...mapPanel(`
@@ -709,15 +708,12 @@ export const mapPanelLightDismiss = (): Fixture => ({
       await __snapDrag(spot, 40, 0);
       await wait(150);
       if (!panelOpen()) log("snap:fail a drag of the empty map closed the panel");
-      const badge = document.querySelector("#map .plate .session-badge");
-      if (!badge) return log("snap:fail no session badge on the map");
-      await __snapClick(badge);
-      await wait(150);
-      if (!panelOpen()) log("snap:fail a press on a session badge closed the panel");
-      if (!document.getElementById("map-badge-list").matches(":popover-open")) log("snap:fail the badge's press did not open its list");
-      await __snapKey("Escape");
-      await wait(150);
-      if (!panelOpen()) log("snap:fail Esc on the badge's list closed the panel");
+      const one = document.querySelector('#map .avatar[data-agent="s1"]');
+      if (!one) return log("snap:fail no agent on the map");
+      await __snapClick(one);
+      await wait(250);
+      if (!panelOpen() || document.getElementById("session-name").textContent !== "#311 · Live agents") log("snap:fail a press on an avatar did not put its story in the panel: " + document.getElementById("session-name").textContent);
+      await press(row("s2"));
       // A press in the panel whose node a redraw replaces before the release (a live update) is still a press in the panel: where it began
       // decides, not what is left of it at the release.
       const gone = document.getElementById("panel-body").appendChild(document.createElement("span"));
@@ -834,14 +830,14 @@ export const mapPanelHistory = (): Fixture =>
       if (!panelOpen() || panel.querySelector(".panel-title")?.textContent !== "History") return log("snap:fail the History link did not open History in the left panel");
       if (panel.querySelectorAll(".history .row").length !== 2) log("snap:fail History lists " + panel.querySelectorAll(".history .row").length + " sessions");
       if (panel.querySelector('.history .item[data-key="e1"] .hide')?.getAttribute("aria-label") !== "Hide Map view drawer, #312…") log("snap:fail the History row's Hide is named " + panel.querySelector('.history .item[data-key="e1"] .hide')?.getAttribute("aria-label"));
-      // A cleared session with its agent open (#1524) moves from the list to the open History, with no chip or badge though it needs you,
+      // A cleared session with its agent open (#1524) moves from the list to the open History, with no chip or agent on the map though it needs you,
       // and its next prompt moves it back.
       const sent = ${JSON.stringify(historySessions)};
       const where = async (extra) => {
         window.__snapEmit("sessions", sent.map((s) => (s.id === "s2" ? { ...s, ...extra } : { ...s, state: s.state === "needs_you" ? "running" : s.state })));
         await wait(150);
         const shown = (root) => !!document.querySelector(root + ' .row[data-key="s2 "]');
-        return [shown("#groups") && "list", shown("#panel-body .history") && "History", !document.getElementById("needs-you").hidden && "chip", document.querySelector("#map .session-badge.needs-you") && "badge"].filter(Boolean).join();
+        return [shown("#groups") && "list", shown("#panel-body .history") && "History", !document.getElementById("needs-you").hidden && "chip", document.querySelector('#map .avatar[data-look="needs-you"]:not(.leaving)') && "map"].filter(Boolean).join();
       };
       for (const [extra, want] of [[{ state: "needs_you", off_list: true }, "History"], [{ state: "running", off_list: false }, "list"]]) {
         const got = await where(extra);
@@ -1511,7 +1507,7 @@ export const mapSheetStill = (): Fixture => {
       await show(sessions);
       if (line() !== want) log("snap:fail the not placed line says " + JSON.stringify(line()) + ", not " + JSON.stringify(want));
       if (top() !== still) log("snap:fail the sheet moved from " + still + " to " + top() + " at " + JSON.stringify(want || "none"));
-      if (slot.querySelector("details, .session-pick")) log("snap:fail the not placed slot holds a list");
+      if (slot.querySelector("details, .agent-pick")) log("snap:fail the not placed slot holds a list");
     }
     const look = getComputedStyle(slot);
     if (look.backdropFilter !== "none") log("snap:fail the not placed line has the glass: " + look.backdropFilter);
@@ -2508,15 +2504,21 @@ export const panelTimeline = (s: Session, check: string, extra: Fixture = {}, be
       document.activeElement?.blur();
       await wait(200);`, { session_calls: timelineCalls(), turn_reply: timelineReply, budget: 9000, ...extra });
 
-export const panelTimelineNoMap = (): Fixture =>
-  panelTimeline(panelSession(), `
-    const title = document.querySelector("#map-body .map-empty-title");
-    const bar = document.getElementById("map-timeline-banner");
-    if (title?.textContent !== "No map yet" || !bar.checkVisibility()) return log("snap:fail the Timeline bar or No map yet is missing");
-    if (bar.getBoundingClientRect().bottom > title.getBoundingClientRect().top) log("snap:fail the Timeline bar covers No map yet");
-    if (!title.checkVisibility()) log("snap:fail No map yet is hidden");`, {
+// Timeline mode over the free map (#1566): the banner has a row of its own above it, over nothing, and what shows only for now goes: the agents,
+// the not placed line and the legend's "?".
+export const panelTimelineNoMap = (): Fixture => {
+  const at = (path: string): Partial<Session> => ({ last_touch: { path: `/w/plotkeeper/${path}`, changed: false, at: Date.now() } });
+  const shown = `[...document.querySelectorAll("#map .plate .avatar:not(.leaving), #map-not-placed .not-placed-line, #map-legend-button")].filter((one) => one.checkVisibility()).map((one) => (one.matches(".avatar") ? "avatar" : one.id || one.classList[0])).sort().join()`;
+  return panelTimeline(panelSession(), `
+    const [canvas, bar] = [document.querySelector("#map .map-scan > .map-canvas"), document.getElementById("map-timeline-banner")];
+    if (!canvas?.querySelector(".plate") || !bar.checkVisibility()) return log("snap:fail the Timeline bar or the free map is missing");
+    if (bar.getBoundingClientRect().bottom > canvas.getBoundingClientRect().top) log("snap:fail the Timeline bar covers the free map");
+    if (${shown}) log("snap:fail Timeline mode over the free map shows " + ${shown});`, {
     map_state: mapState({ status: "none", source: null, from: null }),
-  });
+    map_place: { "src/app/main.ts": ["app"], "README.md": [] },
+    sessions: [panelSession(), session("f1", "Smoother laser trail", "running", at("src/app/main.ts")), session("f2", "Which Ruby?", "needs_you", at("README.md"))],
+  }, `if (${shown} !== "avatar,map-legend-button,not-placed-line") log("snap:fail before Timeline mode the free map shows " + ${shown});`);
+};
 
 /**
  * ▶ enters at the first unseen turn, turn 4 of 9: the panel shows its card alone, "Turn 4 of 9 · time · ✗ 1 failed", the writer's
@@ -2540,12 +2542,12 @@ export const panelTimelineEnter = (): Fixture =>
       if ([...strip.querySelectorAll(".tl-lane-name")].map((n) => n.textContent).join() !== "Agent,Fix the parser") log("snap:fail the strip's lanes");
       if (strip.querySelector('.tl-seg[aria-current="step"]')?.dataset.turn !== "3") log("snap:fail the strip's current turn");
       if (marks() !== "core✓,window✓") log("snap:fail the turn's marks: " + marks());
-      if (document.querySelector("#map .session-badge, #map .spot-chip")) log("snap:fail another session shows");
+      if (document.querySelector("#map .avatar:not(.leaving)")) log("snap:fail another session shows");
       if (document.querySelector("#map .plate[class*=fog-]")) log("snap:fail fog shows");
       if (document.querySelector("#map .plate .law-mark")) log("snap:fail law marks show");
       if (document.querySelector("#map .plate.stale, #map .plate-stale")) log("snap:fail a staleness band shows");
       if (document.getElementById("map-tray").childElementCount) log("snap:fail the tray shows");
-      if (document.getElementById("map-legend").checkVisibility()) log("snap:fail the legend shows");
+      if (document.getElementById("map-legend-button").checkVisibility()) log("snap:fail the legend shows");
       if (!document.activeElement?.matches(".tl-card")) log("snap:fail the focus is not on the card");`, { map_state: mapState({ fog: { understanding: "thin" }, stale: { core: 1 }, ready: readyBrief }) });
 
 /**
@@ -2774,7 +2776,7 @@ export const panelTimelineNeighbour = (): Fixture =>
 
 /**
  * Esc leaves the mode and the map comes back as it was: Engine, opened by Daniel, stays open throughout; fog, law marks, Core's staleness band, the tray, the other
- * sessions' badges and the legend return; the panel shows its card and rows again with the focus on ▶. ▶ again, at the same turn, pans
+ * agents and the legend return; the panel shows its card and rows again with the focus on ▶. ▶ again, at the same turn, pans
  * the map to the turn's parts, as the first entry did, and a firm wheel push inside the card's scroll stays on the turn.
  */
 export const panelTimelineEsc = (): Fixture => {
@@ -2793,8 +2795,8 @@ export const panelTimelineEsc = (): Fixture => {
       if (!document.querySelector("#map .plate .law-mark")) log("snap:fail the law marks did not come back");
       if (!document.querySelector('#map .plate.stale[data-id="core"] .plate-stale')) log("snap:fail Core's staleness band did not come back");
       if (!document.getElementById("map-tray").childElementCount) log("snap:fail the tray did not come back");
-      if (!document.querySelector("#map .session-badge, #map .spot-chip")) log("snap:fail the sessions did not come back");
-      if (!document.getElementById("map-legend").checkVisibility()) log("snap:fail the legend did not come back");
+      if (!document.querySelector("#map .avatar:not(.leaving)")) log("snap:fail the sessions did not come back");
+      if (!document.getElementById("map-legend-button").checkVisibility()) log("snap:fail the legend did not come back");
       if (!document.getElementById("map-panel").checkVisibility()) log("snap:fail Esc closed the panel too");
       // ▶ again, at the same turn, with the map panned away from the turn's parts: the map pans to them again. (The panel's return to its
       // top is settle's, in a frame callback, which this headless page does not run reliably.)

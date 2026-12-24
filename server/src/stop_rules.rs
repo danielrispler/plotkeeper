@@ -29,7 +29,7 @@ pub enum Kind {
     MapFirstWords,
     MapLiveClickable,
     MapFirstInteraction,
-    /// An entered action on the map with no event of its own: a part's sheet opened, a session badge or a row of its list pressed (once a day).
+    /// An entered action on the map with no event of its own: a part's sheet opened, an agent, a part's count or a row of its list pressed (once a day).
     MapAction,
     /// A part's history strip was scrubbed to a commit.
     Scrub,

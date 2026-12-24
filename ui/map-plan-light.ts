@@ -2,7 +2,7 @@
 // its light, never a colour of its own (law `colour-for-needs-you-and-failure`). It reads the plan view's plan and step (`studio.plan`, sent as
 // the window's `plan` event): the current step's parts lit with the brief's ring and the links between them, the plan's other parts
 // dashed, every other plate's body dimmed; each planned part carries its steps' numbers and "+N new", rolled up onto a closed zone as a
-// footprint is. The session's footprint brackets, badges and fog stay as they are on every plate. A hovered step number previews its
+// footprint is. The session's footprint brackets, the agents and the fog stay as they are on every plate. A hovered step number previews its
 // parts; a press on a planned part goes to the next step that touches it, else the first. A playing PR brief or a past commit shows none.
 
 import { text } from "./dom.js";
@@ -49,7 +49,7 @@ function paintPlan(view: MapView) {
     plate.classList.toggle("plan-planned", on.length > 0 && !lit);
     plate.classList.toggle("plan-preview", !lit && preview !== null && on.includes(preview));
     plate.classList.toggle("plan-dim", plan !== null && !on.length);
-    // The badges sit on the plate itself, outside the chips' slot, which the session badges replace.
+    // The badges sit on the plate itself, outside the slot of the agents, which `map-crew.ts` fills.
     const badges = plan && on.length ? badgesOf(plan, held, on) : null;
     const was = plate.querySelector(".plan-badges");
     if (badges && was?.getAttribute("data-shows") === badges.dataset.shows) continue;

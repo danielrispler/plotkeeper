@@ -202,6 +202,8 @@ pub(crate) struct Tool {
     pub command: Option<String>,
     /// The file it edits, when it edits one.
     pub path: Option<String>,
+    /// The file it reads, when it is its agent's own read tool; a command's is `shell_reads`'.
+    pub read: Option<String>,
 }
 
 /// What an adapter takes a tool call for (#723), which the page reads to tell an edit from a read (spec #1085).

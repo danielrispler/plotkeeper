@@ -287,7 +287,7 @@ test("Esc on the bare map does nothing: no layer closes and the page stays on th
   assert.equal(windowBinding(initial.keymap, key("Escape", {}, "Escape"), false), "studio::Dismiss");
 });
 
-// Dismiss (spec #1035, Q13): an open menu (an auto popover: the rail's or a project header's ⋯, the Map draft's plate menu or drawers)
+// Dismiss (spec #1035, Q13): an open menu (an auto popover: the rail's or a project header's ⋯, or a drawer)
 // closes alone, whatever key or palette entry ran it, and the map's layers wait for the next Dismiss; an open hint closes alone too (spec
 // #582). A toast (a manual popover) is not a menu.
 test("Dismiss with an open menu hides it and closes no layer; the next Dismiss peels a layer", async () => {
@@ -300,7 +300,7 @@ test("Dismiss with an open menu hides it and closes no layer; the next Dismiss p
   /** @type {[string, string[], number][]} */
   const rows = [
     ["a ⋯ menu", [""], 0],
-    ["a Map draft's drawer and its plate menu over it: the plate menu first", ["auto", "auto"], 1],
+    ["a drawer and a menu over it: the menu first", ["auto", "auto"], 1],
     ["a hint over a menu: the hint first", ["", "hint"], 1],
   ];
   for (const [name, kinds, top] of rows) {

@@ -1,6 +1,6 @@
-/* The tokens (danielrispler/Falinks#566): every size, spacing step, colour and motion the window uses. style.css uses only
+/* The tokens (danielrispler/Falinks#566): every size, spacing step, colour and motion the window uses. style.css and map-crew.css use only
    these; `ui/tests/frame.test.mjs` greps it for raw values. The start is the danielrispler/Falinks#463 pick, mockup C; the
-   frame, fills and edges follow herdr's derived greys. Colour is for "needs you" (amber) and for "failed" (red); the session list keeps "needs you" alone (danielrispler/Falinks#565, decision 1, reopened by spec #1035). */
+   frame, fills and edges follow herdr's derived greys. Loud colour is for "needs you" (yellow), for a failure (red) and, on the map, for an agent where it works, never in the yellow; in the session list only "needs you" has colour (danielrispler/Falinks#565, decision 1, reopened by specs #1035 and #1556). */
 :root {
   /* Colour. The frame (top bar, list, rail) is darkest; the terminal is the stage, a step lighter; the
      surfaces hold cards and pop-overs. */
@@ -14,7 +14,9 @@
   --focus: #8b887f;
   /* At least 3:1 on every surface (#455): a field's border and a scrollbar's thumb. */
   --field-edge: #ffffff60; --thumb: #ffffff60;
-  --needs-you: #ff8f5e; --needs-you-bg: #3a2318; --needs-you-line: #6b3a24;
+  --needs-you: #ffc53d; --needs-you-bg: #33290f; --needs-you-line: #6b5420;
+  /* Its mark (#1560): a "!" in a speech bubble, 24 by 22, filled in --needs-you's value, as an image reads no token. */
+  --needs-you-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 22'%3E%3Cpath d='M5 1h14a4 4 0 0 1 4 4v7a4 4 0 0 1-4 4h-9l-5 5v-5a4 4 0 0 1-4-4V5a4 4 0 0 1 4-4z' fill='%23ffc53d'/%3E%3Cpath d='M12 4.6v5.2M12 12.5v.1' stroke='%231c1300' stroke-width='2.8' stroke-linecap='round'/%3E%3C/svg%3E");
   --failed: #ff6b6b;
   --shadow: 0 8px 24px #0008; --float: inset 0 0 0 var(--hair) var(--edge), var(--shadow); --shadow-start: -8px 0 24px #0008; --backdrop: #0008;
 
@@ -43,7 +45,7 @@
 
   /* The window's parts (Treatment C's frame, #386). The list's and the strip's widths are layout.ts's too; the rail's is the left panel's. */
   --state-word: 9ch; --list: 252px; --strip: 56px; --rail: 380px; --bar: 34px;
-  --strip-button: calc(var(--strip) - var(--sp-2)); --dot: 6px; --glyph: 10px;
+  --strip-button: calc(var(--strip) - var(--sp-2)); --dot: 6px; --glyph: 10px; --bubble: 20px; --bubble-small: 16px;
   /* A row's fold and Hide: the button, a 24×24 target (#462), and its icon. */
   --control: 24px; --icon: 14px;
   /* An agent's logo in the session list (#382). */
@@ -61,6 +63,13 @@
   --map-bg: #131416; --map-dot: #ffffff0a;
   --plate: #202226; --plate-core: #25272b; --plate-edge: #ffffff1a; --plate-black: #121315; --plate-black-edge: #ffffff0d;
   --map-selection: var(--muted);
+  /* An agent's disc on the map and its dark logo on it (#1561), by the logo's key: `agentColours` in logos.ts finds them. On the dark disc the
+     logo takes the disc's colour. None is Needs you's; each pair is at least 4.5:1 (logos.test.mjs). */
+  --agent-claude: #e07b56; --agent-claude-logo: #2b0d04; --agent-codex: #5fdcb8; --agent-codex-logo: #06231b;
+  --agent-agy: #6aa5ff; --agent-agy-logo: #04132e; --agent-cline: #4fc3e0; --agent-cline-logo: #04212a;
+  --agent-copilot: #b78cff; --agent-copilot-logo: #1a0a33; --agent-qwen: #f08cc8; --agent-qwen-logo: #330a22;
+  --agent-opencode: #9fc46a; --agent-opencode-logo: #17230a; --agent-cursor: #d6d3cb; --agent-cursor-logo: #1f1d18;
+  --agent-generic: #a8a6a0; --agent-generic-logo: #1a1916; --agent-dark-disc: #17181b;
   /* A link at rest: about 2.3:1 on the chart, so it reads on a small map and a dense one stays quiet (#1452). */
   --link: #ffffff42; --law-check: var(--fg); --law-trust: var(--muted);
   /* A focused plate's own links and the dimmed rest (spec #834), and a zone's closed plate: two plates stacked behind it, down and right. */
@@ -72,6 +81,10 @@
   /* A plate's resize band (spec #1498), on screen: how far it reaches outside the border, by mouse no further than its own hint, which would
      cover it, and how far inside. The corners' marks, and how far in from the corner their middle sits, on the plate's rounded edge. */
   --band-out: var(--hint-gap); --band-out-touch: 20px; --band-in: 4px; --plate-mark: 6px; --plate-mark-in: 3px;
+  /* The marks at a plate's foot (#1561): their row's height, how far it stands above the plate's edge (less at caption size, where
+     the broken-law dot grows), the foot a plate with any keeps free
+     for them, and the room "Not verified" takes beside the law marks. */
+  --foot-row: 12px; --foot-in: 7.5px; --foot-in-captions: 6.5px; --foot-room: 19.5px; --not-verified: 76px;
   /* The dot before the catch-up card's eyebrow (#636), a law mark's size. */
   --catch-up-dot: var(--law-mark);
   --map-gutter: 32px; --map-sheet: 360px; --map-sheet-min: 300px; --sheet-handle: 6px; --drawer-code: 280px; --tray: 300px;
@@ -84,6 +97,8 @@
   --plan-panel: 500px; --plan-rail: 44px; --plan-num: 26px; --plan-num-gap: 18px; --plan-ring: 1.5px; --plan-part: 110px;
   /* The plan's light on the map (#900), in the brief's cream light: a planned part's dashed outline, a lit link, and a step's badge. */
   --plan-dash: color-mix(in srgb, var(--brief-light) 50%, transparent); --plan-link: color-mix(in srgb, var(--brief-light) 80%, transparent); --plan-badge: 17px;
+  /* The free map's box at its widest, and the legend's "?" button, its marks' column and an agent's disc in it (#1566). */
+  --free-box: 28rem; --legend-button: 30px; --legend-mark: 32px; --legend-face: 26px;
   /* The catch-up card (#449): its text's 56ch measure at reading size plus its padding, a share of the map's height above which its step
      scrolls, and one width for Next, Check and Done so Back never shifts. */
   --brief-width: 528px; --brief-max: 62%; --brief-next: 64px; --brief-blur: 22px; --brief-arrive: 320ms ease-out; --brief-dot: 18px; --brief-dot-at: 30px; --brief-fig-w: 292px; --brief-fig-ratio: 292 / 150; --brief-light: #f0ece1; --ord: 20px; --brief-dim: .38; --brief-camera: 450ms cubic-bezier(.2,.7,.2,1);
@@ -92,9 +107,16 @@
   /* The footprint (#549, #559): corner brackets just outside a plate, in the neutral text tone (no hue, no warm, so they read apart from
      fog's cool mist and the warm ring); firm for the spotlit session's latest turn, faint for its earlier turns of the last 7 days. */
   --foot-firm: #e7e5dfb0; --foot-faint: #e7e5df40; --foot-arm: 14px; --foot-gap: 7px;
-  /* Session badges (#562): a count hanging from a plate's corner, dimmed to about a third while another session is spotlit; how much of it stays inside
-     the plate's edge far out, and how far it may go out and down; its list's width. */
-  --badge: 16px; --badge-w: 22px; --badge-in: 28px; --badge-out-max: 32px; --badge-drop: 14px; --badge-edge: #ffffff40; --badge-dim: .33; --badge-list: 320px;
+  /* The agents on the map (#1563), in screen pixels: how far the seats pass the plate's right edge, where they start on it, the least size of a
+     subagent's avatar, its rims and shadow; the count's width and colours; how far the others step back while one is found. */
+  --seats-out: 5px; --seat-start: 0px; --avatar-least: 20px; --avatar-edge: 1.5px; --avatar-gloss: #ffffff85; --avatar-shadow: 0 2px 8px #0007;
+  --crew-count-w: 28px; --crew-count: #34363c; --crew-count-on: #4a4d55; --crew-dim: .26; --crew-find: 180ms ease-out; --crew-turn: 420ms ease-out;
+  --done-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 13 13'%3E%3Ccircle cx='6.5' cy='6.5' r='6.5' fill='%23e9e7e1'/%3E%3Cpath d='M3.7 6.7 5.8 8.8 9.4 4.5' fill='none' stroke='%2317181b' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  /* A part's light and its yellow edge, and its file pixels. */
+  --light-glow: 0 0 24px -7px; --asks-edge: inset 0 0 0 1.5px var(--needs-you), 0 0 18px -6px var(--needs-you);
+  --pixel: 7px; --radius-pixel: 1.5px; --pixels-in: 8.5px; --pixel-edge: 0 0 0 1px #111214; --pixel-glow: 0 0 8px; --pixel-hot: 0 0 14px 4px;
+  /* The list of a part's agents: its width, and its discs'. */
+  --badge-list: 320px; --pick-face: 26px;
   /* The Map diff (#640, treatment B of spec #634's prototype): no hue, only brightness, line style and words. A new part's lighter fill and firm
      edge in the text tone; a new line bright and thick, a removed one faint and dashed; the word over a plate's top edge, on the map's ground.
      A lit ghost's dashed outline sits outside the brief's warm halo (--sp-2) by --diff-ghost-gap. */

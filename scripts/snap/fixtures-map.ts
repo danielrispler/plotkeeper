@@ -1,9 +1,10 @@
 // The Map view: its states, fog and marks, the camera, broken laws, the base and its projects.
 
-import type { Ci, MapDraft, MapDraftState, MapReviewItem, MapRewrite, MapScan, MapState, MapWeek, RuledOutNote, Session, StoredCatchUp } from "../../ui/types.ts";
+import type { Ci, MapDraft, MapDraftState, MapReviewItem, MapRewrite, MapScan, MapState, MapWeek, RuledOutNote, StoredCatchUp } from "../../ui/types.ts";
 import { base, type Fixture } from "./base.ts";
+import { crewHarness, crowdFixture, crowdPlace, crowdSessions, mapBusy } from "./fixtures-agents.ts";
 import { planWaiting } from "./rail-fixtures.ts";
-import { at, brief, briefOf, busyPlace, busySessions, confirmFirst, mapBrief, mapFile, list, mapOpened, mapScanOf, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, subagent, withSaved } from "./fixtures-shared.ts";
+import { at, brief, briefOf, busyPlace, busySessions, confirmFirst, mapBrief, mapFile, list, mapOpened, mapScanOf, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, withSaved } from "./fixtures-shared.ts";
 
 // The page opens on pokedex, the last viewed project, whose folder is gone: its header is hidden, as it has no live session (spec #659).
 const goneOpened: Fixture = { selected: null, storage: { project: "/w/pokedex" } };
@@ -119,7 +120,7 @@ export const mapCaughtUp = (motion: "full" | "reduce" = "full"): Fixture => ({
       const sheet = document.querySelector("#map-sheet .sheet");
       const card = sheet.querySelector(".catch-up-card");
       if (!card) return log("snap:fail no catch-up card");
-      if (card.previousElementSibling !== sheet.querySelector(".sheet-purpose, .sheet-caption")) log("snap:fail the caught-up row does not follow the description");
+      if (card.previousElementSibling?.previousElementSibling !== sheet.querySelector(".sheet-purpose, .sheet-caption") || !card.previousElementSibling.matches(".here-slot")) log("snap:fail the caught-up row does not follow the description and Here now");
       if (card.querySelector(".catch-up-line")?.textContent !== "Shows only when its laws, links or flows change") log("snap:fail the Interface-only line");
       if (!card.classList.contains("clear")) log("snap:fail the card is not the clear one");
       if (card.querySelector(".catch-up-caught")?.textContent !== "Caught up") log("snap:fail the row: " + card.querySelector(".catch-up-caught")?.textContent);
@@ -577,15 +578,16 @@ export const mapZoneOpen = (): Fixture => {
   });
 };
 /**
- * A closed zone's marks (spec #834, ticket #843): Engine, with thick fog on Core and the session badges of Core and Understanding, carries
- * the thick mist and one badge counting their distinct sessions, accented since one needs Daniel; Terminals, whose Workbench has a broken law
+ * A closed zone's marks (spec #834, ticket #843): Engine, with thick fog on Core, carries the thick mist and the agents of Core and
+ * Understanding (#1563), left of its + and with the yellow edge since one needs Daniel; Terminals, whose Workbench has a broken law
  * and whose daemon is picked by hand, carries the dot, the rim, the dashed frame and its word. Hovering a session of Engine's parts puts its
- * chip, with its line, where Engine's badge was, and its footprint's brackets round Engine; the picture is taken with that hover.
+ * footprint's brackets round Engine; the picture is taken with that hover.
  */
 export const mapZoneMarks = (): Fixture => {
-  const sessions = badgeSessions();
+  const sessions = crowdSessions();
   const base = mapState();
   const f = mapOpened(`
+      ${crewHarness}
       const zone = (id) => document.querySelector("#map .plate.zone[data-id=" + id + "]");
       const list = document.getElementById("map-badge-list");
       await wait(300);
@@ -593,28 +595,26 @@ export const mapZoneMarks = (): Fixture => {
       if (!engine || !terminals) return log("snap:fail the zones are not drawn closed");
       if (!engine.classList.contains("fog-thick") || engine.querySelector(".plate-fog") === null) log("snap:fail Engine has no thick mist");
       if (terminals.classList.contains("fog-thick") || terminals.classList.contains("fog-thin")) log("snap:fail Terminals has mist");
-      const badge = engine.querySelector(".session-badge");
-      if (badge?.textContent !== "3" || !badge.matches(".needs-you")) log("snap:fail Engine's badge: " + badge?.textContent + " " + badge?.className);
-      if (terminals.querySelector(".session-badge")) log("snap:fail Terminals has a badge");
+      standing("engine:+2 s10-reading s1-editing s2-needs-you|hook:s6-needs-you|shell:s1 w1-editing", "the agents in the zones");
+      if (!engine.querySelector(".plate-chips.asks")) log("snap:fail Engine has no yellow edge");
+      const [first, plus] = [avatar("s2"), engine.querySelector(".zone-toggle")].map((one) => one.getBoundingClientRect());
+      if (first.right > plus.left || plus.left - first.right > 12) log("snap:fail Engine's first seat is not left of its +: " + JSON.stringify([first, plus]));
       if (!terminals.classList.contains("broken") || !terminals.querySelector(".law-broken")) log("snap:fail Terminals lacks the broken law's dot and rim");
       if (engine.classList.contains("broken")) log("snap:fail Engine is broken");
       if (!terminals.classList.contains("predicted") || terminals.querySelector(".plate-predicted")?.textContent !== "picked") log("snap:fail Terminals lacks the pre-flight's frame and word");
       if (getComputedStyle(terminals).outlineStyle !== "dashed") log("snap:fail the pre-flight's frame is not dashed");
       if (!getComputedStyle(terminals).boxShadow.includes("8px 8px")) log("snap:fail a mark dropped the stacked edge");
       if (engine.querySelector(".law-mark, .plate-stale") || /tier-/.test(engine.className)) log("snap:fail Engine carries a law diamond, a band or a tier");
-      // The badge's press opens the list a part's badge opens.
-      await __snapClick(badge);
+      // The count's press opens the list of everybody in the zone.
+      await __snapClick(count("engine"));
       await wait(100);
-      if (!list.matches(":popover-open") || list.querySelectorAll(".session-pick").length !== 3) log("snap:fail Engine's list: " + list.querySelectorAll(".session-pick").length);
+      if (!list.matches(":popover-open") || list.querySelectorAll(".agent-pick").length !== 5) log("snap:fail Engine's list: " + list.textContent);
       await __snapKey("Escape");
       await wait(100);
       const row = document.querySelector('#groups .session-row[data-key="s1 "]');
       row.dispatchEvent(new PointerEvent("pointerenter"));
       await wait(150);
-      const chip = engine.querySelector(".spot-chip");
-      if (!chip || engine.querySelector(".session-badge")) log("snap:fail Engine shows no chip in place of its badge");
       if (!engine.classList.contains("foot-firm")) log("snap:fail Engine has no firm brackets");
-      if (!chip?.querySelector(".spot-chip-line")) log("snap:fail the chip lacks its line");
       log("zone marks ok");`, {
     map_state: mapState({
       source: zonesFile(),
@@ -623,7 +623,7 @@ export const mapZoneMarks = (): Fixture => {
       pre_flight: { issue: null, title: "", parts: ["daemon"], predicted: false, at: 0 },
       user: base.user,
     }),
-    map_place: badgePlace(),
+    map_place: crowdPlace(),
     select: { __by: "id", values: Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }])) },
   });
   return { ...f, sessions, selected: { session: sessions[6], agent: null }, realPointer: true, realKeys: true, snapDone: "zone marks ok" };
@@ -686,329 +686,15 @@ export const mapDiffZones = (): Fixture => {
     pr_map_diff: { pr: 334, base: "a".repeat(40), head: "b".repeat(40), source: JSON.stringify(source), parts: { plugins: "edited", hook: "edited" }, zones: { engine: "edited", surface: "added", io: "removed" }, actors: {}, lines: [{ ends: ["agents", "plugins"], change: "added" }], laws: {} },
   };
 };
-export const mapBusy = (): Fixture => {
-    const sessions = busySessions();
-    const f = mapOpened(`
-      const badge = (id) => document.querySelector("#map .plate[data-id=" + id + "] .session-badge");
-      await wait(400);
-      const counts = [...document.querySelectorAll("#map .plate .session-badge")].map((b) => b.closest(".plate").dataset.id + ":" + b.textContent).sort().join();
-      // #311 counts once on each of its parts, its Worker's Shell included; Ship PR 286 needs you on Hook.
-      if (counts !== "core:1,hook:1,shell:1,window:1") log("snap:fail the badges: " + counts);
-      if (!badge("hook")?.matches(".needs-you") || badge("core")?.matches(".needs-you")) log("snap:fail only Hook's badge carries the Needs-you accent");
-      if (document.querySelector("#map .spot-chip")) log("snap:fail a chip shows with no session spotlit");
-      // Of the four sessions no part holds (#313 asks; #312, agy and Codex run), only the one that needs Daniel is on the map, as one line (#694).
-      const rest = [...document.querySelectorAll("#map-not-placed .not-placed-line")].map((c) => c.textContent);
-      if (rest.join("|") !== "1 needs you \u00B7 not on the map") log("snap:fail not placed: " + rest.join("|"));
-      if (document.querySelector("#map-not-placed details, #map-not-placed .session-pick")) log("snap:fail the not placed list is still there");
-      // Which subagents a badge's list holds is mapNowSubagents' check: opening a list here would change this shot.
-      log("badges ok, not placed " + rest.length);`, {
-      map_state: mapState(),
-      map_place: busyPlace(),
-      select: { __by: "id", values: Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }])) },
-    });
-    return { ...f, sessions, selected: { session: sessions[6], agent: null } };
-  };
-
-/**
- * A session's background subagents at work (spec #999, ticket #1000): an orchestrator at Your turn, already seen, whose turn spawned a Worker on
- * Core and a Helper on Core and Window. Both are still running, so Core and Window carry a badge in normal colours, and Core's open list holds
- * the orchestrator with its two subagents under it, each reading "Read this subagent's log", and Window's the Helper alone. The shot ends with
- * Core's list open.
- */
-export const mapNowSubagents = (): Fixture => {
-  const at = (path: string, agent: string) => ({ root: "/w/plotkeeper", path, from: null, added: 3, removed: 1, agent });
-  const spawning = { started_at: Date.now() - 600e3, ended_at: Date.now() - 300e3, prompt: "", id: null, message: null, checks: [], listed: [], files: { files: [at("core/lib.rs", "w1"), at("core/lib.rs", "h1"), at("ui/map.ts", "h1")], merged: 0 } };
-  const worker = { ...subagent("w1", "Map chips"), turn: 0 };
-  const helper = { ...subagent("h1", "Read the log"), kind: "helper" as const, turn: 0 };
-  const sessions = [session("s1", "#999 · Subagents on the map", "your_turn", { turns: [spawning], agents: [worker, helper] })];
-  const f = mapOpened(`
-      const badge = (id) => document.querySelector("#map .plate[data-id=" + id + "] .session-badge");
-      const list = document.getElementById("map-badge-list");
-      await wait(400);
-      const counts = [...document.querySelectorAll("#map .plate .session-badge")].map((b) => b.closest(".plate").dataset.id + ":" + b.textContent).sort().join();
-      if (counts !== "core:1,window:1") return log("snap:fail the badges: " + counts);
-      if (document.querySelector("#map .session-badge.needs-you")) log("snap:fail a badge for background work carries the accent");
-      // A running subagent, Helper or Worker, is in the list of each badge whose part it is credited on, and only there.
-      const rows = () => [...list.querySelectorAll(".session-pick")].map((r) => (r.matches(".worker") ? "\u21B3 " : "") + r.querySelector(".session-pick-name").textContent).join("|");
-      await __snapClick(badge("window"));
-      await wait(100);
-      if (!list.matches(":popover-open") || rows() !== "#999 · Subagents on the map|\u21B3 Read the log") log("snap:fail Window's list: " + rows());
-      await __snapClick(badge("core"));
-      await wait(100);
-      if (!list.matches(":popover-open") || rows() !== "#999 · Subagents on the map|\u21B3 Map chips|\u21B3 Read the log") log("snap:fail Core's list: " + rows());
-      if (!list.querySelector(".session-pick-state")?.textContent.startsWith("Your turn")) log("snap:fail the orchestrator's state: " + list.querySelector(".session-pick-state")?.textContent);
-      log("now subagents ok");`, {
-    map_state: mapState(),
-    map_place: busyPlace(),
-    select: { __by: "id", values: Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }])) },
-  });
-  return { ...f, sessions, selected: { session: sessions[0], agent: null }, realPointer: true, realKeys: true, snapDone: "now subagents ok" };
-};
-
-// The badge fixtures' sessions (#562): the busy ones, with Ship PR 286 also on Core, #311 telling its Intention, and an unseen session on
-// Core and Understanding, so Core's badge counts three and carries the accent.
-const badgePlace = () => ({ ...busyPlace(), "understanding/u.rs": ["understanding"] });
-const badgeSessions = () => {
-  const touched = (message: string | null, ...paths: (string | [string, string])[]) => [{ started_at: Date.now() - 600e3, ended_at: Date.now() - 60e3, prompt: "", id: null, message, checks: [], listed: [], files: { files: paths.map((given) => { const [path, agent] = typeof given === "string" ? [given, null] : given; return { root: "/w/plotkeeper", path, from: null, added: 3, removed: 1, agent }; }), merged: 0 } }];
-  const sessions = busySessions().map((s) => {
-    if (s.id === "s1") return { ...s, transcript: { ...s.transcript, intention: "Drawing the session badges on the plates" } };
-    if (s.id === "s2") return { ...s, turns: touched(null, "hook/src/main.rs", "core/lib.rs") };
-    return s;
-  });
-  return [...sessions, session("s8", "#410 · Reading review", "your_turn", { unseen: true, turns: touched("Reviewed how the core reads a turn", "core/lib.rs", "understanding/u.rs") })];
-};
-// `sessions` with session `id` started on a new turn that has changed no file yet, so its badges go.
-const emptyTurn = (sessions: Session[], id: string) =>
-  sessions.map((s) => (s.id === id ? { ...s, turns: [...s.turns, { started_at: Date.now(), ended_at: null, prompt: "", id: null, message: null, checks: [], listed: [], files: null }] } : s));
-const badgeFixture = (check: string, done: string): Fixture => {
-  const sessions = badgeSessions();
-  const f = mapOpened(`
-      const badge = (id) => document.querySelector("#map .plate[data-id=" + id + "] .session-badge");
-      const list = document.getElementById("map-badge-list");
-      const listOpen = () => list.matches(":popover-open");
-      const names = () => [...list.querySelectorAll(".session-pick")].map((r) => (r.matches(".worker") ? "↳ " : "") + r.querySelector(".session-pick-name").textContent);
-      const sheetOpen = () => document.getElementById("map-sheet").childElementCount > 0;
-      await wait(200);
-      ${check}
-      log(${JSON.stringify(done)});`, {
-    map_state: mapState(),
-    map_place: badgePlace(),
-    select: { __by: "id", values: Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }])) },
-  });
-  return { ...f, sessions, selected: { session: sessions[6], agent: null }, realPointer: true, realKeys: true, snapDone: done };
-};
-
-// A badge with the Needs-you accent and its open list (#562): real presses, as a mouse and keys give them. The badge's press opens the list
-// beside it and never the sheet; a row's press opens its story; Esc, a click outside and a zoom close it; the shot ends with Core's list open.
-export const mapBadgeList = (): Fixture => {
-  const sessions = badgeSessions();
-  const daemon = session("s9", "#420 · Terminal resize", "running", { turns: [{ started_at: Date.now() - 600e3, ended_at: null, prompt: "", id: null, message: null, checks: [], listed: [], files: { files: [{ root: "/w/plotkeeper", path: "daemon/pty.rs", from: null, added: 3, removed: 1, agent: null }], merged: 0 } }] });
-  const f = badgeFixture(`
-      const sent = [];
-      const batches = [];
-      const fetched = window.fetch;
-      window.fetch = (url, init) => {
-        if (String(url).endsWith("/stop_log")) sent.push(JSON.parse(init.body).kind);
-        if (String(url).endsWith("/map_save_layout")) batches.push(JSON.parse(init.body).layout);
-        return fetched(url, init);
-      };
-      // A drag from id's badge resizes from the bottom right corner, the top left still, and leaves the list closed and the sheet too.
-      const pulled = async (id, words, dx, dy, midway) => {
-        const plate = () => document.querySelector("#map .plate[data-id=" + id + "]"), box = () => plate().getBoundingClientRect();
-        const scale = new DOMMatrixReadOnly(getComputedStyle(document.querySelector("#map .map-world")).transform).a;
-        const was = box(), count = batches.length;
-        const want = [was.left, was.top, was.width + dx, was.height + dy];
-        await __snapDrag(badge(id), dx, dy, midway);
-        await wait(100);
-        const now = box(), got = [now.left, now.top, now.width, now.height], batch = batches[count];
-        if (got.some((n, i) => Math.abs(n - want[i]) > 1)) log("snap:fail " + words + " left " + id + " at " + got + ", not " + want);
-        if (batches.length !== count + 1 || Math.abs(batch.widths?.[id] - want[2] / scale) > 1 || Math.abs(batch.heights?.[id] - want[3] / scale) > 1 || !batch.positions?.[id]) log("snap:fail " + words + " saved " + JSON.stringify(batches.slice(count)));
-        if (listOpen() || badge(id).getAttribute("aria-expanded") !== "false") log("snap:fail " + words + " left the list open");
-        if (sheetOpen()) log("snap:fail " + words + " opened a sheet");
-      };
-      if (badge("core")?.textContent !== "3" || !badge("core").matches(".needs-you")) return log("snap:fail Core's badge: " + badge("core")?.outerHTML);
-      if (!document.getElementById(badge("core").getAttribute("interestfor"))?.textContent.includes("Ship PR 286") || badge("core").getAttribute("aria-label") !== "3 sessions on this part, 1 needs you") log("snap:fail Core's badge names: " + document.getElementById(badge("core").getAttribute("interestfor"))?.textContent + " / " + badge("core").getAttribute("aria-label"));
-      await __snapClick(badge("core"));
-      await wait(60);
-      if (!listOpen()) return log("snap:fail the badge's press did not open its list");
-      if (sheetOpen()) log("snap:fail the badge's press opened the plate's sheet");
-      if (!sent.includes("map-action")) log("snap:fail the badge's press logged no map-action: " + sent);
-      if (badge("core").getAttribute("aria-expanded") !== "true") log("snap:fail the open badge is not expanded");
-      // Needs you first, then the session list's order.
-      if (names().join("|") !== "Ship PR 286|#311 · Live agents|#410 · Reading review") log("snap:fail Core's list: " + names().join("|"));
-      const states = [...list.querySelectorAll(".session-pick-state")].map((r) => r.textContent).join("|");
-      if (states !== "Needs you|Running|Your turn, not seen") log("snap:fail the list's states: " + states);
-      const lines = [...list.querySelectorAll(".session-pick-line")].map((r) => r.textContent).join("|");
-      if (lines !== "Drawing the session badges on the plates|Reviewed how the core reads a turn") log("snap:fail the list's lines: " + lines);
-      if (list.querySelectorAll(".session-pick .logo").length !== 3) log("snap:fail a row lacks its logo");
-      const [b, l] = [badge("core").getBoundingClientRect(), list.getBoundingClientRect()];
-      if (Math.abs(l.right - b.right) > 1 || l.top < b.bottom || l.top - b.bottom > 12) log("snap:fail the list is not under its badge: " + JSON.stringify([b, l]));
-      // A live paint replaces every badge (spec #1035): a session list row's hover puts #311's chip in Core's badge's place, and the hover's
-      // end a new copy of the badge. The list stays where it was, under the badge's new copy.
-      const opened = badge("core");
-      const hovered = document.querySelector('#groups .session-row[data-key="s1 "]');
-      hovered.dispatchEvent(new PointerEvent("pointerenter"));
-      await wait(100);
-      const during = list.getBoundingClientRect();
-      if (badge("core") || !listOpen() || Math.abs(during.top - l.top) > 1 || Math.abs(during.right - l.right) > 1) log("snap:fail the list moved while a chip stood in its badge's place: " + JSON.stringify([l, during]));
-      hovered.dispatchEvent(new PointerEvent("pointerleave"));
-      await wait(100);
-      const [b2, l2] = [badge("core").getBoundingClientRect(), list.getBoundingClientRect()];
-      if (badge("core") === opened) log("snap:fail the paint did not replace Core's badge");
-      if (!listOpen() || Math.abs(l2.right - b2.right) > 1 || l2.top < b2.bottom || l2.top - b2.bottom > 12) log("snap:fail after a paint the list is not under the badge's new copy: " + JSON.stringify([b2, l2]));
-      // Esc closes the list alone, and the keyboard is back on the badge.
-      await __snapKey("Escape");
-      await wait(60);
-      if (listOpen()) log("snap:fail Esc did not close the list");
-      if (document.activeElement !== badge("core")) log("snap:fail after Esc the focus is on " + document.activeElement?.className);
-      // A badge of one opens its list too, with its session's Worker on the part under it.
-      await __snapClick(badge("shell"));
-      await wait(60);
-      if (names().join("|") !== "#311 · Live agents|↳ Map chips") log("snap:fail Shell's list: " + names().join("|"));
-      // A second press closes it.
-      await __snapClick(badge("shell"));
-      await wait(60);
-      if (listOpen()) log("snap:fail a second press on the badge left its list open");
-      // A click outside closes it, and so does a zoom.
-      await __snapClick(badge("core"));
-      await wait(60);
-      await __snapClick(document.querySelector("#map .actor"));
-      await wait(60);
-      if (listOpen()) log("snap:fail a click outside left the list open");
-      await __snapClick(badge("core"));
-      await wait(60);
-      document.querySelector("#map .map-canvas").dispatchEvent(new WheelEvent("wheel", { deltaY: 40, clientX: 400, clientY: 300, bubbles: true, cancelable: true }));
-      await wait(60);
-      if (listOpen()) log("snap:fail a zoom left the list open");
-      // A drag from the badge resizes the plate and closes the list, open before it or not; the badge's next press, by the keyboard too,
-      // opens it again.
-      await pulled("core", "a drag from the badge", -40, 30);
-      await __snapClick(badge("core"));
-      await wait(60);
-      if (!listOpen()) log("snap:fail after a drag from the badge, its next press did not open its list");
-      await pulled("core", "a drag from the open list's badge", 80, 0);
-      // A session update replaces every badge, before the drag's threshold or after it, and the drag goes on.
-      for (const [words, dx, dy] of [["a session update in a drag from the badge", -80, 40], ["a session update before the drag's threshold", 10, 0]]) await pulled("core", words, dx, dy, async () => {
-        const old = badge("core");
-        __snapEmit("sessions", ${JSON.stringify(emptyTurn(sessions, "s1"))});
-        await wait(150);
-        if (badge("core") === old) log("snap:fail " + words + " kept Core's badge");
-      });
-      __snapEmit("sessions", ${JSON.stringify(sessions)});
-      await wait(250);
-      document.querySelector("#map .plate[data-id=core] .plate-resize").focus();
-      await __snapKey("Enter");
-      await wait(60);
-      // Less than the threshold is a press.
-      const settled = batches.length;
-      await __snapDrag(badge("core"), 3, 2);
-      await wait(60);
-      if (!listOpen() || batches.length !== settled) log("snap:fail a move of 4 px on the badge did not open its list alone");
-      await __snapKey("Escape");
-      await wait(60);
-      badge("core").focus();
-      await __snapKey("Enter");
-      await wait(60);
-      if (!listOpen()) log("snap:fail after a drag from the badge, its next press from the keyboard did not open its list");
-      await __snapClick(badge("core"));
-      await wait(60);
-      // Opening another badge's list from the keyboard while one is open leaves the first badge collapsed (outside review).
-      await __snapClick(badge("core"));
-      await wait(60);
-      badge("shell").focus();
-      await __snapKey("Enter");
-      await wait(60);
-      if (badge("core").getAttribute("aria-expanded") !== "false" || badge("shell").getAttribute("aria-expanded") !== "true") log("snap:fail a list opened over another left expanded: core " + badge("core").getAttribute("aria-expanded") + ", shell " + badge("shell").getAttribute("aria-expanded"));
-      await __snapKey("Escape");
-      await wait(60);
-      // A list open from the keyboard whose badge goes away (its session starts a turn that has changed no file yet) closes, and the
-      // keyboard lands on its part's button, never on the page's body (#1045).
-      const focusName = () => document.activeElement === document.body ? "the body" : document.activeElement?.className + " " + document.activeElement?.closest(".plate")?.dataset.id;
-      badge("shell").focus();
-      await __snapKey("Enter");
-      await wait(60);
-      if (!list.contains(document.activeElement)) log("snap:fail Enter on Shell's badge left the keyboard on " + focusName());
-      __snapEmit("sessions", ${JSON.stringify(emptyTurn(sessions, "s1"))});
-      await wait(250);
-      if (badge("shell") || listOpen()) log("snap:fail Shell's badge or its list stayed once its session's turn changed no file");
-      if (document.activeElement !== document.querySelector("#map .plate[data-id=shell] .plate-open")) log("snap:fail with Shell's badge gone the keyboard is on " + focusName());
-      __snapEmit("sessions", ${JSON.stringify(sessions)});
-      await wait(250);
-      if (badge("shell")?.textContent !== "1") log("snap:fail Shell's badge did not come back: " + badge("shell")?.textContent);
-      // The same for a closed zone's badge: a session on the daemon gives Terminals a badge, and once it goes the keyboard is on the zone's
-      // sheet button.
-      const terminals = () => document.querySelector("#map .plate.zone[data-id=terminals]");
-      __snapEmit("sessions", ${JSON.stringify([...sessions, daemon])});
-      await wait(250);
-      const zoneBadge = terminals()?.querySelector(".session-badge");
-      if (zoneBadge?.textContent !== "1") log("snap:fail Terminals' badge: " + zoneBadge?.outerHTML);
-      zoneBadge?.focus();
-      await __snapKey("Enter");
-      await wait(60);
-      if (!list.contains(document.activeElement)) log("snap:fail Enter on Terminals' badge left the keyboard on " + focusName());
-      __snapEmit("sessions", ${JSON.stringify(emptyTurn([...sessions, daemon], "s9"))});
-      await wait(250);
-      if (terminals()?.querySelector(".session-badge") || listOpen()) log("snap:fail Terminals' badge or its list stayed once its session's turn changed no file");
-      if (document.activeElement !== terminals()?.querySelector(".plate-open")) log("snap:fail with Terminals' badge gone the keyboard is on " + focusName());
-      __snapEmit("sessions", ${JSON.stringify(sessions)});
-      await wait(250);
-      // A row's press opens its story and closes the list, never the sheet.
-      await __snapClick(badge("core"));
-      await wait(60);
-      await __snapClick(list.querySelector(".session-pick"));
-      await wait(250);
-      if (listOpen()) log("snap:fail the row's press left the list open");
-      if (document.getElementById("session-name").textContent !== "Ship PR 286") log("snap:fail the row opened the story of " + JSON.stringify(document.getElementById("session-name").textContent));
-      if (sheetOpen()) log("snap:fail the row's press opened the plate's sheet");
-      document.getElementById("panel-close").click();
-      await wait(150);
-      await __snapClick(badge("core"));
-      await wait(60);
-      if (!listOpen()) log("snap:fail the list did not open again");
-      // The keyboard ends on the list's first row, whose hint would open over Core once the script is done: the shot is of the list alone.
-      document.activeElement?.blur();`, "badge list ok");
-  // Daemon and Workbench, where no session works until the daemon's comes, sit in Terminals, closed.
-  const file = JSON.parse(mapFile);
-  file.zones = [{ id: "terminals", name: "Terminals", caption: "Terminals, git and worktrees", purpose: "Owns the terminals and the repositories they work in." }];
-  for (const part of file.parts as { id: string; zone?: string }[]) if (part.id === "daemon" || part.id === "workbench") part.zone = "terminals";
-  return { ...f, map_state: mapState({ source: JSON.stringify(file) }), map_place: { ...badgePlace(), "daemon/pty.rs": ["daemon"] }, budget: 9000 };
-};
-
-// The spotlight's view (#562): hovering #311's row spotlights it. Its chip replaces the badge on Core, Window and Shell, with its line on Core alone (a tie of
-// one file each goes to reading order); Understanding's badge dims and Hook's Needs-you one stays full. The shot keeps the hover.
-export const mapSpotlight = (): Fixture =>
-  badgeFixture(`
-      const chips = () => [...document.querySelectorAll("#map .spot-chip")].map((c) => c.closest(".plate").dataset.id + ":" + c.querySelector(".spot-chip-name").textContent + (c.querySelector(".spot-chip-line") ? " · " + c.querySelector(".spot-chip-line").textContent : "")).sort().join("|");
-      const row = document.querySelector('#groups .session-row[data-key="s1 "]');
-      row.dispatchEvent(new PointerEvent("pointerenter"));
-      await wait(150);
-      if (chips() !== "core:#311 · Live agents · Drawing the session badges on the plates|shell:#311 · Live agents|window:#311 · Live agents") log("snap:fail the spotlit chips: " + chips());
-      if (badge("core") || badge("window") || badge("shell")) log("snap:fail a badge shows beside the spotlit chip");
-      if (!badge("understanding")?.matches(".dim")) log("snap:fail Understanding's badge is not dimmed");
-      if (badge("hook")?.matches(".dim") || getComputedStyle(badge("hook")).opacity !== "1") log("snap:fail Hook's Needs-you badge dimmed");
-      if (!(Number(getComputedStyle(badge("understanding")).opacity) < 0.5)) log("snap:fail the dimmed badge's opacity is " + getComputedStyle(badge("understanding")).opacity);
-      // The hover ends: the badges come back undimmed.
-      row.dispatchEvent(new PointerEvent("pointerleave"));
-      await wait(150);
-      if (chips() !== "" || badge("core")?.textContent !== "3" || document.querySelector("#map .session-badge.dim")) log("snap:fail the badges did not come back: " + chips());
-      // Hovering a badge spotlights nothing.
-      badge("core").dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
-      await wait(100);
-      if (chips() !== "") log("snap:fail hovering a badge spotlit " + chips());
-      // A badge list's row spotlights its session while hovered.
-      await __snapClick(badge("understanding"));
-      await wait(150);
-      list.querySelector(".session-pick").dispatchEvent(new PointerEvent("pointerenter"));
-      await wait(150);
-      if (!chips().startsWith("core:#410 · Reading review")) log("snap:fail the badge list's row did not spotlight its session: " + chips());
-      if (!listOpen()) log("snap:fail spotlighting from the list closed it");
-      // Esc closes the list under the pointer: the hover ends with it.
-      await __snapKey("Escape");
-      await wait(100);
-      if (chips() !== "") log("snap:fail the closed list's row stayed spotlit: " + chips());
-      // A row's press from the keyboard opens its story, whose spotlit chip takes the badge's place: the keyboard lands on Core's button.
-      badge("core").focus();
-      await __snapKey("Enter");
-      await wait(60);
-      await __snapKey("Enter");
-      await wait(300);
-      if (document.getElementById("session-name").textContent !== "Ship PR 286") log("snap:fail Enter on the row opened the story of " + JSON.stringify(document.getElementById("session-name").textContent));
-      if (!document.activeElement?.matches("#map .plate[data-id=core] .plate-open")) log("snap:fail after a row's Enter the focus is on " + (document.activeElement?.className || document.activeElement?.tagName) + ", not Core's button");
-      document.getElementById("panel-close").click();
-      await wait(100);
-      document.activeElement?.blur();
-      row.dispatchEvent(new PointerEvent("pointerenter"));
-      await wait(150);`, "spotlight ok");
-
 /**
  * The map from the keyboard (#460), at the busy fixture: each plate's open button, named by the part's name and caption, sits beside
- * its session badge in reading order; real Tab reaches a part and then its badge, never an actor; real Enter and Space open its sheet.
+ * its agents in reading order; real Tab reaches a part and then its agents, never an actor; real Enter and Space open its sheet.
  */
 export const mapPartKeys = (): Fixture => {
   const f = mapBusy();
   return {
     ...f,
-    snapScript: (f.snapScript ?? "").replace(/log\("badges ok, not placed " \+ rest\.length\);/, `
+    snapScript: (f.snapScript ?? "").replace(/log\("agents ok, not placed " \+ rest\.length\);/, `
       const press = async (key) => { await __snapKey(key); await wait(80); };
       const sheetPart = () => document.querySelector("#map-sheet .sheet")?.dataset.part;
       const plates = [...document.querySelectorAll("#map .plate[data-id]")];
@@ -1019,8 +705,8 @@ export const mapPartKeys = (): Fixture => {
         const words = [".plate-name", ".plate-caption"].map((at) => plate.querySelector(at)?.textContent ?? "").filter(Boolean);
         if (!open) { log("snap:fail " + plate.dataset.id + " has no open button"); continue; }
         if (plate.hasAttribute("role") || plate.hasAttribute("tabindex")) log("snap:fail the plate " + plate.dataset.id + " takes a role or a tabindex");
-        if (open.parentElement !== plate.querySelector(".plate-chips")?.parentElement) log("snap:fail " + plate.dataset.id + "'s open button is not a sibling of its badge's slot");
-        if (open.contains(plate.querySelector(".session-badge"))) log("snap:fail " + plate.dataset.id + "'s open button holds a badge");
+        if (open.parentElement !== plate.querySelector(".plate-chips")?.parentElement) log("snap:fail " + plate.dataset.id + "'s open button is not a sibling of its agents' slot");
+        if (open.contains(plate.querySelector(".avatar"))) log("snap:fail " + plate.dataset.id + "'s open button holds an agent");
         if (!words.length || words.some((word) => !open.textContent.includes(word))) log("snap:fail " + plate.dataset.id + "'s open button is not named " + words.join(", "));
       }
       // Reading order: each next button is a row lower (half a plate or more), or on the same row and to the right.
@@ -1029,7 +715,7 @@ export const mapPartKeys = (): Fixture => {
         const before = boxes[i].box;
         if (!(box.top - before.top >= box.height / 2 || (Math.abs(box.top - before.top) < box.height / 2 && box.left > before.left))) log("snap:fail " + id + " comes after " + boxes[i].id + " out of reading order");
       });
-      // Real Tab from the first part's button walks the map: every part's button, then its session badge, and no actor.
+      // Real Tab from the first part's button walks the map: every part's button, then its agents, and no actor.
       const first = document.querySelector("#map .plate-open");
       if (!first) return log("snap:fail the map has no open button");
       first.focus();
@@ -1039,14 +725,14 @@ export const mapPartKeys = (): Fixture => {
         if (!document.activeElement?.closest("#map .map-world")) break;
         walked.push(document.activeElement);
       }
-      const expected = [...document.querySelectorAll("#map .plate-open, #map .plate .session-badge, #map .plate-resize")];
-      const named = (node) => node.closest(".plate, .actor")?.dataset.id + (node.matches(".session-badge") ? " badge" : "");
+      const expected = [...document.querySelectorAll("#map .plate-open, #map .plate .avatar, #map .plate-resize")];
+      const named = (node) => node.closest(".plate, .actor")?.dataset.id + (node.matches(".avatar") ? " " + node.dataset.agent : "");
       if (walked.map(named).join() !== expected.map(named).join()) log("snap:fail Tab walked " + walked.map(named).join() + ", not " + expected.map(named).join());
       if (walked.some((node) => node.closest(".actor"))) log("snap:fail Tab reached an actor");
       const core = document.querySelector("#map .plate[data-id=core] .plate-open");
       const at = walked.indexOf(core);
-      if (at < 0 || !walked[at + 1]?.matches("#map .plate[data-id=core] .session-badge")) log("snap:fail Tab did not reach core's button and then its badge");
-      if (!walked[at + 2]?.matches("#map .plate[data-id=core] .plate-resize")) log("snap:fail Core's badge is not followed by its resize control");
+      if (at < 0 || !walked[at + 1]?.matches("#map .plate[data-id=core] .avatar")) log("snap:fail Tab did not reach core's button and then its agent");
+      if (!walked[at + 2]?.matches("#map .plate[data-id=core] .plate-resize")) log("snap:fail Core's agent is not followed by its resize control");
       // Real Enter, then real Space, on the focused button open the part's sheet, and the focus ring shows.
       core.focus();
       await press("Tab");
@@ -1070,14 +756,14 @@ export const mapPartKeys = (): Fixture => {
 
 /**
  * A map redraw, here at a landed push that thins Core's fog, keeps the keyboard on the same part's button (#452's review), and then at
- * the window's focus on the same part's session badge (#562).
+ * the window's focus on the same avatar (#1563).
  */
 export const mapPartRedraw = (): Fixture => {
   const f = mapBusy();
   return {
     ...f,
     map_state: { __by: "fetch", values: { true: mapState(), false: mapState({ fog: { core: "thin" } }) } } as never,
-    snapScript: (f.snapScript ?? "").replace(/log\("badges ok, not placed " \+ rest\.length\);/, `
+    snapScript: (f.snapScript ?? "").replace(/log\("agents ok, not placed " \+ rest\.length\);/, `
       const hook = document.querySelector("#map .plate[data-id=hook] > .plate-open");
       hook.focus();
       __snapEmit("map-landed", "/w/plotkeeper");
@@ -1085,15 +771,17 @@ export const mapPartRedraw = (): Fixture => {
       const redrawn = document.activeElement;
       if (hook.isConnected) log("snap:fail the landed push did not draw the map again");
       if (!redrawn?.matches("#map .plate[data-id=hook] > .plate-open")) log("snap:fail after a map redraw focus is on " + (redrawn?.className || redrawn?.tagName) + ", not hook's button");
-      // The keyboard on a part's session badge stays on that part's new badge (#562).
-      const hookBadge = document.querySelector("#map .plate[data-id=hook] .session-badge");
-      hookBadge.focus();
+      // The keyboard on an avatar stays on it: the redraw puts the same button on the part's new plate (#1563).
+      const one = avatar("s2"), holds = (when) => { if (document.activeElement !== one || !one.closest(".plate[data-id=hook]")) log("snap:fail " + when + " focus is on " + (document.activeElement?.className || document.activeElement?.tagName) + ", not hook's avatar"); };
+      let drawn = plateOf("hook");
+      one.focus();
       // The window's focus reads the map again, which has Core's fog back.
       window.dispatchEvent(new Event("focus"));
       await wait(300);
-      if (hookBadge.isConnected) log("snap:fail the window's focus did not draw the map again");
-      if (!document.activeElement?.matches("#map .plate[data-id=hook] .session-badge")) log("snap:fail after a map redraw focus is on " + (document.activeElement?.className || document.activeElement?.tagName) + ", not hook's badge");
-      // A redraw at a new commit asks map_place again, so the badges come after the map: the badge gets the keyboard back when they do.
+      if (plateOf("hook") === drawn) log("snap:fail the window's focus did not draw the map again");
+      holds("after a map redraw");
+      // A redraw at a new commit too, whose places the server is slow to say.
+      drawn = plateOf("hook");
       const fetched = window.fetch;
       window.fetch = async (url, init) => {
         const reply = await fetched(url, init);
@@ -1102,11 +790,10 @@ export const mapPartRedraw = (): Fixture => {
         const state = await reply.json();
         return { ...reply, json: async () => ({ ...state, commit: "f".repeat(40) }) };
       };
-      const before = document.activeElement;
       window.dispatchEvent(new Event("focus"));
       await wait(500);
-      if (before.isConnected) log("snap:fail the new commit did not draw the map again");
-      if (!document.activeElement?.matches("#map .plate[data-id=hook] .session-badge")) log("snap:fail after a new commit's redraw focus is on " + (document.activeElement?.className || document.activeElement?.tagName) + ", not hook's badge");
+      if (plateOf("hook") === drawn) log("snap:fail the new commit did not draw the map again");
+      holds("after a new commit's redraw");
       log("part redraw ok");`),
     snapDone: "part redraw ok",
   };
@@ -1123,7 +810,7 @@ export const mapSheetFocus = (): Fixture => {
   return {
     ...f,
     map_state: { __by: "fetch", values: { true: mapState(), false: mapState({ fog: { core: "thin" } }) } } as never,
-    snapScript: (f.snapScript ?? "").replace(/log\("badges ok, not placed " \+ rest\.length\);/, `
+    snapScript: (f.snapScript ?? "").replace(/log\("agents ok, not placed " \+ rest\.length\);/, `
       const press = async (key) => { await __snapKey(key); await wait(150); };
       const sheetPart = () => document.querySelector("#map-sheet .sheet")?.dataset.part;
       const openOf = (id) => document.querySelector("#map .plate[data-id=" + id + "] > .plate-open");
@@ -1155,7 +842,7 @@ export const mapSheetFocus = (): Fixture => {
   };
 };
 
-// A map whose default branch's CI failed in a test that backs a law of the shell (#312): the red mark beside a Needs-you badge, at the
+// A map whose default branch's CI failed in a test that backs a law of the shell (#312): the red mark beside an agent that needs you, at the
 // size of the busy fixture; `drawer` opens the proof of a law, `log` the broken-law drill-down.
 export const brokenCi: Ci = {
   status: "broken", run_url: "https://github.com/danielrispler/plotkeeper/actions/runs/9", commit: "35745b1693c5d061e5aea891e98a58515942a12d", earlier: false,
@@ -1195,7 +882,7 @@ export const mapBroken = (open: "none" | "sheet" | "proof" | "log"): Fixture => 
       await wait(250);
       const hover = paint().join();
       if (paint()[1] === "rgba(0, 0, 0, 0)") log("snap:fail the hovered tier has no fill");
-      await __snapMove(document.querySelector(".map-legend"));
+      await __snapMove(document.querySelector(".map-legend-button"));
       await __snapKey("Tab");
       tier.focus();
       await wait(250);
@@ -1258,10 +945,11 @@ export const mapBroken = (open: "none" | "sheet" | "proof" | "log"): Fixture => 
       await wait(400);
       const marked = [...document.querySelectorAll("#map .plate .law-broken")].map((m) => m.closest(".plate").dataset.id);
       if (marked.join() !== "shell") log("snap:fail the broken-law mark is on " + marked);
-      if (!document.querySelector("#map .session-badge.needs-you")) log("snap:fail no needs-you badge beside the mark");
+      const asking = document.querySelector('#map .avatar[data-look="needs-you"]');
+      if (!asking) return log("snap:fail no agent that needs you beside the mark");
       const red = getComputedStyle(document.querySelector("#map .plate .law-broken")).backgroundColor;
-      const orange = getComputedStyle(document.querySelector("#map .session-badge.needs-you")).color;
-      if (red === orange) log("snap:fail the broken mark and Needs you are one colour");
+      const ring = getComputedStyle(asking.querySelector(".avatar-face"), "::after").boxShadow;
+      if (ring.includes(red)) log("snap:fail the broken mark and Needs you are one colour");
       ${opened}
       log("broken " + marked.join());`, {
     map_state: mapState({ ci: brokenCi }),
@@ -1285,7 +973,7 @@ export const mapUnread = (): Fixture =>
   });
 // The busy map with a session selected by a press, as the shell answers it.
 // The map as the page's base (#386), each drawn at 1900x1180 and, as `…Narrow`, at 1000x800, to review beside the prototype's scenes `bare`,
-// `zero`, `nomap`, `fresh` and `narrow`. Each script fails when a colour other than Needs you orange or failure red shows, or when a layer
+// `zero`, `nomap`, `fresh` and `narrow`. Each script fails when a colour other than Needs you yellow or failure red shows, or when a layer
 // covers a map that is present (`panelChecks`), and checks Treatment C's frame: a 34 px top bar, the list at 252 px (its strip below 1007 px)
 // on the darkest tone, the map on `--bg` with a rounded corner, no border line between them, and no Home, centre column or unseen chip.
 const baseProjects = [{ path: "/w/plotkeeper", gone: false, temporary: false }, { path: "/w/falinks", gone: false, temporary: false }, { path: "/w/timburr", gone: false, temporary: false }];
@@ -1382,455 +1070,11 @@ export const mapFresh = (): Fixture =>
       checkColours("on a fresh install");
       log("base ok");`, { sessions: [], projects: [] });
 
-const draftTimeHint = "Uses your Claude subscription · about 10–40 s";
-
-/**
- * A git repository without a map opens on the free scan (#753, ticket #760): its parts as grey plates, each with its folder and file count, no
- * fog, badges or footprints, the computed import links as lines, the languages line, Draft the map with its time hint, and the copy-prompt that
- * carries the skeleton. Nothing on it is a colour, and one lead line follows the title.
- */
-export const mapScan = (): Fixture =>
-  mapBaseOf(`
-      const screen = document.querySelector("#map .map-scan");
-      if (!screen) return log("snap:fail no scan screen: " + document.getElementById("map-body").textContent);
-      if (document.querySelector("#map .map-empty")) log("snap:fail the empty screen shows beside the scan");
-      const plates = [...screen.querySelectorAll(".plate")];
-      if (plates.length !== 3 || plates.some((p) => !p.classList.contains("draft"))) log("snap:fail the scan's plates: " + plates.map((p) => p.className).join(" | "));
-      const lib = screen.querySelector(".plate[data-id=lib]");
-      if (lib?.querySelector(".plate-name")?.textContent !== "Lib" || lib.querySelector(".plate-caption")?.textContent !== "src/lib/ · 30 files") log("snap:fail lib's plate says " + lib?.textContent);
-      if (screen.querySelector(".plate[data-id=cli] .plate-caption")?.textContent !== "src/cli/ · 1 file") log("snap:fail one file is not said so");
-      if (screen.querySelector(".plate-fog, .plate-marks, .plate-chips, .session-badge, .plate.fog-thin, .plate.fog-thick, .plate.foot-firm, .plate.foot-faint")) log("snap:fail a scan plate has fog, a badge or a footprint");
-      const lines = [...screen.querySelectorAll(".map-links line.link")].map((l) => l.dataset.link);
-      if (JSON.stringify(lines) !== JSON.stringify(["app-lib", "cli-lib"])) log("snap:fail the scan's lines: " + JSON.stringify(lines));
-      for (const line of screen.querySelectorAll(".map-links line.link")) if (!(Number(line.getAttribute("x1")) > 0)) log("snap:fail a line is not placed: " + line.outerHTML);
-      // The plates fit the canvas: none is cut by its edge.
-      const area = screen.querySelector(".map-canvas").getBoundingClientRect();
-      for (const plate of plates) {
-        const box = plate.getBoundingClientRect();
-        if (box.left < area.left - 1 || box.right > area.right + 1 || box.top < area.top - 1 || box.bottom > area.bottom + 1) log("snap:fail " + plate.dataset.id + "'s plate is cut by the canvas's edge");
-      }
-      const languages = screen.querySelector(".map-scan-languages")?.textContent;
-      if (languages !== "Ruby: parts only, no links yet.") log("snap:fail the languages line says " + languages);
-      const lead = screen.querySelector(".map-empty-title + .empty")?.textContent;
-      if (lead !== "3 parts found") log("snap:fail the lead line says " + JSON.stringify(lead));
-      const draft = [...screen.querySelectorAll("button")].find((b) => b.textContent === "Build my map");
-      if (!draft || draft.getAttribute("aria-disabled") === "true") return log("snap:fail Build my map is missing or muted with claude found");
-      if (/little use of the Map view/i.test(screen.textContent)) log("snap:fail the scan discourages using the Map view");
-      if (/\\blaws?\\b/i.test(screen.querySelector(".map-draft").textContent.split("\\n\\n")[0])) log("snap:fail the prompt asks for laws");
-      const usage = screen.querySelector(".map-scan-time");
-      const time = usage?.checkVisibility() ? usage.textContent : "";
-      if (time !== ${JSON.stringify(draftTimeHint)}) log("snap:fail the time hint says " + JSON.stringify(time));
-      const tip = document.getElementById(draft.getAttribute("aria-describedby"));
-      if (!tip?.textContent.includes("about 2–4% of the 5-hour window")) log("snap:fail no subscription share on the button");
-      if (screen.textContent.includes("$")) log("snap:fail the scan screen shows a dollar figure");
-      const prompt = screen.querySelector(".map-draft");
-      if (!prompt?.textContent.includes('"src/lib/"') || !prompt.textContent.includes("npx plotkeeper map check")) log("snap:fail the copy-prompt lacks the skeleton or the check: " + prompt?.textContent);
-      if (draft.compareDocumentPosition(prompt) & Node.DOCUMENT_POSITION_PRECEDING) log("snap:fail the copy-prompt leads while claude is found");
-      const copy = screen.querySelector(".copy-icon");
-      if (copy?.getAttribute("aria-label") !== "Copy the prompt") return log("snap:fail the copy-prompt has no copy icon");
-      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (words) => void (window.__copied = words) } });
-      copy.click();
-      await wait(150);
-      if (window.__copied !== prompt.textContent) log("snap:fail the clipboard holds " + JSON.stringify(window.__copied) + ", not the prompt");
-      // The card sits above the plates, centred, the drawers closed until pressed.
-      const card = screen.querySelector(".map-scan-card");
-      const box = card?.getBoundingClientRect();
-      if (!box || Math.abs((box.left + box.right) / 2 - (area.left + area.right) / 2) > 2) log("snap:fail the card is not centred on the canvas");
-      if (box.top < area.top || plates.some(plate => plate.getBoundingClientRect().top < box.bottom)) log("snap:fail a plate sits under the scan bar");
-      if (screen.querySelector(".map-scan-drawer:popover-open")) log("snap:fail a drawer is open before any press");
-      if (draft.compareDocumentPosition(card.querySelector(".map-scan-links")) & Node.DOCUMENT_POSITION_PRECEDING) log("snap:fail the drawers' openers come before Draft the map");
-      frame("on the scan");
-      checkColours("on the scan");
-      // The Adjust drawer (#761): the copy left out.
-      [...card.querySelectorAll(".map-scan-links button")].find((b) => b.textContent === "Adjust parts (optional)")?.click();
-      await wait(100);
-      const adjust = screen.querySelector(".map-scan-drawer:popover-open");
-      if (!adjust) return log("snap:fail Adjust parts opens no drawer");
-      const gone = [...adjust.querySelectorAll(".map-scan-chip.out code")].map((c) => c.textContent);
-      if (JSON.stringify(gone) !== JSON.stringify(["vendor"])) log("snap:fail the left-out chips: " + JSON.stringify(gone));
-      frame("with the Adjust drawer open");
-      checkColours("with the Adjust drawer open");
-      log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ placements: [], ignore_candidates: [{ path: "vendor/", ticked: true }], estimate: { text: "about 2–4% of the 5-hour window, under 1% of the week", measured: "2026-12-01" } }) });
-/** A large build warns even without a five-hour window. */
-export const mapScanCost = (api = false): Fixture => {
-  const estimate = api ? { text: "$0.64–$4.00", api: true, measured: null }
-    : { text: "about 1% of the week", measured: "2026-12-01" };
-  const expected = api ? "about $0.64–$4.00 · Large build · about 1–2 min"
-    : "Uses your Claude subscription · about 1–2 min Large build: may use a large share of your plan's limit";
-  const map = JSON.parse(mapScanOf().map);
-  const files = { ...mapScanOf().files };
-  for (let i = map.parts.length; i < 16; i++) {
-    const id = `module-${i}`;
-    map.parts.push({ ...map.parts[0], id, name: `Module ${i}`, paths: [`src/${id}/`] });
-    files[id] = 3;
-  }
-  return mapBaseOf(`
-      const screen = document.querySelector("#map .map-scan");
-      const lines = [...(screen?.querySelectorAll(".map-scan-draft .map-scan-time") ?? [])].filter(node => node.checkVisibility()).map((node) => node.textContent);
-      if (JSON.stringify(lines) !== JSON.stringify([${JSON.stringify(expected)}])) return log("snap:fail the card's lines: " + JSON.stringify(lines));
-      frame("with Draft the map's estimate");
-      checkColours("with Draft the map's estimate");
-      log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ placements: [], map: JSON.stringify(map), files, estimate }) });
-};
-// The base scan with App merged into Lib: Lib holds both folders, and Cli's line to Lib is the one left.
-const mergedScan = (() => {
-  const map = JSON.parse(mapScanOf().map);
-  const lib = map.parts.find((part: { id: string }) => part.id === "lib");
-  lib.paths.push("src/app/");
-  map.parts = map.parts.filter((part: { id: string }) => part.id !== "app");
-  map.links = map.links.filter((link: { from: string }) => link.from !== "app");
-  return JSON.stringify(map);
-})();
-/** #1277: only the stub server (here in sessionStorage) keeps the choices across a real page reload. */
-export const mapScanReload = (): Fixture => ({
-  ...mapBaseOf("", { map_state: mapState({ status: "none", source: null, from: null }) }),
-  budget: 10000,
-  snapSetup: `
-    const read = window.fetch;
-    const saved = JSON.parse(sessionStorage.choices ?? "null");
-    let interrupted = !!saved;
-    if (saved) fixture.map_scan.choices = saved;
-    window.fetch = async (url, init) => {
-      if (url === "/api/map_scan_save") sessionStorage.choices = JSON.stringify(JSON.parse(init.body).choices);
-      if (url === "/api/map_scan_edit") {
-        const { edit } = JSON.parse(init.body);
-        if (edit.kind === "split" && edit.part === "gone") return { ok: false, json: async () => "no part gone" };
-        if (edit.kind === "merge" && interrupted) {
-          interrupted = false;
-          throw new TypeError("Failed to fetch");
-        }
-        if (edit.kind === "merge") return { ok: true, json: async () => ({ ...fixture.map_scan, map: ${JSON.stringify(mergedScan)} }) };
-        if (edit.kind === "home" && edit.part === "lib") window.placed = edit.files;
-      }
-      return read(url, init);
-    };`,
-  snapScript: `
-    const screen = document.querySelector("#map .map-scan");
-    const pick = screen.querySelector("[data-key='scan placed tests/'] select");
-    const app = screen.querySelector(".plate[data-id=app] .plate-open");
-    const copy = screen.querySelector("[data-key='scan placed reference-copy/'] select");
-    if (!sessionStorage.reloaded) {
-      copy.value = "off";
-      copy.dispatchEvent(new Event("change"));
-      await new Promise((done) => setTimeout(done, 100));
-      pick.value = "lib";
-      pick.dispatchEvent(new Event("change"));
-      await new Promise((done) => setTimeout(done, 100));
-      app.click();
-      const menu = screen.querySelector(".map-scan-actions");
-      menu.querySelector("select").value = "lib";
-      menu.querySelector("form").requestSubmit();
-      await new Promise((done) => setTimeout(done, 100));
-      if (screen.querySelector(".plate[data-id=app]")) return log("snap:fail merge did not apply before reload");
-      sessionStorage.reloaded = "yes";
-      location.reload();
-      return;
-    }
-    if (copy.value !== "off") return log("snap:fail copy placement lost on reload");
-    if (pick.value !== "lib" || window.placed?.[0] !== "tests/app.test.ts") return log("snap:fail placement lost on reload");
-    if (app || !screen.querySelector(".plate[data-id=lib]")) return log("snap:fail merge lost on reload");
-    screen.querySelector("[data-key='scan placed line'] button").click();
-    log("scan restored");`,
-  snapDone: "scan restored",
-});
-
-/** A removed placement target and a stale split leave today's default and the still-valid merge. */
-export const mapScanReloadChanged = (): Fixture => ({
-  ...mapScanReload(),
-  map_scan: mapScanOf({ choices: {
-    placed: { "tests/": "gone", "reference-copy/": "off" },
-    own: [{ kind: "split", part: "gone" }, { kind: "merge", part: "app", into: "lib" }],
-  } }),
-  snapScript: `
-    const screen = document.querySelector("#map .map-scan");
-    const pick = screen.querySelector("[data-key='scan placed tests/'] select");
-    if (pick.value !== "new") return log("snap:fail stale placement did not revert to the fresh scan");
-    const reason = screen.querySelector("[data-key='scan failed']")?.textContent;
-    if (!reason?.includes("tests/") || /gone|draft/i.test(reason)) return log("snap:fail dropped choice says " + reason);
-    const kept = JSON.parse(sessionStorage.choices ?? "null");
-    if (kept?.placed["tests/"] || kept?.placed["reference-copy/"] !== "off" || kept.own.length !== 1 || kept.own[0].kind !== "merge" || screen.querySelector(".plate[data-id=app]")) return log("snap:fail wrong choices after replay: " + JSON.stringify(kept));
-    screen.querySelector("[data-key='scan placed line'] button").click();
-    log("scan restored");`,
-});
-
-/**
- * A scan with no part (#1403, "No part"): the bar names what it did not recognise and Build my map waits. One press sets those folders'
- * placement rows to Its own part and replays, no ignore before them (the stub refuses a file already left off, as the server does); with the
- * parts taken back Build my map waits again, and the parts made are still there after a reload.
- */
-export const mapScanNoPart = (): Fixture => ({
-  ...mapBaseOf("", {
-    map_state: mapState({ status: "none", source: null, from: null }),
-    map_scan: mapScanOf({
-      map: JSON.stringify({ version: 2, extractors: [], parts: [], actors: [], links: [], ignored: [], laws: [] }),
-      files: {}, read_languages: [], unread_languages: [], ignore_candidates: [], loose_tests: [], splits: {},
-      loose_files: ["README.md", "main.abc", "docs/guide.md", "lib/a.xyz", "lib/b.xyz"],
-      unrecognised: [{ folder: "lib/", extension: "xyz", count: 2 }, { folder: "", extension: "abc", count: 1 }],
-      placements: [
-        { folder: "", files: ["README.md", "main.abc"], place: "off", reason: "Config files at the root", holds_parts: false, copy: false },
-        { folder: "docs/", files: ["docs/guide.md"], place: "off", reason: "No code", holds_parts: false, copy: false },
-        { folder: "lib/", files: ["lib/a.xyz", "lib/b.xyz"], place: "off", reason: "No code", holds_parts: false, copy: false },
-      ],
-    }),
-  }),
-  budget: 10000,
-  snapSetup: `
-    const read = window.fetch;
-    const saved = JSON.parse(sessionStorage.choices ?? "null");
-    if (saved) fixture.map_scan.choices = saved;
-    window.__edits = [];
-    window.fetch = async (url, init) => {
-      if (url === "/api/map_scan_save") sessionStorage.choices = JSON.stringify(JSON.parse(init.body).choices);
-      if (url !== "/api/map_scan_edit") return read(url, init);
-      const { map, edit } = JSON.parse(init.body);
-      const doc = JSON.parse(map);
-      window.__edits.push(edit);
-      if (edit.kind === "home") {
-        const off = edit.files.find((file) => doc.ignored.some((path) => file.startsWith(path)));
-        if (off) return { ok: false, json: async () => off + " is not a loose file" };
-        const id = edit.files[0].includes("/") ? edit.files[0].split("/")[0] : "root";
-        doc.parts.push({ id, name: id[0].toUpperCase() + id.slice(1), caption: "Not yet described", purpose: "Not yet described.", holds: [], tier: "core", paths: id === "root" ? edit.files : [id + "/"] });
-      } else doc.ignored.push(...(edit.kind === "off-files" ? edit.files : [edit.folder]));
-      const files = Object.fromEntries(doc.parts.map((part) => [part.id, 2]));
-      return { ok: true, json: async () => ({ ...fixture.map_scan, map: JSON.stringify(doc), files }) };
-    };`,
-  snapScript: `
-    const wait = (ms) => new Promise((done) => setTimeout(done, ms));
-    const screen = document.querySelector("#map .map-scan");
-    if (!screen) return log("snap:fail no scan screen");
-    const button = (words) => [...screen.querySelectorAll(".map-scan-card button")].find((b) => b.textContent === words && b.checkVisibility());
-    const press = () => button("Make parts from these folders");
-    const seen = () => ({
-      lead: screen.querySelector("[data-key='scan lead']").textContent,
-      plates: [...screen.querySelectorAll(".plate")].map((plate) => plate.dataset.id),
-      press: !!press(),
-      muted: button("Build my map").getAttribute("aria-disabled") === "true",
-      why: screen.querySelector(".map-scan-draft .map-scan-why")?.textContent ?? null,
-    });
-    const check = (when, want) => {
-      if (JSON.stringify(seen()) !== JSON.stringify(want)) log("snap:fail " + when + ": " + JSON.stringify(seen()));
-    };
-    const none = { lead: "The scan found no code it recognises: lib/ holds 2 .xyz files and the root holds 1 .abc file", plates: [], press: true, muted: true, why: "No parts yet" };
-    const made = { lead: "2 parts found", plates: ["root", "lib"], press: false, muted: false, why: null };
-    const pick = (folder) => screen.querySelector("[data-key='scan placed " + folder + "'] select");
-    const set = async (folder, choice) => {
-      pick(folder).value = choice;
-      pick(folder).dispatchEvent(new Event("change"));
-      await wait(100);
-    };
-    if (sessionStorage.reloaded) {
-      check("after a reload", made);
-      if (["", "docs/", "lib/"].map((folder) => pick(folder).value).join() !== "new,off,new") log("snap:fail the placed rows after a reload");
-      return log("parts kept");
-    }
-    check("before the press", none);
-    const words = [...screen.querySelectorAll("[data-key='scan lead'] code")].map((code) => code.textContent);
-    if (words.join() !== "lib/,.xyz,.abc" || screen.querySelector("[data-key='scan lead'] code:not([translate=no])")) log("snap:fail the folders and extensions are not in code: " + words);
-    window.__edits.length = 0;
-    press()?.click();
-    await wait(200);
-    check("after the press", made);
-    const sent = window.__edits.map((edit) => [edit.kind, edit.folder ?? edit.files.length].join(" "));
-    if (sent.join() !== "home 2,ignore-folder docs/,home 2") log("snap:fail the press replayed " + JSON.stringify(sent));
-    if (!document.activeElement?.closest(".plate")) log("snap:fail focus left the page's new plates for " + document.activeElement?.outerHTML.slice(0, 80));
-    await set("", "off");
-    check("with one part taken back", { ...made, lead: "1 part found", plates: ["lib"] });
-    await set("lib/", "off");
-    check("with both taken back", none);
-    press()?.click();
-    await wait(200);
-    check("after a second press", made);
-    if (sessionStorage.choices !== JSON.stringify({ placed: { "": "new", "lib/": "new" }, own: [] })) log("snap:fail the choices saved: " + sessionStorage.choices);
-    sessionStorage.reloaded = "yes";
-    location.reload();`,
-  snapDone: "parts kept",
-});
-
-/**
- * Merge into… on a scan's plate (#753, story 9; ticket #761): App's press opens its actions beside it, with the other parts to merge into and
- * Split by subfolders muted, as its folder has none. Merging it into Lib sends the held skeleton and the edit; the answer redraws the plates
- * and lines (Cli's line to Lib alone) while the card stays, the same node, and focus lands on Lib's plate.
- */
-export const mapScanMerge = (): Fixture =>
-  mapBaseOf(`
-    const screen = document.querySelector("#map .map-scan");
-    if (!screen) return log("snap:fail no scan screen");
-    const side = screen.querySelector(".map-scan-panel");
-    window.__sent = [];
-    const real = window.fetch;
-    window.fetch = (url, init) => {
-      if (String(url).endsWith("/map_scan_edit")) window.__sent.push(JSON.parse(init.body));
-      return real(url, init);
-    };
-    const app = screen.querySelector(".plate[data-id=app] .plate-open");
-    if (!app) return log("snap:fail App's plate has no button to press");
-    app.click();
-    await wait(100);
-    const menu = screen.querySelector(".map-scan-actions");
-    if (!menu?.matches(":popover-open")) return log("snap:fail App's press opens no actions");
-    if (app.getAttribute("aria-expanded") !== "true") log("snap:fail App's plate does not say its actions are open");
-    const [plateBox, menuBox] = [app.closest(".plate").getBoundingClientRect(), menu.getBoundingClientRect()];
-    if (Math.abs(menuBox.top - plateBox.bottom) > 16 && Math.abs(plateBox.top - menuBox.bottom) > 16) log("snap:fail the actions are not beside App's plate: " + JSON.stringify([plateBox, menuBox]));
-    // Placed by the badge list's rule (spec #1035): under the plate, their end edges together.
-    if (Math.abs(menuBox.right - plateBox.right) > 1 || menuBox.top < plateBox.bottom) log("snap:fail App's actions are not under its plate, end to end: " + JSON.stringify([plateBox, menuBox]));
-    const options = [...menu.querySelectorAll("select option")].map((o) => o.textContent);
-    if (JSON.stringify(options) !== JSON.stringify(["Cli", "Lib"])) log("snap:fail Merge into offers " + JSON.stringify(options));
-    const split = [...menu.querySelectorAll("button")].find((b) => b.textContent === "Split by subfolders");
-    if (split?.getAttribute("aria-disabled") !== "true") log("snap:fail App's Split by subfolders is not muted, though its folder has no subfolders");
-    split?.click();
-    await wait(50);
-    if (window.__sent.length) log("snap:fail a muted split was sent");
-    frame("with App's actions open");
-    // A manual camera separates placement from the following camera's refit.
-    screen.querySelector(".map-canvas").dispatchEvent(new WheelEvent("wheel", { deltaY: 60, bubbles: true, cancelable: true }));
-    const survivors = [...screen.querySelectorAll(".plate:not([data-id=app])")].map(node => [node.dataset.id, node.getBoundingClientRect()]);
-    menu.querySelector("select").value = "lib";
-    menu.querySelector("form").requestSubmit();
-    await wait(300);
-    const sent = window.__sent[0];
-    if (sent?.edit?.kind !== "merge" || sent.edit.part !== "app" || sent.edit.into !== "lib" || sent.project !== "/w/plotkeeper" || !sent.map?.includes('"src/app/"')) log("snap:fail the merge sent " + JSON.stringify(sent));
-    if (menu.matches(":popover-open")) log("snap:fail the actions stay open after Merge");
-    const after = document.querySelector("#map .map-scan");
-    if (after !== screen) log("snap:fail the scan screen was drawn anew");
-    for (const [id, before] of survivors) {
-      const now = after.querySelector('.plate[data-id="' + id + '"]')?.getBoundingClientRect();
-      if (!now || ["x","y","width","height"].some(key => Math.abs(now[key] - before[key]) > 1)) log("snap:fail merge moved " + id);
-    }
-    if (after.querySelector(".map-scan-panel") !== side) log("snap:fail the panel was drawn anew, not kept open");
-    const plates = [...after.querySelectorAll(".plate")].map((p) => p.dataset.id);
-    if (JSON.stringify(plates) !== JSON.stringify(["cli", "lib"])) log("snap:fail the plates after the merge: " + JSON.stringify(plates));
-    const lines = [...after.querySelectorAll(".map-links line.link")].map((l) => l.dataset.link);
-    if (JSON.stringify(lines) !== JSON.stringify(["cli-lib"])) log("snap:fail the lines after the merge: " + JSON.stringify(lines));
-    for (const line of after.querySelectorAll(".map-links line.link")) if (!(Number(line.getAttribute("x1")) > 0)) log("snap:fail a line is not placed: " + line.outerHTML);
-    const lib = after.querySelector(".plate[data-id=lib]");
-    if (lib?.querySelector(".plate-caption")?.textContent !== "src/lib/ +1 · 42 files") log("snap:fail Lib's plate says " + lib?.textContent);
-    if (document.activeElement !== lib?.querySelector(".plate-open")) log("snap:fail focus is not on the part merged into, but on " + document.activeElement?.outerHTML.slice(0, 80));
-    if (!side.querySelector(".map-draft")?.textContent.includes('"src/app/"') || side.querySelector(".map-scan-proposes")) log("snap:fail the copy-prompt lost the merged folder");
-    if (side.querySelector("[data-key='scan lead']")?.textContent !== "2 parts found") log("snap:fail the scan bar does not count the two remaining parts");
-    frame("after the merge");
-    checkColours("after the merge");
-    // Stop before any writer lands starts a fresh scan, closing the gap.
-    const centres = () => [...document.querySelectorAll("#map-body .plate")].map(n => [n.dataset.id, n.style.left, n.style.top]).join();
-    const merged = centres();
-    document.querySelector(".map-scan-draft button").click();
-    await wait(250);
-    if (centres() !== merged) return log("snap:fail Draft closed the merge gap");
-    const stop = [...document.querySelectorAll("#map-build button")].find(b => b.textContent === "Stop");
-    if (!stop) return log("snap:fail no Stop after merge");
-    stop.click();
-    await wait(300);
-    const scan = document.querySelector(".map-scan.scan-card");
-    if (!scan || centres() === merged) return log("snap:fail Stop kept the draft's layout");
-    const area = scan.querySelector(".map-canvas").getBoundingClientRect();
-    const bounds = [...scan.querySelectorAll(".plate")].map(n => n.getBoundingClientRect());
-    if (Math.abs(Math.min(...bounds.map(b => b.left)) + Math.max(...bounds.map(b => b.right)) - area.left - area.right) > 2)
-      log("snap:fail Stop left the new scan at the old camera");
-    log("base ok");`, {
-    map_state: mapState({ status: "none", source: null, from: null }),
-    // No loose files placed, so no edit is replayed before the merge: the stub answers every edit with the merged skeleton.
-    map_scan: mapScanOf({ placements: [] }),
-    map_draft_start: draftOf([], { map: mergedScan, groups: [group(["cli", "lib"], "writing")] }),
-    map_scan_edit: mapScanOf({ map: mergedScan, files: { cli: 1, lib: 42 } }),
-  });
-/**
- * Placed for you (#1092, stories 4-13; ticket #1100): the scan placed every loose folder, so the card says "3 loose files placed for you (2 new
- * parts) · Review", and Review opens the Adjust drawer on a row a folder, each with its reason and a picker already on the scan's choice: Off
- * the map, Its own part or a part the scan proposed; a copy's, Keep or Off the map. A change replays the scan as it came, every placement in
- * order with the changed one, says "Your choice" in its row and recounts the card, the focus staying on the picker.
- */
-export const mapScanPlaced = (): Fixture =>
-  mapBaseOf(`
-    const screen = document.querySelector("#map .map-scan");
-    if (!screen) return log("snap:fail no scan screen");
-    const card = screen.querySelector(".map-scan-card");
-    const line = () => card.querySelector("[data-key='scan placed line']")?.textContent;
-    if (line() !== "3 loose files placed for you (2 new parts) · Review") log("snap:fail the card's line says " + JSON.stringify(line()));
-    const review = [...card.querySelectorAll("[data-key='scan placed line'] button")].find((b) => b.textContent === "Review");
-    if (!review) return log("snap:fail the card's line has no Review");
-    review.click();
-    await wait(100);
-    const drawer = screen.querySelector(".map-scan-drawer:popover-open");
-    if (!drawer) return log("snap:fail Review opens no drawer");
-    const section = drawer.querySelector(".map-scan-sec[data-key='scan placed']");
-    if (section?.querySelector(".map-scan-h")?.textContent !== "Placed for you") return log("snap:fail the drawer has no Placed for you list");
-    const off = [...section.querySelectorAll(":scope > .map-scan-sub")].filter((each) => each.textContent === "Off the map: no part, and its changes don't show.");
-    if (off.length !== 1) log("snap:fail the list says what Off the map means " + off.length + " times");
-    const rows = () => [...section.querySelectorAll(".map-scan-row")].map((row) => [row.querySelector(".map-scan-name").textContent, row.querySelector(".map-scan-count").textContent, row.querySelector(".map-scan-placed-why").textContent, row.querySelector("select").value]);
-    const placed = [["src", "2 files", "Code beside src's parts, so its own part", "new"], ["tests", "1 file", "Code no part holds, so its own part", "new"], ["reference-copy", "copy", "May be a copy: leave it out if it is", "keep"]];
-    if (JSON.stringify(rows()) !== JSON.stringify(placed)) log("snap:fail the placed rows: " + JSON.stringify(rows()));
-    const offered = (name) => [...section.querySelector("[data-key='scan placed " + name + "'] select").options].map((o) => o.textContent);
-    if (JSON.stringify(offered("src/")) !== JSON.stringify(["Off the map", "Its own part", "Into App", "Into Cli", "Into Lib"])) log("snap:fail a row offers " + JSON.stringify(offered("src/")));
-    if (JSON.stringify(offered("reference-copy/")) !== JSON.stringify(["Keep on the map", "Off the map"])) log("snap:fail the copy's row offers " + JSON.stringify(offered("reference-copy/")));
-    for (const pick of drawer.querySelectorAll("select")) if (!pick.labels?.length) log("snap:fail a select has no label");
-    frame("with the Placed for you list");
-    checkColours("with the Placed for you list");
-    window.__sent = [];
-    const real = window.fetch;
-    window.fetch = (url, init) => {
-      if (String(url).endsWith("/map_scan_edit")) window.__sent.push(JSON.parse(init.body));
-      return real(url, init);
-    };
-    const pick = section.querySelector("[data-key='scan placed tests/'] select");
-    pick.focus();
-    pick.value = "lib";
-    pick.dispatchEvent(new Event("change"));
-    await wait(500);
-    const edits = window.__sent.map((call) => call.edit);
-    const replayed = [{ kind: "home", files: ["src/index.ts", "src/main.ts"], part: null }, { kind: "home", files: ["tests/app.test.ts"], part: "lib" }];
-    if (JSON.stringify(edits) !== JSON.stringify(replayed)) log("snap:fail the change replayed " + JSON.stringify(edits));
-    if (window.__sent[0]?.map !== ${JSON.stringify(mapScanOf().map)}) log("snap:fail the replay did not start from the scan as it came");
-    const after = drawer.querySelector(".map-scan-sec[data-key='scan placed'] [data-key='scan placed tests/']");
-    if (after?.querySelector(".map-scan-placed-why")?.textContent !== "Your choice" || after.querySelector("select").value !== "lib") log("snap:fail the changed row says " + after?.textContent);
-    if (line() !== "3 loose files placed for you (1 new part) · Review") log("snap:fail the card's line after the change says " + JSON.stringify(line()));
-    if (document.activeElement !== after?.querySelector("select")) log("snap:fail focus left the changed picker for " + document.activeElement?.outerHTML.slice(0, 80));
-    frame("after a row is changed");
-    log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf() });
-const runsRefused = "Background runs need Claude Code's OS sandbox, which native Windows does not have. Inside WSL2 they can run as on Linux.";
-/** Either reason mutes Draft the map and puts the copy-prompt first. */
-export const mapScanNoClaude = () => scanUnavailable("Needs the claude CLI, which is not on your PATH.");
-export const mapScanRunsRefused = () => scanUnavailable(runsRefused);
-/** With no part, Build my map gives that reason first, then why it could not run anyway. */
-export const mapScanNoPartNoClaude = () => scanUnavailable("Needs the claude CLI, which is not on your PATH.", "No parts yet. Needs the claude CLI, which is not on your PATH.", {
-  map: JSON.stringify({ version: 2, parts: [], actors: [], links: [], ignored: [], laws: [] }), files: {}, splits: {},
-});
-const scanUnavailable = (reason: string, shown = reason, scan: Partial<MapScan> = {}): Fixture =>
-  mapOpened(`
-    const screen = document.querySelector("#map .map-scan");
-    if (!screen) return log("snap:fail no scan screen");
-    const draft = [...screen.querySelectorAll("button")].find((b) => b.textContent === "Build my map");
-    if (draft?.getAttribute("aria-disabled") !== "true") return log("snap:fail Build my map is missing or not muted");
-    const why = screen.querySelector(".map-scan-why")?.textContent ?? "";
-    if (why !== ${JSON.stringify(shown)}) log("snap:fail the muted button gives no reason: " + JSON.stringify(why));
-    const own = screen.querySelector(".map-scan-own");
-    if (own?.textContent !== "Use your own agent" || !(draft.compareDocumentPosition(own) & Node.DOCUMENT_POSITION_PRECEDING)) log("snap:fail the copy-prompt's opener does not lead");
-    log("copy-prompt leads");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ run_unavailable: reason, placements: [], ...scan }) });
-/**
- * The layout follows the payload while the Map view stays open (#760): a repository with no map shows a quiet line while its scan runs, then the
- * scan screen; once a map appears (the user's agent wrote it into the checkout), the window's focus draws the map, and the scan is gone.
- */
-export const mapScanSwitch = (): Fixture =>
-  mapOpened(`
-    const body = document.getElementById("map-body");
-    if (!body.textContent.includes("Scanning")) log("snap:fail no line while the scan runs: " + body.textContent);
-    if (body.querySelector(".map-scan")) log("snap:fail the scan screen shows before its scan");
-    await wait(1500);
-    if (!body.querySelector(".map-scan .plate.draft")) return log("snap:fail the scan did not draw once it came: " + body.textContent);
-    if (!document.getElementById("map-legend").hidden) log("snap:fail the map's legend shows on the scan");
-    const fetched = window.fetch;
-    window.fetch = async (url, init) => {
-      if (!String(url).endsWith("/api/map_state")) return fetched(url, init);
-      return { ok: true, status: 200, json: async () => (${JSON.stringify(mapState({ from: "checkout" }))}) };
-    };
-    window.dispatchEvent(new Event("focus"));
-    await wait(400);
-    if (body.querySelector(".map-scan, .plate.draft")) log("snap:fail the scan stays once a map appears");
-    if (!body.querySelector(".map-canvas .plate[data-id=shell]")) log("snap:fail the map that appeared is not drawn");
-    if (document.getElementById("map-ref").textContent !== "Map not committed yet") log("snap:fail the head says " + document.getElementById("map-ref").textContent);
-    log("switch ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: { __delay: 3500, value: mapScanOf() } as never, budget: 9000, snapDone: "switch ok" });
+export const runsRefused = "Background runs need Claude Code's OS sandbox, which native Windows does not have. Inside WSL2 they can run as on Linux.";
 // The base scan with Lib split by its subfolders (spec #855): a zone, "Lib", of Lib (its own files), Core and Net, beside App and Cli at the
 // top level. App's and Cli's links end in the zone, and the links between its parts are inside it. `zonedPart` is a skeleton part.
-const zonedPart = (id: string, name: string, paths: string[], zone?: string) => ({ id, name, caption: "Not yet described", purpose: "Not yet described.", holds: [], tier: "interface", paths, ...(zone ? { zone } : {}) });
-const zonedSkeleton = {
+export const zonedPart = (id: string, name: string, paths: string[], zone?: string) => ({ id, name, caption: "Not yet described", purpose: "Not yet described.", holds: [], tier: "interface", paths, ...(zone ? { zone } : {}) });
+export const zonedSkeleton = {
   version: 2,
   extractors: ["typescript-imports", "go-imports"],
   parts: [zonedPart("app", "App", ["src/app/"]), zonedPart("cli", "Cli", ["src/cli/"]), zonedPart("lib", "Lib", ["src/lib/index.ts"], "src-lib"), zonedPart("core", "Core", ["src/lib/core/"], "src-lib"), zonedPart("net", "Net", ["src/lib/net/"], "src-lib")],
@@ -1843,205 +1087,8 @@ const zonedSkeleton = {
   laws: [],
   zones: [{ id: "src-lib", name: "Lib", caption: "Not yet described", purpose: "Not yet described." }],
 };
-const zonedScan = (extra: Partial<MapScan> = {}) =>
+export const zonedScan = (extra: Partial<MapScan> = {}) =>
   mapScanOf({ placements: [], map: JSON.stringify(zonedSkeleton), files: { app: 12, cli: 1, lib: 2, core: 18, net: 10 }, splits: { app: ["src/app/api/", "src/app/web/"], core: ["src/lib/core/disk/", "src/lib/core/mem/"] }, ...extra });
-// Back to one part on the zone: Lib holds every path of the zone's parts, and the zone is gone.
-const foldedScan = (() => {
-  const { zones: _, ...map } = zonedSkeleton;
-  const parts = [zonedPart("app", "App", ["src/app/"]), zonedPart("cli", "Cli", ["src/cli/"]), zonedPart("lib", "Lib", ["src/lib/index.ts", "src/lib/core/", "src/lib/net/"])];
-  const links = [{ id: "app-lib", from: "app", to: "lib", kind: "import" }, { id: "cli-lib", from: "cli", to: "lib", kind: "import" }];
-  return mapScanOf({ map: JSON.stringify({ ...map, parts, links }), files: { app: 12, cli: 1, lib: 30 }, splits: {} });
-})();
-/**
- * The scan screen with one zone (spec #855, "The scan screen"): the zone is an open frame, its name and part count on its header and its
- * parts' grey plates inside it, at the Map view's open-frame geometry, and the lines from App and Cli end at the frame, none drawn between
- * its own parts. Split's hint says it makes a zone on a top-level plate and adds parts on a zone's. The header's press opens Back to one
- * part beside it, which sends `fold` and puts the focus on the merged plate. Folding a zone keeps the per-part rate and shortens the estimate.
- */
-export const mapScanZone = (): Fixture =>
-  mapBaseOf(`
-    const screen = document.querySelector("#map .map-scan");
-    if (!screen) return log("snap:fail no scan screen: " + document.getElementById("map-body").textContent);
-    const hintText = (node) => document.getElementById(node?.getAttribute("interestfor") ?? node?.getAttribute("data-hint") ?? "")?.textContent;
-    const time = () => screen.querySelector(".map-scan-draft .map-scan-time")?.textContent;
-    if (time() !== "Uses your Claude Code login · about 2–5 min") log("snap:fail the five-part fallback hint says " + JSON.stringify(time()));
-    const zoneFrame = screen.querySelector(".zone-frame[data-id='src-lib']");
-    if (!zoneFrame) return log("snap:fail the zone is not drawn as a frame");
-    const head = zoneFrame.querySelector(".zone-head .plate-open");
-    if (head?.querySelector(".plate-name")?.textContent !== "Lib" || head.querySelector(".plate-count")?.textContent !== "3 parts") log("snap:fail the frame's header says " + head?.textContent);
-    // Its parts are plates inside it, on its grid; App and Cli stand outside it.
-    const box = (node) => node.getBoundingClientRect();
-    const within = (inner, outer) => inner.left >= outer.left - 1 && inner.right <= outer.right + 1 && inner.top >= outer.top - 1 && inner.bottom <= outer.bottom + 1;
-    const plates = Object.fromEntries([...screen.querySelectorAll(".plate")].map((p) => [p.dataset.id, p]));
-    if (JSON.stringify(Object.keys(plates)) !== JSON.stringify(["app", "cli", "lib", "core", "net"])) log("snap:fail the plates: " + JSON.stringify(Object.keys(plates)));
-    for (const id of ["lib", "core", "net"]) if (!plates[id] || !within(box(plates[id]), box(zoneFrame))) log("snap:fail " + id + "'s plate is not inside the zone's frame");
-    for (const id of ["app", "cli"]) if (!plates[id] || within(box(plates[id]), box(zoneFrame))) log("snap:fail " + id + "'s plate is inside the zone's frame");
-    if (!(box(plates.lib).bottom <= box(plates.net).top || box(plates.core).bottom <= box(plates.net).top)) log("snap:fail the zone's third part is not on a second row");
-    if (!(box(head).bottom <= box(plates.lib).top)) log("snap:fail the header overlaps the zone's first part");
-    if (parseFloat(plates.core.style.top) - parseFloat(plates.lib.style.top) !== 12) log("snap:fail scan zone lost its stagger");
-    // The lines are rolled up to the frame: one from App and one from Cli, each ending at its rim, none between the zone's parts.
-    const lines = [...screen.querySelectorAll(".map-links line.link")];
-    if (JSON.stringify(lines.map((l) => l.dataset.link)) !== JSON.stringify(["app-core", "cli-net"])) log("snap:fail the scan's lines: " + JSON.stringify(lines.map((l) => l.dataset.link)));
-    const world = screen.querySelector(".map-world");
-    const [w, h] = [parseFloat(zoneFrame.style.width), parseFloat(zoneFrame.style.height)];
-    const [cx, cy] = [parseFloat(zoneFrame.style.left), parseFloat(zoneFrame.style.top)];
-    for (const line of lines) {
-      const [x, y] = [Number(line.getAttribute("x2")), Number(line.getAttribute("y2"))];
-      const onRim = (Math.abs(Math.abs(x - cx) - w / 2) < 1 && Math.abs(y - cy) <= h / 2 + 1) || (Math.abs(Math.abs(y - cy) - h / 2) < 1 && Math.abs(x - cx) <= w / 2 + 1);
-      if (!onRim) log("snap:fail " + line.dataset.link + " does not end at the frame's rim: " + line.outerHTML);
-    }
-    // Everything is fitted to the canvas as it is drawn, with no wait for a frame, which snap's Chrome may draw late.
-    if (!world.style.transform.includes("scale")) log("snap:fail the world is not fitted");
-    const area = box(screen.querySelector(".map-canvas"));
-    for (const node of [zoneFrame, ...Object.values(plates)]) if (!within(box(node), area)) log("snap:fail " + (node.dataset.id ?? "a node") + " is cut by the canvas's edge");
-    frame("with a zone");
-    checkColours("with a zone");
-    // Split's hint: a top-level part makes a zone, a zone's part adds parts to it; the label stays.
-    const actionsOf = async (id) => {
-      plates[id].querySelector(".plate-open").click();
-      await wait(100);
-      return screen.querySelector(".map-scan-actions:popover-open");
-    };
-    let menu = await actionsOf("app");
-    let split = [...(menu?.querySelectorAll("button") ?? [])].find((b) => b.dataset.key === "scan split app");
-    if (split?.textContent !== "Split by subfolders") log("snap:fail App's Split is labelled " + split?.textContent);
-    if (hintText(split) !== "Make a zone of src/app/api/ and src/app/web/") log("snap:fail App's Split hint says " + JSON.stringify(hintText(split)));
-    menu?.hidePopover();
-    menu = await actionsOf("core");
-    split = [...(menu?.querySelectorAll("button") ?? [])].find((b) => b.dataset.key === "scan split core");
-    if (split?.textContent !== "Split by subfolders") log("snap:fail Core's Split is labelled " + split?.textContent);
-    if (hintText(split) !== "Make a part of each of src/lib/core/disk/ and src/lib/core/mem/") log("snap:fail Core's Split hint says " + JSON.stringify(hintText(split)));
-    frame("with a zone's part's actions open");
-    menu?.hidePopover();
-    // The header's press opens Back to one part beside it.
-    window.__sent = [];
-    const real = window.fetch;
-    window.fetch = (url, init) => {
-      if (String(url).endsWith("/map_scan_edit")) window.__sent.push(JSON.parse(init.body));
-      return real(url, init);
-    };
-    head.focus();
-    head.click();
-    await wait(100);
-    menu = screen.querySelector(".map-scan-actions:popover-open");
-    if (!menu) return log("snap:fail the header's press opens no actions");
-    if (head.getAttribute("aria-expanded") !== "true") log("snap:fail the header does not say its actions are open");
-    const [headBox, menuBox] = [box(head.closest(".zone-head")), box(menu)];
-    if (Math.abs(menuBox.top - headBox.bottom) > 16 && Math.abs(headBox.top - menuBox.bottom) > 16) log("snap:fail the actions are not beside the header");
-    const fold = menu.querySelector("button[data-key='scan fold src-lib']");
-    if (fold?.textContent !== "Back to one part") return log("snap:fail the zone's actions hold " + menu.textContent);
-    if (hintText(fold) !== "Merge its 3 parts into one") log("snap:fail Back to one part's hint says " + JSON.stringify(hintText(fold)));
-    if (menu.querySelector("select") || [...menu.querySelectorAll("button")].some((b) => b.textContent === "Split by subfolders")) log("snap:fail the zone's actions offer a part's");
-    const initialCamera = world.style.transform;
-    frame("with the zone's actions open");
-    fold.click();
-    await wait(300);
-    const sent = window.__sent[0];
-    if (sent?.edit?.kind !== "fold" || sent.edit.zone !== "src-lib" || !sent.map?.includes('"src-lib"')) log("snap:fail Back to one part sent " + JSON.stringify(sent));
-    if (menu.matches(":popover-open")) log("snap:fail the actions stay open after Back to one part");
-    if (screen.querySelector(".zone-frame")) log("snap:fail the frame stays after Back to one part");
-    for (const id of ["app", "cli", "lib"]) {
-      const node = screen.querySelector('.plate[data-id="' + id + '"]');
-      if (node.style.left !== plates[id].style.left || node.style.top !== plates[id].style.top) log("snap:fail fold moved " + id);
-    }
-    const bounds = [...screen.querySelectorAll(".plate")].map(box);
-    if (screen.querySelector(".map-world").style.transform === initialCamera ||
-        Math.abs(Math.min(...bounds.map(b => b.left)) + Math.max(...bounds.map(b => b.right)) - area.left - area.right) > 2)
-      log("snap:fail following camera did not refit on fold");
-    if (time() !== "Uses your Claude Code login · about 1–4 min") log("snap:fail the three-part fallback hint says " + JSON.stringify(time()));
-    const lib = screen.querySelector(".plate[data-id=lib]");
-    if (lib?.querySelector(".plate-caption")?.textContent !== "src/lib/index.ts +2 · 30 files") log("snap:fail Lib's plate says " + lib?.textContent);
-    if (document.activeElement !== lib?.querySelector(".plate-open")) log("snap:fail focus is not on the merged plate, but on " + document.activeElement?.outerHTML.slice(0, 80));
-    log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: zonedScan({ fallback: true, ms_per_part: 24000 }), map_scan_edit: { ...foldedScan, fallback: true, ms_per_part: 24000 } });
-// Core merged into App out of the zone: Lib's zone keeps Lib and Net. Then Net merged into Cli leaves Lib alone, and the zone goes.
-const zoneOfTwo = JSON.stringify({
-  ...zonedSkeleton,
-  parts: [zonedPart("app", "App", ["src/app/", "src/lib/core/"]), zonedPart("cli", "Cli", ["src/cli/"]), zonedPart("lib", "Lib", ["src/lib/index.ts"], "src-lib"), zonedPart("net", "Net", ["src/lib/net/"], "src-lib")],
-  links: [{ id: "cli-net", from: "cli", to: "net", kind: "import" }, { id: "lib-app", from: "lib", to: "app", kind: "import" }, { id: "net-app", from: "net", to: "app", kind: "import" }],
-});
-const zoneGone = (() => {
-  const { zones: _, ...map } = zonedSkeleton;
-  const parts = [zonedPart("app", "App", ["src/app/", "src/lib/core/"]), zonedPart("cli", "Cli", ["src/cli/", "src/lib/net/"]), zonedPart("lib", "Lib", ["src/lib/index.ts"])];
-  return JSON.stringify({ ...map, parts, links: [{ id: "cli-app", from: "cli", to: "app", kind: "import" }, { id: "lib-app", from: "lib", to: "app", kind: "import" }] });
-})();
-/**
- * The one-part rule on the scan screen (spec #855): an edit that leaves a zone with one part removes it, and the card says so in a polite
- * live region, "Lib had one part left, so it is no longer a zone.", until the next edit, whose answer clears it. `mapScanDissolvedNone`
- * is the line when no part is left.
- */
-export const mapScanDissolved = (): Fixture =>
-  mapBaseOf(`
-    const screen = document.querySelector("#map .map-scan");
-    if (!screen) return log("snap:fail no scan screen");
-    const card = screen.querySelector(".map-scan-card");
-    const region = card.querySelector("[data-key='scan dissolved']");
-    if (region?.getAttribute("aria-live") !== "polite" || region.textContent !== "") return log("snap:fail the card has no quiet polite region before an edit: " + region?.outerHTML);
-    // Each canvas an edit draws is fitted in the task that draws it, before Chrome draws a frame: a fit on its first frame would close the
-    // actions opened before it. Checked once the task's other microtasks have run, as no frame can come between them.
-    const unfitted = [];
-    new MutationObserver(() => queueMicrotask(() => {
-      const world = screen.querySelector(".map-canvas .map-world");
-      if (!world?.style.transform.includes("scale")) unfitted.push(world?.outerHTML.slice(0, 80));
-    })).observe(screen, { childList: true });
-    const merge = async (id, into) => {
-      screen.querySelector(".plate[data-id=" + id + "] .plate-open").click();
-      await wait(100);
-      const menu = screen.querySelector(".map-scan-actions:popover-open");
-      menu.querySelector("select").value = into;
-      menu.querySelector("form").requestSubmit();
-      await wait(300);
-    };
-    await merge("net", "cli");
-    if (screen.querySelector(".zone-frame")) log("snap:fail the zone's frame stays once it has one part");
-    const lines = [...region.querySelectorAll("p")].map((p) => p.textContent);
-    if (JSON.stringify(lines) !== JSON.stringify(["Lib had one part left, so it is no longer a zone."])) log("snap:fail the card says " + JSON.stringify(region.textContent));
-    if (card.querySelector("[data-key='scan dissolved']") !== region) log("snap:fail the live region was drawn anew, so it may not be read out");
-    frame("with a zone dissolved");
-    checkColours("with a zone dissolved");
-    await merge("lib", "app");
-    if (region.textContent !== "") log("snap:fail the next edit left the line: " + region.textContent);
-    if (unfitted.length) log("snap:fail a canvas was drawn unfitted: " + JSON.stringify(unfitted));
-    log("base ok");`, {
-    map_state: mapState({ status: "none", source: null, from: null }),
-    map_scan: zonedScan({ map: zoneOfTwo, files: { app: 30, cli: 1, lib: 2, net: 10 }, splits: {} }),
-    // Each edit's answer by the skeleton it was sent: the first removes the zone, the next removes nothing.
-    map_scan_edit: { __by: "map", values: { [zoneOfTwo]: mapScanOf({ map: zoneGone, dissolved: [{ name: "Lib", left: 1 }] }), [zoneGone]: mapScanOf({ map: zoneGone }) } } as never,
-  });
-// The zoned scan with a second zone, Vendor, of X and Y in vendor/, a folder that looks like a copy.
-const vendorZoned = JSON.stringify({
-  ...zonedSkeleton,
-  parts: [...zonedSkeleton.parts, zonedPart("x", "X", ["vendor/x/"], "vendor"), zonedPart("y", "Y", ["vendor/y/"], "vendor")],
-  zones: [...zonedSkeleton.zones, { id: "vendor", name: "Vendor", caption: "Not yet described", purpose: "Not yet described." }],
-});
-/**
- * The one-part rule when no part is left (spec #855): vendor/, which holds all of a zone's parts, looks like a copy, so the scan places it off
- * the map (#1092, story 8) and the zone goes, the card's line saying none was left, "Vendor had no parts left, so it is no longer a zone.",
- * not that one was. Keep in its Placed for you row replays the scan without it, bringing the zone back and clearing the line.
- */
-export const mapScanDissolvedNone = (): Fixture =>
-  mapBaseOf(`
-    const screen = document.querySelector("#map .map-scan");
-    if (!screen) return log("snap:fail no scan screen");
-    const card = screen.querySelector(".map-scan-card");
-    const region = card.querySelector("[data-key='scan dissolved']");
-    await wait(300);
-    if (screen.querySelector(".zone-frame[data-id=vendor]")) log("snap:fail the zone's frame stays with no part in it");
-    const lines = [...region.querySelectorAll("p")].map((p) => p.textContent);
-    if (JSON.stringify(lines) !== JSON.stringify(["Vendor had no parts left, so it is no longer a zone."])) log("snap:fail the card says " + JSON.stringify(region.textContent));
-    frame("with a zone left with no parts");
-    const pick = card.querySelector("[data-key='scan placed vendor/'] select");
-    if (JSON.stringify([...(pick?.options ?? [])].map((o) => o.textContent)) !== JSON.stringify(["Keep on the map", "Off the map"])) return log("snap:fail the copy's row offers " + pick?.textContent);
-    pick.value = "keep";
-    pick.dispatchEvent(new Event("change"));
-    await wait(300);
-    if (!screen.querySelector(".zone-frame[data-id=vendor]")) log("snap:fail the zone is not back once the copy is kept");
-    if (region.textContent !== "") log("snap:fail the line stays once the copy is kept: " + region.textContent);
-    if (card.querySelector("[data-key='scan placed vendor/'] .map-scan-placed-why")?.textContent !== "Your choice") log("snap:fail the kept copy's row does not say it is the person's choice");
-    log("base ok");`, {
-    map_state: mapState({ status: "none", source: null, from: null }),
-    map_scan: zonedScan({ map: vendorZoned, files: { app: 12, cli: 1, lib: 2, core: 18, net: 10, x: 3, y: 2 }, ignore_candidates: [{ path: "vendor/", ticked: false }], placements: [{ folder: "vendor/", files: [], place: "off", reason: "Looks like a copy", holds_parts: false, copy: true }] }),
-    map_scan_edit: { __by: "map", values: { [vendorZoned]: zonedScan({ map: JSON.stringify({ ...zonedSkeleton, ignored: ["vendor/"] }), ignore_candidates: [{ path: "vendor/", ticked: true }], dissolved: [{ name: "Vendor", left: 0 }] }) } } as never,
-  });
 // First map's Map draft (#753, stories 14-22; ticket #763) on the base scan's three parts. `written` is what the writers gave each part,
 // `draftOf` a draft whose map shows the texts of `landed` (the parts whose writer answered) and `edits`, and `group` one writer group.
 const written: Record<string, { name: string; caption: string; purpose: string }> = {
@@ -2124,11 +1171,11 @@ export const mapDraftSteps = (): Fixture =>
     const body = document.getElementById("map-body");
     const scan = body.querySelector(".map-scan");
     if (!scan || scan.classList.contains("map-drafting")) return log("snap:fail the scan does not show first: " + body.textContent.replace(/\\s+/g, " ").slice(0, 200));
-    // A placed row changed, its replay on its way when Build my map is pressed: the draft starts from the skeleton it leaves.
+    // A placed row changed, its replay on its way when Explain my map is pressed: the draft starts from the skeleton it leaves.
     const placed = scan.querySelector("[data-key='scan placed tests/'] select");
     placed.value = "off";
     placed.dispatchEvent(new Event("change"));
-    button(scan, "Build my map").click();
+    button(document.getElementById("map-explain"), "Explain my map").click();
     await wait(2000);
     const order = sent.map(([c]) => c).filter((c) => c === "map_scan_edit" || c === "map_draft_start");
     if (order.at(-1) !== "map_draft_start" || order.filter((c) => c === "map_scan_edit").length < 3) log("snap:fail Draft the map did not wait for the replay: " + JSON.stringify(order));
@@ -2149,7 +1196,7 @@ export const mapDraftSteps = (): Fixture =>
     if (sentOf("map_draft_stop").length !== 1 || body.querySelector(".map-drafting") ||
         body.querySelector("[data-key='scan placed tests/'] select")?.value !== "off") return log("snap:fail Stop lost the scan choice");
     const fixed = fixedPlates();
-    button(body, "Build my map").click();
+    button(document.getElementById("map-explain"), "Explain my map").click();
     await wait(300);
     fixed("Draft");
     const counted = () => document.getElementById("build-count").textContent;
@@ -2160,8 +1207,8 @@ export const mapDraftSteps = (): Fixture =>
       .observe(document.getElementById("build-status"), { childList: true });
     const screen = body.querySelector(".map-scan.map-drafting");
     if (!screen) return log("snap:fail the Map draft does not show after Draft the map: " + body.textContent.replace(/\\s+/g, " ").slice(0, 200));
-    if (body.querySelector(".map-scan-card, .map-scan-prompt")) log("snap:fail the scan's card stays on the Map draft");
-    if (!document.getElementById("map-legend").hidden) log("snap:fail the map's legend shows on the Map draft");
+    if (body.querySelector(".map-scan-box, .map-scan-prompt") || document.querySelector("#map-explain > *")) log("snap:fail the scan's way on stays on the Map draft");
+    if (!document.getElementById("map-legend-button").hidden) log("snap:fail the map's legend shows on the Map draft");
     // A panel that starts to scroll as rows grow keeps its rows' width, whichever scrollbars the system draws.
     const side = screen.querySelector(".map-drafting-panel");
     const strip = document.getElementById("map-build");
@@ -2173,7 +1220,7 @@ export const mapDraftSteps = (): Fixture =>
     const roomy = rows();
     const tall = side.appendChild(document.createElement("div"));
     Object.assign(tall.style, { flex: "none", blockSize: "200vh" });
-    if (side.scrollHeight <= side.clientHeight || rows() !== roomy) log("snap:fail the build panel's rows narrow when it starts to scroll: " + roomy + " to " + rows());
+    if (side.scrollHeight <= side.clientHeight || rows() !== roomy) log("snap:fail the progress panel's rows narrow when it starts to scroll: " + roomy + " to " + rows());
     tall.remove();
     const states = () => ["app", "cli", "lib"].map((id) => plate(id)?.querySelector(".plate-state")?.textContent ?? "none");
     if (JSON.stringify(states()) !== JSON.stringify(["Being written…", "Being written…", "Being written…"])) log("snap:fail the plates being written say " + JSON.stringify(states()));
@@ -2753,21 +1800,10 @@ export const mapDraftCost = (): Fixture =>
 // Why Open a draft PR is muted when `gh` is not logged in, as the server says it.
 const ghLoggedOut = "`gh` is not logged in: run `gh auth login` to open a draft PR, or save it in your checkout instead";
 // The first problem from an unreadable checkout file.
-const brokenFile = "expected `,` or `}` at line 1 column 13";
+export const brokenFile = "expected `,` or `}` at line 1 column 13";
 
-export const mapScanBecomesUnreadable = (): Fixture =>
-  mapOpened(`
-    ${draftHarness}
-    const title = () => document.querySelector("#map-body .map-empty-title")?.textContent;
-    if (title() !== "No map yet") return log("snap:fail the scan was missing before the file appeared");
-    answer("map_state", ${JSON.stringify(mapState({ status: "unreadable", from: "checkout", source: null, note: brokenFile }))});
-    window.dispatchEvent(new Event("focus"));
-    await wait(400);
-    if (title() !== "This map does not read" || document.querySelector("#map-body .map-scan")) return log("snap:fail the scan stayed over the unreadable file");
-    log("unreadable checkout ok");`, { map_state: mapState({ status: "none", source: null, from: null }), snapDone: "unreadable checkout ok" });
-
-const checkedBuild = draftOf(["app", "cli", "lib"], { groups: [group(["app", "cli", "lib"], "done")], ready: true });
-const savedBuild = { ...checkedBuild, save: { state: "saved", exclude_failed: false } } satisfies MapDraft;
+export const checkedBuild = draftOf(["app", "cli", "lib"], { groups: [group(["app", "cli", "lib"], "done")], ready: true });
+export const savedBuild = { ...checkedBuild, save: { state: "saved", exclude_failed: false } } satisfies MapDraft;
 export const savedCheckout = mapState({ from: "checkout", source: savedBuild.map, personal: true });
 
 // #1367 F: a verified save whose draft could not be deleted refuses the
@@ -2885,83 +1921,8 @@ export const week: MapWeek = {
   start: { part: "lib", lines: 12, dependents: 2 },
 };
 
-// The same parts, links and ignored paths as `map`, each list and each link's fields the other way round.
-const reordered = (map: string) => {
-  const doc = JSON.parse(map);
-  const links = doc.links.map((link: object) => Object.fromEntries(Object.entries(link).reverse()));
-  return JSON.stringify({ ...doc, parts: doc.parts.toReversed(), links: links.toReversed(), ignored: doc.ignored.toReversed() });
-};
-export const mapWeekScan = (building: boolean): Fixture =>
-  mapOpened(`
-    ${draftHarness}
-    const marks = () => [...document.querySelectorAll(".plate.week-bracket")]
-      .filter(node => getComputedStyle(node, "::after").content !== "none").map(node => node.dataset.id).sort().join();
-    if (marks() !== "app,lib" || !document.querySelector(".map-scan")?.textContent.includes("Your project changed in 2 areas this week")) log("snap:fail missing week or wrong brackets " + marks());
-    const line = document.getElementById("map-week");
-    if (!${building} && !line.hidden) log("snap:fail the scan shows the live week line: " + line.textContent);
-    if (${building}) {
-      // #1475: the live map's own line, from before any text to after Ready.
-      const says = (words, when) => {
-        if (line.checkVisibility() !== !!words || (words && line.textContent !== words)) log("snap:fail " + when + " the week line says " + JSON.stringify([line.hidden, line.textContent]));
-      };
-      const summary = "2 areas changed this week, 1 by commits your agents co-wrote";
-      const lead = (name) => summary + ". Start with " + name + ": most of this week's changes, and 2 parts depend on it";
-      const refresh = async (answered) => {
-        answer("map_week", answered);
-        window.dispatchEvent(new Event("focus"));
-        await wait(300);
-      };
-      const eachLine = async (when, name) => {
-        await refresh(${JSON.stringify({ ...week, start: null })});
-        says(summary, when + " with no starting part");
-        await refresh(${JSON.stringify(base.map_week)});
-        says("", when + " in an empty week");
-        await refresh(${JSON.stringify(week)});
-        says(lead(name), when);
-      };
-      says(lead("Lib"), "before any text");
-      await eachLine("while writing", "Lib");
-      answer("map_draft_stop", null);
-      document.getElementById("build-stop").click();
-      await wait(300);
-      if (document.querySelector(".map-drafting")) log("snap:fail Stop did not return to the scan");
-      says("", "after Stop returned to the scan");
-      await land(${JSON.stringify(draftOf([], { groups: [group(["app"], "writing"), group(["lib", "cli"], "waiting")] }))});
-      const start = line.querySelector("button");
-      start?.click();
-      const row = card("lib")?.querySelector("details[open]");
-      if (!row?.checkVisibility() || document.activeElement !== row.querySelector("summary") || !row.textContent.includes("src/lib/") || !row.textContent.includes("Keep a backup (#42)")) log("snap:fail Start with did not open Lib's row: " + row?.textContent);
-      if (document.querySelector(".sheet")) log("snap:fail Start with opened a sheet during the build");
-      sent.length = 0;
-      let hid = 0;
-      new MutationObserver((changes) => { hid += changes.length; }).observe(line, { attributes: true, attributeFilter: ["hidden"] });
-      await land(${JSON.stringify(draftOf(["app"], { groups: [group(["app"], "done"), group(["lib", "cli"], "writing")] }))});
-      if (!card("lib")?.textContent.includes("This week") || !card("lib")?.textContent.includes("Keep a backup (#42)")) log("snap:fail missing week during writing");
-      if (marks() !== "app,lib") log("snap:fail landing words lost the week's marks");
-      await land(${JSON.stringify(checkedBuild)});
-      says(lead("Store"), "at the last landing");
-      // The save writes the same map in another order.
-      answer("map_state", ${JSON.stringify({ ...savedCheckout, source: reordered(savedBuild.map) })});
-      await land(${JSON.stringify(savedBuild)});
-      if (document.querySelector(".map-drafting")) log("snap:fail Ready did not go live");
-      says(lead("Store"), "at Ready");
-      if (hid || sentOf("map_week").length || line.querySelector("button") !== start) log("snap:fail Ready hid, asked again or redrew the week line: " + [hid, sentOf("map_week").length]);
-      document.querySelector(".sheet-close")?.click();
-      start.click();
-      if (!document.querySelector(".sheet[data-part=lib]")) log("snap:fail Start with did not open the sheet after Ready");
-      await eachLine("after Ready", "Store");
-    }
-    log("week ok");`, {
-    map_state: mapState({ status: "none", source: null, from: null,
-      user: { positions: {}, tiers: {}, fog: { first: null, processed: null, parts: {}, reads: {}, misted: true } } }),
-    map_week: week,
-    map_draft: building ? draftOf([], { groups: [group(["app"], "writing"), group(["lib", "cli"], "waiting")] }) : null,
-    budget: 12000,
-    snapDone: "week ok",
-  });
-
 /**
- * Ready keeps the reader's part open (#1475): the part or zone the person opened last in the open build panel, and left open, becomes its
+ * Ready keeps the reader's part open (#1475): the part or zone the person opened last in the open progress panel, and left open, becomes its
  * live sheet, with the focus only when the panel had it, no pan and no action logged. A row the page opened, a reload or a closed panel
  * opens nothing. Each case is a build of its own on one page, which Ready ends with the last writers' answers, so a sheet left by one
  * build must not come back at the next one's Ready.
@@ -3333,11 +2294,11 @@ export const mapPersonal = (zoned = false): Fixture => {
     if (!sentOf("map_draft_edit").concat(sentOf("map_edit")).some((each) => JSON.stringify(each).includes("Still writing when Ready arrives"))) log("snap:fail the words typed at Ready were not saved");
     if (document.getElementById("map-ref").textContent !== "Kept on this machine" || !document.getElementById("map-commit").hidden) return log("snap:fail the Personal head needs the saved draft reply");
     const legend = document.getElementById("map-legend");
-    const swatches = () => [...legend.querySelectorAll(".mist-swatch")].filter(node => node.checkVisibility());
+    const swatches = () => (legend.matches(":popover-open") || legend.showPopover(), [...legend.querySelectorAll(".mist-swatch")].filter(node => node.checkVisibility()));
     const intro = document.getElementById("map-introduction");
     const start = () => document.querySelector("#map-week:not([hidden]) button");
     const weeklyStart = "Start with Store: most of this week's changes, and 2 parts depend on it";
-    if (legend.hidden || swatches().length || intro.textContent) return log("snap:fail mist explained before it arrived");
+    if (document.getElementById("map-legend-button").hidden || swatches().length || intro.textContent) return log("snap:fail mist explained before it arrived");
     const anyMistOrBand = () => body.querySelector(".plate.fog-thin, .plate.fog-thick, .plate-stale");
     if (anyMistOrBand()) return log("snap:fail Ready showed mist or a staleness band");
     // Let the saved map redraw on its own layout before measuring the mist update.
@@ -3449,13 +2410,11 @@ export const mapFirstCamera = (): Fixture => {
     }
     const first = () => canvas.querySelector(".plate").getBoundingClientRect();
     const area = canvas.getBoundingClientRect();
-    const bar = document.querySelector(".map-scan-card").getBoundingClientRect();
-    if (bar.top < area.top || bar.height > 80 || bar.width > area.width) log("snap:fail scan bar does not fit one line");
     const plates = [...canvas.querySelectorAll(".plate")];
     if (plates.length !== 12) return log("snap:fail expected twelve plates");
     for (const node of plates) {
       const b = node.getBoundingClientRect();
-      if (b.top < bar.bottom || b.bottom > area.bottom || b.left < area.left || b.right > area.right) log("snap:fail clipped " + node.dataset.id + " at " + innerWidth);
+      if (b.top < area.top || b.bottom > area.bottom || b.left < area.left || b.right > area.right) log("snap:fail clipped " + node.dataset.id + " at " + innerWidth);
     }
     const navigate = (stage) => {
       if (!canvas.isConnected) return log("snap:fail canvas replaced at " + stage);
@@ -3481,7 +2440,7 @@ export const mapFirstCamera = (): Fixture => {
     };
     navigate("scan");
     const fixed = fixedPlates();
-    button(document, "Build my map").click();
+    button(document, "Explain my map").click();
     await wait(400);
     if (!document.querySelector(".map-drafting")) return log("snap:fail missing build");
     fixed("Build");
@@ -3555,13 +2514,18 @@ const nameChecks = (oneLineBelow: number) => `
           const opener = plate.querySelector(".plate-open");
           const hint = document.getElementById(opener.getAttribute("interestfor") ?? opener.getAttribute("data-hint"));
           if (!hint?.textContent.includes(name.textContent)) say(id + "'s hint lacks its name");
-          for (const mark of plate.querySelectorAll(".session-badge, .law-broken")) if (mark.checkVisibility()) {
+          for (const mark of plate.querySelectorAll(".avatar, .crew-count, .law-broken")) if (mark.checkVisibility()) {
             if (meets(text, box(mark))) say(id + "'s " + mark.className + " covers its name");
-            if (overview && boxes.some((other, j) => j !== i && meets(other, box(mark)))) say(id + "'s " + mark.className + " reaches another plate");
+            // An agent hangs over its part's edge, so in a packed map it reaches the plate above, but no name there until, below half
+            // size, that plate is no taller than an agent.
+            if (!mark.matches(".law-broken")) {
+              const over = names.findIndex((other, j) => j !== i && meets(box(other), box(mark)));
+              if (over >= 0 && scale >= 0.5) say(id + "'s " + mark.className + " covers the name of " + plates[over].dataset.id);
+            } else if (overview && boxes.some((other, j) => j !== i && meets(other, box(mark)))) say(id + "'s " + mark.className + " reaches another plate");
           }
           const dot = getComputedStyle(opener, "::after");
           const dotSize = parseFloat(dot.inlineSize) * (parseFloat(dot.scale) || 1);
-          if (dot.content !== "none" && text.right > at.right - (parseFloat(dot.right) + dotSize) * scale + 0.1 && text.top < at.top + (parseFloat(dot.top) + dotSize) * scale - 0.1) say(id + "'s dot covers its name");
+          if (dot.content !== "none" && text.right > at.right - (parseFloat(dot.right) + dotSize) * scale + 0.1 && text.bottom > at.bottom - (parseFloat(dot.bottom) + dotSize) * scale + 0.1) say(id + "'s dot covers its name");
           if (corner(plate) && ink(plate) !== "rgba(0, 0, 0, 0)") say(id + " has a resize mark at rest");
         });
         const matrix = world.querySelector(".map-links").getScreenCTM();
@@ -3627,7 +2591,7 @@ export const mapSemanticZoomNames = (on: "scan" | "flat" | "closed"): Fixture =>
 export const mapSemanticZoom = (building: boolean): Fixture => {
   const { parts, zones, map } = longNames();
   const state = mapState({
-    source: map, user: { positions: {}, tiers: {}, open: zones.map(({ id }) => id) },
+    source: map, user: { positions: {}, tiers: {}, open: zones.map(({ id }) => id), widths: { area0: 200 } },
     fog: { area0: "thick" }, not_verified: { area0: "Needs another look" },
     ci: { ...brokenCi, parts: ["area0"] },
   });
@@ -3667,7 +2631,7 @@ export const mapSemanticZoom = (building: boolean): Fixture => {
     };
     const overlap = (nodes) => nodes.some((a, i) => nodes.slice(i + 1).some((b) => intersects(a, b)));
     const shown = (selector) => [...world.querySelectorAll(selector)].filter((node) => node.checkVisibility());
-    const marks = ".plate-state, .plate-count, .law-mark, .spot-chip, .plate-unverified";
+    const marks = ".plate-state, .plate-count, .law-mark, .plate-unverified";
     if (plates.length !== 40 || frames.length !== 5 || titles.length !== 45) return log("snap:fail expected forty plates and five frames");
     const boxes = frames.map((node) => node.getBoundingClientRect());
     const span = (start, end) => (Math.max(...boxes.map((box) => box[end])) - Math.min(...boxes.map((box) => box[start]))) / fit.a;
@@ -3693,12 +2657,13 @@ export const mapSemanticZoom = (building: boolean): Fixture => {
       if (getComputedStyle(plates[3].querySelector(".plate-open"), "::after").content !== "none") log("snap:fail a part left out has the failure dot");
     }
     zoom(1);
-    const badgeSize = sizeAt(".session-badge.needs-you");
+    // An agent's avatar is 24 to 33 px at every scale (#1563), a mark as tall as at detail or a third more.
+    const agentSize = () => sizeAt('.avatar[data-look="needs-you"]');
     const failedSize = sizeAt(".law-broken");
     const fogSize = fog ? blurAt() : 0;
     const draftSizes = building ? failures() : [];
-    if (!building && (!badgeSize || !failedSize || !fogSize || !shown(".plate-unverified").length || !shown(".law-mark").length)) {
-      log("snap:fail live fixture lacks its session badge, broken law, fog, unverified mark or law");
+    if (!building && (!agentSize() || !failedSize || !fogSize || !shown(".plate-unverified").length || !shown(".law-mark").length)) {
+      log("snap:fail live fixture lacks its agent, broken law, fog, unverified mark or law");
     }
     const held = (measured, reference) => Number.isFinite(measured) && measured >= reference * 0.98 && measured <= reference * 1.33;
     for (const [scale, captions] of [[1, building ? 40 : 45], [0.9, building ? 37 : 40], [0.66, 0], [0.51, 0], [0.41, 0]]) {
@@ -3710,8 +2675,8 @@ export const mapSemanticZoom = (building: boolean): Fixture => {
       // #1474: an unchecked plate says so wherever captions show, and nowhere else.
       if (building && shown(".plate-state.unsettled").length !== (scale < 12 / 14 ? 0 : 39)) log("snap:fail unchecked words at " + scale + ": " + shown(".plate-state.unsettled").length);
       {
-        const got = building ? failures() : [sizeAt(".session-badge.needs-you"), sizeAt(".law-broken")];
-        const normal = building ? draftSizes : [badgeSize, failedSize];
+        const got = building ? failures() : [sizeAt(".law-broken")];
+        const normal = building ? draftSizes : [failedSize];
         if (normal.some((size) => !size)) log("snap:fail now mark missing at detail");
         if (got.some((size, i) => !held(size, normal[i]))) {
           log("snap:fail now mark size at " + scale + ": " + JSON.stringify({ got, normal }));
@@ -3720,21 +2685,27 @@ export const mapSemanticZoom = (building: boolean): Fixture => {
       if (!building) {
         // The mist stays by its plate: never wider on screen than at reading size, nor gone.
         if (!(blurAt() <= fogSize * 1.02 && blurAt() >= fogSize * 0.5)) log("snap:fail mist blur at " + scale + " is " + blurAt() + ", at reading size " + fogSize);
-        for (const badge of shown(".session-badge")) {
-          const digits = document.createRange();
-          digits.selectNodeContents(badge);
-          const [text, box] = [digits.getBoundingClientRect(), badge.getBoundingClientRect()];
-          if (Math.abs((text.left + text.right - box.left - box.right) / 2) > 0.5) log("snap:fail at " + scale + " the badge's " + badge.textContent + " is off its middle");
-          // Its list opens above or under the row (\`.list-anchor\`), so the row holds the whole badge.
-          const row = badge.parentElement.getBoundingClientRect();
-          if (row.top > box.top + 0.5 || row.bottom < box.bottom - 0.5) log("snap:fail at " + scale + " the badge is taller than the row its list opens from");
-        }
+        if (!(agentSize() >= 23.9 && agentSize() <= 33.1)) log("snap:fail an avatar at " + scale + " is " + agentSize() + " px");
       }
-      // #1471: a word never runs over the name beside it, however long.
+      // #1471: a word never runs over the name beside it, however long. #1561: a plate's marks and words stand at the right of its foot, clear
+      // of its two-line name, its caption, the count and each other; live, on the narrowest plate, with all of them.
       if (building) {
         for (const state of shown(".plate-state:not(.visually-hidden)")) {
           if (intersects(state, state.parentElement.querySelector(".plate-name"))) log("snap:fail at " + scale + " " + state.textContent + " runs over " + state.parentElement.querySelector(".plate-name").textContent);
         }
+      }
+      if (scale >= 12 / 14) for (const plate of plates) {
+        const box = plate.getBoundingClientRect(), id = plate.dataset.id;
+        const feet = [...plate.querySelectorAll(".law-mark, .law-broken, .plate-unverified, .plate-state:not(.visually-hidden)")].filter((node) => node.checkVisibility());
+        if (!building && id === "area0" && (feet.length !== (scale === 1 ? 3 : 2) || Math.abs(box.width - 200 * view().a) > 1)) log("snap:fail at " + scale + " the narrowest plate, " + box.width + " wide, shows " + feet.length + " marks");
+        for (const foot of feet) {
+          const at = foot.getBoundingClientRect(), caption = plate.querySelector(".plate-caption").getBoundingClientRect();
+          if (at.top < caption.bottom - 0.5 || at.bottom > box.bottom || at.right > box.right || (feet.length === 1 && at.right < box.right - 30 * scale)) log("snap:fail at " + scale + " " + id + "'s " + foot.className + " is not at the right of its foot");
+        }
+        const held = [...feet, ...[...plate.querySelectorAll(".plate-name, .plate-caption, .avatar")].filter((node) => node.checkVisibility())];
+        held.forEach((node, i) => held.slice(i + 1).forEach((other) => {
+          if (intersects(node, other)) log("snap:fail at " + scale + " " + id + "'s " + node.className + " meets its " + other.className);
+        }));
       }
       for (const title of titles) {
         const style = getComputedStyle(title);
@@ -3742,7 +2713,7 @@ export const mapSemanticZoom = (building: boolean): Fixture => {
         const hint = document.getElementById(opener.getAttribute("interestfor") ?? opener.getAttribute("data-hint"));
         if (!title.checkVisibility() || !hint?.textContent.includes(title.textContent) || style.textOverflow !== "ellipsis") log("snap:fail title or full hint at " + scale + ": " + title.textContent);
       }
-      for (const node of shown(".plate-name, .plate-caption, .plate-state, .plate-count, .plate-unverified, .session-badge")) {
+      for (const node of shown(".plate-name, .plate-caption, .plate-state, .plate-count, .plate-unverified")) {
         const style = getComputedStyle(node);
         const size = parseFloat(style.fontSize) * (parseFloat(style.scale) || 1) * view().a;
         if (size < 11.999) log("snap:fail text below 12 px at " + scale + ": " + size + " " + node.textContent);
@@ -3921,7 +2892,7 @@ export const mapDraftAppeared = (): Fixture =>
     await land(${JSON.stringify({ ...checkedBuild, save: { state: "appeared" } })});
     if (body.querySelector(".map-drafting")) return log("snap:fail the build stays after a map appeared");
     if (!body.querySelector(".map-canvas .plate[data-id=shell]")) return log("snap:fail the map that appeared is not drawn");
-    const said = "A map appeared in this project, so your build was not saved";
+    const said = "A map appeared in this project, so yours was not saved";
     if (notice.hidden || !notice.textContent.startsWith(said)) return log("snap:fail the notice is missing: " + notice.textContent);
     if (button(body, "Retry") || button(body, "Restore your map") || button(body, "Discard")) return log("snap:fail something offers to replace the map");
     await land(null);
@@ -3966,9 +2937,20 @@ export const mapRestore = (aside = false): Fixture =>
       await wait(350);
       if (sentOf("map_start_over")[0]?.source !== ${JSON.stringify(savedCheckout.source)}) return log("snap:fail the confirmed checkout was not sent");
     }
-    const panel = document.querySelector(".map-scan-panel");
-    const restore = button(panel, "Restore your map");
-    const build = button(panel, "Build my map");
+    const panel = document.querySelector(".map-scan-box");
+    const restore = aside ? document.getElementById("map-restore") : button(panel, "Restore your map");
+    const build = button(document.getElementById("map-explain"), "Explain my map");
+    // After Start over the copy waits in the ⋯ menu, with no box; a map that is gone brings it up, first in the box.
+    if (!restore || !build || restore.hidden || !!panel === aside || (!aside && !restore.matches(".primary"))) return log("snap:fail wrong restore priority");
+    if (aside) {
+      document.getElementById("map-more").click();
+      const items = [...document.querySelectorAll("#map-actions button")].filter((one) => one.checkVisibility()).map((one) => one.textContent);
+      if (items.join() !== "Adjust parts,Use your own agent,Restore your map") log("snap:fail the free map's menu holds " + items);
+      answer("map_restore", { exclude_failed: false });
+      restore.click();
+      await wait(200);
+      if (sentOf("map_restore").length !== 1) log("snap:fail the menu's Restore sent nothing");
+    }
     if (aside && build) {
       if (old !== "-333px" || !centre() || centre() === old) return log("snap:fail Start over kept the old positions");
       const fresh = parseFloat(centre());
@@ -3976,8 +2958,6 @@ export const mapRestore = (aside = false): Fixture =>
       await wait(300);
       if (sentOf("map_draft_start")[0]?.layout?.positions.app[0] !== fresh) log("snap:fail Start over did not send the fresh positions");
     }
-    if (!restore || !build || !restore.classList.contains(aside ? "link" : "primary") ||
-        panel.querySelector(".primary") !== (aside ? build : restore)) return log("snap:fail wrong restore priority");
     }
     log("base ok");`, { map_state: aside ? { ...savedCheckout, user: { tiers: {}, positions: { app: at(-333, 138), cli: at(310, 300), lib: at(19, 320) } } } : mapState({ status: "none", from: null, source: null, backup: "available" }) });
 
@@ -4058,20 +3038,20 @@ export const mapSwitchSavesViews = (): Fixture =>
       const saved = calls.filter(([command]) => command === "map_save_view").map(([, args]) => args.project).sort().join();
       if (saved !== "/w/falinks,/w/plotkeeper") log("snap:fail the views saved were of " + JSON.stringify(saved));`, { realPointer: true, platform: "mac" });
 /**
- * A badge list open from the keyboard when another project shows (#1045): the list closes, and the keyboard is left alone, never put on
+ * A part's list open from the keyboard when another project shows (#1045): the list closes, and the keyboard is left alone, never put on
  * the new map's plate of the same id.
  */
 export const mapBadgeSwitch = (): Fixture =>
   switching(`
       const list = document.getElementById("map-badge-list");
-      document.querySelector("#map .plate[data-id=core] .session-badge")?.focus();
+      document.querySelector("#map .plate[data-id=core] .crew-count")?.focus();
       await __snapKey("Enter");
       await wait(60);
-      if (!list.contains(document.activeElement)) return log("snap:fail Enter on Core's badge left the keyboard on " + document.activeElement?.className);
+      if (!list.contains(document.activeElement)) return log("snap:fail Enter on Core's count left the keyboard on " + document.activeElement?.className);
       await open("/w/falinks");
       await wait(300);
       if (list.matches(":popover-open")) log("snap:fail the list stayed open over falinks");
-      if (document.activeElement?.closest("#map .plate")) log("snap:fail the switch put the keyboard on falinks' " + document.activeElement.closest("#map .plate").dataset.id);`, { realKeys: true });
+      if (document.activeElement?.closest("#map .plate")) log("snap:fail the switch put the keyboard on falinks' " + document.activeElement.closest("#map .plate").dataset.id);`, { realKeys: true, sessions: crowdSessions(), map_place: crowdPlace() });
 /** A map that appeared over a build on one project, heard after another project shows: the other project hears nothing of it (#1268). */
 export const mapAppearedSwitch = (): Fixture =>
   switching(`
@@ -4114,9 +3094,9 @@ export const mapBriefSwitch = (): Fixture =>
       if (camera() === mine) log("snap:fail the brief did not borrow a camera");
       const core = document.querySelector('#map .plate[data-id="core"] .plate-open');
       await __snapDrag(core, 40, 30);
-      const pill = document.querySelector('#map .plate[data-id="core"] .session-badge');
-      if (!pill) return log("snap:fail the brief hid Core's badge");
-      await __snapDrag(pill, 40, 30);
+      const one = document.querySelector('#map .plate[data-id="core"] .avatar');
+      if (!one) return log("snap:fail the brief hid Core's agent");
+      await __snapDrag(one, 40, 30);
       if (calls.some(([cmd]) => cmd === "map_save_positions" || cmd === "map_save_layout")) log("snap:fail dragging in a brief wrote a live position");
       document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true }));
       await wait(100);
@@ -4636,7 +3616,7 @@ export const mapResize = (): Fixture => {
       if (batches.length !== count || !near(edges(id), before)) log("snap:fail " + id + ", " + words + ": moved from " + before + " to " + edges(id) + " with " + (batches.length - count) + " batches");
     };
     // Sizes saved before heights were, as an earlier build drew them.
-    if (!near(size("shell"), [200, 117]) || caption("shell") !== 4) log("snap:fail a width with no height draws " + size("shell") + " with " + caption("shell") + " lines");
+    if (!near(size("shell"), [200, 125]) || caption("shell") !== 4) log("snap:fail a width with no height draws " + size("shell") + " with " + caption("shell") + " lines");
     const automatic = size("plugins");
     if (automatic[0] !== 264 || !near([automatic[1]], [85]) || plate("plugins").classList.contains("resized")) log("snap:fail a height with no width draws " + size("plugins"));
     await nothing("plugins", "Enter on its automatic size", key("plugins", "Enter"));
@@ -4668,22 +3648,22 @@ export const mapResize = (): Fixture => {
     if (twoLines < 80) log("snap:fail Hook's name takes one line");
     await everySide("hook", [264, twoLines]);
     await arrows("hook", [264, twoLines]);
-    await resized("hook", "Up to the smallest height for two name lines", key("hook", "ArrowUp"), [264, 82]);
+    await resized("hook", "Up to the smallest height for two name lines", key("hook", "ArrowUp"), [264, 89]);
     await nothing("hook", "Up at the smallest height for two name lines", key("hook", "ArrowUp"));
-    await resized("shell", "Right, its first height", key("shell", "ArrowRight"), [216, 118]);
+    await resized("shell", "Right, its first height", key("shell", "ArrowRight"), [216, 126]);
     if (caption("shell") !== 4) log("snap:fail Shell's first height took its caption from 4 lines to " + caption("shell"));
     // More height, more caption lines.
     const few = caption("hook");
-    for (let n = 1; n <= 4; n++) await resized("hook", "Down " + n, key("hook", "ArrowDown"), [264, 82 + 16 * n]);
+    for (let n = 1; n <= 4; n++) await resized("hook", "Down " + n, key("hook", "ArrowDown"), [264, 89 + 16 * n]);
     const more = caption("hook");
     if (few !== 1 || more !== 4) log("snap:fail 64 px more height took the caption from " + few + " to " + more + " lines");
     // Both limits, from the left and from the top, with the right edge or the bottom still.
-    await pull("hook", "west", 400, 0, [200, 146], " past the smallest width");
-    await pull("hook", "west", -900, 0, [528, 146], " past the largest width");
+    await pull("hook", "west", 400, 0, [200, 153], " past the smallest width");
+    await pull("hook", "west", -900, 0, [528, 153], " past the largest width");
     await pull("hook", "north", 0, 300, [528, 76], " past the smallest height, its name on one line");
     await pull("hook", "north", 0, -600, [528, 304], " past the largest height");
     await nothing("hook", "a drag past both largest sizes", () => __snapDrag(grip("hook", "north west"), -60, -60));
-    await pull("hook", "north west", 900, 600, [200, 82], " past both smallest sizes");
+    await pull("hook", "north west", 900, 600, [200, 89], " past both smallest sizes");
     // A press on the band that is not a drag, and one that moves less than 6 px.
     await nothing("hook", "a press on its right edge", () => __snapClick(grip("hook", "east")));
     await nothing("hook", "a drag of 5 px", () => __snapDrag(grip("hook", "south east"), 4, 3));
@@ -4691,9 +3671,9 @@ export const mapResize = (): Fixture => {
     await resized("understanding", "Down", key("understanding", "ArrowDown"), [264, 92]);
     if (caption("understanding") !== 2) log("snap:fail Not verified and " + caption("understanding") + " caption lines at 92 px");
     // Narrowed until its name wraps, Window grows at the bottom, or at the top when its top is the one dragged.
-    await pull("window", "south east", -80, 0, [200, 82]);
+    await pull("window", "south east", -80, 0, [200, 89]);
     await pull("window", "south east", 80, -20, [264, 76]);
-    await pull("window", "north east", -80, 0, [200, 82]);
+    await pull("window", "north east", -80, 0, [200, 89]);
     await pull("window", "north east", 80, 20, [264, 76]);
     // The limits, with the top left corner still.
     await resized("window", "Left", key("window", "ArrowLeft"), [248, 76]);
@@ -4728,20 +3708,29 @@ export const mapResize = (): Fixture => {
     // 20 px on screen are 44 in the world, and half of them midway.
     const [halfway, kept, close] = [during, after, size("understanding")].map((each) => each.map(Math.round));
     if (String([halfway, kept, close]) !== "242,92,220,92,220,92") log("snap:fail a plate resized at 45% is " + halfway + " in the drag, " + kept + " after it and " + close + " at 125%");
+    // Off the map, so no plate's hint covers Core's edge.
+    await __snapMove(document.getElementById("fit-map-button"));
     const [w] = size("core");
     await pull("core", "east", 75, 0, [w + 60, 76]);
     await pull("core", "east", 700, 0, [528, 76], " past the largest width");
+    // Moved down from a plate's words, with its hint open, the pointer meets the plate's edge and not the hint.
+    const words = plate("hook").querySelector(".plate-open"), edge = rect(grip("hook", "south")), top = center(words)[1];
+    await __snapMove(words); await wait(700);
+    if (!document.getElementById(words.getAttribute("interestfor")).matches(":popover-open")) log("snap:fail Hook's hint did not open under the pointer");
+    for (let n = 1; n <= 10; n++) await __snapMove({ getBoundingClientRect: () => ({ left: edge.left, top: top + (edge.top - top) * n / 10, width: 0, height: 0 }) });
+    const met = document.elementFromPoint(edge.left, edge.top);
+    if (!met.matches(".plate-edge.south") || met.closest(".plate") !== plate("hook")) log("snap:fail on the way down to Hook's south edge the pointer meets " + met.className);
     // A drag of a selected plate's edge resizes that plate alone, and the selection stays.
     const selected = () => [...document.querySelectorAll("#map .layout-selected")].map((node) => node.dataset.id).sort().join();
     for (const id of ["shell", "hook"]) await __snapClick(plate(id).querySelector(".plate-open"), { metaKey: true });
     const unmoved = edges("shell");
-    await pull("hook", "south east", 40, 40, [232, 114]);
+    await pull("hook", "south east", 40, 40, [232, 121]);
     if (selected() !== "hook,shell" || !near(edges("shell"), unmoved)) log("snap:fail a drag of a selected plate's corner left " + selected() + " selected and Shell at " + edges("shell") + ", not " + unmoved);
     await reset("hook", [264, twoLines]);
     // A width from an earlier build, with no height, is cleared too.
     state.user.widths.shell = 200; delete state.user.heights.shell;
     window.dispatchEvent(new Event("focus")); await wait(220);
-    if (!near(size("shell"), [200, 117])) log("snap:fail Shell's width alone draws " + size("shell"));
+    if (!near(size("shell"), [200, 125])) log("snap:fail Shell's width alone draws " + size("shell"));
     await reset("shell", [264, 76]);
     // Beside its words, such a plate keeps the room it was saved with, so these captions, which would fit one line without it, still take
     // two: the sizes are what the build before heights drew. The first resize starts from them.
@@ -4751,7 +3740,7 @@ export const mapResize = (): Fixture => {
     state.source = JSON.stringify(file);
     Object.assign(state.user.widths, { shell: 200, terminals: 200 }); delete state.user.heights.shell;
     window.dispatchEvent(new Event("focus")); await wait(220);
-    for (const [id, h] of [["shell", 81], ["terminals", 89]]) {
+    for (const [id, h] of [["shell", 89], ["terminals", 89]]) {
       if (!near(size(id), [200, h]) || caption(id) !== 2) log("snap:fail " + id + "'s width alone draws " + size(id) + " with " + caption(id) + " caption lines, not 200," + h + " with 2");
       await resized(id, "Right, its first height", key(id, "ArrowRight"), [216, h]);
     }
@@ -4808,7 +3797,7 @@ export const mapResizeBand = (touch = false): Fixture => {
     user: { tiers: {}, open: ["engine"], view: { scale: 1, x: 0, y: 0 }, inside: { engine: { core: at(160, 86), understanding: at(456, 86) } },
       positions: { engine: at(900, 300), hook: at(620, 560), shell: at(840, 590), plugins: at(300, 760), window: at(5000, 900), terminals: at(1300, 800), agents: at(200, 560), writer: at(1700, 300), github: at(1700, 800) } },
   });
-  const f = badgeFixture(`
+  const f = crowdFixture(`
       const touch = ${touch}, reach = touch ? 20 : 6, state = ${JSON.stringify(state)}, batches = [];
       const sent = window.fetch;
       window.fetch = async (url, init) => {
@@ -4887,22 +3876,24 @@ export const mapResizeBand = (touch = false): Fixture => {
         await __snapDrag(spot(...by(id, "west", -5)), -12, -12);
       };
       await moved("plugins", spot(...by("plugins", "north", -5)));
-      // The band of Understanding reaches over Core's badge, and by touch over Core: a press there is Core's.
-      const pill = badge("core").getBoundingClientRect();
-      await __snapClick(spot(pill.right - 2, pill.top + 4));
-      await wait(80);
-      if (!listOpen() || names().length !== 3) log("snap:fail a press on Core's badge under Understanding's band opened no list");
-      await __snapClick(spot(pill.right - 2, pill.top + 4));
-      await wait(80);
-      if (listOpen()) log("snap:fail a second press on Core's badge there left its list open");
-      // A drag from there resizes Core and leaves Understanding where it is.
-      const [coreBox, other, count] = [edges("core"), edges("understanding"), batches.length];
-      await __snapDrag(spot(pill.right - 2, pill.top + 4), 12, 12);
-      await wait(80);
-      if (!near(edges("core"), [coreBox[0], coreBox[1], coreBox[2] + 12, coreBox[3] + 12]) || !near(edges("understanding"), other) || batches.length !== count + 1 || listOpen()) log("snap:fail a drag from Core's badge there took it from " + coreBox + " to " + edges("core"));
-      node("core").querySelector(".plate-resize").focus({ preventScroll: true });
-      await __snapKey("Enter"); await wait(80);
+      // The band of Understanding reaches by touch over Core's first agent, and over Core: a press there is theirs.
+      const seat = () => avatars("core").at(-1);
+      const onSeat = () => { const box = seat().getBoundingClientRect(); return spot(box.right - 2, box.top + box.height / 2); };
+      const story = () => document.getElementById("map-panel").hidden ? "" : document.getElementById("session-name").textContent;
+      const closeStory = async () => { if (story()) document.getElementById("panel-close").click(); await wait(300); };
+      await __snapClick(onSeat());
+      await wait(300);
+      if (story() !== "Ship PR 286" || sheet()) log("snap:fail a press on Core's agent under Understanding's band opened " + story() + " " + JSON.stringify(sheet()));
+      if (document.activeElement !== seat()) log("snap:fail a press on Core's agent through a band focused " + document.activeElement.className);
+      await closeStory();
       document.activeElement.blur();
+      // The story's panel panned the map to its parts.
+      const refit = async () => { document.getElementById("fit-map-button").click(); await wait(500); };
+      await refit();
+      // A drag from there moves Core and leaves Understanding where it is.
+      const other = edges("understanding");
+      await moved("core", onSeat());
+      if (!near(edges("understanding"), other) || story() || listOpen()) log("snap:fail a drag from Core's agent moved Understanding or opened something");
       if (touch) {
         const beside = () => spot(edges("core")[2] - 5, edges("core")[1] + 5);
         if (document.elementFromPoint(...Object.values(beside().getBoundingClientRect()).slice(0, 2))?.closest(".plate") !== node("understanding")) log("snap:fail Understanding's band does not reach Core");
@@ -4912,7 +3903,7 @@ export const mapResizeBand = (touch = false): Fixture => {
         await closeSheet();
         await moved("core", beside());
         // The zone's header is the band's neighbour too.
-        await __snapClick(spot((edges("core")[0] + edges("core")[2]) / 2, edges("core")[1] - 8));
+        await __snapClick(spot(edges("core")[0] - 3, edges("core")[1] - 8));
         await wait(80);
         if (sheet()?.zone !== "engine") log("snap:fail a press on Engine's header under Core's band opened " + JSON.stringify(sheet()));
         await closeSheet();
@@ -4920,30 +3911,31 @@ export const mapResizeBand = (touch = false): Fixture => {
       // The focus after such a press is where the same press puts it with no band in the way.
       const bare = document.createElement("style");
       bare.textContent = "#map .plate-edge { pointer-events: none !important }";
-      const focusAfter = async (at, presses) => {
+      const focusAfter = async (at) => {
         node("plugins").querySelector(".plate-resize").focus({ preventScroll: true });
-        for (let n = 0; n < presses; n++) { await __snapClick(spot(...at)); await wait(80); }
+        await __snapClick(spot(...at));
+        await wait(80);
         const on = document.activeElement, ring = on.matches(":focus-visible");
         if (sheet()) await closeSheet();
         return { on, ring };
       };
-      const sameFocus = async (words, at, want, presses = 1) => {
+      const sameFocus = async (words, at, want) => {
         document.head.append(bare);
-        const direct = await focusAfter(at, presses);
+        const direct = await focusAfter(at);
         bare.remove();
-        const through = await focusAfter(at, presses);
+        const through = await focusAfter(at);
         if (direct.on !== want || through.on !== want || through.ring !== direct.ring) log("snap:fail a press on " + words + " through a band focused " + through.on.className + " (ring " + through.ring + "), not " + direct.on.className + " (ring " + direct.ring + ")");
       };
-      await sameFocus("Core's badge", [pill.right - 2, pill.top + 4], badge("core"), 2);
       if (touch) {
         const [left, top, right] = edges("core");
         await sameFocus("Core", [right - 5, top + 5], node("core").querySelector(".plate-open"));
-        await sameFocus("Engine's name", [left + 10, top - 8], node("engine").querySelector(".plate-open"));
-        await sameFocus("Engine's header beside its name", [(left + right) / 2, top - 8], canvas());
+        await sameFocus("Engine's name", [left - 3, top - 8], node("engine").querySelector(".plate-open"));
+        const next = edges("understanding");
+        await sameFocus("Engine's header beside its name", [(next[0] + next[2]) / 2, next[1] - 8], canvas());
       }
       // A release that never reached the page: the next move, with no button down, ends the press and saves nothing.
       for (const [words, id, from, dx] of [
-        ["Core's badge", "core", () => badge("core"), 0],
+        ["Core's agent", "core", seat, 0],
         ["Plugins' corner", "plugins", () => spot(...by("plugins", "south east", 2)), 60],
         ["Plugins", "plugins", () => spot(...by("plugins", "west", -5)), 60],
       ]) {
@@ -4952,9 +3944,9 @@ export const mapResizeBand = (touch = false): Fixture => {
           for (const off of [70, 90]) await __snapMove(spot(left + off, top + off));
           if (canvas().matches(".resizing, .moving") || !near(edges(id), was)) log("snap:fail a move with no button after a press on " + words + " left it at " + edges(id) + ", from " + was + ", on " + canvas().className);
         });
-        await wait(80);
+        await closeStory();
+        await refit();
         if (batches.length !== count || !near(edges(id), was)) log("snap:fail a lost release on " + words + " saved " + JSON.stringify(batches.slice(count)));
-        if (listOpen()) await __snapKey("Escape");
       }
       // Shell lies over Hook, so its band wins there: it can be made smaller again.
       const [left, , right] = edges("shell"), before = batches.length;
@@ -4987,9 +3979,11 @@ export const mapResizeBand = (touch = false): Fixture => {
 export const mapFog = () =>
   mapOpened(`
     const legend = document.getElementById("map-legend");
+    document.getElementById("map-legend-button").click();
     if ([...legend.querySelectorAll(".mist-swatch")].filter(node => node.checkVisibility()).length !== 2 ||
         !legend.innerText.includes("Mist: changes you haven't caught up on") ||
         !legend.innerText.includes("Stronger mist: laws, links or flows changed")) log("snap:fail the tracked mist legend");
+    legend.hidePopover();
     const thin = document.querySelectorAll("#map .plate.fog-thin").length;
     const thick = document.querySelectorAll("#map .plate.fog-thick").length;
     if (thin !== 2 || thick !== 2) log("snap:fail expected 2 thin and 2 thick plates, saw " + thin + " and " + thick);
@@ -5568,11 +4562,11 @@ export const mapPlanLight = (): Fixture => {
       const badges = (id) => plate(id)?.querySelector(".plan-badges")?.textContent ?? "";
       if (badges("core") !== "1" || badges("shell") !== "1+1 new" || badges("window") !== "2+1 new") log("snap:fail badges: " + ["core", "shell", "window"].map(badges).join(" | "));
       if (getComputedStyle(plate("window")).outlineStyle !== "dashed") log("snap:fail Window's outline is not dashed");
-      // A dimmed plate's body dims; its chip, brackets and fog do not.
+      // A dimmed plate's body dims; its agents, brackets and fog do not.
       const u = plate("understanding");
       if (!u.classList.contains("foot-firm") || !u.classList.contains("fog-thick")) log("snap:fail Understanding lost its brackets or fog: " + u.className);
       const opacity = (node, pseudo) => getComputedStyle(node, pseudo).opacity;
-      if (opacity(u) !== "1" || opacity(u.querySelector(".plate-chips")) !== "1" || Number(opacity(u.querySelector(".plate-fog"))) < 0.6) log("snap:fail the chip, the fog or the plate is dimmed");
+      if (opacity(u) !== "1" || opacity(u.querySelector(".plate-chips")) !== "1" || Number(opacity(u.querySelector(".plate-fog"))) < 0.6) log("snap:fail the agents, the fog or the plate is dimmed");
       if (opacity(u.querySelector(".plate-open")) === "1" || getComputedStyle(u, "::before").content === "none") log("snap:fail Understanding's body is not dimmed");
       if (getComputedStyle(u, "::after").content === "none") log("snap:fail Understanding's brackets are not drawn");
       // Step 2's number previews Window; leaving it ends the preview.
@@ -5653,7 +4647,7 @@ export const mapSheetDrifted = (): Fixture => {
     document.querySelector("#map .plate[data-id=core] > .plate-open").click();
     await wait(300);
     const driftedSheet = document.getElementById("map-sheet");
-    const note = driftedSheet.querySelector(".sheet-purpose + .sheet-drifted");
+    const note = driftedSheet.querySelector(".sheet-purpose + .here-slot + .sheet-drifted");
     if (!note?.checkVisibility() || driftedSheet.querySelector(".sheet-details")?.getAttribute("aria-expanded") !== "false") log("snap:fail the note is missing with Details closed");
     const flags = [...driftedSheet.querySelectorAll(".map-drift-flags li")].filter((li) => li.checkVisibility()).map((li) => li.textContent);
     if (JSON.stringify(flags) !== JSON.stringify(["core-order · Events can now arrive out of order.", "Core purpose · It also tracks workers. · changed, not checked yet"])) log("snap:fail the sheet flags say " + JSON.stringify(flags));

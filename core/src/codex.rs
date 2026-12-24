@@ -126,6 +126,8 @@ fn tool(raw: &Raw) -> Tool {
         path: (kind == ToolKind::Edit)
             .then(|| command.and_then(patched_file))
             .flatten(),
+        // Codex has no read tool: it reads through the shell (`shell_reads`).
+        read: None,
         command: (kind == ToolKind::Command)
             .then(|| command.map(Into::into))
             .flatten(),

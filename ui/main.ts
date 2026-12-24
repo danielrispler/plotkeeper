@@ -16,7 +16,7 @@ import { cut, element, failure, hint, invoke, listen, logUncaught, stopEvents, w
 import { type Actions, dismiss, newestUnseen, nextNeedsYou, paletteEntries, run, stepLine, stepSession, titled, windowBinding } from "./keys.js";
 import { hover, realClock } from "./hover.js";
 import { arrange, listOverlaid, type LayoutMode } from "./layout.js";
-import { currentMap, firstMapShows, fitMap, listRead, mapEscape, onDraw, onUnread, openMap, projectsChanged, reloadMap, shownAnswer, shownProject, startMap } from "./map.js";
+import { currentMap, firstMapShows, fitMap, freeFacts, listRead, mapEscape, onDraw, onUnread, openMap, projectsChanged, reloadMap, shownAnswer, shownProject, startMap } from "./map.js";
 import { startMapHistory } from "./map-history.js";
 import { startMapSheet } from "./map-sheet.js";
 import { startRuledOut } from "./map-ruled-out.js";
@@ -26,7 +26,9 @@ import { startMicroWorld } from "./micro-world.js";
 import { briefOpen } from "./map-brief-player.js";
 import { openPreFlight, startPreFlight } from "./map-pre-flight.js";
 import { startMapAgents } from "./map-agents.js";
-import { drawSidebar, holdList, listOrder, listUnread, showSessions, staleDots, startList } from "./list.js";
+import { refreshHereNow, startMapHere } from "./map-here.js";
+import { startMapLegend } from "./map-legend.js";
+import { drawSidebar, holdList, listedAway, listOrder, listUnread, showSessions, staleDots, startList } from "./list.js";
 import { listSpace, secondLine, sessionName, sidebarSessions } from "./list-model.js";
 import { deselect, openTurn, pressSession, select, sessionKept, show } from "./selection.js";
 import { diffIn, historyIn, logIn, startPanes } from "./panes.js";
@@ -301,7 +303,11 @@ startList({
     forgetAsks(listed);
     forgetReplies(listed);
   },
-  drawn: () => placeNotice(),
+  drawn: () => {
+    placeNotice();
+    // A rename changes no agent's place, so `onAgents` does not tell of it.
+    refreshHereNow();
+  },
 });
 startRailBriefs();
 // A project switch closes a PR panel of the project left (#961).
@@ -330,6 +336,9 @@ startMapAgents({
     drawSidebar();
   },
 });
+// Who is on a part (#1564), after the agents it reads.
+startMapHere({ facts: freeFacts, besideSheet });
+startMapLegend({ live: currentMap, unread: () => freeFacts()?.unread ?? [] });
 // The left panel over the map (#385): History, a turn's diff and a worker's log; closing a story or a log selects none and leaves the bare map.
 startPanel({ history: historyIn, diff: diffIn, log: logIn, pr: prPanelIn, deselect: () => void deselect() });
 const openSettings = () => showPanel({ kind: "settings" });
@@ -385,13 +394,28 @@ element("remove-project").addEventListener("click", () => {
   if (menu.dataset.project) removeProject(menu.dataset.project);
 });
 
+// A tab nobody sees draws nothing (#1565): of each event `whenSeen` draws, whole in itself, it keeps the last and draws it as the tab shows
+// again. `away` is what happens meanwhile.
+const unseen = new Map<unknown, () => void>();
+const whenSeen = <T>(draw: (value: T) => void, away?: (value: T) => void) => (value: T) => {
+  if (!document.hidden) return draw(value);
+  unseen.set(draw, () => draw(value));
+  away?.(value);
+};
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  const draws = [...unseen.values()];
+  unseen.clear();
+  for (const draw of draws) draw();
+});
+
 const showList = (sessions: Session[]) => {
   listUnread(null);
   showSessions(sessions);
   drawConnect({ sessions });
   showToast();
 };
-listen<Session[]>("sessions", showList);
+listen<Session[]>("sessions", whenSeen(showList, listedAway));
 // The toasts' presses keep the keyboard's focus, and a modal dialog holds them back (#457).
 watchToasts(select);
 // A turn that ended off screen in the focused window (the server's notices): the note toast names it.
@@ -422,12 +446,12 @@ const showSelected = (selected: Selection | null) => {
   if (studio.pending) setMissed(true);
   else show(selected);
 };
-listen<Selection | null>("selected", showSelected);
+listen<Selection | null>("selected", whenSeen(showSelected));
 const showCardsOf = (cards: SessionCards) => {
   if (studio.pending) setMissed(true);
   else showCards(cards);
 };
-listen<SessionCards>("cards", showCardsOf);
+listen<SessionCards>("cards", whenSeen(showCardsOf));
 // A notice the server found due while no tab was focused (#331): the browser notification. The permission is asked once, on the first press.
 listen<Alert>("notification", (alert) => notifyIfAway(alert, select));
 window.addEventListener("pointerdown", () => void askOnce(), { once: true });
@@ -488,6 +512,8 @@ function readSessions(): Promise<void> {
     });
 }
 function readData(): Promise<Selection | null> {
+  // What it reads is newer than what a hidden tab kept.
+  unseen.clear();
   invoke("settings_files").then(applySettings).catch(failure("settings_files"));
   invoke("projects").then(showProjects).catch(failure("projects"));
   const sessions = readSessions();

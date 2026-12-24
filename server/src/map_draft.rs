@@ -68,7 +68,7 @@ const LEFTOVER: &str =
     "A First map draft from before this map is still kept: discard it, then start Update map";
 /// Why a First map command is refused on an Update map run.
 /// Why a build's save was refused: a map came into the project meanwhile, and it wins.
-const APPEARED: &str = "A map appeared in this project, so your build was not saved";
+const APPEARED: &str = "A map appeared in this project, so yours was not saved";
 const IS_UPDATE: &str = "This is an Update map run: keep or undo each text it wrote";
 /// The tiers a part may be set to.
 const TIERS: [&str; 3] = ["core", "interface", "black-box"];
@@ -671,7 +671,7 @@ impl MapDrafts {
             return Err("The checkout map changed. Open it again before starting over.".into());
         }
         if self.has_draft(&main) {
-            return Err("Stop the current build first".into());
+            return Err("Stop the current run first".into());
         }
         crate::personal_map::set_aside(&crate::personal_map::backup_file(&self.file(&main)))?;
         fs::remove_file(path).map_err(|e| format!("Could not remove system-map.json: {e}"))?;
@@ -691,7 +691,7 @@ impl MapDrafts {
             || self.pending(&main).exists()
             || crate::map::read_map(root).status != crate::map::Status::None
         {
-            return Err("A map or build is already here".into());
+            return Err("A map is here already, or being explained".into());
         }
         let file = crate::personal_map::backup_file(&self.file(&main));
         let copy =

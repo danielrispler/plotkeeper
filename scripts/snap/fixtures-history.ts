@@ -16,7 +16,7 @@ export const mapScrubbed = (): Fixture => {
       await wait(100);`;
   const f = mapOpened(`
       await wait(200);
-      if (!document.querySelector("#map .plate .law-broken") || !document.querySelector("#map .session-badge")) return log("snap:fail the live map lacks its mark or badges");
+      if (!document.querySelector("#map .plate .law-broken") || !document.querySelector("#map .avatar")) return log("snap:fail the live map lacks its mark or agents");
       document.querySelector("#map .plate[data-id=shell]").click();
       await wait(200);
       if (!document.querySelector("#map-sheet .catch-up-card")) return log("snap:fail the live sheet has no catch-up card");
@@ -31,7 +31,7 @@ export const mapScrubbed = (): Fixture => {
       await wait(200);
       const banner = document.getElementById("map-banner");
       if (!banner.textContent.includes("The map as it was at #150 · changed 1 part") || !banner.textContent.includes("Back to now")) return log("snap:fail banner: " + banner.textContent);
-      if (document.querySelector("#map .session-badge, #map .spot-chip, #map-not-placed .not-placed-line")) log("snap:fail a live session shows in the past");
+      if (document.querySelector("#map .avatar, #map .crew-pixels, #map .crew-light, #map-not-placed .not-placed-line")) log("snap:fail a live session shows in the past");
       if (document.querySelector("#map .plate .law-broken")) log("snap:fail a broken-law mark shows in the past");
       if (document.querySelector("#map .plate:is(.fog-thin, .fog-thick, .fog-next)")) log("snap:fail fog shows in the past");
       if (document.querySelector("#map .plate[data-id=workbench]")) log("snap:fail the workbench was not yet there");
@@ -39,7 +39,7 @@ export const mapScrubbed = (): Fixture => {
       if (document.querySelector("#map-sheet .catch-up-card")) log("snap:fail a past commit's sheet has a catch-up card");
       const pastSheet = document.querySelector("#map-sheet .sheet");
       const rowsSurface = pastSheet.querySelector(".sheet-folds");
-      if (!rowsSurface.previousElementSibling?.matches(".sheet-purpose, .sheet-caption")) log("snap:fail the past sheet's rows do not follow its description");
+      if (!rowsSurface.previousElementSibling?.matches(".here-slot:empty")) log("snap:fail the past sheet's rows do not follow its description");
       pastSheet.querySelector(".sheet-details").click();
       const pastTier = pastSheet.querySelector(".sheet-tier");
       if (pastTier?.tagName !== "SPAN" || !pastTier.checkVisibility() || pastSheet.querySelector(".sheet-ci-chip, .sheet-ci-fail")) log("snap:fail the past sheet has no plain tier or shows live CI");
@@ -103,7 +103,7 @@ export const mapPersonalHistory = (): Fixture =>
   mapBaseOf(`
     {
     ${draftHarness}
-    const restore = button(document.querySelector(".map-scan-panel"), "Restore your map");
+    const restore = button(document.querySelector(".map-scan-box"), "Restore your map");
     if (!restore) return log("snap:fail no backup to restore");
     answer("map_restore", { state: "saved", exclude_failed: false });
     answer("map_state", ${JSON.stringify(savedCheckout)});
@@ -203,7 +203,7 @@ function markedCommit(placement: HistoricalMap["placement"], overview: boolean):
 
     await pressCommit(${JSON.stringify(target)});
     if (!document.querySelector("#map-edits").hidden || document.querySelector("#map .plate[data-id=shell]").textContent.includes("Pending shell rename")) return log("snap:fail pending edits appear in the scrub");
-    if (document.querySelector("#map .fog-thick, #map .session-badge, #map .foot-faint, #map .foot-firm, #map .week-bracket, #map .zone-toggle, #map .plate-resize, #map .plate-edge")) return log("snap:fail live marks or controls appear in the scrub");
+    if (document.querySelector("#map .fog-thick, #map .avatar, #map .foot-faint, #map .foot-firm, #map .week-bracket, #map .zone-toggle, #map .plate-resize, #map .plate-edge")) return log("snap:fail live marks or controls appear in the scrub");
     if (!!document.querySelector("#map .plate[data-id=workbench]") !== ${placement === "today"}) return log("snap:fail wrong map source");
 
     const canvas = document.querySelector("#map-body .map-canvas");

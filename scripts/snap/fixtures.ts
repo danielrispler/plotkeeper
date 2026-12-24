@@ -1,13 +1,15 @@
 // Studio state for `npm run snap`: each fixture maps a server command (`POST /api/<command>`) to what it returns.
 // A fixture is a function so that its times are relative to the moment it renders.
-// The fixtures live by area in the `fixtures-*.ts` files beside this one; this file lists them, in the order `snap:all` renders and
+// The fixtures live by area in the `fixtures-*.ts` files beside this one; this file lists them, those files' own groups included, in the order `snap:all` renders and
 // shards them.
 
 import type { Fixture } from "./base.ts";
 import { railFixtures } from "./rail-fixtures.ts";
 import { list, withSaved } from "./fixtures-shared.ts";
 import { failedSave, alerts, listEmpty, listUnread, listUnreadHealed, cutText, cutTextStill, hints, installHint, listClearLanded, listHeld, listHints, listNarrow, listSecondLines, logDone, logFixture, logos, noticeErrors, notRecording, paletteFocus, paletteOpen, portLine, projectChevron, projectMenuScript, projectsSaved, railJumpHerdr, recording, skipLink, snapFrames, snapRealKeys, storeMoved, streamAboutFailed, streamRefused, streamRestarted, streamRetrying, toastKeys, whatsNewToast, listEsc, listEscNarrow, longNameDialogs, longNameDialogsPhone, permissionCommand, renameCap, topBarNarrow, topBarPhone, topBarSmall, streamOpenedAfterTheRead, hookBlocked, connectClosed, connectOpen, connectScan } from "./fixtures-page.ts";
-import { mapBuildPaused, mapBadgeList, mapNowSubagents, mapBase, mapCheckout, mapDefaultNoBanner, mapNotGit, mapBriefPairLight, mapBriefSwitch, mapBroken, mapBusy, mapCalm, mapCamera, mapFirstCamera, mapSemanticZoom, mapSemanticZoomNames, mapSignedDrag, mapSelection, mapArrange, mapResize, mapResizeBand, mapDotsOrder, mapDotsRetry, mapEmpty, mapFog, mapFogPlates, mapFresh, mapGlassMotion, mapGoneFocus, mapHeaderDot, mapMarkHints, mapScan, mapScanMerge, mapScanNoPart, mapScanNoPartNoClaude, mapScanReload, mapScanReloadChanged, mapScanPlaced, mapScanCost, mapScanNoClaude, mapScanSwitch, mapScanZone, mapScanDissolved, mapScanDissolvedNone, mapDraftSteps, mapDraftReload, mapDrafting, mapDraftingNotice, mapDraftFlags, mapDraftReview, mapDraftRound, mapDraftZoneSteps, mapDraftZoneFailed, mapDraftCost, mapCommit, mapCommitChanges, mapNewFiles, mapNewFilesPlaced, mapUpdateEstimate, mapUpdateNoClaude, mapUpdateRewrites, mapUpdateLawFlag, mapWeekLive, mapWeekMist, mapWeekScan, mapReadyReads, mapPersonal, mapUnsaved, mapStopped, mapDraftSaveFailed, mapDraftAppeared, mapAppearedSwitch, mapScanBecomesUnreadable, mapSheetDrifted, mapSheetNotVerified, mapSheetDraftLaws, mapPartEdits, mapEditsBar, mapMenu, mapRestore, mapKeepCurrent, mapPendingClosed, mapPendingOpen, mapPendingSteps, mapPartKeys, mapPartRedraw, mapSheetFocus, mapProjectGone, mapProjectRemoved, mapRefresher, mapPurposeWhole, mapSheetLongName, mapCaughtUp, mapCatchUpOlder, mapUsage, mapQuiet, mapSmallGaps, mapSpotlight, mapStale, mapSwitchSavesViews, mapTalksTo, mapRuledOut, mapZones, mapZoneMarks, mapZoneOpen, mapPlanLight, mapZoneSheet, mapZoneSheetNarrow, mapDiffZones, mapUnread, mapBadgeSwitch, mapScanRunsRefused, mapUpdateRunsRefused } from "./fixtures-map.ts";
+import { agentFixtures } from "./fixtures-agents.ts";
+import { freeMapFixtures } from "./fixtures-free-map.ts";
+import { mapBuildPaused, mapBase, mapCheckout, mapDefaultNoBanner, mapNotGit, mapBriefPairLight, mapBriefSwitch, mapBroken, mapCalm, mapCamera, mapFirstCamera, mapSemanticZoom, mapSemanticZoomNames, mapSignedDrag, mapSelection, mapArrange, mapResize, mapResizeBand, mapDotsOrder, mapDotsRetry, mapEmpty, mapFog, mapFogPlates, mapFresh, mapGlassMotion, mapGoneFocus, mapHeaderDot, mapMarkHints, mapDraftSteps, mapDraftReload, mapDrafting, mapDraftingNotice, mapDraftFlags, mapDraftReview, mapDraftRound, mapDraftZoneSteps, mapDraftZoneFailed, mapDraftCost, mapCommit, mapCommitChanges, mapNewFiles, mapNewFilesPlaced, mapUpdateEstimate, mapUpdateNoClaude, mapUpdateRewrites, mapUpdateLawFlag, mapWeekLive, mapWeekMist, mapReadyReads, mapPersonal, mapUnsaved, mapStopped, mapDraftSaveFailed, mapDraftAppeared, mapAppearedSwitch, mapSheetDrifted, mapSheetNotVerified, mapSheetDraftLaws, mapPartEdits, mapEditsBar, mapMenu, mapRestore, mapKeepCurrent, mapPendingClosed, mapPendingOpen, mapPendingSteps, mapPartKeys, mapPartRedraw, mapSheetFocus, mapProjectGone, mapProjectRemoved, mapRefresher, mapPurposeWhole, mapSheetLongName, mapCaughtUp, mapCatchUpOlder, mapUsage, mapQuiet, mapSmallGaps, mapStale, mapSwitchSavesViews, mapTalksTo, mapRuledOut, mapZones, mapZoneMarks, mapZoneOpen, mapPlanLight, mapZoneSheet, mapZoneSheetNarrow, mapDiffZones, mapUnread, mapBadgeSwitch, mapUpdateRunsRefused } from "./fixtures-map.ts";
 import { mapHistoryUnread, mapPersonalHistory, mapScrubbed, historyFixtures } from "./fixtures-history.ts";
 import { readmeFixtures } from "./fixtures-readme.ts";
 import { readmeBriefFixtures } from "./fixtures-readme-brief.ts";
@@ -20,6 +22,8 @@ import { summariesOff, summariesOffScan, writersBriefsNeedClaude, writersFailed,
 export const fixtures = {
   ...railFixtures,
   ...permissionEditFixtures,
+  ...agentFixtures,
+  ...freeMapFixtures,
   // The session panel: the rail's Context mode as a card and a "since you looked" timeline (#1023).
   mapSessionPanel: (): Fixture => ({ ...panelYourTurn(), contrast: true }),
   // The turn card above the session card at Your turn (spec #1062, #1068).
@@ -263,8 +267,11 @@ export const fixtures = {
       const project = document.querySelector('[data-project="/w/falinks"] .project-toggle .name');
       if (getComputedStyle(project).fontWeight !== "400") log("snap:fail the empty, inactive project name is not plain");
       const row = name("s2").closest("button");
-      const pill = row.querySelector('[data-glyph="pill"]');
-      if (getComputedStyle(pill).color === selected || getComputedStyle(pill).opacity !== "1") log("snap:fail Needs you lost its accent");
+      // Needs you is the "!" bubble, in the list and in the top bar (#1560), named in words.
+      const bubble = row.querySelector('[data-glyph="bubble"]');
+      for (const [where, mark] of [["the list", getComputedStyle(bubble)], ["the top bar", getComputedStyle(document.getElementById("needs-you"), "::before")]])
+        if (!mark.backgroundImage.startsWith('url("data:image/svg+xml') || !(parseFloat(mark.width) >= 16) || !(parseFloat(mark.height) >= 14)) log("snap:fail no bubble in " + where + ": " + [mark.width, mark.height, mark.backgroundImage.slice(0, 40)]);
+      if (bubble.getAttribute("aria-label") !== "Needs you") log("snap:fail the bubble is named " + bubble.getAttribute("aria-label"));
       row.focus();
       if (!row.matches(":focus-visible") || style("s2").color !== selected) log("snap:fail keyboard focus did not brighten the session name");
       row.blur();
@@ -330,15 +337,7 @@ export const fixtures = {
   mapPreFlightPick,
   mapFogPlates,
   mapFogClear: () => mapFogPlates("reduce"),
-  // The Map view busy (#311, #562): a badge on each part a session's latest turn touched, a Worker's part counting its session, a Needs-you
-  // badge, and the not placed line for the one that needs Daniel (the others have no files yet, are agy, status-only Codex or ignored-only edits); a Helper and a finished session never show.
-  mapBusy,
   mapSheetStill,
-  // Session badges (#562): an accented badge and its open list, and the spotlight's view with a dimmed and a full Needs-you badge.
-  mapBadgeList,
-  // A seen Your-turn orchestrator whose Worker and Helper still run (spec #999): their parts badged in normal colours, the open list under them.
-  mapNowSubagents,
-  mapSpotlight,
   mapFootprint,
   // The plan's light (#900): a step's planned parts lit, dashed and dimmed, beside the open session's footprint, chip and fog.
   mapPlanLight,
@@ -439,16 +438,11 @@ export const fixtures = {
   mapDotsOrder,
   mapFresh,
   mapFreshNarrow: mapFresh,
-  // The free scan of a repository with no map (#760): its grey plates and lines, Draft the map muted without claude, and the layout following the payload.
   mapWeekSessions: () => mapWeekLive("sessions"),
   mapWeekGit: () => mapWeekLive("git"),
   mapWeekMist,
   mapWeekQuiet: () => mapWeekLive("quiet"),
-  mapWeekScan: () => mapWeekScan(false),
-  mapWeekBuild: () => mapWeekScan(true),
   mapReadyReads,
-  mapScan,
-  mapScanBecomesUnreadable,
   // Ready, the first mist, and reading a Personal map's catch-up to the end.
   mapPersonal,
   mapPersonalZone: () => mapPersonal(true),
@@ -457,27 +451,6 @@ export const fixtures = {
   mapDraftSaveFailed,
   mapDraftAppeared,
   mapAppearedSwitch,
-  mapScanNarrow: mapScan,
-  mapScanMerge,
-  // Placed for you (#1092, ticket #1100): the card's line and the list of loose folders placed by the scan's rule.
-  mapScanNoPart,
-  mapScanNoPartNoClaude,
-  mapScanReload,
-  mapScanReloadChanged,
-  mapScanPlaced,
-  mapScanPlacedNarrow: mapScanPlaced,
-  mapScanNoClaude,
-  mapScanRunsRefused,
-  mapScanCost,
-  mapScanCost1280: mapScanCost,
-  mapScanCost1440: mapScanCost,
-  mapScanCostNarrow: () => mapScanCost(true),
-  mapScanSwitch,
-  // Zones on the scan screen (spec #855): the open frame with Split's hints and Back to one part, and the line when an edit removes a zone,
-  // with one part left or none.
-  mapScanZone,
-  mapScanDissolved,
-  mapScanDissolvedNone,
   // The Map draft (#763): the layout steps from scan to review, drafting with a group in, one checking and one failed, the review screen
   // with a flag and the Core line, and Redraft this part relocking Accept, then Discard back to the scan.
   mapDraftSteps,

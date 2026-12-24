@@ -335,12 +335,12 @@ function firstFrameText() {
     size: Number.parseFloat(getComputedStyle(caption).fontSize) * scale,
   }));
   const titles = [...world.querySelectorAll(".plate-name")];
-  const text = [...world.querySelectorAll(".plate-name, .plate-caption, .plate-state, .plate-count, .plate-unverified, .session-badge, .actor, .spot-chip, .spot-chip .glyph, .moment-agent, .moment-mark, .plate-tag, .zone-toggle, .plan-badges > *")]
+  const text = [...world.querySelectorAll(".plate-name, .plate-caption, .plate-state, .plate-count, .plate-unverified, [data-on-plate], [data-on-plate] .glyph, .actor, .moment-agent, .moment-mark, .plate-tag, .zone-toggle, .plan-badges > *")]
     .filter((node) => node.checkVisibility())
     .map((node) => ({ words: node.textContent, size: Number.parseFloat(getComputedStyle(node).fontSize) *
       scale * Number.parseFloat(getComputedStyle(node).scale === "none" ? "1" : getComputedStyle(node).scale) }));
   const area = canvas.getBoundingClientRect();
-  const bar = document.querySelector(".map-scan-card")?.getBoundingClientRect();
+  const bar = document.querySelector(".map-scan-box")?.getBoundingClientRect();
   const clipped = [...world.querySelectorAll(".plate")].filter((plate) => {
     const box = plate.getBoundingClientRect();
     return box.left < area.left || box.right > area.right || box.top < Math.max(area.top, bar?.bottom ?? area.top) || box.bottom > area.bottom;
@@ -448,9 +448,9 @@ async function openBuildPanel() {
 }
 
 async function startBuild() {
-  await visibleText(".map-scan .week-line", "Your project changed in 12 areas this week");
+  await visibleText(".map-scan .plate .plate-caption", "file");
   const scan = await page(geometry);
-  await click(".map-scan button", "Build my map");
+  await click("#map-explain button", "Explain my map");
   await visibleText("#map-build", "Details");
   assert(await page(() => !document.querySelector(".map-drafting-panel").checkVisibility()), "Build opened its panel before Details");
   const build = await page(geometry);
@@ -479,7 +479,7 @@ async function startOver() {
   await click("#map-start-over", "Start over");
   await visibleText("#confirm-dialog[open]", "Start over?");
   await click("#confirm-yes", "Start over");
-  await visibleText(".map-scan-card", "No map yet");
+  await visibleText("#map-explain", "Explain my map");
   assert(!existsSync(join(checkout, "system-map.json")), "Start over left the checkout map in place");
 }
 
@@ -519,14 +519,23 @@ async function checkNarrowFirstFrame() {
   console.log(`#1268 narrow scale ${narrow.scale.toFixed(3)}, ${narrow.shown} captions; zoomed scale ${detail.scale.toFixed(3)}, ${detail.shown} captions at ${detail.smallestCaption.toFixed(2)} px or larger`);
 }
 
+// The free map says a part's week in its panel (#1564): no line in the bar and no brackets.
+async function scanPartWeek() {
+  await click(`${plate("amber")} .plate-open`);
+  await visibleText("#map-sheet .free-part .here-heading", "This week");
+  await visibleText("#map-sheet .free-part .week-list", "line");
+  assert.equal(await page(() => document.querySelectorAll(".map-scan :is(.week-line, .week-bracket)").length), 0, "The scan still says its week on the map");
+  await shot("01-scan-part");
+  await click("#map-sheet .sheet-close");
+}
+
 async function scanAndOpenWriter() {
   step = "01-scan";
-  const scan = await until("the weekly scan brackets", () => page(() => {
-    const ids = [...document.querySelectorAll(".map-scan .plate.week-bracket")].map((plate) => plate.dataset.id);
-    return ids.length && { ids, line: document.querySelector(".map-scan .week-line").textContent };
+  const parts = await until("the scan", () => page(() => {
+    const ids = [...document.querySelectorAll(".map-scan .plate")].map((plate) => plate.dataset.id);
+    return ids.length && ids;
   }));
-  assert.equal(scan.line, "Your project changed in 12 areas this week");
-  assert.deepEqual(scan.ids.sort(), fixture.toSorted());
+  assert.deepEqual(parts.sort(), fixture.toSorted());
   const centres = () => [...document.querySelectorAll(".map-scan .plate")].map(node => [node.dataset.id, node.style.left, node.style.top]);
   const original = await page(centres);
   const wide = (await page(geometry)).plates;
@@ -547,6 +556,7 @@ async function scanAndOpenWriter() {
   checkShownText(wideText);
   console.log(`#1268 wide scale ${wideText.scale.toFixed(3)}, ${wideText.shown} captions at ${wideText.smallestCaption.toFixed(2)} px or larger`);
   await shot("01-scan");
+  await scanPartWeek();
 
   step = "02-build";
   const writers = await startBuild();
@@ -724,10 +734,10 @@ async function recover(saved) {
   const path = join(checkout, "system-map.json");
   rmSync(path);
   await reload();
-  await visibleText(".map-scan-card", "Restore your map");
+  await visibleText(".map-scan-box", "Restore your map");
   await shot("11-restore-offer");
   step = "12-restored";
-  await click(".map-scan-card button", "Restore your map");
+  await click(".map-scan-box button", "Restore your map");
   assert.equal(await personal(), saved, "Restore did not reproduce the saved map");
   await shot("12-restored");
 

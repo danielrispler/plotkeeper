@@ -105,6 +105,9 @@ fn call_id(name: &str, input: &Value) -> String {
     format!("copilot-{hash:016x}")
 }
 
+/// The tools that read a file: Copilot CLI's, Claude's in a snake_case payload, and VS Code's agent's.
+const READS: [&str; 3] = ["view", "Read", "read_file"];
+
 /// What a call of tool `name` is: Copilot CLI's names, Claude's in a snake_case payload, and VS Code's
 /// agent's (#423's trial).
 pub(crate) fn kind(name: &str) -> ToolKind {
@@ -126,12 +129,15 @@ fn tool(raw: &Raw) -> Tool {
     let kind = kind(&name);
     // VS Code's agent names the file in `filePath`; Copilot CLI's `apply_patch` takes the patch
     // itself, which names its file.
-    let path = ["path", "file_path", "filePath"]
-        .iter()
-        .find_map(|k| input[k].as_str().map(Into::into))
-        .or_else(|| input.as_str().and_then(crate::codex::patched_file));
+    let file = || {
+        ["path", "file_path", "filePath"]
+            .iter()
+            .find_map(|k| input[k].as_str().map(Into::into))
+            .or_else(|| input.as_str().and_then(crate::codex::patched_file))
+    };
     Tool {
-        path: (kind == ToolKind::Edit).then_some(path).flatten(),
+        path: (kind == ToolKind::Edit).then(file).flatten(),
+        read: READS.contains(&name.as_str()).then(file).flatten(),
         command: (kind == ToolKind::Command)
             .then(|| input["command"].as_str().map(Into::into))
             .flatten(),

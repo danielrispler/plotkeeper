@@ -253,7 +253,7 @@ export const summariesOff = (): Fixture => ({
 });
 
 /**
- * The page opens on a first map's scan with a session listed: the gate never opens over the scan bar, nor over a build's; it shows on a drawn
+ * The page opens on a first map's scan with a session listed: the gate never opens over the free map, nor over a build's; it shows on a drawn
  * map and with the first session, and once dismissed stays so through both screens. A writer's failure shows on the scan too.
  */
 export const summariesOffScan = (): Fixture => {
@@ -288,7 +288,7 @@ export const summariesOffScan = (): Fixture => {
       await wait(300);
       if (!document.querySelector(screen)) log("snap:fail " + project + " shows no " + screen);
     };
-    if (!document.querySelector("#map .map-scan-draft")) return log("snap:fail the page did not open on the scan");
+    if (!document.querySelector("#map .map-scan:not(.map-drafting)")) return log("snap:fail the page did not open on the scan");
     if (window.opened) log("snap:fail the notice opened over the scan as the page loaded");
     __snapEmit("writer-notice", "Summaries are off: claude did not start.");
     expect("Summaries are off: claude", "after a writer's failure on the scan");
@@ -306,14 +306,14 @@ export const summariesOffScan = (): Fixture => {
     expect(null, "on a build");
     await go("/w/plotkeeper", "#map .map-canvas .plate");
     expect("Summaries are off: pick", "back from the build");
-    await go("/w/falinks", "#map .map-scan-draft");
+    await go("/w/falinks", "#map .map-scan:not(.map-drafting)");
     expect(null, "as the scan opens");
     await go("/w/plotkeeper", "#map .map-canvas .plate");
     toast.querySelector("button[aria-label=Dismiss]").click();
-    await go("/w/falinks", "#map .map-scan-draft");
+    await go("/w/falinks", "#map .map-scan:not(.map-drafting)");
     await go("/w/plotkeeper", "#map .map-canvas .plate");
     expect(null, "dismissed, after a scan opened and closed");
-    await go("/w/falinks", "#map .map-scan-draft");
+    await go("/w/falinks", "#map .map-scan:not(.map-drafting)");
     log("summaries off ok");`,
     budget: 9000,
   };

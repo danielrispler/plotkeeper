@@ -1,10 +1,11 @@
 // Agent logos (#158): one pure function maps a session to its logo, and the rows that show it. Run: `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
+import { readFileSync } from "node:fs";
+import { styles } from "./css.mjs";
 import { fakeDocument } from "./dom.mjs";
 
-const { logoKey, logo } = await import("../../dist/logos.js");
+const { agentColours, logoKey, logo } = await import("../../dist/logos.js");
 const { row, strip: stripOf, projectHead, agentRow } = await import("../../dist/list.js");
 const { rowMark } = await import("../../dist/list-model.js");
 // The document is set after the import: times.ts starts a timer when one exists at load.
@@ -107,8 +108,31 @@ test("the strip, the project header's rollup and a subagent row draw no logo", (
   assert.ok(drawnAgent.find("span").length > 0);
 });
 
+test("each agent's logo reads on its disc and on the dark one, and none has the Needs-you colour (#1561)", () => {
+  const tokens = readFileSync(new URL("../tokens.css", import.meta.url), "utf8");
+  const value = (name) => tokens.match(new RegExp(`${name}: (#[0-9a-f]{6});`))?.[1] ?? assert.fail(`no colour ${name}`);
+  const light = (hex) => {
+    const [r, g, b] = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05;
+  };
+  const contrast = (a, b) => Math.max(light(a), light(b)) / Math.min(light(a), light(b));
+  assert.equal(contrast("#000000", "#ffffff").toFixed(1), "21.0");
+  assert.equal(value("--needs-you"), "#ffc53d");
+  for (const [agent, disc] of [
+    ["claude", "#e07b56"], ["codex", "#5fdcb8"], ["agy", "#6aa5ff"], ["cline", "#4fc3e0"], ["copilot", "#b78cff"],
+    ["qwen", "#f08cc8"], ["opencode", "#9fc46a"], ["cursor", "#d6d3cb"], ["generic", "#a8a6a0"], ["newagent", "#a8a6a0"],
+  ]) {
+    const colours = agentColours(logoKey(agent)), of = (part) => value(colours[part].match(/^var\((--[a-z-]+)\)$/)[1]);
+    assert.equal(of("disc"), disc, agent);
+    assert.notEqual(of("disc"), "#ffc53d", agent);
+    const reads = (words, ratio) => assert.ok(ratio >= 4.5, `${agent}: ${words} is ${ratio.toFixed(2)}:1`);
+    reads("its dark logo on its disc", contrast(of("logo"), of("disc")));
+    reads("its coloured logo on the dark disc", contrast(of("disc"), value("--agent-dark-disc")));
+  }
+});
+
 test("the logo is drawn in the muted text colour", () => {
-  const css = fs.readFileSync(new URL("../style.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const css = styles();
   const rules = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter(([, selector]) => /\.logo/.test(selector));
   assert.ok(rules.length > 0);
   assert.match(rules[0][2], /color: var\(--muted\)/);

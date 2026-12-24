@@ -10,11 +10,12 @@
 // the fields not being typed in say the Map draft's text again. A skeleton with zones (spec #855) has a card a zone, before its parts' cards,
 // and its zones' frames on the canvas, each saying where the zone group stands; a frame is patched by its zone's id, as a plate is by its part's.
 
-import { drawWeekHead, paintScanWeek, readWeek, scanWeekLine, weekList } from "./map-week.js";
-import { availability, closeButton, confirmed, element, hint, isUnavailable, patch, pressable, text } from "./dom.js";
+import { buildWeekLine, drawWeekHead, paintBuildWeek, readWeek, weekList } from "./map-week.js";
+import { availability, closeButton, confirmed, element, held, hint, isUnavailable, patch, pressable, text } from "./dom.js";
 import { type Bar, type Phase, progressRun, stepsRun } from "./map-progress.js";
 import { described, draftProgress, draftWords, resumeWords, stripWords, talksTo, type DraftStage, type DraftState, type MapDoc, own, parseMap, partStage, type Tier, type Zone, zoneOf } from "./map-model.js";
 import { plateCanvas, showWorld } from "./map-scan.js";
+import { firstSurface, type MapSurface, showSurface } from "./map-surface.js";
 import { costHover, estimateLine, spentLine } from "./run-cost.js";
 import type { MapDraft, MapState, MapWeek } from "./types.js";
 
@@ -96,7 +97,7 @@ function plateOf(part: Part, draft: MapDraft): HTMLElement {
   const caption = stage === "writing" ? (part.paths.join(", ") || part.caption) : part.caption;
   open.append(text("span", part.name, "plate-name"), text("span", caption, "plate-caption"), stateOf(said, part));
   hint(open, `${part.name}: ${said[1]}\nRead it in the panel`);
-  plate.append(open);
+  plate.append(open, text("div", "", "plate-chips"));
   return plate;
 }
 
@@ -150,7 +151,7 @@ let last: { week: MapWeek | null; body: HTMLElement; state: MapState; draft: Map
 const actsNow = (acts: DraftActs) => last?.acts ?? acts;
 // Draws the Map draft last drawn again, as it stands.
 const redraw = () => {
-  if (last) drawDraft(last.body, last.state, last.draft, last.acts, last.files);
+  if (last) showSurface(drawDraft(last.body, last.state, last.draft, last.acts, last.files));
 };
 const open = (id: string, on: boolean) => {
   if (!last) return;
@@ -538,6 +539,9 @@ function partsOf(draft: ShownDraft, doc: Doc, acts: DraftActs, key: string): HTM
 // work continues announces it, but only a stall consumes its one automatic open.
 const problems = new Map<string, { announced: Set<string>; opened: Set<string> }>();
 
+// Stop's hint, also while its label says "Stopping…": a hint that only repeats the label says nothing.
+const STOP_HINT = "Keep the written parts, or return to the scan if none are written";
+
 export function startBuildStrip(resumeRuns: () => void) {
   const resume = element("build-resume");
   hint(resume, "Resume background runs in all projects");
@@ -549,8 +553,8 @@ export function startBuildStrip(resumeRuns: () => void) {
   };
   const details = element("build-details");
   details.onclick = () => showPanel(details.getAttribute("aria-expanded") === "false");
-  hint(details, "Show or hide the build panel");
-  hint(element("build-stop"), "Keep the written parts, or return to the scan if none are written");
+  hint(details, "Show or hide the progress");
+  hint(element("build-stop"), STOP_HINT);
 }
 
 const started = new Map<string, number>();
@@ -586,7 +590,7 @@ export function finishBuild(project: string, saved: MapDraft | null): string | n
     document.querySelector<HTMLElement>("#map-body .map-canvas")?.focus({ preventScroll: true });
   });
   dismiss.setAttribute("aria-label", "Dismiss map ready");
-  ready.replaceChildren(line, hint(dismiss, "Dismiss the build summary"));
+  ready.replaceChildren(line, hint(dismiss, "Dismiss the summary"));
   ready.hidden = false;
   return read ?? null;
 }
@@ -695,8 +699,8 @@ function drawStrip({ project, runs }: MapState, draft: ShownDraft, doc: Doc, act
   stop.onclick = () => {
     if (!isUnavailable(stop)) acts.stop();
   };
-  const reason = draft.save ? "The build has ended. Only the save remains." : acts.stopping ? "Stopping the build…" : null;
-  availability(stop, "Keep the written parts, or return to the scan if none are written", reason);
+  const reason = draft.save ? "It has ended. Only the save remains." : acts.stopping ? STOP_HINT : null;
+  availability(stop, STOP_HINT, reason);
 }
 
 function saveStatus(draft: MapDraft, acts: DraftActs) {
@@ -734,9 +738,9 @@ function panelOf(draft: MapDraft, doc: Doc, acts: DraftActs, project: string, no
     event.preventDefault();
     closePanel();
   };
-  panel.append(closeButton("Close the build panel", closePanel, "small build-close"));
+  panel.append(closeButton("Close the progress", closePanel, "small build-close"));
   panel.setAttribute("aria-label", "Map draft");
-  panel.append(...headOf(draft, doc, key, now, files, bar), scanWeekLine());
+  panel.append(...headOf(draft, doc, key, now, files, bar), buildWeekLine());
   const save = draft.save;
   panel.append(saveStatus(draft, acts));
   const failed = failedOf(draft, doc, acts);
@@ -773,7 +777,7 @@ function actionsOf(acts: DraftActs, building: boolean): HTMLElement {
       if (!isUnavailable(stop)) actsNow(acts).stop();
     });
     stop.dataset.key = "draft stop";
-    availability(stop, "Keep the written parts, or return to the scan if none are written", acts.stopping ? "Stopping the build…" : null);
+    availability(stop, STOP_HINT, acts.stopping ? STOP_HINT : null);
     actions.append(stop);
   }
   // Why the last press did not go through, beside the buttons pressed, until the next press answers.
@@ -803,17 +807,17 @@ function sayDraft(screen: Element) {
 }
 
 /**
- * Draws `draft`, `state`'s project's Map draft, into `body`; a draft whose map does not read draws nothing and says false. A screen already
+ * Draws `draft`, `state`'s project's Map draft, into `body`; a draft whose map does not read draws nothing and gives null, else the surface drawn. A screen already
  * drawn for the project is patched, its plates and its panel, so their nodes, the panel's scroll and the focus stay.
  */
-export function drawDraft(body: HTMLElement, state: MapState, source: MapDraft, acts: DraftActs, files: Record<string, number>): boolean {
+export function drawDraft(body: HTMLElement, state: MapState, source: MapDraft, acts: DraftActs, files: Record<string, number>): MapSurface | null {
   const draft = shownDraft(source, state);
   const doc = parseMap(draft.map);
-  if (!doc.ok) return false;
+  if (!doc.ok) return null;
   const key = `draft ${state.project}`;
   const drawn = body.firstElementChild;
   const kept = drawn?.querySelector<HTMLElement>(".map-canvas") ?? null;
-  const canvas = plateCanvas(body, doc, kept, (part) => plateOf(part, draft), (zone) => frameHead(zone, draft), null, draft.layout);
+  const canvas = plateCanvas(body, doc, kept, (part) => plateOf(part, draft), (zone) => frameHead(zone, draft), draft.layout);
   const week = readWeek(state, draft.map, () => {
     if (body.firstElementChild?.getAttribute("data-key") === key) redraw();
   });
@@ -825,8 +829,12 @@ export function drawDraft(body: HTMLElement, state: MapState, source: MapDraft, 
   if (drawn instanceof HTMLElement && drawn.classList.contains("map-drafting") && drawn.dataset.key === key && body.childElementCount === 1) {
     const [world, next] = [kept?.querySelector(".map-world"), canvas.querySelector(".map-world")];
     // The same parts in the same zones are placed where they were: their plates and frames are patched, and the camera's fit stays.
-    if (kept && kept.dataset.parts === canvas.dataset.parts && world && next) patch(world, [...next.childNodes]);
-    else if (kept) showWorld(kept, canvas);
+    if (kept && kept.dataset.parts === canvas.dataset.parts && world && next) {
+      // What stands on the plates is the sessions' (`map-agents.ts`): the patch leaves it as it is.
+      const slots = world.querySelectorAll(".plate-chips");
+      next.querySelectorAll(".plate-chips").forEach((slot, i) => slots[i] && slot.replaceWith(held(slots[i])));
+      patch(world, [...next.childNodes]);
+    } else if (kept) showWorld(kept, canvas);
     const side = drawn.querySelector(".map-drafting-panel");
     if (side) patch(side, [...panel.childNodes]);
   } else {
@@ -840,10 +848,10 @@ export function drawDraft(body: HTMLElement, state: MapState, source: MapDraft, 
   }
   drawStrip(state, draft, doc, acts, bar);
   drawWeekHead(doc.parts, week, state.next, () => "Read it in the panel", (part) => toCard(part.id));
-  if (week) paintScanWeek(body, week);
+  if (week) paintBuildWeek(body, week);
   sayDraft(body);
   // The bar moves between draws while a step runs; a redraw never starts a second tick.
   if (!draft.pause && stepsRun(draft.groups)) tick ??= setInterval(moveBar, 500);
   else stopBar();
-  return true;
+  return firstSurface("draft", state.project, draft.map, doc, kept ?? canvas);
 }

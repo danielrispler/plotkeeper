@@ -5,7 +5,7 @@ import fs from "node:fs";
 import { actorSize, autoPlace, buildTime, draftPrompt, draftProgress, draftTime, partStage, draftWords, stripWords, described, languagesLine, unrecognisedLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, startWith, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSource, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, arrangement, crossings, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside, resizeInside } from "../../dist/map-model.js";
 import { progressRun } from "../../dist/map-progress.js";
 import { cameraRig, firstCamera, fitCamera, revealPan, zoomAt, zoomBand } from "../../dist/map-camera.js";
-import { sessionBadges } from "../../dist/map-live.js";
+import { agentsOn, standing } from "../../dist/map-live.js";
 import { liveWeekParts } from "../../dist/map-week.js";
 import { El, fakeDocument, tauri } from "./dom.mjs";
 import { usagePlans } from "./usage-plans.mjs";
@@ -119,7 +119,7 @@ test("a link runs from rim to rim, not centre to centre", () => {
 // panel: Esc closes the brief and leaves the panel, then a part sheet if one is open, then the panel.
 /** @type {[string, string[], string[]][]} */
 const escapes = [
-  ["the overlays (a micro-world, the pre-flight, the patch review), then a badge's list, the drawer, the brief, a scrubbed commit back to now, Timeline mode, the sheet, the left panel (#386, #394, #398, #399, #562, #1087)",
+  ["the overlays (a micro-world, the pre-flight, the patch review), then the list of a part's agents, the drawer, the brief, a scrubbed commit back to now, Timeline mode, the sheet, the left panel (#386, #394, #398, #399, #562, #1087)",
     ["scrubbed", "drawer", "brief", "sheet", "panel", "timeline", "pre-flight", "patch-review", "micro-world", "badges"],
     ["micro-world", "pre-flight", "patch-review", "badges", "drawer", "brief", "scrubbed", "timeline", "sheet", "panel"]],
   ["Timeline mode from the session panel: the mode leaves, then the panel closes (#1087)", ["timeline", "panel"], ["timeline", "panel"]],
@@ -141,7 +141,7 @@ for (const [name, opened, order] of escapes) {
 }
 
 // Once overlays take the focus (spec #1035, Q14), Esc closes the open layer that holds it first, then follows `layerOrder`. A layer with no
-// box of its own to hold the focus (a badge's list, the brief's popover, a scrub, Timeline mode: the ones registered without `holdsFocus`) lives
+// box of its own to hold the focus (the list of a part's agents, the brief's popover, a scrub, Timeline mode: the ones registered without `holdsFocus`) lives
 // in or comes from a layer that has one, so it is never passed over: open and earlier in the order, it still closes first.
 const focusBoxes = ["micro-world", "pre-flight", "patch-review", "drawer", "brief", "sheet", "panel"];
 /** @type {[string, string[], string | null, string[]][]} */
@@ -149,7 +149,7 @@ const focusedEscapes = [
   ["Timeline mode, the focus in the session panel: the mode leaves, then the panel (#1087)", ["timeline", "panel"], "panel", ["timeline", "panel"]],
   ["the brief's not-confirmed popover, the focus in the brief: the popover, then the brief", ["popover", "brief"], "brief", ["popover", "brief"]],
   ["a commit scrubbed from the sheet, the focus in the sheet: back to now, then the sheet", ["scrubbed", "sheet"], "sheet", ["scrubbed", "sheet"]],
-  ["a badge's list, the focus in the drawer: the list, then the drawer", ["badges", "drawer"], "drawer", ["badges", "drawer"]],
+  ["the list of a part's agents, the focus in the drawer: the list, then the drawer", ["badges", "drawer"], "drawer", ["badges", "drawer"]],
   ["Timeline mode and a part sheet, the focus in the panel: the mode, the panel, then the sheet", ["sheet", "timeline", "panel"], "panel", ["timeline", "panel", "sheet"]],
   ["the focus in the left panel, a part sheet open: the panel, then the sheet", ["sheet", "panel"], "panel", ["panel", "sheet"]],
   ["the focus in the sheet, the drawer open: the sheet, then the drawer", ["drawer", "sheet"], "sheet", ["sheet", "drawer"]],
@@ -167,7 +167,7 @@ for (const [name, opened, focused, order] of focusedEscapes) {
   });
 }
 
-test("a project switch closes the expanded tray, the PR brief and its popover, the pre-flight, the patch review, a micro-world and a badge's list, and leaves the other layers, Timeline mode among them", () => {
+test("a project switch closes the expanded tray, the PR brief and its popover, the pre-flight, the patch review, a micro-world and the list of a part's agents, and leaves the other layers, Timeline mode among them", () => {
   const open = Object.fromEntries(layerOrder.map((name) => [name, true]));
   const layers = Object.fromEntries(layerOrder.map((name) => [name, { open: () => open[name], close: () => {
     open[name] = false;
@@ -568,7 +568,7 @@ test("whole durations round to minutes with a one-minute default for past storie
 });
 
 test("a build's time is a range: 10 s and 4 s a part, or this machine's pace with the start as 2.5 parts, over and times 1.5", () => {
-  // (parts, this machine's pace or none, what the scan bar says). At 10 parts the ends are the pace times 8.33 and 18.75.
+  // (parts, this machine's pace or none, what the head says). At 10 parts the ends are the pace times 8.33 and 18.75.
   /** @type {[number, number | null, string][]} */
   const cases = [
     [1, null, "about 10–30 s"],
@@ -761,9 +761,9 @@ test("the zone lookups hold only part ids, so a part named like an Object member
   const layout = placement(ids.map((id) => ({ id })), [], {}, [], [{ id: "srv", parts: ["server"] }]);
   const spot = (at, id) => Object.hasOwn(at, id) && Number.isFinite(at[id].x) && Number.isFinite(at[id].y);
   const running = { id: "s", state: "running", project: "/w/p", cwd: "/w/p", unseen: false, agents: [], last_step: null };
-  /** @type {any} A session with only the fields the badges read. */
+  /** @type {any} A session with only the fields the agents on the map read. */
   const touching = { ...running, turns: [{ started_at: 0, ended_at: 1, files: { files: [{ path: "x.rs", agent: null }], merged: 0 } }] };
-  const badges = (id) => sessionBadges([touching], { "x.rs": [id] }, 2, () => true).byPart;
+  const here = (id) => agentsOn(standing([touching], { "x.rs": [id] }, {}, 2, [id]).agents, [id]);
   // A sheet of a part with no fog, on a map where another part is fogged and has a catch-up waiting: none of it is the part's.
   const all = (node) => [node, ...node.childNodes.filter((child) => child instanceof El).flatMap(all)];
   const classed = (node, name) => all(node).filter((each) => each.className.split(" ").includes(name));
@@ -796,7 +796,7 @@ test("the zone lookups hold only part ids, so a part named like an Object member
       return Object.getPrototypeOf(at) !== Object.prototype || !Object.hasOwn(at, id) || at[id].y !== 310;
     }],
     ["a zone's grid", (id) => !spot(insideSpots([id]).added, id)],
-    ["the session badges", (id) => { try { return badges(id)[id]?.rows.length !== 1; } catch { return true; } }],
+    ["the agents on a part", (id) => { try { return here(id).length !== 1; } catch { return true; } }],
     ["the catch-up card", (id) => { try { return classed(sheet(id), "catch-up-word")[0]?.text !== "Caught up"; } catch { return true; } }],
   ];
   for (const [name, misread] of cases) for (const id of ids) assert.equal(misread(id), false, `${name}: ${id}`);
@@ -1066,14 +1066,14 @@ test("a click closes the open panel unless it lands in the panel or in what work
     ["nothing to close", null, 0, [], false],
     ["a drag of the empty map, which pans it", story("s1"), 5, [], false],
     ["a drag of a part", story("s1"), 40, [], false],
-    ["a press on a session badge, which opens its list", story("s1"), 0, [".session-badge"], false],
-    ...["#map-panel", "#map-side", "#map-tray", "#map-brief", "#map-pre-flight", "#map-micro-world", "#map-patch-review", "#map-timeline", "#map-timeline-banner", ".toasts", ".list", "#hints", "[popover]", "dialog", "header"]
+    ["a press on what stands on a plate, such as an avatar or a count", story("s1"), 0, ["button[data-on-plate]"], false],
+    ...["#map-panel", "#map-side", "#map-tray", "#map-brief", "#map-pre-flight", "#map-micro-world", "#map-patch-review", "#map-timeline", "#map-timeline-banner", "#map-legend-button", ".toasts", ".list", "#hints", "[popover]", "dialog", "header"]
       .map((kept) => /** @type {[string, any, number, string[], boolean]} */ ([`a click in ${kept}`, story("s1"), 0, [kept], false])),
   ];
   for (const [name, panel, moved, inside, closes] of rows) assert.equal(press(panel, moved, ...inside), closes, name);
 });
 
-test("Build my map shows usage by plan and warns above 15 non-copy parts, or the server’s reason when the run is unavailable (#1056, #1156)", async () => {
+test("Explain my map shows usage by plan and warns above 15 non-copy parts, or the server’s reason when the run is unavailable (#1056, #1156)", async () => {
   const { draftBlock } = await import("../../dist/map-scan.js");
   const figure = (words) => ({ text: words, measured: "2026-12-01" });
   const costWords = (node) => node.find("p").filter((each) => /\brun-cost\b/.test(each.className)).map((each) => each.text);
@@ -1082,7 +1082,7 @@ test("Build my map shows usage by plan and warns above 15 non-copy parts, or the
   const subscription = "Uses your Claude subscription · about 1–2 min";
   const login = "Uses your Claude Code login · about 1–2 min";
   const high = "about 20–26% of the 5-hour window";
-  const warning = "Large build: may use a large share of your plan's limit";
+  const warning = "Large map: may use a large share of your plan's limit";
   /** @type {[any, number, boolean, string][]} */
   const cases = [
     [figure(high), 15, false, "Uses your Claude subscription · about 1–2 min"],
@@ -1091,7 +1091,7 @@ test("Build my map shows usage by plan and warns above 15 non-copy parts, or the
     [{ text: "$0.50 API price", measured: null }, 16, false, login + " " + warning],
     [null, 6, false, "Uses your Claude Code login · about 20 s–1 min"],
     [null, 157, false, "Uses your Claude Code login · about 7–16 min " + warning],
-    [{ text: "$0.50–$1.20", api: true, measured: null }, 16, false, "about $0.50–$1.20 · Large build · about 1–2 min"],
+    [{ text: "$0.50–$1.20", api: true, measured: null }, 16, false, "about $0.50–$1.20 · Large map · about 1–2 min"],
   ];
   for (const [cost, count, copy, line] of cases) {
     const parts = Array.from({ length: count }, (_, i) => ({ paths: [`src/${i}/`] }));
@@ -1130,7 +1130,7 @@ test("a failed Map draft group shows its Retry's usage by plan, and the ready dr
   /** @type {[string, (estimate: any) => HTMLElement[]][]} */
   const lines = [
     ["Retry", (estimate) => failedOf(draft([group("writer-failed", estimate)], false, null), doc, acts)],
-    ["Build my map", (estimate) => [draftBlock({ estimate, ignore_candidates: [] }, [], null, /** @type {any} */ ({ draft() {}, refused: null }))]],
+    ["Explain my map", (estimate) => [draftBlock({ estimate, ignore_candidates: [] }, [], null, /** @type {any} */ ({ draft() {}, refused: null }))]],
   ];
   for (const [name, nodesOf] of lines) {
     const box = /** @type {any} */ (document.createElement("div"));

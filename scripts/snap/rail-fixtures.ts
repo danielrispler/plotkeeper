@@ -55,7 +55,7 @@ const lastRun = (call: string, agent: string | null = null) => [{ call, agent }]
 const helper = (id: string, name: string, asked: string, type: string, result: string, turn: number, ago: number, running = false): Subagent => ({
   id, parent: "session", kind: "helper", name, asked, agent_type: type, status: running ? "running" : "completed",
   started_at: Date.now() - ago, ended_at: running ? null : Date.now() - ago + 3 * MIN, last_step: running ? { tool: "Grep", detail: "#[0-9a-f]{3,8} ui/style.css" } : null,
-  step_span: null, result: running ? null : result, failed: false, opened: true, faded: !running, turn,
+  last_touch: null, step_span: null, result: running ? null : result, failed: false, opened: true, faded: !running, turn,
 });
 
 const final = [
@@ -129,7 +129,7 @@ const session = (state: SessionState, { running = false, question = false } = {}
     prompt_name: "Row controls", resume_id: "s1", permission_mode: "auto", cleared: [],
     landed: false, off_list: false, last_step: ended ? { tool: "Bash", detail: "Run the full check", command: "npm run check" } : stepTools,
     started_at: now - 5 * 60 * MIN, last_event_at: now - 30e3, turn_span: running ? { start: now - 14 * MIN, end: null } : null,
-    step_span: running ? { start: now - 90e3, end: null } : null, state, agents: (running ? (all: Subagent[]) => all.filter((a) => a.id !== "a2") : (all: Subagent[]) => all)([
+    last_touch: null, step_span: running ? { start: now - 90e3, end: null } : null, state, agents: (running ? (all: Subagent[]) => all.filter((a) => a.id !== "a2") : (all: Subagent[]) => all)([
       helper("a2", "Write tests for the fold toggle", "Write node tests for the fold toggle in ui/list.ts", "general-purpose", "Added 4 tests; all pass.", 1, 4 * 60 * MIN - 5 * MIN),
       helper("a3", "Find where the delete is styled", "Find every rule that styles `.delete`.", "Explore", "Two rules in `ui/style.css`, none in `ui/list.ts`.", 3, 2 * 60 * MIN),
       helper("a1", "Review the diff", "Review the diff on this branch and list anything that breaks the token rules.", "Explore", "No raw colours; two spacing values bypass the tokens.", 4, 30 * MIN, running),

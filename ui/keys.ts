@@ -148,7 +148,7 @@ export function paletteEntries(keymap: Keymap, actions: string[], on: Platform =
 
 /**
  * Dismiss (`studio::Dismiss`, Esc by default; spec #1035, Q13): one thing closes a press. An open hint first, alone (spec #582), then the
- * topmost open menu, an auto popover (the rail's or a project header's ⋯, the Map draft's plate menu and drawers, a badge's list), hidden
+ * topmost open menu, an auto popover (the rail's or a project header's ⋯, the free map's drawers, the list of a part's agents), hidden
  * here rather than left to the browser's Esc, so a rebound key or the palette closes it too; only with neither open does `peel` close the
  * map's layers. The menu under a nested one comes earlier in the page, so the last open is the top. Says which it did.
  */

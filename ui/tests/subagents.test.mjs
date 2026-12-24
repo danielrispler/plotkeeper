@@ -27,7 +27,7 @@ const agent = (id, fields = {}) => ({
   failed: false,
   opened: false,
   faded: false,
-  last_step: null,
+  last_step: null, last_touch: null,
   step_span: null,
   turn: null,
   ...fields,

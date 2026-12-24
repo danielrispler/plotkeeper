@@ -21,6 +21,7 @@ pub mod paths;
 mod qwen;
 mod saved;
 mod session;
+mod shell_reads;
 mod studio;
 mod terminal;
 mod transcript;
@@ -50,7 +51,8 @@ pub use qwen::CAPABILITIES as QWEN_CAPABILITIES;
 pub use session::{
     Agent, Answer, Answered, AskState, AskedCall, AskedCallRef, BlockedCommand, BlockedStatus,
     Decision, Identity, Kind, Parent, PlanMode, Prompt, Question, Sender, Session, SinceSeen,
-    Source, Span, State, Status, Step, Stopped, Subagent, Turn, answered, project_of, prompt_text,
+    Source, Span, State, Status, Step, Stopped, Subagent, Touch, Turn, answered, project_of,
+    prompt_text,
 };
 pub use studio::{BranchQuery, Selection, Studio, TaskFacts, TaskQuery};
 pub use terminal::Terminal;

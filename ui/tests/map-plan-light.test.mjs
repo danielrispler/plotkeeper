@@ -4,7 +4,7 @@
 // step, and a playing PR brief makes the light step aside. Drawn whole on the tests' small DOM (`dom.mjs`).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { styles } from "./css.mjs";
 import { El, fakeDocument } from "./dom.mjs";
 
 const els = new Map();
@@ -137,20 +137,20 @@ test("a step's light: its parts lit and the links between them, the plan's other
   }
 });
 
-test("the session's footprint brackets, session badge and fog stay on a dimmed plate, and only the plate's body dims", async () => {
+test("the session's footprint brackets, its avatar and fog stay on a dimmed plate, and only the plate's body dims", async () => {
   await show({ fog: { sheet: "thick" } });
   setPlan(plan(0));
   await settle();
-  // Its session's badge, undimmed; spotlit, its chip and its footprint's brackets.
-  const badge = plate("sheet").querySelector(".session-badge");
-  assert.deepEqual([classes(plate("sheet")).includes("plan-dim"), badge?.textContent, classes(badge).includes("dim")], [true, "1", false]);
+  // Its session's avatar; found, still there, with its footprint's brackets.
+  const avatar = plate("sheet").querySelector(".avatar");
+  assert.deepEqual([classes(plate("sheet")).includes("plan-dim"), avatar?.dataset.agent], [true, "a"]);
   hoverAgents("a");
   await settle();
   const sheet = plate("sheet");
   assert.deepEqual(["plan-dim", "foot-firm", "fog-thick"].map((c) => classes(sheet).includes(c)), [true, true, true]);
-  assert.ok(sheet.querySelector(".spot-chip"));
-  // The page's rules dim a plate's body only: never the plate itself, its chips (the session's badge or chip) or its brackets (::after).
-  const rules = readFileSync(new URL("../style.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").match(/[^{}]*plan-dim[^{}]*\{[^}]*\}/g) ?? [];
+  assert.equal(sheet.querySelector(".avatar"), avatar);
+  // The page's rules dim a plate's body only: never the plate itself, its agents or its brackets (::after).
+  const rules = styles().match(/[^{}]*plan-dim[^{}]*\{[^}]*\}/g) ?? [];
   assert.ok(rules.length > 0);
   for (const rule of rules) {
     const selectors = rule.slice(0, rule.indexOf("{")).split(",").map((one) => one.trim());

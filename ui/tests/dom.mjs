@@ -31,9 +31,19 @@ class MarkupNode extends TextNode {
 
 const node = (item) => (typeof item === "string" ? new TextNode(item) : item);
 
-// Whether `el` fits `selector`: a comma list of compounds, each a tag or `*`, then any `.class`, `[name]`, `[name="value"]` and
-// `:not(compound)`. No combinators: what the page's code under test asks of one node.
-const fits = (el, selector) => splitList(selector).some((one) => fitsCompound(el, one.trim()));
+// Whether `el` fits `selector`: a comma list of compounds, each a tag or `*`, then any `.class`, `[name]`, `[name="value"]`,
+// `:not(compound)` and `:is(compound)`, after any ancestors' compounds with a space between them. No other combinator: what the page's code under test asks.
+const fits = (el, selector) => splitList(selector).some((one) => {
+  const [own, ...above] = one.trim().split(/ +(?![^[(]*[\])])/).reverse();
+  if (!fitsCompound(el, own)) return false;
+  let at = held.get(el);
+  for (const compound of above) {
+    while (at && !fitsCompound(at, compound)) at = held.get(at);
+    if (!at) return false;
+    at = held.get(at);
+  }
+  return true;
+});
 const splitList = (selector) => {
   const out = [""];
   let depth = 0;
@@ -58,6 +68,7 @@ function fitsCompound(el, compound) {
     { pattern: /^\[([\w-]+)(?:="([^"]*)")?\]/, test: (m) => (m[2] === undefined ? el.hasAttribute(m[1]) : el.getAttribute(m[1]) === m[2]) },
     { pattern: /^\[([\w-]+)~="([^"]*)"\]/, test: (m) => (el.getAttribute(m[1]) ?? "").split(" ").includes(m[2]) },
     { pattern: /^:not\(((?:[^()]|\([^()]*\))*)\)/, test: (m) => !fits(el, m[1]) },
+    { pattern: /^:is\(((?:[^()]|\([^()]*\))*)\)/, test: (m) => fits(el, m[1]) },
   ];
   while (rest) {
     const found = simple.map(({ pattern, test }) => ({ m: pattern.exec(rest), test })).find(({ m }) => m);
@@ -100,7 +111,10 @@ class StandIn {
       typeof name === "string" && this.hasAttribute(dataName(name)) ? { value: this.getAttribute(dataName(name)), enumerable: true, configurable: true, writable: true } : undefined,
   });
   // `setProperty` sets a custom property as a field, out of the fields a test compares.
-  style = Object.defineProperty({}, "setProperty", { value(/** @type {string} */ name, /** @type {string} */ value) { this[name] = value; } });
+  style = Object.defineProperties({}, {
+    setProperty: { value(/** @type {string} */ name, /** @type {string} */ value) { this[name] = value; } },
+    getPropertyValue: { value(/** @type {string} */ name) { return this[name] ?? ""; } },
+  });
   // Reads and writes `className`, so a class a draw adds or drops is seen by `.cls` selectors and by tests.
   classList = {
     contains: (/** @type {string} */ name) => this.className.split(/\s+/).includes(name),
@@ -145,6 +159,10 @@ class StandIn {
   get firstElementChild() {
     return this.childNodes.find((c) => c instanceof StandIn) ?? null;
   }
+  get nextElementSibling() {
+    const beside = held.get(this)?.childNodes ?? [];
+    return beside.slice(beside.indexOf(this) + 1).find((c) => c instanceof StandIn) ?? null;
+  }
   removeAttribute(name) {
     this.attrs.delete(name);
   }
@@ -172,6 +190,9 @@ class StandIn {
   remove() {
     const from = held.get(this);
     if (from?.childNodes.includes(this)) from.removeChild(this);
+  }
+  replaceWith(item) {
+    held.get(this)?.replaceChild(hold(held.get(this), item), this);
   }
   insertBefore(item, ref) {
     const was = this.childNodes.indexOf(item);
@@ -232,6 +253,9 @@ class StandIn {
   }
   hidePopover() {
     this.popoverOpen = false;
+  }
+  checkVisibility() {
+    return true;
   }
   matches(selector) {
     return selector === ":popover-open" && this.popoverOpen;
@@ -294,7 +318,11 @@ class LiveStandIn extends FieldStandIn {
   // Its inline style writes its `style` attribute, as a browser's does, so `patch` copies a new draw's style onto a kept node; a custom
   // property set by `setProperty` is written the same way.
   style = new Proxy(/** @type {Record<string, string>} */ ({}), {
-    get: (props, name) => (name === "setProperty" ? (/** @type {string} */ key, /** @type {string} */ value) => (this.style[key] = value) : props[/** @type {string} */ (name)]),
+    get: (props, name) => {
+      if (name === "setProperty") return (/** @type {string} */ key, /** @type {string} */ value) => (this.style[key] = value);
+      if (name === "getPropertyValue") return (/** @type {string} */ key) => props[key] ?? "";
+      return props[/** @type {string} */ (name)];
+    },
     set: (props, name, value) => {
       props[/** @type {string} */ (name)] = value;
       this.setAttribute("style", Object.entries(props).map(([k, v]) => `${k}: ${v}`).join("; "));

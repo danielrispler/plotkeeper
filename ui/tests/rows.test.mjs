@@ -3,12 +3,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { styles } from "./css.mjs";
 /** @typedef {import("../../dist/types.js").Session} Session */
 /** @typedef {import("../../dist/types.js").Question} Question */
 import { chipText, clearing, CLEAR_WINDOW_MS, landedToClear, landedWord, listSpace, secondLine, showsLanded, sidebarSessions, status, stripLabels } from "../../dist/list-model.js";
 
 test("each state has its glyph and a word for its title and accessible name", () => {
-  assert.deepEqual(status("needs_you"), ["pill", "Needs you"]);
+  assert.deepEqual(status("needs_you"), ["bubble", "Needs you"]);
   assert.deepEqual(status("running"), ["spinner", "Running"]);
   assert.deepEqual(status("your_turn"), ["dot", "Your turn"]);
   assert.deepEqual(status("your_turn", true), ["filled", "Your turn, not seen"]);
@@ -25,13 +26,23 @@ test("each state has its glyph and a word for its title and accessible name", ()
 });
 
 test("only needs you uses colour in the list, the strip and the top bar", () => {
-  const css = fs.readFileSync(new URL("../style.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const css = styles();
   const rules = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].map(([, selector, body]) => [selector.trim(), body]);
   const ours = rules.filter(([selector]) => /\.row|\.strip|\.glyph|\.chip|\.top|\.logo/.test(selector));
   assert.ok(ours.length > 5);
   const coloured = ours.filter(([, body]) => /--needs-you/.test(body)).map(([selector]) => selector);
   assert.ok(coloured.length > 0);
-  assert.deepEqual(coloured.filter((selector) => !/pill|needs_you|\.chip/.test(selector)), []);
+  assert.deepEqual(coloured.filter((selector) => !/pill|bubble|needs_you|\.chip/.test(selector)), []);
+});
+
+test("the Needs you bubble is the token's colour, and the spinner turns in 12 steps, still under reduced motion (#1560)", () => {
+  const read = (name) => fs.readFileSync(new URL(name, import.meta.url), "utf8");
+  const [tokens, css] = [read("../tokens.css"), styles()];
+  const colour = /--needs-you: (#\w+)/.exec(tokens)?.[1];
+  assert.equal(colour, "#ffc53d");
+  assert.ok(/--needs-you-mark: url\("([^"]+)"\)/.exec(tokens)?.[1]?.includes(`fill='%23${colour.slice(1)}'`), "the bubble's fill is --needs-you");
+  assert.match(css, /\.glyph\[data-glyph="spinner"\] \{[^}]*animation: spin var\(--spin\) steps\(12\) infinite;/);
+  assert.match(css, /prefers-reduced-motion: reduce\) \{ \.glyph\[data-glyph="spinner"\] \{ animation: none; \} \}/);
 });
 
 test("a row with blocked commands waiting reads how many, ahead of the step but not an open question", () => {
@@ -95,7 +106,7 @@ test("a landed task's session at your turn, idle or ended shows a check mark and
   }
   // Running and needs-you keep their own glyphs, and an unlanded row is as before.
   assert.deepEqual(status("running", false, true), ["spinner", "Running"]);
-  assert.deepEqual(status("needs_you", false, true), ["pill", "Needs you"]);
+  assert.deepEqual(status("needs_you", false, true), ["bubble", "Needs you"]);
   assert.deepEqual(status("idle", false, false), ["ring", "Idle"]);
   assert.ok(!showsLanded("idle", false));
 });

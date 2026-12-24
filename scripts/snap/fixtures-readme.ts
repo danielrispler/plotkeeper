@@ -41,7 +41,7 @@ const readmeHero = (): Fixture => {
       for (const node of document.querySelectorAll("#map .plate-name, #map .plate-caption, #map .plate-count, #map .actor")) if (node.scrollWidth > node.clientWidth || node.scrollHeight > node.clientHeight) log("snap:fail a caption is cut short: " + node.textContent);
       // One "needs you" (story 4): the top bar's chip and one session row.
       const chip = document.getElementById("needs-you").textContent;
-      const asking = [...document.querySelectorAll("#groups .session-row")].filter((row) => row.textContent.includes("Needs you")).length;
+      const asking = [...document.querySelectorAll("#groups .session-row")].filter((row) => row.querySelector('.glyph[aria-label="Needs you"]')).length;
       if (chip !== "1 needs you" || asking !== 1) log("snap:fail the hero shows " + JSON.stringify(chip) + " and " + asking + " Needs you rows, not one");
       frame("on the readme hero");
       checkColours("on the readme hero");
@@ -101,7 +101,7 @@ const readmeSpotlit = (): Fixture => {
       if (!newest?.querySelector(".since-said")) log("snap:fail the newest row did not open to the writer's lines");
       document.getElementById("fit-map-button").click();
       await wait(300);
-      // Move in close enough to show the chips that this still demonstrates.
+      // Move in close enough to read the part the agent stands on.
       const scale = new DOMMatrixReadOnly(getComputedStyle(map.firstElementChild).transform).a;
       const focus = map.querySelector('.plate[data-id="window"]').getBoundingClientRect();
       map.dispatchEvent(new WheelEvent("wheel", { ctrlKey: true, cancelable: true,
@@ -113,9 +113,8 @@ const readmeSpotlit = (): Fixture => {
       const lit = (id) => document.querySelector('#map .plate[data-id="' + id + '"]');
       for (const id of ["window", "server-crate"]) if (!lit(id)?.classList.contains("foot-firm")) log("snap:fail " + id + " has no firm footprint: " + lit(id)?.className);
       if (!lit("core")?.classList.contains("foot-faint")) log("snap:fail Core, of an earlier turn, has no faint footprint");
-      const chips = [...document.querySelectorAll("#map .spot-chip")].map((c) => c.closest(".plate").dataset.id + (c.querySelector(".spot-chip-line") ? " with its line" : "")).sort().join("|");
-      if (chips !== "server-crate|window with its line") log("snap:fail the chips are on " + chips);
-      if (lit("window")?.querySelector(".session-badge")) log("snap:fail the lit part still shows its badge");
+      const found = [...document.querySelectorAll("#map .avatar.found")].map((one) => one.closest(".plate").dataset.id).sort().join("|");
+      if (!found) log("snap:fail the found session's agent is not on the map");
       checkColours("on the spotlit session");
       frame("on the spotlit session");
       log("base ok");`, {
@@ -175,12 +174,12 @@ const firstRunPage = (): Fixture => {
   };
 };
 const readmeFirstScan = (): Fixture => mapBaseOf(`
-  if (![...document.querySelectorAll(".map-scan button")].some((button) => button.textContent === "Build my map" && button.checkVisibility())) log("snap:fail the README scan has no visible Build my map button");
+  if (![...document.querySelectorAll("#map-explain button")].some((button) => button.textContent === "Explain my map" && button.checkVisibility())) log("snap:fail the README scan has no visible Explain my map button");
   if (!document.querySelector(".map-scan-time")?.textContent.includes("about 20 s–1 min")) log("snap:fail the README scan must estimate six parts");
-  if (document.querySelectorAll(".map-canvas .plate").length !== ${firstRunParts.length} || !document.querySelector(".map-scan .week-line")?.textContent.includes("Your project changed in 3 areas this week")) log("snap:fail the README scan is missing its plates or weekly activity");
+  if (document.querySelectorAll(".map-canvas .plate").length !== ${firstRunParts.length}) log("snap:fail the README scan is missing its plates");
   log("base ok");`, firstRunPage());
 
-// The build and the live map are reached as the product reaches them, by Build my map from the scan and Ready from the build, so the three
+// The build and the live map are reached as the product reaches them, by Explain my map from the scan and Ready from the build, so the three
 // stills share one camera and the build's plate positions.
 const firstRunDraft = (): MapDraft => {
   const { source } = firstRun();
@@ -197,10 +196,10 @@ const buildFromScan = `
     ${draftHarness}
     const body = document.getElementById("map-body");
     answer("map_draft_start", ${JSON.stringify(firstRunDraft())});
-    button(body, "Build my map")?.click();
+    button(document.getElementById("map-explain"), "Explain my map")?.click();
     await wait(600);
     const screen = body.querySelector(".map-scan.map-drafting");
-    if (!screen) return log("snap:fail Build my map did not open the README build");`;
+    if (!screen) return log("snap:fail Explain my map did not open the README build");`;
 
 const readmeFirstMap = (): Fixture => mapBaseOf(`
     ${buildFromScan}

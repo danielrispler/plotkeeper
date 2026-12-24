@@ -3,7 +3,7 @@
 // Each snap page checks the controls themselves (scripts/snap/hover.mjs). Run: `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
+import { styles } from "./css.mjs";
 
 const reasons = {
   ".map-links": "the Map view's lines run under the plates and are no control; a plate takes its own pointer and a link's mark turns pointer events back on, for its hint (#588)",
@@ -15,17 +15,20 @@ const reasons = {
   ".plate-fog": "the mist behind a plate holds no control, and the plate over it takes the pointer",
   ".btn.plate-resize": "the resize control's box covers its plate for the focus ring alone; the band along its border turns pointer events back on, with the control's hint (#1505)",
   ".plate-edge::after": "a corner's resize mark reaches further into the plate than the band it belongs to, and the plate under it takes the pointer (#1505)",
-  ".plate-chips": "the row's empty space runs along the plate's foot and lets the pointer reach the plate; its badge and chip turn pointer events back on",
+  ".plate-chips": "the agents' layer lies over the whole plate and lets the pointer reach it; its avatars and count turn pointer events back on",
+  ".btn.avatar::before": "the halo round an avatar shows only as its agent changes a file, holds no control and lets the pointer reach the plate beside it",
+  ".btn.avatar.travels": "the empty seat an agent is on its way to is not seen yet and lets the pointer reach the plate; it is found again when it arrives",
+  ".crew-tag": "a found agent's name and state over its avatar, which holds no control and lets the pointer reach what it covers",
   ".plate.commit-bracket::after": "a past commit’s brackets decorate the plate edge; the plate takes the pointer",
-  ".plate.foot-firm::after": "a footprint's corner brackets lie around the plate's edge and hold no control; the plate and its badge take the pointer",
-  ".plate.foot-faint::after": "a footprint's corner brackets lie around the plate's edge and hold no control; the plate and its badge take the pointer",
-  ':where(.map-world:not([data-zoom-band^="overview"])) .plate.week-bracket::after': "weekly corner brackets are decorative and let the plate and its badge take the pointer",
+  ".plate.foot-firm::after": "a footprint's corner brackets lie around the plate's edge and hold no control; the plate and its agents take the pointer",
+  ".plate.foot-faint::after": "a footprint's corner brackets lie around the plate's edge and hold no control; the plate and its agents take the pointer",
+  ':where(.map-world:not([data-zoom-band^="overview"])) .plate.week-bracket::after': "weekly corner brackets are decorative and let the plate and its agents take the pointer",
   ".tl-play": "Timeline mode's playhead lies over the strip's lanes and holds no control; the turns under it take the pointer",
   ".toasts": "the stack's empty space lets clicks through to the terminal; each toast turns pointer events back on",
 };
 
 test("every CSS rule that turns pointer events off is listed with why it hides no hover", () => {
-  const css = fs.readFileSync(new URL("../style.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const css = styles();
   const off = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)]
     .filter(([, , body]) => /pointer-events:\s*none/.test(body))
     .flatMap(([, selector]) => selector.split(",").map((s) => s.trim().replace(/\s+/g, " ")));

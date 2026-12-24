@@ -456,9 +456,9 @@ pub(crate) fn tool_of(name: &str, args: &Value) -> Tool {
     let command = (kind == ToolKind::Command)
         .then(|| text(&["CommandLine"]))
         .flatten();
-    let path = (kind == ToolKind::Edit)
-        .then(|| text(&["Path", "TargetFile", "AbsolutePath"]))
-        .flatten();
+    let file = || text(&["Path", "TargetFile", "AbsolutePath"]);
+    let path = (kind == ToolKind::Edit).then(file).flatten();
+    let read = (name == "read_file").then(file).flatten();
     // The step's line is agy's own summary of the call, else what the call touches.
     let mut input = Map::new();
     let summary = text(&["toolSummary"]);
@@ -480,6 +480,7 @@ pub(crate) fn tool_of(name: &str, args: &Value) -> Tool {
         kind,
         command,
         path,
+        read,
     }
 }
 
