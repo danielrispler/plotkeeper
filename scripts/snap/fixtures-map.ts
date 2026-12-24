@@ -3701,6 +3701,13 @@ export const mapResize = (): Fixture => {
     const [w] = size("core");
     await pull("core", "east", 75, 0, [w + 60, 76]);
     await pull("core", "east", 700, 0, [528, 76], " past the largest width");
+    // Moved down from a plate's words, with its hint open, the pointer meets the plate's edge and not the hint.
+    const words = plate("hook").querySelector(".plate-open"), edge = rect(grip("hook", "south")), top = center(words)[1];
+    await __snapMove(words); await wait(700);
+    if (!document.getElementById(words.getAttribute("interestfor")).matches(":popover-open")) log("snap:fail Hook's hint did not open under the pointer");
+    for (let n = 1; n <= 10; n++) await __snapMove({ getBoundingClientRect: () => ({ left: edge.left, top: top + (edge.top - top) * n / 10, width: 0, height: 0 }) });
+    const met = document.elementFromPoint(edge.left, edge.top);
+    if (!met.matches(".plate-edge.south") || met.closest(".plate") !== plate("hook")) log("snap:fail on the way down to Hook's south edge the pointer meets " + met.className);
     // A drag of a selected plate's edge resizes that plate alone, and the selection stays.
     const selected = () => [...document.querySelectorAll("#map .layout-selected")].map((node) => node.dataset.id).sort().join();
     for (const id of ["shell", "hook"]) await __snapClick(plate(id).querySelector(".plate-open"), { metaKey: true });

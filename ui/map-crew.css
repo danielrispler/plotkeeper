@@ -48,8 +48,11 @@
 .btn.crew-count.needs-you { color: var(--needs-you); }
 .btn.crew-count:focus-visible { outline-color: var(--fg); }
 
-/* A plate's own hint opens under it, clear of the agents on its top edge. */
-.hint[data-place="under"] { position-area: block-end; }
+/* A plate's own hint opens under the plate, else beside it, clear of the agents on its top edge and of the band its edges are dragged by
+   (`--band-out`): the pointer on its way to an edge would rest on the hint and keep it open there. */
+/* biome-ignore lint/correctness/noUnknownPseudoClass: Chrome 149's interest invokers */
+:is(.plate, .zone-head):has(> .plate-open:interest-source) { anchor-name: --plate-hint; }
+.hint[data-place="under"] { position-anchor: --plate-hint; position-area: block-end; position-try-fallbacks: inline-end, inline-start, flip-block; margin: var(--hint-gap); }
 
 /* The part's light, under all it holds: one for each agent colour that changes it, from the seat it comes from, and a fine edge with it. */
 .crew-light { position: absolute; inset: 0; z-index: var(--z-behind); border-radius: inherit; transition: opacity var(--crew-find); --lit: 46%; --last: color-mix(in srgb, var(--disc) 9%, transparent);
