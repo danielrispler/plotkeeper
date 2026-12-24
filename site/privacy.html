@@ -3,42 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#131416">
   <title>Privacy policy · plotkeeper</title>
   <meta name="description" content="What plotkeeper keeps on your computer, what it sends to AI providers and GitHub, when, and how to turn it off and delete your data.">
   <link rel="canonical" href="https://plotkeeper.dev/privacy.html">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <meta name="theme-color" content="#f6f4ef" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0e0e10" media="(prefers-color-scheme: dark)">
+  <link rel="preload" href="fonts/head.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
-
-  <header class="nav">
-    <div class="wrap nav-inner">
-      <a class="brand" href="/" aria-label="plotkeeper, home">
-        <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
-          <path d="M9 10 L22 9 M9 10 L12 22 M22 9 L23 21 M12 22 L23 21" />
-          <circle cx="9" cy="10" r="3.2" />
-          <circle cx="22" cy="9" r="3.2" />
-          <circle cx="12" cy="22" r="3.2" />
-          <circle class="mark-lit" cx="23" cy="21" r="3.6" />
-        </svg>
-        <span translate="no">plotkeeper</span>
-      </a>
-      <nav aria-label="Site">
-        <ul class="nav-links">
-          <li><a href="/">Home</a></li>
-          <li><a class="nav-gh" href="https://github.com/danielrispler/plotkeeper">GitHub</a></li>
-        </ul>
-      </nav>
-    </div>
+  <header class="bar">
+    <a class="name" href="/" translate="no" aria-label="plotkeeper, home">plotkeeper</a>
+    <a class="gh" href="https://github.com/danielrispler/plotkeeper#readme">GitHub</a>
   </header>
-
   <!-- The same policy as docs/privacy.md: change both together. -->
-  <main id="main">
-    <article class="wrap doc">
+  <main id="main" class="doc">
       <h1>Privacy policy</h1>
       <p class="note">Last updated: <time datetime="2026-12-23">23 December 2026</time></p>
       <p>plotkeeper runs on your computer. It has no account, no telemetry, no analytics, no crash reports and no update check, and the project runs no server that receives your data.</p>
@@ -144,14 +125,12 @@
       <p>What an AI provider or GitHub already received is under their policies; ask them to delete it.</p>
       <h2>Questions and changes</h2>
       <p>Ask in a <a href="https://github.com/danielrispler/plotkeeper/issues">GitHub issue</a>. Issues are public, so leave out anything private. Changes to this policy are in <a href="https://github.com/danielrispler/plotkeeper/commits/main/docs/privacy.md">this file’s history</a>.</p>
-    </article>
   </main>
 
-  <footer class="footer">
-    <div class="wrap footer-inner">
-      <p>plotkeeper · <a href="https://github.com/danielrispler/plotkeeper/blob/main/LICENSE">MIT licence</a></p>
-      <p><a href="/privacy.html">Privacy policy</a> · <a href="/#code-signing">Code signing policy</a> · <a href="https://github.com/danielrispler/plotkeeper">GitHub</a> · <a href="https://www.npmjs.com/package/plotkeeper">npm</a></p>
-    </div>
+  <footer class="foot">
+    <a href="/">Home</a>
+    <a href="code-signing.html">Code signing</a>
+    <a href="https://github.com/danielrispler/plotkeeper/blob/main/LICENSE">MIT licence</a>
   </footer>
 </body>
 </html>

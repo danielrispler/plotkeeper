@@ -1,0 +1,323 @@
+// The page is one map. Its words lie on the map, and scrolling moves the camera over both. The map itself is /play/, the product's own page
+// playing a recording, which this script leads through the `demo` object on its window. Until that has drawn, a picture of the same map
+// stands in its place, under the same camera. On a screen too low for this, and without this script, the page is plain text and the picture.
+import { around, between, clamp, ease, fit, rest } from "./camera.js";
+
+// The piece of the map that each picture shows, in the map's units.
+const HOME = { wide: [-24, -34, 866, 600], phone: [-8, -14, 462, 588] };
+
+// How much of the map each topic shows at least, on a wide screen and on a phone, and what it opens there.
+const TOPICS = {
+  who: { wide: [640, 400], phone: [462, 588], most: 1.3 },
+  changed: { wide: [470, 330], phone: [462, 210], most: 1.2, opens: "part" },
+  break: { wide: [540, 150], phone: [462, 116], most: 1.15, opens: "change" },
+  missed: { wide: [506, 326], phone: [462, 210], most: 1.05, opens: "part" },
+};
+
+const byId = (id) => document.getElementById(id);
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const root = document.documentElement;
+const tale = byId("tale");
+const stage = byId("stage");
+const still = byId("still");
+const whole = byId("whole");
+const hold = byId("hold");
+const spots = [...document.querySelectorAll(".spot")];
+const last = spots.length - 1;
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+const high = matchMedia("(min-height: 560px)");
+const phone = matchMedia("(max-width: 639px)");
+const screen = document.createElement("i");
+screen.className = "screen";
+
+let demo = null; // the live map, once it has drawn
+let about = {}; // the parts that each topic is about
+let size = [0, 0];
+let tall = false; // the words stand above the map, not beside it
+let cameras = [];
+let words = [];
+let stop = null; // the topic the page rests at: its number, or -1 between two
+let covered = false;
+let lit = null;
+let travel = null;
+let viewport = null;
+
+const flying = () => root.classList.contains("fly");
+const home = () => (phone.matches ? HOME.phone : HOME.wide);
+const end = () => tale.offsetHeight - size[1];
+const place = () => clamp(scrollY / end()) * last;
+
+function measure() {
+  size = [root.clientWidth, screen.offsetHeight];
+  const [w, h] = size;
+  tall = w < 900;
+  const parts = demo?.parts() ?? {};
+  words = spots.map((el) => ({ x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight }));
+  cameras = spots.map((el, n) => {
+    const { wide, phone: narrow, most = 1.2, opens } = TOPICS[el.id] ?? {};
+    const ids = (about[el.id] ?? []).filter((id) => parts[id]);
+    const box = n && ids.length ? around(ids.map((id) => parts[id]), phone.matches ? narrow : wide, home()) : home();
+    const { x, y, w: width, h: height } = words[n];
+    const open = demo ? opens : null;
+    if (tall) {
+      const top = y + height + (n ? 18 : 10);
+      const foot = { change: h * 0.485, part: h * 0.45 }[open] ?? 40;
+      return fit(box, [14, top, w - 28, Math.max(90, h - top - foot)], most);
+    }
+    const from = x + width + (n ? 44 : 22);
+    const side = open === "part" ? 400 : 0;
+    return fit(box, [from, 70, w - x + (n ? 0 : 10) - from - side, h - 70 - (open === "change" ? 330 : 64)], most);
+  });
+}
+
+/** Shows the map from `camera`: the live one, or its picture. */
+function show(camera) {
+  if (demo) return demo.camera(camera);
+  const [left, top] = home();
+  still.style.transform = `translate(${camera.x + left * camera.scale}px, ${camera.y + top * camera.scale}px) scale(${camera.scale})`;
+  still.classList.add("led");
+}
+
+/** Each topic's words, faded in and out around its place on the way, and lying on the map as it moves. */
+function lay(at, past, camera, ending) {
+  for (const [n, el] of spots.entries()) {
+    const far = Math.abs(at - n);
+    const seen = calm.matches ? Number(Math.round(at) === n) : 1 - ease(clamp((far - (tall ? 0.34 : 0.2)) / (tall ? 0.16 : 0.27)));
+    const near = seen > 0 && past < size[1];
+    el.classList.toggle("near", near);
+    el.style.opacity = near ? seen : 0;
+    if (!near) continue;
+    if (tall) {
+      el.style.transform = `translateY(${(calm.matches ? 0 : (n - at) * 40) - Math.max(0, past)}px)`;
+      continue;
+    }
+    const { x, y } = words[n];
+    const own = cameras[n];
+    const zoom = camera.scale / own.scale;
+    el.style.transform = `translate(${camera.x + (x - own.x) * zoom - x}px, ${camera.y + (y - own.y) * zoom - y}px) scale(${ending ? 1 : zoom})`;
+  }
+}
+
+function cameraAt(at, past, area) {
+  const from = Math.min(last - 1, Math.floor(at));
+  const way = calm.matches ? Math.round(at - from) : rest(at - from, 0.17);
+  // At the page's end the whole map comes up with it. Between the story and the end the map scrolls away as a page does.
+  if (area) return fit(home(), [tall ? 14 : 28, area.top, size[0] - (tall ? 28 : 56), area.height], tall ? 1.1 : 0.9);
+  const camera = between(cameras[from], cameras[from + 1], way, ...size);
+  return past > 0 ? { ...camera, y: camera.y - past } : camera;
+}
+
+function draw() {
+  if (!flying()) return;
+  if (!cameras.length || root.clientWidth !== size[0]) measure();
+  const at = place();
+  const past = scrollY - end();
+  const area = whole.getBoundingClientRect();
+  const ending = area.top < size[1] * 1.15;
+  const camera = cameraAt(at, past, ending ? area : null);
+  lay(at, past, camera, ending);
+  show(camera);
+  root.classList.toggle("at-top", at < 0.4);
+  root.classList.toggle("in-story", at >= 0.4 && past <= 40);
+  root.classList.toggle("in-flow", past > 40);
+  root.classList.toggle("in-end", area.top < size[1] * 0.5);
+  mark(at, camera);
+  settle(at, past);
+  const away = past > 40 && !ending;
+  if (!demo || away === covered) return;
+  covered = away;
+  demo.covered(covered);
+}
+
+/** The small map in the corner, and the list beside it. */
+function mark(at, { x, y, scale }) {
+  for (const [n, a] of [...byId("ways").children].entries()) {
+    if (n + 1 === Math.round(at)) a.setAttribute("aria-current", "true");
+    else a.removeAttribute("aria-current");
+  }
+  const seen = { x: -x / scale, y: -y / scale, width: size[0] / scale, height: size[1] / scale };
+  for (const [name, value] of Object.entries(seen)) viewport?.setAttribute(name, value);
+}
+
+/** Opens what the topic is about when the page comes to rest there, and closes it when the page moves on. */
+function settle(at, past) {
+  const near = Math.round(at);
+  const now = Math.abs(at - near) < 0.2 && past < 40 ? near : -1;
+  if (!demo || now === stop) return;
+  stop = now;
+  if (travel?.to === now) void arrive();
+  demo.close();
+  subjects();
+  const { opens } = TOPICS[spots[now]?.id] ?? {};
+  if (opens === "change") demo.openChange("last");
+  else if (opens && about[spots[now].id].length) demo.open(about[spots[now].id][0]);
+}
+
+let asked = false;
+function redraw() {
+  if (asked) return;
+  asked = true;
+  requestAnimationFrame(() => {
+    asked = false;
+    draw();
+  });
+}
+function again() {
+  cameras = [];
+  redraw();
+}
+
+// Going to a topic, and the four phrases that point at its parts: with a mouse over it, with the keyboard's focus on it, and for a finger by a
+// press, which shows the parts first and then goes there.
+function go(n) {
+  scrollTo({ top: (n / last) * end(), behavior: calm.matches ? "instant" : "smooth" });
+}
+function light(kind) {
+  if (!demo || kind === lit) return;
+  lit = kind;
+  demo.light(kind);
+}
+async function leave(to, kind, keys) {
+  const mine = { to, keys };
+  travel = mine;
+  const seen = lit === kind || !demo;
+  light(kind);
+  if (!seen) await wait(650);
+  if (travel !== mine) return;
+  go(to);
+  if (!demo) void arrive();
+  await wait(3000);
+  if (travel === mine) stopTravel();
+}
+function stopTravel() {
+  travel = null;
+  light(null);
+}
+async function arrive() {
+  const { to, keys } = travel;
+  travel = null;
+  if (keys) spots[to].focus({ preventScroll: true });
+  await wait(500);
+  if (!travel) light(null);
+}
+for (const type of ["wheel", "touchstart"]) addEventListener(type, () => travel && stopTravel(), { passive: true });
+for (const a of document.querySelectorAll("[data-light]")) {
+  const { light: kind } = a.dataset;
+  const off = () => travel || light(null);
+  a.addEventListener("pointerenter", (e) => e.pointerType === "mouse" && light(kind));
+  a.addEventListener("pointerleave", off);
+  a.addEventListener("focus", () => a.matches(":focus-visible") && light(kind));
+  a.addEventListener("blur", off);
+}
+document.addEventListener("click", (e) => {
+  const a = e.target.closest('a[href^="#"]');
+  const n = spots.findIndex(({ id }) => a?.hash === `#${id}`);
+  if (n < 0 || !flying() || e.metaKey || e.ctrlKey || e.shiftKey) return;
+  e.preventDefault();
+  if (a.dataset.light) return void leave(n, a.dataset.light, a.matches(":focus-visible"));
+  go(n);
+  if (a.matches(".skip")) spots[n].focus({ preventScroll: true });
+});
+
+// The keyboard: what takes the focus comes into view, on the page and in the map, and from a topic's words Tab goes on into what is open there.
+document.addEventListener("focusin", ({ target }) => {
+  const n = spots.findIndex((el) => el.contains(target));
+  if (flying() && n >= 0 && Math.abs(place() - n) > 0.3 && target.matches(":focus-visible")) go(n);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Tab" || e.shiftKey || !demo?.state().open || spots.indexOf(document.activeElement) < 1) return;
+  e.preventDefault();
+  demo.focusOpen();
+});
+function inMap({ target }) {
+  if (!target.matches(":focus-visible")) return;
+  const { left, top, right, bottom } = target.getBoundingClientRect();
+  if (scrollY - end() > 40 || left < 0 || top < 50 || right > size[0] || bottom > size[1]) go(0);
+}
+
+function holds() {
+  const { clock, paused } = demo.state();
+  hold.textContent = clock === "ended" ? "Replay" : paused ? "Play" : "Pause";
+}
+hold.addEventListener("click", () => {
+  const { clock, paused } = demo.state();
+  if (clock === "ended") demo.replay();
+  else if (paused) demo.play();
+  else demo.pause();
+});
+
+function drawMini() {
+  const make = (tag, attrs, into) => {
+    const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, value);
+    into.append(el);
+    return el;
+  };
+  const [x, y, w, h] = HOME.wide;
+  const svg = make("svg", { viewBox: `${x - 36} ${y - 36} ${w + 94} ${h + 90}`, width: 128, height: 92 }, byId("mini"));
+  for (const [px, py, width, height] of Object.values(demo.parts())) make("rect", { class: "part", x: px, y: py, width, height, rx: 10 }, svg);
+  viewport = make("rect", { class: "view", rx: 16 }, svg);
+  const dots = new Map();
+  setInterval(() => {
+    if (document.hidden || covered) return;
+    const parts = demo.parts();
+    const here = new Set();
+    for (const { session, part, colour } of demo.agents()) {
+      if (!parts[part]) continue;
+      if (!dots.has(session)) dots.set(session, make("circle", { r: 24, fill: colour }, svg));
+      here.add(session);
+      dots.get(session).setAttribute("style", `translate: ${parts[part][0] + parts[part][2] - 14}px ${parts[part][1]}px`);
+    }
+    for (const [session, dot] of dots) dot.toggleAttribute("hidden", !here.has(session));
+  }, 400);
+}
+
+/** The parts each topic is about, as the recording has them the first time it has any. */
+function subjects() {
+  if (about.who?.length && about.changed.length && about.break.length && about.missed.length) return;
+  const [working, changed, risk, unread] = ["working", "changed", "risk", "unread"].map((kind) => demo.light(kind));
+  demo.light(lit);
+  const plain = changed.filter((id) => !unread.includes(id));
+  const busy = [plain.find((id) => working.includes(id)) ?? plain[0] ?? working[0]].filter(Boolean);
+  const found = { who: working, changed: busy, break: risk, missed: unread.slice(0, 1) };
+  about = Object.fromEntries(Object.entries(found).map(([topic, ids]) => [topic, about[topic]?.length ? about[topic] : ids]));
+  again();
+}
+
+function ready(frame) {
+  demo = frame.contentWindow.demo;
+  subjects();
+  drawMini();
+  holds();
+  hold.hidden = false;
+  frame.addEventListener("state", holds);
+  frame.contentDocument.addEventListener("focusin", inMap);
+  stage.classList.add("live");
+}
+async function start() {
+  if (stage.querySelector("iframe") || !flying()) return;
+  const frame = document.createElement("iframe");
+  frame.title = "The plotkeeper map of Excalidraw’s code, with coding agents working on it: a recording you can press";
+  frame.addEventListener("ready", () => ready(frame), { once: true });
+  frame.src = "/play/?embed&strip=off";
+  await still.decode().catch(() => {}); // the picture first: the map may take its time
+  stage.append(frame);
+}
+
+function arrange() {
+  root.classList.toggle("fly", high.matches);
+  if (!high.matches) for (const el of [...spots, still]) el.removeAttribute("style");
+  again();
+  void start();
+}
+root.append(screen);
+addEventListener("scroll", redraw, { passive: true });
+addEventListener("resize", again);
+high.addEventListener("change", arrange);
+// The live map moves its parts to the arrangement for its new width.
+phone.addEventListener("change", () => setTimeout(again, 400));
+document.fonts.ready.then(again);
+arrange();
+draw();
+const asks = spots.findIndex(({ id }) => location.hash === `#${id}`);
+if (asks > 0 && flying()) scrollTo({ top: (asks / last) * end(), behavior: "instant" });

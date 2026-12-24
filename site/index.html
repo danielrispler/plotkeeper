@@ -3,339 +3,177 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
-  <title>plotkeeper: a local control room for coding agents</title>
-  <meta name="description" content="plotkeeper hooks into Claude Code, Codex, Cursor and other coding agents and explains what each prompt changed, turn by turn, on a map of your codebase. Local and open source.">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#131416">
+  <title>plotkeeper: see your AI coding agents live on a map of your codebase</title>
+  <meta name="description" content="See what your coding agents are changing, live on a map of your codebase: Claude Code, Codex, Cursor and others. Local and open source. Start with npx plotkeeper.">
   <link rel="canonical" href="https://plotkeeper.dev/">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <meta name="theme-color" content="#f6f4ef" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0e0e10" media="(prefers-color-scheme: dark)">
 
-  <meta property="og:title" content="plotkeeper: a local control room for coding agents">
-  <meta property="og:description" content="Explains what your prompts changed, turn by turn and PR by PR, on a map of your codebase.">
+  <meta property="og:title" content="See what your coding agents are changing, live on a map of your codebase">
+  <meta property="og:description" content="plotkeeper runs locally and is free to explore. Play with a recorded session in your browser.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://plotkeeper.dev/">
   <meta property="og:site_name" content="plotkeeper">
   <meta property="og:image" content="https://plotkeeper.dev/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="plotkeeper: the system map of a project, with the session list on the right">
+  <meta property="og:image:alt" content="plotkeeper: a map of a codebase with coding agents on the parts they are working in">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="plotkeeper: a local control room for coding agents">
-  <meta name="twitter:description" content="Explains what your prompts changed, turn by turn and PR by PR, on a map of your codebase.">
-  <meta name="twitter:image" content="https://plotkeeper.dev/og.png">
-  <meta name="twitter:image:alt" content="plotkeeper: the system map of a project, with the session list on the right">
 
+  <script>if (innerHeight >= 560) document.documentElement.classList.add("fly");</script>
+  <link rel="preload" href="fonts/head.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
-  <link rel="preload" as="image" href="img/demo-poster.png" fetchpriority="high">
+  <link rel="modulepreload" href="camera.js">
+  <script type="module" src="map.js" onerror="document.documentElement.classList.remove('fly')"></script>
   <script src="copy.js" defer></script>
-  <script src="demo.js" defer></script>
 
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@graph": [
-      {
-        "@type": "WebSite",
-        "@id": "https://plotkeeper.dev/#website",
-        "name": "plotkeeper",
-        "url": "https://plotkeeper.dev/"
-      },
+      { "@type": "WebSite", "@id": "https://plotkeeper.dev/#website", "name": "plotkeeper", "url": "https://plotkeeper.dev/" },
       {
         "@type": "SoftwareApplication",
         "name": "plotkeeper",
         "url": "https://plotkeeper.dev/",
-        "description": "A local control room for coding agents that explains what your prompts changed.",
+        "description": "Shows what your coding agents are changing, live on a map of your codebase.",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "macOS, Linux, Windows",
         "license": "https://opensource.org/licenses/MIT",
         "image": "https://plotkeeper.dev/og.png",
         "sameAs": ["https://github.com/danielrispler/plotkeeper", "https://www.npmjs.com/package/plotkeeper"],
-        "offers": {
-          "@type": "Offer",
-          "price": "0",
-          "priceCurrency": "USD"
-        }
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
       }
     ]
   }
   </script>
 </head>
 <body>
-  <a class="skip" href="#main">Skip to content</a>
-
-  <header class="nav">
-    <div class="wrap nav-inner">
-      <a class="brand" href="/" aria-label="plotkeeper, home">
-        <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
-          <path d="M9 10 L22 9 M9 10 L12 22 M22 9 L23 21 M12 22 L23 21" />
-          <circle cx="9" cy="10" r="3.2" />
-          <circle cx="22" cy="9" r="3.2" />
-          <circle cx="12" cy="22" r="3.2" />
-          <circle class="mark-lit" cx="23" cy="21" r="3.6" />
-        </svg>
-        <span translate="no">plotkeeper</span>
-      </a>
-      <nav aria-label="Sections">
-        <ul class="nav-links">
-          <li><a href="#features">Features</a></li>
-          <li><a href="#agents">Agents</a></li>
-          <li><a href="#privacy">Privacy</a></li>
-          <li><a href="#faq">FAQ</a></li>
-          <li><a class="nav-gh" href="https://github.com/danielrispler/plotkeeper">GitHub</a></li>
-        </ul>
-      </nav>
-    </div>
+  <a class="skip" href="#who">Skip to how it works</a>
+  <header class="bar">
+    <a class="name" href="#top" translate="no">plotkeeper</a>
+    <a class="gh" href="https://github.com/danielrispler/plotkeeper#readme">GitHub</a>
   </header>
+  <p class="held" id="held"><span>Recorded session, waits shortened.<span class="only-wide"> Map explained with Claude, names shortened by hand.</span></span><button type="button" id="hold" hidden>Pause</button></p>
+  <nav class="ways" id="ways" aria-label="What the map shows">
+    <a href="#who">Working where</a>
+    <a href="#changed">Changed</a>
+    <a href="#break">Could break</a>
+    <a href="#missed">Missed</a>
+  </nav>
+  <div class="mini" id="mini" aria-hidden="true"></div>
 
-  <main id="main">
-    <section class="hero" aria-labelledby="pitch">
-      <svg class="hero-field" viewBox="0 0 1200 640" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-        <defs>
-          <radialGradient id="fog" cx="50%" cy="50%" r="50%">
-            <stop offset="0" stop-color="var(--accent)" stop-opacity=".32" />
-            <stop offset="1" stop-color="var(--accent)" stop-opacity="0" />
-          </radialGradient>
-        </defs>
-        <circle cx="930" cy="150" r="260" fill="url(#fog)" />
-        <circle cx="180" cy="470" r="200" fill="url(#fog)" opacity=".55" />
-        <g class="field-links">
-          <path d="M120 140 L330 90 L520 170 L760 110 L980 210 L1110 120" />
-          <path d="M330 90 L300 300 L520 170" />
-          <path d="M760 110 L820 330 L980 210" />
-          <path d="M60 390 L300 300 L470 420 L820 330 L1080 430" />
-        </g>
-        <g class="field-nodes">
-          <circle cx="120" cy="140" r="4" /><circle cx="330" cy="90" r="5" />
-          <circle cx="520" cy="170" r="4" /><circle cx="760" cy="110" r="5" />
-          <circle cx="980" cy="210" r="4" /><circle cx="1110" cy="120" r="3" />
-          <circle cx="300" cy="300" r="4" /><circle cx="820" cy="330" r="5" />
-          <circle cx="60" cy="390" r="3" /><circle cx="470" cy="420" r="4" />
-          <circle cx="1080" cy="430" r="4" />
-        </g>
-      </svg>
-
-      <div class="wrap hero-copy">
-        <p class="eyebrow"><span class="pulse" aria-hidden="true"></span> Early preview · macOS, Linux and Windows (preview) · MIT</p>
-        <h1 id="pitch">A local control room for coding agents that <em>explains what your prompts changed.</em></h1>
-        <p class="lede">plotkeeper sits beside the sessions you run in your own terminals and editors. It hooks into your coding agents, tracks unseen changes as Fog on your system map, and keeps your understanding in step turn by turn and PR by PR.</p>
-
-        <div class="install">
-          <div class="cmd">
-            <span class="prompt" aria-hidden="true">$</span>
-            <code id="install-cmd" translate="no">npx plotkeeper</code>
-            <span class="copy">
-              <button type="button" class="copy-button" command="--copy" commandfor="install-cmd" aria-label="Copy the install command">
-                <svg class="i-copy" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h9" /></svg>
-                <svg class="i-done" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
-              </button>
-              <span class="tip" role="status"></span>
-            </span>
-          </div>
-          <a class="ghost" href="https://github.com/danielrispler/plotkeeper">Read it on GitHub <span aria-hidden="true">→</span></a>
+  <main class="page">
+    <div class="tale" id="tale">
+      <section class="spot" id="top">
+        <h1>See what your coding agents are changing, live on a map of your codebase.</h1>
+        <p class="lead">Know <a href="#who" data-light="working">where each one is working</a>, <a href="#changed" data-light="changed">what it changed</a>, <a href="#break" data-light="risk">what could break</a> and <a href="#missed" data-light="unread">what you missed</a>.</p>
+        <div class="acts">
+          <a class="main" href="/play/">Play with it</a>
+          <span class="copy only-wide">
+            <button type="button" class="cmd" command="--copy" commandfor="cmd" aria-label="Copy npx plotkeeper"><code id="cmd" translate="no">npx plotkeeper</code><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 3.2V2.5h-8v8h.7" /></svg></button>
+            <span class="tip" role="status"></span>
+          </span>
+          <a class="line" href="https://github.com/danielrispler/plotkeeper#readme">See it on GitHub</a>
         </div>
-      </div>
+        <p class="trust">Runs locally. Free to explore. You choose when to use an AI model.</p>
+      </section>
 
-      <div class="wrap">
-        <figure class="shot shot-hero">
-          <div class="shot-bar" aria-hidden="true"><i></i><i></i><i></i><span>127.0.0.1 · plotkeeper</span></div>
-          <video id="demo-video" src="img/demo.mp4" poster="img/demo-poster.png" width="1400" height="800" autoplay muted loop playsinline aria-label="plotkeeper demo video" aria-describedby="demo-about"></video>
-          <figcaption class="shot-foot">
-            <p id="demo-about">33 seconds of plotkeeper: fog and Catch up, a session replayed turn by turn, a planning round, a PR brief on the map, and Pre-flight.</p>
-            <button type="button" id="demo-toggle" class="demo-toggle" hidden>Pause</button>
-          </figcaption>
-        </figure>
-      </div>
-    </section>
+      <section class="spot" id="who" tabindex="-1" aria-labelledby="who-title">
+        <h2 id="who-title">See who’s working where</h2>
+        <p>Each agent stands on the part of your code it is working in, whichever terminal you started it from.</p>
+        <dl class="key">
+          <div><dt><i class="disc read"></i></dt><dd>reading</dd></div>
+          <div><dt><i class="disc edit"></i></dt><dd>editing</dd></div>
+          <div><dt><i class="bang">!</i></dt><dd>waiting for you</dd></div>
+        </dl>
+        <p class="cost"><b>Free.</b> Cursor can’t show that it is waiting. Antigravity CLI, Copilot and Cline don’t always.</p>
+      </section>
 
-    <section id="features" class="section" aria-labelledby="features-title">
-      <div class="wrap">
-        <p class="kicker">What you get</p>
-        <h2 id="features-title">Follow along while the code is being written.</h2>
+      <section class="spot" id="changed" tabindex="-1" aria-labelledby="changed-title">
+        <h2 id="changed-title">See what they changed</h2>
+        <p>Each small square under a part is a changed file. Press a part to see which files changed, and who is on them.</p>
+        <p class="cost"><b>Free.</b> Read from git and your agents’ hooks.</p>
+      </section>
 
-        <article class="feature reveal">
-          <div class="feature-text">
-            <span class="num" aria-hidden="true">01</span>
-            <h3>Know what your prompt changed.</h3>
-            <p>Once you pick a summary writer in Settings, a turn that changed files, asked you something or ran long gets a one-sentence Headline. Ready PRs get a stepped brief on your <a href="https://github.com/danielrispler/plotkeeper/blob/main/docs/studio/behaviour/map.md">system map</a>. <a href="https://github.com/danielrispler/plotkeeper/blob/main/docs/studio/behaviour/rail.md">The story rail</a> and <a href="https://github.com/danielrispler/plotkeeper/blob/main/docs/studio/behaviour/pr-briefs.md">PR briefs</a> hold both.</p>
-          </div>
-          <figure class="shot shot-small">
-            <img src="img/turn.png" width="704" height="324" loading="lazy" alt="A finished turn: its Headline, what changed and one failed check">
-          </figure>
-        </article>
+      <section class="spot" id="break" tabindex="-1" aria-labelledby="break-title">
+        <h2 id="break-title">See what could break</h2>
+        <p>Let Claude Code explain a pull request on your map, step by step. The last step says what could fail, and how to check.</p>
+        <p class="cost"><b>Needs Claude Code</b>, an explained map and the GitHub CLI. About $0.15 to $0.67 for each pull request, at API prices.</p>
+        <p class="made">We made this change for the demo. It is not a bug in Excalidraw.</p>
+      </section>
 
-        <article class="feature feature-flip reveal">
-          <div class="feature-text">
-            <span class="num" aria-hidden="true">02</span>
-            <h3>Pick up where you left off.</h3>
-            <p>The <a href="https://github.com/danielrispler/plotkeeper/blob/main/docs/studio/behaviour/rail.md">session panel</a> sums up an idle session: the last Headline, what changed and what is next.</p>
-          </div>
-          <figure class="shot shot-small">
-            <img src="img/session-panel.png" width="690" height="674" loading="lazy" alt="The session panel: the last Headline, what you do next, and replies to send">
-          </figure>
-        </article>
+      <section class="spot" id="missed" tabindex="-1" aria-labelledby="missed-title">
+        <h2 id="missed-title">See what you missed</h2>
+        <p>A part glows when changes landed there that you haven’t looked at. It keeps glowing until you have caught up.</p>
+        <p class="cost"><b>Free</b> once your map is explained. No model runs for it.</p>
+      </section>
+    </div>
 
-        <div class="cards">
-          <article class="card reveal">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z" /><path d="M8.5 12l2.5 2.5 4.5-5" /></svg>
-            <h3>Facts apart from model words.</h3>
-            <p>Files, line counts and check results come from hooks and git; brief code is quoted from the diff, never retyped. On <a href="https://github.com/danielrispler/plotkeeper/blob/main/docs/studio/behaviour/rail.md">the rail</a>, an unverified fix is marked “Agent says:”.</p>
-          </article>
-          <article class="card reveal">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><circle class="icon-dot" cx="12" cy="12" r="3" /></svg>
-            <h3>See who needs you.</h3>
-            <p><a href="https://github.com/danielrispler/plotkeeper/blob/main/docs/studio/behaviour/sessions.md">Every session sits in one list</a>; only “needs you” is in colour, and you can answer Claude Code’s questions, plans and permissions from the page.</p>
-          </article>
-          <article class="card reveal">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6.5" r="2.5" /><circle cx="18" cy="6.5" r="2.5" /><circle cx="12" cy="18" r="2.5" /><path d="M8.5 6.5h7M7.2 8.7l3.6 7M16.8 8.7l-3.6 7" /></svg>
-            <h3>A map that stays true.</h3>
-            <p><strong>First map</strong> drafts it, and <code>plotkeeper map check</code> fails CI when code and map disagree. <a href="https://github.com/danielrispler/plotkeeper/blob/main/docs/studio/behaviour/background-runs.md#back-a-law">Back a law</a> has a sandboxed run write a test for a rule, proven to fail when the rule breaks.</p>
-          </article>
-        </div>
-      </div>
-    </section>
+    <a class="skip" href="#free">Skip the map</a>
+    <div class="stage" id="stage">
+      <picture>
+        <source media="(max-width: 639px)" srcset="img/map-phone.webp" width="462" height="588">
+        <img id="still" src="img/map-wide.webp" width="866" height="600" fetchpriority="high" alt="Excalidraw’s code drawn as a map: boxes for its parts, lines between them, and coding agents on the parts they are working in">
+      </picture>
+    </div>
 
-    <section class="versus" aria-label="How plotkeeper differs">
-      <div class="wrap">
-        <p class="versus-line reveal">If you want to run many agents side by side, herdr and T3 Code are good at that. <span>plotkeeper is for understanding what they changed.</span></p>
-      </div>
-    </section>
-
-    <section id="agents" class="section" aria-labelledby="agents-title">
-      <div class="wrap">
-        <p class="kicker">Supported agents</p>
-        <h2 id="agents-title">Works with the agents you already run.</h2>
-        <p class="sub">All record sessions and turns live; the rest varies.</p>
-
-        <div class="table-wrap reveal">
-          <table>
-            <caption id="agents-caption" class="sr">What plotkeeper records for each coding agent</caption>
-            <thead>
-              <tr><th scope="col">Agent</th><th scope="col">Files per turn</th><th scope="col">Needs you</th><th scope="col">Context size</th></tr>
-            </thead>
-            <tbody>
-              <tr><th scope="row">Claude Code</th><td data-label="Files per turn"><span class="yes">Yes</span></td><td data-label="Needs you"><span class="yes">Yes</span></td><td data-label="Context size"><span class="yes">Yes</span></td></tr>
-              <tr><th scope="row">Codex</th><td data-label="Files per turn"><span class="yes">Yes</span></td><td data-label="Needs you"><span class="yes">Yes</span></td><td data-label="Context size"><span class="yes">Yes</span></td></tr>
-              <tr><th scope="row">Cursor <small>IDE and CLI</small></th><td data-label="Files per turn"><span class="yes">Yes</span></td><td data-label="Needs you"><span class="no">No</span></td><td data-label="Context size"><span class="no">No</span></td></tr>
-              <tr><th scope="row">Antigravity CLI <small>agy</small></th><td data-label="Files per turn"><span class="yes">Yes</span></td><td data-label="Needs you"><span class="no">No</span></td><td data-label="Context size"><span class="yes">Yes</span></td></tr>
-              <tr><th scope="row">OpenCode <small>2.x</small></th><td data-label="Files per turn"><span class="yes">Yes</span></td><td data-label="Needs you"><span class="yes">Yes</span></td><td data-label="Context size"><span class="yes">Yes</span></td></tr>
-              <tr><th scope="row">Qwen Code</th><td data-label="Files per turn"><span class="yes">Yes</span></td><td data-label="Needs you"><span class="yes">Yes</span></td><td data-label="Context size"><span class="yes">Yes</span></td></tr>
-              <tr><th scope="row">GitHub Copilot <small>CLI and VS Code</small></th><td data-label="Files per turn"><span class="yes">Yes</span></td><td data-label="Needs you"><span class="no">No</span></td><td data-label="Context size"><span class="no">No</span></td></tr>
-              <tr><th scope="row">Cline <small>CLI</small></th><td data-label="Files per turn"><span class="yes">Yes</span></td><td data-label="Needs you"><span class="no">No</span></td><td data-label="Context size"><span class="yes">Yes</span></td></tr>
-            </tbody>
-          </table>
-        </div>
-        <p class="note">Cursor and Copilot in VS Code have no hook while they wait on you; Cursor and Copilot report a context size only at compaction. agy’s command approvals and Cline’s permission prompts stay in the agent. The last four are newer, with fewer real runs.</p>
-      </div>
-    </section>
-
-    <section id="privacy" class="section section-tint" aria-labelledby="privacy-title">
-      <div class="wrap">
-        <p class="kicker">Local-first &amp; privacy</p>
-        <h2 id="privacy-title">Your session record stays on your machine.</h2>
-        <p class="sub">AI providers and GitHub get some of your work. The <a href="/privacy.html">privacy policy</a> lists what is sent, when, and how to stop it.</p>
-        <div class="cards">
-          <article class="card reveal">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="11" rx="2" /><path d="M8 20h8M12 16v4" /></svg>
-            <h3>Local record</h3>
-            <p>Serves on <code>127.0.0.1</code> with a private token and keeps your session history on your machine. The models that write its texts get part of your work, through your own login or API key.</p>
-          </article>
-          <article class="card reveal">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="9.5" rx="2" /><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" /></svg>
-            <h3>Consent &amp; credentials</h3>
-            <p>Asks before wiring and never opens <code>~/.claude/settings.json</code>, <code>~/.codex/config.toml</code> or credential files. <code>plotkeeper uninstall</code> undoes plotkeeper’s agent wiring and keeps your recorded history. If it finds saved diffs, it asks once in a terminal whether to delete them. Saying no, pressing Enter or running without a terminal keeps them. Your Git commits and branches stay either way.</p>
-          </article>
-          <article class="card reveal">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5L12 3l8 4.5v9L12 21l-8-4.5z" /><path d="M4 7.5l8 4.5 8-4.5M12 12v9" /></svg>
-            <h3>Sandboxed background runs</h3>
-            <p>Never starts sessions unasked. A <a href="https://github.com/danielrispler/plotkeeper/blob/main/docs/studio/behaviour/background-runs.md">background run</a> runs <code>claude -p</code> on a project copy inside Claude Code’s OS sandbox, on your click or to check your PR’s map text; draft PRs open only after you press a button that proposes one.</p>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <section id="faq" class="section" aria-labelledby="faq-title">
-      <div class="wrap faq">
-        <div>
-          <p class="kicker">FAQ</p>
-          <h2 id="faq-title">Questions people ask.</h2>
-          <p class="sub">More in the <a href="https://github.com/danielrispler/plotkeeper#readme">README</a> and the <a href="https://github.com/danielrispler/plotkeeper/tree/main/docs/studio/behaviour">behaviour docs</a>.</p>
-        </div>
-        <div class="accordion">
-          <details>
-            <summary>How do I see what Claude Code changed in my repo?</summary>
-            <div class="answer">
-              <p>Run <code>npx plotkeeper</code> in the repository and say yes when it asks to wire your agents. From then on every turn has an evidence line: the files it changed and the checks it ran, taken from the agent’s hooks and from git, not from the model’s own account. Pick a summary writer in Settings, and a turn that changed files, asked you something or ran long also gets a one-sentence Headline. Once the work is a ready PR, it gets a stepped brief on your system map, and after it merges the parts it touched stay marked with Fog until you have read it.</p>
-            </div>
-          </details>
-          <details>
-            <summary>How do I catch up on a coding agent session I left running?</summary>
-            <div class="answer">
-              <p>Open the session in plotkeeper. When a session waits on you or sits idle, its panel leads with the last Headline, what you do next and what the agent did or left undone. Under it are the parts of the map the session changed and a timeline of the turns since you looked, with any failed check.</p>
-            </div>
-          </details>
-          <details>
-            <summary>Which coding agents does plotkeeper work with?</summary>
-            <div class="answer">
-              <p>Claude Code, Codex, Cursor (IDE and CLI), Antigravity CLI, OpenCode, Qwen Code, GitHub Copilot (CLI and VS Code) and Cline (CLI). All of them record sessions and turns live; the <a href="#agents">table above</a> shows what else each one reports. It runs on macOS and Linux. Windows is in preview (x64 and arm64): it records all of them, writes summaries as on Linux except with Cursor, and runs every background run but Back a law, which needs WSL2.</p>
-            </div>
-          </details>
-          <details>
-            <summary>Does plotkeeper send my code anywhere?</summary>
-            <div class="answer">
-              <p>plotkeeper serves its page on <code>127.0.0.1</code> and keeps its event log on your machine. To write turn summaries it sends each turn to the writer you pick in Settings, which runs that model where it runs: by default <code>claude -p</code> on your own subscription, or Codex, Copilot CLI, Cursor CLI, an Anthropic API key, or an OpenAI-compatible API such as local Ollama, which keeps it on your machine. PR briefs, First map and background runs use Claude Code. PR briefs start on their own when a pull request is ready, and send part of its diff. It never opens your agents’ credential files. The <a href="/privacy.html">privacy policy</a> has the full list.</p>
-            </div>
-          </details>
-          <details>
-            <summary>How do I keep an architecture diagram of my codebase up to date?</summary>
-            <div class="answer">
-              <p>plotkeeper keeps the map in <code>system-map.json</code> in your repository. In a repository with no map, plotkeeper scans the folders for free and shows the parts and links it finds. Press <strong>Build my map</strong> and Claude Code names and describes them. That map stays on your machine, out of Git, until you choose <strong>Track with Git</strong> and commit it. Then add <code>plotkeeper map check</code> to CI and it fails whenever the code and the map disagree. Links are proven from imports in Rust, TypeScript, JavaScript, Go, Python, Java, PHP, Dart, C, C++ and .NET.</p>
-            </div>
-          </details>
-        </div>
-      </div>
-    </section>
-
-    <section id="code-signing" class="section" aria-labelledby="code-signing-title">
-      <div class="wrap"><div class="doc">
-        <h2 id="code-signing-title">Code signing policy</h2>
-        <p><strong>plotkeeper’s Windows programs are not signed today.</strong> Windows may warn about them, and Smart App Control may block them.</p>
-        <p>SignPath Foundation, which gives open source projects free code signing, declined the project’s application in December 2026 because the project is not yet widely known. The project may apply again later.</p>
-        <p>Author, reviewer and approver: <a href="https://github.com/danielrispler" translate="no">danielrispler</a>. See the <a href="https://github.com/danielrispler/plotkeeper/blob/main/docs/code-signing.md">full policy</a> and the <a href="/privacy.html">privacy policy</a>.</p>
-      </div></div>
-    </section>
-
-    <section class="cta" aria-labelledby="cta-title">
-      <div class="wrap cta-inner reveal">
-        <h2 id="cta-title">Start in one command.</h2>
-        <p>Needs Node.js. First start lists the agents it found and asks before wiring them.</p>
-        <div class="install install-center">
-          <div class="cmd">
-            <span class="prompt" aria-hidden="true">$</span>
-            <code id="install-cmd-2" translate="no">npx plotkeeper</code>
-            <span class="copy">
-              <button type="button" class="copy-button" command="--copy" commandfor="install-cmd-2" aria-label="Copy the install command">
-                <svg class="i-copy" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h9" /></svg>
-                <svg class="i-done" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
-              </button>
-              <span class="tip" role="status"></span>
-            </span>
-          </div>
-        </div>
-        <ul class="cta-links">
-          <li><a href="https://github.com/danielrispler/plotkeeper#quick-start">Quick start</a></li>
-          <li><a href="https://github.com/danielrispler/plotkeeper#documentation">Documentation</a></li>
-          <li><a href="https://github.com/danielrispler/plotkeeper/issues">Issues</a></li>
+    <section class="flow three" id="free" tabindex="-1" aria-label="What is free, and what needs a model">
+      <div>
+        <h2>Free from the first minute</h2>
+        <ul>
+          <li><b>Who’s working where</b>, as your agents work</li>
+          <li><b>What they changed</b>, file by file, and this week’s commits</li>
+          <li>A map drawn from your folders and imports, named after your folders</li>
+          <li>A dot on every session that finished while you were away</li>
         </ul>
       </div>
+      <div>
+        <h2>Once your map is explained</h2>
+        <ul>
+          <li><b>What you missed</b>: changes you haven’t looked at glow until you have caught up</li>
+          <li>A name and a description in plain words for every part</li>
+        </ul>
+        <p class="cost">Claude Code explains it once, for about $0.37 to $4.62 at API prices. Or give the prompt to your own agent. After that, the glow needs no model.</p>
+      </div>
+      <div>
+        <h2>With Claude Code</h2>
+        <ul>
+          <li><b>What could break</b>: “Explain this PR” walks you through a pull request on your explained map</li>
+          <li>“Explain my map” writes the names and descriptions for you</li>
+        </ul>
+        <p class="cost">About $0.15 to $0.67 for each pull request, at API prices, and it needs the GitHub CLI. Your code goes to Claude Code for this, so plotkeeper asks you first.</p>
+      </div>
+      <p class="works"><span>Works with</span> Claude Code, Codex, Antigravity CLI, Cursor, OpenCode, Qwen Code, GitHub Copilot and Cline. <small>Not affiliated with or endorsed by their makers.</small></p>
+    </section>
+
+    <section class="flow asks" id="asks" aria-labelledby="asks-title">
+      <h2 id="asks-title">Fair questions</h2>
+      <dl>
+        <div><dt>Is this real?</dt><dd>Yes. The map on this page is the product itself, playing back a recorded session on a copy of Excalidraw’s code, with its waits shortened. You can press any part of it.</dd></div>
+        <div><dt>Does it send my code anywhere?</dt><dd>The map and the agents on it stay on your computer. Your code goes to a model only when you ask for an explanation or turn on summaries. The <a href="privacy.html">privacy policy</a> lists everything.</dd></div>
+        <div><dt>Doesn’t my agent already do this?</dt><dd>Your agent tells you about its own work, in its own terminal. plotkeeper shows all of them in one place, on your code.</dd></div>
+        <div><dt>Is it ever wrong?</dt><dd>Files and changes come from git and your agents’ hooks. Explanations come from a model and can be wrong, so each one links to the code.</dd></div>
+      </dl>
+    </section>
+
+    <section class="flow end" id="end" aria-label="Start plotkeeper">
+      <div class="whole" id="whole"></div>
+      <p class="big"><span class="copy">
+        <button type="button" class="cmd huge" command="--copy" commandfor="cmd-end" aria-label="Copy npx plotkeeper"><code id="cmd-end" translate="no">npx plotkeeper</code></button>
+        <span class="tip" role="status"></span>
+      </span></p>
+      <p class="after">It asks which agents to connect. Needs Node.js on macOS or Linux; Windows is a preview. <a href="https://github.com/danielrispler/plotkeeper#readme">Read the code on GitHub</a></p>
+      <button type="button" class="share" id="share" hidden>Send to my computer</button>
+      <p class="why">“Coding agents write code faster than I can read their diffs, and I was losing track of how my own codebase worked. I built plotkeeper to follow along.” <a href="https://github.com/danielrispler" translate="no">Daniel Rispler</a></p>
     </section>
   </main>
 
-  <footer class="footer">
-    <div class="wrap footer-inner">
-      <p>plotkeeper · <a href="https://github.com/danielrispler/plotkeeper/blob/main/LICENSE">MIT licence</a></p>
-      <p><a href="/privacy.html">Privacy policy</a> · <a href="/#code-signing">Code signing policy</a> · <a href="https://github.com/danielrispler/plotkeeper">GitHub</a> · <a href="https://www.npmjs.com/package/plotkeeper">npm</a></p>
-    </div>
+  <footer class="foot">
+    <a href="privacy.html">Privacy</a>
+    <a href="code-signing.html" id="code-signing">Code signing</a>
+    <a href="https://github.com/danielrispler/plotkeeper/blob/main/LICENSE">MIT licence</a>
   </footer>
 </body>
 </html>

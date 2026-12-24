@@ -161,10 +161,11 @@
     },
     {
       "id": "site", "name": "Website", "caption": "plotkeeper.dev",
-      "purpose": "The landing page and the privacy policy at plotkeeper.dev, plain HTML and CSS with no generator, that `.github/workflows/site.yml` deploys to GitHub Pages and announces to IndexNow.",
+      "purpose": "The landing page and the two policies at plotkeeper.dev, plain HTML, CSS and JavaScript with no generator, that `.github/workflows/site.yml` deploys to GitHub Pages and announces to IndexNow.",
       "holds": [
-        { "name": "The page", "text": "The README's pitch, install command, demo, pictures, agents table, privacy, FAQ and code signing policy, with search tags and JSON-LD.", "paths": ["site/index.html", "site/style.css", "site/copy.js", "site/demo.js"] },
-        { "name": "The privacy policy", "text": "The same policy as `docs/privacy.md`: what stays local, what is sent where and when, and how to stop it.", "paths": ["site/privacy.html"] },
+        { "name": "The page", "text": "One map that the words lie on: the headline, four topics, what is free and what needs a model, questions and the install command, with search tags and JSON-LD.", "paths": ["site/index.html", "site/style.css", "site/copy.js", "site/fonts/", "site/img/"] },
+        { "name": "The map's camera", "text": "Leads the recorded map at `/play/` as the visitor scrolls, opens what each topic is about, and lights the parts a phrase names. A picture of the map stands in until it has drawn.", "paths": ["site/map.js", "site/camera.js"] },
+        { "name": "The policies", "text": "The same texts as `docs/privacy.md` and `docs/code-signing.md`: what is sent where and when, how to stop it, and who signs a release.", "paths": ["site/privacy.html", "site/code-signing.html"] },
         { "name": "Search files", "text": "`robots.txt` naming the sitemap, `sitemap.xml`, the Open Graph image and the public IndexNow key file.", "paths": ["site/robots.txt", "site/sitemap.xml", "site/og.png", "site/5ed2e0735e17fee9d0cde6c56ecbffbb.txt"] }
       ],
       "tier": "black-box", "paths": ["site/"]
