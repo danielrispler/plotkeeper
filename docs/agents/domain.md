@@ -6,13 +6,25 @@ The studio, a control room for understanding agent work, keeps its vocabulary in
 
 ## Before exploring
 
-Read `docs/studio/CONTEXT.md` and any ADRs relevant to the area you are exploring.
+Look up what the task needs; these files are too long to read whole.
+
+- **Terms:** list them with `grep -n '^\*\*' docs/studio/CONTEXT.md` and read the entries the task uses. When a word is missing, search the `_Avoid_` lines, which name the synonyms.
+- **ADRs:** read those in `docs/adr/` relevant to the area you are exploring.
+
 If they do not exist, proceed silently. The domain-modeling skill creates them when terms or decisions are resolved.
 To measure the real event log, use its day files, `events/YYYY-MM-DD.jsonl` (and a day's `YYYY-MM-DD.migrated.jsonl`, read before it), in `~/Library/Application Support/plotkeeper/` on macOS, and on Linux in `$XDG_DATA_HOME/plotkeeper/`, else `~/.local/share/plotkeeper/`. A day's files are deleted once it is more than 30 days old and the saved state has read it. plotkeeper writes what it reports itself (errors, warnings, panics, and the page's log lines) to the stderr of the terminal it was started in; it keeps no log file.
 
 ## Behaviour docs
 
-What the app does is written in `docs/studio/behaviour/`, one file per area: sessions, rail, cards, brief, checks, terminal, storage, map, pr-briefs, background-runs. Read the one for your area before changing its behaviour. `docs/studio/plugin.md`, `settings.md` and `development.md` hold the setup guides and the crate and test list. The README only links them.
+What the app does is written in `docs/studio/behaviour/`, one file per area: sessions, rail, cards, brief, checks, terminal, storage, map, pr-briefs, background-runs, plotkeeper. Before changing an area's behaviour, print its doc's outline and read the passages for what the change touches:
+
+```sh
+grep -noE '^#+ .*|^ *- (\*\*[^*]+\*\*|`[a-z-]+`)|^\*\*[^*]+\*\*' docs/studio/behaviour/<area>.md
+```
+
+This is done when each behaviour the change touches has its passage read, or is reported as not described.
+
+`docs/studio/plugin.md`, `settings.md` and `development.md` hold the setup guides and the crate and test list. The README only links them.
 
 ## Vocabulary
 
