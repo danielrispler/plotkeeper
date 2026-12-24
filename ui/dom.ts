@@ -425,7 +425,7 @@ function listenForHint(trigger: Element, keyboard: boolean) {
   });
 }
 
-/** Where a hint opens beside its trigger, given to `hint`: "start", at its inline start; "end", at its inline end; "under", under it. */
+/** Where a hint opens beside its trigger, given to `hint`: "start", at its inline start; "end", at its inline end; "under", under its plate. */
 export type Place = "start" | "end" | "under";
 
 /**
@@ -437,7 +437,7 @@ export type Place = "start" | "end" | "under";
  * already wired keeps its hint when drawn again. `place` "start" sets the hint at the trigger's inline start, flipping to its end when
  * there is no room, as the session list's hints are, so they leave the rows above and below in view (spec #658); without it the hint
  * sits above the trigger and flips below. "end" sets it at the trigger's inline end, beside the left panel, as the session panel's part rows
- * are (#1023), so it covers none of the rows above. "under" is a plate's button's own, given or not (#1563): the agents stand on the plate's top edge. A placement, not a check for the list, as a trigger is often hinted before it is attached.
+ * are (#1023), so it covers none of the rows above. "under" is a plate's button's own, given or not (#1563): the agents stand on the plate's top edge, and its edges are dragged (`map-crew.css`). A placement, not a check for the list, as a trigger is often hinted before it is attached.
  */
 export function hint<T extends Element>(trigger: T, words: string, place?: Place): T {
   const id = named(trigger) ?? hintId(trigger.getAttribute("data-key") ?? trigger.getAttribute("id") ?? `n${++loose}`);
