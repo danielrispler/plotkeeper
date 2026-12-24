@@ -364,3 +364,36 @@ test("an avatar that loses the focus takes back only what was found from it", as
   await blur();
   assert.deepEqual([isFound("a"), isFound("b")], [false, false], "found from itself");
 });
+
+test("a change brightens its part once, also when map_place says only later where its file is (#1565)", async () => {
+  /** @type {string[]} */
+  let lit = [];
+  Object.assign(Live.prototype, { animate(/** @type {any} */ _frames, /** @type {any} */ options) {
+    if (options.pseudoElement) lit.push(`${/** @type {any} */ (this).className.split(" ")[0]}${options.pseudoElement}`);
+    return { finished: Promise.resolve() };
+  } });
+  const edits = (/** @type {string} */ path, /** @type {number} */ at, /** @type {string[]} */ ...changed) => session("a", "running", path, {
+    last_touch: { path: `/z/${path}`, changed: true, at },
+    turns: [{ started_at: Date.now(), ended_at: null, files: { files: changed.map((one) => ({ root: "/z", path: one, from: null, added: 1, removed: 0, agent: null })), merged: 0 } }],
+  });
+  const once = ["plate-chips::before", "avatar::before", "crew-pixel::after"];
+  try {
+    await show(drawn("scan", scan));
+    await update(edits("core/x.rs", 1, "core/x.rs"));
+    lit = [];
+    /** @type {{ name: string, one: any, lights: string[] }[]} */
+    const steps = [
+      { name: "nothing new", one: edits("core/x.rs", 1, "core/x.rs"), lights: [] },
+      { name: "the same file again", one: edits("core/x.rs", 2, "core/x.rs"), lights: once },
+      { name: "a file with no answer yet", one: edits("core/y.rs", 3, "core/x.rs", "core/y.rs"), lights: once },
+      { name: "a file no part owns", one: edits("README.md", 4, "core/x.rs", "core/y.rs", "README.md"), lights: [] },
+    ];
+    for (const { name, one, lights } of steps) {
+      await update(one);
+      assert.deepEqual(lit, lights, name);
+      lit = [];
+    }
+  } finally {
+    delete (/** @type {any} */ (Live.prototype).animate);
+  }
+});

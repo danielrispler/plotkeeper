@@ -453,9 +453,10 @@ function remember(crew: Crew, plateOf: Map<string, HTMLElement>) {
     if (!plate) continue;
     const [was, { id, seat }] = [stood.get(one.key), placeOn(plate, one.key)];
     const change = lastChange(one);
-    const travels = going.has(one.key);
-    if (!travels && change && change.id !== was?.change && one.files.some((file) => file.path === change.path && plateOf.get(file.part) === plate)) brighten(plate, one, change.path);
-    next.set(one.key, { plate: id, part: one.part, seat, files: new Set(one.files.map((file) => file.path)), change: travels ? (was?.change ?? null) : (change?.id ?? null) });
+    // It waits for its agent to arrive, and for the answer that says whose file it is.
+    const at = change && !going.has(one.key) ? one.files.find((file) => file.path === change.path) : undefined;
+    if (at && change?.id !== was?.change && plateOf.get(at.part) === plate) brighten(plate, one, at.path);
+    next.set(one.key, { plate: id, part: one.part, seat, files: new Set(one.files.map((file) => file.path)), change: (at ? change?.id : was?.change) ?? null });
   }
   stood = next;
 }
