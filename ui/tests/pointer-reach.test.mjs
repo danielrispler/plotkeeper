@@ -3,7 +3,7 @@
 // Each snap page checks the controls themselves (scripts/snap/hover.mjs). Run: `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
+import { styles } from "./css.mjs";
 
 const reasons = {
   ".map-links": "the Map view's lines run under the plates and are no control; a plate takes its own pointer and a link's mark turns pointer events back on, for its hint (#588)",
@@ -25,7 +25,7 @@ const reasons = {
 };
 
 test("every CSS rule that turns pointer events off is listed with why it hides no hover", () => {
-  const css = fs.readFileSync(new URL("../style.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const css = styles();
   const off = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)]
     .filter(([, , body]) => /pointer-events:\s*none/.test(body))
     .flatMap(([, selector]) => selector.split(",").map((s) => s.trim().replace(/\s+/g, " ")));

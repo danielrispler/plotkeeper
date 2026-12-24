@@ -1,7 +1,7 @@
 // Agent logos (#158): one pure function maps a session to its logo, and the rows that show it. Run: `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
+import { styles } from "./css.mjs";
 import { fakeDocument } from "./dom.mjs";
 
 const { logoKey, logo } = await import("../../dist/logos.js");
@@ -108,7 +108,7 @@ test("the strip, the project header's rollup and a subagent row draw no logo", (
 });
 
 test("the logo is drawn in the muted text colour", () => {
-  const css = fs.readFileSync(new URL("../style.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const css = styles();
   const rules = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter(([, selector]) => /\.logo/.test(selector));
   assert.ok(rules.length > 0);
   assert.match(rules[0][2], /color: var\(--muted\)/);

@@ -3,8 +3,8 @@
 // element has an empty `title`. Run: `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import { createRequire } from "node:module";
+import { styles } from "./css.mjs";
 import { El, fakeDocument } from "./dom.mjs";
 import { row, projectHead } from "../../dist/list.js";
 import * as dom from "../../dist/dom.js";
@@ -249,7 +249,7 @@ const covered = {
 };
 
 test("every CSS rule that cuts text is covered by the full-text rule", () => {
-  const css = fs.readFileSync(new URL("../style.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const css = styles();
   const cutting = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)]
     .filter(([, , body]) => /text-overflow:\s*ellipsis|overflow:\s*hidden/.test(body))
     .flatMap(([, selector]) => selector.split(",").map((s) => s.trim().replace(/\s+/g, " ")));

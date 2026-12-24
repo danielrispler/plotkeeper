@@ -1,4 +1,4 @@
-/* The tokens (danielrispler/Falinks#566): every size, spacing step, colour and motion the window uses. style.css uses only
+/* The tokens (danielrispler/Falinks#566): every size, spacing step, colour and motion the window uses. style.css and map-crew.css use only
    these; `ui/tests/frame.test.mjs` greps it for raw values. The start is the danielrispler/Falinks#463 pick, mockup C; the
    frame, fills and edges follow herdr's derived greys. Colour is for "needs you" (yellow) and for "failed" (red); the session list keeps "needs you" alone (danielrispler/Falinks#565, decision 1, reopened by spec #1035). */
 :root {

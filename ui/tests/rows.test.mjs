@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { styles } from "./css.mjs";
 /** @typedef {import("../../dist/types.js").Session} Session */
 /** @typedef {import("../../dist/types.js").Question} Question */
 import { chipText, clearing, CLEAR_WINDOW_MS, landedToClear, landedWord, listSpace, secondLine, showsLanded, sidebarSessions, status, stripLabels } from "../../dist/list-model.js";
@@ -25,7 +26,7 @@ test("each state has its glyph and a word for its title and accessible name", ()
 });
 
 test("only needs you uses colour in the list, the strip and the top bar", () => {
-  const css = fs.readFileSync(new URL("../style.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const css = styles();
   const rules = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].map(([, selector, body]) => [selector.trim(), body]);
   const ours = rules.filter(([selector]) => /\.row|\.strip|\.glyph|\.chip|\.top|\.logo/.test(selector));
   assert.ok(ours.length > 5);
@@ -36,7 +37,7 @@ test("only needs you uses colour in the list, the strip and the top bar", () => 
 
 test("the Needs you bubble is the token's colour, and the spinner turns in 12 steps, still under reduced motion (#1560)", () => {
   const read = (name) => fs.readFileSync(new URL(name, import.meta.url), "utf8");
-  const [tokens, css] = [read("../tokens.css"), read("../style.css")];
+  const [tokens, css] = [read("../tokens.css"), styles()];
   const colour = /--needs-you: (#\w+)/.exec(tokens)?.[1];
   assert.equal(colour, "#ffc53d");
   assert.ok(/--needs-you-mark: url\("([^"]+)"\)/.exec(tokens)?.[1]?.includes(`fill='%23${colour.slice(1)}'`), "the bubble's fill is --needs-you");
