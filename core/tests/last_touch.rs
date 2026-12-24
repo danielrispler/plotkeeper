@@ -176,6 +176,21 @@ fn codex_calls() -> Vec<Row> {
             want: None,
         },
         Row {
+            does: "less, which does not say its name, and a cat after a file with no last newline",
+            log: missing(
+                "less gone.txt; cat a.yml none.txt",
+                r"gone.txt: No such file or directory\nkey: 1cat: none.txt: No such file or directory",
+            ),
+            who: None,
+            want: Some(("/Users/me/work/hello/a.yml", false, 1_794_700_003_000)),
+        },
+        Row {
+            does: "less alone of a file that is not there",
+            log: missing("less gone.txt", "gone.txt: No such file or directory"),
+            who: None,
+            want: None,
+        },
+        Row {
             does: "a cat of a file whose text names another that is not there",
             log: missing("cat hello.txt", "cat: gone.txt: No such file or directory"),
             who: None,

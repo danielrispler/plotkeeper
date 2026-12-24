@@ -142,7 +142,8 @@ fn tool(raw: &Raw) -> Tool {
 fn not_found(output: &str) -> Vec<String> {
     let named = output.lines().filter_map(|line| {
         let line = line.strip_suffix(": No such file or directory")?;
-        let (_, said) = line.split_once(": ")?;
+        // The program's name comes before it, but for `less`; a file's unfinished last line may come before that.
+        let said = line.rsplit_once(": ").map_or(line, |(_, said)| said);
         let name = said
             .strip_prefix("can't read ")
             .or_else(|| {
