@@ -571,6 +571,17 @@ export function showSessions(sessions: Session[]) {
   drawChip(sidebarSessions(sessions));
 }
 
+/** The sessions changed in a tab nobody sees: only what shows outside the page follows, its title and the Dock badge. */
+export function listedAway(sessions: Session[]) {
+  setListed(sessions);
+  if (sessions.length) logStop("session");
+  countUnseen();
+  drawChip(sidebarSessions(sessions));
+}
+
+// The tab's title counts the unseen sessions the list shows.
+const countUnseen = (live = sidebarSessions(studio.listed, landedClear.hidden)) => showTitle(live.filter((session) => session.unseen).length);
+
 /** The top bar's Needs you chip: how many sessions need Daniel, hidden when none, with its hint. */
 export function drawChip(sessions: Pick<Session, "state">[]) {
   const chip = element("needs-you");
@@ -591,6 +602,6 @@ function drawShown() {
   const shown = [...kept, ...now.filter((session) => !kept.includes(session))];
   stripped = shown.map(({ id }) => id);
   patch(element("strip"), strip(live, shown));
-  showTitle(live.filter((session) => session.unseen).length);
+  countUnseen(live);
   deps.drawn();
 }

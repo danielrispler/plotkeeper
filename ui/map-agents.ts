@@ -387,7 +387,7 @@ export function paint() {
   const parts = (plate: string) => (surface ? standsFor(surface, plate) : []);
   const unplaced = surface ? stand(surface) : [];
   if (!surface) agents = [];
-  drawCrew(surface, { agents, parts, found: hovered, at: hoveredRow, placed: surface !== null && answeredFor(ownership(surface)), quiet: surface !== null && deps.briefOpen() });
+  drawCrew(surface, { agents, parts, found: hovered, at: hoveredRow, placed: surface !== null && answeredFor(ownership(surface)) && !asked.going.size, quiet: surface !== null && deps.briefOpen() });
   lightRow();
   if (!surface) {
     closeAgentList();
@@ -419,11 +419,11 @@ export async function refreshAgents() {
   if (asked.rests !== rests) asked = { rests, going: new Set(), failed: new Set() };
   const { going, failed } = asked;
   const groups = missing.filter(([path]) => !going.has(path));
+  for (const [path] of groups) going.add(path);
   paint();
   if (missing.length ? !groups.length : answeredFor(rests)) return;
   // Asked with the map on screen: a draft's or a scan's is no project's own. One the server cannot read places nobody new, and is asked
   // again with the next update or draw; it is never asked without the text, which would answer for the project's own map.
-  for (const [path] of groups) going.add(path);
   const found = groups.length ? await invoke("map_place", { project, map, groups: Object.fromEntries(groups) }).catch(failure("map_place")) : {};
   for (const [path] of groups) {
     going.delete(path);

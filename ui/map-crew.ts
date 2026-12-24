@@ -40,7 +40,12 @@ export const startCrew = (given: CrewDeps) => {
     if (entered && !entered.contains(event.target as Node)) leaves();
   });
   // Nobody sees a trip in a hidden window, nor wants one once motion is off: who travels is there at once, and where it is by now.
-  document.addEventListener("visibilitychange", () => document.hidden && settle());
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) return;
+    settle();
+    // The first draw it is seen again has what it missed, there at once.
+    settled = false;
+  });
   motionOff().addEventListener?.("change", settle);
 };
 // The avatar the pointer is on.
@@ -493,7 +498,7 @@ export function drawCrew(surface: MapSurface | null, crew: Crew, still = false) 
   // Another map, a brief that plays, or plates that are elsewhere now end the trips.
   const cut = underWay() && (!same || crew.quiet || layout(all) !== laidOut) && endTrips();
   moving = same && settled && !still && !cut;
-  settled = (same && settled) || crew.placed;
+  settled = !document.hidden && ((same && settled) || crew.placed);
   // Another project's parts are other parts, whatever their ids.
   if (before?.project !== surface?.project) {
     focused = null;
