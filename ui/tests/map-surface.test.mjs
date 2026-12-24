@@ -445,6 +445,8 @@ test("a change brightens its part once, also when map_place says only later wher
       { name: "nothing new", one: edits("core/x.rs", 1, "core/x.rs"), lights: [] },
       { name: "the same file again", one: edits("core/x.rs", 2, "core/x.rs"), lights: once },
       { name: "a file with no answer yet", one: edits("core/y.rs", 3, "core/x.rs", "core/y.rs"), lights: once },
+      { name: "done and looked at, off the map", one: { ...edits("core/y.rs", 3, "core/x.rs", "core/y.rs"), state: "your_turn" }, lights: [] },
+      { name: "back with the change it had", one: { ...edits("core/y.rs", 3, "core/x.rs", "core/y.rs"), state: "needs_you" }, lights: [] },
       { name: "a file no part owns", one: edits("README.md", 4, "core/x.rs", "core/y.rs", "README.md"), lights: [] },
     ];
     for (const { name, one, lights } of steps) {

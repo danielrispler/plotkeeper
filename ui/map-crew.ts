@@ -64,10 +64,12 @@ const avatars = new Map<string, Avatar>();
 // What a plate has besides its avatars: who sits where, its lights by agent colour, its file pixels by path and their row, and its count.
 type OnPlate = { seats: Seats; lights: Map<string, HTMLElement>; pixels: Map<string, HTMLElement>; row: HTMLElement | null; count: HTMLElement | null };
 const plates = new Map<string, OnPlate>();
-// Where an agent was last drawn: its plate and part, its seat there (the count's, one past the last, while it waits), the files it had on the
-// map and the last change of one that was shown.
-type Stood = { plate: string; part: string; seat: number; files: Set<string>; change: string | null };
+// Where an agent was last drawn: its plate and part, its seat there (the count's, one past the last, while it waits) and the files it had on the
+// map.
+type Stood = { plate: string; part: string; seat: number; files: Set<string> };
 let stood = new Map<string, Stood>();
+// The last change of a file each agent was shown to make, kept while it is off the map: one that comes back has not made it again.
+const shownChange = new Map<string, string>();
 // The agent each changed file was last drawn for.
 let changers: Changers = new Map();
 // The agents on their way, by key, and the part each goes to: called on meanwhile it finishes the trip, then goes to where it is by then.
@@ -453,12 +455,15 @@ function remember(crew: Crew, plateOf: Map<string, HTMLElement>) {
   for (const one of crew.agents) {
     const plate = plateOf.get(one.part);
     if (!plate) continue;
-    const [was, { id, seat }] = [stood.get(one.key), placeOn(plate, one.key)];
+    const { id, seat } = placeOn(plate, one.key);
     const change = lastChange(one);
     // It waits for its agent to arrive, and for the answer that says whose file it is.
     const at = change && !going.has(one.key) ? one.files.find((file) => file.path === change.path) : undefined;
-    if (at && change?.id !== was?.change && plateOf.get(at.part) === plate) brighten(plate, one, at.path);
-    next.set(one.key, { plate: id, part: one.part, seat, files: new Set(one.files.map((file) => file.path)), change: (at ? change?.id : was?.change) ?? null });
+    if (change && at && change.id !== shownChange.get(one.key)) {
+      shownChange.set(one.key, change.id);
+      if (plateOf.get(at.part) === plate) brighten(plate, one, at.path);
+    }
+    next.set(one.key, { plate: id, part: one.part, seat, files: new Set(one.files.map((file) => file.path)) });
   }
   stood = next;
 }
@@ -488,6 +493,7 @@ export function drawCrew(surface: MapSurface | null, crew: Crew, still = false) 
   // Another project's parts are other parts, whatever their ids.
   if (before?.project !== surface?.project) {
     focused = null;
+    shownChange.clear();
     for (const id of [...plates.keys()]) dropPlate(id);
   }
   drawn = surface ? { surface, crew } : null;
