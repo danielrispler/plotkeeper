@@ -364,7 +364,7 @@ const mapAgentStates = (): Fixture => {
 // Workers. The parts have no saved places, so each map lays itself out.
 const denseNames = ["Configs", "Signup Form", "Api Framework", "Clients", "Comments Ui", "Foundation", "Support", "Metafield Types", "Portal", "Packages", "App Contracts", "Ghost", "Gx", "Scripts", "Admin X Framework", "App Sdk", "E2e", "Kg Lexical Html Renderer", "Kg Default Cards", "4 small folders", "Root files", "Admin", "Activitypub", "Shade", "Kg Default Nodes", "Kg Unsplash Selector", "Koenig", "Koenig Lexical"];
 const denseLinks = [[0, 1], [0, 2], [0, 3], [0, 5], [0, 6], [2, 11], [3, 9], [4, 9], [6, 12], [6, 13], [7, 8], [7, 14], [8, 11], [9, 11], [10, 15], [11, 16], [11, 17], [11, 18], [12, 13], [14, 21], [15, 21], [16, 19], [17, 24], [18, 26], [19, 21], [21, 22], [21, 23], [21, 25], [24, 27], [25, 27], [26, 27]];
-const denseMap = () => {
+export const denseMap = () => {
   const doc = JSON.parse(mapScanOf().map);
   const parts = denseNames.map((name, i) => ({ ...doc.parts[0], id: "d" + i, name, caption: "One folder of the project", purpose: "Does the work of this folder.", paths: [`d${i}/`] }));
   return JSON.stringify({ ...doc, parts, zones: [], laws: [], actors: [], links: denseLinks.map(([from, to], i) => ({ id: "l" + i, from: "d" + from, to: "d" + to, kind: "import" })) });

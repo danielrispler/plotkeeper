@@ -86,6 +86,7 @@
    tail behind it and its line in its colour. */
 .crew-trips, .crew-trip { position: absolute; left: 0; top: 0; }
 .crew-trips { isolation: isolate; }
+.crew-trip { transition: opacity var(--crew-find); }
 .crew-trip > * { position: absolute; left: 0; top: 0; }
 .crew-trip > .btn.avatar { right: auto; translate: none; scale: none; transform-origin: center; margin: calc(var(--avatar) / -2) 0 0 calc(var(--avatar) / -2); transition: none; }
 .trip-line, .trip-tail { background: var(--disc); opacity: 0; }
@@ -105,7 +106,7 @@
 .crew-tag b { font-weight: 600; }
 .crew-tag span { margin-inline-start: var(--sp-4); color: var(--muted); }
 .crew-tag[data-look="needs-you"] span { color: var(--needs-you); }
-@media (prefers-reduced-motion: reduce) { .btn:is(.avatar, .crew-count), .avatar-face::before, .crew-light, .plate-chips::after, .crew-pixel { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .btn:is(.avatar, .crew-count), .avatar-face::before, .crew-light, .plate-chips::after, .crew-pixel, .crew-trip { transition: none; } }
 @media (forced-colors: active) { .plate-chips.asks { outline: var(--hair) solid Highlight; } .btn.crew-count { border: var(--hair) solid ButtonText; } }
 
 /* Corner brackets share a decorative layer. A spotlit session's footprint (#559) is firm on its latest turn's parts and faint on the rest. */
