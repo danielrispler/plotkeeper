@@ -32,7 +32,7 @@ Object.assign(/** @type {any} */ (globalThis.window), { addEventListener() {} })
 
 const { firstSurface, showSurface } = await import("../../dist/map-surface.js");
 const { parseMap } = await import("../../dist/map-model.js");
-const { agentsHere, onAgents, refreshAgents, startMapAgents } = await import("../../dist/map-agents.js");
+const { agentsHere, hoverAgents, isFound, onAgents, refreshAgents, startMapAgents } = await import("../../dist/map-agents.js");
 
 /** @type {any[]} */
 let live = [];
@@ -304,6 +304,7 @@ test("an avatar is the same button, with the focus, through a redraw, an update 
   const at = (id, state, path = "core/x.rs", extra = {}) => session(id, state, path, extra);
   const avatar = (surface, key) => surface.canvas.querySelectorAll(".avatar").find((one) => one.dataset.agent === key);
   const count = (surface) => surface.canvas.querySelector(".crew-count");
+  const partButton = (surface, id) => [...surface.canvas.querySelectorAll(".plate-open")].find((one) => /** @type {any} */ (one).dataset.key === id);
   const focus = () => globalThis.document.activeElement;
   const press = (node) => {
     node.focus();
@@ -327,6 +328,9 @@ test("an avatar is the same button, with the focus, through a redraw, an update 
   assert.deepEqual([stands(surface), focus() === c, b.isConnected], [{ core: "c a" }, true, false], "a change of seat");
   await update(at("a", "running"), at("c", "running", "ui/w.ts"));
   assert.deepEqual([stands(surface), focus() === c], [{ core: "a", ui: "c" }, true], "another part");
+  await update(at("a", "running"));
+  assert.equal(focus() === partButton(surface, "ui"), true, "gone from the part it moved to: that part's button");
+  await update(at("a", "running"), at("c", "running", "ui/w.ts"));
   // Two that need the user take the seats beside the count: c, which had one, waits.
   await update(at("a", "running", "ui/x.ts"), at("b", "running", "ui/x.ts"), at("c", "running", "ui/w.ts"));
   assert.deepEqual(stands(surface), { ui: "b a c" });
@@ -334,5 +338,62 @@ test("an avatar is the same button, with the focus, through a redraw, an update 
   await update(at("a", "running", "ui/x.ts"), at("b", "running", "ui/x.ts"), at("c", "running", "ui/w.ts"), at("d", "needs_you", "ui/w.ts"));
   assert.deepEqual([stands(surface), focus() === count(surface)], [{ ui: "+1 d a c" }, true], "displaced into the count");
   await update(at("a", "running", "ui/x.ts"), at("c", "running", "ui/w.ts"));
-  assert.equal(focus() === [...surface.canvas.querySelectorAll(".plate-open")].find((one) => /** @type {any} */ (one).dataset.key === "ui"), true, "with the count gone, the part's button");
+  assert.equal(focus() === partButton(surface, "ui"), true, "with the count gone, the part's button");
+});
+
+// A press on another avatar, or on a session's row, takes the focus from the avatar pressed before: what the pointer has found since stays (#1565).
+test("an avatar that loses the focus takes back only what was found from it", async () => {
+  const surface = drawn("scan", scan);
+  await show(surface);
+  await update(session("a", "running", "core/x.rs"), session("b", "running", "ui/w.ts"));
+  const [a, b] = ["a", "b"].map((key) => /** @type {any} */ ([...surface.canvas.querySelectorAll(".avatar")]).find((one) => one.dataset.agent === key));
+  const blur = async () => {
+    a.listeners.blur();
+    await settle();
+  };
+  a.listeners.pointerenter();
+  a.focus();
+  a.listeners.focus();
+  a.listeners.pointerleave();
+  b.listeners.pointerenter();
+  b.focus();
+  await blur();
+  assert.deepEqual([isFound("a"), isFound("b")], [false, true], "the pointer is on another");
+  b.listeners.pointerleave();
+  hoverAgents("a", a);
+  await blur();
+  assert.deepEqual([isFound("a"), isFound("b")], [false, false], "found from itself");
+});
+
+test("a change brightens its part once, also when map_place says only later where its file is (#1565)", async () => {
+  /** @type {string[]} */
+  let lit = [];
+  Object.assign(Live.prototype, { animate(/** @type {any} */ _frames, /** @type {any} */ options) {
+    if (options.pseudoElement) lit.push(`${/** @type {any} */ (this).className.split(" ")[0]}${options.pseudoElement}`);
+    return { finished: Promise.resolve() };
+  } });
+  const edits = (/** @type {string} */ path, /** @type {number} */ at, /** @type {string[]} */ ...changed) => session("a", "running", path, {
+    last_touch: { path: `/z/${path}`, changed: true, at },
+    turns: [{ started_at: Date.now(), ended_at: null, files: { files: changed.map((one) => ({ root: "/z", path: one, from: null, added: 1, removed: 0, agent: null })), merged: 0 } }],
+  });
+  const once = ["plate-chips::before", "avatar::before", "crew-pixel::after"];
+  try {
+    await show(drawn("scan", scan));
+    await update(edits("core/x.rs", 1, "core/x.rs"));
+    lit = [];
+    /** @type {{ name: string, one: any, lights: string[] }[]} */
+    const steps = [
+      { name: "nothing new", one: edits("core/x.rs", 1, "core/x.rs"), lights: [] },
+      { name: "the same file again", one: edits("core/x.rs", 2, "core/x.rs"), lights: once },
+      { name: "a file with no answer yet", one: edits("core/y.rs", 3, "core/x.rs", "core/y.rs"), lights: once },
+      { name: "a file no part owns", one: edits("README.md", 4, "core/x.rs", "core/y.rs", "README.md"), lights: [] },
+    ];
+    for (const { name, one, lights } of steps) {
+      await update(one);
+      assert.deepEqual(lit, lights, name);
+      lit = [];
+    }
+  } finally {
+    delete (/** @type {any} */ (Live.prototype).animate);
+  }
 });

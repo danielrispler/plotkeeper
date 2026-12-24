@@ -16,6 +16,7 @@ const reasons = {
   ".btn.plate-resize": "the resize control's box covers its plate for the focus ring alone; the band along its border turns pointer events back on, with the control's hint (#1505)",
   ".plate-edge::after": "a corner's resize mark reaches further into the plate than the band it belongs to, and the plate under it takes the pointer (#1505)",
   ".plate-chips": "the agents' layer lies over the whole plate and lets the pointer reach it; its avatars and count turn pointer events back on",
+  ".btn.avatar.travels": "the empty seat an agent is on its way to is not seen yet and lets the pointer reach the plate; it is found again when it arrives",
   ".crew-tag": "a found agent's name and state over its avatar, which holds no control and lets the pointer reach what it covers",
   ".plate.commit-bracket::after": "a past commit’s brackets decorate the plate edge; the plate takes the pointer",
   ".plate.foot-firm::after": "a footprint's corner brackets lie around the plate's edge and hold no control; the plate and its agents take the pointer",
