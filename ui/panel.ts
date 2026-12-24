@@ -82,7 +82,7 @@ function draw() {
     body.replaceChildren();
   }
   // Closing gives the focus back to what opened the panel (spec #1035). Opening never takes it: the list's ↑ and ↓ walk the sessions, and a
-  // badge list's row leaves the keyboard on its part (`map-agents.ts`).
+  // agent list's row leaves the keyboard on its part (`map-agents.ts`).
   overlayFocus("panel", panel, content && JSON.stringify(content), () => null);
   // The open sheet's "This session here" shows only beside a session's story (#561).
   refreshHere();

@@ -49,7 +49,7 @@ function paintPlan(view: MapView) {
     plate.classList.toggle("plan-planned", on.length > 0 && !lit);
     plate.classList.toggle("plan-preview", !lit && preview !== null && on.includes(preview));
     plate.classList.toggle("plan-dim", plan !== null && !on.length);
-    // The badges sit on the plate itself, outside the chips' slot, which the session badges replace.
+    // The badges sit on the plate itself, outside the slot of the agents, which `map-crew.ts` fills.
     const badges = plan && on.length ? badgesOf(plan, held, on) : null;
     const was = plate.querySelector(".plan-badges");
     if (badges && was?.getAttribute("data-shows") === badges.dataset.shows) continue;

@@ -691,7 +691,7 @@ export const mapPanelChangeEsc = (): Fixture => {
 };
 /**
  * The panel closes as the part sheet does (spec #1035), with the real pointer: a drag of the empty map pans it and leaves the panel open; a
- * press on a part's session badge keeps the panel and opens the badge's list; a click without a drag on the empty map closes it.
+ * press on an agent on the map puts its story in the panel; a click without a drag on the empty map closes it.
  */
 export const mapPanelLightDismiss = (): Fixture => ({
   ...mapPanel(`

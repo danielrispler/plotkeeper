@@ -95,7 +95,7 @@ export function openAgents(session: string | null) {
 
 // The shown project's sessions, whose turns are placed: none on a past commit's map. A Windows folder's are its whichever case they spell it in.
 const shownSessions = (project: string) => (pastShows() ? [] : deps.sessions().filter((session) => samePath(session.project, project)));
-// The sessions the map draws: none in Timeline mode (spec #1085), which shows only its own session's moment, and no badge, chip, footprint
+// The sessions the map draws: none in Timeline mode (spec #1085), which shows only its own session's moment, and no agent, footprint
 // or not placed line for it either; their placement is still read, so leaving the mode draws them at once.
 const drawnSessions = (shown: { project: string }, now: boolean) => (now ? shownSessions(shown.project) : []);
 
@@ -154,7 +154,7 @@ function agentRow({ key, session, subagent, look }: AgentHere): HTMLElement {
   return row;
 }
 
-// Fills the list with `rows` (spec #1035, "The badge list"). While the same agents are listed, a change in what they show (a running step's
+// Fills the list with `rows` (spec #1035). While the same agents are listed, a change in what they show (a running step's
 // line, a look) is patched into the rows in place, so the row under the pointer keeps its session found and a focused row its focus; an agent
 // joining or leaving draws the rows afresh. Nothing is drawn when nothing they show changed.
 const listed = new WeakMap<HTMLElement, { members: string; shows: string }>();

@@ -688,7 +688,7 @@ export const mapDiffZones = (): Fixture => {
 };
 /**
  * The map from the keyboard (#460), at the busy fixture: each plate's open button, named by the part's name and caption, sits beside
- * its session badge in reading order; real Tab reaches a part and then its badge, never an actor; real Enter and Space open its sheet.
+ * its agents in reading order; real Tab reaches a part and then its agents, never an actor; real Enter and Space open its sheet.
  */
 export const mapPartKeys = (): Fixture => {
   const f = mapBusy();
