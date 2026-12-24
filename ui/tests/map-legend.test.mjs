@@ -38,7 +38,7 @@ beforeEach(() => {
   showSurface(null);
   legend.hidePopover();
   legend.listeners.beforetoggle({ newState: "closed" });
-  document.activeElement = null;
+  Object.assign(document, { activeElement: null });
 });
 
 test("the legend says the agents' marks first, then what only its map draws", () => {

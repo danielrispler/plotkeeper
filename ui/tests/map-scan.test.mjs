@@ -37,7 +37,7 @@ beforeEach(() => {
   pressed = [];
   body = connect(new Live("div"));
   get("map-explain").replaceChildren();
-  document.activeElement = null;
+  Object.assign(document, { activeElement: null });
 });
 const draw = ({ state = {}, scan = {}, acts = {} } = {}) => drawScan(body, /** @type {any} */ (stateOf(state)), /** @type {any} */ (scanOf(scan)), /** @type {any} */ (actsOf(acts)));
 const box = () => body.querySelector(".map-scan-box");
