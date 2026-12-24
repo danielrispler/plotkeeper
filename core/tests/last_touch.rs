@@ -123,6 +123,17 @@ fn claude_calls() -> Vec<Row> {
     ]
 }
 
+/// A Codex `command` that printed `said`, as JSON text: `run.jsonl`'s first call reshaped, as Codex answers a failed command
+/// with its output alone.
+fn missing(command: &str, said: &str) -> Vec<String> {
+    let said = format!(r#""tool_response":"{said}""#);
+    let swaps = [
+        ("cat hello.txt", command),
+        (r#""tool_response":"hello\n""#, said.as_str()),
+    ];
+    reshaped(sample("codex/run.jsonl", 5), &swaps)
+}
+
 fn codex_calls() -> Vec<Row> {
     vec![
         Row {
@@ -136,6 +147,54 @@ fn codex_calls() -> Vec<Row> {
             log: sample("codex/trial.jsonl", 9),
             who: None,
             want: Some(("/w/trial/calc.py", false, 1_795_514_946_342)),
+        },
+        Row {
+            does: "a cat of a file that is not there (#1588)",
+            log: lines("codex/not-found.jsonl", &[2]),
+            who: None,
+            want: None,
+        },
+        Row {
+            does: "a cat of two files, the second not there",
+            log: lines("codex/not-found.jsonl", &[3]),
+            who: None,
+            want: Some(("/w/trial/hello.txt", false, 1_798_130_522_000)),
+        },
+        Row {
+            does: "sed -n and head of files that are not there, after a read",
+            log: lines("codex/not-found.jsonl", &[1, 4]),
+            who: None,
+            want: Some(("/w/trial/hello.txt", false, 1_798_130_520_000)),
+        },
+        Row {
+            does: "GNU's words for a file that is not there, in two readers",
+            log: missing(
+                "head 'a b.txt'; sed -n 1,9p gone.txt",
+                r"head: cannot open 'a b.txt' for reading: No such file or directory\nsed: can't read gone.txt: No such file or directory",
+            ),
+            who: None,
+            want: None,
+        },
+        Row {
+            does: "less, which does not say its name, and a cat after a file with no last newline",
+            log: missing(
+                "less gone.txt; cat a.yml none.txt",
+                r"gone.txt: No such file or directory\nkey: 1cat: none.txt: No such file or directory",
+            ),
+            who: None,
+            want: Some(("/Users/me/work/hello/a.yml", false, 1_794_700_003_000)),
+        },
+        Row {
+            does: "less alone of a file that is not there",
+            log: missing("less gone.txt", "gone.txt: No such file or directory"),
+            who: None,
+            want: None,
+        },
+        Row {
+            does: "a cat of a file whose text names another that is not there",
+            log: missing("cat hello.txt", "cat: gone.txt: No such file or directory"),
+            who: None,
+            want: Some(("/Users/me/work/hello/hello.txt", false, 1_794_700_003_000)),
         },
         Row {
             does: "sed -n of files outside the checkout alone",

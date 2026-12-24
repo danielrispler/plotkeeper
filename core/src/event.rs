@@ -123,6 +123,8 @@ pub(crate) enum Happened {
     },
     /// A notice that the agent waits for input.
     IdlePrompt,
+    /// The files a command said were not there, as it named them: Codex's, which gives no exit code (#1588).
+    NotFound(Vec<String>),
     /// The shell's line for a turn Daniel interrupted, by its prompt id (`crate::INTERRUPTED`).
     Interrupted,
     /// Any other notice.
@@ -468,6 +470,15 @@ impl Event {
             Happened::Answers(answers) => Some(answers),
             _ => None,
         })
+    }
+
+    /// The files the call's command said were not there.
+    pub(crate) fn not_found(&self) -> &[String] {
+        self.find(|h| match h {
+            Happened::NotFound(names) => Some(names.as_slice()),
+            _ => None,
+        })
+        .unwrap_or_default()
     }
 
     pub(crate) fn exit_code(&self) -> Option<i32> {

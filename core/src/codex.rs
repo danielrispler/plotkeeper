@@ -137,6 +137,25 @@ fn tool(raw: &Raw) -> Tool {
     }
 }
 
+/// The files the programs of a command said were not there, in its `output`: `cat: a.rs: No such file or directory`, or
+/// GNU's `head: cannot open 'a.rs' for reading: …` and `sed: can't read a.rs: …`.
+fn not_found(output: &str) -> Vec<String> {
+    let named = output.lines().filter_map(|line| {
+        let line = line.strip_suffix(": No such file or directory")?;
+        // The program's name comes before it, but for `less`; a file's unfinished last line may come before that.
+        let said = line.rsplit_once(": ").map_or(line, |(_, said)| said);
+        let name = said
+            .strip_prefix("can't read ")
+            .or_else(|| {
+                said.strip_prefix("cannot open ")?
+                    .strip_suffix(" for reading")
+            })
+            .unwrap_or(said);
+        Some(name.trim_matches(['\'', '‘', '’']).to_owned())
+    });
+    named.collect()
+}
+
 /// The call and the answered questions of an answer's prompt: between its tags, a JSON list of `question`, `answer`
 /// and `questionItemId`, the last itself JSON, `[tool, call, index]`. A prompt that does not read so answers none.
 fn replies(prompt: &str) -> (Option<String>, Vec<crate::Answered>) {
@@ -213,11 +232,18 @@ fn adapt(raw: Raw) -> Event {
             id: id.clone(),
         }),
         // Codex reports a command that exited non-zero here too, with no exit code the docs name.
-        "PostToolUse" => happened.push(Happened::ToolEnd {
-            tool: tool(&raw),
-            id: id.clone(),
-            failed: false,
-        }),
+        "PostToolUse" => {
+            let tool = tool(&raw);
+            let command = tool.command.is_some();
+            happened.push(Happened::ToolEnd {
+                tool,
+                id: id.clone(),
+                failed: false,
+            });
+            if let (true, Some(output)) = (command, raw.tool_response.as_str()) {
+                happened.push(Happened::NotFound(not_found(output)));
+            }
+        }
         "PermissionRequest" => happened.push(Happened::PermissionAsked { tool: tool(&raw) }),
         _ => {}
     }
