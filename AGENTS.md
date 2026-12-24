@@ -13,7 +13,13 @@ Raw evidence from finished real runs (run directories, screenshots, terminal out
 ## Hard rules
 
 - **Never open scored runs** (`"scored": true` in `result.json`), per danielrispler/Falinks#228. This is stricter than the engine's lifted "Scored-batch inspection" rule; the studio follows the stricter rule.
-- **Never read, copy or send credential files or tokens of any CLI** (Claude Code, `gh`, Codex, `gcloud` and the like). Running a CLI as a normal user (for example `gh issue list`) is fine. Reading its stored credentials or config that may hold tokens (such as `~/.claude.json`, `~/.claude/.credentials.json`, the keychain, the Secret Service, the Windows Credential Manager, `~/.config/gh/hosts.yml`) is not. This binds agents and the studio's code alike, and covers key-scoped reads (such as `jq '.someKey'`) of those files too. The exceptions: the studio's skills browser reads only the `enabledPlugins` key of Claude Code's settings files (danielrispler/Falinks#592). plotkeeper's own code may read and write its own API keys in the macOS Keychain, on Linux in the Secret Service through `secret-tool` (in both, service `plotkeeper`, accounts `anthropic-api-key` and `openai-api-key`), and on Windows in the Credential Manager (entries `plotkeeper/anthropic-api-key` and `plotkeeper/openai-api-key`). `plotkeeper install` may read, back up and rewrite hook-only files whose documented format has no credential field (Codex's `~/.codex/hooks.json`, Cursor's `~/.cursor/hooks.json`). Agents themselves still never read the Keychain, the Secret Service or the Credential Manager.
+- **Never read, copy or send credential files or tokens of any CLI** (Claude Code, `gh`, Codex, `gcloud` and the like).
+  - Running a CLI as a normal user (for example `gh issue list`) is fine. Reading its stored credentials or config that may hold tokens (such as `~/.claude.json`, `~/.claude/.credentials.json`, the keychain, the Secret Service, the Windows Credential Manager, `~/.config/gh/hosts.yml`) is not. This binds agents and the studio's code alike, and covers key-scoped reads (such as `jq '.someKey'`) of those files too.
+  - The exceptions:
+    - the studio's skills browser reads only the `enabledPlugins` key of Claude Code's settings files (danielrispler/Falinks#592).
+    - plotkeeper's own code may read and write its own API keys in the macOS Keychain, on Linux in the Secret Service through `secret-tool` (in both, service `plotkeeper`, accounts `anthropic-api-key` and `openai-api-key`), and on Windows in the Credential Manager (entries `plotkeeper/anthropic-api-key` and `plotkeeper/openai-api-key`).
+    - `plotkeeper install` may read, back up and rewrite hook-only files whose documented format has no credential field (Codex's `~/.codex/hooks.json`, Cursor's `~/.cursor/hooks.json`).
+  - Agents themselves still never read the Keychain, the Secret Service or the Credential Manager.
 
 ## Workflow
 
@@ -22,8 +28,15 @@ Raw evidence from finished real runs (run directories, screenshots, terminal out
 - **Grillings ask Daniel only what is his.** By default a grilling asks him only product, UX/UI, scope, workflow, privacy/quota and roadmap questions and settles implementation ones itself; "full technical grill" asks everything. A spec that changes code behaviour passes a cold critic, then his veto summary, before `$to-tickets`. Both are in `docs/agents/learning.md` ("Planning and questions").
 - **Effort is Daniel's to set.** Planning runs at effort `high`, `/implement-spec`'s orchestration at `medium`; he sets them with `--effort` or `/effort`, since a session cannot change its own effort.
 - **Implement in a worktree.** Each change gets its own worktree under `.claude/worktrees/`, on a new branch from `origin/main`; the main checkout stays on `main`. Work in the main checkout only when Daniel says so.
-- **Finish with a PR.** When an implementation is done and `npm run check` passes, push its branch and open a PR against `main`, its body written with `$pr`. Before opening it, run the correctness pass in `docs/agents/issue-tracker.md` (Claim) if the PR changes Rust or TypeScript. Then, with the work committed and before `gh pr create`, run the outside review from the worktree: `node scripts/review/outside-review.mjs --out <scratchpad>`. It decides whether Gemini reviews the diff and prints the verdict first (`docs/studio/development.md`); a review takes up to 15 minutes, so run it as a background task. On `reviewed`, check each finding in its JSON file against the code and fix the valid ones. The review has one round: don't run it again on the fixes. The PR body gets an "Outside review" section: the model, the round's `cost:` line, and each finding marked fixed or rejected with its reason, and whether the correctness pass had already reported it. For `skipped` or `review unavailable` the section is that one line, and the PR goes ahead. When the line is a quota one (`review unavailable: the Gemini quota is used up`, `... is under its floor (...)` or `... could not be read`), also post it as a comment on the PR once it is open, so Daniel sees that Gemini did not review it. Daniel reviews the PR; merge only when he asks, by the merge procedure in `docs/agents/issue-tracker.md` (`/ship-it <pr>`).
-- **Blocked commands go to Daniel.** When auto mode blocks a Bash command you need, stop and tell Daniel the command, its folder and why the work needs it. He handles it in his IDE or agent the regular way (plotkeeper only shows the session as waiting on him), and you carry on once he has. Hand over a command that needs his keyboard: write it into `<scratchpad>/run-<name>.sh`, end your reply with that path, and he runs `bash <path>` in his terminal. Other blocks (a tool other than Bash, a permission rule) keep Claude Code's own notice.
+- **Finish with a PR.** When an implementation is done:
+  1. `npm run check` passes.
+  2. If the PR changes Rust or TypeScript, run the correctness pass (`docs/agents/issue-tracker.md`, "Correctness pass").
+  3. With the work committed, run the outside review from the worktree: `node scripts/review/outside-review.mjs --out <scratchpad>`. It decides whether Gemini reviews the diff and prints the verdict first (`docs/studio/development.md`); a review takes up to 15 minutes, so run it as a background task. On `reviewed`, check each finding in its JSON file against the code and fix the valid ones. The review has one round: don't run it again on the fixes.
+  4. With `npm run check` passing on the review fixes too, push the branch and open a PR against `main`, its body written with `$pr`. It has the `CI:` line ("Checks" below) and an "Outside review" section: the model, the round's `cost:` line, and each finding marked fixed or rejected with its reason, and whether the correctness pass had already reported it. For `skipped` or `review unavailable` the section is that one line, and the PR goes ahead.
+  5. When the line is a quota one (`review unavailable: the Gemini quota is used up`, `... is under its floor (...)` or `... could not be read`), also post it as a comment on the PR once it is open, so Daniel sees that Gemini did not review it.
+  6. Daniel reviews the PR; merge only when he asks, by the merge procedure in `docs/agents/issue-tracker.md` (`/ship-it <pr>`).
+- **The ruleset is Daniel's.** Ask him before any change to a ruleset, branch protection or a required check's name (#1572). A red required check is fixed or rerun, never worked around.
+- **Blocked commands go to Daniel.** When auto mode blocks a Bash command you need, stop and tell Daniel the command, its folder and why the work needs it. He handles it in his IDE or agent the regular way (plotkeeper only shows the session as waiting on him), and you carry on once he has. An implementer subagent reports the command to its orchestrator and stops instead. Hand over a command that needs his keyboard: write it into `<scratchpad>/run-<name>.sh`, end your reply with that path, and he runs `bash <path>` in his terminal. Other blocks (a tool other than Bash, a permission rule) keep Claude Code's own notice.
 
 ## Implementation language
 
@@ -33,9 +46,9 @@ plotkeeper is a Rust server (`server/`) that serves the TypeScript page (`ui/`) 
 
 Before handing off a change, run `npm ci` once, then `npm run check` from the repository's root; it needs `cargo nextest` (`brew install cargo-nextest`) and `cargo machete` (`cargo install --locked cargo-machete`). It builds the UI first, which the server embeds, then runs the checks that `.github/workflows/studio.yml` splits between its `rust` and `static` jobs. It leaves out the snap fixtures: a change to `ui/`, `scripts/snap/`, `system-map.json` or the build's inputs also runs `npm run snap:all` (Chrome) before its PR. CI runs macOS and snap on a Release PR alone, so these local runs are any other change's only Mac checks.
 
-Run `npm run snap:journey -- <screenshots-folder>` locally before #1268 closes and for every later change to the first-run journey. On macOS or Linux, run `npm run build` and `cargo build --locked -p studio-server -p studio-test-support` first. Use Snap's Chrome (`CHROME` overrides the binary). For the acceptance run, pass the batch's `local-evidence/<batch>/screenshots/` path and list the screenshots in the PR. With no folder argument, the script writes to a new directory under `TMPDIR`. This check runs by hand, outside `snap:all` and CI.
+Run `npm run snap:journey -- <screenshots-folder>` locally for every change to the first-run journey. On macOS or Linux, run `npm run build` and `cargo build --locked -p studio-server -p studio-test-support` first. Use Snap's Chrome (`CHROME` overrides the binary). For the acceptance run, pass the batch's `local-evidence/<batch>/screenshots/` path and list the screenshots in the PR. With no folder argument, the script writes to a new directory under `TMPDIR`. This check runs by hand, outside `snap:all` and CI.
 
-**You choose a PR's extra CI.** A PR runs Ubuntu by itself; `main` runs Ubuntu and Windows after the merge, and a Release PR runs everything. Before opening a PR, decide whether the change could break what Ubuntu can't show, and start only those runs once the branch is pushed:
+**You choose a PR's extra CI.** A PR, draft or ready, runs Ubuntu by itself, and `main`'s ruleset lets it merge only once `ubuntu rust` and `ubuntu static` are green; `main` runs Ubuntu and Windows after the merge, and a Release PR runs everything. Before opening a PR, decide whether the change could break what Ubuntu can't show, and start only those runs once the branch is pushed:
 
 - `gh workflow run windows.yml --ref <branch>`: paths, processes, signals, file locks, shells, hooks, a `cfg(windows)` arm.
 - `gh workflow run release.yml --ref <branch>`: a dependency, the toolchain, `npm/`, `scripts/npm/`, a `plugin*/` folder. It packs and smokes, and publishes nothing.
@@ -50,7 +63,12 @@ plotkeeper embeds `dist/` when it is built, so a merged change reaches Daniel's 
 
 A worktree builds in its own `target/`, cargo's default: never point `CARGO_TARGET_DIR` at the main checkout's target or at a dir another worktree has used, and that holds for `/implement-spec` implementers and mergers too. A workspace crate's build lands at the same path whichever checkout built it, and cargo trusts it while the sources are older than that build, so a shared or reused dir builds another checkout's copy of a crate: in #26's run every parallel implementer hit errors that didn't match its source, and a check can pass against code the worktree doesn't hold ([resolution](https://github.com/danielrispler/plotkeeper/issues/38#issuecomment-6955167603), which also lists the options rejected). A worktree's first check starts cold, about 84 s against 50 s warm (danielrispler/Falinks#549).
 
-Wait on a check through its own process: run it in the foreground with a long timeout, or start it as a background task and wait for its completion notice, so a finished worker leaves no polling loop behind. With muzzle installed a check can wait up to 10 minutes in its queue before it runs (`docs/studio/development.md`): give a foreground run a 30-minute timeout. On Claude Code, run `npm run check`, `npm run snap` and `npm run snap:all` with the Bash sandbox disabled (`dangerouslyDisableSandbox: true`). In the sandbox they stop with `state.lock: Operation not permitted` (exit 125) and nothing runs. Never fix that by adding muzzle's folder to `allowWrite`: a sandboxed gate deletes other callers' tickets from the queue. A wait that matches the check's text, such as `until ! pgrep -f "npm run check"; do sleep 5; done`, matches its own shell's command line and never ends: in spec #102's run three implementers sat an hour past their green checks that way (#141).
+Wait on a check through its own process: run it in the foreground with a long timeout, or start it as a background task and wait for its completion notice, so a finished worker leaves no polling loop behind.
+
+- With muzzle installed a check can wait up to 10 minutes in its queue before it runs (`docs/studio/development.md`): give a foreground run a 30-minute timeout.
+- On Claude Code, run `npm run check`, `npm run snap` and `npm run snap:all` with the Bash sandbox disabled (`dangerouslyDisableSandbox: true`). In the sandbox they stop with `state.lock: Operation not permitted` (exit 125) and nothing runs.
+- Never fix that by adding muzzle's folder to `allowWrite`: a sandboxed gate deletes other callers' tickets from the queue.
+- A wait that matches the check's text, such as `until ! pgrep -f "npm run check"; do sleep 5; done`, matches its own shell's command line and never ends: in spec #102's run three implementers sat an hour past their green checks that way (#141).
 
 Never edit a frozen sample in `understanding/tests/fixtures/stored/`: a failing one is fixed in the reading code, and a changed stored type adds a new sample beside the old (its `README.md`).
 
@@ -72,7 +90,7 @@ Every UI change (HTML, CSS or client-side JS, in `ui/` or elsewhere) uses two sk
 
 ### Tests
 
-`$tdd`, which `$implement` and `$implement-spec` call, adds two rules to its loop here:
+`$tdd`, which `$implement` and `$implement-spec` call, adds these rules to its loop here:
 
 - **Extend before adding.** Another case of a behaviour that already has a test is a new row in that test's table (turn the test into a table if it is not one yet). A new test function is for a new behaviour.
 - **Replace narrower tests in the slice.** When the slice's test covers what older, narrower tests check, merge or delete those in the same slice, provided each one passes before and after the change and is not protected. Protected: a test tagged `@law:`, a test of the frozen samples in `understanding/tests/fixtures/stored/`, and a bug-regression case unless its exact input survives as a case of the test that replaces it. List every removed or merged test in the PR body, with the test that now covers it.
@@ -85,13 +103,13 @@ Before planning, grilling or explanations, read `docs/agents/learning.md`. Durin
 
 ### Issue tracker
 
-Track issues and specs in GitHub Issues for `danielrispler/plotkeeper`. To read, list or claim issues, read `docs/agents/issue-tracker.md`. To create, edit or resolve issues, read `docs/agents/ticket-authoring.md`.
+Track issues and specs in GitHub Issues for `danielrispler/plotkeeper`. Read `docs/agents/issue-tracker.md` to read, list, claim, route or merge, before a correctness pass, and before running `/implement-spec`. To create, edit or resolve issues, read `docs/agents/ticket-authoring.md`.
 
 A ticket or spec lives in GitHub Issues: read it with `gh issue view` ("Read and list" in `docs/agents/issue-tracker.md`). Search for files inside the checkout, your worktree or a named folder, never from `/` or `~` (`find /`, `grep -r /`, `mdfind` without `-onlyin`): in one session a `find /` for ticket #621 ran over 5 minutes on a machine already at load 31 on 10 cores (#665).
 
 ### Wayfinder
 
-For Wayfinder sessions, run `cargo run --bin wayfinder-startup -- [map-number]`. The default is the newest open `wayfinder:map` issue, the control-room map. Claim a ticket with `--claim <n>`. Follow the startup steps in `docs/agents/issue-tracker.md` and the ticket-context rules in `docs/agents/ticket-authoring.md`.
+For Wayfinder sessions, run `cargo run --bin wayfinder-startup -- [map-number]`. It needs an open `wayfinder:map` issue. The control-room map (#3) is closed and work runs by spec, so list what can run now with `-- --all`. Claim a ticket with `--claim <n>`. Follow the startup steps in `docs/agents/issue-tracker.md` and the ticket-context rules in `docs/agents/ticket-authoring.md`.
 
 ### Triage labels
 
@@ -99,4 +117,4 @@ Use the five default triage labels. Before triaging issues, read `docs/agents/tr
 
 ### Domain docs
 
-Studio vocabulary is `docs/studio/CONTEXT.md`. Before exploring the codebase, read `docs/agents/domain.md`. Standing preferences, decisions and findings live in the Notes of the control-room map; settled decisions are indexed in its Decisions-so-far or a spec's Implementation Decisions. Read the linked resolution comment before proposing a design change.
+Studio vocabulary is `docs/studio/CONTEXT.md`. Before exploring the codebase, read `docs/agents/domain.md`. Before proposing a design, grilling or researching, read Daniel's standing preferences in `docs/agents/preferences.md`. Decisions and findings up to 2026-11-28 are indexed in the closed control-room map (`gh issue view 3 --json body --jq .body`); later decisions are in each spec's Implementation Decisions, later findings in `docs/studio/research/`. Read the linked resolution comment before proposing a design change.
