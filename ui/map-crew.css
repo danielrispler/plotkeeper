@@ -5,9 +5,10 @@
 /* What stands on a plate keeps its size on screen: it is drawn in the screen's pixels and scaled by the inverse of the map's scale, which
    eases with the world while the camera glides. `--avatar` (its size) and `--seat-step` (from one seat to the next) are the canvas's. */
 @property --crew-inv { syntax: "<number>"; inherits: true; initial-value: 1; }
-.map-world { --crew-inv: calc(1 / var(--cam-scale, 1)); --lift: .7; }
-/* Far out a plate is little more than its name, which may take two lines: the agents stand higher over its edge. */
+.map-world { --crew-inv: calc(1 / var(--cam-scale, 1)); --lift: .7; --drop: .5; }
+/* Far out a plate is little more than its name, which may take two lines: the agents stand higher over its edge, and the file pixels under it. */
 .map-world[data-zoom-band^="overview"], .plate.zone { --lift: .9; }
+.map-world[data-zoom-band^="overview"] { --drop: 1; }
 .map-world[data-zoom-band^="overview-far"] { --lift: 1; }
 .map-world[data-zoom-band^="overview-far"] .plate.zone { --lift: 1; }
 .map-world.glide { transition: transform var(--brief-camera), --crew-inv var(--brief-camera); }
@@ -76,9 +77,9 @@
 /* The yellow edge of a part where an agent needs the user. */
 .plate-chips::after { content: ""; position: absolute; inset: 0; z-index: var(--z-behind); border-radius: inherit; box-shadow: var(--asks-edge); opacity: 0; transition: opacity var(--crew-turn); }
 .plate-chips.asks::after { opacity: 1; }
-/* One pixel a file, on the plate's lower edge. */
+/* One pixel a file, on the plate's lower edge, `--drop` of its height under it. */
 .crew-pixels { position: absolute; left: 0; bottom: 0; display: flex; align-items: center; gap: var(--halo); height: var(--pixel); padding-inline-start: var(--pixels-in); scale: var(--crew-inv); transform-origin: left bottom;
-               translate: 0 calc(var(--pixel) / 2 * var(--crew-inv)); }
+               translate: 0 calc(var(--pixel) * var(--drop) * var(--crew-inv)); }
 .crew-pixels[data-more]::after { content: attr(data-more); font-size: var(--size-xs); font-weight: 600; line-height: 0; white-space: nowrap; color: var(--muted); }
 .crew-pixel { position: relative; flex: none; width: var(--pixel); height: var(--pixel); border-radius: var(--radius-pixel); background: color-mix(in srgb, var(--disc) 78%, white); box-shadow: var(--pixel-edge), var(--pixel-glow) color-mix(in srgb, var(--disc) 65%, transparent);
               transition: opacity var(--crew-turn); }
