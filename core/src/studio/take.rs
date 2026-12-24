@@ -1360,7 +1360,14 @@ impl Take<'_> {
     fn touch(&mut self, tool: &Tool, turn: Option<usize>) {
         let (session, event) = (&mut *self.session, self.event);
         let inside = |path: &str| session.places(path, &event.cwd, self.roots);
-        let shell_read = || shell_reads::last_read(tool.command.as_deref()?, &event.cwd, inside);
+        let shell_read = || {
+            shell_reads::last_read(
+                tool.command.as_deref()?,
+                &event.cwd,
+                event.not_found(),
+                inside,
+            )
+        };
         let path = tool.path.clone().or_else(|| tool.read.clone());
         let Some(path) = path.or_else(shell_read).map(|path| file_of(event, &path)) else {
             return;

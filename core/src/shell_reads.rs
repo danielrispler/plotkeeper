@@ -8,8 +8,14 @@ use crate::checks::{Nesting, Word, command_at, split, without_redirections};
 use crate::paths;
 
 /// The last file `inside` the checkout that `command`, run in folder `cwd`, reads: one named to `cat`, `head`, `tail`,
-/// `nl`, `less`, `bat`, `sed -n` or `Get-Content` in a statement that writes no file. `None` when it reads none.
-pub(crate) fn last_read(command: &str, cwd: &str, inside: impl Fn(&str) -> bool) -> Option<String> {
+/// `nl`, `less`, `bat`, `sed -n` or `Get-Content` in a statement that writes no file, and not one of `not_found`, which the
+/// command said were not there. `None` when it reads none.
+pub(crate) fn last_read(
+    command: &str,
+    cwd: &str,
+    not_found: &[String],
+    inside: impl Fn(&str) -> bool,
+) -> Option<String> {
     if cwd.is_empty() {
         return None;
     }
@@ -43,7 +49,7 @@ pub(crate) fn last_read(command: &str, cwd: &str, inside: impl Fn(&str) -> bool)
         }
         let named = files(&program, words).into_iter().flatten();
         let read = named
-            .filter(|name| !name.is_empty())
+            .filter(|name| !name.is_empty() && !not_found.contains(name))
             .filter_map(|name| resolve(folder, &name, windows_line))
             .rfind(|path| inside(path));
         last = read.or(last);
