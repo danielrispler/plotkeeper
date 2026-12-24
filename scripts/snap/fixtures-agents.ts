@@ -681,7 +681,7 @@ const mapAgentTripCut = (): Fixture => {
       if (document.activeElement !== plateOf("shell").querySelector(".plate-open")) log("snap:fail once it left the keyboard is on " + document.activeElement?.className);
       await settled();
       document.activeElement.blur();
-      // Hidden half way: there at once, and nothing moves until it shows again, nor then.
+      // Hidden half way: there at once, and nothing is drawn but the tab's title until it shows again, nor does anything move then.
       let hidden = false;
       Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
       const hide = (now) => { hidden = now; document.dispatchEvent(new Event("visibilitychange")); };
@@ -689,10 +689,20 @@ const mapAgentTripCut = (): Fixture => {
       hide(true);
       over("a hidden window", "shell");
       await settled();
+      const [title, sent, drew] = [document.title, window.fetch, []];
+      window.fetch = (url, init) => { if (String(url).endsWith("/map_place")) drew.push("an ask for places"); return sent(url, init); };
+      const drawing = new MutationObserver((all) => drew.push(...all.map(({ target }) => target.id || target.className || target.nodeName)));
+      for (const id of ["groups", "strip", "map", "map-panel", "toasts"]) drawing.observe(document.getElementById(id), { subtree: true, childList: true, attributes: true, characterData: true });
       await go("window");
-      if (running().some((one) => !(one instanceof CSSTransition))) log("snap:fail a hidden window starts an animation");
-      over("in a hidden window", "window");
+      __snapEmit("selected", { session: { ...rest, unseen: true }, agent: null });
+      __snapEmit("sessions", [{ ...rest, unseen: true }, { ...on.window, last_touch: { ...on.window.last_touch, at: ++changes } }]);
+      await wait(30);
+      if (drew.length) log("snap:fail a hidden window draws " + drew.slice(0, 5).join());
+      if (title !== "plotkeeper" || document.title !== "(1) plotkeeper") log("snap:fail a hidden window's title goes from " + title + " to " + document.title);
+      window.fetch = sent;
+      drawing.disconnect();
       hide(false);
+      await wait(30);
       if (running().some((one) => !(one instanceof CSSTransition))) log("snap:fail shown again, the window animates what it missed");
       over("shown again", "window");
       await half("hook", "shell", "reduced motion");
