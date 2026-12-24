@@ -1,0 +1,406 @@
+// Plays a recording to the product's own page, by a visitor's rules (spec #1608, "The player" and "How it plays"). It stands in for the page's
+// server and its clock, and only then loads the page's own module. `player`, for the modules beside this one, says what is open and how it
+// plays; `demo`, on the window, is for the page around a frame.
+import { clockOf } from "./clock.mjs";
+import { startInput } from "./input.mjs";
+import { answersOf, asPlayed, changeIn, later, playedAt } from "./model.mjs";
+import { replies } from "./replies.mjs";
+
+const options = new URLSearchParams(location.search);
+const embed = options.has("embed");
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const [recording, layouts] = await Promise.all(["recording.json", "layouts.json"].map(async (name) => (await fetch(new URL(`../${name}`, import.meta.url))).json()));
+const { project, from, to } = recording;
+const lines = recording.lines.sort((a, b) => a.at - b.at);
+const events = lines.filter(({ kind }) => kind === "event");
+const { answer } = answersOf(lines);
+
+const root = document.documentElement;
+const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+// The page's own modules, once they run.
+let page;
+
+// ---- What the page hears.
+
+let [source, told, toldAt, asking] = [null, 0, from, 0];
+// The questions whose answer is still to come, each with its recorded time.
+let coming = [];
+/** What the page asked for and the recording has no answer to. */
+const misses = [];
+
+const clock = clockOf(recording, {
+  next: () => Math.min(events[told]?.at ?? Infinity, ...coming.map(({ at }) => at)),
+  due() {
+    const now = clock.recorded();
+    let sessions = null;
+    for (; events[told]?.at <= now; told++) {
+      toldAt = events[told].at;
+      // Of several lists that are due at once, only the last still counts.
+      if (events[told].name === "sessions") sessions = events[told];
+      else tell(events[told]);
+    }
+    if (sessions) tell(sessions);
+    comes(now);
+    if (clock.ended()) atEnd();
+  },
+});
+const tell = ({ name, data }) => source?.dispatchEvent(new MessageEvent(name, { data: JSON.stringify(later(data, clock.later())) }));
+function comes(now) {
+  const arrived = coming.filter(({ at }) => at <= now);
+  coming = coming.filter(({ at }) => at > now);
+  for (const { ask } of arrived) ask();
+}
+
+async function answered(name, args) {
+  if (!replies.kept.includes(name)) return { ok: true, body: replies.empty[name] ?? null };
+  for (;;) {
+    // Only while time passes can the page wait for what an event made the recorded page ask.
+    const found = answer(name, args, clock.recorded(), clock.runs() ? toldAt : Infinity);
+    if (found?.from) {
+      asking--;
+      await new Promise((ask) => {
+        coming.push({ at: found.from, ask, name });
+        clock.wake();
+      });
+      asking++;
+      continue;
+    }
+    if (!found || found.missed) misses.push(`${name} ${found ? found.missed.join(" ") : JSON.stringify({ ...args, map: undefined })}`);
+    return found ? { ok: found.ok, body: asPlayed(name, later(found.body, clock.later()), layoutNow()) } : { ok: true, body: replies.empty[name] ?? null };
+  }
+}
+
+function standIn() {
+  const own = window.Date;
+  window.Date = class extends own {
+    constructor(...given) {
+      if (given.length) super(...given);
+      else super(clock.recorded() + clock.later());
+    }
+    static now() { return Math.floor(clock.recorded() + clock.later()); }
+  };
+  window.fetch = async (url, init) => {
+    const name = /\/api\/(\w+)$/.exec(String(url))?.[1];
+    if (!name) throw TypeError(`the playable asks nothing of ${url}`);
+    asking++;
+    try {
+      const { ok, body } = await answered(name, JSON.parse(init?.body ?? "{}"));
+      return Response.json(body, { status: ok ? 200 : 500 });
+    } finally {
+      asking--;
+    }
+  };
+  // It never says that it opened: the page would read everything a second time.
+  window.EventSource = class extends EventTarget {
+    readyState = 1;
+    constructor() {
+      super();
+      source = this;
+    }
+    close() { this.readyState = 2; }
+  };
+  const kept = new Map();
+  const memory = { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => void kept.set(key, String(value)), removeItem: (key) => void kept.delete(key) };
+  for (const [name, value] of [["localStorage", memory], ["Notification", undefined]]) Object.defineProperty(window, name, { configurable: true, value });
+  // What the page around the frame opens never takes the keyboard's focus into it.
+  const focus = HTMLElement.prototype.focus;
+  HTMLElement.prototype.focus = function (...given) {
+    if (document.hasFocus() && !(leading || (shown.by === "page"))) focus.apply(this, given);
+  };
+  // A jump hides the page from itself (`redraw`).
+  const hidden = Object.getOwnPropertyDescriptor(Document.prototype, "hidden").get;
+  Object.defineProperty(document, "hidden", { configurable: true, get: () => away || hidden.call(document) });
+}
+
+// ---- Where the parts stand.
+
+const layoutName = () => options.get("layout") ?? (innerWidth < 640 ? "phone" : "wide");
+const layoutNow = () => layouts[layoutName()];
+let laidOut = layoutName();
+async function layOut() {
+  if (layoutName() === laidOut) return;
+  laidOut = layoutName();
+  await page.map.reloadMap();
+  page.map.fitMap();
+}
+
+// ---- What is open, and whether time passes.
+
+const byVisitor = "visitor";
+const byPage = "page";
+let shown = { open: null, subject: null, by: null };
+// Whether a visitor has opened anything: from then on the recording ends.
+let read = false;
+let paused = reduced ? "motion" : null;
+let [drawn, jumping, unseen, covered, away] = [false, false, false, false, false];
+// Whether a command of the page around it runs just now, and the explanation that is on its way: `mine` is the last wish for one.
+let leading = false;
+let [wish, opening] = [0, null];
+
+const nobody = () => unseen || covered || document.hidden;
+const isOpen = () => (page?.brief.player.current() ? "change" : page?.sheet.sheetPlate() ? "part" : null);
+const subjectOf = (open) => (open === "change" ? String(page.brief.player.current().pr) : open && page.sheet.sheetPlate());
+const leaveChange = () => document.querySelector("#map-brief .brief-leave")?.click();
+
+// Something may have opened or closed.
+function look() {
+  const open = isOpen();
+  const subject = subjectOf(open);
+  if (open === shown.open && subject === shown.subject) return;
+  if (open === "change" && opening && opening.mine !== wish) return leaveChange();
+  const before = shown;
+  const by = open === "change" ? opening?.by ?? byVisitor : leading ? byPage : byVisitor;
+  shown = { open, subject, by: open && by };
+  if (open && by === byVisitor) {
+    read = true;
+    if (open === "part") wish++;
+  }
+  if (before.open === "change" && open !== "change" && led) lend(true);
+  rest();
+}
+
+const state = () => ({
+  clock: clock.ended() && !jumping ? "ended" : !drawn || jumping || shown.open || nobody() ? "waiting" : "playing",
+  paused: paused !== null, open: shown.open, by: shown.by,
+});
+const hooks = [];
+let [said, saidChange] = ["", null];
+function rest() {
+  const now = state();
+  clock.run(now.clock === "playing" && !now.paused);
+  standStill();
+  const words = JSON.stringify(now);
+  const change = drawn ? changeNow() : null;
+  if (words === said && change === saidChange) return;
+  const differs = words !== said;
+  [said, saidChange] = [words, change];
+  if (differs && drawn && embed) window.frameElement?.dispatchEvent(new Event("state"));
+  for (const hook of hooks) hook();
+}
+
+// While time stands still, so does what never ends on the map; what is on its way, and a panel that opens, still arrives. While nobody sees it,
+// nothing runs.
+const stilled = new Set();
+function standStill() {
+  const holds = ({ effect }) => nobody() || (!clock.runs() && effect?.getComputedTiming().iterations === Infinity && effect.target?.closest(".map-canvas"));
+  for (const each of stilled) {
+    if (holds(each)) continue;
+    stilled.delete(each);
+    if (each.playState === "paused") each.play();
+  }
+  if (clock.runs()) return;
+  for (const each of document.getAnimations()) {
+    if (each.playState !== "running" || !holds(each)) continue;
+    each.pause();
+    stilled.add(each);
+  }
+}
+
+function pause(by) {
+  if (paused !== byVisitor) paused = by;
+  rest();
+}
+function play(by) {
+  if (paused !== byVisitor || by === byVisitor) paused = null;
+  rest();
+}
+
+// ---- Rounds and jumps.
+
+const stage = () => document.querySelector(".map-canvas");
+const fade = (opacity) => (reduced || nobody() ? null : stage()?.animate({ opacity }, { duration: 150, fill: "forwards" }).finished);
+async function settled() {
+  do await frames(); while (asking);
+}
+
+// The map as it is at the time now playing. The page is hidden from itself meanwhile, and so puts every agent where it is instead of moving it
+// there.
+async function redraw() {
+  const seen = (hide) => {
+    away = hide;
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  const now = clock.recorded();
+  told = events.findIndex(({ at }) => at > now);
+  if (told < 0) told = events.length;
+  seen(true);
+  const sessions = events.slice(0, told).findLast(({ name }) => name === "sessions");
+  if (sessions) tell(sessions);
+  comes(Infinity);
+  seen(false);
+  await page.map.reloadMap();
+  await settled();
+}
+
+let jumps = 0;
+// To a played time, behind a fade.
+async function jump(played) {
+  const mine = ++jumps;
+  jumping = true;
+  rest();
+  await fade(0);
+  if (mine !== jumps) return;
+  clock.go(played);
+  await redraw();
+  if (mine !== jumps) return;
+  jumping = false;
+  void fade(1);
+  rest();
+}
+function atEnd() {
+  if (!read && !shown.open && !jumping) void jump(0);
+  else rest();
+}
+function replay() {
+  closeAll();
+  paused = null;
+  return jump(0);
+}
+
+// ---- The change that is ready.
+
+const stateAt = (at) => answer("map_state", { project }, at).body;
+const changeNow = () => changeIn(stateAt(clock.recorded()) ?? {});
+// When a change is ready first, from now on.
+const changeNext = () => lines.find(({ kind, name, at, ok, body }) => kind === "reply" && name === "map_state" && ok && at > clock.recorded() && changeIn(body) !== null)?.at;
+
+// Opens the explanation at its first step, or at its last. The page remembers the step where a reader left, so that is what is set.
+async function openChange(by, last) {
+  if (shown.open === "change" && shown.by === byVisitor) return;
+  const ahead = changeNow() === null ? changeNext() : null;
+  if (ahead === undefined) return;
+  closeAll();
+  const mine = wish;
+  if (ahead !== null) {
+    await jump(playedAt(recording.pairs, ahead));
+    if (mine !== wish) return;
+  }
+  const number = changeNow();
+  const { player: steps } = page.brief;
+  steps.forget(project, number);
+  opening = { mine, by };
+  if (last) {
+    const { body } = await answered("pr_brief", { project, number, full: true });
+    if (mine !== wish) return;
+    steps.open(project, number, 0, body.since ?? "", `${body.landed ?? ""}@${body.brief.written_at}`);
+    // Past the end is the last one, once it is drawn.
+    steps.go(1e6, Infinity);
+    steps.close();
+  }
+  await page.story.openBriefOf(project, number, 0, true);
+}
+
+function closeAll() {
+  wish++;
+  leaveChange();
+  page.sheet.closeSheet();
+}
+
+// ---- The camera of the page around it.
+
+let [led, lending] = [null, false];
+// `glide` as the page's own camera does; one that follows a scroll is there at once.
+function lend(glide) {
+  const canvas = stage();
+  if (!canvas) return;
+  const { left, top } = canvas.getBoundingClientRect();
+  lending = true;
+  page.map.lendCamera({ scale: led.scale, x: led.x - left, y: led.y - top });
+  lending = false;
+  if (!glide) canvas.firstElementChild.classList.remove("glide");
+}
+
+// A part's box in the map's own units, a closed zone's for the parts in it.
+function boxOf(view, id) {
+  const at = page.model.drawnAs(view.zoneOf, id, view.open);
+  const { w, h } = page.model.sizeOf(view.sizes, at);
+  const { x, y } = view.positions[at];
+  return [x - w / 2, y - h / 2, w, h];
+}
+const colourOf = (session) => getComputedStyle(root).getPropertyValue(/--[\w-]+/.exec(page.logos.agentColours(page.logos.logoKey(session)).disc)[0]).trim();
+
+// Runs a command of the page around it, whose doing is not a visitor's.
+function lead(run) {
+  if (!drawn) return;
+  leading = true;
+  try {
+    run();
+    look();
+  } finally {
+    leading = false;
+  }
+}
+
+const demo = {
+  camera({ x, y, scale }) {
+    led = { x, y, scale };
+    if (drawn && !(shown.open === "change" && shown.by === byVisitor)) lend(false);
+  },
+  parts: () => {
+    const view = page?.map.currentMap();
+    return view ? Object.fromEntries(view.doc.parts.map(({ id }) => [id, boxOf(view, id)])) : {};
+  },
+  agents: () => (page?.map.currentMap()?.doc.parts ?? []).flatMap(({ id }) => page.agents.agentsHere([id]).map(({ session }) => ({ session: session.id, part: id, colour: colourOf(session) }))),
+  open: (part) => lead(() => {
+    wish++;
+    leaveChange();
+    const view = page.map.currentMap();
+    if (view.zoneOf[part] !== undefined) page.map.openZone(view.zoneOf[part]);
+    if (page.sheet.sheetPlate() !== part) document.querySelector(`#map .plate[data-id="${CSS.escape(part)}"] .plate-open`)?.click();
+  }),
+  openChange: (step) => lead(() => void openChange(byPage, step === "last")),
+  close: () => lead(closeAll),
+  play: () => play(byPage),
+  pause: () => pause(byPage),
+  replay: () => lead(() => void replay()),
+  covered(is) {
+    covered = is;
+    rest();
+  },
+  state,
+};
+
+/** For the modules beside this one: a visitor's own Pause, Play and Replay, and what they show. */
+export const player = {
+  state,
+  /** The number of the change that is ready for review at the time now playing, null with none. */
+  change: () => (drawn ? changeNow() : null),
+  /** Runs `hook` after each change of `state()` or `change()`. */
+  onState: (hook) => void hooks.push(hook),
+  pause: () => pause(byVisitor),
+  play: () => play(byVisitor),
+  replay: () => void replay(),
+  /** How long the recording really was, in milliseconds. */
+  length: to - from,
+  /** The recorded time now playing. */
+  recorded: clock.recorded,
+  misses,
+  drawn: null,
+};
+
+async function start() {
+  standIn();
+  startInput({ embed, openChange: () => void openChange(byVisitor, false) });
+  const own = (name) => import(new URL(`../${name}.js`, import.meta.url));
+  await own("main");
+  const [map, model, agents, sheet, brief, story, logos] = await Promise.all(["map", "map-model", "map-agents", "map-sheet", "map-brief-player", "map-brief", "logos"].map(own));
+  page = { map, model, agents, sheet, brief, story, logos };
+  map.onCamera(() => { if (led && !lending && opening?.by === byPage && page.brief.player.current()) lend(false); });
+  const watch = new MutationObserver(look);
+  watch.observe(document.getElementById("map-sheet"), { childList: true });
+  watch.observe(document.getElementById("map-brief"), { attributes: true, childList: true });
+  document.addEventListener("visibilitychange", () => { if (!jumping) rest(); });
+  document.addEventListener("animationstart", standStill, true);
+  addEventListener("resize", () => void layOut());
+  new IntersectionObserver((seen) => {
+    unseen = !seen.at(-1).isIntersecting;
+    rest();
+  }).observe(root);
+  do await settled(); while (!map.currentMap());
+  if (led) lend(false);
+  drawn = true;
+  if (embed) window.frameElement?.dispatchEvent(new Event("ready"));
+  rest();
+}
+window.demo = demo;
+player.drawn = start();

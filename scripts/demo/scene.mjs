@@ -3,9 +3,12 @@
 // their explanations stored, and a stand-in `gh`. No agent and no model runs. It needs the debug builds of `studio-server` and
 // `studio-test-support`, which `npm run demo:check` makes.
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { until } from "./chrome.mjs";
+import { linesOf } from "./player/replies.mjs";
 
 const bin = resolve(import.meta.dirname, "../../target/debug");
 // plotkeeper skips a project in the system's temporary folders, and a path in a person's home is private.
@@ -79,6 +82,7 @@ function makeRepository({ repo, other, origin }, { tools, git, commit, change, i
     writeFileSync(join(repo, id, "index.ts"), `export const name = "${id}";\n`);
   }
   git(repo, "init", "-q", "-b", "main");
+  writeFileSync(join(repo, "LICENSE"), "A licence for the sample shop.\n");
   commit(repo, "system-map.json", JSON.stringify(map, null, 2), "The shop and its map");
   for (const pr of [open, merged]) {
     git(repo, "switch", "-qc", pr.branch, "main");
@@ -187,4 +191,38 @@ export function makeScene() {
   /** The person's next prompt to an agent. */
   const say = (prompt) => ask(agents[1], prompt);
   return { work, repo, other, parts: map.parts.map(({ id }) => id), open, merged, plotkeeper, begin, land, say, stop };
+}
+
+/**
+ * The scene, recorded, with a cut of `seconds`: it starts once every part and the explanation were pressed, and a change lands in it. Gives the
+ * recording's folder, which goes with the scene's.
+ */
+export async function recordScene(scene, seconds) {
+  const address = await scene.plotkeeper();
+  scene.begin();
+  const out = join(scene.work, "recording");
+  const folder = join(out, new URL(address).port);
+  const child = spawn(process.execPath, [join(import.meta.dirname, "record.mjs"), "--out", out, address], { env: { ...process.env, TMPDIR: scene.work }, stdio: ["ignore", "ignore", "pipe"] });
+  let said = "";
+  child.stderr.on("data", (chunk) => { said += chunk; });
+  const stop = () => child.kill("SIGTERM");
+  process.on("exit", stop);
+  const lines = () => (existsSync(join(folder, "tape.jsonl")) ? linesOf(readFileSync(join(folder, "tape.jsonl"), "utf8")) : []);
+  await until("the first walk", () => {
+    if (child.exitCode !== null) throw Error(`the recorder stopped: ${said}`);
+    const answers = new Set(lines().filter(({ name }) => name === "map_history" || name === "pr_brief").map(({ name, args }) => args.part ?? name));
+    return answers.size > scene.parts.length;
+  }, 130_000);
+  await delay(1000);
+  const from = Date.now();
+  await delay(seconds * 500);
+  scene.land("Done");
+  await delay(seconds * 500 + 500);
+  const ended = once(child, "exit");
+  child.kill("SIGINT");
+  const [code] = await ended;
+  process.off("exit", stop);
+  if (code !== 0) throw Error(`the recorder ended with ${code}: ${said}`);
+  writeFileSync(join(folder, "cut.json"), JSON.stringify({ from, to: from + seconds * 1000 }));
+  return folder;
 }

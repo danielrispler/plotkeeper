@@ -1,0 +1,215 @@
+// The player's rules as pure functions (spec #1608, "The player" and "The cut"). `build.mjs` cuts and checks a recording with them, and
+// `player.mjs` plays by them. A recording's times are epoch milliseconds; a played time counts from 0 at the cut's start.
+
+// What a question is known by. Whether `map_state` fetches first says nothing of what it answers, and `map_week` and `map_place` repeat the
+// whole map.
+const unsaid = { map_state: ["fetch"], map_week: ["map"] };
+const keyOf = (name, args) => `${name} ${JSON.stringify(Object.entries(args ?? {}).filter(([arg]) => !unsaid[name]?.includes(arg)).sort())}`;
+
+// An answer that the recorded page asked for this long after an event, or sooner, was asked for by it.
+const asksWithin = 500;
+
+/**
+ * Who answers what in `lines`, a recording's in the order of their time. `answer(name, args, now, told)` gives the newest reply that had
+ * arrived by `now`, as `{ ok, body }`. `{ from }` says that it comes only then: there is none yet, or the event told at `told` made the
+ * recorded page ask, and its answer was still on its way. Null: none ever comes. `missed` are the paths of a `map_place` that nothing places.
+ */
+export function answersOf(lines) {
+  const kept = new Map();
+  const keep = (key, reply) => (kept.get(key) ?? kept.set(key, []).get(key)).push(reply);
+  for (const { kind, name, args, asked, at, ok, body, data } of lines) {
+    if (kind === "event") keep(keyOf(name, {}), { asked: at, at, ok: true, body: data });
+    else if (kind !== "reply") continue;
+    // The page asks for groups of its own making, so each path answers for itself.
+    else if (name === "map_place" && ok) for (const [path, parts] of Object.entries(body)) keep(`place ${path}`, { asked, at, ok, body: parts });
+    else keep(keyOf(name, name === "sessions" || name === "projects" ? {} : args), { asked, at, ok, body });
+  }
+  const find = (key, now, told) => {
+    const all = kept.get(key) ?? [];
+    const arrived = all.findLast(({ at }) => at <= now);
+    const coming = all.find(({ asked, at }) => at > now && (!arrived || (asked >= told && asked <= now + asksWithin)));
+    if (coming && !(arrived && arrived.asked >= told)) return { from: coming.at };
+    return arrived ? { ok: arrived.ok, body: arrived.body } : null;
+  };
+  const answer = (name, args, now, told = Infinity) => {
+    if (name !== "map_place") return find(keyOf(name, args), now, told);
+    const placed = Object.keys(args.groups).map((path) => [path, find(`place ${path}`, now, told)]);
+    const from = Math.max(...placed.map(([, found]) => found?.from ?? 0));
+    if (from) return { from };
+    const missed = placed.filter(([, found]) => !found).map(([path]) => path);
+    return { ok: true, body: Object.fromEntries(placed.map(([path, found]) => [path, found?.body ?? []])), ...(missed.length && { missed }) };
+  };
+  return { answer };
+}
+
+// What the map draws of an agent: where it stands, how it looks and what it changed. The same file read again moves nothing.
+const touch = (last) => last && [last.path, last.changed, last.changed && last.at];
+const edits = (step) => ["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(step?.tool) && step.detail;
+const lookOf = (session) => JSON.stringify([
+  session.id, session.state, session.unseen, session.asker?.agent, touch(session.last_touch), edits(session.last_step),
+  session.agents.map((agent) => [agent.id, agent.status, touch(agent.last_touch), edits(agent.last_step)]),
+  session.turns.map(({ files }) => files?.files.map(({ path, added, removed, agent }) => [path, added, removed, agent])),
+]);
+
+// The longest trip, and the line that fades after it (`TRIP.most` and `LIT.fades`, `ui/map-trips.ts`), take 1.95 s.
+const settles = 2000;
+
+// The waits of the cut: where no agent moves, changes its state or changes a file, from `settles` after the last one did.
+function waitsIn(lines, { from, to }) {
+  const changes = [];
+  let was;
+  for (const { kind, name, at, data } of lines) {
+    if (kind !== "event" || name !== "sessions") continue;
+    const looks = data.map(lookOf).sort().join();
+    if (looks !== was) changes.push(at);
+    was = looks;
+  }
+  return changes
+    .map((at, i) => [Math.max(from, at + settles), Math.min(to, changes[i + 1] ?? Infinity)])
+    .filter(([start, end]) => start < end);
+}
+
+/** The pairs of a cut whose waits last `longest` milliseconds at most. */
+export function pairsFor(lines, { from, to }, longest) {
+  const pairs = [[from, 0]];
+  const till = (recorded, shortened = 0) => {
+    const [last, played] = pairs.at(-1);
+    if (recorded > last) pairs.push([recorded, played + recorded - last - shortened]);
+  };
+  for (const [start, end] of waitsIn(lines, { from, to })) {
+    if (end - start <= longest) continue;
+    till(start);
+    till(end, end - start - longest);
+  }
+  till(to);
+  return pairs;
+}
+
+/** What is wrong with a cut's pairs, one line each; none when they keep its rule. */
+export function refusedPairs(lines, { from, to, pairs }) {
+  if (!(pairs?.length > 1) || !pairs.flat().every(Number.isFinite)) return ["there are no pairs of numbers, [recorded, played]"];
+  const wrong = [];
+  if (pairs[0][0] !== from || pairs[0][1] !== 0) wrong.push(`the pairs start at ${pairs[0][0]}, played at ${pairs[0][1]}, and not at ${from}, played at 0`);
+  if (pairs.at(-1)[0] !== to) wrong.push(`the pairs end at ${pairs.at(-1)[0]} and not at ${to}`);
+  const waits = waitsIn(lines, { from: -Infinity, to: Infinity });
+  for (const [i, [end, playedEnd]] of pairs.entries()) {
+    if (i === 0) continue;
+    const [start, playedStart] = pairs[i - 1];
+    const [recorded, played] = [end - start, playedEnd - playedStart];
+    const where = `from ${start} to ${end} (${new Date(start).toISOString()})`;
+    if (recorded <= 0 || played <= 0) wrong.push(`${where} is out of order`);
+    else if (played > recorded) wrong.push(`${where} plays slower than it was recorded`);
+    else if (played < recorded && !waits.some((wait) => wait[0] <= start && end <= wait[1])) wrong.push(`${where} is shortened, and only a wait may be`);
+  }
+  return wrong;
+}
+
+// Between two pairs the time runs evenly.
+function between(pairs, value, a, b) {
+  const next = Math.min(Math.max(pairs.findIndex((pair) => pair[a] >= value), 1), pairs.length - 1);
+  const [low, high] = value > pairs.at(-1)[a] ? [pairs.at(-1), pairs.at(-1)] : [pairs[next - 1], pairs[next]];
+  if (value <= low[a] || low === high) return low[b];
+  return low[b] + (value - low[a]) / (high[a] - low[a]) * (high[b] - low[b]);
+}
+/** The played time of a recorded one, held to the cut. */
+export const playedAt = (pairs, recorded) => between(pairs, recorded, 0, 1);
+/** The recorded time of a played one, held to the cut. */
+export const recordedAt = (pairs, played) => between(pairs, played, 1, 0);
+
+const only = (ids, item) => Object.fromEntries(Object.entries(item ?? {}).filter(([id]) => ids.has(id)));
+
+// A person's own state of the map with `layout`'s arrangement, as dragging its parts would leave it. What the layout doesn't name, the page
+// places by itself. One that names nothing of this map was made for another, and the recording's own arrangement stays.
+function arranged({ source, user }, layout) {
+  const own = { ...user, view: null };
+  if (!layout || !source) return own;
+  const { parts = [], zones = [], actors = [] } = JSON.parse(source);
+  const ids = new Set([...parts, ...zones, ...actors].map(({ id }) => id));
+  const positions = only(ids, layout.positions);
+  if (!Object.keys(positions).length) return own;
+  return { ...own, positions, inside: only(ids, layout.inside), widths: only(ids, layout.widths), heights: only(ids, layout.heights) };
+}
+
+/** A reply as the playable gives it to the page. It leaves things out of four of them, and changes no word and no time. */
+export function asPlayed(name, body, layout) {
+  if (name === "pr_ratify") return [];
+  if (name === "pr_map_review") return null;
+  if (name === "map_week" && body) {
+    const plain = (part) => ({ ...part, commits: part.commits.map((commit) => ({ ...commit, url: null, pr: null })) });
+    return { ...body, parts: Object.fromEntries(Object.entries(body.parts).map(([id, part]) => [id, plain(part)])) };
+  }
+  if (name === "map_state" && body?.user) return { ...body, user: arranged(body, layout) };
+  return body;
+}
+
+/** `value` with every time in it moved by `by`: a number of the size that epoch milliseconds have. */
+export function later(value, by) {
+  if (typeof value === "number") return value > 1e12 && value < 1e13 ? value + by : value;
+  if (Array.isArray(value)) return value.map((item) => later(item, by));
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, later(item, by)]));
+}
+
+// `map_place`'s replies up to `from` as one, then what each later one places anew.
+function placesOf(lines, from) {
+  const placed = new Map();
+  const kept = [];
+  for (const { args, body, ...line } of lines) {
+    const fresh = Object.entries(body).filter(([path, parts]) => placed.get(path) !== JSON.stringify(parts));
+    for (const [path, parts] of fresh) placed.set(path, JSON.stringify(parts));
+    const before = line.at <= from ? kept.pop() : undefined;
+    if (before || fresh.length) kept.push({ ...line, args: { project: args.project }, body: { ...before?.body, ...Object.fromEntries(fresh) } });
+  }
+  return kept;
+}
+
+/** The lines of a recording that a cut plays, each question's together: what was true at its start, and what came new until its end. */
+export function cutLines(lines, { from, to }) {
+  const kept = new Map();
+  const placing = [];
+  for (const line of lines) {
+    const { kind, name, at, ok } = line;
+    if (at > to || (kind !== "event" && kind !== "reply")) continue;
+    if (name === "map_place") {
+      if (ok) placing.push(line);
+      continue;
+    }
+    const told = kind === "event";
+    // A reply to `sessions` or `projects` says what their events say.
+    const key = told || name === "sessions" || name === "projects" ? name : keyOf(name, line.args);
+    const all = kept.get(key) ?? kept.set(key, []).get(key);
+    const last = all.at(-1);
+    const said = (each) => JSON.stringify([each.ok ?? true, each.body ?? each.data]);
+    if (last && name !== "map-landed" && said(last) === said(line)) continue;
+    if (at <= from) all.pop();
+    if (at > from || name !== "map-landed") all.push(name === "map_week" ? { ...line, args: { project: line.args.project } } : line);
+  }
+  return [...kept.values(), placesOf(placing, from)].flat();
+}
+
+/** The number of the change that a `map_state` reply offers to explain, null with none. */
+export const changeIn = (state) =>
+  state.ready?.find(({ brief }) => brief?.chapters.length && !brief.stale && !brief.writing && !brief.quiet && !brief.failed)?.number ?? null;
+
+// What would keep the explanation of `got` from ending on "Could break", on the map of `state` (`ratifyStep`, `ui/ratify.ts`).
+function* spoils(got, state) {
+  const { pr, guard, map_problems: problems, loosenings, brief: { chapters } } = got.brief;
+  if (chapters.length > 1) yield `has ${chapters.length} chapters, and the playable shows one`;
+  else if (chapters[0]?.steps.at(-1)?.k !== "Could break") yield `ends on "${chapters[0]?.steps.at(-1)?.k}" and not on "Could break"`;
+  const begun = state.law_patches?.some((patch) => patch.guards === pr && patch.text);
+  if (guard && (begun || (state.source && JSON.parse(state.source).laws?.length))) yield "offers a law, which adds a step after \"Could break\"";
+  if (problems?.length || loosenings?.some(({ owners }) => !owners.length)) yield "comes with a word on the map check, which adds a step after \"Could break\"";
+}
+
+/** Why the changes that `lines` offer to explain can't be shown, one line each; none when each explanation ends on "Could break". */
+export function refusedExplanations(lines) {
+  const replies = lines.filter(({ kind, ok }) => kind === "reply" && ok);
+  const offered = new Map(replies.filter(({ name }) => name === "map_state").map(({ body }) => [changeIn(body), body]));
+  offered.delete(null);
+  if (!offered.size) return ["no change is ready for review with its explanation"];
+  return [...offered].flatMap(([number, state]) => {
+    const read = replies.filter(({ name, args }) => name === "pr_brief" && args.number === number && !args.landed).map(({ body }) => body);
+    if (!read.some((got) => got?.brief)) return [`the explanation of #${number} was never read, so a press on it has no answer`];
+    return [...new Set(read.filter((got) => got?.brief).flatMap((got) => [...spoils(got, state)]))].map((why) => `the explanation of #${number} ${why}`);
+  });
+}

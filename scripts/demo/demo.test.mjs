@@ -1,0 +1,176 @@
+// The player's rules, as tables (spec #1608, "Testing Decisions"): which reply answers at a time, the recorded time from the played one and
+// back, the pairs a longest wait gives and the ones that are refused, and what the playable leaves out of a reply.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { answersOf, asPlayed, changeIn, cutLines, later, pairsFor, playedAt, recordedAt, refusedExplanations, refusedPairs } from "./player/model.mjs";
+
+const project = "/Users/Shared/demo/shop";
+const reply = (name, args, asked, at, body, ok = true) => ({ kind: "reply", name, args: { project, ...args }, asked, at, ok, body });
+const event = (name, at, data) => ({ kind: "event", name, at, data });
+
+test("a question gets the newest reply that had arrived, never a later one", () => {
+  const { answer } = answersOf([
+    reply("map_history", { part: "cart" }, 90, 100, "cart, early"),
+    reply("map_history", { part: "cart" }, 290, 300, "cart, late"),
+    reply("map_history", { part: "mail" }, 190, 200, "no such part", false),
+    reply("map_state", { fetch: true }, 90, 100, "state, early"),
+    event("map-landed", 400, project),
+    reply("map_state", { fetch: false }, 402, 480, "state, landed"),
+    reply("map_place", { map: "{}", groups: { "a.ts": ["a.ts"], "b.ts": ["b.ts"] } }, 90, 100, { "a.ts": ["cart"], "b.ts": [] }),
+    reply("map_place", { map: "{}", groups: { "c.ts": ["c.ts"] } }, 290, 300, { "c.ts": ["mail"] }),
+    reply("sessions", {}, 90, 100, ["one"]),
+    event("sessions", 200, ["one", "two"]),
+  ]);
+  const cart = { project, part: "cart" };
+  for (const [what, name, args, now, told, expected] of [
+    ["the moment it arrived", "map_history", cart, 100, 0, { ok: true, body: "cart, early" }],
+    ["between two replies", "map_history", cart, 299, 0, { ok: true, body: "cart, early" }],
+    ["after the second", "map_history", cart, 5000, 0, { ok: true, body: "cart, late" }],
+    ["before the first: when it comes", "map_history", cart, 99, 0, { from: 100 }],
+    ["a refusal", "map_history", { project, part: "mail" }, 250, 0, { ok: false, body: "no such part" }],
+    ["never asked", "map_history", { project, part: "stock" }, 250, 0, null],
+    ["whether it fetches first says nothing of what it shows", "map_state", { project, fetch: false }, 200, 0, { ok: true, body: "state, early" }],
+    ["asked for by an event: the reply the recorded page got", "map_state", { project, fetch: false }, 401, 400, { from: 480 }],
+    ["and once it is there", "map_state", { project, fetch: false }, 481, 400, { ok: true, body: "state, landed" }],
+    ["a group of the page's own making", "map_place", { project, map: "{ }", groups: { "b.ts": ["b.ts"], "c.ts": ["c.ts"] } }, 300, 0, { ok: true, body: { "b.ts": [], "c.ts": ["mail"] } }],
+    ["a path placed later", "map_place", { project, groups: { "a.ts": ["a.ts"], "c.ts": ["c.ts"] } }, 200, 0, { from: 300 }],
+    ["a path never placed, beside one that is", "map_place", { project, groups: { "b.ts": ["b.ts"], "d.ts": ["d.ts"] } }, 300, 0, { ok: true, body: { "b.ts": [], "d.ts": [] }, missed: ["d.ts"] }],
+    ["a list that an event brought since", "sessions", { }, 250, 0, { ok: true, body: ["one", "two"] }],
+  ]) assert.deepEqual(answer(name, args, now, told), expected, what);
+});
+
+// Three agents' worth of nothing new but for what a row names, a line each time the page heard of them.
+const agent = (more) => ({ id: "a1", state: "running", last_touch: { path: "cart/a.ts", changed: false, at: 1 }, last_step: null, asker: null, turns: [{ files: null }], agents: [], ...more });
+const moved = { last_touch: { path: "mail/b.ts", changed: false, at: 2 } };
+const tape = [
+  event("sessions", 10_000, [agent({ last_event_at: 1 })]),
+  event("sessions", 11_000, [agent({ ...moved, last_event_at: 2 })]),
+  event("sessions", 20_000, [agent({ ...moved, last_event_at: 3 })]),
+  event("sessions", 30_000, [agent({ ...moved, state: "needs_you" })]),
+];
+
+test("only a wait is shortened, from 2 s after the last thing an agent did", () => {
+  const all = { from: 10_000, to: 40_000 };
+  for (const [what, cut, longest, pairs] of [
+    ["both waits", all, 4000, [[10_000, 0], [13_000, 3000], [30_000, 7000], [32_000, 9000], [40_000, 13_000]]],
+    ["the longer one alone", all, 10_000, [[10_000, 0], [13_000, 3000], [30_000, 13_000], [40_000, 23_000]]],
+    ["none that long", all, 60_000, [[10_000, 0], [40_000, 30_000]]],
+    ["a cut that starts and ends within waits", { from: 20_000, to: 38_000 }, 1000, [[20_000, 0], [30_000, 1000], [32_000, 3000], [38_000, 4000]]],
+  ]) {
+    assert.deepEqual(pairsFor(tape, cut, longest), pairs, what);
+    assert.deepEqual(refusedPairs(tape, { ...cut, pairs }), [], what);
+  }
+});
+
+test("an agent that moves, changes its state or changes a file ends a wait", () => {
+  const edited = { last_step: { tool: "Edit", detail: "cart/a.ts" } };
+  const files = [{ files: { files: [{ path: "cart/a.ts", added: 1, removed: 0 }] } }];
+  for (const [what, before, after, ends] of [
+    ["a move", {}, moved, true],
+    ["a state", {}, { state: "your_turn" }, true],
+    ["an edit under way", {}, edited, true],
+    ["the same file changed again", { last_touch: { path: "cart/a.ts", changed: true, at: 1 } }, { last_touch: { path: "cart/a.ts", changed: true, at: 2 } }, true],
+    ["a turn's files", {}, { turns: files }, true],
+    ["a subagent", {}, { agents: [{ id: "w1", status: "running", last_touch: null, last_step: null }] }, true],
+    ["the same file read again", {}, { last_touch: { path: "cart/a.ts", changed: false, at: 2 } }, false],
+    ["a command that ran", {}, { last_step: { tool: "Bash", detail: null } }, false],
+  ]) {
+    const heard = [event("sessions", 0, [agent(before)]), event("sessions", 20_000, [agent(after)])];
+    assert.equal(pairsFor(heard, { from: 0, to: 20_000 }, 1000).length, 3, what);
+    assert.equal(pairsFor(heard, { from: 0, to: 30_000 }, 1000).length, ends ? 5 : 3, what);
+  }
+});
+
+test("a time is played and found again", () => {
+  const pairs = [[10_000, 0], [13_000, 3000], [30_000, 7000], [40_000, 17_000]];
+  for (const [recorded, played] of [[10_000, 0], [11_500, 1500], [13_000, 3000], [21_500, 5000], [30_000, 7000], [35_000, 12_000], [40_000, 17_000]]) {
+    assert.equal(playedAt(pairs, recorded), played);
+    assert.equal(recordedAt(pairs, played), recorded);
+  }
+  assert.deepEqual([playedAt(pairs, 9000), playedAt(pairs, 50_000), recordedAt(pairs, -5), recordedAt(pairs, 99_000)], [0, 17_000, 10_000, 40_000]);
+});
+
+test("pairs that break the cut's rule are refused, with what and where", () => {
+  const cut = { from: 10_000, to: 40_000 };
+  for (const [what, pairs, said] of [
+    ["work shortened", [[10_000, 0], [12_000, 1000], [40_000, 29_000]], [/10000 to 12000 .*only a wait/]],
+    ["a wait and the work after it", [[10_000, 0], [13_000, 3000], [31_000, 7000], [40_000, 16_000]], [/13000 to 31000 .*only a wait/]],
+    ["the first 2 s after a move", [[10_000, 0], [12_500, 2500], [30_000, 7000], [40_000, 17_000]], [/12500 to 30000 .*only a wait/]],
+    ["a wait made longer", [[10_000, 0], [13_000, 3000], [30_000, 30_000], [40_000, 40_000]], [/13000 to 30000 .*slower/]],
+    ["back in time", [[10_000, 0], [30_000, 20_000], [20_000, 21_000], [40_000, 41_000]], [/30000 to 20000 .*order/]],
+    ["a jump", [[10_000, 0], [13_000, 3000], [30_000, 3000], [40_000, 13_000]], [/13000 to 30000 .*order/]],
+    ["another start", [[11_000, 0], [40_000, 29_000]], [/start.* 10000/]],
+    ["another end", [[10_000, 0], [39_000, 29_000]], [/end.* 40000/]],
+    ["none", [], [/no pairs/]],
+    ["no numbers", [[10_000, 0], ["40000", 30_000]], [/no pairs/]],
+  ]) {
+    const refused = refusedPairs(tape, { ...cut, pairs });
+    assert.equal(refused.length, said.length, `${what}: ${refused.join("; ")}`);
+    said.forEach((words, i) => assert.match(refused[i], words, what));
+  }
+});
+
+test("four replies go on without what the playable leaves out", () => {
+  const source = JSON.stringify({ parts: [{ id: "cart" }, { id: "mail" }], zones: [{ id: "back" }], actors: [{ id: "buyer" }], laws: [] });
+  const user = { positions: { cart: [1, 1] }, inside: { back: { stock: [5, 5] } }, tiers: { cart: "core" }, view: { x: 1, y: 2, scale: 1 }, widths: { cart: 300 } };
+  const state = (more) => ({ project, source, user: { ...user, ...more } });
+  const layout = { positions: { cart: [0, 0], buyer: [9, 9], gone: [7, 7] }, widths: { cart: 204, gone: 204 }, heights: { cart: 76 } };
+  const week = { parts: { cart: { lines: 3, commits: [{ sha: "c1", subject: "Empty it", url: "https://example.com/c1", pr: 5 }] } }, areas_changed: 1 };
+  for (const [what, name, body, given, expected] of [
+    ["nothing to accept or overturn", "pr_ratify", [{ id: "d1" }], null, []],
+    ["no review of the map's words", "pr_map_review", { state: "idle", changed: true }, null, null],
+    ["commits as plain text", "map_week", week, null, { parts: { cart: { lines: 3, commits: [{ sha: "c1", subject: "Empty it", url: null, pr: null }] } }, areas_changed: 1 }],
+    ["no saved camera, and its own arrangement", "map_state", state(), null, state({ view: null })],
+    ["a layout's arrangement, of what is on the map", "map_state", state(), layout, state({ view: null, positions: { cart: [0, 0], buyer: [9, 9] }, inside: {}, widths: { cart: 204 }, heights: { cart: 76 } })],
+    ["a layout made for another map", "map_state", state(), { positions: { math: [0, 0] } }, state({ view: null })],
+    ["any other reply", "map_history", { entries: [{ url: "https://example.com" }] }, layout, { entries: [{ url: "https://example.com" }] }],
+  ]) assert.deepEqual(asPlayed(name, body, given), expected, what);
+});
+
+test("a round is the same recording with every time later", () => {
+  const was = { at: 1_798_152_600_000, turns: [{ started_at: 1_798_152_000_500.5, prompt: "1798152600000" }], lines: 40, pr: 7, day: 1_798_152_600, none: null };
+  assert.deepEqual(later(was, 1000), { ...was, at: 1_798_152_601_000, turns: [{ started_at: 1_798_152_001_500.5, prompt: "1798152600000" }] });
+});
+
+test("a cut keeps what it plays, and what was true at its start", () => {
+  const [early, start, same, inside, after] = [["cart", 50, "a"], ["cart", 90, "b"], ["cart", 120, "b"], ["cart", 150, "c"], ["cart", 250, "d"]].map(([part, at, body]) => reply("map_history", { part }, at - 5, at, body));
+  const lines = [{ kind: "start", at: 0, version: "1", project }, event("sessions", 40, ["old"]), early, event("sessions", 60, ["one"]), start, event("sessions", 110, ["two"]), same, inside, { kind: "left-out", name: "cards", at: 160 }, event("sessions", 210, ["late"]), after];
+  assert.deepEqual(new Set(cutLines(lines, { from: 100, to: 200 })), new Set([event("sessions", 60, ["one"]), start, event("sessions", 110, ["two"]), inside]));
+  const placed = reply("map_place", { map: "{}", groups: { "a.ts": ["a.ts"] } }, 100, 105, { "a.ts": [] });
+  assert.deepEqual(cutLines([placed], { from: 100, to: 200 }), [{ ...placed, args: { project } }], "without the map in its question");
+});
+
+const step = (k) => ({ k, h: "", b: "" });
+const story = (steps, more) => ({ ...more, brief: { pr: 7, head: "h1", ...more?.stored, brief: { overview: [], chapters: [{ steps }] } } });
+const ready = (brief, more) => ({ project, source: JSON.stringify({ laws: [] }), ready: [{ number: 7, brief }], ...more });
+const read = { chapters: [{}], stale: false, writing: false };
+
+test("the change is ready once its explanation is there", () => {
+  for (const [what, brief, expected] of [
+    ["ready", read, 7], ["none yet", null, null], ["being written", { ...read, chapters: [], writing: true }, null],
+    ["an older head's", { ...read, stale: true }, null], ["none was worth writing", { ...read, chapters: [], quiet: true }, null], ["it could not be written", { ...read, failed: "why" }, null],
+  ]) assert.equal(changeIn(ready(brief)), expected, what);
+});
+
+test("an explanation that doesn't end on Could break is refused", () => {
+  const ends = [step("Now"), step("Could break")];
+  const guard = { stored: { guard: { parts: ["cart"] } } };
+  const lawful = { source: JSON.stringify({ laws: [{ id: "l1" }] }) };
+  for (const [what, got, state, said] of [
+    ["ends on it", story(ends), {}, null],
+    ["another last step", story([step("Now"), step("After")]), {}, /#7 .*ends on "After"/],
+    ["a law to offer, on a map with laws", story(ends, guard), lawful, /#7 .*law/],
+    ["a law to offer, on a map with none", story(ends, guard), {}, null],
+    ["a law to offer that was begun", story(ends, guard), { law_patches: [{ guards: 7, text: "Carts empty" }] }, /#7 .*law/],
+    ["a map that fails its check", story(ends, { stored: { map_problems: ["no such part"] } }), {}, /#7 .*map check/],
+    ["a map change that loosens the check", story(ends, { stored: { loosenings: [{ problem: "gone", owners: [] }] } }), {}, /#7 .*map check/],
+    ["several chapters", { brief: { pr: 7, brief: { overview: [], chapters: [{ steps: ends }, { steps: ends }] } } }, {}, /#7 .*2 chapters/],
+  ]) {
+    const lines = [reply("map_state", {}, 0, 5, ready(read, state)), reply("pr_brief", { number: 7, full: true }, 10, 20, got)];
+    const refused = refusedExplanations(lines);
+    assert.equal(refused.length, said ? 1 : 0, `${what}: ${refused}`);
+    if (said) assert.match(refused[0], said, what);
+  }
+  assert.match(refusedExplanations([reply("map_state", {}, 0, 5, ready(null))])[0], /no change/);
+  assert.match(refusedExplanations([reply("map_state", {}, 0, 5, ready(read))])[0], /#7 .*never read/);
+});
