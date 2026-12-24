@@ -63,7 +63,7 @@ test("the install line shows after beforeinstallprompt from the second day of us
     { name: "a browser with no first day starts today", first: null, shows: false, hidden: true, day: "2026-12-24" },
     { name: "a later load on the first day keeps it hidden", first: "2026-12-24", act: back, shows: false, hidden: true, day: "2026-12-24" },
     { name: "a page left open shows it when looked at the next day", first: null, act: nextDay, shows: false, hidden: false, day: "2026-12-24" },
-    { name: "a store that throws never shows it", throws: true, shows: false, hidden: true },
+    { name: "a store that throws never shows it, not in a page left open to the next day either", throws: true, act: nextDay, shows: false, hidden: true },
     { name: "a standalone window never shows it", stand: true, shows: false, hidden: true },
     { name: "Install prompts and hides it for good", act: (line) => press(line, "Install"), shows: true, hidden: true, prompted: 1, kept: "1" },
     { name: "a later load after a press keeps it hidden", stored: "1", shows: false, hidden: true, kept: "1" },
