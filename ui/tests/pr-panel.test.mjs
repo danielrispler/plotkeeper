@@ -1269,7 +1269,7 @@ test("when gh cannot be asked the button stays usable and claims nothing about g
   assert.equal(box().querySelector(".pr-story-note"), null);
 });
 
-// The cost line is Build my map's (`buildUsage`): subscription share, API estimate or the plain login.
+// The cost line is Explain my map's (`buildUsage`): subscription share, API estimate or the plain login.
 for (const [name, estimate, want, share] of [
   ["a subscription", { text: "1–3% of the 5-hour window", measured: "2026-12-01" }, "Uses your Claude subscription · about 2 min", true],
   ["an API key", { text: "$0.19–$0.34", measured: null, api: true }, "about $0.19–$0.34 · about 2 min", false],

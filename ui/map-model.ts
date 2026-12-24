@@ -352,7 +352,7 @@ const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${name
 // Languages whose code has no imports to draw links from: they never trigger the languages line.
 const noImports = new Set(["HTML", "CSS", "SQL", "Shell", "Protobuf"]);
 
-/** The languages line beside Build my map: the unread languages that have imports, which get parts but no links; null when there are none. */
+/** The languages line beside Explain my map: the unread languages that have imports, which get parts but no links; null when there are none. */
 export function languagesLine(unread: string[]): string | null {
   const named = unread.filter((language) => !noImports.has(language));
   return named.length ? `${listed(named)}: parts only, no links yet.` : null;

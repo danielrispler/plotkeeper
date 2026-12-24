@@ -52,15 +52,15 @@ export const spentLine = (figure: Figure | null | undefined, className = "", tag
   figure ? explained(lineOf(`Took ${figure.text}`, className, tag), costHover(figure)) : null;
 
 // A large run's words: beside an API key's price, or a sentence of its own.
-const largeOf = (what: "build" | "update", large: boolean, api: boolean) => ({
+const largeOf = (what: "map" | "update", large: boolean, api: boolean) => ({
   size: large && api ? ` · Large ${what}` : "",
   warning: large && !api ? `Large ${what}: may use a large share of your plan's limit` : null,
 });
 
-/** Build my map's and a past story's line, with their time. */
+/** Explain my map's and a past story's line, with their time. */
 export function buildUsage(figure: Figure | null | undefined, time: string, large = false) {
   const { words, hover } = usageOf(figure);
-  const { size, warning } = largeOf("build", large, Boolean(figure?.api));
+  const { size, warning } = largeOf("map", large, Boolean(figure?.api));
   return { line: `${words}${size} · ${time}`, share: figure?.measured ? hover : null, warning };
 }
 

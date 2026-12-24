@@ -242,7 +242,7 @@ const readAgainOnFailure = <T>(read: () => Promise<T>) => read().catch(() => rea
 const readDraft = (project: string) => readAgainOnFailure(() => invoke("map_draft", { project }));
 // A map that appeared during the build ended it: the server says so once, on whichever read comes first. Only the project on screen hears it.
 const appearedNotice = (path: string, draft: MapDraft | null | undefined) => {
-  if (draft?.save?.state === "appeared" && path === project && mapShown()) showErrorToast("A map appeared in this project, so your build was not saved");
+  if (draft?.save?.state === "appeared" && path === project && mapShown()) showErrorToast("A map appeared in this project, so yours was not saved");
 };
 
 // Reads the project's map; `fetch` asks `origin` first, within the server's cooldown. A reply for a project no longer shown, or older than the

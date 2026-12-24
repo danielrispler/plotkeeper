@@ -16,7 +16,7 @@
 //! - **The limits.** One run at a time per project, or one batch of runs that hold the project's slot together
 //!   ([`Runner::submit_batch`]), the others queued in the order they were asked for; a time limit the launcher keeps; a
 //!   third of the cores for builds; and a failure on the login or a rate limit pauses every queue until
-//!   [`Runner::resume`], except for a First map batch with a pass from Build my map or Retry.
+//!   [`Runner::resume`], except for a First map batch with a pass from Explain my map or Retry.
 
 use crate::records::Notice;
 use crate::run_cost::{self, Figure, PlanKind};

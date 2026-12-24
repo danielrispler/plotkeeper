@@ -41,7 +41,7 @@ pub struct MapScan {
     pub splits: BTreeMap<String, Vec<String>>,
     /// The zones the edit removed because fewer than two parts were left in them (#855); none for the scan.
     pub dissolved: Vec<Dissolved>,
-    /// What Build my map is estimated to cost for the skeleton's parts, its reviewers and redrafts included (`run_cost.rs`).
+    /// What Explain my map is estimated to cost for the skeleton's parts, its reviewers and redrafts included (`run_cost.rs`).
     pub estimate: Option<crate::run_cost::Figure>,
     pub ms_per_part: Option<u64>,
 }
