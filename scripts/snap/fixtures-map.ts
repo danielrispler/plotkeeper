@@ -2090,6 +2090,11 @@ export const draftHarness = `
     };
     const tierOf = (id) => (openCard(id), card(id)?.querySelector('[aria-pressed="true"][data-tier]')?.dataset.tier);
     const plate = (id) => document.querySelector('#map .map-drafting .plate[data-id="' + id + '"]');
+    // Waits until every transition under the node has ended, the camera's glide included, however slow the machine is.
+    const settled = async (node) => {
+      const running = () => node.getAnimations({ subtree: true }).filter((each) => each instanceof CSSTransition);
+      for (let left = running(); left.length; left = running()) await Promise.allSettled(left.map((each) => each.finished));
+    };
     const fixedPlates = () => {
       const boxes = [...document.querySelectorAll("#map-body .plate")].map(node => [node.dataset.id, node.getBoundingClientRect()]);
       if (!boxes.length) log("snap:fail no plates to track");
@@ -3174,13 +3179,13 @@ export const mapWeekLive = (mode: "sessions" | "git" | "quiet"): Fixture => {
       const writes = sent.length;
       const rim = () => parseFloat(getComputedStyle(store).boxShadow.match(/0px 0px 0px ([0-9.]+)px/)?.[1]);
       lendCamera({ x: 64, y: 64, scale: 1 });
-      if (${mode === "git"}) await wait(200);
+      if (${mode === "git"}) await settled(store);
       const detailRim = rim();
       const blur = () => parseFloat(/0px 0px ([\\d.]+)px/.exec(getComputedStyle(mist).boxShadow)?.[1]);
       const detailBlur = blur();
       for (const scale of scales) {
         lendCamera({ x: 64, y: 64, scale });
-        if (${mode === "git"}) await wait(200);
+        if (${mode === "git"}) await settled(store);
         if (weekly().length) log("snap:fail retired weekly bracket at scale " + scale);
         if (band.checkVisibility() !== (scale >= 12 / 14)) log("snap:fail staleness band visibility at scale " + scale);
         const screenRim = scale * rim();
@@ -3340,7 +3345,7 @@ export const mapPersonal = (zoned = false): Fixture => {
     answer("map_state", live);
     await land(null);
     document.getElementById("fit-map-button").click();
-    await wait(500);
+    await settled(body);
     const fixed = fixedPlates();
     if (!${zoned} && start()?.textContent !== weeklyStart) return log("snap:fail Ready did not show this week's starting part");
     const misted = ${JSON.stringify(mapState({
