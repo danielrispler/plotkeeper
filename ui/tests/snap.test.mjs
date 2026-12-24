@@ -253,8 +253,11 @@ test("consoleLines reads the page's console lines out of Chrome's stderr", () =>
     '[1116/101010.000:INFO:CONSOLE:5] "rail scrollTop 120", source: http://127.0.0.1:1/index.html (5)',
     "[1116/101010.000:ERROR:something_else.cc:1] not console",
     '[1116/101010.000:INFO:CONSOLE:6] "snap:fail it said \\"no\\"", source: http://127.0.0.1:1/index.html (6)',
+    // A message with line breaks goes over several lines of stderr (#1570).
+    '[1116/101010.000:INFO:CONSOLE:7] "snap:fail Tab reached Undo\n\n  , not Dismiss", source: http://127.0.0.1:1/index.html (7)',
+    '[1116/101010.000:INFO:CONSOLE:8] "after it", source: http://127.0.0.1:1/index.html (8)',
   ].join("\n");
-  assert.deepEqual(consoleLines(stderr), ["rail scrollTop 120", 'snap:fail it said "no"']);
+  assert.deepEqual(consoleLines(stderr), ["rail scrollTop 120", 'snap:fail it said "no"', "snap:fail Tab reached Undo\n\n  , not Dismiss", "after it"]);
 });
 
 test("a non-zero Chrome status reports the status and the last lines of its stderr; a zero status reports nothing", () => {
@@ -323,14 +326,16 @@ test("a Chrome slow to tear down after writing the screenshot passes, without sn
   assert.ok(Date.now() - started < 10000, `snap waited ${Date.now() - started} ms for Chrome's teardown`);
 });
 
-test("a page that logged snap:fail still fails when Chrome is ended at its screenshot (#413)", async () => {
-  const line = `echo '[1124/103501.828596:INFO:CONSOLE:61] "snap:fail the card never drew", source: http://127.0.0.1:1/index.html (61)' >&2`;
-  const started = Date.now();
-  const run = await runSnap(slowTeardown(line));
-  assert.notEqual(run.status, 0);
-  assert.match(run.output, /^snap:fail the card never drew/m);
-  assert.doesNotMatch(run.output, /^wrote /m);
-  assert.ok(Date.now() - started < 10000, `snap waited ${Date.now() - started} ms for Chrome's teardown`);
+test("a page that logged a failure still fails when Chrome is ended at its screenshot (#413), a line break in it or not (#1570)", () => {
+  for (const said of ["snap:fail the card never drew", "snap:fail Tab reached Undo\n  , not Dismiss", "Uncaught Error: the card\nnever drew"]) {
+    const line = `echo '[1124/103501.828596:INFO:CONSOLE:61] "${said}", source: http://127.0.0.1:1/index.html (61)' >&2`;
+    const started = Date.now();
+    const run = runSnap(slowTeardown(line));
+    assert.notEqual(run.status, 0, said);
+    assert.ok(run.output.startsWith(said), run.output);
+    assert.doesNotMatch(run.output, /^wrote /m);
+    assert.ok(Date.now() - started < 10000, `snap waited ${Date.now() - started} ms for Chrome's teardown`);
+  }
 });
 
 // Chrome's DevTools port opens only for a fixture that asks for real input (#454): real pointer or real keys.

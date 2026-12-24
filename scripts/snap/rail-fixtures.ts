@@ -333,13 +333,16 @@ const timedOutScript = `${planViewChecks}
 const rowScript = `
   const view = document.getElementById("plan-view");
   [...view.querySelectorAll("button")].find((b) => b.textContent === "Back to the story")?.click();
-  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  await Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {})));
+  // Ended here, not waited for: under virtual time their frames can come only after the script's budget (#1570). A spinner turns for
+  // ever, and an animation driven by scrolling has no end in time.
+  const ends = (a) => a.timeline instanceof DocumentTimeline && a.effect.getComputedTiming().iterations !== Infinity;
+  for (const animation of document.getAnimations().filter(ends)) animation.finish();
   if (view.checkVisibility()) log("snap:fail the plan view still shows");
   if (!document.getElementById("story").checkVisibility()) log("snap:fail the story does not show");
   const row = document.querySelector("#dock .plan-row");
   if (!row?.checkVisibility() || row.textContent !== "Plan waiting: open the plan view") log("snap:fail no plan row in the dock");
-  if (document.querySelector("#dock .decision")) log("snap:fail the dock still holds a plan card");`;
+  if (document.querySelector("#dock .decision")) log("snap:fail the dock still holds a plan card");
+  log("plan row ok");`;
 // #901: an answered plan, read-only in the plan view, opened from the story: the latest through the header's Plan link (approved on the
 // card in auto mode, or in the terminal), an earlier one through "Earlier plans" (sent back with a note). The bar is one quiet line.
 const planDecision = (fields: Partial<Decision>): Decision => ({
@@ -375,7 +378,7 @@ export const railStates = {
   railIdle: () => build("idle", { withBrief: true }),
   railPlanAsk: () => ({ ...planned(build("needs_you", { ask: planAsk })), snapScript: planScript }),
   railPlanTimedOut: () => ({ ...timedOut(), snapScript: timedOutScript }),
-  railPlanRow: () => ({ ...planned(build("needs_you", { ask: planAsk })), snapScript: rowScript }),
+  railPlanRow: () => ({ ...planned(build("needs_you", { ask: planAsk })), snapScript: rowScript, snapDone: "plan row ok" }),
   railPlanWithPermission: () => ({ ...withPermission(), snapScript: withPermissionScript }),
   railPlanRefused: () => ({ ...planned(build("needs_you", { ask: planAsk })), answer: { __throw: "Answered in the terminal" } as never, snapScript: refusedScript }),
   railPlanApproved: () => ({ ...answered([planDecision({})]), snapScript: answeredScript(byLink, "Approved · auto mode") }),
