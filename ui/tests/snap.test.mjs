@@ -17,7 +17,7 @@ import { shard } from "../../scripts/snap/shard.mjs";
 // The stub answers what the page's transport asks: `fetch` of `/api/<command>`, read as the transport reads it.
 const stubbed = (source, extra = {}) => {
   const window = {};
-  vm.runInNewContext(source, { window, Date, ...extra });
+  vm.runInNewContext(source, { window, Date, navigator: {}, ...extra });
   const invoke = async (command, args) => {
     const reply = await window.fetch(`/api/${command}`, { method: "POST", body: JSON.stringify(args ?? {}) });
     const body = await reply.json();
@@ -41,9 +41,9 @@ test("the stub is injected before the app's module script, and the fixture is no
   assert.ok(index.indexOf("__snapEmit") === -1);
 });
 
-test("the fixture can set the app's shortcut platform before it loads", () => {
+test("the page is on a Mac before the app loads, unless the fixture names another platform", () => {
   for (const [platform, expectedLegacy, expectedHints] of [
-    [undefined, "Win32", "Windows"],
+    [undefined, "MacIntel", "macOS"],
     ["mac", "MacIntel", "macOS"],
     ["linux", "Linux x86_64", "Linux"],
   ]) {
@@ -365,7 +365,7 @@ test("a page that logged a failure still fails when Chrome is ended at its scree
 test("Chrome runs with its DevTools port for real keys or a frames folder, and without it for a fixture with neither, one that calls the frame helper included", async (t) => {
   // A stand-in Chrome that writes its arguments as the screenshot, and logs the demos' ok lines.
   const argsAsShot = `for a in "$@"; do case "$a" in --screenshot=*) out="\${a#--screenshot=}";; esac; done
-echo '[1124/103501.828596:INFO:CONSOLE:61] "keys ok", source: http://127.0.0.1:1/index.html (61)' >&2
+echo '[1124/103501.828596:INFO:CONSOLE:61] "skip link ok", source: http://127.0.0.1:1/index.html (61)' >&2
 echo '[1124/103501.828596:INFO:CONSOLE:62] "frames ok", source: http://127.0.0.1:1/index.html (62)' >&2
 printf '%s\\n' "$@" > "$out"
 echo "1 bytes written to file $out" >&2`;
@@ -378,7 +378,7 @@ echo "1 bytes written to file $out" >&2`;
   /** @type {{ row: string; fixture: string; folder: string | null; opens: boolean }[]} */
   const rows = [
     { row: "mapBusy", fixture: "mapBusy", folder: null, opens: false },
-    { row: "snapRealKeys", fixture: "snapRealKeys", folder: null, opens: true },
+    { row: "skipLink", fixture: "skipLink", folder: null, opens: true },
     { row: "mapBusy with frames", fixture: "mapBusy", folder: frames, opens: true },
     { row: "snapFrames", fixture: "snapFrames", folder: null, opens: false },
     { row: "snapFrames with frames", fixture: "snapFrames", folder: frames, opens: true },
@@ -401,7 +401,7 @@ test("real input lets the page clock advance while Chrome delivers an event, the
       const code = url === poll && ticks >= 2 ? status : 202;
       return Promise.resolve({ ok: code < 400, status: code, text: () => Promise.resolve(code === 202 ? poll : "mouseMoved timed out") });
     } };
-    vm.runInNewContext(stubSource({}), { window, URLSearchParams, setTimeout: fn => { ticks++; fn(); } });
+    vm.runInNewContext(stubSource({}), { window, navigator: {}, URLSearchParams, setTimeout: fn => { ticks++; fn(); } });
     const click = window.__snapClick({ getBoundingClientRect: () => ({ left: 0, top: 0, width: 10, height: 10 }) });
     if (status === 200) await click;
     else await assert.rejects(click, /no real click: mouseMoved timed out/);
@@ -435,7 +435,7 @@ test("__snapFrame resolves at once without a frames folder, and with one starts 
       return Promise.resolve({ ok: true, status: start ? 200 : answers.shift() });
     };
     const window = { fetch };
-    vm.runInNewContext(source, { window, Date, setTimeout, URLSearchParams, addEventListener: () => {} });
+    vm.runInNewContext(source, { window, Date, navigator: {}, setTimeout, URLSearchParams, addEventListener: () => {} });
     if (refused) await assert.rejects(window.__snapFrame(1500), /no frame: a frame's hold must be above 0/, row);
     else await window.__snapFrame(1500);
     assert.deepEqual(asked, expected, row);

@@ -25,7 +25,7 @@ export const selfCheck: Record<string, { fixture: () => Fixture; reason: RegExp 
   failLineBroken: { fixture: () => page(`log("snap:fail on purpose,\\nover two lines");`), reason: /^snap:fail on purpose,\nover two lines$/ },
   uncaughtError: { fixture: () => page(`setTimeout(() => { throw new Error("thrown on purpose"); }, 300);`), reason: /^Uncaught Error: thrown on purpose/ },
   rejectedPromise: { fixture: () => page(`await new Promise((done) => requestAnimationFrame(done)); void Promise.reject(new Error("rejected on purpose"));`), reason: /^Uncaught \(in promise\) Error: rejected on purpose/ },
-  rejectedOnTheClock: { fixture: () => page(`void Promise.reject(new Error("rejected on purpose"));`, { realTime: true }), reason: /^Uncaught \(in promise\) Error: rejected on purpose/ },
+  rejectedOnTheClock: { fixture: () => page(`void Promise.reject(new Error("rejected on purpose"));`, { realTime: "the wait after the last line is the real clock's" }), reason: /^Uncaught \(in promise\) Error: rejected on purpose/ },
   neverEnds: { fixture: () => page(`await new Promise(() => {});`), reason: /^the page never reached its end/ },
   noLastLine: { fixture: () => page(`return;`, { snapDone: "all looked at" }), reason: /^the script never logged its last line, "all looked at"/ },
   lowContrast: { fixture: () => page(put(`<p style="position: fixed; top: 200px; left: 500px; z-index: 99; background: #fff; color: #ddd">Hard to read</p>`), { contrast: true }), reason: /^snap:fail contrast: .*Hard to read/ },

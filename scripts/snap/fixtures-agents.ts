@@ -3,7 +3,7 @@
 // a new fixture is added there.
 
 import type { MapDraft, Session, Subagent } from "../../ui/types.ts";
-import { base, type Fixture } from "./base.ts";
+import { base, type Fixture, settledHarness } from "./base.ts";
 import { briefOf, busyPlace, busySessions, mapBrief, mapFile, mapOpened, mapScanOf, mapState, openBrief, session, storySteps, subagent } from "./fixtures-shared.ts";
 
 /**
@@ -195,7 +195,7 @@ const mapAgentList = (): Fixture => {
       await __snapClick(count("core"));
       await wait(200);
       if (!listOpen()) log("snap:fail the list did not open again");`, "agent list ok");
-  return { ...f, sessions, realTime: true };
+  return { ...f, sessions, realTime: "it reads a fade's end, and a fade moves only when a frame is drawn" };
 };
 
 /**
@@ -205,8 +205,11 @@ const mapAgentList = (): Fixture => {
  * on the avatar.
  */
 const mapAgentFound = (): Fixture => ({
-  realTime: true,
+  realTime: "it reads a fade's end, and a fade moves only when a frame is drawn",
   ...crowdFixture(`
+      ${settledHarness}
+      // The page has answered, and its fades have ended.
+      const ended = async (ms) => { await wait(ms); await settled(document.getElementById("map")); };
       const row = document.querySelector('#groups .session-row[data-key="s1 "]');
       const tag = document.getElementById("map-crew-tag");
       const faint = () => [...document.querySelectorAll("#map :is(.avatar, .crew-count)")].filter((one) => Number(getComputedStyle(one).opacity) < 0.3).map((one) => one.dataset.agent ?? one.textContent).sort().join();
@@ -220,47 +223,47 @@ const mapAgentFound = (): Fixture => ({
       };
       const lost = (when) => { if (faint() || tag.matches(":popover-open") || document.querySelector("#groups .found, #map .found")) log("snap:fail " + when + " something stays found: " + faint() + " " + tag.matches(":popover-open")); };
       await __snapMove(avatar("s1"));
-      await wait(300);
+      await ended(300);
       finds("the pointer on an avatar", "#311 · Live agents: Editing");
       await __snapMove(avatar("s1 w1"));
-      await wait(300);
+      await ended(300);
       finds("the pointer on its Worker's", "#311 · Live agents, subagent Map chips: Editing");
       await __snapMove(row);
-      await wait(300);
+      await ended(300);
       finds("the pointer on its row", "#311 · Live agents: Editing");
       if (!document.querySelector("#map .foot-firm")) log("snap:fail the found session has no footprint");
       await __snapMove(document.querySelector("#map .actor"));
-      await wait(300);
+      await ended(300);
       lost("with the pointer away");
       // The keyboard: after the part's button, the avatars from left to right.
       plateOf("shell").querySelector(".plate-open").focus();
       await __snapKey("Tab");
-      await wait(300);
+      await ended(300);
       if (document.activeElement !== avatar("s1 w1") || getComputedStyle(avatar("s1 w1").querySelector(".avatar-face")).outlineStyle === "none") log("snap:fail Tab from Shell's button is on " + focusName() + ", or shows no ring");
       finds("the focus on an avatar", "#311 · Live agents, subagent Map chips: Editing");
       await __snapKey("Enter");
-      await wait(400);
+      await ended(400);
       if (!document.querySelector("#panel-body .subagent-log")) log("snap:fail Enter on a Worker's avatar did not open its log");
       document.getElementById("panel-close").click();
-      await wait(300);
+      await ended(300);
       document.activeElement?.blur();
       await wait(100);
       await __snapClick(avatar("s1"));
-      await wait(400);
+      await ended(400);
       if (document.getElementById("session-name").textContent !== "#311 · Live agents") log("snap:fail an avatar's press opened " + document.getElementById("session-name").textContent);
       if (sheetOpen()) log("snap:fail an avatar's press opened the part's sheet");
       await __snapMove(document.getElementById("session-name"));
-      await wait(300);
+      await ended(300);
       lost("with the story open and the pointer on it");
       if (!plateOf("core").matches(".foot-firm")) log("snap:fail the open session lost its footprint");
       document.getElementById("panel-close").click();
-      await wait(400);
+      await ended(400);
       // A drag from an avatar, and from the count, moves the part with its agents, by a session's update too, and is no press.
       for (const [words, from] of [["an avatar", () => avatar("s1")], ["the count", () => count("core")]]) {
         const [was, on] = [plateOf("core").getBoundingClientRect(), from()];
         const at = on.getBoundingClientRect();
         await __snapDrag(on, 40, 60, {}, async () => update(${JSON.stringify(crowdSessions())}));
-        await wait(300);
+        await ended(300);
         const [now, then] = [plateOf("core").getBoundingClientRect(), from().getBoundingClientRect()];
         if (Math.abs(now.left - was.left - 40) > 2 || Math.abs(now.top - was.top - 60) > 2 || Math.abs(now.width - was.width) > 1) log("snap:fail a drag from " + words + " put Core at " + JSON.stringify([was, now]));
         if (from() !== on || Math.abs(then.left - at.left - 40) > 2 || Math.abs(then.top - at.top - 60) > 2) log("snap:fail " + words + " did not follow its part");
@@ -268,7 +271,7 @@ const mapAgentFound = (): Fixture => ({
         document.activeElement?.blur();
       }
       await __snapMove(avatar("s1"));
-      await wait(400);
+      await ended(400);
       finds("the pointer on an avatar again", "#311 · Live agents: Editing");`, "agent found ok"),
   open: { session: crowdSessions()[0], agent: "w1" },
 });
@@ -298,6 +301,9 @@ const mapAgentStates = (): Fixture => {
   ];
   const f = mapOpened(`
       ${crewHarness}
+      ${settledHarness}
+      // Each look is read once its fades and slides have ended.
+      const shown = async (sessions) => { await update(sessions); await settled(document.getElementById("map")); };
       const shows = (when, want) => {
         const one = avatar("a1"), face = one?.querySelector(".avatar-face");
         const got = one ? { name: __snapName(one), filled: getComputedStyle(face, "::before").opacity, mark: getComputedStyle(one, "::after").content !== "none", light: lit("core"), edge: getComputedStyle(plateOf("core").querySelector(".plate-chips"), "::after").opacity, pixels: pixels("core").map((p) => getComputedStyle(p).opacity).join() } : null;
@@ -305,11 +311,11 @@ const mapAgentStates = (): Fixture => {
       };
       const name = (state) => "Smoother laser trail: " + state;
       standing("", "before it read a file");
-      await update(${JSON.stringify([reads])});
+      await shown(${JSON.stringify([reads])});
       shows("reading", { name: name("reading"), filled: "0", mark: false, light: 0, edge: "0", pixels: "" });
       const first = avatar("a1");
       if (!first) return;
-      await update(${JSON.stringify([edits])});
+      await shown(${JSON.stringify([edits])});
       shows("editing", { name: name("editing"), filled: "1", mark: false, light: 1, edge: "0", pixels: "1,1" });
       const box = first.getBoundingClientRect(), plate = plateOf("core").getBoundingClientRect();
       if (Math.abs(box.right - plate.right - 5) > 1 || Math.abs(box.top + box.height / 2 - (plate.top - box.height * 0.2)) > 1) log("snap:fail the first seat is at " + JSON.stringify([box, plate]));
@@ -317,7 +323,7 @@ const mapAgentStates = (): Fixture => {
       const seen = [];
       const watch = new MutationObserver((records) => seen.push(...records));
       watch.observe(document.querySelector("#map .map-canvas"), { subtree: true, childList: true, attributes: true, characterData: true });
-      await update(${JSON.stringify([stepped])});
+      await shown(${JSON.stringify([stepped])});
       watch.takeRecords().forEach((record) => seen.push(record));
       if (!document.querySelector("#groups").textContent.includes("Running the tests")) log("snap:fail the update did not reach the page");
       if (seen.length) log("snap:fail an update that changes no agent changed the map: " + seen.map((r) => r.type + " " + (r.attributeName ?? "") + " " + r.target.className).join("|"));
@@ -327,7 +333,7 @@ const mapAgentStates = (): Fixture => {
       await __snapKey("Tab");
       const holds = (when) => { if (avatar("a1") !== first || document.activeElement !== first || !first.matches(":focus-visible")) log("snap:fail " + when + " the keyboard is on " + document.activeElement?.className + (avatar("a1") === first ? "" : ", its avatar another node")); };
       holds("after Tab");
-      await update(${JSON.stringify([other, asks])});
+      await shown(${JSON.stringify([other, asks])});
       holds("at its question");
       shows("asking", { name: name("needs you"), filled: "1", mark: true, light: 1, edge: "1", pixels: "1,1" });
       const drawn = plateOf("core");
@@ -335,19 +341,19 @@ const mapAgentStates = (): Fixture => {
       await wait(500);
       if (plateOf("core") === drawn) log("snap:fail the landed push did not draw the map again");
       holds("after a redraw");
-      await update(${JSON.stringify([ended, other])});
+      await shown(${JSON.stringify([ended, other])});
       holds("at its end");
       shows("ended", { name: name("finished"), filled: "0", mark: true, light: 0, edge: "0", pixels: "0.5,0.5" });
       const seat = avatar("a2").getBoundingClientRect().left;
-      await update(${JSON.stringify([{ ...ended, unseen: false }, other])});
+      await shown(${JSON.stringify([{ ...ended, unseen: false }, other])});
       if (avatar("a1") || pixels("core").length) log("snap:fail once looked at it stays: " + stands());
       if (document.activeElement !== plateOf("core").querySelector(".plate-open")) log("snap:fail once it left the keyboard is on " + document.activeElement?.className);
       // The other closed up into the corner, and the first one's return takes the next seat.
       if (!(avatar("a2").getBoundingClientRect().left > seat + 20)) log("snap:fail the other did not close up");
-      await update(${JSON.stringify([edits, other])});
+      await shown(${JSON.stringify([edits, other])});
       standing("core:a1-editing a2-reading", "come back");
       document.activeElement?.blur();
-      await update(${JSON.stringify(all)});
+      await shown(${JSON.stringify(all)});
       await wait(900);
       if (document.querySelector("#map .leaving")) log("snap:fail something still fades");
       standing("daemon:a6-reading a5-editing|hook:a3-needs-you|plugins:a4-finished|shell:a1-editing|understanding:a2-reading|window:a1 k1-editing", "all looks");
@@ -357,7 +363,7 @@ const mapAgentStates = (): Fixture => {
     select: selects(all),
   });
   // One idle session, which stands nowhere, so the page is on its project's map from the start.
-  return { ...f, sessions: [rest], selected: { session: rest, agent: null }, realPointer: true, realKeys: true, realTime: true, motion: "full", snapDone: "agent states ok" };
+  return { ...f, sessions: [rest], selected: { session: rest, agent: null }, realPointer: true, realKeys: true, realTime: "it reads fades' ends, and a fade moves only when a frame is drawn", motion: "full", snapDone: "agent states ok" };
 };
 
 // 28 parts of a repository with short folder names, as a scan names them, and agents on eleven of them: every look, a crowd on one part, and
@@ -551,7 +557,7 @@ const mapAgentTop = (lined = false): Fixture => {
     storage: { "map-sheet-folds": JSON.stringify(["history"]) },
     select: selects(sessions),
   });
-  return { ...f, sessions, selected: { session: sessions[1], agent: null }, motion: "reduce", realTime: true, snapDone: "top agents ok" };
+  return { ...f, sessions, selected: { session: sessions[1], agent: null }, motion: "reduce", realTime: "the map fits itself again when its size changes, which it hears with a drawn frame", snapDone: "top agents ok" };
 };
 
 /** While a PR brief plays its parts have the light (#1563): the avatars stay, with no light, no file pixels and no yellow edge, and get them back. */
@@ -679,7 +685,7 @@ const mapAgentTrip = (on: "live" | "free", still = false): Fixture => {
     ...(on === "free" ? { map_scan: mapScanOf({ placements: [], map, files: Object.fromEntries(ids.map((id) => [id, 3])) }) } : {}),
     select: selects(before),
   });
-  return { ...f, sessions: before, selected: { session: before[0] as Session, agent: null }, motion: still ? "reduce" : "full", realTime: true, snapDone: "agent trips ok" };
+  return { ...f, sessions: before, selected: { session: before[0] as Session, agent: null }, motion: still ? "reduce" : "full", realTime: "it steps the trip, and Chrome tells of an animation's end with a drawn frame", snapDone: "agent trips ok" };
 };
 
 /**
@@ -728,6 +734,9 @@ const mapAgentTripCut = (): Fixture => {
       await tell(on.hook, { ...on.hook, id: "a2" });
       await wait(130);
       const spins = document.getAnimations().filter((one) => one.animationName === "spin");
+      // The page lines a new one up as it starts, which a slow machine does late.
+      await Promise.all(spins.map((one) => one.ready));
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
       if (spins.length < 3 || new Set(spins.map((one) => Math.round(one.currentTime % 900))).size > 1) log("snap:fail the list's spinners turn apart: " + spins.map((one) => Math.round(one.currentTime % 900)).join());
       await go("hook");
       await settled();
@@ -845,7 +854,8 @@ const mapAgentTripCut = (): Fixture => {
     let still = false;
     window.matchMedia = (query) => query.includes("prefers-reduced-motion") ? { matches: still, addEventListener: (_, hook) => told.push(hook) } : read(query);
     window.__still = (now) => { still = now; told.forEach((hook) => hook()); };`;
-  return { ...f, sessions: [rest], selected: { session: rest, agent: null }, snapSetup, realPointer: true, realTime: true, motion: "full", snapDone: "agent trips cut ok" };
+  // The map's one-time lines are seen already: each goes away by a timer of its own, which can run out while the window is hidden.
+  return { ...f, sessions: [rest], selected: { session: rest, agent: null }, storage: { "introduced-turn": "1", "introduced-mist": "1" }, snapSetup, realPointer: true, realTime: "it steps the trip, and Chrome tells of an animation's end with a drawn frame", motion: "full", snapDone: "agent trips cut ok" };
 };
 
 export const agentFixtures = {

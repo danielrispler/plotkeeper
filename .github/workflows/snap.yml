@@ -2,7 +2,8 @@ name: Snap
 
 # Every snap fixture rendered in the runner's Chrome (`npm run snap:all`); it fails on an uncaught page error or a `snap:fail` line.
 # Left out of `npm run check`, which stays fast for agents running it in parallel (#144). It runs on a Release PR alone (its branch
-# is `release-vX.Y.Z`): any other change that touches what snap reads has run `npm run snap:all` on its author's Mac (`AGENTS.md`).
+# is `release-vX.Y.Z`): any other pull request renders the fixtures on Ubuntu (`studio.yml`), and one that touches what snap reads has run
+# `npm run snap:all` on its author's Mac (`AGENTS.md`).
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]

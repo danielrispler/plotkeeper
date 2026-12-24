@@ -555,8 +555,7 @@ export const mapMicroWorldBuilding = (): Fixture => {
       micro_worlds: { on: true, worlds: { "flow:turn-writing": { phase: "building", page: false, stale: false, line: null, prompt: null } } },
     }),
   });
-  // The real clock: in virtual time no frame tells that the refresher's end was seen.
-  return { ...f, realKeys: true, realPointer: true, realTime: true, snapDone: "building ok" };
+  return { ...f, realKeys: true, realPointer: true, realTime: "no frame tells that the refresher's end was seen", snapDone: "building ok" };
 };
 /**
  * The dark page (#455): the metas, the root's colour scheme, no ::-webkit-scrollbar rule left, and the pre-flight's hand picker,

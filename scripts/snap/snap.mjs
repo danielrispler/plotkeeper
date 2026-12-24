@@ -259,7 +259,7 @@ const budget = budgetOf(fixture);
 // A fixture with `realTime` runs on the clock, with no virtual time: on CI's macOS runner a long real-input script could freeze Chrome's
 // virtual time mid-gesture, the page idle and Chrome taking no input, until snap killed it. Its screenshot is taken through the DevTools
 // port once the script logs its `snapDone` line, a `snap:fail` or an uncaught error.
-const realTime = fixture.realTime === true;
+const realTime = Boolean(fixture.realTime);
 const chromeArgs = [
   "--headless=new", "--enable-logging=stderr", "--v=0", "--disable-gpu", `--force-device-scale-factor=${scale}`, `--user-data-dir=${profile}`, `--window-size=${width},${height}`,
   ...(realTime ? [] : [`--virtual-time-budget=${budget}`, `--screenshot=${resolve(out)}`]),
