@@ -41,6 +41,7 @@ const cases = [
   ["an old session ends after connected_at", { agents: ["claude"], sessions: [session("claude", 500, 600, 2000, "ended")] }, ready("Claude Code"), ["claude"], []],
   ["a session of which only the end was recorded", { agents: ["claude"], sessions: [session("claude", 2000, 0, 2000, "ended")] }, ready("Claude Code"), ["claude"], []],
   ["one appeared by a prompt in an old session", { agents: ["claude"], sessions: [session("claude", 500, 1000, 2000)] }, null, [], ["claude@1000"]],
+  ["one appeared by a session that started and ended with no prompt", { agents: ["claude"], sessions: [session("claude", 1000, 0, 2000, "ended")] }, null, [], ["claude@1000"]],
   ["one appeared by a session that started and has no prompt yet", { agents: ["claude"], sessions: [session("claude", 1000, 0, 1000)] }, null, [], ["claude@1000"]],
   ["Codex's hooks changed by an upgrade, after both had appeared", { agents: ["claude", "codex"], at: { codex: 3000 }, sessions: [session("codex", 2000)], kept: { "claude@1000": "appeared", "codex@1000": "appeared" } }, "One step left. Trust plotkeeper's hooks in Codex to see its sessions", ["codex"], []],
   ["one appeared, and an agent is connected after it", { agents: ["claude", "opencode"], at: { opencode: 3000 }, sessions: [session("claude", 2000)], kept: { "claude@1000": "appeared" } }, ready("OpenCode"), ["opencode"], []],
