@@ -2,12 +2,12 @@ name: Studio checks
 
 # A change to Markdown files alone skips the checks; README.md still runs them, as `ui/tests/readme.test.mjs` reads it.
 # `archive/` is out of the build (#415), and no build or test reads `site/`: the author's `npm run check` lints it and checks its map paths.
-# Paths apply in order, so the excluded folders come last.
-# A draft pull request runs nothing: its jobs start when it is marked ready, then on each push while it stays ready.
+# A pull request always starts its jobs, and their `code` step decides that: `main`'s ruleset requires `ubuntu rust` and `ubuntu static`
+# (#1572), and a check whose workflow `paths` left out stays pending for ever. Drafts run too, as an integration branch's PR is one.
+# A push to `main` has no such check, and there paths apply in order, so the excluded folders come last.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths: ["**", "!**.md", "README.md", "!archive/**", "!site/**"]
+    types: [opened, synchronize, reopened]
   push:
     branches: [main]
     paths: ["**", "!**.md", "README.md", "!archive/**", "!site/**"]
@@ -27,8 +27,8 @@ jobs:
     # `static` runs fmt, machete, lint, build, knip, clippy and the map check, then the Node tests (package.json, `check:*`).
     # Linux runs each half in a job of its own (#510, #699). macOS runs both in one job, only on a Release PR (its branch is
     # `release-vX.Y.Z`): its runners are scarce, and a job can wait 15 minutes for one or never get it. Any other change's macOS
-    # run is the `npm run check` its author ran on a Mac. A draft pull request skips them. The snap fixtures run in `snap.yml`.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    # run is the `npm run check` its author ran on a Mac. The snap fixtures run in `snap.yml`.
+    # No `if` here: a matrix job skipped whole reports as `matrix.name`, never as the required `ubuntu rust`.
     name: ${{ matrix.name }}
     strategy:
       fail-fast: false
@@ -40,29 +40,39 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v7
+      # A pull request's checkout is its merge commit, so the first parent is the branch it goes to. A failing `git` fails the job.
+      - id: code
+        run: |
+          changed=$(git diff --name-only HEAD^1 HEAD -- . ':(exclude,glob)**/*.md' ':(exclude)archive' ':(exclude)site')
+          readme=$(git diff --name-only HEAD^1 HEAD -- README.md)
+          if [ "$GITHUB_EVENT_NAME" = push ] || [ -n "$changed$readme" ]; then echo run=true; else echo run=false; fi | tee -a "$GITHUB_OUTPUT"
+      - if: steps.code.outputs.run == 'true'
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: package-lock.json
       # Reads rust-toolchain.toml; caches cargo's registry and target, one cache per job, as they build different profiles.
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - if: steps.code.outputs.run == 'true'
+        uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           rustflags: ""
           cache-workspaces: . -> target
           cache-key: ${{ matrix.name }}
-      - uses: taiki-e/install-action@v2
+      - if: steps.code.outputs.run == 'true'
+        uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest,cargo-machete
-      - run: npm ci
+      - if: steps.code.outputs.run == 'true'
+        run: npm ci
       # Through the check slot's wrapper, as `npm run check` runs, for its `git` on PATH (#803).
       # The macOS runner has 3 cores and most tests wait on git, processes and timers, so nextest runs 5 at once, not 3.
       # Not more: the hook gives up on its trees after 1.2s, and at twice the cores its tests fail on a loaded machine.
       - id: rust
-        if: matrix.name != 'ubuntu static'
+        if: steps.code.outputs.run == 'true' && matrix.name != 'ubuntu static'
         run: npm run build && node scripts/check/slot.mjs npm run check:rust
         env:
           NEXTEST_TEST_THREADS: 5
       # On macOS a red Rust test leaves this half running.
-      - if: matrix.name != 'ubuntu rust' && (success() || steps.rust.outcome == 'failure')
+      - if: steps.code.outputs.run == 'true' && matrix.name != 'ubuntu rust' && (success() || steps.rust.outcome == 'failure')
         run: node scripts/check/slot.mjs npm run check:static && npm run test:node
