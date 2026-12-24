@@ -27,7 +27,7 @@ jobs:
     # `static` runs fmt, machete, lint, build, knip, clippy and the map check, then the Node tests (package.json, `check:*`).
     # Linux runs each half in a job of its own (#510, #699). macOS runs both in one job, only on a Release PR (its branch is
     # `release-vX.Y.Z`): its runners are scarce, and a job can wait 15 minutes for one or never get it. Any other change's macOS
-    # run is the `npm run check` its author ran on a Mac. The snap fixtures run in `snap.yml`.
+    # run is the `npm run check` its author ran on a Mac. The snap fixtures run on Linux in `snap` below, and on a Release PR on macOS too (`snap.yml`).
     # No `if` here: a matrix job skipped whole reports as `matrix.name`, never as the required `ubuntu rust`.
     name: ${{ matrix.name }}
     strategy:
@@ -41,7 +41,8 @@ jobs:
         with:
           fetch-depth: 0
       # A pull request's checkout is its merge commit, so the first parent is the branch it goes to. A failing `git` fails the job.
-      - id: code
+      - &code
+        id: code
         run: |
           changed=$(git diff --name-only HEAD^1 HEAD -- . ':(exclude,glob)**/*.md' ':(exclude)archive' ':(exclude)site')
           readme=$(git diff --name-only HEAD^1 HEAD -- README.md)
@@ -76,3 +77,64 @@ jobs:
       # On macOS a red Rust test leaves this half running.
       - if: steps.code.outputs.run == 'true' && matrix.name != 'ubuntu rust' && (success() || steps.rust.outcome == 'failure')
         run: node scripts/check/slot.mjs npm run check:static && npm run test:node
+
+  # Every snap fixture in the shared headless browser (`npm run snap:shared`, scripts/snap/shared.mjs), on drafts too (#1581). Not required yet.
+  snap:
+    name: ubuntu snap
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Where the failed fixtures' pictures land.
+      TMPDIR: ${{ github.workspace }}/.snap-tmp
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - *code
+      - if: steps.code.outputs.run == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - if: steps.code.outputs.run == 'true'
+        run: npm ci
+      - id: browser
+        if: steps.code.outputs.run == 'true'
+        run: node --input-type=module -e 'import { shellVersion } from "./scripts/snap/browser.mjs"; console.log("version=" + shellVersion)' | tee -a "$GITHUB_OUTPUT"
+      - if: steps.code.outputs.run == 'true'
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/plotkeeper/browsers
+          key: chrome-headless-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.browser.outputs.version }}
+      # The runner's own font, DejaVu Sans, is far wider than the Mac's the page is laid out for.
+      - if: steps.code.outputs.run == 'true'
+        uses: actions/cache@v5
+        id: font
+        with:
+          path: ~/.local/share/fonts/inter
+          key: inter-4.1
+      - if: steps.code.outputs.run == 'true' && steps.font.outputs.cache-hit != 'true'
+        run: |
+          curl -sfL --retry 3 -o "$RUNNER_TEMP/inter.zip" https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip
+          echo "9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e  $RUNNER_TEMP/inter.zip" | sha256sum --check
+          mkdir -p ~/.local/share/fonts/inter
+          unzip -j "$RUNNER_TEMP/inter.zip" InterVariable.ttf -d ~/.local/share/fonts/inter
+      # A page drawn in another font would fail for the font, so this step fails first.
+      - if: steps.code.outputs.run == 'true'
+        run: |
+          mkdir -p ~/.config/fontconfig && cp .github/fonts/fonts.conf ~/.config/fontconfig/ && fc-cache -f
+          fc-match system-ui | tee /dev/stderr | grep -q '"Inter Variable"'
+      # Ubuntu lets only programs it knows make a user namespace, which Chrome's sandbox needs, so the browser would not start.
+      - if: steps.code.outputs.run == 'true'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - if: steps.code.outputs.run == 'true'
+        run: mkdir -p "$TMPDIR" && npm run build && npm run snap:shared
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: snap-pictures
+          path: .snap-tmp/snap-shared-*/*.png
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7

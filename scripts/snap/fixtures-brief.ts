@@ -1240,8 +1240,7 @@ export const mapCatchUpStream = (): Fixture => ({ ...streamPage(`
       if (!panel.querySelector(".story-bar")) log("snap:fail no bar at the story's end");
       await wait(1500);
       want("the end read clears the fog", asked.includes("part_catch_up_done"), true);`, "catch-up stream ok"),
-  // The real clock: in virtual time no frame tells that the end was seen.
-  realTime: true,
+  realTime: "no frame tells that the end was seen",
 });
 /** A write that stops while its story is read: what he read stays, nothing clears, and one press tries again. */
 export const mapCatchUpStopped = (): Fixture => ({ ...streamPage(`
@@ -1289,7 +1288,7 @@ export const mapCatchUpOtherWrite = (): Fixture => ({ ...streamPage(`
       panel.querySelector(".stream-said button").click();
       await wait(500);
       want("an end heard early", said(".stream-said") + panel.querySelectorAll(".brief-dots i").length, "6");`, "catch-up other write ok"),
-  realTime: true,
+  budget: 9000,
 });
 // A step's bold phrase (#446): the writer may wrap one phrase in <b>...</b>; the reader shows it as one bold element and never the tag.
 const boldBody = "No process is recorded, so the session <b>goes idle</b> until its next event.";

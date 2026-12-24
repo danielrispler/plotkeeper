@@ -44,11 +44,11 @@ plotkeeper is a Rust server (`server/`) that serves the TypeScript page (`ui/`) 
 
 ## Checks
 
-Before handing off a change, run `npm ci` once, then `npm run check` from the repository's root; it needs `cargo nextest` (`brew install cargo-nextest`) and `cargo machete` (`cargo install --locked cargo-machete`). It builds the UI first, which the server embeds, then runs the checks that `.github/workflows/studio.yml` splits between its `rust` and `static` jobs. It leaves out the snap fixtures: a change to `ui/`, `scripts/snap/`, `system-map.json` or the build's inputs also runs `npm run snap:all` (Chrome) before its PR. CI runs macOS and snap on a Release PR alone, so these local runs are any other change's only Mac checks.
+Before handing off a change, run `npm ci` once, then `npm run check` from the repository's root; it needs `cargo nextest` (`brew install cargo-nextest`) and `cargo machete` (`cargo install --locked cargo-machete`). It builds the UI first, which the server embeds, then runs the checks that `.github/workflows/studio.yml` splits between its `rust` and `static` jobs. It leaves out the snap fixtures: a change to `ui/`, `scripts/snap/`, `system-map.json` or the build's inputs also runs `npm run snap:all` (Chrome) before its PR. A pull request renders the fixtures on Ubuntu (`ubuntu snap`), in Linux and with another font; CI runs macOS on a Release PR alone, so these local runs are any other change's only Mac checks.
 
 Run `npm run snap:journey -- <screenshots-folder>` locally for every change to the first-run journey. On macOS or Linux, run `npm run build` and `cargo build --locked -p studio-server -p studio-test-support` first. Use Snap's Chrome (`CHROME` overrides the binary). For the acceptance run, pass the batch's `local-evidence/<batch>/screenshots/` path and list the screenshots in the PR. With no folder argument, the script writes to a new directory under `TMPDIR`. This check runs by hand, outside `snap:all` and CI.
 
-**You choose a PR's extra CI.** A PR, draft or ready, runs Ubuntu by itself, and `main`'s ruleset lets it merge only once `ubuntu rust` and `ubuntu static` are green; `main` runs Ubuntu and Windows after the merge, and a Release PR runs everything. Before opening a PR, decide whether the change could break what Ubuntu can't show, and start only those runs once the branch is pushed:
+**You choose a PR's extra CI.** A PR, draft or ready, runs Ubuntu by itself, and `main`'s ruleset lets it merge only once `ubuntu rust` and `ubuntu static` are green (`ubuntu snap` runs too and is not required yet); `main` runs Ubuntu and Windows after the merge, and a Release PR runs everything. Before opening a PR, decide whether the change could break what Ubuntu can't show, and start only those runs once the branch is pushed:
 
 - `gh workflow run windows.yml --ref <branch>`: paths, processes, signals, file locks, shells, hooks, a `cfg(windows)` arm.
 - `gh workflow run release.yml --ref <branch>`: a dependency, the toolchain, `npm/`, `scripts/npm/`, a `plugin*/` folder. It packs and smokes, and publishes nothing.
@@ -74,7 +74,7 @@ Never edit a frozen sample in `understanding/tests/fixtures/stored/`: a failing 
 
 A test that fails on code the diff didn't touch gets one rerun. When the same test fails a second time, in any run or CI, treat it as a bug: reproduce it red and find its cause before going on, and say it in the PR. In #319's run a test was rerun six times as a flake; its cause was git reading `--since=0` as about now.
 
-A red `snap:all` on a fixture the diff didn't touch gets one rerun, said in the PR (on a Release PR, of the failed job: `gh run rerun <id> --failed`); a second failure is real. `snap:all` has no automatic retry. A failing `snap` prints the tail of Chrome's own stderr.
+A red `snap:all` or `ubuntu snap` on a fixture the diff didn't touch gets one rerun, said in the PR (in CI, of the failed job: `gh run rerun <id> --failed`); a second failure is real. `snap:all` has no automatic retry. A failing `snap` prints the tail of Chrome's own stderr.
 
 Rust is formatted by `cargo fmt`. TS, JS and Markdown have no formatter, so never run one (Prettier, `biome format`, `biome check --write`, …). Biome lints TS, JS, HTML and CSS, lint only, in `npm run check` (`npm run lint`); never run it with `--write`.
 

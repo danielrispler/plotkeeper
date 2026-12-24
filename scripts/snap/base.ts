@@ -15,8 +15,24 @@ type ReadCommand = { [C in Command]: Reply<C> extends void ? (void extends Reply
 // Beside the replies, the harness's own keys: errors for the log and a script that runs once the UI has drawn (page.mjs). `motion`
 // pins `prefers-reduced-motion` for a fixture that tests motion, since the machine's own setting differs (CI's macOS runner asks for reduce).
 // `touch` draws the page as on a device with no hover and a coarse pointer.
+// `realTime` puts a fixture on the real clock and says why virtual time does not do: it takes seconds of real time, and a loaded machine can
+// upset it. Without it a fixture runs on virtual time.
 // `budget` is the page's virtual time in ms, for a fixture whose script runs past the default 5 s (snap.mjs).
-export type Fixture = { [C in Command]?: Reply<C> | ByArg<Reply<C>> } & { appErrors?: { message: string; save: boolean }[]; snapSetup?: string; snapScript?: string; snapDone?: string; realPointer?: boolean; realKeys?: boolean; realTime?: boolean; platform?: Platform; motion?: "full" | "reduce"; contrast?: boolean; touch?: boolean; budget?: number; portLine?: boolean; storage?: Record<string, string> };
+export type Fixture = { [C in Command]?: Reply<C> | ByArg<Reply<C>> } & { appErrors?: { message: string; save: boolean }[]; snapSetup?: string; snapScript?: string; snapDone?: string; realPointer?: boolean; realKeys?: boolean; realTime?: string | false; platform?: Platform; motion?: "full" | "reduce"; contrast?: boolean; touch?: boolean; budget?: number; portLine?: boolean; storage?: Record<string, string> };
+
+/**
+ * `settled(node)` waits until every transition and scripted movement under the node has ended, the camera's glide included, however slow the
+ * machine is; not a CSS animation, such as a spinner or the slide of a sheet. A transition of more than half
+ * a second fails: the wait would hide that it became slow. It needs drawn frames, so its fixture is on the real clock (`realTime`).
+ */
+export const settledHarness = `
+    const settled = async (node) => {
+      const running = () => node.getAnimations({ subtree: true }).filter((each) => !(each instanceof CSSAnimation) && each.playState === "running");
+      for (let left = running(); left.length; left = running()) {
+        for (const each of left) if (each instanceof CSSTransition && each.effect.getComputedTiming().activeDuration > 500) log("snap:fail " + each.transitionProperty + " takes " + each.effect.getComputedTiming().activeDuration + " ms on " + each.effect.target.className);
+        await Promise.allSettled(left.map((each) => each.finished));
+      }
+    };`;
 
 const noSelection: Selection | null = null;
 

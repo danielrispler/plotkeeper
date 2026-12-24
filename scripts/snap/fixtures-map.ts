@@ -1,7 +1,7 @@
 // The Map view: its states, fog and marks, the camera, broken laws, the base and its projects.
 
 import type { Ci, MapDraft, MapDraftState, MapReviewItem, MapRewrite, MapScan, MapState, MapWeek, RuledOutNote, StoredCatchUp } from "../../ui/types.ts";
-import { base, type Fixture } from "./base.ts";
+import { base, type Fixture, settledHarness } from "./base.ts";
 import { crewHarness, crowdFixture, crowdPlace, crowdSessions, mapBusy } from "./fixtures-agents.ts";
 import { planWaiting } from "./rail-fixtures.ts";
 import { at, brief, briefOf, busyPlace, busySessions, confirmFirst, mapBrief, mapFile, list, mapOpened, mapScanOf, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, withSaved } from "./fixtures-shared.ts";
@@ -153,7 +153,7 @@ export const mapCaughtUp = (motion: "full" | "reduce" = "full"): Fixture => ({
       if (closed.to !== opened.from || closed.slid !== animated) log("snap:fail the row's closing: " + JSON.stringify({ opened, closed }));
       log("caught up ok");`, { map_state: mapState({ user: { ...mapState().user, tiers: { shell: "interface" } } }), snapDone: "caught up ok" }),
   motion,
-  realTime: true,
+  realTime: "it watches a fold slide, frame by frame",
 });
 /**
  * A part whose fog grew since its catch-up was written (#638): while the new one is written, Understanding's catch-up card says so and offers
@@ -298,7 +298,7 @@ export const mapTalksTo = (motion: "full" | "reduce" = "full"): Fixture => {
     }),
     realKeys: true,
     realPointer: true,
-    realTime: true,
+    realTime: "it watches a fold slide, frame by frame",
     motion,
   };
 };
@@ -1137,11 +1137,7 @@ export const draftHarness = `
     };
     const tierOf = (id) => (openCard(id), card(id)?.querySelector('[aria-pressed="true"][data-tier]')?.dataset.tier);
     const plate = (id) => document.querySelector('#map .map-drafting .plate[data-id="' + id + '"]');
-    // Waits until every transition under the node has ended, the camera's glide included, however slow the machine is.
-    const settled = async (node) => {
-      const running = () => node.getAnimations({ subtree: true }).filter((each) => each instanceof CSSTransition);
-      for (let left = running(); left.length; left = running()) await Promise.allSettled(left.map((each) => each.finished));
-    };
+    ${settledHarness}
     const fixedPlates = () => {
       const boxes = [...document.querySelectorAll("#map-body .plate")].map(node => [node.dataset.id, node.getBoundingClientRect()]);
       if (!boxes.length) log("snap:fail no plates to track");
@@ -1315,7 +1311,7 @@ export const mapDraftSteps = (): Fixture =>
     await wait(100);
     const timings = sentOf("stop_log").filter((event) => Number.isInteger(event.ms));
     if (timings.map((event) => event.kind).join() !== "map-first-words,map-live-clickable,map-first-interaction") log("snap:fail build clocks " + JSON.stringify(timings));
-    log("draft steps ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ choices: { placed: { "reference-copy/": "off" }, own: [] } }), map_scan_edit: { __delay: 300, value: mapScanOf({ map: JSON.stringify({ ...JSON.parse(mapScanOf().map), ignored: ["reference-copy/"] }), ignore_candidates: [{ path: "reference-copy/", ticked: true }, { path: "vendor/", ticked: true }] }) } as never, map_draft_start: draftOf([], { groups: [group(["app"], "writing"), group(["cli"], "writing"), group(["lib"], "writing")] }), realTime: true, realKeys: true, budget: 11000, snapDone: "draft steps ok" });
+    log("draft steps ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ choices: { placed: { "reference-copy/": "off" }, own: [] } }), map_scan_edit: { __delay: 300, value: mapScanOf({ map: JSON.stringify({ ...JSON.parse(mapScanOf().map), ignored: ["reference-copy/"] }), ignore_candidates: [{ path: "reference-copy/", ticked: true }, { path: "vendor/", ticked: true }] }) } as never, map_draft_start: draftOf([], { groups: [group(["app"], "writing"), group(["cli"], "writing"), group(["lib"], "writing")] }), realTime: "it waits for drawn frames", realKeys: true, budget: 11000, snapDone: "draft steps ok" });
 /** #1264: a quiet writer sends no event to rescue a failed first read after a reload. */
 export const mapDraftReload = (): Fixture => ({
   ...mapDrafting(),
@@ -1901,7 +1897,7 @@ export const mapUnsaved = (): Fixture => ({
     map_state: mapState({ status: "none", source: null, from: null }),
     map_draft: draftOf(["app"], { groups: [group(["app"], "done"), group(["cli", "lib"], "writing")] }),
   }),
-  snapDone: "unsaved edits ok", realTime: true,
+  snapDone: "unsaved edits ok", realTime: "it opens the page again at another address, where snap:all's virtual time hangs",
 });
 
 const weekCommit = {
@@ -2203,7 +2199,7 @@ export const mapWeekLive = (mode: "sessions" | "git" | "quiet"): Fixture => {
     map_state: savedCheckout, map_week: quiet ? { ...base.map_week, start: { part: "lib", lines: 0, dependents: 2 } }
       : { ...week, session_parts_changed: mode === "sessions" ? 3 : 0 },
     ...(spotlit ? { sessions, selected: { session: sessions[0], agent: null }, map_place: { "hook/src/main.rs": ["app"] } } : {}),
-    snapDone: "week live ok", motion: mode === "git" ? "full" : "reduce", map_know: savedCheckout.user, realTime: mode === "git",
+    snapDone: "week live ok", motion: mode === "git" ? "full" : "reduce", map_know: savedCheckout.user, realTime: mode === "git" && "it waits for the fades and the camera to end, which takes drawn frames",
   });
 };
 
@@ -2384,7 +2380,7 @@ export const mapPersonal = (zoned = false): Fixture => {
     map_draft: build,
     budget: 12000,
     motion: zoned ? "reduce" : "full",
-    realTime: !zoned,
+    realTime: !zoned && "it waits for the fades and the camera to end, which takes drawn frames",
     snapDone: "personal map ok",
   });
 };
@@ -2768,7 +2764,7 @@ export const mapStopped = (): Fixture => {
   const stopped = { ...savedBuild, map: edited.map };
   return {
     ...list(),
-    realTime: true,
+    realTime: "the edit waits for two drawn frames",
     snapScript: `
     const wait = (ms) => new Promise(done => setTimeout(done, ms));
     const until = async (shown) => {
@@ -3368,7 +3364,7 @@ export const mapSignedDrag = (): Fixture => {
     if (!document.elementFromPoint(mid, y)?.closest(".link-mark")) log("snap:fail the law mark outside the world origin could not be hit");
     await __snapClick(core().querySelector(".plate-open"));
     if (!document.querySelector('#map-sheet [data-part="core"]')) log("snap:fail the reloaded signed plate could not be opened");
-    log("signed drag ok");`, { map_state: state, realPointer: true, realKeys: true, snapDone: "signed drag ok", realTime: true });
+    log("signed drag ok");`, { map_state: state, realPointer: true, realKeys: true, snapDone: "signed drag ok" });
 };
 
 /** The same scoped selection gestures with the shortcuts of each platform. */
@@ -3478,7 +3474,7 @@ export const mapSelection = (platform: "mac" | "linux"): Fixture => {
     if (selected() || node("core")) return log("snap:fail folding kept an inaccessible selection");
     await __snapClick(button("hook"));
     if (!document.querySelector('#map-sheet [data-part="hook"]')) return log("snap:fail ordinary click lost Hook's sheet");
-    log("selection ok");`, { map_state: state, platform, realPointer: true, realKeys: true, budget: 9000, snapDone: "selection ok", realTime: true });
+    log("selection ok");`, { map_state: state, platform, realPointer: true, realKeys: true, budget: 9000, snapDone: "selection ok", realTime: "on GitHub's Macs its virtual time stops for good in the middle of a press" });
 };
 
 // Keeps a saved `layout`'s places and sizes in the fixture's `state`, where a null clears one, as the server does.
@@ -3782,7 +3778,7 @@ export const mapResize = (): Fixture => {
     const r = rect(core()), canvas = rect(document.querySelector("#map .map-canvas")), brief = rect(document.querySelector("#map-brief"));
     if (core().offsetWidth !== 528 || r.left < canvas.left || r.right > canvas.right || r.top < canvas.top || r.bottom > brief.top + 1) log("snap:fail brief did not frame the resized Core");
     if (document.querySelector("#map .plate-resize, #map .plate-edge")) log("snap:fail a playing brief can resize a plate");
-    log("resize ok");`, { map_state: state, realPointer: true, realKeys: true, platform: "mac", budget: 15000, snapDone: "resize ok", realTime: true,
+    log("resize ok");`, { map_state: state, realPointer: true, realKeys: true, platform: "mac", budget: 15000, snapDone: "resize ok", realTime: "on GitHub's Macs its virtual time stops for good in the middle of a press",
     pr_brief: briefOf([step("one", "Core", "Read Core.", ["core"])]) });
 };
 
@@ -3798,6 +3794,7 @@ export const mapResizeBand = (touch = false): Fixture => {
       positions: { engine: at(900, 300), hook: at(620, 560), shell: at(840, 590), plugins: at(300, 760), window: at(5000, 900), terminals: at(1300, 800), agents: at(200, 560), writer: at(1700, 300), github: at(1700, 800) } },
   });
   const f = crowdFixture(`
+      ${settledHarness}
       const touch = ${touch}, reach = touch ? 20 : 6, state = ${JSON.stringify(state)}, batches = [];
       const sent = window.fetch;
       window.fetch = async (url, init) => {
@@ -3860,9 +3857,15 @@ export const mapResizeBand = (touch = false): Fixture => {
       };
       await look();
       document.getElementById("fit-map-button").click();
-      await wait(500);
+      await settled(document.getElementById("map"));
       if (scale() > 0.4) return log("snap:fail Fit is at " + scale());
       await look();
+      // From here on no hint opens: on a slow machine one would lie over what is pressed next, and take the press or the Escape.
+      document.documentElement.style.setProperty("--hint-delay", "3600s");
+      for (let left = 100; document.querySelector("[popover=hint]:popover-open"); left--) {
+        if (!left) return log("snap:fail a hint stays open with nothing pointed at");
+        await wait(20);
+      }
       // Inside the plate a press opens the sheet and a drag moves, 5 px from the edge.
       await __snapClick(spot(...by("plugins", "west", -5)));
       await wait(80);
@@ -3888,7 +3891,7 @@ export const mapResizeBand = (touch = false): Fixture => {
       await closeStory();
       document.activeElement.blur();
       // The story's panel panned the map to its parts.
-      const refit = async () => { document.getElementById("fit-map-button").click(); await wait(500); };
+      const refit = async () => { document.getElementById("fit-map-button").click(); await settled(document.getElementById("map")); };
       await refit();
       // A drag from there moves Core and leaves Understanding where it is.
       const other = edges("understanding");
@@ -3971,8 +3974,9 @@ export const mapResizeBand = (touch = false): Fixture => {
       await ends("a redraw", async () => { const old = node("plugins"); state.commit = "e".repeat(40); window.dispatchEvent(new Event("focus")); await wait(200); if (node("plugins") === old) log("snap:fail the map was not drawn again"); });
       if (await ends("a lent camera", async () => lendCamera({ x: 40, y: 40, scale: 0.5 }), async () => giveCameraBack())) log("snap:fail a lent camera left the canvas resizing");
       const open = async (project) => { document.querySelector('#groups .project-head[data-project="' + project + '"] .project-toggle').click(); await wait(300); };
-      await ends("a project switch", () => open("/w/falinks"), async () => { await open("/w/plotkeeper"); document.getElementById("fit-map-button").click(); await wait(500); });`, touch ? "band touch ok" : "band ok");
-  return { ...f, map_state: state, projects: switchProjects, touch, realTime: true };
+      await ends("a project switch", () => open("/w/falinks"), async () => { await open("/w/plotkeeper"); document.getElementById("fit-map-button").click(); await wait(500); });
+      document.documentElement.style.removeProperty("--hint-delay");`, touch ? "band touch ok" : "band ok");
+  return { ...f, map_state: state, projects: switchProjects, touch, realTime: "it waits for the camera's glide to end, which takes drawn frames" };
 };
 
 /** The Map view with fog (#310): thin and thick fog on Core and interface parts, and the part sheet of a thick one open. */
@@ -4950,7 +4954,7 @@ export const mapArrange = (): Fixture => {
     if (childOffsets() !== staggered || JSON.stringify(positions()) !== JSON.stringify(arranged)) return log("snap:fail first visit differs from Arrange");
     if (!top.every(id => String(state.user.positions[id]) === String(arranged[id])) ||
         JSON.stringify(state.user.inside) !== JSON.stringify(first.inside)) return log("snap:fail first visit did not save both levels");
-    log("arrange ok");`, { map_state: state, realKeys: true, realPointer: true, platform: "mac", budget: 11000, snapDone: "arrange ok", realTime: true });
+    log("arrange ok");`, { map_state: state, realKeys: true, realPointer: true, platform: "mac", budget: 11000, snapDone: "arrange ok", realTime: "on GitHub's Macs its virtual time stops for good in the middle of a press" });
 };
 
 /** Draft laws on a part sheet, with the estimate, availability and checkout review rows. */
