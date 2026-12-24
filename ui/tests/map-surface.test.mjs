@@ -37,7 +37,8 @@ const { agentsHere, hoverAgents, isFound, onAgents, refreshAgents, startMapAgent
 /** @type {any[]} */
 let live = [];
 let told = 0;
-startMapAgents({ sessions: () => live, select() {}, briefOpen: () => false, name: (s) => s.name, line: () => null, placed() {} });
+let brief = false;
+startMapAgents({ sessions: () => live, select() {}, briefOpen: () => brief, name: (s) => s.name, line: () => null, placed() {} });
 onAgents(() => told++);
 
 const part = (id, ...paths) => ({ id, name: id, caption: "", purpose: "", holds: [], tier: "core", paths });
@@ -363,6 +364,39 @@ test("an avatar that loses the focus takes back only what was found from it", as
   hoverAgents("a", a);
   await blur();
   assert.deepEqual([isFound("a"), isFound("b")], [false, false], "found from itself");
+});
+
+// A file pixel has the colour of the agent that changed its file last (spec #1556, "File pixels"), also once that agent has gone on to another.
+test("a file's pixel keeps the colour of its last change until another agent changes the file later, or its agent no longer has it", async () => {
+  const surface = drawn("scan", scan);
+  await show(surface);
+  const by = (/** @type {string} */ agent, /** @type {string} */ path, /** @type {number} */ at, /** @type {string[]} */ ...changed) => session(agent, "running", path, {
+    capabilities: { agent }, last_touch: { path: `/z/${path}`, changed: true, at },
+    turns: [{ started_at: Date.now(), ended_at: null, files: { files: changed.map((one) => ({ root: "/z", path: one, from: null, added: 1, removed: 0, agent: null })), merged: 0 } }],
+  });
+  const x = "core/x.rs";
+  const claude = by("claude", "ui/w.ts", 1, x);
+  /** @type {{ name: string, sessions: any[], during?: boolean, want: string | null }[]} */
+  const steps = [
+    { name: "Codex changes it after Claude Code did", sessions: [claude, by("codex", x, 9, x)], want: "codex" },
+    { name: "Codex goes on to another file", sessions: [claude, by("codex", "ui/v.ts", 12, x)], want: "codex" },
+    { name: "Cline's change was before Codex's", sessions: [claude, by("cline", x, 5, x), by("codex", "ui/v.ts", 12, x)], want: "codex" },
+    { name: "a brief plays", sessions: [claude, by("codex", "ui/v.ts", 12, x)], during: true, want: null },
+    { name: "and is over", sessions: [claude, by("codex", "ui/v.ts", 12, x)], want: "codex" },
+    { name: "Claude Code changes it later", sessions: [by("claude", x, 14, x), by("codex", "ui/v.ts", 12, x)], want: "claude" },
+    { name: "Claude Code has a new prompt, and the file no more", sessions: [by("claude", "ui/w.ts", 20), by("codex", "ui/v.ts", 12, x)], want: "codex" },
+  ];
+  try {
+    for (const { name, sessions, during = false, want } of steps) {
+      brief = during;
+      await update(...sessions);
+      // w.ts is on the other part, and so are its pixels.
+      const pixels = [...(surface.canvas.querySelector(".plate")?.querySelectorAll(".crew-pixel") ?? [])];
+      assert.deepEqual(pixels.map((one) => /** @type {any} */ (one).style["--disc"]), want ? [`var(--agent-${want})`] : [], name);
+    }
+  } finally {
+    brief = false;
+  }
 });
 
 test("a change brightens its part once, also when map_place says only later where its file is (#1565)", async () => {

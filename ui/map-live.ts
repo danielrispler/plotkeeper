@@ -310,28 +310,39 @@ export function seatRoom(width: number, size: number): number {
   return 1;
 }
 
-// A file pixel: a file changed on a plate's parts, the agent whose colour it has, and whether that agent is done.
-export type Pixel = { path: string; agent: Standing; done: boolean };
+// The agent that changed each file last, by the file's path: its `agentKey`, and when, 0 while that is not known.
+export type Changers = ReadonlyMap<string, { key: string; at: number }>;
 /**
- * The file pixels of `parts`: one a file the agents changed there in their current work, wherever each stands now. The agent that changed a
- * file last is the one whose last touch it is, the latest of them; between agents that have both gone on, the first listed. The files of
- * `before` keep their order and new ones follow, so a pixel never moves past another.
+ * Who changed each file of the current work of `agents` last: the one whose last touch it is, the latest of them. Once that one has gone on to
+ * another file the change stays its own, as `before` has it, until another agent changes the file later or it no longer has the file; where
+ * neither says, the first listed.
  */
-export function pixelsOn(agents: Standing[], parts: string[], before: string[]): Pixel[] {
-  const by = new Map<string, { agent: Standing; at: number }>();
+export function lastChangers(agents: Standing[], before: Changers = new Map()): Changers {
+  const has = new Map(agents.map((agent) => [agent.key, new Set(agent.files.map((file) => file.path))]));
+  const by = new Map([...before].filter(([path, { key }]) => has.get(key)?.has(path)));
   for (const agent of agents) {
     const { last_touch: touch } = agent.subagent ?? agent.session;
     const touched = touchedPath(agent.subagent ?? agent.session, agent.session);
-    for (const { path, part } of agent.files) {
-      if (!parts.includes(part)) continue;
+    for (const { path } of agent.files) {
       const at = touch && touched === path ? touch.at : 0;
       const known = by.get(path);
-      if (!known || at > known.at) by.set(path, { agent, at });
+      if (!known || at > known.at) by.set(path, { key: agent.key, at });
     }
   }
-  const paths = [...before.filter((path) => by.has(path)), ...[...by.keys()].filter((path) => !before.includes(path))];
-  return paths.flatMap((path) => {
-    const agent = by.get(path)?.agent;
+  return by;
+}
+
+// A file pixel: a file changed on a plate's parts, the agent whose colour it has, and whether that agent is done.
+export type Pixel = { path: string; agent: Standing; done: boolean };
+/**
+ * The file pixels of `parts`: one a file the agents changed there in their current work, wherever each stands now, its agent the one that
+ * changed it last (`changers`). The files of `before` keep their order and new ones follow, so a pixel never moves past another.
+ */
+export function pixelsOn(agents: Standing[], parts: string[], before: string[], changers: Changers): Pixel[] {
+  const here = new Set(agents.flatMap(({ files }) => files.flatMap(({ path, part }) => (parts.includes(part) ? [path] : []))));
+  const byKey = new Map(agents.map((agent) => [agent.key, agent]));
+  return [...new Set([...before.filter((path) => here.has(path)), ...here])].flatMap((path) => {
+    const agent = byKey.get(changers.get(path)?.key ?? "");
     return agent ? [{ path, agent, done: agent.look === "finished" }] : [];
   });
 }

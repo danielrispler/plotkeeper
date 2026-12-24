@@ -8,7 +8,7 @@
 
 import { element, hint, place, pressable, text, unhint } from "./dom.js";
 import { agentColours, logoKey, logoMark } from "./logos.js";
-import { lastChange, type Look, pixelsOn, SEAT_GAP, seated, seatRoom, type Seats, type Standing } from "./map-live.js";
+import { type Changers, lastChange, lastChangers, type Look, pixelsOn, SEAT_GAP, seated, seatRoom, type Seats, type Standing } from "./map-live.js";
 import { clearTrips, isLaidOut, keepTrips, travel, type Trip, underWay } from "./map-trips.js";
 import { lookWords } from "./words.js";
 import type { MapSurface } from "./map-surface.js";
@@ -68,6 +68,8 @@ const plates = new Map<string, OnPlate>();
 // map and the last change of one that was shown.
 type Stood = { plate: string; part: string; seat: number; files: Set<string>; change: string | null };
 let stood = new Map<string, Stood>();
+// The agent each changed file was last drawn for.
+let changers: Changers = new Map();
 // The agents on their way, by key, and the part each goes to: called on meanwhile it finishes the trip, then goes to where it is by then.
 type Going = { part: string; trip: Trip | null; leaves: HTMLElement | null; arrives: HTMLElement | null };
 const going = new Map<string, Going>();
@@ -289,7 +291,7 @@ function lights(on: OnPlate, here: Standing[], parts: string[], found: string | 
 
 // The file pixels on `plate`'s lower edge, as many as its `width` on screen has room for, and a "+N" for the rest.
 function pixels(on: OnPlate, parts: string[], width: number, { agents, found, quiet }: Crew): HTMLElement[] {
-  const all = quiet ? [] : pixelsOn(agents, parts, [...on.pixels.keys()]);
+  const all = quiet ? [] : pixelsOn(agents, parts, [...on.pixels.keys()], changers);
   if (!all.length) {
     if (on.row) goes(on.row, TIMES.light);
     on.row = null;
@@ -512,6 +514,7 @@ function drawOn(surface: MapSurface, given: Crew, all: HTMLElement[]) {
   if (underWay()) keepTrips(surface);
   const leave = departing(surface, given, plateOf);
   const crew = { ...given, agents: given.agents.map(arriving) };
+  changers = lastChangers(crew.agents, changers);
   const wide = (plate: HTMLElement) => (widths.get(plate) ?? 0) * scale;
   for (const plate of all) {
     const id = idOf(plate);

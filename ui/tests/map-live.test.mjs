@@ -2,7 +2,7 @@
 // the spotlit session, run on the `tsc` output.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { footprint, footprintNote, marked, notPlacedLine, notPlacedTarget, pixelsOn, placeGroups, agentsOn, seated, seatRoom, standing, sessionHere, spotlit, turnLight, oldTurn, OLD_TURN } from "../../dist/map-live.js";
+import { footprint, footprintNote, lastChangers, marked, notPlacedLine, notPlacedTarget, pixelsOn, placeGroups, agentsOn, seated, seatRoom, standing, sessionHere, spotlit, turnLight, oldTurn, OLD_TURN } from "../../dist/map-live.js";
 
 const day = 24 * 60 * 60 * 1000;
 const now = 100 * day;
@@ -330,7 +330,10 @@ test("a part has room for three and a count, a narrow one for fewer, and any par
 test("a part has a pixel for each file changed there, by the agent that changed it last, and a finished agent's are done", () => {
   const at = (path, time) => ({ last_touch: { path: `/w/p/${path}`, changed: true, at: time } });
   const a = session("a", "running", { ...at("ui/w.ts", 5), agents: [worker("w1", at("core/y.rs", 3))], turns: [turn(["core/x.rs", "ui/w.ts", ["core/y.rs", "w1"]])] });
-  const shows = (sessions, parts, before = []) => pixelsOn(standing(sessions, placed, {}, now, order, here).agents, parts, before).map((one) => [one.path, one.agent.key, one.done]);
+  const shows = (sessions, parts, before = []) => {
+    const { agents } = standing(sessions, placed, {}, now, order, here);
+    return pixelsOn(agents, parts, before, lastChangers(agents)).map((one) => [one.path, one.agent.key, one.done]);
+  };
   assert.deepEqual(shows([a], ["core"]), [["core/x.rs", "a", false], ["core/y.rs", "a w1", false]], "a left core, and its file is still changed there");
   assert.deepEqual(shows([a], ["hook"]), []);
   assert.deepEqual(shows([a], ["core", "window"]).length, 3, "a closed zone has its parts'");
