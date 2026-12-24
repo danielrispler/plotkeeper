@@ -1,7 +1,7 @@
-// A session badge's open list through live updates (spec #1035, ticket #1039): a running step updates its rows in place, so the row under
-// the pointer keeps its spotlight and a focused row its focus; a session or subagent joining or leaving draws the rows afresh; and each
-// paint, which replaces every badge, leaves the list anchored to its part's badge, or closes it when the part has none. Drawn whole on the
-// tests' small DOM (`dom.mjs`), its live nodes, which hold the focus as a page does.
+// The open list of a part's agents through live updates (spec #1035, ticket #1039; #1563): a running step updates its rows in place, so the row
+// under the pointer keeps its session found and a focused row its focus; an agent joining or leaving draws the rows afresh; and the list
+// stays open, on the one count that opened it, through each paint and redraw, and closes when nobody waits there. Drawn whole on the tests'
+// small DOM (`dom.mjs`), its live nodes, which hold the focus as a page does.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { connect, fakeDocument, Live, tauri } from "./dom.mjs";
@@ -16,7 +16,7 @@ globalThis.document = fakeDocument({ getElementById: get, body, createElementNS:
 globalThis.history = /** @type {any} */ ({ replaceState() {} });
 globalThis.location = /** @type {any} */ ({ hash: "", pathname: "/", search: "" });
 globalThis.matchMedia = /** @type {any} */ (() => ({ matches: false }));
-Live.prototype.animate = () => {};
+Live.prototype.animate = () => ({ finished: Promise.resolve() });
 
 const part = (id) => ({ id, name: id, caption: "", purpose: "", holds: [], tier: "core", paths: [] });
 const source = JSON.stringify({ version: 2, zones: [], parts: [part("core"), part("hook")], actors: [], links: [], laws: [] });
@@ -52,80 +52,72 @@ await new Promise((done) => setTimeout(done, 30));
 
 const canvas = () => get("map-body");
 const plate = (id) => canvas().querySelectorAll(".plate").find((p) => p.getAttribute("data-id") === id);
-const badge = (id) => plate(id)?.querySelector(".session-badge") ?? null;
+// A part has room for one avatar where nothing is measured, so its second agent is in the count.
+const count = (id) => plate(id)?.querySelector(".crew-count") ?? null;
+const found = () => canvas().querySelectorAll(".avatar").filter((one) => one.classList.contains("found")).map((one) => one.dataset.agent);
 const list = () => get("map-badge-list");
-const rows = () => list().querySelectorAll(".session-pick");
+const rows = () => list().querySelectorAll(".agent-pick");
 const words = () => rows().map((row) => row.textContent);
-// Places `sessions` and draws their badges, and opens core's list with a press.
+// Places `sessions` on an empty map and draws them, and opens core's list with a press.
 async function openCore(sessions, given = {}) {
+  live = [];
+  paint();
   [live, lines] = [sessions, given];
   await refreshAgents();
   list().hidePopover();
-  badge("core").listeners.click({ stopPropagation() {}, detail: 1 });
+  count("core").listeners.click({ stopPropagation() {}, detail: 1 });
 }
 
+const worker = { id: "w1", parent: "session", kind: "worker", name: "Map chips", status: "running", started_at: now, turn: 0, last_touch: { path: "/z/c/core.rs", changed: false, at: now } };
 /** @type {{ name: string, change: () => void, kept: boolean, want: string[] }[]} */
 const updates = [
-  { name: "a running step changes a row's line", change: () => (lines = { a: "Edit core.rs" }), kept: true, want: ["session bNeeds you", "session aRunningEdit core.rs"] },
-  { name: "a session's state changes", change: () => (live = [session("a", "your_turn", ["c/core.rs"], { unseen: true }), live[1]]), kept: true, want: ["session bNeeds you", "session aYour turn, not seenRead core.rs"] },
-  { name: "a session joins", change: () => live.push(session("c", "running", ["c/core.rs"])), kept: false, want: ["session bNeeds you", "session aRunningRead core.rs", "session cRunning"] },
-  { name: "a session leaves", change: () => live.pop(), kept: false, want: ["session aRunningRead core.rs"] },
+  { name: "a running step changes a row's line", change: () => (lines = { a: "Edit core.rs" }), kept: true, want: ["session bNeeds you", "session aEditingEdit core.rs"] },
+  { name: "an agent's look changes", change: () => (live = [session("a", "your_turn", ["c/core.rs"], { unseen: true }), live[1]]), kept: true, want: ["session bNeeds you", "session aFinishedRead core.rs"] },
+  { name: "the needs you moves", change: () => (live = [session("a", "needs_you", ["c/core.rs"]), session("b", "running", ["c/core.rs"])]), kept: true, want: ["session aNeeds youRead core.rs", "session bEditing"] },
+  { name: "a session joins", change: () => live.push(session("c", "running", ["c/core.rs"])), kept: false, want: ["session bNeeds you", "session aEditingRead core.rs", "session cEditing"] },
+  { name: "a subagent joins", change: () => (live = [{ ...live[0], agents: [worker] }, live[1]]), kept: false, want: ["session bNeeds you", "session aEditingRead core.rs", "Map chipsReadingSubagent of session a"] },
 ];
 
-test("a badge's open list keeps its row nodes, the hovered row's spotlight and the focus through a running step, and draws afresh when a session joins or leaves", async () => {
+test("a part's open list keeps its row nodes, the hovered row's session found and the focus through a running step, and draws afresh when an agent joins", async () => {
   for (const { name, change, kept, want } of updates) {
     await openCore([session("a", "running", ["c/core.rs"]), session("b", "needs_you", ["c/core.rs"])], { a: "Read core.rs" });
     const before = rows();
-    const first = before.find((row) => row.dataset.session === "a");
-    first.focus();
-    first.listeners.pointerenter();
+    const row = before.find((one) => one.dataset.session === "b");
+    row.focus();
+    row.listeners.pointerenter();
     change();
     paint();
     const after = rows();
     assert.deepEqual(words(), want, name);
     assert.equal(list().matches(":popover-open"), true, `${name}: the list stays open`);
     if (kept) {
-      assert.equal(after.length === before.length && after.every((row, i) => row === before[i]), true, `${name}: the same row nodes`);
-      assert.equal(globalThis.document.activeElement, first, `${name}: the focused row keeps the focus`);
-      assert.equal(plate("core").querySelector(".spot-chip")?.textContent.startsWith("session a"), true, `${name}: the hovered row keeps its session spotlit`);
-    } else assert.equal(after.some((row) => before.includes(row)), false, `${name}: the rows are drawn afresh`);
-    first.listeners.pointerleave?.();
+      assert.equal(after.length === before.length && after.every((one) => before.includes(one)), true, `${name}: the same row nodes`);
+      assert.equal(globalThis.document.activeElement, row, `${name}: the focused row keeps the focus`);
+      assert.deepEqual(found(), ["b"], `${name}: the hovered row keeps its session found`);
+    } else assert.equal(after.some((one) => before.includes(one)), false, `${name}: the rows are drawn afresh`);
+    row.listeners.pointerleave?.();
     hoverAgents(null);
   }
 });
 
-// The list is anchored to its part's chip row, the badge's place at the plate's foot (`.list-anchor`, which the stylesheet names as the
-// list's anchor): the badge's own box, there alone, and still the badge's place while a spotlit chip stands in it.
-const anchors = () => canvas().querySelectorAll(".list-anchor");
-
-test("each paint, which replaces every badge, leaves the open list anchored to its part's badge, through a spotlit chip, and closes it when the part has none", async () => {
+test("each paint and redraw keeps the count that opened the list, and the list with it, until nobody waits there", async () => {
   await openCore([session("a", "running", ["c/core.rs"]), session("b", "running", ["c/core.rs", "h/hook.rs"])]);
-  const opened = badge("core");
-  assert.equal(anchors().length, 1, "one anchor");
-  assert.equal(anchors()[0].contains(opened), true, "the list opens anchored to its badge");
+  const opened = count("core");
+  const open = () => [count("core") === opened, opened.getAttribute("aria-expanded"), list().matches(":popover-open")];
+  assert.deepEqual([opened.textContent, ...open()], ["+1", true, "true", true]);
   paint();
-  const repainted = badge("core");
-  assert.notEqual(repainted, opened, "a paint replaced the badge");
-  assert.equal(list().matches(":popover-open"), true);
-  assert.deepEqual([anchors().length, anchors()[0]?.contains(repainted)], [1, true], "the list is anchored to the badge's new copy");
-  assert.equal(repainted.getAttribute("aria-expanded"), "true");
-  // A map redraw (a commit landing) draws the plates afresh: the list moves to the new plate's badge.
+  assert.deepEqual(open(), [true, "true", true], "a paint");
+  // A map redraw (a commit landing) draws the plates afresh, and puts the count on the new one.
   const drawn = plate("core");
   state.fog = { hook: "thin" };
   await reloadMap();
   assert.notEqual(plate("core"), drawn, "the map drew its plates again");
-  assert.equal(list().matches(":popover-open"), true);
-  assert.deepEqual([anchors().length, anchors()[0]?.contains(badge("core"))], [1, true], "the list is anchored to the redrawn plate's badge");
-  // Hovering a row spotlights its session, whose chip takes the badge's place: the list stays, where the badge was.
-  rows().find((row) => row.dataset.session === "a").listeners.pointerenter();
-  assert.equal(badge("core"), null);
-  assert.equal(list().matches(":popover-open"), true, "spotlighting from the list keeps it open");
-  assert.deepEqual([anchors().length, anchors()[0]?.contains(plate("core").querySelector(".spot-chip"))], [1, true], "the chip in the badge's place");
+  assert.deepEqual(open(), [true, "true", true], "a redraw");
+  // Finding a session from the list marks the count its agent waits in.
+  rows().find((row) => row.dataset.session === "b").listeners.pointerenter();
+  assert.deepEqual([opened.classList.contains("found"), found(), ...open()], [true, [], true, "true", true]);
   hoverAgents(null);
-  // The sessions leave core: its badge is gone, and so is the list.
-  live = [session("b", "running", ["h/hook.rs"])];
+  live = [session("b", "running", ["c/core.rs"])];
   await refreshAgents();
-  assert.equal(badge("core"), null);
-  assert.equal(list().matches(":popover-open"), false, "the list closes with its badge");
-  assert.equal(anchors().length, 0, "nothing is left anchored");
+  assert.deepEqual([count("core"), list().matches(":popover-open")], [null, false], "nobody waits: the list closes with its count");
 });

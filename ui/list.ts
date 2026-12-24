@@ -15,7 +15,7 @@ import { closePanel, panelShown, redrawPanel, showHistory } from "./panel.js";
 import { isSelected, setListed, studio } from "./state.js";
 import { titled } from "./keys.js";
 import { stateLabels, type MarkWhy, type ProjectMark, type Session, type SessionState, type Subagent } from "./types.js";
-import { hoverAgents, refreshAgents, rowNote } from "./map-agents.js";
+import { hoverAgents, isFound, refreshAgents, rowNote } from "./map-agents.js";
 import { showTitle } from "./alerts.js";
 import { briefMarkFor, openBriefOnMap, waitingOf } from "./rail-brief.js";
 import {
@@ -197,6 +197,7 @@ function selecting(id: string, agent: string | null, key = `${id} ${agent ?? ""}
 export function row(session: Session, children: Children, token: string | null = null): HTMLElement {
   const button = selecting(session.id, null);
   button.classList.add("row", "session-row");
+  button.classList.toggle("found", isFound(session.id));
   const line = secondLine(session, deps.lastHeadline);
   const turn = line === null ? null : rowTime(session, isSelected(session.id));
   const clock = text("span", "", "clock");
@@ -212,7 +213,7 @@ export function row(session: Session, children: Children, token: string | null =
     !session.pid,
     rowNote(session.id),
   );
-  // Hovering the row spotlights its session on the map (#382, #562) and shows its footprint (#559); a session that touched no part in the
+  // Hovering the row finds its session on the map (#382, #1563) and shows its footprint (#559); a session that touched no part in the
   // last 7 days says so in the row's hint, built when the row is drawn. The placement can arrive after the row: the sidebar is drawn again then.
   button.addEventListener("pointerenter", () => hoverAgents(session.id, button));
   button.addEventListener("pointerleave", () => hoverAgents(null));

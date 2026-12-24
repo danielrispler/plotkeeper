@@ -309,7 +309,7 @@ type Placed = Pick<Session, "state"> & Partial<Pick<Session, "off_list">>;
 export const inHistory = (session: Placed): boolean => session.state === "ended" || !!session.off_list;
 
 /**
- * The sessions the page shows outside History, in the list, the strip, the map's badges, the Needs you chip and the toasts: all but
+ * The sessions the page shows outside History, in the list, the strip, the map's agents, the Needs you chip and the toasts: all but
  * History's, and those Clear landed hid for its Undo window (`hidden`, #382).
  */
 export const sidebarSessions = <T extends Placed & Pick<Session, "id">>(sessions: T[], hidden: ReadonlySet<string> = new Set()): T[] =>

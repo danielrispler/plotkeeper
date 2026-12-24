@@ -1,26 +1,28 @@
 // The agents on whichever map shows (spec #1556, ticket #1562): the live map, the free map or the Map draft (`map-surface.ts`). `standing`
 // (`map-live.ts`) says who stands on which part, from the sessions the window already has and `map_place` (the server, `studio-system-map`),
 // which says which part of the map on screen owns each path. `agentsHere(parts)` gives a plate's agents and `onAgents(hook)` says when
-// they change. This file draws them as one count badge a plate (#562), whose press opens one kept list of their sessions, and one line
-// beside the map for the sessions on no part that need Daniel (#694), whose press opens the next one's story. On the live map alone, a
-// spotlit session has its footprint as corner brackets (#559), its chip on its latest turn's parts with its line on the home part, and
-// the other badges dimmed.
+// they change. `drawCrew` (`map-crew.ts`) draws them, each an avatar on its part (#1563); this file says which session is found, by the pointer or
+// the keyboard on an avatar or a list's row, and keeps the one list a part's count opens and one line beside the map for the sessions on no
+// part that need Daniel (#694), whose press opens the next one's story. On the live map alone, a spotlit session has its footprint as corner
+// brackets (#559).
 
 import { element, failure, glyphOnly, hint, invoke, keyed, patch, pressable, text, unseenWords } from "./dom.js";
-import { currentMap, onCamera, onOverview, onWeek, registerLayer, revealParts, showsNow, syncSide } from "./map.js";
+import { countOn, drawCrew, fitCrew, startCrew } from "./map-crew.js";
+import { currentMap, onCamera, onWeek, registerLayer, revealParts, showsNow, syncSide } from "./map.js";
 import { currentSurface, type MapSurface, onSurface } from "./map-surface.js";
 import { introduce } from "./introduce.js";
 import { logStop } from "./stop-rules.js";
-import { logo, logoKey } from "./logos.js";
+import { agentColours, logoKey, logoMark } from "./logos.js";
 import { samePath } from "./paths.js";
 import { sidebarOrder } from "./projects.js";
-import { type AgentHere, agentsOn, type Badge, badgeOf, type BadgeRow, footprint, footprintNote, type Kept, spotlightView, nowParts, notPlacedLine, notPlacedTarget, placeGroups, type Placement, type Standing, standing, spotlit, turnLight } from "./map-live.js";
+import { type AgentHere, agentsOn, footprint, footprintNote, type Kept, nowParts, notPlacedLine, notPlacedTarget, placeGroups, type Placement, type Standing, standing, spotlit, turnLight } from "./map-live.js";
+import { lookWords } from "./words.js";
 import { liveWeekParts } from "./map-week.js";
 import type { Mark } from "./timeline-model.js";
-import { stateLabels, type Session, type Subagent, type Turn } from "./types.js";
+import type { Session, Turn } from "./types.js";
 
 // What the drawing needs of the window, given by `main.ts`: the sessions, the jump to a session or a Worker's log,
-// whether a PR brief plays (no spotlight then), a session's name and second line as the session list shows them, and what follows a new
+// whether a PR brief plays (no spotlight, no light then), a session's name and second line as the session list shows them, and what follows a new
 // placement (the story, whose feed redraw also refreshes the sheet's "This session here").
 export type AgentDeps = {
   sessions: () => Session[];
@@ -61,24 +63,29 @@ export const agentsHere = (parts: string[]): AgentHere[] => agentsOn(agents, par
 /** Runs `hook` after an agent came, left, or changed its part, its look or its files; no other change, a redraw included, runs it. */
 export const onAgents = (hook: () => void) => void agentHooks.push(hook);
 
-// The session whose row the pointer is on (a session list or History row, a badge list's), which is spotlit
-// (#559, #562), and that row: a hover ends when the row leaves the page (a session moving to History, a redraw, the panel closing) or its
-// list closes (`endHoverIn`), which `pointerleave` never reports.
+// The session the pointer or the keyboard found, on a list's row (the session list's, a History row, the open list of a part's agents) or on
+// an avatar: its avatars stay bright, its row is lit and its footprint shows (#559, #562, #1563); and that row or avatar. A row's hover
+// ends when it leaves the page (a session moving to History, a redraw, the panel closing) or its list closes (`endHoverIn`), which
+// `pointerleave` never reports; an avatar out of the page is one the map's redraw puts back (`map-crew.ts`).
 let hovered: string | null = null;
 let hoveredRow: Element | null = null;
-const rowGone = () => hoveredRow !== null && !hoveredRow.isConnected;
+const rowGone = () => hoveredRow !== null && !hoveredRow.isConnected && !hoveredRow.matches("[data-on-plate]");
 // A list closed: a hover on one of its rows ends.
 const endHoverIn = (list: Element) => {
   if (hoveredRow && list.contains(hoveredRow)) hoverAgents(null);
 };
 export function hoverAgents(session: string | null, row: Element | null = null) {
-  hoveredRow = row;
-  if (session === hovered) return;
-  hovered = session;
+  if (session === hovered && row === hoveredRow) return;
+  [hovered, hoveredRow] = [session, row];
   paint();
 }
+/** Whether session `id` was found on the map or in a list: its row in the session list is lit, by `list.ts` when it draws the row and here since. */
+export const isFound = (id: string) => hovered === id;
+function lightRow() {
+  for (const row of element("groups").querySelectorAll<HTMLElement>(".session-row")) row.classList.toggle("found", hovered !== null && row.dataset.key === `${hovered} `);
+}
 
-// The session open in the left panel (#385), spotlit while no row is hovered.
+// The session open in the left panel (#385), spotlit while no session is found.
 let opened: string | null = null;
 export function openAgents(session: string | null) {
   if (session === opened && !rowGone()) return;
@@ -88,7 +95,7 @@ export function openAgents(session: string | null) {
 
 // The shown project's sessions, whose turns are placed: none on a past commit's map. A Windows folder's are its whichever case they spell it in.
 const shownSessions = (project: string) => (pastShows() ? [] : deps.sessions().filter((session) => samePath(session.project, project)));
-// The sessions the map draws: none in Timeline mode (spec #1085), which shows only its own session's moment, and no badge, chip, footprint
+// The sessions the map draws: none in Timeline mode (spec #1085), which shows only its own session's moment, and no agent, footprint
 // or not placed line for it either; their placement is still read, so leaving the mode draws them at once.
 const drawnSessions = (shown: { project: string }, now: boolean) => (now ? shownSessions(shown.project) : []);
 
@@ -122,153 +129,102 @@ const logMapAction = () => {
   if (view) logStop("map-action", view.project);
 };
 
-// A session's state as its row in a list says it, an unseen one's included.
-const stateWord = (session: Session) => `${stateLabels[session.state]}${session.unseen && session.state !== "needs_you" && session.state !== "running" ? ", not seen" : ""}`;
-
-// The Needs-you pill, in the session list's colours.
-const needsYouPill = () => {
-  const pill = text("span", "Needs you", "glyph");
-  pill.dataset.glyph = "pill";
-  return pill;
-};
-
-// A session's row in a badge's list: its agent's logo, its full name, its state and its line; hovering it spotlights
-// the session, pressing it opens its story. A badge's list follows it with the session's running subagents on the part, Workers and
-// Helpers, each opening its log. Each row is keyed by its session (and subagent), and its listeners read only what the key pins, so a
-// row `patch` keeps acts for the session it shows.
-function sessionRows(session: Session, subagents: Subagent[], close: () => void): HTMLElement[] {
-  const line = deps.line(session);
-  const row = pressable(keyed(text("button", "", "session-pick"), `pick ${session.id}`), null, () => {
+// An agent's row in the list of a part's agents: its avatar's disc in its look, its name, its look in words and its line. Hovering it finds
+// its session, and pressing it opens the session's story, or a subagent's log. Each row is keyed by its agent, and its listeners read only
+// what the key pins, so a row `patch` keeps acts for the agent it shows.
+function agentRow({ key, session, subagent, look }: AgentHere): HTMLElement {
+  const name = deps.name(session);
+  const below = subagent ? `Subagent of ${name}` : deps.line(session);
+  const row = pressable(keyed(text("button", "", "agent-pick"), `pick ${key}`), null, () => {
     logMapAction();
-    close();
-    deps.select(session.id, null);
+    closeAgentList();
+    deps.select(session.id, subagent?.id ?? null);
   });
-  const state = text("span", stateWord(session), `session-pick-state${session.state === "needs_you" ? " needs-you" : ""}`);
-  row.append(logo(logoKey(session), undefined, `pick-${session.id}`), text("span", deps.name(session), "session-pick-name"), state, ...(line ? [text("span", line, "session-pick-line")] : []));
-  hint(row, [deps.name(session), stateWord(session), ...(line ? [line] : []), "Open its story"].join("\n"));
+  const face = text("span", "", "avatar-face");
+  const colours = agentColours(logoKey(session));
+  face.style.setProperty("--disc", colours.disc);
+  face.style.setProperty("--ink", colours.logo);
+  face.append(logoMark(logoKey(session)));
+  row.dataset.look = look;
   row.dataset.session = session.id;
+  row.append(face, text("span", subagent?.name ?? name, "agent-pick-name"), text("span", lookWords[look], "agent-pick-look"), ...(below ? [text("span", below, "agent-pick-line")] : []));
+  hint(row, [subagent?.name ?? name, lookWords[look], ...(below ? [below] : []), subagent ? "Read this subagent's log" : "Open its story"].join("\n"));
   row.addEventListener("pointerenter", () => hoverAgents(session.id, row));
   row.addEventListener("pointerleave", () => hoverAgents(null));
-  return [row, ...subagents.map((subagent) => {
-    const asks = session.asker?.agent === subagent.id || session.asker?.agent === subagent.name;
-    const button = pressable(keyed(text("button", "", "session-pick worker"), `pick ${session.id} ${subagent.id}`), null, () => {
-      logMapAction();
-      close();
-      deps.select(session.id, subagent.id);
-    });
-    button.append(text("span", subagent.name, "session-pick-name"), ...(asks ? [text("span", "Needs you", "session-pick-state needs-you")] : []));
-    hint(button, `${subagent.name}${asks ? " needs you" : ""}\nRead this subagent's log`);
-    return button;
-  })];
+  return row;
 }
 
-// Fills the list with `rows` (spec #1035, "The badge list"). While the same sessions and subagents are listed, a change in what they show
-// (a running step's line, a state) is patched into the rows in place, so the row under the pointer keeps its spotlight and a focused row
-// its focus; a session or subagent joining or leaving draws the rows afresh. Nothing is drawn when nothing they show changed.
+// Fills the list with `rows` (spec #1035). While the same agents are listed, a change in what they show (a running step's
+// line, a look) is patched into the rows in place, so the row under the pointer keeps its session found and a focused row its focus; an agent
+// joining or leaving draws the rows afresh. Nothing is drawn when nothing they show changed.
 const listed = new WeakMap<HTMLElement, { members: string; shows: string }>();
-function fillRows(box: HTMLElement, rows: BadgeRow[]) {
-  const members = JSON.stringify(rows.map(({ session, subagents }) => [session.id, subagents.map((subagent) => subagent.id)]));
-  const shows = JSON.stringify(rows.map(({ session, subagents }) => [session.state, session.unseen, deps.name(session), deps.line(session), session.asker?.agent ?? null, subagents.map((subagent) => subagent.name)]));
+function fillRows(box: HTMLElement, rows: AgentHere[]) {
+  const members = JSON.stringify(rows.map((row) => row.key).sort());
+  const shows = JSON.stringify(rows.map(({ key, session, subagent, look }) => [key, look, deps.name(session), deps.line(session), subagent?.name ?? null]));
   const was = listed.get(box);
   if (was?.members === members && was.shows === shows) return;
-  const drawn = rows.flatMap((row) => sessionRows(row.session, row.subagents, closeBadgeList));
-  if (was?.members === members) patch(box, drawn);
-  else box.replaceChildren(...drawn);
+  if (was?.members === members) patch(box, rows.map(agentRow));
+  else box.replaceChildren(...rows.map(agentRow));
   listed.set(box, { members, shows });
 }
 
-// The badge's list (#562): one element, kept outside the transformed map world, a native popover in the top layer, closed by any camera
-// move. The browser places it (spec #1035): its anchor is its part's chip row (`.list-anchor`, `style.css`), the badge's place at the
-// plate's foot, whose end and foot are the badge's, so the list sits under the badge and flips over it or to its other side when there is
-// no room. A paint replaces the badge but not the row, and a spotlit chip standing in the badge's place (a row of the list hovered) leaves
-// the list where it is; a map redraw replaces the row, and the list moves to the new one, or closes when its part has none.
+// The list of everybody on a part (#562), those that need the user first, which its count opens: one element, kept outside the transformed
+// map world, a native popover in the top layer, closed by any camera move. The browser places it (spec #1035) under the
+// part whose count is open (`map-crew.css`); the count is one button through every redraw, so the list stays with it and closes with it.
 let listPart: string | null = null;
 let listProject: string | null = null;
-// The part whose list was open at the last pointerdown. Heard on the page, since a neighbour plate's resize band can lie over the badge.
+// The part whose list was open at the last pointerdown.
 let pressedOver: string | null = null;
-const badgeList = () => element("map-badge-list");
-const listOpen = () => listPart !== null && badgeList().matches(":popover-open");
+const agentList = () => element("map-badge-list");
+const listOpen = () => listPart !== null && agentList().matches(":popover-open");
 const plateOf = (part: string) => [...(currentSurface()?.canvas.querySelectorAll<HTMLElement>(".plate[data-id]") ?? [])].find((plate) => plate.dataset.id === part) ?? null;
-const badgeOn = (part: string) => plateOf(part)?.querySelector<HTMLElement>(".session-badge") ?? null;
 // A plate's open button: the part's, or the closed zone's sheet button.
 const openOn = (part: string) => plateOf(part)?.querySelector<HTMLElement>(".plate-open") ?? null;
-const chipRowOf = (part: string) => plateOf(part)?.querySelector<HTMLElement>(".plate-chips") ?? null;
-let anchor: HTMLElement | null = null;
-function anchorList(row: HTMLElement | null) {
-  if (row === anchor) return;
-  anchor?.classList.remove("list-anchor");
-  row?.classList.add("list-anchor");
-  anchor = row;
+
+function closeAgentList() {
+  if (agentList().matches(":popover-open")) agentList().hidePopover();
 }
 
-function closeBadgeList() {
-  if (badgeList().matches(":popover-open")) badgeList().hidePopover();
-  anchorList(null);
-}
-
-// The list closed, by a press outside, Esc or any of the cases above: its badge says so, and a focus inside it goes back to the badge. A
-// badge gone with the redraw that closed the list (its sessions' turns left the part) gives that focus to the plate's open button instead,
-// as `paint` does for a focused badge that a chip replaced. After a project switch the focus is left alone: the map shown is another's.
+// The list closed, by a press outside, Esc or any of the cases above: its count says so, and a focus inside it goes back to the count. A
+// count gone with the draw that closed the list gives that focus to the plate's open button instead. After a project switch the focus is
+// left alone: the map shown is another's.
 function listClosed() {
-  endHoverIn(badgeList());
+  endHoverIn(agentList());
   const [part, project] = [listPart, listProject];
   listPart = null;
   listProject = null;
-  anchorList(null);
   if (part === null) return;
-  const badge = badgeOn(part);
-  badge?.setAttribute("aria-expanded", "false");
-  if (project !== currentSurface()?.project || (document.activeElement !== document.body && !badgeList().contains(document.activeElement))) return;
-  (badge ?? openOn(part))?.focus({ preventScroll: true });
+  const count = countOn(part);
+  count?.setAttribute("aria-expanded", "false");
+  if (project !== currentSurface()?.project || (document.activeElement !== document.body && !agentList().contains(document.activeElement))) return;
+  (count ?? openOn(part))?.focus({ preventScroll: true });
 }
 
-function openList(part: string, badge: HTMLElement, rows: Badge["rows"], byKeyboard: boolean) {
-  const list = badgeList();
+function openList(part: string, count: HTMLElement, byKeyboard: boolean) {
+  const [list, surface] = [agentList(), currentSurface()];
+  if (!surface) return;
   // Showing the list again at once folds the close's queued `toggle` into this opening's, so the list it replaces is closed here.
   if (listOpen()) {
-    closeBadgeList();
+    closeAgentList();
     listClosed();
   }
   listPart = part;
-  listProject = currentSurface()?.project ?? null;
+  listProject = surface.project;
   listed.delete(list);
-  fillRows(list, rows);
-  anchorList(chipRowOf(part));
-  list.showPopover({ source: badge });
-  badge.setAttribute("aria-expanded", "true");
+  fillRows(list, agentsHere(standsFor(surface, part)));
+  count.setAttribute("aria-expanded", "true");
+  list.showPopover({ source: count });
   if (byKeyboard) list.querySelector<HTMLElement>("button")?.focus();
 }
 
-// A part's badge: the count of its sessions, accented when one needs you, dimmed while another session is spotlit. Its press opens its list
-// (a badge of one too, never the story directly) and stops there, so the plate's sheet does not open; hovering it spotlights nothing.
-function badgeButton(part: string, badge: Badge, dim: boolean, what = "part"): HTMLElement {
-  const count = badge.rows.length;
-  const asking = badge.rows.filter((row) => row.asks).length;
-  const button = pressable(text("button", String(count), `session-badge${badge.accent ? " needs-you" : ""}${dim ? " dim" : ""}`), null, (event) => {
-    // A pointer's press reads whose list was open at its pointerdown, before light dismiss closed it; a keyboard press (no pointerdown,
-    // `detail` 0) reads it now.
-    const close = (event.detail !== 0 && pressedOver === part) || (listOpen() && listPart === part);
-    logMapAction();
-    if (close) return closeBadgeList();
-    openList(part, button, badge.rows, event.detail === 0);
-  });
-  button.addEventListener("click", (event) => event.stopPropagation());
-  button.dataset.part = part;
-  button.dataset.onPlate = "";
-  button.setAttribute("aria-label", `${count} ${count === 1 ? "session" : "sessions"} on this ${what}${asking ? `, ${asking} ${asking === 1 ? "needs" : "need"} you` : ""}`);
-  button.setAttribute("aria-expanded", String(listOpen() && listPart === part));
-  hint(button, [...badge.rows.map((row) => `${deps.name(row.session)} · ${stateWord(row.session)}`), "Show these sessions"].join("\n"));
-  return button;
-}
-
-// The spotlit session's chip on a part of its latest turn: its logo, full name and Needs-you pill, and on its home part its line.
-function spotChip(session: Session, home: boolean, part: string): HTMLElement {
-  const line = home ? deps.line(session) : null;
-  const chip = text("span", "", `spot-chip${session.state === "needs_you" ? " needs-you" : ""}`);
-  chip.append(logo(logoKey(session), undefined, `chip-${session.id}-${part}`), text("span", deps.name(session), "spot-chip-name"), ...(session.state === "needs_you" ? [needsYouPill()] : []), ...(line ? [text("span", line, "spot-chip-line")] : []));
-  chip.setAttribute("data-key", `chip-${session.id}-${part}`);
-  chip.dataset.onPlate = "";
-  return hint(chip, [deps.name(session), stateWord(session), ...(line ? [line] : [])].join("\n"));
+// A press on a part's count opens the part's list, or closes it.
+function pressCount(part: string, count: HTMLElement, event: MouseEvent) {
+  // A pointer's press reads whose list was open at its pointerdown, before light dismiss closed it; a keyboard press (no pointerdown,
+  // `detail` 0) reads it now.
+  const close = (event.detail !== 0 && pressedOver === part) || (listOpen() && listPart === part);
+  logMapAction();
+  if (close) return closeAgentList();
+  openList(part, count, event.detail === 0);
 }
 
 // The not placed line (#694): one button, made at the first paint and kept, that opens the story of the next unplaced session that needs
@@ -395,13 +351,11 @@ export function revealTurn(turn: LitTurn) {
   if (parts.length) revealParts(parts);
 }
 
-// The open list after a paint: its rows (`rows`, none when its part has no badge) patched in, and its anchor its part's chip row, or closed
-// when its part has none, the project changed or a brief plays.
-function keepList(surface: MapSurface, rows: BadgeRow[] | undefined) {
-  const row = listPart === null ? null : chipRowOf(listPart);
-  if (!rows || !row || listProject !== surface.project || deps.briefOpen()) return closeBadgeList();
-  fillRows(badgeList(), rows);
-  anchorList(row);
+// The open list after a paint: its rows, or closed when its part has no count any more or the project changed.
+function keepList(surface: MapSurface) {
+  if (listPart === null) return;
+  if (!countOn(listPart) || listProject !== surface.project) return closeAgentList();
+  fillRows(agentList(), agentsHere(standsFor(surface, listPart)));
 }
 
 // Says where every agent stands now. While the answers are still another map's, who stood stays, and no path that placed one is kept.
@@ -427,51 +381,26 @@ function tellAgents() {
 // The map last painted: a map drawn anew is painted at once, with the answers there are.
 let painted: MapSurface | null = null;
 
-// Puts the badges on the plates of the map that shows, or on the live map the spotlit session's chips, the not placed line in its slot and
-// the footprint, from what the last refresh found; keeps the open badge list while its part still has a badge, and the keyboard on a part's
-// badge. Also called when a brief opens or closes.
+// Draws the agents on the map that shows, the not placed line in its slot and, on the live map, the spotlit session's footprint, from what the
+// last refresh found; keeps the open list while its part still has a count. Also called when a brief opens or closes.
 export function paint() {
   const surface = currentSurface();
   painted = surface;
+  if (rowGone()) [hovered, hoveredRow] = [null, null];
+  const parts = (plate: string) => (surface ? standsFor(surface, plate) : []);
+  const unplaced = surface ? stand(surface) : [];
+  if (!surface) agents = [];
+  drawCrew(surface, { agents, parts, found: hovered, at: hoveredRow, placed: surface !== null && placedFor?.rests === ownership(surface), quiet: surface !== null && deps.briefOpen() });
+  lightRow();
   if (!surface) {
-    agents = [];
-    closeBadgeList();
+    closeAgentList();
     return tellAgents();
   }
   const view = surface.kind === "live" ? currentMap() : null;
-  const now = Date.now();
-  const unplaced = stand(surface);
-  const spot = view ? spotOf(view, drawnSessions(view, surface.now)) : null;
-  const plates = [...surface.canvas.querySelectorAll<HTMLElement>(".plate[data-id]")];
-  // A closed zone's badge counts the sessions on its parts, each once (#843).
-  // No prototype, so a plate id such as `constructor` is never found through `Object.prototype` by a reader's `[]`.
-  const byPlate: Record<string, Badge> = Object.create(null);
-  for (const plate of plates) {
-    const id = plate.dataset.id ?? "";
-    const badge = badgeOf(agentsHere(standsFor(surface, id)));
-    if (badge) byPlate[id] = badge;
-  }
-  // The plates are drawn in the map's reading order, a closed zone's parts at its place.
-  const shown = spotlightView(byPlate, spot, placed, now, plates.flatMap((plate) => standsFor(surface, plate.dataset.id ?? "")));
-  // The keyboard on a badge stays on its part's new one; a part's button that held it for a badge still to come (`map.ts`) gives it back.
-  const active = document.activeElement as HTMLElement | null;
-  const focused = active?.matches(".session-badge") ? active.dataset.part : active?.matches(".plate-open[data-wants-badge]") ? active.closest<HTMLElement>(".plate")?.dataset.id : undefined;
-  const overview = surface.canvas.firstElementChild?.getAttribute("data-zoom-band")?.startsWith("overview");
-  for (const plate of plates) {
-    const id = plate.dataset.id ?? "";
-    const slot = plate.querySelector(".plate-chips");
-    const held = standsFor(surface, id);
-    const badge = byPlate[id];
-    const dim = badge !== undefined && spot !== null && !badge.accent && !badge.rows.some((row) => row.session.id === spot.id);
-    if (!overview && spot && held.some((part) => shown.chips.includes(part))) slot?.replaceChildren(spotChip(spot, shown.home !== null && held.includes(shown.home), id));
-    else slot?.replaceChildren(...(badge ? [badgeButton(id, badge, dim, held.length === 1 && held[0] === id ? "part" : "zone")] : []));
-  }
-  // A focused badge a spotlit chip replaced (its session's story opened from its list) leaves the keyboard on its part's button, as a redraw does.
-  if (focused) (badgeOn(focused) ?? openOn(focused))?.focus({ preventScroll: true });
-  if (listPart !== null) keepList(surface, byPlate[listPart]?.rows);
+  keepList(surface);
   paintNotPlaced(unplaced);
   syncSide();
-  if (view) paintFootprint(view, spot);
+  if (view) paintFootprint(view, spotOf(view, drawnSessions(view, surface.now)));
   // The row hovered may leave the page in the same update that painted (the list and History are drawn after the sessions are read):
   // looked at again once that update is done.
   if (hoveredRow) queueMicrotask(() => rowGone() && paint());
@@ -509,22 +438,29 @@ export async function refreshAgents() {
   paint();
 }
 
-// Wires the drawing: a map that draws, whichever of the three, gets its badges, and `list.ts` calls `refreshAgents` as the sessions change.
-// The badge list closes on any pan, zoom or drag of the map, and is Esc's layer of its own before the sheet.
+// Wires the drawing: a map that draws, whichever of the three, gets its agents, one that zooms or whose plates move has them sized and seated
+// again, and `list.ts` calls `refreshAgents` as the sessions change. The list closes on any pan, zoom or drag of the map, and is Esc's
+// layer of its own before the sheet.
 export function startMapAgents(given: AgentDeps) {
   deps = given;
-  // A redraw replaces the plates: the open list moves to its part's new chip row at once, before the paint that follows.
+  startCrew({
+    name: deps.name,
+    find: hoverAgents,
+    open: ({ session, subagent }) => {
+      logMapAction();
+      deps.select(session.id, subagent?.id ?? null);
+    },
+    list: pressCount,
+  });
   onSurface((change) => {
-    if (change === "moved" || change === "zoomed") return;
-    if (listOpen()) anchorList(chipRowOf(listPart ?? ""));
-    void refreshAgents();
+    if (change === "moved" || change === "zoomed") fitCrew(change);
+    else void refreshAgents();
   });
   document.addEventListener("pointerdown", () => (pressedOver = listOpen() ? listPart : null), true);
   onWeek((view) => paintFootprint(view, spotOf(view, drawnSessions(view, showsNow(view)))));
-  onCamera(closeBadgeList);
-  onOverview(paint);
-  badgeList().addEventListener("toggle", (event) => {
+  onCamera(closeAgentList);
+  agentList().addEventListener("toggle", (event) => {
     if ((event as ToggleEvent).newState === "closed") listClosed();
   });
-  registerLayer("badges", { open: listOpen, close: closeBadgeList });
+  registerLayer("badges", { open: listOpen, close: closeAgentList });
 }

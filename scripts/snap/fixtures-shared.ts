@@ -287,18 +287,25 @@ export const panelChecks = `
       document.body.append(probe);
       const allowed = ["--needs-you", "--needs-you-bg", "--needs-you-line", "--failed"].map((token) => { probe.style.color = "var(" + token + ")"; return rgb(getComputedStyle(probe).color).slice(0, 3).join(); });
       probe.remove();
+      // The one exemption, the law's: an agent has its colour on the map, where it works (its avatar, light and file pixels) and in what the map
+      // view opens over it (a part's agent list and its sheet's Here now), never the colour of what needs you.
+      const ofAgents = (node) => !!node.closest(":is(.avatar, .avatar-face, .crew-light, .crew-pixels, .here-disc)");
       // A colour is a fill or a line whose channels differ by more than the cool mist's and the brief's warm light do.
       // An agent's logo in Here now is on its own colour, as the law's text in spec #1556 has it.
       const checkColours = (when) => {
         const seen = new Set();
         for (const node of document.querySelectorAll("body *")) {
-          if (!node.getClientRects().length || node.closest(".here-disc")) continue;
+          if (!node.getClientRects().length) continue;
           const style = getComputedStyle(node);
           if (style.visibility !== "visible" || style.display === "none") continue;
           for (const prop of ["color", "backgroundColor", "borderTopColor", "fill", "stroke"]) {
             const c = rgb(style[prop]);
             if (!c || c[3] === 0 || (prop === "color" && !node.textContent.trim())) continue;
-            if ((Math.max(c[0], c[1], c[2]) - Math.min(c[0], c[1], c[2])) * c[3] <= 24 || allowed.includes(c.slice(0, 3).join())) continue;
+            if ((Math.max(c[0], c[1], c[2]) - Math.min(c[0], c[1], c[2])) * c[3] <= 24 || allowed.includes(c.slice(0, 3).join())) {
+              if (c[3] && ofAgents(node) && allowed.includes(c.slice(0, 3).join())) seen.add("an agent in the colour of what needs you, " + node.className);
+              continue;
+            }
+            if (ofAgents(node)) continue;
             seen.add(prop + " " + style[prop] + " on " + node.tagName + "." + [...node.classList].join("."));
           }
         }

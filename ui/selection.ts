@@ -66,7 +66,7 @@ export async function select(id: string, agent: string | null = null) {
 }
 
 /**
- * A press on a session's row in the list or in a session badge's list on the map: a second press on the session the panel shows closes the panel (#385);
+ * A press on a session's row in the list or in the map's list of a part's agents: a second press on the session the panel shows closes the panel (#385);
  * otherwise it selects, and the session's open round opens full size (spec #998).
  */
 export function pressSession(id: string, agent: string | null = null) {

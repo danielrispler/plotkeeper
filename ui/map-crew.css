@@ -1,10 +1,92 @@
-/* What stands on the map's plates of the sessions (#1561): the count badges and their list, the spotlit session's chips and the
-   footprint's brackets. Every value is a token from tokens.css, as in style.css, which comes first. */
+/* The agents on the map's plates (spec #1556, #1563; `map-crew.ts`): the avatars on a plate's top edge and the count beside them, the part's
+   light and yellow edge, the file pixels on its lower edge, the tag over a found agent and the list a count opens; and the footprint's
+   brackets. Every value is a token from tokens.css, as in style.css, which comes first. */
 
-/* What a plate's foot holds: the spotlit session's chip, or a session badge at its corner. */
-.plate-chips { position: absolute; left: var(--sp-4); right: calc(-1 * var(--badge-out)); bottom: calc(-1 * var(--badge-down)); display: flex; gap: var(--sp-2);
-               align-items: flex-end; min-height: calc(var(--badge) * var(--mark-scale)); pointer-events: none; } /* as tall as the scaled badge, whose list opens from it */
-.plate-chips > * { pointer-events: auto; }
+/* What stands on a plate keeps its size on screen: it is drawn in the screen's pixels and scaled by the inverse of the map's scale, which
+   eases with the world while the camera glides. `--avatar` (its size) and `--seat-step` (from one seat to the next) are the canvas's. */
+@property --crew-inv { syntax: "<number>"; inherits: true; initial-value: 1; }
+.map-world { --crew-inv: calc(1 / var(--cam-scale, 1)); --lift: .7; }
+/* Far out a plate is little more than its name, which may take two lines: the agents stand higher over its edge. */
+.map-world[data-zoom-band^="overview"], .plate.zone { --lift: .9; }
+.map-world[data-zoom-band^="overview-far"] { --lift: 1; }
+.map-world[data-zoom-band^="overview-far"] .plate.zone { --lift: 1; }
+.map-world.glide { transition: transform var(--brief-camera), --crew-inv var(--brief-camera); }
+/* A plate's slot, over the whole plate. A closed zone's seats start left of its +/− button. */
+.plate-chips { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; }
+.plate.zone > .plate-chips { --seat-start: calc(var(--sp-4) + var(--zone-toggle) + var(--sp-2) + var(--seats-out) * var(--crew-inv)); }
+
+/* A seat: the first hangs over the plate's top right corner, each next one is to its left, `--lift` of its height over the edge. */
+.btn:is(.avatar, .crew-count) { position: absolute; top: 0; right: 0; z-index: var(--z-raise); padding: 0; pointer-events: auto; cursor: pointer; scale: var(--crew-inv); transform-origin: right top;
+  --along: calc((var(--seats-out) - var(--seat) * var(--seat-step)) * var(--crew-inv) - var(--seat-start)); transition: opacity var(--crew-find); }
+.btn.avatar { display: grid; place-items: center; width: var(--avatar); height: var(--avatar); border-radius: 50%; --face: var(--avatar); translate: var(--along) calc(var(--avatar) * -1 * var(--lift) * var(--crew-inv)); }
+.btn.avatar, .btn.avatar:is(:hover, :active):not(:disabled, [aria-disabled="true"]) { background: none; }
+.btn.avatar.sub { --face: max(var(--avatar-least), var(--avatar) * .7); }
+/* An agent's disc: dark, with the logo in its colour in a dashed ring, while it has only read; filled from its first change. */
+.avatar-face { position: relative; display: grid; place-items: center; width: var(--face); height: var(--face); border-radius: 50%; color: var(--disc); background: var(--agent-dark-disc);
+               box-shadow: 0 0 0 var(--avatar-edge) var(--map-bg), var(--avatar-shadow); forced-color-adjust: none; }
+.avatar-face::before, .avatar-face::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.avatar-face::before { background: linear-gradient(165deg, color-mix(in srgb, var(--disc) 86%, white), var(--disc) 46%, color-mix(in srgb, var(--disc) 88%, black));
+                       box-shadow: inset 0 0 0 var(--hair) var(--avatar-gloss); opacity: 0; transition: opacity var(--crew-turn); }
+.avatar-face::after { box-shadow: inset 0 0 0 var(--avatar-edge) color-mix(in srgb, var(--disc) 34%, transparent); }
+.avatar-face .logo, .avatar-face .logo svg { position: relative; color: inherit; display: block; width: calc(var(--face) * .6); height: calc(var(--face) * .6); }
+[data-look="reading"] > .avatar-face::after { box-shadow: none; background: repeating-conic-gradient(var(--disc) 0 12.8deg, transparent 0 25.714deg); mask: radial-gradient(farthest-side, transparent calc(100% - var(--avatar-edge)), black 0); }
+:is([data-look="editing"], [data-look="needs-you"]) > .avatar-face { color: var(--ink); }
+:is([data-look="editing"], [data-look="needs-you"]) > .avatar-face::before { opacity: 1; }
+[data-look="editing"] > .avatar-face::after { box-shadow: none; }
+[data-look="needs-you"] > .avatar-face::after { box-shadow: inset 0 0 0 var(--mark) var(--needs-you); }
+[data-look="finished"] > .avatar-face .logo { opacity: .8; }
+/* It needs the user: the "!" bubble at its top right. It is done and nobody has looked: a tick at its foot. */
+.avatar:is([data-look="needs-you"], [data-look="finished"])::after { content: ""; position: absolute; }
+.avatar[data-look="needs-you"]::after { left: calc(50% + var(--face) * .09); top: calc(50% - var(--face) * .9); width: calc(var(--face) * .72); aspect-ratio: 24 / 22; background: var(--needs-you-mark) center / contain no-repeat; }
+.avatar[data-look="finished"]::after { left: calc(50% + var(--face) * .16); top: calc(50% + var(--face) * .16); width: calc(var(--face) * .4); aspect-ratio: 1; border-radius: 50%; background: var(--done-mark) center / contain no-repeat; box-shadow: 0 0 0 var(--avatar-edge) var(--map-bg); }
+.btn.avatar:focus-visible { outline: none; }
+.btn.avatar:focus-visible > .avatar-face { outline: var(--mark) solid var(--fg); outline-offset: var(--halo); }
+/* The count of those with no seat, one seat further, level with the avatars. */
+.btn.crew-count { width: var(--crew-count-w); height: var(--control); border-radius: calc(var(--control) / 2); font-size: var(--size-small); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; text-align: center;
+                  color: var(--fg); background: var(--crew-count); box-shadow: 0 0 0 var(--avatar-edge) var(--map-bg), inset 0 0 0 var(--hair) var(--hover), var(--avatar-shadow); translate: var(--along) calc((var(--avatar) * (.5 - var(--lift)) - var(--control) / 2) * var(--crew-inv)); }
+.btn.crew-count:is(:hover, :active, .found, [aria-expanded="true"]):not(:disabled, [aria-disabled="true"]) { background: var(--crew-count-on); }
+.btn.crew-count.needs-you { color: var(--needs-you); }
+.btn.crew-count:focus-visible { outline-color: var(--fg); }
+
+/* A plate's own hint opens under it, clear of the agents on its top edge. */
+.hint[data-place="under"] { position-area: block-end; }
+
+/* The part's light, under all it holds: one for each agent colour that changes it, from the seat it comes from, and a fine edge with it. */
+.crew-light { position: absolute; inset: 0; z-index: var(--z-behind); border-radius: inherit; transition: opacity var(--crew-find); --lit: 46%; --last: color-mix(in srgb, var(--disc) 9%, transparent);
+              --from: calc(100% + (var(--seats-out) - var(--seat) * var(--seat-step) - var(--avatar) / 2) * var(--crew-inv) - var(--seat-start));
+              background: radial-gradient(var(--span) 210% at var(--from) -12%, color-mix(in srgb, var(--disc) var(--lit), transparent), color-mix(in srgb, var(--disc) 17%, transparent) 55%, var(--last));
+              box-shadow: var(--light-glow) color-mix(in srgb, var(--disc) 62%, transparent); }
+.crew-light.shared { --last: transparent 92%; }
+/* What a lit part says stays readable: its quieter words take the text's own colour. */
+.map-world .plate:has(> .plate-chips > .crew-light) :is(.plate-name, .plate-caption, .plate-count, .plate-unverified, .plate-state) { color: var(--fg); }
+.crew-light::before { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: var(--hair); background: linear-gradient(var(--disc), color-mix(in srgb, var(--disc) 55%, transparent)); opacity: .85;
+                      mask: linear-gradient(black 0 0) content-box exclude, linear-gradient(black 0 0); }
+.crew-light.shared::before { background: radial-gradient(var(--span) 210% at var(--from) -12%, var(--disc) 40%, transparent 92%); }
+/* The yellow edge of a part where an agent needs the user. */
+.plate-chips::after { content: ""; position: absolute; inset: 0; z-index: var(--z-behind); border-radius: inherit; box-shadow: var(--asks-edge); opacity: 0; transition: opacity var(--crew-turn); }
+.plate-chips.asks::after { opacity: 1; }
+/* One pixel a file, on the plate's lower edge. */
+.crew-pixels { position: absolute; left: 0; bottom: 0; display: flex; align-items: center; gap: var(--halo); height: var(--pixel); padding-inline-start: var(--pixels-in); scale: var(--crew-inv); transform-origin: left bottom;
+               translate: 0 calc(var(--pixel) / 2 * var(--crew-inv)); }
+.crew-pixels[data-more]::after { content: attr(data-more); font-size: var(--size-xs); font-weight: 600; line-height: 0; white-space: nowrap; color: var(--muted); }
+.crew-pixel { flex: none; width: var(--pixel); height: var(--pixel); border-radius: var(--radius-pixel); background: color-mix(in srgb, var(--disc) 78%, white); box-shadow: var(--pixel-edge), var(--pixel-glow) color-mix(in srgb, var(--disc) 65%, transparent);
+              transition: opacity var(--crew-turn); }
+.crew-pixel.done { opacity: .5; }
+
+/* The found session's agents stay, the others step back; its row in the session list is lit. */
+.map-canvas.finding :is(.avatar, .crew-count, .crew-light, .crew-pixel):not(.found) { opacity: var(--crew-dim); }
+.list .session-row.found:not([aria-pressed="true"]) { background: var(--hover); }
+/* Its name and state, over its avatar: a popover in the top layer, which the browser keeps there. */
+.avatar.tagged { anchor-name: --crew-tag; }
+.crew-tag { position: fixed; inset: auto; margin: 0 0 var(--sp-3); border: 0; position-anchor: --crew-tag; position-area: block-start; position-try-fallbacks: flip-block; pointer-events: none; padding: var(--sp-2) var(--sp-4);
+            border-radius: var(--radius); font-size: var(--size-small); color: var(--fg); background: var(--raised); box-shadow: var(--float); max-width: var(--badge-list); overflow-wrap: anywhere; }
+.crew-tag[data-look="needs-you"] { margin-block-end: var(--sp-5); } /* over the bubble */
+.crew-tag b { font-weight: 600; }
+.crew-tag span { margin-inline-start: var(--sp-4); color: var(--muted); }
+.crew-tag[data-look="needs-you"] span { color: var(--needs-you); }
+@media (prefers-reduced-motion: reduce) { .btn:is(.avatar, .crew-count), .avatar-face::before, .crew-light, .plate-chips::after, .crew-pixel { transition: none; } }
+@media (forced-colors: active) { .plate-chips.asks { outline: var(--hair) solid Highlight; } .btn.crew-count { border: var(--hair) solid ButtonText; } }
+
 /* Corner brackets share a decorative layer. A spotlit session's footprint (#559) is firm on its latest turn's parts and faint on the rest. */
 .plate.foot-firm::after, .plate.foot-faint::after, .plate.commit-bracket::after,
 :where(.map-world:not([data-zoom-band^="overview"])) .plate.week-bracket::after {
@@ -16,66 +98,22 @@
   background-repeat: no-repeat;
 }
 .plate.foot-firm::after { --c: var(--foot-firm); }
-/* Session badges (#562): one count per part, a pill hanging from its plate's bottom right corner, the number of marked sessions on it; Needs
-   you's colours when one of them needs Daniel, the one coloured thing; dimmed while another session is spotlit, a needs-you badge kept
-   full. It keeps its size on screen by `scale`, so a zoom step never lays its text out again. Zoomed far out it moves
-   to the right, to leave the name its room, within the least gaps between plates: 32 px to the right and 16 px down. */
-.map-world { --mark-scale: max(1, 1 / var(--cam-scale, 1)); --badge-out: clamp(var(--sp-3), var(--badge-w) * var(--mark-scale) - var(--badge-in), var(--badge-out-max)); --badge-down: min(var(--badge) / 2 * var(--mark-scale), var(--badge-drop)); }
-.btn.session-badge { position: relative; z-index: var(--z-raise); /* over a footprint's brackets */ flex: none; min-width: var(--badge-w); height: var(--badge); padding: 0 var(--sp-2); border-radius: calc(var(--badge) / 2);
-                     font-size: var(--size-small); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; text-align: center; text-box: trim-both cap alphabetic;
-                     color: var(--fg); background: var(--raised); box-shadow: 0 0 0 var(--hair) var(--badge-edge); transition: opacity var(--motion), box-shadow var(--motion);
-                     margin-inline-start: auto; scale: var(--mark-scale); transform-origin: right bottom; }
-.btn.session-badge::before { content: ""; position: absolute; inset: calc((var(--badge) - var(--control)) / 2); } /* a 24 px target around the small pill (#462) */
-.btn.session-badge:hover:not(:disabled, [aria-disabled="true"]) { background: var(--raised); color: var(--fg); box-shadow: 0 0 0 var(--hair) var(--muted); }
-.btn.session-badge.needs-you, .btn.session-badge.needs-you:hover:not(:disabled, [aria-disabled="true"]) { color: var(--needs-you); background: var(--needs-you-bg); box-shadow: 0 0 0 var(--hair) var(--needs-you); }
-.btn.session-badge.dim { opacity: var(--badge-dim); }
-@media (prefers-reduced-motion: reduce) { .btn.session-badge { transition: none; } }
-.btn.session-badge[aria-expanded="true"] { box-shadow: 0 0 0 var(--mark) var(--ring-warm); }
-/* The spotlit session's chip on its latest turn's parts: its logo, full name, the Needs-you pill when it needs you, and on its home part its
-   line; cut to the plate's width, its title holding the whole. */
-.spot-chip { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; max-width: calc(100% - var(--badge-out) - var(--sp-4)); padding: 0 var(--sp-4); font-size: var(--size-small); line-height: 1.6;
-             border-radius: var(--radius); color: var(--fg); background: var(--raised); box-shadow: inset 0 0 0 var(--hair) var(--plate-edge), var(--shadow); }
-.spot-chip .glyph[data-glyph="pill"] { font-size: inherit; }
-.spot-chip .logo, .spot-chip .logo svg, .badge-list .logo, .badge-list .logo svg { width: var(--logo); height: var(--logo); }
-.spot-chip-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.spot-chip-line { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
-.spot-chip-line::before { content: "· " / ""; }
-/* A badge's list: a popover in the top layer, anchored to its part's chip row, the badge's place (`.list-anchor`, `map-agents.ts`). Each
-   session is a row of its logo, full name, state and line; its Workers on the part follow, indented. */
+/* A part's list (#562): a popover in the top layer, anchored to the part whose count opened it (`aria-expanded`), so it leaves the part in view. Each agent is a row of its disc,
+   its name, its look in words and its line. */
 .badge-list { position: fixed; inset: auto; margin: 0; border: 0; width: var(--badge-list); max-height: calc(100vh - 2 * var(--sp-5)); overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-3);
               border-radius: var(--radius); color: var(--fg); background: var(--surface); box-shadow: var(--float); position-anchor: --badge-list; }
 .badge-list:popover-open { display: grid; gap: var(--sp-1); }
-.plate-chips.list-anchor { anchor-name: --badge-list; }
-/* The badge's list and the plate menu (`style.css`) open by one rule (spec #1035): under what opened them, their end edge at its end, flipping over it,
+.plate-chips:has(> .crew-count[aria-expanded="true"]) { anchor-name: --badge-list; }
+/* This list and the plate menu (`style.css`) open by one rule (spec #1035): under what opened them, their end edge at its end, flipping over it,
    or to its other side, when they would leave the window. Chrome 157+. */
 .badge-list { margin-block: var(--sp-4); position-area: block-end span-inline-start; position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline; }
-.btn.session-pick { display: grid; grid-template-columns: var(--logo) minmax(0, 1fr); align-items: baseline; gap: 0 var(--sp-3); padding: var(--sp-3) var(--sp-4);
-                    text-align: start; white-space: normal; overflow-wrap: anywhere; }
-.btn.session-pick { background: none; }
-.btn.session-pick:hover:not(:disabled, [aria-disabled="true"]) { background: var(--hover); }
-.btn.session-pick:active:not(:disabled, [aria-disabled="true"]) { background: var(--selected); }
-.session-pick > :not(.logo) { grid-column: 2; }
-.session-pick-name { font-size: var(--size-small); font-weight: 600; }
-.session-pick-state { font-size: var(--size-xs); color: var(--faint); }
-.session-pick-state.needs-you { font-weight: 600; color: var(--needs-you); }
-.session-pick-line { font-size: var(--size-small); color: var(--muted); }
-.btn.session-pick.worker { padding-block: var(--sp-2); }
-.session-pick.worker .session-pick-name { font-weight: 400; color: var(--muted); }
-.session-pick.worker .session-pick-name::before { content: "\21B3  " / ""; }
-
-/* By zoom and plate: no chip in the overview, a bigger one at caption size, and one clear of a closed zone's part count and of the
-   marks at a plate's foot. */
-.map-world[data-zoom-band^="overview"] .spot-chip { display: none; }
-.map-world[data-zoom-band="captions"] .spot-chip { font-size: var(--size); }
-.plate.zone .spot-chip { translate: 0 var(--sp-6); }
-.plate:not(.zone):has(.plate-unverified, .plate-marks > *) .spot-chip { translate: 0 var(--sp-2); }
-/* The name leaves room for the part of the badge that rises beside it: 16 px until the badge can move no further out (below 37%), so a
-   zoom step never wraps it again. A broken law's dot already leaves it more. */
-.map-world[data-zoom-band^="overview"] .plate:not(.broken):has(.session-badge) .plate-name { margin-inline-end: max(var(--sp-6), var(--badge-w) * var(--mark-scale) - var(--badge-out-max) - var(--sp-5)); }
-/* The count hangs over the plate's corner, so the foot's marks and words stand left of it. */
-.map-world:not([data-zoom-band^="overview"]) .plate:has(.session-badge) :is(.plate-marks, .plate-unverified, .plate-state) { right: var(--sp-7); }
-.map-world[data-zoom-band="detail"] .plate:has(.session-badge):has(.plate-unverified) .plate-marks { right: calc(var(--sp-7) + var(--not-verified) + var(--sp-3)); }
-/* The overview has no room at the foot for the count and a broken law's mark both, so there the mark takes the plate's top right. */
-.map-world[data-zoom-band^="overview"] .plate:has(.session-badge) .plate-marks { top: var(--sp-4); bottom: auto; }
-.map-world[data-zoom-band^="overview"] .plate:has(.session-badge) .plate-marks > * { transform-origin: right top; }
-.map-world[data-zoom-band^="overview"] .plate.zone:has(.session-badge) .plate-marks { right: calc(var(--sp-4) + var(--zone-toggle) + var(--sp-3)); }
+.btn.agent-pick { display: grid; grid-template-columns: var(--pick-face) minmax(0, 1fr) auto; align-items: center; gap: 0 var(--sp-4); padding: var(--sp-3) var(--sp-4); --face: var(--pick-face);
+                  text-align: start; white-space: normal; overflow-wrap: anywhere; background: none; }
+.btn.agent-pick:hover:not(:disabled, [aria-disabled="true"]) { background: var(--hover); }
+.btn.agent-pick:active:not(:disabled, [aria-disabled="true"]) { background: var(--selected); }
+.agent-pick > .avatar-face { box-shadow: none; }
+.agent-pick:has(> .agent-pick-line) > .avatar-face { grid-row: 1 / span 2; }
+.agent-pick-name { font-size: var(--size-small); font-weight: 600; }
+.agent-pick-look { font-size: var(--size-xs); color: var(--muted); }
+.agent-pick[data-look="needs-you"] > .agent-pick-look { font-weight: 600; color: var(--needs-you); }
+.agent-pick-line { grid-column: 2 / -1; font-size: var(--size-small); color: var(--muted); }

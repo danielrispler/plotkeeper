@@ -48,14 +48,20 @@ export const agentColours = (key: LogoKey) => {
 export const noContextNote = (session: Pick<Session, "capabilities">): string =>
   session.capabilities.agent && !session.capabilities.context ? "This agent reports no context size" : "";
 
-// The logo's element, named by its title so the shape is never alone; `place` is its hint's, as `hint` takes it.
-export function logo(key: LogoKey, title = (marks[key] ?? generic).title, where = key, place?: Place): HTMLElement {
+/** The logo's shape alone, for a control that says in its own words whose it is. */
+export function logoMark(key: LogoKey): HTMLElement {
   const node = document.createElement("span");
   node.className = "logo";
   node.setAttribute("data-logo", key);
-  node.setAttribute("data-key", `logo-${where}`);
   const { box, path, stroke } = marks[key] ?? generic;
   const paint = stroke ? 'fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"' : 'fill="currentColor"';
   node.innerHTML = `<svg viewBox="${box}" aria-hidden="true" ${paint}><path d="${path}"/></svg>`;
+  return node;
+}
+
+// The logo's element, named by its title so the shape is never alone; `place` is its hint's, as `hint` takes it.
+export function logo(key: LogoKey, title = (marks[key] ?? generic).title, where = key, place?: Place): HTMLElement {
+  const node = logoMark(key);
+  node.setAttribute("data-key", `logo-${where}`);
   return mark(node, title, place);
 }

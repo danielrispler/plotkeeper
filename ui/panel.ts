@@ -82,7 +82,7 @@ function draw() {
     body.replaceChildren();
   }
   // Closing gives the focus back to what opened the panel (spec #1035). Opening never takes it: the list's ↑ and ↓ walk the sessions, and a
-  // badge list's row leaves the keyboard on its part (`map-agents.ts`).
+  // agent list's row leaves the keyboard on its part (`map-agents.ts`).
   overlayFocus("panel", panel, content && JSON.stringify(content), () => null);
   // The open sheet's "This session here" shows only beside a session's story (#561).
   refreshHere();
@@ -170,7 +170,7 @@ export function startPanel(given: PanelDeps) {
     press = null;
     if (began && pressClosesPanel(panelShown(), (selector) => began.within.some((node) => node.matches(selector)), moved)) closePanel();
   });
-  // A redraw of the map draws its badges again: the open session stays spotlit.
+  // A redraw of the map draws its plates again: the open session stays spotlit.
   onDraw(() => openAgents(panelSession(panelShown())));
   registerLayer("panel", { open: () => panelShown() !== null, close: closePanel, holdsFocus: () => holdsFocus(element("map-panel")) });
 }

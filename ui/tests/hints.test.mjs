@@ -61,12 +61,14 @@ test("the top bar's Needs you chip has a hint of its own and no title", async ()
   assert.equal(chip.textContent, "1 needs you");
 });
 
-test("a hint given the start placement is marked for it, and one given none is not", async () => {
+test("a hint given the start placement is marked for it, a plate's is under it, and one given none is not", async () => {
   const { hint } = await import("../../dist/dom.js");
   const start = hint(Object.assign(document.createElement("button"), { id: "placed-start" }), "Opens to its start", "start");
   const plain = hint(Object.assign(document.createElement("button"), { id: "placed-default" }), "Opens above");
   assert.equal(hintOf(start)?.getAttribute("data-place"), "start");
   assert.equal(hintOf(plain)?.getAttribute("data-place"), null);
+  const plate = hint(Object.assign(document.createElement("button"), { id: "placed-plate", className: "btn plate-open" }), "Opens under the agents on it");
+  assert.equal(hintOf(plate)?.getAttribute("data-place"), "under");
 });
 
 test("a session's chevron and a worker's chevron are named for their row", async () => {

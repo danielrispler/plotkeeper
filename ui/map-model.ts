@@ -36,7 +36,7 @@ export const sizeOf = (sizes: Sizes, id: string): Size => own(sizes, id) ?? plat
 export const dragThreshold = 6;
 /**
  * The layers Esc peels, first to last (user story 5, spec #334 and spec #380): an overlay over the map (a micro-world, #399, then the pre-flight,
- * #394; spec #378, "Layers and keys"), the patch review (#398), a session badge's list (#562), a drawer, a brief's "not confirmed" popover (#491), a PR brief (closing it keeps its step), a scrubbed past commit (back to now), Timeline mode (#1087, left as a scrub is), a part's sheet, the left panel (#385), then the expanded tray. The
+ * #394; spec #378, "Layers and keys"), the patch review (#398), the list of a part's agents (`badges`, #562), a drawer, a brief's "not confirmed" popover (#491), a PR brief (closing it keeps its step), a scrubbed past commit (back to now), Timeline mode (#1087, left as a scrub is), a part's sheet, the left panel (#385), then the expanded tray. The
  * tickets that add them register a `Layer` under its name in `map.ts`; the Map view itself is left only when none is open.
  */
 export const layerOrder = ["micro-world", "pre-flight", "patch-review", "badges", "drawer", "popover", "brief", "scrubbed", "timeline", "sheet", "panel", "tray"] as const;
@@ -737,15 +737,15 @@ export const withSheet = (now: Overlays, sheet: string | null, width: number): O
   sheet,
   panel: sheet && (width < narrowBelow || now.panel?.kind === "diff") ? null : now.panel,
 });
-/** A press on a session's row (the list's or a badge list's): its story, or none when the panel already shows that story (a second click closes it). */
+/** A press on a session's row (the list's or the list of a part's agents): its story, or none when the panel already shows that story (a second click closes it). */
 export const pressRow = (panel: PanelContent | null, session: string): PanelContent | null =>
   panel?.kind === "story" && panel.session === session ? null : { kind: "story", session };
 /** How far, in screen pixels, a press may move and still be a click (#445, tldraw's threshold): further, it is a drag. */
 export const clickSlop = 4;
 /**
  * What a press may land in without closing the open panel: the panel, the side area and the layers over the map, Timeline mode's strip and
- * banner (spec #1085), the list, hints and popovers, dialogs, the top bar, and a button that stands on a plate (`data-on-plate`), such as a
- * session badge, whose press opens its list beside the story (spec #1035).
+ * banner (spec #1085), the list, hints and popovers, dialogs, the top bar, and a button that stands on a plate (`data-on-plate`), an
+ * agent's avatar or a part's count, whose press opens a story or a list beside it (spec #1035).
  */
 const keepsPanel = ["#map-panel", "#map-side", "#map-tray", "#map-brief", "#map-pre-flight", "#map-micro-world", "#map-patch-review", "#map-timeline", "#map-timeline-banner", ".toasts", ".list", "#hints", "[popover]", "dialog", "header", "button[data-on-plate]"];
 /**

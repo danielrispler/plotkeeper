@@ -216,8 +216,6 @@ const covered = {
   ".map-panel": "panel.ts: the left panel's body scrolls, so nothing in it is cut; the panel only rounds its corners",
   ".plate-name": "map.ts: the plate's title holds the name, caption and purpose",
   ".plate-caption": "map.ts: the plate's title holds the name, caption and purpose",
-  ".spot-chip-name": "map-agents.ts: the spotlit session's chip's title holds its name, state and line",
-  ".spot-chip-line": "map-agents.ts: the spotlit session's chip's title holds its name, state and line",
   ".sheet-link-text": "map-sheet.ts: the other end's full name scrolls in place (cut())",
   ".sheet-here-headline": "map-sheet.ts: a This session here row's Headline holds its full text as its title",
   ".ask::backdrop": "style.css: a dialog's backdrop holds no text; overflow hidden only makes it a scroll container that keeps its scroll",

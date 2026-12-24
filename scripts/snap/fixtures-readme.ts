@@ -101,7 +101,7 @@ const readmeSpotlit = (): Fixture => {
       if (!newest?.querySelector(".since-said")) log("snap:fail the newest row did not open to the writer's lines");
       document.getElementById("fit-map-button").click();
       await wait(300);
-      // Move in close enough to show the chips that this still demonstrates.
+      // Move in close enough to read the part the agent stands on.
       const scale = new DOMMatrixReadOnly(getComputedStyle(map.firstElementChild).transform).a;
       const focus = map.querySelector('.plate[data-id="window"]').getBoundingClientRect();
       map.dispatchEvent(new WheelEvent("wheel", { ctrlKey: true, cancelable: true,
@@ -113,9 +113,8 @@ const readmeSpotlit = (): Fixture => {
       const lit = (id) => document.querySelector('#map .plate[data-id="' + id + '"]');
       for (const id of ["window", "server-crate"]) if (!lit(id)?.classList.contains("foot-firm")) log("snap:fail " + id + " has no firm footprint: " + lit(id)?.className);
       if (!lit("core")?.classList.contains("foot-faint")) log("snap:fail Core, of an earlier turn, has no faint footprint");
-      const chips = [...document.querySelectorAll("#map .spot-chip")].map((c) => c.closest(".plate").dataset.id + (c.querySelector(".spot-chip-line") ? " with its line" : "")).sort().join("|");
-      if (chips !== "server-crate|window with its line") log("snap:fail the chips are on " + chips);
-      if (lit("window")?.querySelector(".session-badge")) log("snap:fail the lit part still shows its badge");
+      const found = [...document.querySelectorAll("#map .avatar.found")].map((one) => one.closest(".plate").dataset.id).sort().join("|");
+      if (!found) log("snap:fail the found session's agent is not on the map");
       checkColours("on the spotlit session");
       frame("on the spotlit session");
       log("base ok");`, {

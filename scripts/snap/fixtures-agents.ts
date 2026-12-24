@@ -1,334 +1,475 @@
-// The Map view's agents (#1561): the badges on the parts sessions work on, their list, and the spotlit session's chips. `agentFixtures` at
-// the foot is what `fixtures.ts` spreads, so a new fixture is added there.
+// The Map view's agents (#1561, #1563): the avatars on the parts where agents work, their light and file pixels, the count of those a part has
+// no room for and the list it opens, and what the pointer and the keyboard find. `agentFixtures` at the foot is what `fixtures.ts` spreads, so
+// a new fixture is added there.
 
-import type { Session } from "../../ui/types.ts";
+import type { MapDraft, Session, Subagent } from "../../ui/types.ts";
 import type { Fixture } from "./base.ts";
-import { busyPlace, busySessions, mapFile, mapOpened, mapState, session, subagent } from "./fixtures-shared.ts";
+import { briefOf, busyPlace, busySessions, mapBrief, mapOpened, mapScanOf, mapState, session, storySteps, subagent } from "./fixtures-shared.ts";
+
+/**
+ * What a script asks of the agents on the map: `plateOf(id)`, its `avatars(id)` from left to right and its `count(id)`, without those that are
+ * fading out; `avatar(key)`; `stands()`, everybody on the map as "core:+1 s1-editing", from left to right; and `pixels(id)`.
+ */
+export const crewHarness = `
+      const plateOf = (id) => document.querySelector("#map .plate[data-id=" + id + "]");
+      const avatars = (id) => [...(plateOf(id)?.querySelectorAll(".avatar:not(.leaving)") ?? [])];
+      const avatar = (key) => [...document.querySelectorAll("#map .avatar:not(.leaving)")].find((one) => one.dataset.agent === key) ?? null;
+      const count = (id) => plateOf(id)?.querySelector(".crew-count:not(.leaving)") ?? null;
+      const pixels = (id) => [...(plateOf(id)?.querySelectorAll(".crew-pixels:not(.leaving) > .crew-pixel") ?? [])];
+      const lit = (id) => plateOf(id)?.querySelectorAll(".crew-light:not(.leaving)").length ?? 0;
+      const stands = () => [...document.querySelectorAll("#map .plate[data-id]")].flatMap((plate) => {
+        const id = plate.dataset.id, all = [count(id)?.textContent, ...avatars(id).map((one) => one.dataset.agent + "-" + one.dataset.look)].filter(Boolean);
+        return all.length ? [id + ":" + all.join(" ")] : [];
+      }).sort().join("|");
+      const standing = (want, when) => { if (stands() !== want) log("snap:fail " + when + ": " + stands() + ", not " + want); };
+      const update = async (sessions) => { __snapEmit("sessions", sessions); await wait(500); };
+`;
+// The file an agent last read or changed, which is where it stands.
+const touch = (path: string, changed = true, ago = 60e3) => ({ last_touch: { path: `/w/plotkeeper/${path}`, changed, at: Date.now() - ago } });
+// A session's latest turn, with the files it changed: a path, or a path and the subagent whose file it is.
+const turnOf = (...paths: (string | [string, string])[]) => [{ started_at: Date.now() - 600e3, ended_at: null, prompt: "", id: null, message: null, checks: [], listed: [], files: { files: paths.map((given) => { const [path, agent] = typeof given === "string" ? [given, null] : given; return { root: "/w/plotkeeper", path, from: null, added: 3, removed: 1, agent }; }), merged: 0 } }];
+const by = (agent: string): Partial<Session> => ({ capabilities: { ...session("x", "", "running").capabilities, agent } });
+const selects = (sessions: Session[]) => ({ __by: "id", values: Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }])) });
 
 export const mapBusy = (): Fixture => {
     const sessions = busySessions();
     const f = mapOpened(`
-      const badge = (id) => document.querySelector("#map .plate[data-id=" + id + "] .session-badge");
+      ${crewHarness}
       await wait(400);
-      const counts = [...document.querySelectorAll("#map .plate .session-badge")].map((b) => b.closest(".plate").dataset.id + ":" + b.textContent).sort().join();
       // #311 stands on Core, where its last change is, its Worker on Shell; Ship PR 286 needs you on Hook.
-      if (counts !== "core:1,hook:1,shell:1") log("snap:fail the badges: " + counts);
-      if (!badge("hook")?.matches(".needs-you") || badge("core")?.matches(".needs-you")) log("snap:fail only Hook's badge carries the Needs-you accent");
-      if (document.querySelector("#map .spot-chip")) log("snap:fail a chip shows with no session spotlit");
+      standing("core:s1-editing|hook:s2-needs-you|shell:s1 w1-editing", "the agents");
+      if (!plateOf("hook").querySelector(".plate-chips.asks") || document.querySelectorAll("#map .asks").length !== 1) log("snap:fail only Hook has the yellow edge");
       // Of the four sessions no part holds (#313 asks; #312, agy and Codex run), only the one that needs Daniel is on the map, as one line (#694).
       const rest = [...document.querySelectorAll("#map-not-placed .not-placed-line")].map((c) => c.textContent);
-      if (rest.join("|") !== "1 needs you \u00B7 not on the map") log("snap:fail not placed: " + rest.join("|"));
-      if (document.querySelector("#map-not-placed details, #map-not-placed .session-pick")) log("snap:fail the not placed list is still there");
-      // Which subagents a badge's list holds is mapNowSubagents' check: opening a list here would change this shot.
-      log("badges ok, not placed " + rest.length);`, {
+      if (rest.join("|") !== "1 needs you · not on the map") log("snap:fail not placed: " + rest.join("|"));
+      if (document.querySelector("#map-not-placed details, #map-not-placed .agent-pick")) log("snap:fail the not placed list is still there");
+      log("agents ok, not placed " + rest.length);`, {
       map_state: mapState(),
       map_place: busyPlace(),
-      select: { __by: "id", values: Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }])) },
+      select: selects(sessions),
     });
     return { ...f, sessions, selected: { session: sessions[6], agent: null } };
   };
 
 /**
- * A session's background subagents at work (spec #999, ticket #1000): an orchestrator at Your turn, already seen, whose turn spawned two Workers
- * on Core and a Helper that reads in Window. All still run, so Core and Window carry a badge in normal colours, and Core's open list holds the
- * orchestrator with its two Workers under it, each reading "Read this subagent's log", and Window's the Helper alone. The shot ends with Core's
- * list open.
+ * A session's background subagents at work (spec #999, ticket #1000): an orchestrator at Your turn, already seen, whose turn spawned four Workers
+ * on Core and a Helper that reads in Window. All still run, so each stands on its part, smaller than a session's avatar, and the orchestrator
+ * itself does not. The shot ends with Core's list open, each row a subagent's, of its session.
  */
 const mapNowSubagents = (): Fixture => {
-  const at = (path: string, agent: string) => ({ root: "/w/plotkeeper", path, from: null, added: 3, removed: 1, agent });
-  const spawning = { started_at: Date.now() - 600e3, ended_at: Date.now() - 300e3, prompt: "", id: null, message: null, checks: [], listed: [], files: { files: [at("core/lib.rs", "w1"), at("core/lib.rs", "w2")], merged: 0 } };
-  const on = (path: string, changed: boolean) => ({ turn: 0, last_touch: { path: `/w/plotkeeper/${path}`, changed, at: Date.now() - 60e3 } });
-  const worker = { ...subagent("w1", "Map chips"), ...on("core/lib.rs", true) };
-  const second = { ...subagent("w2", "Count chips"), ...on("core/lib.rs", true) };
-  const helper = { ...subagent("h1", "Read the log"), kind: "helper" as const, ...on("ui/map.ts", false) };
-  const sessions = [session("s1", "#999 · Subagents on the map", "your_turn", { turns: [spawning], agents: [worker, second, helper] })];
+  const work = (id: string, name: string, path: string, changed = true): Subagent => ({ ...subagent(id, name), turn: 0, ...touch(path, changed) });
+  const workers = [work("w1", "Map chips", "core/lib.rs"), work("w2", "Count chips", "core/lib.rs"), work("w3", "Turn files", "core/lib.rs"), work("w4", "Law marks", "core/lib.rs", false)];
+  const helper = { ...work("h1", "Read the log", "ui/map.ts", false), kind: "helper" as const };
+  const spawning = turnOf(["core/lib.rs", "w1"], ["core/lib.rs", "w2"], ["core/lib.rs", "w3"]);
+  const sessions = [session("s1", "#999 · Subagents on the map", "your_turn", { turns: spawning, agents: [...workers, helper] })];
   const f = mapOpened(`
-      const badge = (id) => document.querySelector("#map .plate[data-id=" + id + "] .session-badge");
+      ${crewHarness}
       const list = document.getElementById("map-badge-list");
       await wait(400);
-      const counts = [...document.querySelectorAll("#map .plate .session-badge")].map((b) => b.closest(".plate").dataset.id + ":" + b.textContent).sort().join();
-      if (counts !== "core:1,window:1") return log("snap:fail the badges: " + counts);
-      if (document.querySelector("#map .session-badge.needs-you")) log("snap:fail a badge for background work carries the accent");
-      // A running subagent, Helper or Worker, is in the list of the part it stands on, and only there.
-      const rows = () => [...list.querySelectorAll(".session-pick")].map((r) => (r.matches(".worker") ? "\u21B3 " : "") + r.querySelector(".session-pick-name").textContent).join("|");
-      await __snapClick(badge("window"));
+      standing("core:+1 s1 w3-editing s1 w2-editing s1 w1-editing|window:s1 h1-reading", "the subagents");
+      const face = avatar("s1 w1").querySelector(".avatar-face").getBoundingClientRect(), button = avatar("s1 w1").getBoundingClientRect();
+      if (face.width < 19.5 || face.width >= button.width || button.width < 23.9) log("snap:fail a subagent's avatar is " + face.width + " px in a press area of " + button.width);
+      if (__snapName(avatar("s1 h1")) !== "#999 · Subagents on the map, subagent Read the log: reading") log("snap:fail the Helper is named " + __snapName(avatar("s1 h1")));
+      await __snapClick(count("core"));
       await wait(100);
-      if (!list.matches(":popover-open") || rows() !== "#999 · Subagents on the map|\u21B3 Read the log") log("snap:fail Window's list: " + rows());
-      await __snapClick(badge("core"));
-      await wait(100);
-      if (!list.matches(":popover-open") || rows() !== "#999 · Subagents on the map|\u21B3 Map chips|\u21B3 Count chips") log("snap:fail Core's list: " + rows());
-      if (!list.querySelector(".session-pick-state")?.textContent.startsWith("Your turn")) log("snap:fail the orchestrator's state: " + list.querySelector(".session-pick-state")?.textContent);
-      log("now subagents ok");`, {
-    map_state: mapState(),
-    map_place: busyPlace(),
-    select: { __by: "id", values: Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }])) },
-  });
+      const rows = [...list.querySelectorAll(".agent-pick")].map((r) => r.querySelector(".agent-pick-name").textContent + ", " + r.querySelector(".agent-pick-look").textContent + ", " + r.querySelector(".agent-pick-line").textContent).join("|");
+      const of = "Subagent of #999 · Subagents on the map";
+      if (!list.matches(":popover-open") || rows !== ["Map chips, Editing", "Count chips, Editing", "Turn files, Editing", "Law marks, Reading"].map((row) => row + ", " + of).join("|")) log("snap:fail Core's list: " + rows);
+      log("now subagents ok");`, { map_state: mapState(), map_place: busyPlace(), select: selects(sessions) });
   return { ...f, sessions, selected: { session: sessions[0], agent: null }, realPointer: true, realKeys: true, snapDone: "now subagents ok" };
 };
 
-// The badge fixtures' sessions (#562): the busy ones, with Ship PR 286 on Core and #313 asking on Hook, #311 telling its Intention, and an
-// unseen session on Core with a Worker on Understanding, so Core's badge counts three and carries the accent.
-export const badgePlace = () => ({ ...busyPlace(), "understanding/u.rs": ["understanding"] });
-export const badgeSessions = () => {
-  const touched = (message: string | null, ...paths: (string | [string, string])[]) => [{ started_at: Date.now() - 600e3, ended_at: Date.now() - 60e3, prompt: "", id: null, message, checks: [], listed: [], files: { files: paths.map((given) => { const [path, agent] = typeof given === "string" ? [given, null] : given; return { root: "/w/plotkeeper", path, from: null, added: 3, removed: 1, agent }; }), merged: 0 } }];
-  const on = (path: string) => ({ last_touch: { path: `/w/plotkeeper/${path}`, changed: true, at: Date.now() - 60e3 } });
+// The crowd fixtures' sessions (#562): the busy ones, with Ship PR 286 on Core, #313 asking on Hook and #311 telling its Intention, an unseen
+// session on Core with a Worker on Understanding, and one that reads Core: four on Core, one of whom needs the user.
+export const crowdPlace = () => ({ ...busyPlace(), "understanding/u.rs": ["understanding"] });
+export const crowdSessions = () => {
   const sessions = busySessions().map((s) => {
-    if (s.id === "s1") return { ...s, transcript: { ...s.transcript, intention: "Drawing the session badges on the plates" } };
-    if (s.id === "s2") return { ...s, ...on("core/lib.rs"), turns: touched(null, "hook/src/main.rs", "core/lib.rs") };
-    if (s.id === "s6") return { ...s, ...on("hook/src/main.rs") };
+    if (s.id === "s1") return { ...s, transcript: { ...s.transcript, intention: "Drawing the agents on the parts" } };
+    if (s.id === "s2") return { ...s, ...touch("core/lib.rs"), turns: turnOf("hook/src/main.rs", "core/lib.rs") };
+    if (s.id === "s6") return { ...s, ...touch("hook/src/main.rs") };
     return s;
   });
-  return [...sessions, session("s8", "#410 · Reading review", "your_turn", { unseen: true, ...on("core/lib.rs"), agents: [{ ...subagent("w8", "Check the readers"), ...on("understanding/u.rs") }], turns: touched("Reviewed how the core reads a turn", "core/lib.rs", "understanding/u.rs") })];
+  const reviewed = [{ ...turnOf("core/lib.rs", "understanding/u.rs")[0], ended_at: Date.now() - 60e3, message: "Reviewed how the core reads a turn" }] as Session["turns"];
+  return [...sessions,
+    session("s8", "#410 · Reading review", "your_turn", { unseen: true, ...touch("core/lib.rs"), agents: [{ ...subagent("w8", "Check the readers"), ...touch("understanding/u.rs") }], turns: reviewed }),
+    session("s10", "#412 · Core tests", "running", { ...by("codex"), ...touch("core/lib.rs", false) })];
 };
-// `sessions` with session `id` done, looked at and its Workers ended, so its badges go.
-const rested = (sessions: Session[], id: string) => sessions.map((s) => (s.id === id ? { ...s, state: "your_turn" as const, agents: [] } : s));
-export const badgeFixture = (check: string, done: string): Fixture => {
-  const sessions = badgeSessions();
+// `sessions` with session `id` done, looked at and its Workers ended, so its agents leave the map.
+const rested = (sessions: Session[], id: string) => sessions.map((s) => (s.id === id ? { ...s, state: "your_turn" as const, unseen: false, agents: [] } : s));
+export const crowdFixture = (check: string, done: string): Fixture => {
+  const sessions = crowdSessions();
   const f = mapOpened(`
-      const badge = (id) => document.querySelector("#map .plate[data-id=" + id + "] .session-badge");
+      ${crewHarness}
       const list = document.getElementById("map-badge-list");
       const listOpen = () => list.matches(":popover-open");
-      const names = () => [...list.querySelectorAll(".session-pick")].map((r) => (r.matches(".worker") ? "↳ " : "") + r.querySelector(".session-pick-name").textContent);
+      const names = () => [...list.querySelectorAll(".agent-pick-name")].map((r) => r.textContent).join("|");
       const sheetOpen = () => document.getElementById("map-sheet").childElementCount > 0;
-      await wait(200);
+      const focusName = () => document.activeElement === document.body ? "the body" : document.activeElement?.className + " " + document.activeElement?.closest(".plate")?.dataset.id;
+      await wait(300);
       ${check}
-      log(${JSON.stringify(done)});`, {
-    map_state: mapState(),
-    map_place: badgePlace(),
-    select: { __by: "id", values: Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }])) },
-  });
+      log(${JSON.stringify(done)});`, { map_state: mapState(), map_place: crowdPlace(), select: selects(sessions) });
   return { ...f, sessions, selected: { session: sessions[6], agent: null }, realPointer: true, realKeys: true, snapDone: done };
 };
 
-// A badge with the Needs-you accent and its open list (#562): real presses, as a mouse and keys give them. The badge's press opens the list
-// beside it and never the sheet; a row's press opens its story; Esc, a click outside and a zoom close it; the shot ends with Core's list open.
-const mapBadgeList = (): Fixture => {
-  const sessions = badgeSessions();
-  const daemon = session("s9", "#420 · Terminal resize", "running", { turns: [{ started_at: Date.now() - 600e3, ended_at: null, prompt: "", id: null, message: null, checks: [], listed: [], files: { files: [{ root: "/w/plotkeeper", path: "daemon/pty.rs", from: null, added: 3, removed: 1, agent: null }], merged: 0 } }] });
-  const f = badgeFixture(`
+// A crowded part, its count and its open list (#562): real presses, as a mouse and keys give them. The count's press opens the list under the part
+// and never the sheet; a row's press opens its story; Esc, a click outside and a zoom close it; the shot ends with Core's list open.
+const mapAgentList = (): Fixture => {
+  const sessions = crowdSessions();
+  const f = crowdFixture(`
       const sent = [];
-      const batches = [];
       const fetched = window.fetch;
       window.fetch = (url, init) => {
         if (String(url).endsWith("/stop_log")) sent.push(JSON.parse(init.body).kind);
-        if (String(url).endsWith("/map_save_layout")) batches.push(JSON.parse(init.body).layout);
         return fetched(url, init);
       };
-      // A drag from id's badge resizes from the bottom right corner, the top left still, and leaves the list closed and the sheet too.
-      const pulled = async (id, words, dx, dy, midway) => {
-        const plate = () => document.querySelector("#map .plate[data-id=" + id + "]"), box = () => plate().getBoundingClientRect();
-        const scale = new DOMMatrixReadOnly(getComputedStyle(document.querySelector("#map .map-world")).transform).a;
-        const was = box(), count = batches.length;
-        const want = [was.left, was.top, was.width + dx, was.height + dy];
-        await __snapDrag(badge(id), dx, dy, midway);
-        await wait(100);
-        const now = box(), got = [now.left, now.top, now.width, now.height], batch = batches[count];
-        if (got.some((n, i) => Math.abs(n - want[i]) > 1)) log("snap:fail " + words + " left " + id + " at " + got + ", not " + want);
-        if (batches.length !== count + 1 || Math.abs(batch.widths?.[id] - want[2] / scale) > 1 || Math.abs(batch.heights?.[id] - want[3] / scale) > 1 || !batch.positions?.[id]) log("snap:fail " + words + " saved " + JSON.stringify(batches.slice(count)));
-        if (listOpen() || badge(id).getAttribute("aria-expanded") !== "false") log("snap:fail " + words + " left the list open");
-        if (sheetOpen()) log("snap:fail " + words + " opened a sheet");
-      };
-      if (badge("core")?.textContent !== "3" || !badge("core").matches(".needs-you")) return log("snap:fail Core's badge: " + badge("core")?.outerHTML);
-      if (!document.getElementById(badge("core").getAttribute("interestfor"))?.textContent.includes("Ship PR 286") || badge("core").getAttribute("aria-label") !== "3 sessions on this part, 1 needs you") log("snap:fail Core's badge names: " + document.getElementById(badge("core").getAttribute("interestfor"))?.textContent + " / " + badge("core").getAttribute("aria-label"));
-      await __snapClick(badge("core"));
+      standing("core:+1 s10-reading s1-editing s2-needs-you|hook:s6-needs-you|shell:s1 w1-editing|understanding:s8 w8-editing", "the crowd");
+      const more = count("core");
+      if (!more) return;
+      if (__snapName(more) !== "1 more agent on this part" || !document.getElementById(more.getAttribute("interestfor"))?.textContent.includes("#410 · Reading review · Finished")) log("snap:fail Core's count says " + __snapName(more) + " / " + document.getElementById(more.getAttribute("interestfor"))?.textContent);
+      await __snapClick(more);
       await wait(60);
-      if (!listOpen()) return log("snap:fail the badge's press did not open its list");
-      if (sheetOpen()) log("snap:fail the badge's press opened the plate's sheet");
-      if (!sent.includes("map-action")) log("snap:fail the badge's press logged no map-action: " + sent);
-      if (badge("core").getAttribute("aria-expanded") !== "true") log("snap:fail the open badge is not expanded");
-      // Needs you first, then the session list's order.
-      if (names().join("|") !== "Ship PR 286|#311 · Live agents|#410 · Reading review") log("snap:fail Core's list: " + names().join("|"));
-      const states = [...list.querySelectorAll(".session-pick-state")].map((r) => r.textContent).join("|");
-      if (states !== "Needs you|Running|Your turn, not seen") log("snap:fail the list's states: " + states);
-      const lines = [...list.querySelectorAll(".session-pick-line")].map((r) => r.textContent).join("|");
-      if (lines !== "Drawing the session badges on the plates|Reviewed how the core reads a turn") log("snap:fail the list's lines: " + lines);
-      if (list.querySelectorAll(".session-pick .logo").length !== 3) log("snap:fail a row lacks its logo");
-      const [b, l] = [badge("core").getBoundingClientRect(), list.getBoundingClientRect()];
-      if (Math.abs(l.right - b.right) > 1 || l.top < b.bottom || l.top - b.bottom > 12) log("snap:fail the list is not under its badge: " + JSON.stringify([b, l]));
-      // A live paint replaces every badge (spec #1035): a session list row's hover puts #311's chip in Core's badge's place, and the hover's
-      // end a new copy of the badge. The list stays where it was, under the badge's new copy.
-      const opened = badge("core");
-      const hovered = document.querySelector('#groups .session-row[data-key="s1 "]');
-      hovered.dispatchEvent(new PointerEvent("pointerenter"));
-      await wait(100);
-      const during = list.getBoundingClientRect();
-      if (badge("core") || !listOpen() || Math.abs(during.top - l.top) > 1 || Math.abs(during.right - l.right) > 1) log("snap:fail the list moved while a chip stood in its badge's place: " + JSON.stringify([l, during]));
-      hovered.dispatchEvent(new PointerEvent("pointerleave"));
-      await wait(100);
-      const [b2, l2] = [badge("core").getBoundingClientRect(), list.getBoundingClientRect()];
-      if (badge("core") === opened) log("snap:fail the paint did not replace Core's badge");
-      if (!listOpen() || Math.abs(l2.right - b2.right) > 1 || l2.top < b2.bottom || l2.top - b2.bottom > 12) log("snap:fail after a paint the list is not under the badge's new copy: " + JSON.stringify([b2, l2]));
-      // Esc closes the list alone, and the keyboard is back on the badge.
+      if (!listOpen()) return log("snap:fail the count's press did not open its list");
+      if (sheetOpen()) log("snap:fail the count's press opened the part's sheet");
+      if (!sent.includes("map-action")) log("snap:fail the count's press logged no map-action: " + sent);
+      if (more.getAttribute("aria-expanded") !== "true") log("snap:fail the open count is not expanded");
+      // Everybody on the part, the one that needs you first, then the session list's order.
+      if (names() !== "Ship PR 286|#311 · Live agents|#412 · Core tests|#410 · Reading review") log("snap:fail Core's list: " + names());
+      const looks = [...list.querySelectorAll(".agent-pick-look")].map((r) => r.textContent).join("|");
+      if (looks !== "Needs you|Editing|Reading|Finished") log("snap:fail the list's looks: " + looks);
+      const lines = [...list.querySelectorAll(".agent-pick-line")].map((r) => r.textContent).join("|");
+      if (lines !== "Drawing the agents on the parts|Reviewed how the core reads a turn") log("snap:fail the list's lines: " + lines);
+      if (list.querySelectorAll(".agent-pick .avatar-face .logo").length !== 4) log("snap:fail a row lacks its logo");
+      const under = (when) => {
+        const [b, l] = [plateOf("core").getBoundingClientRect(), list.getBoundingClientRect()];
+        if (!listOpen() || Math.abs(l.right - b.right) > 1 || l.top < b.bottom || l.top - b.bottom > 12) log("snap:fail " + when + " the list is not under its part: " + JSON.stringify([b, l]));
+      };
+      under("open");
+      // An update and a hover of a list's row keep the count and the list where they are, and the row's session is found: here in the count.
+      await update(${JSON.stringify(sessions.map((s) => (s.id === "s1" ? { ...s, transcript: { ...s.transcript, intention: "Seating them" } } : s)))});
+      if (count("core") !== more || !list.textContent.includes("Seating them")) log("snap:fail an update replaced the count or left the row's line");
+      under("after an update");
+      await __snapMove(list.querySelectorAll(".agent-pick")[3]);
+      await wait(300);
+      if (!more.matches(".found") || getComputedStyle(more).opacity !== "1" || !(Number(getComputedStyle(avatar("s1")).opacity) < 0.3)) log("snap:fail a row's hover did not mark the count its agent waits in and step the others back");
+      under("with a row hovered");
+      // Esc closes the list alone, the hover with it, and the keyboard is back on the count.
       await __snapKey("Escape");
       await wait(60);
       if (listOpen()) log("snap:fail Esc did not close the list");
-      if (document.activeElement !== badge("core")) log("snap:fail after Esc the focus is on " + document.activeElement?.className);
-      // A badge of one opens its list too, with its session's Worker on the part under it.
-      await __snapClick(badge("shell"));
+      if (document.querySelector("#map .found")) log("snap:fail the closed list's row stayed found");
+      if (document.activeElement !== more) log("snap:fail after Esc the focus is on " + focusName());
+      // A second press closes it, and so do a click outside and a zoom.
+      await __snapClick(more);
+      await __snapClick(more);
       await wait(60);
-      if (names().join("|") !== "#311 · Live agents|↳ Map chips") log("snap:fail Shell's list: " + names().join("|"));
-      // A second press closes it.
-      await __snapClick(badge("shell"));
-      await wait(60);
-      if (listOpen()) log("snap:fail a second press on the badge left its list open");
-      // A click outside closes it, and so does a zoom.
-      await __snapClick(badge("core"));
-      await wait(60);
+      if (listOpen()) log("snap:fail a second press on the count left its list open");
+      await __snapClick(more);
       await __snapClick(document.querySelector("#map .actor"));
       await wait(60);
       if (listOpen()) log("snap:fail a click outside left the list open");
-      await __snapClick(badge("core"));
+      await __snapClick(more);
       await wait(60);
       document.querySelector("#map .map-canvas").dispatchEvent(new WheelEvent("wheel", { deltaY: 40, clientX: 400, clientY: 300, bubbles: true, cancelable: true }));
       await wait(60);
       if (listOpen()) log("snap:fail a zoom left the list open");
-      // A drag from the badge resizes the plate and closes the list, open before it or not; the badge's next press, by the keyboard too,
-      // opens it again.
-      await pulled("core", "a drag from the badge", -40, 30);
-      await __snapClick(badge("core"));
-      await wait(60);
-      if (!listOpen()) log("snap:fail after a drag from the badge, its next press did not open its list");
-      await pulled("core", "a drag from the open list's badge", 80, 0);
-      // A session update replaces every badge, before the drag's threshold or after it, and the drag goes on.
-      for (const [words, dx, dy] of [["a session update in a drag from the badge", -80, 40], ["a session update before the drag's threshold", 10, 0]]) await pulled("core", words, dx, dy, async () => {
-        const old = badge("core");
-        __snapEmit("sessions", ${JSON.stringify(rested(sessions, "s1"))});
-        await wait(150);
-        if (badge("core") === old) log("snap:fail " + words + " kept Core's badge");
-      });
-      __snapEmit("sessions", ${JSON.stringify(sessions)});
-      await wait(250);
-      document.querySelector("#map .plate[data-id=core] .plate-resize").focus();
+      // A list open from the keyboard whose count goes away (nobody waits any more) closes, and the keyboard lands on its part's button, never
+      // on the page's body (#1045).
+      more.focus();
       await __snapKey("Enter");
       await wait(60);
-      // Less than the threshold is a press.
-      const settled = batches.length;
-      await __snapDrag(badge("core"), 3, 2);
-      await wait(60);
-      if (!listOpen() || batches.length !== settled) log("snap:fail a move of 4 px on the badge did not open its list alone");
-      await __snapKey("Escape");
-      await wait(60);
-      badge("core").focus();
-      await __snapKey("Enter");
-      await wait(60);
-      if (!listOpen()) log("snap:fail after a drag from the badge, its next press from the keyboard did not open its list");
-      await __snapClick(badge("core"));
-      await wait(60);
-      // Opening another badge's list from the keyboard while one is open leaves the first badge collapsed (outside review).
-      await __snapClick(badge("core"));
-      await wait(60);
-      badge("shell").focus();
-      await __snapKey("Enter");
-      await wait(60);
-      if (badge("core").getAttribute("aria-expanded") !== "false" || badge("shell").getAttribute("aria-expanded") !== "true") log("snap:fail a list opened over another left expanded: core " + badge("core").getAttribute("aria-expanded") + ", shell " + badge("shell").getAttribute("aria-expanded"));
-      await __snapKey("Escape");
-      await wait(60);
-      // A list open from the keyboard whose badge goes away (its session is done and looked at) closes, and the
-      // keyboard lands on its part's button, never on the page's body (#1045).
-      const focusName = () => document.activeElement === document.body ? "the body" : document.activeElement?.className + " " + document.activeElement?.closest(".plate")?.dataset.id;
-      badge("shell").focus();
-      await __snapKey("Enter");
-      await wait(60);
-      if (!list.contains(document.activeElement)) log("snap:fail Enter on Shell's badge left the keyboard on " + focusName());
-      __snapEmit("sessions", ${JSON.stringify(rested(sessions, "s1"))});
-      await wait(250);
-      if (badge("shell") || listOpen()) log("snap:fail Shell's badge or its list stayed once its session was done");
-      if (document.activeElement !== document.querySelector("#map .plate[data-id=shell] .plate-open")) log("snap:fail with Shell's badge gone the keyboard is on " + focusName());
-      __snapEmit("sessions", ${JSON.stringify(sessions)});
-      await wait(250);
-      if (badge("shell")?.textContent !== "1") log("snap:fail Shell's badge did not come back: " + badge("shell")?.textContent);
-      // The same for a closed zone's badge: a session on the daemon gives Terminals a badge, and once it goes the keyboard is on the zone's
-      // sheet button.
-      const terminals = () => document.querySelector("#map .plate.zone[data-id=terminals]");
-      __snapEmit("sessions", ${JSON.stringify([...sessions, daemon])});
-      await wait(250);
-      const zoneBadge = terminals()?.querySelector(".session-badge");
-      if (zoneBadge?.textContent !== "1") log("snap:fail Terminals' badge: " + zoneBadge?.outerHTML);
-      zoneBadge?.focus();
-      await __snapKey("Enter");
-      await wait(60);
-      if (!list.contains(document.activeElement)) log("snap:fail Enter on Terminals' badge left the keyboard on " + focusName());
-      __snapEmit("sessions", ${JSON.stringify(rested([...sessions, daemon], "s9"))});
-      await wait(250);
-      if (terminals()?.querySelector(".session-badge") || listOpen()) log("snap:fail Terminals' badge or its list stayed once its session was done");
-      if (document.activeElement !== terminals()?.querySelector(".plate-open")) log("snap:fail with Terminals' badge gone the keyboard is on " + focusName());
-      __snapEmit("sessions", ${JSON.stringify(sessions)});
-      await wait(250);
+      if (!list.contains(document.activeElement)) log("snap:fail Enter on Core's count left the keyboard on " + focusName());
+      await update(${JSON.stringify(rested(sessions, "s1"))});
+      if (count("core") || listOpen()) log("snap:fail Core's count or its list stayed with nobody waiting");
+      if (document.activeElement !== plateOf("core").querySelector(".plate-open")) log("snap:fail with the count gone the keyboard is on " + focusName());
+      await update(${JSON.stringify(sessions)});
       // A row's press opens its story and closes the list, never the sheet.
-      await __snapClick(badge("core"));
+      await __snapClick(count("core"));
       await wait(60);
-      await __snapClick(list.querySelector(".session-pick"));
-      await wait(250);
+      await __snapClick(list.querySelector(".agent-pick"));
+      await wait(300);
       if (listOpen()) log("snap:fail the row's press left the list open");
       if (document.getElementById("session-name").textContent !== "Ship PR 286") log("snap:fail the row opened the story of " + JSON.stringify(document.getElementById("session-name").textContent));
-      if (sheetOpen()) log("snap:fail the row's press opened the plate's sheet");
+      if (sheetOpen()) log("snap:fail the row's press opened the part's sheet");
       document.getElementById("panel-close").click();
-      await wait(150);
-      await __snapClick(badge("core"));
-      await wait(60);
-      if (!listOpen()) log("snap:fail the list did not open again");
-      // The keyboard ends on the list's first row, whose hint would open over Core once the script is done: the shot is of the list alone.
-      document.activeElement?.blur();`, "badge list ok");
-  // Daemon and Workbench, where no session works until the daemon's comes, sit in Terminals, closed.
-  const file = JSON.parse(mapFile);
-  file.zones = [{ id: "terminals", name: "Terminals", caption: "Terminals, git and worktrees", purpose: "Owns the terminals and the repositories they work in." }];
-  for (const part of file.parts as { id: string; zone?: string }[]) if (part.id === "daemon" || part.id === "workbench") part.zone = "terminals";
-  return { ...f, map_state: mapState({ source: JSON.stringify(file) }), map_place: { ...badgePlace(), "daemon/pty.rs": ["daemon"] }, budget: 9000 };
+      await wait(300);
+      await __snapClick(count("core"));
+      await wait(200);
+      if (!listOpen()) log("snap:fail the list did not open again");`, "agent list ok");
+  return { ...f, sessions, realTime: true };
 };
 
-// The spotlight's view (#562): hovering #311's row spotlights it. Its chip replaces the badge on Core, Window and Shell, with its line on Core alone (a tie of
-// one file each goes to reading order); Understanding's badge dims and Hook's Needs-you one stays full. The shot keeps the hover.
-const mapSpotlight = (): Fixture =>
-  badgeFixture(`
-      const chips = () => [...document.querySelectorAll("#map .spot-chip")].map((c) => c.closest(".plate").dataset.id + ":" + c.querySelector(".spot-chip-name").textContent + (c.querySelector(".spot-chip-line") ? " · " + c.querySelector(".spot-chip-line").textContent : "")).sort().join("|");
+/**
+ * Finding and opening (#1563). The pointer on #311's avatar lights its row, keeps its own avatars, steps the others back and says its name and
+ * state over it; the row's hover does the same, and the keyboard's focus, with a ring. A press opens the story, a Worker's its log; the open
+ * session keeps its footprint and steps nobody back. A drag that starts on an avatar moves the part and opens nothing. The shot keeps the pointer
+ * on the avatar.
+ */
+const mapAgentFound = (): Fixture => ({
+  realTime: true,
+  ...crowdFixture(`
       const row = document.querySelector('#groups .session-row[data-key="s1 "]');
-      row.dispatchEvent(new PointerEvent("pointerenter"));
-      await wait(150);
-      if (chips() !== "core:#311 · Live agents · Drawing the session badges on the plates|shell:#311 · Live agents|window:#311 · Live agents") log("snap:fail the spotlit chips: " + chips());
-      if (badge("core") || badge("window") || badge("shell")) log("snap:fail a badge shows beside the spotlit chip");
-      if (!badge("understanding")?.matches(".dim")) log("snap:fail Understanding's badge is not dimmed");
-      if (badge("hook")?.matches(".dim") || getComputedStyle(badge("hook")).opacity !== "1") log("snap:fail Hook's Needs-you badge dimmed");
-      if (!(Number(getComputedStyle(badge("understanding")).opacity) < 0.5)) log("snap:fail the dimmed badge's opacity is " + getComputedStyle(badge("understanding")).opacity);
-      // The hover ends: the badges come back undimmed.
-      row.dispatchEvent(new PointerEvent("pointerleave"));
-      await wait(150);
-      if (chips() !== "" || badge("core")?.textContent !== "3" || document.querySelector("#map .session-badge.dim")) log("snap:fail the badges did not come back: " + chips());
-      // Hovering a badge spotlights nothing.
-      badge("core").dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
-      await wait(100);
-      if (chips() !== "") log("snap:fail hovering a badge spotlit " + chips());
-      // A badge list's row spotlights its session while hovered.
-      await __snapClick(badge("understanding"));
-      await wait(150);
-      list.querySelector(".session-pick").dispatchEvent(new PointerEvent("pointerenter"));
-      await wait(150);
-      if (!chips().startsWith("core:#410 · Reading review")) log("snap:fail the badge list's row did not spotlight its session: " + chips());
-      if (!listOpen()) log("snap:fail spotlighting from the list closed it");
-      // Esc closes the list under the pointer: the hover ends with it.
-      await __snapKey("Escape");
-      await wait(100);
-      if (chips() !== "") log("snap:fail the closed list's row stayed spotlit: " + chips());
-      // A row's press from the keyboard opens its story, whose spotlit chip takes the badge's place: the keyboard lands on Core's button.
-      badge("core").focus();
-      await __snapKey("Enter");
-      await wait(60);
-      await __snapKey("Enter");
+      const tag = document.getElementById("map-crew-tag");
+      const faint = () => [...document.querySelectorAll("#map :is(.avatar, .crew-count)")].filter((one) => Number(getComputedStyle(one).opacity) < 0.3).map((one) => one.dataset.agent ?? one.textContent).sort().join();
+      const finds = (when, words) => {
+        if (faint() !== "+1,s10,s2,s6,s8 w8") log("snap:fail " + when + " steps back " + faint());
+        const mine = document.querySelector('#groups .session-row[data-key="s1 "]');
+        if (!mine.matches(".found") || document.querySelectorAll("#groups .session-row.found").length !== 1) log("snap:fail " + when + " lights no row, or another's");
+        if (!tag.matches(":popover-open") || [...tag.children].map((one) => one.textContent).join(": ") !== words) log("snap:fail " + when + " the tag says " + tag.textContent);
+        const [t, a] = [tag, document.querySelector("#map .avatar.tagged")].map((one) => one?.getBoundingClientRect());
+        if (!a || t.bottom > a.top || a.top - t.bottom > 24 || t.left > a.right || t.right < a.left) log("snap:fail " + when + " the tag is not over its avatar: " + JSON.stringify([t, a]));
+      };
+      const lost = (when) => { if (faint() || tag.matches(":popover-open") || document.querySelector("#groups .found, #map .found")) log("snap:fail " + when + " something stays found: " + faint() + " " + tag.matches(":popover-open")); };
+      await __snapMove(avatar("s1"));
       await wait(300);
-      if (document.getElementById("session-name").textContent !== "Ship PR 286") log("snap:fail Enter on the row opened the story of " + JSON.stringify(document.getElementById("session-name").textContent));
-      if (!document.activeElement?.matches("#map .plate[data-id=core] .plate-open")) log("snap:fail after a row's Enter the focus is on " + (document.activeElement?.className || document.activeElement?.tagName) + ", not Core's button");
+      finds("the pointer on an avatar", "#311 · Live agents: Editing");
+      await __snapMove(avatar("s1 w1"));
+      await wait(300);
+      finds("the pointer on its Worker's", "#311 · Live agents, subagent Map chips: Editing");
+      await __snapMove(row);
+      await wait(300);
+      finds("the pointer on its row", "#311 · Live agents: Editing");
+      if (!document.querySelector("#map .foot-firm")) log("snap:fail the found session has no footprint");
+      await __snapMove(document.querySelector("#map .actor"));
+      await wait(300);
+      lost("with the pointer away");
+      // The keyboard: after the part's button, the avatars from left to right.
+      plateOf("shell").querySelector(".plate-open").focus();
+      await __snapKey("Tab");
+      await wait(300);
+      if (document.activeElement !== avatar("s1 w1") || getComputedStyle(avatar("s1 w1").querySelector(".avatar-face")).outlineStyle === "none") log("snap:fail Tab from Shell's button is on " + focusName() + ", or shows no ring");
+      finds("the focus on an avatar", "#311 · Live agents, subagent Map chips: Editing");
+      await __snapKey("Enter");
+      await wait(400);
+      if (!document.querySelector("#panel-body .subagent-log")) log("snap:fail Enter on a Worker's avatar did not open its log");
       document.getElementById("panel-close").click();
-      await wait(100);
+      await wait(300);
       document.activeElement?.blur();
-      row.dispatchEvent(new PointerEvent("pointerenter"));
-      await wait(150);`, "spotlight ok");
+      await wait(100);
+      await __snapClick(avatar("s1"));
+      await wait(400);
+      if (document.getElementById("session-name").textContent !== "#311 · Live agents") log("snap:fail an avatar's press opened " + document.getElementById("session-name").textContent);
+      if (sheetOpen()) log("snap:fail an avatar's press opened the part's sheet");
+      await __snapMove(document.getElementById("session-name"));
+      await wait(300);
+      lost("with the story open and the pointer on it");
+      if (!plateOf("core").matches(".foot-firm")) log("snap:fail the open session lost its footprint");
+      document.getElementById("panel-close").click();
+      await wait(400);
+      // A drag from an avatar, and from the count, moves the part with its agents, by a session's update too, and is no press.
+      for (const [words, from] of [["an avatar", () => avatar("s1")], ["the count", () => count("core")]]) {
+        const [was, on] = [plateOf("core").getBoundingClientRect(), from()];
+        const at = on.getBoundingClientRect();
+        await __snapDrag(on, 40, 60, {}, async () => update(${JSON.stringify(crowdSessions())}));
+        await wait(300);
+        const [now, then] = [plateOf("core").getBoundingClientRect(), from().getBoundingClientRect()];
+        if (Math.abs(now.left - was.left - 40) > 2 || Math.abs(now.top - was.top - 60) > 2 || Math.abs(now.width - was.width) > 1) log("snap:fail a drag from " + words + " put Core at " + JSON.stringify([was, now]));
+        if (from() !== on || Math.abs(then.left - at.left - 40) > 2 || Math.abs(then.top - at.top - 60) > 2) log("snap:fail " + words + " did not follow its part");
+        if (listOpen() || sheetOpen() || !document.getElementById("map-panel").hidden) log("snap:fail a drag from " + words + " opened something");
+        document.activeElement?.blur();
+      }
+      await __snapMove(avatar("s1"));
+      await wait(400);
+      finds("the pointer on an avatar again", "#311 · Live agents: Editing");`, "agent found ok"),
+  open: { session: crowdSessions()[0], agent: "w1" },
+});
+
+/**
+ * One session's work as the page's own updates bring it (#1563): it reads, edits, asks and ends, and each shows as the spec's table says. An
+ * update that changes no agent changes nothing in the map, seen by an observer over the canvas; an update, a redraw and a change of seat keep
+ * its avatar and the keyboard's focus on it. The shot is of every look, a subagent's among them, in the agents' colours.
+ */
+const mapAgentStates = (): Fixture => {
+  const mine = (state: Session["state"], extra: Partial<Session> = {}) => session("a1", "Smoother laser trail", state, extra);
+  const reads = mine("running", touch("core/lib.rs", false));
+  const edits = mine("running", { ...touch("core/lib.rs"), turns: turnOf("core/lib.rs", "core/turn.rs") });
+  const other = session("a2", "Undo and redo", "running", { ...by("codex"), ...touch("core/lib.rs", false) });
+  // Its step, its line and its clock move on: nothing about where it stands or how it looks.
+  const stepped = { ...edits, last_event_at: Date.now(), last_step: { tool: "Bash", detail: "cargo test" }, transcript: { ...edits.transcript, intention: "Running the tests" } } as Session;
+  const asks = { ...edits, state: "needs_you" as const };
+  const ended = { ...edits, state: "your_turn" as const, unseen: true };
+  const rest = session("a0", "#55 · Delete default", "your_turn");
+  const all = [
+    mine("running", { ...touch("shell/run.rs"), turns: turnOf("shell/run.rs", "core/lib.rs", ["ui/map.ts", "k1"], ["ui/dom.ts", "k1"]), agents: [{ ...subagent("k1", "Pointer events"), ...touch("ui/map.ts") }] }),
+    { ...other, ...touch("understanding/u.rs", false) },
+    session("a3", "Which Ruby?", "needs_you", { ...by("agy"), ...touch("hook/src/main.rs"), turns: turnOf("hook/src/main.rs") }),
+    session("a4", "Clean up the plugins", "your_turn", { ...by("cursor"), unseen: true, ...touch("plugin/a.json"), turns: turnOf("plugin/a.json", "plugin/b.json") }),
+    session("a5", "Pty on resize", "running", { ...by("opencode"), ...touch("terminal-daemon/pty.rs"), turns: turnOf("terminal-daemon/pty.rs") }),
+    session("a6", "Why is it slow?", "running", { ...by("copilot"), ...touch("terminal-daemon/pty.rs", false) }),
+  ];
+  const f = mapOpened(`
+      ${crewHarness}
+      const shows = (when, want) => {
+        const one = avatar("a1"), face = one?.querySelector(".avatar-face");
+        const got = one ? { name: __snapName(one), filled: getComputedStyle(face, "::before").opacity, mark: getComputedStyle(one, "::after").content !== "none", light: lit("core"), edge: getComputedStyle(plateOf("core").querySelector(".plate-chips"), "::after").opacity, pixels: pixels("core").map((p) => getComputedStyle(p).opacity).join() } : null;
+        if (JSON.stringify(got) !== JSON.stringify(want)) log("snap:fail " + when + " it shows " + JSON.stringify(got) + ", not " + JSON.stringify(want));
+      };
+      const name = (state) => "Smoother laser trail: " + state;
+      standing("", "before it read a file");
+      await update(${JSON.stringify([reads])});
+      shows("reading", { name: name("reading"), filled: "0", mark: false, light: 0, edge: "0", pixels: "" });
+      const first = avatar("a1");
+      if (!first) return;
+      await update(${JSON.stringify([edits])});
+      shows("editing", { name: name("editing"), filled: "1", mark: false, light: 1, edge: "0", pixels: "1,1" });
+      const box = first.getBoundingClientRect(), plate = plateOf("core").getBoundingClientRect();
+      if (Math.abs(box.right - plate.right - 5) > 1 || Math.abs(box.top + box.height / 2 - (plate.top - box.height * 0.2)) > 1) log("snap:fail the first seat is at " + JSON.stringify([box, plate]));
+      // Nothing about the agents changed: nothing in the map does.
+      const seen = [];
+      const watch = new MutationObserver((records) => seen.push(...records));
+      watch.observe(document.querySelector("#map .map-canvas"), { subtree: true, childList: true, attributes: true, characterData: true });
+      await update(${JSON.stringify([stepped])});
+      watch.takeRecords().forEach((record) => seen.push(record));
+      if (!document.querySelector("#groups").textContent.includes("Running the tests")) log("snap:fail the update did not reach the page");
+      if (seen.length) log("snap:fail an update that changes no agent changed the map: " + seen.map((r) => r.type + " " + (r.attributeName ?? "") + " " + r.target.className).join("|"));
+      watch.disconnect();
+      // The keyboard on it stays through an update, a redraw and a change of seat.
+      plateOf("core").querySelector(".plate-open").focus();
+      await __snapKey("Tab");
+      const holds = (when) => { if (avatar("a1") !== first || document.activeElement !== first || !first.matches(":focus-visible")) log("snap:fail " + when + " the keyboard is on " + document.activeElement?.className + (avatar("a1") === first ? "" : ", its avatar another node")); };
+      holds("after Tab");
+      await update(${JSON.stringify([other, asks])});
+      holds("at its question");
+      shows("asking", { name: name("needs you"), filled: "1", mark: true, light: 1, edge: "1", pixels: "1,1" });
+      const drawn = plateOf("core");
+      __snapEmit("map-landed", "/w/plotkeeper");
+      await wait(500);
+      if (plateOf("core") === drawn) log("snap:fail the landed push did not draw the map again");
+      holds("after a redraw");
+      await update(${JSON.stringify([ended, other])});
+      holds("at its end");
+      shows("ended", { name: name("finished"), filled: "0", mark: true, light: 0, edge: "0", pixels: "0.5,0.5" });
+      const seat = avatar("a2").getBoundingClientRect().left;
+      await update(${JSON.stringify([{ ...ended, unseen: false }, other])});
+      if (avatar("a1") || pixels("core").length) log("snap:fail once looked at it stays: " + stands());
+      if (document.activeElement !== plateOf("core").querySelector(".plate-open")) log("snap:fail once it left the keyboard is on " + document.activeElement?.className);
+      // The other closed up into the corner, and the first one's return takes the next seat.
+      if (!(avatar("a2").getBoundingClientRect().left > seat + 20)) log("snap:fail the other did not close up");
+      await update(${JSON.stringify([edits, other])});
+      standing("core:a1-editing a2-reading", "come back");
+      document.activeElement?.blur();
+      await update(${JSON.stringify(all)});
+      await wait(900);
+      if (document.querySelector("#map .leaving")) log("snap:fail something still fades");
+      standing("daemon:a6-reading a5-editing|hook:a3-needs-you|plugins:a4-finished|shell:a1-editing|understanding:a2-reading|window:a1 k1-editing", "all looks");
+      log("agent states ok");`, {
+    map_state: { __by: "fetch", values: { true: mapState(), false: mapState({ fog: { core: "thin" } }) } } as never,
+    map_place: { "core/lib.rs": ["core"], "core/turn.rs": ["core"], "ui/map.ts": ["window"], "ui/dom.ts": ["window"], "shell/run.rs": ["shell"], "hook/src/main.rs": ["hook"], "understanding/u.rs": ["understanding"], "plugin/a.json": ["plugins"], "plugin/b.json": ["plugins"], "terminal-daemon/pty.rs": ["daemon"] },
+    select: selects(all),
+  });
+  // One idle session, which stands nowhere, so the page is on its project's map from the start.
+  return { ...f, sessions: [rest], selected: { session: rest, agent: null }, realPointer: true, realKeys: true, realTime: true, motion: "full", snapDone: "agent states ok" };
+};
+
+// 28 parts of a repository with short folder names, as a scan names them, and agents on eleven of them: every look, a crowd on one part, and
+// Workers. The parts have no saved places, so each map lays itself out.
+const denseNames = ["Configs", "Signup Form", "Api Framework", "Clients", "Comments Ui", "Foundation", "Support", "Metafield Types", "Portal", "Packages", "App Contracts", "Ghost", "Gx", "Scripts", "Admin X Framework", "App Sdk", "E2e", "Kg Lexical Html Renderer", "Kg Default Cards", "4 small folders", "Root files", "Admin", "Activitypub", "Shade", "Kg Default Nodes", "Kg Unsplash Selector", "Koenig", "Koenig Lexical"];
+const denseLinks = [[0, 1], [0, 2], [0, 3], [0, 5], [0, 6], [2, 11], [3, 9], [4, 9], [6, 12], [6, 13], [7, 8], [7, 14], [8, 11], [9, 11], [10, 15], [11, 16], [11, 17], [11, 18], [12, 13], [14, 21], [15, 21], [16, 19], [17, 24], [18, 26], [19, 21], [21, 22], [21, 23], [21, 25], [24, 27], [25, 27], [26, 27]];
+const denseMap = () => {
+  const doc = JSON.parse(mapScanOf().map);
+  const parts = denseNames.map((name, i) => ({ ...doc.parts[0], id: "d" + i, name, caption: "One folder of the project", purpose: "Does the work of this folder.", paths: [`d${i}/`] }));
+  return JSON.stringify({ ...doc, parts, zones: [], laws: [], actors: [], links: denseLinks.map(([from, to], i) => ({ id: "l" + i, from: "d" + from, to: "d" + to, kind: "import" })) });
+};
+const denseSessions = () => {
+  const at = (part: number, file = "a") => `d${part}/${file}.ts`;
+  const one = (id: string, name: string, state: Session["state"], agent: string, part: number, more: Partial<Session> = {}) =>
+    session(id, name, state, { ...by(agent), ...touch(at(part)), turns: turnOf(at(part)), ...more });
+  return [
+    one("d1", "Portal keeps the cart", "needs_you", "codex", 8),
+    one("d2", "Members can pause", "running", "claude", 11, { turns: turnOf(at(11), at(21), [at(23), "k1"]), agents: [{ ...subagent("k1", "Shade tokens"), ...touch(at(23)) }] }),
+    one("d3", "Tables in the editor", "running", "claude", 11, { turns: turnOf(at(11, "b"), at(11, "c"), at(24), at(27)) }),
+    one("d4", "Checkout tests", "running", "agy", 11, { turns: turnOf(at(11, "d"), at(16)) }),
+    one("d5", "Dark mode for cards", "running", "codex", 11, { turns: turnOf(at(11, "e"), at(15), at(22)) }),
+    one("d6", "Shared date helpers", "your_turn", "claude", 9, { unseen: true }),
+    one("d7", "Which nodes render?", "running", "opencode", 17, { ...touch(at(17), false), turns: [] }),
+    one("d8", "Koenig on touch", "running", "copilot", 26),
+    one("d9", "Clients by plan", "running", "cursor", 3, { ...touch(at(3), false), turns: [] }),
+  ];
+};
+/**
+ * Agents over 28 parts (#1563): the live map as it opens and pulled out to its overview, the free map, and a draft whose plates say their stage.
+ * At each scale an avatar is one size, 24 to 33 px, a press area of 24 px at the least, and meets no name, no stage word and no other agent.
+ */
+const mapAgentDense = (on: "live" | "overview" | "free" | "draft"): Fixture => {
+  const map = denseMap(), ids = denseNames.map((_, i) => "d" + i), sessions = denseSessions();
+  const scan = mapScanOf({ placements: [], map, files: Object.fromEntries(ids.map((id) => [id, 3])) });
+  const draft: MapDraft = { map, verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json", groups: [
+    { parts: ids.slice(0, 10), zones: [], state: "done", why: null, redraft: false, undone: false },
+    { parts: ids.slice(10, 20), zones: [], state: "checking", why: null, redraft: false, undone: false },
+    { parts: ids.slice(20), zones: [], state: "writing", why: null, redraft: false, undone: false }] };
+  const f = mapOpened(`
+      ${crewHarness}
+      await wait(500);
+      const canvas = document.querySelector("#map .map-canvas"), world = canvas.firstElementChild;
+      if (document.querySelectorAll("#map .plate").length !== 28) return log("snap:fail the plates drawn: " + document.querySelectorAll("#map .plate").length);
+      const scale = () => new DOMMatrixReadOnly(getComputedStyle(world).transform).a;
+      const zoom = async (to) => {
+        const at = canvas.getBoundingClientRect();
+        canvas.dispatchEvent(new WheelEvent("wheel", { ctrlKey: true, cancelable: true, deltaY: -Math.log(to / scale()) / 0.012, clientX: at.x + at.width / 2, clientY: at.y + at.height / 2 }));
+        await wait(300);
+      };
+      const meets = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+      const text = (node) => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect(); };
+      const check = () => {
+        const say = (words) => log("snap:fail at " + scale().toFixed(2) + " " + words);
+        const seated = avatars("d11").length;
+        if (seated < 1 || seated > 3 || count("d11")?.textContent !== "+" + (4 - seated)) say("Ghost seats " + seated + " beside " + count("d11")?.textContent);
+        const crew = [...document.querySelectorAll("#map :is(.avatar, .crew-count):not(.leaving)")].map((node) => ({ node, id: node.dataset.agent ?? "count", box: node.getBoundingClientRect() }));
+        const words = [...document.querySelectorAll("#map :is(.plate-name, .plate-state)")].filter((node) => node.checkVisibility() && !node.matches(".visually-hidden"));
+        const full = crew.filter((one) => one.node.matches(".avatar:not(.sub)")).map((one) => one.box.width);
+        if (Math.min(...full) < 23.9 || Math.max(...full) > 33.1 || Math.max(...full) - Math.min(...full) > 0.2) say("avatars are " + full.join());
+        crew.forEach((one, i) => {
+          if (one.box.width < 23.9 || one.box.height < 23.9) say(one.id + "'s press area is " + one.box.width + " by " + one.box.height);
+          for (const other of crew.slice(i + 1)) if (meets(one.box, other.box)) say(one.id + " meets " + other.id);
+          for (const word of words) if (meets(one.box, text(word))) say(one.id + " covers " + word.textContent);
+        });
+      };
+      check();
+      if (document.querySelectorAll("#map .asks").length !== 1 || !plateOf("d8").querySelector(".asks")) log("snap:fail only Portal has the yellow edge");
+      ${on === "draft" ? `if (![...document.querySelectorAll("#map .plate-state")].some((node) => node.checkVisibility())) await zoom(0.95);
+      if (![...document.querySelectorAll("#map .plate-state")].some((node) => node.checkVisibility())) log("snap:fail no plate says its stage");
+      check();` : ""}
+      ${on === "overview" ? `for (const to of [1, 0.66, 0.33]) { await zoom(to); check(); }` : ""}
+      log("dense agents ok");`, {
+    map_state: on === "live" || on === "overview" ? { ...mapState({ source: map }), user: { tiers: {}, positions: {} } } : mapState({ status: "none", source: null, from: null }),
+    map_place: Object.fromEntries(ids.flatMap((id) => ["a", "b", "c", "d", "e"].map((file) => [`${id}/${file}.ts`, [id]]))),
+    ...(on === "free" || on === "draft" ? { map_scan: scan } : {}),
+    ...(on === "draft" ? { map_draft: draft } : {}),
+    select: selects(sessions),
+  });
+  return { ...f, sessions, selected: { session: sessions[6], agent: null }, contrast: true, snapDone: "dense agents ok" };
+};
+
+/** While a PR brief plays its parts have the light (#1563): the avatars stay, with no light, no file pixels and no yellow edge, and get them back. */
+const mapAgentBrief = (): Fixture => {
+  const sessions = crowdSessions();
+  const f = mapBrief(briefOf(storySteps()), 0, `
+      ${crewHarness}
+      const all = "core:+1 s10-reading s1-editing s2-needs-you|hook:s6-needs-you|shell:s1 w1-editing|understanding:s8 w8-editing";
+      const lights = () => document.querySelectorAll("#map :is(.crew-light, .crew-pixels, .asks):not(.leaving)").length;
+      standing(all, "in the brief");
+      if (lights()) log("snap:fail the agents light " + lights() + " things in the brief");
+      await update(${JSON.stringify(sessions)});
+      if (lights()) log("snap:fail an update lights " + lights() + " things in the brief");`);
+  return { ...f, sessions, selected: { session: sessions[6], agent: null }, map_place: crowdPlace(), select: selects(sessions), budget: 9000 } as Fixture;
+};
 
 export const agentFixtures = {
-  // The Map view busy (#311, #562): a badge on each part a session's latest turn touched, a Worker's part counting its session, a Needs-you
-  // badge, and the not placed line for the one that needs Daniel (the others have no files yet, are agy, status-only Codex or ignored-only edits); a Helper and a finished session never show.
+  // The Map view busy (#311, #562): an agent on each part one works on, a Worker's among them, one that needs you, and the not placed line for
+  // the one that needs Daniel (the others have no files yet, are agy, status-only Codex or ignored-only edits); a Helper with no file and a finished session never show.
   mapBusy,
-  // Session badges (#562): an accented badge and its open list, and the spotlight's view with a dimmed and a full Needs-you badge.
-  mapBadgeList,
-  // A seen Your-turn orchestrator whose Worker and Helper still run (spec #999): their parts badged in normal colours, the open list under them.
+  // Every look, driven through a session's own updates, and what stays the same node (#1563).
+  mapAgentStates,
+  // A part with more agents than seats, its count and its open list (#562).
+  mapAgentList,
+  // What the pointer, the keyboard, a press and a drag do on an avatar (#1563).
+  mapAgentFound,
+  // 28 parts with agents on eleven (#1563): the live map, its overview, the free map, and a draft's stage words beside them.
+  mapAgentDense: () => mapAgentDense("live"),
+  mapAgentOverview: () => mapAgentDense("overview"),
+  mapAgentFree: () => mapAgentDense("free"),
+  mapAgentDraft: () => mapAgentDense("draft"),
+  // The avatars while a PR brief plays: no light, no pixels (#1563).
+  mapAgentBrief,
+  // A seen Your-turn orchestrator whose Workers and Helper still run (spec #999), the open list over them.
   mapNowSubagents,
-  mapSpotlight,
 } satisfies Record<string, () => Fixture>;

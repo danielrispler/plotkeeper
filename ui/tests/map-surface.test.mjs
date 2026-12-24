@@ -51,9 +51,14 @@ const drawn = (kind, text, project = "/z", extra = {}) => {
   for (const { id } of doc.parts) {
     const [plate, slot] = [new Live("div"), new Live("div")];
     plate.className = "plate";
+    // Room for three avatars and a count at the map's own scale.
+    plate.offsetWidth = 160;
     plate.dataset.id = id;
     slot.className = "plate-chips";
-    plate.append(slot);
+    const open = new Live("button");
+    open.className = "plate-open";
+    open.dataset.key = id;
+    plate.append(open, slot);
     canvas.append(plate);
   }
   return { ...firstSurface(kind, project, text, doc, canvas), ...extra };
@@ -71,9 +76,10 @@ const update = async (...sessions) => {
   live = sessions;
   await refreshAgents();
 };
-const badges = (surface) => Object.fromEntries(surface.canvas.querySelectorAll(".plate").flatMap((plate) => {
-  const badge = plate.querySelector(".session-badge");
-  return badge ? [[plate.dataset.id, badge.textContent]] : [];
+// Who stands on each plate, from left to right as the keyboard goes: the count's words, then the avatars' agents.
+const stands = (surface) => Object.fromEntries(surface.canvas.querySelectorAll(".plate").flatMap((plate) => {
+  const on = plate.querySelectorAll("button[data-on-plate]").map((one) => one.dataset.agent ?? one.textContent);
+  return on.length ? [[plate.dataset.id, on.join(" ")]] : [];
 }));
 const asks = () => calls.filter(([command]) => command === "map_place").map(([, args]) => args);
 
@@ -87,34 +93,34 @@ beforeEach(async () => {
   told = 0;
 });
 
-test("on the free map a session's first read puts a badge on its part, placed by the map on screen, with nothing pressed or run", async () => {
+test("on the free map a session's first read puts its avatar on its part, placed by the map on screen, with nothing pressed or run", async () => {
   const surface = drawn("scan", scan);
   await show(surface);
   await update(session("a", "running", null));
-  assert.deepEqual(badges(surface), {});
+  assert.deepEqual(stands(surface), {});
   await update(session("a", "running", "core/x.rs"));
-  assert.deepEqual(badges(surface), { core: "1" });
+  assert.deepEqual(stands(surface), { core: "a" });
   assert.deepEqual(agentsHere(["core"]).map((one) => [one.key, one.look, one.files]), [["a", "reading", []]]);
   assert.deepEqual(calls, [["map_place", { project: "/z", map: scan, groups: { "core/x.rs": ["core/x.rs"] } }]], "the one call the page made");
 });
 
-test("the badges go from the free map to the draft and into the live map, by the path that placed each agent", async () => {
+test("the avatars go from the free map to the draft and into the live map, by the path that placed each agent", async () => {
   await show(drawn("scan", scan));
   await update(session("a", "running", "core/x.rs"), session("b", "running", "ui/w.ts"));
   // The same parts, with the texts of a landed group: nothing to ask again.
   const draft = drawn("draft", mapOf([{ ...part("core", "core/"), caption: "The rules" }, part("ui", "ui/")]));
   await show(draft);
-  assert.deepEqual(badges(draft), { core: "1", ui: "1" });
+  assert.deepEqual(stands(draft), { core: "a", ui: "b" });
   assert.equal(asks().length, 1, "the draft's words alone ask nothing");
   // A part moved to another id, and one merged into it.
   const map = drawn("live", mapOf([part("engine", "core/", "ui/")]));
   await show(map);
-  assert.deepEqual(badges(map), { engine: "2" });
+  assert.deepEqual(stands(map), { engine: "b a" });
   // Split in two, with b's next file one no part owns: each is on the part that has the path that placed it.
   live = [live[0], session("b", "running", "stray.txt")];
   const split = drawn("live", mapOf([part("rules", "core/"), part("page", "ui/")]));
   await show(split);
-  assert.deepEqual(badges(split), { rules: "1", page: "1" });
+  assert.deepEqual(stands(split), { rules: "a", page: "b" });
 });
 
 test("map_place is asked only for the paths it has not answered for this map's parts", async () => {
@@ -131,11 +137,11 @@ test("a map whose text map_place refuses places nobody new and keeps who stands,
   const draft = drawn("draft", mapOf([part("core", "core/", "lib/"), part("ui", "ui/")], { refused: true }));
   live.push(session("b", "running", "ui/w.ts"));
   await show(draft);
-  assert.deepEqual(badges(draft), { core: "1" }, "a stays where it stood, b waits");
+  assert.deepEqual(stands(draft), { core: "a" }, "a stays where it stood, b waits");
   assert.equal(asks().every((args) => args.map), true, "never asked without the text, which would answer for the project's own map");
   const whole = drawn("draft", mapOf([part("core", "core/", "lib/"), part("ui", "ui/")]));
   await show(whole);
-  assert.deepEqual(badges(whole), { core: "1", ui: "1" });
+  assert.deepEqual(stands(whole), { core: "a", ui: "b" });
 });
 
 test("a late answer for a map that no longer shows places nobody", async () => {
@@ -151,7 +157,7 @@ test("a late answer for a map that no longer shows places nobody", async () => {
   await show(other);
   release();
   await settle();
-  assert.deepEqual([badges(first), badges(other), agentsHere(["core"])], [{}, {}, []]);
+  assert.deepEqual([stands(first), stands(other), agentsHere(["core"])], [{}, {}, []]);
   // Another map of the same project, whose core no longer has the file: the late answer does not put it there.
   before = () => {};
   live = [];
@@ -164,7 +170,7 @@ test("a late answer for a map that no longer shows places nobody", async () => {
   await show(next);
   release();
   await settle();
-  assert.deepEqual(badges(next), { ui: "1" });
+  assert.deepEqual(stands(next), { ui: "a" });
 });
 
 test("the agents' hook tells of a new place, look or file, and of nothing else", async () => {
@@ -201,11 +207,11 @@ test("an agent whose file no part owns is on no part; one that needs you is coun
   const surface = drawn("scan", scan);
   await show(surface);
   await update(session("a", "needs_you", "README.md"), session("b", "running", "README.md"));
-  assert.deepEqual(badges(surface), {});
+  assert.deepEqual(stands(surface), {});
   assert.equal(get("map-not-placed").textContent, "1 needs you \u00B7 not on the map");
   await update(session("a", "needs_you", "ui/w.ts"));
   assert.equal(get("map-not-placed").textContent, "");
-  assert.deepEqual(badges(surface), { ui: "1" });
+  assert.deepEqual(stands(surface), { ui: "a" });
 });
 
 test("no agent shows where the map does not show now, and all are back when it does", async () => {
@@ -214,8 +220,47 @@ test("no agent shows where the map does not show now, and all are back when it d
   await update(session("a", "running", "core/x.rs"), session("b", "needs_you", "README.md"));
   const then = drawn("live", text, "/z", { now: false });
   await show(then);
-  assert.deepEqual([badges(then), agentsHere(["core"]), get("map-not-placed").textContent], [{}, [], ""]);
+  assert.deepEqual([stands(then), agentsHere(["core"]), get("map-not-placed").textContent], [{}, [], ""]);
   const back = drawn("live", text);
   await show(back);
-  assert.deepEqual([badges(back), agentsHere(["core"]).length], [{ core: "1" }, 1]);
+  assert.deepEqual([stands(back), agentsHere(["core"]).length], [{ core: "a" }, 1]);
+});
+
+// An agent's avatar is one button for as long as it is seated (#1563): whatever draws, the map or an update, it is the same node, named by who
+// it is and what it does, and the keyboard's focus stays with it, or goes to the count it now waits in, or to its part's own button.
+test("an avatar is the same button, with the focus, through a redraw, an update and a change of seat, and hands the focus on when it goes", async () => {
+  const at = (id, state, path = "core/x.rs", extra = {}) => session(id, state, path, extra);
+  const avatar = (surface, key) => surface.canvas.querySelectorAll(".avatar").find((one) => one.dataset.agent === key);
+  const count = (surface) => surface.canvas.querySelector(".crew-count");
+  const focus = () => globalThis.document.activeElement;
+  const press = (node) => {
+    node.focus();
+    node.listeners.focus();
+  };
+  let surface = drawn("scan", scan);
+  await show(surface);
+  await update(at("a", "running"), at("b", "running"), at("c", "running"), at("d", "running"), at("e", "running"));
+  assert.deepEqual(stands(surface), { core: "+2 c b a" });
+  const [a, b, c] = ["a", "b", "c"].map((key) => avatar(surface, key));
+  assert.deepEqual([a, count(surface)].map((one) => one.getAttribute("aria-label")), ["session a: reading", "2 more agents on this part"]);
+  press(c);
+  surface = drawn("scan", scan);
+  await show(surface);
+  assert.deepEqual([avatar(surface, "a") === a, avatar(surface, "c") === c, focus() === c], [true, true, true], "a redraw");
+  await update(at("a", "running"), at("b", "running"), at("c", "needs_you"), at("d", "running"), at("e", "running"));
+  assert.deepEqual([focus() === c, c.getAttribute("aria-label")], [true, "session c: needs you"], "an update");
+  await update(at("a", "running"), at("c", "needs_you"), at("e", "running"));
+  assert.deepEqual([stands(surface), focus() === c], [{ core: "c e a" }, true]);
+  await update(at("a", "running"), at("c", "needs_you"));
+  assert.deepEqual([stands(surface), focus() === c, b.isConnected], [{ core: "c a" }, true, false], "a change of seat");
+  await update(at("a", "running"), at("c", "running", "ui/w.ts"));
+  assert.deepEqual([stands(surface), focus() === c], [{ core: "a", ui: "c" }, true], "another part");
+  // Two that need the user take the seats beside the count: c, which had one, waits.
+  await update(at("a", "running", "ui/x.ts"), at("b", "running", "ui/x.ts"), at("c", "running", "ui/w.ts"));
+  assert.deepEqual(stands(surface), { ui: "b a c" });
+  press(avatar(surface, "b"));
+  await update(at("a", "running", "ui/x.ts"), at("b", "running", "ui/x.ts"), at("c", "running", "ui/w.ts"), at("d", "needs_you", "ui/w.ts"));
+  assert.deepEqual([stands(surface), focus() === count(surface)], [{ ui: "+1 d a c" }, true], "displaced into the count");
+  await update(at("a", "running", "ui/x.ts"), at("c", "running", "ui/w.ts"));
+  assert.equal(focus() === [...surface.canvas.querySelectorAll(".plate-open")].find((one) => /** @type {any} */ (one).dataset.key === "ui"), true, "with the count gone, the part's button");
 });
