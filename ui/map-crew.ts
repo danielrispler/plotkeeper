@@ -334,8 +334,9 @@ function drawPlate(plate: HTMLElement, crew: Crew, on: OnPlate, width: number) {
   const arrived = here.filter((one) => !going.has(one.key));
   const known = new Map(here.map((one) => [one.key, one]));
   const sit = (keys: string[]) => keys.flatMap((key) => known.get(key) ?? []);
-  // Who takes the seat of one that just left waits for it.
-  const after = slot.querySelector(".avatar.leaving") ? TIMES.after : 0;
+  // Who takes the seat of one that just left waits for it, also of one whose avatar goes to a plate that is not drawn yet.
+  const left = [...slot.querySelectorAll<HTMLElement>(".avatar")].some((node) => node.matches(".leaving") || !on.seats.seats.includes(node.dataset.agent ?? ""));
+  const after = left ? TIMES.after : 0;
   const row = sit(on.seats.seats).map((one, at) => seat(one, id, at, crew.found));
   const [lightsWere, countWas] = [new Set(on.lights.values()), on.count];
   const lit = lights(on, crew.quiet ? [] : arrived, parts, crew.found);
