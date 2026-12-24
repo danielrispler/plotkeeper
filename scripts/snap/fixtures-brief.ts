@@ -967,7 +967,7 @@ export const mapCatchUpCard = (): Fixture => {
       const sheet = document.querySelector("#map-sheet .sheet");
       const card = sheet.querySelector(".catch-up-card");
       if (!card) return log("snap:fail no catch-up card");
-      if (!card.previousElementSibling?.matches(".sheet-purpose") || sheet.querySelector(".sheet-caption")) log("snap:fail the card does not follow the purpose alone");
+      if (!card.previousElementSibling?.matches(".here-slot") || !card.previousElementSibling.previousElementSibling?.matches(".sheet-purpose") || sheet.querySelector(".sheet-caption")) log("snap:fail the card does not follow the purpose and Here now alone");
       if (sheet.querySelector(".sheet-marks")) log("snap:fail the marks list is drawn");
       if (card.tagName !== "ARTICLE") log("snap:fail the card is not an article");
       const order = [...card.children].map((child) => child.className.split(" ")[0]).join("|");
