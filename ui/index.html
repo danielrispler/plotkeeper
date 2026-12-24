@@ -141,8 +141,14 @@
         <button id="fit-map-button" class="btn quiet small" type="button">Fit</button>
         <button id="arrange-map-button" class="btn quiet small" type="button" hidden>Arrange map</button>
         <button id="undo-arrangement-button" class="btn quiet small" type="button" hidden>Undo arrangement</button>
+        <!-- The free map's way on (#1566): Explain my map with its cost, or Use your own agent and why; `map-scan.ts` fills it. -->
+        <div id="map-explain" class="map-explain"></div>
         <button id="map-more" type="button" class="btn quiet small" aria-label="Map actions" commandfor="map-actions" command="toggle-popover" hidden>⋯</button>
         <fieldset id="map-actions" class="menu" popover aria-labelledby="map-more">
+          <!-- The free map's (#1566): its two drawers, and the last saved copy after Start over. -->
+          <button id="map-adjust" class="btn small" type="button" hidden>Adjust parts</button>
+          <button id="map-own-agent" class="btn small" type="button" hidden>Use your own agent</button>
+          <button id="map-restore" class="btn small" type="button" hidden>Restore your map</button>
           <p id="map-ignored" hidden></p>
           <button id="map-track" class="btn small" type="button">Track with Git</button>
           <button id="keep-current-button" class="btn small" type="button" aria-controls="map-keep" aria-expanded="false">Set up your agents</button>
@@ -220,6 +226,9 @@
         <dialog id="map-badge-list" class="badge-list" popover="auto" aria-label="Agents on this part"></dialog>
         <!-- The name and state of the agent the pointer or the keyboard found, over its avatar (`map-crew.ts`), which is named by the same words. -->
         <div id="map-crew-tag" class="crew-tag" popover="manual" aria-hidden="true"></div>
+        <!-- What the marks on the map mean (#1566): the "?" at the map's lower right and the legend it opens over the map; `map-legend.ts` fills it. -->
+        <button id="map-legend-button" class="btn map-legend-button" type="button" aria-label="Legend" popovertarget="map-legend" hidden>?</button>
+        <section id="map-legend" class="map-legend glass" popover aria-label="Legend"></section>
         <aside id="map-side" class="map-side" aria-label="Beside the map" hidden>
           <section id="map-not-placed"></section>
           <section id="map-sheet" class="glass"></section>
@@ -227,7 +236,6 @@
           <section id="map-runs" class="glass"></section>
         </aside>
       </div>
-      <footer id="map-legend" class="map-legend"></footer>
       <!-- The toasts (#457), manual popovers in one region (a named section): the needs-you toast (danielrispler/Falinks#573) over the map's top-right
            corner, under it the note toast, for a turn that ended off screen, under that the copy toast (#493), for a prompt copied for the agent,
            under that the what's-new toast (#527), after an update, and the Clear toast in the bottom-left corner. While the side area shows, the

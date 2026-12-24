@@ -10,7 +10,7 @@ export const hoverAudit = `
   const named = (node) => node.tagName.toLowerCase() + (node.id ? "#" + node.id : "") + (typeof node.className === "string" && node.className ? "." + node.className.trim().split(/\\s+/).join(".") : "") + " " + JSON.stringify(words(node.textContent).slice(0, 40));
   const tag = document.getElementById("map-crew-tag"), tagged = document.querySelectorAll(".avatar.tagged")[0];
   const over = (node, type) => node.dispatchEvent(new PointerEvent(type));
-  for (const node of document.querySelectorAll(".avatar:not(.leaving)")) {
+  for (const node of document.querySelectorAll(".avatar:not(.leaving, .map-legend *)")) {
     over(node, "pointerenter");
     if (!tag?.matches(":popover-open") || !words(tag.textContent)) log("snap:fail hover: no tag over " + named(node) + " " + node.getAttribute("aria-label"));
     over(node, "pointerleave");

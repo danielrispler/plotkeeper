@@ -174,7 +174,7 @@ const firstRunPage = (): Fixture => {
   };
 };
 const readmeFirstScan = (): Fixture => mapBaseOf(`
-  if (![...document.querySelectorAll(".map-scan button")].some((button) => button.textContent === "Explain my map" && button.checkVisibility())) log("snap:fail the README scan has no visible Explain my map button");
+  if (![...document.querySelectorAll("#map-explain button")].some((button) => button.textContent === "Explain my map" && button.checkVisibility())) log("snap:fail the README scan has no visible Explain my map button");
   if (!document.querySelector(".map-scan-time")?.textContent.includes("about 20 s–1 min")) log("snap:fail the README scan must estimate six parts");
   if (document.querySelectorAll(".map-canvas .plate").length !== ${firstRunParts.length}) log("snap:fail the README scan is missing its plates");
   log("base ok");`, firstRunPage());
@@ -196,7 +196,7 @@ const buildFromScan = `
     ${draftHarness}
     const body = document.getElementById("map-body");
     answer("map_draft_start", ${JSON.stringify(firstRunDraft())});
-    button(body, "Explain my map")?.click();
+    button(document.getElementById("map-explain"), "Explain my map")?.click();
     await wait(600);
     const screen = body.querySelector(".map-scan.map-drafting");
     if (!screen) return log("snap:fail Explain my map did not open the README build");`;

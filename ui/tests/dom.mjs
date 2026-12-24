@@ -254,6 +254,9 @@ class StandIn {
   hidePopover() {
     this.popoverOpen = false;
   }
+  checkVisibility() {
+    return true;
+  }
   matches(selector) {
     return selector === ":popover-open" && this.popoverOpen;
   }

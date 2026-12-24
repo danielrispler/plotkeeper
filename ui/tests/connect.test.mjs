@@ -61,12 +61,13 @@ test("the line follows the agents that wait", () => {
   }
 });
 
-test("a row says its agent's step, with what only the page adds for Claude Code and Codex", () => {
+test("a row says its agent's step, when it shows on the map, and what only the page adds for Claude Code and Codex", () => {
+  const shows = "It shows on the map when it first reads a file.";
   const rows = connectLine([agent("claude"), agent("codex"), agent("agy")], [], () => null).line.rows;
   assert.deepEqual(rows.map(({ name, lines }) => [name, ...lines]), [
-    ["Claude Code", "claude first", "claude second", "Nothing after a prompt? Run /reload-plugins in that session."],
-    ["Codex", "codex first", "codex second", "Codex counts new hooks: with exactly 8, all of them are plotkeeper's; with more, some are not."],
-    ["Antigravity CLI", "agy first", "agy second"],
+    ["Claude Code", "claude first", "claude second", shows, "Nothing after a prompt? Run /reload-plugins in that session."],
+    ["Codex", "codex first", "codex second", shows, "Codex counts new hooks: with exactly 8, all of them are plotkeeper's; with more, some are not."],
+    ["Antigravity CLI", "agy first", "agy second", shows],
   ]);
 });
 
