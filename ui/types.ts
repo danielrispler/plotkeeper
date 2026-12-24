@@ -107,6 +107,9 @@ export type ListedCheck = {
 };
 // Who spawned a subagent: the session's own agent, another subagent, or no known spawn.
 type Parent = "session" | "unattached" | { agent: string };
+// The file an agent last changed this turn, or else last read, which is where the map shows it (spec #1556): its recorded path, absolute
+// but for a call that named no folder (`relPath` makes it the repository's), and when, in Unix ms.
+export type Touch = { path: string; changed: boolean; at: number };
 export type Subagent = {
   id: string;
   parent: Parent;
@@ -124,6 +127,8 @@ export type Subagent = {
   // Each time its end was received.
   ends?: number[];
   last_step: Step | null;
+  // Null before its first read or change, and in a state saved before the core kept it.
+  last_touch: Touch | null;
   step_span: Span | null;
   result: string | null;
   // It ended with a status other than "completed", such as "killed": the core's one rule for failed.
@@ -238,6 +243,7 @@ export type Session = {
   // Clear landed took it off the list (#1523): only History shows it, until its next prompt or start.
   off_list: boolean;
   last_step: Step | null;
+  last_touch: Touch | null;
   // When its first and latest events came, its latest turn's and its last step's times (danielrispler/Falinks#473).
   started_at: number;
   last_event_at: number;
@@ -1241,7 +1247,8 @@ export interface Commands {
   clear_session: { args: { id: string; lastEventAt: number }; reply: void };
   delete_session: { args: { id: string }; reply: void };
   failed_check_name: { args: { tail: string; suite: string; worktree: string }; reply: string };
-  map_place: { args: Project & { groups: Record<string, string[]> }; reply: Record<string, string[]> };
+  // By the map text `map`, or without one by the project's own map.
+  map_place: { args: Project & { groups: Record<string, string[]>; map?: string }; reply: Record<string, string[]> };
   map_save_layout: { args: Project & { layout: MapLayout }; reply: UserMap };
   map_save_positions: { args: Project & { positions: Record<string, [number, number]> }; reply: UserMap };
   map_save_view: { args: Project & { view: Camera }; reply: void };

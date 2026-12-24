@@ -1413,8 +1413,8 @@ export const mapScan = (): Fixture =>
       if (languages !== "Ruby: parts only, no links yet.") log("snap:fail the languages line says " + languages);
       const lead = screen.querySelector(".map-empty-title + .empty")?.textContent;
       if (lead !== "3 parts found") log("snap:fail the lead line says " + JSON.stringify(lead));
-      const draft = [...screen.querySelectorAll("button")].find((b) => b.textContent === "Build my map");
-      if (!draft || draft.getAttribute("aria-disabled") === "true") return log("snap:fail Build my map is missing or muted with claude found");
+      const draft = [...screen.querySelectorAll("button")].find((b) => b.textContent === "Explain my map");
+      if (!draft || draft.getAttribute("aria-disabled") === "true") return log("snap:fail Explain my map is missing or muted with claude found");
       if (/little use of the Map view/i.test(screen.textContent)) log("snap:fail the scan discourages using the Map view");
       if (/\\blaws?\\b/i.test(screen.querySelector(".map-draft").textContent.split("\\n\\n")[0])) log("snap:fail the prompt asks for laws");
       const usage = screen.querySelector(".map-scan-time");
@@ -1451,12 +1451,12 @@ export const mapScan = (): Fixture =>
       frame("with the Adjust drawer open");
       checkColours("with the Adjust drawer open");
       log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ placements: [], ignore_candidates: [{ path: "vendor/", ticked: true }], estimate: { text: "about 2–4% of the 5-hour window, under 1% of the week", measured: "2026-12-01" } }) });
-/** A large build warns even without a five-hour window. */
+/** A large map warns even without a five-hour window. */
 export const mapScanCost = (api = false): Fixture => {
   const estimate = api ? { text: "$0.64–$4.00", api: true, measured: null }
     : { text: "about 1% of the week", measured: "2026-12-01" };
-  const expected = api ? "about $0.64–$4.00 · Large build · about 1–2 min"
-    : "Uses your Claude subscription · about 1–2 min Large build: may use a large share of your plan's limit";
+  const expected = api ? "about $0.64–$4.00 · Large map · about 1–2 min"
+    : "Uses your Claude subscription · about 1–2 min Large map: may use a large share of your plan's limit";
   const map = JSON.parse(mapScanOf().map);
   const files = { ...mapScanOf().files };
   for (let i = map.parts.length; i < 16; i++) {
@@ -1554,9 +1554,9 @@ export const mapScanReloadChanged = (): Fixture => ({
 });
 
 /**
- * A scan with no part (#1403, "No part"): the bar names what it did not recognise and Build my map waits. One press sets those folders'
+ * A scan with no part (#1403, "No part"): the bar names what it did not recognise and Explain my map waits. One press sets those folders'
  * placement rows to Its own part and replays, no ignore before them (the stub refuses a file already left off, as the server does); with the
- * parts taken back Build my map waits again, and the parts made are still there after a reload.
+ * parts taken back Explain my map waits again, and the parts made are still there after a reload.
  */
 export const mapScanNoPart = (): Fixture => ({
   ...mapBaseOf("", {
@@ -1604,7 +1604,7 @@ export const mapScanNoPart = (): Fixture => ({
       lead: screen.querySelector("[data-key='scan lead']").textContent,
       plates: [...screen.querySelectorAll(".plate")].map((plate) => plate.dataset.id),
       press: !!press(),
-      muted: button("Build my map").getAttribute("aria-disabled") === "true",
+      muted: button("Explain my map").getAttribute("aria-disabled") === "true",
       why: screen.querySelector(".map-scan-draft .map-scan-why")?.textContent ?? null,
     });
     const check = (when, want) => {
@@ -1789,7 +1789,7 @@ const runsRefused = "Background runs need Claude Code's OS sandbox, which native
 /** Either reason mutes Draft the map and puts the copy-prompt first. */
 export const mapScanNoClaude = () => scanUnavailable("Needs the claude CLI, which is not on your PATH.");
 export const mapScanRunsRefused = () => scanUnavailable(runsRefused);
-/** With no part, Build my map gives that reason first, then why it could not run anyway. */
+/** With no part, Explain my map gives that reason first, then why it could not run anyway. */
 export const mapScanNoPartNoClaude = () => scanUnavailable("Needs the claude CLI, which is not on your PATH.", "No parts yet. Needs the claude CLI, which is not on your PATH.", {
   map: JSON.stringify({ version: 2, parts: [], actors: [], links: [], ignored: [], laws: [] }), files: {}, splits: {},
 });
@@ -1797,8 +1797,8 @@ const scanUnavailable = (reason: string, shown = reason, scan: Partial<MapScan> 
   mapOpened(`
     const screen = document.querySelector("#map .map-scan");
     if (!screen) return log("snap:fail no scan screen");
-    const draft = [...screen.querySelectorAll("button")].find((b) => b.textContent === "Build my map");
-    if (draft?.getAttribute("aria-disabled") !== "true") return log("snap:fail Build my map is missing or not muted");
+    const draft = [...screen.querySelectorAll("button")].find((b) => b.textContent === "Explain my map");
+    if (draft?.getAttribute("aria-disabled") !== "true") return log("snap:fail Explain my map is missing or not muted");
     const why = screen.querySelector(".map-scan-why")?.textContent ?? "";
     if (why !== ${JSON.stringify(shown)}) log("snap:fail the muted button gives no reason: " + JSON.stringify(why));
     const own = screen.querySelector(".map-scan-own");
@@ -2119,11 +2119,11 @@ export const mapDraftSteps = (): Fixture =>
     const body = document.getElementById("map-body");
     const scan = body.querySelector(".map-scan");
     if (!scan || scan.classList.contains("map-drafting")) return log("snap:fail the scan does not show first: " + body.textContent.replace(/\\s+/g, " ").slice(0, 200));
-    // A placed row changed, its replay on its way when Build my map is pressed: the draft starts from the skeleton it leaves.
+    // A placed row changed, its replay on its way when Explain my map is pressed: the draft starts from the skeleton it leaves.
     const placed = scan.querySelector("[data-key='scan placed tests/'] select");
     placed.value = "off";
     placed.dispatchEvent(new Event("change"));
-    button(scan, "Build my map").click();
+    button(scan, "Explain my map").click();
     await wait(2000);
     const order = sent.map(([c]) => c).filter((c) => c === "map_scan_edit" || c === "map_draft_start");
     if (order.at(-1) !== "map_draft_start" || order.filter((c) => c === "map_scan_edit").length < 3) log("snap:fail Draft the map did not wait for the replay: " + JSON.stringify(order));
@@ -2144,7 +2144,7 @@ export const mapDraftSteps = (): Fixture =>
     if (sentOf("map_draft_stop").length !== 1 || body.querySelector(".map-drafting") ||
         body.querySelector("[data-key='scan placed tests/'] select")?.value !== "off") return log("snap:fail Stop lost the scan choice");
     const fixed = fixedPlates();
-    button(body, "Build my map").click();
+    button(body, "Explain my map").click();
     await wait(300);
     fixed("Draft");
     const counted = () => document.getElementById("build-count").textContent;
@@ -2168,7 +2168,7 @@ export const mapDraftSteps = (): Fixture =>
     const roomy = rows();
     const tall = side.appendChild(document.createElement("div"));
     Object.assign(tall.style, { flex: "none", blockSize: "200vh" });
-    if (side.scrollHeight <= side.clientHeight || rows() !== roomy) log("snap:fail the build panel's rows narrow when it starts to scroll: " + roomy + " to " + rows());
+    if (side.scrollHeight <= side.clientHeight || rows() !== roomy) log("snap:fail the progress panel's rows narrow when it starts to scroll: " + roomy + " to " + rows());
     tall.remove();
     const states = () => ["app", "cli", "lib"].map((id) => plate(id)?.querySelector(".plate-state")?.textContent ?? "none");
     if (JSON.stringify(states()) !== JSON.stringify(["Being written…", "Being written…", "Being written…"])) log("snap:fail the plates being written say " + JSON.stringify(states()));
@@ -2956,7 +2956,7 @@ export const mapWeekScan = (building: boolean): Fixture =>
   });
 
 /**
- * Ready keeps the reader's part open (#1475): the part or zone the person opened last in the open build panel, and left open, becomes its
+ * Ready keeps the reader's part open (#1475): the part or zone the person opened last in the open progress panel, and left open, becomes its
  * live sheet, with the focus only when the panel had it, no pan and no action logged. A row the page opened, a reload or a closed panel
  * opens nothing. Each case is a build of its own on one page, which Ready ends with the last writers' answers, so a sheet left by one
  * build must not come back at the next one's Ready.
@@ -3476,7 +3476,7 @@ export const mapFirstCamera = (): Fixture => {
     };
     navigate("scan");
     const fixed = fixedPlates();
-    button(document, "Build my map").click();
+    button(document, "Explain my map").click();
     await wait(400);
     if (!document.querySelector(".map-drafting")) return log("snap:fail missing build");
     fixed("Build");
@@ -3916,7 +3916,7 @@ export const mapDraftAppeared = (): Fixture =>
     await land(${JSON.stringify({ ...checkedBuild, save: { state: "appeared" } })});
     if (body.querySelector(".map-drafting")) return log("snap:fail the build stays after a map appeared");
     if (!body.querySelector(".map-canvas .plate[data-id=shell]")) return log("snap:fail the map that appeared is not drawn");
-    const said = "A map appeared in this project, so your build was not saved";
+    const said = "A map appeared in this project, so yours was not saved";
     if (notice.hidden || !notice.textContent.startsWith(said)) return log("snap:fail the notice is missing: " + notice.textContent);
     if (button(body, "Retry") || button(body, "Restore your map") || button(body, "Discard")) return log("snap:fail something offers to replace the map");
     await land(null);
@@ -3963,7 +3963,7 @@ export const mapRestore = (aside = false): Fixture =>
     }
     const panel = document.querySelector(".map-scan-panel");
     const restore = button(panel, "Restore your map");
-    const build = button(panel, "Build my map");
+    const build = button(panel, "Explain my map");
     if (aside && build) {
       if (old !== "-333px" || !centre() || centre() === old) return log("snap:fail Start over kept the old positions");
       const fresh = parseFloat(centre());

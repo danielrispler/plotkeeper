@@ -126,6 +126,7 @@ fn tool(raw: &Raw) -> Tool {
         path: (kind == ToolKind::Edit)
             .then(|| command.and_then(patched_file))
             .flatten(),
+        read: None,
         command: (kind == ToolKind::Command)
             .then(|| command.map(Into::into))
             .flatten(),

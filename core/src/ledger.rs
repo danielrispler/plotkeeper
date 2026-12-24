@@ -45,16 +45,15 @@ pub enum Outcome {
     Rejected,
 }
 
-/// The file an edit `tool` of `event` works on when its input names it under no key of its own, as a
-/// Codex `apply_patch` does in its patch (#426): from the folder the call ran in.
-fn file_of(event: &Event, tool: &Tool) -> Option<String> {
-    let path = tool.path.as_deref()?;
+/// The file a call of `event` names as `path`, from the folder the call ran in: an edit's when its input names it under
+/// no key of its own, as a Codex `apply_patch` does in its patch (#426), and an agent's last touch.
+pub(crate) fn file_of(event: &Event, path: &str) -> String {
     if paths::absolute(path) || event.cwd.is_empty() {
-        return Some(path.into());
+        return path.into();
     }
     let separator = if event.cwd.ends_with('/') { "" } else { "/" };
     let joined = format!("{}{separator}{path}", event.cwd);
-    Some(paths::read(&joined, false).into_owned())
+    paths::read(&joined, false).into_owned()
 }
 
 /// One tool call of a session.
@@ -263,7 +262,7 @@ impl Ledger {
                         .iter()
                         .find_map(|k| input[k].as_str())
                         .map(|p| paths::read(p, paths::drive(&event.cwd)).into_owned())
-                        .or_else(|| file_of(event, tool)),
+                        .or_else(|| Some(file_of(event, tool.path.as_deref()?))),
                     command: tool.command.clone(),
                     windows_line: paths::drive(&event.cwd),
                     pattern: text("pattern"),

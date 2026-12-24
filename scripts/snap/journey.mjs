@@ -450,7 +450,7 @@ async function openBuildPanel() {
 async function startBuild() {
   await visibleText(".map-scan .week-line", "Your project changed in 12 areas this week");
   const scan = await page(geometry);
-  await click(".map-scan button", "Build my map");
+  await click(".map-scan button", "Explain my map");
   await visibleText("#map-build", "Details");
   assert(await page(() => !document.querySelector(".map-drafting-panel").checkVisibility()), "Build opened its panel before Details");
   const build = await page(geometry);

@@ -480,6 +480,7 @@ pub(crate) fn tool_of(name: &str, args: &Value) -> Tool {
         kind,
         command,
         path,
+        read: None,
     }
 }
 

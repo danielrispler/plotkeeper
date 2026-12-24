@@ -351,7 +351,7 @@ export function draftBlock(
 ): HTMLElement {
   const block = text("div", "", "map-scan-draft");
   block.dataset.key = "scan draft";
-  const button = pressable(text("button", "Build my map", restoring ? "btn" : "btn primary"), null, () => {
+  const button = pressable(text("button", "Explain my map", restoring ? "btn" : "btn primary"), null, () => {
     if (!isUnavailable(button)) acts.draft();
   });
   button.dataset.key = "scan draft button";
@@ -359,7 +359,7 @@ export function draftBlock(
   const copies = scan.ignore_candidates.map((c) => c.path);
   const ordinary = parts.filter(({ paths }) => paths.some((path) => !copies.some((folder) => path.startsWith(folder))));
   const { line, share, warning } = buildUsage(estimate, buildTime(parts.length, msPerPart), ordinary.length > LARGE_ABOVE);
-  availability(button, share ?? "Build and save your map with Claude Code", why);
+  availability(button, share ?? "Say what each part does, with Claude Code, and save the map", why);
   block.append(button);
   if (why === null) {
     const usage = text("p", line, "run-cost map-scan-time");
@@ -369,7 +369,7 @@ export function draftBlock(
   }
   if (why !== null) block.append(text("p", why, "map-scan-why"));
   if (acts.refused) {
-    const refused = text("p", `The build did not start: ${acts.refused}`, "map-scan-why");
+    const refused = text("p", `It did not start: ${acts.refused}`, "map-scan-why");
     refused.dataset.key = "scan draft refused";
     refused.setAttribute("role", "status");
     block.append(refused);
@@ -377,7 +377,7 @@ export function draftBlock(
   return block;
 }
 
-// The languages line under Build my map: no element when every unread language has no imports (or none is unread).
+// The languages line under Explain my map: no element when every unread language has no imports (or none is unread).
 function languagesNote(scan: MapScan): HTMLElement[] {
   const line = languagesLine(scan.unread_languages);
   if (!line) return [];
@@ -411,7 +411,7 @@ function drawer(id: string, title: string, body: Node[]): HTMLElement {
   pane.setAttribute("popover", "auto");
   pane.setAttribute("aria-label", title);
   const head = text("div", "", "map-scan-drawer-head");
-  const close = closeButton("Close this drawer; Build my map stays on the card", null, "map-scan-close");
+  const close = closeButton("Close this drawer", null, "map-scan-close");
   close.dataset.key = `${id} close`;
   close.setAttribute("popovertarget", id);
   close.setAttribute("popovertargetaction", "hide");
@@ -509,7 +509,7 @@ function goneSection(scan: MapScan, acts: ScanActs): HTMLElement | null {
 function adjustBody(doc: Doc, scan: MapScan, acts: ScanActs): Node[] {
   const nodes: Node[] = [text("p", acts.placed.length ? "Optional. Everything already has a place." : "Optional. The draft works without this.", "map-scan-sub")];
   if (acts.note) {
-    const note = text("p", `That change did not apply because ${acts.note}. Try again or build your map as it is.`, "map-scan-why");
+    const note = text("p", `That change did not apply because ${acts.note}. Try again, or explain the map as it is.`, "map-scan-why");
     note.dataset.key = "scan failed";
     note.setAttribute("role", "status");
     nodes.push(note);
@@ -536,7 +536,7 @@ function proposed(words: string, className: string, key: string): HTMLElement {
 function leadOf(count: number, scan: MapScan, acts: ScanActs, restore: HTMLElement | null): HTMLElement[] {
   const unseen = count ? null : unrecognisedLine(scan.unrecognised);
   const found = count ? `${counted(count, "part", "parts")} found` : (unseen ?? "The scan found no code to propose parts from");
-  const nodes = restore ? [proposed("Bring back the last saved copy or build a new map.", "empty", "scan lead"), restore] : [proposed(found, "empty", "scan lead")];
+  const nodes = restore ? [proposed("Bring back the last saved copy, or explain this map.", "empty", "scan lead"), restore] : [proposed(found, "empty", "scan lead")];
   if (!unseen) return nodes;
   if (restore) nodes.push(proposed(unseen, "map-scan-sub", "scan unrecognised"));
   const make = pressable(text("button", "Make parts from these folders", restore || scan.run_unavailable !== null ? "btn map-scan-own" : "btn primary map-scan-own"), null, () => {
@@ -577,7 +577,7 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
     note.dataset.key = "scan failed card";
     panel.append(note);
   }
-  const own = opener(id("own"), "Use your own agent", "Show a prompt to paste into your own agent in the project, instead of Build my map", scan.run_unavailable === null || restoring ? "btn link map-scan-link" : "btn primary map-scan-own");
+  const own = opener(id("own"), "Use your own agent", "Show a prompt to paste into your own agent in the project, instead of Explain my map", scan.run_unavailable === null || restoring ? "btn link map-scan-link" : "btn primary map-scan-own");
   // How many loose files the scan placed, with a press to review them (#1092, story 9).
   const line = placedLine(acts.placed);
   if (line) {
@@ -586,7 +586,7 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
     placed.append(opener(id("adjust"), "Review", "See where each loose folder went, and change it", "btn link map-scan-link"));
     panel.append(placed);
   }
-  const adjust = opener(id("adjust"), "Adjust parts (optional)", "See where the loose files went, and what is left out; You can build your map without adjusting parts", "btn link map-scan-link");
+  const adjust = opener(id("adjust"), "Adjust parts (optional)", "See where the loose files went, and what is left out; You can explain your map without adjusting parts", "btn link map-scan-link");
   const links = text("div", "", "map-scan-links");
   links.dataset.key = "scan links";
   if (state.backup === "set-aside") links.append(restore);

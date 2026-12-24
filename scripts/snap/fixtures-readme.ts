@@ -175,12 +175,12 @@ const firstRunPage = (): Fixture => {
   };
 };
 const readmeFirstScan = (): Fixture => mapBaseOf(`
-  if (![...document.querySelectorAll(".map-scan button")].some((button) => button.textContent === "Build my map" && button.checkVisibility())) log("snap:fail the README scan has no visible Build my map button");
+  if (![...document.querySelectorAll(".map-scan button")].some((button) => button.textContent === "Explain my map" && button.checkVisibility())) log("snap:fail the README scan has no visible Explain my map button");
   if (!document.querySelector(".map-scan-time")?.textContent.includes("about 20 s–1 min")) log("snap:fail the README scan must estimate six parts");
   if (document.querySelectorAll(".map-canvas .plate").length !== ${firstRunParts.length} || !document.querySelector(".map-scan .week-line")?.textContent.includes("Your project changed in 3 areas this week")) log("snap:fail the README scan is missing its plates or weekly activity");
   log("base ok");`, firstRunPage());
 
-// The build and the live map are reached as the product reaches them, by Build my map from the scan and Ready from the build, so the three
+// The build and the live map are reached as the product reaches them, by Explain my map from the scan and Ready from the build, so the three
 // stills share one camera and the build's plate positions.
 const firstRunDraft = (): MapDraft => {
   const { source } = firstRun();
@@ -197,10 +197,10 @@ const buildFromScan = `
     ${draftHarness}
     const body = document.getElementById("map-body");
     answer("map_draft_start", ${JSON.stringify(firstRunDraft())});
-    button(body, "Build my map")?.click();
+    button(body, "Explain my map")?.click();
     await wait(600);
     const screen = body.querySelector(".map-scan.map-drafting");
-    if (!screen) return log("snap:fail Build my map did not open the README build");`;
+    if (!screen) return log("snap:fail Explain my map did not open the README build");`;
 
 const readmeFirstMap = (): Fixture => mapBaseOf(`
     ${buildFromScan}

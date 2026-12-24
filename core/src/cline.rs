@@ -167,6 +167,7 @@ fn tool(name: &str, input: &Value) -> Tool {
     });
     Tool {
         path,
+        read: None,
         command,
         input: input.clone(),
         name: name.to_owned(),

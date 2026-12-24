@@ -1,6 +1,7 @@
 //! The turns whose files the shell diffs, and what it found.
 
 use super::*;
+use crate::paths;
 use crate::turn_files::{self, KeptTurnFiles};
 
 impl Studio {
@@ -223,6 +224,9 @@ impl Studio {
             return Vec::new();
         };
         let mut held = Vec::new();
+        if let Some(found) = &found {
+            touch_changed(session, ask.turn, found, &self.roots);
+        }
         if let Some(turn) = session.turns.get_mut(ask.turn) {
             let paths = found.iter().flat_map(|f| &f.files).map(|f| f.path.as_str());
             session.work.turn_changed(turn.started_at, paths);
@@ -266,6 +270,8 @@ impl Studio {
             if turn.trees != line.trees || matches!(turn.files_asked, Some((_, true))) {
                 continue;
             }
+            touch_changed(session, index, &line.files, &self.roots);
+            let turn = &mut session.turns[index];
             let paths = line.files.files.iter().map(|f| f.path.as_str());
             session.work.turn_changed(turn.started_at, paths);
             turn.files = Some(line.files);
@@ -284,10 +290,6 @@ impl Studio {
             return TurnFilesSnapshot::default();
         };
         let (since, until) = session.trees_window(turn);
-        let made = |r: &&Row| {
-            let rejected = r.outcome == Some(Outcome::Rejected);
-            !rejected && !(r.edits() && r.failed())
-        };
         let others: Vec<&Row> = (self.sessions.values())
             .flat_map(|s| {
                 s.ledger
@@ -297,10 +299,10 @@ impl Studio {
             })
             .filter(|(own, r)| !*own || r.turn != Some(turn))
             .map(|(_, r)| r)
-            .filter(made)
+            .filter(|r| made(r))
             .filter(|r| r.at().is_some_and(|at| (since..=until).contains(&at)))
             .collect();
-        let ours: Vec<&Row> = (session.ledger.turn(turn)).filter(made).collect();
+        let ours: Vec<&Row> = (session.ledger.turn(turn)).filter(|r| made(r)).collect();
         let name = |agent: &Option<String>| match agent {
             Some(id) => session.agent_name(id).to_string(),
             None => session.capabilities.agent.to_string(),
@@ -320,6 +322,83 @@ impl Studio {
             worker,
         )
     }
+}
+
+/// Puts each agent on the file a command of its changed in turn `turn`, by the turn's new answer `found` (spec #1556,
+/// "What the server says"). With several, the one with most changed lines, then the first by path.
+fn touch_changed(session: &mut Session, turn: usize, found: &TurnFiles, roots: &Roots) {
+    let Some(kept) = session.turns.get(turn) else {
+        return;
+    };
+    // When the shell looked: it was asked then, or the turn was over. An answer kept from before a restart, or one new
+    // trees overtook, has no ask.
+    let asked = kept.files_asked.map(|(at, _)| at).filter(|at| *at > 0);
+    let asked = asked.unwrap_or(session.agent.last_event_at);
+    let until = asked.min(session.trees_window(turn).1);
+    // A file names its agent by name. shortcut: of two of one name neither moves; keep the id in `TurnFile` if that shows.
+    let named = |name: &str| {
+        let own = (session.capabilities.agent == name).then_some(None);
+        let spawned = session.agents.iter().filter(|a| a.turn == Some(turn));
+        let mut all = spawned
+            .filter(|a| a.name == name)
+            .map(|a| Some(a.agent.id.clone()))
+            .chain(own);
+        all.next().filter(|_| all.next().is_none())
+    };
+    let files = kept.files.iter().flat_map(|f| &f.files);
+    let before: HashMap<_, _> = files.map(|f| ((&f.root, &f.path), f)).collect();
+    // An edit's own event says when it changed its file.
+    let mut edited = HashSet::new();
+    for root in found.files.iter().map(|f| &f.root).collect::<HashSet<_>>() {
+        for row in session.ledger.turn(turn).filter(|r| r.edits() && made(r)) {
+            let path = row.file.as_deref().and_then(|p| roots.inside(root, p));
+            edited.extend(path.map(|p| (&row.agent, root, paths::key(root, p))));
+        }
+    }
+    let mut most: BTreeMap<Option<String>, (Reverse<u64>, String)> = BTreeMap::new();
+    for file in &found.files {
+        if before.get(&(&file.root, &file.path)) == Some(&file) {
+            continue;
+        }
+        let Some(agent) = file.agent.as_deref().and_then(named) else {
+            continue;
+        };
+        if edited.contains(&(&agent, &file.root, paths::key(&file.root, &file.path))) {
+            continue;
+        }
+        let lines = file.added.unwrap_or(0) + file.removed.unwrap_or(0);
+        let path = format!("{}/{}", file.root.trim_end_matches('/'), file.path);
+        let this = (Reverse(lines), path);
+        let first = most.entry(agent).or_insert_with(|| this.clone());
+        if this < *first {
+            *first = this;
+        }
+    }
+    for (agent, (_, path)) in most {
+        // The change is no later than its agent's last command, so an edit since then stands.
+        let commands = (session.ledger.turn(turn))
+            .filter(|r| r.agent == agent && r.kind == ToolKind::Command && made(r))
+            .filter(|r| r.at().is_none_or(|at| at <= until));
+        let ends = commands.map(|r| {
+            // A server left in the background changes nothing more.
+            let started = r.at().filter(|_| r.background);
+            r.finished().or(started).unwrap_or(until).min(until)
+        });
+        let touch = Touch {
+            path,
+            changed: agent.is_some() || session.current_turn() == Some(turn),
+            at: ends.max().unwrap_or(until),
+        };
+        if let Some(agent) = session.toucher(agent.as_deref()) {
+            agent.touch(touch);
+        }
+    }
+}
+
+/// Whether the call `row` could change a file: not one Daniel rejected, nor an edit that failed.
+fn made(row: &Row) -> bool {
+    let rejected = row.outcome == Some(Outcome::Rejected);
+    !rejected && !(row.edits() && row.failed())
 }
 
 /// What a turn's `Stop` held, taken: its round request only while its session is in `planning` or triage, then its
