@@ -3,7 +3,7 @@
 // a new fixture is added there.
 
 import type { MapDraft, Session, Subagent } from "../../ui/types.ts";
-import type { Fixture } from "./base.ts";
+import { base, type Fixture } from "./base.ts";
 import { briefOf, busyPlace, busySessions, mapBrief, mapFile, mapOpened, mapScanOf, mapState, openBrief, session, storySteps, subagent } from "./fixtures-shared.ts";
 
 /**
@@ -447,6 +447,113 @@ const mapAgentDense = (on: "live" | "overview" | "free" | "draft"): Fixture => {
   return { ...f, sessions, selected: { session: sessions[6], agent: null }, contrast: true, snapDone: "dense agents ok" };
 };
 
+/**
+ * Agents on the topmost part, one that needs the user among them (#1591): they are seen whole, "!" bubble included, as the map opens, after Fit
+ * and after a window resize, with a line above the map from the start and with one that comes later.
+ */
+const mapAgentTop = (lined = false): Fixture => {
+  const map = denseMap(), ids = denseNames.map((_, i) => "d" + i);
+  const on = (id: string, state: Session["state"], agent: string) =>
+    session(id, "Signup asks once", state, { ...by(agent), ...touch("d1/a.ts"), turns: turnOf("d1/a.ts") });
+  const sessions = [on("t1", "needs_you", "codex"), on("t2", "running", "claude")];
+  const week = { ...base.map_week, areas_changed: 28 };
+  const past = JSON.parse(map), old = new Set(ids.slice(0, 6));
+  past.parts = past.parts.filter(({ id }: { id: string }) => old.has(id));
+  past.links = past.links.filter(({ from, to }: { from: string; to: string }) => old.has(from) && old.has(to));
+  const f = mapOpened(`
+      ${crewHarness}
+      await wait(500);
+      const canvas = () => document.querySelector("#map .map-canvas");
+      const scale = () => Number(canvas().style.getPropertyValue("--cam-scale"));
+      const line = document.getElementById("map-week");
+      const check = (when) => {
+        const area = canvas().getBoundingClientRect();
+        const tops = [...document.querySelectorAll("#map .plate")].map((plate) => plate.getBoundingClientRect().top);
+        if (plateOf("d1").getBoundingClientRect().top > Math.min(...tops) + 1) log("snap:fail Signup Form is not the topmost part");
+        if (avatars("d1").length !== 2) log("snap:fail " + when + " the part seats " + avatars("d1").length);
+        for (const one of avatars("d1")) {
+          const box = one.getBoundingClientRect(), bubble = getComputedStyle(one, "::after");
+          const top = box.top + (one.dataset.look === "needs-you" ? Math.min(0, parseFloat(bubble.top)) : 0);
+          log(when + " " + one.dataset.look + " at " + scale().toFixed(2) + ": " + (top - area.top).toFixed(1) + " px under the canvas's top, line " + !line.hidden);
+          if (top < area.top) log("snap:fail " + when + " " + one.dataset.look + " is cut off by " + (area.top - top).toFixed(1) + " px");
+        }
+      };
+      const fit = async () => { document.getElementById("fit-map-button").click(); await wait(600); };
+      if (line.hidden === ${lined}) log("snap:fail the line above the map is " + (line.hidden ? "hidden" : "shown"));
+      check("as it opens");
+      await fit();
+      check("after Fit");
+      // The window gets lower and higher again, as the page sees it.
+      const high = innerHeight;
+      for (const height of [high - 200, high]) {
+        Object.defineProperty(window, "innerHeight", { value: height, configurable: true });
+        document.querySelector(".app").style.height = height + "px";
+        await wait(300);
+        check("in a window " + height + " high");
+      }
+      // The line comes, or goes and comes again, while the map is open.
+      const place = () => plateOf("d1").getBoundingClientRect().top;
+      const before = place();
+      line.hidden = true;
+      await wait(300);
+      if (Math.abs(place() - before) > 1) log("snap:fail the plates moved as the line went");
+      check("with no line");
+      line.textContent = "28 areas changed this week";
+      line.hidden = false;
+      await wait(300);
+      check("as the line comes");
+      // What the user opens over the map, and a past commit, give back the view they found.
+      const seen = () => scale().toFixed(3) + " " + place().toFixed(0);
+      let found = seen();
+      const same = (when) => { if (seen() !== found) log("snap:fail " + when + " left the view at " + seen() + ", not " + found); };
+      document.getElementById("map-more").click();
+      await wait(80);
+      document.getElementById("keep-current-button").click();
+      await wait(300);
+      if (!document.getElementById("map-keep").offsetHeight) log("snap:fail Set up your agents did not open");
+      [...document.querySelectorAll("#map-keep button")].find((one) => one.textContent === "Close").click();
+      await wait(300);
+      same("Set up your agents");
+      plateOf("d1").click();
+      await wait(300);
+      await fit();
+      found = seen();
+      document.querySelectorAll("#map-sheet .hist-row")[1].querySelector(".hist-commit").click();
+      await wait(400);
+      if (document.querySelectorAll("#map .plate").length !== 6) log("snap:fail the past commit did not show");
+      document.querySelector(".banner-back").click();
+      await wait(400);
+      same("a past commit");
+      document.getElementById("arrange-map-button").click();
+      await wait(600);
+      const top = Math.min(...[...document.querySelectorAll("#map .plate")].map((plate) => plate.getBoundingClientRect().top)) - canvas().getBoundingClientRect().top;
+      if (top < 51) log("snap:fail Arrange map left " + top.toFixed(1) + " px over the topmost part");
+      document.getElementById("undo-arrangement-button").click();
+      await wait(600);
+      // A map the user moved stays where it is.
+      canvas().dispatchEvent(new WheelEvent("wheel", { ctrlKey: true, cancelable: true, deltaY: -20, clientX: 700, clientY: 400 }));
+      await wait(300);
+      line.hidden = true;
+      await wait(300);
+      const mine = place();
+      line.hidden = false;
+      await wait(300);
+      if (Math.abs(place() - mine) > 1) log("snap:fail the line moved the plates of a map the user zoomed");
+      await fit();
+      line.hidden = ${!lined};
+      await wait(300);
+      log("top agents ok");`, {
+    map_state: { ...mapState({ source: map }), user: { tiers: {}, positions: {} } },
+    map_place: Object.fromEntries(ids.map((id) => [`${id}/a.ts`, [id]])),
+    ...(lined ? { map_week: week } : {}),
+    map_history: { history: mapState().history, stop: "start", cursor: null, reached: 1800000000, entries: [2, 1].map((n) => ({ commit: `${n}`.repeat(40), short: `${n}`.repeat(7), label: `#15${n} Plates and links`, fogged: false, pr: 150 + n, placement: "own" as const })) },
+    map_at: { pr: 151, placement: "own", parts: ["d1"], removed: 0, unowned: 0, commit: "1".repeat(40), short: "1111111", label: "#151 Plates and links", source: JSON.stringify(past) },
+    storage: { "map-sheet-folds": JSON.stringify(["history"]) },
+    select: selects(sessions),
+  });
+  return { ...f, sessions, selected: { session: sessions[1], agent: null }, motion: "reduce", realTime: true, snapDone: "top agents ok" };
+};
+
 /** While a PR brief plays its parts have the light (#1563): the avatars stay, with no light, no file pixels and no yellow edge, and get them back. */
 const mapAgentBrief = (): Fixture => {
   const sessions = crowdSessions();
@@ -756,6 +863,9 @@ export const agentFixtures = {
   mapAgentOverview: () => mapAgentDense("overview"),
   mapAgentFree: () => mapAgentDense("free"),
   mapAgentDraft: () => mapAgentDense("draft"),
+  // Agents on the topmost part, whole after Fit (#1591), without and with a line above the map.
+  mapAgentTop: () => mapAgentTop(),
+  mapAgentTopLine: () => mapAgentTop(true),
   // A scene of agents that move, stepped frame by frame (#1565): on the live map, on the free map, and with reduced motion.
   mapAgentTrip: () => mapAgentTrip("live"),
   mapAgentTripFree: () => mapAgentTrip("free"),

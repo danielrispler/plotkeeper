@@ -2635,12 +2635,12 @@ export const mapSemanticZoom = (building: boolean): Fixture => {
     if (plates.length !== 40 || frames.length !== 5 || titles.length !== 45) return log("snap:fail expected forty plates and five frames");
     const boxes = frames.map((node) => node.getBoundingClientRect());
     const span = (start, end) => (Math.max(...boxes.map((box) => box[end])) - Math.min(...boxes.map((box) => box[start]))) / fit.a;
-    const whole = Math.min((bounds.width - 64) / span("left", "right"), (bounds.height - 64) / span("top", "bottom"), 1.25);
+    const whole = Math.min((bounds.width - 64) / span("left", "right"), (bounds.height - 84) / span("top", "bottom"), 1.25);
     if (Math.abs(fit.a - Math.max(0.5, whole)) > 0.001) log("snap:fail first frame scale " + fit.a + ", whole fit " + whole);
     if (whole < 0.5) {
       const left = Math.min(...frames.map((node) => node.getBoundingClientRect().left));
       const top = Math.min(...frames.map((node) => node.getBoundingClientRect().top));
-      if (Math.abs(left - bounds.left - 32) > 1 || Math.abs(top - bounds.top - 32) > 1) log("snap:fail oversized first frame is not anchored");
+      if (Math.abs(left - bounds.left - 32) > 1 || Math.abs(top - bounds.top - 52) > 1) log("snap:fail oversized first frame is not anchored");
     }
     const sizeAt = (selector) => shown(selector)[0]?.getBoundingClientRect().height;
     const fog = world.querySelector(".fog-thick .plate-fog");
