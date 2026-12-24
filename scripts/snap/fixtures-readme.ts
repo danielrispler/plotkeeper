@@ -41,7 +41,7 @@ const readmeHero = (): Fixture => {
       for (const node of document.querySelectorAll("#map .plate-name, #map .plate-caption, #map .plate-count, #map .actor")) if (node.scrollWidth > node.clientWidth || node.scrollHeight > node.clientHeight) log("snap:fail a caption is cut short: " + node.textContent);
       // One "needs you" (story 4): the top bar's chip and one session row.
       const chip = document.getElementById("needs-you").textContent;
-      const asking = [...document.querySelectorAll("#groups .session-row")].filter((row) => row.textContent.includes("Needs you")).length;
+      const asking = [...document.querySelectorAll("#groups .session-row")].filter((row) => row.querySelector('.glyph[aria-label="Needs you"]')).length;
       if (chip !== "1 needs you" || asking !== 1) log("snap:fail the hero shows " + JSON.stringify(chip) + " and " + asking + " Needs you rows, not one");
       frame("on the readme hero");
       checkColours("on the readme hero");
