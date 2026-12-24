@@ -561,7 +561,7 @@ export const mapPanelStory = (): Fixture =>
       if (!needsYou?.checkVisibility()) log("snap:fail the open session's needs-you signal is not on its part");
       // Below 1007 px the open panel leaves no room for the legend (the prototype's scene narrow), and the tray never lies on a plate.
       const checkFoot = (when) => {
-        if (narrow && panelOpen() && document.getElementById("map-legend").getClientRects().length) log("snap:fail the legend shows beside the open panel below 1007 px " + when);
+        if (narrow && panelOpen() && document.getElementById("map-legend-button").getClientRects().length) log("snap:fail the legend shows beside the open panel below 1007 px " + when);
         const tray = document.getElementById("map-tray");
         const over = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
         if (!tray.getClientRects().length) return;
@@ -591,7 +591,7 @@ export const mapPanelFocus = (): Fixture =>
       if (!document.getElementById("map-tray").getClientRects().length) return log("snap:fail the tray is hidden with no panel open");
       await press(row("s2"));
       if (!panelOpen()) return log("snap:fail a row's press did not open its story in focus mode");
-      for (const id of ["map-legend", "map-tray"]) if (narrow && document.getElementById(id).getClientRects().length) log("snap:fail #" + id + " shows beside the open panel below 1007 px in focus mode");
+      for (const id of ["map-legend-button", "map-tray"]) if (narrow && document.getElementById(id).getClientRects().length) log("snap:fail #" + id + " shows beside the open panel below 1007 px in focus mode");
       log("panel ok");`);
 /** Esc peels the sheet, then the panel, then nothing of the panel is left; a second press on the open row closes its story. */
 export const mapPanelPeel = (): Fixture =>
@@ -2541,7 +2541,7 @@ export const panelTimelineEnter = (): Fixture =>
       if (document.querySelector("#map .plate .law-mark")) log("snap:fail law marks show");
       if (document.querySelector("#map .plate.stale, #map .plate-stale")) log("snap:fail a staleness band shows");
       if (document.getElementById("map-tray").childElementCount) log("snap:fail the tray shows");
-      if (document.getElementById("map-legend").checkVisibility()) log("snap:fail the legend shows");
+      if (document.getElementById("map-legend-button").checkVisibility()) log("snap:fail the legend shows");
       if (!document.activeElement?.matches(".tl-card")) log("snap:fail the focus is not on the card");`, { map_state: mapState({ fog: { understanding: "thin" }, stale: { core: 1 }, ready: readyBrief }) });
 
 /**
@@ -2790,7 +2790,7 @@ export const panelTimelineEsc = (): Fixture => {
       if (!document.querySelector('#map .plate.stale[data-id="core"] .plate-stale')) log("snap:fail Core's staleness band did not come back");
       if (!document.getElementById("map-tray").childElementCount) log("snap:fail the tray did not come back");
       if (!document.querySelector("#map .avatar:not(.leaving)")) log("snap:fail the sessions did not come back");
-      if (!document.getElementById("map-legend").checkVisibility()) log("snap:fail the legend did not come back");
+      if (!document.getElementById("map-legend-button").checkVisibility()) log("snap:fail the legend did not come back");
       if (!document.getElementById("map-panel").checkVisibility()) log("snap:fail Esc closed the panel too");
       // ▶ again, at the same turn, with the map panned away from the turn's parts: the map pans to them again. (The panel's return to its
       // top is settle's, in a frame callback, which this headless page does not run reliably.)

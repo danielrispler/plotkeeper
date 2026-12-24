@@ -289,7 +289,7 @@ export const panelChecks = `
       probe.remove();
       // The one exemption, the law's: an agent has its colour on the map, where it works (its avatar, light and file pixels) and in what the map
       // view opens over it (a part's agent list and its sheet's Here now), never the colour of what needs you.
-      const ofAgents = (node) => !!node.closest(":is(.avatar, .avatar-face, .crew-light, .crew-pixels, .here-disc)");
+      const ofAgents = (node) => !!node.closest(":is(.avatar, .avatar-face, .crew-light, .crew-pixels, .crew-pixel, .here-disc)");
       // A colour is a fill or a line whose channels differ by more than the cool mist's and the brief's warm light do.
       // An agent's logo in Here now is on its own colour, as the law's text in spec #1556 has it.
       const checkColours = (when) => {
@@ -321,8 +321,8 @@ export const panelChecks = `
       // Where no card is, the map itself is under the pointer: a hidden layer (a closed panel, the rail's column) never covers it.
       const checkHit = (when) => {
         const area = document.querySelector("#map .map-canvas").getBoundingClientRect();
-        // The scan shares the canvas. Probe bare map below its glass bar.
-        const top = document.querySelector("#map .map-scan-card")?.getBoundingClientRect().bottom ?? area.top;
+        // The scan shares the canvas. Probe bare map below its box.
+        const top = document.querySelector("#map .map-scan-box")?.getBoundingClientRect().bottom ?? area.top;
         const left = panelOpen() ? panel.getBoundingClientRect().right + 8 : area.left + 8;
         const side = document.getElementById("map-side");
         const right = side.hidden ? area.right - 8 : side.getBoundingClientRect().left - 8;

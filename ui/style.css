@@ -1432,7 +1432,7 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-scan-box { position: absolute; top: var(--sp-4); left: var(--inset); width: fit-content; max-width: min(var(--free-box), calc(100% - var(--map-sheet) - 3 * var(--inset)));
   display: flex; flex-direction: column; align-items: start; gap: var(--sp-3); padding: var(--sp-5) var(--sp-6); }
 body.panel-open .map-scan-box { left: calc(2 * var(--inset) + var(--panel-w)); }
-.map-scan-box > p { margin: 0; padding: 0; text-align: start; text-wrap: pretty; overflow-wrap: anywhere; }
+.map-scan-box > p { margin: 0; padding: 0; color: var(--fg); text-align: start; text-wrap: pretty; overflow-wrap: anywhere; }
 .map-scan-box .map-empty-title { font-size: var(--size); font-weight: 600; }
 @container (width < 48em) {
   .map-scan-box { max-width: calc(100% - 2 * var(--inset)); }
@@ -1615,7 +1615,7 @@ textarea.map-drafting-in { field-sizing: content; height: auto; min-block-size: 
 @supports (position-area: block-start span-inline-start) {
   .map-legend { inset: auto; margin: 0; margin-block: var(--sp-4); position-area: block-start span-inline-start; position-try-fallbacks: flip-block; }
 }
-.legend-list { display: grid; gap: var(--sp-4); margin: 0; padding: 0; list-style: none; }
+.legend-list { display: grid; gap: var(--sp-5); margin: 0; padding: 0; list-style: none; }
 .legend-row { display: grid; grid-template-columns: var(--legend-mark) minmax(0, 1fr); align-items: center; gap: var(--sp-5); }
 .legend-mark { display: grid; place-items: center; }
 .legend-mark > .avatar { position: relative; display: grid; --face: var(--legend-face); }

@@ -691,7 +691,7 @@ export function drawScan(body: HTMLElement, state: MapState, scan: MapScan, acts
     // A placed row's picker shows the row's choice, which a patch of its options' attributes may not select.
     for (const pick of drawn.querySelectorAll<HTMLSelectElement>(".map-scan-placed-pick")) pick.value = pick.dataset.choice ?? pick.value;
   } else {
-    const screen = text("div", "", "map-scan scan-card");
+    const screen = text("div", "", "map-scan");
     screen.dataset.key = key;
     screen.append(canvas ?? drawCanvas(body, doc, scan, acts), ...over);
     body.replaceChildren(screen);

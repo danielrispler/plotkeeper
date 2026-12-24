@@ -882,7 +882,7 @@ export const mapBroken = (open: "none" | "sheet" | "proof" | "log"): Fixture => 
       await wait(250);
       const hover = paint().join();
       if (paint()[1] === "rgba(0, 0, 0, 0)") log("snap:fail the hovered tier has no fill");
-      await __snapMove(document.querySelector(".map-legend"));
+      await __snapMove(document.querySelector(".map-legend-button"));
       await __snapKey("Tab");
       tier.focus();
       await wait(250);
@@ -1170,7 +1170,7 @@ export const mapDraftSteps = (): Fixture =>
     const placed = scan.querySelector("[data-key='scan placed tests/'] select");
     placed.value = "off";
     placed.dispatchEvent(new Event("change"));
-    button(scan, "Explain my map").click();
+    button(document.getElementById("map-explain"), "Explain my map").click();
     await wait(2000);
     const order = sent.map(([c]) => c).filter((c) => c === "map_scan_edit" || c === "map_draft_start");
     if (order.at(-1) !== "map_draft_start" || order.filter((c) => c === "map_scan_edit").length < 3) log("snap:fail Draft the map did not wait for the replay: " + JSON.stringify(order));
@@ -1191,7 +1191,7 @@ export const mapDraftSteps = (): Fixture =>
     if (sentOf("map_draft_stop").length !== 1 || body.querySelector(".map-drafting") ||
         body.querySelector("[data-key='scan placed tests/'] select")?.value !== "off") return log("snap:fail Stop lost the scan choice");
     const fixed = fixedPlates();
-    button(body, "Explain my map").click();
+    button(document.getElementById("map-explain"), "Explain my map").click();
     await wait(300);
     fixed("Draft");
     const counted = () => document.getElementById("build-count").textContent;
@@ -1202,8 +1202,8 @@ export const mapDraftSteps = (): Fixture =>
       .observe(document.getElementById("build-status"), { childList: true });
     const screen = body.querySelector(".map-scan.map-drafting");
     if (!screen) return log("snap:fail the Map draft does not show after Draft the map: " + body.textContent.replace(/\\s+/g, " ").slice(0, 200));
-    if (body.querySelector(".map-scan-card, .map-scan-prompt")) log("snap:fail the scan's card stays on the Map draft");
-    if (!document.getElementById("map-legend").hidden) log("snap:fail the map's legend shows on the Map draft");
+    if (body.querySelector(".map-scan-box, .map-scan-prompt") || document.querySelector("#map-explain > *")) log("snap:fail the scan's way on stays on the Map draft");
+    if (!document.getElementById("map-legend-button").hidden) log("snap:fail the map's legend shows on the Map draft");
     // A panel that starts to scroll as rows grow keeps its rows' width, whichever scrollbars the system draws.
     const side = screen.querySelector(".map-drafting-panel");
     const strip = document.getElementById("map-build");
@@ -2289,11 +2289,11 @@ export const mapPersonal = (zoned = false): Fixture => {
     if (!sentOf("map_draft_edit").concat(sentOf("map_edit")).some((each) => JSON.stringify(each).includes("Still writing when Ready arrives"))) log("snap:fail the words typed at Ready were not saved");
     if (document.getElementById("map-ref").textContent !== "Kept on this machine" || !document.getElementById("map-commit").hidden) return log("snap:fail the Personal head needs the saved draft reply");
     const legend = document.getElementById("map-legend");
-    const swatches = () => [...legend.querySelectorAll(".mist-swatch")].filter(node => node.checkVisibility());
+    const swatches = () => (legend.matches(":popover-open") || legend.showPopover(), [...legend.querySelectorAll(".mist-swatch")].filter(node => node.checkVisibility()));
     const intro = document.getElementById("map-introduction");
     const start = () => document.querySelector("#map-week:not([hidden]) button");
     const weeklyStart = "Start with Store: most of this week's changes, and 2 parts depend on it";
-    if (legend.hidden || swatches().length || intro.textContent) return log("snap:fail mist explained before it arrived");
+    if (document.getElementById("map-legend-button").hidden || swatches().length || intro.textContent) return log("snap:fail mist explained before it arrived");
     const anyMistOrBand = () => body.querySelector(".plate.fog-thin, .plate.fog-thick, .plate-stale");
     if (anyMistOrBand()) return log("snap:fail Ready showed mist or a staleness band");
     // Let the saved map redraw on its own layout before measuring the mist update.
@@ -2405,13 +2405,11 @@ export const mapFirstCamera = (): Fixture => {
     }
     const first = () => canvas.querySelector(".plate").getBoundingClientRect();
     const area = canvas.getBoundingClientRect();
-    const bar = document.querySelector(".map-scan-card").getBoundingClientRect();
-    if (bar.top < area.top || bar.height > 80 || bar.width > area.width) log("snap:fail scan bar does not fit one line");
     const plates = [...canvas.querySelectorAll(".plate")];
     if (plates.length !== 12) return log("snap:fail expected twelve plates");
     for (const node of plates) {
       const b = node.getBoundingClientRect();
-      if (b.top < bar.bottom || b.bottom > area.bottom || b.left < area.left || b.right > area.right) log("snap:fail clipped " + node.dataset.id + " at " + innerWidth);
+      if (b.top < area.top || b.bottom > area.bottom || b.left < area.left || b.right > area.right) log("snap:fail clipped " + node.dataset.id + " at " + innerWidth);
     }
     const navigate = (stage) => {
       if (!canvas.isConnected) return log("snap:fail canvas replaced at " + stage);
@@ -2934,9 +2932,9 @@ export const mapRestore = (aside = false): Fixture =>
       await wait(350);
       if (sentOf("map_start_over")[0]?.source !== ${JSON.stringify(savedCheckout.source)}) return log("snap:fail the confirmed checkout was not sent");
     }
-    const panel = document.querySelector(".map-scan-panel");
-    const restore = button(panel, "Restore your map");
-    const build = button(panel, "Explain my map");
+    const panel = document.querySelector(".map-scan-box");
+    const restore = aside ? document.getElementById("map-restore") : button(panel, "Restore your map");
+    const build = button(document.getElementById("map-explain"), "Explain my map");
     if (aside && build) {
       if (old !== "-333px" || !centre() || centre() === old) return log("snap:fail Start over kept the old positions");
       const fresh = parseFloat(centre());
@@ -2944,8 +2942,17 @@ export const mapRestore = (aside = false): Fixture =>
       await wait(300);
       if (sentOf("map_draft_start")[0]?.layout?.positions.app[0] !== fresh) log("snap:fail Start over did not send the fresh positions");
     }
-    if (!restore || !build || !restore.classList.contains(aside ? "link" : "primary") ||
-        panel.querySelector(".primary") !== (aside ? build : restore)) return log("snap:fail wrong restore priority");
+    // After Start over the copy waits in the ⋯ menu, with no box; a map that is gone brings it up, first in the box.
+    if (!restore || !build || restore.hidden || !!panel === aside || (!aside && !restore.matches(".primary"))) return log("snap:fail wrong restore priority");
+    if (aside) {
+      document.getElementById("map-more").click();
+      const items = [...document.querySelectorAll("#map-actions button")].filter((one) => one.checkVisibility()).map((one) => one.textContent);
+      if (items.join() !== "Adjust parts,Use your own agent,Restore your map") log("snap:fail the free map's menu holds " + items);
+      answer("map_restore", { exclude_failed: false });
+      restore.click();
+      await wait(200);
+      if (sentOf("map_restore").length !== 1) log("snap:fail the menu's Restore sent nothing");
+    }
     }
     log("base ok");`, { map_state: aside ? { ...savedCheckout, user: { tiers: {}, positions: { app: at(-333, 138), cli: at(310, 300), lib: at(19, 320) } } } : mapState({ status: "none", from: null, source: null, backup: "available" }) });
 
@@ -3960,9 +3967,11 @@ export const mapResizeBand = (touch = false): Fixture => {
 export const mapFog = () =>
   mapOpened(`
     const legend = document.getElementById("map-legend");
+    document.getElementById("map-legend-button").click();
     if ([...legend.querySelectorAll(".mist-swatch")].filter(node => node.checkVisibility()).length !== 2 ||
         !legend.innerText.includes("Mist: changes you haven't caught up on") ||
         !legend.innerText.includes("Stronger mist: laws, links or flows changed")) log("snap:fail the tracked mist legend");
+    legend.hidePopover();
     const thin = document.querySelectorAll("#map .plate.fog-thin").length;
     const thick = document.querySelectorAll("#map .plate.fog-thick").length;
     if (thin !== 2 || thick !== 2) log("snap:fail expected 2 thin and 2 thick plates, saw " + thin + " and " + thick);

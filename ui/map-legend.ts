@@ -85,7 +85,7 @@ function fill() {
 /** Wires the "?" and its legend, drawn as it opens and with each draw of the map while it is open. */
 export function startMapLegend(given: LegendDeps) {
   deps = given;
-  hint(element("map-legend-button"), "What the marks on the map mean");
+  hint(element("map-legend-button"), "What the marks on the map mean", "start");
   const legend = element("map-legend");
   legend.addEventListener("beforetoggle", (event) => {
     if ((event as ToggleEvent).newState === "open") fill();
