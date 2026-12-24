@@ -22,7 +22,8 @@
 //   marks and a broken law's mark here, and, reading `view.timeline`, the tray, the runs and the other sessions' badges. Open zones stay open.
 // - `onCamera(fn)`: runs when the camera moves (a pan, a zoom, a reveal, or a brief borrowing it), so what floats over the map can close.
 // - The left panel (`panel.ts`, #385) floats over the map's left; `revealParts` pans the camera so the parts in focus clear it and the sheet.
-// - `MapState` (`types.ts`, `map.rs`) is the one payload; `currentMap()` gives the view as drawn.
+// - `MapState` (`types.ts`, `map.rs`) is the one payload; `currentMap()` gives the view as drawn. What stands on the free map and the draft
+//   too reads `currentSurface()` and `onSurface(fn)` instead (`map-surface.ts`, #1562), which this file tells of each draw, move and zoom.
 // - The camera (#383): the map area pans and zooms the world rather than scrolling it. Daniel's view is saved per project (`map_save_view`);
 //   a PR brief borrows the camera with `lendCamera` and `giveCameraBack` shows Daniel's view again (`cameraRig` in `map-camera.ts`).
 
@@ -44,6 +45,7 @@ import { drawEdits } from "./map-edits.js";
 import { drawNewFiles } from "./map-place.js";
 import { mapLawDraft } from "./law-draft.js";
 import { drawUpdate, updateLanded } from "./map-update.js";
+import { showSurface, surfaceMoved, surfaceZoomed } from "./map-surface.js";
 import { drawScan, mapCanvas, scanSpots, type PlacedRow, placedRows, replayScan, restorePlacements } from "./map-scan.js";
 import { recheckSeen } from "./seen.js";
 import { knownProjects, listedProjects, projectGone } from "./projects.js";
@@ -147,6 +149,7 @@ let timeline = false;
 // The camera of `project`, made by the first draw of its map from its saved view; `openMap` of another project drops it.
 let rig: CameraRig | null = null;
 let surface: HTMLElement | null = null;
+let scaleShown = 1;
 let area: (CanvasArea & { panelHeight: number; headHeight: number }) | null = null;
 let observing: ResizeObserver | null = null;
 // The sheet's plate the camera last revealed, so a later draw does not pan Daniel's view back to it.
@@ -429,6 +432,8 @@ function applyCamera(glide: boolean) {
   surface.style.setProperty("--cam-y", `${y}px`);
   surface.style.setProperty("--cam-scale", String(scale));
   if (previousBand && previousBand.startsWith("overview") !== band.startsWith("overview")) overviewHooks.forEach((hook) => hook());
+  if (scale !== scaleShown) surfaceZoomed(surface);
+  scaleShown = scale;
 }
 
 // Each project's view waiting to be saved, so a move on another project never cancels it.
@@ -608,8 +613,10 @@ function arrangeMap(undo: boolean) {
  */
 export const mapEscape = () => void escapeMap(layers);
 
+const sideSlots = () => ({ side: element("map-side"), notPlaced: element("map-not-placed"), tray: element("map-tray"), runs: element("map-runs"), sheet: element("map-sheet"), drawer: element("map-drawer"), banner: element("map-banner") });
+
 /** The side area shows while any of its slots holds something; the tray floats on its own (#385). */
-export const syncSide = (slots: Omit<MapView["slots"], "canvas">) => {
+export const syncSide = (slots: Omit<MapView["slots"], "canvas"> = view?.slots ?? sideSlots()) => {
   slots.side.hidden = ![slots.notPlaced, slots.runs, slots.sheet, slots.drawer].some((slot) => slot.childElementCount > 0);
   // When a part's or a zone's sheet opens, the camera pans just enough to show its plate whole beside it, once per plate, so a later draw
   // never pans Daniel's view back; positions are never written here.
@@ -1648,6 +1655,7 @@ function startResize(plate: HTMLElement, item: Part | Zone, current: MapView, li
       const spot = own(current.positions, id);
       if (spot) place(plate, spot);
       drawLinks(links, current);
+      surfaceMoved();
     },
     end(keep: boolean) {
       if (current !== view) return;
@@ -1909,7 +1917,12 @@ function startCamera(canvas: HTMLElement, partsChanged = false) {
 }
 
 // A hook may draw the map again (a brief that closes). That draw ran every hook on the newer view, so the rest skip this one.
-const runDrawHooks = (current: MapView) => drawHooks.forEach((hook) => view === current && hook(current));
+function runDrawHooks(current: MapView) {
+  const { project, state, scrub: past, doc, zoneOf: of, open, slots } = current;
+  // Before the hooks, which may read who stands on it.
+  showSurface({ kind: "live", project, text: past?.source ?? state.source ?? "", doc, zoneOf: of, open, canvas: slots.canvas, now: showsNow(current) });
+  drawHooks.forEach((hook) => view === current && hook(current));
+}
 
 // Draws the parts as plates, the actors as labels and the links between them, placing what has no saved position once.
 function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub | null, shown: MapDiff | null, built: HTMLElement | null) {
@@ -1926,7 +1939,7 @@ function drawMap(body: HTMLElement, state: MapState, doc: LoadedMap, past: Scrub
   const world = text("div", "", "map-world");
   const links = svg("svg", { class: "map-links", "aria-hidden": "true", width: "100%", height: "100%" });
   world.append(links);
-  const slots = { canvas, side: element("map-side"), notPlaced: element("map-not-placed"), tray: element("map-tray"), runs: element("map-runs"), sheet: element("map-sheet"), drawer: element("map-drawer"), banner: element("map-banner") };
+  const slots = { canvas, ...sideSlots() };
   const current: MapView = { week: null, project: state.project, state, doc, positions, sizes, scrub: past, timeline, diff: shown, zoneOf: of, open, inside, exact: new Set(needs.exact), slots };
 
   const nodes = drawnNodes(current, links);
@@ -2228,6 +2241,7 @@ function grab(current: MapView, nodes: Map<string, HTMLElement>, links: Element)
       preview(delta.x, delta.y);
       item.classList.add("dragging");
       drawLinks(links, current);
+      surfaceMoved();
     }, (next) => {
       canvas.classList.remove("moving");
       item.classList.remove("dragging");
@@ -2354,9 +2368,10 @@ function drawFirstMap(body: HTMLElement, unreadable: MapState | null) {
   const acts = { edit: editScan, redraw: draw, note: scanned?.note ?? null, draft: startDraft, restore: restoreMap, refused: scanned?.refused ?? null, placed: scanned?.placed ?? [], targets: placedTargets(scanned), choose: choosePlaced, makeParts };
   // A build draws the live map's own week line, which Ready then keeps in sight.
   if (!drafted) element("map-week").hidden = true;
+  const free = !drafted && unreadable && scan && scan !== "asking" && draft !== "asking" && drawScan(body, unreadable, scan, acts);
   if (drafted) {
     if (hasWords(draft.groups)) markMap("words", unreadable.project);
-  } else if (unreadable && scan && scan !== "asking" && draft !== "asking" && drawScan(body, unreadable, scan, acts)) {
+  } else if (free) {
     // Stop without a writer discards the draft. Frame the new scan
     // even when its parts have the same ids but the gaps closed.
     if (wasBuilding) rig = null;
@@ -2372,12 +2387,13 @@ function drawFirstMap(body: HTMLElement, unreadable: MapState | null) {
     surface = null;
     if (unreadable?.status === "none") rig = null;
   }
-  const slots = { side: element("map-side"), notPlaced: element("map-not-placed"), tray: element("map-tray"), runs: element("map-runs"), sheet: element("map-sheet"), drawer: element("map-drawer"), banner: element("map-banner") };
+  const slots = sideSlots();
   // Clear the previous map’s overlays. The banner keeps its live region across draws.
   [slots.notPlaced, slots.tray, slots.runs, slots.sheet, slots.drawer].forEach((slot) => slot.replaceChildren());
   syncSide(slots);
   // A scrubbed commit whose map cannot be read still shows the way back to now.
   unreadHooks.forEach((hook) => hook(slots.banner, scrub));
+  showSurface(drafted || free || null);
 }
 
 async function restoreMap() {

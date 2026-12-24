@@ -37,6 +37,8 @@ const session = (id, state, paths) => /** @type {any} */ ({
   id, state, name: `session ${id}`, cwd: "/z", project: "/z", asker: null, agents: [], turns: [turn(paths)], last_step: null,
   capabilities: { turn_trees: true }, identity: { name: `identity ${id}` }, unseen: false,
 });
+// The file a session last read, which is where it stands (#1562).
+const touching = (path) => ({ last_touch: { path: `/z/${path}`, changed: false, at: now } });
 // Two sessions on the zones' parts: `a` (running) on server and page, `b` (needs you) on server and sheet, `c` (running) on hook only.
 const sessions = [session("a", "running", ["s/server.rs", "p/page.ts"]), session("b", "needs_you", ["s/server.rs", "w/sheet.ts"])];
 const placement = { "s/server.rs": ["server"], "p/page.ts": ["page"], "w/sheet.ts": ["sheet"], "w/hook.ts": ["hook"], "s/install.rs": ["install"] };
@@ -132,13 +134,14 @@ test("pre-flight's dashed frame and word: a closed zone holding a predicted or p
 });
 
 test("one session badge: the count of distinct sessions on any part, accented when one needs Daniel, on the closed zone only; Tab reaches it after the +/−", async () => {
-  await show({});
+  // a stands on server, b on install, c on hook.
+  await show({}, {}, [sessions[0], { ...sessions[1], ...touching("s/install.rs") }, session("c", "running", ["w/hook.ts"])]);
   const badge = (node) => node?.querySelector(".session-badge");
   const read = () => [badge(zonePlate("srv"))?.textContent ?? null, classes(badge(zonePlate("srv"))).includes("needs-you"), badge(zonePlate("win"))?.textContent ?? null, badge(plate("server"))?.textContent ?? null, badge(frame("srv")) ?? null];
   const marks = await cycle(read);
-  // a and b both touch server: one badge counting two sessions, not four marks; win holds sheet only, touched by b.
+  // One badge counting the two sessions on srv's parts; win holds c's hook. A session is on one part, however many its turn changed.
   assert.deepEqual(marks.closed, ["2", true, "1", null, null]);
-  assert.deepEqual(marks.open, [null, false, "1", "2", null]);
+  assert.deepEqual(marks.open, [null, false, "1", "1", null]);
   assert.deepEqual(marks.folded, marks.closed);
   const order = zonePlate("srv").querySelectorAll("button").map((b) => b.getAttribute("data-key") ?? (b.className.includes("session-badge") ? "badge" : ""));
   assert.deepEqual(order, ["zone srv", "zone-toggle srv", "badge", "resize srv"]);
@@ -161,7 +164,7 @@ test("the footprint brackets: a closed zone shows firm when any of its parts is 
 });
 
 test("the spotlight: a closed zone holding a part of the spotlit session's latest turn shows its chip in place of its badge, with its line when the home part is inside; other badges dim", async () => {
-  await show({});
+  await show({}, {}, [sessions[0], { ...sessions[1], ...touching("w/sheet.ts") }]);
   hoverAgents("a");
   await settle();
   const chip = (node) => node?.querySelector(".spot-chip") ?? null;

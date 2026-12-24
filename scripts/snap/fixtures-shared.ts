@@ -237,15 +237,17 @@ export const busySessions = () => {
     // A turn of `paths`: a path, or a path and the Worker whose file it is.
     const touched = (...paths: (string | [string, string])[]) => [{ started_at: Date.now() - 600e3, ended_at: null, prompt: "", id: null, message: null, checks: [], listed: [], files: { files: paths.map((given) => { const [path, agent] = typeof given === "string" ? [given, null] : given; return { root: "/w/plotkeeper", path, from: null, added: 3, removed: 1, agent }; }), merged: 0 } }];
     const agy = { agent: "agy", asks: false, background_tasks: false, replies: false, permission_mode: false, durations: false, transcript_version: false, transcript_model: false, context: false, turn_trees: false };
-    const w = { ...subagent("w1", "Map chips"), kind: "worker" as const };
+    // Where each agent stands (#1562): the file it last changed.
+    const changed = (path: string) => ({ last_touch: { path: `/w/plotkeeper/${path}`, changed: true, at: Date.now() - 60e3 } });
+    const w = { ...subagent("w1", "Map chips"), kind: "worker" as const, ...changed("shell/run.rs") };
     const h = { ...subagent("h1", "Read the log"), kind: "helper" as const };
     const sessions = [
-      session("s1", "#311 · Live agents", "running", { turns: touched("core/lib.rs", "ui/map.ts", ["shell/run.rs", "w1"]), agents: [w, h] }),
-      session("s2", "Ship PR 286", "needs_you", { turns: touched("hook/src/main.rs") }),
+      session("s1", "#311 · Live agents", "running", { ...changed("core/lib.rs"), turns: touched("core/lib.rs", "ui/map.ts", ["shell/run.rs", "w1"]), agents: [w, h] }),
+      session("s2", "Ship PR 286", "needs_you", { ...changed("hook/src/main.rs"), turns: touched("hook/src/main.rs") }),
       session("s3", "#312 · CI marks", "running"),
       session("s4", "agy · Name from the prompt", "running", { capabilities: agy }),
       session("s5", "codex · plotkeeper", "running", { capabilities: { ...agy, agent: "codex" }, turns: [] }),
-      session("s6", "#313 · Docs", "needs_you", { turns: touched("docs/notes.md") }),
+      session("s6", "#313 · Docs", "needs_you", { ...changed("docs/notes.md"), turns: touched("docs/notes.md") }),
       session("s7", "#55 · Delete default", "your_turn"),
     ];
     return sessions;

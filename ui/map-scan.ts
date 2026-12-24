@@ -1,6 +1,6 @@
 // The scan screen (spec danielrispler/plotkeeper#753, "The free scan"; tickets #760, #761): a git repository with no map opens on its free scan. The
-// proposed parts are grey plates, each with its folder and file count, with no fog, badges or footprints, and the import links the readers
-// computed are lines between them, below a card: the title, one line, Draft the map with its recommendation, and two drawers' openers.
+// proposed parts are grey plates, each with its folder and file count and the badge of the agents on it (#1562, `map-agents.ts`), with no fog
+// or footprints, and the import links the readers computed are lines between them, below a card: the title, one line, Draft the map with its recommendation, and two drawers' openers.
 // The card says how many loose files the scan's placement rule placed (spec #1092, "Placement"), and the Adjust drawer lists them, a row a
 // folder with its reason and a choice to change it (Placed for you), and the folders left out; the other holds the copy-prompt for another agent. A plate's press opens its
 // Merge into… and Split by subfolders; a zone (spec #855) is an open frame round its parts' plates, and its header's press opens Back to one
@@ -12,6 +12,7 @@ import { paintScanWeek, readWeek, scanWeekLine } from "./map-week.js";
 import { availability, closeButton, hint, isUnavailable, messageOf, patch, pressable, prose, svg, text } from "./dom.js";
 import { UNREACHABLE } from "./transport.js";
 import { buildTime, counted, frameSize, insideSpots, ignoredFolders, languagesLine, type MapDoc, openAt, own, parseMap, placement, type Point, plateSize, rimPoint, rolledLines, scanPrompt, organicLayout, unrecognisedLine, points, put, zoneOf } from "./map-model.js";
+import { firstSurface, type MapSurface } from "./map-surface.js";
 import { copyButton } from "./copy-button.js";
 import { buildUsage, LARGE_ABOVE, withHover } from "./run-cost.js";
 import type { MapDraft, MapScan, MapState, Placement, ScanEdit } from "./types.js";
@@ -175,7 +176,8 @@ function zoneActions(menu: HTMLElement, zone: Zone, parts: Part[], acts: ScanAct
 // A press that opens actions beside the opener pressed: the opener and the press itself.
 type Press = (open: HTMLElement, event: MouseEvent) => void;
 
-// A grey plate: its name, its folder (and how many more a merged part has) and file count, on a button that opens its actions.
+// A grey plate: its name, its folder (and how many more a merged part has) and file count, on a button that opens its actions,
+// and the slot of what stands on it.
 function plateOf(part: Part, files: number, press: Press): HTMLElement {
   const plate = text("div", "", "plate draft");
   plate.dataset.id = part.id;
@@ -186,7 +188,7 @@ function plateOf(part: Part, files: number, press: Press): HTMLElement {
   // A long folder is cut on the plate: its hint holds it whole, with every folder of a merged part.
   open.dataset.key = `scan ${part.id}`;
   hint(open, `${part.name}: ${part.paths.join(", ")} · ${filesWord(files)}\nMerge or split it`);
-  plate.append(open);
+  plate.append(open, text("div", "", "plate-chips"));
   return plate;
 }
 
@@ -605,12 +607,12 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
 }
 
 /**
- * Draws `state`'s project's scan screen into `body`; a scan whose map does not read draws nothing and says false. A screen already drawn for
+ * Draws `state`'s project's scan screen into `body`; a scan whose map does not read draws nothing and gives null, else the surface drawn. A screen already drawn for
  * the project keeps its panel: the plates and lines are drawn again and the panel is patched, so its scroll and focus stay.
  */
-export function drawScan(body: HTMLElement, state: MapState, scan: MapScan, acts: ScanActs): boolean {
+export function drawScan(body: HTMLElement, state: MapState, scan: MapScan, acts: ScanActs): MapSurface | null {
   const doc = parseMap(scan.map);
-  if (!doc.ok) return false;
+  if (!doc.ok) return null;
   const panel = panelOf(state, doc, scan, acts);
   const key = `scan ${state.project}`;
   const drawn = body.firstElementChild;
@@ -648,5 +650,6 @@ export function drawScan(body: HTMLElement, state: MapState, scan: MapScan, acts
     const plates = [...body.querySelectorAll<HTMLElement>(".map-canvas .plate-open")];
     (plates.find((plate) => plate.dataset.key === want) ?? plates[0])?.focus({ preventScroll: true });
   }
-  return true;
+  const shown = body.querySelector<HTMLElement>(".map-canvas");
+  return shown && firstSurface("scan", state.project, scan.map, doc, shown);
 }
