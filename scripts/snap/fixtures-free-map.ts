@@ -908,7 +908,7 @@ const mapFreePanelQuiet = (): Fixture => freeMapPage(`
       const others = [...panel().querySelectorAll("button")].filter((each) => !each.matches(".sheet-close, .week-pr, .path-link"));
       if (others.length || /[$]|Explain|Claude|tokens/.test(panel().textContent)) log("snap:fail the panel offers more than facts: " + panel().innerText);
       const [area, box] = [document.querySelector("#map .map-canvas"), panel().closest("#map-sheet")].map((node) => node.getBoundingClientRect());
-      if (Math.abs(box.top - area.top - 22) > 1 || box.right > innerWidth || box.width > 301) log("snap:fail the panel's place: " + JSON.stringify([area, box]));
+      if (Math.abs(document.getElementById("map-side").getBoundingClientRect().top - area.top - 22) > 1 || box.right > innerWidth || box.width > 301) log("snap:fail the panel's place: " + JSON.stringify([area, box]));
       const own = press("lib").closest(".plate").getBoundingClientRect();
       if (own.right > box.left && own.bottom > box.top) log("snap:fail the panel covers its part: " + JSON.stringify([own, box]));
       await __snapKey("Escape");

@@ -2935,13 +2935,6 @@ export const mapRestore = (aside = false): Fixture =>
     const panel = document.querySelector(".map-scan-box");
     const restore = aside ? document.getElementById("map-restore") : button(panel, "Restore your map");
     const build = button(document.getElementById("map-explain"), "Explain my map");
-    if (aside && build) {
-      if (old !== "-333px" || !centre() || centre() === old) return log("snap:fail Start over kept the old positions");
-      const fresh = parseFloat(centre());
-      build.click();
-      await wait(300);
-      if (sentOf("map_draft_start")[0]?.layout?.positions.app[0] !== fresh) log("snap:fail Start over did not send the fresh positions");
-    }
     // After Start over the copy waits in the ⋯ menu, with no box; a map that is gone brings it up, first in the box.
     if (!restore || !build || restore.hidden || !!panel === aside || (!aside && !restore.matches(".primary"))) return log("snap:fail wrong restore priority");
     if (aside) {
@@ -2952,6 +2945,13 @@ export const mapRestore = (aside = false): Fixture =>
       restore.click();
       await wait(200);
       if (sentOf("map_restore").length !== 1) log("snap:fail the menu's Restore sent nothing");
+    }
+    if (aside && build) {
+      if (old !== "-333px" || !centre() || centre() === old) return log("snap:fail Start over kept the old positions");
+      const fresh = parseFloat(centre());
+      build.click();
+      await wait(300);
+      if (sentOf("map_draft_start")[0]?.layout?.positions.app[0] !== fresh) log("snap:fail Start over did not send the fresh positions");
     }
     }
     log("base ok");`, { map_state: aside ? { ...savedCheckout, user: { tiers: {}, positions: { app: at(-333, 138), cli: at(310, 300), lib: at(19, 320) } } } : mapState({ status: "none", from: null, source: null, backup: "available" }) });
