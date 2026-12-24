@@ -186,6 +186,18 @@ fn cursor_calls() -> Vec<Row> {
             want: Some(("/w/trial/calc.py", false, 1_795_512_662_313)),
         },
         Row {
+            does: "a command in the folder its call names, which no sample fills: a recorded one reshaped",
+            log: reshaped(
+                lines("cursor/trial.jsonl", &[2, 5]),
+                &[(
+                    r#""python3 calc.py","cwd":"""#,
+                    r#""cat calc.py","cwd":"/w/trial/src""#,
+                )],
+            ),
+            who: None,
+            want: Some(("/w/trial/src/calc.py", false, 1_795_512_662_313)),
+        },
+        Row {
             does: "an external server's read_file",
             log: lines("cursor/run.jsonl", &[3, 6, 9]),
             who: None,
