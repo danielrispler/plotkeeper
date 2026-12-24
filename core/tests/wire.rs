@@ -144,6 +144,12 @@ fn the_wire_samples_of_the_core_are_written_for_tsc() {
                 samples.extend(checks.iter().map(|c| ("TurnCheck", c.clone())));
             }
             samples.push(("Session", sent));
+            // Where its own agent and its subagents are (spec #1556).
+            let agents = session.agents.iter().map(|a| &a.agent);
+            let touches = agents
+                .chain([&session.agent])
+                .filter_map(|a| a.last_touch.as_ref());
+            samples.extend(touches.map(|t| ("Touch", json(t))));
             for check in session.turns.iter().flat_map(|t| &t.checks) {
                 samples.push(("Check", json(check)));
             }
@@ -194,6 +200,7 @@ fn the_wire_samples_of_the_core_are_written_for_tsc() {
         "Selection",
         "Check",
         "TurnCheck",
+        "Touch",
         "SubagentLog",
         "CheckOutput",
         "Facts",

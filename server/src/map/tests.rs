@@ -231,13 +231,31 @@ fn a_group_of_paths_is_placed_on_every_part_it_touches() {
         ("docs".to_string(), paths(&["docs/x.md"])),
         ("none".to_string(), paths(&[])),
     ]);
-    let placed = place(&o.main, &groups);
+    let place = |repo: &Path, map: Option<&str>| {
+        let project = repo.display().to_string();
+        map_place(project, groups.clone(), map.map(Into::into))
+    };
+    let placed = place(&o.main, None).unwrap();
     assert_eq!(placed["both"], ["core", "window"]);
     assert!(placed["docs"].is_empty());
     assert!(placed["none"].is_empty());
     // With no map on the branch, nothing is placed.
     let bare = origin();
-    assert!(place(&bare.main, &groups)["both"].is_empty());
+    assert!(place(&bare.main, None).unwrap()["both"].is_empty());
+    // A map text the page sends, a scan's or a draft's, places them instead, whichever map the project has.
+    let sent = r#"{"version":1,"parts":[
+        {"id":"page","name":"Page","caption":"","description":"","tier":"core","paths":["ui/","docs/"]}],
+        "actors":[],"links":[],"ignored":[],"laws":[]}"#;
+    for repo in [&o.main, &bare.main] {
+        let placed = place(repo, Some(sent)).unwrap();
+        assert_eq!(placed["both"], ["page"]);
+        assert_eq!(placed["docs"], ["page"]);
+        assert!(placed["none"].is_empty());
+    }
+    // One that does not parse is an error, never the project's own map's answer.
+    for broken in ["", "{", r#"{"version":1}"#] {
+        assert!(place(&o.main, Some(broken)).is_err(), "{broken:?}");
+    }
 }
 
 #[test]

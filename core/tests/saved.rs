@@ -361,6 +361,33 @@ fn saved_state_before_the_clear_line_reads_with_no_session_cleared() {
     assert_eq!(off_list, [false, false]);
 }
 
+/// A saved state of the build before the last touch (spec #1556), at the same format, reads with none, and the session's
+/// next read gives it one.
+#[test]
+fn saved_state_before_the_last_touch_reads_with_none_until_the_next_call() {
+    let log = include_str!("fixtures/times.jsonl");
+    let on = |studio: &Studio| {
+        let sessions = studio.sessions();
+        let last = sessions
+            .iter()
+            .find(|s| s.cwd == "/Users/dev/work/demo" && s.turns.len() == 2);
+        last.unwrap().agent.last_touch.clone().map(|t| t.path)
+    };
+    let parse = Some("/Users/dev/work/demo/src/parse.rs".to_owned());
+    let replayed = replayed(log);
+    assert_eq!(on(&replayed), parse);
+    let old = without("last_touch", &replayed.save());
+    assert!(old.starts_with(b"studio-state 19\n"));
+    let mut studio = Studio::default();
+    let from = studio.resume(&old, len_of(log)).map(|at| at.offset);
+    assert_eq!(from, Some(log.len() as u64), "it reads");
+    assert_eq!(on(&studio), None);
+    let read = serde_json::from_str(log.lines().nth(10).unwrap()).unwrap();
+    let next = json!({ "prompt_id": "p-2", "tool_use_id": "toolu_next" });
+    studio.replay(&crate::common::with(read, next));
+    assert_eq!(on(&studio), parse);
+}
+
 /// A saved state of the build before this one, at the same format: each subagent kept when it ran again, and each
 /// blocked command when and by whom it was retried. Nothing read them, so it reads as if it lacked them.
 #[test]

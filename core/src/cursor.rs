@@ -104,6 +104,7 @@ fn tool(raw: &Raw) -> Tool {
         path: (kind == ToolKind::Edit)
             .then(|| text("file_path").or_else(|| text("path")))
             .flatten(),
+        read: None,
         command: (kind == ToolKind::Command)
             .then(|| text("command"))
             .flatten(),

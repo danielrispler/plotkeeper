@@ -465,7 +465,11 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "part")?,
             arg(a, "tier")?,
         )),
-        "map_place" => out(crate::map::map_place(arg(a, "project")?, arg(a, "groups")?)),
+        "map_place" => res(crate::map::map_place(
+            arg(a, "project")?,
+            arg(a, "groups")?,
+            arg(a, "map")?,
+        )),
         "plan_files" => res(crate::map::plan_files(
             app,
             &arg::<String>(a, "session")?,
