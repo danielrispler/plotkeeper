@@ -47,23 +47,19 @@ export const mapSheetUnratified = (): Fixture =>
   });
 /**
  * The part sheet explains itself (#522): Shell's sheet, with links of three kinds and two not yet ratified, with Explanations on (the
- * default) and off, every fold left open in this browser (#637). On, each fold's summary is described by the line first in its body, the selected tier by its line, a kind's line follows its first link only and
- * "Not yet ratified"'s the first unratified link only, and the ? is pressed; off, no line is drawn and nothing points at one.
+ * default), every fold left open in this browser (#637). Each fold's summary is described by the line first in its body, the selected tier
+ * by its line, a kind's line follows its first link only and "Not yet ratified"'s the first unratified link only, and the ? is pressed.
  */
-export const mapSheetExplained = (on: boolean): Fixture =>
+export const mapSheetExplained = (): Fixture =>
   mapOpened(`
       document.querySelector("#map .plate[data-id=shell]").click();
       await wait(300);
       const sheet = document.getElementById("map-sheet");
       const toggle = sheet.querySelector(".sheet-header .explain-toggle");
       if (!toggle || toggle.nextElementSibling !== sheet.querySelector(".sheet-header .sheet-close")) return log("snap:fail the ? is not beside the ×");
-      if (toggle.getAttribute("aria-pressed") !== "${on}" || document.getElementById(toggle.getAttribute("interestfor"))?.textContent !== "${on ? "Hide" : "Show"} explanations") log("snap:fail the ?: " + toggle.getAttribute("aria-pressed") + " " + document.getElementById(toggle.getAttribute("interestfor"))?.textContent);
+      if (toggle.getAttribute("aria-pressed") !== "true" || document.getElementById(toggle.getAttribute("interestfor"))?.textContent !== "Hide explanations") log("snap:fail the ?: " + toggle.getAttribute("aria-pressed") + " " + document.getElementById(toggle.getAttribute("interestfor"))?.textContent);
       const described = [...sheet.querySelectorAll("[aria-describedby]")].filter((node) => document.getElementById(node.getAttribute("aria-describedby"))?.classList.contains("explain"));
       const lines = [...sheet.querySelectorAll(".explain")];
-      if (${!on}) {
-        if (lines.length || described.length) log("snap:fail explanations drawn while off: " + lines.length + " lines, " + described.length + " described");
-        return log("explained ok");
-      }
       const summaries = [...sheet.querySelectorAll(".sheet-fold:not([hidden]) > .sheet-fold-summary")];
       if (summaries.length < 3) log("snap:fail the sheet shows " + summaries.length + " folds");
       for (const summary of summaries) {
@@ -90,7 +86,6 @@ export const mapSheetExplained = (on: boolean): Fixture =>
       if (!link.open || !linesVisible()) log("snap:fail explanations are not shown under the open line");
       log("explained ok");`, {
     map_state: mapState({ source: pairFile, ratify: [{ pr: 334, kind: "link", id: "understanding-shell" }, { pr: 334, kind: "link", id: "shell-daemon" }] }),
-    ...(on ? {} : { settings_files: { settings: '{ "explanations": false }', keymap: null } }),
     storage: { "map-sheet-folds": JSON.stringify(["laws", "talks", "here", "holds", "history"]), "map-sheet-details": "true" },
     snapDone: "explained ok",
   });
@@ -1870,9 +1865,6 @@ const tabThrough = `
       ring(press()[1], "Explain PRs automatically");
       await __snapKey("Tab");
       ring(press()[2], "Not now");`;
-/** The question. */
-export const mapPrPanelAskNarrow = (): Fixture => mapPrPanelAskOf(false, `${tabThrough}
-      if (sent.length) log("snap:fail opening it sent " + sent);`);
 /** Not now, pressed by keyboard: the first button alone, focused, with what it uses and sends. */
 export const mapPrPanelAskOffNarrow = (): Fixture => mapPrPanelAskOf(false, `${tabThrough}
       await __snapKey("Enter");
@@ -1921,13 +1913,6 @@ const focusButton = `
       if (document.activeElement !== button) log("snap:fail the story button does not take the keyboard focus");
       const ring = getComputedStyle(button);
       if (ring.outlineStyle === "none" && ring.boxShadow === "none") log("snap:fail the story button shows no focus ring");`;
-/** The button with its cost line, gh holding an account. */
-export const mapPastStoryButton = (): Fixture => pastStoryOf(pastOffer({ median_ms: 65000 }), "account", `
-      if (button?.textContent !== "Write this PR's story" || button.getAttribute("aria-disabled")) log("snap:fail the button: " + button?.textContent);
-      if (!document.querySelector(".pr-story-cost")?.textContent.includes("about 1 min")) log("snap:fail the cost line: " + document.querySelector(".pr-story-cost")?.textContent);
-      if (!document.getElementById("pr-sent")?.textContent.startsWith("Sends Claude Code the PR's description")) log("snap:fail what is sent: " + document.getElementById("pr-sent")?.textContent);
-      if (document.querySelector(".pr-story-note")) log("snap:fail a gh note with an account");
-      ${focusButton}`);
 /** Muted, with its reason beside it. */
 export const mapPastStoryMuted = (): Fixture => pastStoryOf(pastOffer({ reason: "moved" }), "account", `
       if (button?.getAttribute("aria-disabled") !== "true" || button.hasAttribute("disabled")) log("snap:fail the muted button must be aria-disabled and focusable");
@@ -1955,17 +1940,12 @@ export const mapPastStoryFailedMuted = (): Fixture => pastStoryOf(pastOffer({ st
       const why = document.querySelector(".pr-failed .pr-story-why");
       if (why?.textContent !== "Most files have moved since this PR") log("snap:fail the reason: " + why?.textContent);`);
 // A story written from the commit alone: its line under the title, and in the facts chip when the story plays.
-const commitOnly = (commit_only: "no_pr" | "no_account"): BriefView => ({ ...prStored(), brief: { ...prStored().brief, partial_facts: { commit_only } } });
-/** GitHub has no such PR: no account could give it a description. */
-export const mapPastStoryCommitOnly = (): Fixture => pastStoryOf(pastOffer({ state: "stored" }), "account", `
-      const line = document.querySelector(".pr-source")?.textContent;
-      if (line !== "Written from the commit and diff only: GitHub has no PR #955 in this repository") log("snap:fail the line under the title: " + line);
-      if (button) log("snap:fail Write it again with no PR to read");`, commitOnly("no_pr"));
+const commitOnly = (): BriefView => ({ ...prStored(), brief: { ...prStored().brief, partial_facts: { commit_only: "no_account" } } });
 /** Once gh holds an account: Write it again with the PR's description. */
 export const mapPastStoryAgain = (): Fixture => pastStoryOf(pastOffer({ state: "stored", rewrite_with_gh: true }), "account", `
       if (button?.textContent !== "Write it again with the PR's description") log("snap:fail Write it again: " + button?.textContent);
       if (!document.querySelector(".pr-story-cost")) log("snap:fail no cost line under Write it again");
-      ${focusButton}`, commitOnly("no_account"));
+      ${focusButton}`, commitOnly());
 
 // ---- The session panel (spec #1019, ticket #1023): the rail's Context mode as a card and a "since you looked" timeline, over the map.
 

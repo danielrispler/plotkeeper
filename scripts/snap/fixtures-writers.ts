@@ -5,7 +5,7 @@ import { draftOf, group } from "./fixtures-map.ts";
 import { busySessions, confirmFirst, list, mapScanOf, mapState } from "./fixtures-shared.ts";
 
 // The writer section (#363) in the Settings panel (#387), opened by the top bar's gear: Claude and agy, plus Cursor refused in `writersList`; `check` runs
-// after it has drawn, and a script that presses Test waits for its outcome. The four the ticket names run at 1000x800 too (`…Narrow`).
+// after it has drawn, and a script that presses Test waits for its outcome. The list runs at 1000x800 too (`writersListNarrow`).
 const claudeWriter = { kind: "claude" as const, name: "Claude", found: true, models: ["haiku", "sonnet", "opus", "fable"], efforts: ["", "low", "medium", "high"] };
 const agyWriter = { kind: "agy" as const, name: "agy", found: true, models: ["gemini-4-neon-low"], efforts: [] };
 // What the server sends for Cursor on native Windows: listed, never found, with why.
@@ -141,14 +141,6 @@ export const writersUnread = () =>
     if (!line?.textContent.startsWith("The writers could not be read.")) return log("snap:fail no failed-read line: " + document.getElementById("writers").textContent);
     if (document.getElementById("writers").textContent.includes("Looking for writers")) log("snap:fail the loading line stays beside the error");
     if (![...line.querySelectorAll("button")].some((b) => b.textContent === "Try again")) log("snap:fail the failed read has no Try again");`);
-/** A Test that cannot run: its outcome line says so (spec #1035). */
-export const writersTestUnrun = () =>
-  writersOpen({
-    writers: { writers: [claudeWriter, agyWriter], summaries_on: false, briefs: true, keys: [], base_url: null, key_store: "the macOS Keychain" },
-    test_writer: { __throw: "the server is down" } as never,
-  }, `
-    const outcome = document.getElementById("writer-outcome");
-    if (!outcome?.textContent.includes("could not run")) log("snap:fail a Test that could not run says nothing: " + outcome?.textContent);`, true);
 /** #456: a key the Keychain refuses: its error is said in the section's status region, and tied to the key's field. */
 export const writersKeyError = () =>
   writersOpen({

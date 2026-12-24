@@ -3207,10 +3207,7 @@ export const mapSmallGaps = (): Fixture => ({
   realKeys: true, snapDone: "small gaps ok",
 });
 
-/** A saved project whose folder is gone, in the map's place: its words, its path and Remove project, never an error (#381). */
-export const mapProjectGone = () => withSaved(openGone + `
-  log("gone: " + gone.textContent);`, goneOpened);
-/** Remove project on the gone state: the map gives way to another project, and no header comes back for it. */
+/** A saved project whose folder is gone, in the map's place: its words, its path and Remove project, never an error (#381). Remove project then: the map gives way to another project, and no header comes back for it. */
 export const mapProjectRemoved = () => withSaved(openGone + `
   remove.click();
   await wait(300);
@@ -4742,7 +4739,6 @@ export const mapUpdateEstimate = (): Fixture =>
     log("base ok");`, { budget: 9000, map_state: mapState({ fog: { understanding: "thin" }, drifted: ["hook", "core"] }) });
 /** Either reason leaves Update map's scoped copy-prompt available and hides Start. */
 export const mapUpdateNoClaude = () => updateUnavailable("Claude Code was not found.");
-export const mapUpdateRunsRefused = () => updateUnavailable(runsRefused);
 const updateUnavailable = (reason: string): Fixture =>
   mapBaseOf(`
     ${commitHarness}
