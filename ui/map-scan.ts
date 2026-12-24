@@ -142,6 +142,8 @@ function partActions(doc: Doc, scan: MapScan, id: string, acts: ScanActs): HTMLE
     label.htmlFor = pick.id;
     const go = Object.assign(pressable(text("button", "Merge", "btn small"), null), { type: "submit" });
     go.dataset.key = `scan merge ${id}`;
+    // Rows open together hold the same words: each control's name says whose it is.
+    go.setAttribute("aria-label", `Merge: ${part.name}`);
     hint(go, `Put ${part.name}'s folders into the part chosen; the lines are drawn again`);
     merge.append(label, pick, go);
     merge.addEventListener("submit", (event) => {
@@ -162,6 +164,7 @@ function partActions(doc: Doc, scan: MapScan, id: string, acts: ScanActs): HTMLE
     acts.edit({ kind: "split", part: id });
   });
   split.dataset.key = `scan split ${id}`;
+  split.setAttribute("aria-label", `Split by subfolders: ${part.name}`);
   // A part in no zone becomes a zone of its subfolders' parts; a zone's part adds them to its zone (spec #855).
   const words = id in zoneOf(doc) ? `Make a part of each of ${listed(into ?? [])}` : `Make a zone of ${listed(into ?? [])}`;
   availability(split, words, into ? null : "Its folders have no subfolders of code to split by");
@@ -176,6 +179,7 @@ function zoneActions(zone: Zone, parts: Part[], acts: ScanActs): HTMLElement[] {
     acts.edit({ kind: "fold", zone: zone.id });
   });
   fold.dataset.key = `scan fold ${zone.id}`;
+  fold.setAttribute("aria-label", `Back to one part: ${zone.name}`);
   return [hint(fold, `Merge its ${parts.length} parts into one`)];
 }
 

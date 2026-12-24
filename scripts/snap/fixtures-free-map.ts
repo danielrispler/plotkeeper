@@ -1080,6 +1080,9 @@ const mapAdjustParts = (): Fixture => freeMapPage(`
       const core = await adjustRow("part", "core");
       const [zoneLeft, partLeft] = [zone(), core].map((one) => one.getBoundingClientRect().left);
       if (!(partLeft > zoneLeft)) log("snap:fail a zone's part does not stand in from its zone");
+      // Two rows open hold the same words: each control's name says whose it is.
+      const named = [...drawer.querySelectorAll(".map-scan-part[open] .map-scan-part-body button")].map((each) => each.getAttribute("aria-label") ?? each.textContent);
+      if (named.join(" | ") !== "Back to one part: Lib | Merge: Core | Split by subfolders: Core") log("snap:fail the rows' controls are named " + named.join(" | "));
       await __snapMove(document.querySelector("#map .map-canvas"));`, "adjust ok", { map_scan: zonedScan({ placements: [] }) });
 
 /**
