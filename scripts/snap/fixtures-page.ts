@@ -1,6 +1,6 @@
 // The page's frame: the session list and its projects, a worker's log, toasts, the palette, real keys and the skip link.
 
-import type { LogEntry, Session } from "../../ui/types.ts";
+import type { LogEntry, Reply, Session } from "../../ui/types.ts";
 import { base, type Fixture } from "./base.ts";
 import { list, mapState, session, subagent, withSaved } from "./fixtures-shared.ts";
 
@@ -595,8 +595,8 @@ export const storeMoved = () => {
  */
 export const notRecording = () => ({
   ...base,
-  wired: { wired: false, blocked: null },
-  snapScript: recordingLine("Not recording: no agent is wired. Run `plotkeeper install` in a terminal to wire them."),
+  wired: { wired: false, blocked: null, agents: [] },
+  snapScript: recordingLine("Not recording: no agent is connected. Run plotkeeper install in a terminal."),
 });
 
 function recordingLine(expected: string) {
@@ -606,9 +606,98 @@ function recordingLine(expected: string) {
     if (shown.length !== 1 || shown[0].id !== "map-wiring" || shown[0].textContent !== ${JSON.stringify(expected)}) log("snap:fail recording status: " + shown.map((el) => el.textContent).join(", "));`;
 }
 
+// The connected agents' part of the `wired` reply, as the server words it (`Harness::next_step`).
+const connected = (...ids: ("claude" | "codex" | "copilot")[]): Reply<"wired"> => {
+  const all = {
+    claude: { id: "claude", name: "Claude Code", next: "Send your next prompt there, and the session shows in plotkeeper.", step: false },
+    codex: { id: "codex", name: "Codex", next: "Codex runs new hooks only after you trust them.\nNew session: when Codex asks, choose \"Review hooks\" and trust the 8 that run plotkeeper-hook.\nSession already open: /fork, then /hooks, and trust the same 8. This keeps the conversation.\nOne at a time: Enter on its event, then t. In the list of events, t trusts every hook, not only these.\nThen send a prompt, and the session shows in plotkeeper.", step: true },
+    copilot: { id: "copilot", name: "Copilot", next: "Copilot session already open: /new, then a prompt. A new session needs nothing.", step: true },
+  };
+  return { wired: true, blocked: null, agents: ids.map((id) => ({ ...all[id], connected_at: Date.now() - 60_000, tried: true })) };
+};
+const connectScript = (words: string, body: string) => `
+    const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+    await wait(500);
+    const line = document.getElementById("map-connect");
+    const summary = document.getElementById("map-connect-line");
+    const status = document.getElementById("map-connect-status");
+    const rows = () => [...document.querySelectorAll("#map-connect-rows > li strong")].map((name) => name.textContent).join(", ");
+    const expect = (want, when) => {
+      const said = [...summary.children].filter((node) => !node.matches("[aria-hidden]")).map((node) => node.textContent).join("");
+      if (!line.checkVisibility() || said !== want) log("snap:fail " + when + " the line says " + said);
+      if (status.textContent !== want) log("snap:fail " + when + " the status says " + status.textContent);
+    };
+    expect(${JSON.stringify(words)}, "at first");
+    if (document.getElementById("map-wiring").checkVisibility()) log("snap:fail Not recording shows beside the line");
+    if (line.open) log("snap:fail the line starts open");
+    const head = document.querySelector(".map-head");
+    const at = summary.getBoundingClientRect();
+    if (Math.abs(at.left - head.getBoundingClientRect().left - parseFloat(getComputedStyle(head).paddingLeft)) > 1) log("snap:fail the line is off the head's left edge");
+    if (document.getElementById("fit-map-button").getBoundingClientRect().bottom > at.top) log("snap:fail the line is not in a row of its own");
+${body}
+    // An opened line makes the head taller, and the map fits again only once Chrome draws, which a shot makes it do before the contrast pass.
+    await __snapShot();
+    await wait(100);
+    log("connect ok");`;
+/** After connecting Claude Code and Codex, with no agent seen yet (#1552): the closed line under the head, on a map. */
+export const connectClosed = (): Fixture => ({
+  ...base,
+  projects: [{ path: "/w/plotkeeper", gone: false, temporary: false }],
+  map_state: mapState(),
+  wired: connected("claude", "codex"),
+  contrast: true,
+  snapScript: connectScript("Connected. Send your next prompt in Claude Code to see it in the session list. Codex needs one step", ""),
+  snapDone: "connect ok",
+});
+/**
+ * Opened from the keyboard on a map: a session of Claude Code arrives, its row goes, and the line stays open with the focus on Codex's
+ * Dismiss, muted now, which is the picture. With `gone`, each Dismiss is pressed too: the first leaves the focus on the line, and the last
+ * takes the line away and puts the focus on the map.
+ */
+export const connectOpen = (gone = false): Fixture => ({
+  ...base,
+  projects: [{ path: "/w/plotkeeper", gone: false, temporary: false }],
+  map_state: mapState(),
+  wired: connected("claude", "codex", "copilot"),
+  contrast: true,
+  realKeys: true,
+  snapScript: connectScript("Connected. Send your next prompt in Claude Code to see it in the session list. Codex and Copilot each need a step", `
+    summary.focus();
+    await __snapKey("Enter");
+    if (!line.open || rows() !== "Claude Code, Codex, Copilot") return log("snap:fail Enter opened " + line.open + ", " + rows());
+    await __snapKey("Tab");
+    await __snapKey("Tab");
+    const on = () => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.id;
+    if (on() !== "Dismiss Codex") return log("snap:fail two Tabs reach " + on());
+    __snapEmit("sessions", ${JSON.stringify([session("s1", "#56 · Row controls", "running", { started_at: Date.now(), last_event_at: Date.now() + 60_000 })])});
+    await wait(100);
+    expect("One step left. Codex and Copilot each need a step", "after Claude Code's session");
+    if (!line.open || rows() !== "Codex, Copilot" || on() !== "Dismiss Codex") log("snap:fail the session left the line " + line.open + ", " + rows() + ", the focus on " + on());
+    if (${gone}) {
+      await __snapKey("Enter");
+      await wait(100);
+      if (!line.open || rows() !== "Copilot" || on() !== "map-connect-line") log("snap:fail Dismiss left the line " + line.open + ", " + rows() + ", the focus on " + on());
+      expect("One step left. Open Copilot sessions need /new", "after Dismiss");
+      await __snapKey("Tab");
+      await __snapKey("Enter");
+      await wait(100);
+      if (line.checkVisibility() || status.textContent || document.activeElement?.id !== "map") log("snap:fail the last Dismiss left the line " + line.checkVisibility() + ", the focus on " + on());
+    }`),
+  snapDone: "connect ok",
+});
+/** The same on the free map from the scan, closed, or opened with a row for each agent. */
+export const connectScan = (open = false): Fixture => ({
+  ...connectClosed(),
+  map_state: mapState({ status: "none", source: null, from: null }),
+  snapScript: connectScript("Connected. Send your next prompt in Claude Code to see it in the session list. Codex needs one step", `
+    if (!document.querySelector("#map .map-scan")) log("snap:fail the page is not on the scan");
+    ${open ? "summary.click(); await wait(100);" : ""}
+    if (line.open !== ${open} || rows() !== "Claude Code, Codex") log("snap:fail the line is open " + line.open + " with " + rows());`),
+});
+
 export const hookBlocked = () => {
   const blocked = String.raw`Windows could not start C:\Users\Daniel\AppData\Local\plotkeeper\bin\plotkeeper-hook.exe: An Application Control policy has blocked this file. (os error 4551). Smart App Control is the likely cause.`;
-  return { ...base, wired: { wired: true, blocked }, snapScript: recordingLine(`Not recording: ${blocked}`) };
+  return { ...base, wired: { wired: true, blocked, agents: [] }, snapScript: recordingLine(`Not recording: ${blocked}`) };
 };
 // The tab across a drop or a restart (#909): the top bar's line, and what the page asks for, from the moment the script starts; `before` runs
 // before the stream's first open, the load's.

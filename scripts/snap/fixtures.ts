@@ -6,7 +6,7 @@
 import type { Fixture } from "./base.ts";
 import { railFixtures } from "./rail-fixtures.ts";
 import { list, withSaved } from "./fixtures-shared.ts";
-import { failedSave, alerts, listEmpty, listUnread, listUnreadHealed, cutText, cutTextStill, hints, installHint, listClearLanded, listHeld, listHints, listNarrow, listSecondLines, logDone, logFixture, logos, noticeErrors, notRecording, paletteFocus, paletteOpen, portLine, projectChevron, projectMenuScript, projectsSaved, railJumpHerdr, recording, skipLink, snapFrames, snapRealKeys, storeMoved, streamAboutFailed, streamRefused, streamRestarted, streamRetrying, toastKeys, whatsNewToast, listEsc, listEscNarrow, longNameDialogs, longNameDialogsPhone, permissionCommand, renameCap, topBarNarrow, topBarPhone, topBarSmall, streamOpenedAfterTheRead, hookBlocked } from "./fixtures-page.ts";
+import { failedSave, alerts, listEmpty, listUnread, listUnreadHealed, cutText, cutTextStill, hints, installHint, listClearLanded, listHeld, listHints, listNarrow, listSecondLines, logDone, logFixture, logos, noticeErrors, notRecording, paletteFocus, paletteOpen, portLine, projectChevron, projectMenuScript, projectsSaved, railJumpHerdr, recording, skipLink, snapFrames, snapRealKeys, storeMoved, streamAboutFailed, streamRefused, streamRestarted, streamRetrying, toastKeys, whatsNewToast, listEsc, listEscNarrow, longNameDialogs, longNameDialogsPhone, permissionCommand, renameCap, topBarNarrow, topBarPhone, topBarSmall, streamOpenedAfterTheRead, hookBlocked, connectClosed, connectOpen, connectScan } from "./fixtures-page.ts";
 import { mapBuildPaused, mapBadgeList, mapNowSubagents, mapBase, mapCheckout, mapDefaultNoBanner, mapNotGit, mapBriefPairLight, mapBriefSwitch, mapBroken, mapBusy, mapCalm, mapCamera, mapFirstCamera, mapSemanticZoom, mapSemanticZoomNames, mapSignedDrag, mapSelection, mapArrange, mapResize, mapResizeBand, mapDotsOrder, mapDotsRetry, mapEmpty, mapFog, mapFogPlates, mapFresh, mapGlassMotion, mapGoneFocus, mapHeaderDot, mapMarkHints, mapScan, mapScanMerge, mapScanNoPart, mapScanNoPartNoClaude, mapScanReload, mapScanReloadChanged, mapScanPlaced, mapScanCost, mapScanNoClaude, mapScanSwitch, mapScanZone, mapScanDissolved, mapScanDissolvedNone, mapDraftSteps, mapDraftReload, mapDrafting, mapDraftingNotice, mapDraftFlags, mapDraftReview, mapDraftRound, mapDraftZoneSteps, mapDraftZoneFailed, mapDraftCost, mapCommit, mapCommitChanges, mapNewFiles, mapNewFilesPlaced, mapUpdateEstimate, mapUpdateNoClaude, mapUpdateRewrites, mapUpdateLawFlag, mapWeekLive, mapWeekMist, mapWeekScan, mapReadyReads, mapPersonal, mapUnsaved, mapStopped, mapDraftSaveFailed, mapDraftAppeared, mapAppearedSwitch, mapScanBecomesUnreadable, mapSheetDrifted, mapSheetNotVerified, mapSheetDraftLaws, mapPartEdits, mapEditsBar, mapMenu, mapRestore, mapKeepCurrent, mapPendingClosed, mapPendingOpen, mapPendingSteps, mapPartKeys, mapPartRedraw, mapSheetFocus, mapProjectGone, mapProjectRemoved, mapRefresher, mapPurposeWhole, mapSheetLongName, mapCaughtUp, mapCatchUpOlder, mapUsage, mapQuiet, mapSmallGaps, mapSpotlight, mapStale, mapSwitchSavesViews, mapTalksTo, mapRuledOut, mapZones, mapZoneMarks, mapZoneOpen, mapPlanLight, mapZoneSheet, mapZoneSheetNarrow, mapDiffZones, mapUnread, mapBadgeSwitch, mapScanRunsRefused, mapUpdateRunsRefused } from "./fixtures-map.ts";
 import { mapHistoryUnread, mapPersonalHistory, mapScrubbed, historyFixtures } from "./fixtures-history.ts";
 import { readmeFixtures } from "./fixtures-readme.ts";
@@ -288,6 +288,12 @@ export const fixtures = {
   storeMoved,
   notRecording,
   hookBlocked,
+  // What makes a connected agent show (#1552), on a map and on the free map from the scan.
+  connectClosed,
+  connectOpen: () => connectOpen(),
+  connectDismissed: () => connectOpen(true),
+  connectScan: () => connectScan(),
+  connectScanOpen: () => connectScan(true),
   recording,
   // The tab across a drop or a restart (#909).
   streamRetrying,

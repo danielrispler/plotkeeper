@@ -959,6 +959,21 @@ h1 { margin: 0 0 var(--sp-4); }
 .map-place-rows { display: grid; gap: var(--sp-3); }
 /* Not recording (#437): a quiet line in the map head. */
 .map-wiring { overflow-wrap: anywhere; margin: 0 0 0 var(--sp-5); min-width: 0; font-size: var(--size-small); color: var(--muted); }
+/* After connecting an agent (#1552): a row of its own under the head, text alone. More noticeable until the first agent appears, then muted. */
+.map-connect { flex-basis: 100%; min-width: 0; font-size: var(--size-small); color: var(--muted); }
+.map-connect.fresh > summary { font-size: var(--size-connect); color: var(--fg); }
+.map-connect > summary { inline-size: fit-content; max-inline-size: 100%; list-style: none; cursor: pointer; touch-action: manipulation; border-radius: var(--radius-small); overflow-wrap: anywhere; }
+.map-connect > summary::-webkit-details-marker { display: none; }
+.map-connect > summary::after { content: "›" / ""; display: inline-block; margin-inline-start: var(--sp-3); color: var(--muted); }
+.map-connect[open] > summary::after { rotate: 90deg; }
+.map-connect > summary:hover { color: var(--fg); }
+.map-connect strong { font-weight: 600; color: var(--fg); }
+.map-connect-tick { margin-inline-end: var(--sp-3); color: var(--muted); }
+.map-connect-body { max-inline-size: 72ch; margin-inline-start: calc(-1 * var(--sp-2)); max-block-size: 55dvh; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-3) var(--sp-2); }
+.map-connect-body p { margin: var(--sp-1) 0 0; text-wrap: pretty; overflow-wrap: anywhere; }
+#map-connect-rows { display: grid; gap: var(--sp-4); margin: 0 0 var(--sp-4); padding: 0; list-style-type: ""; }
+.map-connect-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-5); align-items: baseline; }
+.map-connect-row .btn { min-block-size: var(--control); touch-action: manipulation; }
 .map-banner:has(.banner-back) { margin-inline-start: auto; min-inline-size: 0; overflow-wrap: anywhere; font-size: var(--size-small); color: var(--muted); }
 /* The check's problems of a checkout map (#753): a full-width line under the head's row, in the muted text, never a colour of its own. */
 .map-pending { flex-basis: 100%; min-width: 0; font-size: var(--size-small); color: var(--muted); }

@@ -605,13 +605,18 @@ pub fn about() -> About {
 pub struct Wired {
     pub wired: bool,
     pub blocked: Option<String>,
+    pub agents: Vec<install::ConnectedAgent>,
 }
 
 pub fn wired(app: &App) -> Wired {
     let blocked = app.hook_block.wait().clone();
+    let (wired, agents) = std::env::home_dir()
+        .map(|home| install::wiring(&home))
+        .unwrap_or_default();
     Wired {
-        wired: std::env::home_dir().is_some_and(|home| install::any_wired(&home)),
+        wired,
         blocked,
+        agents,
     }
 }
 

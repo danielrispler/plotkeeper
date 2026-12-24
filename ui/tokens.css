@@ -28,6 +28,8 @@
   --mono: ui-monospace, "SF Mono", Menlo, monospace;
   --size-xs: 11.5px; --size-small: 12.5px; --size: 14px; --size-read: 15.5px; --size-large: 16.5px; --size-title: 22px;
   --map-text-floor: 12px;
+  /* The line after connecting an agent (#1552), until the first one appears: between small and the page's own size. */
+  --size-connect: 13.5px;
   --size-mono: var(--size-small); --term-line: 1.5;
 
   /* Spacing steps. */

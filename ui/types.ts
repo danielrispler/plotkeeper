@@ -1112,8 +1112,14 @@ export type WriterTest = { outcome: WriterOutcome; line: string; settings: strin
 /** Why the session didn't touch a name (`ask_why_not`): its recorded facts, and the writer's possible reasons when it has any. */
 export type WhyNot = { facts: Facts; reasons: string | null };
 
-/** Install's current wiring record and any refusal from this start's Windows hook check. */
-export type Wired = { wired: boolean; blocked: string | null };
+/**
+ * An agent connected since `connected_at` (Unix ms): `id` is its sessions' `capabilities.agent`, `next` the words, a line each, for what it
+ * needs before its sessions show, `step` whether that is more than a prompt, and `tried` whether the words were tried with it.
+ */
+type ConnectedAgent = { id: string; name: string; connected_at: number; next: string; step: boolean; tried: boolean };
+
+/** Install's current wiring record, any refusal from this start's Windows hook check, and the connected agents with a known time. */
+export type Wired = { wired: boolean; blocked: string | null; agents: ConnectedAgent[] };
 
 // Every command the window invokes (`server/src/api.rs`): its arguments, by the names the page writes them in camel case, and what the
 // server replies, `void` where the window ignores the reply, `null` where the server may answer none. An argument the server reads as

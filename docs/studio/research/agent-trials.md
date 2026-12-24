@@ -154,6 +154,29 @@ The writer passes `--ignore-user-config`, so its `config.toml` is never read; th
 - **Codex edits `rules/default.rules` once.** The first start with a new `CODEX_HOME` drops wide allow rules, such as `["sh"]` or `["cmd.exe"]`, from that file (`execpolicy/src/sandbox_migration.rs`), so a test's rules go in another `.rules` file.
 - **Windows sandbox**: `CODEX_HOME/.sandbox/sandbox.<date>.log` says `Windows sandbox selection: disabled` on both runners, and each call comes back as `approval request failed`: Codex's policy wants an approval, which `codex exec` always rejects. On macOS a command starts and fails with `Operation not permitted`.
 
+## A session that was already open (spec #1548, #1553)
+
+What an agent's open session does when plotkeeper is connected, on macOS, in a clean home with stand-in models: no login, no cost. The harness is in `local-evidence/2026-12-24-issue-1553-open-agents/harness/`: `open.sh` makes the home and gets each agent through its first-run questions and one turn, `codex-fork.sh` and `codex-trust.sh` follow Codex's step with a key every 0.4 s, `page.mjs` keeps the trial's page open in headless Chrome and logs each change of the line and the list, `render.mjs` draws a terminal's text as a picture. The spec's first trial is `local-evidence/2026-12-23-connect-agents/`.
+
+| Agent | Version | How the open session was tried | What it did |
+|---|---|---|---|
+| Claude Code | 2.1.357 | Idle after a turn, and connected 3 s into a 24 s turn; again in #1553, idle | Recorded from its next prompt; nothing of the running turn |
+| Antigravity CLI | 1.6.3 | Idle after a turn, and during a turn | The same, with no notice |
+| OpenCode | 2.6.7 | Idle after a turn | Recorded from its next prompt |
+| Codex | 0.180.0 | A prompt alone; `/new`; `/fork`, then `/hooks`; quit and `codex resume`; with the daemon and with `--no-daemon` | Nothing from a prompt alone while the hooks wait for trust; recorded after `/fork` and the trust |
+| Qwen Code | 0.28.4 | A prompt alone, then `/reload-plugins` and a prompt | Recorded after `/reload-plugins`. The first trial did not read whether 0.28.4 or the 0.31.0 it had updated itself to ran; #1553 ran 0.28.4 with updates off |
+| Copilot | 1.0.129 | `/new`, then a prompt | Recorded |
+| Cline | 3.0.77 | A prompt alone, then `/new` and a prompt | Not recorded, then recorded |
+| Cursor | none | Not tried: its CLI needs a login | Unknown |
+
+- **The project can't be under `/tmp`**, where plotkeeper saves no project, nor under `.claude/worktrees/`. The home can. Inside this repository Claude Code asks about `AGENTS.md`'s import: answer No.
+- **`env -i`** with `HOME`, a `PATH` holding only the agents under test, `ANTHROPIC_BASE_URL` and any `ANTHROPIC_API_KEY`; Codex gets the stand-in from `config.toml` (above), Qwen Code from `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL` and `--auth-type openai`. Read the version on the agent's own first screen, and turn its updates off (`general.enableAutoUpdate` in Qwen Code's settings): an agent can update itself in the clean home.
+- **Codex's daemon** starts from the clean home (`<home>/.codex/packages/...`) and outlives its windows: stop it by that path. A user's own daemon runs beside it and is not touched.
+- **To tell whether trust was selective**, put a hook of someone else's in `hooks.json` before the install, one that makes a file: Codex counts 9 instead of 8, and the file must not appear.
+- **Trust and loading are separate in Codex**: a second window opened before the install was recorded from its next prompt once the hooks were trusted in the first, through the shared daemon. So try one window at a time, or the first one's trust hides what the second does.
+- **Codex session ids** start with the time: the first 8 characters are the same for sessions opened within about a minute. Compare 13 or more.
+- Seconds from the answer to the session in the list, with a key every 0.4 s: Claude Code 5 (0.4 after the prompt), Codex by `/fork` 21, by a new session 23, nearly all of it the 8 hooks.
+
 ## The summaries writer over a dataset (#973)
 
 A by-hand run of a writer prompt, such as #973's rounds over #931's 44 turns, runs plotkeeper's own request and code checks, not a copy of the prompt in a script:

@@ -1,7 +1,8 @@
 //! `plotkeeper`: serves the learning layer as a local page and opens the browser on it (danielrispler/plotkeeper#325, spec #319).
 //! Started by hand in a terminal. A second one for the same data folder opens the browser on the first and exits; Ctrl+C stops it.
 //!
-//! `plotkeeper install` wires the agents it finds to plotkeeper's hooks, and `plotkeeper uninstall` reverses it (#357).
+//! `plotkeeper install` wires the agents it finds to plotkeeper's hooks, and `plotkeeper uninstall` reverses it (#357); both
+//! take agents' names, for those alone (#1551).
 //! A first start asks in the terminal before it wires the agents found with no answer yet, and serves either way (#434).
 //!
 //! Each start refreshes the hooks' copies of `plotkeeper-hook` and `plotkeeper-answer` in the data folder's `bin/` (#356).
@@ -83,11 +84,16 @@ fn show(url: &str) {
     }
 }
 
-const USAGE: &str = "usage: plotkeeper [install [--yes] | uninstall | statusline | map check | map scan | ruled-out <session> [--redo] | --version | --help]
+const USAGE: &str = "usage: plotkeeper [install [--yes] [agents] | uninstall [agents] | statusline | map check | map scan | ruled-out <session> [--redo] | --version | --help]
 
   plotkeeper            serve the page on 127.0.0.1 and open it
-  plotkeeper install    wire the agents on the PATH to report to plotkeeper (--yes: never ask)
-  plotkeeper uninstall  take that wiring out
+  plotkeeper install [--yes] [agents]
+                        connect the agents named, or ask which of those on the PATH to connect; with --yes or no
+                        terminal it asks nothing and connects each one except one you said no to, which it names
+  plotkeeper uninstall [agents]
+                        disconnect the agents named and keep the others, or disconnect them all and remove plotkeeper's
+                        hooks; your recorded history stays
+                        agents: claude, agy, codex, cursor, copilot, qwen, opencode, cline
   plotkeeper statusline Claude Code's status line (its JSON on stdin)
   plotkeeper map check  check the system map of the repository you are in
   plotkeeper map scan   scan the repository for a first system map
@@ -112,9 +118,8 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => {}
-        // `--yes` is for scripts: install never asks, as running it is the consent.
-        ["install"] | ["install", "--yes"] => return wire("install", &home),
-        ["uninstall"] => return wire("uninstall", &home),
+        ["install", ref names @ ..] => return done("install", connect(&home, names)),
+        ["uninstall", ref names @ ..] => return done("uninstall", disconnect(&home, names)),
         // Claude Code's status line (spec #873): its JSON on stdin, one link to the page on stdout, and the plan's numbers saved.
         ["statusline"] => {
             let mut input = String::new();
@@ -134,7 +139,7 @@ fn main() -> ExitCode {
         ["ruled-out", session, "--redo"] => return ruled_out(&home, session, true),
         _ => {
             eprintln!(
-                "plotkeeper: unknown command {:?}; run plotkeeper, plotkeeper install [--yes], plotkeeper uninstall, plotkeeper statusline, plotkeeper map check, plotkeeper map scan, plotkeeper ruled-out <session> [--redo], plotkeeper --version or plotkeeper --help",
+                "plotkeeper: unknown command {:?}; run plotkeeper, plotkeeper install [--yes] [agents], plotkeeper uninstall [agents], plotkeeper statusline, plotkeeper map check, plotkeeper map scan, plotkeeper ruled-out <session> [--redo], plotkeeper --version or plotkeeper --help",
                 args.join(" ")
             );
             return ExitCode::FAILURE;
@@ -246,18 +251,34 @@ fn beside() -> std::io::Result<std::path::PathBuf> {
         .unwrap_or_default())
 }
 
-/// `plotkeeper install` or `plotkeeper uninstall`, for the agents on the PATH.
-fn wire(verb: &str, home: &std::path::Path) -> ExitCode {
-    println!("plotkeeper {verb}");
+/// `plotkeeper install [--yes] [names…]`: it asks which agents to connect when it has a terminal, no name and no `--yes`.
+fn connect(home: &Path, args: &[&str]) -> Result<(), String> {
+    let mut names = args.to_vec();
+    names.retain(|arg| *arg != "--yes");
+    let agents = install::parse_names(&names)?;
+    let beside = beside().map_err(|e| format!("could not find its own executable ({e})"))?;
+    let path = std::env::var_os("PATH");
+    let asks = names.len() == args.len() && std::io::stdin().is_terminal();
+    let (mut answers, mut question) = (std::io::stdin().lock(), std::io::stderr());
+    let terminal = asks.then_some((&mut answers as _, &mut question as _));
+    let mut out = std::io::stdout();
+    install::install(home, &beside, path.as_deref(), &agents, terminal, &mut out)
+}
+
+/// `plotkeeper uninstall [names…]`: with names, those agents alone, and the saved diffs stay without a question.
+fn disconnect(home: &Path, names: &[&str]) -> Result<(), String> {
+    let agents = install::parse_names(names)?;
     let path = std::env::var_os("PATH");
     let mut out = std::io::stdout();
-    let done = if verb == "install" {
-        beside()
-            .map_err(|e| format!("could not find its own executable ({e})"))
-            .and_then(|beside| install::install(home, &beside, path.as_deref(), &mut out))
-    } else {
-        install::uninstall_with(home, path.as_deref(), &mut out, || uninstall_diffs(home))
-    };
+    println!("plotkeeper uninstall");
+    if !agents.is_empty() {
+        return install::uninstall_named(home, path.as_deref(), &agents, &mut out);
+    }
+    install::uninstall_with(home, path.as_deref(), &mut out, || uninstall_diffs(home))
+}
+
+/// The exit code of `verb`, with its error said.
+fn done(verb: &str, done: Result<(), String>) -> ExitCode {
     match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -369,13 +390,13 @@ fn uninstall_diffs(home: &Path) -> usize {
 }
 
 /// The first start's wiring step (#434): rewires the wired harnesses whose fingerprint changed (#438), then asks in the
-/// terminal, when stdin is one, about the harnesses found with no answer, and wires them on yes. A failure is said and
-/// the server starts anyway.
+/// terminal, when stdin is one, which of the harnesses found with no answer to connect, and wires those. A failure is
+/// said and the server starts anyway.
 fn wire_on_start(home: &std::path::Path) {
     let beside = match beside() {
         Ok(beside) => beside,
         Err(e) => {
-            eprintln!("plotkeeper: could not find its own executable ({e}); nothing was wired");
+            eprintln!("plotkeeper: could not find its own executable ({e}); nothing was connected");
             return;
         }
     };
@@ -398,7 +419,7 @@ fn wire_on_start(home: &std::path::Path) {
         // first line stays the page's address and `plotkeeper > log` still shows the question.
         &mut std::io::stderr(),
     ) {
-        eprintln!("plotkeeper: wiring stopped: {e}; run plotkeeper install to retry");
+        eprintln!("plotkeeper: connecting stopped: {e}; run plotkeeper install to retry");
     }
 }
 
