@@ -1,4 +1,4 @@
-/* The window's styles; what stands on the map's plates of the sessions is in map-crew.css. Every value is a token from tokens.css (danielrispler/Falinks#566). Colour is for "needs you" and "failed" only. */
+/* The window's styles; what stands on the map's plates of the sessions is in map-crew.css. Every value is a token from tokens.css (danielrispler/Falinks#566). Loud colour is for "needs you" and for a failure, and on the map for an agent where it works. */
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--chrome); color: var(--fg); font: var(--size)/1.55 var(--font);
              overflow: hidden; font-variant-numeric: lining-nums tabular-nums; }
@@ -1656,14 +1656,14 @@ textarea.map-drafting-in { field-sizing: content; height: auto; min-block-size: 
 .here-list { gap: var(--sp-4); }
 .here-files { gap: var(--sp-1); margin-block-start: var(--sp-1); }
 .here-agent { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-4); }
-.here-disc { display: grid; place-items: center; inline-size: calc(var(--control) + var(--sp-1)); block-size: calc(var(--control) + var(--sp-1)); border-radius: 50%; background: var(--agent); }
-.here-disc .logo { color: var(--agent-logo); }
+.here-disc { display: grid; place-items: center; inline-size: calc(var(--control) + var(--sp-1)); block-size: calc(var(--control) + var(--sp-1)); border-radius: 50%; background: var(--disc); }
+.here-disc .logo { color: var(--ink); }
 .here-what { display: flex; flex-direction: column; min-inline-size: 0; }
 .here-name { font-size: var(--size); font-weight: 600; }
 .here-of, .here-look { color: var(--muted); }
 .here-look.needs-you { color: var(--needs-you); font-weight: 600; }
 .here-file { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: var(--sp-3); }
-.here-file::before { content: ""; inline-size: var(--sp-4); block-size: var(--sp-4); background: var(--agent); }
+.here-file::before { content: ""; inline-size: var(--sp-4); block-size: var(--sp-4); background: var(--disc); }
 .here-file code, .here-where code { padding: 0; background: none; white-space: normal; overflow-wrap: anywhere; }
 .here-where { margin: 0; font-size: var(--size-small); color: var(--muted); }
 .map-side:has(.free-part) { width: min(var(--map-sheet-min), 100% - 2 * var(--inset)); }

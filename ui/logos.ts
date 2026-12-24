@@ -44,6 +44,14 @@ export const agentColours = (key: LogoKey) => {
   return { disc: `var(${token})`, logo: `var(${token}-logo)` };
 };
 
+/** `node`, whose styles draw in `key`'s agent's colours: `--disc`, and `--ink`, its logo's on the disc. */
+export function inAgentColours<T extends HTMLElement>(node: T, key: LogoKey): T {
+  const { disc, logo } = agentColours(key);
+  node.style.setProperty("--disc", disc);
+  node.style.setProperty("--ink", logo);
+  return node;
+}
+
 // The note on the logo of an agent that reports no context size, taken from its capabilities (never its name).
 export const noContextNote = (session: Pick<Session, "capabilities">): string =>
   session.capabilities.agent && !session.capabilities.context ? "This agent reports no context size" : "";

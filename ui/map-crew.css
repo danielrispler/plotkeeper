@@ -129,8 +129,8 @@
               border-radius: var(--radius); color: var(--fg); background: var(--surface); box-shadow: var(--float); position-anchor: --badge-list; }
 .badge-list:popover-open { display: grid; gap: var(--sp-1); }
 .plate-chips:has(> .crew-count[aria-expanded="true"]) { anchor-name: --badge-list; }
-/* This list and the plate menu (`style.css`) open by one rule (spec #1035): under what opened them, their end edge at its end, flipping over it,
-   or to its other side, when they would leave the window. Chrome 157+. */
+/* It opens as the page's menus do (`style.css`, spec #1035): under what opened it, their end edges together, flipping over it, or to its other
+   side, when it would leave the window. Chrome 157+. */
 .badge-list { margin-block: var(--sp-4); position-area: block-end span-inline-start; position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline; }
 .btn.agent-pick { display: grid; grid-template-columns: var(--pick-face) minmax(0, 1fr) auto; align-items: center; gap: 0 var(--sp-4); padding: var(--sp-3) var(--sp-4); --face: var(--pick-face);
                   text-align: start; white-space: normal; overflow-wrap: anywhere; background: none; }

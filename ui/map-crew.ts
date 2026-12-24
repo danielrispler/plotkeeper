@@ -7,8 +7,8 @@
 // once. Its place is its seat's number and the map's size (`map-crew.css`), so a zoom writes to the canvas alone.
 
 import { element, hint, place, pressable, text, unhint } from "./dom.js";
-import { agentColours, logoKey, logoMark } from "./logos.js";
-import { lastChange, type Look, pixelsOn, SEAT_GAP, seated, seatRoom, type Seats, type Standing } from "./map-live.js";
+import { inAgentColours, logoKey, logoMark } from "./logos.js";
+import { type Changers, lastChange, lastChangers, type Look, pixelsOn, SEAT_GAP, seated, seatRoom, type Seats, type Standing } from "./map-live.js";
 import { clearTrips, isLaidOut, keepTrips, travel, type Trip, underWay } from "./map-trips.js";
 import { lookWords } from "./words.js";
 import type { MapSurface } from "./map-surface.js";
@@ -64,12 +64,17 @@ const avatars = new Map<string, Avatar>();
 // What a plate has besides its avatars: who sits where, its lights by agent colour, its file pixels by path and their row, and its count.
 type OnPlate = { seats: Seats; lights: Map<string, HTMLElement>; pixels: Map<string, HTMLElement>; row: HTMLElement | null; count: HTMLElement | null };
 const plates = new Map<string, OnPlate>();
-// Where an agent was last drawn: its plate and part, its seat there (the count's, one past the last, while it waits), the files it had on the
-// map and the last change of one that was shown.
-type Stood = { plate: string; part: string; seat: number; files: Set<string>; change: string | null };
+// Where an agent was last drawn: its plate and part, its seat there (the count's, one past the last, while it waits) and the files it had on the
+// map.
+type Stood = { plate: string; part: string; seat: number; files: Set<string> };
 let stood = new Map<string, Stood>();
-// The agents on their way, by key, and the part each goes to: called on meanwhile it finishes the trip, then goes to where it is by then.
-type Going = { part: string; trip: Trip | null; leaves: HTMLElement | null; arrives: HTMLElement | null };
+// The last change of a file each agent was shown to make, kept while it is off the map: one that comes back has not made it again.
+const shownChange = new Map<string, string>();
+// The agent each changed file was last drawn for.
+let changers: Changers = new Map();
+// The agents on their way, by key, and the part and seat each goes to: called on meanwhile it finishes the trip, then goes to where it is by then,
+// and its avatar waits in that seat, to close up from there when the others did.
+type Going = { part: string; seat: number; trip: Trip | null; leaves: HTMLElement | null; arrives: HTMLElement | null };
 const going = new Map<string, Going>();
 // The map last drawn on, where its plates were, their widths, and who stood there.
 let drawn: { surface: MapSurface; crew: Crew } | null = null;
@@ -101,9 +106,8 @@ const flag = (node: Element, name: string, on: boolean) => {
   return changes;
 };
 const colour = (node: HTMLElement, session: Session) => {
-  const { disc, logo } = agentColours(logoKey(session));
-  prop(node, "--disc", disc);
-  prop(node, "--ink", logo);
+  const key = logoKey(session);
+  if (differs(node, "colours", key)) inAgentColours(node, key);
 };
 
 // How long a thing takes to come and to go, in milliseconds; with reduced motion an agent fades in a third of a second and nothing slides.
@@ -112,11 +116,11 @@ const colour = (node: HTMLElement, session: Session) => {
 const TIMES = { avatar: [240, 220], light: [460, 760], reduced: 333, slide: 420, after: 160 } as const;
 const SLIDE = "cubic-bezier(.5, 0, .2, 1)";
 // A change, seen as it lands: the light over its part from where its agent stands, the halo round the agent, and the file's pixel.
-const CHANGE: { part: Keyframe[]; agent: Keyframe[]; pixel: Keyframe[]; ms: [number, number, number] } = {
+const CHANGE: { part: Keyframe[]; agent: Keyframe[]; pixel: Keyframe[]; ms: number } = {
   part: [{}, { opacity: 0.6, offset: 0.2 }, { opacity: 0 }],
   agent: [{}, { opacity: 1, offset: 0.25 }, { opacity: 0 }],
   pixel: [{ opacity: 0, transform: "scale(2.3)" }, { opacity: 1, transform: "scale(1.8)", offset: 0.14 }, { opacity: 0, transform: "none" }],
-  ms: [1100, 1000, 900],
+  ms: 900,
 };
 // Whether this draw animates: the map was here before it, with everybody in place (`settled`), and somebody can see it.
 let moving = false;
@@ -210,13 +214,15 @@ function seat(one: Standing, plate: string, at: number, found: string | null): {
   }
   const avatar = known ?? avatarOf(one, plate);
   const from = known && known.plate === plate ? avatar.seat : at;
-  Object.assign(avatar, { one, plate, seat: at });
+  const trip = going.get(one.key);
+  const sits = trip?.trip ? trip.seat : at;
+  Object.assign(avatar, { one, plate, seat: sits });
   const { node } = avatar;
   if (focused?.node === node) focused.plate = plate;
   dress(node, one);
   attribute(node, "aria-label", `${whoIs(one)}: ${lookWords[one.look].toLowerCase()}`);
-  prop(node, "--seat", String(at));
-  flag(node, "travels", going.has(one.key));
+  prop(node, "--seat", String(sits));
+  flag(node, "travels", trip !== undefined);
   flag(node, "found", one.session.id === found);
   return { avatar, came: known === undefined || moved, from };
 }
@@ -289,7 +295,7 @@ function lights(on: OnPlate, here: Standing[], parts: string[], found: string | 
 
 // The file pixels on `plate`'s lower edge, as many as its `width` on screen has room for, and a "+N" for the rest.
 function pixels(on: OnPlate, parts: string[], width: number, { agents, found, quiet }: Crew): HTMLElement[] {
-  const all = quiet ? [] : pixelsOn(agents, parts, [...on.pixels.keys()]);
+  const all = quiet ? [] : pixelsOn(agents, parts, [...on.pixels.keys()], changers);
   if (!all.length) {
     if (on.row) goes(on.row, TIMES.light);
     on.row = null;
@@ -330,8 +336,9 @@ function drawPlate(plate: HTMLElement, crew: Crew, on: OnPlate, width: number) {
   const arrived = here.filter((one) => !going.has(one.key));
   const known = new Map(here.map((one) => [one.key, one]));
   const sit = (keys: string[]) => keys.flatMap((key) => known.get(key) ?? []);
-  // Who takes the seat of one that just left waits for it.
-  const after = slot.querySelector(".avatar.leaving") ? TIMES.after : 0;
+  // Who takes the seat of one that just left waits for it, also of one whose avatar goes to a plate that is not drawn yet.
+  const left = [...slot.querySelectorAll<HTMLElement>(".avatar")].some((node) => node.matches(".leaving") || !on.seats.seats.includes(node.dataset.agent ?? ""));
+  const after = left ? TIMES.after : 0;
   const row = sit(on.seats.seats).map((one, at) => seat(one, id, at, crew.found));
   const [lightsWere, countWas] = [new Set(on.lights.values()), on.count];
   const lit = lights(on, crew.quiet ? [] : arrived, parts, crew.found);
@@ -357,12 +364,12 @@ function drawPlate(plate: HTMLElement, crew: Crew, on: OnPlate, width: number) {
 function brighten(plate: HTMLElement, one: Standing, path: string) {
   const slot = plate.querySelector<HTMLElement>(".plate-chips");
   if (!slot || drawn?.crew.quiet || !animates(slot) || reduced()) return;
-  prop(slot, "--disc", agentColours(logoKey(one.session)).disc);
+  colour(slot, one.session);
   prop(slot, "--seat", String(placeOn(plate, one.key).seat));
-  const [part, agent, pixel] = CHANGE.ms;
-  slot.animate(CHANGE.part, { pseudoElement: "::before", duration: part, easing: "ease-out" });
-  avatars.get(one.key)?.node.animate(CHANGE.agent, { pseudoElement: "::before", duration: agent, easing: "ease-out" });
-  plates.get(idOf(plate))?.pixels.get(path)?.animate(CHANGE.pixel, { pseudoElement: "::after", duration: pixel, easing: "ease-out" });
+  const timing = { duration: CHANGE.ms, easing: "ease-out" };
+  slot.animate(CHANGE.part, { ...timing, pseudoElement: "::before" });
+  avatars.get(one.key)?.node.animate(CHANGE.agent, { ...timing, pseudoElement: "::before" });
+  plates.get(idOf(plate))?.pixels.get(path)?.animate(CHANGE.pixel, { ...timing, pseudoElement: "::after" });
 }
 
 // The avatar's size on screen on the map last drawn.
@@ -403,7 +410,7 @@ function departing(surface: MapSurface, crew: Crew, plateOf: Map<string, HTMLEle
     return !going.has(one.key) && goal && left && idOf(left) === from.plate && from.part !== one.part && goal !== left;
   });
   if (!leave.length || !isLaidOut(surface)) return [];
-  for (const one of leave) going.set(one.key, { part: one.part, trip: null, leaves: null, arrives: null });
+  for (const one of leave) going.set(one.key, { part: one.part, seat: 0, trip: null, leaves: null, arrives: null });
   return leave;
 }
 
@@ -430,6 +437,7 @@ function send(surface: MapSurface, crew: Crew, one: Standing, plateOf: Map<strin
   picture.append(faceOf(one));
   dress(picture, one);
   const { id, seat } = placeOn(goal, one.key);
+  to.seat = seat;
   to.arrives = avatars.get(one.key)?.node ?? null;
   to.trip = travel({
     surface, picture, leaves: to.leaves, arrives: to.arrives, faint: one.look === "reading",
@@ -451,12 +459,15 @@ function remember(crew: Crew, plateOf: Map<string, HTMLElement>) {
   for (const one of crew.agents) {
     const plate = plateOf.get(one.part);
     if (!plate) continue;
-    const [was, { id, seat }] = [stood.get(one.key), placeOn(plate, one.key)];
+    const { id, seat } = placeOn(plate, one.key);
     const change = lastChange(one);
     // It waits for its agent to arrive, and for the answer that says whose file it is.
     const at = change && !going.has(one.key) ? one.files.find((file) => file.path === change.path) : undefined;
-    if (at && change?.id !== was?.change && plateOf.get(at.part) === plate) brighten(plate, one, at.path);
-    next.set(one.key, { plate: id, part: one.part, seat, files: new Set(one.files.map((file) => file.path)), change: (at ? change?.id : was?.change) ?? null });
+    if (change && at && change.id !== shownChange.get(one.key)) {
+      shownChange.set(one.key, change.id);
+      if (plateOf.get(at.part) === plate) brighten(plate, one, at.path);
+    }
+    next.set(one.key, { plate: id, part: one.part, seat, files: new Set(one.files.map((file) => file.path)) });
   }
   stood = next;
 }
@@ -486,6 +497,7 @@ export function drawCrew(surface: MapSurface | null, crew: Crew, still = false) 
   // Another project's parts are other parts, whatever their ids.
   if (before?.project !== surface?.project) {
     focused = null;
+    shownChange.clear();
     for (const id of [...plates.keys()]) dropPlate(id);
   }
   drawn = surface ? { surface, crew } : null;
@@ -512,6 +524,7 @@ function drawOn(surface: MapSurface, given: Crew, all: HTMLElement[]) {
   if (underWay()) keepTrips(surface);
   const leave = departing(surface, given, plateOf);
   const crew = { ...given, agents: given.agents.map(arriving) };
+  changers = lastChangers(crew.agents, changers);
   const wide = (plate: HTMLElement) => (widths.get(plate) ?? 0) * scale;
   for (const plate of all) {
     const id = idOf(plate);
@@ -519,7 +532,7 @@ function drawOn(surface: MapSurface, given: Crew, all: HTMLElement[]) {
     plates.set(id, on);
     const parts = crew.parts(id);
     const here = crew.agents.filter((one) => parts.includes(one.part));
-    const room = seatRoom(wide(plate) - (plate.classList.contains("zone") ? ZONE_BUTTON * scale : 0), sizeNow, here.length);
+    const room = seatRoom(wide(plate) - (plate.classList.contains("zone") ? ZONE_BUTTON * scale : 0), sizeNow);
     on.seats = seated(on.seats, here, room);
   }
   unseat(crew.at);

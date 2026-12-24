@@ -37,7 +37,8 @@ const { agentsHere, hoverAgents, isFound, onAgents, refreshAgents, startMapAgent
 /** @type {any[]} */
 let live = [];
 let told = 0;
-startMapAgents({ sessions: () => live, select() {}, briefOpen: () => false, name: (s) => s.name, line: () => null, placed() {} });
+let brief = false;
+startMapAgents({ sessions: () => live, select() {}, briefOpen: () => brief, name: (s) => s.name, line: () => null, placed() {} });
 onAgents(() => told++);
 
 const part = (id, ...paths) => ({ id, name: id, caption: "", purpose: "", holds: [], tier: "core", paths });
@@ -102,6 +103,9 @@ test("on the free map a session's first read puts its avatar on its part, placed
   assert.deepEqual(stands(surface), { core: "a" });
   assert.deepEqual(agentsHere(["core"]).map((one) => [one.key, one.look, one.files]), [["a", "reading", []]]);
   assert.deepEqual(calls, [["map_place", { project: "/z", map: scan, groups: { "core/x.rs": ["core/x.rs"] } }]], "the one call the page made");
+  // Its project, not its folder, puts a session on the project's map (spec #659).
+  await update(session("a", "running", "core/x.rs", { cwd: "/elsewhere" }), session("b", "running", "core/x.rs", { project: "/elsewhere" }));
+  assert.deepEqual(stands(surface), { core: "a" });
 });
 
 test("the avatars go from the free map to the draft and into the live map, by the path that placed each agent", async () => {
@@ -158,6 +162,31 @@ test("a path on its way is not asked again, an update beside it draws at once, a
   await update(session("a", "running", "ui/w.ts"), session("b", "running", "ui/u.ts"));
   await update(session("a", "running", "ui/w.ts"), session("b", "running", "ui/t.ts"));
   assert.deepEqual(Object.keys(currentPlacement()).sort(), ["ui/t.ts", "ui/u.ts", "ui/w.ts"], "the last one and the one that placed b, not every file read");
+});
+
+test("an answer for another map's new paths, back before the one for all the others, takes nobody off the map", async () => {
+  await show(drawn("scan", scan));
+  await update(session("a", "running", "core/x.rs"));
+  /** @type {{ answer: () => void, fail: () => void }[]} */
+  const held = [];
+  before = () => new Promise((done, fail) => held.push({ answer: () => done(), fail: () => fail(new Error("no answer")) }));
+  const next = drawn("draft", mapOf([part("core", "core/", "lib/"), part("ui", "ui/")]));
+  await show(next);
+  live = [session("a", "needs_you", "core/x.rs"), session("b", "running", "ui/w.ts")];
+  void refreshAgents();
+  await settle();
+  assert.deepEqual(asks().slice(1).map((args) => Object.keys(args.groups)), [["core/x.rs"], ["ui/w.ts"]]);
+  held[1]?.answer();
+  await settle();
+  assert.deepEqual([stands(next), get("map-not-placed").textContent], [{ core: "a", ui: "b" }, ""]);
+  // The first one fails: its paths are asked about again with the next update, and only those.
+  held[0]?.fail();
+  await settle();
+  before = () => {};
+  await refreshAgents();
+  await refreshAgents();
+  assert.deepEqual(asks().slice(3).map((args) => Object.keys(args.groups)), [["core/x.rs"]]);
+  assert.deepEqual(stands(next), { core: "a", ui: "b" });
 });
 
 test("a map swapped away and back while its paths are on their way asks them anew, and either answer places them", async () => {
@@ -365,6 +394,39 @@ test("an avatar that loses the focus takes back only what was found from it", as
   assert.deepEqual([isFound("a"), isFound("b")], [false, false], "found from itself");
 });
 
+// A file pixel has the colour of the agent that changed its file last (spec #1556, "File pixels"), also once that agent has gone on to another.
+test("a file's pixel keeps the colour of its last change until another agent changes the file later, or its agent no longer has it", async () => {
+  const surface = drawn("scan", scan);
+  await show(surface);
+  const by = (/** @type {string} */ agent, /** @type {string} */ path, /** @type {number} */ at, /** @type {string[]} */ ...changed) => session(agent, "running", path, {
+    capabilities: { agent }, last_touch: { path: `/z/${path}`, changed: true, at },
+    turns: [{ started_at: Date.now(), ended_at: null, files: { files: changed.map((one) => ({ root: "/z", path: one, from: null, added: 1, removed: 0, agent: null })), merged: 0 } }],
+  });
+  const x = "core/x.rs";
+  const claude = by("claude", "ui/w.ts", 1, x);
+  /** @type {{ name: string, sessions: any[], during?: boolean, want: string | null }[]} */
+  const steps = [
+    { name: "Codex changes it after Claude Code did", sessions: [claude, by("codex", x, 9, x)], want: "codex" },
+    { name: "Codex goes on to another file", sessions: [claude, by("codex", "ui/v.ts", 12, x)], want: "codex" },
+    { name: "Cline's change was before Codex's", sessions: [claude, by("cline", x, 5, x), by("codex", "ui/v.ts", 12, x)], want: "codex" },
+    { name: "a brief plays", sessions: [claude, by("codex", "ui/v.ts", 12, x)], during: true, want: null },
+    { name: "and is over", sessions: [claude, by("codex", "ui/v.ts", 12, x)], want: "codex" },
+    { name: "Claude Code changes it later", sessions: [by("claude", x, 14, x), by("codex", "ui/v.ts", 12, x)], want: "claude" },
+    { name: "Claude Code has a new prompt, and the file no more", sessions: [by("claude", "ui/w.ts", 20), by("codex", "ui/v.ts", 12, x)], want: "codex" },
+  ];
+  try {
+    for (const { name, sessions, during = false, want } of steps) {
+      brief = during;
+      await update(...sessions);
+      // w.ts is on the other part, and so are its pixels.
+      const pixels = [...(surface.canvas.querySelector(".plate")?.querySelectorAll(".crew-pixel") ?? [])];
+      assert.deepEqual(pixels.map((one) => /** @type {any} */ (one).style["--disc"]), want ? [`var(--agent-${want})`] : [], name);
+    }
+  } finally {
+    brief = false;
+  }
+});
+
 test("a change brightens its part once, also when map_place says only later where its file is (#1565)", async () => {
   /** @type {string[]} */
   let lit = [];
@@ -386,6 +448,8 @@ test("a change brightens its part once, also when map_place says only later wher
       { name: "nothing new", one: edits("core/x.rs", 1, "core/x.rs"), lights: [] },
       { name: "the same file again", one: edits("core/x.rs", 2, "core/x.rs"), lights: once },
       { name: "a file with no answer yet", one: edits("core/y.rs", 3, "core/x.rs", "core/y.rs"), lights: once },
+      { name: "done and looked at, off the map", one: { ...edits("core/y.rs", 3, "core/x.rs", "core/y.rs"), state: "your_turn" }, lights: [] },
+      { name: "back with the change it had", one: { ...edits("core/y.rs", 3, "core/x.rs", "core/y.rs"), state: "needs_you" }, lights: [] },
       { name: "a file no part owns", one: edits("README.md", 4, "core/x.rs", "core/y.rs", "README.md"), lights: [] },
     ];
     for (const { name, one, lights } of steps) {

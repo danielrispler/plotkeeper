@@ -25,7 +25,7 @@ const draftTimeHint = "Uses your Claude subscription · about 10–40 s";
 
 /**
  * A git repository without a map opens on the free scan (#753, ticket #760): its parts as grey plates, each with its folder and file count, no
- * fog or footprints, no badge while no session is on them (`mapFreeAgents`), the computed import links as lines, Explain my map with its time hint in the head, no box over the map, and the copy-prompt that
+ * fog or footprints, no agent while no session is on them (`mapFreeAgents`), the computed import links as lines, Explain my map with its time hint in the head, no box over the map, and the copy-prompt that
  * carries the skeleton. Nothing on it is a colour.
  */
 const mapScan = (): Fixture =>
@@ -758,9 +758,9 @@ const placesByPath = `
       };`;
 
 /**
- * The agents on a map with no `system-map.json` (#1562): a session's first read puts a badge on its part of the free map, with nothing pressed,
+ * The agents on a map with no `system-map.json` (#1562): a session's first read puts its avatar on its part of the free map, with nothing pressed,
  * no run started and nothing sent but the one local question of which part has the file. A session whose file no part owns is counted beside
- * the map when it needs you. A merge takes the badge to the part merged into, and it stays through Explain my map: on the draft, while a group
+ * the map when it needs you. A merge takes the avatar to the part merged into, and it stays through Explain my map: on the draft, while a group
  * lands, and on the live map the save leaves. `map_place` answers here as the server does, by the paths of the map text it is sent.
  */
 const mapFreeAgents = (): Fixture => {

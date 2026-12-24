@@ -253,7 +253,7 @@ export const summariesOff = (): Fixture => ({
 });
 
 /**
- * The page opens on a first map's scan with a session listed: the gate never opens over the scan bar, nor over a build's; it shows on a drawn
+ * The page opens on a first map's scan with a session listed: the gate never opens over the free map, nor over a build's; it shows on a drawn
  * map and with the first session, and once dismissed stays so through both screens. A writer's failure shows on the scan too.
  */
 export const summariesOffScan = (): Fixture => {

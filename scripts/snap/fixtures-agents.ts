@@ -486,7 +486,8 @@ const stepper = `
 type Scene = { before: Session[]; events: [number, Session[]][] };
 /**
  * Seven agents of one kind of day over the 28 parts: they come to one part along lines (b, c, f) and with none (e, g), two of them together, wait
- * in its count, one there asks, and they leave again; a is called on to a third part while it travels to the second.
+ * in its count, one there asks, and they leave again, the first three while others wait for their seats: b for a part drawn before that one,
+ * e, with no line, and a for parts drawn after it. a is called on to a third part while it travels to the second.
  */
 const denseScene = (): Scene => {
   const from = Date.now() - 600e3;
@@ -505,7 +506,7 @@ const denseScene = (): Scene => {
   const scene: Scene = { before: Object.values(now), events: [] };
   const then = (seconds: number, ...given: Parameters<typeof goes>) => { goes(...given); scene.events.push([seconds, Object.values(now)]); };
   then(0.6, "b", 11); then(2, "c", 11); then(3.3, "e", 11); then(3.45, "f", 11); then(4.8, "g", 11, false);
-  then(6.4, "e", 11, true, "needs_you"); then(7.2, "a", 11); then(8, "b", 8); then(9.6, "c", 9); then(9.75, "a", 16); then(10.1, "a", 18); then(12.4, "e", 26);
+  then(6.4, "e", 11, true, "needs_you"); then(7.2, "a", 11); then(8, "b", 8); then(8.8, "e", 26); then(9.8, "a", 16); then(9.95, "c", 9); then(10.3, "a", 18);
   return scene;
 };
 /**
@@ -547,7 +548,7 @@ const mapAgentTrip = (on: "live" | "free", still = false): Fixture => {
         }
       };
       const events = ${JSON.stringify(events)};
-      events.push([15, null]);
+      events.push([13, null]);
       for (const [then, sessions] of events) {
         await play(then - clock, check);
         if (sessions) { __snapEmit("sessions", sessions); await wait(20); }
@@ -633,6 +634,23 @@ const mapAgentTripCut = (): Fixture => {
       await half("window", "shell", "a drag");
       await __snapDrag(plateOf("shell").querySelector(".plate-open"), 40, 20, async () => over("a drag", "shell"));
       await wait(300);
+      // A neighbour leaves meanwhile and the seats close up: it lands where it was going, and closes up from there.
+      const neighbour = { ...on.shell, id: "a2" };
+      await tell(on.hook, neighbour);
+      await settled();
+      await tell(on.shell, neighbour);
+      await play(0.4);
+      if (!trip("a1")) log("snap:fail to a part with a neighbour it does not travel");
+      await tell(on.shell);
+      let [last, apart] = [null, null];
+      await settled(() => {
+        const going = trip("a1")?.querySelector(".avatar, .trip-dot");
+        if (going) return void (last = middle(going));
+        const at = middle(avatar("a1").querySelector(".avatar-face"));
+        apart ??= Math.hypot(at.x - last.x, at.y - last.y);
+      });
+      if (!(apart < 8)) log("snap:fail its neighbour gone, it lands " + Math.round(apart) + " px from where it travelled to");
+      if (avatar("a1").style.getPropertyValue("--seat") !== "0") log("snap:fail its neighbour gone, it does not close up");
       // Called on twice: the first goal, then the last alone.
       await half("hook", "shell", "called on");
       await go("window");

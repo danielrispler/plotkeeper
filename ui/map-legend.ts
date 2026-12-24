@@ -5,7 +5,7 @@
 
 import { currentSurface, onSurface } from "./map-surface.js";
 import { element, hint, keyed, patch, text } from "./dom.js";
-import { agentColours, logoMark } from "./logos.js";
+import { inAgentColours, logoMark } from "./logos.js";
 import { languagesLine, own, type Part } from "./map-model.js";
 import { mistIntroduction } from "./introduce.js";
 import { lookWords } from "./words.js";
@@ -24,18 +24,14 @@ function row(key: string, drawn: HTMLElement, words: string): HTMLElement {
 }
 
 function agentRows(): HTMLElement[] {
-  const colours = agentColours("claude");
   const avatar = (look: keyof typeof lookWords, words = "") => {
-    const [node, face] = [text("span", "", "avatar"), text("span", "", "avatar-face")];
+    const [node, face] = [inAgentColours(text("span", "", "avatar"), "claude"), text("span", "", "avatar-face")];
     node.dataset.look = look;
-    node.style.setProperty("--disc", colours.disc);
-    node.style.setProperty("--ink", colours.logo);
     face.append(logoMark("claude"));
     node.append(face);
     return row(look, node, lookWords[look] + words);
   };
-  const pixel = text("span", "", "crew-pixel");
-  pixel.style.setProperty("--disc", colours.disc);
+  const pixel = inAgentColours(text("span", "", "crew-pixel"), "claude");
   return [
     avatar("editing", ", on the part where it last changed a file"), avatar("reading", ", it has changed nothing this turn"),
     row("pixel", pixel, "A file it changed"), avatar("needs-you"), avatar("finished", ", and you haven't looked yet"),

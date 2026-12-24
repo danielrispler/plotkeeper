@@ -568,7 +568,7 @@ test("whole durations round to minutes with a one-minute default for past storie
 });
 
 test("a build's time is a range: 10 s and 4 s a part, or this machine's pace with the start as 2.5 parts, over and times 1.5", () => {
-  // (parts, this machine's pace or none, what the scan bar says). At 10 parts the ends are the pace times 8.33 and 18.75.
+  // (parts, this machine's pace or none, what the head says). At 10 parts the ends are the pace times 8.33 and 18.75.
   /** @type {[number, number | null, string][]} */
   const cases = [
     [1, null, "about 10–30 s"],
@@ -763,7 +763,7 @@ test("the zone lookups hold only part ids, so a part named like an Object member
   const running = { id: "s", state: "running", project: "/w/p", cwd: "/w/p", unseen: false, agents: [], last_step: null };
   /** @type {any} A session with only the fields the agents on the map read. */
   const touching = { ...running, turns: [{ started_at: 0, ended_at: 1, files: { files: [{ path: "x.rs", agent: null }], merged: 0 } }] };
-  const here = (id) => agentsOn(standing([touching], { "x.rs": [id] }, {}, 2, [id], () => true).agents, [id]);
+  const here = (id) => agentsOn(standing([touching], { "x.rs": [id] }, {}, 2, [id]).agents, [id]);
   // A sheet of a part with no fog, on a map where another part is fogged and has a catch-up waiting: none of it is the part's.
   const all = (node) => [node, ...node.childNodes.filter((child) => child instanceof El).flatMap(all)];
   const classed = (node, name) => all(node).filter((each) => each.className.split(" ").includes(name));

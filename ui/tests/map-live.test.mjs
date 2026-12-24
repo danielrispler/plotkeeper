@@ -2,7 +2,7 @@
 // the spotlit session, run on the `tsc` output.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { footprint, footprintNote, marked, notPlacedLine, notPlacedTarget, pixelsOn, placeGroups, agentsOn, seated, seatRoom, standing, sessionHere, spotlit, turnLight, oldTurn, OLD_TURN } from "../../dist/map-live.js";
+import { footprint, footprintNote, lastChangers, marked, notPlacedLine, notPlacedTarget, pixelsOn, placeGroups, agentsOn, seated, seatRoom, standing, sessionHere, spotlit, turnLight, oldTurn, OLD_TURN } from "../../dist/map-live.js";
 
 const day = 24 * 60 * 60 * 1000;
 const now = 100 * day;
@@ -79,19 +79,15 @@ test("a footprint is firm on the now turns' parts and faint on the other parts w
   }
 });
 
-test("Running and Needs you sessions are marked, and Your turn or Idle ones while unseen; Ended and other projects' never", () => {
-  const here = (project) => project === "/w/p";
+test("Running and Needs you sessions are marked, and Your turn or Idle ones while unseen; Ended never", () => {
   /** @type {[import("../../dist/types.js").Session, boolean][]} */
   const cases = [
     [session("r", "running"), true], [session("n", "needs_you"), true],
     [session("y", "your_turn"), false], [session("yu", "your_turn", { unseen: true }), true],
     [session("i", "idle"), false], [session("iu", "idle", { unseen: true }), true],
     [session("e", "ended", { unseen: true }), false],
-    [session("away", "running", { project: "/elsewhere" }), false],
-    // Its project, not its folder, decides (spec #659).
-    [session("moved", "running", { cwd: "/elsewhere/ui" }), true], [session("visiting", "running", { cwd: "/w/p", project: "/elsewhere" }), false],
   ];
-  assert.deepEqual(cases.map(([s]) => [s.id, marked(s, here)]), cases.map(([s, want]) => [s.id, want]));
+  assert.deepEqual(cases.map(([s]) => [s.id, marked(s)]), cases.map(([s, want]) => [s.id, want]));
 });
 
 test("the spotlit session is the hovered one, else the open one; none while a brief plays or a past commit shows", () => {
@@ -163,8 +159,6 @@ test("a turn past the cut says its files aren't shown, only for an agent that re
   assert.equal(oldTurn(turn(null, 8 * day), false, now), false);
 });
 
-const here = () => true;
-
 // Where each agent stands (spec #1556, "An agent on the map" and "Where an agent stands"). Each row: the sessions in the session list's
 // order, the path that placed each agent last (`kept`), and what `standing` says: each agent (a session's id, or "session/subagent"), its
 // part, its look and the files of its current work there; `unplaced` the sessions that need you with their mark on no part.
@@ -173,7 +167,7 @@ const touch = (path, changed = false) => ({ path: `/w/p/${path}`, changed, at: n
 const read = (path) => ({ last_touch: touch(path) });
 const edited = (path) => ({ last_touch: touch(path, true) });
 /** @typedef {import("../../dist/types.js").Session} Session */
-/** @type {{ name: string, sessions: Session[], kept?: Record<string, string>, placed?: Record<string, string[]>, inProject?: (project: string) => boolean, want: [string, string, string, string[]][], unplaced?: string[], keeps?: Record<string, string> }[]} */
+/** @type {{ name: string, sessions: Session[], kept?: Record<string, string>, placed?: Record<string, string[]>, want: [string, string, string, string[]][], unplaced?: string[], keeps?: Record<string, string> }[]} */
 const standingCases = [
   // Each state's look.
   { name: "a session that has only read stands on the part of its last read", want: [["a", "core", "reading", []]],
@@ -186,9 +180,8 @@ const standingCases = [
     sessions: [session("a", "needs_you", { ...edited("core/x.rs"), turns: [turn(["core/x.rs"])] })] },
   { name: "one that is done and not looked at, at Your turn or Idle, is finished", want: [["a", "core", "finished", ["core/x.rs"]], ["b", "window", "finished", []]],
     sessions: [session("a", "your_turn", { ...edited("core/x.rs"), unseen: true, turns: [turn(["core/x.rs"])] }), session("b", "idle", { ...read("ui/w.ts"), unseen: true })] },
-  { name: "one done and looked at, an ended one and another project's are not on the map", want: [],
-    sessions: [session("a", "your_turn", edited("core/x.rs")), session("b", "idle", edited("core/x.rs")), session("c", "ended", { ...edited("core/x.rs"), unseen: true }), session("d", "running", { ...edited("core/x.rs"), project: "/elsewhere" })],
-    inProject: (project) => project === "/w/p" },
+  { name: "one done and looked at and an ended one are not on the map", want: [],
+    sessions: [session("a", "your_turn", edited("core/x.rs")), session("b", "idle", edited("core/x.rs")), session("c", "ended", { ...edited("core/x.rs"), unseen: true })] },
   { name: "those that need you come first, then the session list's order", want: [["c", "core", "needs-you", []], ["a", "core", "reading", []], ["b", "core", "reading", []]],
     sessions: [session("a", "running", read("core/x.rs")), session("b", "running", read("core/x.rs")), session("c", "needs_you", read("core/x.rs"))] },
   // A new prompt: the core clears `changed` and keeps the path.
@@ -248,17 +241,17 @@ const standingCases = [
 ];
 
 test("each agent at work stands on the part of its last change, else of its last read, with the look of its state", () => {
-  const got = standingCases.map(({ name, sessions, kept = {}, placed: given = placed, inProject = here }) => {
-    const { agents, unplaced } = standing(sessions, given, kept, now, order, inProject);
+  const got = standingCases.map(({ name, sessions, kept = {}, placed: given = placed }) => {
+    const { agents, unplaced } = standing(sessions, given, kept, now, order);
     const seen = agents.map((one) => [one.subagent ? `${one.session.id}/${one.subagent.id}` : one.session.id, one.part, one.look, one.files.filter((file) => file.part === one.part).map((file) => file.path)]);
     return [name, seen, unplaced.map((one) => one.id)];
   });
   assert.deepEqual(got, standingCases.map(({ name, want, unplaced = [] }) => [name, want, unplaced]));
-  for (const { name, sessions, kept = {}, keeps } of standingCases) if (keeps) assert.deepEqual(standing(sessions, placed, kept, now, order, here).kept, keeps, name);
+  for (const { name, sessions, kept = {}, keeps } of standingCases) if (keeps) assert.deepEqual(standing(sessions, placed, kept, now, order).kept, keeps, name);
 });
 
 test("a session that left the map comes back at its next prompt where it stood", () => {
-  const at = (kept, state, extra) => standing([session("a", state, extra)], placed, kept, now, order, here);
+  const at = (kept, state, extra) => standing([session("a", state, extra)], placed, kept, now, order);
   const stood = at({}, "running", edited("core/x.rs"));
   const seen = at(stood.kept, "your_turn", edited("stray.txt"));
   assert.deepEqual(seen.agents, []);
@@ -271,7 +264,7 @@ test("a plate has the agents of its parts, each with its files there", () => {
     session("a", "running", { ...edited("core/x.rs"), agents: [worker("w1", read("ui/w.ts")), worker("w2", read("core/y.rs"))], turns: [turn(["ui/w.ts", "core/x.rs"])] }),
     session("b", "running", read("core/y.rs")),
     session("c", "needs_you", { ...read("hook/h.rs"), asker: { agent: "w3", since: 1 }, agents: [worker("w3", read("ui/w.ts"))] }),
-  ], placed, {}, now, order, here);
+  ], placed, {}, now, order);
   /** @type {{ name: string, parts: string[], want: [string, string, string[]][] }[]} */
   const cases = [
     { name: "a part", parts: ["core"], want: [["a", "editing", ["core/x.rs"]], ["a w2", "reading", []], ["b", "reading", []]] },
@@ -286,6 +279,8 @@ test("a plate has the agents of its parts, each with its files there", () => {
 // Who has which seat (spec #1556, "Several agents on one part"), as sequences: each step is who stands on the part, in `agentsOn`'s order
 // ("b!" needs the user), and how many seats it has room for, and what it leaves: the seats from the right corner leftwards, then the count.
 test("the first to come has the corner, a seat is kept until its agent leaves, and one that needs you does not wait while another could", () => {
+  // A 92 px plate with 24 px avatars.
+  const narrow = seatRoom(92, 24);
   /** @type {{ name: string, steps: [string, number, string][] }[]} */
   const cases = [
     { name: "arrivals take the next seat, then the count, and move nobody", steps: [["a", 3, "a"], ["a b", 3, "a b"], ["a b c", 3, "a b c"], ["a b c d", 3, "a b c +d"], ["a b c d e", 3, "a b c +d e"]] },
@@ -301,6 +296,7 @@ test("the first to come has the corner, a seat is kept until its agent leaves, a
     { name: "when every seated agent needs you, one more waits, and has the next free seat before those who came first", steps: [["a! b! c!", 3, "a b c"], ["a! b! c! d e", 3, "a b c +d e"], ["a! b! c! e! d", 3, "a b c +d e"], ["a! c! e! d", 3, "a e c +d"]] },
     { name: "a free seat goes to one that needs you before those who came first", steps: [["a b c d e", 3, "a b c +d e"], ["e! a c d", 3, "a e c +d"]] },
     { name: "a part that gets narrower keeps the first seats, and wider again gives the others theirs back", steps: [["a b c", 3, "a b c"], ["a b c", 1, "a +b c"], ["a b c", 2, "a b +c"], ["a b c", 3, "a b c"]] },
+    { name: "on a part too narrow for three and a count, an arrival that needs the count moves nobody", steps: [["a b", narrow, "a b"], ["a b c", narrow, "a b +c"], ["a b c d", narrow, "a b +c d"]] },
     { name: "one that needs you keeps a seat as the part gets narrower", steps: [["a b c", 3, "a b c"], ["c! a b", 2, "a c +b"], ["c! a b", 1, "c +a b"], ["c! a b", 3, "c a b"]] },
     { name: "one that ends while it waits is gone from the count, and comes back last", steps: [["a b c d e", 3, "a b c +d e"], ["a b c e", 3, "a b c +e"], ["a b c d e", 3, "a b c +e d"]] },
     { name: "everybody leaves, and the next one has the corner", steps: [["a b", 3, "a b"], ["", 3, ""], ["b a", 3, "b a"]] },
@@ -318,8 +314,8 @@ test("the first to come has the corner, a seat is kept until its agent leaves, a
 // The prototype's measures: 33 px avatars 3 px apart, a count 28 px wide, on a plate 147 px wide on screen (1440 px wide), 129 at 1280 and
 // 92 on a map of 28 parts, whose avatars are 24.
 test("a part has room for three and a count, a narrow one for fewer, and any part for one", () => {
-  const cases = [[147, 33, 3, 3], [147, 33, 6, 3], [129, 29, 6, 3], [92, 24, 1, 3], [92, 24, 3, 3], [92, 24, 4, 2], [40, 24, 2, 1], [0, 24, 5, 1]];
-  assert.deepEqual(cases.map(([width, size, agents]) => [width, size, agents, seatRoom(width, size, agents)]), cases);
+  const cases = [[147, 33, 3], [129, 29, 3], [92, 24, 2], [40, 24, 1], [0, 24, 1]];
+  assert.deepEqual(cases.map(([width, size]) => [width, size, seatRoom(width, size)]), cases);
 });
 
 // The file pixels of a part: one a file its agents changed in their current work, wherever each stands now, in the colour of the one that
@@ -327,7 +323,10 @@ test("a part has room for three and a count, a narrow one for fewer, and any par
 test("a part has a pixel for each file changed there, by the agent that changed it last, and a finished agent's are done", () => {
   const at = (path, time) => ({ last_touch: { path: `/w/p/${path}`, changed: true, at: time } });
   const a = session("a", "running", { ...at("ui/w.ts", 5), agents: [worker("w1", at("core/y.rs", 3))], turns: [turn(["core/x.rs", "ui/w.ts", ["core/y.rs", "w1"]])] });
-  const shows = (sessions, parts, before = []) => pixelsOn(standing(sessions, placed, {}, now, order, here).agents, parts, before).map((one) => [one.path, one.agent.key, one.done]);
+  const shows = (sessions, parts, before = []) => {
+    const { agents } = standing(sessions, placed, {}, now, order);
+    return pixelsOn(agents, parts, before, lastChangers(agents)).map((one) => [one.path, one.agent.key, one.done]);
+  };
   assert.deepEqual(shows([a], ["core"]), [["core/x.rs", "a", false], ["core/y.rs", "a w1", false]], "a left core, and its file is still changed there");
   assert.deepEqual(shows([a], ["hook"]), []);
   assert.deepEqual(shows([a], ["core", "window"]).length, 3, "a closed zone has its parts'");

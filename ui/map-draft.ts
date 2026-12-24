@@ -539,6 +539,9 @@ function partsOf(draft: ShownDraft, doc: Doc, acts: DraftActs, key: string): HTM
 // work continues announces it, but only a stall consumes its one automatic open.
 const problems = new Map<string, { announced: Set<string>; opened: Set<string> }>();
 
+// Stop's hint, also while its label says "Stopping…": a hint that only repeats the label says nothing.
+const STOP_HINT = "Keep the written parts, or return to the scan if none are written";
+
 export function startBuildStrip(resumeRuns: () => void) {
   const resume = element("build-resume");
   hint(resume, "Resume background runs in all projects");
@@ -551,7 +554,7 @@ export function startBuildStrip(resumeRuns: () => void) {
   const details = element("build-details");
   details.onclick = () => showPanel(details.getAttribute("aria-expanded") === "false");
   hint(details, "Show or hide the progress");
-  hint(element("build-stop"), "Keep the written parts, or return to the scan if none are written");
+  hint(element("build-stop"), STOP_HINT);
 }
 
 const started = new Map<string, number>();
@@ -763,9 +766,6 @@ function panelOf(draft: MapDraft, doc: Doc, acts: DraftActs, project: string, no
   if (!save || acts.note) panel.append(actionsOf(acts, !save));
   return panel;
 }
-
-// Stop's hint, also while its label says "Stopping…": a hint that only repeats the label says nothing.
-const STOP_HINT = "Keep the written parts, or return to the scan if none are written";
 
 function actionsOf(acts: DraftActs, building: boolean): HTMLElement {
   const actions = text("div", "", "map-drafting-actions");

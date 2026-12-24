@@ -78,10 +78,8 @@ const partsOf = (paths: string[], placed: Placement): string[] => [...new Set(pa
 const turnParts = (turn: Pick<Turn, "files">, placed: Placement): string[] => partsOf((turn.files?.files ?? []).map((file) => file.path), placed);
 
 // Whether a session is marked, wants Daniel's attention on the map: Running or Needs you, or Your turn or Idle while unseen. Never an
-// Ended session; `inProject`, asked of its project folder, keeps another project's out. (A Helper is an agent of a session,
-// never a session.)
-export function marked(session: Session, inProject: (project: string) => boolean): boolean {
-  if (!inProject(session.project)) return false;
+// Ended session. (A Helper is an agent of a session, never a session.)
+export function marked(session: Session): boolean {
   if (session.state === "running" || session.state === "needs_you") return true;
   return (session.state === "your_turn" || session.state === "idle") && session.unseen === true;
 }
@@ -210,13 +208,13 @@ function mostOf(paths: string[], partOf: (path: string) => string | undefined, o
  * turn that changed any. The mark of a session that needs the user is on the subagent that asks, else on the session's own agent. One whose
  * files `placed` does not all have yet is not `unplaced`, unless they are `failed`: asked about, with no answer to come.
  */
-export function standing(sessions: Session[], placed: Placement, kept: Kept, now: number, order: string[], inProject: (project: string) => boolean, failed: ReadonlySet<string> = new Set()): { agents: Standing[]; kept: Kept; unplaced: Session[] } {
+export function standing(sessions: Session[], placed: Placement, kept: Kept, now: number, order: string[], failed: ReadonlySet<string> = new Set()): { agents: Standing[]; kept: Kept; unplaced: Session[] } {
   const partOf = (path: string) => (Object.hasOwn(placed, path) ? placed[path]?.find((part) => order.includes(part)) : undefined);
   const waiting = (session: Session) => Object.keys(placeGroups([session], now)).some((path) => !Object.hasOwn(placed, path) && !failed.has(path));
   const next: Record<string, string> = { ...kept };
   const agents: Standing[] = [];
   const unplaced: Session[] = [];
-  for (const session of sessions.filter((one) => inProject(one.project))) {
+  for (const session of sessions) {
     // `turns` are the paths the agent changed, a list a turn, the latest first.
     const stand = (subagent: Subagent | null, turns: string[][]): Standing | null => {
       const key = agentKey(session, subagent);
@@ -244,7 +242,7 @@ export function standing(sessions: Session[], placed: Placement, kept: Kept, now
     // Off the map too, so a session that left comes back where it stood.
     const own = stand(null, changedBy((file) => ownFile(session, file)));
     const subagents = session.state === "ended" ? [] : runningAgents(session, now).flatMap((agent) => stand(agent, changedBy((file) => agentFile(agent, file))) ?? []);
-    const here = [...(own && marked(session, inProject) ? [own] : []), ...subagents];
+    const here = [...(own && marked(session) ? [own] : []), ...subagents];
     if (session.state === "needs_you") {
       const asker = session.asker?.agent ?? null;
       const carries = subagents.find(({ subagent }) => asker !== null && (subagent?.id === asker || subagent?.name === asker)) ?? own;
@@ -302,36 +300,47 @@ const MOST_SEATS = 3;
 export const SEAT_GAP = 3;
 const COUNT_ROOM = 30;
 const PAST_EDGES = 10;
-/** The seats a plate `width` wide has room for, both on screen, for `agents` avatars of `size`: three, fewer where a count needs the room, never none. */
-export function seatRoom(width: number, size: number, agents: number): number {
+/** The seats a plate `width` wide has room for beside a count, for avatars of `size`, both on screen: three at most, never none. Whether a count stands there makes no difference, so an arrival takes no seat away. */
+export function seatRoom(width: number, size: number): number {
   for (let seats = MOST_SEATS; seats > 1; seats--) {
-    if (seats * (size + SEAT_GAP) - SEAT_GAP + (agents > seats ? COUNT_ROOM : 0) <= width + PAST_EDGES) return seats;
+    if (seats * (size + SEAT_GAP) - SEAT_GAP + COUNT_ROOM <= width + PAST_EDGES) return seats;
   }
   return 1;
+}
+
+// The agent that changed each file last, by the file's path: its `agentKey`, and when, 0 while that is not known.
+export type Changers = ReadonlyMap<string, { key: string; at: number }>;
+/**
+ * Who changed each file of the current work of `agents` last: the one whose last touch it is, the latest of them. Once that one has gone on to
+ * another file the change stays its own, as `before` has it, until another agent changes the file later or it no longer has the file; where
+ * neither says, the first listed.
+ */
+export function lastChangers(agents: Standing[], before: Changers = new Map()): Changers {
+  const has = new Map(agents.map((agent) => [agent.key, new Set(agent.files.map((file) => file.path))]));
+  const by = new Map([...before].filter(([path, { key }]) => has.get(key)?.has(path)));
+  for (const agent of agents) {
+    const { last_touch: touch } = agent.subagent ?? agent.session;
+    const touched = touchedPath(agent.subagent ?? agent.session, agent.session);
+    for (const { path } of agent.files) {
+      const at = touch && touched === path ? touch.at : 0;
+      const known = by.get(path);
+      if (!known || at > known.at) by.set(path, { key: agent.key, at });
+    }
+  }
+  return by;
 }
 
 // A file pixel: a file changed on a plate's parts, the agent whose colour it has, and whether that agent is done.
 export type Pixel = { path: string; agent: Standing; done: boolean };
 /**
- * The file pixels of `parts`: one a file the agents changed there in their current work, wherever each stands now. The agent that changed a
- * file last is the one whose last touch it is, the latest of them; between agents that have both gone on, the first listed. The files of
- * `before` keep their order and new ones follow, so a pixel never moves past another.
+ * The file pixels of `parts`: one a file the agents changed there in their current work, wherever each stands now, its agent the one that
+ * changed it last (`changers`). The files of `before` keep their order and new ones follow, so a pixel never moves past another.
  */
-export function pixelsOn(agents: Standing[], parts: string[], before: string[]): Pixel[] {
-  const by = new Map<string, { agent: Standing; at: number }>();
-  for (const agent of agents) {
-    const { last_touch: touch } = agent.subagent ?? agent.session;
-    const touched = touchedPath(agent.subagent ?? agent.session, agent.session);
-    for (const { path, part } of agent.files) {
-      if (!parts.includes(part)) continue;
-      const at = touch && touched === path ? touch.at : 0;
-      const known = by.get(path);
-      if (!known || at > known.at) by.set(path, { agent, at });
-    }
-  }
-  const paths = [...before.filter((path) => by.has(path)), ...[...by.keys()].filter((path) => !before.includes(path))];
-  return paths.flatMap((path) => {
-    const agent = by.get(path)?.agent;
+export function pixelsOn(agents: Standing[], parts: string[], before: string[], changers: Changers): Pixel[] {
+  const here = new Set(agents.flatMap(({ files }) => files.flatMap(({ path, part }) => (parts.includes(part) ? [path] : []))));
+  const byKey = new Map(agents.map((agent) => [agent.key, agent]));
+  return [...new Set([...before.filter((path) => here.has(path)), ...here])].flatMap((path) => {
+    const agent = byKey.get(changers.get(path)?.key ?? "");
     return agent ? [{ path, agent, done: agent.look === "finished" }] : [];
   });
 }

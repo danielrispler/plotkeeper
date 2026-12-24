@@ -701,6 +701,8 @@ export function drawScan(body: HTMLElement, state: MapState, scan: MapScan, acts
   // A press that did not apply leaves its control where it was, focused.
   if (acts.note) [panelFocus, rowPlace] = [null, -1];
   if (canvas) focusAfterEdit(body);
+  // One that made no part has no first part to focus, now or at a later change.
+  else if (acts.note) focusFirst = false;
   const shown = body.querySelector<HTMLElement>(".map-canvas");
   return shown && firstSurface("scan", state.project, scan.map, doc, shown);
 }
