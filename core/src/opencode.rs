@@ -26,6 +26,7 @@ use crate::event::{
     Capabilities, Event, Happened, Origin, Spawned, Tool, ToolKind, TranscriptFormat,
 };
 use crate::ledger::Bytes;
+use crate::paths;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -166,8 +167,11 @@ fn tool(name: &str, input: &Value, cwd: &str) -> Tool {
     let kind = kind(name);
     let mut input = input.clone();
     let path = input["path"].as_str().map(|path| {
-        let path = std::path::Path::new(cwd).join(path);
-        path.to_string_lossy().into_owned()
+        if paths::absolute(path) || cwd.is_empty() {
+            return path.to_owned();
+        }
+        // Not `Path::join`, whose separator is that of the machine replaying the line.
+        format!("{}/{path}", cwd.trim_end_matches('/'))
     });
     if let Some(path) = &path {
         input["path"] = path.as_str().into();
