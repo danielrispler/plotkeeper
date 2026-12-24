@@ -30,7 +30,7 @@
 import { holdsFocus } from "./overlay-focus.js";
 import { forgetWeek, readWeek, refreshWeek } from "./map-week.js";
 import { primary } from "./keys.js";
-import { clearIntroductions, introduce, mistIntroduction } from "./introduce.js";
+import { clearIntroductions, introduce } from "./introduce.js";
 import { hasWords } from "./map-progress.js";
 import { logStop, markMap } from "./stop-rules.js";
 import { availability, confirmed, element, failure, held, hint, invoke, isUnavailable, keyed, listen, mark, messageOf, newest, pageStore, patch, pressable, statusLine, svg, text } from "./dom.js";
@@ -46,7 +46,7 @@ import { drawNewFiles } from "./map-place.js";
 import { mapLawDraft } from "./law-draft.js";
 import { drawUpdate, updateLanded } from "./map-update.js";
 import { currentSurface, showSurface, surfaceMoved, surfaceZoomed } from "./map-surface.js";
-import { drawScan, mapCanvas, scanSpots, type PlacedRow, placedRows, replayScan, restorePlacements } from "./map-scan.js";
+import { drawScan, mapCanvas, openScanDrawer, scanSpots, type PlacedRow, placedRows, replayScan, restorePlacements } from "./map-scan.js";
 import { recheckSeen } from "./seen.js";
 import { knownProjects, listedProjects, projectGone } from "./projects.js";
 import { studio } from "./state.js";
@@ -517,8 +517,8 @@ function fittedCamera(current = view, first = false) {
   if (!canvas?.clientWidth || !canvas.clientHeight) return null;
   const box = drawnBounds(current ?? drawnScan(canvas));
   if (!box) return unmoved;
-  const bar = canvas.parentElement?.querySelector(".map-scan-card");
-  const top = bar ? bar.getBoundingClientRect().bottom - canvas.getBoundingClientRect().top : 0;
+  const over = canvas.parentElement?.querySelector(".map-scan-box");
+  const top = over ? over.getBoundingClientRect().bottom - canvas.getBoundingClientRect().top : 0;
   const frame = first ? firstCamera : fitCamera;
   const fit = frame(box, { w: canvas.clientWidth, h: canvas.clientHeight - top }, mapGutter);
   return { ...fit, y: fit.y + top };
@@ -707,17 +707,27 @@ function drawHead(state: MapState | null) {
   drawEdits(element("map-edits"), editableState, (done) => {
     if (done === project) load(done, false).catch(failure("map"));
   });
+}
+
+// The ⋯ menu's actions: the live map's while it shows now, the free map's (#1566), or none and no menu. An open menu whose actions become
+// another map's closes.
+let menuOf: "live" | "free" | null = null;
+function drawMenu(state: MapState | null, free: boolean) {
   const menu = element("map-actions");
-  const more = element("map-more");
-  more.hidden = state?.status !== "loaded" || !!scrub || timeline;
-  if (more.hidden && menu.matches(":popover-open")) menu.hidePopover();
-  element("map-track").hidden = !state?.personal || !!state.ignored_by;
+  const kind = free ? "free" : state?.status === "loaded" && !scrub && !timeline ? "live" : null;
+  if (menuOf !== kind && menu.matches(":popover-open")) menu.hidePopover();
+  menuOf = kind;
+  element("map-more").hidden = kind === null;
+  for (const id of ["map-adjust", "map-own-agent"]) element(id).hidden = kind !== "free";
+  element("map-restore").hidden = kind !== "free" || state?.backup !== "set-aside";
+  for (const id of ["keep-current-button", "map-start-over"]) element(id).hidden = kind !== "live";
+  element("map-track").hidden = kind !== "live" || !state?.personal || !!state.ignored_by;
   const ignored = element("map-ignored");
-  ignored.hidden = !state?.ignored_by;
+  ignored.hidden = kind !== "live" || !state?.ignored_by;
   ignored.textContent = state?.ignored_by ? `Ignored by ${state.ignored_by}` : "";
   availability(element("map-start-over"), "Remove the checkout map and return to the scan",
     state?.from === "checkout" ? null : state?.from === "default-branch" ? "Your map is in Git: use Update map" : "Only a checkout map can start over");
-  drawKeep(element("map-keep"), element("keep-current-button"), state?.project ?? project, !more.hidden, state?.personal);
+  drawKeep(element("map-keep"), element("keep-current-button"), state?.project ?? project, kind === "live", state?.personal);
 }
 
 // The check's problems over a checkout map (#753): the count, the first three and a copy of them all. A draw with the same problems keeps the
@@ -964,8 +974,8 @@ const placedTargets = (asked: Scanned | null): string[] => {
 
 // The week of the free map that shows, null until it is read.
 let freeWeek: MapWeek | null = null;
-/** What the free map knows of its parts beside their text: each one's number of files, and the week; null while no scan is held. */
-export const freeFacts = () => (scanned?.scan && scanned.scan !== "asking" ? { files: scanned.scan.files, week: freeWeek } : null);
+/** What the free map knows of its parts beside their text: each one's number of files, the week, and the languages with no reader; null while no scan is held. */
+export const freeFacts = () => (scanned?.scan && scanned.scan !== "asking" ? { files: scanned.scan.files, week: freeWeek, unread: scanned.scan.unread_languages } : null);
 // The press's part is brought clear of the panel its hook opened over the map's right.
 const freeActs = {
   open: (part: string) => {
@@ -2324,27 +2334,31 @@ const flightFrames = (from: Box, to: Box): Keyframe[] => [
 
 let lawDraftPanel: ReturnType<typeof mapLawDraft> | null = null;
 
+// Draws the map that shows. The focus of a control that went with the draw, one of the head's, the ⋯ menu's or the free map's, goes to the
+// map, never to another action (#1566).
 function draw() {
+  const focused = document.activeElement as HTMLElement | null;
+  const boxes = [...["map-build", "map-explain", "map-more", "map-actions"].map((id) => element(id)), element("map-body").querySelector(".map-scan")];
+  const passing = !!focused && boxes.some((box) => box?.contains(focused));
+  drawShown();
+  if (!passing) return;
+  const now = document.activeElement;
+  if (now === focused ? !focused.checkVisibility() : !now || now === document.body) (view?.slots.canvas ?? surface ?? element("map")).focus({ preventScroll: true });
+}
+
+function drawShown() {
   const build = draftFor(loaded);
-  if (!build || build === "asking") {
-    const strip = element("map-build");
-    if (holdsFocus(strip)) surface?.focus({ preventScroll: true });
-    strip.hidden = true;
-  }
+  if (!build || build === "asking") element("map-build").hidden = true;
   const unverifiedSave = !!build && build !== "asking" && (build.save?.state === "saving" || build.save?.state === "failed");
   const body = element("map-body");
   const built = !unverifiedSave && loaded?.from === "checkout" ? body.querySelector<HTMLElement>(".map-drafting .map-canvas") : null;
   drawHead(unverifiedSave ? null : loaded);
-  element("map-legend").hidden = unverifiedSave || loaded?.status !== "loaded";
   const past = loaded?.status === "loaded" ? scrub : null;
   // A Map diff draws its own copy of today's map, with the PR's added and removed items in it; a past commit draws without it.
   const shown = loaded?.status === "loaded" && !past && diff?.source ? diff : null;
   const doc = !unverifiedSave && loaded?.status === "loaded" && loaded.source !== null ? parseMap(past?.source ?? shown?.source ?? loaded.source) : null;
   element("pre-flight-button").hidden = !doc?.ok;
   const misted = doc?.ok && !past && !timeline && doc.parts.some((part) => own(loaded?.fog, part.id));
-  const legend = element("map-legend");
-  legend.querySelector(".legend-mist")?.toggleAttribute("hidden", !!loaded?.personal && !misted);
-  legend.querySelector(".legend-thick")?.toggleAttribute("hidden", !!loaded?.personal);
   const laws = element("map-law-draft");
   if ((loaded?.from === "checkout" || loaded?.from === "default-branch") && doc?.ok && !past && !shown && !timeline) {
     if (lawDraftPanel?.project !== loaded.project) lawDraftPanel = mapLawDraft(laws, loaded.project, doc);
@@ -2357,6 +2371,8 @@ function draw() {
   if (!doc?.ok || loaded?.from !== "checkout") element("map-ready").hidden = true;
   if (loaded && doc?.ok) {
     const firstFrame = !rig;
+    element("map-explain").replaceChildren();
+    drawMenu(loaded, false);
     drawMap(body, loaded, doc, past, shown, built);
     if (misted) {
       introduce("mist");
@@ -2394,6 +2410,8 @@ function drawFirstMap(body: HTMLElement, unreadable: MapState | null) {
     if (wasBuilding) rig = null;
     if (body.querySelector(".plate-open")) markMap("scan", unreadable.project);
   } else drawEmpty(body, unreadable);
+  if (!free) element("map-explain").replaceChildren();
+  drawMenu(drafted ? null : loaded, !!free);
   const canvas = body.querySelector<HTMLElement>(".map-scan .map-canvas");
   // In the sheet's place the free map has its part's panel, which stays across its draws and goes by itself (`map-here.ts`).
   const wasFree = currentSurface()?.kind === "scan";
@@ -2454,6 +2472,20 @@ function startMapMenu() {
     menu.hidePopover();
     if (project) void trackMap(project);
   });
+  // The drawer opens for the ⋯ button, which has the focus back once it closes.
+  for (const [id, drawer, tip] of [
+    ["map-adjust", "adjust", "See where the loose files went, and what is left out; you can explain your map without it"],
+    ["map-own-agent", "own", "Show a prompt to paste into your own agent in the project, instead of Explain my map"],
+  ] as const) {
+    hint(element(id), tip, "end").addEventListener("click", () => {
+      menu.hidePopover();
+      openScanDrawer(drawer, more);
+    });
+  }
+  hint(element("map-restore"), "Put the last saved copy of system-map.json back in this checkout", "end").addEventListener("click", () => {
+    menu.hidePopover();
+    void restoreMap();
+  });
   const start = element("map-start-over");
   start.addEventListener("click", async () => {
     if (isUnavailable(start) || loaded?.from !== "checkout" || !loaded.source) return;
@@ -2489,19 +2521,6 @@ export function startMap(given: MapDeps) {
   takeAddress();
   window.addEventListener("hashchange", takeAddress);
   startMapMenu();
-  element("map-legend").append(
-    lawMark({ id: "", on: "", backing: "check", text: "a test stands behind it" }, "legend-check"), " law, backed by a check ",
-    lawMark({ id: "", on: "", backing: "trust", text: "nothing checks it" }, "legend-trust"), " law, on trust",
-  );
-  const mist = text("span", "", "legend-fog legend-mist");
-  const thick = text("span", "", "legend-fog legend-thick");
-  const thinSwatch = text("span", "", "mist-swatch thin");
-  const thickSwatch = text("span", "", "mist-swatch thick");
-  thinSwatch.setAttribute("aria-hidden", "true");
-  thickSwatch.setAttribute("aria-hidden", "true");
-  mist.append(hint(thinSwatch, mistIntroduction), " Mist: changes you haven't caught up on");
-  thick.append(thickSwatch, " Stronger mist: laws, links or flows changed");
-  element("map-legend").append(" ", text("span", "", "law-broken"), " a test that backs a law failed on main ", mist, thick);
   // Never on a timer: the focus and a merge.
   window.addEventListener("focus", () => {
     if (mapShown() && project !== null && !projectGone(project)) {

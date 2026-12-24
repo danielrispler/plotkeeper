@@ -744,10 +744,10 @@ export const pressRow = (panel: PanelContent | null, session: string): PanelCont
 export const clickSlop = 4;
 /**
  * What a press may land in without closing the open panel: the panel, the side area and the layers over the map, Timeline mode's strip and
- * banner (spec #1085), the list, hints and popovers, dialogs, the top bar, and a button that stands on a plate (`data-on-plate`), an
+ * banner (spec #1085), the legend's button, the list, hints and popovers, dialogs, the top bar, and a button that stands on a plate (`data-on-plate`), an
  * agent's avatar or a part's count, whose press opens a story or a list beside it (spec #1035).
  */
-const keepsPanel = ["#map-panel", "#map-side", "#map-tray", "#map-brief", "#map-pre-flight", "#map-micro-world", "#map-patch-review", "#map-timeline", "#map-timeline-banner", ".toasts", ".list", "#hints", "[popover]", "dialog", "header", "button[data-on-plate]"];
+const keepsPanel = ["#map-panel", "#map-side", "#map-tray", "#map-brief", "#map-pre-flight", "#map-micro-world", "#map-patch-review", "#map-timeline", "#map-timeline-banner", "#map-legend-button", ".toasts", ".list", "#hints", "[popover]", "dialog", "header", "button[data-on-plate]"];
 /**
  * A click anywhere closes the open panel, as the part sheet closes (spec #1035), unless it landed in one of `keepsPanel` (`within(selector)`
  * says whether it did); a press that `moved` past `clickSlop` is a drag, a pan of the map or a part moved, and keeps it.

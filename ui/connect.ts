@@ -13,6 +13,8 @@ const more: Record<string, string> = {
   claude: "Nothing after a prompt? Run /reload-plugins in that session.",
   codex: "Codex counts new hooks: with exactly 8, all of them are plotkeeper's; with more, some are not.",
 };
+// When its avatar comes (spec #1556), whether it can show at once or needs a step first.
+const SHOWS = "It shows on the map when it first reads a file.";
 // The step of an agent that waits alone, short.
 const alone: Record<string, string> = {
   codex: "Trust plotkeeper's hooks in Codex to see its sessions",
@@ -61,7 +63,7 @@ export function connectLine(agents: Agent[], sessions: Seen[], kept: (key: strin
       ? {
           ...closed(waiting.map(({ agent }) => agent)),
           fresh: !gone.length,
-          rows: waiting.map(({ agent, key }) => ({ key, name: agent.name, lines: agent.next.split("\n").concat(more[agent.id] ?? []) })),
+          rows: waiting.map(({ agent, key }) => ({ key, name: agent.name, lines: agent.next.split("\n").concat(SHOWS, more[agent.id] ?? []) })),
         }
       : null,
   };

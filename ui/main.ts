@@ -27,6 +27,7 @@ import { briefOpen } from "./map-brief-player.js";
 import { openPreFlight, startPreFlight } from "./map-pre-flight.js";
 import { startMapAgents } from "./map-agents.js";
 import { refreshHereNow, startMapHere } from "./map-here.js";
+import { startMapLegend } from "./map-legend.js";
 import { drawSidebar, holdList, listOrder, listUnread, showSessions, staleDots, startList } from "./list.js";
 import { listSpace, secondLine, sessionName, sidebarSessions } from "./list-model.js";
 import { deselect, openTurn, pressSession, select, sessionKept, show } from "./selection.js";
@@ -337,6 +338,7 @@ startMapAgents({
 });
 // Who is on a part (#1564), after the agents it reads.
 startMapHere({ facts: freeFacts, besideSheet });
+startMapLegend({ live: currentMap, unread: () => freeFacts()?.unread ?? [] });
 // The left panel over the map (#385): History, a turn's diff and a worker's log; closing a story or a log selects none and leaves the bare map.
 startPanel({ history: historyIn, diff: diffIn, log: logIn, pr: prPanelIn, deselect: () => void deselect() });
 const openSettings = () => showPanel({ kind: "settings" });

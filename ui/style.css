@@ -923,7 +923,7 @@ h1 { margin: 0 0 var(--sp-4); }
 
 /* The Map view (danielrispler/plotkeeper#306, ticket #309), the page's base (#386): Treatment C, plates on a quiet chart, on `--bg` with a
    rounded top-left corner against the list's and the bar's darker tone. The sizes are tokens, and map-model.ts holds the plate's and the actor's. */
-.map-view { grid-column: 2; grid-row: 2; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: var(--bg); border-top-left-radius: var(--radius-pane);
+.map-view { grid-column: 2; grid-row: 2; display: grid; grid-template-rows: auto minmax(0, 1fr); background: var(--bg); border-top-left-radius: var(--radius-pane);
             overflow: hidden; position: relative; z-index: var(--z-map); }
 /* The rail is outside the left panel only while no story shows: it is never drawn there (#385). */
 .app > .rail { display: none; }
@@ -982,7 +982,7 @@ h1 { margin: 0 0 var(--sp-4); }
 .map-pending-line { margin: 0; text-wrap: pretty; }
 .map-pending-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin-top: var(--sp-3); }
 #map-more:has(+ :popover-open) { background: var(--raised); }
-#map-more, #map-actions .btn, .map-keep .btn, .hist .btn, .map-scan-card .btn { touch-action: manipulation; }
+#map-more, #map-actions .btn, .map-keep .btn, .hist .btn, .map-scan-box .btn, .map-explain .btn, .map-legend-button { touch-action: manipulation; }
 #map-actions { min-inline-size: 0; width: max-content; max-width: min(var(--popover), calc(100vw - 2 * var(--sp-5))); }
 #map-ignored { margin: var(--sp-2); color: var(--muted); font-size: var(--size-small); overflow-wrap: anywhere; }
 .map-keep { flex-basis: 100%; max-block-size: 55dvh; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-2); min-width: 0; font-size: var(--size-small); color: var(--muted); display: grid; gap: var(--sp-4); }
@@ -1025,11 +1025,9 @@ body[data-panel="diff"] .map-stage { --panel-w: min(var(--panel-wide), calc(100%
    scroll on their own, and a wheel at its end never reaches the map. It hugs its cards, so it takes the pointer, its scrollbar with it. Its width is the sheet's, `--sheet-w` as Daniel resized it
    (`map-sheet.ts`), between `--map-sheet-min` and half the map. */
 .map-side { position: absolute; top: var(--inset); right: var(--inset); width: clamp(var(--map-sheet-min), var(--sheet-w, var(--map-sheet)), 50%);
-            max-height: calc(100% - 2 * var(--inset)); z-index: var(--z-sheet); display: flex; flex-direction: column; gap: var(--sp-5); overflow-y: auto; overscroll-behavior: contain; }
+            max-height: calc(100% - 2 * var(--inset) - var(--legend-button) - var(--sp-4)); z-index: var(--z-sheet); display: flex; flex-direction: column; gap: var(--sp-5); overflow-y: auto; overscroll-behavior: contain; }
 .map-side[hidden] { display: none; }
-/* On the free map it stands under the bar, however many lines that wraps to, and on the Map draft beside the open panel (#1562). */
-.map-scan-card { anchor-name: --scan-bar; }
-.map-stage:has(.map-scan-card) > .map-side { top: calc(anchor(--scan-bar bottom) + var(--inset)); }
+/* On the Map draft it stands beside the open panel (#1562). */
 .map-stage:has(.map-drafting-panel:not([hidden])) > .map-side { --beside: calc(2 * var(--inset) + min(var(--rail), 100% - 2 * var(--inset)));
   right: var(--beside); max-width: calc(100% - var(--inset) - var(--beside)); }
 /* A drawer closes before a PR brief (`layerOrder`), so it shows over one: the brief opens its citations and diffs there. The side rises whole,
@@ -1170,7 +1168,7 @@ body.brief-open .map-panel > *, body.brief-open .map-side > :not(#map-drawer) > 
 .map-tray { position: absolute; left: var(--map-gutter); bottom: var(--sp-7); z-index: var(--z-tray); width: var(--tray); box-sizing: border-box; padding: var(--sp-5); }
 /* An open left panel hides the tray at every width (#666), so it never lands in the middle of the map; below 1007 px (`narrow`, main.ts)
    it hides the legend too, in every layout mode (focus too). They show again when it closes. */
-body.panel-open #map-tray, body.narrow.panel-open .map-legend { display: none; }
+body.panel-open #map-tray, body.narrow.panel-open :is(.map-legend-button, .map-legend) { display: none; }
 .tray-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); }
 .tray-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); overflow-y: auto; overscroll-behavior: contain; }
 .tray-row:focus-visible { outline-offset: calc(-1 * var(--mark)); }
@@ -1397,18 +1395,21 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-draft-row { display: flex; align-items: start; gap: var(--sp-2); }
 .map-draft { max-width: var(--dialog); margin: 0; padding: var(--sp-5) var(--sp-5); text-align: start; white-space: pre-wrap; font: var(--size-small)/1.6 var(--mono);
              color: var(--muted); background: var(--chrome); border-radius: var(--radius-pane); }
-/* The canvas fills the stage. Neither the scan bar nor the progress panel takes a column. */
+/* The canvas fills the stage. Neither the free map's box nor the progress panel takes a column. */
 .map-scan { position: absolute; inset: 0; container-type: inline-size; }
 .map-drafting-panel { position: absolute; inset: var(--inset) var(--inset) var(--inset) auto; width: min(var(--rail), calc(100% - 2 * var(--inset))); }
 /* Its gutter is kept whether or not it scrolls, so rows never rewrap when a landing makes it start to. */
 .map-scan-panel { display: flex; flex-direction: column; gap: var(--sp-4); min-height: 0; padding: var(--sp-6) var(--map-gutter) var(--sp-6) var(--sp-4); overflow-y: auto; overscroll-behavior: contain;
                   scrollbar-gutter: stable; }
-.map-scan-panel .map-empty-title, .map-scan-panel .empty, .map-scan-languages, .map-scan-time, .map-scan-why { margin: 0; }
-.map-scan-languages, .map-scan-time, .map-scan-why { font-size: var(--size-small); color: var(--muted); }
-.map-scan-draft .map-scan-languages::before { content: "· " / ""; }
-.map-scan-draft { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); }
-.map-scan-share { display: block; text-wrap: balance; }
-.map-scan-draft .btn, .map-scan-own { font-size: var(--size); padding: var(--sp-3) var(--sp-6); }
+.map-scan-panel .map-empty-title, .map-scan-panel .empty, .map-scan-time, .map-scan-why { margin: 0; }
+.map-scan-time, .map-scan-why { font-size: var(--size-small); color: var(--muted); }
+.map-scan-own { font-size: var(--size); padding: var(--sp-3) var(--sp-6); }
+/* The free map's way on in the head (#1566): a quiet outlined button, and beside it what it costs or why it is not Explain my map. */
+.map-explain { min-width: 0; }
+.map-explain:empty { display: none; }
+.map-scan-draft { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2) var(--sp-4); }
+.map-explain .btn { border: var(--hair) solid var(--field-edge); color: var(--muted); }
+.map-scan-share { text-wrap: balance; }
 .map-scan-prompt { display: flex; flex-direction: column; gap: var(--sp-2); min-height: 0; }
 .map-scan .map-draft-row { min-width: 0; }
 .map-scan .map-draft { min-width: 0; max-block-size: 40vh; overflow: auto; }
@@ -1426,30 +1427,20 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 .map-scan .zone-frame:has(.zone-head .plate-open:hover) { box-shadow: inset 0 0 0 var(--hair) var(--muted); }
 .map-scan[aria-busy="true"] { cursor: progress; }
 .map-scan-pick, .map-scan-placed-pick { min-width: 0; font-size: var(--size-small); }
-/* Keep the normal scan on one line. Longer notices and recovery actions can
-   wrap. The first fit measures the bar, including its inset, before paint. */
-.map-scan-card { position: absolute; inset: var(--sp-4) 0 auto; margin-inline: auto; width: fit-content;
-  max-width: calc(100% - 2 * var(--sp-4)); flex-flow: row wrap; align-items: center; justify-content: center;
-  gap: var(--sp-2) var(--sp-5); padding: var(--sp-3) var(--sp-5); overflow: visible; scrollbar-gutter: auto; }
-.map-scan-card .map-empty-title { font-size: var(--size); }
-.map-scan-card .empty { padding: 0; font-size: var(--size); color: var(--fg); text-align: center; text-wrap: balance; }
-.map-scan-card .map-scan-draft { flex-flow: row wrap; justify-content: center; gap: var(--sp-4); }
-.map-scan-card .map-scan-links { align-items: center; }
-@container (width < 86em) {
-  .map-scan-card .map-empty-title { display: none; }
+/* The free map's box (#1566), at the map's top left with something to act on, narrow enough to leave the side area its room, and beside the open
+   panel. The first fit keeps the plates under it. */
+.map-scan-box { position: absolute; top: var(--sp-4); left: var(--inset); width: fit-content; max-width: min(var(--free-box), calc(100% - var(--map-sheet) - 3 * var(--inset)));
+  display: flex; flex-direction: column; align-items: start; gap: var(--sp-3); padding: var(--sp-5) var(--sp-6); }
+body.panel-open .map-scan-box { left: calc(2 * var(--inset) + var(--panel-w)); }
+.map-scan-box > p { margin: 0; padding: 0; text-align: start; text-wrap: pretty; overflow-wrap: anywhere; }
+.map-scan-box .map-empty-title { font-size: var(--size); font-weight: 600; }
+@container (width < 48em) {
+  .map-scan-box { max-width: calc(100% - 2 * var(--inset)); }
 }
-@container (width < 60em) {
-  .map-scan-card { gap: var(--sp-2) var(--sp-3); padding-inline: var(--sp-3); }
-  .map-scan-card .map-scan-draft .btn { padding-inline: var(--sp-3); }
-}
-/* The zones the last edit removed: kept on the card while empty, as a live region, taking no room then. */
+/* The zones the last edit removed: kept in the drawer while empty, as a live region, taking no room then. */
 .map-scan-dissolved { display: flex; flex-direction: column; gap: var(--sp-1); }
 .map-scan-dissolved:empty { position: absolute; }
 .map-scan-dissolved p { margin: 0; }
-.map-scan-links { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-2) var(--sp-4); }
-.map-scan-link { background: none; border: 0; color: var(--muted); font-size: var(--size-small); text-decoration: underline; }
-/* "N loose files placed for you · Review" (#1092): its Review sits in the line's text. */
-.map-scan-placed-line .map-scan-link { display: inline; padding: 0; vertical-align: baseline; }
 /* The two drawers at the right edge, over everything, light-dismissed. */
 .map-scan-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(28rem, 100vw); height: 100dvh; max-height: none; padding: var(--sp-6);
   display: none; flex-direction: column; gap: var(--sp-5); overflow-y: auto; overscroll-behavior: contain; text-align: start;
@@ -1615,9 +1606,20 @@ textarea.map-drafting-in { field-sizing: content; height: auto; min-block-size: 
 /* A fresh install (#386): one calm line and the install docs, quiet. */
 .map-install { font-size: var(--size-small); color: var(--muted); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: var(--halo); }
 .map-install:hover { color: var(--fg); }
-.map-legend { display: flex; justify-content: flex-end; align-items: center; gap: var(--sp-3); padding: var(--sp-4) var(--map-gutter); font-size: var(--size-xs); color: var(--faint); }
-.map-legend .law-mark { margin-inline: var(--sp-2); }
-.map-legend .legend-fog:not([hidden]) { display: contents; }
+/* What the marks on the map mean (#1566): the "?" at its lower right, under the side area, and the legend over it, in the glass. */
+.map-legend-button { position: absolute; right: var(--inset); bottom: var(--inset); z-index: var(--z-tray); display: grid; place-items: center; width: var(--legend-button); height: var(--legend-button); padding: 0; border-radius: 50%;
+                     color: var(--muted); background: var(--surface); box-shadow: var(--float); }
+.map-legend-button[hidden] { display: none; }
+.map-legend { position: fixed; inset: 0; margin: auto; width: max-content; max-width: min(var(--popover), calc(100vw - 2 * var(--inset))); max-height: calc(100dvh - 2 * var(--inset)); box-sizing: border-box; padding: var(--sp-6); border: 0;
+              overflow-y: auto; overscroll-behavior: contain; color: var(--fg); font-size: var(--size-small); }
+@supports (position-area: block-start span-inline-start) {
+  .map-legend { inset: auto; margin: 0; margin-block: var(--sp-4); position-area: block-start span-inline-start; position-try-fallbacks: flip-block; }
+}
+.legend-list { display: grid; gap: var(--sp-4); margin: 0; padding: 0; list-style: none; }
+.legend-row { display: grid; grid-template-columns: var(--legend-mark) minmax(0, 1fr); align-items: center; gap: var(--sp-5); }
+.legend-mark { display: grid; place-items: center; }
+.legend-mark > .avatar { position: relative; display: grid; --face: var(--legend-face); }
+.legend-languages { padding-block-start: var(--sp-4); border-block-start: var(--hair) solid var(--line); color: var(--muted); }
 /* Mist is a glow around the plate, drawn outside its box alone, so the name, caption and marks stay clear of it (#455). It keeps its width
    on screen as the map shrinks, up to a cap that keeps it off the neighbours. Each layer spreads by a small share of its blur, so its edge
    stays soft. Only the next plate to read gets the full mist and rim (#1168). */
@@ -1936,7 +1938,6 @@ summary.sheet-link-line:is(:hover, :focus-visible) { background: var(--hover); }
 /* A broken law (#312): a loud red dot among the marks at the plate's foot, the colour that sits beside Needs you's yellow and nowhere else. */
 .law-broken { display: inline-block; flex: none; width: calc(var(--sp-5) * var(--now-size, 1)); height: calc(var(--sp-5) * var(--now-size, 1)); border-radius: 50%; background: var(--failed); scale: var(--now-scale, 1); transform-origin: right bottom; }
 .plate.broken, .plate.broken.open { box-shadow: inset 0 0 0 var(--hair) var(--failed), var(--shadow); }
-.map-legend .law-broken { margin-inline: var(--sp-2); vertical-align: middle; }
 /* The drawer (#312): read-only code and text under the part sheet, with its jumps out. */
 .drawer { position: relative; min-width: 0; max-width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-3); }
 .drawer-title, .drawer-note, .drawer-label { overflow-wrap: anywhere; }
@@ -2287,7 +2288,6 @@ body[data-panel="pr"] .map-brief { margin-inline-start: max(0%, min(var(--inset)
 
 /* Timeline mode (spec #1085, ticket #1087): one session's moment. The legend gives the map's foot to the strip; the banner sits over the
    map's top in the band the left panel and the side area leave, the strip along its foot in the same band. Monochrome but for failed red. */
-body.timeline-on .map-legend { display: none; }
 .timeline-banner, .timeline-strip { position: absolute; inset-inline: calc(2 * var(--inset) + var(--panel-w)) var(--inset); z-index: var(--z-tray); }
 .map-stage:has(> .map-side:not([hidden])) :is(.timeline-banner, .timeline-strip) { inset-inline-end: calc(2 * var(--inset) + clamp(var(--map-sheet-min), var(--sheet-w, var(--map-sheet)), 50%)); }
 .timeline-banner[hidden], .timeline-strip[hidden] { display: none; }
