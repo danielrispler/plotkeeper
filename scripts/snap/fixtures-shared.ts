@@ -252,7 +252,7 @@ export const busySessions = () => {
   };
 /**
  * The left panel over the map (#385). Each script fails when a part's saved position changes as a panel opens or closes, when a colour other
- * than Needs you orange or failure red shows, when a card over the map lacks the shared glass class, or when a layer covers the map where
+ * than Needs you yellow or failure red shows, when a card over the map lacks the shared glass class, or when a layer covers the map where
  * no card is. It runs at both sizes: below 1007 px only one overlay is open, so what it expects there differs.
  */
 export const panelChecks = `

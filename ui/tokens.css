@@ -1,6 +1,6 @@
 /* The tokens (danielrispler/Falinks#566): every size, spacing step, colour and motion the window uses. style.css uses only
    these; `ui/tests/frame.test.mjs` greps it for raw values. The start is the danielrispler/Falinks#463 pick, mockup C; the
-   frame, fills and edges follow herdr's derived greys. Colour is for "needs you" (amber) and for "failed" (red); the session list keeps "needs you" alone (danielrispler/Falinks#565, decision 1, reopened by spec #1035). */
+   frame, fills and edges follow herdr's derived greys. Colour is for "needs you" (yellow) and for "failed" (red); the session list keeps "needs you" alone (danielrispler/Falinks#565, decision 1, reopened by spec #1035). */
 :root {
   /* Colour. The frame (top bar, list, rail) is darkest; the terminal is the stage, a step lighter; the
      surfaces hold cards and pop-overs. */
@@ -14,7 +14,9 @@
   --focus: #8b887f;
   /* At least 3:1 on every surface (#455): a field's border and a scrollbar's thumb. */
   --field-edge: #ffffff60; --thumb: #ffffff60;
-  --needs-you: #ff8f5e; --needs-you-bg: #3a2318; --needs-you-line: #6b3a24;
+  --needs-you: #ffc53d; --needs-you-bg: #33290f; --needs-you-line: #6b5420;
+  /* Its mark (#1560): a "!" in a speech bubble, 24 by 22, filled in --needs-you's value, as an image reads no token. */
+  --needs-you-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 22'%3E%3Cpath d='M5 1h14a4 4 0 0 1 4 4v7a4 4 0 0 1-4 4h-9l-5 5v-5a4 4 0 0 1-4-4V5a4 4 0 0 1 4-4z' fill='%23ffc53d'/%3E%3Cpath d='M12 4.6v5.2M12 12.5v.1' stroke='%231c1300' stroke-width='2.8' stroke-linecap='round'/%3E%3C/svg%3E");
   --failed: #ff6b6b;
   --shadow: 0 8px 24px #0008; --float: inset 0 0 0 var(--hair) var(--edge), var(--shadow); --shadow-start: -8px 0 24px #0008; --backdrop: #0008;
 
@@ -43,7 +45,7 @@
 
   /* The window's parts (Treatment C's frame, #386). The list's and the strip's widths are layout.ts's too; the rail's is the left panel's. */
   --state-word: 9ch; --list: 252px; --strip: 56px; --rail: 380px; --bar: 34px;
-  --strip-button: calc(var(--strip) - var(--sp-2)); --dot: 6px; --glyph: 10px;
+  --strip-button: calc(var(--strip) - var(--sp-2)); --dot: 6px; --glyph: 10px; --bubble: 20px; --bubble-small: 16px;
   /* A row's fold and Hide: the button, a 24×24 target (#462), and its icon. */
   --control: 24px; --icon: 14px;
   /* An agent's logo in the session list (#382). */

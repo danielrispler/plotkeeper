@@ -121,8 +121,9 @@ body[data-layout="focus"] .list { visibility: hidden; }
 /* The install offer and the port line (#885): muted, one line each. */
 .top-note { display: flex; align-items: center; margin: 0; white-space: nowrap; font-size: var(--size-small); color: var(--muted); }
 .top-note .btn { margin-inline-start: var(--sp-3); }
-/* The needs-you chip (danielrispler/Falinks#572): the count of sessions that need Daniel, in the needs-you colour. */
-.top .chip { color: var(--needs-you); background: var(--needs-you-bg); font-weight: 600; }
+/* The needs-you chip (danielrispler/Falinks#572): the count of sessions that need Daniel, in the needs-you colour, after its mark (#1560). */
+.top .chip { display: inline-flex; align-items: center; gap: var(--sp-3); color: var(--needs-you); background: var(--needs-you-bg); font-weight: 600; }
+.top .chip::before { content: ""; flex: none; width: var(--bubble-small); aspect-ratio: 24 / 22; background: var(--needs-you-mark) center / contain no-repeat; }
 .top .chip:hover { color: var(--needs-you); background: var(--needs-you-line); }
 
 /* The session list: full, or a strip that opens over the map on hover, on click or on `[`; the overlay never moves the map
@@ -140,9 +141,7 @@ body:is(.list-open, .list-peek):not([data-layout="full"]) .full {
               gap: var(--sp-1); font: var(--size-xs) var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; }
 .strip .btn[aria-pressed="true"] { color: var(--fg); }
 .strip .open { font-size: var(--size); color: var(--faint); }
-/* In the strip, needs you is a coloured dot: the pill's word is in the button's title and the glyph's name. */
-.strip .glyph[data-glyph="pill"] { font-size: 0; padding: 0; width: var(--glyph); height: var(--glyph); border-radius: 50%;
-                                   background: var(--needs-you); }
+.strip .glyph[data-glyph="bubble"] { width: var(--bubble-small); }
 /* The muted heading, in sentence case: a collapsed group's title and a question's header. */
 h1, .list summary, .question .header { font-size: var(--size-xs); font-weight: 500; color: var(--muted); }
 h1 { margin: 0 0 var(--sp-4); }
@@ -154,7 +153,7 @@ h1 { margin: 0 0 var(--sp-4); }
 .row .l2 { display: flex; gap: var(--sp-3); font-size: var(--size-small); color: var(--muted); white-space: nowrap; overflow: hidden; }
 .row .name { overflow: hidden; text-overflow: ellipsis; }
 .row.unseen .name { font-weight: 600; }
-/* An agent's logo (#158): one colour, the muted text colour; the "Needs you" pill stays the only colour. */
+/* An agent's logo (#158): one colour, the muted text colour; "Needs you" stays the only colour. */
 .logo { flex: none; display: inline-grid; place-items: center; width: var(--icon); height: var(--icon); color: var(--muted); }
 .logo svg { width: var(--icon); height: var(--icon); }
 /* In the session list the logo is small (#382), so the name leads; a second line is one line at the smallest size, cut with an ellipsis. */
@@ -224,12 +223,13 @@ h1 { margin: 0 0 var(--sp-4); }
 /* A landed task's session: a monochrome check mark, no colour (#53). */
 .glyph[data-glyph="check"]::after { content: "✓"; color: var(--muted); font-size: var(--size-xs); line-height: 1; }
 /* Status by shape (danielrispler/Falinks#572): a spinner while running, a dot at your turn, a filled dot once unseen, a ring
-   when idle or ended, and the "Needs you" pill, the only colour. */
+   when idle or ended, and the "!" bubble when it needs you, the only colour (#1560). The pill is the map's spotlit chip's. */
 .glyph { flex: none; width: var(--glyph); height: var(--glyph); border-radius: 50%; display: grid; place-items: center; }
 .glyph[data-glyph="dot"]::after { content: ""; width: var(--dot); height: var(--dot); border-radius: 50%; background: var(--muted); }
 .glyph[data-glyph="filled"] { background: var(--fg); }
 .glyph[data-glyph="ring"] { box-shadow: inset 0 0 0 var(--hair) var(--faint); }
-.glyph[data-glyph="spinner"] { border: var(--mark) solid var(--line); border-top-color: var(--fg); animation: spin var(--spin) linear infinite; }
+.glyph[data-glyph="spinner"] { border: var(--mark) solid var(--line); border-top-color: var(--fg); animation: spin var(--spin) steps(12) infinite; }
+.glyph[data-glyph="bubble"] { width: var(--bubble); height: auto; aspect-ratio: 24 / 22; border-radius: 0; background: var(--needs-you-mark) center / contain no-repeat; }
 .glyph[data-glyph="pill"] { width: auto; height: auto; border-radius: var(--radius); padding: 0 var(--sp-3); font-size: var(--size-xs);
                             font-weight: 600; line-height: 1.6; color: var(--needs-you); background: var(--needs-you-bg); }
 @keyframes spin { to { transform: rotate(1turn); } }
@@ -488,7 +488,7 @@ h1 { margin: 0 0 var(--sp-4); }
 .plan-step { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-5) var(--sp-6) var(--sp-6); overflow-wrap: anywhere; }
 .plan-tags { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-4); margin: 0; color: var(--faint);
              font-size: var(--size-xs); letter-spacing: .09em; text-transform: uppercase; font-variant-numeric: tabular-nums; }
-/* One tag, one base: a quiet pill; the tones are `.new` (needs you's amber) and `.light` (the brief's cream). */
+/* One tag, one base: a quiet pill; the tones are `.new` (needs you's yellow) and `.light` (the brief's cream). */
 .tag { padding: 0 var(--sp-4); border-radius: var(--radius-pane); background: var(--selected); color: var(--muted); letter-spacing: .02em; text-transform: none; }
 .tag.light { padding: 0 var(--sp-3); color: var(--brief-light); letter-spacing: 0; }
 .plan-title { margin: var(--sp-3) 0 0; font-size: var(--size-large); font-weight: 600; line-height: 1.3; text-wrap: balance; }
@@ -768,7 +768,7 @@ h1 { margin: 0 0 var(--sp-4); }
 
 /* The session panel (spec #1019, ticket #1023): the rail's Context mode, a card, then the "since you looked" timeline, in #998's round
    card's language: hairlines, its padding, uppercase small labels, muted small text. It takes the place of the feed and the Decisions fold;
-   the Intention's box keeps only a Wait tip or "Steps only". Colour is for what needs Daniel (the amber ◆) and for a failure (a failed subagent, in the failure red); a failed check also stands out by glyph,
+   the Intention's box keeps only a Wait tip or "Steps only". Colour is for what needs Daniel (the yellow ◆) and for a failure (a failed subagent, in the failure red); a failed check also stands out by glyph,
    weight and --fg (law colour-for-needs-you-and-failure). Hover only tints and lights the map: nothing it changes moves a row. */
 #view[data-session-panel] > :is(.feed, .decisions) { display: none; }
 /* The panel's grids (this one, the cards', the rows' and an open row's) have a column that may shrink, so a long line in them is cut, wraps
@@ -1557,7 +1557,7 @@ code.map-drafting-name { font-family: var(--mono); font-weight: 400; }
 .map-drafting-body > .btn { align-self: flex-start; }
 .map-drafting-purpose { margin: 0; font-size: var(--size-small); text-wrap: pretty; overflow-wrap: anywhere; }
 .map-drafting-edit { font: inherit; font-size: var(--size-xs); color: var(--muted); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: .2em; }
-/* A flag that needs the person is amber; a rewrite already checked is quiet. */
+/* A flag that needs the person is yellow; a rewrite already checked is quiet. */
 .map-drafting-box { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-4); border: var(--hair) solid var(--line); border-radius: var(--radius-small); }
 .map-drafting-box.review { border-inline-start: var(--mark) solid var(--needs-you); background: var(--chrome); font-size: var(--size-small); color: var(--muted); }
 .map-drafting-box.rewritten :is(.map-drafting-why, .map-drafting-before) { color: var(--muted); }
@@ -1931,7 +1931,7 @@ summary.sheet-link-line:is(:hover, :focus-visible) { background: var(--hover); }
 .hist-sha { grid-column: 3; font: var(--size-xs) var(--mono); color: var(--muted); }
 .hist-actions { grid-column: 2 / 4; justify-self: start; display: flex; gap: var(--sp-3); }
 .banner-text { color: var(--fg); }
-/* A broken law (#312): a loud red dot at the plate's top right, the colour that sits beside Needs you's orange and nowhere else. */
+/* A broken law (#312): a loud red dot at the plate's top right, the colour that sits beside Needs you's yellow and nowhere else. */
 .law-broken { display: inline-block; flex: none; width: calc(var(--sp-5) * var(--now-size, 1)); height: calc(var(--sp-5) * var(--now-size, 1)); border-radius: 50%; background: var(--failed); scale: var(--now-scale, 1); transform-origin: right top; }
 .plate.broken, .plate.broken.open { box-shadow: inset 0 0 0 var(--hair) var(--failed), var(--shadow); }
 .map-legend .law-broken { margin-inline: var(--sp-2); vertical-align: middle; }
