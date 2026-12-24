@@ -178,7 +178,7 @@ With a real `claude` session in the pane (danielrispler/Falinks#466, danielrispl
 ### Questions and "needs you" (danielrispler/Falinks#599)
 
 - [ ] **danielrispler/Falinks#575, a loop without the mouse:** with two sessions asking a question, press ⌘J. The first one that needs you is selected. Tab into the list and press 1: its question is answered. With the terminal focused, 1 types "1" and the card stays open. Press ⌘J for the second, answer it, then ⌘] and ⌘[ to step between sessions.
-- [ ] **danielrispler/Falinks#572:** with several sessions open, which one needs you is clear at a glance: it is first, with the only coloured mark (the "Needs you" pill), and the top bar's chip says "1 needs you". Clicking the chip selects it. In the strip, its dot is coloured.
+- [ ] **danielrispler/Falinks#572:** with several sessions open, which one needs you is clear at a glance: it is first, with the only coloured mark (the yellow "!" bubble), and the top bar's chip says "1 needs you". Clicking the chip selects it. In the strip, its bubble is the only colour.
 - [ ] **danielrispler/Falinks#567:** while one session is shown, let another ask a question. Its row and the needs-you count rise; nothing is typed into or answered in its hidden terminal.
 - [ ] **danielrispler/Falinks#569:** a question, a plan and a permission each dock within the read loop's 200 ms, not after up to 1.2 s. Time the worst of a few, from the terminal's prompt to the card, and record it on danielrispler/Falinks#569 beside 1.2 s.
 - [ ] **danielrispler/Falinks#574:** a question docks at the top of the rail, under the header, and stays there while the rail scrolls. Once answered, the newest card is back at the top.

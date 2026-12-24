@@ -263,8 +263,11 @@ export const fixtures = {
       const project = document.querySelector('[data-project="/w/falinks"] .project-toggle .name');
       if (getComputedStyle(project).fontWeight !== "400") log("snap:fail the empty, inactive project name is not plain");
       const row = name("s2").closest("button");
-      const pill = row.querySelector('[data-glyph="pill"]');
-      if (getComputedStyle(pill).color === selected || getComputedStyle(pill).opacity !== "1") log("snap:fail Needs you lost its accent");
+      // Needs you is the "!" bubble, in the list and in the top bar (#1560), named in words.
+      const bubble = row.querySelector('[data-glyph="bubble"]');
+      for (const [where, mark] of [["the list", getComputedStyle(bubble)], ["the top bar", getComputedStyle(document.getElementById("needs-you"), "::before")]])
+        if (!mark.backgroundImage.startsWith('url("data:image/svg+xml') || !(parseFloat(mark.width) >= 16) || !(parseFloat(mark.height) >= 14)) log("snap:fail no bubble in " + where + ": " + [mark.width, mark.height, mark.backgroundImage.slice(0, 40)]);
+      if (bubble.getAttribute("aria-label") !== "Needs you") log("snap:fail the bubble is named " + bubble.getAttribute("aria-label"));
       row.focus();
       if (!row.matches(":focus-visible") || style("s2").color !== selected) log("snap:fail keyboard focus did not brighten the session name");
       row.blur();
