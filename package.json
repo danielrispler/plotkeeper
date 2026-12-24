@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "lint": "biome lint --error-on-warnings .",
-    "build": "tsc && tsc -p scripts/snap && cp -p ui/index.html ui/tokens.css ui/style.css ui/manifest.webmanifest dist/ && mkdir -p dist/icons && cp -p ui/icons/* dist/icons/ && mkdir -p dist/vendor && cp -p node_modules/marked/lib/marked.umd.js dist/vendor/",
+    "build": "tsc && tsc -p scripts/snap && cp -p ui/index.html ui/tokens.css ui/style.css ui/map-crew.css ui/manifest.webmanifest dist/ && mkdir -p dist/icons && cp -p ui/icons/* dist/icons/ && mkdir -p dist/vendor && cp -p node_modules/marked/lib/marked.umd.js dist/vendor/",
     "snap": "sh scripts/check/muzzle.sh snap-focused node scripts/snap/snap.mjs",
     "snap:journey": "node scripts/snap/journey.mjs",
     "snap:all": "sh scripts/check/muzzle.sh snap-all node scripts/snap/all.mjs",

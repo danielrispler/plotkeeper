@@ -1,0 +1,81 @@
+/* What stands on the map's plates of the sessions (#1561): the count badges and their list, the spotlit session's chips and the
+   footprint's brackets. Every value is a token from tokens.css, as in style.css, which comes first. */
+
+/* What a plate's foot holds: the spotlit session's chip, or a session badge at its corner. */
+.plate-chips { position: absolute; left: var(--sp-4); right: calc(-1 * var(--badge-out)); bottom: calc(-1 * var(--badge-down)); display: flex; gap: var(--sp-2);
+               align-items: flex-end; min-height: calc(var(--badge) * var(--mark-scale)); pointer-events: none; } /* as tall as the scaled badge, whose list opens from it */
+.plate-chips > * { pointer-events: auto; }
+/* Corner brackets share a decorative layer. A spotlit session's footprint (#559) is firm on its latest turn's parts and faint on the rest. */
+.plate.foot-firm::after, .plate.foot-faint::after, .plate.commit-bracket::after,
+:where(.map-world:not([data-zoom-band^="overview"])) .plate.week-bracket::after {
+  content: ""; position: absolute; inset: calc(-1 * var(--foot-gap)); pointer-events: none; --c: var(--foot-faint);
+  background: linear-gradient(var(--c), var(--c)) 0 0 / var(--foot-arm) var(--mark), linear-gradient(var(--c), var(--c)) 0 0 / var(--mark) var(--foot-arm),
+              linear-gradient(var(--c), var(--c)) 100% 0 / var(--foot-arm) var(--mark), linear-gradient(var(--c), var(--c)) 100% 0 / var(--mark) var(--foot-arm),
+              linear-gradient(var(--c), var(--c)) 0 100% / var(--foot-arm) var(--mark), linear-gradient(var(--c), var(--c)) 0 100% / var(--mark) var(--foot-arm),
+              linear-gradient(var(--c), var(--c)) 100% 100% / var(--foot-arm) var(--mark), linear-gradient(var(--c), var(--c)) 100% 100% / var(--mark) var(--foot-arm);
+  background-repeat: no-repeat;
+}
+.plate.foot-firm::after { --c: var(--foot-firm); }
+/* Session badges (#562): one count per part, a pill hanging from its plate's bottom right corner, the number of marked sessions on it; Needs
+   you's colours when one of them needs Daniel, the one coloured thing; dimmed while another session is spotlit, a needs-you badge kept
+   full. It keeps its size on screen by `scale`, so a zoom step never lays its text out again. Zoomed far out it moves
+   to the right, to leave the name its room, within the least gaps between plates: 32 px to the right and 16 px down. */
+.map-world { --mark-scale: max(1, 1 / var(--cam-scale, 1)); --badge-out: clamp(var(--sp-3), var(--badge-w) * var(--mark-scale) - var(--badge-in), var(--badge-out-max)); --badge-down: min(var(--badge) / 2 * var(--mark-scale), var(--badge-drop)); }
+.btn.session-badge { position: relative; z-index: var(--z-raise); /* over a footprint's brackets */ flex: none; min-width: var(--badge-w); height: var(--badge); padding: 0 var(--sp-2); border-radius: calc(var(--badge) / 2);
+                     font-size: var(--size-small); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; text-align: center; text-box: trim-both cap alphabetic;
+                     color: var(--fg); background: var(--raised); box-shadow: 0 0 0 var(--hair) var(--badge-edge); transition: opacity var(--motion), box-shadow var(--motion);
+                     margin-inline-start: auto; scale: var(--mark-scale); transform-origin: right bottom; }
+.btn.session-badge::before { content: ""; position: absolute; inset: calc((var(--badge) - var(--control)) / 2); } /* a 24 px target around the small pill (#462) */
+.btn.session-badge:hover:not(:disabled, [aria-disabled="true"]) { background: var(--raised); color: var(--fg); box-shadow: 0 0 0 var(--hair) var(--muted); }
+.btn.session-badge.needs-you, .btn.session-badge.needs-you:hover:not(:disabled, [aria-disabled="true"]) { color: var(--needs-you); background: var(--needs-you-bg); box-shadow: 0 0 0 var(--hair) var(--needs-you); }
+.btn.session-badge.dim { opacity: var(--badge-dim); }
+@media (prefers-reduced-motion: reduce) { .btn.session-badge { transition: none; } }
+.btn.session-badge[aria-expanded="true"] { box-shadow: 0 0 0 var(--mark) var(--ring-warm); }
+/* The spotlit session's chip on its latest turn's parts: its logo, full name, the Needs-you pill when it needs you, and on its home part its
+   line; cut to the plate's width, its title holding the whole. */
+.spot-chip { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; max-width: calc(100% - var(--badge-out) - var(--sp-4)); padding: 0 var(--sp-4); font-size: var(--size-small); line-height: 1.6;
+             border-radius: var(--radius); color: var(--fg); background: var(--raised); box-shadow: inset 0 0 0 var(--hair) var(--plate-edge), var(--shadow); }
+.spot-chip .glyph[data-glyph="pill"] { font-size: inherit; }
+.spot-chip .logo, .spot-chip .logo svg, .badge-list .logo, .badge-list .logo svg { width: var(--logo); height: var(--logo); }
+.spot-chip-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.spot-chip-line { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.spot-chip-line::before { content: "· " / ""; }
+/* A badge's list: a popover in the top layer, anchored to its part's chip row, the badge's place (`.list-anchor`, `map-agents.ts`). Each
+   session is a row of its logo, full name, state and line; its Workers on the part follow, indented. */
+.badge-list { position: fixed; inset: auto; margin: 0; border: 0; width: var(--badge-list); max-height: calc(100vh - 2 * var(--sp-5)); overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-3);
+              border-radius: var(--radius); color: var(--fg); background: var(--surface); box-shadow: var(--float); position-anchor: --badge-list; }
+.badge-list:popover-open { display: grid; gap: var(--sp-1); }
+.plate-chips.list-anchor { anchor-name: --badge-list; }
+/* The badge's list and the plate menu (`style.css`) open by one rule (spec #1035): under what opened them, their end edge at its end, flipping over it,
+   or to its other side, when they would leave the window. Chrome 157+. */
+.badge-list { margin-block: var(--sp-4); position-area: block-end span-inline-start; position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline; }
+.btn.session-pick { display: grid; grid-template-columns: var(--logo) minmax(0, 1fr); align-items: baseline; gap: 0 var(--sp-3); padding: var(--sp-3) var(--sp-4);
+                    text-align: start; white-space: normal; overflow-wrap: anywhere; }
+.btn.session-pick { background: none; }
+.btn.session-pick:hover:not(:disabled, [aria-disabled="true"]) { background: var(--hover); }
+.btn.session-pick:active:not(:disabled, [aria-disabled="true"]) { background: var(--selected); }
+.session-pick > :not(.logo) { grid-column: 2; }
+.session-pick-name { font-size: var(--size-small); font-weight: 600; }
+.session-pick-state { font-size: var(--size-xs); color: var(--faint); }
+.session-pick-state.needs-you { font-weight: 600; color: var(--needs-you); }
+.session-pick-line { font-size: var(--size-small); color: var(--muted); }
+.btn.session-pick.worker { padding-block: var(--sp-2); }
+.session-pick.worker .session-pick-name { font-weight: 400; color: var(--muted); }
+.session-pick.worker .session-pick-name::before { content: "\21B3  " / ""; }
+
+/* By zoom and plate: no chip in the overview, a bigger one at caption size, and one clear of a closed zone's part count and of the
+   marks at a plate's foot. */
+.map-world[data-zoom-band^="overview"] .spot-chip { display: none; }
+.map-world[data-zoom-band="captions"] .spot-chip { font-size: var(--size); }
+.plate.zone .spot-chip { translate: 0 var(--sp-6); }
+.plate:not(.zone):has(.plate-unverified, .plate-marks > *) .spot-chip { translate: 0 var(--sp-2); }
+/* The name leaves room for the part of the badge that rises beside it: 16 px until the badge can move no further out (below 37%), so a
+   zoom step never wraps it again. A broken law's dot already leaves it more. */
+.map-world[data-zoom-band^="overview"] .plate:not(.broken):has(.session-badge) .plate-name { margin-inline-end: max(var(--sp-6), var(--badge-w) * var(--mark-scale) - var(--badge-out-max) - var(--sp-5)); }
+/* The count hangs over the plate's corner, so the foot's marks and words stand left of it. */
+.map-world:not([data-zoom-band^="overview"]) .plate:has(.session-badge) :is(.plate-marks, .plate-unverified) { right: var(--sp-7); }
+.map-world[data-zoom-band="detail"] .plate:has(.session-badge):has(.plate-unverified) .plate-marks { right: calc(var(--sp-7) + var(--not-verified) + var(--sp-3)); }
+/* The overview has no room at the foot for the count and a broken law's mark both, so there the mark takes the plate's top right. */
+.map-world[data-zoom-band^="overview"] .plate:has(.session-badge) .plate-marks { top: var(--sp-4); bottom: auto; }
+.map-world[data-zoom-band^="overview"] .plate:has(.session-badge) .plate-marks > * { transform-origin: right top; }
+.map-world[data-zoom-band^="overview"] .plate.zone:has(.session-badge) .plate-marks { right: calc(var(--sp-4) + var(--zone-toggle) + var(--sp-3)); }

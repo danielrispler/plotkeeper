@@ -235,6 +235,7 @@ function badgeButton(part: string, badge: Badge, dim: boolean, what = "part"): H
   });
   button.addEventListener("click", (event) => event.stopPropagation());
   button.dataset.part = part;
+  button.dataset.onPlate = "";
   button.setAttribute("aria-label", `${count} ${count === 1 ? "session" : "sessions"} on this ${what}${asking ? `, ${asking} ${asking === 1 ? "needs" : "need"} you` : ""}`);
   button.setAttribute("aria-expanded", String(listOpen() && listPart === part));
   hint(button, [...badge.rows.map((row) => `${deps.name(row.session)} · ${stateWord(row.session)}`), "Show these sessions"].join("\n"));
@@ -247,6 +248,7 @@ function spotChip(session: Session, home: boolean, part: string): HTMLElement {
   const chip = text("span", "", `spot-chip${session.state === "needs_you" ? " needs-you" : ""}`);
   chip.append(logo(logoKey(session), undefined, `chip-${session.id}-${part}`), text("span", deps.name(session), "spot-chip-name"), ...(session.state === "needs_you" ? [needsYouPill()] : []), ...(line ? [text("span", line, "spot-chip-line")] : []));
   chip.setAttribute("data-key", `chip-${session.id}-${part}`);
+  chip.dataset.onPlate = "";
   return hint(chip, [deps.name(session), stateWord(session), ...(line ? [line] : [])].join("\n"));
 }
 

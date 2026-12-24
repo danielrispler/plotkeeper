@@ -335,7 +335,7 @@ function firstFrameText() {
     size: Number.parseFloat(getComputedStyle(caption).fontSize) * scale,
   }));
   const titles = [...world.querySelectorAll(".plate-name")];
-  const text = [...world.querySelectorAll(".plate-name, .plate-caption, .plate-state, .plate-count, .plate-unverified, .session-badge, .actor, .spot-chip, .spot-chip .glyph, .moment-agent, .moment-mark, .plate-tag, .zone-toggle, .plan-badges > *")]
+  const text = [...world.querySelectorAll(".plate-name, .plate-caption, .plate-state, .plate-count, .plate-unverified, [data-on-plate], [data-on-plate] .glyph, .actor, .moment-agent, .moment-mark, .plate-tag, .zone-toggle, .plan-badges > *")]
     .filter((node) => node.checkVisibility())
     .map((node) => ({ words: node.textContent, size: Number.parseFloat(getComputedStyle(node).fontSize) *
       scale * Number.parseFloat(getComputedStyle(node).scale === "none" ? "1" : getComputedStyle(node).scale) }));

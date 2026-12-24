@@ -4,7 +4,7 @@
 // step, and a playing PR brief makes the light step aside. Drawn whole on the tests' small DOM (`dom.mjs`).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { styles } from "./css.mjs";
 import { El, fakeDocument } from "./dom.mjs";
 
 const els = new Map();
@@ -150,7 +150,7 @@ test("the session's footprint brackets, session badge and fog stay on a dimmed p
   assert.deepEqual(["plan-dim", "foot-firm", "fog-thick"].map((c) => classes(sheet).includes(c)), [true, true, true]);
   assert.ok(sheet.querySelector(".spot-chip"));
   // The page's rules dim a plate's body only: never the plate itself, its chips (the session's badge or chip) or its brackets (::after).
-  const rules = readFileSync(new URL("../style.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").match(/[^{}]*plan-dim[^{}]*\{[^}]*\}/g) ?? [];
+  const rules = styles().match(/[^{}]*plan-dim[^{}]*\{[^}]*\}/g) ?? [];
   assert.ok(rules.length > 0);
   for (const rule of rules) {
     const selectors = rule.slice(0, rule.indexOf("{")).split(",").map((one) => one.trim());
