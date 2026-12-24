@@ -1,10 +1,12 @@
 // What the agents on the map cost (spec #1556, "Performance"; #1565), by hand:
-//   sh scripts/check/muzzle.sh snap-all node scripts/snap/load.mjs [--seconds 76] [--shots <folder>] <name>=<checkout> ...
+//   muzzle run --rule snap-all --slots 9 --run-timeout 900 -- node scripts/snap/load.mjs [--seconds 76] [--shots <folder>] <name>=<checkout> ...
 // Each checkout holds a release build (`npm run build`, then `cargo build --release --locked -p studio-server`), so today's build and a new one
-// are measured in one run, one after the other. Each gets its own plotkeeper on a throwaway home and a repository with the 28-part map of the
+// are measured in one run, side by side: a Mac slows its cores when they have little to do, and the same work is then a larger share of one, so
+// two builds compare only under the same clock. Each gets its own plotkeeper on a throwaway home and a repository with the 28-part map of the
 // `mapAgentsDense` fixture, and its own Chrome with the machine's graphics, 1440x900 at 2x. Six scripted agents write the event log as the
 // hook does. Every number is CPU time as a share of one core: `page` is Chrome's renderer and graphics processes, which the budget is for, and
-// `server` is plotkeeper with the `git` it runs.
+// `server` is plotkeeper with the `git` it runs. On a Mac `work` is what the page's two processes did, in millions of instructions a second,
+// which no clock changes, and `clock` how fast the cores ran it.
 // - at rest: the six run and nothing happens (budget 1%).
 // - working: at the pace measured on real sessions, a step every 6 s, a change every 19 s, 76 s on a part (budget 6%), for `--seconds`: at 76 each
 //   of the six travels once. Past five minutes it says every five what is used so far.
@@ -12,13 +14,13 @@
 // - hidden: the same, with another tab in front (budget about 0%).
 // Beside each: the page's memory after a forced collection, its elements, and the animations of the agents that are under way.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { parseArgs } from "node:util";
+import { parseArgs, promisify } from "node:util";
 import { denseMap } from "./fixtures-agents.ts";
 
 const chromePath = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -161,17 +163,30 @@ async function used({ browser, server }) {
   return { at: performance.now() / 1000, renderer: of("renderer"), gpu: of("gpu"), server: time.split(/[-:]/).reduce((sum, part) => sum * 60 + Number(part), 0) };
 }
 
+// What the page's processes did in the next `length` seconds: `top` counts it from one sample to the next. Nothing where it can't.
+async function counted({ browser }, length) {
+  if (process.platform !== "darwin") return () => "";
+  const { processInfo } = await browser("SystemInfo.getProcessInfo");
+  const ids = processInfo.filter(({ type }) => /^(renderer|gpu)$/i.test(type)).flatMap(({ id }) => ["-pid", String(id)]);
+  const { stdout } = await promisify(execFile)("top", ["-l", "2", "-s", String(length), "-stats", "pid,instrs,cycles", ...ids]);
+  const rows = stdout.split("PID").at(-1).split("\n").map((line) => line.trim().split(/\s+/).map(Number)).filter((row) => row.length === 3 && row[0] > 0);
+  const [instructions, cycles] = [1, 2].map((at) => rows.reduce((sum, row) => sum + row[at], 0) / length);
+  return (busy) => `   work ${(instructions / 1e6).toFixed(0)}M/s   clock ${(cycles / busy / 1e9).toFixed(1)} GHz`;
+}
+
 const share = (a, b, ...kinds) => `${((100 * kinds.reduce((sum, kind) => sum + b[kind] - a[kind], 0)) / (b.at - a.at)).toFixed(1)}%`;
 async function measure(run, what, length) {
   const { name, page, js } = run;
   const start = await used(run);
   for (let left = length; left > 0; left -= SLICE) {
-    await delay(Math.min(left, SLICE) * 1000);
+    const slice = Math.min(left, SLICE);
+    const before = await used(run);
+    const [work] = await Promise.all([counted(run, slice), delay(slice * 1000)]);
     const now = await used(run);
     await page("HeapProfiler.collectGarbage");
     const heap = (await page("Runtime.getHeapUsage")).usedSize / 1e6;
     const [elements, trips] = await js(`[document.querySelectorAll("*").length, document.getAnimations().filter((one) => one.effect?.target?.closest?.(".plate, .crew-trips")).length]`);
-    console.log(`${name.padEnd(8)} ${what.padEnd(8)} ${String(Math.round(now.at - start.at)).padStart(5)} s   page ${share(start, now, "renderer", "gpu").padStart(5)} (${share(start, now, "renderer")} + graphics ${share(start, now, "gpu")})   server ${share(start, now, "server").padStart(5)}   heap ${heap.toFixed(1)} MB   elements ${elements}   animations ${trips}`);
+    console.log(`${name.padEnd(8)} ${what.padEnd(8)} ${String(Math.round(now.at - start.at)).padStart(5)} s   page ${share(start, now, "renderer", "gpu").padStart(5)} (${share(start, now, "renderer")} + graphics ${share(start, now, "gpu")})   server ${share(start, now, "server").padStart(5)}${work((now.renderer + now.gpu - before.renderer - before.gpu) / (now.at - before.at))}   heap ${heap.toFixed(1)} MB   elements ${elements}   animations ${trips}`);
   }
 }
 
@@ -194,11 +209,22 @@ async function shoot({ name, page }, what) {
   writeFileSync(join(options.shots, `${name}-${what}.png`), Buffer.from(data, "base64"));
 }
 
+const stops = [];
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => {
+  for (const stop of stops) stop();
+  process.exit(1);
+});
+
 async function measured(build) {
   // plotkeeper skips a project in the system's temp folders.
   const work = realpathSync(mkdtempSync(join(homedir(), ".plotkeeper-load-")));
   const started = [];
   let six;
+  // Stopped by hand or by muzzle, it leaves nothing behind.
+  stops.push(() => {
+    for (const child of started) child.kill("SIGKILL");
+    rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
   try {
     const { server, url, six: made } = await startServer(build, work);
     started.push(server);
@@ -232,5 +258,5 @@ async function measured(build) {
   }
 }
 
-for (const build of builds) await measured(build);
+await Promise.all(builds.map(measured));
 process.exit(0);

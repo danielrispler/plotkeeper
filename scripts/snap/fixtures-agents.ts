@@ -606,6 +606,13 @@ const mapAgentTripCut = (): Fixture => {
         if (avatar("a1")?.getAnimations().length) log("snap:fail " + when + " leaves its avatar moving");
         shows(when, part, true);
       };
+      // The list's spinners step together, whenever each row came: every step is a drawing of the page, and theirs is one.
+      await go("hook");
+      await wait(130);
+      await tell(on.hook, { ...on.hook, id: "a2" });
+      await wait(130);
+      const spins = document.getAnimations().filter((one) => one.animationName === "spin");
+      if (spins.length < 3 || new Set(spins.map((one) => Math.round(one.currentTime % 900))).size > 1) log("snap:fail the list's spinners turn apart: " + spins.map((one) => Math.round(one.currentTime % 900)).join());
       await go("hook");
       await settled();
       await half("hook", "shell", "a redraw");

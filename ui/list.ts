@@ -63,6 +63,10 @@ export function startList(given: ListDeps) {
     staleDots();
     drawSidebar();
   });
+  // The rows' spinners step together, whenever each row came: a step is a drawing of the page, almost all it costs at rest, and theirs is one (#1565).
+  document.addEventListener("animationstart", ({ animationName, target }) => {
+    if (animationName === "spin") for (const turn of (target as Element).getAnimations()) turn.startTime = 0;
+  });
 }
 
 // The project header's quiet dot (#386): a broken law or a waiting PR brief, never mist (#1376), drawn as the map's mist. Its hover names which
