@@ -117,11 +117,11 @@ const colour = (node: HTMLElement, session: Session) => {
 const TIMES = { avatar: [240, 220], light: [460, 760], reduced: 333, slide: 420, after: 160 } as const;
 const SLIDE = "cubic-bezier(.5, 0, .2, 1)";
 // A change, seen as it lands: the light over its part from where its agent stands, the halo round the agent, and the file's pixel.
-const CHANGE: { part: Keyframe[]; agent: Keyframe[]; pixel: Keyframe[]; ms: [number, number, number] } = {
+const CHANGE: { part: Keyframe[]; agent: Keyframe[]; pixel: Keyframe[]; ms: number } = {
   part: [{}, { opacity: 0.6, offset: 0.2 }, { opacity: 0 }],
   agent: [{}, { opacity: 1, offset: 0.25 }, { opacity: 0 }],
   pixel: [{ opacity: 0, transform: "scale(2.3)" }, { opacity: 1, transform: "scale(1.8)", offset: 0.14 }, { opacity: 0, transform: "none" }],
-  ms: [1100, 1000, 900],
+  ms: 900,
 };
 // Whether this draw animates: the map was here before it, with everybody in place (`settled`), and somebody can see it.
 let moving = false;
@@ -367,10 +367,10 @@ function brighten(plate: HTMLElement, one: Standing, path: string) {
   if (!slot || drawn?.crew.quiet || !animates(slot) || reduced()) return;
   prop(slot, "--disc", agentColours(logoKey(one.session)).disc);
   prop(slot, "--seat", String(placeOn(plate, one.key).seat));
-  const [part, agent, pixel] = CHANGE.ms;
-  slot.animate(CHANGE.part, { pseudoElement: "::before", duration: part, easing: "ease-out" });
-  avatars.get(one.key)?.node.animate(CHANGE.agent, { pseudoElement: "::before", duration: agent, easing: "ease-out" });
-  plates.get(idOf(plate))?.pixels.get(path)?.animate(CHANGE.pixel, { pseudoElement: "::after", duration: pixel, easing: "ease-out" });
+  const timing = { duration: CHANGE.ms, easing: "ease-out" };
+  slot.animate(CHANGE.part, { ...timing, pseudoElement: "::before" });
+  avatars.get(one.key)?.node.animate(CHANGE.agent, { ...timing, pseudoElement: "::before" });
+  plates.get(idOf(plate))?.pixels.get(path)?.animate(CHANGE.pixel, { ...timing, pseudoElement: "::after" });
 }
 
 // The avatar's size on screen on the map last drawn.
