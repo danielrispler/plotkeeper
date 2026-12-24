@@ -78,7 +78,7 @@ jobs:
       - if: steps.code.outputs.run == 'true' && matrix.name != 'ubuntu rust' && (success() || steps.rust.outcome == 'failure')
         run: node scripts/check/slot.mjs npm run check:static && npm run test:node
 
-  # Every snap fixture in the shared headless browser (`npm run snap:all`, scripts/snap/shared.mjs), on drafts too (#1581). Not required yet.
+  # Every snap fixture in the shared headless browser (`npm run snap:all`, scripts/snap/shared.mjs), on drafts too (#1581). `main` requires it (#1585).
   snap:
     name: ubuntu snap
     runs-on: ubuntu-latest
