@@ -39,7 +39,7 @@ export const mapScrubbed = (): Fixture => {
       if (document.querySelector("#map-sheet .catch-up-card")) log("snap:fail a past commit's sheet has a catch-up card");
       const pastSheet = document.querySelector("#map-sheet .sheet");
       const rowsSurface = pastSheet.querySelector(".sheet-folds");
-      if (!rowsSurface.previousElementSibling?.matches(".sheet-purpose, .sheet-caption")) log("snap:fail the past sheet's rows do not follow its description");
+      if (!rowsSurface.previousElementSibling?.matches(".here-slot:empty")) log("snap:fail the past sheet's rows do not follow its description");
       pastSheet.querySelector(".sheet-details").click();
       const pastTier = pastSheet.querySelector(".sheet-tier");
       if (pastTier?.tagName !== "SPAN" || !pastTier.checkVisibility() || pastSheet.querySelector(".sheet-ci-chip, .sheet-ci-fail")) log("snap:fail the past sheet has no plain tier or shows live CI");

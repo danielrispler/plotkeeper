@@ -1,21 +1,21 @@
 // The scan screen (spec danielrispler/plotkeeper#753, "The free scan"; tickets #760, #761): a git repository with no map opens on its free scan. The
-// proposed parts are grey plates, each with its folder and file count and the badge of the agents on it (#1562, `map-agents.ts`), with no fog
+// proposed parts are solid plates, each with its folder and file count and the badge of the agents on it (#1562, `map-agents.ts`), with no fog
 // or footprints, and the import links the readers computed are lines between them, below a card: the title, one line, Draft the map with its recommendation, and two drawers' openers.
 // The card says how many loose files the scan's placement rule placed (spec #1092, "Placement"), and the Adjust drawer lists them, a row a
 // folder with its reason and a choice to change it (Placed for you), and the folders left out; the other holds the copy-prompt for another agent. A plate's press opens its
-// Merge into… and Split by subfolders; a zone (spec #855) is an open frame round its parts' plates, and its header's press opens Back to one
-// part. Each edit goes to the server, which computes the lines again (`map_scan_edit`); its answer redraws the
-// plates and lines and patches the panel in place, so the panel keeps its scroll and its focus. Only choices are saved. The skeleton is the
-// value `map.ts` holds, the first draw chooses the layout, and the map camera frames them. `map-model.ts` holds its words.
+// panel of facts (`map-here.ts`, #1564). The Adjust drawer has a row for each part and zone: Merge into… and Split by subfolders, or Back to one
+// part. A zone (spec #855) is an open frame round its parts' plates, and its header's press opens the drawer at its row.
+// Each edit goes to the server, which computes the lines again (`map_scan_edit`); its answer redraws the plates and lines and patches the
+// panel in place, so the panel keeps its scroll and its focus. Only choices are saved. The skeleton is the value `map.ts` holds, the first draw chooses the layout, and the map camera frames them. `map-model.ts` holds its words.
 
-import { paintScanWeek, readWeek, scanWeekLine } from "./map-week.js";
-import { availability, closeButton, hint, isUnavailable, messageOf, patch, pressable, prose, svg, text } from "./dom.js";
+import { readWeek } from "./map-week.js";
+import { availability, closeButton, hint, isUnavailable, keyed, messageOf, patch, pressable, prose, svg, text } from "./dom.js";
 import { UNREACHABLE } from "./transport.js";
 import { buildTime, counted, frameSize, insideSpots, ignoredFolders, languagesLine, type MapDoc, openAt, own, parseMap, placement, type Point, plateSize, rimPoint, rolledLines, scanPrompt, organicLayout, unrecognisedLine, points, put, zoneOf } from "./map-model.js";
 import { firstSurface, type MapSurface } from "./map-surface.js";
 import { copyButton } from "./copy-button.js";
 import { buildUsage, LARGE_ABOVE, withHover } from "./run-cost.js";
-import type { MapDraft, MapScan, MapState, Placement, ScanEdit } from "./types.js";
+import type { MapDraft, MapScan, MapState, MapWeek, Placement, ScanEdit } from "./types.js";
 
 type Doc = Extract<MapDoc, { ok: true }>;
 type Part = Doc["parts"][number];
@@ -26,6 +26,8 @@ type Zone = Doc["zones"][number];
  * starts the drafting run from the skeleton as the edits leave it (#763), and `refused` is why the last start was refused, or null.
  * `placed` is the loose files as placed for the person, `targets` the parts a row may go into (the scan's own, still on the map), and
  * `choose` moves a row (by its folder) to a choice of `PlacedRow`; `makeParts` gives each folder the scan did not recognise its own part.
+ * `open` shows who is on a part (`map-here.ts`), whose commits come from the week, which `week` hears once a draw, null until it is read,
+ * and again when it is.
  */
 export type ScanActs = {
   edit: (edit: ScanEdit) => void;
@@ -38,6 +40,8 @@ export type ScanActs = {
   targets: string[];
   choose: (folder: string, choice: string) => void;
   makeParts: () => void;
+  open: (part: string) => void;
+  week: (answer: MapWeek | null) => void;
 };
 
 /**
@@ -109,37 +113,43 @@ export function placedLine(rows: PlacedRow[]): string | null {
 const filesWord = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
 // "a/, b/ and c/".
 const listed = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
-// The plate to focus once the next draw is in: a merge's target, the split part, or a folded zone's merged part; its plate's key.
-let focusAfter: string | null = null;
+// Whether the first plate takes the focus once the next draw is in: the press that made the parts went with its message.
+let focusFirst = false;
 // The drawer's control to focus once the next scan is drawn, after a press took the pressed one away: its `data-focus`, or, with none
-// such, the open drawer's Close.
+// such, the row now in the pressed row's place (`rowPlace`; none, -1), else the open drawer's Close.
 let panelFocus: string | null = null;
+let rowPlace = -1;
 // The scan each screen's plates were drawn from.
 const canvasOf = new WeakMap<HTMLElement, MapScan>();
 
-// A plate's actions: Merge into… the other parts, and Split by subfolders, muted with a reason when its folders have none to split by.
-function plateActions(menu: HTMLElement, doc: Doc, scan: MapScan, id: string, acts: ScanActs) {
+// What a part's row in Adjust parts holds: Merge into… the other parts, and Split by subfolders, muted with a reason when its folders have
+// none to split by.
+function partActions(doc: Doc, scan: MapScan, id: string, acts: ScanActs): HTMLElement[] {
   const part = doc.parts.find((each) => each.id === id);
-  if (!part) return;
-  const close = () => menu.hidePopover();
-  const nodes: HTMLElement[] = [text("p", part.name, "map-scan-actions-title")];
+  if (!part) return [];
+  const nodes: HTMLElement[] = [];
   const others = doc.parts.filter((each) => each.id !== id);
   if (others.length) {
-    const merge = text("form", "", "map-scan-merge");
+    const merge = keyed(text("form", "", "map-scan-merge"), `scan merge-form ${id}`);
     const pick = text("select", "", "field map-scan-pick");
-    pick.id = "map-scan-merge-into";
+    pick.id = `map-scan-merge-${id}`;
     pick.name = "into";
-    pick.append(...others.map((other) => Object.assign(text("option", other.name), { value: other.id })));
-    const label = text("label", "Merge into", "map-scan-label");
+    pick.required = true;
+    // Keyed, so a part chosen here stays chosen while an edit elsewhere takes another out of the list.
+    const option = (words: string, value: string) => keyed(Object.assign(text("option", words), { value }), `into ${value}`);
+    pick.append(option("Merge into…", ""), ...others.map((other) => option(other.name, other.id)));
+    const label = text("label", `Merge ${part.name} into`, "visually-hidden");
     label.htmlFor = pick.id;
     const go = Object.assign(pressable(text("button", "Merge", "btn small"), null), { type: "submit" });
     go.dataset.key = `scan merge ${id}`;
+    // Rows open together hold the same words: each control's name says whose it is.
+    go.setAttribute("aria-label", `Merge: ${part.name}`);
     hint(go, `Put ${part.name}'s folders into the part chosen; the lines are drawn again`);
     merge.append(label, pick, go);
     merge.addEventListener("submit", (event) => {
       event.preventDefault();
-      focusAfter = `scan ${pick.value}`;
-      close();
+      if (!pick.value) return;
+      panelFocus = `part:${pick.value}`;
       acts.edit({ kind: "merge", part: id, into: pick.value });
     });
     nodes.push(merge);
@@ -147,59 +157,119 @@ function plateActions(menu: HTMLElement, doc: Doc, scan: MapScan, id: string, ac
   const into = own(scan.splits, id);
   const split = pressable(text("button", "Split by subfolders", "btn small"), null, () => {
     if (isUnavailable(split)) return;
-    focusAfter = `scan ${id}`;
-    close();
+    // A part whose every file goes to a subfolder's part is gone: its zone, or its first new part, is in its place.
+    const row = split.closest(".map-scan-part");
+    rowPlace = row ? [...(row.parentElement?.querySelectorAll(".map-scan-part") ?? [])].indexOf(row) : -1;
+    panelFocus = `part:${id}`;
     acts.edit({ kind: "split", part: id });
   });
   split.dataset.key = `scan split ${id}`;
+  split.setAttribute("aria-label", `Split by subfolders: ${part.name}`);
   // A part in no zone becomes a zone of its subfolders' parts; a zone's part adds them to its zone (spec #855).
   const words = id in zoneOf(doc) ? `Make a part of each of ${listed(into ?? [])}` : `Make a zone of ${listed(into ?? [])}`;
   availability(split, words, into ? null : "Its folders have no subfolders of code to split by");
   nodes.push(split);
-  menu.setAttribute("aria-label", "Change this part");
-  menu.replaceChildren(...nodes);
+  return nodes;
 }
 
-// A zone's actions (spec #855): Back to one part, which merges its parts into its first, the plate the focus goes to.
-function zoneActions(menu: HTMLElement, zone: Zone, parts: Part[], acts: ScanActs) {
+// What a zone's row holds (spec #855): Back to one part, which merges its parts into its first.
+function zoneActions(zone: Zone, parts: Part[], acts: ScanActs): HTMLElement[] {
   const fold = pressable(text("button", "Back to one part", "btn small"), null, () => {
-    focusAfter = `scan ${parts[0]?.id}`;
-    menu.hidePopover();
+    panelFocus = `part:${parts[0]?.id}`;
     acts.edit({ kind: "fold", zone: zone.id });
   });
   fold.dataset.key = `scan fold ${zone.id}`;
-  hint(fold, `Merge its ${parts.length} parts into one`);
-  menu.setAttribute("aria-label", "Change this zone");
-  menu.replaceChildren(text("p", zone.name, "map-scan-actions-title"), fold);
+  fold.setAttribute("aria-label", `Back to one part: ${zone.name}`);
+  return [hint(fold, `Merge its ${parts.length} parts into one`)];
 }
 
-// A press that opens actions beside the opener pressed: the opener and the press itself.
-type Press = (open: HTMLElement, event: MouseEvent) => void;
+// The controls of each row of the screen drawn last, by the row's key. A row builds its own as it opens: each part lists every other.
+let controls = new Map<string, () => HTMLElement[]>();
+const fillRow = (row: HTMLDetailsElement) => {
+  const body = row.querySelector(".map-scan-part-body");
+  if (body && !body.childElementCount) body.append(...(controls.get(row.dataset.key ?? "")?.() ?? []));
+};
 
-// A grey plate: its name, its folder (and how many more a merged part has) and file count, on a button that opens its actions,
-// and the slot of what stands on it.
-function plateOf(part: Part, files: number, press: Press): HTMLElement {
+// A row of Adjust parts, `key` its part or zone: its name and `words`, unfolding to its controls. `open` keeps one open across a draw.
+type Row = { key: string; name: string; words: string; tip: string; inZone: boolean; actions: () => HTMLElement[] };
+function adjustRow({ key, name, words, tip, inZone, actions }: Row, open: ReadonlySet<string>): HTMLElement {
+  const row = keyed(text("details", "", `sheet-fold map-scan-part${inZone ? " in-zone" : ""}`), `adjust ${key}`);
+  controls.set(`adjust ${key}`, actions);
+  const head = text("summary", "", "sheet-fold-summary");
+  head.dataset.key = `adjust ${key} head`;
+  head.dataset.focus = key;
+  hint(head, tip);
+  head.append(text("span", name, "map-scan-name"), text("span", words, "sheet-fold-value map-scan-count"));
+  row.append(head, text("div", "", "sheet-fold-body map-scan-part-body"));
+  if (open.has(`adjust ${key}`)) {
+    row.open = true;
+    fillRow(row);
+  }
+  row.addEventListener("toggle", () => row.open && fillRow(row));
+  return row;
+}
+
+// "Parts" (#1564): a row for each part, and for each zone before its parts, with what changes it.
+function partsSection(doc: Doc, scan: MapScan, acts: ScanActs, open: ReadonlySet<string>): HTMLElement | null {
+  controls = new Map();
+  if (!doc.parts.length) return null;
+  const of = zoneOf(doc);
+  const partRow = (part: Part) => adjustRow({
+    key: `part:${part.id}`, name: part.name, words: `${part.paths.join(", ")} · ${filesWord(own(scan.files, part.id) ?? 0)}`, tip: `Merge or split ${part.name}`,
+    inZone: part.id in of, actions: () => partActions(doc, scan, part.id, acts),
+  }, open);
+  const drawn = new Set<string>();
+  const rows = doc.parts.flatMap((part) => {
+    const zone = doc.zones.find((each) => each.id === of[part.id]);
+    if (!zone) return [partRow(part)];
+    if (drawn.has(zone.id)) return [];
+    drawn.add(zone.id);
+    const parts = doc.parts.filter((each) => of[each.id] === zone.id);
+    const row = adjustRow({
+      key: `zone:${zone.id}`, name: zone.name, words: `Zone of ${counted(parts.length, "part", "parts")}`, tip: `Change the zone ${zone.name}`,
+      inZone: false, actions: () => zoneActions(zone, parts, acts),
+    }, open);
+    return [row, ...parts.map(partRow)];
+  });
+  return section("scan parts", "Parts", "Merge a part into another, split it by its subfolders, or put a zone back as one part.", rows);
+}
+
+// Opens Adjust parts at the row of `key`, for the control `from` on the map, which has the focus back once it closes. A keyboard press (no
+// pointer, `detail` 0) goes into the row.
+function openAdjust(from: HTMLElement, key: string, byKeyboard: boolean) {
+  const pane = from.closest(".map-scan")?.querySelector<HTMLElement>(".map-scan-adjust");
+  const row = pane?.querySelector<HTMLDetailsElement>(`[data-key="${CSS.escape(`adjust ${key}`)}"]`);
+  if (!pane || !row) return;
+  if (!pane.matches(":popover-open")) pane.showPopover({ source: from });
+  row.open = true;
+  fillRow(row);
+  row.scrollIntoView({ block: "nearest" });
+  if (byKeyboard) row.querySelector("summary")?.focus({ preventScroll: true });
+}
+
+// A plate: its name, its folder (and how many more a merged part has) and file count, on a button that opens its panel, and the slot of
+// what stands on it.
+function plateOf(part: Part, files: number, acts: ScanActs): HTMLElement {
   const plate = text("div", "", "plate draft");
   plate.dataset.id = part.id;
   const where = part.paths.length > 1 ? `${part.paths[0]} +${part.paths.length - 1}` : (part.paths[0] ?? "");
-  const open: HTMLButtonElement = pressable(text("button", "", "btn plate-open"), null, (event) => press(open, event));
+  const open = pressable(text("button", "", "btn plate-open"), null, () => acts.open(part.id));
   open.append(text("span", part.name, "plate-name"), text("span", `${where} · ${filesWord(files)}`, "plate-caption"));
-  open.setAttribute("aria-expanded", "false");
   // A long folder is cut on the plate: its hint holds it whole, with every folder of a merged part.
   open.dataset.key = `scan ${part.id}`;
-  hint(open, `${part.name}: ${part.paths.join(", ")} · ${filesWord(files)}\nMerge or split it`);
+  hint(open, `${part.name}: ${part.paths.join(", ")} · ${filesWord(files)}\nShow who is on it`);
   plate.append(open, text("div", "", "plate-chips"));
   return plate;
 }
 
-// A zone's frame header (spec #855): its name and part count, on a button that opens its actions.
-function frameHead(zone: Zone, parts: Part[], press: Press): HTMLElement {
+// A zone's frame header (spec #855): its name and part count, on a button that opens Adjust parts at the zone's row.
+function frameHead(zone: Zone, parts: Part[]): HTMLElement {
   const head = text("div", "", "zone-head");
-  const open: HTMLButtonElement = pressable(text("button", "", "btn plate-open"), null, (event) => press(open, event));
+  const open: HTMLButtonElement = pressable(text("button", "", "btn plate-open"), null, (event) => openAdjust(open, `zone:${zone.id}`, event.detail === 0));
   open.append(text("span", zone.name, "plate-name"), text("span", counted(parts.length, "part", "parts"), "plate-count"));
-  open.setAttribute("aria-expanded", "false");
+  open.setAttribute("aria-haspopup", "dialog");
   open.dataset.key = `scan zone ${zone.id}`;
-  hint(open, `${zone.name}: a zone of ${listed(parts.map((part) => part.name))}\nPut it back as one part`);
+  hint(open, `${zone.name}: a zone of ${listed(parts.map((part) => part.name))}\nChange it in Adjust parts`);
   head.append(open);
   return head;
 }
@@ -254,7 +324,7 @@ export function showWorld(canvas: HTMLElement, next: HTMLElement) {
 
 // The scan and build draw the same open frames and plates. A build patches
 // the keyed children of the world as each writer lands.
-export function plateCanvas(body: HTMLElement, doc: Doc, previous: HTMLElement | null, plateOf: (part: Part) => HTMLElement, frameOf: (zone: Zone, parts: Part[]) => HTMLElement, menu: HTMLElement | null = null, stored?: MapDraft["layout"]): HTMLElement {
+export function plateCanvas(body: HTMLElement, doc: Doc, previous: HTMLElement | null, plateOf: (part: Part) => HTMLElement, frameOf: (zone: Zone, parts: Part[]) => HTMLElement, stored?: MapDraft["layout"]): HTMLElement {
   const canvas = mapCanvas();
   const world = text("div", "", "map-world");
   const links = svg("svg", { class: "map-links", "aria-hidden": "true" });
@@ -309,38 +379,13 @@ export function plateCanvas(body: HTMLElement, doc: Doc, previous: HTMLElement |
     return [svg("line", { class: "link", "data-link": line.ids.join(" "), x1: String(a.x), y1: String(a.y), x2: String(b.x), y2: String(b.y) })];
   }));
   world.append(links, ...nodes);
-  canvas.append(world, ...(menu ? [menu] : []));
+  canvas.append(world);
   return canvas;
 }
 
-// The grey plates, the zones' frames and the lines; a plate's press, or a frame header's, opens its actions.
-function drawCanvas(body: HTMLElement, doc: Doc, scan: MapScan, acts: ScanActs, previous: HTMLElement | null = null): HTMLElement {
-  // The actions of the plate last pressed: one popover in the top layer, beside its opener by the rule the badges' list follows (`style.css`).
-  const menu = text("div", "", "menu map-scan-actions");
-  menu.setAttribute("popover", "auto");
-  menu.setAttribute("aria-label", "Change this part");
-  let opener: HTMLElement | null = null;
-  menu.addEventListener("toggle", (event) => {
-    if ((event as ToggleEvent).newState === "closed") opener?.setAttribute("aria-expanded", "false");
-  });
-  const press = (fill: () => void): Press => (open, event) => {
-    if (opener === open && menu.matches(":popover-open")) return menu.hidePopover();
-    fill();
-    // One opener says its actions are open, and anchors them (`style.css`): one a light dismiss closed may not have heard it yet.
-    if (opener !== open) opener?.setAttribute("aria-expanded", "false");
-    opener = open;
-    menu.showPopover({ source: open });
-    open.setAttribute("aria-expanded", "true");
-    // A keyboard press (no pointer, `detail` 0) goes into the actions.
-    if (event.detail === 0) menu.querySelector<HTMLElement>("select, button")?.focus();
-  };
-  return plateCanvas(
-    body, doc, previous,
-    (part) => plateOf(part, own(scan.files, part.id) ?? 0, press(() => plateActions(menu, doc, scan, part.id, acts))),
-    (zone, parts) => frameHead(zone, parts, press(() => zoneActions(menu, zone, parts, acts))),
-    menu,
-  );
-}
+// The plates, the zones' frames and the lines.
+const drawCanvas = (body: HTMLElement, doc: Doc, scan: MapScan, acts: ScanActs, previous: HTMLElement | null = null): HTMLElement =>
+  plateCanvas(body, doc, previous, (part) => plateOf(part, own(scan.files, part.id) ?? 0, acts), frameHead);
 
 // Draft the map, its time hint, and why it is muted when the run cannot start; it starts the drafting run (#762) with the skeleton
 // (#763), and says why when the server refused it.
@@ -405,9 +450,20 @@ function promptBlock(skeleton: string, leads: boolean): HTMLElement {
   return block;
 }
 
-// A drawer at the screen's right edge, light-dismissed, with its title and Close; `id` is the target of the buttons that open it.
-function drawer(id: string, title: string, body: Node[]): HTMLElement {
-  const pane = text("div", "", "map-scan-drawer");
+// A drawer at the screen's right edge, light-dismissed, with its title and Close; `id` is the target of the buttons that open it. Closing
+// it gives the focus back to what opened it, or, once an edit made in it took that away, such as a zone's header, to its own opener.
+function drawer(id: string, title: string, body: Node[], className = ""): HTMLElement {
+  const pane = text("div", "", `map-scan-drawer ${className}`.trim());
+  let inside = false;
+  pane.addEventListener("beforetoggle", (event) => {
+    if ((event as ToggleEvent).newState === "closed") inside = pane.contains(document.activeElement);
+  });
+  pane.addEventListener("toggle", (event) => {
+    if ((event as ToggleEvent).newState !== "closed" || !inside) return;
+    // Chrome leaves the focus on the control it hid until it next draws.
+    if (document.activeElement !== document.body && !pane.contains(document.activeElement)) return;
+    [...(pane.parentElement?.querySelectorAll<HTMLElement>(".map-scan-links [popovertarget]") ?? [])].find((each) => each.getAttribute("popovertarget") === pane.id)?.focus({ preventScroll: true });
+  });
   pane.id = id;
   pane.dataset.key = id;
   pane.setAttribute("popover", "auto");
@@ -507,8 +563,8 @@ function goneSection(scan: MapScan, acts: ScanActs): HTMLElement | null {
   return section("scan gone", `Left out (${gone.length})`, null, [chips]);
 }
 
-// The Adjust drawer (#753, stories 7-10; #1092, story 10): where the loose files were placed, what is left out, and its foot.
-function adjustBody(doc: Doc, scan: MapScan, acts: ScanActs): Node[] {
+// The Adjust drawer (#753, stories 7-10; #1092, story 10; #1564): where the loose files were placed, what is left out, and the parts.
+function adjustBody(doc: Doc, scan: MapScan, acts: ScanActs, open: ReadonlySet<string>): Node[] {
   const nodes: Node[] = [text("p", acts.placed.length ? "Optional. Everything already has a place." : "Optional. The draft works without this.", "map-scan-sub")];
   if (acts.note) {
     const note = text("p", `That change did not apply because ${acts.note}. Try again, or explain the map as it is.`, "map-scan-why");
@@ -516,11 +572,7 @@ function adjustBody(doc: Doc, scan: MapScan, acts: ScanActs): Node[] {
     note.setAttribute("role", "status");
     nodes.push(note);
   }
-  nodes.push(...[placedSection(doc, acts), goneSection(scan, acts)].filter((node) => node !== null));
-  const foot = text("div", "", "map-scan-foot");
-  foot.dataset.key = "scan foot";
-  if (doc.parts.length) foot.append(text("p", "Tip: press a part on the map to merge or split it.", "map-scan-sub"));
-  if (foot.childElementCount) nodes.push(foot);
+  nodes.push(...[placedSection(doc, acts), goneSection(scan, acts), partsSection(doc, scan, acts, open)].filter((node) => node !== null));
   return nodes;
 }
 
@@ -543,7 +595,7 @@ function leadOf(count: number, scan: MapScan, acts: ScanActs, restore: HTMLEleme
   if (restore) nodes.push(proposed(unseen, "map-scan-sub", "scan unrecognised"));
   const make = pressable(text("button", "Make parts from these folders", restore || scan.run_unavailable !== null ? "btn map-scan-own" : "btn primary map-scan-own"), null, () => {
     // The press goes with the message, so the focus goes to the first part made.
-    focusAfter = "";
+    focusFirst = true;
     acts.makeParts();
   });
   make.dataset.key = "scan make parts";
@@ -553,7 +605,7 @@ function leadOf(count: number, scan: MapScan, acts: ScanActs, restore: HTMLEleme
 
 // The card above the plates (#753): the title, one line, Draft the map with its recommendation, and the two drawers' openers; when the run
 // cannot start the copy-prompt's opener leads (story 12) and Draft the map is muted.
-function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTMLElement {
+function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs, open: ReadonlySet<string>): HTMLElement {
   const panel = text("aside", "", "map-scan-panel map-scan-card glass");
   panel.setAttribute("aria-label", "Free scan");
   const count = doc.parts.length;
@@ -572,7 +624,7 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
   restore.dataset.key = "restore backup";
   hint(restore, "Put the last saved copy of system-map.json back in this checkout");
   panel.append(...leadOf(count, scan, acts, restoring ? restore : null));
-  panel.append(scanWeekLine(), dissolved);
+  panel.append(dissolved);
   if (acts.note) {
     const note = text("p", "A change did not apply. Open Adjust parts to see why.", "map-scan-why");
     note.setAttribute("role", "status");
@@ -602,8 +654,26 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
     links.append(adjust);
     panel.append(own, draft, links);
   }
-  panel.append(drawer(id("adjust"), "Adjust parts", adjustBody(doc, scan, acts)), drawer(id("own"), "Use your own agent", [promptBlock(scan.map, true)]));
+  panel.append(drawer(id("adjust"), "Adjust parts", adjustBody(doc, scan, acts, open), "map-scan-adjust"), drawer(id("own"), "Use your own agent", [promptBlock(scan.map, true)]));
   return panel;
+}
+
+// The focus after an edit's answer: in the open drawer, whose pressed control the answer may have taken away, or on the first part made.
+function focusAfterEdit(body: HTMLElement) {
+  if (panelFocus !== null) {
+    const [want, at] = [panelFocus, rowPlace];
+    [panelFocus, rowPlace] = [null, -1];
+    const open = body.querySelector<HTMLElement>(".map-scan-drawer:popover-open");
+    const target = open?.querySelector<HTMLElement>(`[data-focus="${CSS.escape(want)}"]`)
+      ?? open?.querySelectorAll<HTMLElement>(".map-scan-part > summary")[at]
+      ?? open?.querySelector<HTMLElement>(".map-scan-close");
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "nearest" });
+  }
+  if (focusFirst) {
+    focusFirst = false;
+    body.querySelector<HTMLElement>(".map-canvas .plate-open")?.focus({ preventScroll: true });
+  }
 }
 
 /**
@@ -613,11 +683,12 @@ function panelOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTML
 export function drawScan(body: HTMLElement, state: MapState, scan: MapScan, acts: ScanActs): MapSurface | null {
   const doc = parseMap(scan.map);
   if (!doc.ok) return null;
-  const panel = panelOf(state, doc, scan, acts);
   const key = `scan ${state.project}`;
   const drawn = body.firstElementChild;
   const same = drawn instanceof HTMLElement && drawn.classList.contains("map-scan") && drawn.dataset.key === key && body.childElementCount === 1;
-  // A draw of the scan already drawn (a focus, a session's event) keeps its plates, and a plate's open actions with them.
+  const unfolded = new Set(same ? [...drawn.querySelectorAll<HTMLElement>(".map-scan-part[open]")].map((row) => row.dataset.key ?? "") : []);
+  const panel = panelOf(state, doc, scan, acts, unfolded);
+  // A draw of the scan already drawn (a focus, a session's event) keeps its plates.
   const current = same ? drawn.querySelector<HTMLElement>(".map-canvas") : null;
   const canvas = same && canvasOf.get(drawn) === scan ? null : drawCanvas(body, doc, scan, acts, current);
   if (same) {
@@ -632,24 +703,11 @@ export function drawScan(body: HTMLElement, state: MapState, scan: MapScan, acts
     screen.append(canvas ?? drawCanvas(body, doc, scan, acts), panel);
     body.replaceChildren(screen);
   }
-  const week = readWeek(state, scan.map, (answer) => paintScanWeek(body, answer));
-  if (week) paintScanWeek(body, week);
+  acts.week(readWeek(state, scan.map, acts.week));
   canvasOf.set(body.firstElementChild as HTMLElement, scan);
   // A press that did not apply leaves its control where it was, focused.
-  if (acts.note) panelFocus = null;
-  if (canvas && panelFocus !== null) {
-    const want = panelFocus;
-    panelFocus = null;
-    const open = body.querySelector<HTMLElement>(".map-scan-drawer:popover-open");
-    const target = open?.querySelector<HTMLElement>(`[data-focus="${CSS.escape(want)}"]`) ?? open?.querySelector<HTMLElement>(".map-scan-close");
-    target?.focus({ preventScroll: true });
-  }
-  if (canvas && focusAfter !== null) {
-    const want = focusAfter;
-    focusAfter = null;
-    const plates = [...body.querySelectorAll<HTMLElement>(".map-canvas .plate-open")];
-    (plates.find((plate) => plate.dataset.key === want) ?? plates[0])?.focus({ preventScroll: true });
-  }
+  if (acts.note) [panelFocus, rowPlace] = [null, -1];
+  if (canvas) focusAfterEdit(body);
   const shown = body.querySelector<HTMLElement>(".map-canvas");
   return shown && firstSurface("scan", state.project, scan.map, doc, shown);
 }

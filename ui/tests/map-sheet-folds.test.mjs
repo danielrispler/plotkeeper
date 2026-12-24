@@ -362,7 +362,7 @@ test("the part's purpose or caption comes before the caught-up row, and a backti
     const { card } = sheetCard(view(), part);
     const order = /** @type {any[]} */ (/** @type {unknown} */ (card.childNodes)).filter((child) => child instanceof El).map((each) => each.className.split(" ")[0]);
     const description = part.purpose ? "sheet-purpose" : "sheet-caption";
-    assert.deepEqual(order.slice(0, 3), ["sheet-header", description, "catch-up-card"]);
+    assert.deepEqual(order.slice(0, 4), ["sheet-header", description, "here-slot", "catch-up-card"]);
     assert.equal(classed(card, part.purpose ? "sheet-caption" : "sheet-purpose").length, 0);
     const purpose = classed(card, description)[0];
     assert.equal(purpose.text, words);

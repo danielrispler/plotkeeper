@@ -63,13 +63,13 @@ test("the card's line and the edits follow each choice: a part chosen, a copy ke
   assert.equal(placedLine([]), null);
 });
 
-test("the scan and build show the week line only while areas have changed", async () => {
-  const { paintScanWeek, scanWeekLine } = await import("../../dist/map-week.js");
+test("a build shows the week line only while areas have changed", async () => {
+  const { paintBuildWeek, buildWeekLine } = await import("../../dist/map-week.js");
   const body = document.createElement("div");
-  const line = scanWeekLine();
+  const line = buildWeekLine();
   body.append(line);
   for (const [areas, words] of [[2, "Your project changed in 2 areas this week"], [0, ""], [1, "Your project changed in 1 area this week"]]) {
-    paintScanWeek(body, { areas_changed: Number(areas), parts: {}, session_parts_changed: 0, commits_co_written: 0, start: null });
+    paintBuildWeek(body, { areas_changed: Number(areas), parts: {}, session_parts_changed: 0, commits_co_written: 0, start: null });
     assert.equal(line.hidden, !words);
     assert.equal(line.textContent, words);
   }

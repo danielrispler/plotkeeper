@@ -10,7 +10,7 @@
 // the fields not being typed in say the Map draft's text again. A skeleton with zones (spec #855) has a card a zone, before its parts' cards,
 // and its zones' frames on the canvas, each saying where the zone group stands; a frame is patched by its zone's id, as a plate is by its part's.
 
-import { drawWeekHead, paintScanWeek, readWeek, scanWeekLine, weekList } from "./map-week.js";
+import { buildWeekLine, drawWeekHead, paintBuildWeek, readWeek, weekList } from "./map-week.js";
 import { availability, closeButton, confirmed, element, held, hint, isUnavailable, patch, pressable, text } from "./dom.js";
 import { type Bar, type Phase, progressRun, stepsRun } from "./map-progress.js";
 import { described, draftProgress, draftWords, resumeWords, stripWords, talksTo, type DraftStage, type DraftState, type MapDoc, own, parseMap, partStage, type Tier, type Zone, zoneOf } from "./map-model.js";
@@ -737,7 +737,7 @@ function panelOf(draft: MapDraft, doc: Doc, acts: DraftActs, project: string, no
   };
   panel.append(closeButton("Close the progress", closePanel, "small build-close"));
   panel.setAttribute("aria-label", "Map draft");
-  panel.append(...headOf(draft, doc, key, now, files, bar), scanWeekLine());
+  panel.append(...headOf(draft, doc, key, now, files, bar), buildWeekLine());
   const save = draft.save;
   panel.append(saveStatus(draft, acts));
   const failed = failedOf(draft, doc, acts);
@@ -817,7 +817,7 @@ export function drawDraft(body: HTMLElement, state: MapState, source: MapDraft, 
   const key = `draft ${state.project}`;
   const drawn = body.firstElementChild;
   const kept = drawn?.querySelector<HTMLElement>(".map-canvas") ?? null;
-  const canvas = plateCanvas(body, doc, kept, (part) => plateOf(part, draft), (zone) => frameHead(zone, draft), null, draft.layout);
+  const canvas = plateCanvas(body, doc, kept, (part) => plateOf(part, draft), (zone) => frameHead(zone, draft), draft.layout);
   const week = readWeek(state, draft.map, () => {
     if (body.firstElementChild?.getAttribute("data-key") === key) redraw();
   });
@@ -848,7 +848,7 @@ export function drawDraft(body: HTMLElement, state: MapState, source: MapDraft, 
   }
   drawStrip(state, draft, doc, acts, bar);
   drawWeekHead(doc.parts, week, state.next, () => "Read it in the panel", (part) => toCard(part.id));
-  if (week) paintScanWeek(body, week);
+  if (week) paintBuildWeek(body, week);
   sayDraft(body);
   // The bar moves between draws while a step runs; a redraw never starts a second tick.
   if (!draft.pause && stepsRun(draft.groups)) tick ??= setInterval(moveBar, 500);
