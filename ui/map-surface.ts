@@ -43,9 +43,14 @@ const tell = (change: SurfaceChange) => {
   for (const hook of hooks) if (shown === told) hook(change, told);
 };
 
-/** The free map's or the draft's surface: every zone is open on them, and they show now. */
+// Whether the free map and the draft show now, by the page's draw: a redraw of the draft's own (`map-draft.ts`) keeps to it.
+let firstNow = true;
+export const firstShowsNow = (now: boolean) => {
+  firstNow = now;
+};
+/** The free map's or the draft's surface: every zone is open on them. */
 export const firstSurface = (kind: "scan" | "draft", project: string, text: string, doc: LoadedMap, canvas: HTMLElement): MapSurface =>
-  ({ kind, project, text, doc, zoneOf: zoneOf(doc), open: new Set(doc.zones.map((zone) => zone.id)), canvas, now: true });
+  ({ kind, project, text, doc, zoneOf: zoneOf(doc), open: new Set(doc.zones.map((zone) => zone.id)), canvas, now: firstNow });
 
 /** `next` was drawn, its plates and camera in place; null when no map shows. */
 export function showSurface(next: MapSurface | null) {
