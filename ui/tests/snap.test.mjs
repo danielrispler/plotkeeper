@@ -10,6 +10,8 @@ import vm from "node:vm";
 import { chromeFailure, consoleLines, failed, headSource, snapPage, stubSource } from "../../scripts/snap/page.mjs";
 import { fixtures } from "../../scripts/snap/fixtures.ts";
 import { railStates } from "../../scripts/snap/rail-fixtures.ts";
+import { readmeSize } from "../../scripts/snap/fixtures-readme.ts";
+import { sizeOf } from "../../scripts/snap/input.mjs";
 import { shard } from "../../scripts/snap/shard.mjs";
 
 // The stub answers what the page's transport asks: `fetch` of `/api/<command>`, read as the transport reads it.
@@ -174,6 +176,27 @@ test("a script that throws logs a snap:fail line, and the body's classes are set
 test("a page without a script logs nothing while the hover rule holds, and has no classes by default", async () => {
   const { logged, added } = await runHead({});
   assert.deepEqual([logged, added], [[], []]);
+});
+
+// A runner that renders several pages in one browser asks each for a last line of its own, to know that nothing more comes (#1578).
+test("a page asked for an end line logs it last, after the script and every check, and a page not asked never does", async () => {
+  const nodes = { controls: [control("×")] };
+  const hover = /^snap:fail hover: no hover/;
+  /** @type {[string, { script?: string; end?: string }, RegExp[]][]} */
+  const rows = [
+    ["a script", { script: 'log("ran")', end: "page done" }, [/^ran$/, hover, /^page done$/]],
+    ["no script", { end: "page done" }, [hover, /^page done$/]],
+    ["a script that throws", { script: 'throw new Error("no rail");', end: "page done" }, [/^snap:fail the script threw/, hover, /^page done$/]],
+    ["not asked", { script: 'log("ran")' }, [/^ran$/, hover]],
+  ];
+  for (const [row, options, want] of rows) {
+    const { logged } = await runHead(options, nodes);
+    // The accessibility pass needs a real page and throws in this one; only its place, before the end line, matters here.
+    const said = logged.filter((line) => !line.startsWith("snap:fail the accessibility pass"));
+    assert.equal(said.length, want.length, `${row}: ${said.join(" | ")}`);
+    want.forEach((line, i) => assert.match(said[i] ?? "", line, row));
+    if (options.end) assert.equal(logged.at(-1), options.end, row);
+  }
 });
 
 // A stand-in element for the hover check (#220): its tag, label, own title and own hint. `hint` is the words of its own hint
@@ -417,6 +440,20 @@ test("__snapFrame resolves at once without a frames folder, and with one starts 
     else await window.__snapFrame(1500);
     assert.deepEqual(asked, expected, row);
   }
+});
+
+test("a fixture's name says the size snap:all draws it at", () => {
+  /** @type {[string, string | undefined][]} */
+  const rows = [
+    ["mapSemanticZoomNear", "1480x820"], ["mapSemanticZoomNarrow", "1024x768"],
+    ["readmeHero", readmeSize], ["launchPlan", readmeSize],
+    ["mapPanelPhone", "390x800"], ["mapPanelSmall", "640x800"], ["mapPanelNarrow", "1000x800"], ["mapPanelShort", "1300x700"],
+    ["mapBusy", "1900x1180"], ["writersList", "1900x1180"], ["railIdle", undefined],
+    ["mapPermissionEditShort1280", "1280x900"], ["mapPermissionEditLong1440", "1440x900"],
+    ["mapTrayOpen1280", "1280x720"], ["mapTrayClosed1440", "1440x900"], ["failedSaveDetails1280", "1280x720"], ["summariesOffScan1440", "1440x900"],
+    ["mapScanCost1280", "1280x720"], ["mapDraftingNotice1440", "1440x900"],
+  ];
+  for (const [name, size] of rows) assert.equal(sizeOf(name), size, name);
 });
 
 // CI renders the fixtures in two jobs (#432): `snap:all --shard=i/n` takes every n-th fixture from the i-th.

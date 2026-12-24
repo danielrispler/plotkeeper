@@ -8,8 +8,8 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { inflateSync } from "node:zlib";
 import { fixtures } from "./fixtures.ts";
+import { inputCalls, inputNames, pixels } from "./input.mjs";
 import { chromeFailure, consoleLines, failed, snapPage } from "./page.mjs";
 
 const [name, out] = process.argv.slice(2);
@@ -59,13 +59,13 @@ if (framesFolder) {
 // A fixture with `realPointer` or `realKeys` runs Chrome with its DevTools port open, and the page's `__snapClick`, `__snapDrag`,
 // `__snapDoubleClick`, `__snapMove` and `__snapKey` ask here for real input, sent as Chrome's own (`Input.dispatchMouseEvent`, `Input.dispatchKeyEvent`):
 // what `element.click()` or a synthetic KeyboardEvent skips, such as pointer capture, Tab moving focus or Esc closing a popover, then
-// happens as in use. `events` are that method's params in order; it returns Chrome's replies in that order.
-function devtools(method, events) {
+// happens as in use. `calls` are `[method, params]` each, sent in order (`inputCalls`, input.mjs); it returns Chrome's replies in that order.
+function devtools(calls) {
   // A wall-clock deadline reports a missing acknowledgement even if Chrome's virtual clock stops.
   const deadline = AbortSignal.timeout(Math.min(15000, Math.max(1, Math.floor(chromeTimeout / 2))));
-  return devtoolsCalls(events.map((event) => [method, event]), deadline);
+  return devtoolsCalls(calls, deadline);
 }
-// The same for calls of different methods, `[method, params]` each, on one connection: a setting such as Emulation's lasts only as long as it.
+// The same without a deadline of its own. The calls share one connection: a setting such as Emulation's lasts only as long as it.
 async function devtoolsCalls(calls, deadline) {
   let stage = "finding Chrome's page", socket;
   try {
@@ -124,125 +124,16 @@ async function pausedStack() {
   if (!paused.length) return ["the debugger did not pause the page within 5 s"];
   return paused[0].slice(0, 12).map((frame) => `${frame.functionName || "(anonymous)"} ${frame.url.split("/").pop()}:${frame.location.lineNumber + 1}`);
 }
-const realMouse = (events, modifiers) => devtools("Input.dispatchMouseEvent", events.map((event) => ({ ...event, modifiers })));
-// Chrome's DevTools Protocol modifier bits.
-const ctrl = 2, meta = 4, shift = 8;
-// The keys a fixture may press: each a key down and up, with `text` for the keys that type (Enter, Space) so Chrome presses a focused
-// button with them as it does in use. Shift+Tab holds Shift (modifier 8) over the Tab.
-const keys = {
-  Tab: { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 },
-  "Shift+Tab": { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: shift },
-  Enter: { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" },
-  Space: { key: " ", code: "Space", windowsVirtualKeyCode: 32, text: " " },
-  Escape: { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 },
-  ArrowLeft: { key: "ArrowLeft", code: "ArrowLeft", windowsVirtualKeyCode: 37 },
-  ArrowRight: { key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 },
-  "Cmd+A": { key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: meta },
-  "Ctrl+A": { key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: ctrl },
-  ArrowUp: { key: "ArrowUp", code: "ArrowUp", windowsVirtualKeyCode: 38 },
-  ArrowDown: { key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40 },
-};
-const realKey = async (name) => {
-  // "Composing Enter" is Enter pressed to confirm an input method's word (#461): a composition of "か" is begun in the focused field
-  // (`Input.imeSetComposition`), so Chrome reports the key down with `isComposing`, as with a Japanese input method, and the word is
-  // committed after it (`Input.insertText`), as the Enter does in use.
-  const composing = name === "Composing Enter";
-  if (composing) await devtools("Input.imeSetComposition", [{ text: "か", selectionStart: 1, selectionEnd: 1 }]);
-  const key = keys[composing ? "Enter" : name];
-  if (!key) throw new Error(`no such key: ${name}; snap presses ${Object.keys(keys).join(", ")} and Composing Enter`);
-  const { text, ...rest } = key;
-  await devtools("Input.dispatchKeyEvent", [{ type: text ? "keyDown" : "rawKeyDown", ...key }, { type: "keyUp", ...rest }]);
-  if (composing) await devtools("Input.insertText", [{ text: "か" }]);
-};
-const press = (x, y, clickCount = 1) => [
-  { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount },
-  { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount },
-];
-const realClick = ({ x, y, modifiers }) => realMouse([{ type: "mouseMoved", x, y }, ...press(x, y)], modifiers);
-// The pointer moved to (x, y) with no press, as a hover: a hint then waits its delay, as in use.
-const realMove = ({ x, y, modifiers }) => realMouse([{ type: "mouseMoved", x, y }], modifiers);
-const realDoubleClick = ({ x, y, modifiers }) => realMouse([{ type: "mouseMoved", x, y }, ...press(x, y, 1), ...press(x, y, 2)], modifiers);
-// A press at (x, y), a move to (toX, toY) in eight steps with the button held, and the release there; `realDragStart` is the press and
-// the first four steps, `realDragEnd` the last four and the release, so the page can act with the button held halfway.
-const steps = (x, y, toX, toY, from, to) =>
-  Array.from({ length: to - from }, (_, i) => ({ type: "mouseMoved", x: x + ((toX - x) * (from + i + 1)) / 8, y: y + ((toY - y) * (from + i + 1)) / 8, button: "left", buttons: 1 }));
-const dragStart = (x, y, toX, toY) => [
-  { type: "mouseMoved", x, y },
-  { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 },
-  ...steps(x, y, toX, toY, 0, 4),
-];
-const dragEnd = (x, y, toX, toY) => [...steps(x, y, toX, toY, 4, 8), { type: "mouseReleased", x: toX, y: toY, button: "left", buttons: 0, clickCount: 1 }];
-const realDrag = ({ x, y, toX, toY, modifiers }) => realMouse([...dragStart(x, y, toX, toY), ...dragEnd(x, y, toX, toY)], modifiers);
-const realDragStart = ({ x, y, toX, toY, modifiers }) => realMouse(dragStart(x, y, toX, toY), modifiers);
-const realDragEnd = ({ x, y, toX, toY, modifiers }) => realMouse(dragEnd(x, y, toX, toY), modifiers);
-
 // A fixture with `contrast` asks for the page as drawn, Chrome's own screenshot (`Page.captureScreenshot`), whose pixels its contrast
 // pass samples (contrast.mjs). Chrome draws the shot only as the page's virtual time runs, which a waiting fetch holds, and that time runs
 // ahead of the clock's, so `/__snap/shot-start` only starts it, and the page asks `/__snap/shot` until it is there, letting some of its
 // time pass between asks, while each ask waits up to 100 ms of the clock's.
 let shot = null;
 async function realShot() {
-  const [reply] = await devtools("Page.captureScreenshot", [{ format: "png" }]);
+  const [reply] = await devtools([["Page.captureScreenshot", { format: "png" }]]);
   if (!reply.result) throw new Error(JSON.stringify(reply.error));
   return pixels(Buffer.from(reply.result.data, "base64"));
 }
-// A PNG of 8-bit RGB or RGBA, as Chrome writes them, made into its width and height (4 bytes each) and its RGBA pixels. The page gets the
-// pixels, not the PNG: decoding it there runs off the page's thread, and its virtual time races to the end of the budget meanwhile.
-function pixels(png) {
-  let at = 8;
-  let width, height, kind;
-  const packed = [];
-  while (at < png.length) {
-    const length = png.readUInt32BE(at);
-    const type = png.toString("latin1", at + 4, at + 8);
-    const data = png.subarray(at + 8, at + 8 + length);
-    if (type === "IHDR") [width, height, kind] = [data.readUInt32BE(0), data.readUInt32BE(4), data[9]];
-    if (type === "IDAT") packed.push(data);
-    at += 12 + length;
-  }
-  if (png[24] !== 8 || (kind !== 2 && kind !== 6)) throw new Error(`a PNG of depth ${png[24]} and colour type ${kind}`);
-  const step = kind === 6 ? 4 : 3;
-  const raw = inflateSync(Buffer.concat(packed));
-  const row = width * step;
-  const out = Buffer.alloc(8 + width * height * 4);
-  out.writeUInt32BE(width, 0);
-  out.writeUInt32BE(height, 4);
-  let previous = new Uint8Array(row);
-  for (let y = 0; y < height; y++) {
-    const filter = raw[y * (row + 1)];
-    const line = Uint8Array.from(raw.subarray(y * (row + 1) + 1, (y + 1) * (row + 1)));
-    // The row's filter undone byte by byte; a filter of 0 left the row as it is.
-    if (filter !== 0) {
-      for (let x = 0; x < row; x++) {
-        const left = x >= step ? line[x - step] : 0;
-        const up = previous[x];
-        line[x] = (line[x] + predict(filter, left, up, x >= step ? previous[x - step] : 0)) & 255;
-      }
-    }
-    for (let x = 0; x < width; x++) {
-      const into = 8 + (y * width + x) * 4;
-      out[into] = line[x * step];
-      out[into + 1] = line[x * step + 1];
-      out[into + 2] = line[x * step + 2];
-      out[into + 3] = step === 4 ? line[x * step + 3] : 255;
-    }
-    previous = line;
-  }
-  return out;
-}
-
-// PNG's predictor of a byte from the bytes to its left, above, and above-left, by the row's filter.
-function predict(filter, left, up, corner) {
-  if (filter === 1) return left;
-  if (filter === 2) return up;
-  if (filter === 3) return (left + up) >> 1;
-  const guess = left + up - corner;
-  const toLeft = Math.abs(guess - left);
-  const toUp = Math.abs(guess - up);
-  const toCorner = Math.abs(guess - corner);
-  return toLeft <= toUp && toLeft <= toCorner ? left : toUp <= toCorner ? up : corner;
-}
-
 // Frame mode: `/__snap/frame-start?hold=<ms>` starts the screenshot of the page as it is, written as the next numbered frame, and the page
 // asks `/__snap/frame` until it is there, as for `shot`, with the frame list written once the file is.
 const frames = [];
@@ -340,20 +231,14 @@ const server = createServer(async (req, res) => {
   if (url.pathname === "/__snap/frame-start" || url.pathname === "/__snap/frame") return answerFrame(url, res);
   const pending = pendingInputs.get(url.pathname);
   if (pending) return answerInput(url.pathname, pending, res);
-  const input = { "/__snap/click": realClick, "/__snap/dblclick": realDoubleClick, "/__snap/move": realMove, "/__snap/drag": realDrag, "/__snap/drag-start": realDragStart, "/__snap/drag-end": realDragEnd }[url.pathname];
-  if (input || url.pathname === "/__snap/key") {
+  const input = url.pathname.replace("/__snap/", "");
+  if (inputNames.has(input)) {
     lastInput = "awaiting " + req.url;
     void watchPage();
     const result = (async () => {
-      if (input && !fixture.realPointer) throw new Error("the fixture has no realPointer");
-      if (!input && !fixture.realKeys) throw new Error("the fixture has no realKeys");
-      if (input) {
-        const coords = Object.fromEntries(["x", "y", "toX", "toY"].map((key) => [key, Number(url.searchParams.get(key))]));
-        const modifiers = (url.searchParams.get("ctrlKey") === "true" ? ctrl : 0)
-          | (url.searchParams.get("metaKey") === "true" ? meta : 0)
-          | (url.searchParams.get("shiftKey") === "true" ? shift : 0);
-        await input({ ...coords, modifiers });
-      } else await realKey(url.searchParams.get("key"));
+      if (input !== "key" && !fixture.realPointer) throw new Error("the fixture has no realPointer");
+      if (input === "key" && !fixture.realKeys) throw new Error("the fixture has no realKeys");
+      await devtools(inputCalls(input, url.searchParams));
       lastInput = "completed " + req.url;
     })();
     result.catch((why) => (lastInput = `failed ${req.url}: ${why.message}`));
@@ -425,7 +310,7 @@ const run = await new Promise((done) => {
     // DevTools port open, Chrome would not end at all.
     if (realTime && !finishing && consoleLines(stderr).some((line) => line === fixture.snapDone || line.startsWith("snap:fail") || line.startsWith("Uncaught"))) {
       finishing = true;
-      devtools("Page.captureScreenshot", [{ format: "png" }])
+      devtools([["Page.captureScreenshot", { format: "png" }]])
         .then(([reply]) => {
           if (!reply.result) throw new Error(JSON.stringify(reply.error));
           writeFileSync(resolve(out), Buffer.from(reply.result.data, "base64"));
