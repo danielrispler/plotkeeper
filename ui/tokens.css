@@ -63,6 +63,13 @@
   --map-bg: #131416; --map-dot: #ffffff0a;
   --plate: #202226; --plate-core: #25272b; --plate-edge: #ffffff1a; --plate-black: #121315; --plate-black-edge: #ffffff0d;
   --map-selection: var(--muted);
+  /* An agent's disc on the map and its dark logo on it (#1561), by the logo's key: `agentColours` in logos.ts finds them. On the dark disc the
+     logo takes the disc's colour. None is Needs you's; each pair is at least 4.5:1 (logos.test.mjs). */
+  --agent-claude: #e07b56; --agent-claude-logo: #2b0d04; --agent-codex: #5fdcb8; --agent-codex-logo: #06231b;
+  --agent-agy: #6aa5ff; --agent-agy-logo: #04132e; --agent-cline: #4fc3e0; --agent-cline-logo: #04212a;
+  --agent-copilot: #b78cff; --agent-copilot-logo: #1a0a33; --agent-qwen: #f08cc8; --agent-qwen-logo: #330a22;
+  --agent-opencode: #9fc46a; --agent-opencode-logo: #17230a; --agent-cursor: #d6d3cb; --agent-cursor-logo: #1f1d18;
+  --agent-generic: #a8a6a0; --agent-generic-logo: #1a1916; --agent-dark-disc: #17181b;
   /* A link at rest: about 2.3:1 on the chart, so it reads on a small map and a dense one stays quiet (#1452). */
   --link: #ffffff42; --law-check: var(--fg); --law-trust: var(--muted);
   /* A focused plate's own links and the dimmed rest (spec #834), and a zone's closed plate: two plates stacked behind it, down and right. */

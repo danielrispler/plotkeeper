@@ -38,6 +38,12 @@ const marks: Record<string, Mark> = {
   generic,
 };
 
+// An agent's colours on the map (#1561), as values for a style: its disc's, and its dark logo's on it. The tokens are in tokens.css.
+export const agentColours = (key: LogoKey) => {
+  const token = `--agent-${logoKey(key)}`;
+  return { disc: `var(${token})`, logo: `var(${token}-logo)` };
+};
+
 // The note on the logo of an agent that reports no context size, taken from its capabilities (never its name).
 export const noContextNote = (session: Pick<Session, "capabilities">): string =>
   session.capabilities.agent && !session.capabilities.context ? "This agent reports no context size" : "";
