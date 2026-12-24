@@ -27,7 +27,8 @@ before(async () => {
   scene = makeScene();
   temporary = join(scene.work, "tmp");
   mkdirSync(temporary);
-  addresses = [await scene.plotkeeper(), await scene.plotkeeper()];
+  // The explained map and the free one, of the same agents.
+  addresses = [await scene.plotkeeper(scene.repo), await scene.plotkeeper(scene.free)];
   scene.begin();
 });
 
@@ -68,10 +69,10 @@ const portOf = (address) => new URL(address).port;
 const repliesIn = (lines, name) => lines.filter((line) => line.kind === "reply" && line.name === name && line.ok);
 
 // The recorded session, in real time, and nothing of another project or of what was said.
-function checkLines(tape, lines, { began, stopped }) {
+function checkLines(tape, lines, { began, stopped, project }) {
   const { at, ...start } = JSON.parse(tape.slice(0, tape.indexOf("\n")));
   const version = /^version = "(.+)"/m.exec(readFileSync(join(root, "server/Cargo.toml"), "utf8"))[1];
-  assert.deepEqual(start, { kind: "start", version, project: scene.repo });
+  assert.deepEqual(start, { kind: "start", version, project });
   assert(at > began - 60_000 && at <= began && lines.every((line) => line.at >= at && line.at <= stopped + 1000), "real times");
   assert(lines.at(-1).at > stopped - 3000, "recorded to the end");
 
@@ -107,6 +108,25 @@ function checkAnswers(lines, landed) {
   assert.deepEqual(last.ready.map(({ number, brief }) => [number, brief.read, brief.writing]), [[open.pr, false, false]]);
 }
 
+// What the free page draws its map from: the scan, each edit that places its loose files, made on the map of the one before, and the week and
+// the agents' places on the last of them.
+function checkFree(lines, out) {
+  const names = ["map_scan", "map_scan_edit", "map_week", "map_place"];
+  assert.deepEqual(names.filter((name) => lines.some((line) => line.kind === "left-out" && line.name === name)), [], "none is left out");
+  const maps = new Set(repliesIn(lines, "map_scan").map(({ body }) => body.map));
+  const edits = repliesIn(lines, "map_scan_edit");
+  assert(edits.length > 1, "the loose files are placed");
+  for (const { args, body } of edits) {
+    assert(maps.has(args.map), "an edit of a map that the tape holds");
+    maps.add(body.map);
+  }
+  const drawn = edits.at(-1).body.map;
+  for (const name of ["map_week", "map_place"]) assert(repliesIn(lines, name).some(({ args }) => args.map === drawn), `an answer to ${name} on the map as drawn`);
+  const { parts } = JSON.parse(drawn);
+  assert(parts.length >= scene.parts.length, "a part of each folder");
+  assert.match(out, new RegExp(`over ${parts.length} parts\\n {2}read to the last step: no explanation\\n`));
+}
+
 // The page's own files, as served.
 function checkFiles(folder, token) {
   for (const file of files(folder)) assert(!readFileSync(file, "utf8").includes(token), `${relative(folder, file)} holds the token`);
@@ -139,15 +159,16 @@ test("a session is recorded at two addresses, and nothing else of the machine", 
   assert.equal(code, 0, run.out);
   assert.doesNotMatch(run.out, /token=/);
   assert.match(run.out, /not sent[^\n]*page_focus/, "the walking tab names what it didn't send");
-  assert.equal(run.out.match(/over 6 parts\n {2}read to the last step: #7, the change cart has unread\n/g)?.length, 2, run.out);
+  assert.equal(run.out.match(/over 6 parts\n {2}read to the last step: #7, the change cart has unread\n/g)?.length, 1, run.out);
   assert.doesNotMatch(run.out, /an error in the page|a walk stopped/);
   assert.deepEqual(readdirSync(temporary), [], "Chrome's profile is deleted");
 
   for (const [i, address] of addresses.entries()) {
     const folder = join(out, portOf(address));
     const lines = linesOf(tapeIn(folder));
-    checkLines(tapeIn(folder), lines, { began, stopped });
-    checkAnswers(lines, landed);
+    checkLines(tapeIn(folder), lines, { began, stopped, project: [scene.repo, scene.free][i] });
+    if (i === 0) checkAnswers(lines, landed);
+    else checkFree(lines, run.out);
     checkFiles(folder, tokenOf(address));
 
     // Only the first tab selects a session, and only its press opened a part just then.
