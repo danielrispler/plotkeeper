@@ -252,7 +252,10 @@ hold.addEventListener("click", () => {
   else demo.pause();
 });
 
+let beat;
 function drawMini() {
+  clearInterval(beat);
+  byId("mini").replaceChildren();
   const make = (tag, attrs, into) => {
     const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
     for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, value);
@@ -264,7 +267,7 @@ function drawMini() {
   for (const [px, py, width, height] of Object.values(demo.parts())) make("rect", { class: "part", x: px, y: py, width, height, rx: 10 }, svg);
   viewport = make("rect", { class: "view", rx: 16 }, svg);
   const dots = new Map();
-  setInterval(() => {
+  beat = setInterval(() => {
     if (document.hidden || covered) return;
     const parts = demo.parts();
     const here = new Set();
@@ -298,6 +301,11 @@ function ready(frame) {
   holds();
   hold.hidden = false;
   frame.addEventListener("state", holds);
+  // After a change of width its parts may stand elsewhere.
+  frame.addEventListener("arranged", () => {
+    drawMini();
+    again();
+  });
   frame.contentDocument.addEventListener("focusin", inMap);
   stage.classList.add("live");
 }
@@ -321,8 +329,6 @@ root.append(screen);
 addEventListener("scroll", redraw, { passive: true });
 addEventListener("resize", again);
 high.addEventListener("change", arrange);
-// The live map moves its parts to the arrangement for its new width.
-phone.addEventListener("change", () => setTimeout(again, 400));
 document.fonts.ready.then(again);
 arrange();
 draw();
