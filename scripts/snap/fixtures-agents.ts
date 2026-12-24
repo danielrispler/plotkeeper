@@ -449,6 +449,9 @@ const mapAgentTop = (lined = false): Fixture => {
     session(id, "Signup asks once", state, { ...by(agent), ...touch("d1/a.ts"), turns: turnOf("d1/a.ts") });
   const sessions = [on("t1", "needs_you", "codex"), on("t2", "running", "claude")];
   const week = { ...base.map_week, areas_changed: 28 };
+  const past = JSON.parse(map), old = new Set(ids.slice(0, 6));
+  past.parts = past.parts.filter(({ id }: { id: string }) => old.has(id));
+  past.links = past.links.filter(({ from, to }: { from: string; to: string }) => old.has(from) && old.has(to));
   const f = mapOpened(`
       ${crewHarness}
       await wait(500);
@@ -491,6 +494,34 @@ const mapAgentTop = (lined = false): Fixture => {
       line.hidden = false;
       await wait(300);
       check("as the line comes");
+      // What the user opens over the map, and a past commit, give back the view they found.
+      const seen = () => scale().toFixed(3) + " " + place().toFixed(0);
+      let found = seen();
+      const same = (when) => { if (seen() !== found) log("snap:fail " + when + " left the view at " + seen() + ", not " + found); };
+      document.getElementById("map-more").click();
+      await wait(80);
+      document.getElementById("keep-current-button").click();
+      await wait(300);
+      if (!document.getElementById("map-keep").offsetHeight) log("snap:fail Set up your agents did not open");
+      [...document.querySelectorAll("#map-keep button")].find((one) => one.textContent === "Close").click();
+      await wait(300);
+      same("Set up your agents");
+      plateOf("d1").click();
+      await wait(300);
+      await fit();
+      found = seen();
+      document.querySelectorAll("#map-sheet .hist-row")[1].querySelector(".hist-commit").click();
+      await wait(400);
+      if (document.querySelectorAll("#map .plate").length !== 6) log("snap:fail the past commit did not show");
+      document.querySelector(".banner-back").click();
+      await wait(400);
+      same("a past commit");
+      document.getElementById("arrange-map-button").click();
+      await wait(600);
+      const top = Math.min(...[...document.querySelectorAll("#map .plate")].map((plate) => plate.getBoundingClientRect().top)) - canvas().getBoundingClientRect().top;
+      if (top < 51) log("snap:fail Arrange map left " + top.toFixed(1) + " px over the topmost part");
+      document.getElementById("undo-arrangement-button").click();
+      await wait(600);
       // A map the user moved stays where it is.
       canvas().dispatchEvent(new WheelEvent("wheel", { ctrlKey: true, cancelable: true, deltaY: -20, clientX: 700, clientY: 400 }));
       await wait(300);
@@ -507,6 +538,9 @@ const mapAgentTop = (lined = false): Fixture => {
     map_state: { ...mapState({ source: map }), user: { tiers: {}, positions: {} } },
     map_place: Object.fromEntries(ids.map((id) => [`${id}/a.ts`, [id]])),
     ...(lined ? { map_week: week } : {}),
+    map_history: { history: mapState().history, stop: "start", cursor: null, reached: 1800000000, entries: [2, 1].map((n) => ({ commit: `${n}`.repeat(40), short: `${n}`.repeat(7), label: `#15${n} Plates and links`, fogged: false, pr: 150 + n, placement: "own" as const })) },
+    map_at: { pr: 151, placement: "own", parts: ["d1"], removed: 0, unowned: 0, commit: "1".repeat(40), short: "1111111", label: "#151 Plates and links", source: JSON.stringify(past) },
+    storage: { "map-sheet-folds": JSON.stringify(["history"]) },
     select: selects(sessions),
   });
   return { ...f, sessions, selected: { session: sessions[1], agent: null }, motion: "reduce", realTime: true, snapDone: "top agents ok" };

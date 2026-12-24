@@ -153,7 +153,7 @@ let timeline = false;
 let rig: CameraRig | null = null;
 let surface: HTMLElement | null = null;
 let scaleShown = 1;
-let area: (CanvasArea & { panelHeight: number; headHeight: number }) | null = null;
+let area: (CanvasArea & { panelHeight: number; lineHeight: number; headHeight: number }) | null = null;
 let observing: ResizeObserver | null = null;
 // The sheet's plate the camera last revealed, so a later draw does not pan Daniel's view back to it.
 let revealed: string | null = null;
@@ -522,14 +522,18 @@ function framed(frame: typeof fitCamera, box: ReturnType<typeof boundsOf>, canva
   return { ...fit, y: fit.y + top };
 }
 
+// How far the scan's box reaches down over `canvas`.
+function scanBoxOver(canvas: HTMLElement) {
+  const box = canvas.parentElement?.querySelector(".map-scan-box");
+  return box ? box.getBoundingClientRect().bottom - canvas.getBoundingClientRect().top : 0;
+}
+
 function fittedCamera(current = view, first = false) {
   const canvas = current?.slots.canvas ?? surface;
   if (!canvas?.clientWidth || !canvas.clientHeight) return null;
   const box = drawnBounds(current ?? drawnScan(canvas));
   if (!box) return unmoved;
-  const over = canvas.parentElement?.querySelector(".map-scan-box");
-  const top = over ? over.getBoundingClientRect().bottom - canvas.getBoundingClientRect().top : 0;
-  return framed(first ? firstCamera : fitCamera, box, canvasSize(canvas), top);
+  return framed(first ? firstCamera : fitCamera, box, canvasSize(canvas), scanBoxOver(canvas));
 }
 
 /** `0` and the palette's Fit map: the whole map in the area. */
@@ -1901,11 +1905,13 @@ function revealUnderHead(grown: number) {
   rig.setUser({ ...camera, y: Math.min(camera.y + grown, to.x) });
 }
 
-// Whether the topmost part has less room over it than a fit leaves, so that the head's new line cuts off its agents (#1591).
+// Whether a line that came into the head cuts off the topmost part's agents (#1591) on the map as it is now. A past commit, a Map diff, a brief
+// and a drag keep the view they have.
 function underHead() {
-  const box = surface && drawnBounds(view ?? drawnScan(surface));
-  const camera = rig?.user();
-  return !!box && !!camera && box.y0 * camera.scale + camera.y < mapHeadroom - 0.5;
+  if (!surface || !rig || rig.lent() || lit || surface.matches(".resizing, .moving") || (view && (!showsNow(view) || view.diff))) return false;
+  const box = drawnBounds(view ?? drawnScan(surface));
+  const camera = rig.user();
+  return !!box && box.y0 * camera.scale + camera.y < scanBoxOver(surface) + mapHeadroom - 0.5;
 }
 
 // ResizeObserver reports the canvas after layout, including a new row in the
@@ -1922,7 +1928,9 @@ function measureCanvas(partsChanged = false) {
   // the estimate. The strip, ready and week lines never pan a view the user chose.
   const panels = document.querySelectorAll<HTMLElement>(".map-head > .map-place:not([hidden])");
   const panelHeight = [...panels].reduce((sum, panel) => sum + panel.offsetHeight, 0);
-  const next = { x, y, w: surface.clientWidth, h: surface.clientHeight, windowWidth: innerWidth, windowHeight: innerHeight, panelHeight, headHeight };
+  // The lines that come by themselves; what the user opens in the head closes again.
+  const lineHeight = element("map-introduction").offsetHeight + element("map-week").offsetHeight;
+  const next = { x, y, w: surface.clientWidth, h: surface.clientHeight, windowWidth: innerWidth, windowHeight: innerHeight, panelHeight, lineHeight, headHeight };
   const before = rig?.user();
   const mode = before?.mode ?? saved?.mode ?? "following";
   const fit = () => fittedCamera(view, mode === "following") ?? unmoved;
@@ -1933,7 +1941,7 @@ function measureCanvas(partsChanged = false) {
   } else if (area) {
     rig.resize(area, next, fit);
     if (panelHeight > area.panelHeight && y > area.y) revealUnderHead(y - area.y);
-    else if (y > area.y && mode !== "yours" && underHead()) rig.setUser({ ...fit(), mode });
+    else if (lineHeight > area.lineHeight && y > area.y && mode !== "yours" && underHead()) rig.setUser({ ...fit(), mode });
   }
   area = next;
   if (before !== rig.user()) {
