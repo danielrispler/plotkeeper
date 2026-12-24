@@ -62,7 +62,7 @@ export function liveWeekParts(state: Pick<MapState, "user">, week: MapWeek | nul
   return week && !state.user.fog?.misted ? Object.entries(week.parts).flatMap(([id, part]) => part.lines ? [id] : []) : [];
 }
 
-export function scanWeekLine() {
+export function buildWeekLine() {
   const line = text("p", "", "map-scan-sub week-line");
   line.dataset.key = "week";
   line.setAttribute("aria-live", "polite");
@@ -70,7 +70,7 @@ export function scanWeekLine() {
   return line;
 }
 
-export function paintScanWeek(body: HTMLElement, week: MapWeek) {
+export function paintBuildWeek(body: HTMLElement, week: MapWeek) {
   const line = body.querySelector<HTMLElement>(".week-line");
   if (!line) return;
   line.hidden = week.areas_changed === 0;

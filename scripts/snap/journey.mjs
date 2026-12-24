@@ -448,7 +448,7 @@ async function openBuildPanel() {
 }
 
 async function startBuild() {
-  await visibleText(".map-scan .week-line", "Your project changed in 12 areas this week");
+  await visibleText(".map-scan .plate .plate-caption", "file");
   const scan = await page(geometry);
   await click(".map-scan button", "Explain my map");
   await visibleText("#map-build", "Details");
@@ -519,14 +519,23 @@ async function checkNarrowFirstFrame() {
   console.log(`#1268 narrow scale ${narrow.scale.toFixed(3)}, ${narrow.shown} captions; zoomed scale ${detail.scale.toFixed(3)}, ${detail.shown} captions at ${detail.smallestCaption.toFixed(2)} px or larger`);
 }
 
+// The free map says a part's week in its panel (#1564): no line in the bar and no brackets.
+async function scanPartWeek() {
+  await click(`${plate("amber")} .plate-open`);
+  await visibleText("#map-sheet .free-part .here-heading", "This week");
+  await visibleText("#map-sheet .free-part .week-list", "line");
+  assert.equal(await page(() => document.querySelectorAll(".map-scan :is(.week-line, .week-bracket)").length), 0, "The scan still says its week on the map");
+  await shot("01-scan-part");
+  await click("#map-sheet .sheet-close");
+}
+
 async function scanAndOpenWriter() {
   step = "01-scan";
-  const scan = await until("the weekly scan brackets", () => page(() => {
-    const ids = [...document.querySelectorAll(".map-scan .plate.week-bracket")].map((plate) => plate.dataset.id);
-    return ids.length && { ids, line: document.querySelector(".map-scan .week-line").textContent };
+  const parts = await until("the scan", () => page(() => {
+    const ids = [...document.querySelectorAll(".map-scan .plate")].map((plate) => plate.dataset.id);
+    return ids.length && ids;
   }));
-  assert.equal(scan.line, "Your project changed in 12 areas this week");
-  assert.deepEqual(scan.ids.sort(), fixture.toSorted());
+  assert.deepEqual(parts.sort(), fixture.toSorted());
   const centres = () => [...document.querySelectorAll(".map-scan .plate")].map(node => [node.dataset.id, node.style.left, node.style.top]);
   const original = await page(centres);
   const wide = (await page(geometry)).plates;
@@ -547,6 +556,7 @@ async function scanAndOpenWriter() {
   checkShownText(wideText);
   console.log(`#1268 wide scale ${wideText.scale.toFixed(3)}, ${wideText.shown} captions at ${wideText.smallestCaption.toFixed(2)} px or larger`);
   await shot("01-scan");
+  await scanPartWeek();
 
   step = "02-build";
   const writers = await startBuild();

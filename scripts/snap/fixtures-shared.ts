@@ -287,9 +287,11 @@ export const panelChecks = `
       document.body.append(probe);
       const allowed = ["--needs-you", "--needs-you-bg", "--needs-you-line", "--failed"].map((token) => { probe.style.color = "var(" + token + ")"; return rgb(getComputedStyle(probe).color).slice(0, 3).join(); });
       probe.remove();
-      // An agent has its colour where it works on the map, never the colour of what needs you (the law, #1563).
-      const ofAgents = (node) => !!node.closest("#map :is(.avatar, .crew-light, .crew-pixels), #map-badge-list .avatar-face");
+      // The one exemption, the law's: an agent has its colour on the map, where it works (its avatar, light and file pixels) and in what the map
+      // view opens over it (a part's agent list and its sheet's Here now), never the colour of what needs you.
+      const ofAgents = (node) => !!node.closest(":is(.avatar, .avatar-face, .crew-light, .crew-pixels, .here-disc)");
       // A colour is a fill or a line whose channels differ by more than the cool mist's and the brief's warm light do.
+      // An agent's logo in Here now is on its own colour, as the law's text in spec #1556 has it.
       const checkColours = (when) => {
         const seen = new Set();
         for (const node of document.querySelectorAll("body *")) {

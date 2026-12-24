@@ -7,10 +7,9 @@
 use crate::checks::{Nesting, Word, command_at, split, without_redirections};
 use crate::paths;
 
-/// The last file inside the checkout that `command`, run in folder `cwd`, reads: one named to `cat`, `head`, `tail`,
-/// `nl`, `less`, `bat`, `sed -n` or `Get-Content` in a statement that writes no file. The checkout is `project`, the
-/// repository's main one with the worktrees under it. `None` when it reads none.
-pub(crate) fn last_read(command: &str, cwd: &str, project: &str) -> Option<String> {
+/// The last file `inside` the checkout that `command`, run in folder `cwd`, reads: one named to `cat`, `head`, `tail`,
+/// `nl`, `less`, `bat`, `sed -n` or `Get-Content` in a statement that writes no file. `None` when it reads none.
+pub(crate) fn last_read(command: &str, cwd: &str, inside: impl Fn(&str) -> bool) -> Option<String> {
     if cwd.is_empty() {
         return None;
     }
@@ -46,12 +45,7 @@ pub(crate) fn last_read(command: &str, cwd: &str, project: &str) -> Option<Strin
         let read = named
             .filter(|name| !name.is_empty())
             .filter_map(|name| resolve(folder, &name, windows_line))
-            // The folder may be spelled through a symlink, which the project, git's spelling, is not.
-            .rfind(|path| {
-                [project, cwd]
-                    .iter()
-                    .any(|root| paths::inside(path, root).is_some_and(|rest| !rest.is_empty()))
-            });
+            .rfind(|path| inside(path));
         last = read.or(last);
     }
     last

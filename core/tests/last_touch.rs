@@ -186,6 +186,18 @@ fn cursor_calls() -> Vec<Row> {
             want: Some(("/w/trial/calc.py", false, 1_795_512_662_313)),
         },
         Row {
+            does: "a command in the folder its call names, which no sample fills: a recorded one reshaped",
+            log: reshaped(
+                lines("cursor/trial.jsonl", &[2, 5]),
+                &[(
+                    r#""python3 calc.py","cwd":"""#,
+                    r#""cat calc.py","cwd":"/w/trial/src""#,
+                )],
+            ),
+            who: None,
+            want: Some(("/w/trial/src/calc.py", false, 1_795_512_662_313)),
+        },
+        Row {
             does: "an external server's read_file",
             log: lines("cursor/run.jsonl", &[3, 6, 9]),
             who: None,
@@ -571,6 +583,109 @@ fn an_agent_is_on_the_last_file_it_changed_this_turn_or_else_the_last_it_read() 
     ]);
 }
 
+/// A file no part of the repository's map can own moves nobody, so it neither takes an agent off its file nor holds it.
+#[test]
+fn a_file_outside_the_repository_touches_nothing() {
+    let from = |cwd: &str, line: String| with(&line, json!({ "cwd": cwd }));
+    check(vec![
+        (
+            "a change outside it does not hold the turn's reads",
+            vec![
+                prompt("p1", 1),
+                done("p1", 2, edit("/tmp/notes.md")),
+                done("p1", 3, read("/w/repo/a")),
+            ],
+            Some(("/w/repo/a", false, 3)),
+        ),
+        (
+            "nor does it take the place of a change",
+            vec![
+                prompt("p1", 1),
+                done("p1", 2, edit("/w/repo/a")),
+                done("p1", 3, edit("/w/repository/b")),
+            ],
+            Some(("/w/repo/a", true, 2)),
+        ),
+        (
+            "a read outside it leaves the agent where it was",
+            vec![
+                prompt("p1", 1),
+                done("p1", 2, read("/w/repo/a")),
+                done("p1", 3, read("/w/home/SKILL.md")),
+            ],
+            Some(("/w/repo/a", false, 2)),
+        ),
+        (
+            "a worktree of it is inside, from another one",
+            vec![
+                prompt("p1", 1),
+                from(TREE, done("p1", 2, edit("/w/repo/.claude/worktrees/t2/a"))),
+            ],
+            Some(("/w/repo/.claude/worktrees/t2/a", true, 2)),
+        ),
+        (
+            "so is the session's project after a cd out of it",
+            vec![
+                prompt("p1", 1),
+                from("/w/lib", done("p1", 2, edit("/w/repo/a"))),
+            ],
+            Some(("/w/repo/a", true, 2)),
+        ),
+        (
+            "and the call's own folder, as for a worktree beside the repository",
+            vec![prompt("p1", 1), from("/w/beside", done("p1", 2, edit("a")))],
+            Some(("/w/beside/a", true, 2)),
+        ),
+        (
+            "a relative path of a call that names no folder is taken as recorded",
+            vec![prompt("p1", 1), from("", done("p1", 2, read("src/a")))],
+            Some(("src/a", false, 2)),
+        ),
+    ]);
+    // A subagent beside the repository, whose session has gone to a third folder.
+    let root = |folder: &str| match folder {
+        "/tmp/link" => Some("/private/tmp/link".into()),
+        _ => (folder.starts_with("/w/beside")).then(|| "/w/beside".into()),
+    };
+    let beside = "/w/beside/src";
+    for (does, cwd, file, want) in [
+        ("its repository's", beside, "/w/beside/a", true),
+        ("its folder's, a symlink", "/tmp/link", "/tmp/link/a", true),
+        ("its session's folder's", beside, "/w/lib/a", true),
+        ("nobody's", beside, "/w/b", false),
+    ] {
+        let worker = |line: String| with(&line, json!({ "agent_id": W1, "cwd": cwd }));
+        let mut studio = Studio::with_roots(root);
+        for line in [
+            prompt("p1", 1),
+            worker(line("SubagentStart", "p1", 2, json!({}))),
+            from("/w/lib", done("p1", 3, read("/w/lib/own"))),
+            worker(done("p1", 4, edit(file))),
+        ] {
+            studio.replay(&line);
+        }
+        let want = want.then_some((file, true, 4));
+        assert_eq!(last_touch(&studio, Some(W1)).1, want, "{does}");
+    }
+    // A command's change in another repository that the turn touched.
+    let started = json!({ "studio_turn_start": { ROOT: "tree", "/w/lib": "tree" } });
+    let sed = json!({ "tool_name": "Bash", "tool_use_id": "c",
+        "tool_input": { "command": "sed -i s/x/y/ /w/lib/src/b.rs" } });
+    let mut studio = Studio::replayed([
+        with(&prompt("p1", 1), started),
+        done("p1", 2, read("/w/repo/a")),
+        line("PostToolUse", "p1", 3, sed),
+    ]);
+    let ask = studio.turn_diffs(4, 10).remove(0);
+    let root = "/w/lib".into();
+    let diff = RootDiff {
+        root,
+        ..numstat(&[("src/b.rs", 9)])
+    };
+    studio.set_turn_files(&ask, Some(vec![diff]));
+    assert_eq!(last_touch(&studio, None).1, Some(("/w/repo/a", false, 2)));
+}
+
 #[test]
 fn a_call_that_did_not_succeed_touches_nothing() {
     check(vec![
@@ -817,6 +932,18 @@ fn events_that_land_out_of_order_leave_an_agent_where_they_would_in_order() {
             Some(("/w/repo/c", true, 6)),
         ),
         (
+            "nor over what this turn read, though it lands after it",
+            vec![
+                prompt("", 1),
+                starts("", 2, edit("/w/repo/b")),
+                stop("", 3),
+                prompt("", 5),
+                done("", 6, read("/w/repo/c")),
+                done("", 7, edit("/w/repo/b")),
+            ],
+            Some(("/w/repo/c", false, 6)),
+        ),
+        (
             "the last turn's read that lands after the prompt moves nothing",
             vec![
                 prompt("p1", 1),
@@ -843,7 +970,6 @@ fn events_that_land_out_of_order_leave_an_agent_where_they_would_in_order() {
 /// A subagent's own touches: a session with worker `W1`, in the worktree `W1_ROOT`, and the last touch of each.
 #[test]
 fn a_subagent_has_a_last_touch_of_its_own() {
-    const W1: &str = "a7e2c4f6b8d0a1c3e";
     const W1_ROOT: &str = "/w/repo/.claude/worktrees/w1";
     let by = |agent: &str, line: String| with(&line, json!({ "agent_id": agent, "cwd": W1_ROOT }));
     let begun = || {
@@ -900,39 +1026,59 @@ fn a_subagent_has_a_last_touch_of_its_own() {
     }
 }
 
-/// What happens to a session, in order: a line lands, the shell asks which files its turns changed, or it answers with
-/// each file's changed lines.
+/// What happens to a session, in order: a line lands; the shell asks which files its turns changed; it answers with each
+/// file's changed lines, or git fails; or plotkeeper restarts, with the log and the kept final answers.
 enum Step {
     Line(String),
     Ask(u64),
     Answer(&'static [(&'static str, u64)]),
+    Fail,
+    Restart,
+}
+
+/// What git says of `ROOT`: each file with its changed lines, a renamed one as `old => new`.
+fn numstat(files: &[(&str, u64)]) -> RootDiff {
+    let changed = |(path, lines): &(&str, u64)| {
+        let renamed = path.split_once(" => ");
+        Numstat {
+            path: renamed.map_or(*path, |(_, new)| new).into(),
+            from: renamed.map(|(old, _)| old.into()),
+            added: Some(*lines),
+            removed: Some(0),
+        }
+    };
+    RootDiff {
+        root: ROOT.into(),
+        files: files.iter().map(changed).collect(),
+        moved: vec![],
+    }
 }
 
 /// The studio after `steps`, on a session whose first turn started with the hook's tree of `ROOT`.
 fn after(steps: Vec<Step>) -> Studio {
     let started = json!({ "studio_turn_start": { ROOT: "tree" } });
-    let mut studio = Studio::replayed([with(&prompt("p1", 1), started)]);
+    let mut log = vec![with(&prompt("p1", 1), started)];
+    let mut studio = Studio::replayed(&log);
     let mut asked: Vec<TurnDiff> = Vec::new();
+    let mut kept = Vec::new();
     for step in steps {
         match step {
-            Step::Line(line) => studio.replay(&line),
+            Step::Line(line) => {
+                studio.replay(&line);
+                log.push(line);
+            }
+            Step::Fail => drop(studio.set_turn_files(&asked[0], None)),
+            Step::Restart => {
+                studio = Studio::replayed(&log);
+                studio.restore_turn_files(kept.clone());
+            }
             Step::Ask(now) => {
                 asked = studio.turn_diffs(now, 10);
                 assert_eq!(asked.len(), 1, "asked at {now}");
             }
             Step::Answer(files) => {
-                let changed = |(path, lines): &(&str, u64)| Numstat {
-                    path: (*path).into(),
-                    from: None,
-                    added: Some(*lines),
-                    removed: Some(0),
-                };
-                let diff = RootDiff {
-                    root: ROOT.into(),
-                    files: files.iter().map(changed).collect(),
-                    moved: vec![],
-                };
-                studio.set_turn_files(&asked[0], Some(vec![diff]));
+                studio.set_turn_files(&asked[0], Some(vec![numstat(files)]));
+                kept.extend(studio.kept_turn_files(&asked[0]));
             }
         }
     }
@@ -942,7 +1088,8 @@ fn after(steps: Vec<Step>) -> Studio {
 /// Checks where each row's steps leave the session's own agent.
 fn check_steps(rows: Vec<(&str, Vec<Step>, At)>) {
     for (name, steps, want) in rows {
-        assert_eq!(last_touch(&after(steps), None).1, want, "{name}");
+        let studio = after(steps);
+        assert_eq!(last_touch(&studio, None).1, want, "{name}");
     }
 }
 
@@ -1062,7 +1209,303 @@ fn a_turns_diff_moves_an_agent_only_for_what_a_command_newly_changed() {
     ]);
 }
 
-/// The answer says what differs, not when it changed: that is no later than the command.
+/// The end of the session's first turn, with the hook's tree of `ROOT`.
+fn stopped(at: u64) -> Step {
+    let ended = json!({ "studio_turn_end": { ROOT: "end" } });
+    Step::Line(with(&stop("p1", at), ended))
+}
+
+/// The answer says what differs, not when it changed: the last command that names a file does, whatever ran after it.
+#[test]
+fn a_file_of_a_diff_is_as_old_as_the_last_command_that_names_it() {
+    use Step::{Answer, Ask, Fail, Line};
+    let sed = "sed -i s/x/y/ src/a.rs";
+    let c = "/w/repo/src/c.rs";
+    let edited = |at, file| Line(done("p1", at, edit(file)));
+    let on_c = |at| Some((c, true, at));
+    check_steps(vec![
+        (
+            "a first answer after a later edit and with a later command running",
+            vec![
+                ran(2_000, sed),
+                edited(3_000, c),
+                command("PreToolUse", 3_500, "cargo test"),
+                Ask(4_000),
+                Answer(&[("src/a.rs", 9), ("src/c.rs", 1)]),
+            ],
+            on_c(3_000),
+        ),
+        (
+            "an answer after git failed to give one twice",
+            vec![
+                ran(2_000, sed),
+                Ask(3_000),
+                Answer(&[("src/a.rs", 9)]),
+                ran(6_000, "sed -i 1d src/b.rs"),
+                Ask(8_000),
+                Fail,
+                edited(8_500, c),
+                ran(9_000, "cat src/a.rs"),
+                Ask(13_000),
+                Fail,
+                ran(14_000, "ls"),
+                Ask(18_000),
+                Answer(&[("src/a.rs", 9), ("src/b.rs", 1), ("src/c.rs", 1)]),
+            ],
+            on_c(8_500),
+        ),
+        (
+            "a command that names it again after the shell looked",
+            vec![
+                ran(2_000, sed),
+                Ask(3_000),
+                ran(3_500, "sed -i 1d src/a.rs"),
+                Answer(&[("src/a.rs", 9)]),
+            ],
+            Some(("/w/repo/src/a.rs", true, 2_000)),
+        ),
+        (
+            "a command with no end, in a turn that ended before the shell looked",
+            vec![
+                command("PreToolUse", 2_000, sed),
+                stopped(5_000),
+                Ask(9_000),
+                Answer(&[("src/a.rs", 9)]),
+            ],
+            Some(("/w/repo/src/a.rs", true, 5_000)),
+        ),
+        (
+            "a server left in the background, which names it",
+            vec![
+                Line(line(
+                    "PostToolUse",
+                    "p1",
+                    2_000,
+                    json!({ "tool_name": "Bash", "tool_use_id": "bg",
+                    "tool_input": { "command": "node src/a.rs" }, "tool_response": { "backgroundTaskId": "b1" } }),
+                )),
+                edited(3_000, c),
+                Ask(4_000),
+                Answer(&[("src/a.rs", 9), ("src/c.rs", 1)]),
+            ],
+            on_c(3_000),
+        ),
+        (
+            "a file it renamed, by its old name",
+            vec![
+                ran(2_000, "git mv src/a.rs $NEW"),
+                edited(3_000, c),
+                ran(3_500, "cargo test"),
+                Ask(4_000),
+                Answer(&[("src/a.rs => src/z.rs", 9), ("src/c.rs", 1)]),
+            ],
+            on_c(3_000),
+        ),
+    ]);
+}
+
+/// A restart takes a turn's kept answer whole, with no answer before it.
+#[test]
+fn a_restart_leaves_an_agent_on_the_file_it_last_changed() {
+    use Step::{Answer, Ask, Line, Restart};
+    let sed = "sed -i s/x/y/ src/a.rs";
+    let c = "/w/repo/src/c.rs";
+    check_steps(vec![
+        (
+            "after a later edit and a later command",
+            vec![
+                ran(2_000, sed),
+                Ask(3_000),
+                Answer(&[("src/a.rs", 9)]),
+                Line(done("p1", 9_000, edit(c))),
+                ran(20_000, "cargo test"),
+                stopped(21_000),
+                Ask(22_000),
+                Answer(&[("src/a.rs", 9), ("src/c.rs", 1)]),
+                Restart,
+            ],
+            Some((c, true, 9_000)),
+        ),
+        (
+            "after two commands that each changed a file",
+            vec![
+                ran(2_000, sed),
+                Ask(3_000),
+                Answer(&[("src/a.rs", 9)]),
+                ran(7_000, "sed -i 1d src/b.rs"),
+                stopped(8_000),
+                Ask(9_000),
+                Answer(&[("src/a.rs", 9), ("src/b.rs", 1)]),
+                Restart,
+            ],
+            Some(("/w/repo/src/b.rs", true, 7_000)),
+        ),
+    ]);
+}
+
+/// A Codex patch of two files is recorded as its first's, and Codex reads its files by command, which names the second.
+#[test]
+fn the_second_file_of_a_codex_patch_does_not_stand_over_a_later_patch() {
+    let line = |name: &str, at: u64, extra: Value| {
+        let base = common::base(SESSION, name, ROOT, at);
+        let base = common::with(base, json!({ "studio_agent": "codex", "turn_id": "t1" }));
+        common::with(serde_json::from_str(&base).unwrap(), extra)
+    };
+    let call = |name: &str, at: u64, tool: &str, text: &str| {
+        let input = json!({ "command": text });
+        line(
+            name,
+            at,
+            json!({ "tool_name": tool, "tool_use_id": text, "tool_input": input }),
+        )
+    };
+    let patch = |files: &[&str]| {
+        let files = files
+            .iter()
+            .map(|f| format!("*** Update File: {f}\n@@\n-x\n+y\n"));
+        format!(
+            "*** Begin Patch\n{}*** End Patch",
+            files.collect::<String>()
+        )
+    };
+    let started = json!({ "prompt": "Go.", "studio_turn_start": { ROOT: "tree" } });
+    let mut studio = Studio::replayed([
+        line("UserPromptSubmit", 1, started),
+        call("PostToolUse", 1_000, "Bash", "sed -n 1,200p src/b.rs"),
+        call(
+            "PostToolUse",
+            2_000,
+            "apply_patch",
+            &patch(&["src/a.rs", "src/b.rs"]),
+        ),
+        call("PostToolUse", 3_000, "apply_patch", &patch(&["src/c.rs"])),
+        call("PreToolUse", 3_500, "Bash", "cargo test"),
+    ]);
+    let ask = studio.turn_diffs(4_000, 10).remove(0);
+    studio.set_turn_files(
+        &ask,
+        Some(vec![numstat(&[
+            ("src/a.rs", 1),
+            ("src/b.rs", 1),
+            ("src/c.rs", 1),
+        ])]),
+    );
+    assert_eq!(
+        last_touch(&studio, None),
+        ("codex", Some(("/w/repo/src/c.rs", true, 3_000)))
+    );
+}
+
+/// Checks each row's steps against where they leave subagent `who`, or with none the session's own agent.
+fn check_agents(rows: Vec<(&str, Vec<Step>, Option<&str>, At)>) {
+    for (name, steps, who, want) in rows {
+        let studio = after(steps);
+        assert_eq!(last_touch(&studio, who).1, want, "{name}");
+    }
+}
+
+const W1: &str = "a7e2c4f6b8d0a1c3e";
+const W2: &str = "b7e2c4f6b8d0a1c3e";
+
+/// `step`'s line as subagent `agent`'s.
+fn by(agent: &str, step: Step) -> Step {
+    match step {
+        Step::Line(line) => Step::Line(with(&line, json!({ "agent_id": agent }))),
+        _ => panic!("only a line has an agent"),
+    }
+}
+
+/// Every command that names a file is a candidate for its change, `cat` too, so an edit call that names it, whoever's,
+/// says who changed it: an agent that only read it stays a reader.
+#[test]
+fn a_file_an_edit_call_named_is_no_commands_change() {
+    use Step::{Answer, Ask, Line};
+    const OTHER: &str = "6b1c7e30-9d2a-4f8b-8c63-1e0a7d4b9f53";
+    let a = "/w/repo/src/a.rs";
+    let cat = |at| ran(at, "cat src/a.rs");
+    let edited = |at| Line(done("p1", at, edit(a)));
+    let others = |line: String| Line(with(&line, json!({ "session_id": OTHER })));
+    const FILES: &[(&str, u64)] = &[("src/a.rs", 9)];
+    check_agents(vec![
+        (
+            "its subagent's",
+            vec![cat(2_000), by(W1, edited(3_000)), Ask(4_000), Answer(FILES)],
+            None,
+            Some((a, false, 2_000)),
+        ),
+        (
+            "its session's",
+            vec![by(W1, cat(2_000)), edited(3_000), Ask(4_000), Answer(FILES)],
+            Some(W1),
+            Some((a, false, 2_000)),
+        ),
+        (
+            "another session's",
+            vec![
+                others(prompt("q1", 1)),
+                cat(2_000),
+                others(done("q1", 3_000, edit(a))),
+                ran(3_500, "ls"),
+                Ask(4_000),
+                Answer(FILES),
+            ],
+            None,
+            Some((a, false, 2_000)),
+        ),
+        (
+            "another session's before the turn",
+            vec![
+                others(prompt("q1", 0)),
+                others(done("q1", 0, edit(a))),
+                ran(2_000, "sed -i s/x/y/ src/a.rs"),
+                Ask(4_000),
+                Answer(FILES),
+            ],
+            None,
+            Some((a, true, 2_000)),
+        ),
+    ]);
+}
+
+#[test]
+fn a_subagents_command_puts_it_alone_on_the_file_it_changed() {
+    use Step::{Answer, Ask, Line};
+    let sed = || ran(3_000, "sed -i s/x/y/ src/a.rs");
+    let spawned = |agent: &str| {
+        let input = json!({ "description": "fix it", "prompt": "Fix." });
+        let call = json!({ "tool_name": "Agent", "tool_use_id": agent, "tool_input": input,
+            "tool_response": { "agentId": agent, "status": "async_launched" } });
+        Line(line("PostToolUse", "p1", 2_000, call))
+    };
+    const FILES: &[(&str, u64)] = &[("src/a.rs", 9)];
+    check_agents(vec![
+        (
+            "in its run, which its session's next prompt does not end",
+            vec![
+                by(W1, sed()),
+                Line(prompt("p2", 5_000)),
+                Ask(6_000),
+                Answer(FILES),
+            ],
+            Some(W1),
+            Some(("/w/repo/src/a.rs", true, 3_000)),
+        ),
+        (
+            "but not one of two with one name, which the answer cannot tell apart",
+            vec![
+                spawned(W1),
+                spawned(W2),
+                by(W1, sed()),
+                Ask(6_000),
+                Answer(FILES),
+            ],
+            Some(W1),
+            None,
+        ),
+    ]);
+}
+
+/// What an answer leaves an agent on when more happens around it.
 #[test]
 fn a_turns_diff_that_answers_late_leaves_an_agent_where_the_events_would() {
     use Step::{Answer, Ask, Line};
@@ -1127,6 +1570,21 @@ fn a_turns_diff_that_answers_late_leaves_an_agent_where_the_events_would() {
                 Answer(&[("src/a.rs", 1)]),
             ],
             Some((a, false, 2_000)),
+        ),
+        (
+            "an answer about the last turn does not move it off what this turn read",
+            vec![
+                Line(with(
+                    &line("SubagentStart", "p1", 1_000, json!({})),
+                    json!({ "agent_id": W1 }),
+                )),
+                command("PreToolUse", 2_000, sed),
+                Line(prompt("p2", 5_000)),
+                Line(done("p2", 6_000, read("/w/repo/src/c.rs"))),
+                Ask(8_000),
+                Answer(&[("src/a.rs", 1)]),
+            ],
+            Some(("/w/repo/src/c.rs", false, 6_000)),
         ),
     ]);
 }

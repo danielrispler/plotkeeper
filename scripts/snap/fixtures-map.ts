@@ -120,7 +120,7 @@ export const mapCaughtUp = (motion: "full" | "reduce" = "full"): Fixture => ({
       const sheet = document.querySelector("#map-sheet .sheet");
       const card = sheet.querySelector(".catch-up-card");
       if (!card) return log("snap:fail no catch-up card");
-      if (card.previousElementSibling !== sheet.querySelector(".sheet-purpose, .sheet-caption")) log("snap:fail the caught-up row does not follow the description");
+      if (card.previousElementSibling?.previousElementSibling !== sheet.querySelector(".sheet-purpose, .sheet-caption") || !card.previousElementSibling.matches(".here-slot")) log("snap:fail the caught-up row does not follow the description and Here now");
       if (card.querySelector(".catch-up-line")?.textContent !== "Shows only when its laws, links or flows change") log("snap:fail the Interface-only line");
       if (!card.classList.contains("clear")) log("snap:fail the card is not the clear one");
       if (card.querySelector(".catch-up-caught")?.textContent !== "Caught up") log("snap:fail the row: " + card.querySelector(".catch-up-caught")?.textContent);
@@ -4626,7 +4626,7 @@ export const mapSheetDrifted = (): Fixture => {
     document.querySelector("#map .plate[data-id=core] > .plate-open").click();
     await wait(300);
     const driftedSheet = document.getElementById("map-sheet");
-    const note = driftedSheet.querySelector(".sheet-purpose + .sheet-drifted");
+    const note = driftedSheet.querySelector(".sheet-purpose + .here-slot + .sheet-drifted");
     if (!note?.checkVisibility() || driftedSheet.querySelector(".sheet-details")?.getAttribute("aria-expanded") !== "false") log("snap:fail the note is missing with Details closed");
     const flags = [...driftedSheet.querySelectorAll(".map-drift-flags li")].filter((li) => li.checkVisibility()).map((li) => li.textContent);
     if (JSON.stringify(flags) !== JSON.stringify(["core-order · Events can now arrive out of order.", "Core purpose · It also tracks workers. · changed, not checked yet"])) log("snap:fail the sheet flags say " + JSON.stringify(flags));

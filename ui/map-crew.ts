@@ -7,7 +7,8 @@
 
 import { element, hint, place, pressable, text, unhint } from "./dom.js";
 import { agentColours, logoKey, logoMark } from "./logos.js";
-import { type Look, lookWords, pixelsOn, SEAT_GAP, seated, seatRoom, type Seats, type Standing } from "./map-live.js";
+import { type Look, pixelsOn, SEAT_GAP, seated, seatRoom, type Seats, type Standing } from "./map-live.js";
+import { lookWords } from "./words.js";
 import type { MapSurface } from "./map-surface.js";
 import type { Session } from "./types.js";
 

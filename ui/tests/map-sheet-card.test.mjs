@@ -109,7 +109,9 @@ test("a drifted part shows its note and open flags below its purpose with Detail
     Object.assign(live.state, { drifted: ["store"], drift_flags: row.flags });
     const { sheet } = cardOf(live);
     const purpose = classed(sheet, "sheet-purpose")[0];
-    const below = kids(sheet)[kids(sheet).indexOf(purpose) + 1];
+    // Here now comes first under it (#1564), empty while no agent is on the part.
+    const [here, below] = kids(sheet).slice(kids(sheet).indexOf(purpose) + 1);
+    assert.deepEqual([here.className, here.dataset.part, kids(here)], ["here-slot", "store", []], row.name);
     assert.equal(classed(sheet, "sheet-details")[0].getAttribute("aria-expanded"), "false", row.name);
     assert.equal(classed(sheet, "sheet-drifted")[0]?.text, row.words, row.name);
     if (row.words) assert.equal(below, classed(sheet, "sheet-drifted")[0], row.name);
@@ -122,7 +124,8 @@ test("a fogged part leads with its purpose and changes, keeping the source under
   const { sheet, card, count } = cardOf(view());
   assert.equal(count, 1);
   const order = kids(sheet).map((each) => each.className.split(" ")[0]);
-  assert.deepEqual(order.slice(0, 4), ["sheet-header", "sheet-purpose", "catch-up-card", "sheet-status"]);
+  assert.deepEqual(order.slice(0, 4), ["sheet-header", "sheet-purpose", "here-slot", "catch-up-card"]);
+  assert.equal(order[4], "sheet-status");
   assert.equal(classed(sheet, "sheet-name")[0].text, "Store");
   assert.equal(classed(sheet, "sheet-caption").length, 0);
   assert.equal(classed(sheet, "sheet-marks").length, 0);

@@ -140,8 +140,6 @@ export function oldTurn(turn: Pick<Turn, "started_at" | "ended_at">, trees: bool
 
 // How an agent looks where it stands: it has changed nothing this turn, it has, it needs the user, or it is done and nobody has looked.
 export type Look = "reading" | "editing" | "needs-you" | "finished";
-/** A look in words, for an avatar's name and tag and a list's row: no state is said by colour or shape alone. */
-export const lookWords: Record<Look, string> = { reading: "Reading", editing: "Editing", "needs-you": "Needs you", finished: "Finished" };
 // An agent on the map: a session's own (`subagent` null) or a running subagent, its `agentKey`, the part it stands on and the files its
 // current work changed that a part holds, each with that part.
 export type Standing = { key: string; session: Session; subagent: Subagent | null; part: string; look: Look; files: { path: string; part: string }[] };
