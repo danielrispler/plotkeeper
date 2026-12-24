@@ -43,8 +43,8 @@
 .avatar[data-look="finished"]::after { left: calc(50% + var(--face) * .16); top: calc(50% + var(--face) * .16); width: calc(var(--face) * .4); aspect-ratio: 1; border-radius: 50%; background: var(--done-mark) center / contain no-repeat; box-shadow: 0 0 0 var(--avatar-edge) var(--map-bg); }
 .btn.avatar:focus-visible { outline: none; }
 .btn.avatar:focus-visible > .avatar-face { outline: var(--mark) solid var(--fg); outline-offset: var(--halo); }
-/* A halo round an agent as it changes a file. */
-.btn.avatar::before { content: ""; position: absolute; z-index: var(--z-behind); width: calc(var(--face) * 1.875); aspect-ratio: 1; border-radius: 50%; opacity: 0;
+/* A halo round an agent as it changes a file. A press on it is the part's. */
+.btn.avatar::before { content: ""; position: absolute; z-index: var(--z-behind); width: calc(var(--face) * 1.875); aspect-ratio: 1; border-radius: 50%; opacity: 0; pointer-events: none;
                       background: radial-gradient(closest-side, color-mix(in srgb, var(--disc) 70%, transparent) 50%, transparent); }
 /* The count of those with no seat, one seat further, level with the avatars. */
 .btn.crew-count { width: var(--crew-count-w); height: var(--control); border-radius: calc(var(--control) / 2); font-size: var(--size-small); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; text-align: center;
