@@ -201,6 +201,8 @@ html:not(.fly) .stage iframe { display: none; }
   .why { font-size: 16px; }
   .doc { padding: 90px 20px 60px; }
 }
+/* At the end the words come up through the corner where the recording's line stands: there only its button stays. */
+@media (min-width: 900px) { .in-end .held > span { display: none; } .fly .end { padding-inline: 110px; } }
 /* A phone's browser leaves the page about three quarters of the screen: there the map's answer needs the room more. */
 @media (max-width: 899px) and (max-height: 760px) { .fly .spot .more { display: none; } .fly .whole { height: 47svh; } }
 @media (max-width: 639px) { .fly .stage img { width: 462px; } }
