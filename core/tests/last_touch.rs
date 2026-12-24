@@ -50,8 +50,6 @@ fn last_touch<'a>(studio: &'a Studio, who: Option<&str>) -> (&'static str, At<'a
 
 /// One agent's log and where it leaves the agent that made its last call.
 struct Row {
-    /// The agent's name, as its capabilities give it.
-    agent: &'static str,
     does: &'static str,
     log: Vec<String>,
     /// The subagent that made the call, `None` for the session's own agent.
@@ -59,28 +57,26 @@ struct Row {
     want: At<'static>,
 }
 
-/// Each agent's calls in the shape it records them.
-#[test]
-fn a_call_that_reads_or_edits_a_file_puts_its_agent_there() {
+const EXTERNAL: &str = "an external server's read_file: no sample, so its recorded read reshaped";
+const SHELL: &str = "a command that reads: no sample, so a recorded one reshaped";
+
+fn claude_calls() -> Vec<Row> {
     const REGROUP: &str = "/Users/danielrispler/work/Falinks/.claude/worktrees/agent-a2526f0d7353298ee/tests/regroup.rs";
     const TRACKER: &str = "/Users/danielrispler/work/Falinks/docs/agents/issue-tracker.md";
-    let rows = [
+    vec![
         Row {
-            agent: "claude",
             does: "a subagent's Read",
             log: sample("checkpoint-day.jsonl", 91),
             who: Some("a2526f0d7353298ee"),
             want: Some((REGROUP, false, 1_793_363_851_435)),
         },
         Row {
-            agent: "claude",
             does: "a subagent's Edit",
             log: sample("checkpoint-day.jsonl", 98),
             who: Some("a2526f0d7353298ee"),
             want: Some((REGROUP, true, 1_793_363_861_123)),
         },
         Row {
-            agent: "claude",
             does: "Read",
             log: sample("times.jsonl", 11),
             who: None,
@@ -91,42 +87,80 @@ fn a_call_that_reads_or_edits_a_file_puts_its_agent_there() {
             )),
         },
         Row {
-            agent: "claude",
             does: "Edit, not landed",
             log: sample("interrupt-by-esc.jsonl", 6),
             who: None,
             want: None,
         },
         Row {
-            agent: "claude",
             does: "Edit",
             log: sample("interrupt-by-esc.jsonl", 7),
             who: None,
             want: Some((TRACKER, true, 1_793_386_865_702)),
         },
         Row {
-            agent: "codex",
+            does: SHELL,
+            log: reshaped(
+                sample("times.jsonl", 4),
+                &[("cargo run --bin ci-checks", "cat src/parse.rs")],
+            ),
+            who: None,
+            want: Some((
+                "/Users/dev/work/demo/src/parse.rs",
+                false,
+                1_793_500_370_000,
+            )),
+        },
+        Row {
+            does: EXTERNAL,
+            log: reshaped(
+                sample("times.jsonl", 11),
+                &[("\"Read\"", "\"mcp__filesystem__read_file\"")],
+            ),
+            who: None,
+            want: None,
+        },
+    ]
+}
+
+fn codex_calls() -> Vec<Row> {
+    vec![
+        Row {
             does: "apply_patch",
             log: sample("codex/trial.jsonl", 11),
             who: None,
             want: Some(("/w/trial/calc.py", true, 1_795_514_966_806)),
         },
         Row {
-            agent: "codex",
+            does: "two sed -n, one outside the checkout",
+            log: sample("codex/trial.jsonl", 9),
+            who: None,
+            want: Some(("/w/trial/calc.py", false, 1_795_514_946_342)),
+        },
+        Row {
+            does: "sed -n of files outside the checkout alone",
+            log: sample("codex/trial.jsonl", 7),
+            who: None,
+            want: None,
+        },
+        Row {
             does: "an external server's read_file",
             log: lines("codex/run.jsonl", &[4, 8, 11, 12]),
             who: None,
             want: None,
         },
+    ]
+}
+
+fn cursor_calls() -> Vec<Row> {
+    vec![
         Row {
-            agent: "cursor",
             does: "Read",
             log: sample("cursor/trial.jsonl", 3),
             who: None,
             want: Some(("/w/trial/calc.py", false, 1_795_512_654_381)),
         },
         Row {
-            agent: "cursor",
             does: "Read in the desktop app on Windows",
             log: sample("cursor/trial-windows.jsonl", 5),
             who: None,
@@ -137,77 +171,143 @@ fn a_call_that_reads_or_edits_a_file_puts_its_agent_there() {
             )),
         },
         Row {
-            agent: "cursor",
             does: "Write",
             log: sample("cursor/trial.jsonl", 7),
             who: None,
             want: Some(("/w/trial/calc.py", true, 1_795_512_664_811)),
         },
         Row {
-            agent: "cursor",
+            does: SHELL,
+            log: reshaped(
+                lines("cursor/trial.jsonl", &[2, 5]),
+                &[("\"python3 calc.py\"", "\"cat calc.py\"")],
+            ),
+            who: None,
+            want: Some(("/w/trial/calc.py", false, 1_795_512_662_313)),
+        },
+        Row {
             does: "an external server's read_file",
             log: lines("cursor/run.jsonl", &[3, 6, 9]),
             who: None,
             want: None,
         },
+    ]
+}
+
+fn agy_calls() -> Vec<Row> {
+    vec![
         Row {
-            agent: "agy",
             does: "read_file",
             log: sample("agy/needs-you.jsonl", 6),
             who: None,
             want: Some(("/Users/me/work/ask/a.txt", false, 1_795_949_144_329)),
         },
         Row {
-            agent: "agy",
             does: "edit_file",
             log: sample("agy/needs-you.jsonl", 10),
             who: None,
             want: Some(("/Users/me/work/ask/a.txt", true, 1_795_949_148_051)),
         },
         Row {
-            agent: "qwen",
+            does: SHELL,
+            log: reshaped(
+                lines("agy/trees/run.jsonl", &[14, 16, 17, 20]),
+                &[("sleep 8; echo done", "cat a.txt")],
+            ),
+            who: None,
+            want: Some(("/Users/me/work/agy/a.txt", false, 1_795_947_441_053)),
+        },
+        Row {
+            does: "an external server's read_file: no sample, so its recorded read reshaped, its name a guess",
+            log: reshaped(
+                sample("agy/needs-you.jsonl", 6),
+                &[("\"read_file\"", "\"mcp_filesystem_read_file\"")],
+            ),
+            who: None,
+            want: None,
+        },
+    ]
+}
+
+fn qwen_calls() -> Vec<Row> {
+    vec![
+        Row {
             does: "read_file",
             log: sample("qwen/trial.jsonl", 5),
             who: None,
             want: Some(("/w/trial/calc.py", false, 1_795_948_588_664)),
         },
         Row {
-            agent: "qwen",
             does: "edit",
             log: sample("qwen/trial.jsonl", 7),
             who: None,
             want: Some(("/w/trial/calc.py", true, 1_795_948_590_424)),
         },
         Row {
-            agent: "opencode",
+            does: "cat",
+            log: sample("qwen/run.jsonl", 5),
+            who: None,
+            want: Some(("/Users/me/work/hello/hello.txt", false, 1_794_700_003_000)),
+        },
+        Row {
+            does: EXTERNAL,
+            log: reshaped(
+                sample("qwen/trial.jsonl", 5),
+                &[("\"read_file\"", "\"mcp__filesystem__read_file\"")],
+            ),
+            who: None,
+            want: None,
+        },
+    ]
+}
+
+fn opencode_calls() -> Vec<Row> {
+    vec![
+        Row {
             does: "read",
             log: sample("opencode/asks.jsonl", 3),
             who: None,
             want: Some(("/Users/me/work/asks/hello.txt", false, 1_795_734_460_805)),
         },
         Row {
-            agent: "opencode",
             does: "write",
             log: sample("opencode/asks.jsonl", 6),
             who: None,
             want: Some(("/Users/me/work/asks/hello.txt", true, 1_795_734_463_375)),
         },
         Row {
-            agent: "copilot",
+            does: "cat",
+            log: lines("opencode/asks.jsonl", &[1, 7, 9]),
+            who: None,
+            want: Some(("/Users/me/work/asks/hello.txt", false, 1_795_734_465_207)),
+        },
+        Row {
+            does: EXTERNAL,
+            log: reshaped(
+                sample("opencode/asks.jsonl", 3),
+                &[("\"read\"", "\"filesystem_read_file\"")],
+            ),
+            who: None,
+            want: None,
+        },
+    ]
+}
+
+fn copilot_calls() -> Vec<Row> {
+    vec![
+        Row {
             does: "view",
             log: sample("copilot/trial.jsonl", 8),
             who: None,
             want: Some(("/Users/me/work/edits/a.txt", false, 1_795_945_890_449)),
         },
         Row {
-            agent: "copilot",
             does: "Read, in a snake_case payload",
             log: lines("copilot/run.jsonl", &[4, 7, 9, 11]),
             who: None,
             want: Some(("/Users/me/work/other/README.md", false, 1_794_700_006_500)),
         },
         Row {
-            agent: "copilot",
             does: "read_file by VS Code's agent: no sample, so its recorded edit reshaped",
             log: reshaped(
                 sample("copilot/vscode.jsonl", 3),
@@ -217,76 +317,25 @@ fn a_call_that_reads_or_edits_a_file_puts_its_agent_there() {
             want: Some(("/Users/me/work/vscode/hello.txt", false, 3)),
         },
         Row {
-            agent: "copilot",
             does: "apply_patch",
             log: sample("copilot/trial.jsonl", 10),
             who: None,
             want: Some(("/Users/me/work/edits/a.txt", true, 1_795_945_892_304)),
         },
         Row {
-            agent: "copilot",
             does: "insert_edit_into_file by VS Code's agent",
             log: sample("copilot/vscode.jsonl", 3),
             who: None,
             want: Some(("/Users/me/work/vscode/hello.txt", true, 3)),
         },
         Row {
-            agent: "cline",
-            does: "read_files, the last of its two",
-            log: lines("cline/batch.jsonl", &[1, 10, 12]),
+            does: "cat",
+            log: sample("copilot/trial.jsonl", 5),
             who: None,
-            want: Some(("/Users/me/work/edits/b.txt", false, 1_795_944_540_816)),
+            want: Some(("/Users/me/work/edits/b.txt", false, 1_795_945_885_830)),
         },
         Row {
-            agent: "cline",
-            does: "editor",
-            log: sample("cline/run.jsonl", 6),
-            who: None,
-            want: Some(("/Users/me/work/hello/hello.txt", true, 1_795_785_554_530)),
-        },
-        Row {
-            agent: "claude",
-            does: "an external server's read_file: no sample, so its recorded read reshaped",
-            log: reshaped(
-                sample("times.jsonl", 11),
-                &[("\"Read\"", "\"mcp__filesystem__read_file\"")],
-            ),
-            who: None,
-            want: None,
-        },
-        Row {
-            agent: "agy",
-            does: "an external server's read_file: no sample, so its recorded read reshaped, its name a guess",
-            log: reshaped(
-                sample("agy/needs-you.jsonl", 6),
-                &[("\"read_file\"", "\"mcp_filesystem_read_file\"")],
-            ),
-            who: None,
-            want: None,
-        },
-        Row {
-            agent: "qwen",
-            does: "an external server's read_file: no sample, so its recorded read reshaped",
-            log: reshaped(
-                sample("qwen/trial.jsonl", 5),
-                &[("\"read_file\"", "\"mcp__filesystem__read_file\"")],
-            ),
-            who: None,
-            want: None,
-        },
-        Row {
-            agent: "opencode",
-            does: "an external server's read_file: no sample, so its recorded read reshaped",
-            log: reshaped(
-                sample("opencode/asks.jsonl", 3),
-                &[("\"read\"", "\"filesystem_read_file\"")],
-            ),
-            who: None,
-            want: None,
-        },
-        Row {
-            agent: "copilot",
-            does: "an external server's read_file: no sample, so its recorded read reshaped",
+            does: EXTERNAL,
             log: reshaped(
                 lines("copilot/trial.jsonl", &[1, 2, 7, 8]),
                 &[("\"view\"", "\"filesystem-read_file\"")],
@@ -294,9 +343,43 @@ fn a_call_that_reads_or_edits_a_file_puts_its_agent_there() {
             who: None,
             want: None,
         },
+    ]
+}
+
+fn cline_calls() -> Vec<Row> {
+    vec![
         Row {
-            agent: "cline",
-            does: "an external server's read_file: no sample, so its recorded read reshaped",
+            does: "read_files, the last of its two",
+            log: lines("cline/batch.jsonl", &[1, 10, 12]),
+            who: None,
+            want: Some(("/Users/me/work/edits/b.txt", false, 1_795_944_540_816)),
+        },
+        Row {
+            does: "editor",
+            log: sample("cline/run.jsonl", 6),
+            who: None,
+            want: Some(("/Users/me/work/hello/hello.txt", true, 1_795_785_554_530)),
+        },
+        Row {
+            does: "cd and cat, in a call whose other command failed",
+            log: lines("cline/run.jsonl", &[1, 5, 7]),
+            who: None,
+            want: None,
+        },
+        Row {
+            does: "a command that reads: no sample of one that succeeded, so the failed one reshaped",
+            log: reshaped(
+                lines("cline/run.jsonl", &[1, 5, 7]),
+                &[
+                    ("\"error\":\"Command exited with code 1\"", "\"error\":null"),
+                    ("\"success\":false", "\"success\":true"),
+                ],
+            ),
+            who: None,
+            want: Some(("/Users/me/work/hello/hello.txt", false, 1_795_785_554_540)),
+        },
+        Row {
+            does: EXTERNAL,
             log: reshaped(
                 lines("cline/batch.jsonl", &[1, 10, 12]),
                 &[("\"read_files\"", "\"filesystem__read_files\"")],
@@ -304,17 +387,33 @@ fn a_call_that_reads_or_edits_a_file_puts_its_agent_there() {
             who: None,
             want: None,
         },
-    ];
-    for Row {
-        agent,
-        does,
-        log,
-        who,
-        want,
-    } in rows
-    {
-        let studio = Studio::replayed(&log);
-        assert_eq!(last_touch(&studio, who), (agent, want), "{agent}: {does}");
+    ]
+}
+
+/// Each agent's calls in the shape it records them: its reads, its edits, its reads through the shell, and those that touch
+/// nothing.
+#[test]
+fn a_call_that_reads_or_edits_a_file_puts_its_agent_there() {
+    for (agent, rows) in [
+        ("claude", claude_calls()),
+        ("codex", codex_calls()),
+        ("cursor", cursor_calls()),
+        ("agy", agy_calls()),
+        ("qwen", qwen_calls()),
+        ("opencode", opencode_calls()),
+        ("copilot", copilot_calls()),
+        ("cline", cline_calls()),
+    ] {
+        for Row {
+            does,
+            log,
+            who,
+            want,
+        } in rows
+        {
+            let studio = Studio::replayed(&log);
+            assert_eq!(last_touch(&studio, who), (agent, want), "{agent}: {does}");
+        }
     }
 }
 
@@ -500,7 +599,167 @@ fn a_call_that_did_not_succeed_touches_nothing() {
             ],
             None,
         ),
+        (
+            "a command that failed touches nothing",
+            vec![
+                prompt("p1", 1),
+                line(
+                    "PostToolUseFailure",
+                    "p1",
+                    2,
+                    json!({
+                        "tool_name": "Bash",
+                        "tool_use_id": "c",
+                        "tool_input": { "command": "cat a b" },
+                        "error": "Exit code 1\ncat: b: No such file or directory",
+                    }),
+                ),
+            ],
+            None,
+        ),
     ]);
+}
+
+/// The studio after a command that succeeded in folder `cwd`: `/w/repo` is a repository with worktrees under it, and
+/// `/tmp/link` a symlink to another.
+fn after_command(cwd: &str, text: &str) -> Studio {
+    let root = |folder: &str| match folder {
+        TREE => Some(TREE.into()),
+        "/tmp/link" => Some("/private/tmp/link".into()),
+        _ => folder.starts_with(ROOT).then(|| ROOT.into()),
+    };
+    let extra =
+        json!({ "tool_name": "Bash", "tool_use_id": "c", "tool_input": { "command": text } });
+    let mut studio = Studio::with_roots(root);
+    studio.replay(&common::event(SESSION, "PostToolUse", cwd, 2, extra));
+    studio
+}
+
+const TREE: &str = "/w/repo/.claude/worktrees/t1";
+
+#[test]
+fn a_command_puts_its_agent_on_the_last_file_it_reads() {
+    const A: Option<&str> = Some("/w/repo/a");
+    for (cwd, text, want) in [
+        // The spec's own.
+        (ROOT, "cat a", A),
+        (ROOT, "sed -n '1,200p' a", A),
+        (ROOT, "nl -ba a | sed -n '1,40p'", A),
+        (ROOT, "cd x && cat a", Some("/w/repo/x/a")),
+        (ROOT, "cat a && cat /w/home/SKILL.md", A),
+        (ROOT, "cat /w/home/SKILL.md; cat a", A),
+        (ROOT, "cat a && cat b", Some("/w/repo/b")),
+        (ROOT, "rg foo src", None),
+        (ROOT, "cat > a", None),
+        (ROOT, "sed -i s/x/y/ a", None),
+        (r"C:\repo", "Get-Content -Raw a", Some("C:/repo/a")),
+        (
+            r"C:\repo",
+            r"Get-Content -Raw C:\repo\src\a",
+            Some("C:/repo/src/a"),
+        ),
+        (ROOT, "cat 'my notes/a'", Some("/w/repo/my notes/a")),
+        // Flags, and their values.
+        (ROOT, "cat -A a", A),
+        (ROOT, "head -n 20 a", A),
+        (ROOT, "head a -n 20", A),
+        (ROOT, "tail -5 a", A),
+        (ROOT, "tail +5 a", A),
+        (ROOT, "nl -b a a", A),
+        (ROOT, "sed -ne 1,5p a", A),
+        (ROOT, "sed -n -e 1p a", A),
+        (ROOT, "bat --line-range 1:9 a", A),
+        (ROOT, "less +G -- a", A),
+        (ROOT, "/usr/bin/cat a", A),
+        (ROOT, "env X=1 cat a", A),
+        (ROOT, "sed 1d a", None),
+        (ROOT, "sed -n -i 1p a", None),
+        (ROOT, "sed -n 1,5p", None),
+        (ROOT, "head -n 20", None),
+        (ROOT, "cat", None),
+        // What a statement writes, and what it only quotes.
+        (ROOT, "cat a 2>/dev/null", A),
+        (ROOT, "cat a 2>&1 | grep x", A),
+        (ROOT, "cat a > b", None),
+        (ROOT, "cat a>b", None),
+        (ROOT, "cat > b <<EOF\ncat a\nEOF", None),
+        (ROOT, "cat a; echo 'cat b'", A),
+        // What the text does not tell.
+        (ROOT, "cat $F", None),
+        (ROOT, r#"cat "$D/a""#, None),
+        (ROOT, "cat $(ls)", None),
+        (ROOT, "cat x/*", None),
+        (ROOT, "cat ~/a", None),
+        (ROOT, "cd ~ && cat a", None),
+        (ROOT, "cd - && cat a", None),
+        (ROOT, "cat a; cat $F", A),
+        (ROOT, "cat '$F'", Some("/w/repo/$F")),
+        // Folders.
+        (ROOT, "cat ./x/../a", A),
+        (ROOT, "cat ../../../../a", None),
+        (ROOT, "cat .", None),
+        (ROOT, "cd x\ncat ../a", A),
+        (ROOT, "(cd x && cat b); cat a", A),
+        (ROOT, "(cd x && ls) && (cd y && cat a)", Some("/w/repo/y/a")),
+        ("/w/repo/x", "cat ../a", A),
+        (
+            TREE,
+            "cat /w/repo/.claude/worktrees/t2/a",
+            Some("/w/repo/.claude/worktrees/t2/a"),
+        ),
+        ("/tmp/link", "cat a", Some("/tmp/link/a")),
+        ("", "cat /w/repo/a", None),
+        // Odd text.
+        (ROOT, "cat 'a", A),
+        (ROOT, r#"cat """#, None),
+        (ROOT, r"cat my\ notes/a", Some("/w/repo/my notes/a")),
+        (ROOT, "cat ñ/日本.md", Some("/w/repo/ñ/日本.md")),
+        (ROOT, "cat a &&", A),
+        (ROOT, ";; && ||", None),
+        // Windows: PowerShell, then Git Bash.
+        (
+            r"C:\repo",
+            r"(Get-Content -Path 'src\a').Count",
+            Some("C:/repo/src/a"),
+        ),
+        (
+            r"C:\repo",
+            "Get-Content a -TotalCount 20 | Select-String x",
+            Some("C:/repo/a"),
+        ),
+        (r"C:\repo", "get-content -Tail 5 a", Some("C:/repo/a")),
+        (r"C:\repo", "Get-Content $env:X", None),
+        (r"C:\repo", r"Get-Content D:\a", None),
+        (
+            r"C:\repo",
+            r#"cat "C:\repo\my notes\a""#,
+            Some("C:/repo/my notes/a"),
+        ),
+        (r"C:\repo", "cat /c/repo/a", Some("C:/repo/a")),
+        (
+            r"C:\repo",
+            r"cd src && cat my\ notes/a",
+            Some("C:/repo/src/my notes/a"),
+        ),
+    ] {
+        let studio = after_command(cwd, text);
+        let want = want.map(|path| (path, false, 2));
+        assert_eq!(last_touch(&studio, None).1, want, "{text:?} in {cwd}");
+    }
+}
+
+/// A command is whatever an agent wrote: cut short anywhere, or very long, it is read all the same.
+#[test]
+fn a_command_of_any_text_is_read() {
+    let odd = r#"cat 'é"' "日"本$(x '`)" <<-'E' && cd "../..";sed -n -e '' -- \ñ 2>&1 >|b|Get-Content -Path "C:\é" -Tail"#;
+    for (at, _) in odd.char_indices() {
+        for cwd in [ROOT, r"C:\repo", "/"] {
+            after_command(cwd, &odd[..at]);
+            after_command(cwd, &odd[at..]);
+        }
+    }
+    let long = format!("{}cat a", "cd x && cat 'b' ../é; ".repeat(20_000));
+    after_command(ROOT, &long);
 }
 
 /// A line's time is when the hook received it, which can be before that of a line above it.

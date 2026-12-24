@@ -43,7 +43,7 @@ struct Raw {
     conversation_id: String,
     hook_event_name: String,
     generation_id: Option<String>,
-    /// A tool event's folder; other events name only the workspace's roots.
+    /// A tool event's folder, which the CLI leaves empty on a `Shell`; other events name only the workspace's roots.
     cwd: Option<String>,
     #[serde(default)]
     workspace_roots: Vec<String>,
@@ -152,6 +152,7 @@ fn adapt(raw: Raw) -> Event {
     }
     let cwd = raw
         .cwd
+        .filter(|cwd| !cwd.is_empty())
         .or_else(|| raw.workspace_roots.first().cloned())
         .unwrap_or_default();
     let cwd = paths::read(&cwd, raw.studio_windows).into_owned();
