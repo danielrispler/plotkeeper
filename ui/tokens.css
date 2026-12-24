@@ -81,6 +81,9 @@
   /* A plate's resize band (spec #1498), on screen: how far it reaches outside the border, by mouse no further than its own hint, which would
      cover it, and how far inside. The corners' marks, and how far in from the corner their middle sits, on the plate's rounded edge. */
   --band-out: var(--hint-gap); --band-out-touch: 20px; --band-in: 4px; --plate-mark: 6px; --plate-mark-in: 3px;
+  /* The marks at a plate's foot (#1561): their row's height, how far it stands above the plate's edge, the foot a plate with any keeps free
+     for them, and the room "Not verified" takes beside the law marks. */
+  --foot-row: 12px; --foot-in: 7.5px; --foot-room: 19.5px; --not-verified: 76px;
   /* The dot before the catch-up card's eyebrow (#636), a law mark's size. */
   --catch-up-dot: var(--law-mark);
   --map-gutter: 32px; --map-sheet: 360px; --map-sheet-min: 300px; --sheet-handle: 6px; --drawer-code: 280px; --tray: 300px;

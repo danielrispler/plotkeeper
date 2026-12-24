@@ -2516,7 +2516,7 @@ const nameChecks = (oneLineBelow: number) => `
           }
           const dot = getComputedStyle(opener, "::after");
           const dotSize = parseFloat(dot.inlineSize) * (parseFloat(dot.scale) || 1);
-          if (dot.content !== "none" && text.right > at.right - (parseFloat(dot.right) + dotSize) * scale + 0.1 && text.top < at.top + (parseFloat(dot.top) + dotSize) * scale - 0.1) say(id + "'s dot covers its name");
+          if (dot.content !== "none" && text.right > at.right - (parseFloat(dot.right) + dotSize) * scale + 0.1 && text.bottom > at.bottom - (parseFloat(dot.bottom) + dotSize) * scale + 0.1) say(id + "'s dot covers its name");
           if (corner(plate) && ink(plate) !== "rgba(0, 0, 0, 0)") say(id + " has a resize mark at rest");
         });
         const matrix = world.querySelector(".map-links").getScreenCTM();
@@ -2582,7 +2582,7 @@ export const mapSemanticZoomNames = (on: "scan" | "flat" | "closed"): Fixture =>
 export const mapSemanticZoom = (building: boolean): Fixture => {
   const { parts, zones, map } = longNames();
   const state = mapState({
-    source: map, user: { positions: {}, tiers: {}, open: zones.map(({ id }) => id) },
+    source: map, user: { positions: {}, tiers: {}, open: zones.map(({ id }) => id), widths: { area0: 200 } },
     fog: { area0: "thick" }, not_verified: { area0: "Needs another look" },
     ci: { ...brokenCi, parts: ["area0"] },
   });
@@ -2685,11 +2685,25 @@ export const mapSemanticZoom = (building: boolean): Fixture => {
           if (row.top > box.top + 0.5 || row.bottom < box.bottom - 0.5) log("snap:fail at " + scale + " the badge is taller than the row its list opens from");
         }
       }
-      // #1471: a word never runs over the name beside it, however long.
+      // #1471: a word never runs over the name beside it, however long. #1561: a plate's marks and words stand at the right of its foot, clear
+      // of its two-line name, its caption, the count and each other; live, on the narrowest plate, with all of them.
       if (building) {
         for (const state of shown(".plate-state:not(.visually-hidden)")) {
           if (intersects(state, state.parentElement.querySelector(".plate-name"))) log("snap:fail at " + scale + " " + state.textContent + " runs over " + state.parentElement.querySelector(".plate-name").textContent);
         }
+      }
+      if (scale >= 12 / 14) for (const plate of plates) {
+        const box = plate.getBoundingClientRect(), id = plate.dataset.id;
+        const feet = [...plate.querySelectorAll(".law-mark, .law-broken, .plate-unverified, .plate-state:not(.visually-hidden)")].filter((node) => node.checkVisibility());
+        if (!building && id === "area0" && (feet.length !== (scale === 1 ? 3 : 2) || Math.abs(box.width - 200 * view().a) > 1)) log("snap:fail at " + scale + " the narrowest plate, " + box.width + " wide, shows " + feet.length + " marks");
+        for (const foot of feet) {
+          const at = foot.getBoundingClientRect(), caption = plate.querySelector(".plate-caption").getBoundingClientRect();
+          if (at.top < caption.bottom - 0.5 || at.bottom > box.bottom || at.right > box.right || (feet.length === 1 && at.right < box.right - 30 * scale)) log("snap:fail at " + scale + " " + id + "'s " + foot.className + " is not at the right of its foot");
+        }
+        const held = [...feet, ...[...plate.querySelectorAll(".plate-name, .plate-caption, .session-badge")].filter((node) => node.checkVisibility())];
+        held.forEach((node, i) => held.slice(i + 1).forEach((other) => {
+          if (intersects(node, other)) log("snap:fail at " + scale + " " + id + "'s " + node.className + " meets its " + other.className);
+        }));
       }
       for (const title of titles) {
         const style = getComputedStyle(title);
@@ -3591,7 +3605,7 @@ export const mapResize = (): Fixture => {
       if (batches.length !== count || !near(edges(id), before)) log("snap:fail " + id + ", " + words + ": moved from " + before + " to " + edges(id) + " with " + (batches.length - count) + " batches");
     };
     // Sizes saved before heights were, as an earlier build drew them.
-    if (!near(size("shell"), [200, 117]) || caption("shell") !== 4) log("snap:fail a width with no height draws " + size("shell") + " with " + caption("shell") + " lines");
+    if (!near(size("shell"), [200, 125]) || caption("shell") !== 4) log("snap:fail a width with no height draws " + size("shell") + " with " + caption("shell") + " lines");
     const automatic = size("plugins");
     if (automatic[0] !== 264 || !near([automatic[1]], [85]) || plate("plugins").classList.contains("resized")) log("snap:fail a height with no width draws " + size("plugins"));
     await nothing("plugins", "Enter on its automatic size", key("plugins", "Enter"));
@@ -3623,22 +3637,22 @@ export const mapResize = (): Fixture => {
     if (twoLines < 80) log("snap:fail Hook's name takes one line");
     await everySide("hook", [264, twoLines]);
     await arrows("hook", [264, twoLines]);
-    await resized("hook", "Up to the smallest height for two name lines", key("hook", "ArrowUp"), [264, 82]);
+    await resized("hook", "Up to the smallest height for two name lines", key("hook", "ArrowUp"), [264, 89]);
     await nothing("hook", "Up at the smallest height for two name lines", key("hook", "ArrowUp"));
-    await resized("shell", "Right, its first height", key("shell", "ArrowRight"), [216, 118]);
+    await resized("shell", "Right, its first height", key("shell", "ArrowRight"), [216, 126]);
     if (caption("shell") !== 4) log("snap:fail Shell's first height took its caption from 4 lines to " + caption("shell"));
     // More height, more caption lines.
     const few = caption("hook");
-    for (let n = 1; n <= 4; n++) await resized("hook", "Down " + n, key("hook", "ArrowDown"), [264, 82 + 16 * n]);
+    for (let n = 1; n <= 4; n++) await resized("hook", "Down " + n, key("hook", "ArrowDown"), [264, 89 + 16 * n]);
     const more = caption("hook");
     if (few !== 1 || more !== 4) log("snap:fail 64 px more height took the caption from " + few + " to " + more + " lines");
     // Both limits, from the left and from the top, with the right edge or the bottom still.
-    await pull("hook", "west", 400, 0, [200, 146], " past the smallest width");
-    await pull("hook", "west", -900, 0, [528, 146], " past the largest width");
+    await pull("hook", "west", 400, 0, [200, 153], " past the smallest width");
+    await pull("hook", "west", -900, 0, [528, 153], " past the largest width");
     await pull("hook", "north", 0, 300, [528, 76], " past the smallest height, its name on one line");
     await pull("hook", "north", 0, -600, [528, 304], " past the largest height");
     await nothing("hook", "a drag past both largest sizes", () => __snapDrag(grip("hook", "north west"), -60, -60));
-    await pull("hook", "north west", 900, 600, [200, 82], " past both smallest sizes");
+    await pull("hook", "north west", 900, 600, [200, 89], " past both smallest sizes");
     // A press on the band that is not a drag, and one that moves less than 6 px.
     await nothing("hook", "a press on its right edge", () => __snapClick(grip("hook", "east")));
     await nothing("hook", "a drag of 5 px", () => __snapDrag(grip("hook", "south east"), 4, 3));
@@ -3646,9 +3660,9 @@ export const mapResize = (): Fixture => {
     await resized("understanding", "Down", key("understanding", "ArrowDown"), [264, 92]);
     if (caption("understanding") !== 2) log("snap:fail Not verified and " + caption("understanding") + " caption lines at 92 px");
     // Narrowed until its name wraps, Window grows at the bottom, or at the top when its top is the one dragged.
-    await pull("window", "south east", -80, 0, [200, 82]);
+    await pull("window", "south east", -80, 0, [200, 89]);
     await pull("window", "south east", 80, -20, [264, 76]);
-    await pull("window", "north east", -80, 0, [200, 82]);
+    await pull("window", "north east", -80, 0, [200, 89]);
     await pull("window", "north east", 80, 20, [264, 76]);
     // The limits, with the top left corner still.
     await resized("window", "Left", key("window", "ArrowLeft"), [248, 76]);
@@ -3683,6 +3697,8 @@ export const mapResize = (): Fixture => {
     // 20 px on screen are 44 in the world, and half of them midway.
     const [halfway, kept, close] = [during, after, size("understanding")].map((each) => each.map(Math.round));
     if (String([halfway, kept, close]) !== "242,92,220,92,220,92") log("snap:fail a plate resized at 45% is " + halfway + " in the drag, " + kept + " after it and " + close + " at 125%");
+    // Off the map, so no plate's hint covers Core's edge.
+    await __snapMove(document.getElementById("fit-map-button"));
     const [w] = size("core");
     await pull("core", "east", 75, 0, [w + 60, 76]);
     await pull("core", "east", 700, 0, [528, 76], " past the largest width");
@@ -3690,13 +3706,13 @@ export const mapResize = (): Fixture => {
     const selected = () => [...document.querySelectorAll("#map .layout-selected")].map((node) => node.dataset.id).sort().join();
     for (const id of ["shell", "hook"]) await __snapClick(plate(id).querySelector(".plate-open"), { metaKey: true });
     const unmoved = edges("shell");
-    await pull("hook", "south east", 40, 40, [232, 114]);
+    await pull("hook", "south east", 40, 40, [232, 121]);
     if (selected() !== "hook,shell" || !near(edges("shell"), unmoved)) log("snap:fail a drag of a selected plate's corner left " + selected() + " selected and Shell at " + edges("shell") + ", not " + unmoved);
     await reset("hook", [264, twoLines]);
     // A width from an earlier build, with no height, is cleared too.
     state.user.widths.shell = 200; delete state.user.heights.shell;
     window.dispatchEvent(new Event("focus")); await wait(220);
-    if (!near(size("shell"), [200, 117])) log("snap:fail Shell's width alone draws " + size("shell"));
+    if (!near(size("shell"), [200, 125])) log("snap:fail Shell's width alone draws " + size("shell"));
     await reset("shell", [264, 76]);
     // Beside its words, such a plate keeps the room it was saved with, so these captions, which would fit one line without it, still take
     // two: the sizes are what the build before heights drew. The first resize starts from them.
@@ -3706,7 +3722,7 @@ export const mapResize = (): Fixture => {
     state.source = JSON.stringify(file);
     Object.assign(state.user.widths, { shell: 200, terminals: 200 }); delete state.user.heights.shell;
     window.dispatchEvent(new Event("focus")); await wait(220);
-    for (const [id, h] of [["shell", 81], ["terminals", 89]]) {
+    for (const [id, h] of [["shell", 89], ["terminals", 89]]) {
       if (!near(size(id), [200, h]) || caption(id) !== 2) log("snap:fail " + id + "'s width alone draws " + size(id) + " with " + caption(id) + " caption lines, not 200," + h + " with 2");
       await resized(id, "Right, its first height", key(id, "ArrowRight"), [216, h]);
     }

@@ -3,8 +3,8 @@
 // `origin`'s default branch, else the checkout, else a pending PR (#753), and keeps Daniel's positions (`server/src/map.rs`); `map-model.ts` holds the pure logic.
 //
 // Where the next tickets plug in, so they add to this file rather than reshape it:
-// - `onPlate(fn)`: runs for each plate each time it is drawn, with the plate's slots: `fog` behind the name, `marks` at its top
-//   right (law marks sit there; a broken-law mark joins them), `chips` along its foot (a session badge or the spotlit session's chip, #562).
+// - `onPlate(fn)`: runs for each plate each time it is drawn, with the plate's slots: `fog` behind the name, `marks` at the
+//   right of its foot (law marks sit there; a broken-law mark joins them), `chips` along its foot (a session badge or the spotlit session's chip, #562).
 //   A ticket fills a slot. What stands on a plate of the sessions carries `data-on-plate`, and that is all this file knows of it (#1561):
 //   a button that has it keeps its own press and, across a redraw, the keyboard's focus.
 // - `onPlateClick(fn)`: a click on a plate that was not a drag, such as one that opens the part's sheet. A click on the empty map closes
@@ -1317,8 +1317,8 @@ const isUnverified = (current: Shown, part: string) => !own(current.diff?.parts,
 /**
  * The plates of `items` at 100%, measured off the map, so a size is the same at every zoom (spec #1498, "The size model"). One with nothing in
  * `saved` rests. One with only a width follows its wrapped caption, as an earlier build drew it. One with both keeps its height, raised to hold
- * its name, one caption line and its other words. `resting` measures Not verified and a broken law's mark on the first two as well; the layout
- * never counted them.
+ * its name, one caption line and what stands at its foot. `resting` measures the foot's marks and Not verified on the first two as well; the
+ * layout never counted them.
  */
 function measure(current: Shown, items: (Part | Zone)[], saved: Saved, resting: boolean): Record<string, PlateSize> {
   const sizes: Record<string, PlateSize> = {};
@@ -1341,6 +1341,12 @@ function measure(current: Shown, items: (Part | Zone)[], saved: Saved, resting: 
     button.append(name, caption);
     if (parts) button.append(text("span", counted(parts.length, "part", "parts"), "plate-count"));
     plate.append(button);
+    // Any mark keeps the foot's room; a zone's Part count has it already.
+    if (!parts && (resting || height !== undefined) && (isBroken(current, [item.id]) || (!current.timeline && current.doc.laws.some((law) => law.on === item.id)))) {
+      const marks = text("div", "", "plate-marks");
+      marks.append(text("span", "", "law-mark"));
+      plate.append(marks);
+    }
     // With no height of its own and one caption line, a set plate is as small as it can be.
     if (width !== undefined) showSize(plate, { w: width, h: 0, ...(height !== undefined && { lines: 1 }) });
     world.append(plate);

@@ -63,10 +63,19 @@
 .session-pick.worker .session-pick-name { font-weight: 400; color: var(--muted); }
 .session-pick.worker .session-pick-name::before { content: "\21B3  " / ""; }
 
-/* By zoom and plate: no chip in the overview, a bigger one at caption size, and one clear of a closed zone's part count. */
+/* By zoom and plate: no chip in the overview, a bigger one at caption size, and one clear of a closed zone's part count and of the
+   marks at a plate's foot. */
 .map-world[data-zoom-band^="overview"] .spot-chip { display: none; }
 .map-world[data-zoom-band="captions"] .spot-chip { font-size: var(--size); }
 .plate.zone .spot-chip { translate: 0 var(--sp-6); }
+.plate:not(.zone):has(.plate-unverified, .plate-marks > *) .spot-chip { translate: 0 var(--sp-2); }
 /* The name leaves room for the part of the badge that rises beside it: 16 px until the badge can move no further out (below 37%), so a
    zoom step never wraps it again. A broken law's dot already leaves it more. */
 .map-world[data-zoom-band^="overview"] .plate:not(.broken):has(.session-badge) .plate-name { margin-inline-end: max(var(--sp-6), var(--badge-w) * var(--mark-scale) - var(--badge-out-max) - var(--sp-5)); }
+/* The count hangs over the plate's corner, so the foot's marks and words stand left of it. */
+.map-world:not([data-zoom-band^="overview"]) .plate:has(.session-badge) :is(.plate-marks, .plate-unverified) { right: var(--sp-7); }
+.map-world[data-zoom-band="detail"] .plate:has(.session-badge):has(.plate-unverified) .plate-marks { right: calc(var(--sp-7) + var(--not-verified) + var(--sp-3)); }
+/* The overview has no room at the foot for the count and a broken law's mark both, so there the mark takes the plate's top right. */
+.map-world[data-zoom-band^="overview"] .plate:has(.session-badge) .plate-marks { top: var(--sp-4); bottom: auto; }
+.map-world[data-zoom-band^="overview"] .plate:has(.session-badge) .plate-marks > * { transform-origin: right top; }
+.map-world[data-zoom-band^="overview"] .plate.zone:has(.session-badge) .plate-marks { right: calc(var(--sp-4) + var(--zone-toggle) + var(--sp-3)); }
