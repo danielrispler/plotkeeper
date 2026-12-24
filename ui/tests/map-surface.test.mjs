@@ -161,6 +161,31 @@ test("a path on its way is not asked again, an update beside it draws at once, a
   assert.deepEqual(Object.keys(currentPlacement()).sort(), ["ui/t.ts", "ui/u.ts", "ui/w.ts"], "the last one and the one that placed b, not every file read");
 });
 
+test("an answer for another map's new paths, back before the one for all the others, takes nobody off the map", async () => {
+  await show(drawn("scan", scan));
+  await update(session("a", "running", "core/x.rs"));
+  /** @type {{ answer: () => void, fail: () => void }[]} */
+  const held = [];
+  before = () => new Promise((done, fail) => held.push({ answer: () => done(), fail: () => fail(new Error("no answer")) }));
+  const next = drawn("draft", mapOf([part("core", "core/", "lib/"), part("ui", "ui/")]));
+  await show(next);
+  live = [session("a", "needs_you", "core/x.rs"), session("b", "running", "ui/w.ts")];
+  void refreshAgents();
+  await settle();
+  assert.deepEqual(asks().slice(1).map((args) => Object.keys(args.groups)), [["core/x.rs"], ["ui/w.ts"]]);
+  held[1]?.answer();
+  await settle();
+  assert.deepEqual([stands(next), get("map-not-placed").textContent], [{ core: "a", ui: "b" }, ""]);
+  // The first one fails: its paths are asked about again with the next update, and only those.
+  held[0]?.fail();
+  await settle();
+  before = () => {};
+  await refreshAgents();
+  await refreshAgents();
+  assert.deepEqual(asks().slice(3).map((args) => Object.keys(args.groups)), [["core/x.rs"]]);
+  assert.deepEqual(stands(next), { core: "a", ui: "b" });
+});
+
 test("a map swapped away and back while its paths are on their way asks them anew, and either answer places them", async () => {
   /** @type {(() => void)[]} */
   const releases = [];

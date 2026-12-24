@@ -33,9 +33,11 @@ export type AgentDeps = {
   placed: () => void;
 };
 let deps: AgentDeps;
-// `map_place`'s answers by path, and what they rest on (`ownership`). Until another map of the project is answered for, the old one's stand in.
+// `map_place`'s answers by path, and what they rest on (`ownership`). Until another map of the project is answered for, the old one's stand in,
+// path by path: `old`, those that still do.
 let placed: Placement = {};
-let placedFor: { project: string; rests: string } | null = null;
+let placedFor: { project: string; rests: string; old: ReadonlySet<string> } | null = null;
+const answeredFor = (rests: string) => placedFor?.rests === rests && !placedFor.old.size;
 // The paths asked about for the map that shows with no answer yet: `going`, on their way; `failed`, whose last ask had none.
 let asked = { rests: "", going: new Set<string>(), failed: new Set<string>() };
 // The last placement, for the story's turn rules (`turnParts`): a path asked for no part is not in it yet.
@@ -360,11 +362,11 @@ function keepList(surface: MapSurface) {
   fillRows(agentList(), agentsHere(standsFor(surface, listPart)));
 }
 
-// Says where every agent stands now. While the answers are still another map's, who stood stays, and no path that placed one is kept.
+// Says where every agent stands now. While an answer is still another map's, who stood stays, and no path that placed one is kept.
 function stand(surface: MapSurface) {
   const parts = surface.doc.parts.map((part) => part.id);
   const found = standing(sidebarOrder(drawnSessions(surface, surface.now)), placed, kept, Date.now(), parts, () => true, asked.failed);
-  if (surface.now && placedFor?.rests === ownership(surface)) {
+  if (surface.now && answeredFor(ownership(surface))) {
     const listed = new Set(deps.sessions().map((session) => session.id));
     kept = Object.fromEntries(Object.entries(found.kept).filter(([key]) => listed.has(key.split(" ")[0] ?? "")));
   }
@@ -388,7 +390,7 @@ export function paint() {
   const parts = (plate: string) => (surface ? standsFor(surface, plate) : []);
   const unplaced = surface ? stand(surface) : [];
   if (!surface) agents = [];
-  drawCrew(surface, { agents, parts, found: hovered, at: hoveredRow, placed: surface !== null && placedFor?.rests === ownership(surface), quiet: surface !== null && deps.briefOpen() });
+  drawCrew(surface, { agents, parts, found: hovered, at: hoveredRow, placed: surface !== null && answeredFor(ownership(surface)), quiet: surface !== null && deps.briefOpen() });
   lightRow();
   if (!surface) {
     closeAgentList();
@@ -416,12 +418,12 @@ export async function refreshAgents() {
   // One group per path (#559): every file of the shown project's turns within the cut, each Running session's in-flight edit, each agent's
   // last touch and the path that last placed it.
   const wanted = () => placeGroups(shownSessions(project), Date.now(), kept);
-  const missing = Object.entries(wanted()).filter(([path]) => placedFor?.rests !== rests || !Object.hasOwn(placed, path));
+  const missing = Object.entries(wanted()).filter(([path]) => placedFor?.rests !== rests || placedFor.old.has(path) || !Object.hasOwn(placed, path));
   if (asked.rests !== rests) asked = { rests, going: new Set(), failed: new Set() };
   const { going, failed } = asked;
   const groups = missing.filter(([path]) => !going.has(path));
   paint();
-  if (missing.length ? !groups.length : placedFor?.rests === rests) return;
+  if (missing.length ? !groups.length : answeredFor(rests)) return;
   // Asked with the map on screen: a draft's or a scan's is no project's own. One the server cannot read places nobody new, and is asked
   // again with the next update or draw; it is never asked without the text, which would answer for the project's own map.
   for (const [path] of groups) going.add(path);
@@ -436,8 +438,9 @@ export async function refreshAgents() {
   if (!found) return paint();
   // Only the answers for paths still asked about are kept: an agent reads files for as long as it works.
   const now = wanted();
-  placed = Object.fromEntries(Object.entries(placedFor?.rests === rests ? { ...placed, ...found } : found).filter(([path]) => Object.hasOwn(now, path)));
-  placedFor = { project, rests };
+  const old = placedFor?.rests === rests ? [...placedFor.old] : Object.keys(placed);
+  placed = Object.fromEntries(Object.entries({ ...placed, ...found }).filter(([path]) => Object.hasOwn(now, path)));
+  placedFor = { project, rests, old: new Set(old.filter((path) => Object.hasOwn(placed, path) && !Object.hasOwn(found, path))) };
   paint();
   // A new answer reaches what else reads the placement: the story's "Show on map" and the sheet's "This session here".
   deps.placed();
