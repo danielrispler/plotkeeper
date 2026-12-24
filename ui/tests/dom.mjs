@@ -173,6 +173,9 @@ class StandIn {
     const from = held.get(this);
     if (from?.childNodes.includes(this)) from.removeChild(this);
   }
+  replaceWith(item) {
+    held.get(this)?.replaceChild(hold(held.get(this), item), this);
+  }
   insertBefore(item, ref) {
     const was = this.childNodes.indexOf(item);
     if (was >= 0) this.childNodes.splice(was, 1);

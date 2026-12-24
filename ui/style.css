@@ -1029,6 +1029,11 @@ body[data-panel="diff"] .map-stage { --panel-w: min(var(--panel-wide), calc(100%
 .map-side { position: absolute; top: var(--inset); right: var(--inset); width: clamp(var(--map-sheet-min), var(--sheet-w, var(--map-sheet)), 50%);
             max-height: calc(100% - 2 * var(--inset)); z-index: var(--z-sheet); display: flex; flex-direction: column; gap: var(--sp-5); overflow-y: auto; overscroll-behavior: contain; }
 .map-side[hidden] { display: none; }
+/* On the free map it stands under the bar, however many lines that wraps to, and on the Map draft beside the open panel (#1562). */
+.map-scan-card { anchor-name: --scan-bar; }
+.map-stage:has(.map-scan-card) > .map-side { top: calc(anchor(--scan-bar bottom) + var(--inset)); }
+.map-stage:has(.map-drafting-panel:not([hidden])) > .map-side { --beside: calc(2 * var(--inset) + min(var(--rail), 100% - 2 * var(--inset)));
+  right: var(--beside); max-width: calc(100% - var(--inset) - var(--beside)); }
 /* A drawer closes before a PR brief (`layerOrder`), so it shows over one: the brief opens its citations and diffs there. The side rises whole,
    since the sheet and the drawer share it. */
 .map-side:has(> #map-drawer:not(:empty)) { z-index: var(--z-drawer); }

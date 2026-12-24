@@ -248,6 +248,20 @@ function checkPause({ drawDraft, body, state, draft, acts, files, ticks, byId, c
   }
 }
 
+test("what stands on a draft's plates stays as it is while a group lands, and the draw says which map it drew", async () => {
+  const { drawDraft, body, state, draft, acts, files } = await buildPage();
+  const first = drawDraft(body, state, draft(["writing", "writing"], false), acts, files);
+  const slots = () => first.canvas.querySelectorAll(".plate-chips");
+  assert.equal(slots().length, first.doc.parts.length);
+  const badge = document.createElement("button");
+  slots()[0].append(badge);
+  const landed = drawDraft(body, state, draft(["done", "writing"], false), acts, files);
+  assert.equal(slots()[0].querySelector("button") === badge, true);
+  assert.deepEqual([landed.kind, landed.project, landed.canvas === first.canvas, landed.now], ["draft", state.project, true, true]);
+  // A ready draft stops the build's tick.
+  drawDraft(body, state, draft(["done", "done"], true), acts, files);
+});
+
 test("a draft redraw keeps one tick, shows Resume while its own run is held and stops ticking on pause, Ready or leaving", async () => {
   const page = await buildPage();
   const { drawDraft, body, state, draft, acts, files, fill, ticks } = page;

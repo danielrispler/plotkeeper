@@ -1,16 +1,16 @@
 // The free map's screen (#1561): the scan of a repository with no map, its card, its drawers and its week. `freeMapFixtures` at the foot is
 // what `fixtures.ts` spreads, so a new fixture is added there.
 
-import type { MapScan } from "../../ui/types.ts";
+import type { MapDraft, MapScan } from "../../ui/types.ts";
 import { base, type Fixture } from "./base.ts";
 import { mapBaseOf, runsRefused, zonedPart, zonedSkeleton, zonedScan, draftOf, group, draftHarness, brokenFile, checkedBuild, savedBuild, savedCheckout, week } from "./fixtures-map.ts";
-import { mapOpened, mapScanOf, mapState } from "./fixtures-shared.ts";
+import { mapOpened, mapScanOf, mapState, session } from "./fixtures-shared.ts";
 
 const draftTimeHint = "Uses your Claude subscription · about 10–40 s";
 
 /**
  * A git repository without a map opens on the free scan (#753, ticket #760): its parts as grey plates, each with its folder and file count, no
- * fog, badges or footprints, the computed import links as lines, the languages line, Draft the map with its time hint, and the copy-prompt that
+ * fog or footprints, no badge while no session is on them (`mapFreeAgents`), the computed import links as lines, the languages line, Draft the map with its time hint, and the copy-prompt that
  * carries the skeleton. Nothing on it is a colour, and one lead line follows the title.
  */
 const mapScan = (): Fixture =>
@@ -23,7 +23,7 @@ const mapScan = (): Fixture =>
       const lib = screen.querySelector(".plate[data-id=lib]");
       if (lib?.querySelector(".plate-name")?.textContent !== "Lib" || lib.querySelector(".plate-caption")?.textContent !== "src/lib/ · 30 files") log("snap:fail lib's plate says " + lib?.textContent);
       if (screen.querySelector(".plate[data-id=cli] .plate-caption")?.textContent !== "src/cli/ · 1 file") log("snap:fail one file is not said so");
-      if (screen.querySelector(".plate-fog, .plate-marks, .plate-chips, .session-badge, .plate.fog-thin, .plate.fog-thick, .plate.foot-firm, .plate.foot-faint")) log("snap:fail a scan plate has fog, a badge or a footprint");
+      if (screen.querySelector(".plate-fog, .plate-marks, .session-badge, .plate.fog-thin, .plate.fog-thick, .plate.foot-firm, .plate.foot-faint")) log("snap:fail a scan plate has fog, a footprint or a badge no session put there");
       const lines = [...screen.querySelectorAll(".map-links line.link")].map((l) => l.dataset.link);
       if (JSON.stringify(lines) !== JSON.stringify(["app-lib", "cli-lib"])) log("snap:fail the scan's lines: " + JSON.stringify(lines));
       for (const line of screen.querySelectorAll(".map-links line.link")) if (!(Number(line.getAttribute("x1")) > 0)) log("snap:fail a line is not placed: " + line.outerHTML);
@@ -733,12 +733,123 @@ const mapWeekScan = (building: boolean): Fixture =>
     snapDone: "week ok",
   });
 
+/**
+ * The agents on a map with no `system-map.json` (#1562): a session's first read puts a badge on its part of the free map, with nothing pressed,
+ * no run started and nothing sent but the one local question of which part has the file. A session whose file no part owns is counted beside
+ * the map when it needs you. A merge takes the badge to the part merged into, and it stays through Explain my map: on the draft, while a group
+ * lands, and on the live map the save leaves. `map_place` answers here as the server does, by the paths of the map text it is sent.
+ */
+const mapFreeAgents = (): Fixture => {
+  const touch = (path: string, changed = false) => ({ last_touch: { path: `/w/plotkeeper/${path}`, changed, at: Date.now() } });
+  const started = session("f1", "Smoother laser trail", "running");
+  const asking = session("f2", "Which Ruby?", "needs_you", touch("README.md"));
+  const reading = { ...started, ...touch("src/app/main.ts") };
+  // The merged skeleton with the texts of the parts that landed.
+  const landed = (parts: string[], extra: Partial<MapDraft>): MapDraft => {
+    const [map, texts] = [JSON.parse(mergedScan), JSON.parse(draftOf(parts).map).parts as { id: string; name: string; caption: string; purpose: string }[]];
+    for (const part of map.parts) {
+      const { name, caption, purpose } = texts.find(({ id }) => id === part.id) ?? part;
+      Object.assign(part, { name, caption, purpose });
+    }
+    return { ...draftOf(parts, extra), map: JSON.stringify(map) };
+  };
+  const live = landed(["cli", "lib"], { groups: [group(["cli", "lib"], "done")], ready: true, save: { state: "saved", exclude_failed: false } });
+  return {
+    ...mapOpened(`
+      ${draftHarness}
+      const placing = window.fetch;
+      const outside = [];
+      window.fetch = async (url, init) => {
+        if (new URL(String(url), location.href).origin !== location.origin) outside.push(String(url));
+        if (!String(url).endsWith("/api/map_place")) return placing(url, init);
+        const args = JSON.parse(init.body);
+        sent.push(["map_place", args]);
+        const parts = JSON.parse(args.map).parts;
+        const owner = ([path]) => parts.filter((part) => part.paths.some((at) => path.startsWith(at))).map((part) => part.id).slice(-1);
+        return { ok: true, status: 200, json: async () => Object.fromEntries(Object.entries(args.groups).map(([key, paths]) => [key, owner(paths)])) };
+      };
+      const badges = () => [...document.querySelectorAll("#map-body .session-badge")].map((b) => b.closest(".plate").dataset.id + ":" + b.textContent + (b.checkVisibility() ? "" : " hidden")).sort().join();
+      const stands = (want, when) => { if (badges() !== want) log("snap:fail " + when + " the badges are " + badges() + ", not " + want); };
+      const line = () => document.querySelector("#map-not-placed .not-placed-line");
+      const update = async (sessions) => { __snapEmit("sessions", sessions); await wait(200); };
+      if (!document.querySelector("#map .map-scan.scan-card")) return log("snap:fail no free map");
+      stands("", "before a file was read");
+      sent.length = 0;
+      await update(${JSON.stringify([reading])});
+      stands("app:1", "at the first read");
+      // The page's own sign of life goes on, as before the session read anything.
+      const asked = sent.filter(([command]) => command !== "alive");
+      if (asked.length !== 1 || asked[0][0] !== "map_place" || JSON.stringify(Object.keys(asked[0][1].groups)) !== '["src/app/main.ts"]') log("snap:fail the first read sent " + JSON.stringify(sent));
+      if (outside.length || document.querySelector("#map .map-drafting, #map-build:not([hidden])")) log("snap:fail the first read ran or sent something: " + outside);
+      const badge = document.querySelector("#map-body .session-badge");
+      if (!badge.matches(".plate-open ~ .plate-chips > button[data-on-plate]")) log("snap:fail the badge is no button after its part's");
+      await __snapClick(badge);
+      await wait(100);
+      const list = document.getElementById("map-badge-list");
+      if (!list.matches(":popover-open") || list.querySelector(".session-pick-name")?.textContent !== "Smoother laser trail") log("snap:fail the badge's list: " + list.textContent);
+      if (document.querySelector(".map-scan-actions:popover-open")) log("snap:fail the badge's press opened the part's actions");
+      await __snapKey("Escape");
+      await update(${JSON.stringify([reading, asking])});
+      stands("app:1", "with a session on no part");
+      const [bar, words] = [document.querySelector(".map-scan-card"), line()].map((node) => node?.getBoundingClientRect());
+      if (!(words?.top >= bar.bottom)) log("snap:fail the line is not under the free map's bar: " + JSON.stringify([bar, words]));
+      if (!line()?.checkVisibility() || line().textContent !== "1 needs you \u00B7 not on the map") log("snap:fail beside the free map: " + line()?.textContent);
+      await __snapFrame(1000);
+      // Merge App into Lib.
+      answer("map_scan_edit", ${JSON.stringify(mapScanOf({ map: mergedScan, files: { cli: 1, lib: 42 } }))});
+      document.querySelector("#map .plate[data-id=app] .plate-open").click();
+      await wait(100);
+      document.querySelector(".map-scan-actions select").value = "lib";
+      document.querySelector(".map-scan-actions form").requestSubmit();
+      await wait(300);
+      stands("lib:1", "after the merge");
+      answer("map_draft_start", ${JSON.stringify(landed([], { groups: [group(["cli", "lib"], "writing")] }))});
+      button(document.querySelector("#map"), "Explain my map").click();
+      await wait(300);
+      if (!document.querySelector("#map .map-drafting")) return log("snap:fail Explain my map drew no draft");
+      stands("lib:1", "on the draft");
+      if (!line()) log("snap:fail the line is gone on the draft");
+      const asks = sentOf("map_place").length;
+      const kept = document.querySelector("#map-body .session-badge");
+      kept.focus();
+      await land(${JSON.stringify(landed(["cli", "lib"], { groups: [group(["cli", "lib"], "checking")] }))});
+      stands("lib:1", "as a group lands");
+      if (document.activeElement?.closest(".plate")?.dataset.id !== "lib" || !document.activeElement.matches(".session-badge")) log("snap:fail a landed group took the focus off the badge, to " + document.activeElement?.className);
+      if (sentOf("map_place").length !== asks) log("snap:fail landed words asked for the places again");
+      const [state, count] = [".plate-state", ".session-badge"].map((one) => document.querySelector("#map .plate[data-id=lib] " + one).getBoundingClientRect());
+      if (state.right > count.left) log("snap:fail the stage word runs under the badge: " + JSON.stringify([state, count]));
+      await __snapFrame(1000);
+      document.getElementById("build-details").click();
+      await wait(200);
+      const panel = document.querySelector(".map-drafting-panel").getBoundingClientRect();
+      if (!panel.width || line().getBoundingClientRect().right > panel.left) log("snap:fail the line is under the build's panel: " + JSON.stringify([panel, line().getBoundingClientRect()]));
+      await __snapFrame(1000);
+      answer("map_state", ${JSON.stringify(mapState({ from: "checkout", source: live.map, personal: true }))});
+      await land(${JSON.stringify(live)});
+      if (document.querySelector("#map .map-scan")) return log("snap:fail the save left the draft up");
+      stands("lib:1", "on the live map");
+      if (line()?.textContent !== "1 needs you \u00B7 not on the map") log("snap:fail the line is gone on the live map");
+      log("free agents ok");`, {
+      map_state: mapState({ status: "none", source: null, from: null }),
+      map_scan: mapScanOf({ placements: [] }),
+    }),
+    sessions: [started],
+    selected: { session: started, agent: null },
+    realPointer: true,
+    realKeys: true,
+    budget: 9000,
+    snapDone: "free agents ok",
+  };
+};
+
 export const freeMapFixtures = {
   // The free scan of a repository with no map (#760): its grey plates and lines, Draft the map muted without claude, and the layout following the payload.
   mapScan,
   mapScanNarrow: mapScan,
   mapScanBecomesUnreadable,
   mapScanMerge,
+  // The agents on the free map, through a merge and Explain my map into the live map (#1562).
+  mapFreeAgents,
   // Placed for you (#1092, ticket #1100): the card's line and the list of loose folders placed by the scan's rule.
   mapScanNoPart,
   mapScanNoPartNoClaude,

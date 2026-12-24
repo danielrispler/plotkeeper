@@ -606,7 +606,7 @@ export const mapZoneMarks = (): Fixture => {
       // The badge's press opens the list a part's badge opens.
       await __snapClick(badge);
       await wait(100);
-      if (!list.matches(":popover-open") || list.querySelectorAll(".session-pick").length !== 3) log("snap:fail Engine's list: " + list.querySelectorAll(".session-pick").length);
+      if (!list.matches(":popover-open") || list.querySelectorAll(".session-pick:not(.worker)").length !== 3) log("snap:fail Engine's list: " + list.textContent);
       await __snapKey("Escape");
       await wait(100);
       const row = document.querySelector('#groups .session-row[data-key="s1 "]');

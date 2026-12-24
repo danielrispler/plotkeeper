@@ -11,10 +11,11 @@
 // and its zones' frames on the canvas, each saying where the zone group stands; a frame is patched by its zone's id, as a plate is by its part's.
 
 import { drawWeekHead, paintScanWeek, readWeek, scanWeekLine, weekList } from "./map-week.js";
-import { availability, closeButton, confirmed, element, hint, isUnavailable, patch, pressable, text } from "./dom.js";
+import { availability, closeButton, confirmed, element, held, hint, isUnavailable, patch, pressable, text } from "./dom.js";
 import { type Bar, type Phase, progressRun, stepsRun } from "./map-progress.js";
 import { described, draftProgress, draftWords, resumeWords, stripWords, talksTo, type DraftStage, type DraftState, type MapDoc, own, parseMap, partStage, type Tier, type Zone, zoneOf } from "./map-model.js";
 import { plateCanvas, showWorld } from "./map-scan.js";
+import { firstSurface, type MapSurface, showSurface } from "./map-surface.js";
 import { costHover, estimateLine, spentLine } from "./run-cost.js";
 import type { MapDraft, MapState, MapWeek } from "./types.js";
 
@@ -96,7 +97,7 @@ function plateOf(part: Part, draft: MapDraft): HTMLElement {
   const caption = stage === "writing" ? (part.paths.join(", ") || part.caption) : part.caption;
   open.append(text("span", part.name, "plate-name"), text("span", caption, "plate-caption"), stateOf(said, part));
   hint(open, `${part.name}: ${said[1]}\nRead it in the panel`);
-  plate.append(open);
+  plate.append(open, text("div", "", "plate-chips"));
   return plate;
 }
 
@@ -150,7 +151,7 @@ let last: { week: MapWeek | null; body: HTMLElement; state: MapState; draft: Map
 const actsNow = (acts: DraftActs) => last?.acts ?? acts;
 // Draws the Map draft last drawn again, as it stands.
 const redraw = () => {
-  if (last) drawDraft(last.body, last.state, last.draft, last.acts, last.files);
+  if (last) showSurface(drawDraft(last.body, last.state, last.draft, last.acts, last.files));
 };
 const open = (id: string, on: boolean) => {
   if (!last) return;
@@ -806,13 +807,13 @@ function sayDraft(screen: Element) {
 }
 
 /**
- * Draws `draft`, `state`'s project's Map draft, into `body`; a draft whose map does not read draws nothing and says false. A screen already
+ * Draws `draft`, `state`'s project's Map draft, into `body`; a draft whose map does not read draws nothing and gives null, else the surface drawn. A screen already
  * drawn for the project is patched, its plates and its panel, so their nodes, the panel's scroll and the focus stay.
  */
-export function drawDraft(body: HTMLElement, state: MapState, source: MapDraft, acts: DraftActs, files: Record<string, number>): boolean {
+export function drawDraft(body: HTMLElement, state: MapState, source: MapDraft, acts: DraftActs, files: Record<string, number>): MapSurface | null {
   const draft = shownDraft(source, state);
   const doc = parseMap(draft.map);
-  if (!doc.ok) return false;
+  if (!doc.ok) return null;
   const key = `draft ${state.project}`;
   const drawn = body.firstElementChild;
   const kept = drawn?.querySelector<HTMLElement>(".map-canvas") ?? null;
@@ -828,8 +829,12 @@ export function drawDraft(body: HTMLElement, state: MapState, source: MapDraft, 
   if (drawn instanceof HTMLElement && drawn.classList.contains("map-drafting") && drawn.dataset.key === key && body.childElementCount === 1) {
     const [world, next] = [kept?.querySelector(".map-world"), canvas.querySelector(".map-world")];
     // The same parts in the same zones are placed where they were: their plates and frames are patched, and the camera's fit stays.
-    if (kept && kept.dataset.parts === canvas.dataset.parts && world && next) patch(world, [...next.childNodes]);
-    else if (kept) showWorld(kept, canvas);
+    if (kept && kept.dataset.parts === canvas.dataset.parts && world && next) {
+      // What stands on the plates is the sessions' (`map-agents.ts`): the patch leaves it as it is.
+      const slots = world.querySelectorAll(".plate-chips");
+      next.querySelectorAll(".plate-chips").forEach((slot, i) => slots[i] && slot.replaceWith(held(slots[i])));
+      patch(world, [...next.childNodes]);
+    } else if (kept) showWorld(kept, canvas);
     const side = drawn.querySelector(".map-drafting-panel");
     if (side) patch(side, [...panel.childNodes]);
   } else {
@@ -848,5 +853,5 @@ export function drawDraft(body: HTMLElement, state: MapState, source: MapDraft, 
   // The bar moves between draws while a step runs; a redraw never starts a second tick.
   if (!draft.pause && stepsRun(draft.groups)) tick ??= setInterval(moveBar, 500);
   else stopBar();
-  return true;
+  return firstSurface("draft", state.project, draft.map, doc, kept ?? canvas);
 }

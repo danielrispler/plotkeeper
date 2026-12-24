@@ -586,15 +586,15 @@ Every **Part** a session's **Turn**s of the last 7 days changed, its **Worker**s
 _Avoid_: Trail, history (**History** holds the ended and cleared sessions)
 
 **Session badge**:
-The one count on a **Part**'s plate of the sessions whose **Now** touched it: a marked session (Running, Needs you, or Your turn or Idle while unseen), or any session with a running subagent, whatever its state, never an Ended one. A session counts once, in Needs you's colours only when one of them needs Daniel; background work alone keeps normal colours. Pressing it opens a list of those sessions, each with its full name, state and second line, its running subagents (Workers or Helpers) credited on the part under it. It replaced the per-session agent chips (#562).
+The one count on a **Part**'s plate of the sessions with an agent standing there, on the live map, the free map and the **Map draft**: a marked session's own agent (Running, Needs you, or Your turn or Idle while unseen) and any session's running subagents, whatever its state, never an Ended one's. An agent stands on the part of the file it last touched. A session counts once a plate, in Needs you's colours only where the agent that needs Daniel stands. Pressing it opens a list of those sessions, each with its full name, state and second line, its running subagents (Workers or Helpers) on the part under it. It replaced the per-session agent chips (#562).
 _Avoid_: Agent chip (retired), mark, pin
 
 **Not placed line**:
-The one line beside the **Map view** for the marked sessions whose **Now** touches no **Part** and that need Daniel, "N need you · not on the map" (#694). Pressing it opens the story of the next such session after the open one, wrapping. It shows nothing for the other unplaced sessions, which the **Session list** already marks, and it is not a list.
+The one line beside the **Map view** for the sessions that need Daniel while the agent that needs them stands on no **Part**, "N need you · not on the map" (#694). Pressing it opens the story of the next such session after the open one, wrapping. It shows nothing for the other unplaced sessions, which the **Session list** already marks, and it is not a list.
 _Avoid_: Not placed list (retired)
 
 **Now**:
-A session's latest **Turn** and every turn of it within the 7-day cut whose spawned subagents still run; the **Map view** reads it for the **Session badge**s, the **Footprint**'s firm brackets, the chips and the **Not placed line**. A turn that spawned a running subagent counts all of its files, a finished sibling's included, whether or not it is the latest; once its last subagent finishes it drops back to past unless it is the latest. A subagent with no event for 2 hours, or whose spawning turn is unknown or older than the cut, does not count.
+A session's latest **Turn** and every turn of it within the 7-day cut whose spawned subagents still run; the **Map view** reads it for the **Footprint**'s firm brackets and the chips. A turn that spawned a running subagent counts all of its files, a finished sibling's included, whether or not it is the latest; once its last subagent finishes it drops back to past unless it is the latest. A subagent with no event for 2 hours, or whose spawning turn is unknown or older than the cut, does not count.
 _Avoid_: Current turn
 
 **Spotlit session**:

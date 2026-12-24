@@ -5,7 +5,7 @@ import fs from "node:fs";
 import { actorSize, autoPlace, buildTime, draftPrompt, draftProgress, draftTime, partStage, draftWords, stripWords, described, languagesLine, unrecognisedLine, looseAreas, ignoredFolders, scanPrompt, dragMove, dragStart, dragThreshold, effectiveTier, startWith, escapeMap, layerOrder, parseMap, plateSize, plateTitle, rimPoint, scrubTickets, sheetOf, fogSource, narrowBelow, withPanel, withSheet, pressRow, pressClosesPanel, panelSession, switchProject, talksTo, linkLines, readingOrder, markPoints, placement, arrangement, crossings, lineTag, tagWord, zoneOf, rolledLines, focusLines, zoneGrid, frameSize, insideSpots, openSpots, openAt, flights, arrangeInside, resizeInside } from "../../dist/map-model.js";
 import { progressRun } from "../../dist/map-progress.js";
 import { cameraRig, firstCamera, fitCamera, revealPan, zoomAt, zoomBand } from "../../dist/map-camera.js";
-import { sessionBadges } from "../../dist/map-live.js";
+import { agentsOn, badgeOf, standing } from "../../dist/map-live.js";
 import { liveWeekParts } from "../../dist/map-week.js";
 import { El, fakeDocument, tauri } from "./dom.mjs";
 import { usagePlans } from "./usage-plans.mjs";
@@ -763,7 +763,7 @@ test("the zone lookups hold only part ids, so a part named like an Object member
   const running = { id: "s", state: "running", project: "/w/p", cwd: "/w/p", unseen: false, agents: [], last_step: null };
   /** @type {any} A session with only the fields the badges read. */
   const touching = { ...running, turns: [{ started_at: 0, ended_at: 1, files: { files: [{ path: "x.rs", agent: null }], merged: 0 } }] };
-  const badges = (id) => sessionBadges([touching], { "x.rs": [id] }, 2, () => true).byPart;
+  const badge = (id) => badgeOf(agentsOn(standing([touching], { "x.rs": [id] }, {}, 2, [id], () => true).agents, [id]));
   // A sheet of a part with no fog, on a map where another part is fogged and has a catch-up waiting: none of it is the part's.
   const all = (node) => [node, ...node.childNodes.filter((child) => child instanceof El).flatMap(all)];
   const classed = (node, name) => all(node).filter((each) => each.className.split(" ").includes(name));
@@ -796,7 +796,7 @@ test("the zone lookups hold only part ids, so a part named like an Object member
       return Object.getPrototypeOf(at) !== Object.prototype || !Object.hasOwn(at, id) || at[id].y !== 310;
     }],
     ["a zone's grid", (id) => !spot(insideSpots([id]).added, id)],
-    ["the session badges", (id) => { try { return badges(id)[id]?.rows.length !== 1; } catch { return true; } }],
+    ["the session badges", (id) => { try { return badge(id)?.rows.length !== 1; } catch { return true; } }],
     ["the catch-up card", (id) => { try { return classed(sheet(id), "catch-up-word")[0]?.text !== "Caught up"; } catch { return true; } }],
   ];
   for (const [name, misread] of cases) for (const id of ids) assert.equal(misread(id), false, `${name}: ${id}`);

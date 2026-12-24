@@ -11,7 +11,6 @@ import { failure, hint, invoke, messageOf, pressable, statusLine, text, unhint }
 import { currentMap, currentScrub, onDraw, onUnread, registerLayer, setScrub, shownProject, type MapView } from "./map.js";
 import { closeDrawer, openDrawer } from "./map-drawer.js";
 import { onWeekPr } from "./map-week.js";
-import { hideAgents } from "./map-agents.js";
 import { type Scrub, type StripRow, prOffer, commitDrawer, own, scrubBanner, scrubTickets, stripOf } from "./map-model.js";
 import type { HistoryPage } from "./types.js";
 
@@ -211,9 +210,6 @@ export function showBanner(banner: HTMLElement, scrub: Scrub | null) {
   status.textContent = words.text;
 }
 
-// The banner while a past commit shows, the live agents hidden for as long.
-let hidden = false;
-
 // Esc leaves a scrub (the `scrubbed` layer) wherever this module is loaded, as `scrubTo` is: it is the one way back to now, so it
 // registers on load rather than waiting for `startMapHistory` (`ui/tests/map-scrub-unread.test.mjs` presses Esc with only the map and
 // this module loaded).
@@ -223,11 +219,6 @@ registerLayer("scrubbed", { open: () => currentScrub() !== null, close: () => vo
 export function startMapHistory(given: HistoryDeps) {
   deps = given;
   onWeekPr((project, number, landed) => given.openPrPanel(project, number, undefined, landed));
-  onDraw((view) => {
-    // Every draw makes new plates, so what is hidden is hidden again; going back to now shows them once.
-    if (view.scrub !== null || hidden) hideAgents(view.scrub !== null);
-    hidden = view.scrub !== null;
-    showBanner(view.slots.banner, view.scrub);
-  });
+  onDraw((view) => showBanner(view.slots.banner, view.scrub));
   onUnread((banner, scrub) => showBanner(banner, scrub));
 }

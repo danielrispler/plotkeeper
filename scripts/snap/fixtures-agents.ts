@@ -11,8 +11,8 @@ export const mapBusy = (): Fixture => {
       const badge = (id) => document.querySelector("#map .plate[data-id=" + id + "] .session-badge");
       await wait(400);
       const counts = [...document.querySelectorAll("#map .plate .session-badge")].map((b) => b.closest(".plate").dataset.id + ":" + b.textContent).sort().join();
-      // #311 counts once on each of its parts, its Worker's Shell included; Ship PR 286 needs you on Hook.
-      if (counts !== "core:1,hook:1,shell:1,window:1") log("snap:fail the badges: " + counts);
+      // #311 stands on Core, where its last change is, its Worker on Shell; Ship PR 286 needs you on Hook.
+      if (counts !== "core:1,hook:1,shell:1") log("snap:fail the badges: " + counts);
       if (!badge("hook")?.matches(".needs-you") || badge("core")?.matches(".needs-you")) log("snap:fail only Hook's badge carries the Needs-you accent");
       if (document.querySelector("#map .spot-chip")) log("snap:fail a chip shows with no session spotlit");
       // Of the four sessions no part holds (#313 asks; #312, agy and Codex run), only the one that needs Daniel is on the map, as one line (#694).
@@ -29,17 +29,19 @@ export const mapBusy = (): Fixture => {
   };
 
 /**
- * A session's background subagents at work (spec #999, ticket #1000): an orchestrator at Your turn, already seen, whose turn spawned a Worker on
- * Core and a Helper on Core and Window. Both are still running, so Core and Window carry a badge in normal colours, and Core's open list holds
- * the orchestrator with its two subagents under it, each reading "Read this subagent's log", and Window's the Helper alone. The shot ends with
- * Core's list open.
+ * A session's background subagents at work (spec #999, ticket #1000): an orchestrator at Your turn, already seen, whose turn spawned two Workers
+ * on Core and a Helper that reads in Window. All still run, so Core and Window carry a badge in normal colours, and Core's open list holds the
+ * orchestrator with its two Workers under it, each reading "Read this subagent's log", and Window's the Helper alone. The shot ends with Core's
+ * list open.
  */
 const mapNowSubagents = (): Fixture => {
   const at = (path: string, agent: string) => ({ root: "/w/plotkeeper", path, from: null, added: 3, removed: 1, agent });
-  const spawning = { started_at: Date.now() - 600e3, ended_at: Date.now() - 300e3, prompt: "", id: null, message: null, checks: [], listed: [], files: { files: [at("core/lib.rs", "w1"), at("core/lib.rs", "h1"), at("ui/map.ts", "h1")], merged: 0 } };
-  const worker = { ...subagent("w1", "Map chips"), turn: 0 };
-  const helper = { ...subagent("h1", "Read the log"), kind: "helper" as const, turn: 0 };
-  const sessions = [session("s1", "#999 · Subagents on the map", "your_turn", { turns: [spawning], agents: [worker, helper] })];
+  const spawning = { started_at: Date.now() - 600e3, ended_at: Date.now() - 300e3, prompt: "", id: null, message: null, checks: [], listed: [], files: { files: [at("core/lib.rs", "w1"), at("core/lib.rs", "w2")], merged: 0 } };
+  const on = (path: string, changed: boolean) => ({ turn: 0, last_touch: { path: `/w/plotkeeper/${path}`, changed, at: Date.now() - 60e3 } });
+  const worker = { ...subagent("w1", "Map chips"), ...on("core/lib.rs", true) };
+  const second = { ...subagent("w2", "Count chips"), ...on("core/lib.rs", true) };
+  const helper = { ...subagent("h1", "Read the log"), kind: "helper" as const, ...on("ui/map.ts", false) };
+  const sessions = [session("s1", "#999 · Subagents on the map", "your_turn", { turns: [spawning], agents: [worker, second, helper] })];
   const f = mapOpened(`
       const badge = (id) => document.querySelector("#map .plate[data-id=" + id + "] .session-badge");
       const list = document.getElementById("map-badge-list");
@@ -47,14 +49,14 @@ const mapNowSubagents = (): Fixture => {
       const counts = [...document.querySelectorAll("#map .plate .session-badge")].map((b) => b.closest(".plate").dataset.id + ":" + b.textContent).sort().join();
       if (counts !== "core:1,window:1") return log("snap:fail the badges: " + counts);
       if (document.querySelector("#map .session-badge.needs-you")) log("snap:fail a badge for background work carries the accent");
-      // A running subagent, Helper or Worker, is in the list of each badge whose part it is credited on, and only there.
+      // A running subagent, Helper or Worker, is in the list of the part it stands on, and only there.
       const rows = () => [...list.querySelectorAll(".session-pick")].map((r) => (r.matches(".worker") ? "\u21B3 " : "") + r.querySelector(".session-pick-name").textContent).join("|");
       await __snapClick(badge("window"));
       await wait(100);
       if (!list.matches(":popover-open") || rows() !== "#999 · Subagents on the map|\u21B3 Read the log") log("snap:fail Window's list: " + rows());
       await __snapClick(badge("core"));
       await wait(100);
-      if (!list.matches(":popover-open") || rows() !== "#999 · Subagents on the map|\u21B3 Map chips|\u21B3 Read the log") log("snap:fail Core's list: " + rows());
+      if (!list.matches(":popover-open") || rows() !== "#999 · Subagents on the map|\u21B3 Map chips|\u21B3 Count chips") log("snap:fail Core's list: " + rows());
       if (!list.querySelector(".session-pick-state")?.textContent.startsWith("Your turn")) log("snap:fail the orchestrator's state: " + list.querySelector(".session-pick-state")?.textContent);
       log("now subagents ok");`, {
     map_state: mapState(),
@@ -64,21 +66,22 @@ const mapNowSubagents = (): Fixture => {
   return { ...f, sessions, selected: { session: sessions[0], agent: null }, realPointer: true, realKeys: true, snapDone: "now subagents ok" };
 };
 
-// The badge fixtures' sessions (#562): the busy ones, with Ship PR 286 also on Core, #311 telling its Intention, and an unseen session on
-// Core and Understanding, so Core's badge counts three and carries the accent.
+// The badge fixtures' sessions (#562): the busy ones, with Ship PR 286 on Core and #313 asking on Hook, #311 telling its Intention, and an
+// unseen session on Core with a Worker on Understanding, so Core's badge counts three and carries the accent.
 export const badgePlace = () => ({ ...busyPlace(), "understanding/u.rs": ["understanding"] });
 export const badgeSessions = () => {
   const touched = (message: string | null, ...paths: (string | [string, string])[]) => [{ started_at: Date.now() - 600e3, ended_at: Date.now() - 60e3, prompt: "", id: null, message, checks: [], listed: [], files: { files: paths.map((given) => { const [path, agent] = typeof given === "string" ? [given, null] : given; return { root: "/w/plotkeeper", path, from: null, added: 3, removed: 1, agent }; }), merged: 0 } }];
+  const on = (path: string) => ({ last_touch: { path: `/w/plotkeeper/${path}`, changed: true, at: Date.now() - 60e3 } });
   const sessions = busySessions().map((s) => {
     if (s.id === "s1") return { ...s, transcript: { ...s.transcript, intention: "Drawing the session badges on the plates" } };
-    if (s.id === "s2") return { ...s, turns: touched(null, "hook/src/main.rs", "core/lib.rs") };
+    if (s.id === "s2") return { ...s, ...on("core/lib.rs"), turns: touched(null, "hook/src/main.rs", "core/lib.rs") };
+    if (s.id === "s6") return { ...s, ...on("hook/src/main.rs") };
     return s;
   });
-  return [...sessions, session("s8", "#410 · Reading review", "your_turn", { unseen: true, turns: touched("Reviewed how the core reads a turn", "core/lib.rs", "understanding/u.rs") })];
+  return [...sessions, session("s8", "#410 · Reading review", "your_turn", { unseen: true, ...on("core/lib.rs"), agents: [{ ...subagent("w8", "Check the readers"), ...on("understanding/u.rs") }], turns: touched("Reviewed how the core reads a turn", "core/lib.rs", "understanding/u.rs") })];
 };
-// `sessions` with session `id` started on a new turn that has changed no file yet, so its badges go.
-const emptyTurn = (sessions: Session[], id: string) =>
-  sessions.map((s) => (s.id === id ? { ...s, turns: [...s.turns, { started_at: Date.now(), ended_at: null, prompt: "", id: null, message: null, checks: [], listed: [], files: null }] } : s));
+// `sessions` with session `id` done, looked at and its Workers ended, so its badges go.
+const rested = (sessions: Session[], id: string) => sessions.map((s) => (s.id === id ? { ...s, state: "your_turn" as const, agents: [] } : s));
 export const badgeFixture = (check: string, done: string): Fixture => {
   const sessions = badgeSessions();
   const f = mapOpened(`
@@ -189,7 +192,7 @@ const mapBadgeList = (): Fixture => {
       // A session update replaces every badge, before the drag's threshold or after it, and the drag goes on.
       for (const [words, dx, dy] of [["a session update in a drag from the badge", -80, 40], ["a session update before the drag's threshold", 10, 0]]) await pulled("core", words, dx, dy, async () => {
         const old = badge("core");
-        __snapEmit("sessions", ${JSON.stringify(emptyTurn(sessions, "s1"))});
+        __snapEmit("sessions", ${JSON.stringify(rested(sessions, "s1"))});
         await wait(150);
         if (badge("core") === old) log("snap:fail " + words + " kept Core's badge");
       });
@@ -220,16 +223,16 @@ const mapBadgeList = (): Fixture => {
       if (badge("core").getAttribute("aria-expanded") !== "false" || badge("shell").getAttribute("aria-expanded") !== "true") log("snap:fail a list opened over another left expanded: core " + badge("core").getAttribute("aria-expanded") + ", shell " + badge("shell").getAttribute("aria-expanded"));
       await __snapKey("Escape");
       await wait(60);
-      // A list open from the keyboard whose badge goes away (its session starts a turn that has changed no file yet) closes, and the
+      // A list open from the keyboard whose badge goes away (its session is done and looked at) closes, and the
       // keyboard lands on its part's button, never on the page's body (#1045).
       const focusName = () => document.activeElement === document.body ? "the body" : document.activeElement?.className + " " + document.activeElement?.closest(".plate")?.dataset.id;
       badge("shell").focus();
       await __snapKey("Enter");
       await wait(60);
       if (!list.contains(document.activeElement)) log("snap:fail Enter on Shell's badge left the keyboard on " + focusName());
-      __snapEmit("sessions", ${JSON.stringify(emptyTurn(sessions, "s1"))});
+      __snapEmit("sessions", ${JSON.stringify(rested(sessions, "s1"))});
       await wait(250);
-      if (badge("shell") || listOpen()) log("snap:fail Shell's badge or its list stayed once its session's turn changed no file");
+      if (badge("shell") || listOpen()) log("snap:fail Shell's badge or its list stayed once its session was done");
       if (document.activeElement !== document.querySelector("#map .plate[data-id=shell] .plate-open")) log("snap:fail with Shell's badge gone the keyboard is on " + focusName());
       __snapEmit("sessions", ${JSON.stringify(sessions)});
       await wait(250);
@@ -245,9 +248,9 @@ const mapBadgeList = (): Fixture => {
       await __snapKey("Enter");
       await wait(60);
       if (!list.contains(document.activeElement)) log("snap:fail Enter on Terminals' badge left the keyboard on " + focusName());
-      __snapEmit("sessions", ${JSON.stringify(emptyTurn([...sessions, daemon], "s9"))});
+      __snapEmit("sessions", ${JSON.stringify(rested([...sessions, daemon], "s9"))});
       await wait(250);
-      if (terminals()?.querySelector(".session-badge") || listOpen()) log("snap:fail Terminals' badge or its list stayed once its session's turn changed no file");
+      if (terminals()?.querySelector(".session-badge") || listOpen()) log("snap:fail Terminals' badge or its list stayed once its session was done");
       if (document.activeElement !== terminals()?.querySelector(".plate-open")) log("snap:fail with Terminals' badge gone the keyboard is on " + focusName());
       __snapEmit("sessions", ${JSON.stringify(sessions)});
       await wait(250);
