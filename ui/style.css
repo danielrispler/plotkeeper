@@ -1231,7 +1231,7 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
   display: none;
 }
 
-.map-world[data-zoom-band="captions"] { --now-size: 1.167; --foot-in: 6.5px; }
+.map-world[data-zoom-band="captions"] { --now-size: 1.167; --foot-in: var(--foot-in-captions); }
 .map-world[data-zoom-band="overview-near"] { --now-size: 1.539; }
 .map-world[data-zoom-band="overview-middle"] { --now-size: 2; }
 .map-world[data-zoom-band^="overview-far"] {
