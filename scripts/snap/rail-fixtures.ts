@@ -333,10 +333,10 @@ const timedOutScript = `${planViewChecks}
 const rowScript = `
   const view = document.getElementById("plan-view");
   [...view.querySelectorAll("button")].find((b) => b.textContent === "Back to the story")?.click();
-  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  // Those that end: a spinner turns for ever, and an animation driven by scrolling has no end in time (#1570).
+  // Ended here, not waited for: under virtual time their frames can come only after the script's budget (#1570). A spinner turns for
+  // ever, and an animation driven by scrolling has no end in time.
   const ends = (a) => a.timeline instanceof DocumentTimeline && a.effect.getComputedTiming().iterations !== Infinity;
-  await Promise.all(document.getAnimations().filter(ends).map((a) => a.finished.catch(() => {})));
+  for (const animation of document.getAnimations().filter(ends)) animation.finish();
   if (view.checkVisibility()) log("snap:fail the plan view still shows");
   if (!document.getElementById("story").checkVisibility()) log("snap:fail the story does not show");
   const row = document.querySelector("#dock .plan-row");
