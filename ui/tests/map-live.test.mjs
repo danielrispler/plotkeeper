@@ -286,6 +286,8 @@ test("a plate has the agents of its parts, each with its files there", () => {
 // Who has which seat (spec #1556, "Several agents on one part"), as sequences: each step is who stands on the part, in `agentsOn`'s order
 // ("b!" needs the user), and how many seats it has room for, and what it leaves: the seats from the right corner leftwards, then the count.
 test("the first to come has the corner, a seat is kept until its agent leaves, and one that needs you does not wait while another could", () => {
+  // A 92 px plate with 24 px avatars.
+  const narrow = seatRoom(92, 24);
   /** @type {{ name: string, steps: [string, number, string][] }[]} */
   const cases = [
     { name: "arrivals take the next seat, then the count, and move nobody", steps: [["a", 3, "a"], ["a b", 3, "a b"], ["a b c", 3, "a b c"], ["a b c d", 3, "a b c +d"], ["a b c d e", 3, "a b c +d e"]] },
@@ -301,6 +303,7 @@ test("the first to come has the corner, a seat is kept until its agent leaves, a
     { name: "when every seated agent needs you, one more waits, and has the next free seat before those who came first", steps: [["a! b! c!", 3, "a b c"], ["a! b! c! d e", 3, "a b c +d e"], ["a! b! c! e! d", 3, "a b c +d e"], ["a! c! e! d", 3, "a e c +d"]] },
     { name: "a free seat goes to one that needs you before those who came first", steps: [["a b c d e", 3, "a b c +d e"], ["e! a c d", 3, "a e c +d"]] },
     { name: "a part that gets narrower keeps the first seats, and wider again gives the others theirs back", steps: [["a b c", 3, "a b c"], ["a b c", 1, "a +b c"], ["a b c", 2, "a b +c"], ["a b c", 3, "a b c"]] },
+    { name: "on a part too narrow for three and a count, an arrival that needs the count moves nobody", steps: [["a b", narrow, "a b"], ["a b c", narrow, "a b +c"], ["a b c d", narrow, "a b +c d"]] },
     { name: "one that needs you keeps a seat as the part gets narrower", steps: [["a b c", 3, "a b c"], ["c! a b", 2, "a c +b"], ["c! a b", 1, "c +a b"], ["c! a b", 3, "c a b"]] },
     { name: "one that ends while it waits is gone from the count, and comes back last", steps: [["a b c d e", 3, "a b c +d e"], ["a b c e", 3, "a b c +e"], ["a b c d e", 3, "a b c +e d"]] },
     { name: "everybody leaves, and the next one has the corner", steps: [["a b", 3, "a b"], ["", 3, ""], ["b a", 3, "b a"]] },
@@ -318,8 +321,8 @@ test("the first to come has the corner, a seat is kept until its agent leaves, a
 // The prototype's measures: 33 px avatars 3 px apart, a count 28 px wide, on a plate 147 px wide on screen (1440 px wide), 129 at 1280 and
 // 92 on a map of 28 parts, whose avatars are 24.
 test("a part has room for three and a count, a narrow one for fewer, and any part for one", () => {
-  const cases = [[147, 33, 3, 3], [147, 33, 6, 3], [129, 29, 6, 3], [92, 24, 1, 3], [92, 24, 3, 3], [92, 24, 4, 2], [40, 24, 2, 1], [0, 24, 5, 1]];
-  assert.deepEqual(cases.map(([width, size, agents]) => [width, size, agents, seatRoom(width, size, agents)]), cases);
+  const cases = [[147, 33, 3], [129, 29, 3], [92, 24, 2], [40, 24, 1], [0, 24, 1]];
+  assert.deepEqual(cases.map(([width, size]) => [width, size, seatRoom(width, size)]), cases);
 });
 
 // The file pixels of a part: one a file its agents changed in their current work, wherever each stands now, in the colour of the one that

@@ -519,7 +519,7 @@ function drawOn(surface: MapSurface, given: Crew, all: HTMLElement[]) {
     plates.set(id, on);
     const parts = crew.parts(id);
     const here = crew.agents.filter((one) => parts.includes(one.part));
-    const room = seatRoom(wide(plate) - (plate.classList.contains("zone") ? ZONE_BUTTON * scale : 0), sizeNow, here.length);
+    const room = seatRoom(wide(plate) - (plate.classList.contains("zone") ? ZONE_BUTTON * scale : 0), sizeNow);
     on.seats = seated(on.seats, here, room);
   }
   unseat(crew.at);

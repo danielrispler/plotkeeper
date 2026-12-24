@@ -302,10 +302,10 @@ const MOST_SEATS = 3;
 export const SEAT_GAP = 3;
 const COUNT_ROOM = 30;
 const PAST_EDGES = 10;
-/** The seats a plate `width` wide has room for, both on screen, for `agents` avatars of `size`: three, fewer where a count needs the room, never none. */
-export function seatRoom(width: number, size: number, agents: number): number {
+/** The seats a plate `width` wide has room for beside a count, for avatars of `size`, both on screen: three at most, never none. Whether a count stands there makes no difference, so an arrival takes no seat away. */
+export function seatRoom(width: number, size: number): number {
   for (let seats = MOST_SEATS; seats > 1; seats--) {
-    if (seats * (size + SEAT_GAP) - SEAT_GAP + (agents > seats ? COUNT_ROOM : 0) <= width + PAST_EDGES) return seats;
+    if (seats * (size + SEAT_GAP) - SEAT_GAP + COUNT_ROOM <= width + PAST_EDGES) return seats;
   }
   return 1;
 }
