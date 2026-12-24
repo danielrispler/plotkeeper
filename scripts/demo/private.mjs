@@ -1,0 +1,46 @@
+// Which strings a recording may not hold when it is published (spec danielrispler/plotkeeper#1608, "The build"). One rule for the recorder,
+// which names them, and the build, which refuses them.
+import { hostname, userInfo } from "node:os";
+
+// A person's folder: what follows `Users` or `home`, up to the next separator. `src/home/` in a repository is none.
+const homes = /[\\/]Users[\\/]+([^\\/\s"'`<>|:,;)]+)|(?<![a-z0-9_.])\/home\/[^\\/\s"'`<>|:,;)]+/g;
+// `logo@2x.png` and `git@github.com` are none.
+const emails = /(?<![\w.+-])(?!git@)[\w.+-]+@(?!\dx\.)(?:[a-z0-9-]+\.)+[a-z]{2,}/gi;
+// Only how a key starts, so naming one doesn't print it.
+const keys = /(?<![A-Za-z0-9])(?:sk-(?:ant|proj|svcacct|or)-|sk-(?=[A-Za-z0-9]{20})|[rs]k_live_|gh[oprsu]_|github_pat_|glpat-|npm_(?=[A-Za-z0-9]{20})|xox[a-z]-|A(?:KIA|SIA)(?=[A-Z0-9]{16})|AIza(?=[\w-]{20})|eyJ(?=[\w-]{10,}\.eyJ)|-----BEGIN [A-Z ]*PRIVATE KEY)/g;
+
+// This machine's user and host name, looked for as whole words. None in CI, whose machine isn't the one that recorded.
+function machineNames() {
+  if (process.env.CI) return [];
+  return [userInfo().username, hostname().split(".")[0]].filter(Boolean);
+}
+
+const wordsOf = (names) => names.map((name) => new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "giu"));
+
+function* privateIn(text, words) {
+  for (const [home, user] of text.matchAll(homes)) if (user?.replace(/\.+$/, "") !== "Shared") yield ["a home folder", home];
+  for (const [email] of text.matchAll(emails)) yield ["an email", email];
+  for (const word of words) for (const [name] of text.matchAll(word)) yield ["this machine's user or host name", name];
+  for (const [token] of text.matchAll(/token=/gi)) yield ["a token", token];
+  for (const [key] of text.matchAll(keys)) yield ["a key", key];
+}
+
+/** Every private string in `value`, a parsed JSON value, with its place in it: `names` are the words that name this machine. */
+export function privateStrings(value, names = machineNames()) {
+  const words = wordsOf(names);
+  const all = [];
+  const look = (text, place) => {
+    for (const [what, found] of privateIn(text, words)) all.push({ place, what, text: found });
+  };
+  const walk = (each, place) => {
+    if (typeof each === "string") return look(each, place);
+    if (Array.isArray(each)) return each.forEach((item, i) => walk(item, `${place}[${i}]`));
+    if (each === null || typeof each !== "object") return;
+    for (const [name, item] of Object.entries(each)) {
+      look(name, `${place} (a name in it)`);
+      walk(item, `${place}.${name}`);
+    }
+  };
+  walk(value, "");
+  return all;
+}
