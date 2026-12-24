@@ -1,6 +1,6 @@
 /* The tokens (danielrispler/Falinks#566): every size, spacing step, colour and motion the window uses. style.css and map-crew.css use only
    these; `ui/tests/frame.test.mjs` greps it for raw values. The start is the danielrispler/Falinks#463 pick, mockup C; the
-   frame, fills and edges follow herdr's derived greys. Colour is for "needs you" (yellow) and for "failed" (red); the session list keeps "needs you" alone (danielrispler/Falinks#565, decision 1, reopened by spec #1035). */
+   frame, fills and edges follow herdr's derived greys. Loud colour is for "needs you" (yellow), for a failure (red) and, on the map, for an agent where it works, never in the yellow; in the session list only "needs you" has colour (danielrispler/Falinks#565, decision 1, reopened by specs #1035 and #1556). */
 :root {
   /* Colour. The frame (top bar, list, rail) is darkest; the terminal is the stage, a step lighter; the
      surfaces hold cards and pop-overs. */

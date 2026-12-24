@@ -115,7 +115,7 @@ test("Arrangement avoids lines through unrelated plates and frames", () => {
     zones: [],
   };
   // The journey needs 12 px from its 12.5 px writing captions, after
-  // the session list, chrome, scan bar and camera gutters take their room.
+  // the session list, chrome and camera gutters take their room.
   for (const area of [{ w: 1164, h: 580 }, { w: 708, h: 530 }]) {
     const { save } = map.organicLayout(journey.items, journey.links, [], new Set(), area);
     const spots = Object.values(save);

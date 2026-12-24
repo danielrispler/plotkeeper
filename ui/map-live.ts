@@ -78,10 +78,8 @@ const partsOf = (paths: string[], placed: Placement): string[] => [...new Set(pa
 const turnParts = (turn: Pick<Turn, "files">, placed: Placement): string[] => partsOf((turn.files?.files ?? []).map((file) => file.path), placed);
 
 // Whether a session is marked, wants Daniel's attention on the map: Running or Needs you, or Your turn or Idle while unseen. Never an
-// Ended session; `inProject`, asked of its project folder, keeps another project's out. (A Helper is an agent of a session,
-// never a session.)
-export function marked(session: Session, inProject: (project: string) => boolean): boolean {
-  if (!inProject(session.project)) return false;
+// Ended session. (A Helper is an agent of a session, never a session.)
+export function marked(session: Session): boolean {
   if (session.state === "running" || session.state === "needs_you") return true;
   return (session.state === "your_turn" || session.state === "idle") && session.unseen === true;
 }
@@ -210,13 +208,13 @@ function mostOf(paths: string[], partOf: (path: string) => string | undefined, o
  * turn that changed any. The mark of a session that needs the user is on the subagent that asks, else on the session's own agent. One whose
  * files `placed` does not all have yet is not `unplaced`, unless they are `failed`: asked about, with no answer to come.
  */
-export function standing(sessions: Session[], placed: Placement, kept: Kept, now: number, order: string[], inProject: (project: string) => boolean, failed: ReadonlySet<string> = new Set()): { agents: Standing[]; kept: Kept; unplaced: Session[] } {
+export function standing(sessions: Session[], placed: Placement, kept: Kept, now: number, order: string[], failed: ReadonlySet<string> = new Set()): { agents: Standing[]; kept: Kept; unplaced: Session[] } {
   const partOf = (path: string) => (Object.hasOwn(placed, path) ? placed[path]?.find((part) => order.includes(part)) : undefined);
   const waiting = (session: Session) => Object.keys(placeGroups([session], now)).some((path) => !Object.hasOwn(placed, path) && !failed.has(path));
   const next: Record<string, string> = { ...kept };
   const agents: Standing[] = [];
   const unplaced: Session[] = [];
-  for (const session of sessions.filter((one) => inProject(one.project))) {
+  for (const session of sessions) {
     // `turns` are the paths the agent changed, a list a turn, the latest first.
     const stand = (subagent: Subagent | null, turns: string[][]): Standing | null => {
       const key = agentKey(session, subagent);
@@ -244,7 +242,7 @@ export function standing(sessions: Session[], placed: Placement, kept: Kept, now
     // Off the map too, so a session that left comes back where it stood.
     const own = stand(null, changedBy((file) => ownFile(session, file)));
     const subagents = session.state === "ended" ? [] : runningAgents(session, now).flatMap((agent) => stand(agent, changedBy((file) => agentFile(agent, file))) ?? []);
-    const here = [...(own && marked(session, inProject) ? [own] : []), ...subagents];
+    const here = [...(own && marked(session) ? [own] : []), ...subagents];
     if (session.state === "needs_you") {
       const asker = session.asker?.agent ?? null;
       const carries = subagents.find(({ subagent }) => asker !== null && (subagent?.id === asker || subagent?.name === asker)) ?? own;

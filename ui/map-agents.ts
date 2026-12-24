@@ -12,7 +12,7 @@ import { currentMap, onCamera, onWeek, registerLayer, revealParts, showsNow, syn
 import { currentSurface, type MapSurface, onSurface } from "./map-surface.js";
 import { introduce } from "./introduce.js";
 import { logStop } from "./stop-rules.js";
-import { agentColours, logoKey, logoMark } from "./logos.js";
+import { inAgentColours, logoKey, logoMark } from "./logos.js";
 import { samePath } from "./paths.js";
 import { sidebarOrder } from "./projects.js";
 import { type AgentHere, agentsOn, footprint, footprintNote, type Kept, nowParts, notPlacedLine, notPlacedTarget, placeGroups, type Placement, type Standing, standing, spotlit, turnLight } from "./map-live.js";
@@ -144,10 +144,7 @@ function agentRow({ key, session, subagent, look }: AgentHere): HTMLElement {
     closeAgentList();
     deps.select(session.id, subagent?.id ?? null);
   });
-  const face = text("span", "", "avatar-face");
-  const colours = agentColours(logoKey(session));
-  face.style.setProperty("--disc", colours.disc);
-  face.style.setProperty("--ink", colours.logo);
+  const face = inAgentColours(text("span", "", "avatar-face"), logoKey(session));
   face.append(logoMark(logoKey(session)));
   row.dataset.look = look;
   row.dataset.session = session.id;
@@ -365,7 +362,7 @@ function keepList(surface: MapSurface) {
 // Says where every agent stands now. While an answer is still another map's, who stood stays, and no path that placed one is kept.
 function stand(surface: MapSurface) {
   const parts = surface.doc.parts.map((part) => part.id);
-  const found = standing(sidebarOrder(drawnSessions(surface, surface.now)), placed, kept, Date.now(), parts, () => true, asked.failed);
+  const found = standing(sidebarOrder(drawnSessions(surface, surface.now)), placed, kept, Date.now(), parts, asked.failed);
   if (surface.now && answeredFor(ownership(surface))) {
     const listed = new Set(deps.sessions().map((session) => session.id));
     kept = Object.fromEntries(Object.entries(found.kept).filter(([key]) => listed.has(key.split(" ")[0] ?? "")));

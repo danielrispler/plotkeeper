@@ -7,7 +7,7 @@
 // once. Its place is its seat's number and the map's size (`map-crew.css`), so a zoom writes to the canvas alone.
 
 import { element, hint, place, pressable, text, unhint } from "./dom.js";
-import { agentColours, logoKey, logoMark } from "./logos.js";
+import { inAgentColours, logoKey, logoMark } from "./logos.js";
 import { type Changers, lastChange, lastChangers, type Look, pixelsOn, SEAT_GAP, seated, seatRoom, type Seats, type Standing } from "./map-live.js";
 import { clearTrips, isLaidOut, keepTrips, travel, type Trip, underWay } from "./map-trips.js";
 import { lookWords } from "./words.js";
@@ -106,9 +106,8 @@ const flag = (node: Element, name: string, on: boolean) => {
   return changes;
 };
 const colour = (node: HTMLElement, session: Session) => {
-  const { disc, logo } = agentColours(logoKey(session));
-  prop(node, "--disc", disc);
-  prop(node, "--ink", logo);
+  const key = logoKey(session);
+  if (differs(node, "colours", key)) inAgentColours(node, key);
 };
 
 // How long a thing takes to come and to go, in milliseconds; with reduced motion an agent fades in a third of a second and nothing slides.
@@ -365,7 +364,7 @@ function drawPlate(plate: HTMLElement, crew: Crew, on: OnPlate, width: number) {
 function brighten(plate: HTMLElement, one: Standing, path: string) {
   const slot = plate.querySelector<HTMLElement>(".plate-chips");
   if (!slot || drawn?.crew.quiet || !animates(slot) || reduced()) return;
-  prop(slot, "--disc", agentColours(logoKey(one.session)).disc);
+  colour(slot, one.session);
   prop(slot, "--seat", String(placeOn(plate, one.key).seat));
   const timing = { duration: CHANGE.ms, easing: "ease-out" };
   slot.animate(CHANGE.part, { ...timing, pseudoElement: "::before" });

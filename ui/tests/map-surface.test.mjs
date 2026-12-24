@@ -103,6 +103,9 @@ test("on the free map a session's first read puts its avatar on its part, placed
   assert.deepEqual(stands(surface), { core: "a" });
   assert.deepEqual(agentsHere(["core"]).map((one) => [one.key, one.look, one.files]), [["a", "reading", []]]);
   assert.deepEqual(calls, [["map_place", { project: "/z", map: scan, groups: { "core/x.rs": ["core/x.rs"] } }]], "the one call the page made");
+  // Its project, not its folder, puts a session on the project's map (spec #659).
+  await update(session("a", "running", "core/x.rs", { cwd: "/elsewhere" }), session("b", "running", "core/x.rs", { project: "/elsewhere" }));
+  assert.deepEqual(stands(surface), { core: "a" });
 });
 
 test("the avatars go from the free map to the draft and into the live map, by the path that placed each agent", async () => {

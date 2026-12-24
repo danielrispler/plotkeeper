@@ -2,7 +2,7 @@
 // its light, never a colour of its own (law `colour-for-needs-you-and-failure`). It reads the plan view's plan and step (`studio.plan`, sent as
 // the window's `plan` event): the current step's parts lit with the brief's ring and the links between them, the plan's other parts
 // dashed, every other plate's body dimmed; each planned part carries its steps' numbers and "+N new", rolled up onto a closed zone as a
-// footprint is. The session's footprint brackets, badges and fog stay as they are on every plate. A hovered step number previews its
+// footprint is. The session's footprint brackets, the agents and the fog stay as they are on every plate. A hovered step number previews its
 // parts; a press on a planned part goes to the next step that touches it, else the first. A playing PR brief or a past commit shows none.
 
 import { text } from "./dom.js";

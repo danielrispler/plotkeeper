@@ -125,7 +125,7 @@ test("a subagent is named with its session, whose logo and colour it carries", a
   assert.deepEqual(sections()["Here now"], ["Read the tests in session a Reading"]);
   const row = panel().querySelector(".here-agent");
   assert.equal(row.querySelector(".logo").dataset.logo, "codex");
-  assert.match(row.getAttribute("style"), /--agent: var\(--agent-codex\)/);
+  assert.match(row.getAttribute("style"), /--disc: var\(--agent-codex\)/);
 });
 
 test("an open panel follows its agents and its week, the focus and the scroll where they were", async () => {

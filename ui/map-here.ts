@@ -10,7 +10,7 @@ import type { AgentHere } from "./map-live.js";
 import { onFreePress, onFreeWeek, syncSide } from "./map.js";
 import { currentSurface, type MapSurface, onSurface } from "./map-surface.js";
 import { closeButton, element, keyed, patch, text } from "./dom.js";
-import { agentColours, logo, logoKey } from "./logos.js";
+import { inAgentColours, logo, logoKey } from "./logos.js";
 import { overlayFocus } from "./overlay-focus.js";
 import { sessionName } from "./list-model.js";
 import { lookWords, plural } from "./words.js";
@@ -45,11 +45,8 @@ function section(heading: string, body: HTMLElement): HTMLElement {
 
 // One agent's row. A subagent carries its session's logo and colour, and says whose it is.
 function agentRow({ key, session, subagent, look, files }: AgentHere): HTMLElement {
-  const row = keyed(text("li", "", "here-line here-agent"), `here ${key}`);
   const [kind, name] = [logoKey(session), sessionName(session)];
-  const colours = agentColours(kind);
-  row.style.setProperty("--agent", colours.disc);
-  row.style.setProperty("--agent-logo", colours.logo);
+  const row = inAgentColours(keyed(text("li", "", "here-line here-agent"), `here ${key}`), kind);
   const disc = text("span", "", "here-disc");
   disc.append(logo(kind, undefined, `here-${key}`));
   const what = text("div", "", "here-what");
