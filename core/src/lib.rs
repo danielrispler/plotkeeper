@@ -21,6 +21,7 @@ pub mod paths;
 mod qwen;
 mod saved;
 mod session;
+mod shell_reads;
 mod studio;
 mod terminal;
 mod transcript;
