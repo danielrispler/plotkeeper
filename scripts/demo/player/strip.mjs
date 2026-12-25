@@ -95,8 +95,13 @@ async function stand() {
   if (mine !== place) return;
   // An agent comes, or the visitor scrolls on.
   if (!target) return wait();
-  ring.textContent = `${mine === "part" ? `.plate[data-id=${JSON.stringify(target.dataset.id)}]` : ".map-tray"} { outline: 2px solid transparent; animation: demo-ring 1.5s ease-out 3;
-    @media (prefers-reduced-motion: reduce) { animation: none; outline: 2px solid var(--demo-ring, var(--ring-warm)); outline-offset: 4px } }`;
+  const on = mine === "part" ? `.plate[data-id=${JSON.stringify(target.dataset.id)}]` : ".map-tray";
+  const [x, y] = [target.offsetWidth, target.offsetHeight].map((size) => 1 + 32 / size);
+  // It grows by a transform, which costs the page nothing while the recording plays.
+  ring.textContent = `@media (prefers-reduced-motion: no-preference) {
+      ${on}::after { content: ""; position: absolute; inset: 0; border: 2px solid var(--demo-ring, var(--ring-warm)); border-radius: inherit; pointer-events: none; opacity: 0; --demo-ring-to: ${x}, ${y}; animation: demo-ring 1.5s ease-out 3; }
+    }
+    @media (prefers-reduced-motion: reduce) { ${on} { outline: 2px solid var(--demo-ring, var(--ring-warm)); outline-offset: 4px } }`;
 }
 function wait() {
   clearTimeout(timer);

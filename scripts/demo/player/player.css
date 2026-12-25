@@ -111,4 +111,4 @@ body > :not(.app, h1, .map-world, .demo-strip),
 
 /* ---- The ring: `strip.mjs` puts it on what the strip's line asks for. */
 
-@keyframes demo-ring { from { outline-color: var(--demo-ring, var(--ring-warm)); outline-offset: 0; } to { outline-color: transparent; outline-offset: 16px; } }
+@keyframes demo-ring { from { opacity: 1; } to { opacity: 0; transform: scale(var(--demo-ring-to)); } }
