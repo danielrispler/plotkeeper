@@ -43,7 +43,7 @@ screen.className = "screen";
 
 let demo = null; // the live map, once it has drawn
 let inside = null; // its page
-let about = {}; // the parts that each topic is about
+const about = {}; // the parts that each topic is about
 let size = [0, 0];
 let tall = false; // the words stand above the map, not beside it
 let cameras = [];
@@ -311,17 +311,23 @@ function drawMini() {
   }, 400);
 }
 
-/** The parts each topic is about, as the recording has them the first time it has any. */
+/** The parts each topic is about: the first ones the recording has for it, for as long as they are still that. */
 function subjects() {
-  if (about.who?.length && about.changed.length && about.break.length && about.missed.length) return;
   const [working, changed, risk, unread] = ["working", "changed", "risk", "unread"].map((kind) => demo.light(kind));
   demo.light(lit);
-  const plain = changed.filter((id) => !unread.includes(id));
-  const busy = [plain.find((id) => working.includes(id)) ?? plain[0] ?? working[0]].filter(Boolean);
+  // A part's panel lists its changed files only while an agent is on it. Better one that no other topic is about.
+  const listed = changed.filter((id) => working.includes(id));
+  const plain = listed.filter((id) => !unread.includes(id));
+  const own = plain.find((id) => !risk.includes(id)) ?? plain[0] ?? listed[0] ?? changed[0];
   const quiet = unread.find((id) => !working.includes(id)) ?? unread[0];
-  const found = { who: working, changed: busy, break: risk, missed: quiet ? [quiet] : [] };
-  about = Object.fromEntries(Object.entries(found).map(([topic, ids]) => [topic, about[topic]?.length ? about[topic] : ids]));
-  again();
+  const found = { who: working, changed: own ? [own] : [], break: risk, missed: quiet ? [quiet] : [] };
+  const holds = { changed: listed.length ? listed : changed, break: risk, missed: unread };
+  const before = JSON.stringify(about);
+  for (const [topic, ids] of Object.entries(found)) {
+    const same = topic === "who" ? about.who?.length : about[topic]?.some((id) => holds[topic].includes(id));
+    if (!same) about[topic] = ids;
+  }
+  if (JSON.stringify(about) !== before) again();
 }
 
 function ready(frame) {
