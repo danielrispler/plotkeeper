@@ -1,0 +1,75 @@
+:root {
+    --chrome: #0e0f11;
+  --bg: #161719; --surface: #1d1e21; --raised: #24262a;
+  --fg: #e7e5df; --muted: #a09d95; --faint: #8f8d88;
+    --bright: #fffdf7;
+    --hover: #ffffff0e; --selected: #ffffff17; --pressed: #ffffff21; --edge: #ffffff17; --line: #31343a;
+  --focus: #8b887f;
+    --field-edge: #ffffff60; --thumb: #ffffff60;
+  --needs-you: #ffc53d; --needs-you-bg: #33290f; --needs-you-line: #6b5420;
+    --needs-you-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 22'%3E%3Cpath d='M5 1h14a4 4 0 0 1 4 4v7a4 4 0 0 1-4 4h-9l-5 5v-5a4 4 0 0 1-4-4V5a4 4 0 0 1 4-4z' fill='%23ffc53d'/%3E%3Cpath d='M12 4.6v5.2M12 12.5v.1' stroke='%231c1300' stroke-width='2.8' stroke-linecap='round'/%3E%3C/svg%3E");
+  --failed: #ff6b6b;
+  --shadow: 0 8px 24px #0008; --float: inset 0 0 0 var(--hair) var(--edge), var(--shadow); --shadow-start: -8px 0 24px #0008; --backdrop: #0008;
+
+    --z-behind-2: -2; --z-behind: -1; --z-raise: 1; --z-raise-2: 2;
+  --z-map: 2; --z-list: 3; --z-tray: 3; --z-panel: 4; --z-sheet: 5; --z-brief: 6; --z-drawer: 7; --z-overlay: 8; --z-micro-world: 9; --z-list-over: 10; --z-skip: 11;
+
+    --font: -apple-system, system-ui, "SF Pro Text", "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --size-xs: 11.5px; --size-small: 12.5px; --size: 14px; --size-read: 15.5px; --size-large: 16.5px; --size-title: 22px;
+  --map-text-floor: 12px;
+    --size-connect: 13.5px;
+  --size-mono: var(--size-small); --term-line: 1.5;
+
+    --sp-1: 2px; --sp-2: 4px; --sp-3: 6px; --sp-4: 8px; --sp-5: 12px; --sp-6: 16px; --sp-7: 24px;
+  --indent: 14px;
+
+    --hair: 1px; --mark: 2px; --halo: 3px;
+  --radius-small: 4px; --radius: 6px; --radius-pane: 10px;
+  --motion: 120ms ease-out; --spin: 900ms;
+
+    --state-word: 9ch; --list: 252px; --strip: 56px; --rail: 380px; --bar: 34px;
+  --strip-button: calc(var(--strip) - var(--sp-2)); --dot: 6px; --glyph: 10px; --bubble: 20px; --bubble-small: 16px;
+    --control: 24px; --icon: 14px;
+    --logo: 12px;
+  --popover: 380px; --hint: 280px; --hint-delay: 0.5s; --hint-gap: var(--sp-3); --dialog: 560px; --outcome: 52px; --toast: 360px; --menu: 180px;
+    --settings: 880px; --settings-height: 620px; --select: 140px;
+
+    --mist: #c4ccd6; --mist-thin: #c4ccd652; --mist-thick: #c4ccd680; --mist-glow-thin: #c4ccd638; --mist-glow-thick: #c4ccd663; --mist-glow-next: #c4ccd6ad;
+  --mist-near: 9px; --mist-near-max: 15px; --mist-far: 28px; --mist-far-max: 38px; --mist-rim-w: 1.25px;
+  --ring-warm: #e0c08c80;
+  --map-bg: #131416; --map-dot: #ffffff0a;
+  --plate: #202226; --plate-core: #25272b; --plate-edge: #ffffff1a; --plate-black: #121315; --plate-black-edge: #ffffff0d;
+  --map-selection: var(--muted);
+    --agent-claude: #e07b56; --agent-claude-logo: #2b0d04; --agent-codex: #5fdcb8; --agent-codex-logo: #06231b;
+  --agent-agy: #6aa5ff; --agent-agy-logo: #04132e; --agent-cline: #4fc3e0; --agent-cline-logo: #04212a;
+  --agent-copilot: #b78cff; --agent-copilot-logo: #1a0a33; --agent-qwen: #f08cc8; --agent-qwen-logo: #330a22;
+  --agent-opencode: #9fc46a; --agent-opencode-logo: #17230a; --agent-cursor: #d6d3cb; --agent-cursor-logo: #1f1d18;
+  --agent-generic: #a8a6a0; --agent-generic-logo: #1a1916; --agent-dark-disc: #17181b;
+    --link: #ffffff42; --law-check: var(--fg); --law-trust: var(--muted);
+    --link-focus: #ffffffaa; --link-dim: #ffffff10; --link-focus-width: 2px;
+  --zone-stack: 4px 4px 0 -1px #1a1b1e, 4px 4px 0 0 var(--plate-edge), 8px 8px 0 -1px #16171a, 8px 8px 0 0 #ffffff12;
+    --zone-frame: #ffffff08; --zone-frame-edge: #ffffff22; --zone-head: 40px; --zone-toggle: 24px;
+  --plate-w: 264px; --plate-h: 76px; --actor-w: 120px; --actor-h: 28px; --map-grid: 28px; --law-mark: 7px; --link-width: 1.5px;
+    --band-out: var(--hint-gap); --band-out-touch: 20px; --band-in: 4px; --plate-mark: 6px; --plate-mark-in: 3px;
+    --foot-row: 12px; --foot-in: 7.5px; --foot-in-captions: 6.5px; --foot-room: 19.5px; --not-verified: 76px;
+    --catch-up-dot: var(--law-mark);
+  --map-gutter: 32px; --map-sheet: 360px; --map-sheet-min: 300px; --sheet-handle: 6px; --drawer-code: 280px; --tray: 300px;
+    --glass: #1c1d20f2; --glass-blur: 18px; --glass-radius: 14px; --glass-shadow: inset 0 1px 0 #ffffff14, 0 0 0 1px #ffffff10, 0 24px 60px #000b;
+  --inset: 22px; --panel-wide: 780px; --panel-slide: 12px; --glass-in: 350ms; --glass-ease: cubic-bezier(.2,.7,.2,1);
+    --plan-panel: 500px; --plan-rail: 44px; --plan-num: 26px; --plan-num-gap: 18px; --plan-ring: 1.5px; --plan-part: 110px;
+    --plan-dash: color-mix(in srgb, var(--brief-light) 50%, transparent); --plan-link: color-mix(in srgb, var(--brief-light) 80%, transparent); --plan-badge: 17px;
+    --free-box: 28rem; --legend-button: 30px; --legend-mark: 32px; --legend-face: 26px;
+    --brief-width: 528px; --brief-max: 62%; --brief-next: 64px; --brief-blur: 22px; --brief-arrive: 320ms ease-out; --brief-dot: 18px; --brief-dot-at: 30px; --brief-fig-w: 292px; --brief-fig-ratio: 292 / 150; --brief-light: #f0ece1; --ord: 20px; --brief-dim: .38; --brief-camera: 450ms cubic-bezier(.2,.7,.2,1);
+  --brief-trail-width: 2px; --brief-spark-radius: 5px;
+  --strip-height: 240px; --mist-lift: 900ms ease-out; --mist-breathe: 7s; --plate-move: 160ms ease-out;
+    --foot-firm: #e7e5dfb0; --foot-faint: #e7e5df40; --foot-arm: 14px; --foot-gap: 7px;
+    --seats-out: 5px; --seat-start: 0px; --avatar-least: 20px; --avatar-edge: 1.5px; --avatar-gloss: #ffffff85; --avatar-shadow: 0 2px 8px #0007;
+  --crew-count-w: 28px; --crew-count: #34363c; --crew-count-on: #4a4d55; --crew-dim: .26; --crew-find: 180ms ease-out; --crew-turn: 420ms ease-out;
+  --done-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 13 13'%3E%3Ccircle cx='6.5' cy='6.5' r='6.5' fill='%23e9e7e1'/%3E%3Cpath d='M3.7 6.7 5.8 8.8 9.4 4.5' fill='none' stroke='%2317181b' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    --light-glow: 0 0 24px -7px; --asks-edge: inset 0 0 0 1.5px var(--needs-you), 0 0 18px -6px var(--needs-you);
+  --pixel: 7px; --radius-pixel: 1.5px; --pixels-in: 8.5px; --pixel-edge: 0 0 0 1px #111214; --pixel-glow: 0 0 8px; --pixel-hot: 0 0 14px 4px;
+    --badge-list: 320px; --pick-face: 26px;
+    --diff-new-fill: #303237; --diff-new-edge: var(--fg); --diff-link-new: #ffffffb3; --diff-link-gone: #ffffff45; --diff-link-width: 2.5px; --diff-dash: 5 5;
+  --diff-tag-line: 17px; --diff-tag-edge: #ffffff40; --diff-ring: 3px; --diff-ghost-gap: 5px; --diff-gone-mark: .6;
+}

@@ -1,0 +1,146 @@
+import { pathLink } from "./editor-link.js";
+import { element, failure, hint, invoke, keyed, patch, pressable, text } from "./dom.js";
+import { counted, fogSource, own, startWith } from "./map-model.js";
+let reading = null;
+export function refreshWeek() {
+    const request = reading;
+    if (!request || request.pending)
+        return;
+    request.pending = true;
+    const { project, map } = request;
+    void invoke("map_week", { project, map }).then((week) => {
+        if (reading !== request || !week)
+            return;
+        request.week = week;
+        request.paint(week);
+    }, failure("map_week")).finally(() => { request.pending = false; });
+}
+export function forgetWeek() {
+    reading = null;
+}
+function restsOn(map) {
+    const { parts, links, ignored } = JSON.parse(map);
+    return [
+        parts.map(({ id, paths }) => JSON.stringify([id, [...paths].sort()])).sort(),
+        (links ?? []).map((link) => JSON.stringify(Object.entries(link).sort())).sort(),
+        [...(ignored ?? [])].sort(),
+    ];
+}
+export function readWeek(state, map, paint) {
+    if (reading?.project !== state.project || reading.map !== map || reading.head !== state.commit) {
+        const key = JSON.stringify([state.project, state.commit, restsOn(map)]);
+        if (key !== reading?.key) {
+            reading = { project: state.project, head: state.commit, key, map, paint, week: null, pending: false };
+            refreshWeek();
+            return null;
+        }
+        reading.map = map;
+    }
+    reading.paint = paint;
+    return reading.week;
+}
+export function liveWeekParts(state, week) {
+    return week && !state.user.fog?.misted ? Object.entries(week.parts).flatMap(([id, part]) => part.lines ? [id] : []) : [];
+}
+export function buildWeekLine() {
+    const line = text("p", "", "map-scan-sub week-line");
+    line.dataset.key = "week";
+    line.setAttribute("aria-live", "polite");
+    line.hidden = true;
+    return line;
+}
+export function paintBuildWeek(body, week) {
+    const line = body.querySelector(".week-line");
+    if (!line)
+        return;
+    line.hidden = week.areas_changed === 0;
+    line.textContent = line.hidden ? "" : `Your project changed in ${counted(week.areas_changed, "area", "areas")} this week`;
+    for (const plate of body.querySelectorAll(".plate[data-id]")) {
+        plate.classList.toggle("week-bracket", !!own(week.parts, plate.dataset.id ?? "")?.lines);
+    }
+}
+let pressStart;
+export function drawWeekHead(parts, week, next, says, press) {
+    pressStart = press;
+    const line = element("map-week");
+    const { session_parts_changed: sessions, areas_changed: areas, commits_co_written: coWritten, start } = week ?? {};
+    const starting = startWith(parts, start, next);
+    const summary = sessions ? `Your agents changed ${counted(sessions, "part", "parts")} this week`
+        : areas ? `${counted(areas, "area", "areas")} changed this week${coWritten ? `, ${coWritten} by commits your agents co-wrote` : ""}`
+            : "";
+    line.hidden = !summary && !starting;
+    const nodes = summary ? [document.createTextNode(summary)] : [];
+    if (starting) {
+        const { part, label } = starting;
+        const button = pressable(text("button", label, "link"), null, () => pressStart(part));
+        if (summary)
+            nodes.push(document.createTextNode(". "));
+        nodes.push(hint(keyed(button, `start-with:${part.id}`), says(part)));
+    }
+    patch(line, nodes);
+}
+const date = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
+let openPr;
+export function onWeekPr(open) {
+    openPr = open;
+}
+export function weekList(project, commits) {
+    const list = text("div", "", "week-list");
+    const groups = new Map();
+    for (const commit of commits) {
+        if (commit.pr === null)
+            continue;
+        const group = groups.get(commit.pr) ?? [];
+        group.push(commit);
+        groups.set(commit.pr, group);
+    }
+    for (const commit of commits) {
+        if (commit.pr === null)
+            list.append(commitRow(project, commit));
+        else {
+            const group = groups.get(commit.pr);
+            if (group?.[0] !== commit)
+                continue;
+            const number = commit.pr;
+            const button = pressable(text("button", `#${number}, from the commit message`, "link week-pr"), null, () => openPr(project, number, commit.sha));
+            list.append(hint(keyed(button, `pr:${project}:${commit.sha}`), `Open PR #${number} at ${commit.sha.slice(0, 7)}`));
+            for (const member of group)
+                list.append(commitRow(project, member));
+        }
+    }
+    return list;
+}
+function commitRow(project, commit) {
+    const row = keyed(text("div", ""), commit.sha);
+    const subject = commit.subject || commit.sha.slice(0, 7);
+    if (commit.url?.startsWith("https://github.com/")) {
+        const link = text("a", subject);
+        link.href = commit.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        row.append(hint(link, "Open the commit on GitHub"));
+    }
+    else
+        row.append(subject);
+    const when = new Date(commit.at * 1000);
+    const time = text("time", date.format(when));
+    time.dateTime = when.toISOString();
+    const meta = text("div", "", "week-meta");
+    meta.append(time, ` · ${counted(commit.lines, "line", "lines")}`);
+    row.append(meta);
+    for (const path of commit.files)
+        row.append(keyed(pathLink(project, path), path));
+    return row;
+}
+export function unreadList(project, entries, stepLaw) {
+    const list = text("ol", "", "week-list");
+    list.setAttribute("role", "list");
+    for (const entry of entries) {
+        const row = keyed(text("li", "", "catch-up-source"), entry.commit);
+        row.append(Object.assign(text("span", fogSource(entry, stepLaw)), { translate: false }));
+        for (const path of entry.paths ?? [])
+            row.append(keyed(pathLink(project, path), path));
+        list.append(row);
+    }
+    return list;
+}

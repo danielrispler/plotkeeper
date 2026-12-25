@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <title>Plotkeeper</title>
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0e0f11">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="map-crew.css">
+  <script src="vendor/marked.umd.js"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <link rel="stylesheet" href="player/player.css">
+  <link rel="preload" href="recording.json" as="fetch" crossorigin>
+  <link rel="preload" href="layouts.json" as="fetch" crossorigin>
+  <link rel="modulepreload" href="main.js">
+  <link rel="modulepreload" href="transport.js">
+  <link rel="modulepreload" href="notice.js">
+  <link rel="modulepreload" href="elements.js">
+  <link rel="modulepreload" href="toast-stack.js">
+  <link rel="modulepreload" href="writer-notice.js">
+  <link rel="modulepreload" href="dom.js">
+  <link rel="modulepreload" href="answer.js">
+  <link rel="modulepreload" href="banner.js">
+  <link rel="modulepreload" href="state.js">
+  <link rel="modulepreload" href="settings.js">
+  <link rel="modulepreload" href="switchboard.js">
+  <link rel="modulepreload" href="types.js">
+  <link rel="modulepreload" href="connect.js">
+  <link rel="modulepreload" href="ask.js">
+  <link rel="modulepreload" href="keys.js">
+  <link rel="modulepreload" href="markdown.js">
+  <link rel="modulepreload" href="session-panel.js">
+  <link rel="modulepreload" href="copy-button.js">
+  <link rel="modulepreload" href="ratify.js">
+  <link rel="modulepreload" href="map-model.js">
+  <link rel="modulepreload" href="words.js">
+  <link rel="modulepreload" href="jump.js">
+  <link rel="modulepreload" href="paths.js">
+  <link rel="modulepreload" href="session-panel-model.js">
+  <link rel="modulepreload" href="timeline.js">
+  <link rel="modulepreload" href="map.js">
+  <link rel="modulepreload" href="overlay-focus.js">
+  <link rel="modulepreload" href="map-week.js">
+  <link rel="modulepreload" href="editor-link.js">
+  <link rel="modulepreload" href="introduce.js">
+  <link rel="modulepreload" href="explanations.js">
+  <link rel="modulepreload" href="seen.js">
+  <link rel="modulepreload" href="map-progress.js">
+  <link rel="modulepreload" href="stop-rules.js">
+  <link rel="modulepreload" href="map-camera.js">
+  <link rel="modulepreload" href="map-keep.js">
+  <link rel="modulepreload" href="map-draft.js">
+  <link rel="modulepreload" href="map-scan.js">
+  <link rel="modulepreload" href="map-surface.js">
+  <link rel="modulepreload" href="run-cost.js">
+  <link rel="modulepreload" href="map-finish.js">
+  <link rel="modulepreload" href="map-unsaved.js">
+  <link rel="modulepreload" href="map-edits.js">
+  <link rel="modulepreload" href="toast.js">
+  <link rel="modulepreload" href="list-model.js">
+  <link rel="modulepreload" href="times.js">
+  <link rel="modulepreload" href="map-live.js">
+  <link rel="modulepreload" href="timeline-model.js">
+  <link rel="modulepreload" href="hovers.js">
+  <link rel="modulepreload" href="map-place.js">
+  <link rel="modulepreload" href="law-draft.js">
+  <link rel="modulepreload" href="map-update.js">
+  <link rel="modulepreload" href="projects.js">
+  <link rel="modulepreload" href="map-agents.js">
+  <link rel="modulepreload" href="map-crew.js">
+  <link rel="modulepreload" href="logos.js">
+  <link rel="modulepreload" href="map-trips.js">
+  <link rel="modulepreload" href="diff.js">
+  <link rel="modulepreload" href="hover.js">
+  <link rel="modulepreload" href="layout.js">
+  <link rel="modulepreload" href="map-history.js">
+  <link rel="modulepreload" href="map-drawer.js">
+  <link rel="modulepreload" href="map-sheet.js">
+  <link rel="modulepreload" href="map-zone-sheet.js">
+  <link rel="modulepreload" href="map-catch-up.js">
+  <link rel="modulepreload" href="map-sheet-folds.js">
+  <link rel="modulepreload" href="map-ratify.js">
+  <link rel="modulepreload" href="map-here.js">
+  <link rel="modulepreload" href="map-stale.js">
+  <link rel="modulepreload" href="map-brief-model.js">
+  <link rel="modulepreload" href="micro-world.js">
+  <link rel="modulepreload" href="refresher.js">
+  <link rel="modulepreload" href="map-ruled-out.js">
+  <link rel="modulepreload" href="map-brief.js">
+  <link rel="modulepreload" href="pr-panel-model.js">
+  <link rel="modulepreload" href="map-pre-flight.js">
+  <link rel="modulepreload" href="patch-review.js">
+  <link rel="modulepreload" href="story-bar.js">
+  <link rel="modulepreload" href="map-brief-player.js">
+  <link rel="modulepreload" href="map-brief-light.js">
+  <link rel="modulepreload" href="map-brief-check.js">
+  <link rel="modulepreload" href="map-tray.js">
+  <link rel="modulepreload" href="history.js">
+  <link rel="modulepreload" href="list.js">
+  <link rel="modulepreload" href="install-hint.js">
+  <link rel="modulepreload" href="panel.js">
+  <link rel="modulepreload" href="writers.js">
+  <link rel="modulepreload" href="alerts.js">
+  <link rel="modulepreload" href="rail-brief.js">
+  <link rel="modulepreload" href="pr-panel.js">
+  <link rel="modulepreload" href="map-runs.js">
+  <link rel="modulepreload" href="map-legend.js">
+  <link rel="modulepreload" href="selection.js">
+  <link rel="modulepreload" href="panes.js">
+  <link rel="modulepreload" href="log.js">
+  <link rel="modulepreload" href="rounds.js">
+  <link rel="modulepreload" href="story.js">
+  <link rel="modulepreload" href="capabilities.js">
+  <link rel="modulepreload" href="context.js">
+  <link rel="modulepreload" href="cards.js">
+  <link rel="modulepreload" href="decisions.js">
+  <link rel="modulepreload" href="evidence.js">
+  <link rel="modulepreload" href="questions.js">
+  <link rel="modulepreload" href="plan-view.js">
+  <link rel="modulepreload" href="plan-rules.js">
+  <link rel="modulepreload" href="tips.js">
+  <link rel="modulepreload" href="palette.js">
+  <link rel="modulepreload" href="map-plan-light.js">
+  <link rel="modulepreload" href="notes.js">
+  <link rel="modulepreload" href="whats-new.js">
+  <script type="module" src="player/clock.mjs"></script>
+  <script type="module" src="player/input.mjs"></script>
+  <script type="module" src="player/lights.mjs"></script>
+  <script type="module" src="player/model.mjs"></script>
+  <script type="module" src="player/player.mjs"></script>
+  <script type="module" src="player/replies.mjs"></script>
+  <script type="module" src="player/strip.mjs"></script>
+</head>
+<body data-layout="full" class="map-open">
+  <h1 class="visually-hidden">plotkeeper</h1>
+  <a id="skip-link" class="skip-link" href="#map">Skip to the map</a>
+  <div class="app">
+    <header class="top">
+      <span id="bar-project" class="bar-project">plotkeeper</span>
+      <p id="install-hint" class="top-note" hidden></p>
+      <p id="port-line" class="top-note" hidden></p>
+      <span class="sp"></span>
+      <p id="connection" class="connection" role="status"></p>
+      <button id="connection-reload" class="btn small" type="button" hidden>Reload</button>
+      <button id="needs-you" class="btn small chip" type="button" hidden></button>
+      <button id="settings-button" class="btn quiet small gear" type="button" aria-label="Settings" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.7 2.9L7.0 1.1L9.0 1.1L9.3 2.9L10.7 3.5L12.2 2.4L13.6 3.8L12.5 5.3L13.1 6.7L14.9 7.0L14.9 9.0L13.1 9.3L12.5 10.7L13.6 12.2L12.2 13.6L10.7 12.5L9.3 13.1L9.0 14.9L7.0 14.9L6.7 13.1L5.3 12.5L3.8 13.6L2.4 12.2L3.5 10.7L2.9 9.3L1.1 9.0L1.1 7.0L2.9 6.7L3.5 5.3L2.4 3.8L3.8 2.4L5.3 3.5Z" stroke-linejoin="round"/><circle cx="8" cy="8" r="2.2"/></svg></button>
+    </header>
+
+    <nav class="list" aria-label="Sessions">
+      <div class="full">
+        <div id="groups"></div>
+        <div id="project-actions" class="menu project-actions" popover>
+          <button id="remove-project" class="btn small" type="button">Remove project</button>
+        </div>
+        <div class="list-foot">
+          <div id="history-link"></div>
+        </div>
+      </div>
+      <div id="strip" class="strip"></div>
+    </nav>
+
+    <dialog id="palette" class="picker" popover aria-label="Palette"></dialog>
+
+    <aside class="rail" aria-label="Session story">
+      <div class="rail-h">
+        <div id="headline" class="headline">
+          <p class="line-1"><span id="mark" class="mark"></span><span id="session-name" class="session-name"></span></p>
+          <p id="session-meta" class="line-2"><span id="chip" class="chip"></span><span id="issue" class="issue"></span><span id="state" class="state"></span><span id="block" class="block"></span><span id="mode" class="mode"></span><span id="phase" class="phase"></span></p>
+        </div>
+        <button id="plan-link" class="btn small plan-link" type="button" hidden>Plan</button>
+        <button id="jump" class="btn small jump" type="button" hidden></button>
+        <button id="rail-more" class="btn small" type="button" popovertarget="rail-actions" aria-label="More actions" hidden>⋯</button>
+        <div id="rail-actions" class="menu" popover>
+          <button id="rename" class="btn small" type="button" hidden>Rename</button>
+          <button id="mark-unseen" class="btn small" type="button" hidden>Mark unseen</button>
+          <button id="hide" class="btn small" type="button" hidden>Hide</button>
+        </div>
+        <div id="session-disclosure" hidden>
+          <button id="session-details" class="btn quiet small" type="button" aria-expanded="false" aria-controls="session-meta session-panel">Details</button>
+        </div>
+      </div>
+      <div id="dock" class="dock" hidden></div>
+      <section id="plan-view" class="plan-view" aria-label="Plan" hidden></section>
+      <div id="story" class="story">
+        <div id="empty" class="rail-empty">
+          <p class="empty">Pick a session in the list.</p>
+          <p class="empty">Its story shows here: what it is doing, and each finished turn.</p>
+        </div>
+        <section id="view" hidden>
+          <section id="context-slot"></section>
+          <section id="now-asked"></section>
+          <div id="intention" class="intention">
+            <p id="intention-label" class="label" hidden>Why it asks</p>
+            <p id="intention-line"><span id="intention-text"></span> <span id="intention-age" class="age"></span></p>
+            <details id="unavailable" class="unavailable" hidden><summary id="unavailable-summary">Steps only</summary><span id="unavailable-why"></span></details>
+            <details id="step" class="step"><summary id="step-line"><span id="tool" class="tool-name"></span> <span id="detail"></span></summary><code id="command"></code></details>
+            <p id="tip" class="tip" hidden></p>
+          </div>
+          <ol id="feed" class="feed"></ol>
+          <details id="decisions" class="decisions" hidden>
+            <summary id="decisions-title"></summary>
+            <section id="earlier-plans" class="earlier-plans" hidden><h3 class="label">Earlier plans</h3><ol id="earlier-plans-list"></ol></section>
+            <ol id="decisions-list"></ol>
+          </details>
+        </section>
+      </div>
+    </aside>
+
+    <main id="map" class="map-view" aria-label="Map" tabindex="-1">
+      <header class="map-head">
+        <span id="map-ref" class="map-ref"></span>
+        <div id="map-commit" class="map-commit" hidden></div>
+        <div id="map-new-files" class="map-new-files" hidden></div>
+        <div id="map-drifted" class="map-new-files" hidden></div>
+        <button id="pre-flight-button" class="btn quiet small" type="button" hidden>Pre-flight</button>
+        <button id="fit-map-button" class="btn quiet small" type="button">Fit</button>
+        <button id="arrange-map-button" class="btn quiet small" type="button" hidden>Arrange map</button>
+        <button id="undo-arrangement-button" class="btn quiet small" type="button" hidden>Undo arrangement</button>
+        <div id="map-explain" class="map-explain"></div>
+        <button id="map-more" type="button" class="btn quiet small" aria-label="Map actions" commandfor="map-actions" command="toggle-popover" hidden>⋯</button>
+        <fieldset id="map-actions" class="menu" popover aria-labelledby="map-more">
+          <button id="map-adjust" class="btn small" type="button" hidden>Adjust parts</button>
+          <button id="map-own-agent" class="btn small" type="button" hidden>Use your own agent</button>
+          <button id="map-restore" class="btn small" type="button" hidden>Restore your map</button>
+          <p id="map-ignored" hidden></p>
+          <button id="map-track" class="btn small" type="button">Track with Git</button>
+          <button id="keep-current-button" class="btn small" type="button" aria-controls="map-keep" aria-expanded="false">Set up your agents</button>
+          <button id="map-start-over" class="btn small" type="button">Start over</button>
+        </fieldset>
+        <p id="map-wiring" class="map-wiring" role="status" hidden></p>
+        <p id="map-address" class="map-wiring" role="status" hidden></p>
+        <p id="map-introduction" class="map-introduction" aria-live="polite" aria-atomic="true"></p>
+        <section id="map-build" aria-label="Map draft" hidden>
+          <span id="build-status" class="visually-hidden" role="status"></span>
+          <span id="build-notice" class="visually-hidden" aria-live="polite"></span>
+          <span id="build-count" class="build-count"></span><span id="build-short" class="build-short"></span>
+          <progress id="build-bar" class="map-drafting-bar" max="100" aria-label="Map draft progress"></progress>
+          <span id="build-time" class="build-time"></span>
+          <button id="build-resume" class="btn small" type="button" hidden>Resume</button>
+          <button id="build-attention" class="btn small build-attention" type="button" hidden></button>
+          <button id="build-details" class="btn small quiet" type="button" aria-expanded="false" aria-controls="map-drafting-panel">Details</button>
+          <button id="build-stop" class="btn small build-stop" type="button">Stop</button>
+        </section>
+        <div role="status"><button id="map-unsaved" class="btn small" type="button" commandfor="map-review" command="toggle-popover" hidden></button></div>
+        <section id="map-review" class="menu" popover aria-label="Unsaved map edits"></section>
+        <div id="map-ready" hidden></div>
+        <p id="map-week" class="week-line" aria-live="polite" hidden></p>
+        <div id="map-banner" class="map-banner"><span class="banner-text" role="status" aria-atomic="true"></span><span class="banner-actions"></span></div>
+        <div id="map-pending" class="map-pending" hidden></div>
+        <section id="map-edits" class="map-pending" aria-label="Pending map edits" hidden></section>
+        <section id="map-place" class="map-place" aria-label="Place the new files" hidden></section>
+        <section id="map-update" class="map-place map-update" aria-label="Update map" hidden></section>
+        <section id="map-law-draft" class="map-place map-law-draft" aria-labelledby="map-law-draft-title" hidden></section>
+        <section id="map-keep" class="map-keep" aria-label="Keep it current" hidden></section>
+        <div id="map-problems" class="map-problems" role="status" hidden></div>
+        <details id="map-connect" class="map-connect" hidden>
+          <summary id="map-connect-line"></summary>
+          <div class="map-connect-body">
+            <ul id="map-connect-rows"></ul>
+            <p>A session that is working now appears after its next prompt.</p>
+          </div>
+        </details>
+        <p id="map-connect-status" class="visually-hidden" role="status"></p>
+      </header>
+      <div class="map-stage">
+        <div id="map-body" class="map-body"></div>
+        <section id="map-brief" class="map-brief glass" aria-label="PR brief" hidden></section>
+        <section id="map-pre-flight" class="map-pre-flight glass" aria-label="Pre-flight" hidden></section>
+        <section id="map-micro-world" class="map-micro-world glass" aria-label="Micro-world" hidden></section>
+        <section id="map-patch-review" class="map-patch-review glass" aria-label="Patch review" hidden></section>
+        <section id="map-tray" class="map-tray glass"></section>
+        <section id="map-timeline-banner" class="timeline-banner" aria-label="Timeline mode" hidden></section>
+        <section id="map-timeline" class="timeline-strip glass" aria-label="The session's turns on a clock" hidden></section>
+        <section id="map-panel" class="map-panel glass" aria-label="Panel" hidden>
+          <div id="panel-body" class="panel-body"></div>
+        </section>
+        <dialog id="map-badge-list" class="badge-list" popover="auto" aria-label="Agents on this part"></dialog>
+        <div id="map-crew-tag" class="crew-tag" popover="manual" aria-hidden="true"></div>
+        <button id="map-legend-button" class="btn map-legend-button" type="button" aria-label="Legend" popovertarget="map-legend" hidden>?</button>
+        <section id="map-legend" class="map-legend glass" popover aria-label="Legend"></section>
+        <aside id="map-side" class="map-side" aria-label="Beside the map" hidden>
+          <section id="map-not-placed"></section>
+          <section id="map-sheet" class="glass"></section>
+          <section id="map-drawer" class="glass"></section>
+          <section id="map-runs" class="glass"></section>
+        </aside>
+      </div>
+      <section id="toasts" class="toasts" aria-label="Notifications">
+        <div id="toast-status" class="visually-hidden" role="status"></div>
+        <div id="toast" class="toast" popover="manual" hidden></div>
+        <div id="note-toast" class="toast note" popover="manual" hidden></div>
+        <div id="copy-toast" class="toast note copy" popover="manual" hidden></div>
+        <div id="whats-new-toast" class="toast note whats-new" popover="manual" hidden></div>
+        <div id="edit-toast" class="toast note edit" popover="manual" hidden></div>
+        <div id="pr-toast" class="toast note" popover="manual" hidden></div>
+        <div id="error-toast" class="toast note error" popover="manual" hidden></div>
+        <div id="reply-toast" class="toast note message" popover="manual" hidden></div>
+        <div id="settings-toast" class="toast note message" popover="manual" hidden></div>
+        <div id="server-toast" class="toast note message" popover="manual" hidden></div>
+        <div id="writer-toast" class="toast note message" popover="manual" hidden></div>
+        <div id="clear-toast" class="toast start clear" popover="manual" hidden></div>
+      </section>
+    </main>
+  </div>
+  <dialog id="rename-dialog" class="ask" aria-labelledby="rename-heading">
+    <form id="rename-form" method="dialog">
+      <h2 id="rename-heading" class="ask-title">Rename session</h2>
+      <label for="rename-field">Name this session</label>
+      <input id="rename-field" class="field" name="session-name" autocomplete="off" spellcheck="false" autofocus aria-describedby="rename-note">
+      <p id="rename-note" class="ask-note" aria-live="polite"></p>
+      <div class="ask-buttons"><button id="rename-dialog-save" type="submit" class="btn" value="rename">Rename</button><button id="rename-dialog-cancel" type="submit" class="btn" value="cancel">Cancel</button></div>
+    </form>
+  </dialog>
+  <dialog id="hide-dialog" class="ask" aria-labelledby="hide-heading">
+    <form method="dialog">
+      <h2 id="hide-heading" class="ask-title">Hide session?</h2>
+      <p><strong id="hide-name"></strong> leaves the list and History. Its data stays on this computer, and it comes back if the session starts again.</p>
+      <div class="ask-buttons"><button id="hide-dialog-hide" type="submit" class="btn" value="hide">Hide</button><button id="hide-dialog-cancel" type="submit" class="btn" value="cancel" autofocus>Cancel</button></div>
+    </form>
+  </dialog>
+  <dialog id="confirm-dialog" class="ask" aria-labelledby="confirm-heading">
+    <form method="dialog">
+      <h2 id="confirm-heading" class="ask-heading">Go ahead?</h2>
+      <p id="confirm-lost"></p>
+      <div class="ask-buttons"><button type="submit" class="btn" id="confirm-yes" value="confirm">Go ahead</button><button id="confirm-dialog-cancel" type="submit" class="btn" value="cancel" autofocus>Cancel</button></div>
+    </form>
+  </dialog>
+  <dialog id="round-full" class="round-full" closedby="any" aria-label="Questions"></dialog>
+  <div id="hints"></div>
+</body>
+</html>
