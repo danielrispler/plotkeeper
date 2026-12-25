@@ -311,6 +311,10 @@ pub struct Stopped {
 /// A turn of a session, a block in the rail's feed (danielrispler/Falinks#574): from what opened it until it ended.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Turn {
+    /// The prompt id that started it (`Session::past_turn`); `None` for one that started without, and from a state saved
+    /// before the field, so `FORMAT` stays: only a line of a turn before that save that lands after it still starts one.
+    #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
+    pub(crate) prompt_id: Option<String>,
     pub started_at: u64,
     pub ended_at: Option<u64>,
     /// The first line of the prompt that opened it, or "worker <name> returned" for a wake-up; empty
@@ -369,6 +373,13 @@ pub enum Sender {
 }
 
 impl Turn {
+    /// Its final reply came in an event other than its end.
+    pub(crate) fn replied(&mut self, reply: &str) {
+        self.reply = reply.trim().into();
+        let mut lines = self.reply.lines().map(str::trim);
+        self.message = lines.find(|l| !l.is_empty()).map(Into::into);
+    }
+
     /// A turn asked for its files for the last time is asked again once new trees `landed`.
     fn ask_again_if_last(&mut self, landed: bool) {
         if landed && self.files_asked.is_some_and(|(_, last)| last) {
@@ -1242,7 +1253,11 @@ impl Session {
                             agent.spawn = None;
                         }
                     }
+                    // A child no event named before is of the turn that spawned it.
+                    let new = self.subagent(&spawned.child).is_none();
+                    let past = self.past_turn(event).filter(|_| new);
                     let agent = self.agent(&spawned.child, at);
+                    agent.turn = past.or(agent.turn);
                     agent.spawn = Some((call, event.agent_id.clone()));
                     agent.parent = parent;
                     if let Some(name) = &spawned.name {
@@ -1545,8 +1560,39 @@ impl Session {
         !self.turn_ended && !self.ended
     }
 
+    /// The turn before the latest whose prompt id `event` of the session's own agent carries (#1601): the hooks are async,
+    /// so its line can land once the next turn runs. An agent that repeats ids (`Capabilities::repeats_prompt_ids`) starts
+    /// a turn with an earlier one's, so its prompt is never such a line.
+    pub(crate) fn past_turn(&self, event: &Event) -> Option<usize> {
+        let id = event
+            .prompt_id
+            .as_ref()
+            .filter(|_| event.agent_id.is_none());
+        let id = id.filter(|id| self.turn.as_ref() != Some(id))?;
+        if event.prompt().is_some() && event.capabilities.repeats_prompt_ids {
+            return None;
+        }
+        self.turns
+            .iter()
+            .rposition(|t| t.prompt_id.as_ref() == Some(id))
+    }
+
+    /// Leaves the running turn as it is when `event` is an earlier turn's (`past_turn`): what would end it goes, and so
+    /// do its start trees, as the hook took such a line for a turn of its own.
+    pub(crate) fn spare_running_turn(&self, event: &mut Event) {
+        if self.past_turn(event).is_some() {
+            event.happened.retain(|h| {
+                !matches!(
+                    h,
+                    Happened::TurnEnd | Happened::IdlePrompt | Happened::Interrupted
+                )
+            });
+            event.studio_turn_start.clear();
+        }
+    }
+
     /// Whether `event` starts a turn by its prompt id (danielrispler/Falinks#434, decision 3): an event of the session's
-    /// own agent with a new prompt id, or a prompt with the last turn's id once that turn ended. A
+    /// own agent with a prompt id no turn had, or a prompt with the last turn's id once that turn ended. A
     /// start, an end or a notice never starts one: in the day log they carry ids no turn ran under.
     /// An event with no prompt id starts none; a prompt then opens a wait by the old rule (decision 6).
     pub(crate) fn starts_turn(&self, event: &Event) -> bool {
@@ -1555,12 +1601,15 @@ impl Session {
         };
         event.agent_id.is_none()
             && !event.outside_turns()
+            && self.past_turn(event).is_none()
             && (self.turn.as_ref() != Some(id) || event.prompt().is_some() && !self.in_turn())
     }
 
-    /// Whether `event` opens a turn: it starts one by its prompt id, or it is a prompt outside one.
+    /// Whether `event` opens a turn: it starts one by its prompt id, or it is a prompt outside one, but
+    /// not an earlier turn's.
     pub(crate) fn opens_turn(&self, event: &Event) -> bool {
-        self.starts_turn(event) || event.prompt().is_some() && !self.in_turn()
+        self.starts_turn(event)
+            || event.prompt().is_some() && !self.in_turn() && self.past_turn(event).is_none()
     }
 
     /// Puts it back in a turn, with no stopped line.
@@ -1586,16 +1635,41 @@ impl Session {
     /// prompt names it in the feed.
     pub(crate) fn take_prompt(&mut self, prompt: Prompt, opens: bool) {
         self.woken = !prompt.sender.is_daniels() && (self.woken || opens);
+        if let Some(turn) = self.current_turn() {
+            self.name_turn(turn, &prompt);
+        }
+        self.prompts.push(prompt);
+    }
+
+    /// Names turn `turn` by `prompt`, unless it has a prompt.
+    fn name_turn(&mut self, turn: usize, prompt: &Prompt) {
         let line = match &prompt.sender {
             // From the wake-up's own task: a queued one's turn starts after the row's `returned` may be cleared.
             Sender::WakeUp(task_id) => format!("worker {} returned", self.agent_name(task_id)),
             _ => prompt_line(&prompt.text),
         };
-        if let Some(turn) = self.turns.last_mut().filter(|t| t.prompt.is_empty()) {
+        if let Some(turn) = self.turns.get_mut(turn).filter(|t| t.prompt.is_empty()) {
             turn.prompt = line;
             turn.wake_up = matches!(prompt.sender, Sender::WakeUp(_));
         }
-        self.prompts.push(prompt);
+    }
+
+    /// Takes `prompt`, whose line under earlier turn `past`'s id landed late (#1601): that turn's own when it has none,
+    /// else one queued in it, which is the next turn's (danielrispler/Falinks#434, decision 4).
+    pub(crate) fn take_late_prompt(&mut self, past: usize, mut prompt: Prompt) {
+        let unnamed = |turn: usize| self.turns.get(turn).is_some_and(|t| t.prompt.is_empty());
+        let turn = if unnamed(past) { past } else { past + 1 };
+        let opens = unnamed(turn);
+        prompt.turn = Some(turn);
+        if prompt.turn == self.current_turn() {
+            self.take_prompt(prompt, opens);
+            return;
+        }
+        self.name_turn(turn, &prompt);
+        // Its place is before the later turns' prompts: the last one is the latest.
+        let later = self.prompts.iter().position(|p| p.turn > Some(turn));
+        self.prompts
+            .insert(later.unwrap_or(self.prompts.len()), prompt);
     }
 
     /// The turn a call of `agent` is in: the latest, or for a subagent's call the one that spawned it.
@@ -1604,11 +1678,14 @@ impl Session {
         spawned.or_else(|| self.current_turn())
     }
 
-    /// The turn whose call `event` starts or ends: the one `ledger_turn` names, or the one before it
-    /// for a line of a turn already past (`Happened::Late`).
+    /// The turn whose call `event` starts or ends: the earlier one whose prompt id it carries, else the one `ledger_turn`
+    /// names, or the one before it for a line of a turn already past (`Happened::Late`).
     // shortcut: a late line is taken as the turn before's, though a hook delayed past two starts
     // sends one of an older turn; that turn then loses the file to the next one's.
     pub(crate) fn call_turn(&self, event: &Event) -> Option<usize> {
+        if let Some(turn) = self.past_turn(event) {
+            return Some(turn);
+        }
         let turn = self.ledger_turn(event.agent_id.as_deref());
         let late = event.agent_id.is_none() && event.has(|h| matches!(h, Happened::Late));
         turn.map(|turn| if late { turn.saturating_sub(1) } else { turn })

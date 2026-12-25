@@ -86,7 +86,7 @@ impl Studio {
 
     /// The worktree roots that `event` of a session's own agent touches (danielrispler/Falinks#434, decision 9): its
     /// folder's, and an `Edit` or `Write` path's, but those of its running workers with cards. A
-    /// start, an end or a notice touches none.
+    /// start, an end, a notice or an earlier turn's line touches none.
     // shortcut: a Bash write through a path, without a `cd`, is not seen; parse commands for paths
     // if a live run shows cards missing such writes.
     pub(super) fn touches(&self, event: &Event) -> Vec<String> {
@@ -94,6 +94,9 @@ impl Studio {
             return Vec::new();
         }
         let session = self.sessions.get(&event.session_id);
+        if session.is_some_and(|s| s.past_turn(event).is_some()) {
+            return Vec::new();
+        }
         let mut roots = self.named_roots(event);
         roots.retain(|root| !session.is_some_and(|s| s.workers_own(root)));
         roots
@@ -139,6 +142,9 @@ impl Studio {
         });
         event.map_or_else(Vec::new, |mut event| {
             event.session_id = self.row(&event);
+            if let Some(session) = self.sessions.get(&event.session_id) {
+                session.spare_running_turn(&mut event);
+            }
             self.looks(&event)
         })
     }

@@ -61,6 +61,11 @@ impl Studio {
         {
             return Vec::new();
         }
+        let known = self.sessions.get(&event.session_id);
+        let past = known.and_then(|s| s.past_turn(&event));
+        if let Some(session) = known {
+            session.spare_running_turn(&mut event);
+        }
         let looks = self.looks(&event);
         let touches = self.touches(&event);
         let command = event.tool().and_then(|t| t.command.as_deref());
@@ -89,6 +94,7 @@ impl Studio {
             durations: &mut self.durations,
             replay,
             own: event.agent_id.is_none(),
+            past,
             at: event.studio_received_ms,
             id: Some(event.call_id().to_string()).filter(|id| !id.is_empty()),
             called,
@@ -211,6 +217,8 @@ struct Take<'a> {
     replay: bool,
     /// The event is the session's own agent's, not a subagent's.
     own: bool,
+    /// The earlier turn the event is of, when its line landed late (`Session::past_turn`).
+    past: Option<usize>,
     at: u64,
     /// The event's call id, if it names one.
     id: Option<String>,
@@ -333,7 +341,7 @@ impl Take<'_> {
     /// keep its session from going idle, but its folder and steps are its own.
     fn follow_folder(&mut self, own_id: &str, command: Option<&str>) {
         let (session, event) = (&mut *self.session, self.event);
-        if self.own && !event.cwd.is_empty() {
+        if self.own && self.past.is_none() && !event.cwd.is_empty() {
             session.cwd.clone_from(&event.cwd);
             let last = event.cwd.rsplit('/').next().unwrap_or_default();
             session.folder_name = if last.is_empty() { &event.cwd } else { last }.into();
@@ -389,6 +397,7 @@ impl Take<'_> {
         }
         if opens {
             session.turns.push(Turn {
+                prompt_id: event.prompt_id.clone().filter(|_| self.starts),
                 started_at: at,
                 ..Turn::default()
             });
@@ -511,7 +520,7 @@ impl Take<'_> {
                 Happened::ToolStart { .. } | Happened::TurnStart { .. } | Happened::SubagentEnd
             )
         });
-        if acts {
+        if acts && self.past.is_none() {
             let agent = &event.agent_id;
             self.session
                 .blocks
@@ -620,7 +629,11 @@ impl Take<'_> {
                 if event.agent_id.is_none()
                     && !event.has(|h| matches!(h, Happened::TurnEnd | Happened::SubagentEnd)) =>
             {
-                self.reply(reply);
+                match self.past.and_then(|t| self.session.turns.get_mut(t)) {
+                    Some(turn) if turn.reply.is_empty() => turn.replied(reply),
+                    Some(_) => {}
+                    None => self.reply(reply),
+                }
             }
             Happened::TurnEnd => self.turn_end(),
             Happened::SessionEnd => self.session_end(),
@@ -846,7 +859,6 @@ impl Take<'_> {
             && self.event.has(|h| matches!(h, Happened::TasksReported(_)))
             && !late;
         let session = &mut *self.session;
-        session.reply.clear();
         let sender = match origin {
             Some(Origin::Daniel) => Sender::Daniel,
             Some(Origin::WakeUp) if told => {
@@ -857,7 +869,20 @@ impl Take<'_> {
         };
         let wake_up = !sender.is_daniels();
         self.background_retries_reported(prompt);
+        if let Some(turn) = self.past {
+            self.checks_reported();
+            let (at, text) = (self.at, prompt.to_owned());
+            let prompt = Prompt {
+                at,
+                sender,
+                turn: None,
+                text,
+            };
+            self.session.take_late_prompt(turn, prompt);
+            return;
+        }
         let session = &mut *self.session;
+        session.reply.clear();
         match &sender {
             // The row says which worker returned until the session's next step; a late wake-up
             // leaves the running turn's.
@@ -995,11 +1020,9 @@ impl Take<'_> {
             (Some(id), Some(stopped)) if stopped.card == id => {
                 let card = stopped.requested.then(|| id.clone());
                 let reply = reply.trim();
-                let message = reply.lines().map(str::trim).find(|l| !l.is_empty());
-                stopped.message = message.map(Into::into);
                 if let Some(turn) = session.turns.last_mut() {
-                    turn.reply = reply.into();
-                    turn.message = message.map(Into::into);
+                    turn.replied(reply);
+                    stopped.message.clone_from(&turn.message);
                 }
                 if !self.replay && wants_summary(reply, session.needs_you()) {
                     self.outputs.push(Output::Summary(
@@ -1187,7 +1210,7 @@ impl Take<'_> {
                 session.recheck(turn, list, self.roots, self.durations);
             }
         }
-        if self.own {
+        if self.own && self.past.is_none() {
             session.returned = None;
             let step = Step::new(&tool.name, &tool.input, &event.cwd);
             session.agent.step(step, event.call_id(), at);
@@ -1208,7 +1231,7 @@ impl Take<'_> {
                 agent: call.agent.clone(),
                 questions: call.input["questions"].clone(),
                 answer: Answer::Open,
-                turn: session.current_turn(),
+                turn: self.past.or(session.current_turn()),
             });
         }
         let asks = tool.asks().then(|| match tool.kind {

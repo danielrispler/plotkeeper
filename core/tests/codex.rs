@@ -7,6 +7,7 @@
 //! rollout path are made up, since the docs give no example of them. Two sessions run at once.
 
 use crate::common;
+use serde_json::json;
 use studio_core::{CODEX_CAPABILITIES, State, Studio};
 
 const RUN: &str = include_str!("fixtures/codex/run.jsonl");
@@ -290,4 +291,51 @@ fn codexs_blocking_question_needs_you_until_its_call_ends_or_the_session_moves_o
         }
         assert_eq!(session.decisions.len(), decided, "{name}");
     }
+}
+
+/// Codex names no subagent of ours, but its subagents' tool lines come under the parent's session id with an `agent_id`
+/// and a `turn_id` of their own, among the parent's (#1601; 40 real sessions). They start no turn, and the parent's turn
+/// goes on and ends as its own lines say.
+#[test]
+fn a_codex_subagents_lines_start_no_turn_and_leave_its_parents_running() {
+    let line = |name: &str, at: u64, turn: &str, extra: serde_json::Value| {
+        let mut base = common::base(FIRST, name, "/w/repo", at);
+        base["studio_agent"] = "codex".into();
+        base["turn_id"] = turn.into();
+        common::with(base, extra)
+    };
+    let call = |name: &str, at: u64, agent: bool, id: &str| {
+        let mut extra =
+            json!({ "tool_name": "Bash", "tool_use_id": id, "tool_input": { "command": "ls" } });
+        if agent {
+            extra["agent_id"] = "sub".into();
+            extra["agent_type"] = "default".into();
+        }
+        line(name, at, if agent { "t-sub" } else { "t-1" }, extra)
+    };
+    let mut lines = vec![
+        line("UserPromptSubmit", 1, "t-1", json!({ "prompt": "Go." })),
+        call("PreToolUse", 2, true, "sub-1"),
+        call("PreToolUse", 3, false, "own-1"),
+        call("PostToolUse", 4, true, "sub-1"),
+        call("PostToolUse", 5, false, "own-1"),
+    ];
+    let own = |id: &str| (id.to_owned(), "Bash".to_owned(), Some(0));
+    let running = Studio::replayed(&lines);
+    assert_eq!(running.session(FIRST).unwrap().state, State::Running);
+    assert_eq!(calls(&running, FIRST), [own("sub-1"), own("own-1")]);
+
+    lines.push(line(
+        "Stop",
+        6,
+        "t-1",
+        json!({ "last_assistant_message": "Done." }),
+    ));
+    // The subagent runs on after its parent's turn.
+    lines.push(call("PreToolUse", 7, true, "sub-2"));
+
+    let studio = Studio::replayed(&lines);
+    let session = studio.session(FIRST).unwrap();
+    let replies: Vec<&str> = session.turns.iter().map(|t| t.reply.as_str()).collect();
+    assert_eq!((session.state, replies), (State::YourTurn, vec!["Done."]));
 }
