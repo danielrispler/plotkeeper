@@ -18,10 +18,20 @@ function machineNames() {
 const wordsOf = (names) => names.map((name) => new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "giu"));
 
 // `text` as whoever unpacks it reads it: JSON inside a string has its line breaks as `\n`, whose letter would hide where the next word starts,
-// and an address has its `/` and `@` as percent signs.
+// and can have its `/` as `\/`; an address has its `/`, `@` and line breaks as percent signs; and a terminal's colour ends on a letter.
 const unpacked = (text) => text
-  .replace(/\\+(?:u([\da-fA-F]{4})|[bfnrt])/g, (_, code) => (code ? String.fromCharCode(Number.parseInt(code, 16)) : " "))
-  .replace(/%([2-7][\da-fA-F])/g, (_, code) => String.fromCharCode(Number.parseInt(code, 16)));
+  .replace(/\\+(?:u([\da-fA-F]{4})|([bfnrt])|(?=\/))/g, (_, code, gap) => (code ? String.fromCharCode(Number.parseInt(code, 16)) : gap ? " " : ""))
+  .replace(/%([0-7][\da-fA-F])/g, (_, code) => String.fromCharCode(Number.parseInt(code, 16)))
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: a colour starts with one.
+  .replace(/\u001b\[[\d;]*m/g, " ");
+
+// `text`, and what comes out of it each time it is unpacked: it can be packed more than once.
+function* readings(text) {
+  for (let [now, next] = [text, unpacked(text)]; ; [now, next] = [next, unpacked(next)]) {
+    yield now;
+    if (next === now) return;
+  }
+}
 
 function* privateIn(text, words) {
   for (const [home, user] of text.matchAll(homes)) if (user?.replace(/\.+$/, "") !== "Shared") yield ["a home folder", home];
@@ -36,9 +46,8 @@ export function privateStrings(value, names = machineNames()) {
   const words = wordsOf(names);
   const all = [];
   const look = (text, place) => {
-    const found = [...privateIn(text, words)];
-    const inside = unpacked(text);
-    if (inside !== text) for (const each of privateIn(inside, words)) if (!found.some(([, string]) => string === each[1])) found.push(each);
+    const found = [];
+    for (const [i, reading] of [...readings(text)].entries()) for (const each of privateIn(reading, words)) if (i === 0 || !found.some(([, string]) => string === each[1])) found.push(each);
     for (const [what, string] of found) all.push({ place, what, text: string });
   };
   const walk = (each, place) => {

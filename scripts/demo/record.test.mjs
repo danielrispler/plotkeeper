@@ -55,7 +55,7 @@ test("a line is saved with only what the playable draws of the recorded project"
     ["the project list, as an event", event("projects", [{ path: other }, { path: project }]), event("projects", [{ path: project }])],
     ["the sessions", reply("sessions", {}, [{ ...session, project: other }, session, bare]), reply("sessions", {}, [savedSession, bare])],
     ["the sessions, as an event", event("sessions", [session, { ...bare, project: other }]), event("sessions", [savedSession])],
-    ["the file a session is changing, which places it on the map", event("sessions", [{ ...bare, last_step: edited }]), event("sessions", [{ ...bare, last_step: edited }])],
+    ...["Edit", "Write", "MultiEdit", "NotebookEdit"].map((tool) => [{ ...bare, last_step: { ...edited, tool } }]).map((sessions) => ["the file a session is changing, which places it on the map", event("sessions", sessions), event("sessions", sessions)]),
     ["the sessions, refused", reply("sessions", {}, `cannot read ${other}`, false), leftOut("sessions")],
     ["the runs, which every project counts into, and what each was told and denied",
       reply("map_state", { project, fetch: false }, { project, runs: { paused: null, runs: [{ id: "r1", prompt: "Back the law", line: "Could not start", denials: ["Bash rm -r build"] }], total: { text: "$4.10" } } }),
@@ -131,10 +131,9 @@ test("the walking tab sends nothing but reads", async () => {
 });
 
 test("a private string is found and named", () => {
-  const names = ["sam", "sams-mac"];
   // Keys are put together here, so no scanner takes this file for a leak.
   const key = (...parts) => parts.join("");
-  for (const [text, found, named = names] of [
+  for (const [text, found, named = ["sam", "sams-mac"]] of [
     ["/Users/Shared/demo/excalidraw/src/App.tsx", null],
     ["Moved to /Users/Shared.", null],
     ["/Users/kim/work/app.ts", ["a home folder", "/Users/kim"]],
@@ -160,21 +159,43 @@ test("a private string is found and named", () => {
       ["AKIA", "IOSFODNN7EXAMPLE"], ["ASIA", "IOSFODNN7EXAMPLE"], ["AIza", "a1".repeat(10)], ["ya29.", "a1"], ["eyJ", "hbGciOiJIUzI1NiJ9.eyJzdWIiOjF9"],
     ].map(([starts, rest]) => [key(starts, rest), ["a key", starts]]),
     [key("-----BEGIN RSA ", "PRIVATE KEY-----"), ["a key", "-----BEGIN RSA PRIVATE KEY"]],
-    ["task-antenna, sk-learn, npm_config_cache, hf_hub, AIza, eyJ.", null],
-    // In JSON that a string holds, a line break is a letter after a backslash.
-    [String.raw`by\nkim`, ["this machine's user or host name", "kim"], ["kim"]],
-    [String.raw`by\tsams-mac`, ["this machine's user or host name", "sams-mac"]],
-    [String.raw`at\\n/home/kim`, ["a home folder", "/home/kim"]],
-    [String.raw`at\u0020/home/kim`, ["a home folder", "/home/kim"]],
-    [key("key\\n", "ghp", "_abc123"), ["a key", "ghp_"]],
-    [String.raw`C:\new\sample`, null],
-    ["file:%2F%2F%2FUsers%2Fkim%2Fa.ts", ["a home folder", "/Users/kim"]],
-    ["to=kim%40example.com", ["an email", "kim@example.com"]],
-    ["100%25 of %2FUsers%2FShared%2Fdemo", null],
+    ["task-antenna, sk-learn, npm_config_cache, hf_hub, AIza, eyJ, AKIA, ASIA1.", null],
   ]) assert.deepEqual(privateStrings(text, named), found ? [{ place: "", what: found[0], text: found[1] }] : [], text);
 
   assert.deepEqual(privateStrings({ body: [{ cwd: "/Users/kim" }, { count: 3, done: null }], groups: { "/Users/kim/a.ts": [] } }, []), [
     { place: ".body[0].cwd", what: "a home folder", text: "/Users/kim" },
     { place: ".groups (a name in it)", what: "a home folder", text: "/Users/kim" },
   ]);
+});
+
+test("a private string is found however it is packed", () => {
+  const key = (...parts) => parts.join("");
+  for (const [text, found, named = ["sam", "sams-mac"]] of [
+    // In JSON that a string holds, a line break is a letter after a backslash.
+    [String.raw`by\nkim`, ["this machine's user or host name", "kim"], ["kim"]],
+    [String.raw`by\tsams-mac`, ["this machine's user or host name", "sams-mac"]],
+    [String.raw`by\rkim`, ["this machine's user or host name", "kim"], ["kim"]],
+    [String.raw`at\\n/home/kim`, ["a home folder", "/home/kim"]],
+    [String.raw`at\u0020/home/kim`, ["a home folder", "/home/kim"]],
+    [key("key\\n", "ghp", "_abc123"), ["a key", "ghp_"]],
+    [String.raw`C:\new\sample`, null],
+    ["file:%2F%2F%2FUsers%2Fkim%2Fa.ts", ["a home folder", "/Users/kim"]],
+    ["to=kim%40example.com", ["an email", "kim@example.com"]],
+    ["%2fhome%2fkim", ["a home folder", "/home/kim"]],
+    ...["%0A", "%0d", "%09"].flatMap((gap) => [
+      [`by${gap}sam`, ["this machine's user or host name", "sam"]],
+      [`at${gap}/home/kim`, ["a home folder", "/home/kim"]],
+      [key(gap, "ghp", "_abc123"), ["a key", "ghp_"]],
+    ]),
+    // Packed twice, by one way or by two.
+    ["%252FUsers%252Fkim", ["a home folder", "/Users/kim"]],
+    ["kim%2540example.com", ["an email", "kim@example.com"]],
+    [String.raw`see\n%2FUsers%2Fkim`, ["a home folder", "/Users/kim"]],
+    // What a further look would take for a line break.
+    ["%5CUsers%5Cnora", ["a home folder", String.raw`\Users\nora`]],
+    [String.raw`\/home\/kim\/a.ts`, ["a home folder", "/home/kim"]],
+    ["\u001b[31msam\u001b[0m", ["this machine's user or host name", "sam"]],
+    [String.raw`\u001b[1;31msam`, ["this machine's user or host name", "sam"]],
+    ["100%25 of %2FUsers%2FShared%2Fdemo", null],
+  ]) assert.deepEqual(privateStrings(text, named), found ? [{ place: "", what: found[0], text: found[1] }] : [], text);
 });
