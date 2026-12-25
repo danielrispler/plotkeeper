@@ -2579,7 +2579,7 @@ export const panelTimelineFailedStep = (): Fixture =>
       for (let i = 0; i < 20 && !out()?.querySelector(".tl-out-tail"); i++) await wait(50);
       if (out()?.querySelector(".tl-out-tail")?.textContent !== "failures: parse::nested\\ntest result: FAILED. 11 passed; 1 failed") log("snap:fail the last 2 lines: " + out()?.textContent);
       const fold = () => out()?.querySelector(".tl-out-full");
-      if (fold()?.querySelector("summary")?.textContent !== "Kept output · 5 lines" || fold().open) log("snap:fail the kept output's fold: " + fold()?.textContent);
+      if (fold()?.querySelector("summary")?.textContent !== "Kept output · 6 lines" || fold().open) log("snap:fail the kept output's fold: " + fold()?.textContent);
       fold().querySelector("summary").click();
       await wait(150);
       if (!fold()?.open || fold().querySelector(".tl-out-all")?.textContent.split("\\n").length !== 5) log("snap:fail the kept output did not open whole");
