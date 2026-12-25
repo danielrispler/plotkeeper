@@ -37,36 +37,26 @@ impl Pattern {
     }
 }
 
-/// Whether `pattern` matches all of `path`. Each (pattern index, path index) is worked out once,
-/// so a run of `**` costs no more than its length times the path's.
+/// Whether `pattern` matches all of `path`. A loop, not a recursion: the pattern may come from an untrusted
+/// repository, and one of any length must not use more stack.
 fn segments_match(pattern: &[String], path: &[&str]) -> bool {
-    let mut memo = vec![vec![None; path.len() + 1]; pattern.len() + 1];
-    walk(pattern, path, 0, 0, &mut memo)
-}
-
-fn walk(
-    pattern: &[String],
-    path: &[&str],
-    p: usize,
-    at: usize,
-    memo: &mut Vec<Vec<Option<bool>>>,
-) -> bool {
-    if let Some(known) = memo[p][at] {
-        return known;
+    // Whether the pattern's segments read so far match the path's first `at` ones, for each `at`.
+    let mut matched = vec![false; path.len() + 1];
+    matched[0] = true;
+    for segment in pattern {
+        let Some(first) = matched.iter().position(|&m| m) else {
+            return false;
+        };
+        if segment == "**" {
+            matched[first..].fill(true);
+        } else {
+            for at in (first..path.len()).rev() {
+                matched[at + 1] = matched[at] && segment_matches(segment, path[at]);
+            }
+            matched[first] = false;
+        }
     }
-    let found = match pattern.get(p) {
-        None => at == path.len(),
-        Some(first) if first == "**" => {
-            (at..=path.len()).any(|skip| walk(pattern, path, p + 1, skip, memo))
-        }
-        Some(first) => {
-            at < path.len()
-                && segment_matches(first, path[at])
-                && walk(pattern, path, p + 1, at + 1, memo)
-        }
-    };
-    memo[p][at] = Some(found);
-    found
+    matched[path.len()]
 }
 
 /// `*` matches any run of characters within one segment.
