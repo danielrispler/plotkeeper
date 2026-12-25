@@ -14,7 +14,7 @@ import { serve } from "./serve.mjs";
 import { around, build, cutTape, demo, drag, heading, key, lastStep, opens, plate, playFrom, press, pressAt, spotOf, state, step, touch, visit, walk, walkAll, watching, whole } from "./visitor.mjs";
 
 const seconds = 10;
-let scene, recording, server, landed;
+let scene, recording, server, landed, turns;
 
 for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => process.exit(1));
 
@@ -24,8 +24,12 @@ before(async () => {
   const late = join(scene.work, "late");
   cpSync(recording, late, { recursive: true });
   comesLate(late);
+  const inTurn = join(scene.work, "in-turn");
+  cpSync(recording, inTurn, { recursive: true });
+  turns = comesInTurn(inTurn);
   playFrom(scene, recording, "play");
   playFrom(scene, late, "late-play");
+  playFrom(scene, inTurn, "in-turn-play");
   server = await serve(scene.work, { "/mouse": around("/play/?embed", 1120, 700), "/finger": around("/play/?embed&strip=off", 390, 700), "/led": around("/late-play/?embed", 1120, 700) });
 });
 
@@ -47,6 +51,33 @@ function comesLate(folder) {
   });
   appendFileSync(tape, `${JSON.stringify({ ...offers, asked: from + 4000, at: from + 4000 })}\n`);
   for (let at = from - 1000; at < to; at += 300) appendFileSync(tape, `${JSON.stringify({ ...history, asked: at, at: at + 900, body: { ...history.body, nth: at } })}\n`);
+}
+
+// The same session with what a merge brings one after the other: the map, on which `mail` now owns every file, then whose file is whose, then the
+// week and the history of the merged part, and the change that is ready at the very end. Gives the times.
+function comesInTurn(folder) {
+  const { to } = JSON.parse(readFileSync(join(folder, "cut.json"), "utf8"));
+  const tape = join(folder, "tape.jsonl");
+  const before = linesOf(readFileSync(tape, "utf8"));
+  const { args, asked, at } = before.find((line) => line.name === "map_state" && line.asked >= landed);
+  const [map, place, week] = [at + 400, at + 1200, at + 1600].map((time) => Math.min(time, to - 400));
+  const all = before.filter(({ name, ok }) => name === "map_place" && ok).flatMap(({ body }) => Object.keys(body));
+  const owns = (paths) => Object.fromEntries(paths.map((path) => [path, ["mail"]]));
+  cutTape(folder, () => (line) => {
+    if (line.name === "map_state" && line.asked >= landed) {
+      const source = JSON.parse(line.body.source);
+      for (const part of source.parts) part.paths = part.id === "mail" ? scene.parts.map((id) => `${id}/`) : [`none/${part.id}/`];
+      line.body.source = JSON.stringify(source);
+      line.at = Math.max(line.at, map);
+    }
+    if (line.name === "map_place" && line.at > at) line.body = owns(Object.keys(line.body));
+    if (line.name === "map_week" && line.asked >= landed) line.at = Math.max(line.at, week);
+    if (line.name === "map_history" && line.args.part === scene.merged.part && line.asked >= landed) line.at = Math.max(line.at, week);
+    if (line.name === "pr_brief") Object.assign(line, { asked: to - 200, at: to - 100 });
+    return line;
+  });
+  appendFileSync(tape, `${JSON.stringify({ kind: "reply", name: "map_place", args: { project: args.project, groups: {} }, asked: map + 10, at: place, ok: true, body: owns(all) })}\n`);
+  return { asked, map };
 }
 
 after(() => {
@@ -423,18 +454,104 @@ walk("a press that stops the clock is answered, and what the page was waiting fo
   assert(await page.js("player.recorded()") < landed + 1500, "the map hasn't said it yet");
   await delay(2500);
   await press(page, "#map-sheet .sheet-close");
-  const unread = () => page.js(`!!document.querySelector('#map .plate[data-id="cart"]:is(.fog-thin, .fog-thick)')`);
-  await until("the unread change", unread, 4000);
-  // The same with Pause, once the merge's last event is told: nothing but the player has the map read again.
-  await page.js("player.replay()");
-  await until("the start", async () => await page.js("player.recorded()") < landed && !(await unread()), 3000);
-  await until("the change to land again", async () => await page.js("player.recorded()") >= landed + 600, seconds * 1000);
-  await page.js("player.pause()");
-  assert(await page.js("player.recorded()") < landed + 1500, "the map hasn't said it yet");
-  await delay(500);
-  await page.js("player.play()");
-  await until("the unread change after Pause", unread, 4000);
+  await until("the unread change", () => unread(page), 4000);
   assert.deepEqual([page.errors, await page.js("player.misses")], [[], []]);
+});
+
+const unread = (page) => page.js(`!!document.querySelector('#map .plate[data-id="cart"]:is(.fog-thin, .fog-thick)')`);
+const passes = (page, recorded) => until(`${recorded}`, async () => await page.js("player.recorded()") >= recorded, seconds * 1000 + 5000);
+const ends = (page) => until("the end", async () => (await state(page)).clock === "ended", seconds * 1000 + 5000);
+const inPanel = (page, selector) => page.js(`document.querySelector("#map-sheet ${selector}").textContent`);
+const onMail = async (page) => (await page.js("demo.agents()")).every(({ part }) => part === "mail");
+async function weekOf(page, part) {
+  await press(page, plate(part));
+  await opens(page, "part");
+  await whole(page, "#map-sheet");
+  const week = await inPanel(page, ".sheet-fold-week");
+  await press(page, "#map-sheet .sheet-close");
+  await opens(page, null);
+  return week;
+}
+
+// Whatever holds the clock while a merge's answers come in: the page goes without the ones on their way, and has them once time has passed.
+const holdsBy = {
+  "Pause": [(page) => page.js("player.pause()"), (page) => page.js("player.play()")],
+  "a part that is open": [async (page) => {
+    await press(page, plate("cart"));
+    await opens(page, "part");
+    await whole(page, "#map-sheet");
+    assert.doesNotMatch(await inPanel(page, ".sheet-fold-week"), new RegExp(scene.merged.title), "not before its time");
+  }, (page) => press(page, "#map-sheet .sheet-close")],
+  "what covers it": [(page) => page.js("demo.covered(true)"), (page) => page.js("demo.covered(false)")],
+  "a jump over them": [async (page) => {
+    await page.js("player.pause()");
+    await page.js("demo.openChange()");
+    await opens(page, "change", "page");
+  }, (page) => page.js("demo.close(); player.play()")],
+};
+for (const [how, before] of [["Pause", "map"], ["Pause", "rest"], ["a part that is open", "map"], ["a part that is open", "rest"], ["what covers it", "rest"], ["a jump over them", "map"], ["a jump over them", "rest"]]) {
+  walk(`a merge is shown whole after ${how}, before its ${before}`, async (t) => {
+    const page = await visit(t, { scene, server }, "/in-turn-play/", { width: 1440, height: 900, visitor: "mouse" });
+    // Once something was opened, it stands still at its end.
+    assert.doesNotMatch(await weekOf(page, "cart"), new RegExp(scene.merged.title));
+    if (before === "map") await passes(page, turns.asked + 100);
+    else await until("the unread change", () => unread(page), seconds * 1000);
+    const [holds, lets] = holdsBy[how];
+    await holds(page);
+    if (how !== "a jump over them") assert.deepEqual([await unread(page), await onMail(page)], [before === "rest", false], "held between two answers");
+    await delay(400);
+    await lets(page);
+    await ends(page);
+    await delay(300);
+    assert.deepEqual([await unread(page), await onMail(page)], [true, true], "the map, and who stands where on it");
+    assert.match(await weekOf(page, "cart"), new RegExp(scene.merged.title));
+    await page.js("player.replay()");
+    await until("its start", async () => (await state(page)).clock === "playing", 3000);
+    assert.deepEqual([await unread(page), await onMail(page)], [false, false], "and nothing of it at the start");
+    assert.doesNotMatch(await weekOf(page, "cart"), new RegExp(scene.merged.title));
+    assert.deepEqual([page.errors, await page.js("window.wrong"), await page.js("player.misses")], [[], [], []]);
+  });
+}
+
+walk("a part that a film opens on the way says what comes in", async (t) => {
+  const page = await visit(t, { scene, server }, "/in-turn-play/?film&strip=off", { width: 1440, height: 900, visitor: "mouse" });
+  await until("the unread change", () => unread(page), seconds * 1000);
+  await page.js("player.pause()");
+  await page.js('demo.open("cart")');
+  await opens(page, "part", "page");
+  await until("its history", async () => !/Reading the history/.test(await inPanel(page, ".hist")), 2000);
+  const says = async () => Promise.all([".sheet-fold-week", ".hist"].map(async (where) => (await inPanel(page, where)).includes(scene.merged.title)));
+  assert.deepEqual(await says(), [false, false]);
+  await page.js("player.play()");
+  await ends(page);
+  await delay(300);
+  assert.deepEqual([await says(), await page.js("player.misses")], [[true, true], []]);
+});
+
+walk("widths that follow each other after a merge end in the last one's arrangement", async (t) => {
+  const page = await visit(t, { scene, server }, "/led", { width: 1300, height: 900, visitor: "mouse" });
+  await page.js(`{ window.reads = 0; const ask = window.fetch; window.fetch = (url, init) => { if (String(url).endsWith("/map_state")) window.reads++; return ask(url, init); }; }`);
+  const last = async () => (await told(page, "arranged")).at(-1)?.[2];
+  for (const [widths, gap] of [[[500, 1120], 100], [[500, 1120], 250], [[500, 1120, 500], 120]]) {
+    await until("before the change lands", async () => await page.js("player.recorded()") < landed && (await state(page)).clock === "playing", 3000);
+    await passes(page, landed + 100);
+    await page.outside("told.splice(0)");
+    for (const width of widths) {
+      await page.outside(`void (frame.style.width = "${width}px")`);
+      await delay(gap);
+    }
+    // Under it on a narrow frame, beside it on a wide one. A width that lasts can be told before the next.
+    const [under, beside] = widths.at(-1) === 500 ? [true, false] : [false, true];
+    await until(`the arrangement at ${widths}`, async () => { const at = await last(); return at && (at.orders[0] === at.cart[0]) === under && (at.orders[1] === at.cart[1]) === beside; }, 5000);
+    await until("the unread change", () => unread(page), 4000);
+    const [reads, times] = [await page.js("reads"), (await told(page, "arranged")).length];
+    await delay(1000);
+    assert(await page.js("reads") - reads < 5, "it reads its map no more");
+    assert.equal((await told(page, "arranged")).length, times, "nor tells of it again");
+    assert.deepEqual(await demo(page, "parts()"), await last(), "and it stays");
+    await demo(page, "replay()");
+  }
+  assert.deepEqual(page.errors, []);
 });
 
 walk("an explanation that is closed as it opens leaves the map as it was", async (t) => {
@@ -457,9 +574,18 @@ walk("an explanation that is closed as it opens leaves the map as it was", async
   assert.equal((await state(page)).open, null);
   near(await place(page, "cart"), stood, "the map");
   await demo(page, `camera(${JSON.stringify(ledTo)})`);
-  await page.js(closes);
-  await delay(1000);
+  const places = await page.js(`(async () => {
+    const seen = new Set();
+    const look = () => void seen.add(document.querySelector(".map-world").style.transform);
+    look();
+    const every = setInterval(() => requestAnimationFrame(look), 1);
+    await ${closes};
+    await new Promise((done) => setTimeout(done, 1000));
+    clearInterval(every);
+    return [...seen];
+  })()`);
   await isLed(page, "led again");
+  assert.equal(places.length, 1, `led all the while: ${places.join(", ")}`);
 });
 
 walk("a height of its own moves no camera", async (t) => {

@@ -15,7 +15,6 @@ const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const [recording, layouts] = await Promise.all(["recording.json", "layouts.json"].map(async (name) => (await fetch(new URL(`../${name}`, import.meta.url))).json()));
 const { project, from, to } = recording;
 const lines = recording.lines.sort((a, b) => a.at - b.at);
-const events = lines.filter(({ kind }) => kind === "event");
 const { answer } = answersOf(lines);
 const changes = changesIn(lines);
 
@@ -27,33 +26,61 @@ let page;
 
 // ---- What the page hears.
 
+// The page keeps each of these answers until something of its own makes it ask again, and time that stood still or jumped can have given it an
+// older one. So whatever it was told before, it reads each anew once a newer one is there.
+const readMap = () => page.map.reloadMap().catch(() => {});
+const anew = {
+  map_state: readMap,
+  map_draft: readMap,
+  map_week: () => page.week.refreshWeek(),
+  // The page asks for a path once. The answers it holds are given their new value, and drawn.
+  map_place() {
+    const placed = page.agents.currentPlacement();
+    for (const path of Object.keys(placed)) placed[path] = answer("map_place", { groups: { [path]: [path] } }, clock.recorded()).body?.[path] ?? placed[path];
+    void page.agents.refreshAgents();
+  },
+  // A part's panel stays open in a film while time passes.
+  map_history() {
+    const strip = document.querySelector("#map-sheet .hist");
+    if (strip) page.history.drawStrip(page.map.currentMap(), shown.subject, strip.parentElement, strip.scrollTop);
+  },
+};
+async function readAnew(names) {
+  // The page doesn't ask for its week beside a question that is still on its way.
+  await frames();
+  for (const read of new Set(names.map((name) => anew[name]))) read();
+}
+
+// What the clock comes to: each event, and each newer answer to what the page keeps.
+const news = lines.filter(({ kind, name }) => kind === "event" || Object.hasOwn(anew, name));
 let [source, told, toldAt, asking] = [null, 0, from, 0];
 // The questions whose answer is still to come, each with its recorded time, and whether an older answer is there.
 let coming = [];
-// When the first answer comes that the page did without, because time stood still. It reads its map again then.
-let owed = Infinity;
 // How often the page has read its map.
 let mapReads = 0;
 /** What the page asked for and the recording has no answer to. */
 const misses = [];
 
 const clock = clockOf(recording, {
-  next: () => Math.min(events[told]?.at ?? Infinity, owed, changes.find(({ at }) => at > clock.recorded())?.at ?? Infinity, ...coming.map(({ at }) => at)),
+  next: () => Math.min(news[told]?.at ?? Infinity, changes.find(({ at }) => at > clock.recorded())?.at ?? Infinity, ...coming.map(({ at }) => at)),
   due() {
     const now = clock.recorded();
     let sessions = null;
-    for (; events[told]?.at <= now; told++) {
-      toldAt = events[told].at;
+    const newer = [];
+    for (; news[told]?.at <= now; told++) {
+      const { kind, name, at } = news[told];
+      if (kind === "reply") {
+        newer.push(name);
+        continue;
+      }
+      toldAt = at;
       // Of several lists that are due at once, only the last still counts.
-      if (events[told].name === "sessions") sessions = events[told];
-      else tell(events[told]);
+      if (name === "sessions") sessions = news[told];
+      else tell(news[told]);
     }
     if (sessions) tell(sessions);
     comes(({ at }) => at <= now);
-    if (owed <= now) {
-      owed = Infinity;
-      void page.map.reloadMap();
-    }
+    if (newer.length) void readAnew(newer);
     if (clock.ended()) atEnd();
     // The change can have become ready.
     else rest();
@@ -76,10 +103,7 @@ async function answered(name, args) {
       let found = answer(name, args, now, toldAt);
       const older = found?.from ? answer(name, args, now) : null;
       // Only while time passes can the page wait for what an event made the recorded page ask.
-      if (found?.from && !older.from && !clock.runs()) {
-        owed = Math.min(owed, found.from);
-        found = older;
-      }
+      if (found?.from && !older.from && !clock.runs()) found = older;
       if (found?.from) {
         // Someone reads what a press opened, and time stands still for it: it would never come.
         if (drawn && !jumping && !clock.runs()) misses.push(`${name} ${JSON.stringify({ ...args, map: undefined })}, before its answer`);
@@ -141,19 +165,21 @@ function standIn() {
 
 const layoutName = () => options.get("layout") ?? (innerWidth < 640 ? "phone" : "wide");
 const layoutNow = () => layouts[layoutName()];
-let laidOut = layoutName();
+let [laidOut, laying] = [layoutName(), 0];
 // Another width can ask for another arrangement. The page around the frame keeps its camera, and hears when it can measure the parts again.
 async function layOut() {
   const name = layoutName();
   if (!drawn || name === laidOut) return;
   laidOut = name;
+  const mine = ++laying;
   // The page drops a read once a newer one is asked for, and that one may still be on its way.
-  let mine;
+  let read;
   do {
-    mine = mapReads + 1;
+    read = mapReads + 1;
     await page.map.reloadMap();
-  } while (mine !== mapReads);
-  if (name !== laidOut) return;
+    // The width has changed again meanwhile. Of two that go on, each would drop the other's read, for ever.
+    if (mine !== laying) return;
+  } while (read !== mapReads);
   if (leads()) lend(false);
   else page.map.fitMap();
   say("arranged");
@@ -233,11 +259,7 @@ let [said, saidChange] = ["", null];
 function rest() {
   const now = state();
   clock.run(now.clock === "playing" && !now.paused);
-  if (!clock.runs()) {
-    // By now later events can hide that a newer answer is on its way, so it is owed from here.
-    owed = Math.min(owed, ...coming.filter(({ older }) => older).map(({ at }) => at));
-    comes(({ older }) => older);
-  }
+  if (!clock.runs()) comes(({ older }) => older);
   standStill();
   // `player.css` shows the card's button by it.
   root.toggleAttribute("data-demo-missed", missed() !== null);
@@ -295,22 +317,30 @@ async function settled() {
 // The map as it is at the time now playing. The page is hidden from itself meanwhile, and so puts every agent where it is instead of moving it
 // there.
 async function redraw() {
+  const mine = jumps;
   const seen = (hide) => {
     away = hide;
     document.dispatchEvent(new Event("visibilitychange"));
   };
   const now = clock.recorded();
-  told = events.findIndex(({ at }) => at > now);
-  if (told < 0) told = events.length;
-  [toldAt, owed] = [events[told - 1]?.at ?? from, Infinity];
+  told = news.findIndex(({ at }) => at > now);
+  if (told < 0) told = news.length;
   seen(true);
   // At the start a reply can be all that has listed them.
   const sessions = answer("sessions", {}, now);
   if (sessions?.ok) tell({ name: "sessions", data: sessions.body });
   comes(() => true);
+  // A page that is seen draws the sessions it was told, and asks for the places of those alone.
   seen(false);
-  await page.map.reloadMap();
+  seen(true);
+  await readMap();
+  await readAnew(["map_week", "map_place"]);
   await settled();
+  // The next jump shows it again.
+  if (mine !== jumps) return;
+  seen(false);
+  // The next event moves them again.
+  void page.agents.refreshAgents();
 }
 
 let jumps = 0;
@@ -518,8 +548,8 @@ async function start() {
   startInput({ embed, openChange: () => void openChange(byVisitor, false), openMissed });
   const own = (name) => import(new URL(`../${name}.js`, import.meta.url));
   await own("main");
-  const [map, surface, model, agents, sheet, brief, story, logos] = await Promise.all(["map", "map-surface", "map-model", "map-agents", "map-sheet", "map-brief-player", "map-brief", "logos"].map(own));
-  page = { map, model, agents, sheet, brief, story, logos };
+  const [map, surface, model, agents, sheet, history, week, brief, story, logos] = await Promise.all(["map", "map-surface", "map-model", "map-agents", "map-sheet", "map-history", "map-week", "map-brief-player", "map-brief", "logos"].map(own));
+  page = { map, model, agents, sheet, history, week, brief, story, logos };
   map.onCamera(onLent);
   map.onCamera(() => { steered ||= stage()?.matches(".panning") ?? false; });
   // In a frame the wheel never gets here (`input.mjs`).
