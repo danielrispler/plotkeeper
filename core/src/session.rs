@@ -1578,13 +1578,21 @@ impl Session {
     }
 
     /// Leaves the running turn as it is when `event` is an earlier turn's (`past_turn`): what would end it goes, and so
-    /// do its start trees, as the hook took such a line for a turn of its own.
+    /// do what asks Daniel, as an ended turn waits on nobody, and its start trees, as the hook took such a line for a turn
+    /// of its own.
     pub(crate) fn spare_running_turn(&self, event: &mut Event) {
         if self.past_turn(event).is_some() {
             event.happened.retain(|h| {
                 !matches!(
                     h,
-                    Happened::TurnEnd | Happened::IdlePrompt | Happened::Interrupted
+                    Happened::TurnEnd
+                        | Happened::IdlePrompt
+                        | Happened::Interrupted
+                        | Happened::PermissionAsked { .. }
+                        | Happened::PermissionNotice
+                        | Happened::CallNotice { .. }
+                        | Happened::ElicitationAsked
+                        | Happened::QuestionAsked(_)
                 )
             });
             event.studio_turn_start.clear();

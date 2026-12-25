@@ -340,26 +340,56 @@ fn a_codex_subagents_lines_start_no_turn_and_leave_its_parents_running() {
     assert_eq!((session.state, replies), (State::YourTurn, vec!["Done."]));
 }
 
-/// #1601: an interrupt of a turn already past, which lands once the next turn asks Daniel, leaves its question open.
+/// #1601: a line of a turn already past, which lands once the next turn runs, neither asks Daniel nor settles what the next
+/// turn asks.
 #[test]
-fn a_late_interrupt_of_the_last_turn_leaves_the_next_ones_question_open() {
+fn a_late_line_of_the_last_turn_opens_no_question_and_closes_none_of_the_next_ones() {
     let line = |name: &str, at: u64, turn: &str, extra: serde_json::Value| {
         let mut base = common::base(FIRST, name, "/w/repo", at);
         base["studio_agent"] = "codex".into();
         base["turn_id"] = turn.into();
         common::with(base, extra)
     };
-    let question = json!({ "tool_name": "request_user_input_async", "tool_use_id": "q",
-        "tool_input": { "questions": [{ "title": "Which?" }] } });
-    let lines = [
-        line("UserPromptSubmit", 1, "t-1", json!({ "prompt": "Go." })),
-        line("UserPromptSubmit", 2, "t-2", json!({ "prompt": "On." })),
-        line("PreToolUse", 3, "t-2", question),
-        line("Interrupt", 4, "t-1", json!({})),
+    let asks = |name: &str, at: u64, turn: &str| {
+        let question = json!({ "tool_name": "request_user_input_async", "tool_use_id": format!("q-{turn}"),
+            "tool_input": { "questions": [{ "title": "Which?" }] } });
+        line(name, at, turn, question)
+    };
+    let answer = json!({ "prompt": "<send_user_message_question_reply>[]</send_user_message_question_reply>" });
+    let rows = [
+        (
+            "its interrupt",
+            true,
+            line("Interrupt", 5, "t-1", json!({})),
+            State::NeedsYou,
+        ),
+        (
+            "its answer",
+            true,
+            line("UserPromptSubmit", 5, "t-1", answer),
+            State::NeedsYou,
+        ),
+        (
+            "its question",
+            false,
+            asks("PostToolUse", 5, "t-1"),
+            State::Running,
+        ),
     ];
+    for (case, next_asks, late, want) in rows {
+        let mut lines = vec![
+            line("UserPromptSubmit", 1, "t-1", json!({ "prompt": "Go." })),
+            asks("PreToolUse", 2, "t-1"),
+            line("UserPromptSubmit", 3, "t-2", json!({ "prompt": "On." })),
+        ];
+        if next_asks {
+            lines.push(asks("PreToolUse", 4, "t-2"));
+        }
+        lines.push(late);
 
-    let studio = Studio::replayed(&lines);
+        let studio = Studio::replayed(&lines);
 
-    let session = studio.session(FIRST).unwrap();
-    assert_eq!((session.state, session.turns.len()), (State::NeedsYou, 2));
+        let session = studio.session(FIRST).unwrap();
+        assert_eq!((session.state, session.turns.len()), (want, 2), "{case}");
+    }
 }

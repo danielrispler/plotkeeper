@@ -352,7 +352,8 @@ fn a_late_line_of_an_earlier_prompt_starts_no_turn_and_ends_none() {
         under("p1", name, at, call)
     };
     let command = json!({ "tool_name": "Bash", "tool_use_id": "x", "tool_input": { "command": "x" }, "reason": "No." });
-    let blocked = under("p2", "PermissionDenied", 6, command);
+    let asks_leave = under("p1", "PermissionRequest", 6, command.clone());
+    let blocked = under("p2", "PermissionDenied", 6, command.clone());
     let (p1, p2) = (("Go p1.", ""), ("Go p2.", ""));
     let rows: Vec<(&str, Vec<String>, Shown)> = vec![
         (
@@ -388,6 +389,24 @@ fn a_late_line_of_an_earlier_prompt_starts_no_turn_and_ends_none() {
                 ],
             ),
             (NeedsYou, "/w/repo", "b", vec![p1, p2]),
+        ),
+        (
+            "a question's call whose result never lands",
+            and(&running, &[asked("PreToolUse", 6)]),
+            (Running, "/w/repo", "b", vec![p1, p2]),
+        ),
+        (
+            "a permission request",
+            and(&running, &[asks_leave]),
+            (Running, "/w/repo", "b", vec![p1, p2]),
+        ),
+        (
+            "a command auto mode blocked",
+            and(
+                &running,
+                &[under("p1", "PermissionDenied", 6, command.clone())],
+            ),
+            (Running, "/w/repo", "b", vec![p1, p2]),
         ),
         (
             "a question's call that lands after its result",
@@ -542,6 +561,22 @@ fn a_queued_prompt_that_lands_late_starts_planning_and_answers_the_round() {
     ));
 
     assert_eq!(shown(&lines), (Running, true, 2));
+
+    // A round of the turn it started came after it, so it is no answer to that.
+    let round = json!({ "studio_turn": format!("{LATE}@5"), "studio_questions": 1 });
+    let own = [
+        prompted("p1", 1),
+        step(4),
+        under("p2", "Stop", 5, json!({})),
+        common::event(LATE, studio_core::ROUND, "/w/repo", 6, round),
+        under(
+            "p1",
+            "UserPromptSubmit",
+            7,
+            json!({ "prompt": "/grilling 12" }),
+        ),
+    ];
+    assert_eq!(shown(&own), (NeedsYou, true, 2));
 }
 
 /// #1601: a late line, in a folder the running turn has not touched, has no worktree looked at, and its end makes no card.

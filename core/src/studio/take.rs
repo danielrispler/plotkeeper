@@ -782,6 +782,10 @@ impl Take<'_> {
                 task: None,
             }),
         }
+        // An earlier turn's was moved on from.
+        if self.past.is_some() {
+            return;
+        }
         let agent = event.agent_id.clone();
         session.block(
             Cause::Denied,
@@ -798,7 +802,7 @@ impl Take<'_> {
     /// recorded as a question's, so its turn's summary and the history read it as one.
     fn question_replied(&mut self, call: &str, replies: &[crate::Answered]) {
         // An answer its own call returned (#1463) closes that call's block alone, as its end does.
-        if !self.event.tool_ends() {
+        if !self.event.tool_ends() && self.past.is_none() {
             self.session.blocks.retain(|b| b.cause != Cause::Question);
         }
         if replies.is_empty() {
@@ -926,8 +930,13 @@ impl Take<'_> {
         // Daniel's prompt, queued too, answers a round's questions, as its form does (spec #967,
         // Q18), and moves past Codex's question (#1435); a wake-up is not his, so the round stays open through its
         // turn (spec #998).
+        // One that lands late answers only what was asked before its turn started.
         if !wake_up {
-            (session.blocks).retain(|b| !matches!(b.cause, Cause::Round | Cause::Question));
+            let started = past.map(|turn| session.turns[turn].started_at);
+            (session.blocks).retain(|b| {
+                !matches!(b.cause, Cause::Round | Cause::Question)
+                    || started.is_some_and(|started| b.at >= started)
+            });
         }
         // A prompt with its running turn's id is the next turn's (danielrispler/Falinks#434, decision 4). One whose turn
         // already started is taken as at that start, so it answers nothing that asked since.
@@ -1250,14 +1259,14 @@ impl Take<'_> {
                 turn: self.past.or(session.current_turn()),
             });
         }
-        // A late call whose result landed first neither runs nor asks.
+        // A late call whose result landed first does not run.
         let row = session
             .ledger
             .row(event.agent_id.as_deref(), event.call_id());
         if self.past.is_some() && row.is_some_and(|r| r.finished().is_some()) {
             return;
         }
-        let asks = tool.asks().then(|| match tool.kind {
+        let asks = (tool.asks() && self.past.is_none()).then(|| match tool.kind {
             ToolKind::Question => WaitingOn::questions(&tool.input["questions"], "question"),
             _ => WaitingOn::Other,
         });
