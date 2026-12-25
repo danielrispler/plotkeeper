@@ -1,6 +1,6 @@
-// `npm run snap:shared`: renders every fixture (scripts/snap/fixtures.ts), as `snap:all` does, in one shared headless browser (browser.mjs)
+// `npm run snap:all`: renders every fixture (scripts/snap/fixtures.ts) in one shared headless browser (browser.mjs)
 // driven over the DevTools protocol, and lists every failure at its end. Run `npm run build` first.
-// `npm run snap:shared -- --shard=<i>/<n>` renders only the i-th of n shares (shard.mjs).
+// `npm run snap:all -- --shard=<i>/<n>` renders only the i-th of n shares (shard.mjs), as a Release PR's two macOS jobs do (#432).
 // `npm run snap:some -- <fixture>… [--repeat <n>]` renders only those, each n times, and prints what their scripts logged.
 //
 // Each fixture has a browser context and a host name of its own, so no two share storage or a cache, and its page is told it has the focus.
@@ -32,12 +32,24 @@ const loading = 500;
 const lastFrames = 20;
 // How long a page may still raise an error after its last line, when that came on the real clock or in one of those frames.
 const settling = 100;
+// How long a page may ask for nothing, with all its questions answered, before the runner looks whether its time has stopped (`virtualTime`).
+const quiet = 300;
 const endLine = "snap:page-ended";
-// `railIdleFail` fails on purpose (rail-fixtures.ts), so only `snap:some` renders it.
-const names = Object.keys(fixtures).filter((name) => name !== "railIdleFail");
+// The fixtures only `snap:some` renders, each with its reason. What the others check is checked in a fixture or a test beside them (#1575).
+const leftOut = {
+  railIdleFail: "fails on purpose",
+  railPlain: "railBriefOpened and listBriefMark are built on it",
+  mapBusy: "mapPartKeys, mapPartRedraw and mapSheetFocus are built on it",
+  mapBroken: "mapBrokenSheet, mapProof and mapBrokenLog are the same map, further on",
+  railRunning: "snap:rail draws it",
+  railIdle: "snap:rail draws it",
+  railPlanTerminal: "snap:rail draws it",
+  snapFrames: "the demo of frame mode, which a Node test runs",
+};
+const names = Object.keys(fixtures).filter((name) => !Object.hasOwn(leftOut, name));
 
 const usage = (why) => {
-  console.error(`snap: ${why}\nusage: npm run snap:shared [-- --shard=<i>/<n>]\n       npm run snap:some -- <fixture>… [--repeat <n>]`);
+  console.error(`snap: ${why}\nusage: npm run snap:all [-- --shard=<i>/<n>]\n       npm run snap:some -- <fixture>… [--repeat <n>]`);
   process.exit(2);
 };
 const asked = (() => {
@@ -45,17 +57,19 @@ const asked = (() => {
     const { values, positionals } = parseArgs({ allowPositionals: true, options: { some: { type: "boolean" }, repeat: { type: "string" }, shard: { type: "string" } } });
     const unknown = positionals.filter((name) => !Object.hasOwn(fixtures, name));
     if (unknown.length) return usage(`no such fixture: ${unknown.join(", ")}`);
-    if (values.some ? !positionals.length : positionals.length || values.repeat) return usage(values.some ? "snap:some needs a fixture's name" : "snap:shared renders every fixture; snap:some takes names and --repeat");
+    if (values.some ? !positionals.length : positionals.length || values.repeat) return usage(values.some ? "snap:some needs a fixture's name" : "snap:all renders every fixture; snap:some takes names and --repeat");
     const repeat = Number(values.repeat ?? 1);
     if (!Number.isInteger(repeat) || repeat < 1) return usage(`--repeat takes a whole number above 0, not ${values.repeat}`);
     const queue = shard(values.some ? positionals : names, values.shard).flatMap((name) => Array.from({ length: repeat }, () => name));
-    return { command: values.some ? "snap:some" : "snap:shared", some: values.some, queue };
+    return { command: values.some ? "snap:some" : "snap:all", some: values.some, queue };
   } catch (why) {
     return usage(why.message);
   }
 })();
 // On GitHub's Ubuntu runner 2 on the real clock take as long as 4, since the other lane ends last, and at 4 more fixtures ran late (#1581).
-const lanes = asked.some ? { virtual: 1, clock: 1 } : { virtual: 3, clock: process.env.CI ? 2 : 4 };
+// GitHub's Macs have 3 cores: with 5 pages at once `mapResize`, 26 s there alone, took 88 to 108 s of its 90 (#1583).
+const usual = { virtual: 3, clock: process.env.CI ? 2 : 4 };
+const lanes = asked.some ? { virtual: 1, clock: 1 } : process.env.CI && process.platform === "darwin" ? { virtual: 2, clock: 1 } : usual;
 const say = (line) => console.log(`${asked.command}: ${line}`);
 
 const wait = (ms, value) => new Promise((done) => setTimeout(() => done(value), ms));
@@ -68,6 +82,8 @@ lost.catch(() => {});
 // The pages being rendered, by host name.
 const open = new Map();
 let hosts = 0;
+// The fixtures whose stopped time was started again, and how often.
+const woken = new Map();
 
 const dist = resolve(import.meta.dirname, "../../dist");
 const index = readFileSync(join(dist, "index.html"), "utf8");
@@ -83,6 +99,20 @@ const server = createServer((req, res) => {
   };
   if (url.pathname.startsWith("/__snap/")) {
     if (!page) return reply(410, "the fixture is over");
+    page.owed++;
+    res.on("close", () => {
+      page.owed--;
+      page.answered = Date.now();
+    });
+    // The first answer to a self-check page with `heldAnswer` counts as given, and reaches it only once its time is started again.
+    if (page.hold) {
+      Object.assign(page, { hold: false, owed: 0, answered: Date.now() });
+      page.free = () => {
+        page.owed++;
+        page.answer(url, reply).catch((why) => reply(500, String(why)));
+      };
+      return;
+    }
     page.answer(url, reply).catch((why) => reply(500, String(why)));
     return;
   }
@@ -205,6 +235,10 @@ const answers = (fixture, send) => {
   };
   const page = {
     last: "",
+    // The answers it still waits for, and when it got the latest one.
+    owed: 0,
+    answered: 0,
+    hold: Boolean(fixture.heldAnswer),
     async answer(url, reply) {
       const waiting = inputs.get(url.pathname);
       if (waiting) return poll(url.pathname, waiting, reply);
@@ -251,10 +285,54 @@ const openTab = async (browser, width, height) => {
   };
 };
 
+// A page's virtual time: `hold` stops it before the load, `give` lets it run for so long, and `watch` starts it again when it has stopped for
+// good. On GitHub's Macs an answer over `/__snap/` can reach the page only once its time moves, while its time waits for that
+// answer: neither goes on (#1583). A page that stands still so, with no answer owed to it, gets 20 ms that wait for nothing, and then waits
+// for its answers as before. Its checks are the same, and so is the time it has in all: what it was given at first still ends when it would
+// have, and the second giving, which ends later, only makes it wait for answers again. `woke` takes the end of a stretch of time: true when
+// it was those 20 ms, false when the page's own time is over.
+const virtualTime = (send, name, page, budget) => {
+  const policy = (policy, more) => send("Emulation.setVirtualTimePolicy", { policy, ...more });
+  const give = (ms) => policy("pauseIfNetworkFetchesPending", { budget: ms, maxVirtualTimeTaskStarvationCount: 9999 });
+  // Not a number while the page loads another document, which is no page that stands still.
+  const clock = () => send("Runtime.evaluate", { expression: "performance.timeOrigin + performance.now()", returnByValue: true }).then(({ result }) => result.value, () => NaN);
+  let ended = false, resume = null;
+  const wake = async () => {
+    woken.set(name, (woken.get(name) ?? 0) + 1);
+    const moved = new Promise((done) => (resume = done));
+    await policy("advance", { budget: 20 });
+    page.free?.();
+    page.free = null;
+    await moved;
+    resume = null;
+    await give(budget);
+  };
+  return {
+    give,
+    hold: () => policy("pause"),
+    woke: () => {
+      if (resume) resume();
+      else ended = true;
+      return !ended;
+    },
+    watch: async (over) => {
+      const still = () => !over() && !ended && page.answered && !page.owed && Date.now() - page.answered > quiet;
+      while (!over() && !ended) {
+        await wait(100);
+        if (!still()) continue;
+        const at = await clock();
+        await wait(250);
+        if (still() && (await clock()) === at) await wake();
+      }
+    },
+  };
+};
+
 // Loads a fixture's page and lets it run until it has said its last line. Gives what the page logged (`said`), whether it reached its end
 // (`ended`), and what cut it off, if anything did (`cut`).
-const play = async ({ send, listen }, fixture, page, { host, width, height }) => {
+const play = async ({ send, listen }, name, fixture, page, { host, width, height }) => {
   const budget = budgetOf(fixture) + loading;
+  const time = virtualTime(send, name, page, budget);
   const run = { said: [], ended: false, over: false, cut: null };
   let stop;
   const stopped = new Promise((done) => {
@@ -270,13 +348,13 @@ const play = async ({ send, listen }, fixture, page, { host, width, height }) =>
     if (fixture.realTime && (saidLast(fixture, run.said) || failed(run.said))) setTimeout(() => run.ended && stop(null), settling);
   };
   const frame = () => Promise.race([send("Runtime.evaluate", { expression: "new Promise((done) => requestAnimationFrame(() => done(null)))", awaitPromise: true }).catch(() => {}), wait(1000)]);
-  const give = (ms) => send("Emulation.setVirtualTimePolicy", { policy: "pauseIfNetworkFetchesPending", budget: ms, maxVirtualTimeTaskStarvationCount: 9999 });
   const timeIsOver = async () => {
+    if (time.woke()) return;
     let drawn = 0;
     const finished = () => run.ended && saidLast(fixture, run.said);
     while (!run.over && !finished() && drawn++ < lastFrames) await frame();
     // Its time is over again after this, and then no frame is needed.
-    if (drawn && finished() && !run.over) return give(settling).catch(() => {});
+    if (drawn && finished() && !run.over) return time.give(settling).catch(() => {});
     stop(run.ended ? null : `the page never reached its end in its ${budget} ms of virtual time`);
   };
   listen({
@@ -295,10 +373,13 @@ const play = async ({ send, listen }, fixture, page, { host, width, height }) =>
       send("Emulation.setFocusEmulationEnabled", { enabled: true }),
       ...(fixture.motion ? [send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: fixture.motion === "reduce" ? "reduce" : "no-preference" }] })] : []),
     ]);
-    if (!fixture.realTime) await send("Emulation.setVirtualTimePolicy", { policy: "pause" });
+    if (!fixture.realTime) await time.hold();
     const { errorText } = await send("Page.navigate", { url: `http://${host}.localhost:${server.address().port}/index.html` });
     if (errorText) stop(`its page did not load: ${errorText}`);
-    if (!fixture.realTime) await give(budget);
+    if (fixture.realTime) return;
+    await time.give(budget);
+    // A page that has ended takes no more questions.
+    time.watch(() => run.over).catch(() => {});
   };
   load().catch((why) => stop(`the browser refused its page: ${why.message}`));
   run.cut = await stopped;
@@ -337,7 +418,7 @@ const render = async (browser, name, fixture) => {
     const tab = await openTab(browser, width, height);
     const page = Object.assign(answers(fixture, tab.send), { html: snapPage(index, fixture, { end: endLine }) });
     open.set(host, page);
-    const run = await play(tab, fixture, page, { host, width, height });
+    const run = await play(tab, name, fixture, page, { host, width, height });
     result.said = run.said;
     result.reasons = reasonsOf(fixture, run);
     if (result.reasons.length) result.picture = await picture(tab, fixture, `${host}-${name}.png`);
@@ -393,6 +474,7 @@ const selfChecked = async () => {
     rmSync(pictures, { recursive: true });
     pictures = null;
   }
+  woken.clear();
   return !wrong.length;
 };
 
@@ -406,6 +488,7 @@ try {
     await renderAll(asked.queue.map((name) => ({ name, make: fixtures[name] })), results, (said) => asked.some && said.length && console.log(said.join("\n")));
     const failed = failures(results);
     for (const failure of failed) console.error(listed(failure));
+    if (woken.size) say(`time had stopped in the middle of an answer and was started again: ${[...woken].map(([name, times]) => `${name} ${times} times`).join(", ")}`);
     say(`${failed.length ? `${failed.length} of ${results.length} fixtures failed,` : `${results.length} fixtures rendered`} in ${Math.round((Date.now() - began) / 1000)} s`);
     passed = !failed.length;
   }

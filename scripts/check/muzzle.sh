@@ -26,9 +26,5 @@ if [ -z "${MUZZLE_HOLD:-}" ]; then
   exit 125
 fi
 # After admission: muzzle sets its own compiler limits from the slots, and these replace them.
-case $rule in
-  rust-full) export CARGO_BUILD_JOBS=5 NEXTEST_TEST_THREADS=4 ;;
-  snap-all) export SNAP_JOBS=2 ;;
-  snap-focused) export SNAP_JOBS=1 ;;
-esac
+if [ "$rule" = rust-full ]; then export CARGO_BUILD_JOBS=5 NEXTEST_TEST_THREADS=4; fi
 exec "$@"

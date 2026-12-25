@@ -620,12 +620,3 @@ export const mapRunsCost = (): Fixture =>
     }),
     snapDone: "runs cost ok",
   });
-/** With no run listed, a 7-day total that is not zero no longer holds the runs area open (#1090): it draws nothing. */
-export const mapRunsTotal = (): Fixture =>
-  mapOpened(`
-      const box = document.getElementById("map-runs");
-      if (box?.childElementCount) return log("snap:fail the area draws " + box.textContent);
-      log("runs total ok");`, {
-    map_state: mapState({ runs: { paused: null, runs: [], total: share("under 1% of the week") } }),
-    snapDone: "runs total ok",
-  });

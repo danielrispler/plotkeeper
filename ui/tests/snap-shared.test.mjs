@@ -1,4 +1,4 @@
-// `npm run snap:shared` (#1579): the browser it downloads, with a stand-in for the installer, and what it says and how it exits when the
+// `npm run snap:all` (#1579): the browser it downloads, with a stand-in for the installer, and what it says and how it exits when the
 // browser fails it, with a DevTools address this test serves. No test here starts a browser or uses the network.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -165,7 +165,7 @@ test("a wrong call is refused before any browser starts", async () => {
     [["--some"], /snap:some needs a fixture's name/],
     [["--some", "railIdle", "noSuchOne"], /no such fixture: noSuchOne/],
     [["--some", "railIdle", "--repeat", "0"], /--repeat takes a whole number above 0, not 0/],
-    [["railIdle"], /snap:shared renders every fixture/],
+    [["railIdle"], /snap:all renders every fixture/],
     [["--shard=3/2"], /usage: --shard=<i>\/<n>/],
     [["--fast"], /Unknown option '--fast'/],
   ];
