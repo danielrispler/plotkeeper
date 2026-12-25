@@ -56,65 +56,52 @@ jobs:
       # "CI spike results").
       - run: npm config set script-shell "C:\Program Files\Git\bin\bash.exe"
       - run: npm ci
-      # Claude Code's native build, which the end-to-end test runs, at the version it last passed with (exec form needs 2.1.139 or
-      # later; `docs/studio/development.md` says how to bump it): the installer puts `claude.exe` in `%USERPROFILE%\.local\bin`,
-      # which later steps get through `GITHUB_PATH`.
-      - name: Install Claude Code
+      # The agents the end-to-end tests run, each at the version its test last passed with (`docs/studio/development.md` says how to
+      # bump one), in one folder that is cached until this file changes: restoring it takes under half a minute. It is on D:, as npm
+      # needs 210 s to unpack Cline's 24,000 files on the runner's C: drive, and 34 s for all four npm agents on D:.
+      - name: Restore the agents
+        id: agents
         if: matrix.shard == 2
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/agents
+          key: agents-${{ matrix.arch }}-${{ hashFiles('.github/workflows/windows.yml') }}
+      # Claude Code's native build (exec form needs 2.1.139 or later) and OpenCode 2's release zip (npm's `opencode-ai` is 1.x); the
+      # rest from npm.
+      - name: Install the agents
+        if: matrix.shard == 2 && steps.agents.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
+          $agents = "$env:RUNNER_TEMP\agents"
+          New-Item -ItemType Directory -Force $agents | Out-Null
           & ([scriptblock]::Create((irm https://claude.ai/install.ps1))) 2.1.337
-          Add-Content -Path $env:GITHUB_PATH -Value "$env:USERPROFILE\.local\bin"
-          & "$env:USERPROFILE\.local\bin\claude.exe" --version
-      # Codex from npm, at the version its end-to-end test last passed with (`docs/studio/development.md` says how to bump it).
-      - name: Install Codex
-        if: matrix.shard == 2
-        shell: pwsh
-        run: |
-          npm install --global @openai/codex@0.177.4
-          codex --version
-      # OpenCode 2 from its release zip (npm's `opencode-ai` is 1.x), at the version its end-to-end test last passed with.
-      - name: Install OpenCode
-        if: matrix.shard == 2
-        shell: pwsh
-        run: |
+          Copy-Item "$env:USERPROFILE\.local\bin\claude.exe" $agents
           $zip = "$env:RUNNER_TEMP\opencode.zip"
           Invoke-WebRequest "https://github.com/anomalyco/opencode/releases/download/v2.6.3/opencode-windows-${{ matrix.arch }}.zip" -OutFile $zip
-          Expand-Archive $zip "$env:RUNNER_TEMP\opencode"
-          Add-Content -Path $env:GITHUB_PATH -Value "$env:RUNNER_TEMP\opencode"
-          & "$env:RUNNER_TEMP\opencode\opencode.exe" --version
-      # Copilot CLI from npm, at the version its end-to-end test last passed with (`docs/studio/development.md` says how to bump
-      # it).
-      - name: Install Copilot CLI
+          Expand-Archive $zip $agents
+          npm install --global --prefix $agents --no-audit --no-fund @openai/codex@0.177.4 @github/copilot@1.0.117 @qwen-code/qwen-code@0.30.6 cline@3.0.77
+      - name: Put the agents on the PATH
         if: matrix.shard == 2
         shell: pwsh
         run: |
-          npm install --global @github/copilot@1.0.117
-          copilot --version
-      # Qwen Code from npm, at the version its end-to-end test last passed with (`docs/studio/development.md` says how to bump it).
-      - name: Install Qwen Code
-        if: matrix.shard == 2
-        shell: pwsh
-        run: |
-          npm install --global @qwen-code/qwen-code@0.30.6
-          qwen --version
-      # Cline from npm, at the version its end-to-end test last passed with (`docs/studio/development.md` says how to bump it).
-      - name: Install Cline
-        if: matrix.shard == 2
-        shell: pwsh
-        run: |
-          npm install --global cline@3.0.77
-          cline --version
+          Add-Content -Path $env:GITHUB_PATH -Value "$env:RUNNER_TEMP\agents"
+          foreach ($agent in "claude.exe", "codex.cmd", "opencode.exe", "copilot.cmd", "qwen.cmd", "cline.cmd") {
+            & "$env:RUNNER_TEMP\agents\$agent" --version
+            if ($LASTEXITCODE -ne 0) { throw "$agent does not start" }
+          }
       # The page first, which the server embeds; then this shard's half of the Rust tests. No check slot: the runner runs one check.
       - run: npm run build
-      # In Git Bash, as npm's scripts run.
+      # In Git Bash, as npm's scripts run. A push to `main` leaves out the slow tests of git lookups, which `.config/nextest.toml`
+      # lists; a Release PR and a run by hand run every test.
       - shell: bash
-        run: cargo nextest run --locked --workspace -E 'not binary(/^e2e_/)' --partition hash:${{ matrix.shard }}/2
+        run: cargo nextest run --locked --workspace --profile ${{ github.event_name == 'push' && 'windows-main' || 'default' }} -E 'not binary(/^e2e_/)' --partition hash:${{ matrix.shard }}/2
       # The end-to-end tests, by the name of their files (`server/tests/e2e_*.rs`): each runs a real session of its agent when its
       # variable is set, and fails if `claude.exe`, `codex.cmd`, `opencode.exe`, `copilot.cmd`, `qwen.cmd` or `cline.cmd` is not on
       # the PATH. Without its variable a test passes at once and prints `skipped:`, so a printed one turns the step red here.
       - name: End-to-end tests with the real agents
+        id: e2e
         if: matrix.shard == 2
+        timeout-minutes: 10
         shell: bash
         env:
           PLOTKEEPER_E2E_CLAUDE: "1"
@@ -123,10 +110,17 @@ jobs:
           PLOTKEEPER_E2E_COPILOT: "1"
           PLOTKEEPER_E2E_QWEN: "1"
           PLOTKEEPER_E2E_CLINE: "1"
+        # Into a file, not through a pipe: a process that a test leaves running keeps a pipe open, and `tee` then waits for it. A job
+        # on `main` sat here until its 60 minutes were up, with every test passed.
+        run: cargo nextest run --locked --workspace -E 'binary(/^e2e_/)' --success-output final > "$RUNNER_TEMP/e2e.log" 2>&1
+      # A step of its own, so the log shows after a timeout too.
+      - name: What the end-to-end tests said
+        if: ${{ !cancelled() && steps.e2e.outcome != 'skipped' }}
+        shell: bash
         run: |
-          cargo nextest run --locked --workspace -E 'binary(/^e2e_/)' --success-output final 2>&1 | tee "$RUNNER_TEMP/e2e.log"
+          cat "$RUNNER_TEMP/e2e.log"
           if grep "skipped: PLOTKEEPER_E2E" "$RUNNER_TEMP/e2e.log"; then
-            echo "::error::an end-to-end test ran without its agent: set its variable in this step"
+            echo "::error::an end-to-end test ran without its agent: set its variable in the step above"
             exit 1
           fi
       # The wire samples' type-check needs every sample, and the shards split the tests that write them, so shard 1 runs them all.
@@ -135,17 +129,38 @@ jobs:
         run: cargo nextest run --locked --workspace -E 'test(/^wire::/) | binary(wire)' && npx tsc -p scripts/wire
       - if: matrix.shard == 1
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - if: matrix.shard == 1 && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        # Shard 2 may still be red: the binaries are for Daniel's VM, not a release, so they don't wait for it.
-        run: cargo build --locked --release -p studio-server -p studio-hook
+
+  # The binaries Daniel's VM downloads, built apart from the tests so that neither waits for the other: they are not a release.
+  binaries:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    name: windows binaries ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    runs-on: ${{ matrix.arch == 'arm64' && 'windows-11-arm' || 'windows-latest' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          rustflags: ""
+          cache-workspaces: . -> target
+      - run: npm config set script-shell "C:\Program Files\Git\bin\bash.exe"
+      - run: npm ci
+      - run: npm run build
+      - run: cargo build --locked --release -p studio-server -p studio-hook
       # The binaries must start on a Windows without the VC++ runtime, so none may import it: `.cargo/config.toml` links
       # the C runtime statically (#1132).
-      - if: matrix.shard == 1 && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        name: Check the binaries import no VC++ runtime
+      - name: Check the binaries import no VC++ runtime
         shell: pwsh
         run: scripts/npm/check-vc-runtime.ps1 target/release plotkeeper, plotkeeper-run, plotkeeper-hook, plotkeeper-answer
-      - if: matrix.shard == 1 && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7
         with:
           name: plotkeeper-windows-${{ matrix.arch }}
           path: |
