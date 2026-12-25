@@ -101,8 +101,8 @@ windows=$(find "$HOME" "$prefix" -type d -name 'plotkeeper-win32-*')
 
 [ -s "$package/README.md" ] || fail "the packed package has no README.md"
 [ -s "$package/LICENSE" ] || fail "the packed package has no LICENSE"
-grep -q "https://raw.githubusercontent.com/danielrispler/plotkeeper/main/docs/studio/assets/readme/hero.png" "$package/README.md" \
-  || fail "the packed README.md lacks the rewritten hero image URL"
+grep -q "https://raw.githubusercontent.com/danielrispler/plotkeeper/main/docs/studio/assets/readme/loop.gif" "$package/README.md" \
+  || fail "the packed README.md lacks the rewritten loop image URL"
 node "$script_dir/prepare-readme.mjs" --check "$package/README.md" \
   || fail "the packed README.md still contains relative links"
 

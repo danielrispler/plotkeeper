@@ -146,7 +146,7 @@ The boxes are in page pixels: times `scale` in the picture. `parts` are those dr
 
 It stops, naming what and when, at a press that has no recorded answer from its own time, at one that can't be made, at an error in the page and at a cut that breaks its rule. The frames up to there stay. The rule about "Could break" is the playable's alone.
 
-A movie of the frames: `ffmpeg -framerate 30 -i <out>/%05d.png -pix_fmt yuv420p film.mp4`. The README's pictures are still made by `npm run snap:readme`.
+A movie of the frames: `ffmpeg -framerate 30 -i <out>/%05d.png -pix_fmt yuv420p film.mp4`. The README's pictures come from recorded sessions too; `npm run snap:readme` draws the older ones, which the README no longer shows.
 
 ## Check
 

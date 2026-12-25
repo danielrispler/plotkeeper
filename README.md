@@ -1,106 +1,121 @@
 # plotkeeper
 
-**A local control room for coding agents that explains what your prompts changed.**
+### See what your coding agents are changing, live on a map of your codebase.
 
-Website: [plotkeeper.dev](https://plotkeeper.dev)
-
-[![npm version](https://img.shields.io/npm/v/plotkeeper)](https://www.npmjs.com/package/plotkeeper)
-[![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-black)](#platforms)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+![Four coding agents on a map of a codebase, one marked because it needs an answer. A press on a part shows the agent there and the file it is changing](docs/studio/assets/readme/loop.gif)
 
 ```sh
 npx plotkeeper
 ```
 
-[![plotkeeper: the system map, with the session list](docs/studio/assets/readme/hero.png)](docs/studio/assets/launch/demo.mp4)
+Runs locally. Free to explore. You choose when to use an AI model. [See what is sent, and when](docs/privacy.md).
 
-▶ [Watch the 33-second demo](docs/studio/assets/launch/demo.mp4)
+Works with Claude Code, Codex, Antigravity CLI, Cursor, OpenCode, Qwen Code, GitHub Copilot and Cline, on macOS, Linux and Windows (preview). PR explanations need Claude Code.
 
-plotkeeper sits beside the sessions you run in your terminals and editors. It hooks into your agents, tracks unseen changes as [Fog](docs/studio/behaviour/map.md) on your system map, and keeps your understanding in step turn by turn and PR by PR.
+[Play with it in your browser](https://plotkeeper.dev/play/) · [Watch the film](https://plotkeeper.dev/film/) · [Read the docs](#documentation)
 
-## What you get
+## See who's working where
 
-- **Know what your prompt changed.** The [system map](docs/studio/behaviour/map.md) lights the parts a turn touched. With a [writer](#writers-and-models) picked, turns that change files also get a one-sentence Headline.
+**Free.** Every agent stands on the part of your code it's working on. Most also show when they need you.
 
-  ![A turn and the parts it touched](docs/studio/assets/readme/spotlit.png)
+plotkeeper doesn't start or control your agents. Keep using your terminal or editor.
 
-- **Read a PR on your map.** Ready PRs get a stepped [brief](docs/studio/behaviour/pr-briefs.md). It starts by itself and sends code to the provider behind Claude Code; Settings can stop that.
+<sub>The recording above is a real session, with the waits shortened and the pointer drawn in. The project is a copy of [Excalidraw](https://github.com/excalidraw/excalidraw) with test changes of our own. In the last two pictures, we shortened part names and arranged the parts by hand. We aren't affiliated with Excalidraw.</sub>
 
-  ![A PR brief playing on the map](docs/studio/assets/readme/brief.gif)
+## See what they changed
 
-- **Facts apart from model words.** Files, line counts and check results come from hooks and git; brief code is quoted, never retyped. On [the rail](docs/studio/behaviour/rail.md), an unverified fix is marked "Agent says:".
-- **Pick up where you left off.** The [session panel](docs/studio/behaviour/rail.md) sums up an idle session: its last Headline, changes and next step.
-- **See who needs you.** [Every session sits in one list](docs/studio/behaviour/sessions.md); only "needs you" is in colour, and you can answer Claude Code's questions, plans and permissions there.
-- **A map that stays true.** `plotkeeper map check` fails CI on drift; [Back a law](docs/studio/behaviour/background-runs.md#back-a-law) has a sandboxed run write a test that fails when its rule breaks.
+**Free.** Press a part for the files your agents are changing and this week's commits. They come from git and the agents themselves, without a model.
 
-## Build your first map
+![One part's panel on the free map: the agent working there now, the file it is changing and this week's commits](docs/studio/assets/readme/changed.png)
 
-Click **Build my map** in a repository without one: parts and links show at once, and each group's words land when its writer finishes. It stays local, out of Git.
+## See what could break
 
-![Scan, build and live map](docs/studio/assets/readme/first-map.png)
+**With Claude Code.** Press "Explain my map" once, then "Explain this PR". You get what the code did before, what it does now and what could break, each with what it rests on.
 
-## Supported agents
+![A Could break card on the map: someone away for more than 5 minutes may miss a deletion, with steps to check it](docs/studio/assets/readme/could-break.png)
 
-All record sessions and turns live; the rest varies:
+## See what you missed
 
-| Agent | Files per turn | Needs you | Context size |
-| --- | :---: | :---: | :---: |
-| **Claude Code** | ✓ | ✓ | ✓ |
-| **Codex** | ✓ | ✓ | ✓ |
-| **Cursor** (IDE and CLI) | ✓ | | |
-| **Antigravity CLI** (agy) | ✓ | | ✓ |
-| **OpenCode** (2.x) | ✓ | ✓ | ✓ |
-| **Qwen Code** | ✓ | ✓ | ✓ |
-| **GitHub Copilot** (CLI and VS Code) | ✓ | | |
-| **Cline** (CLI) | ✓ | | ✓ |
+**Once your map is explained.** Parts with new commits on your main branch glow until you've caught up. Come back the next day and start with the brightest.
 
-Cursor and Copilot in VS Code have no hook while they wait on you; both report a context size only at compaction. agy's command approvals and Cline's permission prompts stay in the agent. The last four are newer, with fewer real runs.
+![Two parts of the map glow. The open panel of one says: 1 change since you caught up](docs/studio/assets/readme/missed.png)
 
-## Writers and models
+## What's free, and what uses a model
 
-Turn summaries stay off until a writer you pick in Settings passes its Test: `claude -p` (the default, Haiku), `codex exec` (GPT models), agy (Gemini; its web search and image tools stay on), Copilot CLI, Cursor CLI, an Anthropic API key, or an OpenAI-compatible API such as local Ollama. PR briefs (Opus), First map and background runs use Claude Code.
+| What you get | What it needs | Cost |
+| --- | --- | --- |
+| Your agents on a map of your code, the files they change, this week's commits | Nothing more | Free |
+| **Explain my map:** every part in plain words, and what you missed | Claude Code, or a prompt for your own agent | $0.37 to $4.62 |
+| **Explain this PR:** before, now and what could break | Claude Code, GitHub's `gh` and an explained map | $0.12 to $0.67 |
 
-## Map languages
+Those are API prices from our trials. On a Claude subscription it uses your plan instead. Explaining your map gives Claude Code a copy of the project's files. Explaining a PR sends its description and up to 64 KB of its diff.
 
-The map proves links from imports in Rust, TypeScript and JavaScript, Go, Python, Java, PHP, Elixir, Dart, C and C++, and .NET projects (C#, F#, Visual Basic). Other recognised languages (Kotlin, say) get parts with unproven links.
+## Why I built it
 
-## Quick start
+I work on several projects, try different coding agents and like to ship fast. I wanted to see what the agents were doing without switching between terminals or reading every diff.
 
-Run `npx plotkeeper` with Node.js. First start lists detected agents and asks `Wire these? [Y/n]`. Yes wires them and opens the page (Codex: run `/hooks` once); No starts without recording. `Ctrl+C` stops plotkeeper.
+Built independently by [Daniel Rispler](https://github.com/danielrispler). Feedback, ideas and contributions are [welcome](https://github.com/danielrispler/plotkeeper/issues).
 
-- **Daily use:** `npm i -g plotkeeper && plotkeeper`.
-- **CLI:** `plotkeeper install [--yes]`, `plotkeeper uninstall` ([keeps history](#local-first--privacy)), `plotkeeper map check` (for CI), `plotkeeper ruled-out <session> [--redo]`, `plotkeeper --version`.
-- **From source** (with Rust): `git clone https://github.com/danielrispler/plotkeeper && cd plotkeeper && npm ci && npm start`.
+## Details
 
-## Platforms
+<details>
+<summary><b>What each agent shows</b></summary>
+
+All eight show on the map while they work, with the files each turn changed.
+
+| Agent | Says when it needs you | Context size | Sessions already open when you connect |
+| --- | :---: | :---: | --- |
+| Claude Code | ✓ | ✓ | show at their next prompt |
+| Codex | ✓ | ✓ | trust plotkeeper's hooks: `/fork`, then `/hooks` |
+| Antigravity CLI | except command approvals | ✓ | show at their next prompt |
+| Cursor (IDE and CLI) | | | not tried yet |
+| OpenCode 2 | ✓ | ✓ | show at their next prompt |
+| Qwen Code | ✓ | ✓ | run `/reload-plugins` |
+| GitHub Copilot (CLI and VS Code) | in the CLI | | run `/new` |
+| Cline (CLI) | questions only | ✓ | run `/new` |
+
+A new Codex session asks you to review plotkeeper's hooks once. The last four have had fewer real runs.
+
+</details>
+
+<details>
+<summary><b>Install, update and remove</b></summary>
+
+`npx plotkeeper` needs Node.js. It lists the agents it finds and asks which to connect: press Enter for all, or type numbers or names. Agents you leave out stay off.
+
+```sh
+npm i -g plotkeeper          # install it, or update it
+plotkeeper                   # start it; Ctrl+C stops it
+plotkeeper install codex     # connect one more agent
+plotkeeper uninstall codex   # disconnect one
+plotkeeper uninstall         # disconnect them all
+plotkeeper map check         # fail CI when the map no longer fits the code
+```
+
+[Everything install changes](docs/studio/plugin.md)
+
+</details>
+
+<details>
+<summary><b>Languages on the map</b></summary>
+
+Links between parts are read from imports in Rust, TypeScript, JavaScript, Go, Python, Java, PHP, Elixir, Dart, C, C++ and .NET. Other languages still get parts, with links marked as unproven.
+
+</details>
+
+<details>
+<summary><b>macOS, Linux and Windows</b></summary>
 
 - **macOS:** Apple silicon and Intel.
-- **Linux:** x86_64 and arm64. Background runs need `bubblewrap` and `socat`; Back a law needs a tested Claude Code version; API keys need `libsecret-tools` and a keyring (GNOME Keyring or KWallet). Tried only with Claude Code and Codex, without a keyring.
-- **WSL2** (untried): should work as Linux, without API keys or Windows-side agents.
-- **Windows** ([preview](docs/studio/research/windows.md#status)): x64 and arm64. Records all eight agents; no Cursor summaries. Unsigned: Smart App Control may block it. Background runs work except Back a law (WSL2). No Jump.
-- **Remote box:** `ssh -L <port>:127.0.0.1:<port> <host>` reaches its page.
+- **Linux:** x86_64 and arm64. Explaining your map needs `bubblewrap` and `socat`.
+- **Windows (preview):** x64 and arm64. It is unsigned, so Smart App Control may block it. [What works today](docs/studio/research/windows.md#status)
+- **WSL2:** should work as Linux, not tried yet.
+- **A remote machine:** `ssh -L <port>:127.0.0.1:<port> <host>` reaches its page.
 
-## Local-first & privacy
-
-- **Local record:** serves on `127.0.0.1` with a private token; your session history stays local. AI providers and GitHub get [some of your work](docs/privacy.md).
-- **Consent & credentials:** asks before wiring, never opens `~/.claude/settings.json`, `~/.codex/config.toml` or credential files; uninstall [asks about saved diffs](docs/studio/plugin.md).
-- **Sandboxed background runs:** never starts sessions unasked. A [background run](docs/studio/behaviour/background-runs.md) runs `claude -p` on a project copy inside Claude Code's OS sandbox (loopback only, no push/`gh`, no credentials; Windows: file tools, no sandbox), on your click or for your PR's map text; draft PRs only when you ask.
-
-## Why
-
-Coding agents write code faster than I can read their diffs, and I was losing track of how my own codebase worked. I built plotkeeper to follow along. To run many agents side by side, use herdr or T3 Code; plotkeeper is for understanding what they changed.
-
-## Status
-
-Early preview. [Issues](https://github.com/danielrispler/plotkeeper/issues) and pull requests are welcome; for a bigger change, open an issue first.
+</details>
 
 ## Documentation
 
-- [Sessions](docs/studio/behaviour/sessions.md), [the story rail](docs/studio/behaviour/rail.md), [blocked commands and wake-ups](docs/studio/behaviour/cards.md), [the Brief](docs/studio/behaviour/brief.md), [checks](docs/studio/behaviour/checks.md), [storage](docs/studio/behaviour/storage.md)
-- [The system map](docs/studio/behaviour/map.md), [PR briefs](docs/studio/behaviour/pr-briefs.md), [background runs](docs/studio/behaviour/background-runs.md)
-- [Code signing policy](docs/code-signing.md)
-- [Install and uninstall](docs/studio/plugin.md), [settings files](docs/studio/settings.md), [development](docs/studio/development.md)
+[The map](docs/studio/behaviour/map.md) · [PR explanations](docs/studio/behaviour/pr-briefs.md) · [Sessions](docs/studio/behaviour/sessions.md) · [Privacy](docs/privacy.md) · [Install](docs/studio/plugin.md) · [Settings](docs/studio/settings.md) · [Development](docs/studio/development.md) · [Code signing](docs/code-signing.md)
 
-## Licence
-
-[MIT](LICENSE).
+[MIT licence](LICENSE)

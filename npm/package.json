@@ -1,7 +1,7 @@
 {
   "name": "plotkeeper",
   "version": "0.11.2",
-  "description": "Local control room for coding agents (Claude Code, Codex, Cursor, Antigravity CLI, OpenCode, GitHub Copilot, Qwen Code, Cline) on macOS, Linux and Windows (preview) that explains what your prompts changed on a live system map",
+  "description": "See what your coding agents are changing, live on a map of your codebase. For Claude Code, Codex, Antigravity CLI, Cursor, OpenCode, Qwen Code, GitHub Copilot and Cline, on macOS, Linux and Windows (preview)",
   "license": "MIT",
   "author": "Daniel Rispler",
   "homepage": "https://plotkeeper.dev",

@@ -65,7 +65,7 @@ The size of the diff is no reason to skip one. Say the choice in the PR body in 
 
 A change to Rust also runs `npm run check:windows` when the Windows target is installed (`rustup target list --installed` shows `x86_64-pc-windows-msvc`): it type-checks the workspace for Windows, about 9 s cold, and fails on a Unix-only item with no Windows arm or gate. `.github/workflows/windows.yml` runs the tests on Windows after the merge, or by hand on a branch (`docs/studio/development.md`).
 
-A PR that changes what a README picture shows runs `npm run snap:readme` (Chrome and `ffmpeg`) and commits the pictures it writes into `docs/studio/assets/readme/`. That includes a map edit that adds, removes or renames a top-level part, zone or actor, or changes its caption.
+The README's pictures (`loop.gif`, `changed.png`, `could-break.png` and `missed.png` in `docs/studio/assets/readme/`) come from recorded real sessions, so no script redraws them: a PR that changes what one of them shows says so in its body. `npm run snap:readme` draws the four older pictures beside them, which the npm pages of versions up to 0.11.2 still load from `main`.
 
 plotkeeper embeds `dist/` when it is built, so a merged change reaches Daniel's running plotkeeper only after a rebuild. After merging a change to it, tell him to stop plotkeeper (Ctrl+C) and run `npm run start` from the main checkout: it builds the page, the hook and the server, installs `plotkeeper` and starts it.
 
