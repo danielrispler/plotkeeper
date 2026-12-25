@@ -1,0 +1,70 @@
+ubuntu static	UNKNOWN STEP	﻿2026-12-24T13:53:17.5886065Z Current runner version: '2.338.2'
+ubuntu static	UNKNOWN STEP	2026-12-24T13:53:17.5907082Z ##[group]Runner Image Provisioner
+ubuntu static	UNKNOWN STEP	2026-12-24T13:53:17.5907763Z Hosted Compute Agent
+ubuntu static	UNKNOWN STEP	2026-12-24T13:53:20.8094317Z ##[group]Run actions/checkout@v7
+ubuntu static	UNKNOWN STEP	2026-12-24T13:53:20.8094780Z with:
+ubuntu static	UNKNOWN STEP	2026-12-24T13:53:50.5309883Z ##[group]Run node scripts/check/slot.mjs npm run check:static && npm run test:node
+ubuntu static	UNKNOWN STEP	2026-12-24T13:53:50.5310508Z ^[[36;1mnode scripts/check/slot.mjs npm run check:static && npm run test:node^[[0m
+ubuntu static	UNKNOWN STEP	2026-12-24T13:53:50.5343249Z shell: /usr/bin/bash -e {0}
+ubuntu static	UNKNOWN STEP	2026-12-24T13:53:50.5343470Z env:
+ubuntu static	UNKNOWN STEP	2026-12-24T13:53:50.5343644Z   CARGO_INCREMENTAL: 0
+ubuntu static	UNKNOWN STEP	2026-12-24T13:53:50.5343842Z   CARGO_PROFILE_DEV_DEBUG: 0
+ubuntu static	UNKNOWN STEP	2026-12-24T13:53:50.5344058Z   CARGO_TERM_COLOR: always
+ubuntu static	UNKNOWN STEP	2026-12-24T13:53:50.5344252Z   RUST_BACKTRACE: short
+ubuntu static	UNKNOWN STEP	2026-12-24T13:53:50.5344452Z   CARGO_BUILD_WARNINGS: deny
+ubuntu static	UNKNOWN STEP	2026-12-24T13:53:50.5344668Z   CARGO_UNSTABLE_SPARSE_REGISTRY: true
+ubuntu static	UNKNOWN STEP	2026-12-24T13:53:50.5344915Z   CARGO_REGISTRIES_CRATES_IO_PROTOCOL: sparse
+ubuntu static	UNKNOWN STEP	2026-12-24T13:53:50.5345158Z   CACHE_ON_FAILURE: true
+ubuntu static	UNKNOWN STEP	2026-12-24T13:53:50.5345350Z ##[endgroup]
+ubuntu static	UNKNOWN STEP	2026-12-24T13:53:50.6569095Z 
+ubuntu static	UNKNOWN STEP	2026-12-24T13:53:50.6569626Z > check:static
+ubuntu static	UNKNOWN STEP	2026-12-24T13:53:50.6570791Z > cargo fmt --all --check && cargo machete && npm run lint && npm run build && knip --no-progress && cargo clippy --locked --workspace --all-targets -- -D warnings && cargo run --locked -q -p studio-system-map -- check
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6448978Z # Subtest: Codex's question docks its text and where to answer it, with no buttons, until it is answered
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6449918Z ok 893 - Codex's question docks its text and where to answer it, with no buttons, until it is answered
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6450462Z   ---
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6450756Z   duration_ms: 0.616647
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6451050Z   type: 'test'
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6451302Z   ...
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6451897Z # Subtest: every CSS rule that turns pointer events off is listed with why it hides no hover
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6452795Z not ok 894 - every CSS rule that turns pointer events off is listed with why it hides no hover
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6453349Z   ---
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6453612Z   duration_ms: 5.57969
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6453914Z   type: 'test'
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6454500Z   location: '/home/runner/work/plotkeeper/plotkeeper/ui/tests/pointer-reach.test.mjs:29:1'
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6455135Z   failureType: 'testCodeFailure'
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6455469Z   error: |-
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6455838Z     Expected values to be strictly deep-equal:
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6456233Z     + actual - expected
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6456516Z     
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6456764Z     + [
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6457090Z     +   '.btn.avatar::before'
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6457415Z     + ]
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6457655Z     - []
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6457884Z     
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6458126Z   code: 'ERR_ASSERTION'
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6458599Z   name: 'AssertionError'
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6458887Z   expected:
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6459130Z   actual:
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6459407Z     0: '.btn.avatar::before'
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6459747Z   operator: 'deepStrictEqual'
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6460065Z   stack: |-
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6460763Z     TestContext.<anonymous> (file:///home/runner/work/plotkeeper/plotkeeper/ui/tests/pointer-reach.test.mjs:34:10)
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6461525Z     Test.runInAsyncScope (node:async_hooks:214:14)
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6462022Z     Test.run (node:internal/test_runner/test:1047:25)
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6462533Z     Test.start (node:internal/test_runner/test:944:17)
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6463145Z     startSubtestAfterBootstrap (node:internal/test_runner/harness:296:17)
+ubuntu static	UNKNOWN STEP	2026-12-24T13:54:53.6463645Z   ...
+ubuntu static	UNKNOWN STEP	2026-12-24T13:55:00.1704960Z   duration_ms: 2.295011
+ubuntu static	UNKNOWN STEP	2026-12-24T13:55:00.1705143Z   type: 'test'
+ubuntu static	UNKNOWN STEP	2026-12-24T13:55:00.1705315Z   ...
+ubuntu static	UNKNOWN STEP	2026-12-24T13:55:00.1705466Z 1..1439
+ubuntu static	UNKNOWN STEP	2026-12-24T13:55:00.1705636Z # tests 1447
+ubuntu static	UNKNOWN STEP	2026-12-24T13:55:00.1705810Z # suites 0
+ubuntu static	UNKNOWN STEP	2026-12-24T13:55:00.1706124Z # pass 1444
+ubuntu static	UNKNOWN STEP	2026-12-24T13:55:00.1706294Z # fail 1
+ubuntu static	UNKNOWN STEP	2026-12-24T13:55:00.1706548Z # cancelled 0
+ubuntu static	UNKNOWN STEP	2026-12-24T13:55:00.1706725Z # skipped 2
+ubuntu static	UNKNOWN STEP	2026-12-24T13:55:00.1706886Z # todo 0
+ubuntu static	UNKNOWN STEP	2026-12-24T13:55:00.1707077Z # duration_ms 35884.290507
+ubuntu static	UNKNOWN STEP	2026-12-24T13:55:00.1716321Z ##[error]Process completed with exit code 1.
+ubuntu static	UNKNOWN STEP	2026-12-24T13:55:00.1886235Z Post job cleanup.
