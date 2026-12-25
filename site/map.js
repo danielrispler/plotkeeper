@@ -4,7 +4,7 @@
 import { around, between, clamp, ease, fit, rest, union } from "./camera.js";
 
 // The piece of the map that each picture shows, in the map's units.
-const HOME = { wide: [-24, -34, 866, 600], phone: [-8, -14, 462, 588] };
+const HOME = { wide: [-131, -72, 866, 600], phone: [-110, -52, 462, 588] };
 
 // How much of the map each topic shows at least, on a wide screen and on a phone, how large at most, and what it opens there.
 const TOPICS = {
@@ -14,6 +14,11 @@ const TOPICS = {
   break: { wide: [540, 150], phone: [462, 116], most: 1.15, opens: "change" },
   missed: { wide: [506, 326], phone: [462, 210], most: 1.05, opens: "part" },
 };
+
+// Up to this width there is no room for the map beside an open part's panel: it goes under it, if that much height is left there.
+const NARROW = 1160;
+const PANEL = 420;
+const ROOM = 190;
 
 // On a phone a map that would be drawn smaller than this runs out of the screen's foot instead, so its names stay readable.
 const READABLE = 0.66;
@@ -29,17 +34,20 @@ const hold = byId("hold");
 const spots = [...document.querySelectorAll(".spot")];
 const last = spots.length - 1;
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
-const high = matchMedia("(min-height: 560px)");
+// Room for the words, the map and what opens in it. Between a phone's width and a desktop's they stand above one another, and need more height.
+const high = matchMedia("(min-height: 700px), (min-height: 560px) and (max-width: 639px), (min-height: 560px) and (min-width: 1000px)");
 const phone = matchMedia("(max-width: 639px)");
 const screen = document.createElement("i");
 screen.className = "screen";
 
 let demo = null; // the live map, once it has drawn
+let inside = null; // its page
 let about = {}; // the parts that each topic is about
 let size = [0, 0];
 let tall = false; // the words stand above the map, not beside it
 let cameras = [];
 let words = [];
+let opens = []; // what each topic opens in the map at this size
 let stop = null; // the topic the page rests at: its number, or -1 between two
 let covered = false;
 let lit = null;
@@ -56,24 +64,42 @@ const place = () => clamp(scrollY / end()) * last;
 function measure() {
   size = [root.clientWidth, screen.offsetHeight];
   const [w, h] = size;
-  tall = w < 900;
+  tall = w < 1000;
   const parts = demo?.parts() ?? {};
   words = spots.map((el) => ({ x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight }));
+  makeRoom();
+  const under = !phone.matches && w < NARROW;
+  opens = spots.map((el, n) => {
+    const it = TOPICS[el.id].opens;
+    return it === "part" && under && h - panelTop(n) - PANEL - 64 < ROOM ? undefined : it;
+  });
   cameras = spots.map((el, n) => {
-    const { wide, phone: narrow, most, opens } = TOPICS[el.id];
+    const { wide, phone: narrow, most } = TOPICS[el.id];
+    const open = demo ? opens[n] : null;
+    const over = under && open === "part";
     const ids = (about[el.id] ?? []).filter((id) => parts[id]);
-    const box = n && ids.length ? around(union(ids.map((id) => parts[id])), phone.matches ? narrow : wide, home()) : home();
+    const box = n && ids.length ? around(union(ids.map((id) => parts[id])), phone.matches || over ? narrow : wide, home()) : home();
     const { x, y, w: width, h: height } = words[n];
-    const open = demo ? opens : null;
     if (tall) {
-      const top = y + height + (n ? 18 : 10);
-      const foot = { change: h * 0.485, part: h * 0.45 }[open] ?? 40;
+      const top = y + height + (n ? 18 : 10) + (over ? PANEL : 0);
+      const foot = (phone.matches ? { change: h * 0.485, part: h * 0.45 } : { change: 345 })[open] ?? 40;
       return fit(box, [14, top, w - 28, Math.max(90, h - top - foot)], most, phone.matches ? READABLE : 0);
     }
     const from = x + width + (n ? 44 : 22);
-    const side = open === "part" ? 400 : 0;
-    return fit(box, [from, 70, w - x + (n ? 0 : 10) - from - side, h - 70 - (open === "change" ? 330 : 64)], most);
+    const top = over ? panelTop(n) + PANEL : 70;
+    const side = open === "part" && !over ? 400 : 0;
+    return fit(box, [from, top, w - x + (n ? 0 : 10) - from - side, h - top - (open === "change" ? 330 : 64)], most);
   });
+}
+
+/** Where a part's panel starts: under the words where they stand above the map, else under the bar. */
+const panelTop = (n) => (tall ? words[n].y + words[n].h + 10 : 56);
+/** What opens in the map stands clear of the words of the topic that is on the screen. */
+function makeRoom() {
+  if (!inside) return;
+  const [n, { x, w }] = [Math.max(0, stop ?? 0), words[last]];
+  inside.style.setProperty("--demo-part-top", tall ? `${panelTop(n) - 56}px` : "0px");
+  inside.style.setProperty("--demo-change-start", tall ? "0px" : `${x + w + 22}px`);
 }
 
 /** Shows the map from `camera`: the live one, or its picture. */
@@ -154,9 +180,10 @@ function settle(at, past) {
   if (travel?.to === now) void arrive();
   demo.close();
   subjects();
-  const { opens } = TOPICS[spots[now]?.id] ?? {};
-  if (opens === "change") demo.openChange("last");
-  else if (opens && about[spots[now].id].length) demo.open(about[spots[now].id][0]);
+  if (now < 0) return;
+  makeRoom();
+  if (opens[now] === "change") demo.openChange("last");
+  else if (opens[now] && about[spots[now].id].length) demo.open(about[spots[now].id][0]);
 }
 
 let asked = false;
@@ -238,7 +265,9 @@ document.addEventListener("keydown", (e) => {
 function inMap({ target }) {
   if (!target.matches(":focus-visible")) return;
   const { left, top, right, bottom } = target.getBoundingClientRect();
-  if (scrollY - end() > 40 || left < 0 || top < 50 || right > size[0] || bottom > size[1]) go(0);
+  const { x, y, w, h } = words[Math.max(0, stop)];
+  const hidden = stop > 0 && (tall ? top < y + h : left < x + w);
+  if (hidden || scrollY - end() > 40 || left < 0 || top < 50 || right > size[0] || bottom > size[1]) go(0);
 }
 
 function holds() {
@@ -296,6 +325,7 @@ function subjects() {
 
 function ready(frame) {
   demo = frame.contentWindow.demo;
+  inside = frame.contentDocument.documentElement;
   subjects();
   drawMini();
   holds();
