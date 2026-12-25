@@ -4,8 +4,31 @@
 export const clamp = (v, least = 0, most = 1) => Math.min(most, Math.max(least, v));
 export const ease = (t) => t * t * (3 - 2 * t);
 
-/** `t` with a rest at both ends: over the first and the last `hold` of the way nothing moves. */
-export const rest = (t, hold) => ease(clamp((t - hold) / (1 - 2 * hold)));
+/**
+ * How far the camera is between two topics when the page is `t` of the way: it gathers speed over a third of the way, keeps it, and slows down over
+ * a third. For the first and the last `hold` it only creeps, by `creep` of the page's own pace, so it never stands still under a scroll.
+ */
+export function way(t, hold, creep) {
+  const ramp = 0.34;
+  const start = (u) => (u - (ramp / Math.PI) * Math.sin((Math.PI * u) / ramp)) / 2;
+  const u = clamp((t - hold) / (1 - 2 * hold));
+  const gone = u < ramp ? start(u) : u > 1 - ramp ? 1 - ramp - start(1 - u) : u - ramp / 2;
+  return creep * t + ((1 - creep) * gone) / (1 - ramp);
+}
+
+/**
+ * `values` after `dt` seconds on their way to `goals`, with their new `speeds`. Each starts and stops softly, never swings past its goal, keeps its
+ * speed when the goal moves or turns back, and is `lag` seconds behind one that moves on steadily.
+ */
+export function follow(values, speeds, goals, dt, lag) {
+  const pull = 2 / lag;
+  const left = Math.exp(-pull * dt);
+  const pushes = values.map((v, i) => (speeds[i] + pull * (v - goals[i])) * dt);
+  return {
+    values: goals.map((goal, i) => goal + (values[i] - goal + pushes[i]) * left),
+    speeds: speeds.map((speed, i) => (speed - pull * pushes[i]) * left),
+  };
+}
 
 /**
  * The camera that shows the map's `box` whole, in the middle of the screen's `view`. A box that would be smaller than `least` runs out of the

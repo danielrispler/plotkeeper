@@ -1,7 +1,7 @@
 // The page is one map. Its words lie on the map, and scrolling moves the camera over both. The map itself is /play/, the product's own page
 // playing a recording, which this script leads through the `demo` object on its window. Until that has drawn, a picture of the same map
 // stands in its place, under the same camera. On a screen too low for this, and without this script, the page is plain text and the picture.
-import { around, between, clamp, ease, fit, rest, union } from "./camera.js";
+import { around, between, clamp, ease, fit, follow, union, way } from "./camera.js";
 
 // The piece of the map that each picture shows, in the map's units.
 const HOME = { wide: [-131, -72, 866, 600], phone: [-110, -52, 462, 588] };
@@ -21,6 +21,9 @@ const PANEL = 420;
 const EDGE = 22; // how far from the map's top the player puts a panel by itself
 const ROOM = 190;
 const STRIP = 84; // on a phone, what opens from the foot leaves the part it is about this much under the words
+
+// The picture follows the page this many seconds behind, which takes the jolts out of a mouse wheel. Under a finger it stays closer.
+const LAG = matchMedia("(pointer: coarse)").matches ? 0.06 : 0.11;
 
 // On a phone a map that would be drawn smaller than this runs out of the screen's foot instead, so its names stay readable.
 const READABLE = 0.66;
@@ -52,8 +55,13 @@ let tall = false; // the words stand above the map, not beside it
 let cameras = [];
 let words = [];
 let opens = []; // what each topic opens in the map at this size
-let stop = null; // the topic the page rests at: its number, or -1 between two
+let stop = -1; // the topic that what is open belongs to: its number, or -1 on the way between two
+let arriving = false; // that topic's parts have just been looked up, and what it opens comes with the next frame
 let covered = false;
+let shown = null; // what is on the screen, as `aim` gives it
+let speeds = [];
+let drawn = 0; // when the last frame was drawn, or 0 when everything stands where it belongs
+let ending = false; // the page is at its end, where the map has a place on the page
 let lit = null;
 let travel = null;
 let viewport = null;
@@ -113,7 +121,7 @@ const panelTop = (n) => (tall ? words[n].y + words[n].h + 10 : 56);
 /** What opens in the map stands clear of the words of the topic that is on the screen. */
 function makeRoom() {
   if (!inside) return;
-  const [n, { x, w }] = [Math.max(0, stop ?? 0), words[last]];
+  const [n, { x, w }] = [Math.max(0, stop), words[last]];
   inside.style.setProperty("--demo-part-top", `${panelTop(n) - EDGE}px`);
   inside.style.setProperty("--demo-open-height", phone.matches && n ? `${size[1] - words[n].y - words[n].h - 18 - STRIP}px` : "");
   inside.style.setProperty("--demo-change-start", tall ? "0px" : `${x + w + 22}px`);
@@ -127,17 +135,21 @@ function show(camera) {
   still.classList.add("led");
 }
 
-/** Each topic's words, faded in and out around its place on the way, and lying on the map as it moves. */
-function lay(at, past, camera, ending) {
+/** How much there is of topic `n`'s words when the page is at `at`. */
+function seenAt(at, n) {
+  const far = Math.abs(at - n);
+  return calm.matches ? Number(Math.round(at) === n) : 1 - ease(clamp((far - (tall ? 0.34 : 0.16)) / (tall ? 0.16 : 0.3)));
+}
+
+/** Each topic's words, lying on the map as it moves. */
+function lay(camera, at, up, gone, seen) {
   for (const [n, el] of spots.entries()) {
-    const far = Math.abs(at - n);
-    const seen = calm.matches ? Number(Math.round(at) === n) : 1 - ease(clamp((far - (tall ? 0.34 : 0.2)) / (tall ? 0.16 : 0.27)));
-    const near = seen > 0 && goneAt(past) < 1;
+    const near = seen[n] > 0.004 && gone < 1;
     el.classList.toggle("near", near);
-    el.style.opacity = near ? seen : 0;
+    el.style.opacity = near ? seen[n] : 0;
     if (!near) continue;
     if (tall) {
-      el.style.transform = `translateY(${(calm.matches ? 0 : (n - at) * 40) - carried(past)}px)`;
+      el.style.transform = `translateY(${(calm.matches ? 0 : (n - at) * 40) - up}px)`;
       continue;
     }
     const { x, y } = words[n];
@@ -147,13 +159,31 @@ function lay(at, past, camera, ending) {
   }
 }
 
-function cameraAt(at, past, area) {
-  const from = Math.min(last - 1, Math.floor(at));
-  const way = calm.matches ? Math.round(at - from) : rest(at - from, 0.17);
+function cameraAt(at, area) {
   // At the page's end the whole map comes up with it.
   if (area) return fit(world(), [tall ? 14 : 28, area.top, size[0] - (tall ? 28 : 56), area.height], tall ? 1.1 : 0.9);
-  const camera = between(cameras[from], cameras[from + 1], way, ...size);
-  return { ...camera, y: camera.y - carried(past) };
+  const from = Math.min(last - 1, Math.floor(at));
+  const t = at - from;
+  // On a phone the part has only a strip, so there the camera keeps to a topic for longer.
+  return between(cameras[from], cameras[from + 1], calm.matches ? Math.round(t) : tall ? way(t, 0.08, 0.03) : way(t, 0.02, 0.08), ...size);
+}
+
+/**
+ * Where the page wants everything: the camera, the way along the topics, how far that is carried up and how far dimmed, how much there is of what is
+ * open in the map, and of each text. What a topic has opened goes as soon as the page leaves it.
+ */
+function aim(at, past, area) {
+  const { x, y, scale } = cameraAt(at, area);
+  const over = goneAt(past) === 1; // the topics lie behind the page
+  const open = !over && (stop < 0 ? Boolean(stage.dataset.open) : Math.abs(at - stop) < 0.18);
+  return [x, y, scale, at, area ? 0 : carried(past), area ? 0 : goneAt(past), Number(open), ...spots.map((_, n) => (over ? 0 : seenAt(at, n)))];
+}
+const OPEN = 6;
+
+/** How far on the screen the map still has to go, in pixels: at its middle, and by the zoom at a third of the screen from there. */
+function ahead([x, y, scale], [gx, gy, goal]) {
+  const [mx, my] = [(size[0] / 2 - gx) / goal, (size[1] / 2 - gy) / goal];
+  return Math.hypot(gx - x + mx * (goal - scale), gy - y + my * (goal - scale)) + (Math.abs(goal / scale - 1) * size[0]) / 3;
 }
 
 /** Out of sight, the map rests. */
@@ -163,16 +193,29 @@ function cover(away) {
   demo.covered(covered);
 }
 
-function draw() {
+/** One frame. The camera, the words and what is open go a piece of their way together, so none of them comes before the others. */
+function draw(now = 0) {
   if (!flying()) return cover(true);
-  if (!cameras.length || root.clientWidth !== size[0]) measure();
-  const at = place();
+  if (root.clientWidth !== size[0]) shown = null;
+  if (!cameras.length || !shown) measure();
   const past = scrollY - end();
   const area = whole.getBoundingClientRect();
-  const ending = area.top < size[1] * 1.15;
-  const camera = cameraAt(at, past, ending ? area : null);
-  const gone = ending ? 0 : goneAt(past);
-  lay(at, past, camera, ending);
+  const wasEnding = ending;
+  ending = area.top < size[1] * 1.15;
+  const goals = aim(place(), past, ending ? area : null);
+  // The end's map has its place on the page, which the browser moves by itself.
+  if (shown && !ending && !wasEnding && !calm.matches) {
+    const step = follow(shown, speeds, goals, drawn ? Math.min(0.05, (now - drawn) / 1000) : 1 / 60, LAG);
+    [shown, speeds] = [step.values, step.speeds];
+  } else shown = null;
+  const far = shown ? ahead(shown, goals) : 0;
+  const moving = far > 0.15 || (shown?.some((v, i) => i > 2 && i !== 4 && Math.abs(v - goals[i]) > 0.002) ?? false);
+  if (!moving) [shown, speeds] = [goals, goals.map(() => 0)];
+  drawn = moving ? now : 0;
+
+  const [x, y, scale, at, up, gone, open, ...seen] = shown;
+  const camera = { x, y: y - up, scale };
+  lay(camera, at, up, gone, seen);
   show(camera);
   veil.style.opacity = gone;
   stage.classList.toggle("gone", gone > 0.5);
@@ -181,8 +224,10 @@ function draw() {
   root.classList.toggle("in-flow", past > 40);
   root.classList.toggle("in-end", area.top < size[1] * 0.5);
   mark(at, camera);
-  settle(at, past);
+  fade(open);
+  meet(at, past, open, far);
   cover(gone === 1);
+  if (moving) redraw();
 }
 
 /** The small map in the corner, and the list beside it. */
@@ -195,28 +240,54 @@ function mark(at, { x, y, scale }) {
   for (const [name, value] of Object.entries(seen)) viewport?.setAttribute(name, value);
 }
 
-/** Opens what the topic is about when the page comes to rest there, and closes it when the page moves on. */
-function settle(at, past) {
+/**
+ * What a topic is about opens as the camera arrives there, which is one movement to the eye, and fades as the camera leaves. It is closed once nobody
+ * sees it, so a turn back on the way finds it as it was.
+ */
+function meet(at, past, open, far) {
+  if (!demo) return;
+  if (stop >= 0) {
+    if (open > 0.02) return;
+    stop = -1;
+    demo.close();
+    subjects();
+    return redraw();
+  }
   const near = Math.round(at);
-  const now = Math.abs(at - near) < 0.2 && goneAt(past) < 1 ? near : -1;
-  if (!demo || now === stop) return;
-  stop = now;
-  if (travel?.to === now) void arrive();
-  demo.close();
-  subjects();
-  if (now < 0) return;
+  // A page that is still rolling is on its way past, even where the camera only creeps.
+  const rolls = (Math.abs(place() - at) / last) * end();
+  const here = Math.abs(at - near) < 0.14 && goneAt(past) < 0.5 && far < 14 && rolls < 14;
+  if (here && !arriving) {
+    // Its parts may be others by now, and then the camera goes on to those first.
+    subjects();
+    redraw();
+  }
+  if (!here || !arriving) {
+    arriving = here;
+    return;
+  }
+  arriving = false;
+  stop = near;
+  if (travel?.to === near) void arrive();
   makeRoom();
-  if (opens[now] === "change") demo.openChange("last");
-  else if (opens[now] && about[spots[now].id].length) demo.open(about[spots[now].id][0]);
+  demo.close();
+  shown[OPEN] = 1;
+  fade(1);
+  if (opens[near] === "change") demo.openChange("last");
+  else if (opens[near] && about[spots[near].id].length) demo.open(about[spots[near].id][0]);
+}
+/** How much there is of what is open in the map. */
+function fade(open) {
+  for (const id of demo ? ["map-side", "map-brief"] : []) inside.ownerDocument.getElementById(id).style.filter = open < 1 ? `opacity(${open})` : "";
 }
 
 let asked = false;
 function redraw() {
   if (asked) return;
   asked = true;
-  requestAnimationFrame(() => {
+  requestAnimationFrame((now) => {
     asked = false;
-    draw();
+    draw(now);
   });
 }
 function again() {
@@ -301,6 +372,7 @@ function holds() {
   hold.textContent = clock === "ended" ? "Replay" : paused ? "Play" : "Pause";
   if (open) stage.dataset.open = open;
   else delete stage.dataset.open;
+  redraw();
 }
 hold.addEventListener("click", () => {
   const { clock, paused } = demo.state();
