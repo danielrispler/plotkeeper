@@ -1,0 +1,12 @@
+{
+  "wide": {
+    "positions": { "common": [322, 482], "math": [0, 218], "element": [278, 142], "fractional-indexing": [322, -26], "laser-pointer": [604, 60], "sloppy": [-22, 44], "excalidraw": [300, 312], "history": [582, 402], "excalidraw-app": [22, 388], "utils": [626, 232], "public": [900, 40], "dev-docs": [900, 176], "with-nextjs": [900, 312], "with-script-in-browser": [900, 448], "root-files": [626, 600] },
+    "widths": { "common": 214, "math": 214, "element": 214, "fractional-indexing": 214, "laser-pointer": 214, "sloppy": 214, "excalidraw": 214, "history": 214, "excalidraw-app": 214, "utils": 214, "public": 214, "dev-docs": 214, "with-nextjs": 214, "with-script-in-browser": 214, "root-files": 214 },
+    "heights": { "common": 76, "math": 76, "element": 76, "fractional-indexing": 76, "laser-pointer": 76, "sloppy": 76, "excalidraw": 76, "history": 76, "excalidraw-app": 76, "utils": 76, "public": 76, "dev-docs": 76, "with-nextjs": 76, "with-script-in-browser": 76, "root-files": 76 }
+  },
+  "phone": {
+    "positions": { "sloppy": [0, 0], "math": [0, 112], "excalidraw": [0, 224], "utils": [0, 336], "laser-pointer": [0, 448], "excalidraw-app": [240, 44], "common": [240, 156], "history": [240, 268], "element": [240, 380], "fractional-indexing": [240, 492], "public": [0, 620], "dev-docs": [240, 620], "with-nextjs": [0, 732], "with-script-in-browser": [240, 732], "root-files": [0, 844] },
+    "widths": { "sloppy": 204, "math": 204, "excalidraw": 204, "utils": 204, "laser-pointer": 204, "excalidraw-app": 204, "common": 204, "history": 204, "element": 204, "fractional-indexing": 204, "public": 204, "dev-docs": 204, "with-nextjs": 204, "with-script-in-browser": 204, "root-files": 204 },
+    "heights": { "sloppy": 76, "math": 76, "excalidraw": 76, "utils": 76, "laser-pointer": 76, "excalidraw-app": 76, "common": 76, "history": 76, "element": 76, "fractional-indexing": 76, "public": 76, "dev-docs": 76, "with-nextjs": 76, "with-script-in-browser": 76, "root-files": 76 }
+  }
+}
