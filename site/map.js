@@ -20,6 +20,7 @@ const NARROW = 1160;
 const PANEL = 420;
 const EDGE = 22; // how far from the map's top the player puts a panel by itself
 const ROOM = 190;
+const STRIP = 84; // on a phone, what opens from the foot leaves the part it is about this much under the words
 
 // On a phone a map that would be drawn smaller than this runs out of the screen's foot instead, so its names stay readable.
 const READABLE = 0.66;
@@ -86,13 +87,18 @@ function measure() {
     const open = demo ? opens[n] : null;
     const over = under && open === "part";
     const ids = (about[el.id] ?? []).filter((id) => parts[id]);
-    const box = n && ids.length ? around(union(ids.map((id) => parts[id])), phone.matches || over ? narrow : wide, home()) : home();
+    const boxOf = (least) => (n && ids.length ? around(union(ids.map((id) => parts[id])), least, home()) : home());
     const { x, y, w: width, h: height } = words[n];
     if (tall) {
       const top = y + height + (n ? 18 : 10) + (over ? PANEL : 0);
       const foot = (phone.matches ? { change: h * 0.505, part: h * 0.45 } : { change: 345 })[open] ?? 40;
-      return fit(box, [14, top, w - 28, Math.max(76, h - top - foot)], most, phone.matches ? READABLE : 0);
+      const room = Math.max(phone.matches ? STRIP - 8 : 90, h - top - foot);
+      // Where little is left under the words, the part itself still stands in the middle of it.
+      const least = phone.matches || over ? narrow : wide;
+      const box = boxOf(phone.matches && open ? [least[0], Math.min(least[1], (room * least[0]) / (w - 28))] : least);
+      return fit(box, [14, top, w - 28, room], most, phone.matches ? READABLE : 0);
     }
+    const box = boxOf(over ? narrow : wide);
     const from = x + width + (n ? 44 : 22);
     const top = over ? panelTop(n) + PANEL : 70;
     const side = open === "part" && !over ? 400 : 0;
@@ -107,6 +113,7 @@ function makeRoom() {
   if (!inside) return;
   const [n, { x, w }] = [Math.max(0, stop ?? 0), words[last]];
   inside.style.setProperty("--demo-part-top", `${panelTop(n) - EDGE}px`);
+  inside.style.setProperty("--demo-open-height", phone.matches && n ? `${size[1] - words[n].y - words[n].h - 18 - STRIP}px` : "");
   inside.style.setProperty("--demo-change-start", tall ? "0px" : `${x + w + 22}px`);
 }
 
@@ -284,8 +291,10 @@ function inMap({ target }) {
 }
 
 function holds() {
-  const { clock, paused } = demo.state();
+  const { clock, paused, open } = demo.state();
   hold.textContent = clock === "ended" ? "Replay" : paused ? "Play" : "Pause";
+  if (open) stage.dataset.open = open;
+  else delete stage.dataset.open;
 }
 hold.addEventListener("click", () => {
   const { clock, paused } = demo.state();
