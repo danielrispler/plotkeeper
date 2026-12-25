@@ -191,9 +191,9 @@ export function cutLines(lines, { from, to }) {
   return [...kept.values(), placesOf(placing, from)].flat();
 }
 
-/** The number of the change that a `map_state` reply offers to explain, null with none, whether its explanation can be opened yet or not. */
-export const changeIn = (state) =>
-  state.ready?.find(({ brief }) => brief?.chapters.length && !brief.stale && !brief.writing && !brief.quiet && !brief.failed)?.number ?? null;
+/** The numbers of the changes that a `map_state` reply offers to explain, as it lists them, whether an explanation can be opened yet or not. */
+export const offeredIn = (state) =>
+  (state.ready ?? []).filter(({ brief }) => brief?.chapters.length && !brief.stale && !brief.writing && !brief.quiet && !brief.failed).map(({ number }) => number);
 
 /**
  * The explanation of `change`, `{ project, number }`, or with `landed` that of a merged one, once everything that opening it asks for has come
@@ -205,8 +205,8 @@ export function explanationAt(answer, change, now) {
 }
 
 /**
- * When a change becomes ready for review in `lines`, in the order of their time, and when none is any more: `{ at, number }` each. It is
- * ready once the map offers it and its explanation can be opened.
+ * When a change becomes ready for review in `lines`, in the order of their time, and when none is any more: `{ at, number }` each. It is the
+ * first that the map offers whose explanation can be opened.
  */
 export function changesIn(lines) {
   const { answer } = answersOf(lines);
@@ -214,8 +214,8 @@ export function changesIn(lines) {
   for (const { kind, name, at, args } of lines) {
     if (kind !== "reply" || !["map_state", "pr_brief", "pr_map_diff"].includes(name)) continue;
     const { project } = args;
-    const offered = changeIn(answer("map_state", { project }, at)?.body ?? {});
-    const number = offered !== null && explanationAt(answer, { project, number: offered }, at) ? offered : null;
+    const offered = offeredIn(answer("map_state", { project }, at)?.body ?? {});
+    const number = offered.find((each) => explanationAt(answer, { project, number: each }, at)) ?? null;
     if (number !== (changes.at(-1)?.number ?? null)) changes.push({ at, number });
   }
   return changes;
@@ -249,13 +249,15 @@ function* spoils(got, state) {
 /** Why the changes that `lines` offer to explain can't be shown, one line each; none when each explanation ends on "Could break". */
 export function refusedExplanations(lines) {
   const replies = lines.filter(({ kind, ok }) => kind === "reply" && ok);
-  const offered = new Map(replies.filter(({ name }) => name === "map_state").map(({ body }) => [changeIn(body), body]));
-  offered.delete(null);
+  const states = replies.filter(({ name }) => name === "map_state").map(({ body }) => [offeredIn(body), body]);
+  // The refusals too, as the player goes by them.
+  const ready = new Set(changesIn(lines.toSorted((a, b) => a.at - b.at)).map(({ number }) => number));
+  // The first of each map, and any other that the playable offers in its place.
+  const offered = new Map(states.flatMap(([numbers, state]) => numbers.filter((number, i) => i === 0 || ready.has(number)).map((number) => [number, state])));
   if (!offered.size) return ["no change is ready for review with its explanation"];
-  const ready = new Set(changesIn(replies.toSorted((a, b) => a.at - b.at)).map(({ number }) => number));
   return [...offered].flatMap(([number, state]) => {
     const read = replies.filter(({ name, args }) => name === "pr_brief" && args.number === number && !args.landed).map(({ body }) => body);
-    if (!ready.has(number)) return [`the explanation of #${number} was never read, so a press on it has no answer`];
+    if (!ready.has(number)) return [`the explanation of #${number} was never read, or refused when it was read last, so a press on it has no answer`];
     return [...new Set(read.filter((got) => got?.brief).flatMap((got) => [...spoils(got, state)]))].map((why) => `the explanation of #${number} ${why}`);
   });
 }

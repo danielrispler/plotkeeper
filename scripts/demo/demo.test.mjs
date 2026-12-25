@@ -2,7 +2,7 @@
 // back, the pairs a longest wait gives and the ones that are refused, and what the playable leaves out of a reply.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { answersOf, asPlayed, changeIn, changesIn, cutLines, later, pairsFor, partsOf, playedAt, recordedAt, refusedExplanations, refusedPairs } from "./player/model.mjs";
+import { answersOf, asPlayed, changesIn, cutLines, later, offeredIn, pairsFor, partsOf, playedAt, recordedAt, refusedExplanations, refusedPairs } from "./player/model.mjs";
 
 const project = "/Users/Shared/demo/shop";
 const reply = (name, args, asked, at, body, ok = true) => ({ kind: "reply", name, args: { project, ...args }, asked, at, ok, body });
@@ -67,7 +67,7 @@ test("only a wait is shortened, from 2 s after the last thing an agent did", () 
 });
 
 test("an agent that moves, changes its state or changes a file ends a wait", () => {
-  const edited = { last_step: { tool: "Edit", detail: "cart/a.ts" } };
+  const edited = (tool) => ({ last_step: { tool, detail: "cart/a.ts" } });
   const writer = { id: "w1", status: "running", last_touch: null, last_step: null };
   const files = [{ files: { files: [{ path: "cart/a.ts", added: 1, removed: 0 }] } }];
   for (const [what, before, after, ends] of [
@@ -75,11 +75,12 @@ test("an agent that moves, changes its state or changes a file ends a wait", () 
     ["a state", {}, { state: "your_turn" }, true],
     ["a turn nobody has looked at", {}, { unseen: true }, true],
     ["a subagent that asks", { asker: { agent: null } }, { asker: { agent: "w1" } }, true],
-    ["a subagent's edit under way", { agents: [writer] }, { agents: [{ ...writer, ...edited }] }, true],
-    ["an edit under way", {}, edited, true],
+    ["a subagent's edit under way", { agents: [writer] }, { agents: [{ ...writer, ...edited("Edit") }] }, true],
+    ...["Edit", "Write", "MultiEdit", "NotebookEdit"].map((tool) => [`${tool} under way`, {}, edited(tool), true]),
     ["the same file changed again", { last_touch: { path: "cart/a.ts", changed: true, at: 1 } }, { last_touch: { path: "cart/a.ts", changed: true, at: 2 } }, true],
     ["a turn's files", {}, { turns: files }, true],
     ["a subagent", {}, { agents: [writer] }, true],
+    ["a subagent that is done", { agents: [writer] }, { agents: [{ ...writer, status: "done" }] }, true],
     ["the same file read again", {}, { last_touch: { path: "cart/a.ts", changed: false, at: 2 } }, false],
     ["a command that ran", {}, { last_step: { tool: "Bash", detail: null } }, false],
   ]) {
@@ -160,20 +161,23 @@ const read = { chapters: [{}], stale: false, writing: false };
 
 test("the change is ready once its explanation is there", () => {
   for (const [what, brief, expected] of [
-    ["ready", read, 7], ["none yet", null, null], ["being written", { ...read, chapters: [], writing: true }, null],
-    ["an older head's", { ...read, stale: true }, null], ["none was worth writing", { ...read, quiet: true }, null], ["it could not be written", { ...read, failed: "why" }, null],
-  ]) assert.equal(changeIn(ready(brief)), expected, what);
+    ["ready", read, [7]], ["none yet", null, []], ["being written", { ...read, chapters: [], writing: true }, []],
+    ["an older head's", { ...read, stale: true }, []], ["none was worth writing", { ...read, quiet: true }, []], ["it could not be written", { ...read, failed: "why" }, []],
+  ]) assert.deepEqual(offeredIn(ready(brief)), expected, what);
 });
 
 const ends = [step("Now"), step("Could break")];
-const diff = (at, ok = true) => reply("pr_map_diff", { number: 7 }, at - 5, at, null, ok);
-const told = (at, got = story(ends)) => reply("pr_brief", { number: 7, full: true }, at - 5, at, got);
+const diff = (at, ok = true, number = 7) => reply("pr_map_diff", { number }, at - 5, at, null, ok);
+const told = (at, got = story(ends), number = 7) => reply("pr_brief", { number, full: true }, at - 5, at, got);
+const twoReady = (at) => reply("map_state", {}, at - 5, at, { ...ready(read), ready: [8, 7].map((number) => ({ number, brief: read })) });
 
 test("a change is ready from when a press on it has its answer", () => {
   const [offered, stale] = [[200, read], [500, { ...read, stale: true }]].map(([at, brief]) => reply("map_state", {}, at - 5, at, ready(brief)));
   for (const [what, lines, expected] of [
     ["its explanation came first", [told(100), diff(110), offered], [{ at: 200, number: 7 }]],
     ["its explanation comes later", [offered, told(300), diff(340)], [{ at: 340, number: 7 }]],
+    ["its explanation comes last", [offered, diff(300), told(340)], [{ at: 340, number: 7 }]],
+    ["one that is listed before it, until that can be read too", [told(100), diff(110), offered, twoReady(300), told(400, story(ends), 8), diff(410, true, 8)], [{ at: 200, number: 7 }, { at: 410, number: 8 }]],
     ["until it is stale", [told(100), diff(110), offered, stale], [{ at: 200, number: 7 }, { at: 500, number: null }]],
     ["its explanation is still being written", [offered, told(300, { writing: true }), diff(310)], []],
     ["its explanation was refused", [offered, reply("pr_brief", { number: 7, full: true }, 295, 300, "why", false), diff(310)], []],
@@ -203,7 +207,12 @@ test("an explanation that doesn't end on Could break is refused", () => {
     if (said) assert.match(refused[0], said, what);
   }
   assert.match(refusedExplanations([reply("map_state", {}, 0, 5, ready(null))])[0], /no change/);
-  for (const lines of [[], [told(20)], [diff(20)]]) assert.match(refusedExplanations([reply("map_state", {}, 0, 5, ready(read)), ...lines])[0], /#7 .*never read/);
+  // A refusal that came last is what a press would get.
+  for (const lines of [[], [told(20)], [diff(20)], [told(1), diff(2), diff(4, false)], [told(1), reply("pr_brief", { number: 7, full: true }, 2, 3, "why", false), diff(4)]]) assert.match(refusedExplanations([reply("map_state", {}, 0, 5, ready(read)), ...lines])[0], /#7 .*never read/);
+  // Each that the playable offers in its time is looked at, wherever the map lists it.
+  const both = [told(1), diff(2), twoReady(5), told(20, story([step("Now")]), 8), diff(30, true, 8)];
+  assert.match(refusedExplanations(both).join(), /^the explanation of #8 ends on "Now"[^,]*$/);
+  assert.match(refusedExplanations([told(1, story([step("Now")])), ...both.slice(1)]).join(), /#7 ends on "Now"/);
 });
 
 test("the page around a frame points at the parts of a kind", () => {
