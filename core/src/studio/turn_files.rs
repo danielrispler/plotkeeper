@@ -29,7 +29,9 @@ impl Studio {
     ) -> Option<(String, Option<String>)> {
         let session = self.session(session)?;
         let (start, end) = session.turns.get(turn)?.trees.get(root)?.clone();
-        let open = session.open_roots().contains(&(turn, root.into()));
+        // A late line gives the running turn an end tree before its end (#1601).
+        let runs = session.in_turn() && session.current_turn() == Some(turn);
+        let open = runs || session.open_roots().contains(&(turn, root.into()));
         Some((start, end.filter(|_| !open)))
     }
 

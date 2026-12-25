@@ -355,6 +355,8 @@ fn a_late_line_of_the_last_turn_opens_no_question_and_closes_none_of_the_next_on
             "tool_input": { "questions": [{ "title": "Which?" }] } });
         line(name, at, turn, question)
     };
+    let blocking = json!({ "tool_name": "request_user_input", "tool_use_id": "b",
+        "tool_input": { "questions": [{ "question": "Which?" }] } });
     let answer = json!({ "prompt": "<send_user_message_question_reply>[]</send_user_message_question_reply>" });
     let rows = [
         (
@@ -375,6 +377,12 @@ fn a_late_line_of_the_last_turn_opens_no_question_and_closes_none_of_the_next_on
             asks("PostToolUse", 5, "t-1"),
             State::Running,
         ),
+        (
+            "its blocking question",
+            false,
+            line("PreToolUse", 5, "t-1", blocking),
+            State::Running,
+        ),
     ];
     for (case, next_asks, late, want) in rows {
         let mut lines = vec![
@@ -392,4 +400,18 @@ fn a_late_line_of_the_last_turn_opens_no_question_and_closes_none_of_the_next_on
         let session = studio.session(FIRST).unwrap();
         assert_eq!((session.state, session.turns.len()), (want, 2), "{case}");
     }
+
+    // The next turn started on a step, so the last one's question is still open when its answer lands.
+    let step =
+        json!({ "tool_name": "exec_command", "tool_use_id": "c", "tool_input": { "cmd": "ls" } });
+    let answer = json!({ "prompt": "<send_user_message_question_reply>[]</send_user_message_question_reply>" });
+    let mut lines = vec![
+        line("UserPromptSubmit", 1, "t-1", json!({ "prompt": "Go." })),
+        asks("PreToolUse", 2, "t-1"),
+        line("PreToolUse", 3, "t-2", step),
+    ];
+    let state = |lines: &[String]| Studio::replayed(lines).session(FIRST).unwrap().state;
+    assert_eq!(state(&lines), State::NeedsYou);
+    lines.push(line("UserPromptSubmit", 4, "t-1", answer));
+    assert_eq!(state(&lines), State::Running);
 }

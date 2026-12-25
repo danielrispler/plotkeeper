@@ -345,6 +345,10 @@ fn a_late_line_of_an_earlier_prompt_starts_no_turn_and_ends_none() {
         under(id, "Stop", at, fields)
     };
     let idle = json!({ "notification_type": "idle_prompt" });
+    let notice = |id: &str, at: u64| {
+        let fields = json!({ "notification_type": "permission_prompt" });
+        under(id, "Notification", at, fields)
+    };
     let asked = |name: &str, at: u64| {
         let questions = json!({ "questions": [{ "question": "Which?" }] });
         let call =
@@ -417,6 +421,28 @@ fn a_late_line_of_an_earlier_prompt_starts_no_turn_and_ends_none() {
                 &[asked("PreToolUse", 6)],
             ]
             .concat(),
+            (Running, "/w/repo", "b", vec![p1, p2]),
+        ),
+        (
+            "a call whose result never lands, before the running turn's permission notice",
+            and(
+                &running,
+                &[
+                    called("p1", "PreToolUse", 6, ("Read", "/w/repo/c")),
+                    notice("p2", 7),
+                    called("p2", "PostToolUse", 8, ("Edit", "/w/repo/b")),
+                ],
+            ),
+            (Running, "/w/repo", "b", vec![p1, p2]),
+        ),
+        (
+            "a permission notice, which may be of a worker that still runs",
+            and(&running, &[notice("p1", 6)]),
+            (NeedsYou, "/w/repo", "b", vec![p1, p2]),
+        ),
+        (
+            "an MCP server's question",
+            and(&running, &[under("p1", "Elicitation", 6, json!({}))]),
             (Running, "/w/repo", "b", vec![p1, p2]),
         ),
         (
@@ -625,9 +651,14 @@ fn a_late_lines_end_trees_are_the_running_turns_and_its_worker_is_its_own_turns(
     assert_eq!(studio.turn_trees(LATE, 1, "/w/side"), None);
     let trees = |studio: &Studio, turn| studio.turn_trees(LATE, turn, "/w/repo").unwrap();
     assert_eq!(trees(&studio, 0), ("t1".into(), Some("t2".into())));
-    assert_eq!(trees(&studio, 1), ("t2".into(), Some("late".into())));
+    // The running turn's diff goes on to its live tree.
+    assert_eq!(trees(&studio, 1), ("t2".into(), None));
     let worker = studio.session(LATE).unwrap().subagent("w1").unwrap();
     assert_eq!(worker.turn, Some(0));
+
+    let bare = [&lines[..], &[under("p2", "Stop", 5, json!({}))]].concat();
+    let ended = taken("late trees, then an end with none", &bare);
+    assert_eq!(trees(&ended, 1), ("t2".into(), Some("late".into())));
 
     let end = under(
         "p2",

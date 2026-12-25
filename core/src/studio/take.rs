@@ -802,8 +802,14 @@ impl Take<'_> {
     /// recorded as a question's, so its turn's summary and the history read it as one.
     fn question_replied(&mut self, call: &str, replies: &[crate::Answered]) {
         // An answer its own call returned (#1463) closes that call's block alone, as its end does.
-        if !self.event.tool_ends() && self.past.is_none() {
-            self.session.blocks.retain(|b| b.cause != Cause::Question);
+        // An earlier turn's answers none the running turn asked.
+        if !self.event.tool_ends() {
+            let session = &mut *self.session;
+            let running = self.past.and(session.current_turn());
+            let started = running.map(|turn| session.turns[turn].started_at);
+            session.blocks.retain(|b| {
+                b.cause != Cause::Question || started.is_some_and(|started| b.at >= started)
+            });
         }
         if replies.is_empty() {
             return;
@@ -1259,14 +1265,11 @@ impl Take<'_> {
                 turn: self.past.or(session.current_turn()),
             });
         }
-        // A late call whose result landed first does not run.
-        let row = session
-            .ledger
-            .row(event.agent_id.as_deref(), event.call_id());
-        if self.past.is_some() && row.is_some_and(|r| r.finished().is_some()) {
+        // An earlier turn's call neither asks nor is what a permission notice is about.
+        if self.past.is_some() {
             return;
         }
-        let asks = (tool.asks() && self.past.is_none()).then(|| match tool.kind {
+        let asks = tool.asks().then(|| match tool.kind {
             ToolKind::Question => WaitingOn::questions(&tool.input["questions"], "question"),
             _ => WaitingOn::Other,
         });
