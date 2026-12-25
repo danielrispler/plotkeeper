@@ -431,28 +431,37 @@ fn world(row: &Row) -> World {
 }
 
 impl World {
-    /// Each fake's calls, by its path in the world, once `want` calls have arrived in all, and a moment more for one
-    /// that should not: the editors start detached, so the reply comes before they record.
-    fn started(&self, want: usize) -> Vec<(String, Vec<String>)> {
-        let seen = || -> Vec<(String, Vec<String>)> {
-            (self.fakes.iter())
-                .flat_map(|fake| {
-                    let at = fake.strip_prefix(&self.root).unwrap().display();
-                    let at = at.to_string().replace('\\', "/");
-                    calls(fake)
-                        .into_iter()
-                        .map(move |call| (at.clone(), call.args))
-                })
-                .collect()
-        };
+    /// Each fake's calls so far, by its path in the world.
+    fn seen(&self) -> Vec<(String, Vec<String>)> {
+        (self.fakes.iter())
+            .flat_map(|fake| {
+                let at = fake.strip_prefix(&self.root).unwrap().display();
+                let at = at.to_string().replace('\\', "/");
+                calls(fake)
+                    .into_iter()
+                    .map(move |call| (at.clone(), call.args))
+            })
+            .collect()
+    }
+
+    /// Waits until `want` calls have arrived in all: the editors start detached, so the reply comes before they record.
+    fn arrived(&self, want: usize) {
         let end = Instant::now() + Duration::from_secs(10);
-        while seen().len() < want && Instant::now() < end {
+        while self.seen().len() < want && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(10));
         }
-        std::thread::sleep(Duration::from_millis(200));
-        seen()
+    }
+
+    /// Each fake's calls once `want` have arrived, and a moment more for one that should not.
+    fn started(&self, want: usize) -> Vec<(String, Vec<String>)> {
+        self.arrived(want);
+        std::thread::sleep(MOMENT);
+        self.seen()
     }
 }
+
+/// How long a program that should not have started gets to record its call.
+const MOMENT: Duration = Duration::from_millis(200);
 
 /// Every row's editor is started as its own program: no shell on `PATH` starts, no `.cmd` runs, and neither source names
 /// one. The editor gets no `ELECTRON_RUN_AS_NODE`, with which Cursor and VS Code would start as plain Node.
@@ -462,10 +471,19 @@ fn windows_opens_the_file_in_the_editors_own_program_or_its_url() {
     isolated_home::set();
     // SAFETY: nextest runs each test in a process of its own, and this one has started no thread yet.
     unsafe { std::env::set_var("ELECTRON_RUN_AS_NODE", "1") };
+    let mut opened = Vec::new();
     for row in rows() {
         let world = world(&row);
         let reply = (world.switchboard).open_file(row.setting, Path::new(row.file), row.line);
         assert_eq!(reply, row.reply.map_err(String::from), "{}", row.name);
+        let urls = HOST.with_borrow(|host| host.urls.clone());
+        assert_eq!(urls, row.urls, "{}: URLs", row.name);
+        world.arrived(row.started.len());
+        opened.push((row, world));
+    }
+    // One moment for the rows together.
+    std::thread::sleep(MOMENT);
+    for (row, world) in opened {
         let started: Vec<(String, Vec<String>)> = (row.started.iter())
             .map(|(at, args)| {
                 (
@@ -474,14 +492,7 @@ fn windows_opens_the_file_in_the_editors_own_program_or_its_url() {
                 )
             })
             .collect();
-        assert_eq!(
-            world.started(started.len()),
-            started,
-            "{}: started",
-            row.name
-        );
-        let urls = HOST.with_borrow(|host| host.urls.clone());
-        assert_eq!(urls, row.urls, "{}: URLs", row.name);
+        assert_eq!(world.seen(), started, "{}: started", row.name);
         for file in &row.have {
             if let Cmd(at, _) = file {
                 let ran = world.root.join(format!("{at}.started")).exists();

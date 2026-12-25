@@ -151,65 +151,74 @@ fn a_launched_run_ends_with_nothing_it_started_left_running() {
             Duration::from_secs(600),
         ),
     ];
-    for (ending, waits, limit) in rows {
-        let (dir, harness) = folder_and_harness(waits);
-        let (mut runner, mut changes) = open(dir.path(), &harness);
-        let folder = runner.new_folder().unwrap();
-        let id = runner
-            .submit(Request {
-                kind: Kind::BackLaw,
-                project: PROJECT.into(),
-                folder: folder.clone(),
-                prompt: "Back the law".into(),
-                limits: Limits { timeout: limit },
-                model: None,
-                units: None,
-                update: false,
-                subject: None,
-            })
-            .unwrap();
-        let run = folder.parent().unwrap().to_path_buf();
-        soon(
-            &format!("{ending:?}: the harness started no helper"),
-            || helper_pid(&harness).is_some(),
-        );
-        let started = helper_pid(&harness).unwrap();
-        let launched = launcher(&run);
-        match ending {
-            Finishes | PastItsLimit => {}
-            Cancelled => {
-                runner.cancel(&id).unwrap();
-                assert!(!run.exists(), "Cancel left the run's folder");
-            }
-            OutlivesTheRunner => {
-                // plotkeeper stops: its runner is gone, and the run goes on.
-                drop((runner, changes));
-                (runner, changes) = open(dir.path(), &harness);
-                assert_eq!(state(&runner, &id), Some(RunState::Running));
-            }
+    // At once: two of them wait ten seconds.
+    std::thread::scope(|scope| {
+        for (ending, waits, limit) in rows {
+            scope.spawn(move || launched(ending, waits, limit));
         }
-        if ending != Cancelled {
-            until(&runner, &changes, |r| {
-                state(r, &id) == Some(RunState::Ended)
-            });
-            let outcome = runner.outcome(&id).unwrap();
-            let want = match ending {
-                PastItsLimit => (End::TimedOut, None),
-                _ => (End::Done, Some(0)),
-            };
-            assert_eq!((outcome.end, outcome.exit), want, "{ending:?}: {outcome:?}");
-            if want.0 == End::Done {
-                assert_eq!(outcome.result, "The law is backed.");
-            }
+    });
+}
+
+/// One row of `a_launched_run_ends_with_nothing_it_started_left_running`.
+fn launched(ending: Ending, waits: Duration, limit: Duration) {
+    use Ending::*;
+    let (dir, harness) = folder_and_harness(waits);
+    let (mut runner, mut changes) = open(dir.path(), &harness);
+    let folder = runner.new_folder().unwrap();
+    let id = runner
+        .submit(Request {
+            kind: Kind::BackLaw,
+            project: PROJECT.into(),
+            folder: folder.clone(),
+            prompt: "Back the law".into(),
+            limits: Limits { timeout: limit },
+            model: None,
+            units: None,
+            update: false,
+            subject: None,
+        })
+        .unwrap();
+    let run = folder.parent().unwrap().to_path_buf();
+    soon(
+        &format!("{ending:?}: the harness started no helper"),
+        || helper_pid(&harness).is_some(),
+    );
+    let started = helper_pid(&harness).unwrap();
+    let launched = launcher(&run);
+    match ending {
+        Finishes | PastItsLimit => {}
+        Cancelled => {
+            runner.cancel(&id).unwrap();
+            assert!(!run.exists(), "Cancel left the run's folder");
         }
-        soon(&format!("{ending:?}: the helper outlived the run"), || {
-            !running(started)
-        });
-        soon(
-            &format!("{ending:?}: the launcher outlived the run"),
-            || !running(launched),
-        );
+        OutlivesTheRunner => {
+            // plotkeeper stops: its runner is gone, and the run goes on.
+            drop((runner, changes));
+            (runner, changes) = open(dir.path(), &harness);
+            assert_eq!(state(&runner, &id), Some(RunState::Running));
+        }
     }
+    if ending != Cancelled {
+        until(&runner, &changes, |r| {
+            state(r, &id) == Some(RunState::Ended)
+        });
+        let outcome = runner.outcome(&id).unwrap();
+        let want = match ending {
+            PastItsLimit => (End::TimedOut, None),
+            _ => (End::Done, Some(0)),
+        };
+        assert_eq!((outcome.end, outcome.exit), want, "{ending:?}: {outcome:?}");
+        if want.0 == End::Done {
+            assert_eq!(outcome.result, "The law is backed.");
+        }
+    }
+    soon(&format!("{ending:?}: the helper outlived the run"), || {
+        !running(started)
+    });
+    soon(
+        &format!("{ending:?}: the launcher outlived the run"),
+        || !running(launched),
+    );
 }
 
 #[test]

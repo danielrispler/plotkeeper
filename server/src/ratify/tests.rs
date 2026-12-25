@@ -1294,7 +1294,13 @@ mod git_repo {
                 );
             }
             commit(root, &head_map.to_string(), case, "1100000000");
-            for trusted in [false, true] {
+            // Only a head's toolchain file is read by trust, so a head without one is checked once.
+            let trusts: &[bool] = if case == "toolchain file" {
+                &[false, true]
+            } else {
+                &[true]
+            };
+            for &trusted in trusts {
                 let check = at("HEAD", trusted);
                 // Trusted, the head's toolchain file breaks `cargo metadata`: one more problem, and no Cargo dependency.
                 let broken = trusted && case == "toolchain file";

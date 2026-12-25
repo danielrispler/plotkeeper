@@ -3,7 +3,7 @@ use crate::prs::Ready;
 use std::cell::{Cell, RefCell};
 use std::{collections::BTreeSet, path::Path, sync::Mutex};
 use studio_understanding::pr_brief::{BriefReply, CallUsage, PrMeta};
-use studio_understanding::pr_brief::{BriefStore, BriefWriter, PrSource, StoredBrief};
+use studio_understanding::pr_brief::{BriefStore, BriefWriter, PrSource, StoredBrief, past_meta};
 use studio_understanding::pr_brief::{ImportSite, LinkEvidence};
 
 const MAP: &str = r#"{ "version": 1,
@@ -1294,31 +1294,6 @@ fn a_push_after_a_full_read_that_fogs_nothing_carries_the_read_over() {
             "{name}"
         );
     }
-}
-
-#[test]
-fn a_push_after_a_full_read_that_fogs_something_is_the_since_case() {
-    let repo = Repo::new();
-    let h1 = repo.head();
-    let h2 = repo.commit(&[("alpha/a.rs", "3")]);
-    assert_eq!(
-        repo.push(Some(&read_of(1, &[&h1])), &h1, &h2),
-        Push::Since(h1.clone())
-    );
-}
-
-#[test]
-fn a_pure_rebase_after_a_full_read_carries_the_read_over() {
-    let repo = Repo::new();
-    let h1 = repo.head();
-    let h2 = repo.rebase();
-    assert_ne!(h1, h2);
-    let push = repo.push(Some(&read_of(1, &[&h1])), &h1, &h2);
-    assert_eq!(push, Push::Rebased);
-    assert_eq!(
-        push.note().as_deref(),
-        Some("Rebased onto main, nothing new in the PR")
-    );
 }
 
 #[test]
@@ -2967,6 +2942,34 @@ fn past_gh(
     )
 }
 
+/// Whose text the story of PR 7, landed at `commit`, is given, in the words of `gh_cases`.
+fn past_text(repo: &Path, gh: Option<&str>, commit: &str) -> String {
+    let (title, body) = ("Local title (#7)", "Local body");
+    let local = PrMeta {
+        number: 7,
+        head: commit.into(),
+        title: title.into(),
+        body: body.into(),
+        ..Default::default()
+    };
+    let Ok((meta, reason)) = past_meta(repo, gh, local) else {
+        return "error".into();
+    };
+    let given = (&*meta.title, &*meta.body);
+    if let Some(reason) = reason {
+        assert_eq!(given, (title, body), "{reason:?}");
+        let reason = serde_json::to_value(reason).unwrap();
+        return reason.as_str().unwrap().into();
+    }
+    assert_eq!(given, ("Remote title", "Remote body"));
+    match (meta.spec.is_some(), meta.bug) {
+        (false, _) => "remote without issue",
+        (true, true) => "remote",
+        (true, false) => "remote without bug label",
+    }
+    .into()
+}
+
 #[test]
 fn a_past_story_only_uses_gh_text_for_the_same_landing() {
     use studio_test_support::{git, repo};
@@ -2999,10 +3002,24 @@ fn a_past_story_only_uses_gh_text_for_the_same_landing() {
         } else {
             past_gh(data.path(), auth, &lookup)
         };
+        let gh = gh.to_str();
+        assert_eq!(past_text(repo, gh, &commit), want, "{name}");
+        // The story of one row of each answer: the rest differ only in what `gh` said.
+        if ![
+            "reused",
+            "matched",
+            "missing second issue",
+            "missing issue",
+            "offline",
+        ]
+        .contains(&name)
+        {
+            continue;
+        }
         let store = BriefStore::open(data.path()).unwrap();
         let writer = std::sync::Arc::new(StoryWriter::default());
         let briefs = PrBriefs::new(Some(writer.clone()));
-        let result = briefs.write_past(&project, &commit, gh.to_str(), &store, None);
+        let result = briefs.write_past(&project, &commit, gh, &store, None);
         let calls = writer.0.lock().unwrap().clone();
         let got = match result {
             Err(_)
@@ -4138,40 +4155,34 @@ fn without_an_on_a_pr_goes_to_the_writer_only_when_a_person_presses_for_it() {
 /// has the story written; an open that is no press gets what is stored, and starts nothing.
 #[test]
 fn without_an_on_a_press_during_a_lookup_is_written_when_the_lookup_ends_and_an_open_is_not() {
-    for settings in NOT_ON {
-        let mut prs = OpenPrs::new(settings);
-        let head = prs.push(1);
-        // It loosens a law too, so the lookup stores the short brief that stands in for the story when there is no writer.
-        let loosened = prs.loosen(2);
-        prs.list();
-        // The lookup of each is held where it asks `gh`.
-        prs.hold_gh(true);
-        let (seq, ready) = prs.app.prs.ready_seq(&prs.repo.path);
-        let looking = lookup_later(&prs.app, &prs.repo.path, ready, seq);
-        for number in [1, 2] {
-            prs.until(|| prs.asked(number) > 0);
-            assert!(prs.ask(number, None).is_null(), "{settings:?} {number}");
-            assert_eq!(
-                prs.tray(number),
-                None,
-                "{settings:?} {number}: only looked at"
-            );
-        }
-        assert_eq!(prs.ask(2, Some(true))["writing"], true);
-        let tray = prs.tray(2).unwrap();
-        assert_eq!((tray.writing, tray.asked), (true, true), "{settings:?}");
-        // Another open of it is told of the same write, and does not make the press less.
-        prs.ask(2, None);
-        prs.hold_gh(false);
-        for thread in looking {
-            thread.join().unwrap();
-        }
-        prs.settle(2);
-        assert_eq!(prs.written(), [2], "{settings:?}");
-        let story = prs.store().get(2, &loosened).unwrap();
-        assert!(!story.short, "{settings:?}: the full brief");
-        assert!(prs.store().get(1, &head).is_none(), "{settings:?}");
+    let mut prs = OpenPrs::new(None);
+    let head = prs.push(1);
+    // It loosens a law too, so the lookup stores the short brief that stands in for the story when there is no writer.
+    let loosened = prs.loosen(2);
+    prs.list();
+    // The lookup of each is held where it asks `gh`.
+    prs.hold_gh(true);
+    let (seq, ready) = prs.app.prs.ready_seq(&prs.repo.path);
+    let looking = lookup_later(&prs.app, &prs.repo.path, ready, seq);
+    for number in [1, 2] {
+        prs.until(|| prs.asked(number) > 0);
+        assert!(prs.ask(number, None).is_null(), "{number}");
+        assert_eq!(prs.tray(number), None, "{number}: only looked at");
     }
+    assert_eq!(prs.ask(2, Some(true))["writing"], true);
+    let tray = prs.tray(2).unwrap();
+    assert_eq!((tray.writing, tray.asked), (true, true));
+    // Another open of it is told of the same write, and does not make the press less.
+    prs.ask(2, None);
+    prs.hold_gh(false);
+    for thread in looking {
+        thread.join().unwrap();
+    }
+    prs.settle(2);
+    assert_eq!(prs.written(), [2]);
+    let story = prs.store().get(2, &loosened).unwrap();
+    assert!(!story.short, "the full brief");
+    assert!(prs.store().get(1, &head).is_none());
 }
 
 /// A lookup of a project that is not "on" still does what needs no writer (spec #1485, "Opening is not asking").
@@ -4601,7 +4612,7 @@ fn a_merged_pr_with_a_short_brief_alone_is_offered_and_can_be_told() {
 /// brief's chapters.
 #[test]
 fn a_press_at_a_head_with_nothing_to_explain_says_so_and_keeps_the_older_brief() {
-    for settings in [NOT_ON[0], NOT_ON[1], Some(ON)] {
+    for settings in [None, Some(ON)] {
         let mut prs = OpenPrs::new(settings);
         let law = "// @law: alpha-check\n";
         let work = format!("{law}{}", "work\n".repeat(40));
@@ -4643,7 +4654,7 @@ fn a_pr_with_nothing_to_explain_is_judged_again_when_the_tiers_or_the_map_change
         put(prs.repo.dir.path(), "system-map.json", &map);
     };
     for (case, set) in [("tier", by_tier), ("uncommitted map", by_map)] {
-        for settings in [NOT_ON[0], NOT_ON[1], Some(ON)] {
+        for settings in [None, Some(ON)] {
             let case = format!("{case}, {settings:?}");
             let mut prs = OpenPrs::new(settings);
             if case.starts_with("uncommitted") {

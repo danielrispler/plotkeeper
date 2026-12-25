@@ -85,7 +85,7 @@ fn a_real_cline_session_is_recorded_with_its_prompt_file_project_and_process() {
         String::from_utf8_lossy(&provider.stdout),
         String::from_utf8_lossy(&provider.stderr)
     );
-    install(&home, &cline, &[], "Cline: cline plugin install");
+    install("cline", &home, &cline, &[], "Cline: cline plugin install");
 
     let mut run = Command::new(&cline);
     run.args(["-P", "openai-compatible", "-m", "m", "--cwd"])

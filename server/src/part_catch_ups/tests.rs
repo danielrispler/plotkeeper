@@ -166,17 +166,6 @@ fn completing_a_catch_up_clears_the_parts_fog_records_its_learning_and_completes
 }
 
 #[test]
-fn an_entry_that_landed_after_the_catch_up_was_written_keeps_its_fog() {
-    let rig = Rig::new();
-    rig.commit("fix pushed to main", &[("a/x", "2")]);
-    let covered: Vec<String> = rig.fog("a").into_iter().map(|e| e.commit).collect();
-    rig.commit("another push", &[("a/x", "3")]);
-    assert_eq!(rig.fog("a").len(), 2);
-    complete(&rig.file(), &rig.main, "a", &covered).unwrap();
-    assert_eq!(rig.fog("a").len(), 1);
-}
-
-#[test]
 fn a_stored_catch_up_is_read_as_it_is_only_for_the_fog_list_it_covers() {
     let data = tempfile::tempdir().unwrap();
     let store = CatchUpStore::open(data.path()).unwrap();

@@ -10,15 +10,14 @@ use studio_test_support::git;
 
 use crate::common::{folder, write};
 
-/// A repository tracking `files`, each with its text, in its index: the scan lists them with `git ls-files`.
-fn tracked(files: &[(&str, &str)]) -> (tempfile::TempDir, String) {
+/// A plain folder holding `files`, each with its text, and their sorted list, which `scan` reads with `git ls-files`.
+fn listed(files: &[(&str, &str)]) -> (tempfile::TempDir, String, Vec<String>) {
     let (dir, root) = folder();
-    git(dir.path(), &["init", "-q", "-b", "main"]);
     for (file, text) in files {
         write(dir.path(), file, text);
     }
-    git(dir.path(), &["add", "-A"]);
-    (dir, root)
+    let list: BTreeSet<String> = files.iter().map(|(file, _)| (*file).to_string()).collect();
+    (dir, root, list.into_iter().collect())
 }
 
 /// `n` files `<folder>/f<i>.ts`.
@@ -57,8 +56,8 @@ struct Found {
 
 fn found(files: &[(String, &str)]) -> Found {
     let files: Vec<(&str, &str)> = files.iter().map(|(f, t)| (f.as_str(), *t)).collect();
-    let (_dir, root) = tracked(&files);
-    let scan = system_map::scan(Path::new(&root)).unwrap();
+    let (_dir, root, files) = listed(&files);
+    let scan = system_map::scan_files(Path::new(&root), &files);
     let strs = |v: &Value| -> Vec<String> {
         v.as_array()
             .unwrap()
@@ -535,13 +534,13 @@ fn parts_with_the_same_last_folder_take_their_parents_into_the_id() {
         "pnpm-workspace.yaml".into(),
         "packages:\n  - 'apps/*'\n  - 'packages/*'\n",
     ));
-    let (_dir, root) = tracked(
+    let (_dir, root, files) = listed(
         &tree
             .iter()
             .map(|(f, t)| (f.as_str(), *t))
             .collect::<Vec<_>>(),
     );
-    let scan = system_map::scan(Path::new(&root)).unwrap();
+    let scan = system_map::scan_files(Path::new(&root), &files);
     let ids: Vec<&str> = scan.map["parts"]
         .as_array()
         .unwrap()
@@ -701,8 +700,12 @@ fn the_proposed_map_fails_the_check_only_on_the_loose_files_and_tests() {
         ),
     ];
     for (name, tree, unowned) in cases {
-        let listed: Vec<(&str, &str)> = tree.iter().map(|(f, t)| (f.as_str(), *t)).collect();
-        let (_dir, root) = tracked(&listed);
+        let tree_of: Vec<(&str, &str)> = tree.iter().map(|(f, t)| (f.as_str(), *t)).collect();
+        let (dir, root, _) = listed(&tree_of);
+        // The one test here on a real repository: `scan` lists the files its index tracks.
+        git(dir.path(), &["init", "-q", "-b", "main"]);
+        git(dir.path(), &["add", "-A"]);
+        write(dir.path(), "untracked/f.ts", "x\n");
         let scan = system_map::scan(Path::new(&root)).unwrap();
         let names = tree.iter().map(|(f, _)| f.clone()).collect();
         let report = system_map::check_text(Path::new(&root), names, &scan.map.to_string());
@@ -884,9 +887,9 @@ fn each_loose_folder_is_placed_by_the_rule_with_its_reason() {
         ),
     ];
     for (name, tree, want) in cases {
-        let listed: Vec<(&str, &str)> = tree.iter().map(|(f, t)| (f.as_str(), *t)).collect();
-        let (_dir, root) = tracked(&listed);
-        let scan = system_map::scan(Path::new(&root)).unwrap();
+        let tree: Vec<(&str, &str)> = tree.iter().map(|(f, t)| (f.as_str(), *t)).collect();
+        let (_dir, root, files) = listed(&tree);
+        let scan = system_map::scan_files(Path::new(&root), &files);
         let got: Vec<_> = scan
             .placements
             .iter()
@@ -969,9 +972,9 @@ fn a_scan_that_proposes_no_part_names_what_it_did_not_recognise() {
     ];
     let mut wrong = Vec::new();
     for (name, list, want) in cases {
-        let listed: Vec<(&str, &str)> = list.iter().map(|f| (*f, "x\n")).collect();
-        let (_dir, root) = tracked(&listed);
-        let scan = system_map::scan(Path::new(&root)).unwrap();
+        let tree: Vec<(&str, &str)> = list.iter().map(|f| (*f, "x\n")).collect();
+        let (_dir, root, files) = listed(&tree);
+        let scan = system_map::scan_files(Path::new(&root), &files);
         let got: Vec<(&str, &str, usize)> = scan
             .unrecognised
             .iter()
@@ -1009,7 +1012,7 @@ const OFF: &[&str] = &[
     "tools",
 ];
 
-/// The scan of a repository tracking `tree`, with the invariants of the part budget checked on it (#1403, "Stage 2"), each path of
+/// The scan of `tree`, with the invariants of the part budget checked on it (#1403, "Stage 2"), each path of
 /// each part read as the map reads it, by the check run on each part alone:
 /// 1. every code file the scan counts, tests included, outside hidden folders, folders placed off by name and ticked copies, is
 ///    owned by exactly one part, and no file by two;
@@ -1020,10 +1023,9 @@ const OFF: &[&str] = &[
 /// (Each split adding one part and each merge lowering the count are `debug_assert`s of the rule itself.)
 fn proposed(name: &str, tree: &[(String, &'static str)]) -> (system_map::Scan, Vec<String>) {
     let mut problems: Vec<String> = Vec::new();
-    let listed: Vec<(&str, &str)> = tree.iter().map(|(f, t)| (f.as_str(), *t)).collect();
-    let (_dir, root) = tracked(&listed);
-    let scan = system_map::scan(Path::new(&root)).unwrap();
-    let files = system_map::tracked_files(Path::new(&root)).unwrap();
+    let tree: Vec<(&str, &str)> = tree.iter().map(|(f, t)| (f.as_str(), *t)).collect();
+    let (_dir, root, files) = listed(&tree);
+    let scan = system_map::scan_files(Path::new(&root), &files);
     let map = &scan.map;
     let parts = map["parts"].as_array().unwrap();
     let mut owners: BTreeMap<String, Vec<String>> = BTreeMap::new();
