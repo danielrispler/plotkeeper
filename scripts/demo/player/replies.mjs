@@ -1,4 +1,4 @@
-// What a recording holds (spec danielrispler/plotkeeper#1608, "The recorder"). The recorder saves by this list, and the player answers by it.
+// What a recording holds (spec #1608, "The recorder"). The recorder saves by this list, and the player answers by it.
 // A recording is `tape.jsonl`, one JSON line for each thing the page received, with times in epoch milliseconds:
 //   { kind: "start", at, version, project }                 the first line
 //   { kind: "reply", name, args, asked, at, ok, body }      `ok` false: a refusal, and `body` says why
