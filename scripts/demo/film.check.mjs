@@ -129,16 +129,18 @@ take("what can't be rendered stops it, with what and when", async () => {
   }
 });
 
-take("the same seconds rendered twice are the same pictures, through a move between two parts", async () => {
+take("the whole recording rendered five times is the same pictures, through each move between two parts", async () => {
   const { at, id } = moveIn(explained);
-  const shot = { from: at - 300 - cut.from, ms: 2000, fps: 15, scale: 2 };
-  const [one, other] = await Promise.all([film(explained, shot), film(explained, shot)]);
+  const presses = [{ at: 3000, on: { part: "cart" } }, { at: 4500, on: "close" }, { at: 4650, on: { part: "mail" } }, { at: 4850, on: "close" }];
+  const [one, ...others] = await Promise.all(Array.from({ length: 5 }, () => film(explained, { ms: 10_000, fps: 10, strip: true, sheet: "whole", presses })));
   assert.equal(one.code, 0, one.said);
-  assert.equal(one.files.length, 30);
-  assert.deepEqual(one.pictures.flatMap((picture, i) => (other.pictures[i]?.equals(picture) ? [] : [i])), [], "frames that differ");
-  assert.deepEqual(other.frames, one.frames);
-  const places = one.frames.map(({ agents }) => agents[id].slice(0, 2).join());
-  assert(new Set(places).size > 10, `it moves over many frames: ${places.join(" ")}`);
+  assert.equal(one.files.length, 100);
+  for (const other of others) {
+    assert.deepEqual(one.pictures.flatMap((picture, i) => (other.pictures[i]?.equals(picture) ? [] : [i])), [], "frames that differ");
+    assert.deepEqual(other.frames, one.frames);
+  }
+  const places = one.frames.filter(({ recorded }) => recorded > at - 300 && recorded < at + 2000).map(({ agents }) => agents[id].slice(0, 2).join());
+  assert(new Set(places).size > 5, `it moves over many frames: ${places.join(" ")}`);
   assert(new Set(one.pictures.map((picture) => picture.toString("base64"))).size > 10);
 });
 
