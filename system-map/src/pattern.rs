@@ -38,7 +38,7 @@ impl Pattern {
 }
 
 /// Whether `pattern` matches all of `path`. A loop, not a recursion: the pattern may come from an untrusted
-/// repository, and one of any length must not use more stack.
+/// repository, and one of any length must not use more stack. It costs no more than the pattern's length times the path's.
 fn segments_match(pattern: &[String], path: &[&str]) -> bool {
     // Whether the pattern's segments read so far match the path's first `at` ones, for each `at`.
     let mut matched = vec![false; path.len() + 1];

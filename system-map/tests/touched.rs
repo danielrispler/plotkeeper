@@ -40,7 +40,7 @@ fn a_path_missing_from_the_repository_is_placed_by_its_pattern() {
 #[test]
 fn star_and_double_star_and_exact_patterns_place_paths() {
     let mut map = base();
-    map["parts"][0]["paths"] = json!(["alpha/*.rs", "alpha/**/deep.rs"]);
+    map["parts"][0]["paths"] = json!(["alpha/*.rs", "alpha/**/deep.rs", "alpha/**/alpha/c.txt"]);
     map["parts"][1]["paths"] = json!(["beta/exact.txt"]);
     let got = touched(
         &map,
@@ -49,6 +49,7 @@ fn star_and_double_star_and_exact_patterns_place_paths() {
             "alpha/x/y/deep.rs",
             "beta/exact.txt",
             "alpha/sub/a.rs",
+            "alpha/c.txt",
             "beta/other.txt",
         ],
     );
@@ -59,7 +60,10 @@ fn star_and_double_star_and_exact_patterns_place_paths() {
             ("beta", vec!["beta/exact.txt"])
         ]
     );
-    assert_eq!(got.unowned, vec!["alpha/sub/a.rs", "beta/other.txt"]);
+    assert_eq!(
+        got.unowned,
+        vec!["alpha/c.txt", "alpha/sub/a.rs", "beta/other.txt"]
+    );
 }
 
 #[test]

@@ -80,6 +80,7 @@ fn a_failing_repository_exits_non_zero_with_a_line_per_problem() {
 #[test]
 fn a_pattern_of_many_segments_gets_an_answer_from_the_working_tree_and_from_a_commit() {
     let mut map = base();
+    // Ten times the library test's: the binary's main thread has a larger stack than a test's.
     map["parts"][0]["paths"] = serde_json::json!(["alpha/", "**/".repeat(200_000) + "a.rs"]);
     map["parts"][1]["paths"] = serde_json::json!(["beta/", "b/".repeat(200_000)]);
     let (_dir, root) = project(&map, &FILES);
