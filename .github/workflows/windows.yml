@@ -99,7 +99,9 @@ jobs:
       # variable is set, and fails if `claude.exe`, `codex.cmd`, `opencode.exe`, `copilot.cmd`, `qwen.cmd` or `cline.cmd` is not on
       # the PATH. Without its variable a test passes at once and prints `skipped:`, so a printed one turns the step red here.
       - name: End-to-end tests with the real agents
+        id: e2e
         if: matrix.shard == 2
+        timeout-minutes: 10
         shell: bash
         env:
           PLOTKEEPER_E2E_CLAUDE: "1"
@@ -108,17 +110,19 @@ jobs:
           PLOTKEEPER_E2E_COPILOT: "1"
           PLOTKEEPER_E2E_QWEN: "1"
           PLOTKEEPER_E2E_CLINE: "1"
+        # Into a file, not through a pipe: a process that a test leaves running keeps a pipe open, and `tee` then waits for it. A job
+        # on `main` sat here until its 60 minutes were up, with every test passed.
+        run: cargo nextest run --locked --workspace -E 'binary(/^e2e_/)' --success-output final > "$RUNNER_TEMP/e2e.log" 2>&1
+      # A step of its own, so the log shows after a timeout too.
+      - name: What the end-to-end tests said
+        if: ${{ !cancelled() && steps.e2e.outcome != 'skipped' }}
+        shell: bash
         run: |
-          # Into a file, not through a pipe: a process that a test leaves running keeps a pipe open, and `tee` then waits for it. Two
-          # git processes left by the OpenCode test held a job on `main` until its 60 minutes were up, with every test passed.
-          status=0
-          cargo nextest run --locked --workspace -E 'binary(/^e2e_/)' --success-output final > "$RUNNER_TEMP/e2e.log" 2>&1 || status=$?
           cat "$RUNNER_TEMP/e2e.log"
           if grep "skipped: PLOTKEEPER_E2E" "$RUNNER_TEMP/e2e.log"; then
-            echo "::error::an end-to-end test ran without its agent: set its variable in this step"
+            echo "::error::an end-to-end test ran without its agent: set its variable in the step above"
             exit 1
           fi
-          exit $status
       # The wire samples' type-check needs every sample, and the shards split the tests that write them, so shard 1 runs them all.
       - if: matrix.shard == 1
         shell: bash
