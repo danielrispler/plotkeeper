@@ -226,7 +226,14 @@ walk("a frame leaves the scroll to the page around it, and its first press works
   await press(page, "#map-sheet .sheet-close");
   await opens(page, null);
   await drag(page, pull);
-  near(await place(page, "cart"), [stood[0] + 60, stood[1] + 20], "the bare map after a press");
+  const moved = [stood[0] + 60, stood[1] + 20];
+  near(await place(page, "cart"), moved, "the bare map after a press");
+  await press(page, plate("cart"));
+  await opens(page, "part");
+  await press(page, "#map-sheet .sheet-close");
+  await opens(page, null);
+  await delay(600);
+  near(await place(page, "cart"), moved, "a map that was moved by hand stays");
   assert.equal((await told(page, "ready")).length, 1);
   assert.deepEqual([page.errors, await page.js("window.wrong")], [[], []]);
 });

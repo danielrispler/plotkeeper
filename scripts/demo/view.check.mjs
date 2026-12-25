@@ -97,6 +97,20 @@ async function tabOver(page, when) {
   assert.deepEqual(at.filter((stray) => stray !== null), [], `${when}: the focus`);
 }
 
+// The page moves the map so that a panel doesn't cover its part, and there is no Fit here to bring the other parts back.
+async function comesBack(page) {
+  const last = await page.js(`[...document.querySelectorAll("#map .plate")].map((node) => [node.getBoundingClientRect().right, node.dataset.id]).sort(([a], [b]) => b - a)[0][1]`);
+  const world = () => page.js(`document.querySelector(".map-world").style.transform`);
+  const stood = await world();
+  await press(page, plate(last));
+  await opens(page, "part");
+  await still(page);
+  await press(page, allowed.close);
+  await opens(page, null);
+  await still(page);
+  assert.deepEqual([await world(), await page.js(names)], [stood, []], "the map stands as before, with each part in view");
+}
+
 const line = ({ js }) => js(`document.querySelector(".demo-line")?.textContent`);
 const says = (page, words) => until(`"${words}"`, async () => await line(page) === words, 3000);
 // What a press can change: what is open and what it shows, how it plays and what the strip says.
@@ -228,6 +242,7 @@ for (const [what, path, given, own] of [
     await tabOver(page, "the map");
     assert.deepEqual(await page.js(names), [], "each part's name is whole and in view");
     await readsAPart(page, seen, done);
+    await comesBack(page);
     await readsTheChange(page, seen, done, given.width);
     assert.equal(await ringed(page), null, "each ring is gone for good");
     // One that is on its way is let through to its part.
@@ -340,6 +355,7 @@ walk("with reduced motion the ring stands still, and without the strip the chang
   await opens(page, "part");
   await press(page, allowed.close);
   await until("the ring on the change", async () => (await page.js(ring)).join() === "map-tray", 3000);
+  await comesBack(page);
 });
 
 describe("a visitor's view", { concurrency: 4 }, () => {

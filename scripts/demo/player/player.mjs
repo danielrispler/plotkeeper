@@ -169,6 +169,8 @@ function look() {
     if (open === "part") wish++;
   }
   if (before.open === "change" && open !== "change" && led) lend(true);
+  // The page moved the map so that a panel didn't cover its part, and Fit isn't here to bring the others back.
+  if (!open && !led && !steered && !film) page.map.fitMap();
   rest();
 }
 
@@ -312,6 +314,8 @@ function closeAll() {
 // ---- The camera of the page around it.
 
 let [led, lending] = [null, false];
+// Whether a visitor has moved the map by hand.
+let steered = false;
 // It leads but while a visitor reads the explanation, which frames its own parts.
 const leads = () => led !== null && !(shown.open === "change" && shown.by === byVisitor);
 // `glide` as the page's own camera does; one that follows a scroll is there at once.
@@ -403,6 +407,9 @@ async function start() {
   const [map, surface, model, agents, sheet, brief, story, logos] = await Promise.all(["map", "map-surface", "map-model", "map-agents", "map-sheet", "map-brief-player", "map-brief", "logos"].map(own));
   page = { map, model, agents, sheet, brief, story, logos };
   map.onCamera(() => { if (led && !lending && opening?.by === byPage && page.brief.player.current()) lend(false); });
+  map.onCamera(() => { steered ||= stage()?.matches(".panning") ?? false; });
+  // In a frame the wheel never gets here (`input.mjs`).
+  addEventListener("wheel", ({ target }) => { steered ||= stage()?.contains(target) ?? false; }, { capture: true, passive: true });
   const watch = new MutationObserver(look);
   watch.observe(document.getElementById("map-sheet"), { childList: true });
   watch.observe(document.getElementById("map-brief"), { attributes: true, childList: true });
