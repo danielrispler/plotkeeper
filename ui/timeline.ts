@@ -530,13 +530,19 @@ function outputBox(session: string, call: SessionCall): HTMLElement {
       fold.className = "tl-out-full";
       fold.dataset.out = key;
       fold.open = openOutputs.has(key);
-      // The listener of the first draw stays with the node a draw keeps: it reads the key from the node.
-      fold.addEventListener("toggle", () => {
+      // The listeners of the first draw stay with the node a draw keeps: they read the key from the node.
+      const keep = (open: boolean) => {
         const at = fold.dataset.out ?? "";
-        if (fold.open) openOutputs.add(at);
+        if (open) openOutputs.add(at);
         else openOutputs.delete(at);
-      });
-      fold.append(text("summary", `Kept output · ${plural(lines.length, "line")}`), Object.assign(text("pre", lines.join("\n"), "tl-out-all"), { translate: false }));
+      };
+      const summary = text("summary", `Kept output · ${plural(lines.length, "line")}`);
+      // A press is kept at once: `toggle` comes a moment later, and a draw before it would undo the press (#1616). The browser opens the
+      // fold without a press when it finds a searched word in it, and then only `toggle` says so. A fold built open fires one too, though
+      // the page keeps the old node and never shows this one: that one says nothing.
+      summary.addEventListener("click", () => keep(!fold.open));
+      fold.addEventListener("toggle", () => fold.isConnected && keep(fold.open));
+      fold.append(summary, Object.assign(text("pre", lines.join("\n"), "tl-out-all"), { translate: false }));
       box.append(fold);
     }
   }
