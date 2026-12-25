@@ -166,7 +166,8 @@
         { "name": "The page", "text": "The README's pitch, install command, demo, pictures, agents table, privacy, FAQ and code signing policy, with search tags and JSON-LD.", "paths": ["site/index.html", "site/style.css", "site/copy.js", "site/demo.js"] },
         { "name": "The privacy policy", "text": "The same policy as `docs/privacy.md`: what stays local, what is sent where and when, and how to stop it.", "paths": ["site/privacy.html"] },
         { "name": "Search files", "text": "`robots.txt` naming the sitemap, `sitemap.xml`, the Open Graph image and the public IndexNow key file.", "paths": ["site/robots.txt", "site/sitemap.xml", "site/og.png", "site/5ed2e0735e17fee9d0cde6c56ecbffbb.txt"] },
-        { "name": "The recorder", "text": "Saves what the page receives from a running plotkeeper: only what the playable draws, of one project, pressed as a visitor would.", "paths": ["scripts/demo/"] }
+        { "name": "The recorder", "text": "Saves what the page receives from a running plotkeeper: only what the playable draws, of one project, pressed as a visitor would.", "paths": ["scripts/demo/"] },
+        { "name": "The film", "text": "Renders any recording as numbered PNG frames, the same picture every time.", "paths": ["scripts/demo/film.mjs", "scripts/demo/film-clock.js"] }
       ],
       "tier": "black-box", "paths": ["site/", "scripts/demo/"]
     }
