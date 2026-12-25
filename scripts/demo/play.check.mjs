@@ -638,7 +638,7 @@ walk("a height of its own moves no camera", async (t) => {
 
 walkAll("someone at the playable", 180_000);
 
-test("a build without a place goes into the site, whole, with what an older recorder kept left out", () => {
+test("a build without a place goes into the site, whole, without what an older recorder kept and what is for films", () => {
   const older = join(scene.work, "older");
   cpSync(recording, older, { recursive: true });
   cutTape(older, () => (line) => {
@@ -646,6 +646,14 @@ test("a build without a place goes into the site, whole, with what an older reco
     if (line.name === "map_place" && line.ok) line.body["cart/placed-alone.ts"] = ["cart"];
     return line.name === "pr_panel" ? { ...line, name: "pr_ratify" } : line;
   });
+  // What is kept for a film.
+  const { project, at } = linesOf(readFileSync(join(older, "tape.jsonl"), "utf8")).find(({ kind }) => kind === "start");
+  const { from } = JSON.parse(readFileSync(join(older, "cut.json"), "utf8"));
+  appendFileSync(join(older, "tape.jsonl"), [
+    { kind: "reply", name: "part_catch_up", args: { project, part: "cart" }, asked: at, at: from + 500, ok: true, body: { writing: true, fog: ["ab"] } },
+    { kind: "event", name: "catch-up-draft", at: from + 600, data: { project, draft: { started: from + 500 } } },
+    { kind: "event", name: "catch-up-ended", at: from + 700, data: { project, part: "cart", stored: null } },
+  ].map((line) => `${JSON.stringify(line)}\n`).join(""));
   // The tool of a repository of its own, so nothing is written into this one.
   const [own, root] = [resolve(import.meta.dirname, "../.."), join(scene.work, "repository")];
   cpSync(import.meta.dirname, join(root, "scripts/demo"), { recursive: true });
@@ -657,7 +665,7 @@ test("a build without a place goes into the site, whole, with what an older reco
   assert.deepEqual([still.toString("latin1", 0, 4), still.toString("latin1", 8, 12), still.length > 5000], ["RIFF", "WEBP", true], "a picture");
   assert.deepEqual([inPlay("LICENSE"), inPlay("layouts.json")], [readFileSync(join(scene.repo, "LICENSE")), readFileSync(join(import.meta.dirname, "layouts.json"))]);
   const { lines } = JSON.parse(inPlay("recording.json"));
-  assert.deepEqual([lines.filter(({ name }) => name === "pr_ratify"), inPlay("recording.json").includes("Said in the terminal")], [[], false]);
+  assert.deepEqual([lines.filter(({ name }) => name === "pr_ratify" || /catch.up/.test(name)), inPlay("recording.json").includes("Said in the terminal")], [[], false]);
   assert(inPlay("recording.json").includes("cart/placed-alone.ts"));
   assert.match(readFileSync(join(older, "strings.txt"), "utf8"), /^cart\/placed-alone\.ts$/m, "a path that only names what it was placed on is there to be read");
 });

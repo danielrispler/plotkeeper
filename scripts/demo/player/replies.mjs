@@ -13,8 +13,11 @@ const kept = [
   "map_scan", "map_scan_edit",
   "map_history",
   "pr_panel", "pr_brief_stored", "pr_brief", "pr_map_diff",
+  "part_catch_up",
 ];
-const keptEvents = ["projects", "sessions", "map-landed"];
+const keptEvents = ["projects", "sessions", "map-landed", "catch-up-draft", "catch-up-ended"];
+/** What is kept for a film alone, a part's catch-up as it is written: the playable hides Catch up, so its build publishes none of it. */
+export const forFilms = ["part_catch_up", "catch-up-draft", "catch-up-ended"];
 
 // What the page gets for a command that isn't kept, where null would not do.
 const empty = {
@@ -86,7 +89,8 @@ export function asSaved(line, project) {
   if (!(kind === "event" ? keptEvents : kept).includes(name)) return leftOut;
   const content = kind === "event" ? "data" : "body";
   if (Object.hasOwn(lists, name)) return Array.isArray(line[content]) ? { ...line, [content]: lists[name](line[content], project) } : leftOut;
-  if ((kind === "event" ? line.data : line.args.project) !== project) return leftOut;
+  // `map-landed` is the project itself.
+  if ((kind === "event" ? line.data?.project ?? line.data : line.args.project) !== project) return leftOut;
   return line.ok && Object.hasOwn(blanks, name) ? { ...line, body: blanks[name](line.body) } : line;
 }
 
