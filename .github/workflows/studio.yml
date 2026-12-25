@@ -1,7 +1,7 @@
 name: Studio checks
 
 # A change to Markdown files alone skips the checks; README.md still runs them, as `ui/tests/readme.test.mjs` reads it.
-# `archive/` is out of the build (#415), and no build or test reads `site/`: the author's `npm run check` lints it and checks its map paths.
+# `archive/` is out of the build (#415), and no build or test reads `site/`: the author's `npm run check:fast` lints it and checks its map paths.
 # A pull request always starts its jobs, and their `code` step decides that: `main`'s ruleset requires `ubuntu rust` and `ubuntu static`
 # (#1572), and a check whose workflow `paths` left out stays pending for ever. Drafts run too, as an integration branch's PR is one.
 # A push to `main` has no such check, and there paths apply in order, so the excluded folders come last.
@@ -26,8 +26,9 @@ jobs:
     # `rust` builds the page the server embeds, runs nextest and type-checks the wire samples it wrote (`scripts/wire/`, #246);
     # `static` runs fmt, machete, lint, build, knip, clippy and the map check, then the Node tests (package.json, `check:*`).
     # Linux runs each half in a job of its own (#510, #699). macOS runs both in one job, only on a Release PR (its branch is
-    # `release-vX.Y.Z`): its runners are scarce, and a job can wait 15 minutes for one or never get it. Any other change's macOS
-    # run is the `npm run check` its author ran on a Mac, then the nightly run on `main` (`nightly-macos.yml`). The snap fixtures run on Linux in `snap` below, and on a Release PR on macOS too (`snap.yml`).
+    # `release-vX.Y.Z`): its runners are scarce, and a job can wait 15 minutes for one or never get it. Any other change
+    # had the fast lane on its author's Mac (`npm run check:fast`, spec #1626), which leaves most slow Rust tests and fixtures to the jobs
+    # here, and gets the nightly run on `main` (`nightly-macos.yml`). The snap fixtures run on Linux in `snap` below, and on a Release PR on macOS too (`snap.yml`).
     # No `if` here: a matrix job skipped whole reports as `matrix.name`, never as the required `ubuntu rust`.
     name: ${{ matrix.name }}
     strategy:
