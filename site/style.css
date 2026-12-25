@@ -91,7 +91,8 @@ html:not(.fly) :is(.held, .ways, .mini, .whole) { display: none; }
 .fly .stage.live img { visibility: hidden; transition: visibility 0s .5s; }
 .stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; color-scheme: dark; }
 .stage.live iframe { opacity: 1; }
-html:not(.fly) .stage iframe { display: none; }
+/* Out of sight, but still as large as the window: the map measures its parts, and with no size it would keep them at none. */
+html:not(.fly) .stage iframe { position: fixed; visibility: hidden; }
 .screen { position: fixed; visibility: hidden; height: 100svh; }
 .veil { display: none; }
 .fly .veil { display: block; position: fixed; inset: 0; height: 100lvh; background: var(--ground); opacity: 0; will-change: opacity; }

@@ -156,8 +156,15 @@ function cameraAt(at, past, area) {
   return { ...camera, y: camera.y - carried(past) };
 }
 
+/** Out of sight, the map rests. */
+function cover(away) {
+  if (!demo || away === covered) return;
+  covered = away;
+  demo.covered(covered);
+}
+
 function draw() {
-  if (!flying()) return;
+  if (!flying()) return cover(true);
   if (!cameras.length || root.clientWidth !== size[0]) measure();
   const at = place();
   const past = scrollY - end();
@@ -175,10 +182,7 @@ function draw() {
   root.classList.toggle("in-end", area.top < size[1] * 0.5);
   mark(at, camera);
   settle(at, past);
-  const away = gone === 1;
-  if (!demo || away === covered) return;
-  covered = away;
-  demo.covered(covered);
+  cover(gone === 1);
 }
 
 /** The small map in the corner, and the list beside it. */
