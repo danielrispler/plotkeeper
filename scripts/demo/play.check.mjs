@@ -24,11 +24,12 @@ for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => process.e
 before(async () => {
   scene = makeScene();
   recording = await recordScene(scene, seconds);
-  // The same session with its change ready only 4 s in.
+  // The same session with its change ready only 4 s in, and without the replies that the player never gives.
   const late = join(scene.work, "late");
   cpSync(recording, late, { recursive: true });
   cutTape(late, ({ from }) => (line) => {
     if (line.name === "map_state" && line.at < from + 4000) for (const pr of line.body.ready) pr.brief = null;
+    if (["pr_ratify", "pr_map_review"].includes(line.name)) return { kind: "left-out", name: line.name, at: line.at };
     return line;
   });
   playFrom(scene, recording, "play");
@@ -282,6 +283,7 @@ async function leadsTheCamera(page) {
 async function opensTheChange(page) {
   // It isn't ready yet, and one that was called off never opens.
   assert.equal(await page.js("player.change()"), null);
+  assert.deepEqual([await demo(page, 'light("risk")'), await demo(page, "light(null)")], [["orders"], []], "what it could break is lit already");
   await demo(page, 'openChange("last")');
   await demo(page, "close()");
   await delay(1500);

@@ -2,7 +2,7 @@
 // back, the pairs a longest wait gives and the ones that are refused, and what the playable leaves out of a reply.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { answersOf, asPlayed, changeIn, cutLines, later, pairsFor, playedAt, recordedAt, refusedExplanations, refusedPairs } from "./player/model.mjs";
+import { answersOf, asPlayed, changeIn, cutLines, later, pairsFor, partsOf, playedAt, recordedAt, refusedExplanations, refusedPairs } from "./player/model.mjs";
 
 const project = "/Users/Shared/demo/shop";
 const reply = (name, args, asked, at, body, ok = true) => ({ kind: "reply", name, args: { project, ...args }, asked, at, ok, body });
@@ -177,4 +177,29 @@ test("an explanation that doesn't end on Could break is refused", () => {
   }
   assert.match(refusedExplanations([reply("map_state", {}, 0, 5, ready(null))])[0], /no change/);
   assert.match(refusedExplanations([reply("map_state", {}, 0, 5, ready(read))])[0], /#7 .*never read/);
+});
+
+test("the page around a frame points at the parts of a kind", () => {
+  const steps = [
+    { k: "Now", on: ["cart", "mail"], hops: [] },
+    // The orders are linked to the risky part, and the step names only that one.
+    { k: "Could break", on: ["mail", "buyer"], hops: [["orders-mail", false]] },
+  ];
+  const moment = {
+    parts: ["cart", "orders", "mail", "stock"],
+    agents: [{ part: "orders", files: ["cart/a.ts", "docs/notes.md"] }, { part: "cart", files: [] }, { part: "orders", files: ["stock/b.ts"] }],
+    placed: { "cart/a.ts": ["cart"], "stock/b.ts": ["back", "stock"], "docs/notes.md": [], "mail/read.ts": ["mail"] },
+    fog: { stock: "thin", mail: "thick", gone: "thin" },
+    steps,
+  };
+  for (const [what, kind, more, expected] of [
+    ["the parts with an agent on them, each once", "working", {}, ["cart", "orders"]],
+    ["the parts whose files changed, whoever stands there now", "changed", {}, ["cart", "stock"]],
+    ["the part that could break, and none it is linked to", "risk", {}, ["mail"]],
+    ["the parts with an unread change", "unread", {}, ["mail", "stock"]],
+    ["nothing works", "working", { agents: [] }, []],
+    ["nothing changed", "changed", { agents: [] }, []],
+    ["no change is explained", "risk", { steps: [] }, []],
+    ["all is read", "unread", { fog: {} }, []],
+  ]) assert.deepEqual(partsOf(kind, { ...moment, ...more }), expected, what);
 });

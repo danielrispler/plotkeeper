@@ -130,10 +130,12 @@ function arranged({ source, user }, layout) {
   return { ...own, positions, inside: only(ids, layout.inside), widths: only(ids, layout.widths), heights: only(ids, layout.heights) };
 }
 
+/** What the page always gets for two commands, whatever the recording holds of them. */
+export const leftOut = { pr_ratify: [], pr_map_review: null };
+
 /** A reply as the playable gives it to the page. It leaves things out of four of them, and changes no word and no time. */
 export function asPlayed(name, body, layout) {
-  if (name === "pr_ratify") return [];
-  if (name === "pr_map_review") return null;
+  if (Object.hasOwn(leftOut, name)) return leftOut[name];
   if (name === "map_week" && body) {
     const plain = (part) => ({ ...part, commits: part.commits.map((commit) => ({ ...commit, url: null, pr: null })) });
     return { ...body, parts: Object.fromEntries(Object.entries(body.parts).map(([id, part]) => [id, plain(part)])) };
@@ -194,6 +196,21 @@ export function cutLines(lines, { from, to }) {
 /** The number of the change that a `map_state` reply offers to explain, null with none. */
 export const changeIn = (state) =>
   state.ready?.find(({ brief }) => brief?.chapters.length && !brief.stale && !brief.writing && !brief.quiet && !brief.failed)?.number ?? null;
+
+/**
+ * The parts of `kind`, which the page around a frame points at: "working", with an agent on them; "changed", with a changed file's mark;
+ * "risk", which the last "Could break" of `steps` lights itself, without those it is only linked to; "unread", which glow. `parts` are the
+ * map's, `agents` who is on it, `{ part, files }`, `placed` the parts of each path, `fog` what glows.
+ */
+export function partsOf(kind, { parts, agents, placed, fog, steps }) {
+  const found = {
+    working: () => agents.map(({ part }) => part),
+    changed: () => agents.flatMap(({ files }) => files.map((path) => placed[path]?.find((id) => parts.includes(id)))),
+    risk: () => steps.findLast(({ k }) => k === "Could break")?.on ?? [],
+    unread: () => Object.keys(fog),
+  }[kind]();
+  return parts.filter((id) => found.includes(id));
+}
 
 // What would keep the explanation of `got` from ending on "Could break", on the map of `state` (`ratifyStep`, `ui/ratify.ts`).
 function* spoils(got, state) {

@@ -86,6 +86,8 @@ async function measure(page, framed) {
     return performance.now() + performance.timeOrigin - top.performance.timeOrigin;
   })`);
   got["longest task while loading, ms"] = Math.max(await tab.js("longest"), await js("longest"));
+  // From here on with parts lit, which follow the agents.
+  assert((await js(`demo.light("working")`)).length > 0);
   got["main thread playing, %"] = await busy(page, 6);
   await waits(page);
   await js("demo.covered(true)");

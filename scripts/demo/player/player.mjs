@@ -3,7 +3,7 @@
 // plays; `demo`, on the window, is for the page around a frame.
 import { clockOf } from "./clock.mjs";
 import { startInput } from "./input.mjs";
-import { answersOf, asPlayed, changeIn, later, playedAt } from "./model.mjs";
+import { answersOf, asPlayed, changeIn, later, leftOut, partsOf, playedAt } from "./model.mjs";
 import { replies } from "./replies.mjs";
 
 const options = new URLSearchParams(location.search);
@@ -18,6 +18,7 @@ const events = lines.filter(({ kind }) => kind === "event");
 const { answer } = answersOf(lines);
 
 const root = document.documentElement;
+const { focus } = HTMLElement.prototype;
 const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
 // The page's own modules, once they run.
 let page;
@@ -56,6 +57,7 @@ function comes(now) {
 }
 
 async function answered(name, args) {
+  if (Object.hasOwn(leftOut, name)) return { ok: true, body: leftOut[name] };
   if (!replies.kept.includes(name)) return { ok: true, body: replies.empty[name] ?? null };
   for (;;) {
     // Only while time passes can the page wait for what an event made the recorded page ask.
@@ -108,11 +110,12 @@ function standIn() {
   const kept = new Map();
   const memory = { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => void kept.set(key, String(value)), removeItem: (key) => void kept.delete(key) };
   for (const [name, value] of [["localStorage", memory], ["Notification", undefined]]) Object.defineProperty(window, name, { configurable: true, value });
-  // What the page around the frame opens never takes the keyboard's focus into it.
-  const focus = HTMLElement.prototype.focus;
+  // What the page around the frame opens never takes the keyboard's focus into it. Once a visitor acts in here, it goes where it does in the
+  // product.
   HTMLElement.prototype.focus = function (...given) {
-    if (document.hasFocus() && !(leading || (shown.by === "page"))) focus.apply(this, given);
+    if (document.hasFocus() && !(leading || (shown.by === byPage && !acted))) focus.apply(this, given);
   };
+  for (const type of ["keydown", "pointerdown"]) addEventListener(type, ({ isTrusted }) => { acted ||= isTrusted; }, true);
   // A jump hides the page from itself (`redraw`).
   const hidden = Object.getOwnPropertyDescriptor(Document.prototype, "hidden").get;
   Object.defineProperty(document, "hidden", { configurable: true, get: () => away || hidden.call(document) });
@@ -148,6 +151,8 @@ let paused = reduced ? "motion" : null;
 let [drawn, jumping, unseen, covered, away] = [false, false, false, false, false];
 // Whether a command of the page around it runs just now, and the explanation that is on its way: `mine` is the last wish for one.
 let leading = false;
+// Whether a visitor has done anything in here since that page last opened or closed something.
+let acted = false;
 let [wish, opening] = [0, null];
 
 const nobody = () => unseen || covered || document.hidden;
@@ -184,6 +189,8 @@ function rest() {
   const now = state();
   clock.run(now.clock === "playing" && !now.paused);
   standStill();
+  // `player.css` shows the card's button by it.
+  root.toggleAttribute("data-demo-missed", missed() !== null);
   const words = JSON.stringify(now);
   const change = drawn ? changeNow() : null;
   if (words === said && change === saidChange) return;
@@ -305,6 +312,39 @@ async function openChange(by, last) {
   await page.story.openBriefOf(project, number, 0, true);
 }
 
+// The explanation of the merged change that the open part's card offers, once the recording has it at the time now playing.
+function missed() {
+  const state = shown.open === "part" ? page.map.currentMap()?.state : null;
+  const offer = state?.catch_ups[shown.subject];
+  const landed = state?.unread[shown.subject]?.commits[0]?.commit;
+  if (offer?.kind !== "chapter" || !landed) return null;
+  const [brief, diff] = ["pr_brief_stored", "pr_map_diff"].map((name) => answer(name, { project, number: offer.pr, landed }, clock.recorded()));
+  return brief?.ok && brief.body && diff?.ok ? { ...offer, brief: { ...later(brief.body, clock.later()), landed } } : null;
+}
+// Opens it as the product does beside its PR panel, which isn't here. The button goes with its panel, so a keyboard goes on in the explanation.
+async function openMissed(byKey) {
+  const found = missed();
+  if (!found) return;
+  closeAll();
+  page.brief.player.forget(project, found.pr);
+  const mine = wish;
+  opening = { mine, by: byVisitor };
+  await page.story.playStoredBrief(project, found.pr, found.chapter, found.brief);
+  if (byKey && mine === wish) focusOpen();
+}
+
+// Moves the focus to the first control of what is open, past what else keeps it out of the frame.
+function focusOpen() {
+  const open = isOpen();
+  if (!open) return;
+  const controls = document.querySelectorAll(`${open === "change" ? "#map-brief" : "#map-sheet"} :is(a, button, summary)`);
+  const first = [...controls].find((control) => !control.disabled && control.checkVisibility());
+  if (!first) return;
+  acted = true;
+  window.focus();
+  focus.call(first, { focusVisible: true });
+}
+
 function closeAll() {
   wish++;
   leaveChange();
@@ -338,10 +378,45 @@ function boxOf(view, id) {
 }
 const colourOf = (session) => getComputedStyle(root).getPropertyValue(/--[\w-]+/.exec(page.logos.agentColours(page.logos.logoKey(session)).disc)[0]).trim();
 
+// ---- The parts that the page around it points at.
+
+let pointed = null;
+// The page draws its plates anew at any time, so what is lit hangs on their ids and not on the nodes.
+const lights = document.createElement("style");
+// The steps of the explanation of the change that is ready, or of the next one that will be: the one there now, else its first.
+function stepsToRead() {
+  const next = changeNext();
+  const number = changeNow() ?? (next && changeIn(stateAt(next)));
+  const told = lines.filter(({ name, args, body }) => name === "pr_brief" && args.number === number && body?.brief);
+  return (told.findLast(({ at }) => at <= clock.recorded()) ?? told[0])?.body.brief.brief.chapters[0].steps ?? [];
+}
+// Lights the parts pointed at as they are now, and gives their ids. The others step back as the explanation's do.
+function relight() {
+  const view = drawn ? page.map.currentMap() : null;
+  if (!view) return [];
+  if (pointed === null) {
+    if (lights.textContent) lights.textContent = fades;
+    return [];
+  }
+  const parts = view.doc.parts.map(({ id }) => id);
+  const { agentsHere, currentPlacement } = page.agents;
+  const ids = partsOf(pointed, {
+    parts, placed: currentPlacement(), fog: view.state.fog, steps: stepsToRead(),
+    agents: parts.flatMap((part) => agentsHere([part]).map(({ key }) => ({ part, files: agentsHere(parts).find((one) => one.key === key).files }))),
+  });
+  const plates = [":has(:focus-visible)", ...ids.map((id) => `[data-id=${JSON.stringify(page.model.drawnAs(view.zoneOf, id, view.open))}]`)];
+  const words = `${fades}
+    .map-world :is(.plate, .actor) { opacity: var(--brief-dim) !important; }
+    .map-world .plate:is(${plates.join()}) { opacity: 1 !important; }`;
+  if (lights.textContent !== words) lights.textContent = words;
+  return ids;
+}
+const fades = "@media (prefers-reduced-motion: no-preference) { .map-world :is(.plate, .actor):not(.dragging) { transition: opacity var(--motion), box-shadow var(--plate-move) } }";
+
 // Runs a command of the page around it, whose doing is not a visitor's.
 function lead(run) {
   if (!drawn) return;
-  leading = true;
+  [leading, acted] = [true, false];
   try {
     run();
     look();
@@ -369,6 +444,11 @@ const demo = {
   }),
   openChange: (step) => lead(() => void openChange(byPage, step === "last")),
   close: () => lead(closeAll),
+  focusOpen,
+  light(kind) {
+    pointed = kind;
+    return relight();
+  },
   play: () => play(byPage),
   pause: () => pause(byPage),
   replay: () => lead(() => void replay()),
@@ -384,6 +464,8 @@ export const player = {
   state,
   /** The number of the change that is ready for review at the time now playing, null with none. */
   change: () => (drawn ? changeNow() : null),
+  /** Whether the explanation that is open is a merged change's, which a part's panel offers. */
+  readsMissed: () => !!page?.brief.playingBrief()?.landed,
   /** Runs `hook` after each change of `state()` or `change()`. */
   onState: (hook) => void hooks.push(hook),
   pause: () => pause(byVisitor),
@@ -401,7 +483,7 @@ export const player = {
 
 async function start() {
   standIn();
-  startInput({ embed, openChange: () => void openChange(byVisitor, false) });
+  startInput({ embed, openChange: () => void openChange(byVisitor, false), openMissed });
   const own = (name) => import(new URL(`../${name}.js`, import.meta.url));
   await own("main");
   const [map, surface, model, agents, sheet, brief, story, logos] = await Promise.all(["map", "map-surface", "map-model", "map-agents", "map-sheet", "map-brief-player", "map-brief", "logos"].map(own));
@@ -423,14 +505,23 @@ async function start() {
   // The free map, too, which a film shows.
   do await settled(); while (!surface.currentSurface());
   drawn = true;
-  // A line that comes or goes above the map moves its canvas, and a redraw can bring another canvas.
-  const sized = new ResizeObserver(() => { if (leads()) lend(false); });
+  // A line that comes or goes above the map moves its canvas, and a redraw can bring another canvas. In the next frame: when the
+  // observer itself leads the camera, Safari's engine reports a "ResizeObserver loop" error.
+  const sized = new ResizeObserver(() => requestAnimationFrame(() => { if (leads()) lend(false); }));
   sized.observe(stage());
   surface.onSurface(() => {
     sized.disconnect();
     if (stage()) sized.observe(stage());
   });
   if (leads()) lend(false);
+  document.head.append(lights);
+  agents.onAgents(relight);
+  // What the open part's card offers can be drawn anew too.
+  map.onDraw(() => {
+    relight();
+    rest();
+  });
+  relight();
   say("ready");
   // The width can have changed while it loaded.
   void layOut();

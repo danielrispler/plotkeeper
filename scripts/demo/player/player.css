@@ -23,11 +23,13 @@ body > :not(.app, h1, .map-world, .demo-strip),
 .brief-txt > :not(.brief-kick, .brief-title, .explain, .brief-body, .brief-pts, .brief-check),
 .brief-figure > :not(.brief-fig) { display: none !important; }
 
-/* A part's panel, for a visitor alone: a film can show it whole. The part's name, what it is, who is there now and this week's commits; of a
-   zone, its parts; of the free map's panel, the same. */
+/* A part's panel, for a visitor alone: a film can show it whole. The part's name, what it is, who is there now, what changed since it was last
+   read and this week's commits; of a zone, its parts; of the free map's panel, the same. */
 [data-demo-sheet="short"] {
-  & #map-sheet :is(a, button, input, select, textarea, summary):not(.sheet-close, .sheet-fold-week > summary, [data-part]),
-  & .sheet > :not(.sheet-header, .sheet-name, .sheet-purpose, .sheet-caption, .sheet-folds, .here-slot, .here-where, .here-section),
+  & #map-sheet :is(a, button, input, select, textarea, summary):not(.sheet-close, .sheet-fold-week > summary, [data-part], [data-demo-missed] .sheet-catch-up),
+  & .sheet > :not(.sheet-header, .sheet-name, .sheet-purpose, .sheet-caption, .sheet-folds, .here-slot, .here-where, .here-section, .catch-up-card:not(.clear)),
+  & .catch-up-card > :not(.catch-up-eyebrow, .catch-up-actions),
+  &:not([data-demo-missed]) .catch-up-actions,
   & .sheet-folds > :not(.sheet-fold-week, .sheet-fold-parts),
   & .sheet-folds:not(:has(> :is(.sheet-fold-week, .sheet-fold-parts):not([hidden]))),
   & .sheet-zone-state { display: none !important; }
