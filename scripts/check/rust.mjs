@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
 
-const MARK = 'target_os = "macos"';
+export const MARK = 'target_os = "macos"';
 
 // Comments, raw strings, strings and characters, in which a brace closes nothing. A lifetime has no second quote, so it is none of them.
 const TOKENS = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|\bb?r(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|'(?:\\(?:u\{[^}]*\}|x[\da-fA-F]{2}|[^\n])|[^\\'\n])'/g;
@@ -118,7 +118,10 @@ const MAC_TOOL = /sandbox-exec|osascript|\/usr\/bin\/security|xcrun/;
 const DARWIN = /(?<![\w-])darwin\b/i;
 const SCRIPT = /\.(?:[cm]?js|ts|sh)$/;
 
-/** The lines of a script that run on macOS alone: one that names `darwin`, and what it opens, by its indent. A comment's lines are blank. */
+/**
+ * The lines of a script that run on macOS alone: one that names `darwin`, and what it opens, by its indent, or what
+ * follows it there when every other system returns. A comment's lines are blank.
+ */
 const macScript = (path, text) => {
   const comment = path.endsWith(".sh") ? /^\s*#/ : /^\s*(?:\/\/|\/\*|\*(?:\s|\/|$))/;
   const rows = text.split("\n").map((row) => (comment.test(row) ? "" : row));
@@ -127,8 +130,10 @@ const macScript = (path, text) => {
   rows.forEach((row, at) => {
     if (!DARWIN.test(row)) return;
     lines.add(at + 1);
-    if (/!==?/.test(row) || !/(?:\{|\bthen|\))\s*$/.test(row)) return;
-    for (let next = at + 1; next < rows.length && (!rows[next].trim() || indent(rows[next]) > indent(row)); next++) lines.add(next + 1);
+    const others = /!==?/.test(row);
+    if (others ? !/\breturn\b/.test(row) : !/(?:\{|\bthen|\))\s*$/.test(row)) return;
+    const least = indent(row) + (others ? 0 : 1);
+    for (let next = at + 1; next < rows.length && (!rows[next].trim() || indent(rows[next]) >= least); next++) lines.add(next + 1);
   });
   return { rows, lines };
 };

@@ -13,10 +13,13 @@ import { parseArgs } from "node:util";
 import { addToRecord, readTimes, sinceReport } from "./cache.mjs";
 import { changedSides, gitIn } from "./change.mjs";
 import { pickFixtures } from "./fixtures.mjs";
-import { macChanges, pickTests } from "./rust.mjs";
+import { MARK, macChanges, pickTests } from "./rust.mjs";
 
 // How many branches use the lane between two reports of what CI caught that it missed. The lane asks no network, so it can't count pull requests.
 const BRANCHES = 30;
+
+// The exit codes of a run that checked nothing to its end: muzzle's queue gave up or refused it, or someone stopped it.
+const STOPPED = [75, 125, 129, 130, 143];
 
 const say = (line) => process.stderr.write(`check:fast: ${line}\n`);
 const usage = (why) => {
@@ -43,7 +46,7 @@ const mergeBase = () => {
 /** The Rust files with a macOS mark. `git grep` ends with 1 when it finds none. */
 const marked = () => {
   try {
-    return git("grep", "-lzF", "--untracked", "-e", 'target_os = "macos"', "--", "*.rs").split("\0").filter(Boolean);
+    return git("grep", "-lzF", "--untracked", "-e", MARK, "--", "*.rs").split("\0").filter(Boolean);
   } catch (error) {
     if (error.status === 1) return [];
     throw error;
@@ -104,7 +107,8 @@ const lane = async (plan) => {
   if (render) code = await run("npm", ["run", fixtures.run, ...(fixtures.names.length ? ["--", ...fixtures.names] : [])]);
   const rendered = fixtures.run === "snap:all" ? "all" : fixtures.names;
   try {
-    addToRecord({ at: Date.now(), branch: git("branch", "--show-current").trim(), full: plan.full.length > 0, passed: code === 0, leftOut, fixtures: render ? rendered : [] });
+    // The run before one that was stopped still says what the branch's lane left out.
+    if (!STOPPED.includes(code)) addToRecord({ at: Date.now(), branch: git("branch", "--show-current").trim(), full: plan.full.length > 0, passed: code === 0, leftOut, fixtures: render ? rendered : [] });
   } catch (error) {
     say(`this run was not recorded: ${error.message}`);
   }

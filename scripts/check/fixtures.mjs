@@ -15,11 +15,15 @@ const COMMENT = /^\s*(?:$|\/\/|\/\*|\*(?:\s|\/|$))/;
  * @typedef {{ name: string, entry: boolean, text: string }} Piece
  */
 
-/** A file's pieces, the piece each line belongs to, and the file each imported name comes from. */
+/**
+ * A file's pieces, the piece each line belongs to, and the file each imported name comes from. A group is an object whose name ends in
+ * `Fixtures`, or one that a group spreads, such as `railStates`.
+ */
 const piecesOf = (text) => {
   /** @type {Piece[]} */
   const pieces = [];
   const owners = [];
+  const spread = new Set([...text.matchAll(/^ {2}\.\.\.(\w+),/gm)].map(([, name]) => name));
   let grouped = false;
   let current = [];
   const open = (name, entry) => {
@@ -29,7 +33,7 @@ const piecesOf = (text) => {
   };
   for (const row of text.split("\n")) {
     const [, name, group, rest] = /^(?:export )?(?:async )?(?:const|let|function|type|interface|class|enum) (\w+)( = \{(.*))?/.exec(row) ?? [];
-    if (name && group && /ixtures$/.test(name)) {
+    if (name && group && (/ixtures$/.test(name) || spread.has(name))) {
       // A group on one line lists its fixtures by their names alone.
       grouped = !rest.includes("}");
       current = grouped ? [] : [...rest.matchAll(/\w+/g)].flatMap(([one]) => open(one, true));
@@ -113,9 +117,12 @@ export const pickFixtures = async (root, sides) => {
     // A piece the change took out whole is not there any more, and neither is a use of it.
     return lines.flatMap((line) => owners[line - 1] ?? []).map((piece) => ({ file, piece }));
   });
-  const found = reached(files, changed);
-  if (!found.size) return { run: null, names: [] };
   const { fixtures, leftOut } = await import(pathToFileURL(join(root, FOLDER, "fixtures.ts")).href);
+  // A fixture written in a way this doesn't read would be missed for good.
+  const read = new Set([...files.values()].flatMap(({ pieces }) => pieces.filter(({ entry }) => entry).map(({ name }) => name)));
+  const unread = Object.keys(fixtures).find((name) => !read.has(name));
+  if (unread) return { run: "snap:all", names: [], why: `the lane can't find where ${unread} is defined` };
+  const found = reached(files, changed);
   const names = [...found].filter((name) => Object.hasOwn(fixtures, name) && !Object.hasOwn(leftOut, name)).toSorted();
   if (names.length > MOST) return { run: "snap:all", names: [], why: `the change reaches ${names.length} fixtures` };
   return { run: names.length ? "snap:some" : null, names };

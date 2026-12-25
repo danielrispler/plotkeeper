@@ -45,6 +45,12 @@ test("the last three times of a test are kept, oldest first, and a run that wrot
   assert.deepEqual(readdirSync(join(dir, "cache")), ["rust-times.json"], "nothing half written is left behind");
 });
 
+test("the lane's filter reaches the command, and an empty one adds nothing", () => {
+  const args = (filter) => spawnSync(process.execPath, [script("times.mjs"), process.execPath, "-p", "process.argv.slice(1).join()", "--", "run"], { cwd: scratch(), env: { ...process.env, CHECK_CACHE_DIR: scratch(), CHECK_RUST_FILTER: filter }, encoding: "utf8" }).stdout.trim();
+  assert.equal(args("not (test(=a))"), "run,-E,not (test(=a))");
+  assert.equal(args(""), "run");
+});
+
 test("a times file that can't be read is replaced, and a cache folder that can't be written fails no run", () => {
   const dir = scratch();
   timed(dir, REPORT);
@@ -122,6 +128,7 @@ fn a_linked_zshrc_stays_a_link() {
   "core/tests/main.rs": "mod turns;\n",
   "core/tests/turns.rs": "#[test]\nfn a_turn_ends() {}\n",
   "scripts/open.sh": "case $(uname) in\n  Darwin)\n    open it\n    ;;\n  *)\n    xdg-open it\n    ;;\nesac\n",
+  "scripts/path.mjs": 'export function path(path) {\n  if (process.platform !== "darwin") return path;\n  return path;\n}\nexport const other = 1;\n',
   "scripts/snap/shared.mjs": 'import { snapPage } from "./page.mjs";\nsnapPage();\n',
   "scripts/snap/page.mjs": "export const snapPage = () => 1;\n",
   "scripts/snap/base.ts": "export interface Fixture {\n  name: string;\n}\n",
@@ -151,7 +158,13 @@ export const mapBroken = (): Fixture => ({
   name: "a broken " + plate().name,
 });
 
+const states = {
+  mapCalm: (): Fixture => ({ name: "calm" }),
+  mapBusy: (): Fixture => ({ name: "busy " + plate().name }),
+};
+
 export const mapFixtures = {
+  ...states,
   mapPlate: (): Fixture => ({
     name: "one " + plate().name,
   }),
@@ -288,6 +301,9 @@ const PLANS = [
   { row: "a line of a Mac-only item runs the full check", edits: [["server/src/install.rs", "starts_with(brace)", "ends_with(brace)"]], want: { full: ["server/src/install.rs:10 is for macOS alone: url.into().ends_with(brace)"], leftOut: [], added: {} } },
   { row: "so does a line of a Mac-only block", edits: [["server/src/install.rs", '"open"', '"/usr/bin/open"']], want: { full: ['server/src/install.rs:15 is for macOS alone: "/usr/bin/open"'] } },
   { row: "and a script's", edits: [["scripts/open.sh", "    open it", "    open -g it"]], want: { full: ["scripts/open.sh:3 is for macOS alone: open -g it"] } },
+  { row: "and what follows a script's early return anywhere else", edits: [["scripts/path.mjs", "  return path;\n}", "  return path + 1;\n}"]], want: { full: ["scripts/path.mjs:3 is for macOS alone: return path + 1;"] } },
+  { row: "but not what follows that function", edits: [["scripts/path.mjs", "other = 1", "other = 2"]], want: { full: [] } },
+  { row: "a file with a space and an accent, and a line that looks like a diff's header", edits: [{ "scripts/a méthod.sh": "++ b/other.sh\nxcrun git\n" }], want: { full: ["scripts/a méthod.sh:2 names a Mac tool: xcrun git"] } },
   { row: "a Mac tool runs the full check", edits: [["core/src/turns.rs", "    1", '    run("/usr/bin/security")']], want: { full: ['core/src/turns.rs:2 names a Mac tool: run("/usr/bin/security")'] } },
   { row: "a Mac line taken out runs the full check", edits: [["server/src/install.rs", "#[must_use]\npub fn opens", "pub fn opens"]], want: { full: ["server/src/install.rs:7 was for macOS alone: #[must_use]"] } },
   { row: "an unmarked line in a file with Mac code does not", edits: [["server/src/install.rs", "!home.is_empty()", "home.len() > 1"], ["server/src/install.rs", '"xdg-open"', '"open-it"'], ["server/src/install.rs", "    true", "    false"]], want: { full: [], leftOut: without(INSTALLS, UNINSTALLS) } },
@@ -295,8 +311,10 @@ const PLANS = [
   // The fixtures.
   { row: "an edited fixture renders", edits: [["scripts/snap/fixtures-map.ts", '" on the map"', '" on a map"']], want: { fixtures: some("mapSession") } },
   { row: "so does an edited entry of a file's group", edits: [["scripts/snap/fixtures-map.ts", '"empty"', '"nothing"']], want: { fixtures: some("mapEmpty") } },
+  { row: "so does one of a group that another group spreads", edits: [["scripts/snap/fixtures-map.ts", '"calm"', '"still"']], want: { fixtures: some("mapCalm") } },
+  { row: "a fixture the search can't find in any file renders them all", edits: [["scripts/snap/fixtures-map.ts", '"empty"', '"nothing"'], ["scripts/snap/fixtures.ts", "  mapBroken,\n", "  mapBroken,\n  ...Object.fromEntries([[\"mapMade\", mapSession]]),\n"]], want: { fixtures: { run: "snap:all", names: [] } } },
   { row: "one that snap:all leaves out does not", edits: [["scripts/snap/fixtures-map.ts", '"a broken "', '"broken "']], want: { fixtures: FAST } },
-  { row: "an edited helper renders the fixtures of its own file that use it", edits: [["scripts/snap/fixtures-map.ts", '"a plate"', '"plate"']], want: { fixtures: some("mapPlate") } },
+  { row: "an edited helper renders the fixtures of its own file that use it", edits: [["scripts/snap/fixtures-map.ts", '"a plate"', '"plate"']], want: { fixtures: some("mapBusy", "mapPlate") } },
   { row: "through another helper too, and through the list's entries", edits: [["scripts/snap/fixtures-list.ts", '"a list"', '"list"']], want: { fixtures: some("list", "listNarrow") } },
   { row: "an edited entry of the list renders its fixture", edits: [["scripts/snap/fixtures.ts", "width: 400", "width: 300"]], want: { fixtures: some("listNarrow") } },
   { row: "a shared helper renders the fixtures that use it in every file", edits: [["scripts/snap/fixtures-shared.ts", '"a session"', '"session"']], want: { fixtures: some("list", "listNarrow", "mapSession") } },
@@ -328,6 +346,38 @@ describe("the fast lane's plan", { concurrency: 8 }, () => {
       for (const [key, value] of Object.entries(want)) assert.deepEqual(got[key], key === "leftOut" ? value.toSorted() : value, key);
     });
 });
+
+// The lane itself, with stand-ins for the steps and for snap, inside a muzzle claim, where it asks for no queue and no slot.
+const LANES = [
+  { row: "a green check renders the fixtures after it", code: 0, ran: ["check", "snap mapCalm"], record: [{ passed: true, full: false, leftOut: without(TURN_ENDS, TURN_STARTS), fixtures: ["mapCalm"] }] },
+  { row: "a red check renders none and stays red", code: 3, ran: ["check"], record: [{ passed: false, full: false, leftOut: without(TURN_ENDS, TURN_STARTS), fixtures: [] }] },
+  { row: "a stopped check is not in the record", code: 130, ran: ["check"], record: [] },
+];
+for (const { row, code, ran, record } of LANES)
+  test(`the lane: ${row}`, () => {
+    const root = scratch();
+    const [dir, cache, log] = [join(root, "repo"), join(root, "cache"), join(root, "ran")];
+    cpSync(template, dir, { recursive: true });
+    for (const name of ["muzzle.sh", "slot.mjs", "cache.mjs"]) cpSync(script(name), join(dir, "scripts/check", name));
+    write(dir, {
+      "package.json": JSON.stringify({ type: "module", scripts: { "check:steps": "node steps.mjs check", "snap:some": "node steps.mjs snap" } }),
+      "steps.mjs": `import { appendFileSync } from "node:fs";
+        const [what, ...names] = process.argv.slice(2);
+        appendFileSync(${JSON.stringify(log)}, JSON.stringify({ ran: [what, ...names].join(" "), filter: process.env.CHECK_RUST_FILTER }) + "\\n");
+        process.exit(what === "check" ? ${code} : 0);`,
+    });
+    commit(dir);
+    git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
+    change(dir, [["scripts/snap/fixtures-map.ts", '"calm"', '"still"'], ["core/src/turns.rs", "1", "2"]]);
+    write(cache, { "rust-times.json": JSON.stringify(Object.fromEntries(Object.keys(TIMES).map((name) => [name, { ms: SLOW, slow: true }]))) });
+    const done = spawnSync(process.execPath, [script("fast.mjs")], { cwd: dir, env: { ...process.env, CHECK_CACHE_DIR: cache, IN_MUZZLE: "1", MUZZLE_HOLD: "test" }, encoding: "utf8" });
+    assert.equal(done.status, code, done.stderr);
+    const steps = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    assert.deepEqual(steps.map((step) => step.ran), ran);
+    assert.equal(steps[0].filter, "not ((binary_id(=studio-server::install) & (test(=installs_every_agent) | test(=uninstalls))))");
+    const lines = existsSync(join(cache, "fast-lane.jsonl")) ? readFileSync(join(cache, "fast-lane.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
+    assert.deepEqual(lines.map(({ at: _, ...line }) => line), record.map((line) => ({ branch: "work", ...line })));
+  });
 
 test("the record drops its lines older than 60 days when one is added", () => {
   const day = 86_400_000;
