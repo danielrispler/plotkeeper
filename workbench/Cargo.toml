@@ -16,7 +16,7 @@ tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
 # The runner kills a command's tree through a Job Object; a logged run's job also dies with the process that runs it.
-process-wrap = { version = "11", default-features = false, features = ["std", "job-object", "kill-on-drop"] }
+windows-sys = { version = "0.61", features = ["Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [dev-dependencies]
 studio-test-support = { path = "../test-support" }

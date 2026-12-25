@@ -243,8 +243,7 @@ pub enum Probe {
 }
 
 /// Runs `command`, which starts nothing of its own, for its exit status: with no input, output or console window, and
-/// killed at the deadline. It gets no group or Job Object: a Job Object starts it suspended, and a caller killed before
-/// it resumes leaves it suspended for good, holding the caller's output open.
+/// killed at the deadline. It gets no group or Job Object, since killing it alone is enough.
 pub fn probe(command: &mut Command, deadline: Duration) -> Probe {
     let end = Instant::now() + deadline;
     #[cfg(windows)]
@@ -291,7 +290,7 @@ struct Tree(std::process::Child);
 /// A started command together with whatever it starts, to be killed as one: on Unix its process group, on Windows its
 /// Job Object. Waiting is on the command alone, so a helper it leaves behind after a clean exit keeps running.
 #[cfg(windows)]
-struct Tree(Box<dyn process_wrap::std::ChildWrapper>, bool);
+struct Tree(std::process::Child, std::os::windows::io::OwnedHandle);
 
 #[cfg(unix)]
 impl Tree {
@@ -338,57 +337,122 @@ impl Tree {
         Tree::spawn(command, true)
     }
 
+    /// The command runs from its first moment and joins its job right after. Started suspended until it has joined, it
+    /// would stay suspended for good when this process is killed in between, as an agent that ends kills our hook. The
+    /// price is that instant: what the command starts before it has joined is in no job, and a command whose caller is
+    /// killed in it runs on alone. A program loads for milliseconds before it can start anything, so this takes a caller
+    /// that is held up right there.
     fn spawn(command: &mut Command, kill_on_close: bool) -> io::Result<Tree> {
-        use process_wrap::std::{CommandWrap, JobObject, KillOnDrop};
-        let mut wrap = CommandWrap::from(std::mem::replace(command, Command::new("")));
-        wrap.wrap(JobObject);
-        if kill_on_close {
-            wrap.wrap(KillOnDrop);
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
+        // Made first, so nothing else stands between the start and the joining.
+        let job = job(kill_on_close)?;
+        let mut child = command.spawn()?;
+        // SAFETY: both handles are open as long as `job` and `child`.
+        if unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } == 0 {
+            let error = io::Error::last_os_error();
+            // Windows refuses a process that has exited, or is about to: that one ran as asked.
+            let end = Instant::now() + Duration::from_millis(100);
+            while !matches!(child.try_wait(), Ok(Some(_))) {
+                if Instant::now() >= end {
+                    child.kill().ok();
+                    child.wait().ok();
+                    return Err(error);
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
         }
-        let started = wrap.spawn();
-        *command = wrap.into_command();
-        started.map(|child| Tree(child, kill_on_close))
+        Ok(Tree(child, job))
     }
 
-    /// The command's own process: the job's wrapper holds it, and `KillOnDrop`'s wraps that.
-    fn leader(&mut self) -> &mut dyn process_wrap::std::ChildWrapper {
-        let job = if self.1 {
-            self.0.inner_mut()
-        } else {
-            &mut *self.0
-        };
-        job.inner_mut()
-    }
-
-    /// Waits until every process of the job has exited, after a [`Tree::kill`].
+    /// Waits until the command and every other process of the job have exited, after a [`Tree::kill`].
     fn empty(&mut self) {
-        // The job's wrapper waits for the whole job; a killed job's wait cannot fail in a way to act on.
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::{
+            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JobObjectBasicAccountingInformation,
+            QueryInformationJobObject,
+        };
+        // The job counts a process out a moment before its files are let go. A killed child's wait cannot fail in a way
+        // to act on.
         self.0.wait().ok();
+        loop {
+            let mut counts = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+            // SAFETY: the job's handle is open as long as `self`, and `counts` is the structure this class fills, with its size.
+            let read = unsafe {
+                QueryInformationJobObject(
+                    self.1.as_raw_handle(),
+                    JobObjectBasicAccountingInformation,
+                    (&raw mut counts).cast(),
+                    size_of_val(&counts) as u32,
+                    std::ptr::null_mut(),
+                )
+            };
+            // A killed job's count cannot fail in a way to act on.
+            if read == 0 || counts.ActiveProcesses == 0 {
+                return;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
     }
 
     fn take_stdio(&mut self) -> (Option<ChildStdin>, Option<ChildStdout>, Option<ChildStderr>) {
         (
-            self.0.stdin().take(),
-            self.0.stdout().take(),
-            self.0.stderr().take(),
+            self.0.stdin.take(),
+            self.0.stdout.take(),
+            self.0.stderr.take(),
         )
     }
 
-    /// The command's own exit: the wrapper's `try_wait` would wait for the whole job.
     fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-        self.leader().try_wait()
+        self.0.try_wait()
     }
 
-    /// The command's own exit: the wrapper's `wait` would wait for the whole job.
     fn wait(&mut self) -> io::Result<ExitStatus> {
-        self.leader().wait()
+        self.0.wait()
     }
 
     /// Terminates the Job Object: the command and whatever it started.
     fn kill(&mut self) {
-        // A job whose processes have all exited has nothing to kill.
-        self.0.start_kill().ok();
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::TerminateJobObject;
+        // SAFETY: the job's handle is open as long as `self`. A job whose processes have all exited has nothing to kill.
+        unsafe { TerminateJobObject(self.1.as_raw_handle(), 1) };
     }
+}
+
+/// A new Job Object, killed once its last handle closes or not.
+#[cfg(windows)]
+fn job(kill_on_close: bool) -> io::Result<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::JobObjects::{
+        CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
+    };
+    // SAFETY: no attributes and no name; the handle is owned here alone once it is checked.
+    let job = unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        OwnedHandle::from_raw_handle(job)
+    };
+    if kill_on_close {
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // SAFETY: the job's handle is open as long as `job`, and `limits` is the structure this class takes, with its size.
+        let set = unsafe {
+            SetInformationJobObject(
+                job.as_raw_handle(),
+                JobObjectExtendedLimitInformation,
+                (&raw const limits).cast(),
+                size_of_val(&limits) as u32,
+            )
+        };
+        if set == 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(job)
 }
 
 /// Runs `command`, with no input and its output wherever the caller set it (a file), until it exits within `deadline`:
@@ -405,7 +469,7 @@ pub fn run_logged(
 
 /// [`run_logged`], telling `spawned` the child's process id right after it starts and before it is waited on. On Windows
 /// the child runs in a Job Object that is killed when this process ends, however it ends, so nothing a run started
-/// outlives the caller; past the deadline, at a give-up or at the child's exit, the job is killed and emptied before this
+/// outlives the caller, but for the instant before the child joins it; past the deadline, at a give-up or at the child's exit, the job is killed and emptied before this
 /// returns.
 #[cfg(windows)]
 pub fn run_logged_telling(

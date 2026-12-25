@@ -88,6 +88,99 @@ fn goes(pid: u32) -> bool {
     })
 }
 
+/// This test program again, running only `test`, whose own start sees `folder` in [`CALLER`] and plays the caller there.
+#[cfg(windows)]
+fn caller(test: &str, folder: &Path) -> std::process::Child {
+    Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--nocapture"])
+        .env(CALLER, folder)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+#[cfg(windows)]
+const CALLER: &str = "PLOTKEEPER_TEST_CALLER";
+
+/// Kills `caller`, which must still be playing its part.
+#[cfg(windows)]
+fn kill(mut caller: std::process::Child) {
+    caller.kill().unwrap();
+    assert_eq!(caller.wait().unwrap().code(), Some(1), "it ended by itself");
+}
+
+/// As when an agent that ends kills our hook while it starts a `git`. A `git` left suspended would hold the caller's
+/// output open for good; one that runs ends by itself.
+// Windows only: a Unix child is never suspended.
+#[cfg(windows)]
+#[test]
+fn a_caller_killed_while_it_starts_a_command_leaves_nothing_suspended() {
+    use std::io::Read;
+    if let Some(folder) = std::env::var_os(CALLER) {
+        println!("starting");
+        loop {
+            run_until(git(Path::new(&folder)).arg("--version"), AMPLE).unwrap();
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    // Each kill lands at another moment of a start: started suspended, about one in two left a `git` behind.
+    for round in 0..20 {
+        let mut caller = caller(
+            "run::a_caller_killed_while_it_starts_a_command_leaves_nothing_suspended",
+            dir.path(),
+        );
+        let mut output = caller.stdout.take().unwrap();
+        let mut said = Vec::new();
+        while !said.ends_with(b"starting") {
+            let mut byte = [0];
+            output.read_exact(&mut byte).unwrap();
+            said.extend(byte);
+        }
+        std::thread::sleep(Duration::from_millis(round * 3));
+        kill(caller);
+        let (ended, end) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            output.read_to_end(&mut Vec::new()).ok();
+            ended.send(()).ok();
+        });
+        assert!(
+            end.recv_timeout(LONG).is_ok(),
+            "round {round}: a git it started still holds its output"
+        );
+    }
+}
+
+// Windows only: on Unix a killed caller's group is killed by whoever finds the run dead (#910).
+#[cfg(windows)]
+#[test]
+fn a_logged_run_dies_with_the_process_that_runs_it() {
+    if let Some(folder) = std::env::var_os(CALLER) {
+        let command = leaving_a_helper(Path::new(&folder), false, LONG, LONG);
+        run_logged(&mut Command::new(command), AMPLE, &|| false).unwrap();
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let caller = caller(
+        "run::a_logged_run_dies_with_the_process_that_runs_it",
+        dir.path(),
+    );
+    let command = dir
+        .path()
+        .join("command")
+        .with_extension(std::env::consts::EXE_EXTENSION);
+    let end = Instant::now() + LONG;
+    let helper = loop {
+        if let Some(helper) = helper_pid(&command) {
+            break helper;
+        }
+        assert!(Instant::now() < end, "the run started no helper");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(running(helper));
+    kill(caller);
+    assert!(goes(helper), "the helper {helper} outlived the caller");
+}
+
 #[test]
 fn a_git_never_prompts_takes_no_optional_locks_and_reads_no_input() {
     let tools = tempfile::tempdir().unwrap();
