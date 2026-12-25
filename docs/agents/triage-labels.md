@@ -15,3 +15,4 @@ When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the 
 ## Before publishing
 
 Once per session before publishing a labelled issue, list GitHub's labels with `gh api --paginate repos/danielrispler/plotkeeper/labels --jq '.[].name'` and compare them with all five names in the tracker column above. Create only missing configured labels with `gh label create <name> --repo danielrispler/plotkeeper`, preserving unrelated labels. If verification or creation fails, resolve it before publishing. Keep this live tracker preflight out of offline CI.
+Trial line of #1630, never merged to main.
