@@ -19,6 +19,18 @@ import { mapBackLaw, mapBackLawRefused, mapMicroWorld, mapMicroWorldBuilding, ma
 import { mapBriefAlsoGroups, mapBriefAnnounce, mapBriefBar, mapBriefBold, mapBriefBoldUnpaired, mapBriefChapterLast, mapBriefChapterMid, mapBriefChapters, mapBriefCopied, mapBriefCopyByHand, mapBriefExplainBack, mapBriefExplained, mapBriefFigure, mapBriefGuard, mapBriefHeights, mapBriefMapCheck, mapBriefNoFacts, mapBriefReview, mapBriefStillTrue, mapBriefNoStaleBase, mapBriefOrderRight, mapBriefOrderSlots, mapBriefOrderWrong, mapBriefOverturn, mapBriefPartialFacts, mapBriefPick, mapBriefRatify, mapBriefRatifyDetail, mapBriefRatifyEvidence, mapBriefShort, mapBriefSince, mapBriefStaleBase, mapBriefStepCode, mapBriefStory, mapBriefTall, mapBriefTaller, mapBriefTallScroll, mapBriefUnconfirmed, mapBriefWhy, mapBriefWhyDecision, mapBriefWriting, mapCatchUp, mapCatchUpBold, mapCatchUpCard, mapCatchUpStage, mapCatchUpStopped, mapCatchUpOtherWrite, mapCatchUpStream, mapCatchUpSummarising, mapCatchUpUnwritten, mapCatchUpWriting, mapDiffClosed, mapDiffLitGhost, mapDiffRatifyLit, mapDiffRemovalBrief, mapDiffSplitBrief, listBriefMark, railBriefReady } from "./fixtures-brief.ts";
 import { summariesOff, summariesOffScan, writersBriefsNeedClaude, writersFailed, writersKeyError, writersUnread, writersKeyNotSet, writersKeySet, writersList, writersOpenAI, writersPassed, writersPlanConfirmed, writersPlanDetected, writersSecretService } from "./fixtures-writers.ts";
 
+// The fixtures only `snap:some` renders, each with its reason. What the others check is checked in a fixture or a test beside them (#1575).
+export const leftOut = {
+  railIdleFail: "fails on purpose",
+  railPlain: "railBriefOpened and listBriefMark are built on it",
+  mapBusy: "mapPartKeys, mapPartRedraw and mapSheetFocus are built on it",
+  mapBroken: "mapBrokenSheet, mapProof and mapBrokenLog are the same map, further on",
+  railRunning: "snap:rail draws it",
+  railIdle: "snap:rail draws it",
+  railPlanTerminal: "snap:rail draws it",
+  snapFrames: "the demo of frame mode, which a Node test runs",
+};
+
 export const fixtures = {
   ...railFixtures,
   ...permissionEditFixtures,

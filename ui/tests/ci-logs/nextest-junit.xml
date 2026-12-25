@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="nextest-run" tests="4" skipped="0" failures="1" errors="0" uuid="f3ee9c1a-00a5-4bda-96f9-979f5949b734" timestamp="2026-12-25T12:22:35.652+02:00" time="0.265">
+    <testsuite name="studio-nx::wire" tests="3" skipped="0" errors="0" failures="1">
+        <testcase name="passes_with_output" classname="studio-nx::wire" timestamp="2026-12-25T12:22:35.653+02:00" time="0.005"/>
+        <testcase name="wire_types_match" classname="studio-nx::wire" timestamp="2026-12-25T12:22:35.653+02:00" time="0.005">
+            <failure message="thread &apos;wire_types_match&apos; (953066086) panicked at tests/wire.rs:6:81" type="test failure with exit code 101">thread &apos;wire_types_match&apos; (953066086) panicked at tests/wire.rs:6:81:
+assertion `left == right` failed: wire drifted
+  left: &quot;&lt;a&gt;&quot;
+ right: &quot;b &amp; c&quot;
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure>
+            <system-out>
+running 1 test
+&lt;testcase name=&quot;not a test&quot; time=&quot;9&quot;/&gt;
+test wire_types_match ... FAILED
+
+failures:
+
+failures:
+    wire_types_match
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+</system-out>
+            <system-err>
+thread &apos;wire_types_match&apos; (953066086) panicked at tests/wire.rs:6:81:
+assertion `left == right` failed: wire drifted
+  left: &quot;&lt;a&gt;&quot;
+ right: &quot;b &amp; c&quot;
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+</system-err>
+        </testcase>
+        <testcase name="passes_slowly" classname="studio-nx::wire" timestamp="2026-12-25T12:22:35.653+02:00" time="0.265"/>
+    </testsuite>
+    <testsuite name="studio-nx" tests="1" skipped="0" errors="0" failures="0">
+        <testcase name="tests::a_unit_test_passes" classname="studio-nx" timestamp="2026-12-25T12:22:35.653+02:00" time="0.005"/>
+    </testsuite>
+</testsuites>
