@@ -56,11 +56,11 @@ if ("CommandEvent" in window) {
   });
 }
 
-// On a phone, where the command can't run: the system's own share sheet, to send the page to a computer.
-const share = document.getElementById("share");
-if (share && navigator.share) {
+// On a phone, where the command can't run: the system's own share sheet, to send the page to a computer. Without one, a link there opens an email.
+for (const share of navigator.share ? document.querySelectorAll(".share") : []) {
   share.hidden = false;
-  share.addEventListener("click", () => {
+  share.addEventListener("click", (event) => {
+    event.preventDefault();
     navigator.share({ title: "plotkeeper", text: "npx plotkeeper", url: "https://plotkeeper.dev/" }).catch(() => {}); // closed without sending
   });
 }

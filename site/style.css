@@ -1,4 +1,4 @@
-/* plotkeeper.dev. Dark only, since the product's map is the page's ground. The `fly` class is the page with its script: words that lie on the
+/* plotkeeper.dev, but for the home page on a phone, which has phone.css. Dark only, since the product's map is the page's ground. The `fly` class is the page with its script: words that lie on the
    map. Without it the page is plain: the words in a column, and a picture of the map beside them. */
 @font-face { font-family: Head; src: url(fonts/head.woff2) format("woff2"); font-display: swap; }
 @font-face { font-family: Name; src: url(fonts/name.woff2) format("woff2"); font-display: swap; }
@@ -32,6 +32,8 @@ a, button { touch-action: manipulation; -webkit-tap-highlight-color: transparent
 h1, h2 { font: var(--head); font-synthesis: none; letter-spacing: -.024em; text-wrap: balance; }
 h1 { font-size: clamp(41px, calc(var(--col-top) * .0925), 72px); }
 h2 { font-size: clamp(34px, 2.75vw, 56px); }
+
+.phone { display: none; }
 
 .skip { position: fixed; z-index: 100; top: -60px; left: 12px; background: #fff; color: #000; padding: 10px 14px; }
 .skip:focus { top: 12px; }
@@ -238,7 +240,6 @@ html:not(.fly) .stage iframe { position: fixed; visibility: hidden; }
 /* A phone's browser leaves the page about three quarters of the screen: there the map's answer needs the room more. */
 @media (max-width: 999px) and (max-height: 760px) { .fly .spot .more { display: none; } .fly .whole { height: 47svh; } }
 @media (max-width: 639px) {
-  .fly .stage img { width: 462px; }
   .film :is(video, .start) { width: 100%; aspect-ratio: auto 4 / 5; }
   .film video { background-image: url(film/poster-4x5.webp); }
 }

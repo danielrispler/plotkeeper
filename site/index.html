@@ -2,8 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
+  <meta name="theme-color" media="(max-width: 639px), (max-height: 559px) and (pointer: coarse)" content="#111214">
   <meta name="theme-color" content="#131416">
   <title>plotkeeper: see your AI coding agents live on a map of your codebase</title>
   <meta name="description" content="See what your coding agents are changing, live on a map of your codebase: Claude Code, Codex, Cursor and others. Local and open source. Start with npx plotkeeper.">
@@ -21,11 +22,24 @@
   <meta property="og:image:alt" content="plotkeeper: a map of a codebase with coding agents on the parts they are working in">
   <meta name="twitter:card" content="summary_large_image">
 
-  <script>if (innerHeight >= 560) document.documentElement.classList.add("fly");</script>
-  <link rel="preload" href="fonts/head.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css">
-  <link rel="modulepreload" href="camera.js">
-  <script type="module" src="map.js" onerror="document.documentElement.classList.remove('fly')"></script>
+  <!-- Two pages in one file: a phone's, upright or on its side, and the map for every other screen. CSS shows one of them, and each brings only its
+       own files. `onPhone` says which. The links below hold the same query, and its opposite. -->
+  <script>
+    const onPhone = matchMedia("(max-width: 639px), (max-height: 559px) and (pointer: coarse)");
+    if (innerHeight >= 560 && !onPhone.matches) document.documentElement.classList.add("fly");
+    for (const href of onPhone.matches ? ["phone.js"] : ["map.js", "camera.js"]) document.head.append(Object.assign(document.createElement("link"), { rel: "modulepreload", href }));
+  </script>
+  <link rel="stylesheet" href="phone.css" media="(max-width: 639px), (max-height: 559px) and (pointer: coarse)">
+  <link rel="preload" href="phone/loop.webp" as="image" type="image/webp" fetchpriority="high" media="(max-width: 639px), (max-height: 559px) and (pointer: coarse)">
+  <link rel="preload" href="fonts/text.woff2" as="font" type="font/woff2" crossorigin media="(max-width: 639px), (max-height: 559px) and (pointer: coarse)">
+  <link rel="stylesheet" href="style.css" media="(min-width: 639.02px) and (min-height: 559.02px), (min-width: 639.02px) and (pointer: fine), (min-width: 639.02px) and (pointer: none)">
+  <link rel="preload" href="fonts/head.woff2" as="font" type="font/woff2" crossorigin media="(min-width: 639.02px) and (min-height: 559.02px), (min-width: 639.02px) and (pointer: fine), (min-width: 639.02px) and (pointer: none)">
+  <script type="module">
+    // The other page's script comes only if the window grows or shrinks into it.
+    const load = () => import(onPhone.matches ? "./phone.js" : "./map.js").catch(() => document.documentElement.classList.remove("fly"));
+    onPhone.addEventListener("change", load);
+    load();
+  </script>
   <script src="copy.js" defer></script>
 
   <script type="application/ld+json">
@@ -50,6 +64,97 @@
   </script>
 </head>
 <body>
+  <div class="phone">
+    <svg class="shapes" aria-hidden="true">
+      <symbol id="github" viewBox="0 0 16 16"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.71 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0z"/></symbol>
+      <symbol id="go" viewBox="0 0 13 14"><path d="M1 .5v13l11.5-6.5z"/></symbol>
+    </svg>
+    <header class="top">
+      <a href="#start" translate="no">plotkeeper</a>
+      <button type="button" class="hold" id="loop-hold" aria-label="Pause the moving picture"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path class="stop" d="M4 3h3.4v12H4zM10.6 3H14v12h-3.4z"/><path class="start" d="M5 2.5v13l10-6.5z"/></svg></button>
+    </header>
+    <main>
+      <section class="hero" id="start">
+        <div class="scene"><video id="loop" muted loop playsinline width="1080" height="1920" aria-label="A codebase drawn as a map. Coding agents land on its parts, and the parts they change light up."></video></div>
+        <div class="words">
+          <h1>See what your coding agents are <em>changing.</em></h1>
+          <div class="acts" id="first-acts">
+            <a class="main" href="https://github.com/danielrispler/plotkeeper#readme"><svg width="22" height="22" aria-hidden="true"><use href="#github"/></svg>See it on GitHub</a>
+            <div class="two">
+              <a href="/film/" id="film-link"><svg width="13" height="14" aria-hidden="true"><use href="#go"/></svg>Film, 0:35</a>
+              <a href="/play/">Try the demo</a>
+            </div>
+          </div>
+          <p class="true">A real session on Excalidraw’s code, sped up</p>
+        </div>
+      </section>
+
+      <section class="film" id="film" aria-label="The film" hidden>
+        <video id="film-video" controls playsinline preload="none" aria-label="The plotkeeper film, 35 seconds">
+          <source src="film/plotkeeper-4x3.mp4" type="video/mp4" media="(orientation: landscape)">
+          <source src="film/plotkeeper-4x5.mp4" type="video/mp4">
+          <track src="film/captions.vtt" kind="captions" srclang="en" label="English">
+        </video>
+      </section>
+
+      <section class="topic">
+        <div class="words"><span class="tag free">Free</span><h2>Tap a part. See who changed it.</h2></div>
+        <section class="map" id="map" aria-label="Ten parts of Excalidraw’s code, with the agents working on them"><noscript><img src="phone/map.webp" width="1080" height="1560" loading="lazy" alt="The map with the part Web app open: Claude Code changed a file there"></noscript></section>
+        <div class="panel" id="panel" aria-live="polite"></div>
+      </section>
+
+      <section class="topic">
+        <div class="words"><span class="tag">Needs Claude Code</span><h2>Know what could break.</h2></div>
+        <blockquote id="quote"><b>Could break</b><span><mark>Someone away for more than 5 minutes may miss a deletion.</mark></span></blockquote>
+        <p class="note">A line from the explanation of a pull request. We made this change for the demo: it is not a bug in Excalidraw.</p>
+      </section>
+
+      <section class="topic">
+        <div class="words"><span class="tag free">Free once your map is explained</span><h2>It glows until you’ve looked.</h2></div>
+        <div class="night" id="night">
+          <svg aria-hidden="true" viewBox="0 0 360 296" preserveAspectRatio="none"><path fill="none" vector-effect="non-scaling-stroke" d="M86 39L180 154L274 57M180 154V268M86 39L274 57M86 39L180 268L274 57"/></svg>
+          <i class="light"></i>
+          <span class="plate">Editor</span><span class="plate">Common helpers</span><span class="plate">Shapes</span><b class="plate big">Undo and redo</b>
+        </div>
+        <div class="news" id="news">
+          <small aria-live="polite">1 change since you caught up</small>
+          <b>Limit undo history to 200 steps</b>
+          <p>Past 200 undo steps, the oldest one drops off.</p>
+          <button type="button" id="caught-up">Mark as caught up</button>
+        </div>
+      </section>
+
+      <section class="run" id="run">
+        <div>
+          <h2>Run it on your computer.</h2>
+          <code class="cmd" translate="no">npx plotkeeper</code>
+          <div class="acts">
+            <a class="main" href="https://github.com/danielrispler/plotkeeper#readme">See it on GitHub</a>
+            <a class="line share" href="mailto:?subject=npx%20plotkeeper&amp;body=Run%20on%20your%20computer%3A%20npx%20plotkeeper%0Ahttps%3A%2F%2Fplotkeeper.dev%2F">Send to my computer</a>
+            <a class="line" href="/play/">Try the demo here</a>
+          </div>
+          <p class="trust">Runs locally. Free to explore. You choose when to use an AI model.</p>
+        </div>
+        <div class="asks">
+          <details><summary>Which agents?</summary><p>Claude Code, Codex, Antigravity CLI, Cursor, OpenCode, Qwen Code, GitHub Copilot and Cline. Not affiliated with or endorsed by their makers.</p></details>
+          <details><summary>What does it need?</summary><p>Node.js on macOS or Linux; Windows is a preview. When you first run it, it asks which agents to connect.</p></details>
+          <details><summary>What does it cost?</summary>
+            <p><b>Free:</b> the map, who’s working where, and what they changed.</p>
+            <p><b>With Claude Code, at API prices:</b> explaining a map costs about $0.37 to $4.62, once. After that, the glow needs no model.</p>
+            <p>Explaining a pull request, with what it could break, costs about $0.12 to $0.67. It needs an explained map and the GitHub CLI.</p></details>
+          <details><summary>Does it send my code anywhere?</summary><p>The map and the agents on it stay on your computer. Your code goes to a model only when you ask for an explanation or turn on summaries. The <a href="privacy.html">privacy policy</a> lists everything.</p></details>
+          <details><summary>Is it ever wrong?</summary><p>Files and changes come from git and your agents’ hooks. Explanations come from a model and can be wrong, so each one links to the code.</p></details>
+          <details><summary>Is this real?</summary><p>Yes. The first screen and the film show plotkeeper itself, in a recorded session on a copy of Excalidraw’s code, with the waits shortened. The map you tap here is a small copy, with that session’s agents and files.</p></details>
+        </div>
+      </section>
+    </main>
+    <footer><a href="privacy.html">Privacy</a><a href="code-signing.html">Code signing</a><a href="https://github.com/danielrispler/plotkeeper/blob/main/LICENSE">MIT licence</a></footer>
+    <nav class="dock" id="dock" aria-label="plotkeeper">
+      <a class="main" href="https://github.com/danielrispler/plotkeeper#readme"><svg width="22" height="22" aria-hidden="true"><use href="#github"/></svg><span>See it on </span>GitHub</a>
+      <a href="/play/"><svg width="18" height="18" aria-hidden="true"><use href="#go"/></svg>Demo</a>
+    </nav>
+  </div>
+
   <a class="skip" href="#who">Skip to how it works</a>
   <header class="bar">
     <a class="name" href="#top" translate="no">plotkeeper</a>
@@ -114,7 +219,7 @@
     <a class="skip" href="#free">Skip the map</a>
     <div class="stage" id="stage">
       <picture>
-        <source media="(max-width: 639px)" srcset="img/map-phone.webp" width="462" height="588">
+        <source media="(max-width: 639px), (max-height: 559px) and (pointer: coarse)" srcset="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
         <img id="still" src="img/map-wide.webp" width="866" height="600" fetchpriority="high" alt="Excalidraw’s code drawn as a map: boxes for its parts, lines between them, and coding agents on the parts they are working in">
       </picture>
     </div>
@@ -165,7 +270,7 @@
         <span class="tip" role="status"></span>
       </span></p>
       <p class="after">It asks which agents to connect. Needs Node.js on macOS or Linux; Windows is a preview. <a href="https://github.com/danielrispler/plotkeeper#readme">Read the code on GitHub</a></p>
-      <button type="button" class="share" id="share" hidden>Send to my computer</button>
+      <button type="button" class="share" hidden>Send to my computer</button>
       <p class="why">“Coding agents write code faster than I can read their diffs, and I was losing track of how my own codebase worked. I built plotkeeper to follow along.” <a href="https://github.com/danielrispler" translate="no">Daniel Rispler</a></p>
     </section>
   </main>
