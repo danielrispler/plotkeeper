@@ -19,7 +19,7 @@ A recording is a folder outside the repository. It holds a real session, so it i
 node scripts/demo/record.mjs --out <folder> "<address>" ["<address>"]
 ```
 
-The address is the whole one that a running plotkeeper prints, **in quotes**, or the shell reads its `?` and `&`. Each address is saved in `<folder>/<its port>/`, and that is the recording folder the other tools take. It never writes over an earlier recording. It starts no plotkeeper and no agent. Ctrl+C ends it. When a plotkeeper it records is gone, it says so at once, and exits 1 at the end.
+The address is the whole one that a running plotkeeper prints, **in quotes**, or the shell reads its `?` and `&`. Each address is saved in `<folder>/<its port>/`, and that is the recording folder the other tools take. It never writes over an earlier recording. It starts no plotkeeper and no agent. Ctrl+C ends it. When it loses the connection to a plotkeeper, it says so at once, and again when it is back: what came meanwhile is missing. A plotkeeper that was started anew ends its page, so nothing more is recorded. After either it stays until Ctrl+C and exits 1.
 
 - **One tab hears everything.** The recorder prints its DevTools address, through which it can be pressed from outside.
 - **A second tab walks.** It presses every part and reads the explanation of the change that is ready, again after each change that lands. So a press has an answer from its own time. It sends reads only.
@@ -154,7 +154,7 @@ A movie of the frames: `ffmpeg -framerate 30 -i <out>/%05d.png -pix_fmt yuv420p 
 
 | File | What it holds |
 |---|---|
-| `record.check.mjs` | what is saved and what never is, two addresses at once, a kill, a private string, a plotkeeper that is gone |
+| `record.check.mjs` | what is saved and what never is, two addresses at once, a kill, a private string, a connection that is lost and back |
 | `play.check.mjs` | the playable, walked with a mouse, a finger and a keyboard, on its own page and in a frame, what the build writes, and what it refuses |
 | `cost.check.mjs` | loading, and playing and waiting with parts lit, against the spec's limits |
 | `view.check.mjs` | what a visitor can see, focus and press, an unread part, the parts the page lights, the strip, the ring, a phone |

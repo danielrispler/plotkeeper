@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { userInfo } from "node:os";
 import { join, relative, resolve } from "node:path";
@@ -196,7 +196,7 @@ test("a kill leaves whole lines", { timeout: 180_000 }, async () => {
   assert.equal(linesOf(tape).length, whole.length);
 });
 
-// Stands in front of the plotkeeper at `address`, adds `words` to the page's own module, and can be gone at any time.
+// Stands in front of the plotkeeper at `address`, adds `words` to the page's own module, and can be gone at any time and there again.
 async function standBefore(address, words) {
   const url = new URL(address);
   const { origin, host } = url;
@@ -216,25 +216,38 @@ async function standBefore(address, words) {
     proxy.close();
     proxy.closeAllConnections();
   };
-  return { address: url.href, stop };
+  const again = () => new Promise((done) => proxy.listen(url.port, "127.0.0.1", done));
+  return { address: url.href, stop, again };
 }
 
-test("a private string is named, in the tape and in the page, a plotkeeper that is gone is said at once, and the files are kept", { timeout: 180_000 }, async () => {
+test("a private string is named, in the tape and in the page, a lost connection is said at once, and the files are kept", { timeout: 180_000 }, async (t) => {
   scene.say("Write to kim@example.com about it");
   const folder = join(scene.work, "private");
   const before = await standBefore(addresses[0], '\nwindow.writer = "lee@example.com";\n');
-  const run = await record(folder, before.address);
+  t.after(before.stop);
+  const run = await record(folder, before.address, addresses[1]);
+  const [spoken, spoilt] = [before.address, addresses[1]].map((address) => join(folder, portOf(address)));
   await delay(2000);
+  const says = (words, times) => until(words, () => run.out.split(`${new URL(before.address).origin}: the connection to plotkeeper is ${words}`).length === times + 1, 15_000);
   before.stop();
-  await until("the word that it is gone", () => /plotkeeper is gone/.test(run.out), 5000);
+  await says("lost", 1);
+  await before.again();
+  await says("back", 1);
+  const back = Date.now();
+  await until("what comes after it", () => linesOf(tapeIn(spoken)).some(({ kind, at }) => kind === "event" && at > back), 5000);
+  before.stop();
+  await says("lost", 2);
   assert.equal(run.child.exitCode, null, "it is still there to be ended");
+  // The other's page can't be looked at, and its token stands in a file.
+  rmSync(join(spoilt, "page"), { recursive: true });
+  writeFileSync(join(spoilt, "notes.txt"), tokenOf(addresses[1]));
   run.child.kill("SIGINT");
   const [code] = await run.ended;
   assert.equal(code, 1, run.out);
   assert.match(run.out, /tape\.jsonl:\d+ sessions .*prompt: an email, kim@example\.com/);
   assert.match(run.out, /page[\\/]main\.js: an email, lee@example\.com/);
-  assert.equal(run.out.match(/plotkeeper is gone/g).length, 1);
-  const lines = linesOf(tapeIn(join(folder, portOf(before.address))));
+  assert.match(run.out, /notes\.txt holds the address's token/);
+  const lines = linesOf(tapeIn(spoken));
   assert(lines.length > 20);
   // Though a session of another project is selected.
   assert.equal(lines[0].project, scene.repo);

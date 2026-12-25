@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { asSaved, replies } from "./player/replies.mjs";
 import { privateStrings } from "./private.mjs";
-import { tap } from "./tap.js";
+import { tapEvents, tapReplies } from "./tap.js";
 
 const project = "/Users/Shared/demo/excalidraw";
 const other = "/Users/sam/work/secret-project";
@@ -91,10 +91,9 @@ test("the walking tab sends nothing but reads", async () => {
   const sent = [];
   globalThis.window = {
     fetch: (url) => { sent.push(url.slice(5)); return Promise.resolve(Response.json(url === "/api/map_state" ? { ready, pr_consent: "on" } : "sent")); },
-    EventSource: class {},
     demoTape: () => {},
   };
-  tap(replies);
+  tapReplies(replies);
   const ask = async (name, args) => (await window.fetch(`/api/${name}`, { method: "POST", body: JSON.stringify({ project, ...args }) })).json();
   assert.equal(await ask("pr_brief", { number: 7, full: true }), null, "before the map says that it is explained");
   await ask("map_state", { fetch: false });
@@ -127,6 +126,19 @@ test("the walking tab sends nothing but reads", async () => {
   ]) {
     assert.deepEqual(await ask(name, args), goes ? "sent" : answer, `${name} ${JSON.stringify(args)}`);
     assert.deepEqual(sent.splice(0), goes ? [name] : [], `${name} ${JSON.stringify(args)}`);
+  }
+});
+
+test("the first tab says when it loses the connection, once, and when it is back", () => {
+  for (const [what, walk, told] of [["the first tab", null, ["lost", "back", "lost", "closed"]], ["the walking tab", replies, []]]) {
+    const handed = [];
+    globalThis.window = { EventSource: class extends EventTarget { close() {} }, demoTape: (line) => handed.push(JSON.parse(line).kind) };
+    tapEvents(walk);
+    const stream = new window.EventSource("/events");
+    // The browser says so at each try.
+    for (const name of ["open", "error", "error", "open", "open", "error"]) stream.dispatchEvent(new Event(name));
+    stream.close();
+    assert.deepEqual(handed, told, what);
   }
 });
 

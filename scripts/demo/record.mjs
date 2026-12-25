@@ -12,7 +12,7 @@ import { startChrome, until } from "./chrome.mjs";
 import { privateInFiles, writePage } from "./page.mjs";
 import { asSaved, replies } from "./player/replies.mjs";
 import { privateStrings } from "./private.mjs";
-import { tap } from "./tap.js";
+import { tapEvents, tapReplies } from "./tap.js";
 import { startWalk } from "./walk.mjs";
 
 // Every file the page has loaded, as the server gives it: [path, base64].
@@ -33,9 +33,13 @@ const trouble = (what) => {
   console.error(`record: ${what}`);
 };
 
-// Names each private string of a tape once, where it stands first, those of the page as it would be published, and the files that hold the
-// token.
+// Names the files that hold the token, each private string of a tape once, where it stands first, and those of the page as it would be
+// published. That comes last, since it writes files of its own, which can fail.
 function checkSaved(folder, token) {
+  for (const entry of readdirSync(folder, { recursive: true, withFileTypes: true })) {
+    const saved = join(entry.parentPath, entry.name);
+    if (token && entry.isFile() && readFileSync(saved).includes(token)) trouble(`private: ${saved} holds the address's token`);
+  }
   const tape = join(folder, "tape.jsonl");
   const seen = new Map();
   for (const [i, text] of readFileSync(tape, "utf8").split("\n").slice(0, -1).entries()) {
@@ -55,10 +59,6 @@ function checkSaved(folder, token) {
   } finally {
     rmSync(page, { recursive: true, force: true });
   }
-  for (const entry of readdirSync(folder, { recursive: true, withFileTypes: true })) {
-    const saved = join(entry.parentPath, entry.name);
-    if (token && entry.isFile() && readFileSync(saved).includes(token)) trouble(`private: ${saved} holds the address's token`);
-  }
 }
 
 // The page at `url` in a tab of its own, once it has drawn the map of the address's project. `lineCame` gets each line of the tap in it;
@@ -70,7 +70,7 @@ async function openPage(chrome, url, walked, lineCame) {
     else if (method === "Inspector.targetCrashed") trouble(`${origin}: a tab crashed`);
     else if (method === "Runtime.exceptionThrown") trouble(`${origin}: an error in the page: ${params.exceptionDetails.exception?.description ?? params.exceptionDetails.text}`);
   };
-  const tab = await chrome.tab({ script: `(${tap})(${JSON.stringify(walked)})`, heard });
+  const tab = await chrome.tab({ script: [tapReplies, tapEvents].map((tap) => `(${tap})(${JSON.stringify(walked)});`).join("\n"), heard });
   await tab.send("Inspector.enable");
   await tab.send("Runtime.addBinding", { name: "demoTape" });
   const { errorText } = await tab.send("Page.navigate", { url });
@@ -98,6 +98,13 @@ const sayWalk = (folder, { walks, parts, explained }, notSent) => console.log([
   `record: ${folder}`, `walked ${walks} times, over ${parts.size} parts`, `read to the last step: ${[...explained].join(", ") || "no explanation"}`,
   `not sent by the walking tab: ${[...notSent].sort().join(", ")}`,
 ].join("\n  "));
+
+// What the tap says of the page's connection. After the first of them something is missing, whatever comes next.
+const streams = {
+  lost: "the connection to plotkeeper is lost, and nothing is recorded until it is back",
+  back: "the connection to plotkeeper is back, and what came meanwhile is missing",
+  closed: "the page has ended its connection, as it does when plotkeeper started anew, and nothing more is recorded",
+};
 
 // The tape. What comes before the recorded project is known waits in memory, since nothing of another one may be saved.
 function newTape() {
@@ -150,7 +157,7 @@ function take(address, folder, over) {
     const at = Date.now();
     let version;
     const first = await openPage(chrome, address, null, (line) => {
-      if (line.kind === "lost") return ended || trouble(`${origin}: plotkeeper is gone, so nothing more of it is recorded`);
+      if (Object.hasOwn(streams, line.kind)) return ended || trouble(`${origin}: ${streams[line.kind]}`);
       if (line.name === "about" && line.ok) version ??= line.body.version;
       save(line);
     });

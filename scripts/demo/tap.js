@@ -1,12 +1,11 @@
-// The recorder's tap (spec danielrispler/plotkeeper#1608, "The recorder"). `record.mjs` puts this function's source in the page before its own
-// code, so it uses nothing from outside itself. It wraps the page's one seam to its server (`ui/transport.ts`): `fetch` and `EventSource`.
+// The recorder's tap (spec danielrispler/plotkeeper#1608, "The recorder"). `record.mjs` puts the source of both functions in the page before its
+// own code, so neither uses anything from outside itself. They wrap the page's one seam to its server (`ui/transport.ts`): `fetch` and `EventSource`.
 
 /**
- * Hands each reply and each event on, with its time, through the `demoTape` binding. In the walking tab `walk` is what `replies.mjs` lists: only
- * its kept commands are sent, any other is answered with its empty value, and of the events only that a map landed is told, since the first
- * tab hears them all, and tells when plotkeeper is gone.
+ * Hands each reply on, with its time, through the `demoTape` binding. In the walking tab `walk` is what `replies.mjs` lists: only its kept
+ * commands are sent, and any other is answered with its empty value.
  */
-export function tap(walk) {
+export function tapReplies(walk) {
   const hand = (line) => window.demoTape(JSON.stringify(line));
   const read = (text) => { try { return JSON.parse(text); } catch { return null; } };
   // `record.mjs` reads the page's files off this list.
@@ -49,10 +48,29 @@ export function tap(walk) {
       return new Response(text, { status: reply.status, headers: reply.headers });
     } finally { [waiting, answered] = [waiting - 1, Date.now()]; }
   };
+}
 
+/**
+ * Hands each event on in the same way, and says when the connection is lost, when the browser has it back, and when the page itself ends it. The
+ * first tab hears all that, so of the walking tab's events only that a map landed is told.
+ */
+export function tapEvents(walk) {
+  const hand = (line) => window.demoTape(JSON.stringify(line));
+  const read = (text) => { try { return JSON.parse(text); } catch { return null; } };
   window.EventSource = class extends window.EventSource {
     #heard = new Set(["open", "error"]);
-    constructor(...given) { super(...given); if (!walk) super.addEventListener("error", () => hand({ kind: "lost" }), { once: true }); }
+    #lost = false;
+    constructor(...given) {
+      super(...given);
+      if (walk) return;
+      // The browser tries again by itself, and says so each time.
+      super.addEventListener("error", () => { if (!this.#lost) hand({ kind: "lost" }); this.#lost = true; });
+      super.addEventListener("open", () => { if (this.#lost) hand({ kind: "back" }); this.#lost = false; });
+    }
+    close() {
+      super.close();
+      if (!walk) hand({ kind: "closed" });
+    }
     addEventListener(name, ...rest) {
       if (!this.#heard.has(name)) {
         this.#heard.add(name);
