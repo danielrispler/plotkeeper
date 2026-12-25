@@ -81,8 +81,8 @@ test("rewriting the real README leaves zero relative links or images", () => {
   const out = rewriteReadmeForNpm(readme, { repo: "danielrispler/plotkeeper", ref: "main" });
   assert.deepEqual(relativeLinks(out), []);
   assert.ok(
-    out.includes("https://raw.githubusercontent.com/danielrispler/plotkeeper/main/docs/studio/assets/readme/hero.png"),
-    "expected rewritten hero image URL",
+    out.includes("https://raw.githubusercontent.com/danielrispler/plotkeeper/main/docs/studio/assets/readme/loop.gif"),
+    "expected rewritten loop image URL",
   );
   assert.ok(
     out.includes("https://github.com/danielrispler/plotkeeper/blob/main/LICENSE"),
