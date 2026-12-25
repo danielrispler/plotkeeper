@@ -48,7 +48,7 @@ Before handing off a change, run `npm ci` once, then `npm run check` from the re
 
 Run `npm run snap:journey -- <screenshots-folder>` locally for every change to the first-run journey. On macOS or Linux, run `npm run build` and `cargo build --locked -p studio-server -p studio-test-support` first. Use Snap's Chrome (`CHROME` overrides the binary). For the acceptance run, pass the batch's `local-evidence/<batch>/screenshots/` path and list the screenshots in the PR. With no folder argument, the script writes to a new directory under `TMPDIR`. This check runs by hand, outside `snap:all` and CI.
 
-**You choose a PR's extra CI.** A PR, draft or ready, runs Ubuntu by itself, and `main`'s ruleset lets it merge only once `ubuntu rust` and `ubuntu static` are green (`ubuntu snap` runs too and is not required yet); `main` runs Ubuntu and Windows after the merge, and a Release PR runs everything. Before opening a PR, decide whether the change could break what Ubuntu can't show, and start only those runs once the branch is pushed:
+**You choose a PR's extra CI.** A PR, draft or ready, runs Ubuntu by itself, and `main`'s ruleset lets it merge only once `ubuntu rust`, `ubuntu static` and `ubuntu snap` are green; `main` runs Ubuntu and Windows after the merge, and a Release PR runs everything. Before opening a PR, decide whether the change could break what Ubuntu can't show, and start only those runs once the branch is pushed:
 
 - `gh workflow run windows.yml --ref <branch>`: paths, processes, signals, file locks, shells, hooks, a `cfg(windows)` arm.
 - `gh workflow run release.yml --ref <branch>`: a dependency, the toolchain, `npm/`, `scripts/npm/`, a `plugin*/` folder. It packs and smokes, and publishes nothing.
