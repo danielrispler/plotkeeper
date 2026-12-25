@@ -161,10 +161,11 @@
     },
     {
       "id": "site", "name": "Website", "caption": "plotkeeper.dev",
-      "purpose": "The landing page and the two policies at plotkeeper.dev, plain HTML, CSS and JavaScript with no generator, that `.github/workflows/site.yml` deploys to GitHub Pages and announces to IndexNow.",
+      "purpose": "The landing page, the film's page and the two policies at plotkeeper.dev, plain HTML, CSS and JavaScript with no generator, that `.github/workflows/site.yml` deploys to GitHub Pages and announces to IndexNow.",
       "holds": [
         { "name": "The page", "text": "One map that the words lie on: the headline, four topics, what is free, what needs a model, questions and the install command.", "paths": ["site/index.html", "site/style.css", "site/copy.js", "site/fonts/", "site/img/"] },
         { "name": "The map's camera", "text": "Leads the recorded map at `/play/` as the visitor scrolls, and opens or lights what a topic is about; a picture stands in until it draws.", "paths": ["site/map.js", "site/camera.js"] },
+        { "name": "The film's page", "text": "The 35-second film in two shapes, one for phones, each loaded only when somebody presses play, with its pictures and the film told in words.", "paths": ["site/film/"] },
         { "name": "The policies", "text": "The same texts as `docs/privacy.md` and `docs/code-signing.md`: what is sent where and when, how to stop it, and who signs a release.", "paths": ["site/privacy.html", "site/code-signing.html"] },
         { "name": "Search files", "text": "`robots.txt` naming the sitemap, `sitemap.xml`, the Open Graph image and the public IndexNow key file.", "paths": ["site/robots.txt", "site/sitemap.xml", "site/og.png", "site/5ed2e0735e17fee9d0cde6c56ecbffbb.txt"] }
       ],
