@@ -31,7 +31,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/nightly-macos.yml/runs?head_sha=$GITHUB_SHA&status=completed&per_page=100" --jq '.workflow_runs[].id')
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/nightly-macos.yml/runs?branch=$GITHUB_REF_NAME&head_sha=$GITHUB_SHA&status=completed&per_page=100" --jq '.workflow_runs[].id')
           run=true
           for id in $runs; do
             finished=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" --jq '.jobs[] | select(.name == "macos" and (.conclusion == "success" or .conclusion == "failure")) | "\(.conclusion): \(.html_url)"')
@@ -62,12 +62,14 @@ jobs:
         with:
           tool: cargo-nextest,cargo-machete
       - run: npm ci
-      # A test that hangs fails the step here: at the job's limit GitHub cancels the job, and a cancelled run is not reported.
+      # Both halves have a limit under the job's, so a test that hangs fails its step: a job stopped at its own limit ends as
+      # cancelled, and the merge procedure doesn't report a cancelled run.
       - id: rust
-        timeout-minutes: 20
+        timeout-minutes: 15
         run: npm run build && node scripts/check/slot.mjs npm run check:rust
         env:
           NEXTEST_TEST_THREADS: 5
       # A red Rust test leaves this half running.
       - if: success() || steps.rust.outcome == 'failure'
+        timeout-minutes: 10
         run: node scripts/check/slot.mjs npm run check:static && npm run test:node

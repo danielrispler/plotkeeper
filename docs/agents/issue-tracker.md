@@ -167,7 +167,7 @@ Run it only when Daniel explicitly asks to merge a PR (`/ship-it <n>`); never on
    gh run list --workflow nightly-macos.yml --branch main --limit 100 --json headSha,conclusion,createdAt,url --jq 'map(select(.conclusion | IN("", "cancelled") | not)) | .[0].headSha as $sha | .[] | select(.headSha == $sha and .conclusion != "success") | "\(.createdAt) \(.headSha) \(.url)"'
    ```
 
-   When it prints a run, find the failing test with `gh run view <id> --log-failed` and tell Daniel the test, the commit and the run's link. That commit is usually older than this merge.
+   When it prints a run, find the failing test with `gh run view <id> --log-failed` and tell Daniel the test, the commit and the run's link. That commit is usually older than this merge. When it was the `moved` job that failed, no Mac ran: rerun it with `gh run rerun <id>`.
 8. `git pull --ff-only` in the main checkout. When plotkeeper changed, tell Daniel to stop plotkeeper (Ctrl+C) and run `npm run start`.
 
 ## Pull requests as a triage surface
