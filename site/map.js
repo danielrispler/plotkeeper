@@ -18,6 +18,7 @@ const TOPICS = {
 // Up to this width there is no room for the map beside an open part's panel: it goes under it, if that much height is left there.
 const NARROW = 1160;
 const PANEL = 420;
+const EDGE = 22; // how far from the map's top the player puts a panel by itself
 const ROOM = 190;
 
 // On a phone a map that would be drawn smaller than this runs out of the screen's foot instead, so its names stay readable.
@@ -98,7 +99,7 @@ const panelTop = (n) => (tall ? words[n].y + words[n].h + 10 : 56);
 function makeRoom() {
   if (!inside) return;
   const [n, { x, w }] = [Math.max(0, stop ?? 0), words[last]];
-  inside.style.setProperty("--demo-part-top", tall ? `${panelTop(n) - 56}px` : "0px");
+  inside.style.setProperty("--demo-part-top", `${panelTop(n) - EDGE}px`);
   inside.style.setProperty("--demo-change-start", tall ? "0px" : `${x + w + 22}px`);
 }
 
