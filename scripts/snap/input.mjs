@@ -1,4 +1,4 @@
-// What `snap.mjs` and `all.mjs` share with any other runner of the fixtures: the DevTools calls a page's input request stands for, a PNG
+// What `snap.mjs` and `shared.mjs` share: the DevTools calls a page's input request stands for, a PNG
 // read into pixels, and the size and the time a fixture is given.
 import { inflateSync } from "node:zlib";
 import { readmeSize } from "./fixtures-readme.ts";

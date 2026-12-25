@@ -1263,7 +1263,7 @@ export const mapSheetDetails = (): Fixture => {
       const shown = (node) => node.checkVisibility();
       plate("shell").click();
       await wait(350);
-      if (location.search === "?details-reloaded") {
+      if (sessionStorage.reloaded) {
         if (expanded() !== "true" || !shown(empty("laws")) || !shown(empty("talks"))) log("snap:fail Details was not restored on reload");
         return log("details ok");
       }
@@ -1296,11 +1296,11 @@ export const mapSheetDetails = (): Fixture => {
       plate("core").click();
       await wait(350);
       if (sheet()?.dataset.part !== "core" || expanded() !== "true") log("snap:fail Details was not kept on another part");
-      location.search = "?details-reloaded";`, {
+      sessionStorage.reloaded = "yes";
+      location.reload();`, {
       map_state: mapState({ source: JSON.stringify(doc) }),
       storage: { "map-sheet-folds": JSON.stringify(["holds"]) },
     }),
-    realTime: "it opens the page again at another address, where snap:all's virtual time hangs",
     motion: "reduce",
     snapDone: "details ok",
   };
@@ -2087,7 +2087,7 @@ export const panelDetails = (): Fixture => {
       const issue = () => document.querySelector("#issue a");
       const rows = () => texts(".since-n").join();
       const expanded = () => details.getAttribute("aria-expanded");
-      if (location.search === "?session-details-reloaded") {
+      if (sessionStorage.reloaded) {
         if (expanded() !== "true" || !issue()?.checkVisibility() || rows() !== "9,8,5,4") log("snap:fail session Details was not restored on reload");
       } else {
         if (expanded() !== "false" || issue()?.checkVisibility() || rows() !== "9,5") log("snap:fail a fresh session follows the part panel's Details");
@@ -2139,9 +2139,10 @@ export const panelDetails = (): Fixture => {
         details.click();
         await press(row("s3"));
         if (expanded() !== "true" || !document.getElementById("state").checkVisibility()) log("snap:fail the next session lost Details");
-        location.search = "?session-details-reloaded";
+        sessionStorage.reloaded = "yes";
+        location.reload();
         return;
-      }`, { realTime: "it opens the page again at another address, where snap:all's virtual time hangs", realKeys: true, storage: { "map-sheet-details": "true" } });
+      }`, { realKeys: true, storage: { "map-sheet-details": "true" } });
 };
 
 /** An expanded row (#1023): turn 5's detail, once each: what was asked, its files, the failed check, what came back, its subagent and one Ask. */
@@ -2283,7 +2284,7 @@ export const panelTurnCardOpen = (): Fixture =>
       await pressBelow("Full reply opened and closed", ".card-part");
       await __snapMove(document.querySelector("#map .map-canvas"));`, {
     turn_summary: { __by: "id", values: { pt5: cardSummary } }, realKeys: true, realPointer: true, budget: 12000,
-    realTime: "on GitHub's Macs its virtual time stops for good in the middle of a press",
+    realTime: "on GitHub's Macs its virtual time can stop in the middle of a press",
   });
 
 export const panelTurnCardFailed = (): Fixture =>

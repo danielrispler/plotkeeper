@@ -1,4 +1,4 @@
-// The browser `npm run snap:shared` renders in: `chrome-headless-shell`, Chrome's own headless build, at one exact version, so every clone
+// The browser `npm run snap:all` renders in: `chrome-headless-shell`, Chrome's own headless build, at one exact version, so every clone
 // and CI draw with the same one. The first call downloads it (about 100 MB) into plotkeeper's per-user cache folder, which every worktree
 // shares; later calls only give its path. `CHROME=<path>` skips all of this and names another browser.
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
