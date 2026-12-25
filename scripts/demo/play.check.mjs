@@ -40,7 +40,7 @@ const around = (play, width, height) => `<!doctype html><meta name="viewport" co
 before(async () => {
   scene = makeScene();
   recording = await recordScene(scene, seconds);
-  // The same session with its change ready only 4 s in, and with arrangements of its own.
+  // The same session with its change ready only 4 s in.
   const late = join(scene.work, "late");
   cpSync(recording, late, { recursive: true });
   cutTape(late, ({ from }) => (line) => {
@@ -50,8 +50,9 @@ before(async () => {
   for (const [name, taken] of [["play", recording], ["late-play", late]]) {
     const { status, stdout, stderr } = build(taken, "--out", join(scene.work, name), "--longest-wait", "3");
     assert.equal(status, 0, stdout + stderr);
+    // The scene has parts of its own.
+    writeFileSync(join(scene.work, name, "layouts.json"), JSON.stringify(layouts));
   }
-  writeFileSync(join(scene.work, "late-play/layouts.json"), JSON.stringify(layouts));
   server = await serve(scene.work, { "/mouse": around("play", 1120, 700), "/finger": around("play", 390, 700), "/led": around("late-play", 1120, 700) });
 });
 
