@@ -92,6 +92,19 @@ The website shows `/play/?embed` in a frame; `&strip=off` leaves the strip out, 
 
 Events on the frame's own element: `ready` once the first frame is drawn, `state` after each change of `state()`, and `arranged` when another width's arrangement is drawn.
 
+With `?embed&strip=off`, "Ready for review" and the ring that points to it are left out too: the page offers the change itself, with `openChange()`.
+
+Set on the frame's root element, these change how it looks and nothing else:
+
+| Property | Default | What it does |
+| --- | --- | --- |
+| `--demo-place` | bottom left | the strip's `inset`, four values |
+| `--demo-text`, `--demo-ground` | `--muted`, `--bg` | the strip's colours |
+| `--demo-font`, `--demo-size` | `--font`, `--size-small` | its type |
+| `--demo-ring` | `--ring-warm` | the ring's colour |
+| `--demo-change-start` | `0px` | from 640 px up, moves the explanation in from its left, as far as it stays inside |
+| `--demo-part-top` | `0px` | from 640 px up, moves a part's panel down, and makes it as much shorter |
+
 ## Render a film
 
 ```sh
@@ -139,6 +152,7 @@ A movie of the frames: `ffmpeg -framerate 30 -i <out>/%05d.png -pix_fmt yuv420p 
 | `record.check.mjs` | what is saved and what never is, two addresses at once, a kill, a private string |
 | `play.check.mjs` | the playable, walked with a mouse, a finger and a keyboard, on its own page and in a frame, and what the build refuses |
 | `cost.check.mjs` | loading, playing and waiting, against the spec's limits |
+| `view.check.mjs` | what a visitor can see, focus and press, the strip, the ring, a phone |
 | `film.check.mjs` | frames, presses, and the same 30 frames twice |
 
 One alone: `npm run build && cargo build --locked -p studio-server -p studio-test-support`, then `node --test scripts/demo/film.check.mjs`. The rules without a browser are in `*.test.mjs`, which `npm run check` runs.
