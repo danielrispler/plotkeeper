@@ -161,3 +161,5 @@ So `mapResize` and `mapArrange` stay on the real clock. Two things had failed th
 
 - With 5 pages at once on 3 cores, `mapResize` took 88 to 108 s of its 90. GitHub's Macs now draw 3 at once.
 - `mapArrange` waited for set times, which were too short on a slow Mac. It now waits for each save and for the map to stand still. It also had to press Undo within 400 ms of a pan, before the page saves the camera, and failed 2 of 10 runs where the Mac was later than that. The fixture now holds that save, and checks that Undo takes it back.
+
+<!-- A line for the proof of #1585, never to merge. -->
