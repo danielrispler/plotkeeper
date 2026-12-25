@@ -1,6 +1,6 @@
 // The map's left panel and a part's sheet beside it.
 
-import type { Fixture } from "./base.ts";
+import { type Fixture, foldHarness } from "./base.ts";
 import { briefOf, busyPlace, busySessions, mapFile, mapOpened, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, subagent } from "./fixtures-shared.ts";
 import { savedCheckout, week, zonesFile } from "./fixtures-map.ts";
 import { planWaiting } from "./rail-fixtures.ts";
@@ -808,6 +808,9 @@ export const mapPanelDiff = (): Fixture =>
       if (Math.round(width) !== Math.round(Math.min(780, room))) log("snap:fail the diff's panel is " + width + " px wide, not min(780, " + room + ")");
       if (!panel.querySelector(".diff-line.add")) log("snap:fail the diff shows no lines");
       checkAll("with the diff open");
+      ${foldHarness}
+      const { diffRequest } = await import("./diff.js");
+      await foldHolds("a file of the full diff", () => panel.querySelector(".turn-diff .diff-file"), () => diffRequest.open("s1", 0));
       // Closing the diff, like closing its story, leaves the bare map with no session selected.
       await esc();
       if (panelOpen()) log("snap:fail Esc did not close the diff");
@@ -2570,7 +2573,7 @@ const keptOutput = { __by: "call", values: { c3: { exit_code: 101, tail: testOut
  * "Output no longer kept", and its part is solid with ✗.
  */
 export const panelTimelineFailedStep = (): Fixture =>
-  panelTimeline(panelSession({ seen: 3, seen_at_selection: 3 }), `
+  panelTimeline(panelSession({ seen: 3, seen_at_selection: 3 }), `${foldHarness}
       for (let i = 0; i < 20 && !steps().length; i++) await wait(50);
       await key("ArrowRight");
       if (panelNow().querySelector(".tl-out")) log("snap:fail a step that did not fail shows output");
@@ -2589,32 +2592,7 @@ export const panelTimelineFailedStep = (): Fixture =>
       panelNow().querySelector('.tl-step[aria-current="step"]').click();
       await wait(150);
       if (!fold()?.open) log("snap:fail the kept output folded on a redraw");
-      const redraw = () => { for (let i = 0; i < 2; i++) panelNow().querySelector('.tl-step[aria-current="step"]').click(); };
-      // A redraw right after a press on the fold, before the browser says that it opened or shut (#1616): the press holds.
-      for (const open of [false, true]) {
-        fold().querySelector("summary").click();
-        redraw();
-        await wait(150);
-        if (fold()?.open === open) continue;
-        log("snap:fail a redraw right after the press " + (open ? "shut" : "opened") + " the kept output again");
-        fold().querySelector("summary").click();
-        await wait(150);
-      }
-      // Two redraws around the press that shuts it: what the first one built and threw away has no say in the fold.
-      const { port1, port2 } = new MessageChannel();
-      redraw();
-      const again = new Promise((done) => { port1.onmessage = () => done(redraw()); });
-      port2.postMessage(null);
-      fold().querySelector("summary").click();
-      await again;
-      await wait(150);
-      if (fold()?.open) log("snap:fail a redraw before the press opened the kept output again");
-      // Opened without a press, as the browser does for a word it finds in it, the fold stays open too.
-      fold().open = true;
-      await wait(150);
-      redraw();
-      await wait(150);
-      if (!fold()?.open) log("snap:fail a redraw shut the kept output that was opened without a press");
+      await foldHolds("the kept output", fold, () => { for (let i = 0; i < 2; i++) panelNow().querySelector('.tl-step[aria-current="step"]').click(); });
       // The steps and the fold keep their own keys, which their hints and the patch go by, never a bare part id or call.
       const keys = [...panelNow().querySelectorAll(".tl-step, .tl-out-full")].map((node) => node.dataset.key);
       if (keys.some((key) => !/^tl-(step|out-full) /.test(key))) log("snap:fail a step or fold lost its key: " + keys.join("|"));
