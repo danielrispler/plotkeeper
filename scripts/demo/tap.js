@@ -4,7 +4,7 @@
 /**
  * Hands each reply and each event on, with its time, through the `demoTape` binding. In the walking tab `walk` is what `replies.mjs` lists: only
  * its kept commands are sent, any other is answered with its empty value, and of the events only that a map landed is told, since the first
- * tab hears them all.
+ * tab hears them all, and tells when plotkeeper is gone.
  */
 export function tap(walk) {
   const hand = (line) => window.demoTape(JSON.stringify(line));
@@ -41,8 +41,7 @@ export function tap(walk) {
     if (name === "map_state") shown = args.project;
     waiting++;
     try {
-      const asked = Date.now();
-      const reply = await send(url, init);
+      const [asked, reply] = [Date.now(), await send(url, init)];
       const text = await reply.text();
       const body = read(text);
       if (name === "map_state" && reply.ok) state = body;
@@ -53,6 +52,7 @@ export function tap(walk) {
 
   window.EventSource = class extends window.EventSource {
     #heard = new Set(["open", "error"]);
+    constructor(...given) { super(...given); if (!walk) super.addEventListener("error", () => hand({ kind: "lost" }), { once: true }); }
     addEventListener(name, ...rest) {
       if (!this.#heard.has(name)) {
         this.#heard.add(name);

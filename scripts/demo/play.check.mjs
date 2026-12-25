@@ -3,39 +3,51 @@
 // is also what gives it the focus.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { cpSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { after, before, describe, test } from "node:test";
+import { appendFileSync, cpSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { until } from "./chrome.mjs";
+import { linesOf } from "./player/replies.mjs";
 import { makeScene, recordScene } from "./scene.mjs";
 import { serve } from "./serve.mjs";
-import { around, build, cutTape, drag, heading, key, opens, plate, playFrom, press, pressAt, spotOf, state, touch, visit, watching, whole } from "./visitor.mjs";
+import { around, build, cutTape, demo, drag, heading, key, lastStep, opens, plate, playFrom, press, pressAt, spotOf, state, step, touch, visit, walk, walkAll, watching, whole } from "./visitor.mjs";
 
 const seconds = 10;
-let scene, recording, server;
-// Walked side by side, each in a Chrome of its own, since only one window of a Chrome has the focus.
-const walks = [];
-const walk = (what, run) => walks.push([what, run]);
-const site = () => ({ work: scene.work, origin: server.origin });
+let scene, recording, server, landed;
 
 for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => process.exit(1));
 
 before(async () => {
   scene = makeScene();
   recording = await recordScene(scene, seconds);
-  // The same session with its change ready only 4 s in, and without the replies that the player never gives.
   const late = join(scene.work, "late");
   cpSync(recording, late, { recursive: true });
-  cutTape(late, ({ from }) => (line) => {
-    if (line.name === "map_state" && line.at < from + 4000) for (const pr of line.body.ready) pr.brief = null;
-    if (["pr_ratify", "pr_map_review"].includes(line.name)) return { kind: "left-out", name: line.name, at: line.at };
-    return line;
-  });
+  comesLate(late);
   playFrom(scene, recording, "play");
   playFrom(scene, late, "late-play");
   server = await serve(scene.work, { "/mouse": around("/play/?embed", 1120, 700), "/finger": around("/play/?embed&strip=off", 390, 700), "/led": around("/late-play/?embed", 1120, 700) });
 });
+
+// The same session with its answers late: its change is offered 4 s in, and its explanation there for a press 1.5 s after; the map takes 1.5 s
+// to say what landed; `mail`'s history is asked for all the time and always on its way; and its sessions were listed by a reply at first.
+function comesLate(folder) {
+  const tape = join(folder, "tape.jsonl");
+  const { from, to } = JSON.parse(readFileSync(join(folder, "cut.json"), "utf8"));
+  const before = linesOf(readFileSync(tape, "utf8"));
+  landed = before.find(({ kind, name, at }) => kind === "event" && name === "map-landed" && at > from).at;
+  const history = before.findLast(({ kind, name, args }) => kind === "reply" && name === "map_history" && args.part === "mail");
+  const offers = before.findLast(({ kind, name, at }) => kind === "reply" && name === "map_state" && at <= from);
+  cutTape(folder, () => (line) => {
+    if (line.name === "map_state" && line.at < from + 4000) for (const pr of line.body.ready) pr.brief = null;
+    if (line.name === "map_state" && line.asked >= landed) line.at += 1500;
+    if (line.name === "pr_brief") Object.assign(line, { asked: from + 5400, at: from + 5500 });
+    if (line.name === "sessions" && line.kind === "event" && line.at <= from) return { kind: "reply", name: "sessions", args: {}, asked: line.at, at: line.at, ok: true, body: line.data };
+    return line;
+  });
+  appendFileSync(tape, `${JSON.stringify({ ...offers, asked: from + 4000, at: from + 4000 })}\n`);
+  for (let at = from - 1000; at < to; at += 300) appendFileSync(tape, `${JSON.stringify({ ...history, asked: at, at: at + 900, body: { ...history.body, nth: at } })}\n`);
+}
 
 after(() => {
   server?.close();
@@ -140,7 +152,7 @@ for (const [what, path, given] of [
   ["in a frame", "/mouse", { width: 1300, height: 900, visitor: "mouse" }],
 ]) {
   walk(`two rounds ${what}`, async (t) => {
-    const page = await visit(t, site(), path, given);
+    const page = await visit(t, { scene, server }, path, given);
     await twoRounds(page);
     await clean(page);
   });
@@ -149,7 +161,7 @@ for (const [what, path, given] of [
 // ---- A visitor's keyboard, Pause and reduced motion.
 
 walk("the keys that pass, and what opens while it is paused", async (t) => {
-  const page = await visit(t, site(), "/play/", { width: 1440, height: 900, visitor: "mouse" });
+  const page = await visit(t, { scene, server }, "/play/", { width: 1440, height: 900, visitor: "mouse" });
   await page.js("player.pause()");
   assert.deepEqual(await state(page), { clock: "playing", paused: true, open: null, by: null });
   const stood = await page.js("player.recorded()");
@@ -180,7 +192,7 @@ walk("the keys that pass, and what opens while it is paused", async (t) => {
 });
 
 walk("with reduced motion it stands still on its first frame until Play", async (t) => {
-  const page = await visit(t, site(), "/play/", { width: 1440, height: 900, visitor: "mouse", media: { name: "prefers-reduced-motion", value: "reduce" } });
+  const page = await visit(t, { scene, server }, "/play/", { width: 1440, height: 900, visitor: "mouse", media: { name: "prefers-reduced-motion", value: "reduce" } });
   const { from } = JSON.parse(readFileSync(join(recording, "cut.json"), "utf8"));
   await delay(1000);
   assert.deepEqual([await state(page), await page.js("player.recorded()")], [{ clock: "playing", paused: true, open: null, by: null }, from]);
@@ -194,7 +206,6 @@ walk("with reduced motion it stands still on its first frame until Play", async 
 
 // A plate's left edge and its middle: one with much to say grows up and down.
 const place = (page, id) => page.js(`(({ x, y, height }) => [x, y + height / 2])(document.querySelector('#map .plate[data-id="${id}"]').getBoundingClientRect())`);
-const demo = (page, call) => page.outside(`frame.contentWindow.demo.${call}`);
 const near = (got, wanted, what) => assert(got.every((n, i) => Math.abs(n - wanted[i]) < 1.5), `${what}: ${got} is not ${wanted}`);
 const told = (page, name) => page.outside(`told.filter(([what]) => what === "${name}")`);
 // A spot of the bare map, in the outermost page.
@@ -206,7 +217,7 @@ const bare = (page) => page.js(`(() => {
 })()`);
 
 walk("a frame leaves the scroll to the page around it, and its first press works", async (t) => {
-  const page = await visit(t, site(), "/mouse", { width: 1300, height: 900, visitor: "mouse" });
+  const page = await visit(t, { scene, server }, "/mouse", { width: 1300, height: 900, visitor: "mouse" });
   await page.js("player.pause()");
   const [stood, spot] = [await place(page, "cart"), await bare(page)];
   await page.tab.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: spot[0], y: spot[1], deltaX: 0, deltaY: 50 });
@@ -214,6 +225,12 @@ walk("a frame leaves the scroll to the page around it, and its first press works
   near(await place(page, "cart"), stood, "a wheel leaves the map");
   const [x, y] = await bare(page);
   const pull = [[x, y], [x + 20, y + 5], [x + 60, y + 20]];
+  // What the page around it opens is no press.
+  await demo(page, 'open("cart")');
+  await opens(page, "part", "page");
+  await demo(page, "close()");
+  await opens(page, null);
+  await delay(600);
   await drag(page, pull);
   near(await place(page, "cart"), stood, "the bare map before a press");
   await page.tab.send("Page.reload");
@@ -235,12 +252,13 @@ walk("a frame leaves the scroll to the page around it, and its first press works
   await opens(page, null);
   await delay(600);
   near(await place(page, "cart"), moved, "a map that was moved by hand stays");
-  assert.equal((await told(page, "ready")).length, 1);
+  const [[, , parts, drawn], ...again] = await told(page, "ready");
+  assert.deepEqual([again, Object.keys(parts).sort(), drawn], [[], [...scene.parts].sort(), { plates: 5, agents: ["demo-1", "demo-2", "demo-3"] }], "told once, with the map and its agents drawn");
   assert.deepEqual([page.errors, await page.js("window.wrong")], [[], []]);
 });
 
 walk("a finger that swipes up from a part scrolls the page around the frame", async (t) => {
-  const page = await visit(t, site(), "/finger", { width: 390, height: 844, visitor: "touch" });
+  const page = await visit(t, { scene, server }, "/finger", { width: 390, height: 844, visitor: "touch" });
   const [x, y] = await spotOf(page, plate("cart"));
   await touch(page, Array.from({ length: 12 }, (_, i) => [x, y - i * 15]));
   let [last, now] = [0, 0];
@@ -256,8 +274,6 @@ walk("a finger that swipes up from a part scrolls the page around the frame", as
   assert.deepEqual(page.errors, []);
 });
 
-const words = (page) => page.js(`document.querySelector("#map-brief.open .brief-kick")?.textContent ?? ""`);
-const lastStep = (page) => until("its last step", async () => /Could break/i.test(await words(page)), 5000);
 const ledTo = { x: 200, y: 150, scale: 0.8 };
 async function isLed(page, what) {
   const [left, top, , height] = (await demo(page, "parts()")).cart;
@@ -280,16 +296,32 @@ async function leadsTheCamera(page) {
   assert(here.every(({ part, colour }) => scene.parts.includes(part) && /^#|^\w+\(/.test(colour)), JSON.stringify(here));
 }
 
+const playsFromItsStart = (page) => until("it plays from its start", async () => {
+  const [now, recorded] = [await state(page), await page.js("player.recorded()")];
+  return now.clock === "playing" && !now.paused && now.open === null && recorded < landed - 2000 && recorded;
+}, 3000);
+
 async function opensTheChange(page) {
   // It isn't ready yet, and one that was called off never opens.
   assert.equal(await page.js("player.change()"), null);
   assert.deepEqual([await demo(page, 'light("risk")'), await demo(page, "light(null)")], [["orders"], []], "what it could break is lit already");
-  await demo(page, 'openChange("last")');
-  await demo(page, "close()");
-  await delay(1500);
+  const again = async () => {
+    await demo(page, "replay()");
+    await playsFromItsStart(page);
+  };
+  for (const [call, open] of [["close()", null], ['open("cart")', "part"]]) {
+    await again();
+    await demo(page, 'openChange("last")');
+    await demo(page, call);
+    await delay(1500);
+    assert.equal((await state(page)).open, open, `${call} calls it off`);
+  }
   assert((await told(page, "state")).every(([, { open }]) => open !== "change"), "called off");
-  await demo(page, "replay()");
-  await delay(600);
+  await again();
+  await demo(page, 'openChange("last")');
+  await delay(400);
+  await page.js("player.replay()");
+  await playsFromItsStart(page);
   await demo(page, "pause()");
   await demo(page, 'openChange("last")');
   await opens(page, "change", "page");
@@ -306,7 +338,7 @@ async function opensTheChange(page) {
   await assert.rejects(() => isLed(page, "a visitor reads"));
   await demo(page, 'openChange("last")');
   await delay(300);
-  assert.match(await words(page), /Now/i);
+  assert.match(await step(page), /Now/i);
   await press(page, "#map-brief .brief-leave");
   await opens(page, null);
   await delay(600);
@@ -319,6 +351,8 @@ async function resizes(page) {
   await delay(300);
   await isLed(page, "in a lower frame");
   assert.equal((await told(page, "arranged")).length, 0);
+  // A merge that lands meanwhile has the page read its map again, and drop the read before.
+  await page.js(`import(new URL("map.js", document.baseURI)).then(({ reloadMap }) => addEventListener("resize", () => void reloadMap(), { once: true }))`);
   await size("width", 500);
   await until("the other arrangement", async () => (await told(page, "arranged")).length, 5000);
   const [[, , parts], ...more] = await told(page, "arranged");
@@ -331,7 +365,18 @@ async function holds(page) {
   await page.js("player.pause()");
   await demo(page, "play()");
   assert.equal((await state(page)).paused, true, "a visitor's own Pause wins");
+  const { from } = JSON.parse(readFileSync(join(recording, "cut.json"), "utf8"));
+  await demo(page, "replay()");
+  await until("its start", async () => (await state(page)).clock === "playing", 3000);
+  assert.deepEqual([(await state(page)).paused, await page.js("player.recorded()")], [true, from], "over replay() too");
+  const [[, , , , first]] = await told(page, "ready");
+  assert.deepEqual(await demo(page, "agents()"), first, "each agent is back where it was");
   await page.js("player.play()");
+  // Covered between the two halves of a jump's fade.
+  await demo(page, `replay(); void frame.contentDocument.querySelector(".map-canvas").getAnimations().at(-1).finished.then(() => frame.contentWindow.demo.covered(true))`);
+  await delay(800);
+  await demo(page, "covered(false)");
+  await until("the map again", () => page.js(`getComputedStyle(document.querySelector(".map-canvas")).opacity === "1"`), 2000);
   await demo(page, "covered(true)");
   const stood = await page.js("player.recorded()");
   assert.equal(await page.js("document.getAnimations().filter(({ playState }) => playState === 'running').length"), 0);
@@ -342,7 +387,7 @@ async function holds(page) {
 }
 
 walk("the page around a frame leads it, and is no visitor", async (t) => {
-  const page = await visit(t, site(), "/led", { width: 1300, height: 900, visitor: "mouse" });
+  const page = await visit(t, { scene, server }, "/led", { width: 1300, height: 900, visitor: "mouse" });
   await leadsTheCamera(page);
   assert.equal(await page.outside("document.activeElement === frame"), false, "the focus stays outside");
   // Nothing a visitor opened: it goes round. Meanwhile the change becomes ready, and is told.
@@ -363,8 +408,62 @@ walk("the page around a frame leads it, and is no visitor", async (t) => {
   assert.deepEqual([page.errors, await page.js("window.wrong"), await page.js("player.misses")], [[], [], []]);
 });
 
+walk("a press that stops the clock is answered, and what the page was waiting for still comes", async (t) => {
+  const page = await visit(t, { scene, server }, "/late-play/", { width: 1440, height: 900, visitor: "mouse" });
+  // From here on an event comes every 0.4 s, and the history that it asks for is on its way.
+  const { from } = JSON.parse(readFileSync(join(recording, "cut.json"), "utf8"));
+  await until("a second", async () => await page.js("player.recorded()") > from + 1000, 5000);
+  await press(page, plate("mail"));
+  await opens(page, "part");
+  await until("its history", () => page.js(`!/Reading the history/.test(document.querySelector("#map-sheet .hist").textContent)`), 2000);
+  await press(page, "#map-sheet .sheet-close");
+  await until("the change to land", async () => await page.js("player.recorded()") >= landed, seconds * 1000);
+  await press(page, plate("checkout"));
+  await opens(page, "part");
+  assert(await page.js("player.recorded()") < landed + 1500, "the map hasn't said it yet");
+  await delay(2500);
+  await press(page, "#map-sheet .sheet-close");
+  const unread = () => page.js(`!!document.querySelector('#map .plate[data-id="cart"]:is(.fog-thin, .fog-thick)')`);
+  await until("the unread change", unread, 4000);
+  // The same with Pause, once the merge's last event is told: nothing but the player has the map read again.
+  await page.js("player.replay()");
+  await until("the start", async () => await page.js("player.recorded()") < landed && !(await unread()), 3000);
+  await until("the change to land again", async () => await page.js("player.recorded()") >= landed + 600, seconds * 1000);
+  await page.js("player.pause()");
+  assert(await page.js("player.recorded()") < landed + 1500, "the map hasn't said it yet");
+  await delay(500);
+  await page.js("player.play()");
+  await until("the unread change after Pause", unread, 4000);
+  assert.deepEqual([page.errors, await page.js("player.misses")], [[], []]);
+});
+
+walk("an explanation that is closed as it opens leaves the map as it was", async (t) => {
+  const page = await visit(t, { scene, server }, "/mouse", { width: 1300, height: 900, visitor: "mouse" });
+  await page.js("player.pause()");
+  const closes = `new Promise((done) => {
+    const watch = new MutationObserver(() => {
+      const leave = document.querySelector("#map-brief.open .brief-leave");
+      if (!leave) return;
+      watch.disconnect();
+      leave.click();
+      done();
+    });
+    watch.observe(document.getElementById("map-brief"), { attributes: true, childList: true });
+    document.querySelector(".tray-row[data-pr]").click();
+  })`;
+  const stood = await place(page, "cart");
+  await page.js(closes);
+  await delay(1000);
+  assert.equal((await state(page)).open, null);
+  near(await place(page, "cart"), stood, "the map");
+  await demo(page, `camera(${JSON.stringify(ledTo)})`);
+  await page.js(closes);
+  await delay(1000);
+  await isLed(page, "led again");
+});
+
 walk("a height of its own moves no camera", async (t) => {
-  const page = await visit(t, site(), "/mouse", { width: 1300, height: 900, visitor: "mouse" });
+  const page = await visit(t, { scene, server }, "/mouse", { width: 1300, height: 900, visitor: "mouse" });
   const foot = () => page.js(`innerHeight; document.documentElement.clientHeight - document.getElementById("map-tray").getBoundingClientRect().bottom`);
   const [stood, under] = [await place(page, "cart"), await foot()];
   await page.outside(`void (frame.style.height = "660px")`);
@@ -374,8 +473,30 @@ walk("a height of its own moves no camera", async (t) => {
   assert.deepEqual(page.errors, []);
 });
 
-describe("someone at the playable", { concurrency: 4 }, () => {
-  for (const [what, run] of walks) test(what, { timeout: 180_000 }, run);
+walkAll("someone at the playable", 180_000);
+
+test("a build without a place goes into the site, whole, with what an older recorder kept left out", () => {
+  const older = join(scene.work, "older");
+  cpSync(recording, older, { recursive: true });
+  cutTape(older, () => (line) => {
+    if (line.name === "sessions") for (const session of line.data ?? line.body) session.line = "Said in the terminal";
+    if (line.name === "map_place" && line.ok) line.body["cart/placed-alone.ts"] = ["cart"];
+    return line.name === "pr_panel" ? { ...line, name: "pr_ratify" } : line;
+  });
+  // The tool of a repository of its own, so nothing is written into this one.
+  const [own, root] = [resolve(import.meta.dirname, "../.."), join(scene.work, "repository")];
+  cpSync(import.meta.dirname, join(root, "scripts/demo"), { recursive: true });
+  symlinkSync(join(own, "node_modules"), join(root, "node_modules"), "junction");
+  const { status, stdout, stderr } = build(scene, { tool: join(root, "scripts/demo/build.mjs") }, older, "--longest-wait", "3");
+  assert.equal(status, 0, stdout + stderr);
+  const inPlay = (name) => readFileSync(join(root, "site/play", name));
+  const still = inPlay("first-frame.webp");
+  assert.deepEqual([still.toString("latin1", 0, 4), still.toString("latin1", 8, 12), still.length > 5000], ["RIFF", "WEBP", true], "a picture");
+  assert.deepEqual([inPlay("LICENSE"), inPlay("layouts.json")], [readFileSync(join(scene.repo, "LICENSE")), readFileSync(join(import.meta.dirname, "layouts.json"))]);
+  const { lines } = JSON.parse(inPlay("recording.json"));
+  assert.deepEqual([lines.filter(({ name }) => name === "pr_ratify"), inPlay("recording.json").includes("Said in the terminal")], [[], false]);
+  assert(inPlay("recording.json").includes("cart/placed-alone.ts"));
+  assert.match(readFileSync(join(older, "strings.txt"), "utf8"), /^cart\/placed-alone\.ts$/m, "a path that only names what it was placed on is there to be read");
 });
 
 test("a recording that may not be published is refused, with what and where", () => {
@@ -383,7 +504,7 @@ test("a recording that may not be published is refused, with what and where", ()
     const folder = join(scene.work, name);
     cpSync(recording, folder, { recursive: true });
     spoil(folder);
-    const { status, stderr } = build(scene, folder, "--out", join(scene.work, `${name}-play`));
+    const { status, stderr } = build(scene, {}, folder, "--out", join(scene.work, `${name}-play`));
     assert.equal(status, 1, name);
     return stderr;
   };

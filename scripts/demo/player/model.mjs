@@ -1,5 +1,6 @@
 // The player's rules as pure functions (spec #1608, "The player" and "The cut"). `build.mjs` cuts and checks a recording with them, and
 // `player.mjs` plays by them. A recording's times are epoch milliseconds; a played time counts from 0 at the cut's start.
+import { edits } from "./replies.mjs";
 
 // What a question is known by. Whether `map_state` fetches first says nothing of what it answers, and `map_week` and `map_place` repeat the
 // whole map.
@@ -44,10 +45,10 @@ export function answersOf(lines) {
 
 // What the map draws of an agent: where it stands, how it looks and what it changed. The same file read again moves nothing.
 const touch = (last) => last && [last.path, last.changed, last.changed && last.at];
-const edits = (step) => ["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(step?.tool) && step.detail;
+const changing = (step) => edits(step) && step.detail;
 const lookOf = (session) => JSON.stringify([
-  session.id, session.state, session.unseen, session.asker?.agent, touch(session.last_touch), edits(session.last_step),
-  session.agents.map((agent) => [agent.id, agent.status, touch(agent.last_touch), edits(agent.last_step)]),
+  session.id, session.state, session.unseen, session.asker?.agent, touch(session.last_touch), changing(session.last_step),
+  session.agents.map((agent) => [agent.id, agent.status, touch(agent.last_touch), changing(agent.last_step)]),
   session.turns.map(({ files }) => files?.files.map(({ path, added, removed, agent }) => [path, added, removed, agent])),
 ]);
 
@@ -130,12 +131,8 @@ function arranged({ source, user }, layout) {
   return { ...own, positions, inside: only(ids, layout.inside), widths: only(ids, layout.widths), heights: only(ids, layout.heights) };
 }
 
-/** What the page always gets for two commands, whatever the recording holds of them. */
-export const leftOut = { pr_ratify: [], pr_map_review: null };
-
-/** A reply as the playable gives it to the page. It leaves things out of four of them, and changes no word and no time. */
+/** A reply as the playable gives it to the page. It leaves things out of two of them, and changes no word and no time. */
 export function asPlayed(name, body, layout) {
-  if (Object.hasOwn(leftOut, name)) return leftOut[name];
   if (name === "map_week" && body) {
     const plain = (part) => ({ ...part, commits: part.commits.map((commit) => ({ ...commit, url: null, pr: null })) });
     return { ...body, parts: Object.fromEntries(Object.entries(body.parts).map(([id, part]) => [id, plain(part)])) };
@@ -182,7 +179,8 @@ export function cutLines(lines, { from, to }) {
     const all = kept.get(key) ?? kept.set(key, []).get(key);
     const last = all.at(-1);
     const said = (each) => JSON.stringify([each.ok ?? true, each.body ?? each.data]);
-    if (last && name !== "map-landed" && said(last) === said(line)) {
+    // The page is told by events alone, so one that says what a reply said before it stays.
+    if (last && name !== "map-landed" && said(last) === said(line) && !(told && last.kind === "reply")) {
       // Asked for while the first was still on its way, as both of the recorder's tabs do: the one answer is to either.
       if (last.asked && line.asked <= last.at) all[all.length - 1] = { ...last, asked: Math.max(last.asked, line.asked) };
       continue;
@@ -193,9 +191,35 @@ export function cutLines(lines, { from, to }) {
   return [...kept.values(), placesOf(placing, from)].flat();
 }
 
-/** The number of the change that a `map_state` reply offers to explain, null with none. */
+/** The number of the change that a `map_state` reply offers to explain, null with none, whether its explanation can be opened yet or not. */
 export const changeIn = (state) =>
   state.ready?.find(({ brief }) => brief?.chapters.length && !brief.stale && !brief.writing && !brief.quiet && !brief.failed)?.number ?? null;
+
+/**
+ * The explanation of `change`, `{ project, number }`, or with `landed` that of a merged one, once everything that opening it asks for has come
+ * by `now`; null before. `answer` is `answersOf`'s.
+ */
+export function explanationAt(answer, change, now) {
+  const told = change.landed ? answer("pr_brief_stored", change, now) : answer("pr_brief", { ...change, full: true }, now);
+  return told?.ok && told.body?.brief && answer("pr_map_diff", change, now)?.ok ? told.body : null;
+}
+
+/**
+ * When a change becomes ready for review in `lines`, in the order of their time, and when none is any more: `{ at, number }` each. It is
+ * ready once the map offers it and its explanation can be opened.
+ */
+export function changesIn(lines) {
+  const { answer } = answersOf(lines);
+  const changes = [];
+  for (const { kind, name, at, args } of lines) {
+    if (kind !== "reply" || !["map_state", "pr_brief", "pr_map_diff"].includes(name)) continue;
+    const { project } = args;
+    const offered = changeIn(answer("map_state", { project }, at)?.body ?? {});
+    const number = offered !== null && explanationAt(answer, { project, number: offered }, at) ? offered : null;
+    if (number !== (changes.at(-1)?.number ?? null)) changes.push({ at, number });
+  }
+  return changes;
+}
 
 /**
  * The parts of `kind`, which the page around a frame points at: "working", with an agent on them; "changed", with a changed file's mark;
@@ -228,9 +252,10 @@ export function refusedExplanations(lines) {
   const offered = new Map(replies.filter(({ name }) => name === "map_state").map(({ body }) => [changeIn(body), body]));
   offered.delete(null);
   if (!offered.size) return ["no change is ready for review with its explanation"];
+  const ready = new Set(changesIn(replies.toSorted((a, b) => a.at - b.at)).map(({ number }) => number));
   return [...offered].flatMap(([number, state]) => {
     const read = replies.filter(({ name, args }) => name === "pr_brief" && args.number === number && !args.landed).map(({ body }) => body);
-    if (!read.some((got) => got?.brief)) return [`the explanation of #${number} was never read, so a press on it has no answer`];
+    if (!ready.has(number)) return [`the explanation of #${number} was never read, so a press on it has no answer`];
     return [...new Set(read.filter((got) => got?.brief).flatMap((got) => [...spoils(got, state)]))].map((why) => `the explanation of #${number} ${why}`);
   });
 }

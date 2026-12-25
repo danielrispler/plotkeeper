@@ -20,7 +20,7 @@ const session = {
   stopped_waiting: [{ tool: "ExitPlanMode", input: { plan: "Move it" }, agent: null }],
   blocked_commands: [{ call: "c1", command: "curl example.com", cwd: project, reason: "It sends data", agent: null, at: 4, status: "blocked" }],
   turns: [
-    { started_at: 1, prompt: "Faster redraw", message: "Done, all green", listed: [{ statement: "npm test -- timer", status: "failed" }], files: null },
+    { started_at: 1, prompt: "Faster redraw", message: "Done, all green", listed: [{ statement: "npm test -- timer", status: "failed" }], checks: [{ suite: "npm test -- timer", status: "failed" }], files: null },
     { started_at: 2, prompt: "And now?", message: null, listed: [], files: null },
   ],
   agents: [{ id: "w1", name: "reviewer", asked: "Read the timer closely", last_step: ran, result: "Looks fine to me" }, { id: "w2", name: "writer", asked: null, last_step: null, result: null }],
@@ -33,7 +33,7 @@ const savedSession = {
   asker: { agent: null, since: 4, on: "question", text: null },
   questions: [], stopped_waiting: [],
   blocked_commands: [{ call: "c1", command: null, cwd: project, reason: null, agent: null, at: 4, status: "blocked" }],
-  turns: [{ started_at: 1, prompt: "Faster redraw", message: null, listed: [], files: null }, { started_at: 2, prompt: "And now?", message: null, listed: [], files: null }],
+  turns: [{ started_at: 1, prompt: "Faster redraw", message: null, listed: [], checks: [], files: null }, { started_at: 2, prompt: "And now?", message: null, listed: [], files: null }],
   agents: [{ id: "w1", name: "reviewer", asked: null, last_step: { tool: "Bash", detail: null, command: null }, result: null }, { id: "w2", name: "writer", asked: null, last_step: null, result: null }],
   transcript: { intention: null, responses: [], branch: "main" },
 };
@@ -57,13 +57,18 @@ test("a line is saved with only what the playable draws of the recorded project"
     ["the sessions, as an event", event("sessions", [session, { ...bare, project: other }]), event("sessions", [savedSession])],
     ["the file a session is changing, which places it on the map", event("sessions", [{ ...bare, last_step: edited }]), event("sessions", [{ ...bare, last_step: edited }])],
     ["the sessions, refused", reply("sessions", {}, `cannot read ${other}`, false), leftOut("sessions")],
-    ["what every project's runs cost", reply("map_state", { project, fetch: false }, { project, runs: { paused: null, runs: [], total: { text: "$4.10" } } }), reply("map_state", { project, fetch: false }, { project, runs: { paused: null, runs: [], total: null } })],
+    ["the runs, which every project counts into, and what each was told and denied",
+      reply("map_state", { project, fetch: false }, { project, runs: { paused: null, runs: [{ id: "r1", prompt: "Back the law", line: "Could not start", denials: ["Bash rm -r build"] }], total: { text: "$4.10" } } }),
+      reply("map_state", { project, fetch: false }, { project, runs: { paused: null, runs: [], total: null } })],
     ["the week's links to GitHub",
       reply("map_week", { project }, { parts: { math: { lines: 3, commits: [{ sha: "ab", subject: "See https://github.com/sam/demo", pr: 5, url: "https://github.com/sam/demo/pull/5" }] } }, areas_changed: 1 }),
       reply("map_week", { project }, { parts: { math: { lines: 3, commits: [{ sha: "ab", subject: "See https://github.com/sam/demo", pr: 5, url: null }] } }, areas_changed: 1 })],
     ["the map's links to GitHub",
       reply("map_state", { project }, { project, ci: { status: "passed", run_url: "https://github.com/sam/demo/actions/runs/1" }, law_patches: [{ id: "p1", pr: 6, url: "https://github.com/sam/demo/pull/6" }, { id: "p2" }] }),
       reply("map_state", { project }, { project, ci: { status: "passed", run_url: null }, law_patches: [{ id: "p1", pr: 6, url: null }, { id: "p2" }] })],
+    ["what a law's run wrote and said",
+      reply("map_state", { project }, { project, ci: null, law_patches: [{ id: "p1", state: "rejected", guards: 7, text: "Orders stay", line: "npm test failed", diff: "+test", proof: { test: "orders", file: "a.ts", passed: "ok", failed: "no" } }] }),
+      reply("map_state", { project }, { project, ci: null, law_patches: [{ id: "p1", state: "rejected", guards: 7, text: "Orders stay", line: null, diff: null, proof: null }] })],
     ["what gh and the failed run said",
       reply("map_state", { project }, { project, ci: { status: "broken", run_url: null, tail: "at /home/runner/a.ts", note: "gh: HTTP 404: https://api.github.com/repos/sam/demo" } }),
       reply("map_state", { project }, { project, ci: { status: "broken", run_url: null, tail: "", note: null } })],
@@ -73,6 +78,8 @@ test("a line is saved with only what the playable draws of the recorded project"
     ["the settings files", reply("settings_files", {}, { settings: "{}", keymap: null }), leftOut("settings_files")],
     ["a key on its way in", reply("set_api_key", { writer: "openai", key: "sk-1" }, null), leftOut("set_api_key")],
     ["a question an agent asks", event("ask", [{ tool_input: {} }]), leftOut("ask")],
+    ["what a change has to ratify, which nothing draws", reply("pr_ratify", { project, number: 7 }, [{ sentence: "Orders stay" }]), leftOut("pr_ratify")],
+    ["a change's review, which nothing draws", reply("pr_map_review", { project, number: 7 }, { words: "Fine" }), leftOut("pr_map_review")],
     ["a command the list doesn't know", reply("brand_new", { project }, { anything: 1 }), leftOut("brand_new")],
     ["a command named as an object's own member", reply("constructor", { project }, 1), leftOut("constructor")],
   ]) assert.deepEqual(asSaved(came, project), saved, what);
@@ -115,6 +122,8 @@ test("the walking tab sends nothing but reads", async () => {
     ["runs_resume", {}, false],
     ["brand_new", {}, false],
     ["ruled_out", { part: "math" }, false, []],
+    ["pr_ratify", { number: 7 }, false, []],
+    ["pr_map_review", { number: 7 }, false],
   ]) {
     assert.deepEqual(await ask(name, args), goes ? "sent" : answer, `${name} ${JSON.stringify(args)}`);
     assert.deepEqual(sent.splice(0), goes ? [name] : [], `${name} ${JSON.stringify(args)}`);
@@ -125,7 +134,7 @@ test("a private string is found and named", () => {
   const names = ["sam", "sams-mac"];
   // Keys are put together here, so no scanner takes this file for a leak.
   const key = (...parts) => parts.join("");
-  for (const [text, found] of [
+  for (const [text, found, named = names] of [
     ["/Users/Shared/demo/excalidraw/src/App.tsx", null],
     ["Moved to /Users/Shared.", null],
     ["/Users/kim/work/app.ts", ["a home folder", "/Users/kim"]],
@@ -143,13 +152,26 @@ test("a private string is found and named", () => {
     ["on sams-mac.local", ["this machine's user or host name", "sams-mac"]],
     ["http://127.0.0.1:47800/?token=abc", ["a token", "token="]],
     ["the token is read", null],
-    [key("sk-", "ant-api03-xyz"), ["a key", "sk-ant-"]],
     [key("ghp", "_abc123"), ["a key", "ghp_"]],
     [key("github", "_pat_11AB"), ["a key", "github_pat_"]],
-    [key("AKIA", "IOSFODNN7EXAMPLE"), ["a key", "AKIA"]],
+    ...[
+      ["sk-ant-", "api03"], ["sk-proj-", "a1"], ["sk-svcacct-", "a1"], ["sk-admin-", "a1"], ["sk-or-", "v1"], ["sk-", "a1".repeat(10)], ["sk_live_", "a1"], ["rk_live_", "a1"],
+      ["gho_", "a1"], ["ghr_", "a1"], ["ghs_", "a1"], ["ghu_", "a1"], ["glpat-", "a1"], ["npm_", "a1".repeat(10)], ["hf_", "a1".repeat(10)], ["xoxb-", "1"], ["xapp-", "1"],
+      ["AKIA", "IOSFODNN7EXAMPLE"], ["ASIA", "IOSFODNN7EXAMPLE"], ["AIza", "a1".repeat(10)], ["ya29.", "a1"], ["eyJ", "hbGciOiJIUzI1NiJ9.eyJzdWIiOjF9"],
+    ].map(([starts, rest]) => [key(starts, rest), ["a key", starts]]),
     [key("-----BEGIN RSA ", "PRIVATE KEY-----"), ["a key", "-----BEGIN RSA PRIVATE KEY"]],
-    ["task-antenna, sk-learn", null],
-  ]) assert.deepEqual(privateStrings(text, names), found ? [{ place: "", what: found[0], text: found[1] }] : [], text);
+    ["task-antenna, sk-learn, npm_config_cache, hf_hub, AIza, eyJ.", null],
+    // In JSON that a string holds, a line break is a letter after a backslash.
+    [String.raw`by\nkim`, ["this machine's user or host name", "kim"], ["kim"]],
+    [String.raw`by\tsams-mac`, ["this machine's user or host name", "sams-mac"]],
+    [String.raw`at\\n/home/kim`, ["a home folder", "/home/kim"]],
+    [String.raw`at\u0020/home/kim`, ["a home folder", "/home/kim"]],
+    [key("key\\n", "ghp", "_abc123"), ["a key", "ghp_"]],
+    [String.raw`C:\new\sample`, null],
+    ["file:%2F%2F%2FUsers%2Fkim%2Fa.ts", ["a home folder", "/Users/kim"]],
+    ["to=kim%40example.com", ["an email", "kim@example.com"]],
+    ["100%25 of %2FUsers%2FShared%2Fdemo", null],
+  ]) assert.deepEqual(privateStrings(text, named), found ? [{ place: "", what: found[0], text: found[1] }] : [], text);
 
   assert.deepEqual(privateStrings({ body: [{ cwd: "/Users/kim" }, { count: 3, done: null }], groups: { "/Users/kim/a.ts": [] } }, []), [
     { place: ".body[0].cwd", what: "a home folder", text: "/Users/kim" },

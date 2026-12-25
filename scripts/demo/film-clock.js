@@ -3,8 +3,8 @@
 
 /**
  * Stands in for `performance.now`, the timers, the animation frames and the time of every running CSS and Web Animation. They stand still
- * until `film.to(ms)` takes them to a time, which comes back once all that was due is done and drawn. The player's `Date` follows
- * `performance.now`.
+ * until `film.to(ms)` takes them to a time, which comes back once all that was due is done and drawn. `film.drawn()` comes back once the page
+ * is drawn as it is. The player's `Date` follows `performance.now`.
  */
 export function filmClock() {
   const real = { timeout: window.setTimeout.bind(window), frame: window.requestAnimationFrame.bind(window), json: Response.prototype.json };
@@ -46,6 +46,7 @@ export function filmClock() {
   };
   const next = (ms) => [...timers].filter(([, { at }]) => at <= ms).sort(([a, one], [b, other]) => one.at - other.at || a - b)[0];
   window.film = {
+    drawn,
     async to(ms) {
       for (let due = next(ms); due; due = next(ms)) {
         const [id, { at, run }] = due;
@@ -56,9 +57,7 @@ export function filmClock() {
         for (let i = 0; i < 20; i++) await null;
       }
       now = ms;
-      const called = [...frames.values()];
-      frames.clear();
-      for (const run of called) attempt(() => run(now));
+      for (const [id, run] of [...frames]) if (frames.delete(id)) attempt(() => run(now));
       // Once for what is there, and once for what the drawing and the answers brought.
       for (let i = 0; i < 2; i++) {
         placeAnimations();

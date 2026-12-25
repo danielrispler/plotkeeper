@@ -116,6 +116,15 @@ async function openPage(chrome, origin, { size: [width, height], scale, layout, 
   return { ...tab, errors };
 }
 
+// Run in the page. Chrome keeps the layers that it once made of the page, and how their edges come out hangs on when that was. A hint that
+// comes and goes has it make them anew.
+async function layAnew() {
+  for (const hint of ["opacity", ""]) {
+    document.body.style.willChange = hint;
+    await film.drawn();
+  }
+}
+
 // Nothing the page asked for may be missing in what it shows, and nothing in it may have failed.
 async function answered(tab, what) {
   if (tab.errors.length) throw Error(`${what}: an error in the page: ${tab.errors.join("\n")}`);
@@ -148,6 +157,7 @@ async function takeFrames(tab, { fps, presses = [] }, { pairs }, out) {
     while (coming[0]?.at <= played) await pressAt(tab, coming.shift());
     await tab.js(`film.to(${rest + played})`);
     await answered(tab, `frame ${frame}`);
+    await tab.js(`(${layAnew})()`);
     const { data } = await tab.send("Page.captureScreenshot", { format: "png", optimizeForSpeed: true });
     writeFileSync(join(out, `${String(frame).padStart(5, "0")}.png`), data, "base64");
     frames.push({ frame, played: Math.round(played), recorded: Math.round(recordedAt(pairs, played)), ...await tab.js(`(${places})()`) });
@@ -168,8 +178,9 @@ async function render(recording, shot, out) {
     check(shot, cut);
     mkdirSync(out, { recursive: true });
     server = await serve(folder);
-    // The graphics chip rounds a colour now one way, now the other.
-    chrome = await startChrome(join(work, "chrome"), ["--disable-gpu-rasterization"]);
+    // The graphics chip rounds a colour now one way, now the other. And a fade that Chrome's compositor has begun in its own thread, before
+    // the film's clock takes it, can stay in the picture as it was there, whatever the page says of it since.
+    chrome = await startChrome(join(work, "chrome"), ["--disable-gpu-rasterization", "--disable-threaded-animation"]);
     const tab = await openPage(chrome, server.origin, shot);
     const began = performance.now();
     const count = await takeFrames(tab, shot, cut, out);

@@ -7,7 +7,7 @@ const homes = /[\\/]Users[\\/]+([^\\/\s"'`<>|:,;)]+)|(?<![a-z0-9_.])\/home\/[^\\
 // `logo@2x.png` and `git@github.com` are none.
 const emails = /(?<![\w.+-])(?!git@)[\w.+-]+@(?!\dx\.)(?:[a-z0-9-]+\.)+[a-z]{2,}/gi;
 // Only how a key starts, so naming one doesn't print it.
-const keys = /(?<![A-Za-z0-9])(?:sk-(?:ant|proj|svcacct|or)-|sk-(?=[A-Za-z0-9]{20})|[rs]k_live_|gh[oprsu]_|github_pat_|glpat-|npm_(?=[A-Za-z0-9]{20})|xox[a-z]-|A(?:KIA|SIA)(?=[A-Z0-9]{16})|AIza(?=[\w-]{20})|eyJ(?=[\w-]{10,}\.eyJ)|-----BEGIN [A-Z ]*PRIVATE KEY)/g;
+const keys = /(?<![A-Za-z0-9])(?:sk-(?:ant|proj|svcacct|admin|or)-|sk-(?=[A-Za-z0-9]{20})|[rs]k_live_|gh[oprsu]_|github_pat_|glpat-|npm_(?=[A-Za-z0-9]{20})|hf_(?=[A-Za-z0-9]{20})|xox[a-z]-|xapp-|ya29\.|A(?:KIA|SIA)(?=[A-Z0-9]{16})|AIza(?=[\w-]{20})|eyJ(?=[\w-]{10,}\.eyJ)|-----BEGIN [A-Z ]*PRIVATE KEY)/g;
 
 // This machine's user and host name, looked for as whole words. None in CI, whose machine isn't the one that recorded.
 function machineNames() {
@@ -16,6 +16,12 @@ function machineNames() {
 }
 
 const wordsOf = (names) => names.map((name) => new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "giu"));
+
+// `text` as whoever unpacks it reads it: JSON inside a string has its line breaks as `\n`, whose letter would hide where the next word starts,
+// and an address has its `/` and `@` as percent signs.
+const unpacked = (text) => text
+  .replace(/\\+(?:u([\da-fA-F]{4})|[bfnrt])/g, (_, code) => (code ? String.fromCharCode(Number.parseInt(code, 16)) : " "))
+  .replace(/%([2-7][\da-fA-F])/g, (_, code) => String.fromCharCode(Number.parseInt(code, 16)));
 
 function* privateIn(text, words) {
   for (const [home, user] of text.matchAll(homes)) if (user?.replace(/\.+$/, "") !== "Shared") yield ["a home folder", home];
@@ -30,7 +36,10 @@ export function privateStrings(value, names = machineNames()) {
   const words = wordsOf(names);
   const all = [];
   const look = (text, place) => {
-    for (const [what, found] of privateIn(text, words)) all.push({ place, what, text: found });
+    const found = [...privateIn(text, words)];
+    const inside = unpacked(text);
+    if (inside !== text) for (const each of privateIn(inside, words)) if (!found.some(([, string]) => string === each[1])) found.push(each);
+    for (const [what, string] of found) all.push({ place, what, text: string });
   };
   const walk = (each, place) => {
     if (typeof each === "string") return look(each, place);

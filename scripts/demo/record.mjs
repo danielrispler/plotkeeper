@@ -6,9 +6,10 @@
 // printed; a second one walks (`walk.mjs`).
 import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { startChrome, until } from "./chrome.mjs";
+import { privateInFiles, writePage } from "./page.mjs";
 import { asSaved, replies } from "./player/replies.mjs";
 import { privateStrings } from "./private.mjs";
 import { tap } from "./tap.js";
@@ -32,7 +33,8 @@ const trouble = (what) => {
   console.error(`record: ${what}`);
 };
 
-// Names each private string of a tape once, where it stands first, and the files that hold the token.
+// Names each private string of a tape once, where it stands first, those of the page as it would be published, and the files that hold the
+// token.
 function checkSaved(folder, token) {
   const tape = join(folder, "tape.jsonl");
   const seen = new Map();
@@ -46,6 +48,13 @@ function checkSaved(folder, token) {
     }
   }
   for (const [words, { at, times }] of seen) trouble(`private: ${at}: ${words}${times > 1 ? ` (${times} times in all)` : ""}`);
+  const page = mkdtempSync(join(tmpdir(), "plotkeeper-record-"));
+  try {
+    writePage(join(folder, "page"), page);
+    for (const found of privateInFiles(page)) trouble(`private: ${join(folder, "page")}${sep}${found}`);
+  } finally {
+    rmSync(page, { recursive: true, force: true });
+  }
   for (const entry of readdirSync(folder, { recursive: true, withFileTypes: true })) {
     const saved = join(entry.parentPath, entry.name);
     if (token && entry.isFile() && readFileSync(saved).includes(token)) trouble(`private: ${saved} holds the address's token`);
@@ -141,6 +150,7 @@ function take(address, folder, over) {
     const at = Date.now();
     let version;
     const first = await openPage(chrome, address, null, (line) => {
+      if (line.kind === "lost") return ended || trouble(`${origin}: plotkeeper is gone, so nothing more of it is recorded`);
       if (line.name === "about" && line.ok) version ??= line.body.version;
       save(line);
     });

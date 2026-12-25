@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { createServer, request } from "node:http";
 import { userInfo } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { after, before, test } from "node:test";
@@ -40,6 +41,8 @@ after(async () => {
   const { work } = scene;
   scene.stop();
   assert(!existsSync(work), "the scene's folder is gone");
+  // Unix only: Windows has no ps.
+  if (process.platform === "win32") return;
   const left = execFileSync("/bin/ps", ["-axo", "command="], { encoding: "utf8" }).split("\n").filter((line) => line.includes(work));
   assert.deepEqual(left, [], "nothing the check started still runs");
 });
@@ -94,12 +97,11 @@ function checkAnswers(lines, landed) {
   assert(histories.some((line) => line.asked > landed && unread(line)), "its part after the change landed");
 
   const about = (name, number, landedToo) => repliesIn(lines, name).filter(({ args }) => args.number === number && !!args.landed === landedToo).map(({ body }) => body);
-  for (const name of ["pr_panel", "pr_brief_stored", "pr_brief", "pr_map_diff", "pr_ratify", "pr_map_review"]) assert(about(name, open.pr, false).length, `an answer to ${name}`);
+  for (const name of ["pr_panel", "pr_brief_stored", "pr_brief", "pr_map_diff"]) assert(about(name, open.pr, false).length, `an answer to ${name}`);
   assert.equal(about("pr_brief", open.pr, false)[0].brief.pr, open.pr);
   // The unread change is a merged PR, whose panel asks with the commit it landed as.
   assert.equal(about("pr_panel", merged.pr, true)[0]?.merged, true);
   assert.equal(about("pr_brief_stored", merged.pr, true)[0]?.brief.brief.title, merged.title);
-  assert(about("pr_ratify", merged.pr, true)[0], "what the merged PR has to ratify");
   assert(about("pr_map_diff", merged.pr, true).length, "an answer to pr_map_diff of the merged PR");
   // The walking tab read both to the end and left them unread.
   const last = repliesIn(lines, "map_state").at(-1).body;
@@ -194,16 +196,45 @@ test("a kill leaves whole lines", { timeout: 180_000 }, async () => {
   assert.equal(linesOf(tape).length, whole.length);
 });
 
-test("a private string is named, and the files are kept", { timeout: 180_000 }, async () => {
+// Stands in front of the plotkeeper at `address`, adds `words` to the page's own module, and can be gone at any time.
+async function standBefore(address, words) {
+  const url = new URL(address);
+  const { origin, host } = url;
+  const proxy = createServer((asked, reply) => {
+    const headers = { ...asked.headers, host, "accept-encoding": "identity", ...(asked.headers.origin && { origin }) };
+    asked.pipe(request(origin + asked.url, { method: asked.method, headers }, (answer) => {
+      const main = asked.url === "/main.js";
+      const { "content-length": length, ...given } = answer.headers;
+      reply.writeHead(answer.statusCode, main ? given : answer.headers);
+      answer.on("end", () => reply.end(main ? words : ""));
+      answer.pipe(reply, { end: false });
+    }).on("error", () => reply.destroy()));
+  });
+  await new Promise((done) => proxy.listen(0, "127.0.0.1", done));
+  url.port = proxy.address().port;
+  const stop = () => {
+    proxy.close();
+    proxy.closeAllConnections();
+  };
+  return { address: url.href, stop };
+}
+
+test("a private string is named, in the tape and in the page, a plotkeeper that is gone is said at once, and the files are kept", { timeout: 180_000 }, async () => {
   scene.say("Write to kim@example.com about it");
   const folder = join(scene.work, "private");
-  const run = await record(folder, addresses[0]);
+  const before = await standBefore(addresses[0], '\nwindow.writer = "lee@example.com";\n');
+  const run = await record(folder, before.address);
   await delay(2000);
+  before.stop();
+  await until("the word that it is gone", () => /plotkeeper is gone/.test(run.out), 5000);
+  assert.equal(run.child.exitCode, null, "it is still there to be ended");
   run.child.kill("SIGINT");
   const [code] = await run.ended;
   assert.equal(code, 1, run.out);
   assert.match(run.out, /tape\.jsonl:\d+ sessions .*prompt: an email, kim@example\.com/);
-  const lines = linesOf(tapeIn(join(folder, portOf(addresses[0]))));
+  assert.match(run.out, /page[\\/]main\.js: an email, lee@example\.com/);
+  assert.equal(run.out.match(/plotkeeper is gone/g).length, 1);
+  const lines = linesOf(tapeIn(join(folder, portOf(before.address))));
   assert(lines.length > 20);
   // Though a session of another project is selected.
   assert.equal(lines[0].project, scene.repo);
