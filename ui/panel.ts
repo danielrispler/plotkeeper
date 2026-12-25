@@ -71,7 +71,7 @@ function draw() {
     body.replaceChildren(text("h2", "Settings", "panel-title"), box);
     writersIn(box);
   } else if (content?.kind === "log") {
-    const box = text("div", "", "panel-view log");
+    const box = text("div", "", "pane subagent-log");
     body.replaceChildren(box);
     deps.log(box, content.session, content.agent, false).catch(failure("subagent log"));
   } else if (content?.kind === "pr") {
@@ -92,7 +92,7 @@ function draw() {
 
 /** The selection was sent again while a log shows: the log reads on. */
 export function followPanelLog() {
-  const place = element("panel-body").querySelector<HTMLElement>(".panel-view.log");
+  const place = element("panel-body").querySelector<HTMLElement>(".subagent-log");
   if (shown?.kind === "log" && place) deps.log(place, shown.session, shown.agent, true).catch(failure("subagent log"));
 }
 
