@@ -1,4 +1,4 @@
-// `sh scripts/check/muzzle.sh <rule> <command...>`, which `npm run check`, `npm run snap` and `npm run snap:all` run first,
+// `sh scripts/check/muzzle.sh <rule> <command...>`, which `npm run check`, `npm run check:fast`, `npm run snap` and `npm run snap:all` run first,
 // driven as a process with a PATH that has no `muzzle`, or a fake one that records how it was called and runs the rest as
 // muzzle would once admitted. The wrapped command prints the limits it was given. These tests run no real muzzle.
 import { test } from "node:test";
@@ -37,7 +37,7 @@ test("without muzzle on PATH the command runs as before, its exit code passed th
   assert.equal(ran.stderr, "check: muzzle is not on PATH, so rust-full runs without its queue\n");
 });
 
-for (const [rule, want] of [["rust-full", "5|4"], ["snap-all", "9|"], ["snap-focused", "9|"]]) {
+for (const [rule, want] of [["rust-full", "5|4"], ["check-fast", "5|4"], ["snap-all", "9|"], ["snap-focused", "9|"]]) {
   test(`with muzzle, ${rule} queues by its rule with both timeouts, then runs with its limits set after admission`, () => {
     const dir = scratch(admits);
     const report = join(dir, "a report.json");

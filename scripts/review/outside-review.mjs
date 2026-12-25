@@ -132,6 +132,9 @@ const deserialized = (source) => {
   return types;
 };
 
+/** The issue number in a branch's name: a ticket's `issue-<n>-` or a spec's `spec-<n>-`. */
+export const issueOf = (branch) => /^(?:issue|spec)-(\d+)-/.exec(branch)?.[1];
+
 // Why this diff gets a review, or that it gets none. `facts.fileAt(path)` is a file after the
 // change; `facts.subIssues()` is how many sub-issues the branch's issue has, asked last.
 export const decide = (opts, facts) => {
@@ -365,7 +368,7 @@ const main = async (opts) => {
   const before = git("status", "--porcelain");
   if (before) notes.push("note: uncommitted changes are not reviewed; the review reads HEAD");
   const subIssues = () => {
-    const issue = /^issue-(\d+)-/.exec(git("rev-parse", "--abbrev-ref", "HEAD"))?.[1];
+    const issue = issueOf(about.branch);
     if (!issue) return 0;
     const total = safe(() => run("gh", ["api", `repos/{owner}/{repo}/issues/${issue}`, "--jq", ".sub_issues_summary.total"]), null);
     if (total === null) notes.push(`note: could not ask GitHub whether #${issue} is a spec`);

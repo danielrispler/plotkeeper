@@ -2,7 +2,7 @@
 // offset and the pane keeps that offset, reading on when the server re-sends the selection. Tool calls show as rows,
 // folded once they have a result. The header's name and state come from the core's tracking, never from the log.
 
-import { cut, hint, invoke, pressable, scrollingPre, statusLine, text } from "./dom.js";
+import { cut, hint, invoke, keepsFold, pressable, scrollingPre, statusLine, text } from "./dom.js";
 import type { LogCall, LogEntry, LogResult, LogRow, Subagent, SubagentLog } from "./types.js";
 
 /**
@@ -130,11 +130,10 @@ function drawRow(row: LogRow): HTMLElement {
   if (!row.result) return text("div", callTitle(row), "log-call running");
   const { failed, text: out, cut } = row.result;
   const fold = document.createElement("details");
-  fold.open = expanded.has(row.id);
-  fold.addEventListener("toggle", () => (fold.open ? expanded.add(row.id) : expanded.delete(row.id)));
   fold.className = failed ? "log-call failed" : "log-call";
   const summary = hint(text("summary", callTitle(row)), `Show or hide this call's result: ${callTitle(row)}`);
   if (failed) summary.append(text("span", "error", "log-error"));
+  keepsFold(fold, summary, () => expanded.has(row.id), (open) => (open ? expanded.add(row.id) : expanded.delete(row.id)));
   const result = scrollingPre(out + (cut ? "\n… cut" : ""), "log-result", `Result of ${callTitle(row)}`);
   fold.append(summary, result);
   return fold;

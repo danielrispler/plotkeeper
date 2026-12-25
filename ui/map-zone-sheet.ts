@@ -4,12 +4,12 @@
 // it), Talks to (one sentence per verb, ticket #1033) and Inside (one sentence per part and verb). It has no tier, card, status row or
 // History fold: it owns no files.
 
-import { closeButton, hint, pressable, prose, statusLine, text } from "./dom.js";
+import { closeButton, hint, keepsFold, pressable, prose, statusLine, text } from "./dom.js";
 import { ZONE_FOLDS } from "./explanations.js";
 import { type MapView, nameIn, sheetLawRow, zoneParts } from "./map.js";
 import { unreadCommits } from "./map-catch-up.js";
 import { brokenParts, counted, type LinkKind, type MapLink, own, type Part, type Zone, type ZoneFoldKey, zoneFoldTitles } from "./map-model.js";
-import { type Fold, fold, type FoldFamily, openAsKept } from "./map-sheet-folds.js";
+import { type Fold, fold, type FoldFamily } from "./map-sheet-folds.js";
 
 /** The zone sheet's folds: its own page store, and Parts open the first time. */
 const zoneFolds: FoldFamily<ZoneFoldKey> = { store: "map-zone-sheet-folds", titles: zoneFoldTitles, hints: ZONE_FOLDS, open: ["parts"] };
@@ -105,7 +105,7 @@ function sentenceRow(sentence: ZoneSentence, kept: Kept): HTMLElement {
     why.append(line);
   }
   row.append(summary, why);
-  openAsKept(row, kept.opened.has(sentence.key), (open) => kept.flipped(sentence.key, open));
+  keepsFold(row, summary, () => kept.opened.has(sentence.key), (open) => kept.flipped(sentence.key, open));
   return row;
 }
 

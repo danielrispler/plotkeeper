@@ -7,7 +7,7 @@
 
 import { modelLine, reports } from "./capabilities.js";
 import { logo, logoKey, noContextNote } from "./logos.js";
-import { age, availability, code, cut, element, failure, glyphOnly, hint, invoke, isUnavailable, keepOnly, keyed, patch, pressable, prose, revealsOnOpen, stamp, text, unhint, unseenWords } from "./dom.js";
+import { age, availability, code, cut, element, failure, glyphOnly, hint, invoke, isUnavailable, keepOnly, keepsFold, keyed, patch, pressable, prose, revealsOnOpen, stamp, text, unhint, unseenWords } from "./dom.js";
 import { askAnchor, asked, openAsk } from "./ask.js";
 import { askFor, openDecisions, permissionInTerminal, timedOut, timedOutPlans } from "./answer.js";
 import { rendered, renderedInline } from "./markdown.js";
@@ -606,13 +606,11 @@ export function forgetStories(sessions: Session[]) {
 function folded(key: string, title: string, hover: string, body: HTMLElement[], onOpen?: () => void): HTMLElement {
   const node = keyed(document.createElement("details"), `fold ${key}`);
   node.className = "fold";
-  node.open = opened.has(key);
   const summary = text("summary", title);
+  keepsFold(node, summary, () => opened.has(key), (open) => (open ? opened.add(key) : opened.delete(key)));
   summary.setAttribute("data-key", `fold-${key}`);
   node.append(hint(summary, hover), ...body);
   node.addEventListener("toggle", () => {
-    if (node.open) opened.add(key);
-    else opened.delete(key);
     if (node.open) onOpen?.();
   });
   return node;

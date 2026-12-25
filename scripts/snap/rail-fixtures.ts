@@ -5,7 +5,7 @@
 // Git line with several tokens. Times are relative to the moment a fixture renders.
 
 import type { Ask, ListedCheck, CheckStatus, Decision, OpenItem, Round, RoundQuestion, Session, SessionState, Subagent, Turn, TurnFile, TurnSummary } from "../../ui/types.ts";
-import { base, type Fixture } from "./base.ts";
+import { base, type Fixture, foldHarness } from "./base.ts";
 import { mapState } from "./fixtures-shared.ts";
 
 const MIN = 60e3;
@@ -517,6 +517,9 @@ const contextIdleScript = `${contextChecks}
     if (!body.includes(words)) log("snap:fail the open fold lacks " + JSON.stringify(words));
   }
   if (fold.querySelector(".copy-icon")?.getAttribute("aria-label") !== "Copy the decisions as Markdown") log("snap:fail Decisions has no Copy as Markdown");
+  ${foldHarness}
+  const again = await (await fetch("/api/selected")).json();
+  await foldHolds("a session's context", () => context.querySelector(".context-fold"), () => __snapEmit("selected", again));
   log("context: " + [...context.querySelectorAll(".card-goal > p")].map((p) => p.textContent).join(" | "));`;
 const contextRunningScript = `${contextChecks}
   if (!/^Running · \\d+[mh]( · \\d+ subagents?)?$/.test(state)) log("snap:fail the state reads " + state);
@@ -908,7 +911,10 @@ const openFeedTurnScript = `
   document.querySelectorAll(".turn.past .turn-line")[1].click();
   const lines = [...document.querySelectorAll(".turn.past .turn-line")];
   log("folded turns " + lines.length + ", open " + lines.filter((l) => l.getAttribute("aria-expanded") === "true").length);
-  if (lines.length !== 4 || lines[1].getAttribute("aria-expanded") !== "true") log("snap:fail one turn should be open of four folded");`;
+  if (lines.length !== 4 || lines[1].getAttribute("aria-expanded") !== "true") log("snap:fail one turn should be open of four folded");
+  ${foldHarness}
+  const again = await (await fetch("/api/selected")).json();
+  await foldHolds("a fold of the story", () => document.querySelector(".turn.past details.fold"), () => __snapEmit("selected", again));`;
 
 // #456: a failed row's accessible text says "failed" exactly once, and no ✕ or ✗ mark is read out beside it.
 const saysFailedOnce = `

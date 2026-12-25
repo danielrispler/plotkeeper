@@ -2,7 +2,7 @@
 // said (#465).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { El, fakeDocument, tauri } from "./dom.mjs";
+import { El, fakeDocument, flipFold, tauri } from "./dom.mjs";
 import { usagePlans } from "./usage-plans.mjs";
 
 const calls = [];
@@ -71,8 +71,7 @@ test("the head's map check opens to its problems, stays open when the step is dr
   assert.equal(list.tag, "ul");
   assert.deepEqual(list.find("li").map((li) => li.text), problems);
   assert.equal(node.open, false, "closed at first");
-  node.open = true;
-  node.listeners.toggle();
+  flipFold(node, true);
   assert.equal(/** @type {any} */ (mapCheckNode("/w/app|12|cafe", problems)).open, true, "drawn again, it is still open");
   assert.equal(/** @type {any} */ (mapCheckNode("/w/app|13|beef", problems)).open, false, "another PR's opens closed");
 });
