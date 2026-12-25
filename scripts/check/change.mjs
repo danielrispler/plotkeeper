@@ -44,7 +44,7 @@ export const changedSides = (root, base) => {
       return "";
     }
   };
-  const diff = git("-c", "core.quotePath=false", "diff", "-U0", "-M", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", base, "--");
+  const diff = git("-c", "core.quotePath=false", "diff", "-U0", "--inter-hunk-context=0", "-M", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", base, "--");
   const changed = readDiff(diff).flatMap((file) => [
     ...(file.old && file.taken.size ? [{ path: file.old, old: true, lines: file.taken, text: git("show", `${base}:${file.old}`) }] : []),
     ...(file.new && file.put.size ? [{ path: file.new, old: false, lines: file.put, text: now(file.new) }] : []),

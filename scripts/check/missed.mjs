@@ -42,11 +42,11 @@ const failuresIn = (job, lines) => {
   return [...found].map(([name, kind]) => ({ name, kind }));
 };
 
-/** Why the lane let a failure through, by its last run on the branch before CI's. One that was red vouches for nothing. */
+/** Why the lane let a failure through, by its last run on the branch before CI's. One that was red can say only what it left out. */
 const answer = ({ name, kind }, lane) => {
+  if (kind === "rust" && lane?.leftOut?.includes(name)) return "left out";
   if (!lane?.passed) return "no lane run";
-  const out = kind === "rust" ? lane.leftOut?.includes(name) : kind === "fixture" && lane.fixtures !== "all" && !lane.fixtures?.includes(name);
-  return out ? "left out" : "passed here";
+  return kind === "fixture" && lane.fixtures !== "all" && !lane.fixtures?.includes(name) ? "left out" : "passed here";
 };
 
 const now = Date.now();
@@ -70,9 +70,11 @@ for (const { databaseId, headBranch, createdAt, url } of red) {
   try {
     log = gh("run", "view", String(databaseId), "--log-failed");
   } catch (error) {
+    process.exitCode = 1;
     console.log(`its log could not be read: ${String(error.stderr || error.message).trim()} ${where}`);
     continue;
   }
   for (const [job, lines] of jobsIn(log)) for (const failure of failuresIn(job, lines.map(({ line }) => line))) console.log(`${answer(failure, lane).padEnd(12)} ${failure.name} ${where}`);
 }
-addToRecord({ at: now, reported: true });
+// The next report starts here, unless this one is not whole.
+if (!process.exitCode) addToRecord({ at: now, reported: true });

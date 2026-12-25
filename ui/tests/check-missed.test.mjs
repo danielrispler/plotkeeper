@@ -26,18 +26,25 @@ const missed = (record, runs, logs) => {
   writeFileSync(join(dir, "cache/fast-lane.jsonl"), record.map((line) => JSON.stringify(line) + "\n").join(""));
   for (const [id, log] of Object.entries(logs)) cpSync(join(import.meta.dirname, "ci-logs", log), join(dir, `log-${id}`));
   writeFileSync(join(dir, "runs"), JSON.stringify(runs));
-  writeFileSync(join(dir, "prs"), JSON.stringify([{ number: 7, headRefName: "issue-7" }, { number: 8, headRefName: "issue-8" }]));
-  const gh = `#!/bin/sh
-cd "$(dirname "$0")/.."
-echo "$*" >> calls
-case "$1 $2" in "run list") cat runs ;; "pr list") cat prs ;; "run view") cat "log-$3" ;; *) exit 1 ;; esac
+  writeFileSync(join(dir, "prs"), JSON.stringify([{ number: 7, headRefName: "issue-7" }, { number: 3, headRefName: "issue-7" }, { number: 8, headRefName: "issue-8" }]));
+  // A run without a log fails its `run view`, as an expired one does.
+  const gh = `#!/usr/bin/env node
+const { appendFileSync, existsSync, readFileSync } = require("node:fs");
+const [kind, verb, id] = process.argv.slice(2);
+process.chdir(${JSON.stringify(dir)});
+appendFileSync("calls", process.argv.slice(2).join(" ") + "\\n");
+const file = { "run list": "runs", "pr list": "prs", "run view": "log-" + id }[kind + " " + verb];
+if (existsSync(file)) process.stdout.write(readFileSync(file));
+else {
+  console.error("log not found");
+  process.exitCode = 1;
+}
 `;
   writeFileSync(join(dir, "bin/gh"), gh, { mode: 0o755 });
   symlinkSync(process.execPath, join(dir, "bin/node"));
   const go = () => spawnSync(process.execPath, [script], { cwd: dir, env: { ...process.env, PATH: `${join(dir, "bin")}:/usr/bin:/bin`, CHECK_CACHE_DIR: join(dir, "cache") }, encoding: "utf8" });
   const ran = go();
-  assert.equal(ran.status, 0, ran.stderr);
-  return { lines: ran.stdout.trimEnd().split("\n"), calls: () => readFileSync(join(dir, "calls"), "utf8").trimEnd().split("\n"), again: () => go().stdout.trimEnd().split("\n") };
+  return { status: ran.status, stderr: ran.stderr, lines: ran.stdout.trimEnd().split("\n"), calls: () => readFileSync(join(dir, "calls"), "utf8").trimEnd().split("\n"), again: () => go().stdout.trimEnd().split("\n") };
 };
 /** A printed failure: its answer, its name and its pull request. */
 const said = (lines) => lines.map((line) => /^(left out|passed here|no lane run) +(.*?) +\((#\d+|issue-\S+), /.exec(line)?.slice(1) ?? line);
@@ -54,11 +61,14 @@ const FAILURES = [
   { kind: "Clippy, which names no test", log: "clippy.log", record: [lane("issue-7", 2)], want: ["passed here", STEP, "#7"] },
   { kind: "a branch with no lane", log: "nextest.log", record: [lane("issue-8", 2)], want: ["no lane run", RUST, "#7"] },
   { kind: "a lane that ran only after CI", log: "nextest.log", record: [lane("issue-8", 2), lane("issue-7", 0.5)], want: ["no lane run", RUST, "#7"] },
+  { kind: "a Rust test a red lane left out", log: "nextest.log", record: [lane("issue-7", 2, { passed: false, leftOut: [RUST] })], want: ["left out", RUST, "#7"] },
   { kind: "a last lane that was red", log: "nextest.log", record: [lane("issue-7", 3), lane("issue-7", 2, { passed: false })], want: ["no lane run", RUST, "#7"] },
 ];
 for (const { kind, log, record, want } of FAILURES)
   test(`${kind}: ${want[0]}`, () => {
-    assert.deepEqual(said(missed(record, [run(1, "issue-7")], { 1: log }).lines), [want]);
+    const { status, stderr, lines } = missed(record, [run(1, "issue-7")], { 1: log });
+    assert.equal(status, 0, stderr);
+    assert.deepEqual(said(lines), [want]);
   });
 
 test("it reads the runs that ended since its last report, asks GitHub only to read, and the next one starts from there", () => {
@@ -69,4 +79,12 @@ test("it reads the runs that ended since its last report, asks GitHub only to re
   assert.deepEqual(calls().map((call) => call.split(" ").slice(0, 2).join(" ")).sort(), ["pr list", "run list", "run view", "run view"]);
   assert.match(calls()[0], /--workflow studio\.yml --event pull_request --status failure/);
   assert.match(again()[0], /^CI caught nothing since /);
+});
+
+test("a log that can't be read is said, and the next report starts from the same place", () => {
+  const { status, lines, again } = missed([lane("issue-7", 2, { leftOut: [RUST] })], [run(1, "issue-7"), run(2, "issue-8")], { 1: "nextest.log" });
+  assert.equal(status, 1);
+  assert.deepEqual(said(lines.slice(0, 1)), [["left out", RUST, "#7"]]);
+  assert.match(lines[1], /^its log could not be read: log not found \(#8, /);
+  assert.deepEqual(again(), lines);
 });
