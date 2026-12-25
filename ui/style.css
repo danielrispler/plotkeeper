@@ -1342,7 +1342,7 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 /* A plate's name takes two lines at most, and only the plates that need the second grow, around their fixed centre (#1452).
    The padding is room for the last line's tails in a tall font, and the margin takes it back from the plate's height (#1596). */
 .plate .plate-name { line-height: 1.2; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; flex-shrink: 0;
-                     padding-block-end: .05em; margin-block-end: -.05em; }
+                     padding-block-end: .08em; margin-block-end: -.08em; }
 .plate.broken .plate-name { margin-inline-end: calc(var(--sp-5) * var(--now-effect-size, var(--now-size, 1)) + var(--sp-2)); }
 .plate-caption { font-size: var(--size); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plate.tier-black-box .plate-caption { color: var(--faint); }

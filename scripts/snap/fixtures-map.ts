@@ -2549,11 +2549,12 @@ const nameChecks = (oneLineBelow: number) => `
       if (camera() !== first) log("snap:fail Fit pressed twice moved from " + first + " to " + camera());
     }`;
 
-// #1596: a name's last line keeps its letters' tails in a font whose baseline sits lower than the Mac's, as in Noto Sans and Segoe UI, and
-// shows nothing of the line its clamp hides. The system's own sans-serif stands in, with Noto Sans' ascent and descent.
+// #1596: a name's last line keeps its letters' tails in a font whose baseline sits lower than the Mac's, and shows nothing of the line its
+// clamp hides. The system's own sans-serif stands in, with Segoe UI's ascent and descent on Windows, the lowest baseline of the fonts
+// measured, and is held to Noto Sans' tails, the longest: 0.24 of the size.
 const tailChecks = `
     {
-      const tall = new FontFace("Tall", 'local("Arial"), local("Liberation Sans"), local("DejaVu Sans")', { ascentOverride: "107%", descentOverride: "29%" });
+      const tall = new FontFace("Tall", 'local("Arial"), local("Liberation Sans"), local("DejaVu Sans")', { ascentOverride: "107.9%", descentOverride: "25.1%" });
       document.fonts.add(await tall.load());
       document.documentElement.style.setProperty("--font", "Tall");
       const { lendCamera, giveCameraBack } = await import("./map.js");
@@ -2570,9 +2571,9 @@ const tailChecks = `
           const baseline = (foot.getBoundingClientRect().bottom - name.getBoundingClientRect().top) / scale + (lines - 1) * line;
           foot.remove();
           pen.font = style.fontWeight + " " + style.fontSize + " Tall";
-          const room = box.height / scale - baseline, tail = pen.measureText("gjpqy").actualBoundingBoxDescent, next = line - pen.measureText("bdfhkl").actualBoundingBoxAscent;
+          const room = box.height / scale - baseline, tail = 0.24 * parseFloat(style.fontSize), hiddenTop = line - pen.measureText("bdfhkl").actualBoundingBoxAscent;
           if (room < tail) log("snap:fail at " + scale + " the tails of " + name.textContent + " are cut: " + tail + " in " + room);
-          if (room > next) log("snap:fail at " + scale + " " + name.textContent + " shows the top of a hidden line: " + room + " past " + next);
+          if (room > hiddenTop) log("snap:fail at " + scale + " " + name.textContent + " shows the top of a hidden line: " + room + " past " + hiddenTop);
         }
       }
       giveCameraBack();
@@ -2599,7 +2600,7 @@ const longNames = () => {
   return { parts, zones, map };
 };
 
-/** #1452: the same names on the scan, on a live map without zones, whose one-line limit is lower, and on closed zones' plates. */
+/** #1452: the same names on the scan, on a live map without zones, whose one-line limit is lower and where a tall font is tried too, and on closed zones' plates. */
 export const mapSemanticZoomNames = (on: "scan" | "flat" | "closed"): Fixture => {
   const { parts, map } = longNames();
   const flat = JSON.stringify({ ...JSON.parse(map), zones: [], parts: parts.map(({ zone: _, ...part }) => part) });
