@@ -33,7 +33,7 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
 /* The other page. Its map keeps the window's size out of sight: with none, it would forget where its parts are. */
 body > :not(.phone) { display: none; }
 body > .page:has(iframe) { display: block; position: fixed; inset: 0; visibility: hidden; }
-.page iframe { width: 100%; height: 100%; }
+.page iframe { position: absolute; inset: 0; width: 100%; height: 100%; }
 
 h1, h2 { font-weight: 660; letter-spacing: -.042em; line-height: 1.02; text-wrap: balance; }
 h1 { font-size: clamp(41px, 12.1vw, 60px); }
