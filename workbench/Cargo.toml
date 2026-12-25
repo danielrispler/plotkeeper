@@ -7,12 +7,14 @@ publish = false
 autotests = false
 
 [dependencies]
-# The runner kills a process group.
-libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The atomic write's temporary file beside its target.
 tempfile = "3"
+
+[target.'cfg(unix)'.dependencies]
+# The runner kills a process group.
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 # The runner kills a command's tree through a Job Object; a logged run's job also dies with the process that runs it.
