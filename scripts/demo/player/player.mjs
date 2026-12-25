@@ -8,6 +8,8 @@ import { replies } from "./replies.mjs";
 
 const options = new URLSearchParams(location.search);
 const embed = options.has("embed");
+// A film's presses come at times of its own (`film.mjs`), so nothing that is open holds its clock.
+const film = options.has("film");
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const [recording, layouts] = await Promise.all(["recording.json", "layouts.json"].map(async (name) => (await fetch(new URL(`../${name}`, import.meta.url))).json()));
 const { project, from, to } = recording;
@@ -169,7 +171,7 @@ function look() {
 }
 
 const state = () => ({
-  clock: clock.ended() && !jumping ? "ended" : !drawn || jumping || shown.open || nobody() ? "waiting" : "playing",
+  clock: clock.ended() && !jumping ? "ended" : !drawn || jumping || (shown.open && !film) || nobody() ? "waiting" : "playing",
   paused: paused !== null, open: shown.open, by: shown.by,
 });
 const hooks = [];
@@ -356,7 +358,7 @@ const demo = {
     wish++;
     leaveChange();
     const view = page.map.currentMap();
-    if (view.zoneOf[part] !== undefined) page.map.openZone(view.zoneOf[part]);
+    if (view?.zoneOf[part] !== undefined) page.map.openZone(view.zoneOf[part]);
     if (page.sheet.sheetPlate() !== part) document.querySelector(`#map .plate[data-id="${CSS.escape(part)}"] .plate-open`)?.click();
   }),
   openChange: (step) => lead(() => void openChange(byPage, step === "last")),
@@ -407,7 +409,8 @@ async function start() {
     unseen = !seen.at(-1).isIntersecting;
     rest();
   }).observe(root);
-  do await settled(); while (!map.currentMap());
+  // The free map, too, which a film shows.
+  do await settled(); while (!surface.currentSurface());
   drawn = true;
   // A line that comes or goes above the map moves its canvas, and a redraw can bring another canvas.
   const sized = new ResizeObserver(() => { if (leads()) lend(false); });

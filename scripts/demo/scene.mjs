@@ -207,25 +207,34 @@ export function makeScene() {
   return { work, repo, free, other, parts: map.parts.map(({ id }) => id), open, merged, plotkeeper, begin, land, say, stop };
 }
 
+/** The scene's map, recorded (`recordScenes`): its recording's folder. */
+export const recordScene = async (scene, seconds) => (await recordScenes(scene, seconds, [scene.repo]))[0];
+
 /**
- * The scene, recorded, with a cut of `seconds`: it starts once every part and the explanation were pressed, and a change lands in it. Gives the
- * recording's folder, which goes with the scene's.
+ * The scene, recorded in each of `projects` at once, each with a cut of the same `seconds`: it starts once every part and the explanation were
+ * pressed, and a change lands in it. Gives the recordings' folders, which go with the scene's.
  */
-export async function recordScene(scene, seconds) {
-  const address = await scene.plotkeeper();
+export async function recordScenes(scene, seconds, projects) {
+  const addresses = [];
+  for (const project of projects) addresses.push(await scene.plotkeeper(project));
   scene.begin();
   const out = join(scene.work, "recording");
-  const folder = join(out, new URL(address).port);
-  const child = spawn(process.execPath, [join(import.meta.dirname, "record.mjs"), "--out", out, address], { env: { ...process.env, TMPDIR: scene.work }, stdio: ["ignore", "ignore", "pipe"] });
+  const folders = addresses.map((address) => join(out, new URL(address).port));
+  const child = spawn(process.execPath, [join(import.meta.dirname, "record.mjs"), "--out", out, ...addresses], { env: { ...process.env, TMPDIR: scene.work }, stdio: ["ignore", "ignore", "pipe"] });
   let said = "";
   child.stderr.on("data", (chunk) => { said += chunk; });
   const stop = () => child.kill("SIGTERM");
   process.on("exit", stop);
-  const lines = () => (existsSync(join(folder, "tape.jsonl")) ? linesOf(readFileSync(join(folder, "tape.jsonl"), "utf8")) : []);
+  const lines = (folder) => (existsSync(join(folder, "tape.jsonl")) ? linesOf(readFileSync(join(folder, "tape.jsonl"), "utf8")) : []);
+  // A press on a part of the free map asks nothing: its week, which the map asks for by itself, says all.
+  const walked = (folder, i) => {
+    const got = lines(folder);
+    if (projects[i] === scene.free) return got.some(({ name }) => name === "map_week");
+    return new Set(got.filter(({ name }) => name === "map_history" || name === "pr_brief").map(({ name, args }) => args.part ?? name)).size > scene.parts.length;
+  };
   await until("the first walk", () => {
     if (child.exitCode !== null) throw Error(`the recorder stopped: ${said}`);
-    const answers = new Set(lines().filter(({ name }) => name === "map_history" || name === "pr_brief").map(({ name, args }) => args.part ?? name));
-    return answers.size > scene.parts.length;
+    return folders.every(walked);
   }, 130_000);
   await delay(1000);
   const from = Date.now();
@@ -237,6 +246,6 @@ export async function recordScene(scene, seconds) {
   const [code] = await ended;
   process.off("exit", stop);
   if (code !== 0) throw Error(`the recorder ended with ${code}: ${said}`);
-  writeFileSync(join(folder, "cut.json"), JSON.stringify({ from, to: from + seconds * 1000 }));
-  return folder;
+  for (const folder of folders) writeFileSync(join(folder, "cut.json"), JSON.stringify({ from, to: from + seconds * 1000 }));
+  return folders;
 }
