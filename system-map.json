@@ -160,7 +160,7 @@
     },
     {
       "id": "site", "name": "Website", "caption": "plotkeeper.dev",
-      "purpose": "The landing page, the film's page and the two policies at plotkeeper.dev, plain HTML, CSS and JavaScript with no generator but for `/play/`, generated from a recorded session. `.github/workflows/site.yml` deploys them to GitHub Pages and tells IndexNow.",
+      "purpose": "The landing page, the film's page and the two policies at plotkeeper.dev, in plain HTML, CSS and JavaScript, with `/play/` built from a recorded session. `.github/workflows/site.yml` deploys them to GitHub Pages and tells IndexNow.",
       "holds": [
         { "name": "The page", "text": "One map that the words lie on: the headline, four topics, what is free, what needs a model, questions and the install command.", "paths": ["site/index.html", "site/style.css", "site/copy.js", "site/fonts/", "site/img/"] },
         { "name": "The map's camera", "text": "Leads the recorded map at `/play/` as the visitor scrolls, and opens or lights what a topic is about; a picture stands in until it draws.", "paths": ["site/map.js", "site/camera.js"] },
