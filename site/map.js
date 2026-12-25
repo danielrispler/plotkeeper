@@ -1,18 +1,19 @@
 // The page is one map. Its words lie on the map, and scrolling moves the camera over both. The map itself is /play/, the product's own page
 // playing a recording, which this script leads through the `demo` object on its window. Until that has drawn, a picture of the same map
 // stands in its place, under the same camera. On a screen too low for this, and without this script, the page is plain text and the picture.
+// A phone has a page of its own (phone.js), and while that shows, all of this rests.
 import { around, between, clamp, ease, fit, follow, union, way } from "./camera.js";
 
-// The piece of the map that each picture shows, in the map's units.
-const HOME = { wide: [-131, -72, 866, 600], phone: [-110, -52, 462, 588] };
+// The piece of the map that the picture shows, in the map's units.
+const HOME = [-131, -72, 866, 600];
 
-// How much of the map each topic shows at least, on a wide screen and on a phone, how large at most, and what it opens there.
+// How much of the map each topic shows at least, and with a panel above it (`under`), how large at most, and what it opens there.
 const TOPICS = {
   top: { most: 1.5 },
-  who: { wide: [640, 400], phone: [462, 588], most: 1.3 },
-  changed: { wide: [470, 330], phone: [462, 210], most: 1.2, opens: "part" },
-  break: { wide: [540, 150], phone: [462, 97], most: 1.15, opens: "change" },
-  missed: { wide: [506, 326], phone: [462, 210], most: 1.05, opens: "part" },
+  who: { least: [640, 400], most: 1.3 },
+  changed: { least: [470, 330], under: [462, 210], most: 1.2, opens: "part" },
+  break: { least: [540, 150], most: 1.15, opens: "change" },
+  missed: { least: [506, 326], under: [462, 210], most: 1.05, opens: "part" },
 };
 
 // Up to this width there is no room for the map beside an open part's panel: it goes under it, if that much height is left there.
@@ -20,13 +21,9 @@ const NARROW = 1160;
 const PANEL = 420;
 const EDGE = 22; // how far from the map's top the player puts a panel by itself
 const ROOM = 190;
-const STRIP = 84; // on a phone, what opens from the foot leaves the part it is about this much under the words
 
 // The picture follows the page this many seconds behind, which takes the jolts out of a mouse wheel. Under a finger it stays closer.
 const LAG = matchMedia("(pointer: coarse)").matches ? 0.06 : 0.11;
-
-// On a phone a map that would be drawn smaller than this runs out of the screen's foot instead, so its names stay readable.
-const READABLE = 0.66;
 
 const byId = (id) => document.getElementById(id);
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -39,9 +36,8 @@ const hold = byId("hold");
 const spots = [...document.querySelectorAll(".spot")];
 const last = spots.length - 1;
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
-// Room for the words, the map and what opens in it. Between a phone's width and a desktop's they stand above one another, and need more height.
-const high = matchMedia("(min-height: 700px), (min-height: 560px) and (max-width: 639px), (min-height: 560px) and (min-width: 1000px)");
-const phone = matchMedia("(max-width: 639px)");
+// Room for the words, the map and what opens in it. Under a desktop's width they stand above one another, and need more height.
+const high = matchMedia("(min-height: 700px), (min-height: 560px) and (min-width: 1000px)");
 const screen = document.createElement("i");
 screen.className = "screen";
 const veil = document.createElement("i"); // the page's ground, drawn over the map and its words as the page leaves them
@@ -67,9 +63,8 @@ let travel = null;
 let viewport = null;
 
 const flying = () => root.classList.contains("fly");
-const home = () => (phone.matches ? HOME.phone : HOME.wide);
-// The whole map: the live one may have parts beyond the pictures' edge.
-const world = () => (demo ? union([home(), ...Object.values(demo.parts())]) : home());
+// The whole map: the live one may have parts beyond the picture's edge.
+const world = () => (demo ? union([HOME, ...Object.values(demo.parts())]) : HOME);
 const end = () => tale.offsetHeight - size[1];
 const place = () => clamp(scrollY / end()) * last;
 // Leaving the last topic: over this stretch the map and its words dim out, almost standing still, while the rest of the page rises over them.
@@ -85,34 +80,26 @@ function measure() {
   const parts = demo?.parts() ?? {};
   words = spots.map((el) => ({ x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight }));
   makeRoom();
-  const under = !phone.matches && w < NARROW;
+  const under = w < NARROW;
   opens = spots.map((el, n) => {
     const it = TOPICS[el.id].opens;
     return it === "part" && under && h - panelTop(n) - PANEL - 64 < ROOM ? undefined : it;
   });
   cameras = spots.map((el, n) => {
-    const { wide, phone: narrow, most } = TOPICS[el.id];
+    const topic = TOPICS[el.id];
     const open = demo ? opens[n] : null;
     const over = under && open === "part";
     const ids = (about[el.id] ?? []).filter((id) => parts[id]);
-    const boxOf = (least) => (n && ids.length ? around(union(ids.map((id) => parts[id])), least, home()) : home());
+    const box = n && ids.length ? around(union(ids.map((id) => parts[id])), over ? topic.under : topic.least, HOME) : HOME;
     const { x, y, w: width, h: height } = words[n];
     if (tall) {
       const top = y + height + (n ? 18 : 10) + (over ? PANEL : 0);
-      // A list of changed files may take all the height that a phone gives it (`makeRoom`), and then only the strip is left.
-      const part = el.id === "changed" ? h : h * 0.45;
-      const foot = (phone.matches ? { change: h * 0.505, part } : { change: 345 })[open] ?? 40;
-      const room = Math.max(phone.matches ? STRIP - 8 : 90, h - top - foot);
-      // Where little is left under the words, the part itself still stands in the middle of it.
-      const least = phone.matches || over ? narrow : wide;
-      const box = boxOf(phone.matches && open ? [least[0], Math.min(least[1], (room * least[0]) / (w - 28))] : least);
-      return fit(box, [14, top, w - 28, room], most, phone.matches ? READABLE : 0);
+      return fit(box, [14, top, w - 28, Math.max(90, h - top - (open === "change" ? 345 : 40))], topic.most);
     }
-    const box = boxOf(over ? narrow : wide);
     const from = x + width + (n ? 44 : 22);
     const top = over ? panelTop(n) + PANEL : 70;
     const side = open === "part" && !over ? 400 : 0;
-    return fit(box, [from, top, w - x + (n ? 0 : 10) - from - side, h - top - (open === "change" ? 330 : 64)], most);
+    return fit(box, [from, top, w - x + (n ? 0 : 10) - from - side, h - top - (open === "change" ? 330 : 64)], topic.most);
   });
 }
 
@@ -123,14 +110,13 @@ function makeRoom() {
   if (!inside) return;
   const [n, { x, w }] = [Math.max(0, stop), words[last]];
   inside.style.setProperty("--demo-part-top", `${panelTop(n) - EDGE}px`);
-  inside.style.setProperty("--demo-open-height", phone.matches && n ? `${size[1] - words[n].y - words[n].h - 18 - STRIP}px` : "");
   inside.style.setProperty("--demo-change-start", tall ? "0px" : `${x + w + 22}px`);
 }
 
 /** Shows the map from `camera`: the live one, or its picture. */
 function show(camera) {
   if (demo) return demo.camera(camera);
-  const [left, top] = home();
+  const [left, top] = HOME;
   still.style.transform = `translate(${camera.x + left * camera.scale}px, ${camera.y + top * camera.scale}px) scale(${camera.scale})`;
   still.classList.add("led");
 }
@@ -164,7 +150,7 @@ function cameraAt(at, area) {
   if (area) return fit(world(), [tall ? 14 : 28, area.top, size[0] - (tall ? 28 : 56), area.height], tall ? 1.1 : 0.9);
   const from = Math.min(last - 1, Math.floor(at));
   const t = at - from;
-  // On a phone the part has only a strip, so there the camera keeps to a topic for longer.
+  // Where the map has only the room under the words, the camera keeps to a topic for longer.
   return between(cameras[from], cameras[from + 1], calm.matches ? Math.round(t) : tall ? way(t, 0.08, 0.03) : way(t, 0.02, 0.08), ...size);
 }
 
@@ -456,8 +442,8 @@ async function start() {
 }
 
 function arrange() {
-  root.classList.toggle("fly", high.matches);
-  if (!high.matches) for (const el of [...spots, still]) el.removeAttribute("style");
+  root.classList.toggle("fly", high.matches && !onPhone.matches);
+  if (!flying()) for (const el of [...spots, still]) el.removeAttribute("style");
   again();
   void start();
 }
@@ -465,7 +451,7 @@ root.append(screen);
 tale.append(veil);
 addEventListener("scroll", redraw, { passive: true });
 addEventListener("resize", again);
-high.addEventListener("change", arrange);
+for (const query of [high, onPhone]) query.addEventListener("change", arrange);
 document.fonts.ready.then(again);
 arrange();
 draw();

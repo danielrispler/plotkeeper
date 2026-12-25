@@ -1,9 +1,11 @@
 head.woff2 is one weight and width of the Mona Sans font, cut to the characters this page needs and renamed, as its licence asks.
 name.woff2 is Special Gothic Expanded One, cut to the letters of the name plotkeeper.
-Both stay under the SIL Open Font License 1.1, whose text stands once below, after the two copyright lines.
+text.woff2 is Instrument Sans, its Latin characters in every weight, as the Fontsource project packs it.
+All three stay under the SIL Open Font License 1.1, whose text stands once below, after the three copyright lines.
 
 Copyright 2022 The Mona Sans Project Authors (https://github.com/github/mona-sans), with Reserved Font Name "Mona"
 Copyright 2023 The Special Gothic Project Authors (https://github.com/AlistairMcCready/Special-Gothic/)
+Copyright 2022 The Instrument Sans Project Authors (https://github.com/Instrument/instrument-sans)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

@@ -162,7 +162,7 @@
       "id": "site", "name": "Website", "caption": "plotkeeper.dev",
       "purpose": "The landing page, the film's page and the two policies at plotkeeper.dev, in plain HTML, CSS and JavaScript, with `/play/` built from a recorded session. `.github/workflows/site.yml` deploys them to GitHub Pages and tells IndexNow.",
       "holds": [
-        { "name": "The page", "text": "One map that the words lie on: the headline, four topics, what is free, what needs a model, questions and the install command.", "paths": ["site/index.html", "site/style.css", "site/copy.js", "site/fonts/", "site/img/"] },
+        { "name": "The page", "text": "One map that the words lie on, and for phones a page of its own at the same address, with a loop and a small map to tap.", "paths": ["site/index.html", "site/style.css", "site/phone.css", "site/phone.js", "site/phone/", "site/copy.js", "site/fonts/", "site/img/"] },
         { "name": "The map's camera", "text": "Leads the recorded map at `/play/` as the visitor scrolls, and opens or lights what a topic is about; a picture stands in until it draws.", "paths": ["site/map.js", "site/camera.js"] },
         { "name": "The film's page", "text": "The 35-second film in two shapes, one for phones, each loaded only when somebody presses play, with its pictures and the film told in words.", "paths": ["site/film/"] },
         { "name": "The policies", "text": "The same texts as `docs/privacy.md` and `docs/code-signing.md`: what is sent where and when, how to stop it, and who signs a release.", "paths": ["site/privacy.html", "site/code-signing.html"] },

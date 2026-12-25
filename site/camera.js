@@ -30,14 +30,10 @@ export function follow(values, speeds, goals, dt, lag) {
   };
 }
 
-/**
- * The camera that shows the map's `box` whole, in the middle of the screen's `view`. A box that would be smaller than `least` runs out of the
- * view's foot instead.
- */
-export function fit([bx, by, bw, bh], [vx, vy, vw, vh], most, least = 0) {
-  const scale = Math.max(least, Math.min(vw / bw, vh / bh, most));
-  const above = Math.max(0, vh - bh * scale) / 2;
-  return { scale, x: vx + vw / 2 - (bx + bw / 2) * scale, y: vy + above - by * scale };
+/** The camera that shows the map's `box` whole, in the middle of the screen's `view`, at most `most` times its size. */
+export function fit([bx, by, bw, bh], [vx, vy, vw, vh], most) {
+  const scale = Math.min(vw / bw, vh / bh, most);
+  return { scale, x: vx + vw / 2 - (bx + bw / 2) * scale, y: vy + (vh - bh * scale) / 2 - by * scale };
 }
 
 /** Between two cameras on a screen of w by h: the zoom goes by its logarithm and the middle of the view with it, so a move never swings. */

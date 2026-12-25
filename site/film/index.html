@@ -71,6 +71,13 @@
           cover();
           film.load();
         });
+        // Chrome ignores a press on the picture before the film has loaded, and this one loads on play. So until then something stands over the
+        // picture, all but the controls, and takes the press.
+        const start = document.createElement("i");
+        start.className = "start";
+        start.addEventListener("click", () => film.play().catch(() => {}));
+        film.addEventListener("play", () => start.remove(), { once: true });
+        film.after(start);
       }
     </script>
     <div class="words">
