@@ -109,11 +109,16 @@ jobs:
           PLOTKEEPER_E2E_QWEN: "1"
           PLOTKEEPER_E2E_CLINE: "1"
         run: |
-          cargo nextest run --locked --workspace -E 'binary(/^e2e_/)' --success-output final 2>&1 | tee "$RUNNER_TEMP/e2e.log"
+          # Into a file, not through a pipe: a process that a test leaves running keeps a pipe open, and `tee` then waits for it. Two
+          # git processes left by the OpenCode test held a job on `main` until its 60 minutes were up, with every test passed.
+          status=0
+          cargo nextest run --locked --workspace -E 'binary(/^e2e_/)' --success-output final > "$RUNNER_TEMP/e2e.log" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/e2e.log"
           if grep "skipped: PLOTKEEPER_E2E" "$RUNNER_TEMP/e2e.log"; then
             echo "::error::an end-to-end test ran without its agent: set its variable in this step"
             exit 1
           fi
+          exit $status
       # The wire samples' type-check needs every sample, and the shards split the tests that write them, so shard 1 runs them all.
       - if: matrix.shard == 1
         shell: bash
