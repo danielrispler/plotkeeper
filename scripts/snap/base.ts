@@ -35,7 +35,10 @@ export const settledHarness = `
       }
     };`;
 
-/** `until(shown, limit)` waits for what comes next, drawn frame by drawn frame, for `limit` ms at most; the check after it says what is wrong if it never came. */
+/**
+ * `until(shown, limit)` waits for what comes next, drawn frame by drawn frame, for `limit` ms at most; the check after it says
+ * what is wrong if it never came. It needs drawn frames, as `settled` does.
+ */
 export const untilHarness = `
     const until = async (shown, limit = 5000) => {
       const end = performance.now() + limit;

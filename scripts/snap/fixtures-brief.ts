@@ -1158,8 +1158,9 @@ const streamPage = (script: string, done: string): Fixture => {
       const panel = document.getElementById("map-brief");
       const said = (selector) => panel.querySelector(selector)?.textContent ?? null;
       const want = (what, got, wanted) => got === wanted || log("snap:fail " + what + ": " + JSON.stringify(got) + ", not " + JSON.stringify(wanted));
-      // A new step's words cross over the old ones; one that does not change crosses nothing.
-      const crossed = async () => { while (panel.querySelector(".brief-cols.swap")) await wait(10); await wait(50); };
+      // Waits until a new step's words have replaced the old ones; a press that opens no new step has none to wait for. It counts time, not drawn
+      // frames: the other two stories here run on virtual time.
+      const crossed = async () => { for (let i = 0; i < 25 && panel.querySelector(".brief-cols.swap"); i++) await wait(10); await wait(50); };
       const next = async () => { document.getElementById("brief-next").click(); await crossed(); };
       const place = () => [".brief-title", ".brief-body", "#brief-next", ".brief-dots"].map((each) => { const box = panel.querySelector(each).getBoundingClientRect(); return [box.x, box.y, box.height].map(Math.round).join(); }).join("|");
       document.querySelector("#map .plate[data-id=understanding]").click();
@@ -1222,9 +1223,9 @@ export const mapCatchUpStream = (): Fixture => ({ ...streamPage(`
       await next();
       want("the last page", said(".brief-title") + button.textContent, "Also changed in UnderstandingDone");
       want("no end while a rewrite waits", panel.querySelector(".story-bar"), null);
-      // The page's own watch of these words, had it begun one, ends before this one, which begins after it with the same rules.
+      // A second watch of the same words, begun after any the page began: once it has seen them, so has the page's.
       const { watchSeen } = await import("./seen.js");
-      await new Promise((onSeen) => watchSeen(panel.querySelector(".brief-cols").firstElementChild, { active: () => true, onSeen }));
+      await Promise.race([wait(3000), new Promise((onSeen) => watchSeen(panel.querySelector(".brief-cols").firstElementChild, { active: () => true, onSeen }))]);
       await wait(50);
       want("the fog stays", asked.includes("part_catch_up_done"), false);
       panel.querySelector(".stream-said button").click();

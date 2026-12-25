@@ -2316,10 +2316,10 @@ export const mapPersonal = (zoned = false): Fixture => {
     }))};
     answer("map_state", misted);
     ${zoned ? "" : `
-    // The 4.5 s that a seen introduction stays end when this script says so; \`mapWeekLive\` waits them out. A line with any other time keeps it.
+    // A seen introduction stays 4.5 s. Here it ends when this script says so, as \`mapWeekGit\` waits the 4.5 s out; every other timer runs as usual.
     const timeout = window.setTimeout;
-    let introduced = null;
-    window.setTimeout = (run, ms, ...rest) => ms === 4500 ? void (introduced = run) : timeout(run, ms, ...rest);
+    let endIntroduction = null;
+    window.setTimeout = (run, ms, ...rest) => ms === 4500 ? void (endIntroduction = run) : timeout(run, ms, ...rest);
     `}
     await land(null);
     const mistWords = "Mist marks changes you haven't caught up on yet. Select a misted part to see what changed.";
@@ -2335,9 +2335,11 @@ export const mapPersonal = (zoned = false): Fixture => {
     misted.commit = misted.user.fog.processed = ${JSON.stringify(secondCommit.commit)};
     await land(null);
     ${zoned ? "" : `
-    await until(() => introduced);
+    await until(() => endIntroduction);
     window.setTimeout = timeout;
-    introduced?.();
+    endIntroduction?.();
+    // What the end of the line sets moving has moved by then.
+    await wait(100);
     for (let i = 0; i < 80 && intro.textContent; i++) await wait(100);
     if (intro.textContent) return log("snap:fail the seen mist introduction did not clear");
     fixed("the end of the mist introduction");
@@ -3566,9 +3568,9 @@ export const mapResize = (): Fixture => {
     const center = (node) => { const r = rect(node); return [r.left + r.width / 2, r.top + r.height / 2]; };
     const near = (a, b) => a.every((n, i) => Math.abs(n - b[i]) <= 1);
     ${untilHarness}
-    // The window's focus reads the map again and draws it with new plates.
+    // The window's focus reads the map again, which draws new plates when the map or the layout has changed.
     const reread = async () => { const old = core(); window.dispatchEvent(new Event("focus")); await until(() => core() !== old, 220); };
-    const toast = () => !document.getElementById("error-toast").hidden;
+    const toastShown = () => !document.getElementById("error-toast").hidden;
     const scale = () => new DOMMatrixReadOnly(getComputedStyle(document.querySelector("#map .map-world")).transform).a;
     // A plate's left, top, right and bottom on screen, and its size in world pixels.
     const edges = (id) => { const r = rect(plate(id)); return [r.left, r.top, r.right, r.bottom]; };
@@ -3785,14 +3787,14 @@ export const mapResize = (): Fixture => {
     // A refused save puts the size and the place back.
     const settled = edges("core"), other = beside();
     refuse = true;
-    await key("core", "ArrowDown")(); await until(toast, 200); await wait(50);
+    await key("core", "ArrowDown")(); await until(toastShown, 200); await wait(50);
     if (!near(edges("core"), settled) || !near(beside(), other)) log("snap:fail a refused resize left Core at " + edges("core") + ", not " + settled);
-    if (document.getElementById("error-toast").hidden) log("snap:fail a refused resize says nothing");
+    if (!toastShown()) log("snap:fail a refused resize says nothing");
     await __snapClick(document.querySelector("#error-toast button"));
-    if (!document.getElementById("error-toast").hidden) log("snap:fail the refused resize's message was not hidden");
-    await key("core", "Enter")(); await until(toast, 200); await wait(50);
+    if (toastShown()) log("snap:fail the refused resize's message was not hidden");
+    await key("core", "Enter")(); await until(toastShown, 200); await wait(50);
     if (!near(edges("core"), settled) || !near(beside(), other)) log("snap:fail a refused reset left Core at " + edges("core") + ", not " + settled);
-    if (document.getElementById("error-toast").hidden) log("snap:fail a refused reset says nothing");
+    if (!toastShown()) log("snap:fail a refused reset says nothing");
     refuse = false;
     await reread();
     if (!near(edges("core"), settled) || !near(beside(), other)) log("snap:fail reloading lost the batch");
@@ -3992,6 +3994,7 @@ export const mapResizeBand = (touch = false): Fixture => {
         });
         await closeStory();
         await refit();
+        // Time for a save, had there been one.
         await wait(60);
         if (batches.length !== count || !near(edges(id), was)) log("snap:fail a lost release on " + words + " saved " + JSON.stringify(batches.slice(count)));
       }
