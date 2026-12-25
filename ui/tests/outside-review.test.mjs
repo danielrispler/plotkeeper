@@ -22,6 +22,7 @@ import {
   agyCall,
   brief,
   decide,
+  issueOf,
   options,
   outcome,
   quota,
@@ -171,6 +172,15 @@ test("a spec's branch gets a review: its issue has sub-issues", () => {
   assert.equal(decided.review, true);
   assert.match(decided.why, /spec/);
 });
+
+for (const [branch, issue] of [
+  ["issue-1630-specs-every-ticket", "1630"],
+  ["spec-1626-fast-lane", "1626"],
+  ["release-v0.11.2", undefined],
+])
+  test(`the issue of branch ${branch} is ${issue ?? "none"}`, () => {
+    assert.equal(issueOf(branch), issue);
+  });
 
 const call = (argv, env = {}) => agyCall(options(argv), { schema: "/w/review/schema.json", prompt: "p", env });
 const flag = (args, name) => args[args.indexOf(name) + 1];

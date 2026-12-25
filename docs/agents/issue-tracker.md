@@ -59,23 +59,28 @@ The rules for `/implement-spec`'s orchestrator, implementers and mergers.
 
 ### Integration branch
 
-- Name it `issue-<spec>-<slug>`. Push it when you create it. Its PR stays a draft while tickets merge.
-- Merge `origin/main` into the integration branch at the start of each pass, so it carries `main`'s fixes.
-- Run integration merges one at a time: four parallel mergers had pushes rejected up to three times, each costing a full re-check.
-- On an integration branch, implementers do not run `freeze`; it runs once after the last merge.
-- `studio.yml` runs on each push to the integration branch once its PR is open, draft or not, and a newer push cancels the older run. A ticket's own branch has no PR, so its implementer's `npm run check` is its only check. Its `ubuntu snap` job renders every fixture; `snap.yml` renders them on macOS, on a Release PR alone; `windows.yml` runs on `main`, on a Release PR and by hand.
+- Name it `spec-<spec>-<slug>` and push it from `origin/main`'s tip when you create it. Its PR into `main` stays a draft while tickets merge.
+- Everything enters it through a PR. The ruleset on `spec-*` refuses a direct push, a force push, and a PR that is red (`ubuntu rust`, `ubuntu static`, `ubuntu snap`) or not up to date with the branch. Nobody can bypass it. Never name another branch `spec-*`: its pushes would be refused too.
+- **A ticket's PR.** The implementer opens it from its `issue-<n>-<slug>` branch (**Implementers** below), and the orchestrator merges it with `gh pr merge <n> --squash`. Merging into `spec-*` is part of `/implement-spec` and needs no word from Daniel; the spec's own PR into `main` merges only when he asks (**Merge procedure** below).
+- **One at a time.** Merge one PR, then update only the next in line: in its worktree, `git fetch origin`, `git merge origin/<integration branch>` and `git push`, then wait for its CI (`gh pr checks <n> --watch`, as a background task). The PRs behind it do nothing until their turn, so they cost no CI. When that merge conflicts, a merger subagent resolves it in the ticket's worktree, runs `npm run check:fast -- --base origin/<integration branch>` and pushes.
+- **`main` comes in through its own PR**, at the start of each pass, so the branch carries `main`'s fixes: create `main-into-spec-<spec>` from the integration branch's tip, merge `origin/main` into it, push it and open a PR into the integration branch. Merge that PR with `gh pr merge <n> --merge`, never `--squash`: a squash hides that `main`'s commits are already in, and the same conflicts return at every later merge.
+- Implementers do not run `freeze`. It runs once, after the last ticket's merge. Its commit and the final review's fixes go in through a PR too, from an `issue-<spec>-<slug>` branch.
+- `studio.yml` runs on every PR into the integration branch, and on each merge into it once its own PR is open, draft or not; a newer push cancels the older run. Its `ubuntu snap` job renders every fixture; `snap.yml` renders them on macOS, on a Release PR alone; `windows.yml` runs on `main`, on a Release PR and by hand.
 - Run `windows.yml` once per spec, not after each merge: once the last ticket and the final review's fixes are merged into the integration branch, the orchestrator starts it (`gh workflow run windows.yml --ref <branch>`) and waits on that run (`gh run watch` on it, as a background task) before marking the PR ready; a red run goes to a fix implementer on `strong`, with the merged tickets' commits as leads. A ticket with `cfg(windows)` test rows also runs it on its own branch (**Implementers** below).
+
+- After the spec's PR has merged, remove the branch by hand, since `--done` knows only `issue-*` branches: from the main checkout, `git worktree remove .claude/worktrees/<its worktree>`, `git branch -D <integration branch>` and `git push origin --delete <integration branch>`.
 
 ### Implementers
 
 - Never spawn background implementers unasked.
 - Spawn a ticket's implementer once its blockers are merged into the integration branch, as the branch's `git log` shows (in #102's run, #126 started before #125 landed).
 - Before spawning a ticket's implementer, refresh its Reading and Touches against `origin/main` (`ticket-authoring.md`, Ticket context): in #53's run the tickets cited `ui/places.ts` after #41 renamed it. Then re-check its route and spawn its worker by **Routing** below.
+- When its ticket is done, an implementer runs `npm run check:fast -- --base origin/<integration branch>`, pushes its branch and opens a PR into the integration branch (`gh pr create --base <integration branch>`). It does not merge it. The correctness pass and the outside review run once, on the whole integration branch, not on a ticket's PR. GitHub closes issues only from a PR into `main`, so the `Closes #<n>` lines go in the spec's PR.
 - Each implementer builds in its own worktree's `target/` (`AGENTS.md`, "Checks").
 - Put this sentence in every implementer and fix brief: "Run each new test red, an assertion failure, not an import failure, before writing its fix."
 - A brief for a ticket with a real agent trial also says "Read `docs/studio/research/agent-trials.md` before the trial and add what it teaches you."
 - An implementer subagent that hits a block reports the command and stops; the orchestrator passes it to Daniel and resumes the implementer after.
-- Each implementer's `npm run check:windows` (`AGENTS.md`, "Checks") stays the per-ticket Windows check. An implementer whose ticket adds Windows-only test rows (`cfg(windows)`) pushes its own `issue-*` ticket branch, Daniel approving the push when auto mode stops it, starts `windows.yml` on it by hand, and shows each row red, then green, in those runs before the merge.
+- Each implementer's `npm run check:windows` (`AGENTS.md`, "Checks") stays the per-ticket Windows check. An implementer whose ticket adds Windows-only test rows (`cfg(windows)`) pushes its `issue-*` branch, Daniel approving the push when auto mode stops it, starts `windows.yml` on it by hand, and shows each row red, then green, in those runs before the merge.
 
 ### Unmet criteria
 
@@ -83,7 +88,7 @@ When a criterion of a ticket stays unmet, move it to a follow-up ticket that say
 
 ## Correctness pass
 
-Run a correctness pass on every PR that changes Rust or TypeScript (docs-only PRs skip it): `/code-review high`, or a reviewer told to trace state, ordering and concurrency across components. In a spec's final review it covers the whole branch beside the standards and spec axes.
+Run a correctness pass on every PR into `main` that changes Rust or TypeScript (docs-only PRs skip it): `/code-review high`, or a reviewer told to trace state, ordering and concurrency across components. In a spec's final review it covers the whole branch beside the standards and spec axes.
 
 Its brief asks the reviewer:
 
@@ -137,7 +142,7 @@ A well-specified ticket outside the risk areas of rule 3 that misses another rul
 
 **Spawning.** Use the model and launch instructions in `ticket-routing` for the active harness on every tier, including retries and escalations. Start each worker in its own worktree from the integration branch's tip. Follow the skill's model resolution when a model is missing or unavailable.
 
-**Escalation.** On a red check, resume the same implementer once with the check's failing tail. A second red check, or an implementer that ends with an error, escalates the ticket one tier up at the same effort: remove its worktree and branch, and spawn the next tier's implementer in a fresh worktree from the integration branch's tip. A `strong` ticket has no tier above it: report it to Daniel and move its unmet criteria to a follow-up (**Unmet criteria** above). The implementer that fixes the final review's findings runs on `strong`, as before.
+**Escalation.** On a red check, resume the same implementer once with the check's failing tail. A second red check, or an implementer that ends with an error, escalates the ticket one tier up at the same effort: close its PR if one is open, remove its worktree and its branch, on `origin` too, and spawn the next tier's implementer in a fresh worktree from the integration branch's tip. A `strong` ticket has no tier above it: report it to Daniel and move its unmet criteria to a follow-up (**Unmet criteria** above). The implementer that fixes the final review's findings runs on `strong`, as before.
 
 **Route outcome.** Each routed ticket's resolution comment carries one line of its own, starting exactly `Route outcome:`, with no bullet or bold. It lists each attempt's tier·effort and candidate, then its result (`pass`, `red`, `silent`, `limit`, `error`, `conflict` or `stop`), joined by `→`, and after `|` one time per worker run:
 

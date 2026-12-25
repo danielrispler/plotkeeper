@@ -35,6 +35,8 @@ Raw evidence from finished real runs (run directories, screenshots, terminal out
   4. With `npm run check:fast` passing on the review fixes too, push the branch and open a PR against `main`, its body written with `$pr`. It has the `CI:` line ("Checks" below) and an "Outside review" section: the model, the round's `cost:` line, and each finding marked fixed or rejected with its reason, and whether the correctness pass had already reported it. For `skipped` or `review unavailable` the section is that one line, and the PR goes ahead.
   5. When the line is a quota one (`review unavailable: the Gemini quota is used up`, `... is under its floor (...)` or `... could not be read`), also post it as a comment on the PR once it is open, so Daniel sees that Gemini did not review it.
   6. Daniel reviews the PR; merge only when he asks, by the merge procedure in `docs/agents/issue-tracker.md` (`/ship-it <pr>`).
+
+  Under `/implement-spec` a ticket's PR goes to the spec's `spec-*` branch instead, without steps 2, 3 and 5, and the orchestrator merges it (`docs/agents/issue-tracker.md`, "Implementing a spec"). A PR to `main`, the spec's own included, still merges only when Daniel asks.
 - **The ruleset is Daniel's.** Ask him before any change to a ruleset, branch protection or a required check's name (#1572). A red required check is fixed or rerun, never worked around.
 - **Blocked commands go to Daniel.** When auto mode blocks a Bash command you need, stop and tell Daniel the command, its folder and why the work needs it. He handles it in his IDE or agent the regular way (plotkeeper only shows the session as waiting on him), and you carry on once he has. An implementer subagent reports the command to its orchestrator and stops instead. Hand over a command that needs his keyboard: write it into `<scratchpad>/run-<name>.sh`, end your reply with that path, and he runs `bash <path>` in his terminal. Other blocks (a tool other than Bash, a permission rule) keep Claude Code's own notice.
 
@@ -49,12 +51,12 @@ Before a PR, run `npm ci` once, then `npm run check:fast`, the fast lane, from t
 - The lane decides by itself. It runs the full `npm run check` when the change edits code for macOS alone, which no PR's CI runs, and `npm run snap:all` when it edits the snap runner. `npm run check:fast -- --plan` prints what it would run and why, and starts nothing.
 - A branch that goes into another one than `main` passes it: `npm run check:fast -- --base origin/<branch>`.
 - When the lane's last line says a report is due, run `npm run check:missed` and show Daniel what it prints: what CI caught and the lane did not.
-- `npm run check`, every check but the fixtures, stays for a Release PR, for a ticket's branch that gets no PR and so no CI, and for anyone who wants it.
+- `npm run check`, every check but the fixtures, stays for a Release PR and for anyone who wants it.
 - CI runs macOS on a Release PR and, without the fixtures, every night on `main` (`nightly-macos.yml`), so shared code that breaks only on a Mac can show a day after the merge.
 
 Run `npm run snap:journey -- <screenshots-folder>` locally for every change to the first-run journey. On macOS or Linux, run `npm run build` and `cargo build --locked -p studio-server -p studio-test-support` first. Use Snap's Chrome (`CHROME` overrides the binary). For the acceptance run, pass the batch's `local-evidence/<batch>/screenshots/` path and list the screenshots in the PR. With no folder argument, the script writes to a new directory under `TMPDIR`. This check runs by hand, outside `snap:all` and CI.
 
-**You choose a PR's extra CI.** A PR, draft or ready, runs Ubuntu by itself, and `main`'s ruleset lets it merge only once `ubuntu rust`, `ubuntu static` and `ubuntu snap` are green; `main` runs Ubuntu and Windows after the merge, and a Release PR runs everything. Before opening a PR, decide whether the change could break what Ubuntu can't show, and start only those runs once the branch is pushed:
+**You choose a PR's extra CI.** A PR, draft or ready, runs Ubuntu by itself, and the rulesets of `main` and `spec-*` let it merge only once `ubuntu rust`, `ubuntu static` and `ubuntu snap` are green; `main` runs Ubuntu and Windows after the merge, and a Release PR runs everything. Before opening a PR, decide whether the change could break what Ubuntu can't show, and start only those runs once the branch is pushed:
 
 - `gh workflow run windows.yml --ref <branch>`: paths, processes, signals, file locks, shells, hooks, a `cfg(windows)` arm.
 - `gh workflow run release.yml --ref <branch>`: a dependency, the toolchain, `npm/`, `scripts/npm/`, a `plugin*/` folder. It packs and smokes, and publishes nothing.
