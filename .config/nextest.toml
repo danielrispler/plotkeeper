@@ -1,3 +1,7 @@
+# A report with every test's time, `target/nextest/default/junit.xml`, which `scripts/check/times.mjs` reads after each run.
+[profile.default.junit]
+path = "junit.xml"
+
 # The Windows job's log shows which Windows sandbox Codex chose and what it answered each write (`server/tests/e2e_codex.rs`),
 # which nextest hides for a test that passes.
 [[profile.default.overrides]]

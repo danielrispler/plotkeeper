@@ -1,0 +1,22 @@
+ubuntu snap	Run mkdir -p "$TMPDIR" && npm run build && npm run snap:all	﻿2026-12-25T08:21:23.2888108Z ##[group]Run mkdir -p "$TMPDIR" && npm run build && npm run snap:all
+ubuntu snap	Run mkdir -p "$TMPDIR" && npm run build && npm run snap:all	2026-12-25T08:21:23.2888432Z ^[[36;1mmkdir -p "$TMPDIR" && npm run build && npm run snap:all^[[0m
+ubuntu snap	Run mkdir -p "$TMPDIR" && npm run build && npm run snap:all	2026-12-25T08:21:23.2917261Z shell: /usr/bin/bash -e {0}
+ubuntu snap	Run mkdir -p "$TMPDIR" && npm run build && npm run snap:all	2026-12-25T08:21:23.2917442Z env:
+ubuntu snap	Run mkdir -p "$TMPDIR" && npm run build && npm run snap:all	2026-12-25T08:21:23.2917633Z   TMPDIR: /home/runner/work/plotkeeper/plotkeeper/.snap-tmp
+ubuntu snap	Run mkdir -p "$TMPDIR" && npm run build && npm run snap:all	2026-12-25T08:21:23.2917859Z ##[endgroup]
+ubuntu snap	Run mkdir -p "$TMPDIR" && npm run build && npm run snap:all	2026-12-25T08:21:24.7439218Z 
+ubuntu snap	Run mkdir -p "$TMPDIR" && npm run build && npm run snap:all	2026-12-25T08:21:24.7439830Z > snap:all
+ubuntu snap	Run mkdir -p "$TMPDIR" && npm run build && npm run snap:all	2026-12-25T08:21:24.7440205Z > sh scripts/check/muzzle.sh snap-all node scripts/snap/shared.mjs
+ubuntu snap	Run mkdir -p "$TMPDIR" && npm run build && npm run snap:all	2026-12-25T08:21:24.7440392Z 
+ubuntu snap	Run mkdir -p "$TMPDIR" && npm run build && npm run snap:all	2026-12-25T08:21:24.7480207Z check: muzzle is not on PATH, so snap-all runs without its queue
+ubuntu snap	Run mkdir -p "$TMPDIR" && npm run build && npm run snap:all	2026-12-25T08:21:26.2747141Z snap:all: 501 fixtures in HeadlessChrome/159.0.8154.113
+ubuntu snap	Run mkdir -p "$TMPDIR" && npm run build && npm run snap:all	2026-12-25T08:23:49.7096103Z mapSessionPanelTimelineFailedStep
+ubuntu snap	Run mkdir -p "$TMPDIR" && npm run build && npm run snap:all	2026-12-25T08:23:49.7098487Z   snap:fail the kept output's fold: Kept output · 5 linesrunning 12 tests
+ubuntu snap	Run mkdir -p "$TMPDIR" && npm run build && npm run snap:all	2026-12-25T08:23:49.7099165Z   test parse::ok ... ok
+ubuntu snap	Run mkdir -p "$TMPDIR" && npm run build && npm run snap:all	2026-12-25T08:23:49.7113881Z   test parse::nested ... FAILED
+ubuntu snap	Run mkdir -p "$TMPDIR" && npm run build && npm run snap:all	2026-12-25T08:23:49.7123428Z   failures: parse::nested
+ubuntu snap	Run mkdir -p "$TMPDIR" && npm run build && npm run snap:all	2026-12-25T08:23:49.7124012Z   test result: FAILED. 11 passed; 1 failed
+ubuntu snap	Run mkdir -p "$TMPDIR" && npm run build && npm run snap:all	2026-12-25T08:23:49.7127740Z   logged: panel ok
+ubuntu snap	Run mkdir -p "$TMPDIR" && npm run build && npm run snap:all	2026-12-25T08:23:49.7128448Z   picture: /home/runner/work/plotkeeper/plotkeeper/.snap-tmp/snap-shared-PgZd7a/f142-mapSessionPanelTimelineFailedStep.png
+ubuntu snap	Run mkdir -p "$TMPDIR" && npm run build && npm run snap:all	2026-12-25T08:23:49.7173930Z snap:all: 1 of 501 fixtures failed, in 145 s
+ubuntu snap	Run mkdir -p "$TMPDIR" && npm run build && npm run snap:all	2026-12-25T08:23:49.7565746Z ##[error]Process completed with exit code 1.
