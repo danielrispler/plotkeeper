@@ -11,7 +11,7 @@
 // and its zones' frames on the canvas, each saying where the zone group stands; a frame is patched by its zone's id, as a plate is by its part's.
 
 import { buildWeekLine, drawWeekHead, paintBuildWeek, readWeek, weekList } from "./map-week.js";
-import { availability, closeButton, confirmed, element, held, hint, isUnavailable, patch, pressable, text } from "./dom.js";
+import { availability, closeButton, confirmed, element, held, hint, isUnavailable, keepsFold, patch, pressable, text } from "./dom.js";
 import { type Bar, type Phase, progressRun, stepsRun } from "./map-progress.js";
 import { described, draftProgress, draftWords, resumeWords, stripWords, talksTo, type DraftStage, type DraftState, type MapDoc, own, parseMap, partStage, type Tier, type Zone, zoneOf } from "./map-model.js";
 import { plateCanvas, showWorld } from "./map-scan.js";
@@ -491,7 +491,8 @@ function partsOf(draft: ShownDraft, doc: Doc, acts: DraftActs, key: string): HTM
     each.dataset.key = `draft ${zone ? "zone" : "part"} ${part.id}`;
     const details = text("details", "", "map-drafting-item");
     details.dataset.key = `draft item ${part.id}`;
-    details.open = at.has(part.id);
+    const head = headerOf(part, caption, where, draft);
+    keepsFold(details, head, () => at.has(part.id), (open) => (open ? at.add(part.id) : at.delete(part.id)));
     const body = bodyOf(part, partStage(draft, part.id), draft, doc, acts, key, zone);
     const fill = (target: HTMLElement) => {
       if (zone || !last || target.querySelector(".week-list")) return;
@@ -500,12 +501,8 @@ function partsOf(draft: ShownDraft, doc: Doc, acts: DraftActs, key: string): HTM
     };
     if (details.open) fill(body);
     details.addEventListener("toggle", () => {
-      if (details.open) {
-        at.add(part.id);
-        fill(body);
-      } else at.delete(part.id);
+      if (details.open) fill(body);
     });
-    const head = headerOf(part, caption, where, draft);
     // A press on the header comes before the row turns; `toggle` runs for the page's own opening too.
     head.addEventListener("click", () => pressed(key, part.id, !details.open));
     details.append(head, body);
@@ -753,10 +750,9 @@ function panelOf(draft: MapDraft, doc: Doc, acts: DraftActs, project: string, no
     opened.set(key, at);
     const left = text("details", "", "map-drafting-left");
     left.dataset.key = "draft left out";
-    left.open = at.has(leftOut);
-    left.addEventListener("toggle", () => (left.open ? at.add(leftOut) : at.delete(leftOut)));
     const head = text("summary", "", "map-drafting-head");
     head.append(text("span", `Left out rather than guessed · ${draft.not_written.length}`, "map-drafting-line"));
+    keepsFold(left, head, () => at.has(leftOut), (open) => (open ? at.add(leftOut) : at.delete(leftOut)));
     hint(head, "What the writers did not write because they could not ground it in the code they read");
     const list = text("ul", "", "map-drafting-cites");
     list.append(...draft.not_written.map((item) => text("li", `${item.what}: ${item.why}`)));

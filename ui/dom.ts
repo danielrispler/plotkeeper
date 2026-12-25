@@ -670,6 +670,23 @@ export function prose(tag: string, text: string): HTMLElement {
   return node;
 }
 
+/**
+ * Opens `fold` when `isOpen` says it was left open, and tells `keep` when the person opens or shuts it. A press on `summary` is kept at once: the
+ * browser's `toggle` comes a moment later, and a redraw before it would undo the press (#1616, #1621). The browser also opens a fold without
+ * a press, for a searched word in it, and then only `toggle` says so. A fold a redraw built and never showed, or took off the page, fires
+ * one too: that one says nothing.
+ */
+export function keepsFold(fold: HTMLDetailsElement, summary: HTMLElement, isOpen: () => boolean, keep: (open: boolean) => void) {
+  fold.open = isOpen();
+  const say = (open: boolean) => {
+    if (open !== isOpen()) keep(open);
+  };
+  summary.addEventListener("click", () => say(!fold.open));
+  fold.addEventListener("toggle", () => {
+    if (fold.isConnected) say(fold.open);
+  });
+}
+
 /** Brings `fold` into its scroller's view when it opens, to the nearest edge: smoothly, or at once when reduced motion is asked for. */
 export function revealsOnOpen(fold: HTMLElement) {
   fold.addEventListener("toggle", () => {

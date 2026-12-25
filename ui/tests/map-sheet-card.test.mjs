@@ -2,7 +2,7 @@
 // fog source under Details. A clear part has Caught up and the Refresher in its place. Run: npm test.
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { El, Live, connect, fakeDocument, tauri } from "./dom.mjs";
+import { El, Live, connect, fakeDocument, flipFold, tauri } from "./dom.mjs";
 
 tauri([]);
 globalThis.document = fakeDocument({ body: new El("body") });
@@ -403,13 +403,11 @@ test("a part's link opens for its reason or decision, and keeps its own open sta
   assert.equal(classed(kids(pending)[0], "ratify-mark")[0].textContent, "Not yet ratified");
   assert.deepEqual(buttons(kids(pending)[0]), []);
   assert.deepEqual(buttons(pending), ["Accept", "Overturn"]);
-  why.open = true;
-  why.listeners.toggle();
+  flipFold(why, true);
   const [, redrawn, stillClosed] = draw().map((row) => kids(row)[0]);
   assert.deepEqual([redrawn.open, stillClosed.open], [true, false]);
   assert.equal(kids(draw({ ...v, project: "/w/another" })[1])[0].open, false);
-  redrawn.open = false;
-  redrawn.listeners.toggle();
+  flipFold(redrawn, false);
   assert.equal(kids(draw()[1])[0].open, false);
 
   const calls = [];
@@ -417,8 +415,7 @@ test("a part's link opens for its reason or decision, and keeps its own open sta
   try {
     for (const choice of ["Accept", "Overturn"]) {
       const decision = kids(draw()[2])[0];
-      decision.open = true;
-      decision.listeners.toggle();
+      flipFold(decision, true);
       all(decision).find((node) => node.tag === "button" && node.text === choice).listeners.click();
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
@@ -597,9 +594,8 @@ test("Talks to: one sentence per verb, in its order, naming each other end once 
   });
   const [starts, imported] = classed(zfold(kept, "talks"), "sheet-sentence");
   assert.deepEqual([starts.open, imported.open], [true, false]);
-  starts.listeners.toggle();
-  starts.open = false;
-  starts.listeners.toggle();
+  flipFold(starts, starts.open);
+  flipFold(starts, false);
   assert.deepEqual(flips, [["talks:Starts", false]]);
 });
 

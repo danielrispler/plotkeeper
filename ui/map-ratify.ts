@@ -3,7 +3,7 @@
 // too, then copies a prompt that quotes the item to the clipboard for him to paste into his agent (port decision Q2); when the clipboard
 // refuses, the prompt shows in a small box with a Copy button.
 
-import { failure, hint, hintOf, invoke, pressable, promptBox, sayAction, text } from "./dom.js";
+import { failure, hint, hintOf, invoke, keepsFold, pressable, promptBox, sayAction, text } from "./dom.js";
 import { currentMap } from "./map.js";
 import { openDrawer } from "./map-drawer.js";
 import { copyOverturn, decideWith, detailLines, evidenceLine, mapCheckLine, mapLooseningLine, noteFor, overturnPrompt, overturnReport, reviewLine, rowLoosenings, siteDrawer, sitesDrawer, type Overturned } from "./ratify.js";
@@ -181,8 +181,6 @@ export function mapCheckNode(key: string, problems: string[]): HTMLElement | nul
   const line = mapCheckLine(problems);
   if (!line) return null;
   const node = text("details", "", "ratify-check");
-  node.open = openChecks.has(key);
-  node.addEventListener("toggle", () => (node.open ? openChecks.add(key) : openChecks.delete(key)));
   const list = text("ul", "", "ratify-problems");
   for (const problem of problems) {
     const each = text("li", problem);
@@ -191,6 +189,7 @@ export function mapCheckNode(key: string, problems: string[]): HTMLElement | nul
     list.append(each);
   }
   const summary = text("summary", line);
+  keepsFold(node, summary, () => openChecks.has(key), (open) => (open ? openChecks.add(key) : openChecks.delete(key)));
   hint(summary, "List what system-map check finds wrong at this PR's head");
   node.append(summary, list);
   return node;

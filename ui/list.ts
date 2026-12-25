@@ -3,7 +3,7 @@
 // it collapses to a strip of glyphs and labels, which opens the full list on hover, on click or on `[`. Its pure parts are `list-model.ts`.
 
 import { logStop } from "./stop-rules.js";
-import { age, cut, element, failure, glyphOnly, hint, invoke, keepOnly, keyed, mark, newest, patch, pressable, prose, statusLine, stepText, text } from "./dom.js";
+import { age, cut, element, failure, glyphOnly, hint, invoke, keepOnly, keepsFold, keyed, mark, newest, patch, pressable, prose, statusLine, stepText, text } from "./dom.js";
 import { setBadge } from "./install-hint.js";
 import { hideClearToast, showClearToast } from "./toast.js";
 import { counts } from "./times.js";
@@ -474,9 +474,9 @@ function projectNode(group: ProjectGroup<Session>): HTMLElement {
     const folded = document.createElement("details");
     folded.dataset.key = key;
     const id = `${group.key} ${state}`;
-    folded.open = opened.has(id);
-    folded.addEventListener("toggle", () => (folded.open ? opened.add(id) : opened.delete(id)));
-    folded.append(hint(text("summary", `${stateLabels[state]} · ${sessions.length}`), `Show or hide the ${stateLabels[state].toLowerCase()} sessions`, "start"), ...rows);
+    const summary = text("summary", `${stateLabels[state]} · ${sessions.length}`);
+    keepsFold(folded, summary, () => opened.has(id), (open) => (open ? opened.add(id) : opened.delete(id)));
+    folded.append(hint(summary, `Show or hide the ${stateLabels[state].toLowerCase()} sessions`, "start"), ...rows);
     body.append(folded);
   }
   node.append(body);
