@@ -8,7 +8,9 @@
 
 // The commands whose replies are kept: those behind the map, a part and the explanation. A command that isn't here is left out, a new one too.
 const kept = [
-  "projects", "sessions", "map_state", "map_scan", "map_draft", "map_place", "map_week",
+  "projects", "sessions", "map_state", "map_draft", "map_place", "map_week",
+  // The free map: the scan, then each edit that places its loose files, worked out on the map it is given.
+  "map_scan", "map_scan_edit",
   "map_history",
   "pr_panel", "pr_brief_stored", "pr_brief", "pr_map_diff", "pr_map_review", "pr_ratify",
 ];

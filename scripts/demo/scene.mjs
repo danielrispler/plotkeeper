@@ -1,5 +1,5 @@
 // A small session for the checks (spec danielrispler/plotkeeper#1608, "Testing Decisions"): real plotkeepers on throwaway homes, a repository
-// whose map has six parts, three scripted agents that write what their hooks would, an open PR and one that merges meanwhile, both with
+// whose map has six parts and its double without a map, three scripted agents that write what their hooks would, an open PR and one that merges meanwhile, both with
 // their explanations stored, and a stand-in `gh`. No agent and no model runs. It needs the debug builds of `studio-server` and
 // `studio-test-support`, which `npm run demo:check` makes.
 import { execFileSync, spawn } from "node:child_process";
@@ -103,14 +103,27 @@ function makeRepository({ repo, other, origin }, { tools, git, commit, change, i
   return heads;
 }
 
-// Three agents in `repo`, which write to each of the event logs `logs`, as their hooks would.
-function agentsIn(repo, logs) {
+// The same shop with no map of its own, which plotkeeper then draws from its folders. It places the loose files one folder at a time.
+function makeFree({ repo, free }, { git, commit }) {
+  git(repo, "clone", "-q", repo, free);
+  git(free, "remote", "remove", "origin");
+  git(free, "rm", "-q", "system-map.json");
+  mkdirSync(join(free, "docs"));
+  mkdirSync(join(free, "tools"));
+  writeFileSync(join(free, "docs/notes.md"), "Notes\n");
+  writeFileSync(join(free, "tools/pack.ts"), "export const pack = 1;\n");
+  commit(free, "tsconfig.json", "{}\n", "Loose files");
+}
+
+// Three agents, which write to each of the event logs `logs`, as their hooks would. They work in `repo`, and in its double `free` at once: a
+// log hears of its own `project`.
+function agentsIn({ repo, free }, logs) {
   const ids = map.parts.map(({ id }) => id);
   const agents = ["Faster checkout", "Shorter receipts", "Count returns"].map((prompt, i) => ({ id: `demo-${i + 1}`, prompt, at: i * 2, steps: 0 }));
   const write = (agent, fields) => {
     const now = Date.now();
     const line = JSON.stringify({ session_id: agent.id, cwd: agent.cwd ?? repo, prompt_id: `${agent.id}-${agent.turn ?? 1}`, permission_mode: "acceptEdits", studio_agent: "claude", studio_pid: process.pid, studio_received_ms: now, ...fields });
-    for (const events of logs) appendFileSync(join(events, `${new Date(now).toISOString().slice(0, 10)}.jsonl`), `${line}\n`);
+    for (const { events, project } of logs) appendFileSync(join(events, `${new Date(now).toISOString().slice(0, 10)}.jsonl`), `${line.replaceAll(repo, project)}\n`);
   };
   let calls = 0;
   const call = (agent, tool_name, tool_input, tool_response) => {
@@ -127,7 +140,7 @@ function agentsIn(repo, logs) {
     }
     const file_path = join(repo, here, `${agent.id}.ts`);
     const text = `export const step = ${agent.steps};`;
-    writeFileSync(file_path, `${text}\n`);
+    for (const project of [repo, free]) writeFileSync(join(project, here, `${agent.id}.ts`), `${text}\n`);
     call(agent, "Edit", { file_path, old_string: "a", new_string: text, replace_all: false }, { filePath: file_path, structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-a", `+${text}`] }] });
   };
   const ask = (agent, prompt) => {
@@ -138,10 +151,10 @@ function agentsIn(repo, logs) {
   return { agents, act, ask, endTurn };
 }
 
-/** `plotkeeper()` starts one more plotkeeper, which hears the same agents. `stop()` ends all it started and removes its folder. */
+/** `plotkeeper()` starts one more plotkeeper, on `repo` or on `free`, the same without a map. Each hears the same agents. `stop()` ends all it started and removes its folder. */
 export function makeScene() {
   const work = realpathSync(mkdtempSync(join(shared, "plotkeeper-demo-")));
-  const [repo, other, origin] = ["shop", "other-project", "origin.git"].map((name) => join(work, name));
+  const [repo, free, other, origin] = ["shop", "shop-free", "other-project", "origin.git"].map((name) => join(work, name));
   const [servers, logs] = [[], []];
   let timer;
   const stop = () => {
@@ -153,17 +166,18 @@ export function makeScene() {
   process.on("exit", stop);
   const kit = toolsIn(work);
   const heads = makeRepository({ repo, other, origin }, kit);
-  const { agents, act, ask, endTurn } = agentsIn(repo, logs);
+  makeFree({ repo, free }, kit);
+  const { agents, act, ask, endTurn } = agentsIn({ repo, free }, logs);
 
-  const plotkeeper = () => {
+  const plotkeeper = (project = repo) => {
     const home = join(work, `home-${servers.length + 1}`);
     const data = join(process.platform === "darwin" ? join(home, "Library/Application Support") : join(home, "data"), "plotkeeper");
     const briefs = join(data, "pr-briefs-by-project", repo.replaceAll(/[^A-Za-z0-9]/g, "_"), "pr-briefs");
     for (const dir of [join(data, "events"), briefs]) mkdirSync(dir, { recursive: true });
     for (const [pr, head] of heads) writeFileSync(join(briefs, `${pr.pr}-${head}.json`), JSON.stringify(explanation({ ...pr, head })));
-    const server = spawn(join(bin, "plotkeeper"), [], { cwd: repo, env: kit.envOf(home), stdio: ["ignore", "pipe", "pipe"] });
+    const server = spawn(join(bin, "plotkeeper"), [], { cwd: project, env: kit.envOf(home), stdio: ["ignore", "pipe", "pipe"] });
     servers.push(server);
-    logs.push(join(data, "events"));
+    logs.push({ events: join(data, "events"), project });
     let out = "";
     for (const stream of [server.stdout, server.stderr]) stream.on("data", (chunk) => { out += chunk; });
     return until("plotkeeper's address", () => {
@@ -190,7 +204,7 @@ export function makeScene() {
   };
   /** The person's next prompt to an agent. */
   const say = (prompt) => ask(agents[1], prompt);
-  return { work, repo, other, parts: map.parts.map(({ id }) => id), open, merged, plotkeeper, begin, land, say, stop };
+  return { work, repo, free, other, parts: map.parts.map(({ id }) => id), open, merged, plotkeeper, begin, land, say, stop };
 }
 
 /**

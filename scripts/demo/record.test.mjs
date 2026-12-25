@@ -95,6 +95,9 @@ test("the walking tab sends nothing but reads", async () => {
   for (const [name, args, goes, answer = null] of [
     ["map_history", { part: "math" }, true],
     ["pr_brief_stored", { number: 5, landed: "abc" }, true],
+    // The free map, made step by step in memory.
+    ["map_scan_edit", { map: "{}", edit: { kind: "off-files", files: ["a.json"] } }, true],
+    ["map_scan_save", { choices: {} }, false],
     ["pr_brief", { number: 7, full: true }, true],
     // Each of these can start a write.
     ["pr_brief", { number: 7, full: true, press: true }, false],
