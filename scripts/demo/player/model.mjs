@@ -180,7 +180,11 @@ export function cutLines(lines, { from, to }) {
     const all = kept.get(key) ?? kept.set(key, []).get(key);
     const last = all.at(-1);
     const said = (each) => JSON.stringify([each.ok ?? true, each.body ?? each.data]);
-    if (last && name !== "map-landed" && said(last) === said(line)) continue;
+    if (last && name !== "map-landed" && said(last) === said(line)) {
+      // Asked for while the first was still on its way, as both of the recorder's tabs do: the one answer is to either.
+      if (last.asked && line.asked <= last.at) all[all.length - 1] = { ...last, asked: Math.max(last.asked, line.asked) };
+      continue;
+    }
     if (at <= from) all.pop();
     if (at > from || name !== "map-landed") all.push(name === "map_week" ? { ...line, args: { project: line.args.project } } : line);
   }

@@ -136,6 +136,10 @@ test("a cut keeps what it plays, and what was true at its start", () => {
   const [early, start, same, inside, after] = [["cart", 50, "a"], ["cart", 90, "b"], ["cart", 120, "b"], ["cart", 150, "c"], ["cart", 250, "d"]].map(([part, at, body]) => reply("map_history", { part }, at - 5, at, body));
   const lines = [{ kind: "start", at: 0, version: "1", project }, event("sessions", 40, ["old"]), early, event("sessions", 60, ["one"]), start, event("sessions", 110, ["two"]), same, inside, { kind: "left-out", name: "cards", at: 160 }, event("sessions", 210, ["late"]), after];
   assert.deepEqual(new Set(cutLines(lines, { from: 100, to: 200 })), new Set([event("sessions", 60, ["one"]), start, event("sessions", 110, ["two"]), inside]));
+  // The walking tab hears of a landing first, and asks before the tab that everything is timed by has heard.
+  const [walked, own] = [[129, 140], [131, 142]].map(([asked, at]) => reply("map_state", {}, asked, at, "landed"));
+  const landed = cutLines([reply("map_state", {}, 50, 60, "before"), event("map-landed", 130, project), walked, own], { from: 100, to: 200 });
+  assert.deepEqual(answersOf(landed).answer("map_state", { project }, 132, 130), { from: 140 }, "asked for by both tabs");
   const placed = reply("map_place", { map: "{}", groups: { "a.ts": ["a.ts"] } }, 100, 105, { "a.ts": [] });
   assert.deepEqual(cutLines([placed], { from: 100, to: 200 }), [{ ...placed, args: { project } }], "without the map in its question");
 });
