@@ -14,10 +14,10 @@ export function tapReplies(walk) {
   let [waiting, answered, shown] = [0, 0, null];
   let state = { ready: [], catch_ups: {} };
   // The PRs whose explanation is there and current. In a project that explains its PRs by itself, opening any other would write one, and so can
-  // opening one that code made (`short`).
+  // opening one that code made (`short`). Opening a part's catch-up writes it too.
   const current = (brief) => brief?.chapters.length && !brief.stale && !brief.quiet && !brief.writing && !brief.failed && !(brief.short && state.pr_consent === "on");
   const explained = () => state.ready.filter(({ brief }) => current(brief)).map(({ number }) => number);
-  const reads = (name, args) => walk.kept.includes(name) && (name !== "pr_brief" || (!args.press && explained().includes(args.number)));
+  const reads = (name, args) => walk.kept.includes(name) && name !== "part_catch_up" && (name !== "pr_brief" || (!args.press && explained().includes(args.number)));
   window.demoTab = {
     // Every answer has come, and the page has had a moment to ask for more.
     idle: () => waiting === 0 && answered > 0 && Date.now() - answered > 100,
