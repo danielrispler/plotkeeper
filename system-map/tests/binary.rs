@@ -4,7 +4,7 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
-use crate::common::{FILES, base, git_repo, project};
+use crate::common::{FILES, base, commit, git_repo, project};
 
 /// `check` with `args` run by the binary on the folder at `root`, made a real repository first.
 fn run(root: &str, args: &[&str]) -> Output {
@@ -75,6 +75,27 @@ fn a_failing_repository_exits_non_zero_with_a_line_per_problem() {
         value["counts"]["ignored"], 2,
         "the unowned file is not ignored"
     );
+}
+
+#[test]
+fn a_pattern_of_many_segments_gets_an_answer_from_the_working_tree_and_from_a_commit() {
+    let mut map = base();
+    // Ten times the library test's: the binary's main thread has a larger stack than a test's.
+    map["parts"][0]["paths"] = serde_json::json!(["alpha/", "**/".repeat(200_000) + "a.rs"]);
+    map["parts"][1]["paths"] = serde_json::json!(["beta/", "b/".repeat(200_000)]);
+    let (_dir, root) = project(&map, &FILES);
+    commit(&root);
+    for args in [&[][..], &["--commit", "HEAD"]] {
+        let out = run(&root, args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {:?}", out.status);
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(text.lines().count(), 1, "{args:?}");
+        assert!(
+            text.starts_with("part \"beta\" pattern \"b/b/")
+                && text.ends_with("matches no tracked file; fix or remove it\n"),
+            "{args:?}"
+        );
+    }
 }
 
 #[test]

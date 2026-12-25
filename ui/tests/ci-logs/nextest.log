@@ -1,0 +1,52 @@
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	﻿2026-12-19T21:50:43.2650748Z ##[group]Run npm run build && node scripts/check/slot.mjs npm run check:rust
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:50:43.2651642Z ^[[36;1mnpm run build && node scripts/check/slot.mjs npm run check:rust^[[0m
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:50:43.2688468Z shell: /usr/bin/bash -e {0}
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:50:43.2688744Z env:
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:50:43.2688945Z   CARGO_INCREMENTAL: 0
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:50:43.2689201Z   CARGO_PROFILE_DEV_DEBUG: 0
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:50:43.2689466Z   CARGO_TERM_COLOR: always
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:50:43.2689705Z   RUST_BACKTRACE: short
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:50:43.2689956Z   CARGO_BUILD_WARNINGS: deny
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:50:43.2690226Z   CARGO_UNSTABLE_SPARSE_REGISTRY: true
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:50:43.2690533Z   CARGO_REGISTRIES_CRATES_IO_PROTOCOL: sparse
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:50:43.2690843Z   CACHE_ON_FAILURE: true
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:50:43.2691079Z   NEXTEST_TEST_THREADS: 5
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:50:43.2691537Z ##[endgroup]
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.5175957Z ^[[32;1m        PASS^[[0m [   0.004s] ( 542/2332) ^[[35;1mstudio-hook::it^[[0m ^[[36mpid^[[0m^[[36m::^[[0m^[[34;1mthe_hook_finds_the_agent_past_up_to_three_shells^[[0m
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.5252745Z ^[[32;1m        PASS^[[0m [   0.008s] ( 543/2332) ^[[35;1mstudio-hook::it^[[0m ^[[36mpid^[[0m^[[36m::^[[0m^[[34;1mthe_logged_line_carries_the_parent_pid_or_the_wrappers^[[0m
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.5325476Z ^[[31;1m        FAIL^[[0m [   0.007s] ( 544/2332) ^[[35;1mstudio-hook::it^[[0m ^[[36mpid^[[0m^[[36m::^[[0m^[[34;1mthe_real_lookup_finds_a_childs_command_line^[[0m
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.5326605Z ^[[31;1m ^[[0m ^[[31;1mstdout^[[0m ^[[31;1m───^[[0m
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.5327108Z 
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.5327230Z     running 1 test
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.5327637Z     test pid::the_real_lookup_finds_a_childs_command_line ... FAILED
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.5327933Z 
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.5328033Z     failures:
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.5328161Z 
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.5328251Z     failures:
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.5328579Z         pid::the_real_lookup_finds_a_childs_command_line
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.5328819Z 
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.5329426Z     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 89 filtered out; finished in 0.00s
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.5330341Z     ^[[0m
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.5330901Z ^[[31;1m ^[[0m ^[[31;1mstderr^[[0m ^[[31;1m───^[[0m
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.5331462Z 
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.5332574Z     ^[[0m^[[31;1mthread 'pid::the_real_lookup_finds_a_childs_command_line' (7495) panicked at hook/tests/pid.rs:370:5:^[[0m
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.5333524Z 
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.5333726Z     stack backtrace:
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.5334244Z        0: __rustc::rust_begin_unwind
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.5334858Z        1: core::panicking::panic_fmt
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.5335582Z        2: it::pid::the_real_lookup_finds_a_childs_command_line
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.5336517Z        3: it::pid::the_real_lookup_finds_a_childs_command_line::{closure#0}
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.5337896Z        4: <it::pid::the_real_lookup_finds_a_childs_command_line::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.5339491Z     note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.^[[0m
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.5340166Z 
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.5340908Z ^[[31;1m  Cancelling^[[0m due to ^[[31;1mtest failure^[[0m: ^[[1m4^[[0m tests still running
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.8927073Z ^[[32;1m        PASS^[[0m [   1.202s] ( 545/2332) ^[[35;1mstudio-hook::it^[[0m ^[[36mnamed_roots^[[0m^[[36m::^[[0m^[[34;1ma_worktree_that_existed_before_the_turn_starts_from_its_files_at_first_touch^[[0m
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:39.9866896Z ^[[32;1m        PASS^[[0m [   1.171s] ( 546/2332) ^[[35;1mstudio-hook::it^[[0m ^[[36mnamed_roots^[[0m^[[36m::^[[0m^[[34;1ma_worktree_with_no_first_reflog_line_starts_from_its_files_at_first_touch^[[0m
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:40.7077587Z ^[[32;1m        PASS^[[0m [   4.869s] ( 547/2332) ^[[35;1mstudio-hook::it^[[0m ^[[36mharness_trees^[[0m^[[36m::^[[0m^[[34;1ma_hook_agents_line_is_logged_in_time_when_git_hangs^[[0m
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:43.6281565Z ^[[32;1m        PASS^[[0m [   7.378s] ( 548/2332) ^[[35;1mstudio-hook::it^[[0m ^[[36mharness_trees^[[0m^[[36m::^[[0m^[[34;1mturns_whose_hooks_run_at_once_out_of_order_each_list_their_own_edit^[[0m
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:43.6282481Z ────────────
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:43.6283423Z ^[[31;1m     Summary^[[0m [  13.434s] ^[[1m548^[[0m/^[[1m2332^[[0m tests run: ^[[1m547^[[0m ^[[32;1mpassed^[[0m, ^[[1m1^[[0m ^[[31;1mfailed^[[0m, ^[[1m0^[[0m ^[[33;1mskipped^[[0m
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:43.6284783Z ^[[31;1m        FAIL^[[0m [   0.007s] ( 544/2332) ^[[35;1mstudio-hook::it^[[0m ^[[36mpid^[[0m^[[36m::^[[0m^[[34;1mthe_real_lookup_finds_a_childs_command_line^[[0m
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:43.6286282Z ^[[33;1mwarning^[[0m: ^[[1m1784^[[0m/^[[1m2332^[[0m tests were not run due to ^[[33;1mtest failure^[[0m (run with ^[[1m--no-fail-fast^[[0m to run all tests, or run with ^[[1m--max-fail^[[0m)
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:43.6292189Z ^[[31;1merror^[[0m: test run failed
+ubuntu rust	Run npm run build && node scripts/check/slot.mjs npm run check:rust	2026-12-19T21:51:43.6427919Z ##[error]Process completed with exit code 100.

@@ -29,10 +29,10 @@ Raw evidence from finished real runs (run directories, screenshots, terminal out
 - **Effort is Daniel's to set.** Planning runs at effort `high`, `/implement-spec`'s orchestration at `medium`; he sets them with `--effort` or `/effort`, since a session cannot change its own effort.
 - **Implement in a worktree.** Each change gets its own worktree under `.claude/worktrees/`, on a new branch from `origin/main`; the main checkout stays on `main`. Work in the main checkout only when Daniel says so.
 - **Finish with a PR.** When an implementation is done:
-  1. `npm run check` passes.
+  1. `npm run check:fast` passes ("Checks" below). A Release PR runs `npm run check`.
   2. If the PR changes Rust or TypeScript, run the correctness pass (`docs/agents/issue-tracker.md`, "Correctness pass").
   3. With the work committed, run the outside review from the worktree: `node scripts/review/outside-review.mjs --out <scratchpad>`. It decides whether Gemini reviews the diff and prints the verdict first (`docs/studio/development.md`); a review takes up to 15 minutes, so run it as a background task. On `reviewed`, check each finding in its JSON file against the code and fix the valid ones. The review has one round: don't run it again on the fixes.
-  4. With `npm run check` passing on the review fixes too, push the branch and open a PR against `main`, its body written with `$pr`. It has the `CI:` line ("Checks" below) and an "Outside review" section: the model, the round's `cost:` line, and each finding marked fixed or rejected with its reason, and whether the correctness pass had already reported it. For `skipped` or `review unavailable` the section is that one line, and the PR goes ahead.
+  4. With `npm run check:fast` passing on the review fixes too, push the branch and open a PR against `main`, its body written with `$pr`. It has the `CI:` line ("Checks" below) and an "Outside review" section: the model, the round's `cost:` line, and each finding marked fixed or rejected with its reason, and whether the correctness pass had already reported it. For `skipped` or `review unavailable` the section is that one line, and the PR goes ahead.
   5. When the line is a quota one (`review unavailable: the Gemini quota is used up`, `... is under its floor (...)` or `... could not be read`), also post it as a comment on the PR once it is open, so Daniel sees that Gemini did not review it.
   6. Daniel reviews the PR; merge only when he asks, by the merge procedure in `docs/agents/issue-tracker.md` (`/ship-it <pr>`).
 - **The ruleset is Daniel's.** Ask him before any change to a ruleset, branch protection or a required check's name (#1572). A red required check is fixed or rerun, never worked around.
@@ -44,7 +44,13 @@ plotkeeper is a Rust server (`server/`) that serves the TypeScript page (`ui/`) 
 
 ## Checks
 
-Before handing off a change, run `npm ci` once, then `npm run check` from the repository's root; it needs `cargo nextest` (`brew install cargo-nextest`) and `cargo machete` (`cargo install --locked cargo-machete`). It builds the UI first, which the server embeds, then runs the checks that `.github/workflows/studio.yml` splits between its `rust` and `static` jobs. It leaves out the snap fixtures: a change to `ui/`, `scripts/snap/`, `system-map.json` or the build's inputs also runs `npm run snap:all` (Chrome) before its PR. A pull request renders the fixtures on Ubuntu (`ubuntu snap`), in Linux and with another font; CI runs macOS on a Release PR alone, so these local runs are any other change's only Mac checks.
+Before a PR, run `npm ci` once, then `npm run check:fast`, the fast lane, from the repository's root; it needs `cargo nextest` (`brew install cargo-nextest`) and `cargo machete` (`cargo install --locked cargo-machete`). It runs every static check, the fast Rust tests, the slow ones the change edits or whose file it matches, every Node test, and the snap fixtures the change adds or edits (Chrome). The PR's CI runs the rest: every Rust test in `ubuntu rust` and every fixture in `ubuntu snap`, so a red one there can be a test the lane left out.
+
+- The lane decides by itself. It runs the full `npm run check` when the change edits code for macOS alone, which no PR's CI runs, and `npm run snap:all` when it edits the snap runner. `npm run check:fast -- --plan` prints what it would run and why, and starts nothing.
+- A branch that goes into another one than `main` passes it: `npm run check:fast -- --base origin/<branch>`.
+- When the lane's last line says a report is due, run `npm run check:missed` and show Daniel what it prints: what CI caught and the lane did not.
+- `npm run check`, every check but the fixtures, stays for a Release PR, for a ticket's branch that gets no PR and so no CI, and for anyone who wants it.
+- CI runs macOS on a Release PR and, without the fixtures, every night on `main` (`nightly-macos.yml`), so shared code that breaks only on a Mac can show a day after the merge.
 
 Run `npm run snap:journey -- <screenshots-folder>` locally for every change to the first-run journey. On macOS or Linux, run `npm run build` and `cargo build --locked -p studio-server -p studio-test-support` first. Use Snap's Chrome (`CHROME` overrides the binary). For the acceptance run, pass the batch's `local-evidence/<batch>/screenshots/` path and list the screenshots in the PR. With no folder argument, the script writes to a new directory under `TMPDIR`. This check runs by hand, outside `snap:all` and CI.
 
@@ -65,8 +71,8 @@ A worktree builds in its own `target/`, cargo's default: never point `CARGO_TARG
 
 Wait on a check through its own process: run it in the foreground with a long timeout, or start it as a background task and wait for its completion notice, so a finished worker leaves no polling loop behind.
 
-- With muzzle installed a check can wait up to 10 minutes in its queue before it runs (`docs/studio/development.md`): give a foreground run a 30-minute timeout.
-- On Claude Code, run `npm run check`, `npm run snap` and `npm run snap:all` with the Bash sandbox disabled (`dangerouslyDisableSandbox: true`). In the sandbox they stop with `state.lock: Operation not permitted` (exit 125) and nothing runs.
+- With muzzle installed a check can wait up to 10 minutes in its queue before it runs, and the fast lane's fixtures wait once more (`docs/studio/development.md`): give a foreground run a 30-minute timeout.
+- On Claude Code, run `npm run check:fast`, `npm run check`, `npm run snap` and `npm run snap:all` with the Bash sandbox disabled (`dangerouslyDisableSandbox: true`). In the sandbox they stop with `state.lock: Operation not permitted` (exit 125) and nothing runs.
 - Never fix that by adding muzzle's folder to `allowWrite`: a sandboxed gate deletes other callers' tickets from the queue.
 - A wait that matches the check's text, such as `until ! pgrep -f "npm run check"; do sleep 5; done`, matches its own shell's command line and never ends: in spec #102's run three implementers sat an hour past their green checks that way (#141).
 

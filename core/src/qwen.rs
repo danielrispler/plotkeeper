@@ -35,6 +35,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     context: true,
     turn_trees: true,
     empty_window_starts: false,
+    repeats_prompt_ids: true,
     transcript_format: TranscriptFormat::Unread,
 };
 
@@ -52,6 +53,8 @@ struct Raw {
     permission_mode: Option<String>,
     /// The model turn the event belongs to.
     prompt_id: Option<String>,
+    /// The subagent that sent the line, whose call shows as its parent's, in the parent's turn.
+    agent_id: Option<String>,
     #[serde(default)]
     prompt: String,
     /// The start of a session: `startup`, `resume`, `clear` or `compact`.
@@ -174,7 +177,7 @@ fn adapt(raw: Raw) -> Event {
         agent_type: None,
         cwd: raw.cwd,
         transcript_path: raw.transcript_path,
-        prompt_id: raw.prompt_id,
+        prompt_id: raw.prompt_id.filter(|_| raw.agent_id.is_none()),
         studio_received_ms: raw.studio_received_ms,
         studio_pid: raw.studio_pid,
         studio_terminal: raw.studio_terminal,

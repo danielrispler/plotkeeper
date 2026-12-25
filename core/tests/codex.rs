@@ -7,6 +7,7 @@
 //! rollout path are made up, since the docs give no example of them. Two sessions run at once.
 
 use crate::common;
+use serde_json::json;
 use studio_core::{CODEX_CAPABILITIES, State, Studio};
 
 const RUN: &str = include_str!("fixtures/codex/run.jsonl");
@@ -290,4 +291,127 @@ fn codexs_blocking_question_needs_you_until_its_call_ends_or_the_session_moves_o
         }
         assert_eq!(session.decisions.len(), decided, "{name}");
     }
+}
+
+/// Codex names no subagent of ours, but its subagents' tool lines come under the parent's session id with an `agent_id`
+/// and a `turn_id` of their own, among the parent's (#1601; 40 real sessions). They start no turn, and the parent's turn
+/// goes on and ends as its own lines say.
+#[test]
+fn a_codex_subagents_lines_start_no_turn_and_leave_its_parents_running() {
+    let line = |name: &str, at: u64, turn: &str, extra: serde_json::Value| {
+        let mut base = common::base(FIRST, name, "/w/repo", at);
+        base["studio_agent"] = "codex".into();
+        base["turn_id"] = turn.into();
+        common::with(base, extra)
+    };
+    let call = |name: &str, at: u64, agent: bool, id: &str| {
+        let mut extra =
+            json!({ "tool_name": "Bash", "tool_use_id": id, "tool_input": { "command": "ls" } });
+        if agent {
+            extra["agent_id"] = "sub".into();
+            extra["agent_type"] = "default".into();
+        }
+        line(name, at, if agent { "t-sub" } else { "t-1" }, extra)
+    };
+    let mut lines = vec![
+        line("UserPromptSubmit", 1, "t-1", json!({ "prompt": "Go." })),
+        call("PreToolUse", 2, true, "sub-1"),
+        call("PreToolUse", 3, false, "own-1"),
+        call("PostToolUse", 4, true, "sub-1"),
+        call("PostToolUse", 5, false, "own-1"),
+    ];
+    let own = |id: &str| (id.to_owned(), "Bash".to_owned(), Some(0));
+    let running = Studio::replayed(&lines);
+    assert_eq!(running.session(FIRST).unwrap().state, State::Running);
+    assert_eq!(calls(&running, FIRST), [own("sub-1"), own("own-1")]);
+
+    lines.push(line(
+        "Stop",
+        6,
+        "t-1",
+        json!({ "last_assistant_message": "Done." }),
+    ));
+    // The subagent runs on after its parent's turn.
+    lines.push(call("PreToolUse", 7, true, "sub-2"));
+
+    let studio = Studio::replayed(&lines);
+    let session = studio.session(FIRST).unwrap();
+    let replies: Vec<&str> = session.turns.iter().map(|t| t.reply.as_str()).collect();
+    assert_eq!((session.state, replies), (State::YourTurn, vec!["Done."]));
+}
+
+/// #1601: a line of a turn already past, which lands once the next turn runs, neither asks Daniel nor settles what the next
+/// turn asks.
+#[test]
+fn a_late_line_of_the_last_turn_opens_no_question_and_closes_none_of_the_next_ones() {
+    let line = |name: &str, at: u64, turn: &str, extra: serde_json::Value| {
+        let mut base = common::base(FIRST, name, "/w/repo", at);
+        base["studio_agent"] = "codex".into();
+        base["turn_id"] = turn.into();
+        common::with(base, extra)
+    };
+    let asks = |name: &str, at: u64, turn: &str| {
+        let question = json!({ "tool_name": "request_user_input_async", "tool_use_id": format!("q-{turn}"),
+            "tool_input": { "questions": [{ "title": "Which?" }] } });
+        line(name, at, turn, question)
+    };
+    let blocking = json!({ "tool_name": "request_user_input", "tool_use_id": "b",
+        "tool_input": { "questions": [{ "question": "Which?" }] } });
+    let answer = json!({ "prompt": "<send_user_message_question_reply>[]</send_user_message_question_reply>" });
+    let rows = [
+        (
+            "its interrupt",
+            true,
+            line("Interrupt", 5, "t-1", json!({})),
+            State::NeedsYou,
+        ),
+        (
+            "its answer",
+            true,
+            line("UserPromptSubmit", 5, "t-1", answer),
+            State::NeedsYou,
+        ),
+        (
+            "its question",
+            false,
+            asks("PostToolUse", 5, "t-1"),
+            State::Running,
+        ),
+        (
+            "its blocking question",
+            false,
+            line("PreToolUse", 5, "t-1", blocking),
+            State::Running,
+        ),
+    ];
+    for (case, next_asks, late, want) in rows {
+        let mut lines = vec![
+            line("UserPromptSubmit", 1, "t-1", json!({ "prompt": "Go." })),
+            asks("PreToolUse", 2, "t-1"),
+            line("UserPromptSubmit", 3, "t-2", json!({ "prompt": "On." })),
+        ];
+        if next_asks {
+            lines.push(asks("PreToolUse", 4, "t-2"));
+        }
+        lines.push(late);
+
+        let studio = Studio::replayed(&lines);
+
+        let session = studio.session(FIRST).unwrap();
+        assert_eq!((session.state, session.turns.len()), (want, 2), "{case}");
+    }
+
+    // The next turn started on a step, so the last one's question is still open when its answer lands.
+    let step =
+        json!({ "tool_name": "exec_command", "tool_use_id": "c", "tool_input": { "cmd": "ls" } });
+    let answer = json!({ "prompt": "<send_user_message_question_reply>[]</send_user_message_question_reply>" });
+    let mut lines = vec![
+        line("UserPromptSubmit", 1, "t-1", json!({ "prompt": "Go." })),
+        asks("PreToolUse", 2, "t-1"),
+        line("PreToolUse", 3, "t-2", step),
+    ];
+    let state = |lines: &[String]| Studio::replayed(lines).session(FIRST).unwrap().state;
+    assert_eq!(state(&lines), State::NeedsYou);
+    lines.push(line("UserPromptSubmit", 4, "t-1", answer));
+    assert_eq!(state(&lines), State::Running);
 }
