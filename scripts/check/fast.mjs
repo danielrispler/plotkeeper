@@ -98,8 +98,10 @@ const describePlan = ({ full, leftOut, added, fixtures }) => {
 const lane = async (plan) => {
   describePlan(plan);
   const { fixtures, leftOut } = plan;
-  // The full check's steps, its queue and its slot, with fewer Rust tests.
-  let code = await run("sh", ["scripts/check/muzzle.sh", "rust-full", "node", "scripts/check/slot.mjs", "npm", "run", "check:steps"], {
+  // The full check's steps, its queue and its slot, with fewer Rust tests. A rule of its own sets the lane apart in muzzle's status and
+  // reports, and a lane that runs the full check counts as one.
+  const rule = plan.full.length ? "rust-full" : "check-fast";
+  let code = await run("sh", ["scripts/check/muzzle.sh", rule, "node", "scripts/check/slot.mjs", "npm", "run", "check:steps"], {
     CHECK_RUST_FILTER: leftOut.length ? allBut(leftOut) : "",
   });
   // The fixtures wait for a claim of their own once that one has ended, so the lane never asks for one while it holds another.

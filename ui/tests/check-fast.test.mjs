@@ -379,6 +379,25 @@ for (const { row, code, ran, record } of LANES)
     assert.deepEqual(lines.map(({ at: _, ...line }) => line), record.map((line) => ({ branch: "work", ...line })));
   });
 
+// With IN_MUZZLE and no hold, muzzle.sh stops before anything runs and names the rule it was given.
+for (const { rule, row, edit } of [
+  { rule: "check-fast", row: "a change to shared code", edit: ["core/src/turns.rs", "1", "2"] },
+  { rule: "rust-full", row: "a change to Mac-only code, which runs the full check,", edit: ["scripts/open.sh", "    open it", "    open -g it"] },
+])
+  test(`the lane: ${row} queues as ${rule}`, () => {
+    const root = scratch();
+    const dir = join(root, "repo");
+    cpSync(template, dir, { recursive: true });
+    cpSync(script("muzzle.sh"), join(dir, "scripts/check/muzzle.sh"));
+    commit(dir);
+    git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
+    change(dir, [edit]);
+    const env = { ...process.env, CHECK_CACHE_DIR: join(root, "cache"), IN_MUZZLE: "1", MUZZLE_HOLD: "" };
+    const done = spawnSync(process.execPath, [script("fast.mjs")], { cwd: dir, env, encoding: "utf8" });
+    assert.equal(done.status, 125, done.stderr);
+    assert.match(done.stderr, new RegExp(`no MUZZLE_HOLD, so ${rule} stops before it runs`));
+  });
+
 test("the record drops its lines older than 60 days when one is added", () => {
   const day = 86_400_000;
   process.env.CHECK_CACHE_DIR = scratch();
