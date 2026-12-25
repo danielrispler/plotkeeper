@@ -37,6 +37,7 @@ function comesLate(folder) {
   const before = linesOf(readFileSync(tape, "utf8"));
   landed = before.find(({ kind, name, at }) => kind === "event" && name === "map-landed" && at > from).at;
   const history = before.findLast(({ kind, name, args }) => kind === "reply" && name === "map_history" && args.part === "mail");
+  const offers = before.findLast(({ kind, name, at }) => kind === "reply" && name === "map_state" && at <= from);
   cutTape(folder, () => (line) => {
     if (line.name === "map_state" && line.at < from + 4000) for (const pr of line.body.ready) pr.brief = null;
     if (line.name === "map_state" && line.asked >= landed) line.at += 1500;
@@ -44,6 +45,7 @@ function comesLate(folder) {
     if (line.name === "sessions" && line.kind === "event" && line.at <= from) return { kind: "reply", name: "sessions", args: {}, asked: line.at, at: line.at, ok: true, body: line.data };
     return line;
   });
+  appendFileSync(tape, `${JSON.stringify({ ...offers, asked: from + 4000, at: from + 4000 })}\n`);
   for (let at = from - 1000; at < to; at += 300) appendFileSync(tape, `${JSON.stringify({ ...history, asked: at, at: at + 900, body: { ...history.body, nth: at } })}\n`);
 }
 
@@ -349,6 +351,8 @@ async function resizes(page) {
   await delay(300);
   await isLed(page, "in a lower frame");
   assert.equal((await told(page, "arranged")).length, 0);
+  // A merge that lands meanwhile has the page read its map again, and drop the read before.
+  await page.js(`import(new URL("map.js", document.baseURI)).then(({ reloadMap }) => addEventListener("resize", () => void reloadMap(), { once: true }))`);
   await size("width", 500);
   await until("the other arrangement", async () => (await told(page, "arranged")).length, 5000);
   const [[, , parts], ...more] = await told(page, "arranged");
@@ -365,9 +369,11 @@ async function holds(page) {
   await demo(page, "replay()");
   await until("its start", async () => (await state(page)).clock === "playing", 3000);
   assert.deepEqual([(await state(page)).paused, await page.js("player.recorded()")], [true, from], "over replay() too");
+  const [[, , , , first]] = await told(page, "ready");
+  assert.deepEqual(await demo(page, "agents()"), first, "each agent is back where it was");
   await page.js("player.play()");
   // Covered between the two halves of a jump's fade.
-  await demo(page, `replay(); void frame.contentDocument.querySelector(".map-canvas").getAnimations()[0].finished.then(() => frame.contentWindow.demo.covered(true))`);
+  await demo(page, `replay(); void frame.contentDocument.querySelector(".map-canvas").getAnimations().at(-1).finished.then(() => frame.contentWindow.demo.covered(true))`);
   await delay(800);
   await demo(page, "covered(false)");
   await until("the map again", () => page.js(`getComputedStyle(document.querySelector(".map-canvas")).opacity === "1"`), 2000);
@@ -404,6 +410,9 @@ walk("the page around a frame leads it, and is no visitor", async (t) => {
 
 walk("a press that stops the clock is answered, and what the page was waiting for still comes", async (t) => {
   const page = await visit(t, { scene, server }, "/late-play/", { width: 1440, height: 900, visitor: "mouse" });
+  // From here on an event comes every 0.4 s, and the history that it asks for is on its way.
+  const { from } = JSON.parse(readFileSync(join(recording, "cut.json"), "utf8"));
+  await until("a second", async () => await page.js("player.recorded()") > from + 1000, 5000);
   await press(page, plate("mail"));
   await opens(page, "part");
   await until("its history", () => page.js(`!/Reading the history/.test(document.querySelector("#map-sheet .hist").textContent)`), 2000);
@@ -412,9 +421,19 @@ walk("a press that stops the clock is answered, and what the page was waiting fo
   await press(page, plate("checkout"));
   await opens(page, "part");
   assert(await page.js("player.recorded()") < landed + 1500, "the map hasn't said it yet");
-  await delay(500);
+  await delay(2500);
   await press(page, "#map-sheet .sheet-close");
-  await until("the unread change", () => page.js(`!!document.querySelector('#map .plate[data-id="cart"]:is(.fog-thin, .fog-thick)')`), 4000);
+  const unread = () => page.js(`!!document.querySelector('#map .plate[data-id="cart"]:is(.fog-thin, .fog-thick)')`);
+  await until("the unread change", unread, 4000);
+  // The same with Pause, once the merge's last event is told: nothing but the player has the map read again.
+  await page.js("player.replay()");
+  await until("the start", async () => await page.js("player.recorded()") < landed && !(await unread()), 3000);
+  await until("the change to land again", async () => await page.js("player.recorded()") >= landed + 600, seconds * 1000);
+  await page.js("player.pause()");
+  assert(await page.js("player.recorded()") < landed + 1500, "the map hasn't said it yet");
+  await delay(500);
+  await page.js("player.play()");
+  await until("the unread change after Pause", unread, 4000);
   assert.deepEqual([page.errors, await page.js("player.misses")], [[], []]);
 });
 

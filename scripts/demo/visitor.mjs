@@ -32,7 +32,7 @@ export function cutTape(folder, change) {
 export const around = (src, width, height) => `<!doctype html><meta name="viewport" content="width=device-width"><body style="margin: 0; height: 4000px">
 <script>const told = [];</script><iframe id="demo" src="${src}" style="border: 0; display: block; margin-top: 60px; width: ${width}px; height: ${height}px"></iframe>
 <script>const frame = document.getElementById("demo"); const drawn = () => { const all = (selector) => [...frame.contentDocument.querySelectorAll("#map " + selector)]; return { plates: all(".plate").length, agents: all(".avatar[data-on-plate]").map(({ dataset }) => dataset.agent).sort() }; };
-for (const name of ["ready", "state", "arranged"]) frame.addEventListener(name, () => told.push([name, frame.contentWindow.demo.state(), frame.contentWindow.demo.parts(), drawn()]));</script>`;
+for (const name of ["ready", "state", "arranged"]) frame.addEventListener(name, () => told.push([name, frame.contentWindow.demo.state(), frame.contentWindow.demo.parts(), drawn(), frame.contentWindow.demo.agents()]));</script>`;
 
 // What is wrong at any moment, noted in the page itself: a second without an agent, the clock moving while something is open, an agent that
 // travels while the recording jumps, and a page that was loaded anew.

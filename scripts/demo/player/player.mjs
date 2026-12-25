@@ -32,6 +32,8 @@ let [source, told, toldAt, asking] = [null, 0, from, 0];
 let coming = [];
 // When the first answer comes that the page did without, because time stood still. It reads its map again then.
 let owed = Infinity;
+// How often the page has read its map.
+let mapReads = 0;
 /** What the page asked for and the recording has no answer to. */
 const misses = [];
 
@@ -66,6 +68,7 @@ function comes(has) {
 
 async function answered(name, args) {
   if (!replies.kept.includes(name)) return { ok: true, body: replies.empty[name] ?? null };
+  if (name === "map_state") mapReads++;
   asking++;
   try {
     for (;;) {
@@ -144,7 +147,12 @@ async function layOut() {
   const name = layoutName();
   if (!drawn || name === laidOut) return;
   laidOut = name;
-  await page.map.reloadMap();
+  // The page drops a read once a newer one is asked for, and that one may still be on its way.
+  let mine;
+  do {
+    mine = mapReads + 1;
+    await page.map.reloadMap();
+  } while (mine !== mapReads);
   if (name !== laidOut) return;
   if (leads()) lend(false);
   else page.map.fitMap();
@@ -225,7 +233,11 @@ let [said, saidChange] = ["", null];
 function rest() {
   const now = state();
   clock.run(now.clock === "playing" && !now.paused);
-  if (!clock.runs()) comes(({ older }) => older);
+  if (!clock.runs()) {
+    // By now later events can hide that a newer answer is on its way, so it is owed from here.
+    owed = Math.min(owed, ...coming.filter(({ older }) => older).map(({ at }) => at));
+    comes(({ older }) => older);
+  }
   standStill();
   // `player.css` shows the card's button by it.
   root.toggleAttribute("data-demo-missed", missed() !== null);
