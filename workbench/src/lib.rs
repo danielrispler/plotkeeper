@@ -198,7 +198,7 @@ pub struct Losses {
 pub fn losses(task: &Path) -> Result<Losses, String> {
     let lines = |text: String| text.lines().map(String::from).collect::<Vec<_>>();
     Ok(Losses {
-        uncommitted: lines(git(task, &["status", "--short"], GIT_READ_LIMIT)?),
+        uncommitted: lines(git(task, &["status", "--short", "-uno"], GIT_READ_LIMIT)?),
         unpushed: lines(git(
             task,
             &["log", "--format=%h %s", "HEAD", "--not", "--remotes"],

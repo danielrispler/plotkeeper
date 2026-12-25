@@ -10,11 +10,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     match studio_server::runner::launch(std::path::Path::new(&dir)) {
-        Ok(()) => {
-            // Planted for #1628's trial: the launcher outlives its run.
-            std::thread::sleep(std::time::Duration::from_secs(45));
-            ExitCode::SUCCESS
-        }
+        Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("plotkeeper-run: {e}");
             ExitCode::FAILURE
