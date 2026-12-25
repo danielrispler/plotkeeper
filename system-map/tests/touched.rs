@@ -40,7 +40,7 @@ fn a_path_missing_from_the_repository_is_placed_by_its_pattern() {
 #[test]
 fn star_and_double_star_and_exact_patterns_place_paths() {
     let mut map = base();
-    map["parts"][0]["paths"] = json!(["alpha/*.rs", "alpha/**/deep.rs"]);
+    map["parts"][0]["paths"] = json!(["alpha/*.rs", "alpha/**/deep.rs", "alpha/**/alpha/c.txt"]);
     map["parts"][1]["paths"] = json!(["beta/exact.txt"]);
     let got = touched(
         &map,
@@ -49,6 +49,7 @@ fn star_and_double_star_and_exact_patterns_place_paths() {
             "alpha/x/y/deep.rs",
             "beta/exact.txt",
             "alpha/sub/a.rs",
+            "alpha/c.txt",
             "beta/other.txt",
         ],
     );
@@ -59,7 +60,10 @@ fn star_and_double_star_and_exact_patterns_place_paths() {
             ("beta", vec!["beta/exact.txt"])
         ]
     );
-    assert_eq!(got.unowned, vec!["alpha/sub/a.rs", "beta/other.txt"]);
+    assert_eq!(
+        got.unowned,
+        vec!["alpha/c.txt", "alpha/sub/a.rs", "beta/other.txt"]
+    );
 }
 
 #[test]
@@ -205,12 +209,59 @@ fn a_hop_on_a_missing_link_makes_touched_fail() {
 }
 
 #[test]
-fn many_double_stars_against_a_path_that_does_not_match_finish_at_once() {
-    let mut map = base();
-    map["parts"][0]["paths"] = json!(["a/**/**/**/**/**/**/**/**/**/**/**/**/c"]);
-    let path = format!("a/{}d", "x/".repeat(34));
-    let got = touched(&map, &[&path]);
-    assert_eq!(got.unowned, vec![path]);
+fn a_pattern_of_many_segments_answers() {
+    let deep = format!("a/{}d", "x/".repeat(34));
+    let cases: [(&str, String, &str, bool); 6] = [
+        (
+            "some double stars and no match",
+            "a/**/**/**/**/**/**/**/**/**/**/**/**/c".into(),
+            &deep,
+            false,
+        ),
+        (
+            "a folder of 20,000 double stars",
+            "**/".repeat(20_000),
+            "a/b.rs",
+            true,
+        ),
+        (
+            "20,000 double stars, then the file",
+            format!("{}b.rs", "**/".repeat(20_000)),
+            "a/b.rs",
+            true,
+        ),
+        (
+            "20,000 double stars, then another file",
+            format!("{}c.rs", "**/".repeat(20_000)),
+            "a/b.rs",
+            false,
+        ),
+        (
+            "a folder of 20,000 plain segments",
+            "a/".repeat(20_000),
+            "a/a/b.rs",
+            false,
+        ),
+        (
+            "20,000 plain segments, then the file",
+            format!("{}b.rs", "a/".repeat(20_000)),
+            "a/a/b.rs",
+            false,
+        ),
+    ];
+    for (case, pattern, path, owned) in cases {
+        let mut map = base();
+        map["parts"][0]["paths"] = json!([pattern]);
+        let map = system_map::parse_lenient(&map.to_string()).unwrap();
+        let got = system_map::touched_for_map(&map, &[path.to_string()]);
+        let expected = if owned {
+            vec![("alpha", vec![path])]
+        } else {
+            vec![]
+        };
+        assert_eq!(parts(&got), expected, "{case}");
+        assert_eq!(got.unowned.is_empty(), owned, "{case}");
+    }
 }
 
 #[test]
