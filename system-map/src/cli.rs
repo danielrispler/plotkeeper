@@ -10,7 +10,6 @@ use std::{
 
 /// Runs `commands` of `system-map` for `args`, the command first and then its arguments, and reports an error on standard
 /// error as `<prog>: <message>` with exit 2.
-#[must_use]
 pub fn main(prog: &str, args: Vec<String>, commands: &[&str]) -> ExitCode {
     match run(args, commands) {
         Ok(code) => code,

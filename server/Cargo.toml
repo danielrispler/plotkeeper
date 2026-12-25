@@ -17,7 +17,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 jsonc-parser = { version = "0.34", features = ["cst"] }
 log = "0.4"
-libc = "0.2"
 tempfile = "3"
 axum = { version = "0.8", default-features = false }
 http-body-util = { version = "0.1", features = ["channel"] }
@@ -29,6 +28,9 @@ ctrlc = { version = "3", features = ["termination"] }
 getrandom = "0.4"
 # A run's copy folds paths to NFC as APFS does (#1290); already built for `url`.
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 # Every Windows API the server calls: the URL opener (`ShellExecuteExW`, whose struct names a registry key, with COM set
 # up first as its docs ask), whether a URL scheme is registered, a session's agent process, whether it lives and when it
