@@ -35,8 +35,18 @@ const settling = 100;
 // How long a page may ask for nothing, with all its questions answered, before the runner looks whether its time has stopped (`virtualTime`).
 const quiet = 300;
 const endLine = "snap:page-ended";
-// `railIdleFail` fails on purpose (rail-fixtures.ts), so only `snap:some` renders it.
-const names = Object.keys(fixtures).filter((name) => name !== "railIdleFail");
+// The fixtures only `snap:some` renders, each with its reason. What the others check is checked in a fixture or a test beside them (#1575).
+const leftOut = {
+  railIdleFail: "fails on purpose",
+  railPlain: "railBriefOpened and listBriefMark are built on it",
+  mapBusy: "mapPartKeys, mapPartRedraw and mapSheetFocus are built on it",
+  mapBroken: "mapBrokenSheet, mapProof and mapBrokenLog are the same map, further on",
+  railRunning: "snap:rail draws it",
+  railIdle: "snap:rail draws it",
+  railPlanTerminal: "snap:rail draws it",
+  snapFrames: "the demo of frame mode, which a Node test runs",
+};
+const names = Object.keys(fixtures).filter((name) => !Object.hasOwn(leftOut, name));
 
 const usage = (why) => {
   console.error(`snap: ${why}\nusage: npm run snap:all [-- --shard=<i>/<n>]\n       npm run snap:some -- <fixture>… [--repeat <n>]`);

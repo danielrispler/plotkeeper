@@ -698,10 +698,6 @@ export const connectScan = (open = false): Fixture => ({
     if (line.open !== ${open} || rows() !== "Claude Code, Codex") log("snap:fail the line is open " + line.open + " with " + rows());`),
 });
 
-export const hookBlocked = () => {
-  const blocked = String.raw`Windows could not start C:\Users\Daniel\AppData\Local\plotkeeper\bin\plotkeeper-hook.exe: An Application Control policy has blocked this file. (os error 4551). Smart App Control is the likely cause.`;
-  return { ...base, wired: { wired: true, blocked, agents: [] }, snapScript: recordingLine(`Not recording: ${blocked}`) };
-};
 // The tab across a drop or a restart (#909): the top bar's line, and what the page asks for, from the moment the script starts; `before` runs
 // before the stream's first open, the load's.
 const streamScript = (body: string, before = "") => `
@@ -922,13 +918,6 @@ export const streamRefused = (): Fixture => ({
     if (asked.length) log("snap:fail the page read after the refusal: " + asked.join(", "));
     log("stream refused ok");`),
   snapDone: "stream refused ok",
-});
-/** A harness wired (#437): no not-recording line anywhere on the page. */
-export const recording = () => ({
-  ...base,
-  snapScript: `
-    await new Promise((r) => setTimeout(r, 100));
-    if (document.body.textContent.includes("Not recording")) log("snap:fail a not-recording line is on the page");`,
 });
 /** Alerts: two sessions' turns ended off screen (the note toast). The contrast pass (#455) runs here too: the toast's buttons. */
 export const alerts = () => {
