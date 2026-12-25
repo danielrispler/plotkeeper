@@ -100,6 +100,9 @@ async function openPage(chrome, origin, { size: [width, height], scale, layout, 
   await tab.send("Fetch.enable");
   await tab.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: scale, mobile: false });
   await tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
+  // An animation would begin in the browser's own time, and on a busy machine be over before the film's clock takes it.
+  await tab.send("Animation.enable");
+  await tab.send("Animation.setPlaybackRate", { playbackRate: 0 });
   await tab.send("Page.navigate", { url: `${address}/?${new URLSearchParams({ film: "", layout, ...(!strip && { strip: "off" }) })}` });
   await until("the player", () => tab.js(`import("/player/player.mjs").then(({ player }) => {
     window.player = player;

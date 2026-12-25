@@ -421,7 +421,10 @@ walk("the page around a frame leads it, and is no visitor", async (t) => {
   const page = await visit(t, { scene, server }, "/led", { width: 1300, height: 900, visitor: "mouse" });
   await leadsTheCamera(page);
   assert.equal(await page.outside("document.activeElement === frame"), false, "the focus stays outside");
-  // Nothing a visitor opened: it goes round. Meanwhile the change becomes ready, and is told.
+  // Nothing a visitor opened: it goes round. Meanwhile the change becomes ready, and is told. What came before can have taken so long that it was
+  // ready already.
+  await demo(page, "replay()");
+  await playsFromItsStart(page);
   await page.js(`window.heard = []; player.onState(() => heard.push([player.state().clock, player.change()]))`);
   let last = 0;
   await until("another round", async () => {

@@ -144,6 +144,7 @@ const heldUp = (ms) => copyOf(explained, `held-${ms}`, (folder) => appendFileSyn
   let turn = 0;
   port1.onmessage = () => {
     const began = real();
+    if (document.timeline.currentTime) throw Error("an animation runs in the browser's own time");
     if (++turn % 7 === 0) while (real() - began < ${ms});
     port2.postMessage(null);
   };
@@ -160,6 +161,7 @@ take("a recording rendered five times is the same pictures, however the machine 
   assert.equal(one.code, 0, one.said);
   assert.equal(one.files.length, ms / 100);
   for (const other of others) {
+    assert.equal(other.code, 0, other.said);
     assert.deepEqual(one.pictures.flatMap((picture, i) => (other.pictures[i]?.equals(picture) ? [] : [i])), [], "frames that differ");
     assert.deepEqual(other.frames, one.frames);
   }

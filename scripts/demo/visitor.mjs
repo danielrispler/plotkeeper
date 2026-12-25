@@ -47,8 +47,10 @@ export const watching = `import(new URL("player/player.mjs", document.baseURI)).
     const [now, state] = [performance.now(), player.state()];
     if ([...document.querySelectorAll("#map .avatar, #map .crew-count")].some((node) => node.checkVisibility())) seen = now;
     else if (now - seen > 1000) { wrong.push("a second without an agent"); seen = now; }
-    if (state.open && was?.open === state.open && was.recorded !== player.recorded()) wrong.push("the clock moves while something is open");
-    was = { ...state, recorded: player.recorded() };
+    // A jump that was on its way as something opened moves it once; time that passes moves it from each look to the next.
+    const moves = state.open && was?.open === state.open && was.recorded !== player.recorded();
+    if (moves && was.moves) wrong.push("the clock moves while something is open");
+    was = { ...state, recorded: player.recorded(), moves };
   }, 100);
   new MutationObserver((changes) => {
     if (!player.state().open && player.state().clock !== "playing" && changes.some(({ target }) => target.classList.contains("travels"))) wrong.push("an agent travels in a jump");
