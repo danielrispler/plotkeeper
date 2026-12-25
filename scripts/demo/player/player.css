@@ -53,7 +53,11 @@ body > :not(.app, h1, .map-world, .demo-strip),
 
 /* The page around a frame can move the explanation beside its own words, and a part's panel under them; both stay inside. */
 @media (width >= 640px) {
-  .map-side { margin-block-start: var(--demo-part-top, 0px); max-block-size: calc(100% - 2 * var(--inset) - var(--room) - var(--demo-part-top, 0px)); }
+  .map-side {
+    --high: calc(100% - 2 * var(--inset) - var(--room));
+    --lower: clamp(0px, var(--demo-part-top, 0px), var(--high) - 120px);
+    inset-block-start: calc(var(--inset) + var(--lower)); max-block-size: calc(var(--high) - var(--lower));
+  }
   .map-brief { margin-inline-start: clamp(0px, var(--demo-change-start, 0px), 100% - min(var(--brief-width), 100% - var(--sp-7) * 2)); }
 }
 

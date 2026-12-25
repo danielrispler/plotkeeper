@@ -2,7 +2,7 @@
 // back, the pairs a longest wait gives and the ones that are refused, and what the playable leaves out of a reply.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { answersOf, asPlayed, changeIn, cutLines, later, pairsFor, partsOf, playedAt, recordedAt, refusedExplanations, refusedPairs } from "./player/model.mjs";
+import { answersOf, asPlayed, changeIn, changesIn, cutLines, later, pairsFor, partsOf, playedAt, recordedAt, refusedExplanations, refusedPairs } from "./player/model.mjs";
 
 const project = "/Users/Shared/demo/shop";
 const reply = (name, args, asked, at, body, ok = true) => ({ kind: "reply", name, args: { project, ...args }, asked, at, ok, body });
@@ -140,6 +140,9 @@ test("a cut keeps what it plays, and what was true at its start", () => {
   const [walked, own] = [[129, 140], [131, 142]].map(([asked, at]) => reply("map_state", {}, asked, at, "landed"));
   const landed = cutLines([reply("map_state", {}, 50, 60, "before"), event("map-landed", 130, project), walked, own], { from: 100, to: 200 });
   assert.deepEqual(answersOf(landed).answer("map_state", { project }, 132, 130), { from: 140 }, "asked for by both tabs");
+  // The player tells the page of a list by its event alone.
+  const [listed, heard] = [reply("sessions", {}, 127, 130, ["b"]), event("sessions", 140, ["b"])];
+  assert.deepEqual(new Set(cutLines([event("sessions", 50, ["a"]), listed, heard, reply("sessions", {}, 150, 155, ["b"])], { from: 100, to: 200 })), new Set([event("sessions", 50, ["a"]), listed, heard]), "a list that a reply told first");
   const placed = reply("map_place", { map: "{}", groups: { "a.ts": ["a.ts"] } }, 100, 105, { "a.ts": [] });
   assert.deepEqual(cutLines([placed], { from: 100, to: 200 }), [{ ...placed, args: { project } }], "without the map in its question");
 });
@@ -156,8 +159,24 @@ test("the change is ready once its explanation is there", () => {
   ]) assert.equal(changeIn(ready(brief)), expected, what);
 });
 
+const ends = [step("Now"), step("Could break")];
+const diff = (at, ok = true) => reply("pr_map_diff", { number: 7 }, at - 5, at, null, ok);
+const told = (at, got = story(ends)) => reply("pr_brief", { number: 7, full: true }, at - 5, at, got);
+
+test("a change is ready from when a press on it has its answer", () => {
+  const [offered, stale] = [[200, read], [500, { ...read, stale: true }]].map(([at, brief]) => reply("map_state", {}, at - 5, at, ready(brief)));
+  for (const [what, lines, expected] of [
+    ["its explanation came first", [told(100), diff(110), offered], [{ at: 200, number: 7 }]],
+    ["its explanation comes later", [offered, told(300), diff(340)], [{ at: 340, number: 7 }]],
+    ["until it is stale", [told(100), diff(110), offered, stale], [{ at: 200, number: 7 }, { at: 500, number: null }]],
+    ["its explanation is still being written", [offered, told(300, { writing: true }), diff(310)], []],
+    ["its explanation was refused", [offered, reply("pr_brief", { number: 7, full: true }, 295, 300, "why", false), diff(310)], []],
+    ["what it did to the map was refused", [offered, told(300), diff(310, false)], []],
+    ["another change's explanation", [offered, reply("pr_brief", { number: 5, full: true }, 295, 300, story(ends)), diff(310)], []],
+  ]) assert.deepEqual(changesIn(lines), expected, what);
+});
+
 test("an explanation that doesn't end on Could break is refused", () => {
-  const ends = [step("Now"), step("Could break")];
   const guard = { stored: { guard: { parts: ["cart"] } } };
   const lawful = { source: JSON.stringify({ laws: [{ id: "l1" }] }) };
   for (const [what, got, state, said] of [
@@ -170,13 +189,13 @@ test("an explanation that doesn't end on Could break is refused", () => {
     ["a map change that loosens the check", story(ends, { stored: { loosenings: [{ problem: "gone", owners: [] }] } }), {}, /#7 .*map check/],
     ["several chapters", { brief: { pr: 7, brief: { overview: [], chapters: [{ steps: ends }, { steps: ends }] } } }, {}, /#7 .*2 chapters/],
   ]) {
-    const lines = [reply("map_state", {}, 0, 5, ready(read, state)), reply("pr_brief", { number: 7, full: true }, 10, 20, got)];
+    const lines = [reply("map_state", {}, 0, 5, ready(read, state)), told(20, got), diff(30)];
     const refused = refusedExplanations(lines);
     assert.equal(refused.length, said ? 1 : 0, `${what}: ${refused}`);
     if (said) assert.match(refused[0], said, what);
   }
   assert.match(refusedExplanations([reply("map_state", {}, 0, 5, ready(null))])[0], /no change/);
-  assert.match(refusedExplanations([reply("map_state", {}, 0, 5, ready(read))])[0], /#7 .*never read/);
+  for (const lines of [[], [told(20)], [diff(20)]]) assert.match(refusedExplanations([reply("map_state", {}, 0, 5, ready(read)), ...lines])[0], /#7 .*never read/);
 });
 
 test("the page around a frame points at the parts of a kind", () => {

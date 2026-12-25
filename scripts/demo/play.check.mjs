@@ -3,17 +3,18 @@
 // is also what gives it the focus.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { cpSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { until } from "./chrome.mjs";
+import { linesOf } from "./player/replies.mjs";
 import { makeScene, recordScene } from "./scene.mjs";
 import { serve } from "./serve.mjs";
 import { around, build, cutTape, drag, heading, key, opens, plate, playFrom, press, pressAt, spotOf, state, touch, visit, watching, whole } from "./visitor.mjs";
 
 const seconds = 10;
-let scene, recording, server;
+let scene, recording, server, landed;
 // Walked side by side, each in a Chrome of its own, since only one window of a Chrome has the focus.
 const walks = [];
 const walk = (what, run) => walks.push([what, run]);
@@ -24,18 +25,31 @@ for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => process.e
 before(async () => {
   scene = makeScene();
   recording = await recordScene(scene, seconds);
-  // The same session with its change ready only 4 s in, and without the replies that the player never gives.
   const late = join(scene.work, "late");
   cpSync(recording, late, { recursive: true });
-  cutTape(late, ({ from }) => (line) => {
-    if (line.name === "map_state" && line.at < from + 4000) for (const pr of line.body.ready) pr.brief = null;
-    if (["pr_ratify", "pr_map_review"].includes(line.name)) return { kind: "left-out", name: line.name, at: line.at };
-    return line;
-  });
+  comesLate(late);
   playFrom(scene, recording, "play");
   playFrom(scene, late, "late-play");
   server = await serve(scene.work, { "/mouse": around("/play/?embed", 1120, 700), "/finger": around("/play/?embed&strip=off", 390, 700), "/led": around("/late-play/?embed", 1120, 700) });
 });
+
+// The same session with its answers late: its change is offered 4 s in, and its explanation there for a press 1.5 s after; the map takes 1.5 s
+// to say what landed; `mail`'s history is asked for all the time and always on its way; and its sessions were listed by a reply at first.
+function comesLate(folder) {
+  const tape = join(folder, "tape.jsonl");
+  const { from, to } = JSON.parse(readFileSync(join(folder, "cut.json"), "utf8"));
+  const before = linesOf(readFileSync(tape, "utf8"));
+  landed = before.find(({ kind, name, at }) => kind === "event" && name === "map-landed" && at > from).at;
+  const history = before.findLast(({ kind, name, args }) => kind === "reply" && name === "map_history" && args.part === "mail");
+  cutTape(folder, () => (line) => {
+    if (line.name === "map_state" && line.at < from + 4000) for (const pr of line.body.ready) pr.brief = null;
+    if (line.name === "map_state" && line.asked >= landed) line.at += 1500;
+    if (line.name === "pr_brief") Object.assign(line, { asked: from + 5400, at: from + 5500 });
+    if (line.name === "sessions" && line.kind === "event" && line.at <= from) return { kind: "reply", name: "sessions", args: {}, asked: line.at, at: line.at, ok: true, body: line.data };
+    return line;
+  });
+  for (let at = from - 1000; at < to; at += 300) appendFileSync(tape, `${JSON.stringify({ ...history, asked: at, at: at + 900, body: { ...history.body, nth: at } })}\n`);
+}
 
 after(() => {
   server?.close();
@@ -214,6 +228,12 @@ walk("a frame leaves the scroll to the page around it, and its first press works
   near(await place(page, "cart"), stood, "a wheel leaves the map");
   const [x, y] = await bare(page);
   const pull = [[x, y], [x + 20, y + 5], [x + 60, y + 20]];
+  // What the page around it opens is no press.
+  await demo(page, 'open("cart")');
+  await opens(page, "part", "page");
+  await demo(page, "close()");
+  await opens(page, null);
+  await delay(600);
   await drag(page, pull);
   near(await place(page, "cart"), stood, "the bare map before a press");
   await page.tab.send("Page.reload");
@@ -235,7 +255,8 @@ walk("a frame leaves the scroll to the page around it, and its first press works
   await opens(page, null);
   await delay(600);
   near(await place(page, "cart"), moved, "a map that was moved by hand stays");
-  assert.equal((await told(page, "ready")).length, 1);
+  const [[, , parts, drawn], ...again] = await told(page, "ready");
+  assert.deepEqual([again, Object.keys(parts).sort(), drawn], [[], [...scene.parts].sort(), { plates: 5, agents: ["demo-1", "demo-2", "demo-3"] }], "told once, with the map and its agents drawn");
   assert.deepEqual([page.errors, await page.js("window.wrong")], [[], []]);
 });
 
@@ -280,16 +301,32 @@ async function leadsTheCamera(page) {
   assert(here.every(({ part, colour }) => scene.parts.includes(part) && /^#|^\w+\(/.test(colour)), JSON.stringify(here));
 }
 
+const playsFromItsStart = (page) => until("it plays from its start", async () => {
+  const [now, recorded] = [await state(page), await page.js("player.recorded()")];
+  return now.clock === "playing" && !now.paused && now.open === null && recorded < landed - 2000 && recorded;
+}, 3000);
+
 async function opensTheChange(page) {
   // It isn't ready yet, and one that was called off never opens.
   assert.equal(await page.js("player.change()"), null);
   assert.deepEqual([await demo(page, 'light("risk")'), await demo(page, "light(null)")], [["orders"], []], "what it could break is lit already");
-  await demo(page, 'openChange("last")');
-  await demo(page, "close()");
-  await delay(1500);
+  const again = async () => {
+    await demo(page, "replay()");
+    await playsFromItsStart(page);
+  };
+  for (const [call, open] of [["close()", null], ['open("cart")', "part"]]) {
+    await again();
+    await demo(page, 'openChange("last")');
+    await demo(page, call);
+    await delay(1500);
+    assert.equal((await state(page)).open, open, `${call} calls it off`);
+  }
   assert((await told(page, "state")).every(([, { open }]) => open !== "change"), "called off");
-  await demo(page, "replay()");
-  await delay(600);
+  await again();
+  await demo(page, 'openChange("last")');
+  await delay(400);
+  await page.js("player.replay()");
+  await playsFromItsStart(page);
   await demo(page, "pause()");
   await demo(page, 'openChange("last")');
   await opens(page, "change", "page");
@@ -331,7 +368,16 @@ async function holds(page) {
   await page.js("player.pause()");
   await demo(page, "play()");
   assert.equal((await state(page)).paused, true, "a visitor's own Pause wins");
+  const { from } = JSON.parse(readFileSync(join(recording, "cut.json"), "utf8"));
+  await demo(page, "replay()");
+  await until("its start", async () => (await state(page)).clock === "playing", 3000);
+  assert.deepEqual([(await state(page)).paused, await page.js("player.recorded()")], [true, from], "over replay() too");
   await page.js("player.play()");
+  // Covered between the two halves of a jump's fade.
+  await demo(page, `replay(); void frame.contentDocument.querySelector(".map-canvas").getAnimations()[0].finished.then(() => frame.contentWindow.demo.covered(true))`);
+  await delay(800);
+  await demo(page, "covered(false)");
+  await until("the map again", () => page.js(`getComputedStyle(document.querySelector(".map-canvas")).opacity === "1"`), 2000);
   await demo(page, "covered(true)");
   const stood = await page.js("player.recorded()");
   assert.equal(await page.js("document.getAnimations().filter(({ playState }) => playState === 'running').length"), 0);
@@ -361,6 +407,47 @@ walk("the page around a frame leads it, and is no visitor", async (t) => {
   const states = (await told(page, "state")).map(([, said]) => JSON.stringify(said));
   assert(states.every((said, i) => said !== states[i - 1]), "one event for each change");
   assert.deepEqual([page.errors, await page.js("window.wrong"), await page.js("player.misses")], [[], [], []]);
+});
+
+walk("a press that stops the clock is answered, and what the page was waiting for still comes", async (t) => {
+  const page = await visit(t, site(), "/late-play/", { width: 1440, height: 900, visitor: "mouse" });
+  await press(page, plate("mail"));
+  await opens(page, "part");
+  await until("its history", () => page.js(`!/Reading the history/.test(document.querySelector("#map-sheet .hist").textContent)`), 2000);
+  await press(page, "#map-sheet .sheet-close");
+  await until("the change to land", async () => await page.js("player.recorded()") >= landed, seconds * 1000);
+  await press(page, plate("checkout"));
+  await opens(page, "part");
+  assert(await page.js("player.recorded()") < landed + 1500, "the map hasn't said it yet");
+  await delay(500);
+  await press(page, "#map-sheet .sheet-close");
+  await until("the unread change", () => page.js(`!!document.querySelector('#map .plate[data-id="cart"]:is(.fog-thin, .fog-thick)')`), 4000);
+  assert.deepEqual([page.errors, await page.js("player.misses")], [[], []]);
+});
+
+walk("an explanation that is closed as it opens leaves the map as it was", async (t) => {
+  const page = await visit(t, site(), "/mouse", { width: 1300, height: 900, visitor: "mouse" });
+  await page.js("player.pause()");
+  const closes = `new Promise((done) => {
+    const watch = new MutationObserver(() => {
+      const leave = document.querySelector("#map-brief.open .brief-leave");
+      if (!leave) return;
+      watch.disconnect();
+      leave.click();
+      done();
+    });
+    watch.observe(document.getElementById("map-brief"), { attributes: true, childList: true });
+    document.querySelector(".tray-row[data-pr]").click();
+  })`;
+  const stood = await place(page, "cart");
+  await page.js(closes);
+  await delay(1000);
+  assert.equal((await state(page)).open, null);
+  near(await place(page, "cart"), stood, "the map");
+  await demo(page, `camera(${JSON.stringify(ledTo)})`);
+  await page.js(closes);
+  await delay(1000);
+  await isLed(page, "led again");
 });
 
 walk("a height of its own moves no camera", async (t) => {

@@ -399,7 +399,15 @@ walk("what the page around a frame opened takes the focus only when that page gi
 const lit = `[...document.querySelectorAll("#map .plate")].filter((node) => getComputedStyle(node).opacity === "1").map(({ dataset }) => dataset.id).sort()`;
 const having = (selector) => `[...document.querySelectorAll("#map .plate")].filter((node) => node.matches(${JSON.stringify(selector)})).map(({ dataset }) => dataset.id).sort()`;
 const kinds = { working: ":has(.avatar:not(.leaving), .crew-count)", changed: ":has(.crew-pixel)", risk: '[data-id="orders"]', unread: ":is(.fog-thin, .fog-thick)" };
-const standsOut = (page, kind) => until(`the ${kind} parts alone`, () => page.js(`document.querySelectorAll("#map .plate").length > 0 && ${lit}.join() === ${kind ? having(kinds[kind]) : having("*")}.join()`), 3000);
+// A line stands out between two of them alone, and a glow, which breathes, on one of them.
+const standsOut = (page, kind) => until(`the ${kind} parts alone`, () => page.js(`(() => {
+  const [lit, meant] = [${lit}, ${kind ? having(kinds[kind]) : having("*")}];
+  const out = (node) => getComputedStyle(node).opacity > 0.5;
+  const [lines, glows] = [".map-links .link", ".plate-fog"].map((what) => [...document.querySelectorAll("#map " + what)]);
+  return document.querySelectorAll("#map .plate").length > 0 && lines.length > 0 && lit.join() === meant.join()
+    && lines.every((node) => out(node) === node.dataset.mark.replace("line:", "").split("|").every((id) => lit.includes(id)))
+    && glows.every((node) => out(node) === lit.includes(node.closest(".plate").dataset.id));
+})()`), 3000);
 
 walk("the page around a frame lights parts, and nothing else changes", async (t) => {
   const page = await visit(t, site(), "/led", { width: 900, height: 1300, visitor: "mouse" });
@@ -429,12 +437,22 @@ walk("the page around a frame lights parts, and nothing else changes", async (t)
   await press(page, plate("orders"));
   await opens(page, "part");
   await standsOut(page, "unread");
+  assert.equal((await state(page)).clock, "waiting");
+  for (const kind of ["risk", "unread"]) {
+    await demo(page, `light("${kind}")`);
+    await standsOut(page, kind);
+  }
   await press(page, allowed.close);
   await opens(page, null);
   await tabTo(page, plate("mail"));
   await until("the focused part", () => page.js(`${lit}.join() === "cart,mail"`), 2000);
   assert.deepEqual(await demo(page, "light(null)"), []);
   await standsOut(page, null);
+  await page.js("document.activeElement.blur()");
+  await page.js("player.play()");
+  await until("the end", async () => (await state(page)).clock === "ended", 20_000);
+  await demo(page, `light("risk")`);
+  await standsOut(page, "risk");
   assert.deepEqual(page.errors, []);
 });
 
@@ -468,7 +486,7 @@ walk("the page around a frame without the strip offers the change itself", async
   await opens(page, "change", "page");
   await lastStep(page);
   await onlyTheList(page, seen, "the explanation");
-  assert.equal(await page.outside("document.activeElement === frame.contentDocument.activeElement"), false);
+  assert.notEqual(await focused(page), "map-brief", "it doesn't take the focus");
   // The page around it moves the card beside its own words.
   const card = () => page.js(`(({ left, right }) => [left, right, innerWidth])(document.getElementById("map-brief").getBoundingClientRect())`);
   const starts = (px) => page.js(`document.documentElement.style.setProperty("--demo-change-start", "${px}")`);
@@ -491,6 +509,9 @@ walk("the page around a frame without the strip offers the change itself", async
     return [title.top, close.top, panel.bottom, document.documentElement.clientHeight];
   })()`);
   assert(title > 1000 && close > 1000 && foot <= height, `the panel is under the line and inside: ${title}, ${close}, ${foot} of ${height}`);
+  await page.js(`document.documentElement.style.setProperty("--demo-part-top", "5000px")`);
+  const { top, bottom } = await page.js(`document.getElementById("map-side").getBoundingClientRect().toJSON()`);
+  assert(top > 1000 && bottom - top > 100 && bottom <= height, `and stays inside: ${top} to ${bottom} of ${height}`);
   assert.deepEqual(page.errors, []);
 });
 
@@ -536,7 +557,14 @@ walk("the strip looks and stands as the page around it says", async (t) => {
 walk("with reduced motion the ring stands still, and without the strip the change is still offered", async (t) => {
   const page = await visit(t, site(), "/play/?strip=off", { width: 1440, height: 900, visitor: "mouse", media: { name: "prefers-reduced-motion", value: "reduce" } });
   const ring = `[...document.querySelectorAll(".plate, .map-tray")].filter((node) => { const { outlineStyle, outlineColor } = getComputedStyle(node); return outlineStyle === "solid" && !/, 0\\)$|transparent/.test(outlineColor); }).map((node) => node.dataset.id ?? node.id)`;
-  await until("a ring", async () => (await page.js(ring)).length === 1, 6000);
+  // On an agent that is at work, wherever it stands, before one that isn't.
+  const at = await page.js(`(() => {
+    const agents = [...document.querySelectorAll("#map .avatar[data-on-plate]")];
+    for (const agent of agents) agent.dataset.look = agent === agents.at(-1) ? "editing" : "finished";
+    return agents.map((agent) => agent.closest(".plate").dataset.id);
+  })()`);
+  assert.notEqual(at[0], at.at(-1), "two parts have agents");
+  assert.deepEqual(await until("a ring", async () => { const on = await page.js(ring); return on.length && on; }, 6000), [at.at(-1)]);
   assert.equal(await page.js("document.getAnimations().length"), 0);
   assert.equal(await page.js(`document.querySelector(".demo-strip")`), null);
   await press(page, plate("cart"));

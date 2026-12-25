@@ -3,7 +3,8 @@
 // plays; `demo`, on the window, is for the page around a frame.
 import { clockOf } from "./clock.mjs";
 import { startInput } from "./input.mjs";
-import { answersOf, asPlayed, changeIn, later, leftOut, partsOf, playedAt } from "./model.mjs";
+import { lightsOf } from "./lights.mjs";
+import { answersOf, asPlayed, changesIn, explanationAt, later, leftOut, playedAt } from "./model.mjs";
 import { replies } from "./replies.mjs";
 
 const options = new URLSearchParams(location.search);
@@ -16,6 +17,7 @@ const { project, from, to } = recording;
 const lines = recording.lines.sort((a, b) => a.at - b.at);
 const events = lines.filter(({ kind }) => kind === "event");
 const { answer } = answersOf(lines);
+const changes = changesIn(lines);
 
 const root = document.documentElement;
 const { focus } = HTMLElement.prototype;
@@ -26,13 +28,15 @@ let page;
 // ---- What the page hears.
 
 let [source, told, toldAt, asking] = [null, 0, from, 0];
-// The questions whose answer is still to come, each with its recorded time.
+// The questions whose answer is still to come, each with its recorded time, and whether an older answer is there.
 let coming = [];
+// When the first answer comes that the page did without, because time stood still. It reads its map again then.
+let owed = Infinity;
 /** What the page asked for and the recording has no answer to. */
 const misses = [];
 
 const clock = clockOf(recording, {
-  next: () => Math.min(events[told]?.at ?? Infinity, ...coming.map(({ at }) => at)),
+  next: () => Math.min(events[told]?.at ?? Infinity, owed, changes.find(({ at }) => at > clock.recorded())?.at ?? Infinity, ...coming.map(({ at }) => at)),
   due() {
     const now = clock.recorded();
     let sessions = null;
@@ -43,38 +47,53 @@ const clock = clockOf(recording, {
       else tell(events[told]);
     }
     if (sessions) tell(sessions);
-    comes(now);
+    comes(({ at }) => at <= now);
+    if (owed <= now) {
+      owed = Infinity;
+      void page.map.reloadMap();
+    }
     if (clock.ended()) atEnd();
     // The change can have become ready.
     else rest();
   },
 });
 const tell = ({ name, data }) => source?.dispatchEvent(new MessageEvent(name, { data: JSON.stringify(later(data, clock.later())) }));
-function comes(now) {
-  const arrived = coming.filter(({ at }) => at <= now);
-  coming = coming.filter(({ at }) => at > now);
+function comes(has) {
+  const arrived = coming.filter(has);
+  coming = coming.filter((each) => !has(each));
   for (const { ask } of arrived) ask();
 }
 
 async function answered(name, args) {
   if (Object.hasOwn(leftOut, name)) return { ok: true, body: leftOut[name] };
   if (!replies.kept.includes(name)) return { ok: true, body: replies.empty[name] ?? null };
-  for (;;) {
-    // Only while time passes can the page wait for what an event made the recorded page ask.
-    const found = answer(name, args, clock.recorded(), clock.runs() ? toldAt : Infinity);
-    if (found?.from) {
-      // Someone reads what a press opened, and time stands still for it: it would never come.
-      if (drawn && !jumping && !clock.runs()) misses.push(`${name} ${JSON.stringify({ ...args, map: undefined })}, before its answer`);
-      asking--;
-      await new Promise((ask) => {
-        coming.push({ at: found.from, ask, name });
-        clock.wake();
-      });
-      asking++;
-      continue;
+  asking++;
+  try {
+    for (;;) {
+      const now = clock.recorded();
+      let found = answer(name, args, now, toldAt);
+      const older = found?.from ? answer(name, args, now) : null;
+      // Only while time passes can the page wait for what an event made the recorded page ask.
+      if (found?.from && !older.from && !clock.runs()) {
+        owed = Math.min(owed, found.from);
+        found = older;
+      }
+      if (found?.from) {
+        // Someone reads what a press opened, and time stands still for it: it would never come.
+        if (drawn && !jumping && !clock.runs()) misses.push(`${name} ${JSON.stringify({ ...args, map: undefined })}, before its answer`);
+        asking--;
+        await new Promise((ask) => {
+          coming.push({ at: found.from, ask, older: !older.from });
+          clock.wake();
+        });
+        asking++;
+        continue;
+      }
+      if (!found || found.missed) misses.push(`${name} ${found ? found.missed.join(" ") : JSON.stringify({ ...args, map: undefined })}`);
+      return found ? { ok: found.ok, body: asPlayed(name, later(found.body, clock.later()), layoutNow()) } : { ok: true, body: replies.empty[name] ?? null };
     }
-    if (!found || found.missed) misses.push(`${name} ${found ? found.missed.join(" ") : JSON.stringify({ ...args, map: undefined })}`);
-    return found ? { ok: found.ok, body: asPlayed(name, later(found.body, clock.later()), layoutNow()) } : { ok: true, body: replies.empty[name] ?? null };
+  } finally {
+    asking--;
   }
 }
 
@@ -90,13 +109,8 @@ function standIn() {
   window.fetch = async (url, init) => {
     const name = /\/api\/(\w+)$/.exec(String(url))?.[1];
     if (!name) throw TypeError(`the playable asks nothing of ${url}`);
-    asking++;
-    try {
-      const { ok, body } = await answered(name, JSON.parse(init?.body ?? "{}"));
-      return Response.json(body, { status: ok ? 200 : 500 });
-    } finally {
-      asking--;
-    }
+    const { ok, body } = await answered(name, JSON.parse(init?.body ?? "{}"));
+    return Response.json(body, { status: ok ? 200 : 500 });
   };
   // It never says that it opened: the page would read everything a second time.
   window.EventSource = class extends EventTarget {
@@ -149,23 +163,44 @@ let shown = { open: null, subject: null, by: null };
 let read = false;
 let paused = reduced ? "motion" : null;
 let [drawn, jumping, unseen, covered, away] = [false, false, false, false, false];
-// Whether a command of the page around it runs just now, and the explanation that is on its way: `mine` is the last wish for one.
+// Whether a command of the page around it runs just now.
 let leading = false;
 // Whether a visitor has done anything in here since that page last opened or closed something.
 let acted = false;
+// The last wish for an explanation, and the one that is on its way: it opens only if its `mine` is still the last.
 let [wish, opening] = [0, null];
+// How many explanations were left within the last 200 ms.
+let leaving = 0;
 
 const nobody = () => unseen || covered || document.hidden;
 const isOpen = () => (page?.brief.player.current() ? "change" : page?.sheet.sheetPlate() ? "part" : null);
 const subjectOf = (open) => (open === "change" ? String(page.brief.player.current().pr) : open && page.sheet.sheetPlate());
-const leaveChange = () => document.querySelector("#map-brief .brief-leave")?.click();
+function leaveChange() {
+  document.querySelector("#map-brief .brief-leave")?.click();
+}
+
+// The page frames an explanation's step 130 ms after it opened it (`show`, `ui/map-brief.ts`), also when it is closed by then: that camera is
+// given back at once.
+function left() {
+  leaving++;
+  setTimeout(() => { leaving--; }, 200);
+}
+function onLent() {
+  if (lending) return;
+  const reads = page.brief.player.current();
+  if (led && (reads ? opening?.by === byPage : leaving)) lend(false);
+  else if (!reads && leaving) page.map.giveCameraBack();
+}
 
 // Something may have opened or closed.
 function look() {
   const open = isOpen();
   const subject = subjectOf(open);
   if (open === shown.open && subject === shown.subject) return;
-  if (open === "change" && opening && opening.mine !== wish) return leaveChange();
+  if (open === "change" && opening && opening.mine !== wish) {
+    left();
+    return leaveChange();
+  }
   const before = shown;
   const by = open === "change" ? opening?.by ?? byVisitor : leading ? byPage : byVisitor;
   shown = { open, subject, by: open && by };
@@ -173,7 +208,10 @@ function look() {
     read = true;
     if (open === "part") wish++;
   }
-  if (before.open === "change" && open !== "change" && led) lend(true);
+  if (before.open === "change" && open !== "change") {
+    left();
+    if (led) lend(true);
+  }
   // The page moved the map so that a panel didn't cover its part, and Fit isn't here to bring the others back.
   if (!open && !led && !steered && !film) page.map.fitMap();
   rest();
@@ -188,6 +226,7 @@ let [said, saidChange] = ["", null];
 function rest() {
   const now = state();
   clock.run(now.clock === "playing" && !now.paused);
+  if (!clock.runs()) comes(({ older }) => older);
   standStill();
   // `player.css` shows the card's button by it.
   root.toggleAttribute("data-demo-missed", missed() !== null);
@@ -222,15 +261,22 @@ function pause(by) {
   if (paused !== byVisitor) paused = by;
   rest();
 }
+// A visitor's own Pause is a visitor's to end.
+const goesOn = (by) => { if (paused !== byVisitor || by === byVisitor) paused = null; };
 function play(by) {
-  if (paused !== byVisitor || by === byVisitor) paused = null;
+  goesOn(by);
   rest();
 }
 
 // ---- Rounds and jumps.
 
 const stage = () => document.querySelector(".map-canvas");
-const fade = (opacity) => (reduced || nobody() ? null : stage()?.animate({ opacity }, { duration: 150, fill: "forwards" }).finished);
+// Null when there is none, since nobody would see it.
+const fade = (opacity) => (reduced || nobody() ? null : stage()?.animate({ opacity }, { duration: 150, fill: "forwards" }).finished.catch(() => {}));
+// The fade before holds the map at nothing until another one, or its own end.
+function unveil() {
+  if (!fade(1)) for (const each of stage()?.getAnimations() ?? []) each.cancel();
+}
 async function settled() {
   do await frames(); while (asking);
 }
@@ -245,10 +291,12 @@ async function redraw() {
   const now = clock.recorded();
   told = events.findIndex(({ at }) => at > now);
   if (told < 0) told = events.length;
+  [toldAt, owed] = [events[told - 1]?.at ?? from, Infinity];
   seen(true);
-  const sessions = events.slice(0, told).findLast(({ name }) => name === "sessions");
-  if (sessions) tell(sessions);
-  comes(Infinity);
+  // At the start a reply can be all that has listed them.
+  const sessions = answer("sessions", {}, now);
+  if (sessions?.ok) tell({ name: "sessions", data: sessions.body });
+  comes(() => true);
   seen(false);
   await page.map.reloadMap();
   await settled();
@@ -266,25 +314,30 @@ async function jump(played) {
   await redraw();
   if (mine !== jumps) return;
   jumping = false;
-  void fade(1);
+  unveil();
   rest();
 }
 function atEnd() {
   if (!read && !shown.open && !jumping) void jump(0);
   else rest();
 }
-function replay() {
+function replay(by) {
   closeAll();
-  paused = null;
+  goesOn(by);
   return jump(0);
 }
 
 // ---- The change that is ready.
 
-const stateAt = (at) => answer("map_state", { project }, at).body;
-const changeNow = () => changeIn(stateAt(clock.recorded()) ?? {});
-// When a change is ready first, from now on.
-const changeNext = () => lines.find(({ kind, name, at, ok, body }) => kind === "reply" && name === "map_state" && ok && at > clock.recorded() && changeIn(body) !== null)?.at;
+const changeNow = () => changes.findLast(({ at }) => at <= clock.recorded())?.number ?? null;
+// The one that is ready first, from now on.
+const changeNext = () => changes.find(({ at, number }) => at > clock.recorded() && number !== null);
+// The steps of the explanation of the change that is ready, or of the next one that will be: the one there now, else its first.
+function stepsToRead() {
+  const number = changeNow() ?? changeNext()?.number;
+  const told = lines.filter(({ name, args, body }) => name === "pr_brief" && args.number === number && body?.brief);
+  return (told.findLast(({ at }) => at <= clock.recorded()) ?? told[0])?.body.brief.brief.chapters[0].steps ?? [];
+}
 
 // Opens the explanation at its first step, or at its last. The page remembers the step where a reader left, so that is what is set.
 async function openChange(by, last) {
@@ -294,7 +347,7 @@ async function openChange(by, last) {
   closeAll();
   const mine = wish;
   if (ahead !== null) {
-    await jump(playedAt(recording.pairs, ahead));
+    await jump(playedAt(recording.pairs, ahead.at));
     if (mine !== wish) return;
   }
   const number = changeNow();
@@ -318,8 +371,8 @@ function missed() {
   const offer = state?.catch_ups[shown.subject];
   const landed = state?.unread[shown.subject]?.commits[0]?.commit;
   if (offer?.kind !== "chapter" || !landed) return null;
-  const [brief, diff] = ["pr_brief_stored", "pr_map_diff"].map((name) => answer(name, { project, number: offer.pr, landed }, clock.recorded()));
-  return brief?.ok && brief.body && diff?.ok ? { ...offer, brief: { ...later(brief.body, clock.later()), landed } } : null;
+  const brief = explanationAt(answer, { project, number: offer.pr, landed }, clock.recorded());
+  return brief && { ...offer, brief: { ...later(brief, clock.later()), landed } };
 }
 // Opens it as the product does beside its PR panel, which isn't here. The button goes with its panel, so a keyboard goes on in the explanation.
 async function openMissed(byKey) {
@@ -378,40 +431,8 @@ function boxOf(view, id) {
 }
 const colourOf = (session) => getComputedStyle(root).getPropertyValue(/--[\w-]+/.exec(page.logos.agentColours(page.logos.logoKey(session)).disc)[0]).trim();
 
-// ---- The parts that the page around it points at.
-
-let pointed = null;
-// The page draws its plates anew at any time, so what is lit hangs on their ids and not on the nodes.
-const lights = document.createElement("style");
-// The steps of the explanation of the change that is ready, or of the next one that will be: the one there now, else its first.
-function stepsToRead() {
-  const next = changeNext();
-  const number = changeNow() ?? (next && changeIn(stateAt(next)));
-  const told = lines.filter(({ name, args, body }) => name === "pr_brief" && args.number === number && body?.brief);
-  return (told.findLast(({ at }) => at <= clock.recorded()) ?? told[0])?.body.brief.brief.chapters[0].steps ?? [];
-}
-// Lights the parts pointed at as they are now, and gives their ids. The others step back as the explanation's do.
-function relight() {
-  const view = drawn ? page.map.currentMap() : null;
-  if (!view) return [];
-  if (pointed === null) {
-    if (lights.textContent) lights.textContent = fades;
-    return [];
-  }
-  const parts = view.doc.parts.map(({ id }) => id);
-  const { agentsHere, currentPlacement } = page.agents;
-  const ids = partsOf(pointed, {
-    parts, placed: currentPlacement(), fog: view.state.fog, steps: stepsToRead(),
-    agents: parts.flatMap((part) => agentsHere([part]).map(({ key }) => ({ part, files: agentsHere(parts).find((one) => one.key === key).files }))),
-  });
-  const plates = [":has(:focus-visible)", ...ids.map((id) => `[data-id=${JSON.stringify(page.model.drawnAs(view.zoneOf, id, view.open))}]`)];
-  const words = `${fades}
-    .map-world :is(.plate, .actor) { opacity: var(--brief-dim) !important; }
-    .map-world .plate:is(${plates.join()}) { opacity: 1 !important; }`;
-  if (lights.textContent !== words) lights.textContent = words;
-  return ids;
-}
-const fades = "@media (prefers-reduced-motion: no-preference) { .map-world :is(.plate, .actor):not(.dragging) { transition: opacity var(--motion), box-shadow var(--plate-move) } }";
+// What that page points at, and once the map is drawn what lights it (`lights.mjs`).
+let [pointed, light] = [null, () => []];
 
 // Runs a command of the page around it, whose doing is not a visitor's.
 function lead(run) {
@@ -447,11 +468,11 @@ const demo = {
   focusOpen,
   light(kind) {
     pointed = kind;
-    return relight();
+    return light(kind);
   },
   play: () => play(byPage),
   pause: () => pause(byPage),
-  replay: () => lead(() => void replay()),
+  replay: () => lead(() => void replay(byPage)),
   covered(is) {
     covered = is;
     rest();
@@ -470,7 +491,7 @@ export const player = {
   onState: (hook) => void hooks.push(hook),
   pause: () => pause(byVisitor),
   play: () => play(byVisitor),
-  replay: () => void replay(),
+  replay: () => void replay(byVisitor),
   /** The recorded project's folder. */
   project,
   /** How long the recording really was, in milliseconds. */
@@ -488,7 +509,7 @@ async function start() {
   await own("main");
   const [map, surface, model, agents, sheet, brief, story, logos] = await Promise.all(["map", "map-surface", "map-model", "map-agents", "map-sheet", "map-brief-player", "map-brief", "logos"].map(own));
   page = { map, model, agents, sheet, brief, story, logos };
-  map.onCamera(() => { if (led && !lending && opening?.by === byPage && page.brief.player.current()) lend(false); });
+  map.onCamera(onLent);
   map.onCamera(() => { steered ||= stage()?.matches(".panning") ?? false; });
   // In a frame the wheel never gets here (`input.mjs`).
   addEventListener("wheel", ({ target }) => { steered ||= stage()?.contains(target) ?? false; }, { capture: true, passive: true });
@@ -514,14 +535,10 @@ async function start() {
     if (stage()) sized.observe(stage());
   });
   if (leads()) lend(false);
-  document.head.append(lights);
-  agents.onAgents(relight);
-  // What the open part's card offers can be drawn anew too.
-  map.onDraw(() => {
-    relight();
-    rest();
-  });
-  relight();
+  light = lightsOf(page, stepsToRead);
+  light(pointed);
+  // What the open part's card offers can be drawn anew.
+  map.onDraw(rest);
   say("ready");
   // The width can have changed while it loaded.
   void layOut();

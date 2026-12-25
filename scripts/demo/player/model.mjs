@@ -182,7 +182,8 @@ export function cutLines(lines, { from, to }) {
     const all = kept.get(key) ?? kept.set(key, []).get(key);
     const last = all.at(-1);
     const said = (each) => JSON.stringify([each.ok ?? true, each.body ?? each.data]);
-    if (last && name !== "map-landed" && said(last) === said(line)) {
+    // The page is told by events alone, so one that says what a reply said before it stays.
+    if (last && name !== "map-landed" && said(last) === said(line) && !(told && last.kind === "reply")) {
       // Asked for while the first was still on its way, as both of the recorder's tabs do: the one answer is to either.
       if (last.asked && line.asked <= last.at) all[all.length - 1] = { ...last, asked: Math.max(last.asked, line.asked) };
       continue;
@@ -193,9 +194,35 @@ export function cutLines(lines, { from, to }) {
   return [...kept.values(), placesOf(placing, from)].flat();
 }
 
-/** The number of the change that a `map_state` reply offers to explain, null with none. */
+/** The number of the change that a `map_state` reply offers to explain, null with none, whether its explanation can be opened yet or not. */
 export const changeIn = (state) =>
   state.ready?.find(({ brief }) => brief?.chapters.length && !brief.stale && !brief.writing && !brief.quiet && !brief.failed)?.number ?? null;
+
+/**
+ * The explanation of `change`, `{ project, number }`, or with `landed` that of a merged one, once everything that opening it asks for has come
+ * by `now`; null before. `answer` is `answersOf`'s.
+ */
+export function explanationAt(answer, change, now) {
+  const told = change.landed ? answer("pr_brief_stored", change, now) : answer("pr_brief", { ...change, full: true }, now);
+  return told?.ok && told.body?.brief && answer("pr_map_diff", change, now)?.ok ? told.body : null;
+}
+
+/**
+ * When a change becomes ready for review in `lines`, in the order of their time, and when none is any more: `{ at, number }` each. It is
+ * ready once the map offers it and its explanation can be opened.
+ */
+export function changesIn(lines) {
+  const { answer } = answersOf(lines);
+  const changes = [];
+  for (const { kind, name, at, args } of lines) {
+    if (kind !== "reply" || !["map_state", "pr_brief", "pr_map_diff"].includes(name)) continue;
+    const { project } = args;
+    const offered = changeIn(answer("map_state", { project }, at)?.body ?? {});
+    const number = offered !== null && explanationAt(answer, { project, number: offered }, at) ? offered : null;
+    if (number !== (changes.at(-1)?.number ?? null)) changes.push({ at, number });
+  }
+  return changes;
+}
 
 /**
  * The parts of `kind`, which the page around a frame points at: "working", with an agent on them; "changed", with a changed file's mark;
@@ -228,9 +255,10 @@ export function refusedExplanations(lines) {
   const offered = new Map(replies.filter(({ name }) => name === "map_state").map(({ body }) => [changeIn(body), body]));
   offered.delete(null);
   if (!offered.size) return ["no change is ready for review with its explanation"];
+  const ready = new Set(changesIn(replies.toSorted((a, b) => a.at - b.at)).map(({ number }) => number));
   return [...offered].flatMap(([number, state]) => {
     const read = replies.filter(({ name, args }) => name === "pr_brief" && args.number === number && !args.landed).map(({ body }) => body);
-    if (!read.some((got) => got?.brief)) return [`the explanation of #${number} was never read, so a press on it has no answer`];
+    if (!ready.has(number)) return [`the explanation of #${number} was never read, so a press on it has no answer`];
     return [...new Set(read.filter((got) => got?.brief).flatMap((got) => [...spoils(got, state)]))].map((why) => `the explanation of #${number} ${why}`);
   });
 }

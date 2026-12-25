@@ -94,8 +94,10 @@ const inView = (nodes) => new Promise((done) => {
 
 async function stand() {
   const mine = place;
-  const [target] = await inView([...document.querySelectorAll(mine === "part" ? "#map .plate:has([data-on-plate])" : ".map-tray")]);
+  const targets = await inView([...document.querySelectorAll(mine === "part" ? "#map .plate:has([data-on-plate])" : ".map-tray")]);
   if (mine !== place) return;
+  // A part where someone is at work says more than one where an agent waits.
+  const target = targets.find((node) => node.querySelector('.avatar:is([data-look="editing"], [data-look="reading"])')) ?? targets[0];
   // An agent comes, or the visitor scrolls on.
   if (!target) return wait();
   const on = mine === "part" ? `.plate[data-id=${JSON.stringify(target.dataset.id)}]` : ".map-tray";
