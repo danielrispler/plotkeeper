@@ -1063,10 +1063,11 @@ body.resizing { -webkit-user-select: none; user-select: none; cursor: col-resize
 .map-panel .pane.turn-diff { position: static; inset: auto; overflow: visible; }
 /* Its top padding puts the diff's title on the ×'s line (#571). */
 .map-panel .turn-diff header { background: transparent; border-bottom: 0; padding-top: var(--sp-2); padding-right: calc(var(--sp-7) * 2); }
-/* A worker's log in the left panel (#386): it scrolls itself, so its scroll place is its own (#1643), and its header clears the panel's ×.
-   The header is the glass made opaque: a running log opens at its bottom, with its entries behind it. */
-.map-panel .pane.subagent-log { position: static; }
-.map-panel .subagent-log header { background: rgb(from var(--glass) r g b / 1); border-bottom: 0; padding-right: calc(var(--sp-7) * 2); }
+/* A subagent's log in the left panel (#386): it scrolls itself, so its scroll place is its own (#1643), and its header clears the panel's ×.
+   The header is the glass made opaque: a running log opens at its bottom, with its entries behind it, so a row
+   that takes the focus stops below it (a name of two lines included). */
+.map-panel .pane.subagent-log { position: static; scroll-padding-block-start: calc(5 * var(--sp-7)); }
+.map-panel .subagent-log header { background: var(--glass-opaque); border-bottom: 0; padding-right: calc(var(--sp-7) * 2); }
 /* The PR panel (spec #957, #961): the whole PR in one column, variant B of the prototype. Its sections sit under hairlines, each heading
    with its note at the end of its line; a chapter row shows its read mark, and the one playing on the map has the selected row's fill
    and edge bar. Its `?` sits beside the panel's ×, outside the scroll. Monochrome, as the rest of the page. */

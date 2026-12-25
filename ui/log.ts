@@ -55,10 +55,6 @@ export const followsBottom = (v: { scrollTop: number; clientHeight: number; scro
 /** Where the view opens: a running subagent's log at the bottom, so following works; a finished one at the top. */
 export const opensAtBottom = (status: string) => status === "running";
 
-/** The scroll position after a redraw: the bottom if the view was there, else where Daniel had it. */
-export const scrollAfter = (before: { scrollTop: number; clientHeight: number; scrollHeight: number }, height: number) =>
-  followsBottom(before) ? height : before.scrollTop;
-
 // The calls whose rows are open, by id: a redraw (reading on) keeps each row as Daniel left it.
 const expanded = new Set<string>();
 
@@ -102,10 +98,11 @@ async function readLogOn(place: HTMLElement, session: string, agent: Subagent, p
   const read = await invoke("subagent_log", { session, agentId: agent.id, offset: shown.log?.offset ?? 0 });
   if (shownLog !== shown) return; // another log opened since, or this one again in a new box
   if (!read?.entries.length && agent.status === drawnStatus) return; // nothing new: no redraw
-  const before = { scrollTop: place.scrollTop, clientHeight: place.clientHeight, scrollHeight: place.scrollHeight };
+  const follows = followsBottom(place);
   shownLog = readOn(shown, read);
   drawLog(place, agent, shownLog.log, parent);
-  place.scrollTop = scrollAfter(before, place.scrollHeight);
+  // Set only then: elsewhere the browser holds the text being read in place, and a scroll under way goes on.
+  if (follows) place.scrollTop = place.scrollHeight;
 }
 
 /** A tool row's title: `Tool · detail`. */
@@ -120,7 +117,7 @@ function drawLog(place: HTMLElement, agent: Subagent | null, log: SubagentLog | 
   // A breadcrumb back to the parent session, then the name behind its state glyph (the list's: a spinner while
   // running, a ring once ended), then its kind and state in words.
   const head = document.createElement("header");
-  const back = hint(pressable(keyed(cut(text("button", parent.name, "small quiet log-parent")), "log-parent"), null, parent.open), `Back to the terminal of ${parent.name}, the session that started this subagent`);
+  const back = hint(pressable(keyed(cut(text("button", parent.name, "small quiet log-parent")), `log-parent ${shownLog.session}`), null, parent.open), `Back to the terminal of ${parent.name}, the session that started this subagent`);
   const crumb = document.createElement("nav");
   crumb.className = "log-crumb";
   crumb.setAttribute("aria-label", "Breadcrumb");

@@ -539,9 +539,10 @@ export const logFollows = (): Fixture => {
   const listed = running.sessions as Session[];
   const ended = listed.map((each) => ({ ...each, agents: each.agents.map((agent) => ({ ...agent, status: "completed", ended_at: Date.now() })) }));
   const reads = {
-    0: { entries: [...replies("Opening reply", 60), { kind: "call", id: "c1", tool: "Bash", detail: "npm test" }], offset: 1 },
+    // The first call's title wraps while it runs and takes one line once it has its result, in the third read.
+    0: { entries: [{ kind: "call", id: "c0", tool: "Bash", detail: "grep -rn a-long-pattern ".repeat(12) }, ...replies("Opening reply", 60), { kind: "call", id: "c1", tool: "Bash", detail: "npm test" }], offset: 1 },
     1: { entries: [{ kind: "result", id: "c1", text: Array.from({ length: 60 }, (_, i) => `line ${i + 1}`).join("\n"), failed: false, cut: false }, ...replies("Second read", 5)], offset: 2 },
-    2: { entries: replies("Third read", 5), offset: 3 },
+    2: { entries: [{ kind: "result", id: "c0", text: "none", failed: false, cut: false }, ...replies("Third read", 5)], offset: 3 },
     3: { entries: replies("Fourth read", 5), offset: 4 },
     // The server is slow here, so the next send comes before this read's answer.
     4: { __delay: 100, value: { entries: replies("Fifth read", 1), offset: 5 } },
@@ -569,18 +570,27 @@ export const logFollows = (): Fixture => {
     if (!has("Second read 5")) return log("snap:fail the selection sent again shows no new entries");
     if (!atBottom()) log("snap:fail a log at its bottom does not follow the new entries");
     // An open result, scrolled and holding the focus, is left as it is.
-    const fold = () => box().querySelector("details.log-call"), result = () => box().querySelector(".log-result");
+    const fold = () => [...box().querySelectorAll("details.log-call")].find((each) => each.textContent.includes("npm test")), result = () => fold().querySelector(".log-result");
     fold().querySelector("summary").click();
     await wait(20);
     result().scrollTop = 30;
     result().focus();
-    scroller().scrollTop = 40;
+    scroller().scrollTop = 600;
+    await wait(50);
+    const beside = [...box().querySelectorAll(".log-reply")].find((each) => each.textContent === "Opening reply 20");
+    const at = beside.getBoundingClientRect().top;
     await sent();
     if (!has("Third read 5")) log("snap:fail the third read's entries do not show");
-    if (scroller().scrollTop !== 40) log("snap:fail a log scrolled up moved from 40 to " + scroller().scrollTop);
+    const moved = beside.getBoundingClientRect().top - at;
+    if (!beside.isConnected || Math.abs(moved) > 1) log("snap:fail the text read in a log scrolled up moved by " + moved + " px");
     if (!fold().open) log("snap:fail an open result shut when the log read on");
     if (result().scrollTop !== 30) log("snap:fail an open result scrolled from 30 to " + result().scrollTop + " when the log read on");
     if (document.activeElement !== result()) log("snap:fail an open result lost the focus when the log read on");
+    // A row that takes the focus comes out from under the header.
+    const summary = box().querySelector("details.log-call summary");
+    scroller().scrollTop += summary.getBoundingClientRect().top - box().getBoundingClientRect().top - 20;
+    summary.focus();
+    if (summary.getBoundingClientRect().top < box().querySelector("header").getBoundingClientRect().bottom) log("snap:fail the header hides the row that has the focus");
     scroller().scrollTop = scroller().scrollHeight;
     await sent();
     if (!has("Fourth read 5") || !atBottom()) log("snap:fail a log back at its bottom does not follow again");
