@@ -302,6 +302,20 @@ walk("on a phone the card in a led frame keeps its place", async (t) => {
   assert.equal(left, right);
 });
 
+walk("a film has no ring, and the row as the product draws it", async (t) => {
+  const page = await visit(t, site(), "/play/?film&strip=off", { width: 1440, height: 900, visitor: "mouse" });
+  const tray = `document.getElementById("map-tray").checkVisibility()`;
+  assert.notEqual(await page.js("player.change()"), null, "the change is ready");
+  await until("the row", () => page.js(tray), 3000);
+  await delay(4000);
+  assert.equal(await ringed(page), null);
+  await page.js("demo.openChange()");
+  await opens(page, "change", "page");
+  assert.equal(await page.js(tray), true, "it stays beside the explanation");
+  await page.js(`document.getElementById("map-tray").replaceChildren()`);
+  assert.equal(await page.js(tray), false, "with nothing in it, it isn't there");
+});
+
 walk("the strip looks and stands as the page around it says", async (t) => {
   const page = await visit(t, site(), "/frame", { width: 1300, height: 900, visitor: "mouse" });
   await page.outside(`(() => {

@@ -36,8 +36,11 @@ test("the strip's line and the ring's place follow what is open and what was pre
     const pressed = states.reduce(pressedIn, { part: false, change: false });
     // A frame without the strip is led by the page around it, which opens the change itself.
     for (const [where, embed, strip, rings] of [["", false, true, ring], [" without the strip", false, false, ring], [" in a frame", true, true, ring], [" in a frame that is led", true, false, ring === "change" ? null : ring]]) {
-      const got = stripOf({ state: { clock, paused, ...states.at(-1) }, change: number, pressed, embed, strip, project: "/Users/Shared/demo/excalidraw", length: 140_000 });
+      const given = { state: { clock, paused, ...states.at(-1) }, change: number, pressed, embed, strip, project: "/Users/Shared/demo/excalidraw", length: 140_000 };
+      const got = stripOf(given);
       assert.deepEqual(got, { said: "Recorded session · 2 min, waits shortened", line, ring: rings, button, own: !embed, tray: number !== null && (strip || !embed) }, what + where);
+      // A film points nowhere.
+      assert.equal(stripOf({ ...given, film: true }).ring, null, `${what + where}, in a film`);
     }
   }
   const said = (length) => stripOf({ state: { clock: "playing", paused: false, ...none }, change: null, pressed: {}, embed: true, strip: true, project: "shop", length }).said;

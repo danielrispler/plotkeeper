@@ -6,6 +6,7 @@ import { player } from "./player.mjs";
 const options = new URLSearchParams(location.search);
 const embed = options.has("embed");
 const strip = options.get("strip") !== "off";
+const film = options.has("film");
 
 // A film says "whole" here, and shows a part's panel as the product does.
 document.documentElement.dataset.demoSheet ??= "short";
@@ -26,7 +27,7 @@ new MutationObserver(skipCanvas).observe(body, { childList: true });
 skipCanvas();
 
 let pressed = { part: false, change: false };
-const now = () => stripOf({ state: player.state(), change: player.change(), pressed, embed, strip, project: player.project, length: player.length });
+const now = () => stripOf({ state: player.state(), change: player.change(), pressed, embed, strip, film, project: player.project, length: player.length });
 
 // ---- The strip.
 
@@ -120,7 +121,9 @@ function draw() {
   const is = now();
   if (line.textContent !== is.line) line.textContent = is.line;
   pause.textContent = is.button;
-  show(is.tray ? player.change() : null);
+  // In a film the row stays as the product draws it.
+  if (film) row.textContent = ".map-tray:not(:empty) { display: flex !important }";
+  else show(is.tray ? player.change() : null);
   if (is.ring === place) return;
   place = is.ring;
   ring.textContent = "";

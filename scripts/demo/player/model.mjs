@@ -226,9 +226,10 @@ const lasts = (length) => (length < 60_000 ? `${Math.round(length / 1000)} s` : 
 /**
  * What the strip says and has in `state`, and what the ring stands on, "part", "change" or null: it points to what the line asks for. `change`
  * is the one that is ready, `length` the recording's. At the end, Play starts over. `own` is what a page around a frame has itself, and `tray`
- * the row that offers the change. A page that frames it without the strip leads it, and offers the change in its own words.
+ * the row that offers the change. A page that frames it without the strip leads it, and offers the change in its own words. A film
+ * points nowhere.
  */
-export function stripOf({ state: { open, clock, paused }, change, pressed, embed, strip, project, length }) {
+export function stripOf({ state: { open, clock, paused }, change, pressed, embed, strip, film, project, length }) {
   const asks = open ? null : !pressed.part ? "part" : change !== null && !pressed.change ? "change" : null;
   const lines = {
     part: "This map was explained with Claude. Yours starts free, with names from your folders.",
@@ -239,7 +240,7 @@ export function stripOf({ state: { open, clock, paused }, change, pressed, embed
   return {
     said: `Recorded session · ${lasts(length)}, waits shortened`,
     line: lines[open] ?? asked[asks] ?? "",
-    ring: clock === "waiting" || (asks === "change" && !offers) ? null : asks,
+    ring: film || clock === "waiting" || (asks === "change" && !offers) ? null : asks,
     button: paused || clock === "ended" ? "Play" : "Pause",
     own: !embed,
     tray: change !== null && offers,

@@ -93,14 +93,13 @@ take("the explanation opens at its first step, and Next and Back go through it",
 });
 
 take("the panel is short or whole, and the strip is left out, as the shot says", async () => {
-  // The page shows what it is told by the size of the panel.
+  // The page shows what it is told, and whether it has a strip, by the size of the panel.
   const telling = copyOf(explained, "telling", (folder) => {
-    appendFileSync(join(folder, "page/main.js"), "\ndocument.documentElement.dataset.asked = location.search;\n");
     appendFileSync(join(folder, "page/style.css"), `
       [data-demo-sheet="short"] #map-sheet { box-sizing: border-box; height: 210px !important; }
       [data-demo-sheet="whole"] #map-sheet { box-sizing: border-box; height: 310px !important; }
-      [data-asked] #map-sheet { width: 200px !important; }
-      [data-asked*="strip=off"] #map-sheet { width: 250px !important; }`);
+      :root #map-sheet { width: 250px !important; }
+      :root:has(.demo-strip) #map-sheet { width: 200px !important; }`);
   });
   const taken = await Promise.all([{ sheet: "short", strip: false }, { sheet: "whole", strip: true }].map((shot) => film(telling, { ms: 100, fps: 10, presses: [{ at: 0, on: { part: "cart" } }], ...shot })));
   assert.deepEqual(taken.map(({ frames, said }) => frames[0]?.sheet?.slice(2) ?? said), [[250, 210], [200, 310]]);
