@@ -513,20 +513,31 @@ for (const [how, before] of [["Pause", "map"], ["Pause", "rest"], ["a part that 
   });
 }
 
-walk("a part that a film opens on the way says what comes in", async (t) => {
-  const page = await visit(t, { scene, server }, "/in-turn-play/?film&strip=off", { width: 1440, height: 900, visitor: "mouse" });
-  await until("the unread change", () => unread(page), seconds * 1000);
-  await page.js("player.pause()");
-  await page.js('demo.open("cart")');
-  await opens(page, "part", "page");
-  await until("its history", async () => !/Reading the history/.test(await inPanel(page, ".hist")), 2000);
-  const says = async () => Promise.all([".sheet-fold-week", ".hist"].map(async (where) => (await inPanel(page, where)).includes(scene.merged.title)));
-  assert.deepEqual(await says(), [false, false]);
-  await page.js("player.play()");
-  await ends(page);
-  await delay(300);
-  assert.deepEqual([await says(), await page.js("player.misses")], [[true, true], []]);
-});
+for (const [how, folder, before] of [
+  ["", "in-turn-play", async (page) => {
+    await until("the unread change", () => unread(page), seconds * 1000);
+    await page.js("player.pause()");
+  }],
+  // Its change is ready before the merge.
+  [", over an explanation too", "play", async (page) => {
+    await page.js("player.pause(); demo.openChange()");
+    await opens(page, "change", "page");
+    assert(await page.js("player.recorded()") < landed);
+  }],
+]) {
+  walk(`a part that a film opens on the way says what comes in${how}`, async (t) => {
+    const page = await visit(t, { scene, server }, `/${folder}/?film&strip=off`, { width: 1440, height: 900, visitor: "mouse" });
+    await before(page);
+    await page.js(`document.querySelector('#map .plate[data-id="cart"] .plate-open').click()`);
+    await until("its history", async () => !/^$|Reading the history/.test(await inPanel(page, ".hist")), 2000);
+    const says = async () => Promise.all([".sheet-fold-week", ".hist"].map(async (where) => (await inPanel(page, where)).includes(scene.merged.title)));
+    assert.deepEqual(await says(), [false, false]);
+    await page.js("player.play()");
+    await ends(page);
+    await delay(300);
+    assert.deepEqual([await says(), await page.js("player.misses")], [[true, true], []]);
+  });
+}
 
 walk("widths that follow each other after a merge end in the last one's arrangement", async (t) => {
   const page = await visit(t, { scene, server }, "/led", { width: 1300, height: 900, visitor: "mouse" });

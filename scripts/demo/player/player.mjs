@@ -42,7 +42,7 @@ const anew = {
   // A part's panel stays open in a film while time passes.
   map_history() {
     const strip = document.querySelector("#map-sheet .hist");
-    if (strip) page.history.drawStrip(page.map.currentMap(), shown.subject, strip.parentElement, strip.scrollTop);
+    if (strip) page.history.drawStrip(page.map.currentMap(), page.sheet.sheetPlate(), strip.parentElement, strip.scrollTop);
   },
 };
 async function readAnew(names) {
