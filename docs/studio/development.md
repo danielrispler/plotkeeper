@@ -93,13 +93,7 @@ A release is a Release PR that Daniel approves by merging, then a publish he sta
 
 **Background: the first publish was by hand.** npm trusted publishing cannot create a new package, so Daniel published `0.1.0` from his own login with 2FA, from the `npm-package` artifact a run's smoke jobs had tested (`npm publish <tarball> --access public`), then added the trusted publisher on npmjs.com: GitHub Actions, repository `danielrispler/plotkeeper`, workflow `release.yml`. `0.1.1` and `0.1.2` were published by the workflow before tags existed; #516 made their tags by hand with the `tag` subcommand, `v0.1.1` at `f3a84bf6c` and `v0.1.2` at `e118acf0c`, with their Releases. The macOS and Linux platform packages needed the same first step (#706): Daniel publishes a placeholder `0.0.0` of each from his login with a handed-over script, which checks `npm whoami` and stops on a name already taken, then adds the same trusted publisher to each on npmjs.com, before the first release that asks for them.
 
-**The first Windows publish** (#1150, #1164) is by hand too, once, between steps 2 and 3, since the launcher asks for the two Windows packages and the workflow cannot create them. npm's spam filter refused `plotkeeper-win32-x64` twice, as an empty placeholder (#805) and as 0.9.0's real tarball, so 0.9.0 was never published and the two are scoped from 0.9.1 on. The real tarballs go up:
-
-1. After the Release PR merges, run the workflow from `main` without "publish": `gh workflow run release.yml --ref main`. It packs and smokes that commit.
-2. Daniel runs `sh scripts/npm/publish-first.sh <run-id>` in his own terminal. It publishes that run's two Windows tarballs, and nothing unless the run passed on `main`, his npm login owns `plotkeeper`, the tarballs hold the commit's version and both names are free.
-3. He adds the trusted publisher above to each on npmjs.com, then starts the publish of step 3, which skips the two.
-
-If npm refuses a name, stop: the launcher is not published yet, so nothing changed for a user. If it refuses only the second one, the first is already public, though nothing asks for it.
+The first publish of the two Windows packages (#1150, #1164) was by hand too: Daniel published a tested run's real tarballs from his own login.
 
 ## The live run
 

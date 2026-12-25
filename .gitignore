@@ -9,7 +9,5 @@ archive/src-tauri/gen/
 # The launcher package's built files, created by scripts/npm/pack.sh (#368); the platform packages are built in target/npm/ (#706).
 /npm/README.md
 /npm/LICENSE
-# A cheap worker's ticket, brief and logs in its worktree, written by scripts/agents/delegate.mjs (#592).
-.delegate/
 # macOS Finder metadata.
 .DS_Store
