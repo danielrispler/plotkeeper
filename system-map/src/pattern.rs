@@ -60,7 +60,7 @@ fn segments_match(pattern: &[String], path: &[&str]) -> bool {
 }
 
 /// `*` matches any run of characters within one segment.
-fn segment_matches(pattern: &str, name: &str) -> bool {
+pub(crate) fn segment_matches(pattern: &str, name: &str) -> bool {
     let parts: Vec<&str> = pattern.split('*').collect();
     let (first, last) = (parts[0], parts[parts.len() - 1]);
     if parts.len() == 1 {

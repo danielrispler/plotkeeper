@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use crate::{
     extract::{Repo, dotnet_reads_source, registry::EXTRACTORS},
-    pattern::covers,
+    pattern::{covers, segment_matches},
 };
 
 /// What the scan proposes.
@@ -257,20 +257,6 @@ fn read_regular(root: &Path, file: &str) -> Option<String> {
     let path = root.join(file);
     fs::symlink_metadata(&path).ok()?.is_file().then_some(())?;
     fs::read_to_string(path).ok()
-}
-
-/// Whether the one-segment glob `pattern` (`*` matches any run of characters) matches `segment`.
-fn segment_matches(pattern: &str, segment: &str) -> bool {
-    match pattern.split_once('*') {
-        None => pattern == segment,
-        // The rest after `head` is tried from each character on, never inside one.
-        Some((head, tail)) => segment.strip_prefix(head).is_some_and(|rest| {
-            rest.char_indices()
-                .map(|(at, _)| at)
-                .chain([rest.len()])
-                .any(|at| segment_matches(tail, &rest[at..]))
-        }),
-    }
 }
 
 /// The workspace member patterns the root manifests tracked in `files` list, each with the manifest a member must hold, and
