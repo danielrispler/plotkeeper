@@ -2,8 +2,8 @@ name: Studio checks
 
 # A change to Markdown files alone skips the checks; README.md still runs them, as `ui/tests/readme.test.mjs` reads it.
 # `archive/` is out of the build (#415), and no build or test reads `site/`: the author's `npm run check:fast` lints it and checks its map paths.
-# A pull request always starts its jobs, and their `code` step decides that: `main`'s ruleset requires `ubuntu rust` and `ubuntu static`
-# (#1572), and a check whose workflow `paths` left out stays pending for ever. Drafts run too, as an integration branch's PR is one.
+# A pull request always starts its jobs, and their `code` step decides that: the rulesets of `main` (#1572) and `spec-*` (#1630)
+# require `ubuntu rust`, `ubuntu static` and `ubuntu snap`, and a check whose workflow `paths` left out stays pending for ever. Drafts run too, as an integration branch's PR is one.
 # A push to `main` has no such check, and there paths apply in order, so the excluded folders come last.
 on:
   pull_request:
@@ -79,7 +79,7 @@ jobs:
       - if: steps.code.outputs.run == 'true' && matrix.name != 'ubuntu rust' && (success() || steps.rust.outcome == 'failure')
         run: node scripts/check/slot.mjs npm run check:static && npm run test:node
 
-  # Every snap fixture in the shared headless browser (`npm run snap:all`, scripts/snap/shared.mjs), on drafts too (#1581). `main` requires it (#1585).
+  # Every snap fixture in the shared headless browser (`npm run snap:all`, scripts/snap/shared.mjs), on drafts too (#1581). `main` (#1585) and `spec-*` (#1630) require it.
   snap:
     name: ubuntu snap
     runs-on: ubuntu-latest
