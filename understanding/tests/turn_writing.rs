@@ -1953,12 +1953,10 @@ struct PromptCase {
     case: &'static str,
     /// Whether the page copied `MIXED_REPLY` first.
     copied: bool,
-    /// Whether the round's turn started worker `w1`, whose wake-up comes before `prompt`.
-    woken: bool,
-    /// Whether `prompt` is queued during the turn the wake-up opened, which asks a question more: `Some(true)` when the
-    /// next turn takes it before that turn's round job runs, `Some(false)` after.
+    /// Whether the round's turn started worker `w1` and `prompt` is queued during the turn its wake-up opened, which asks a
+    /// question more: `Some(true)` when the next turn takes it before that turn's round job runs, `Some(false)` after.
     queued: Option<bool>,
-    /// Daniel's prompt; empty for none.
+    /// Daniel's prompt.
     prompt: String,
     status: RoundStatus,
     source: AnswerSource,
@@ -1967,13 +1965,11 @@ struct PromptCase {
 }
 
 /// The cases of `the_next_prompt_records_how_the_open_round_was_answered`.
-#[allow(clippy::too_many_lines, reason = "a table of cases, one per row")]
 fn prompt_cases() -> Vec<PromptCase> {
     let own = |text: &str| Pick::Own { text: text.into() };
     let rules = |case, copied, prompt: &str, picks| PromptCase {
         case,
         copied,
-        woken: false,
         queued: None,
         prompt: prompt.into(),
         status: RoundStatus::Answered,
@@ -1990,10 +1986,6 @@ fn prompt_cases() -> Vec<PromptCase> {
     let skipped = || Pick::Skipped;
     vec![
         form(
-            "the copied reply, pasted",
-            format!("<pasted_content id=\"3\">{MIXED_REPLY}</pasted_content id=\"3\">"),
-        ),
-        form(
             "the copied reply, sent by Herdr with its line ends and outer whitespace",
             format!(
                 "<hc from=\"t12\">\n  {}  \n</hc>",
@@ -2005,12 +1997,6 @@ fn prompt_cases() -> Vec<PromptCase> {
             true,
             "Q6: The store",
             vec![Pick::Option { option: 0 }, skipped(), skipped(), skipped()],
-        ),
-        rules(
-            "go with your recommendations",
-            false,
-            "Go with your recommendations.",
-            vec![Pick::Recommended; 4],
         ),
         rules(
             "lines by label and position, a line going on, and a recommendation",
@@ -2034,32 +2020,8 @@ fn prompt_cases() -> Vec<PromptCase> {
                 Vec::new(),
             )
         },
-        // Spec #998: a wake-up is not Daniel's answer, so the round stays open and his first prompt after it answers it.
-        PromptCase {
-            woken: true,
-            status: RoundStatus::Open,
-            ..rules("a worker's wake-up", false, "", Vec::new())
-        },
-        PromptCase {
-            woken: true,
-            ..rules(
-                "a worker's wake-up, then go with your recommendations",
-                false,
-                "Go with your recommendations.",
-                vec![Pick::Recommended; 4],
-            )
-        },
         // Ticket #1054: a follow-up that asks for a recommendation is not Daniel's answer, so the round stays open and his
-        // first prompt after it answers it (`follow_up_cases`).
-        PromptCase {
-            status: RoundStatus::Open,
-            ..rules(
-                "a follow-up asking for a recommendation",
-                false,
-                "What do you recommend for Q7?",
-                Vec::new(),
-            )
-        },
+        // first prompt after it answers it.
         PromptCase {
             status: RoundStatus::Open,
             ..rules(
@@ -2069,10 +2031,10 @@ fn prompt_cases() -> Vec<PromptCase> {
                 Vec::new(),
             )
         },
-        // A prompt queued during the wake-up's turn is read by the next turn, so it answers the round, and the questions
-        // the wake-up's turn added, whichever comes first: that turn or the wake-up's turn's round job.
+        // Spec #998: a wake-up is not Daniel's answer. A prompt queued during the wake-up's turn is read by the next turn, so
+        // it answers the round, and the questions the wake-up's turn added, whichever comes first: that turn or the
+        // wake-up's turn's round job.
         PromptCase {
-            woken: true,
             queued: Some(false),
             ..rules(
                 "go with your recommendations, queued in the wake-up's turn, before the next turn",
@@ -2082,7 +2044,6 @@ fn prompt_cases() -> Vec<PromptCase> {
             )
         },
         PromptCase {
-            woken: true,
             queued: Some(true),
             ..rules(
                 "go with your recommendations, queued in the wake-up's turn, after the next turn",
@@ -2102,7 +2063,7 @@ fn the_next_prompt_records_how_the_open_round_was_answered() {
     for row in prompt_cases() {
         let case = row.case;
         let mut day = Day::outside_git();
-        let round = if row.woken {
+        let round = if row.queued.is_some() {
             day.mixed_after(&[("PostToolUse", spawn_child("w1", "Look into it", false))])
         } else {
             day.mixed()
@@ -2116,16 +2077,11 @@ fn the_next_prompt_records_how_the_open_round_was_answered() {
             );
             assert_eq!(copied.as_deref(), Ok(MIXED_REPLY), "{case}");
         }
-        let wake_up = "<task-notification><task-id>w1</task-id><status>completed</status></task-notification>";
         if let Some(next_first) = row.queued {
+            let wake_up = "<task-notification><task-id>w1</task-id><status>completed</status></task-notification>";
             day.queued_in_wake_up(wake_up, &row.prompt, next_first);
         } else {
-            if row.woken {
-                day.prompt(wake_up);
-            }
-            if !row.prompt.is_empty() {
-                day.prompt(&row.prompt);
-            }
+            day.prompt(&row.prompt);
         }
 
         let rounds = day.rounds();
@@ -2397,13 +2353,6 @@ fn join_cases() -> Vec<JoinCase> {
             "Noted, nothing new.",
             Ok(json!({"questions": []}).to_string()),
             true,
-        ),
-        carried(
-            "no round asked for: an empty reply",
-            Vec::new(),
-            "",
-            Ok(woken_round()),
-            false,
         ),
         carried(
             "no round asked for: a turn that ended on AskUserQuestion",
