@@ -211,7 +211,8 @@ async function usesTheStrip(page, done, own) {
   await pressed(page, done, "pause");
   assert.deepEqual([await pause(page), (await state(page)).paused], ["Pause", false]);
   await until("the end", async () => (await state(page)).clock === "ended", 15_000);
-  assert.equal(await pause(page), "Play");
+  // The strip hears of it by a timer.
+  await until("Play at the end", async () => await pause(page) === "Play", 1000);
   await pressed(page, done, "pause");
   await until("it starts over", async () => (await state(page)).clock === "playing", 3000);
   await press(page, plate("cart"));
@@ -455,7 +456,19 @@ walk("parts that are lit leave the first press and the loop alone, and with redu
   const page = await visit(t, { scene, server }, "/led", { width: 900, height: 1300, visitor: "mouse" });
   await demo(page, `light("working")`);
   await rings(page, "part");
-  await page.js(`window.old = document.querySelector("#map .plate")`);
+  // An agent that goes to another part takes the light along, on a map that isn't drawn anew.
+  const mark = () => page.js(`(() => { window.old = document.querySelector("#map .plate"); return ${having(kinds.working)}.join(); })()`);
+  const moved = (stood) => page.js(`!window.old.isConnected || ${having(kinds.working)}.join() !== "${stood}"`);
+  await until("an agent on another part of the same map", async () => {
+    const stood = await mark();
+    await until("a move", () => moved(stood), 10_000);
+    await page.js("player.pause()");
+    if (await page.js("window.old.isConnected")) return true;
+    await page.js("player.play()");
+  }, 25_000);
+  await standsOut(page, "working");
+  assert.equal(await page.js("window.old.isConnected"), true, "still the same");
+  await page.js("player.play()");
   await until("the next round", () => page.js("!window.old.isConnected && player.state().clock === 'playing' && player.recorded()").then((now) => now && now < from + 2000), 20_000);
   await standsOut(page, "working");
   await page.tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });

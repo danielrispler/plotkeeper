@@ -136,12 +136,29 @@ take("what can't be rendered stops it, with what and when", async () => {
   }
 });
 
-take("the whole recording rendered five times is the same pictures, through each move between two parts", async () => {
+// `explained` on a machine that holds the page up for `ms` now and then, in the browser's own time, which the page can't tell but by an event.
+// What Chrome does beside the page's code meanwhile then comes out otherwise each time.
+const heldUp = (ms) => copyOf(explained, `held-${ms}`, (folder) => appendFileSync(join(folder, "page/main.js"), `
+{
+  const [{ port1, port2 }, real] = [new MessageChannel(), () => new Event("now").timeStamp];
+  let turn = 0;
+  port1.onmessage = () => {
+    const began = real();
+    if (++turn % 7 === 0) while (real() - began < ${ms});
+    port2.postMessage(null);
+  };
+  port2.postMessage(null);
+}
+`));
+
+take("a recording rendered five times is the same pictures, however the machine is held up", async () => {
   const { at, id } = moveIn(explained);
-  const presses = [{ at: 3000, on: { part: "cart" } }, { at: 4500, on: "close" }, { at: 4650, on: { part: "mail" } }, { at: 4850, on: "close" }];
-  const [one, ...others] = await Promise.all(Array.from({ length: 5 }, () => film(explained, { ms: 10_000, fps: 10, strip: true, sheet: "whole", presses })));
+  // Each fade begins before the last one's end.
+  const presses = Array.from({ length: 16 }, (_, i) => ({ at: 200 + i * 300, on: i % 2 ? "close" : { part: i % 4 ? "mail" : "cart" } }));
+  const ms = Math.max(5000, Math.ceil((at - cut.from + 2100) / 100) * 100);
+  const [one, ...others] = await Promise.all([explained, ...[5, 12, 25, 40].map(heldUp)].map((recording) => film(recording, { ms, fps: 10, strip: true, sheet: "whole", presses })));
   assert.equal(one.code, 0, one.said);
-  assert.equal(one.files.length, 100);
+  assert.equal(one.files.length, ms / 100);
   for (const other of others) {
     assert.deepEqual(one.pictures.flatMap((picture, i) => (other.pictures[i]?.equals(picture) ? [] : [i])), [], "frames that differ");
     assert.deepEqual(other.frames, one.frames);
@@ -152,5 +169,5 @@ take("the whole recording rendered five times is the same pictures, through each
 });
 
 describe("a film of a recording", { concurrency: 4 }, () => {
-  for (const [what, run] of takes) test(what, { timeout: 90_000 }, run);
+  for (const [what, run] of takes) test(what, { timeout: 150_000 }, run);
 });
