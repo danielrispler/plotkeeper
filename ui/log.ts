@@ -2,7 +2,7 @@
 // offset and the pane keeps that offset, reading on when the server re-sends the selection. Tool calls show as rows,
 // folded once they have a result. The header's name and state come from the core's tracking, never from the log.
 
-import { cut, hint, invoke, keepsFold, pressable, scrollingPre, statusLine, text } from "./dom.js";
+import { cut, hint, invoke, keepsFold, keyed, patch, pressable, scrollingPre, statusLine, text } from "./dom.js";
 import type { LogCall, LogEntry, LogResult, LogRow, Subagent, SubagentLog } from "./types.js";
 
 /**
@@ -68,13 +68,21 @@ export function showMissing(place: HTMLElement, parent: ParentLink) {
   drawLog(place, null, null, parent);
 }
 
+// The last read asked for: the next read on waits for it, so each starts at the offset the one before left and none is dropped (#1643).
+let reading: Promise<void> = Promise.resolve();
+
 /** Reads subagent `agent`'s log from the start and draws it in `place`. `parent` is the session that started it. */
-export async function showLog(place: HTMLElement, session: string, agent: Subagent, parent: ParentLink) {
+export function showLog(place: HTMLElement, session: string, agent: Subagent, parent: ParentLink): Promise<void> {
+  reading = openLog(place, session, agent, parent);
+  return reading;
+}
+async function openLog(place: HTMLElement, session: string, agent: Subagent, parent: ParentLink) {
   expanded.clear();
-  shownLog = { session, agent: agent.id, log: null };
+  const opened: ShownLog = { session, agent: agent.id, log: null };
+  shownLog = opened;
   const log = await invoke("subagent_log", { session, agentId: agent.id, offset: 0 });
-  if (shownLog.session !== session || shownLog.agent !== agent.id || shownLog.log) return; // a newer selection took over
-  shownLog = { ...shownLog, log };
+  if (shownLog !== opened) return; // another log opened since, or this one again in a new box
+  shownLog = { ...opened, log };
   drawLog(place, agent, shownLog.log, parent);
   place.scrollTop = opensAtBottom(agent.status) ? place.scrollHeight : 0;
 }
@@ -83,15 +91,19 @@ export async function showLog(place: HTMLElement, session: string, agent: Subage
  * Reads on from the offset when the server re-sends the selection of the subagent shown, and draws it, following
  * the bottom only if the view was there.
  */
-export async function followLog(place: HTMLElement, session: string, agent: Subagent, parent: ParentLink) {
-  if (shownLog.session !== session || shownLog.agent !== agent.id) return;
-  const from = shownLog.log?.offset ?? 0;
-  const read = await invoke("subagent_log", { session, agentId: agent.id, offset: from });
-  // Another read or selection since: the offset moved, or it is another log.
-  if (shownLog.session !== session || shownLog.agent !== agent.id || (shownLog.log?.offset ?? 0) !== from) return;
-  if (!read || read.entries.length === 0) return; // nothing new: no redraw
+export function followLog(place: HTMLElement, session: string, agent: Subagent, parent: ParentLink): Promise<void> {
+  // A read that failed has told its own caller.
+  reading = reading.catch(() => {}).then(() => readLogOn(place, session, agent, parent));
+  return reading;
+}
+async function readLogOn(place: HTMLElement, session: string, agent: Subagent, parent: ParentLink) {
+  if (!place.isConnected || shownLog.session !== session || shownLog.agent !== agent.id) return;
+  const shown = shownLog;
+  const read = await invoke("subagent_log", { session, agentId: agent.id, offset: shown.log?.offset ?? 0 });
+  if (shownLog !== shown) return; // another log opened since, or this one again in a new box
+  if (!read?.entries.length && agent.status === drawnStatus) return; // nothing new: no redraw
   const before = { scrollTop: place.scrollTop, clientHeight: place.clientHeight, scrollHeight: place.scrollHeight };
-  shownLog = readOn(shownLog, read);
+  shownLog = readOn(shown, read);
   drawLog(place, agent, shownLog.log, parent);
   place.scrollTop = scrollAfter(before, place.scrollHeight);
 }
@@ -99,13 +111,16 @@ export async function followLog(place: HTMLElement, session: string, agent: Suba
 /** A tool row's title: `Tool · detail`. */
 export const callTitle = (call: { tool: string; detail: string | null }) => (call.detail ? `${call.tool} · ${call.detail}` : call.tool);
 
+// The state the header shows: a subagent can end with nothing more in its log.
+let drawnStatus = "";
+
 // `agent` is null for a subagent the session does not have.
 function drawLog(place: HTMLElement, agent: Subagent | null, log: SubagentLog | null, parent: ParentLink) {
-  place.className = "pane subagent-log";
+  drawnStatus = agent?.status ?? "";
   // A breadcrumb back to the parent session, then the name behind its state glyph (the list's: a spinner while
   // running, a ring once ended), then its kind and state in words.
   const head = document.createElement("header");
-  const back = hint(pressable(cut(text("button", parent.name, "small quiet log-parent")), null, parent.open), `Back to the terminal of ${parent.name}, the session that started this subagent`);
+  const back = hint(pressable(keyed(cut(text("button", parent.name, "small quiet log-parent")), "log-parent"), null, parent.open), `Back to the terminal of ${parent.name}, the session that started this subagent`);
   const crumb = document.createElement("nav");
   crumb.className = "log-crumb";
   crumb.setAttribute("aria-label", "Breadcrumb");
@@ -121,7 +136,8 @@ function drawLog(place: HTMLElement, agent: Subagent | null, log: SubagentLog | 
   head.append(crumb, title, ...(meta ? [text("p", meta, "log-meta")] : []));
   const note = logNote(log, agent?.status ?? "");
   const body = note || !log ? [statusLine("empty", note ?? "")] : logRows(log.entries).map(drawRow);
-  place.replaceChildren(head, ...body);
+  // The rows that stay are kept, so reading on leaves the focus, a text selection and a result's own scroll alone.
+  patch(place, [head, ...body]);
 }
 
 function drawRow(row: LogRow): HTMLElement {
@@ -129,9 +145,9 @@ function drawRow(row: LogRow): HTMLElement {
   if (row.kind === "reply") return text("p", row.text, "log-reply");
   if (!row.result) return text("div", callTitle(row), "log-call running");
   const { failed, text: out, cut } = row.result;
-  const fold = document.createElement("details");
+  const fold = keyed(document.createElement("details"), row.id); // its listeners read `expanded` by this id
   fold.className = failed ? "log-call failed" : "log-call";
-  const summary = hint(text("summary", callTitle(row)), `Show or hide this call's result: ${callTitle(row)}`);
+  const summary = hint(keyed(text("summary", callTitle(row)), `log-call ${row.id}`), `Show or hide this call's result: ${callTitle(row)}`);
   if (failed) summary.append(text("span", "error", "log-error"));
   keepsFold(fold, summary, () => expanded.has(row.id), (open) => (open ? expanded.add(row.id) : expanded.delete(row.id)));
   const result = scrollingPre(out + (cut ? "\n… cut" : ""), "log-result", `Result of ${callTitle(row)}`);
