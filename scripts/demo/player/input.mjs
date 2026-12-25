@@ -35,8 +35,8 @@ function heedWidthOnly() {
   }, true);
 }
 
-/** `openChange` opens the explanation of the change that is ready, for a visitor. */
-export function startInput({ embed, openChange }) {
+/** `openChange` opens the explanation of the change that is ready, for a visitor, and `openMissed` that of the unread one of the open part. */
+export function startInput({ embed, openChange, openMissed }) {
   addEventListener("keydown", onKey, true);
   // The page reads its map again when its window gets the focus, and draws the part anew that the visitor is pressing just then.
   addEventListener("focus", (event) => { if (event.target === window) keep(event); }, true);
@@ -49,6 +49,11 @@ export function startInput({ embed, openChange }) {
     if (event.target.closest(".tray-row[data-pr]")) {
       keep(event);
       return openChange();
+    }
+    if (event.target.closest(".sheet-catch-up")) {
+      keep(event);
+      // A key's click has no `detail`.
+      return openMissed(!event.detail);
     }
     // Who an agent is, is told by its part: its session's story isn't here.
     const agent = event.target.closest("[data-on-plate]");

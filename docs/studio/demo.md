@@ -63,6 +63,8 @@ node scripts/demo/build.mjs <recording folder> --out <folder> --longest-wait 2
 - `--longest-wait` writes the pairs into `cut.json`, with no wait over that many seconds. Leave it out to keep pairs edited by hand.
 - Without `--out` it writes `site/play/`, which goes live with the next merge to `main`. Nothing is written there before there is a recording to publish.
 
+A part with an unread change shows its catch-up card: the count, and "Read #N's brief" once the recording holds that explanation at the time now playing.
+
 The folder plays from any static server. `?layout=<name>` picks an arrangement of `scripts/demo/layouts.json`; `auto` keeps the recording's own.
 
 **It refuses, naming what and where, and then writes no playable:**
@@ -85,6 +87,8 @@ The website shows `/play/?embed` in a frame; `&strip=off` leaves the strip out, 
 | `parts()` | `{ <id>: [x, y, w, h] }`, in the map's units |
 | `agents()` | `[{ session, part, colour }]`, `colour` a CSS colour |
 | `open(partId)`, `close()` | opens a part; closes what is open |
+| `focusOpen()` | moves the focus to the first control of what is open, which otherwise stays out of the frame |
+| `light("working" \| "changed" \| "risk" \| "unread" \| null)` | lights the parts of that kind and gives their ids, until `light(null)`: an agent on them, a changed file, named by "Could break", an unread change |
 | `openChange("last")` | opens the explanation at its last step, or with no argument at its first; the recording jumps to where the change is ready |
 | `play()`, `pause()`, `replay()` | a visitor's own Pause wins over `play()` |
 | `covered(true \| false)` | the map is behind something, and waits as if out of view |
@@ -151,8 +155,8 @@ A movie of the frames: `ffmpeg -framerate 30 -i <out>/%05d.png -pix_fmt yuv420p 
 |---|---|
 | `record.check.mjs` | what is saved and what never is, two addresses at once, a kill, a private string |
 | `play.check.mjs` | the playable, walked with a mouse, a finger and a keyboard, on its own page and in a frame, and what the build refuses |
-| `cost.check.mjs` | loading, playing and waiting, against the spec's limits |
-| `view.check.mjs` | what a visitor can see, focus and press, the strip, the ring, a phone |
+| `cost.check.mjs` | loading, and playing and waiting with parts lit, against the spec's limits |
+| `view.check.mjs` | what a visitor can see, focus and press, an unread part, the parts the page lights, the strip, the ring, a phone |
 | `film.check.mjs` | frames, presses, and the same 30 frames twice |
 
 One alone: `npm run build && cargo build --locked -p studio-server -p studio-test-support`, then `node --test scripts/demo/film.check.mjs`. The rules without a browser are in `*.test.mjs`, which `npm run check` runs.

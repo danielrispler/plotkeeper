@@ -27,7 +27,9 @@ new MutationObserver(skipCanvas).observe(body, { childList: true });
 skipCanvas();
 
 let pressed = { part: false, change: false };
-const now = () => stripOf({ state: player.state(), change: player.change(), pressed, embed, strip, film, project: player.project, length: player.length });
+// What a visitor missed is read from a part, and is not the change that is ready.
+const state = () => (player.readsMissed() ? { ...player.state(), open: "part" } : player.state());
+const now = () => stripOf({ state: state(), change: player.change(), pressed, embed, strip, film, project: player.project, length: player.length });
 
 // ---- The strip.
 
@@ -117,7 +119,7 @@ document.addEventListener("animationend", ({ animationName }) => {
 });
 
 function draw() {
-  pressed = pressedIn(pressed, player.state());
+  pressed = pressedIn(pressed, state());
   const is = now();
   if (line.textContent !== is.line) line.textContent = is.line;
   pause.textContent = is.button;

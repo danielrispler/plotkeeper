@@ -17,6 +17,7 @@ const allowed = {
   agent: "#map [data-on-plate]",
   change: ".map-tray .tray-row[data-pr]",
   close: "#map-sheet .sheet-close",
+  missed: "#map-sheet .catch-up-card .sheet-catch-up",
   week: '#map-sheet .sheet-fold[data-fold="week"] > summary',
   // A step that asks something holds the next one until it is answered.
   answer: "#map-brief .brief-opt",
@@ -35,7 +36,9 @@ const lines = {
   change: "We made this change for the demo. It is not a bug in shop.",
 };
 
-let scene, server;
+// The parts have a change of 4 s in, and its explanation is there for a press from then on.
+const explained = 6000;
+let scene, server, from;
 const walks = [];
 const walk = (what, run) => walks.push([what, run]);
 const site = () => ({ work: scene.work, origin: server.origin });
@@ -49,7 +52,9 @@ before(async () => {
   cpSync(recording, real, { recursive: true });
   // Its last step says as much as a real one does.
   const words = (length) => "a word of it and then the next one, ".repeat(9).slice(0, length);
-  cutTape(real, () => (line) => {
+  cutTape(real, (cut) => (line) => {
+    ({ from } = cut);
+    if (line.args?.landed) Object.assign(line, { asked: from + explained, at: from + explained });
     for (const step of (line.name === "pr_brief" && line.body.brief?.brief.chapters[0].steps) || []) {
       if (step.k === "Could break") Object.assign(step, { h: words(58), b: words(170), risks: [{ ...step.risks[0], trigger: words(110), check: words(125) }], cites: [{ from: "cart/index.ts", quote: "cart" }] });
     }
@@ -147,9 +152,11 @@ const step = ({ js }) => js(`document.querySelector("#map-brief .brief-kick")?.i
 const lastStep = (page) => until("Could break", async () => /could break/i.test(await step(page)) && page.js(`!document.querySelector(".brief-cols.swap")`), 4000);
 
 async function readsAPart(page, seen, done) {
-  await pressed(page, done, "part", plate("cart"));
+  // Nothing of it is unread.
+  await pressed(page, done, "part", plate("orders"));
   await opens(page, "part");
   await whole(page, "#map-sheet");
+  assert.equal(await page.js(card), null, "no card");
   await says(page, lines.part);
   assert.equal(await ringed(page), null);
   await onlyTheList(page, seen, "a part");
@@ -261,6 +268,187 @@ for (const [what, path, given, own] of [
     assert.deepEqual(page.errors, []);
   });
 }
+
+// ---- What a visitor missed.
+
+// The words and the controls that show in the open part's catch-up card, and whether all of it is in view; null with no card.
+const card = `(() => {
+  const card = document.querySelector("#map-sheet .catch-up-card");
+  if (!card?.checkVisibility()) return null;
+  const shown = [...card.querySelectorAll("*")].filter((node) => node.checkVisibility() && !node.childElementCount);
+  const [box, panel] = [card, document.getElementById("map-side")].map((node) => node.getBoundingClientRect());
+  const side = document.getElementById("map-side");
+  return { words: shown.map(({ textContent }) => textContent), whole: side.scrollTop === 0 && box.top >= panel.top && box.bottom <= Math.min(panel.bottom, innerHeight) };
+})()`;
+const missed = "1 change since you caught up";
+const brief = "Read #5's brief";
+const visible = (page, selector) => page.js(`!!document.querySelector(${JSON.stringify(selector)})?.checkVisibility()`);
+// Plays on to `ms` after the cut's start, and stands there.
+async function playsTo(page, ms) {
+  await page.js("player.play()");
+  await until(`${ms} ms`, async () => await page.js("player.recorded()") >= from + ms, 20_000);
+  await page.js("player.pause()");
+}
+const focused = ({ js }) => js(`(({ activeElement: node }) => node.closest("#map-sheet, #map-brief")?.id ?? node.closest(".plate")?.dataset.id ?? node.nodeName)(document)`);
+async function tabTo(page, selector) {
+  await until(`the focus on ${selector}`, async () => {
+    await key(page, "Tab");
+    return page.js(`document.hasFocus() && document.activeElement.matches(${JSON.stringify(selector)})`);
+  }, 10_000);
+}
+const enter = (page) => key(page, "Enter", "Enter", "\r");
+
+// Each opens the part in its own way, and reads the explanation in its own way.
+const byPress = { opens: (page) => press(page, plate("cart")), reads: (page) => press(page, allowed.missed) };
+const byKeys = {
+  async opens(page) {
+    await tabTo(page, plate("cart"));
+    await enter(page);
+    await opens(page, "part");
+    assert.equal(await focused(page), "map-sheet", "the panel takes the focus");
+    await key(page, "Escape");
+    await opens(page, null);
+    assert.equal(await focused(page), "cart", "and gives it back");
+    await enter(page);
+  },
+  async reads(page) {
+    await tabTo(page, allowed.missed);
+    await enter(page);
+  },
+};
+for (const [what, path, given, hand] of [
+  ["a mouse", "/play/", { width: 1440, height: 900, visitor: "mouse" }, byPress],
+  ["a tap", "/play/", { width: 390, height: 844, visitor: "touch" }, byPress],
+  ["Enter in a frame", "/frame", { width: 1300, height: 900, visitor: "mouse" }, byKeys],
+]) {
+  walk(`a part that changed says what was missed, with ${what}`, async (t) => {
+    const page = await visit(t, site(), path, given);
+    await until("the unread change", () => page.js(`!!document.querySelector('#map .plate[data-id="cart"]:is(.fog-thin, .fog-thick)')`), 20_000);
+    await page.js("player.pause()");
+    if (await page.js("player.recorded()") < from + explained) {
+      await press(page, plate("cart"));
+      await opens(page, "part");
+      assert.deepEqual(await page.js(card), { words: [missed], whole: true }, "before its explanation was there");
+      await press(page, allowed.close);
+      await opens(page, null);
+    }
+    await playsTo(page, explained + 100);
+    await hand.opens(page);
+    await opens(page, "part");
+    await whole(page, "#map-sheet");
+    assert.deepEqual(await page.js(card), { words: [missed, brief], whole: true });
+    await onlyTheList(page, new Set(), "a part with an unread change");
+    await hand.reads(page);
+    await opens(page, "change");
+    await whole(page, "#map-brief");
+    assert.match(await step(page), /#5\s*Now/i, "the merged change, at its first step");
+    assert.deepEqual([await visible(page, "#map-panel"), await visible(page, "#map-sheet .sheet")], [false, false], "alone");
+    await onlyTheList(page, new Set(), "what was missed");
+    if (hand === byKeys) await until("the focus in it", async () => await focused(page) === "map-brief", 2000);
+    // It is not the change that is ready, which is still to be pressed.
+    await says(page, lines.part);
+    if (hand === byKeys) await key(page, "Escape");
+    else await press(page, allowed.leave);
+    await opens(page, null);
+    if (hand === byKeys) assert.equal(await focused(page), "cart");
+    await says(page, lines.ready);
+    await page.js("player.play()");
+    await rings(page, "change");
+    assert.deepEqual([page.errors, await page.js("player.misses")], [[], []]);
+  });
+}
+
+const demo = (page, call) => page.outside(`frame.contentWindow.demo.${call}`);
+const inFrame = (page) => page.outside("document.activeElement === frame");
+
+walk("what the page around a frame opened takes the focus only when that page gives it", async (t) => {
+  const page = await visit(t, site(), "/led-phone", { width: 390, height: 844, visitor: "mouse" });
+  await playsTo(page, explained + 100);
+  await demo(page, "focusOpen()");
+  assert.equal(await inFrame(page), false, "with nothing open");
+  await demo(page, `open("cart")`);
+  await opens(page, "part", "page");
+  await whole(page, "#map-sheet");
+  assert.deepEqual([await page.js(card), await inFrame(page)], [{ words: [missed, brief], whole: true }, false]);
+  await demo(page, "focusOpen()");
+  assert.deepEqual([await inFrame(page), await page.js(`document.activeElement.matches("${allowed.close}")`)], [true, true]);
+  await byKeys.reads(page);
+  await opens(page, "change");
+  await until("the focus in it", async () => await focused(page) === "map-brief", 2000);
+  await key(page, "Escape");
+  await opens(page, null);
+  // Beside what that page opened, a visitor's own press takes the focus as ever.
+  await demo(page, `open("orders")`);
+  await opens(page, "part", "page");
+  await tabTo(page, plate("cart"));
+  await enter(page);
+  await opens(page, "part");
+  assert.equal(await focused(page), "map-sheet");
+  await demo(page, "close()");
+  await opens(page, null);
+  await demo(page, `openChange("last")`);
+  await opens(page, "change", "page");
+  await demo(page, "focusOpen()");
+  assert.equal(await focused(page), "map-brief");
+  assert.deepEqual([page.errors, await page.js("player.misses")], [[], []]);
+});
+
+// ---- What the page around a frame points at.
+
+// The plates that stand out, once their light is there, and those that `selector` finds: a closed zone's stands for its parts.
+const lit = `[...document.querySelectorAll("#map .plate")].filter((node) => getComputedStyle(node).opacity === "1").map(({ dataset }) => dataset.id).sort()`;
+const having = (selector) => `[...document.querySelectorAll("#map .plate")].filter((node) => node.matches(${JSON.stringify(selector)})).map(({ dataset }) => dataset.id).sort()`;
+const kinds = { working: ":has(.avatar:not(.leaving), .crew-count)", changed: ":has(.crew-pixel)", risk: '[data-id="orders"]', unread: ":is(.fog-thin, .fog-thick)" };
+const standsOut = (page, kind) => until(`the ${kind} parts alone`, () => page.js(`document.querySelectorAll("#map .plate").length > 0 && ${lit}.join() === ${kind ? having(kinds[kind]) : having("*")}.join()`), 3000);
+
+walk("the page around a frame lights parts, and nothing else changes", async (t) => {
+  const page = await visit(t, site(), "/led", { width: 900, height: 1300, visitor: "mouse" });
+  assert.deepEqual(await demo(page, `light("risk")`), ["orders"], "from the first second, and only what the step names");
+  await standsOut(page, "risk");
+  // The change lands later, and a part glows. That page asks once.
+  assert.deepEqual(await demo(page, `light("unread")`), []);
+  await standsOut(page, "unread");
+  await page.js(`window.old = document.querySelector("#map .plate")`);
+  await until("the change", () => page.js(`document.querySelector('#map .plate[data-id="cart"]').matches(".fog-thin, .fog-thick")`), 20_000);
+  await page.js("player.pause()");
+  assert.equal(await page.js("window.old.isConnected"), false, "the page drew its map anew");
+  await standsOut(page, "unread");
+  const before = `JSON.stringify([player.state(), document.querySelector(".map-world").style.transform, player.recorded()])`;
+  const [stood, told] = [await page.js(before), await page.outside("told.length")];
+  for (const kind of ["working", "changed", "risk", "unread"]) {
+    const ids = await demo(page, `light("${kind}")`);
+    await standsOut(page, kind);
+    const drawn = await page.js(having(kinds[kind]));
+    assert.deepEqual([...new Set(ids.map((id) => (["stock", "reports"].includes(id) ? "back" : id)))].sort(), drawn, kind);
+    assert(drawn.length > 0, `some are ${kind}`);
+  }
+  assert.deepEqual([await page.js(before), await page.outside("told.length"), await inFrame(page)], [stood, told, false], "it only shows");
+  await demo(page, "camera({ x: 200, y: 150, scale: 0.8 })");
+  await standsOut(page, "unread");
+  // A part that stepped back is pressed as ever, and stands out while it has the keyboard.
+  await press(page, plate("orders"));
+  await opens(page, "part");
+  await standsOut(page, "unread");
+  await press(page, allowed.close);
+  await opens(page, null);
+  await tabTo(page, plate("mail"));
+  await until("the focused part", () => page.js(`${lit}.join() === "cart,mail"`), 2000);
+  assert.deepEqual(await demo(page, "light(null)"), []);
+  await standsOut(page, null);
+  assert.deepEqual(page.errors, []);
+});
+
+walk("parts that are lit leave the first press and the loop alone, and with reduced motion they are lit at once", async (t) => {
+  const page = await visit(t, site(), "/led", { width: 900, height: 1300, visitor: "mouse" });
+  await demo(page, `light("working")`);
+  await rings(page, "part");
+  await page.js(`window.old = document.querySelector("#map .plate")`);
+  await until("the next round", () => page.js("!window.old.isConnected && player.state().clock === 'playing' && player.recorded()").then((now) => now && now < from + 2000), 20_000);
+  await standsOut(page, "working");
+  await page.tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  await page.js("player.pause()");
+  assert.deepEqual(await page.js(`(() => { demo.light("risk"); return ${lit}; })()`), ["orders"]);
+});
 
 walk("the page around a frame without the strip offers the change itself", async (t) => {
   const page = await visit(t, site(), "/led", { width: 900, height: 1300, visitor: "mouse" });
