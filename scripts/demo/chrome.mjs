@@ -47,15 +47,15 @@ export async function evaluate(send, expression) {
   return result.value;
 }
 
-/** Starts Chrome on `profile`, a folder of its own. `tab` opens a page; `closed` settles when Chrome is gone, however it went. */
-export async function startChrome(profile) {
+/** Starts Chrome on `profile`, a folder of its own, with `flags` besides its own. `tab` opens a page; `closed` settles when Chrome is gone, however it went. */
+export async function startChrome(profile, flags = []) {
   const child = spawn(program, [
     "--headless=new", `--user-data-dir=${profile}`, "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
     // A profile that lives for one run needs no key of the system's.
     "--use-mock-keychain", "--password-store=basic",
     // Neither tab is in front of the other.
     "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
-    "about:blank",
+    ...flags, "about:blank",
     // Its own process group: a terminal's Ctrl+C is for the tool, which then closes it.
   ], { stdio: ["ignore", "ignore", "pipe"], detached: true });
   let said = "";
