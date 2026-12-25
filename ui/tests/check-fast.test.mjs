@@ -392,8 +392,7 @@ for (const { rule, row, edit } of [
     commit(dir);
     git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
     change(dir, [edit]);
-    const env = { ...process.env, CHECK_CACHE_DIR: join(root, "cache"), IN_MUZZLE: "1" };
-    delete env.MUZZLE_HOLD;
+    const env = { ...process.env, CHECK_CACHE_DIR: join(root, "cache"), IN_MUZZLE: "1", MUZZLE_HOLD: "" };
     const done = spawnSync(process.execPath, [script("fast.mjs")], { cwd: dir, env, encoding: "utf8" });
     assert.equal(done.status, 125, done.stderr);
     assert.match(done.stderr, new RegExp(`no MUZZLE_HOLD, so ${rule} stops before it runs`));
