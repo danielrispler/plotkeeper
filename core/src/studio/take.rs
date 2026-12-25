@@ -390,6 +390,11 @@ impl Take<'_> {
                 session.keep_end_trees(&event.studio_turn_end);
             }
         }
+        // The hook takes a late line for a turn of its own, which ends the running one: these are the running turn's trees,
+        // and the hook has forgotten the worktrees it touched so far, so a later end may not name them again.
+        if self.past.is_some() && self.in_turn && event.capabilities.turn_trees {
+            session.keep_end_trees(&event.studio_turn_end);
+        }
         if self.starts {
             session.turn.clone_from(&event.prompt_id);
             session.reopen_turn();
@@ -629,11 +634,7 @@ impl Take<'_> {
                 if event.agent_id.is_none()
                     && !event.has(|h| matches!(h, Happened::TurnEnd | Happened::SubagentEnd)) =>
             {
-                match self.past.and_then(|t| self.session.turns.get_mut(t)) {
-                    Some(turn) if turn.reply.is_empty() => turn.replied(reply),
-                    Some(_) => {}
-                    None => self.reply(reply),
-                }
+                self.reply(reply);
             }
             Happened::TurnEnd => self.turn_end(),
             Happened::SessionEnd => self.session_end(),
@@ -869,20 +870,26 @@ impl Take<'_> {
         };
         let wake_up = !sender.is_daniels();
         self.background_retries_reported(prompt);
-        if let Some(turn) = self.past {
+        // A late prompt is an earlier turn's, or one queued for the latest turn, which goes on as that turn's.
+        let past = self.past.map(|past| self.session.late_prompt_turn(past));
+        let latest = self.session.current_turn();
+        let latest = latest.filter(|t| self.session.turns[*t].prompt.is_empty());
+        if let Some(turn) = past.filter(|turn| Some(*turn) != latest) {
             self.checks_reported();
             let (at, text) = (self.at, prompt.to_owned());
             let prompt = Prompt {
                 at,
                 sender,
-                turn: None,
+                turn: Some(turn),
                 text,
             };
             self.session.take_late_prompt(turn, prompt);
             return;
         }
         let session = &mut *self.session;
-        session.reply.clear();
+        if past.is_none() {
+            session.reply.clear();
+        }
         match &sender {
             // The row says which worker returned until the session's next step; a late wake-up
             // leaves the running turn's.
@@ -922,8 +929,11 @@ impl Take<'_> {
         if !wake_up {
             (session.blocks).retain(|b| !matches!(b.cause, Cause::Round | Cause::Question));
         }
-        // A prompt with its running turn's id is the next turn's (danielrispler/Falinks#434, decision 4).
-        if self.event.prompt_id.is_some() && !self.starts && self.in_turn {
+        // A prompt with its running turn's id is the next turn's (danielrispler/Falinks#434, decision 4). One whose turn
+        // already started is taken as at that start, so it answers nothing that asked since.
+        if past.is_some() {
+            session.take_prompt(prompt, true);
+        } else if self.event.prompt_id.is_some() && !self.starts && self.in_turn {
             session.queued.push(prompt);
         } else {
             session.take_prompt(prompt, self.starts || !self.in_turn);
@@ -1009,9 +1019,15 @@ impl Take<'_> {
     /// The main agent's reply in an event of its own. Cursor's can land just after its turn's
     /// `stop` (#369): it is that turn's, unless the turn has one or another has started. The `stop`
     /// asked for no wanted summary, having no reply, so a long reply asks now, with the card it
-    /// raised.
+    /// raised. An earlier turn's is that turn's, unless it has one.
     fn reply(&mut self, reply: &str) {
         let session = &mut *self.session;
+        if let Some(turn) = self.past {
+            if session.turns[turn].reply.is_empty() {
+                session.turns[turn].replied(reply);
+            }
+            return;
+        }
         let ended = session
             .turns
             .last()
@@ -1233,6 +1249,13 @@ impl Take<'_> {
                 answer: Answer::Open,
                 turn: self.past.or(session.current_turn()),
             });
+        }
+        // A late call whose result landed first neither runs nor asks.
+        let row = session
+            .ledger
+            .row(event.agent_id.as_deref(), event.call_id());
+        if self.past.is_some() && row.is_some_and(|r| r.finished().is_some()) {
+            return;
         }
         let asks = tool.asks().then(|| match tool.kind {
             ToolKind::Question => WaitingOn::questions(&tool.input["questions"], "question"),

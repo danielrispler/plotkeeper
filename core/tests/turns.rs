@@ -325,6 +325,7 @@ type Shown<'a> = (State, &'a str, &'a str, Vec<(&'a str, &'a str)>);
 /// #1601: the hooks are async, so a line of an earlier prompt can land once the next prompt's turn runs, or after it
 /// ended. It starts no turn and ends none, and what it reports goes to its own turn.
 #[test]
+#[allow(clippy::too_many_lines, reason = "one table of late lines")]
 fn a_late_line_of_an_earlier_prompt_starts_no_turn_and_ends_none() {
     let old = ("Read", "/w/repo/a");
     let step = called("p2", "PreToolUse", 5, ("Edit", "/w/repo/b"));
@@ -344,6 +345,12 @@ fn a_late_line_of_an_earlier_prompt_starts_no_turn_and_ends_none() {
         under(id, "Stop", at, fields)
     };
     let idle = json!({ "notification_type": "idle_prompt" });
+    let asked = |name: &str, at: u64| {
+        let questions = json!({ "questions": [{ "question": "Which?" }] });
+        let call =
+            json!({ "tool_name": "AskUserQuestion", "tool_use_id": "q", "tool_input": questions });
+        under("p1", name, at, call)
+    };
     let command = json!({ "tool_name": "Bash", "tool_use_id": "x", "tool_input": { "command": "x" }, "reason": "No." });
     let blocked = under("p2", "PermissionDenied", 6, command);
     let (p1, p2) = (("Go p1.", ""), ("Go p2.", ""));
@@ -381,6 +388,17 @@ fn a_late_line_of_an_earlier_prompt_starts_no_turn_and_ends_none() {
                 ],
             ),
             (NeedsYou, "/w/repo", "b", vec![p1, p2]),
+        ),
+        (
+            "a question's call that lands after its result",
+            [
+                &running[..2],
+                &[asked("PostToolUse", 3)],
+                &running[2..],
+                &[asked("PreToolUse", 6)],
+            ]
+            .concat(),
+            (Running, "/w/repo", "b", vec![p1, p2]),
         ),
         (
             "its idle notice",
@@ -493,6 +511,39 @@ fn a_late_prompt_is_not_the_latest() {
     assert_eq!(prompts, [("Go p1.", Some(0)), ("Go p2.", Some(1))]);
 }
 
+/// #1601: Daniel's prompt queued in a turn, whose line lands once the turn it started runs, still does what a prompt does:
+/// it starts planning and answers the round.
+#[test]
+fn a_queued_prompt_that_lands_late_starts_planning_and_answers_the_round() {
+    let step = |at: u64| called("p2", "PreToolUse", at, ("Read", "/w/repo/a"));
+    let round = json!({ "studio_turn": format!("{LATE}@2"), "studio_questions": 1 });
+    let mut lines = vec![
+        prompted("p1", 1),
+        under("p1", "Stop", 2, json!({})),
+        common::event(LATE, studio_core::ROUND, "/w/repo", 3, round),
+        step(4),
+    ];
+    let shown = |lines: &[String]| {
+        let studio = taken("a queued prompt", lines);
+        let session = studio.session(LATE).unwrap();
+        (
+            session.state,
+            session.work.planning.is_some(),
+            session.turns.len(),
+        )
+    };
+    assert_eq!(shown(&lines), (NeedsYou, false, 2));
+
+    lines.push(under(
+        "p1",
+        "UserPromptSubmit",
+        5,
+        json!({ "prompt": "/grilling 12" }),
+    ));
+
+    assert_eq!(shown(&lines), (Running, true, 2));
+}
+
 /// #1601: a late line, in a folder the running turn has not touched, has no worktree looked at, and its end makes no card.
 #[test]
 fn a_late_line_has_no_worktree_looked_at() {
@@ -512,10 +563,11 @@ fn a_late_line_has_no_worktree_looked_at() {
     assert_eq!(cards.len(), 2);
 }
 
-/// #1601: the hook takes a late line for a turn of its own, so its trees are no turn's; and a worker a late spawn names
-/// first is of the turn that spawned it.
+/// #1601: the hook takes a late line for a turn of its own, so its start trees are no turn's, and its end trees are those
+/// of the turn it took it to end, the running one, which keeps them until a later end. A worker a late spawn names first
+/// is of the turn that spawned it.
 #[test]
-fn a_late_line_moves_no_trees_and_its_worker_is_its_own_turns() {
+fn a_late_lines_end_trees_are_the_running_turns_and_its_worker_is_its_own_turns() {
     let tree = |line: String, start: &str, end: &str| {
         let root = |tree: &str| json!({ "/w/repo": tree });
         let line = serde_json::from_str(&line).unwrap();
@@ -526,7 +578,7 @@ fn a_late_line_moves_no_trees_and_its_worker_is_its_own_turns() {
     };
     let spawn = json!({ "tool_name": "Agent", "tool_use_id": "spawn", "tool_input": { "description": "Look" },
         "tool_response": { "agentId": "w1", "isAsync": true } });
-    let lines = [
+    let mut lines = vec![
         tree(prompted("p1", 1), "t1", "none"),
         tree(prompted("p2", 2), "t2", "t2"),
         tree(under("p1", "PostToolUse", 3, spawn), "late", "late").replace("/w/repo", "/w/side"),
@@ -536,11 +588,27 @@ fn a_late_line_moves_no_trees_and_its_worker_is_its_own_turns() {
     let studio = taken("late trees", &lines);
 
     assert_eq!(studio.turn_trees(LATE, 1, "/w/side"), None);
-    let trees = |turn| studio.turn_trees(LATE, turn, "/w/repo").unwrap();
-    assert_eq!(trees(0), ("t1".into(), Some("t2".into())));
-    assert_eq!(trees(1), ("t2".into(), None));
+    let trees = |studio: &Studio, turn| studio.turn_trees(LATE, turn, "/w/repo").unwrap();
+    assert_eq!(trees(&studio, 0), ("t1".into(), Some("t2".into())));
+    assert_eq!(trees(&studio, 1), ("t2".into(), Some("late".into())));
     let worker = studio.session(LATE).unwrap().subagent("w1").unwrap();
     assert_eq!(worker.turn, Some(0));
+
+    let end = under(
+        "p2",
+        "Stop",
+        5,
+        json!({ "studio_turn_end": { "/w/repo": "t3" } }),
+    );
+    lines.push(end);
+    // A line that lands once the running turn ended says nothing of its trees.
+    lines.push(tree(
+        called("p1", "PostToolUse", 6, ("Read", "/w/repo/a")),
+        "later",
+        "later",
+    ));
+    let ended = taken("late trees after the end", &lines);
+    assert_eq!(trees(&ended, 1), ("t2".into(), Some("t3".into())));
 }
 
 /// #1601: agy's ids count steps, which `/rewind` takes back, and Qwen Code's count prompts, so a new prompt can carry an

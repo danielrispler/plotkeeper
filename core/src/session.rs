@@ -1654,17 +1654,14 @@ impl Session {
         }
     }
 
-    /// Takes `prompt`, whose line under earlier turn `past`'s id landed late (#1601): that turn's own when it has none,
-    /// else one queued in it, which is the next turn's (danielrispler/Falinks#434, decision 4).
-    pub(crate) fn take_late_prompt(&mut self, past: usize, mut prompt: Prompt) {
-        let unnamed = |turn: usize| self.turns.get(turn).is_some_and(|t| t.prompt.is_empty());
-        let turn = if unnamed(past) { past } else { past + 1 };
-        let opens = unnamed(turn);
-        prompt.turn = Some(turn);
-        if prompt.turn == self.current_turn() {
-            self.take_prompt(prompt, opens);
-            return;
-        }
+    /// The turn of a prompt whose line under earlier turn `past`'s id landed late (#1601): that turn when it has no
+    /// prompt, else the next one, as the prompt was queued in it (danielrispler/Falinks#434, decision 4).
+    pub(crate) fn late_prompt_turn(&self, past: usize) -> usize {
+        past + usize::from(!self.turns[past].prompt.is_empty())
+    }
+
+    /// Takes `prompt` as one of turn `turn`, though a later prompt or turn came first.
+    pub(crate) fn take_late_prompt(&mut self, turn: usize, prompt: Prompt) {
         self.name_turn(turn, &prompt);
         // Its place is before the later turns' prompts: the last one is the latest.
         let later = self.prompts.iter().position(|p| p.turn > Some(turn));
@@ -1680,7 +1677,7 @@ impl Session {
 
     /// The turn whose call `event` starts or ends: the earlier one whose prompt id it carries, else the one `ledger_turn`
     /// names, or the one before it for a line of a turn already past (`Happened::Late`).
-    // shortcut: a late line is taken as the turn before's, though a hook delayed past two starts
+    // shortcut: a late line with no prompt id is taken as the turn before's, though a hook delayed past two starts
     // sends one of an older turn; that turn then loses the file to the next one's.
     pub(crate) fn call_turn(&self, event: &Event) -> Option<usize> {
         if let Some(turn) = self.past_turn(event) {

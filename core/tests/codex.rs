@@ -339,3 +339,27 @@ fn a_codex_subagents_lines_start_no_turn_and_leave_its_parents_running() {
     let replies: Vec<&str> = session.turns.iter().map(|t| t.reply.as_str()).collect();
     assert_eq!((session.state, replies), (State::YourTurn, vec!["Done."]));
 }
+
+/// #1601: an interrupt of a turn already past, which lands once the next turn asks Daniel, leaves its question open.
+#[test]
+fn a_late_interrupt_of_the_last_turn_leaves_the_next_ones_question_open() {
+    let line = |name: &str, at: u64, turn: &str, extra: serde_json::Value| {
+        let mut base = common::base(FIRST, name, "/w/repo", at);
+        base["studio_agent"] = "codex".into();
+        base["turn_id"] = turn.into();
+        common::with(base, extra)
+    };
+    let question = json!({ "tool_name": "request_user_input_async", "tool_use_id": "q",
+        "tool_input": { "questions": [{ "title": "Which?" }] } });
+    let lines = [
+        line("UserPromptSubmit", 1, "t-1", json!({ "prompt": "Go." })),
+        line("UserPromptSubmit", 2, "t-2", json!({ "prompt": "On." })),
+        line("PreToolUse", 3, "t-2", question),
+        line("Interrupt", 4, "t-1", json!({})),
+    ];
+
+    let studio = Studio::replayed(&lines);
+
+    let session = studio.session(FIRST).unwrap();
+    assert_eq!((session.state, session.turns.len()), (State::NeedsYou, 2));
+}
