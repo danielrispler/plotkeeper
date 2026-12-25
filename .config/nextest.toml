@@ -13,3 +13,54 @@ success-output = "final"
 [[profile.default.overrides]]
 filter = 'test(=the_header_timeout_closes_an_unfinished_request_but_keeps_the_event_stream_open)'
 slow-timeout = "25s"
+
+# The Windows job's run on a push to `main` (`.github/workflows/windows.yml`): every test but these, which start hundreds of git
+# processes each and take 8 to 50 s there, a third of the job's test time. They check nothing that only Windows can break, Ubuntu
+# runs them on every PR, and Windows runs them on a Release PR and by hand. Seven like them stay in: the ones that write
+# the user's files, start from a Windows path or are the cheapest of their area. A new test joins only when all of this is true of it.
+[profile.windows-main]
+default-filter = '''
+not (
+    test(=pr_briefs::tests::a_finished_chapter_counts_for_the_story_played_and_its_landing)
+  | test(=pr_briefs::tests::a_forks_pr_ahead_of_the_clones_main_shows_its_own_files_alone)
+  | test(=pr_briefs::tests::a_forks_pr_is_written_and_its_read_carried_over)
+  | test(=pr_briefs::tests::a_forks_pr_opens_wherever_its_head_is_read)
+  | test(=pr_briefs::tests::a_merged_pr_with_a_short_brief_alone_is_offered_and_can_be_told)
+  | test(=pr_briefs::tests::a_past_story_only_uses_gh_text_for_the_same_landing)
+  | test(=pr_briefs::tests::a_past_story_read_survives_restart_without_moving_another_landings_mist_or_bands)
+  | test(=pr_briefs::tests::a_past_story_uses_todays_parts_and_the_landings_own_diff)
+  | test(=pr_briefs::tests::a_pr_with_nothing_to_explain_is_judged_again_when_the_tiers_or_the_map_change)
+  | test(=pr_briefs::tests::a_press_at_a_head_with_nothing_to_explain_says_so_and_keeps_the_older_brief)
+  | test(=pr_briefs::tests::a_short_brief_read_in_full_is_carried_over_a_quiet_push_and_counts_the_new_heads_map)
+  | test(=pr_briefs::tests::a_start_with_an_on_tells_the_newest_prs_whose_short_brief_stands_in)
+  | test(=pr_briefs::tests::an_answer_turned_off_during_a_since_story_stops_the_full_brief_an_open_would_write_next)
+  | test(=pr_briefs::tests::an_on_saved_during_a_lookup_starts_no_review_after_its_brief)
+  | test(=pr_briefs::tests::an_on_starts_nothing_elsewhere_and_leaves_the_prs_already_open_until_their_next_push)
+  | test(=pr_briefs::tests::main_changing_the_map_at_a_lit_part_names_each_law_link_flow_and_paths_that_moved)
+  | test(=pr_briefs::tests::past_story_command_reports_progress_failure_retry_and_storage)
+  | test(=pr_briefs::tests::past_story_offer_counts_placed_and_unowned_files_on_todays_map)
+  | test(=pr_briefs::tests::the_landed_commit_distinguishes_two_prs_with_one_number)
+  | test(=pr_briefs::tests::without_an_on_a_lookup_does_what_needs_no_writer_and_marks_nothing_failed)
+  | test(=pr_briefs::tests::without_an_on_a_pr_goes_to_the_writer_only_when_a_person_presses_for_it)
+  | (binary(map_free_check) & test(=a_merged_prs_flag_is_kept_when_it_is_on_a_parts_text))
+  | (binary(map_free_check) & test(=a_merged_review_compares_the_text_checked_with_the_text_that_landed))
+  | (binary(map_free_check) & test(=a_part_is_drifted_when_a_light_edit_made_or_reshaped_it))
+  | (binary(map_free_check) & test(=a_part_is_drifted_when_a_map_commit_moves_its_files_after_its_text_was_written_or_checked))
+  | (binary(map_free_check) & test(=a_part_is_drifted_when_its_files_changed_after_its_text_was_written_or_checked))
+  | (binary(map_free_check) & test(=an_item_flag_follows_the_text_shown_even_after_a_part_pass))
+  | (binary(map_free_check) & test(=only_parts_whose_code_is_all_skipped_tests_explain_missing_imports))
+  | test(=fog::tests::a_fog_entry_keeps_its_pr_and_why_for_each_kind_of_change)
+  | test(=fog::tests::fog_walks_local_commits_and_keeps_unread_changes_over_rewritten_history)
+  | test(=pr_to_try::tests::a_real_change_is_picked_over_newer_ones_not_worth_a_look)
+  | test(=pr_to_try::tests::nothing_is_offered_with_a_story_without_claude_or_a_map)
+  | (binary(map_edits) & test(=a_kept_text_recorded_as_a_pass_takes_the_pass_back_when_it_is_undone_or_discarded))
+  | (binary(map_edits) & test(=a_moved_default_branch_replays_the_pending_edits_and_drops_one_that_no_longer_applies_with_its_note))
+  | (binary(map_edits) & test(=on_a_default_branch_map_edits_are_drawn_over_it_and_survive_a_restart_and_undo_pops_them_and_discard_drops_them))
+  | (binary(map_edits) & test(=write_to_checkout_writes_the_edited_map_as_a_one_line_diff_and_keeps_the_edits_drawn_until_the_default_branch_holds_them))
+  | (binary(personal_map) & test(=restore_offers_the_backup_only_without_a_map_and_never_overwrites))
+  | (binary(personal_map) & test(=track_removes_only_the_marked_pairs_and_reports_other_ignores))
+  | test(=map::tests::see_the_code_of_a_step_keeps_its_parts_files_before_the_cap_of_80)
+  | test(=map::tests::the_map_reads_the_default_branch_else_the_checkout_else_a_pending_pr)
+  | test(=part_catch_ups::tests::reading_the_older_catch_up_while_the_new_one_is_written_clears_only_what_it_covers)
+)
+'''
