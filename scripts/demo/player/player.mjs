@@ -4,7 +4,7 @@
 import { clockOf } from "./clock.mjs";
 import { startInput } from "./input.mjs";
 import { lightsOf } from "./lights.mjs";
-import { answersOf, asPlayed, changesIn, explanationAt, later, leftOut, playedAt } from "./model.mjs";
+import { answersOf, asPlayed, changesIn, explanationAt, later, playedAt } from "./model.mjs";
 import { replies } from "./replies.mjs";
 
 const options = new URLSearchParams(location.search);
@@ -65,7 +65,6 @@ function comes(has) {
 }
 
 async function answered(name, args) {
-  if (Object.hasOwn(leftOut, name)) return { ok: true, body: leftOut[name] };
   if (!replies.kept.includes(name)) return { ok: true, body: replies.empty[name] ?? null };
   asking++;
   try {

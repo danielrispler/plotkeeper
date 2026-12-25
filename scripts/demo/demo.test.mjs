@@ -13,6 +13,8 @@ test("a question gets the newest reply that had arrived, never a later one", () 
     reply("map_history", { part: "cart" }, 90, 100, "cart, early"),
     reply("map_history", { part: "cart" }, 290, 300, "cart, late"),
     reply("map_history", { part: "mail" }, 190, 200, "no such part", false),
+    reply("map_history", { part: "orders" }, 90, 100, "orders, early"),
+    reply("map_history", { part: "orders" }, 900, 910, "orders, late"),
     reply("map_state", { fetch: true }, 90, 100, "state, early"),
     event("map-landed", 400, project),
     reply("map_state", { fetch: false }, 402, 480, "state, landed"),
@@ -21,7 +23,7 @@ test("a question gets the newest reply that had arrived, never a later one", () 
     reply("sessions", {}, 90, 100, ["one"]),
     event("sessions", 200, ["one", "two"]),
   ]);
-  const cart = { project, part: "cart" };
+  const [cart, orders] = ["cart", "orders"].map((part) => ({ project, part }));
   for (const [what, name, args, now, told, expected] of [
     ["the moment it arrived", "map_history", cart, 100, 0, { ok: true, body: "cart, early" }],
     ["between two replies", "map_history", cart, 299, 0, { ok: true, body: "cart, early" }],
@@ -31,6 +33,8 @@ test("a question gets the newest reply that had arrived, never a later one", () 
     ["never asked", "map_history", { project, part: "stock" }, 250, 0, null],
     ["whether it fetches first says nothing of what it shows", "map_state", { project, fetch: false }, 200, 0, { ok: true, body: "state, early" }],
     ["asked for by an event: the reply the recorded page got", "map_state", { project, fetch: false }, 401, 400, { from: 480 }],
+    ["asked for half a second after it: by the event", "map_history", orders, 400, 400, { from: 910 }],
+    ["asked for later than that: by something else", "map_history", orders, 399, 399, { ok: true, body: "orders, early" }],
     ["and once it is there", "map_state", { project, fetch: false }, 481, 400, { ok: true, body: "state, landed" }],
     ["a group of the page's own making", "map_place", { project, map: "{ }", groups: { "b.ts": ["b.ts"], "c.ts": ["c.ts"] } }, 300, 0, { ok: true, body: { "b.ts": [], "c.ts": ["mail"] } }],
     ["a path placed later", "map_place", { project, groups: { "a.ts": ["a.ts"], "c.ts": ["c.ts"] } }, 200, 0, { from: 300 }],
@@ -64,14 +68,18 @@ test("only a wait is shortened, from 2 s after the last thing an agent did", () 
 
 test("an agent that moves, changes its state or changes a file ends a wait", () => {
   const edited = { last_step: { tool: "Edit", detail: "cart/a.ts" } };
+  const writer = { id: "w1", status: "running", last_touch: null, last_step: null };
   const files = [{ files: { files: [{ path: "cart/a.ts", added: 1, removed: 0 }] } }];
   for (const [what, before, after, ends] of [
     ["a move", {}, moved, true],
     ["a state", {}, { state: "your_turn" }, true],
+    ["a turn nobody has looked at", {}, { unseen: true }, true],
+    ["a subagent that asks", { asker: { agent: null } }, { asker: { agent: "w1" } }, true],
+    ["a subagent's edit under way", { agents: [writer] }, { agents: [{ ...writer, ...edited }] }, true],
     ["an edit under way", {}, edited, true],
     ["the same file changed again", { last_touch: { path: "cart/a.ts", changed: true, at: 1 } }, { last_touch: { path: "cart/a.ts", changed: true, at: 2 } }, true],
     ["a turn's files", {}, { turns: files }, true],
-    ["a subagent", {}, { agents: [{ id: "w1", status: "running", last_touch: null, last_step: null }] }, true],
+    ["a subagent", {}, { agents: [writer] }, true],
     ["the same file read again", {}, { last_touch: { path: "cart/a.ts", changed: false, at: 2 } }, false],
     ["a command that ran", {}, { last_step: { tool: "Bash", detail: null } }, false],
   ]) {
@@ -110,15 +118,13 @@ test("pairs that break the cut's rule are refused, with what and where", () => {
   }
 });
 
-test("four replies go on without what the playable leaves out", () => {
+test("two replies go on without what the playable leaves out", () => {
   const source = JSON.stringify({ parts: [{ id: "cart" }, { id: "mail" }], zones: [{ id: "back" }], actors: [{ id: "buyer" }], laws: [] });
   const user = { positions: { cart: [1, 1] }, inside: { back: { stock: [5, 5] } }, tiers: { cart: "core" }, view: { x: 1, y: 2, scale: 1 }, widths: { cart: 300 } };
   const state = (more) => ({ project, source, user: { ...user, ...more } });
   const layout = { positions: { cart: [0, 0], buyer: [9, 9], gone: [7, 7] }, widths: { cart: 204, gone: 204 }, heights: { cart: 76 } };
   const week = { parts: { cart: { lines: 3, commits: [{ sha: "c1", subject: "Empty it", url: "https://example.com/c1", pr: 5 }] } }, areas_changed: 1 };
   for (const [what, name, body, given, expected] of [
-    ["nothing to accept or overturn", "pr_ratify", [{ id: "d1" }], null, []],
-    ["no review of the map's words", "pr_map_review", { state: "idle", changed: true }, null, null],
     ["commits as plain text", "map_week", week, null, { parts: { cart: { lines: 3, commits: [{ sha: "c1", subject: "Empty it", url: null, pr: null }] } }, areas_changed: 1 }],
     ["no saved camera, and its own arrangement", "map_state", state(), null, state({ view: null })],
     ["a layout's arrangement, of what is on the map", "map_state", state(), layout, state({ view: null, positions: { cart: [0, 0], buyer: [9, 9] }, inside: {}, widths: { cart: 204 }, heights: { cart: 76 } })],
@@ -155,7 +161,7 @@ const read = { chapters: [{}], stale: false, writing: false };
 test("the change is ready once its explanation is there", () => {
   for (const [what, brief, expected] of [
     ["ready", read, 7], ["none yet", null, null], ["being written", { ...read, chapters: [], writing: true }, null],
-    ["an older head's", { ...read, stale: true }, null], ["none was worth writing", { ...read, chapters: [], quiet: true }, null], ["it could not be written", { ...read, failed: "why" }, null],
+    ["an older head's", { ...read, stale: true }, null], ["none was worth writing", { ...read, quiet: true }, null], ["it could not be written", { ...read, failed: "why" }, null],
   ]) assert.equal(changeIn(ready(brief)), expected, what);
 });
 
@@ -189,7 +195,9 @@ test("an explanation that doesn't end on Could break is refused", () => {
     ["a map change that loosens the check", story(ends, { stored: { loosenings: [{ problem: "gone", owners: [] }] } }), {}, /#7 .*map check/],
     ["several chapters", { brief: { pr: 7, brief: { overview: [], chapters: [{ steps: ends }, { steps: ends }] } } }, {}, /#7 .*2 chapters/],
   ]) {
-    const lines = [reply("map_state", {}, 0, 5, ready(read, state)), told(20, got), diff(30)];
+    // The same change as it landed is read elsewhere.
+    const landed = reply("pr_brief", { number: 7, landed: "c1" }, 30, 35, story([step("Now")]));
+    const lines = [reply("map_state", {}, 0, 5, ready(read, state)), told(20, got), diff(30), landed];
     const refused = refusedExplanations(lines);
     assert.equal(refused.length, said ? 1 : 0, `${what}: ${refused}`);
     if (said) assert.match(refused[0], said, what);

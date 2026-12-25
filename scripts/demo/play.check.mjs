@@ -3,8 +3,8 @@
 // is also what gives it the focus.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { appendFileSync, cpSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, cpSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { until } from "./chrome.mjs";
@@ -465,12 +465,36 @@ describe("someone at the playable", { concurrency: 4 }, () => {
   for (const [what, run] of walks) test(what, { timeout: 180_000 }, run);
 });
 
+test("a build without a place goes into the site, whole, with what an older recorder kept left out", () => {
+  const older = join(scene.work, "older");
+  cpSync(recording, older, { recursive: true });
+  cutTape(older, () => (line) => {
+    if (line.name === "sessions") for (const session of line.data ?? line.body) session.line = "Said in the terminal";
+    if (line.name === "map_place" && line.ok) line.body["cart/placed-alone.ts"] = ["cart"];
+    return line.name === "pr_panel" ? { ...line, name: "pr_ratify" } : line;
+  });
+  // The tool of a repository of its own, so nothing is written into this one.
+  const [own, root] = [resolve(import.meta.dirname, "../.."), join(scene.work, "repository")];
+  cpSync(import.meta.dirname, join(root, "scripts/demo"), { recursive: true });
+  symlinkSync(join(own, "node_modules"), join(root, "node_modules"), "junction");
+  const { status, stdout, stderr } = build(scene, { tool: join(root, "scripts/demo/build.mjs") }, older, "--longest-wait", "3");
+  assert.equal(status, 0, stdout + stderr);
+  const inPlay = (name) => readFileSync(join(root, "site/play", name));
+  const still = inPlay("first-frame.webp");
+  assert.deepEqual([still.toString("latin1", 0, 4), still.toString("latin1", 8, 12), still.length > 5000], ["RIFF", "WEBP", true], "a picture");
+  assert.deepEqual([inPlay("LICENSE"), inPlay("layouts.json")], [readFileSync(join(scene.repo, "LICENSE")), readFileSync(join(import.meta.dirname, "layouts.json"))]);
+  const { lines } = JSON.parse(inPlay("recording.json"));
+  assert.deepEqual([lines.filter(({ name }) => name === "pr_ratify"), inPlay("recording.json").includes("Said in the terminal")], [[], false]);
+  assert(inPlay("recording.json").includes("cart/placed-alone.ts"));
+  assert.match(readFileSync(join(older, "strings.txt"), "utf8"), /^cart\/placed-alone\.ts$/m, "a path that only names what it was placed on is there to be read");
+});
+
 test("a recording that may not be published is refused, with what and where", () => {
   const refused = (name, spoil) => {
     const folder = join(scene.work, name);
     cpSync(recording, folder, { recursive: true });
     spoil(folder);
-    const { status, stderr } = build(scene, folder, "--out", join(scene.work, `${name}-play`));
+    const { status, stderr } = build(scene, {}, folder, "--out", join(scene.work, `${name}-play`));
     assert.equal(status, 1, name);
     return stderr;
   };

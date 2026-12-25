@@ -7,7 +7,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { startChrome, until } from "./chrome.mjs";
 import { linesOf } from "./player/replies.mjs";
 
-export const build = (scene, ...given) => spawnSync(process.execPath, [join(import.meta.dirname, "build.mjs"), ...given], { encoding: "utf8", env: { ...process.env, TMPDIR: scene.work } });
+/** Runs `build.mjs`, or the one at `tool`, on what is `given`. */
+export const build = (scene, { tool = join(import.meta.dirname, "build.mjs") }, ...given) => spawnSync(process.execPath, [tool, ...given], { encoding: "utf8", env: { ...process.env, TMPDIR: scene.work } });
 
 const layouts = {
   wide: { positions: { cart: [0, 0], checkout: [300, 0], orders: [600, 0], mail: [0, 150], back: [300, 150] }, widths: { cart: 214 }, heights: { cart: 76 } },
@@ -15,7 +16,7 @@ const layouts = {
 };
 /** Builds `recording` into the folder `name` of the scene's, with an arrangement for the parts the scene has. */
 export function playFrom(scene, recording, name) {
-  const { status, stdout, stderr } = build(scene, recording, "--out", join(scene.work, name), "--longest-wait", "3");
+  const { status, stdout, stderr } = build(scene, {}, recording, "--out", join(scene.work, name), "--longest-wait", "3");
   assert.equal(status, 0, stdout + stderr);
   writeFileSync(join(scene.work, name, "layouts.json"), JSON.stringify(layouts));
 }

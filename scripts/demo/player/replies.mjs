@@ -12,7 +12,7 @@ const kept = [
   // The free map: the scan, then each edit that places its loose files, worked out on the map it is given.
   "map_scan", "map_scan_edit",
   "map_history",
-  "pr_panel", "pr_brief_stored", "pr_brief", "pr_map_diff", "pr_map_review", "pr_ratify",
+  "pr_panel", "pr_brief_stored", "pr_brief", "pr_map_diff",
 ];
 const keptEvents = ["projects", "sessions", "map-landed"];
 
@@ -26,6 +26,7 @@ const empty = {
   map_proof: [],
   part_lines: [],
   pr_diff: { commit: "", short: "", label: "", url: null, files: [] },
+  pr_ratify: [],
   rounds: [],
   ruled_out: [],
   settings_files: { settings: null, keymap: null },
@@ -53,7 +54,7 @@ const blanked = (session) => blank(session, {
   blocked_commands: session.blocked_commands?.map((blocked) => blank(blocked, { command: null, reason: null })),
   stopped: blank(session.stopped, { message: null }),
   transcript: blank(session.transcript, { intention: null, responses: [] }),
-  turns: session.turns.map((turn) => blank(turn, { message: null, listed: [] })),
+  turns: session.turns.map((turn) => blank(turn, { message: null, listed: [], checks: [] })),
   agents: session.agents.map((agent) => blank(agent, { asked: null, result: null, last_step: stepOf(agent.last_step) })),
 });
 
@@ -63,15 +64,14 @@ const lists = {
   sessions: (list, project) => list.filter((session) => session.project === project).map(blanked),
 };
 
-// Links to GitHub, which name the repository's owner, are blank, and so is what `gh` and a failed run said: the playable draws none of it. A
-// PR's number stays.
+// Links to GitHub, which name the repository's owner, are blank, and so is what `gh` and a run said, was told or wrote: the playable draws none
+// of it. A PR's number stays, and what the build reads of a law's run (`spoils`, `model.mjs`).
 const unlinked = (item) => blank(item, { url: null });
 const blanks = {
   map_state: (state) => blank(state, {
     ci: blank(state.ci, { run_url: null, tail: "", note: null }),
-    law_patches: state.law_patches?.map(unlinked),
-    // The runs' total counts every project's.
-    runs: blank(state.runs, { total: null }),
+    law_patches: state.law_patches?.map((patch) => blank(patch, { url: null, line: null, diff: null, proof: null })),
+    runs: blank(state.runs, { runs: [], total: null }),
   }),
   map_week: (week) => ({ ...week, parts: Object.fromEntries(Object.entries(week.parts).map(([id, part]) => [id, { ...part, commits: part.commits.map(unlinked) }])) }),
 };

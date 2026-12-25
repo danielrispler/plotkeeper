@@ -130,12 +130,8 @@ function arranged({ source, user }, layout) {
   return { ...own, positions, inside: only(ids, layout.inside), widths: only(ids, layout.widths), heights: only(ids, layout.heights) };
 }
 
-/** What the page always gets for two commands, whatever the recording holds of them. */
-export const leftOut = { pr_ratify: [], pr_map_review: null };
-
-/** A reply as the playable gives it to the page. It leaves things out of four of them, and changes no word and no time. */
+/** A reply as the playable gives it to the page. It leaves things out of two of them, and changes no word and no time. */
 export function asPlayed(name, body, layout) {
-  if (Object.hasOwn(leftOut, name)) return leftOut[name];
   if (name === "map_week" && body) {
     const plain = (part) => ({ ...part, commits: part.commits.map((commit) => ({ ...commit, url: null, pr: null })) });
     return { ...body, parts: Object.fromEntries(Object.entries(body.parts).map(([id, part]) => [id, plain(part)])) };
