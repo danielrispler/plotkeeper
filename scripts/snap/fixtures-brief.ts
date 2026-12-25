@@ -1158,7 +1158,9 @@ const streamPage = (script: string, done: string): Fixture => {
       const panel = document.getElementById("map-brief");
       const said = (selector) => panel.querySelector(selector)?.textContent ?? null;
       const want = (what, got, wanted) => got === wanted || log("snap:fail " + what + ": " + JSON.stringify(got) + ", not " + JSON.stringify(wanted));
-      const next = async () => { document.getElementById("brief-next").click(); await wait(250); };
+      // A new step's words cross over the old ones; one that does not change crosses nothing.
+      const crossed = async () => { while (panel.querySelector(".brief-cols.swap")) await wait(10); await wait(50); };
+      const next = async () => { document.getElementById("brief-next").click(); await crossed(); };
       const place = () => [".brief-title", ".brief-body", "#brief-next", ".brief-dots"].map((each) => { const box = panel.querySelector(each).getBoundingClientRect(); return [box.x, box.y, box.height].map(Math.round).join(); }).join("|");
       document.querySelector("#map .plate[data-id=understanding]").click();
       await wait(300);
@@ -1220,12 +1222,15 @@ export const mapCatchUpStream = (): Fixture => ({ ...streamPage(`
       await next();
       want("the last page", said(".brief-title") + button.textContent, "Also changed in UnderstandingDone");
       want("no end while a rewrite waits", panel.querySelector(".story-bar"), null);
-      await wait(3000);
+      // The page's own watch of these words, had it begun one, ends before this one, which begins after it with the same rules.
+      const { watchSeen } = await import("./seen.js");
+      await new Promise((onSeen) => watchSeen(panel.querySelector(".brief-cols").firstElementChild, { active: () => true, onSeen }));
+      await wait(50);
       want("the fog stays", asked.includes("part_catch_up_done"), false);
       panel.querySelector(".stream-said button").click();
-      await wait(250);
+      await crossed();
       panel.querySelector(".stream-mark").click();
-      await wait(250);
+      await crossed();
       const foot = panel.querySelector(".brief-foot");
       const room = () => { const line = panel.querySelector(".stream-said"); return foot.offsetHeight + " " + (line.scrollWidth > line.clientWidth); };
       const rest = foot.offsetHeight;
@@ -1235,7 +1240,7 @@ export const mapCatchUpStream = (): Fixture => ({ ...streamPage(`
       want("the rewrite, asked for", said(".brief-title") + said(".stream-mark") + said(".stream-said"), "Opening a brief held the panelCorrected");
       for (let i = 0; i < 3; i++) await next();
       if (!panel.querySelector(".story-bar")) log("snap:fail no bar at the story's end");
-      await wait(1500);
+      for (let i = 0; i < 30 && !asked.includes("part_catch_up_done"); i++) await wait(50);
       want("the end read clears the fog", asked.includes("part_catch_up_done"), true);`, "catch-up stream ok"),
   realTime: "no frame tells that the end was seen",
 });
