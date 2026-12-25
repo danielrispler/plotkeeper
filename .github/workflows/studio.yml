@@ -27,7 +27,7 @@ jobs:
     # `static` runs fmt, machete, lint, build, knip, clippy and the map check, then the Node tests (package.json, `check:*`).
     # Linux runs each half in a job of its own (#510, #699). macOS runs both in one job, only on a Release PR (its branch is
     # `release-vX.Y.Z`): its runners are scarce, and a job can wait 15 minutes for one or never get it. Any other change's macOS
-    # run is the `npm run check` its author ran on a Mac. The snap fixtures run on Linux in `snap` below, and on a Release PR on macOS too (`snap.yml`).
+    # run is the `npm run check` its author ran on a Mac, then the nightly run on `main` (`nightly-macos.yml`). The snap fixtures run on Linux in `snap` below, and on a Release PR on macOS too (`snap.yml`).
     # No `if` here: a matrix job skipped whole reports as `matrix.name`, never as the required `ubuntu rust`.
     name: ${{ matrix.name }}
     strategy:

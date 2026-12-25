@@ -161,7 +161,14 @@ Run it only when Daniel explicitly asks to merge a PR (`/ship-it <n>`); never on
 4. `cargo run --bin wayfinder-startup -- --done <issue>` from the main checkout, where `<issue>` is the issue number in the branch name `issue-<issue>-<slug>`, not the PR number. It refuses while a PR still sits on the branch (`--help` lists the other refusals). A Release PR's branch, `release-vX.Y.Z`, has no issue: from the main checkout, run `git worktree remove .claude/worktrees/release-vX.Y.Z` and `git branch -D release-vX.Y.Z` instead.
 5. Delete the remote branch: `git push origin --delete <branch>`.
 6. Watch the merge commit's runs on `main` (`gh run list --branch main --commit <sha>`, then `gh run watch` on each, as background tasks) and tell Daniel of a failing test: unless the agent started Windows on the PR, it runs first there.
-7. `git pull --ff-only` in the main checkout. When plotkeeper changed, tell Daniel to stop plotkeeper (Ctrl+C) and run `npm run start`.
+7. Read the last nightly macOS result on `main` (`nightly-macos.yml`). This prints the red runs of the last commit it checked, and nothing when that commit is green. Don't read the newest run alone: a night on which `main` had not moved ends green without a macOS job, even when the commit is red.
+
+   ```
+   gh run list --workflow nightly-macos.yml --branch main --limit 100 --json headSha,conclusion,createdAt,url --jq 'map(select(.conclusion | IN("", "cancelled") | not)) | .[0].headSha as $sha | .[] | select(.headSha == $sha and .conclusion != "success") | "\(.createdAt) \(.headSha) \(.url)"'
+   ```
+
+   When it prints a run, find the failing test with `gh run view <id> --log-failed` and tell Daniel the test, the commit and the run's link. That commit is usually older than this merge.
+8. `git pull --ff-only` in the main checkout. When plotkeeper changed, tell Daniel to stop plotkeeper (Ctrl+C) and run `npm run start`.
 
 ## Pull requests as a triage surface
 

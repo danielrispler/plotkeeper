@@ -1,0 +1,73 @@
+name: Nightly macOS
+
+# `npm run check`'s steps on `main` on GitHub's macOS runner, every night and by hand (`gh workflow run nightly-macos.yml`), so a break
+# that shows only on a Mac is known within a day (spec #1626). It runs what `studio.yml`'s `macos` job runs on a Release PR, and no snap
+# fixture. The merge procedure (`docs/agents/issue-tracker.md`) reads its last result.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "43 0 * * *"
+
+# A second run waits for the first, then finds its commit checked.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # macOS runners are scarce, so none starts for a commit whose `macos` job already ended green or red. A cancelled or skipped job
+  # doesn't count. "Re-run all jobs" on a finished run checks its commit again, as a run in progress isn't listed here.
+  moved:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.moved.outputs.run }}
+    steps:
+      - id: moved
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/nightly-macos.yml/runs?head_sha=$GITHUB_SHA&status=completed&per_page=100" --jq '.workflow_runs[].id')
+          run=true
+          for id in $runs; do
+            finished=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" --jq '.jobs[] | select(.name == "macos" and (.conclusion == "success" or .conclusion == "failure")) | "\(.conclusion): \(.html_url)"')
+            if [ -n "$finished" ]; then echo "$GITHUB_SHA is already checked, $finished"; run=false; break; fi
+          done
+          echo "run=$run" | tee -a "$GITHUB_OUTPUT"
+
+  # The steps of `studio.yml`'s `check` job as its `macos` leg runs them; the reasons are there.
+  macos:
+    needs: moved
+    if: needs.moved.outputs.run == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          rustflags: ""
+          cache-workspaces: . -> target
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest,cargo-machete
+      - run: npm ci
+      # A test that hangs fails the step here: at the job's limit GitHub cancels the job, and a cancelled run is not reported.
+      - id: rust
+        timeout-minutes: 20
+        run: npm run build && node scripts/check/slot.mjs npm run check:rust
+        env:
+          NEXTEST_TEST_THREADS: 5
+      # A red Rust test leaves this half running.
+      - if: success() || steps.rust.outcome == 'failure'
+        run: node scripts/check/slot.mjs npm run check:static && npm run test:node
