@@ -13,10 +13,11 @@ const kept = [
   "map_scan", "map_scan_edit",
   "map_history",
   "pr_panel", "pr_brief_stored", "pr_brief", "pr_map_diff",
-  // A part's catch-up, for a film. The playable hides it.
   "part_catch_up",
 ];
 const keptEvents = ["projects", "sessions", "map-landed", "catch-up-draft", "catch-up-ended"];
+/** What is kept for a film alone, a part's catch-up as it is written: the playable hides Catch up, so its build publishes none of it. */
+export const forFilms = ["part_catch_up", "catch-up-draft", "catch-up-ended"];
 
 // What the page gets for a command that isn't kept, where null would not do.
 const empty = {

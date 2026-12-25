@@ -24,7 +24,7 @@ The address is the whole one that a running plotkeeper prints, **in quotes**, or
 - **One tab hears everything.** The recorder prints its DevTools address, through which it can be pressed from outside.
 - **A second tab walks.** It presses every part and reads the explanation of the change that is ready, again after each change that lands. So a press has an answer from its own time. It sends reads only.
 
-**What is kept** (`scripts/demo/player/replies.mjs`): the replies behind the map, a part and the explanation, of the recorded project alone. Of any other command, a new one included, only the name is kept. In a session, the conversation, the commands it ran, its process id and its terminal are blank.
+**What is kept** (`scripts/demo/player/replies.mjs`): the replies behind the map, a part and the explanation, of the recorded project alone. A part's Catch up is kept too when you press it in the first tab, for a film: the walking tab never asks for one, since asking writes it, and the build leaves it out. Of any other command, a new one included, only the name is kept. In a session, the conversation, the commands it ran, its process id and its terminal are blank.
 
 **What stays readable: each prompt you give an agent**, the names of the sessions, file paths, commit subjects, and the PR's title and explanation. So write every prompt of a recorded session as if it were public, and work in a folder under `/Users/Shared`: a home folder's path is private, and the build refuses it.
 

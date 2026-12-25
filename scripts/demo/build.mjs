@@ -13,6 +13,7 @@ import { gzipSync } from "node:zlib";
 import { startChrome, until } from "./chrome.mjs";
 import { filesIn, privateInFiles, tapeIn, writePage, writePlayer } from "./page.mjs";
 import { cutLines, pairsFor, refusedExplanations, refusedPairs } from "./player/model.mjs";
+import { forFilms } from "./player/replies.mjs";
 import { serve } from "./serve.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -86,7 +87,7 @@ async function build(recording, out, longest) {
   try {
     writePage(join(recording, "page"), folder);
     cpSync(licence, join(folder, "LICENSE"));
-    const played = cutLines(all, cut);
+    const played = cutLines(all.filter(({ name }) => !forFilms.includes(name)), cut);
     const published = { version, project, ...cut, lines: played };
     writePlayer(folder, published);
     writeFileSync(join(recording, "strings.txt"), `${[...stringsIn(published)].sort().join("\n")}\n`);
