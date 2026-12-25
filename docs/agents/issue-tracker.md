@@ -167,7 +167,15 @@ Run it only when Daniel explicitly asks to merge a PR (`/ship-it <n>`); never on
    gh run list --workflow nightly-macos.yml --branch main --limit 100 --json headSha,conclusion,createdAt,url --jq 'map(select(.conclusion | IN("", "cancelled") | not)) | .[0].headSha as $sha | .[] | select(.headSha == $sha and .conclusion != "success") | "\(.createdAt) \(.headSha) \(.url)"'
    ```
 
-   When it prints a run, find the failing test with `gh run view <id> --log-failed` and tell Daniel the test, the commit and the run's link. That commit is usually older than this merge. When it was the `moved` job that failed, no Mac ran: rerun it with `gh run rerun <id>`.
+   When it prints a run, find the failing test with `gh run view <id> --log-failed` and tell Daniel the test, the commit and the run's link. That commit is usually older than this merge. When it was the `moved` job that failed, no Mac ran: rerun it with `gh run rerun <id>`. When its `macos` job is `cancelled`, GitHub had no Mac free and nothing was tested: there is no failing test to report, and the next night tries again.
+
+   Then see whether the check still runs at all. This prints a line when no nightly run has ended green for 3 days (a night on which `main` had not moved ends green, so a quiet `main` prints nothing):
+
+   ```
+   gh run list --workflow nightly-macos.yml --branch main --status success --limit 1 --json createdAt --jq '(.[0].createdAt // "never") as $last | select($last == "never" or now - ($last | fromdateiso8601) > 3 * 86400) | "last green nightly run: \($last)"'
+   ```
+
+   When it prints one and the run above tested nothing, tell Daniel that no Mac has checked `main` since then.
 8. `git pull --ff-only` in the main checkout. When plotkeeper changed, tell Daniel to stop plotkeeper (Ctrl+C) and run `npm run start`.
 
 ## Pull requests as a triage surface
