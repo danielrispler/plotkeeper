@@ -588,6 +588,29 @@ walk("an explanation that is closed as it opens leaves the map as it was", async
   assert.equal(places.length, 1, `led all the while: ${places.join(", ")}`);
 });
 
+for (const [what, path, given] of [
+  ["a wheel", "/mouse", { width: 1300, height: 900, visitor: "mouse" }],
+  ["a finger", "/finger", { width: 390, height: 844, visitor: "touch" }],
+]) {
+  walk(`${what} over what is open scrolls the page around the frame`, async (t) => {
+    const page = await visit(t, { scene, server }, path, given);
+    for (const [call, open, over] of [['open("cart")', "part", "#map-side"], ['openChange("last")', "change", ".brief-cols"]]) {
+      await demo(page, call);
+      await opens(page, open, "page");
+      await whole(page, open === "part" ? "#map-sheet" : "#map-brief");
+      const [x, y] = await until("a place on it", () => spotOf(page, over), 3000);
+      const stood = await page.outside("scrollY");
+      if (what === "a wheel") await page.tab.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: 50 });
+      else await touch(page, Array.from({ length: 12 }, (_, i) => [x, y - i * 12]));
+      await until(`the page scrolls over ${over}`, async () => await page.outside("scrollY") > stood + 20, 3000);
+      assert.equal((await state(page)).open, open);
+      await page.outside("scrollTo(0, 0)");
+      await delay(300);
+    }
+    assert.deepEqual(page.errors, []);
+  });
+}
+
 walk("a height of its own moves no camera", async (t) => {
   const page = await visit(t, { scene, server }, "/mouse", { width: 1300, height: 900, visitor: "mouse" });
   const foot = () => page.js(`innerHeight; document.documentElement.clientHeight - document.getElementById("map-tray").getBoundingClientRect().bottom`);

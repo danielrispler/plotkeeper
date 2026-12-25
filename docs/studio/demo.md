@@ -108,6 +108,7 @@ Set on the frame's root element, these change how it looks and nothing else:
 | `--demo-ring` | `--ring-warm` | the ring's colour |
 | `--demo-change-start` | `0px` | from 640 px up, moves the explanation in from its left, as far as it stays inside |
 | `--demo-part-top` | `0px` | from 640 px up, moves a part's panel down, as far as it stays inside, and makes it as much shorter |
+| `--demo-open-height` | as high as it fits | below 640 px, the most height that a part's panel or the explanation takes, from `160px` up; the rest scrolls inside |
 
 ## Render a film
 

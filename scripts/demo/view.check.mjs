@@ -491,6 +491,11 @@ walk("the page around a frame without the strip offers the change itself", async
   await starts("5000px");
   const [far, right, room] = await card();
   assert(far > moved && right <= room, "and stays inside");
+  const high = () => page.js(`document.getElementById("map-brief").offsetHeight`);
+  const as = await high();
+  await page.js(`document.documentElement.style.setProperty("--demo-open-height", "160px")`);
+  assert.equal(await high(), as, "a height is for a phone alone");
+  await page.js(`document.documentElement.style.removeProperty("--demo-open-height")`);
   await page.outside("frame.contentWindow.demo.close()");
   await opens(page, null);
   // And a part's panel under them.
@@ -520,6 +525,35 @@ walk("on a phone the card in a led frame keeps its place", async (t) => {
   assert.equal(await page.js(`document.getElementById("map-tray").checkVisibility()`), false);
   const [left, right] = await page.js(`(({ left, right }) => [left, innerWidth - right])(document.getElementById("map-brief").getBoundingClientRect())`);
   assert.equal(left, right);
+});
+
+walk("on a phone what opens is no higher than the page around the frame says", async (t) => {
+  const page = await visit(t, { scene, server }, "/led-phone", { width: 390, height: 844, visitor: "touch" });
+  const holds = (px) => page.js(`document.documentElement.style.setProperty("--demo-open-height", "${px}")`);
+  await playsTo(page, explained + 100);
+  // Its box and the scroller in it, what doesn't fit, and which of its controls are whole inside, scrolled to the end.
+  const look = (box, scroller, ...controls) => page.js(`(() => {
+    const [box, scroller, ...controls] = ${JSON.stringify([box, scroller, ...controls])}.map((selector) => document.querySelector(selector));
+    scroller.scrollTop = 1e4;
+    const { top, bottom, height } = box.getBoundingClientRect();
+    return { height: Math.round(height), hidden: scroller.scrollTop > 0, inside: controls.every((node) => { const at = node.getBoundingClientRect(); return at.height > 0 && at.top >= top && at.bottom <= bottom && at.bottom <= innerHeight; }) };
+  })()`);
+  for (const [call, by, box, scroller, ...controls] of [['open("cart")', "part", "#map-side", "#map-side"], ['openChange("last")', "change", "#map-brief", ".brief-cols", ".brief-back", "#brief-next"]]) {
+    await demo(page, call);
+    await opens(page, by, "page");
+    await whole(page, by === "part" ? "#map-sheet" : "#map-brief");
+    if (by === "change") await lastStep(page);
+    const free = await look(box, scroller, ...controls);
+    assert(free.height > 200, `${box} has more to show than 200 px: ${free.height}`);
+    for (const [given, height] of [["200px", 200], ["50px", 160], ["2000px", free.height]]) {
+      await holds(given);
+      const held = await look(box, scroller, ...controls);
+      assert.deepEqual([held.height, held.inside, held.hidden || height === free.height], [height, true, true], `${box} at ${given}`);
+    }
+    await holds("");
+    assert.equal((await look(box, scroller)).height, free.height, "as before without it");
+  }
+  assert.deepEqual(page.errors, []);
 });
 
 walk("a film has no ring, and the row as the product draws it", async (t) => {

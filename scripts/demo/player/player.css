@@ -50,6 +50,8 @@ body > :not(.app, h1, .map-world, .demo-strip),
 .map-brief { margin-block-end: calc(var(--room) + var(--beside)); }
 /* A part that is pressed while the explanation is open shows over it, and closes back to it. */
 .map-side { z-index: var(--z-drawer); }
+/* The page around a frame scrolls on over what is open, which the product keeps for itself. */
+.map-side, .brief-cols { overscroll-behavior: auto; }
 
 /* The page around a frame can move the explanation beside its own words, and a part's panel under them; both stay inside. */
 @media (width >= 640px) {
@@ -63,15 +65,16 @@ body > :not(.app, h1, .map-world, .demo-strip),
 
 /* On a phone what opens comes from the foot, over the whole width. */
 @media (width < 640px) {
-  :root { --beside: var(--sp-4); }
+  /* The page around a frame can hold what opens to a height of its own; what doesn't fit scrolls inside. */
+  :root { --beside: var(--sp-4); --most: max(160px, var(--demo-open-height, 100%)); }
   /* The change that is ready stands under the parts, with its heading and its title. */
   :root:has(.demo-strip) .map-body { margin-block-end: calc(var(--room) + 72px); }
   .map-tray { inset-inline: var(--sp-4); inline-size: auto; padding: var(--sp-4); }
   .tray-note { display: none; }
   .map-stage:has(> .map-side:not([hidden])) > .map-tray { display: none !important; }
-  #map-side { inset: auto var(--sp-4) calc(var(--room) + var(--beside)); inline-size: auto; max-block-size: 62%; }
+  #map-side { inset: auto var(--sp-4) calc(var(--room) + var(--beside)); inline-size: auto; max-block-size: min(62%, var(--most)); }
   .map-side > #map-sheet { animation-name: demo-rise; }
-  .map-brief { inline-size: calc(100% - 2 * var(--sp-4)); max-block-size: calc(100% - var(--room) - 2 * var(--beside)); padding-inline: var(--sp-6); }
+  .map-brief { inline-size: calc(100% - 2 * var(--sp-4)); max-block-size: min(100% - var(--room) - 2 * var(--beside), var(--most)); padding-inline: var(--sp-6); }
 }
 @keyframes demo-rise { from { opacity: 0; transform: translateY(var(--panel-slide)); } }
 
