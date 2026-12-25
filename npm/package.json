@@ -1,6 +1,6 @@
 {
   "name": "plotkeeper",
-  "version": "0.11.2",
+  "version": "0.12.0",
   "description": "See what your coding agents are changing, live on a map of your codebase. For Claude Code, Codex, Antigravity CLI, Cursor, OpenCode, Qwen Code, GitHub Copilot and Cline, on macOS, Linux and Windows (preview)",
   "license": "MIT",
   "author": "Daniel Rispler",
@@ -47,10 +47,10 @@
     "launcher.js"
   ],
   "optionalDependencies": {
-    "plotkeeper-darwin": "0.11.2",
-    "plotkeeper-linux-x64": "0.11.2",
-    "plotkeeper-linux-arm64": "0.11.2",
-    "@danielrispler/plotkeeper-win32-x64": "0.11.2",
-    "@danielrispler/plotkeeper-win32-arm64": "0.11.2"
+    "plotkeeper-darwin": "0.12.0",
+    "plotkeeper-linux-x64": "0.12.0",
+    "plotkeeper-linux-arm64": "0.12.0",
+    "@danielrispler/plotkeeper-win32-x64": "0.12.0",
+    "@danielrispler/plotkeeper-win32-arm64": "0.12.0"
   }
 }

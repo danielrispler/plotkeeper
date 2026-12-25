@@ -2,6 +2,51 @@
 
 All notable changes to plotkeeper's npm package. Newest first; each version's section is the notes of its GitHub Release.
 
+## 0.12.0
+
+### Breaking
+
+- PR explanations and map text reviews no longer start by themselves. No pull request goes to a model until you press **Explain this PR**, or turn automatic explanations on for its project. Up to 0.11.2 they were on by default. A `settings.json` that already says `prBriefs.auto: true` keeps them on. (#1485)
+- `plotkeeper install` in a terminal now asks which agents to connect, and the first start's question changed with it. `plotkeeper install --yes`, or install with no terminal, no longer connects an agent you said no to: name it, as in `plotkeeper install codex`. A script that reads this output needs to expect it. (#1548)
+- `plotkeeper map check` can now fail on a map that passed: it follows imports through `tsconfig.json` and `jsconfig.json` path aliases. The failure names the link to add. (#1423)
+
+### Added
+
+- **See your agents at work on the map.** Each agent stands on the part of your code it last read or changed, with a mark when it needs you and a small square for each changed file. It works on the free map, before any model runs. (#1556)
+- Choose which agents to connect, by number or name, and connect or disconnect one later: `plotkeeper install codex`, `plotkeeper uninstall codex`. The terminal and the page say what each one needs before its sessions show. (#1548)
+- A part's history shows on every map, back to the first commit, and a merged PR's story is written when you ask for it. (#1271)
+- What you haven't looked at yet also shows on a map kept on your machine. (#1371)
+- A new map offers one merged PR to try an explanation on. (#1485)
+- The free map cuts your code by size, up to 15 parts where it can, and knows 22 more languages. (#1403)
+- Links between parts for Elixir. (#1451)
+- Resize a part from any side. (#1498)
+- Antigravity CLI can write summaries again, with its file, shell and MCP tools refused. (#1260)
+
+### Changed
+
+- The first map is one canvas from the first scan until it is ready, and you can explore it while its checks run. (#1360, #1471)
+- **Allow** shows the edit or the new file it allows. (#1432)
+- Long names show whole on large maps, and links are easier to see. (#1452)
+- Every button that starts a model run says what it uses: your plan, or a price. (#1272)
+- The build's time and price follow the size of your map. (#1409)
+- **Delete** on a session is now **Hide**, and cleared sessions stay in History. (#1524)
+- Uninstall asks before it deletes saved diffs, and says what it kept. (#1443)
+
+### Fixed
+
+- An upgrade or a break of over 30 days no longer loses your sessions. A saved state this version can't read is set aside, not overwritten. (#1522)
+- Finding what changed no longer stalls the page, and sees changes in large files. (#1525)
+- Claude Code's summary runs leave no transcript behind. (#1526)
+- After a failed login or a usage limit, **Retry** runs once you have logged in, and **Resume** says how many runs it starts. (#1433)
+- A summary knows the questions you answered, and no longer lists them as open. (#1431)
+- Codex: "Needs you" shows for its questions, ends when the approved command does, and its subagents no longer open turns of their own. (#1430, #1435, #1463, #1601)
+- The free map keeps folders such as `api/`, `client/` and `server/` that it used to leave out as copies. (#1409)
+- A `settings.json` with a comment after a trailing comma no longer falls back to the defaults. (#1503)
+- A press on a fold is no longer lost when the page redraws at that moment. (#1616, #1621)
+- A running subagent's log shows new entries as they come. (#1643)
+- A map written by a newer plotkeeper asks you to update, not to change the map. (#1520)
+- A map or workspace file with a very long pattern no longer stops plotkeeper. (#1602)
+
 ## 0.11.2
 
 ### Fixed
