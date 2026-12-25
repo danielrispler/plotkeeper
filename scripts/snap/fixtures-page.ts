@@ -515,19 +515,107 @@ export const logDone = () => ({
     for (const result of results) if (result.tabIndex !== 0 || !result.getAttribute("aria-label")) log("snap:fail a call's result takes no focus or has no name: " + result.outerHTML.slice(0, 80));
     ${foldHarness}
     const again = await (await fetch("/api/selected")).json();
-    const { followLog } = await import("./log.js");
     // Each read on brings one new reply, as a running log's does.
     const real = window.fetch;
     let offset = 1;
     window.fetch = async (url, init) => String(url).endsWith("/api/subagent_log")
       ? { ok: true, status: 200, json: async () => ({ entries: [{ kind: "reply", text: "Still reading." }], offset: ++offset }) }
       : real(url, init);
-    const readOn = () => followLog(document.querySelector(".subagent-log"), again.session.id, again.session.agents[0], { name: again.session.identity?.name ?? "the session", open() {} });
+    // The server sends the selection again, and the panel's log reads on.
+    const readOn = () => __snapEmit("selected", again);
     await foldHolds("a call's result", () => document.querySelector(".subagent-log details.log-call"), readOn);
     window.fetch = real;
     log("log ok");`,
   snapDone: "log ok",
 });
+/**
+ * A running subagent's log in the left panel reads on when the server sends the selection again (#1643): it opens at its bottom and follows
+ * it, stays where it was scrolled to, keeps an open result as it was left, misses nothing when two sends come close together, and says so
+ * when the subagent ends.
+ */
+export const logFollows = (): Fixture => {
+  const running = logFixture("running");
+  const replies = (from: string, count: number): LogEntry[] => Array.from({ length: count }, (_, i) => ({ kind: "reply", text: `${from} ${i + 1}` }));
+  const listed = running.sessions as Session[];
+  const ended = listed.map((each) => ({ ...each, agents: each.agents.map((agent) => ({ ...agent, status: "completed", ended_at: Date.now() })) }));
+  const reads = {
+    // The first call's title wraps while it runs and takes one line once it has its result, in the third read.
+    0: { entries: [{ kind: "call", id: "c0", tool: "Bash", detail: "grep -rn a-long-pattern ".repeat(12) }, ...replies("Opening reply", 60), { kind: "call", id: "c1", tool: "Bash", detail: "npm test" }], offset: 1 },
+    1: { entries: [{ kind: "result", id: "c1", text: Array.from({ length: 60 }, (_, i) => `line ${i + 1}`).join("\n"), failed: false, cut: false }, ...replies("Second read", 5)], offset: 2 },
+    2: { entries: [{ kind: "result", id: "c0", text: "none", failed: false, cut: false }, ...replies("Third read", 5)], offset: 3 },
+    3: { entries: replies("Fourth read", 5), offset: 4 },
+    // The server is slow here, so the next send comes before this read's answer.
+    4: { __delay: 100, value: { entries: replies("Fifth read", 1), offset: 5 } },
+    5: { entries: replies("Sixth read", 1), offset: 6 },
+    6: { entries: [], offset: 6 },
+  };
+  return {
+    ...running,
+    subagent_log: { __by: "offset", values: reads } as unknown as Reply<"subagent_log">,
+    snapScript: `
+    const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+    const again = await (await fetch("/api/selected")).json();
+    const box = () => document.querySelector("#map-panel .subagent-log");
+    const has = (words) => box().textContent.includes(words);
+    const scroller = () => { for (let at = box(); at; at = at.parentElement) if (at.scrollHeight > at.clientHeight && getComputedStyle(at).overflowY === "auto") return at; };
+    const atBottom = () => box().lastElementChild.getBoundingClientRect().bottom <= document.getElementById("map-panel").getBoundingClientRect().bottom;
+    const sent = async () => { __snapEmit("selected", again); await wait(50); };
+    await wait(300);
+    if (!scroller()) return log("snap:fail the log does not scroll in the panel");
+    if (!atBottom()) log("snap:fail a running log does not open at its bottom");
+    // A computed colour names its alpha only when it is not opaque.
+    if (/rgba|\\//.test(getComputedStyle(box().querySelector("header")).backgroundColor)) log("snap:fail the log's entries show through its header");
+    scroller().scrollTop = scroller().scrollHeight;
+    await sent();
+    if (!has("Second read 5")) return log("snap:fail the selection sent again shows no new entries");
+    if (!atBottom()) log("snap:fail a log at its bottom does not follow the new entries");
+    // An open result, scrolled and holding the focus, is left as it is.
+    const fold = () => [...box().querySelectorAll("details.log-call")].find((each) => each.textContent.includes("npm test")), result = () => fold().querySelector(".log-result");
+    fold().querySelector("summary").click();
+    await wait(20);
+    result().scrollTop = 30;
+    result().focus();
+    scroller().scrollTop = 600;
+    await wait(50);
+    const beside = [...box().querySelectorAll(".log-reply")].find((each) => each.textContent === "Opening reply 20");
+    const at = beside.getBoundingClientRect().top;
+    await sent();
+    if (!has("Third read 5")) log("snap:fail the third read's entries do not show");
+    const moved = beside.getBoundingClientRect().top - at;
+    if (!beside.isConnected || Math.abs(moved) > 1) log("snap:fail the text read in a log scrolled up moved by " + moved + " px");
+    if (!fold().open) log("snap:fail an open result shut when the log read on");
+    if (result().scrollTop !== 30) log("snap:fail an open result scrolled from 30 to " + result().scrollTop + " when the log read on");
+    if (document.activeElement !== result()) log("snap:fail an open result lost the focus when the log read on");
+    // A row that takes the focus comes out from under the header.
+    const summary = box().querySelector("details.log-call summary");
+    scroller().scrollTop += summary.getBoundingClientRect().top - box().getBoundingClientRect().top - 20;
+    summary.focus();
+    if (summary.getBoundingClientRect().top < box().querySelector("header").getBoundingClientRect().bottom) log("snap:fail the header hides the row that has the focus");
+    scroller().scrollTop = scroller().scrollHeight;
+    await sent();
+    if (!has("Fourth read 5") || !atBottom()) log("snap:fail a log back at its bottom does not follow again");
+    // Two sends, the second before the first one's read is back.
+    __snapEmit("selected", again);
+    await sent();
+    await wait(200);
+    if (!has("Fifth read 1") || !has("Sixth read 1")) log("snap:fail the later of two close sends is lost");
+    if (box().textContent.split("Fifth read 1").length !== 2) log("snap:fail an entry shows twice");
+    // The subagent ends with nothing more in its log.
+    const ended = ${JSON.stringify(ended)};
+    __snapEmit("sessions", ended);
+    __snapEmit("selected", { session: ended[0], agent: again.agent });
+    await wait(50);
+    if (!box().querySelector(".log-meta").textContent.endsWith("done")) log("snap:fail the header of an ended subagent says " + box().querySelector(".log-meta").textContent);
+    // The log opened twice in a row: the panel's second box is filled too.
+    const { showPanel } = await import("./panel.js");
+    for (let i = 0; i < 2; i++) showPanel({ kind: "log", session: again.session.id, agent: again.agent });
+    await wait(100);
+    if (!has("Opening reply 1")) log("snap:fail a log opened twice in a row is empty");
+    else if (scroller().scrollTop !== 0) log("snap:fail an ended log does not open at its top");
+    log("log follows ok");`,
+    snapDone: "log follows ok",
+  };
+};
 /** The palette open (#220), so the hover check reaches its rows. */
 export const paletteOpen = () => {
   const snapScript = `document.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyP", key: "P", metaKey: true, shiftKey: true, bubbles: true }));

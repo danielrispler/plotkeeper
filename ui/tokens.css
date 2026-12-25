@@ -90,7 +90,7 @@
   --map-gutter: 32px; --map-sheet: 360px; --map-sheet-min: 300px; --sheet-handle: 6px; --drawer-code: 280px; --tray: 300px;
   /* The glass of every card over the map (#385), Treatment C's part sheet: the left panel and the sheet share it. They are inset from the map's
      edges, the diff widens the panel, and a card slides in 12 px with a fade on Treatment C's ease. */
-  --glass: #1c1d20f2; --glass-blur: 18px; --glass-radius: 14px; --glass-shadow: inset 0 1px 0 #ffffff14, 0 0 0 1px #ffffff10, 0 24px 60px #000b;
+  --glass: #1c1d20f2; --glass-opaque: #1c1d20; --glass-blur: 18px; --glass-radius: 14px; --glass-shadow: inset 0 1px 0 #ffffff14, 0 0 0 1px #ffffff10, 0 24px 60px #000b;
   --inset: 22px; --panel-wide: 780px; --panel-slide: 12px; --glass-in: 350ms; --glass-ease: cubic-bezier(.2,.7,.2,1);
   /* The plan view (#899, B3 of spec #892's prototype): the column of step numbers, each number's ring, the step's title, and the width of a
      Files line's part name, and the left panel's width while it shows. It lights in the brief's own light, never a colour of its own. */
