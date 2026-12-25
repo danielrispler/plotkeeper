@@ -61,6 +61,11 @@ impl Studio {
         {
             return Vec::new();
         }
+        let known = self.sessions.get(&event.session_id);
+        let past = known.and_then(|s| s.past_turn(&event));
+        if let Some(session) = known {
+            session.spare_running_turn(&mut event);
+        }
         let looks = self.looks(&event);
         let touches = self.touches(&event);
         let command = event.tool().and_then(|t| t.command.as_deref());
@@ -89,6 +94,7 @@ impl Studio {
             durations: &mut self.durations,
             replay,
             own: event.agent_id.is_none(),
+            past,
             at: event.studio_received_ms,
             id: Some(event.call_id().to_string()).filter(|id| !id.is_empty()),
             called,
@@ -211,6 +217,8 @@ struct Take<'a> {
     replay: bool,
     /// The event is the session's own agent's, not a subagent's.
     own: bool,
+    /// The earlier turn the event is of, when its line landed late (`Session::past_turn`).
+    past: Option<usize>,
     at: u64,
     /// The event's call id, if it names one.
     id: Option<String>,
@@ -333,7 +341,7 @@ impl Take<'_> {
     /// keep its session from going idle, but its folder and steps are its own.
     fn follow_folder(&mut self, own_id: &str, command: Option<&str>) {
         let (session, event) = (&mut *self.session, self.event);
-        if self.own && !event.cwd.is_empty() {
+        if self.own && self.past.is_none() && !event.cwd.is_empty() {
             session.cwd.clone_from(&event.cwd);
             let last = event.cwd.rsplit('/').next().unwrap_or_default();
             session.folder_name = if last.is_empty() { &event.cwd } else { last }.into();
@@ -382,6 +390,11 @@ impl Take<'_> {
                 session.keep_end_trees(&event.studio_turn_end);
             }
         }
+        // The hook takes a late line for a turn of its own, which ends the running one: these are the running turn's trees,
+        // and the hook has forgotten the worktrees it touched so far, so a later end may not name them again.
+        if self.past.is_some() && self.in_turn && event.capabilities.turn_trees {
+            session.keep_end_trees(&event.studio_turn_end);
+        }
         if self.starts {
             session.turn.clone_from(&event.prompt_id);
             session.reopen_turn();
@@ -389,6 +402,7 @@ impl Take<'_> {
         }
         if opens {
             session.turns.push(Turn {
+                prompt_id: event.prompt_id.clone().filter(|_| self.starts),
                 started_at: at,
                 ..Turn::default()
             });
@@ -511,7 +525,7 @@ impl Take<'_> {
                 Happened::ToolStart { .. } | Happened::TurnStart { .. } | Happened::SubagentEnd
             )
         });
-        if acts {
+        if acts && self.past.is_none() {
             let agent = &event.agent_id;
             self.session
                 .blocks
@@ -768,6 +782,10 @@ impl Take<'_> {
                 task: None,
             }),
         }
+        // An earlier turn's was moved on from.
+        if self.past.is_some() {
+            return;
+        }
         let agent = event.agent_id.clone();
         session.block(
             Cause::Denied,
@@ -784,8 +802,14 @@ impl Take<'_> {
     /// recorded as a question's, so its turn's summary and the history read it as one.
     fn question_replied(&mut self, call: &str, replies: &[crate::Answered]) {
         // An answer its own call returned (#1463) closes that call's block alone, as its end does.
+        // An earlier turn's answers none the running turn asked.
         if !self.event.tool_ends() {
-            self.session.blocks.retain(|b| b.cause != Cause::Question);
+            let session = &mut *self.session;
+            let running = self.past.and(session.current_turn());
+            let started = running.map(|turn| session.turns[turn].started_at);
+            session.blocks.retain(|b| {
+                b.cause != Cause::Question || started.is_some_and(|started| b.at >= started)
+            });
         }
         if replies.is_empty() {
             return;
@@ -846,7 +870,6 @@ impl Take<'_> {
             && self.event.has(|h| matches!(h, Happened::TasksReported(_)))
             && !late;
         let session = &mut *self.session;
-        session.reply.clear();
         let sender = match origin {
             Some(Origin::Daniel) => Sender::Daniel,
             Some(Origin::WakeUp) if told => {
@@ -857,7 +880,26 @@ impl Take<'_> {
         };
         let wake_up = !sender.is_daniels();
         self.background_retries_reported(prompt);
+        // A late prompt is an earlier turn's, or one queued for the latest turn, which goes on as that turn's.
+        let past = self.past.map(|past| self.session.late_prompt_turn(past));
+        let latest = self.session.current_turn();
+        let latest = latest.filter(|t| self.session.turns[*t].prompt.is_empty());
+        if let Some(turn) = past.filter(|turn| Some(*turn) != latest) {
+            self.checks_reported();
+            let (at, text) = (self.at, prompt.to_owned());
+            let prompt = Prompt {
+                at,
+                sender,
+                turn: Some(turn),
+                text,
+            };
+            self.session.take_late_prompt(turn, prompt);
+            return;
+        }
         let session = &mut *self.session;
+        if past.is_none() {
+            session.reply.clear();
+        }
         match &sender {
             // The row says which worker returned until the session's next step; a late wake-up
             // leaves the running turn's.
@@ -894,11 +936,19 @@ impl Take<'_> {
         // Daniel's prompt, queued too, answers a round's questions, as its form does (spec #967,
         // Q18), and moves past Codex's question (#1435); a wake-up is not his, so the round stays open through its
         // turn (spec #998).
+        // One that lands late answers only what was asked before its turn started.
         if !wake_up {
-            (session.blocks).retain(|b| !matches!(b.cause, Cause::Round | Cause::Question));
+            let started = past.map(|turn| session.turns[turn].started_at);
+            (session.blocks).retain(|b| {
+                !matches!(b.cause, Cause::Round | Cause::Question)
+                    || started.is_some_and(|started| b.at >= started)
+            });
         }
-        // A prompt with its running turn's id is the next turn's (danielrispler/Falinks#434, decision 4).
-        if self.event.prompt_id.is_some() && !self.starts && self.in_turn {
+        // A prompt with its running turn's id is the next turn's (danielrispler/Falinks#434, decision 4). One whose turn
+        // already started is taken as at that start, so it answers nothing that asked since.
+        if past.is_some() {
+            session.take_prompt(prompt, true);
+        } else if self.event.prompt_id.is_some() && !self.starts && self.in_turn {
             session.queued.push(prompt);
         } else {
             session.take_prompt(prompt, self.starts || !self.in_turn);
@@ -984,9 +1034,15 @@ impl Take<'_> {
     /// The main agent's reply in an event of its own. Cursor's can land just after its turn's
     /// `stop` (#369): it is that turn's, unless the turn has one or another has started. The `stop`
     /// asked for no wanted summary, having no reply, so a long reply asks now, with the card it
-    /// raised.
+    /// raised. An earlier turn's is that turn's, unless it has one.
     fn reply(&mut self, reply: &str) {
         let session = &mut *self.session;
+        if let Some(turn) = self.past {
+            if session.turns[turn].reply.is_empty() {
+                session.turns[turn].replied(reply);
+            }
+            return;
+        }
         let ended = session
             .turns
             .last()
@@ -995,11 +1051,9 @@ impl Take<'_> {
             (Some(id), Some(stopped)) if stopped.card == id => {
                 let card = stopped.requested.then(|| id.clone());
                 let reply = reply.trim();
-                let message = reply.lines().map(str::trim).find(|l| !l.is_empty());
-                stopped.message = message.map(Into::into);
                 if let Some(turn) = session.turns.last_mut() {
-                    turn.reply = reply.into();
-                    turn.message = message.map(Into::into);
+                    turn.replied(reply);
+                    stopped.message.clone_from(&turn.message);
                 }
                 if !self.replay && wants_summary(reply, session.needs_you()) {
                     self.outputs.push(Output::Summary(
@@ -1187,7 +1241,7 @@ impl Take<'_> {
                 session.recheck(turn, list, self.roots, self.durations);
             }
         }
-        if self.own {
+        if self.own && self.past.is_none() {
             session.returned = None;
             let step = Step::new(&tool.name, &tool.input, &event.cwd);
             session.agent.step(step, event.call_id(), at);
@@ -1208,8 +1262,12 @@ impl Take<'_> {
                 agent: call.agent.clone(),
                 questions: call.input["questions"].clone(),
                 answer: Answer::Open,
-                turn: session.current_turn(),
+                turn: self.past.or(session.current_turn()),
             });
+        }
+        // An earlier turn's call neither asks nor is what a permission notice is about.
+        if self.past.is_some() {
+            return;
         }
         let asks = tool.asks().then(|| match tool.kind {
             ToolKind::Question => WaitingOn::questions(&tool.input["questions"], "question"),

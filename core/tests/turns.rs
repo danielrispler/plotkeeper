@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use studio_core::{CardRequest, Change, Output, Purpose, State, Studio};
 
 use crate::common;
-use State::{Running, YourTurn};
+use State::{NeedsYou, Running, YourTurn};
 
 /// Lines 1297 to 1329 of the day, session 2afc85f5 only: its worker's handback (lines 1 to 5), the
 /// wake-up (line 6) and its step, the prompt Daniel queued (line 9, the running turn's prompt id),
@@ -272,4 +272,432 @@ fn a_queued_wake_up_names_its_worker_after_a_step_of_the_turn_it_was_queued_in()
     assert_eq!(wakes.len(), 3);
     assert!(wakes[2].1, "{wakes:?}");
     assert!(wakes[2].0.starts_with("worker "), "{wakes:?}");
+}
+
+const LATE: &str = "7d0e4c52-1b3a-4f86-9e27-5a8c6b1d0f43";
+
+/// A line of session `LATE` at `at`, under prompt `id`.
+fn under(id: &str, name: &str, at: u64, extra: Value) -> String {
+    let mut base = common::base(LATE, name, "/w/repo", at);
+    base["prompt_id"] = id.into();
+    common::with(base, extra)
+}
+
+fn prompted(id: &str, at: u64) -> String {
+    under(
+        id,
+        "UserPromptSubmit",
+        at,
+        json!({ "prompt": format!("Go {id}.") }),
+    )
+}
+
+fn called(id: &str, name: &str, at: u64, (tool, file): (&str, &str)) -> String {
+    let call =
+        json!({ "tool_name": tool, "tool_use_id": file, "tool_input": { "file_path": file } });
+    under(id, name, at, call)
+}
+
+/// Session `LATE` after `lines`, taken live, once a replay of them is checked to give the same.
+fn taken(case: &str, lines: &[String]) -> Studio {
+    let mut studio = Studio::default();
+    for line in lines {
+        common::apply_looking(&mut studio, line, |_| None);
+    }
+    let seen = |studio: &Studio| {
+        let session = studio.session(LATE).unwrap();
+        let rows = session.ledger.rows().to_vec();
+        (
+            session.state,
+            session.turns.clone(),
+            session.agent.last_touch.clone(),
+            rows,
+        )
+    };
+    assert_eq!(seen(&studio), seen(&Studio::replayed(lines)), "{case}");
+    studio
+}
+
+/// What a late line may not move, and what it may add to: the session's state, its folder, the file of its step, and
+/// each turn's prompt and reply.
+type Shown<'a> = (State, &'a str, &'a str, Vec<(&'a str, &'a str)>);
+
+/// #1601: the hooks are async, so a line of an earlier prompt can land once the next prompt's turn runs, or after it
+/// ended. It starts no turn and ends none, and what it reports goes to its own turn.
+#[test]
+#[allow(clippy::too_many_lines, reason = "one table of late lines")]
+fn a_late_line_of_an_earlier_prompt_starts_no_turn_and_ends_none() {
+    let old = ("Read", "/w/repo/a");
+    let step = called("p2", "PreToolUse", 5, ("Edit", "/w/repo/b"));
+    let running = vec![
+        prompted("p1", 1),
+        called("p1", "PreToolUse", 2, old),
+        prompted("p2", 4),
+        step.clone(),
+    ];
+    let and = |lines: &[String], more: &[String]| [lines, more].concat();
+    let moved = |line: String| {
+        let line: Value = serde_json::from_str(&line).unwrap();
+        common::with(line, json!({ "cwd": "/w/other" }))
+    };
+    let said = |id: &str, at: u64, reply: &str| {
+        let fields = json!({ "last_assistant_message": reply, "background_tasks": [] });
+        under(id, "Stop", at, fields)
+    };
+    let idle = json!({ "notification_type": "idle_prompt" });
+    let notice = |id: &str, at: u64| {
+        let fields = json!({ "notification_type": "permission_prompt" });
+        under(id, "Notification", at, fields)
+    };
+    let asked = |name: &str, at: u64| {
+        let questions = json!({ "questions": [{ "question": "Which?" }] });
+        let call =
+            json!({ "tool_name": "AskUserQuestion", "tool_use_id": "q", "tool_input": questions });
+        under("p1", name, at, call)
+    };
+    let command = json!({ "tool_name": "Bash", "tool_use_id": "x", "tool_input": { "command": "x" }, "reason": "No." });
+    let asks_leave = under("p1", "PermissionRequest", 6, command.clone());
+    let blocked = under("p2", "PermissionDenied", 6, command.clone());
+    let (p1, p2) = (("Go p1.", ""), ("Go p2.", ""));
+    let rows: Vec<(&str, Vec<String>, Shown)> = vec![
+        (
+            "a result",
+            and(&running, &[called("p1", "PostToolUse", 6, old)]),
+            (Running, "/w/repo", "b", vec![p1, p2]),
+        ),
+        (
+            "a call that ran in another folder",
+            and(
+                &running,
+                &[moved(called("p1", "PreToolUse", 6, ("Read", "/w/repo/c")))],
+            ),
+            (Running, "/w/repo", "b", vec![p1, p2]),
+        ),
+        (
+            "its end, whose reply is its own turn's",
+            and(&running, &[said("p1", 6, "Did p1.")]),
+            (Running, "/w/repo", "b", vec![("Go p1.", "Did p1."), p2]),
+        ),
+        (
+            "an end with a reply does not give it to the running turn",
+            and(&running, &[said("p1", 6, "Did p1."), said("p2", 7, "")]),
+            (YourTurn, "/w/repo", "b", vec![("Go p1.", "Did p1."), p2]),
+        ),
+        (
+            "a call while the running turn's blocked command waits",
+            and(
+                &running,
+                &[
+                    blocked,
+                    called("p1", "PreToolUse", 7, ("Read", "/w/repo/c")),
+                ],
+            ),
+            (NeedsYou, "/w/repo", "b", vec![p1, p2]),
+        ),
+        (
+            "a question's call whose result never lands",
+            and(&running, &[asked("PreToolUse", 6)]),
+            (Running, "/w/repo", "b", vec![p1, p2]),
+        ),
+        (
+            "a permission request",
+            and(&running, &[asks_leave]),
+            (Running, "/w/repo", "b", vec![p1, p2]),
+        ),
+        (
+            "a command auto mode blocked",
+            and(
+                &running,
+                &[under("p1", "PermissionDenied", 6, command.clone())],
+            ),
+            (Running, "/w/repo", "b", vec![p1, p2]),
+        ),
+        (
+            "a question's call that lands after its result",
+            [
+                &running[..2],
+                &[asked("PostToolUse", 3)],
+                &running[2..],
+                &[asked("PreToolUse", 6)],
+            ]
+            .concat(),
+            (Running, "/w/repo", "b", vec![p1, p2]),
+        ),
+        (
+            "a call whose result never lands, before the running turn's permission notice",
+            and(
+                &running,
+                &[
+                    called("p1", "PreToolUse", 6, ("Read", "/w/repo/c")),
+                    notice("p2", 7),
+                    called("p2", "PostToolUse", 8, ("Edit", "/w/repo/b")),
+                ],
+            ),
+            (Running, "/w/repo", "b", vec![p1, p2]),
+        ),
+        (
+            "a permission notice, which may be of a worker that still runs",
+            and(&running, &[notice("p1", 6)]),
+            (NeedsYou, "/w/repo", "b", vec![p1, p2]),
+        ),
+        (
+            "an MCP server's question",
+            and(&running, &[under("p1", "Elicitation", 6, json!({}))]),
+            (Running, "/w/repo", "b", vec![p1, p2]),
+        ),
+        (
+            "its idle notice",
+            and(&running, &[under("p1", "Notification", 6, idle)]),
+            (Running, "/w/repo", "b", vec![p1, p2]),
+        ),
+        (
+            "a result once the next turn ended",
+            and(
+                &running,
+                &[
+                    said("p2", 6, "Did p2."),
+                    called("p1", "PostToolUse", 7, old),
+                ],
+            ),
+            (YourTurn, "/w/repo", "b", vec![p1, ("Go p2.", "Did p2.")]),
+        ),
+        (
+            "a prompt once the next turn ended",
+            and(&running, &[said("p2", 6, "Did p2."), prompted("p1", 7)]),
+            (YourTurn, "/w/repo", "b", vec![p1, ("Go p2.", "Did p2.")]),
+        ),
+        (
+            "the prompt of a turn that opened on its step",
+            and(&running[1..], &[prompted("p1", 6)]),
+            (Running, "/w/repo", "b", vec![p1, p2]),
+        ),
+        (
+            "a prompt queued in it names the turn it started",
+            vec![
+                prompted("p1", 1),
+                step.clone(),
+                under("p1", "UserPromptSubmit", 6, json!({ "prompt": "Queued." })),
+            ],
+            (Running, "/w/repo", "b", vec![p1, ("Queued.", "")]),
+        ),
+        // As before #1601: a prompt with the last turn's own id.
+        (
+            "the last turn's prompt sent again after it ended opens a turn",
+            and(&running, &[said("p2", 6, "Did p2."), prompted("p2", 7)]),
+            (Running, "/w/repo", "b", vec![p1, ("Go p2.", "Did p2."), p2]),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (case, lines, want) in &rows {
+        let studio = taken(case, lines);
+        let session = studio.session(LATE).unwrap();
+        let step = session.agent.last_step.as_ref().unwrap();
+        let turns = session.turns.iter();
+        let shown = (
+            session.state,
+            session.cwd.as_str(),
+            step.detail.as_deref().unwrap_or_default(),
+            turns
+                .map(|t| (t.prompt.as_str(), t.reply.as_str()))
+                .collect(),
+        );
+        if shown != *want {
+            wrong.push(format!("{case}: {shown:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// #1601's sequence: a late call and its result are of their own turn, whichever lands first, and the agent stays on the
+/// file it edited since.
+#[test]
+fn a_late_call_is_its_own_turns_and_leaves_the_agent_on_its_file() {
+    let edit = ("Edit", "/w/repo/b");
+    let (old, unseen) = (("Read", "/w/repo/a"), ("Read", "/w/repo/d"));
+    let question = json!({ "tool_name": "AskUserQuestion", "tool_use_id": "q",
+        "tool_input": { "questions": [{ "question": "Which?" }] } });
+    let lines = [
+        prompted("p1", 1),
+        called("p1", "PreToolUse", 2, old),
+        prompted("p2", 3),
+        called("p2", "PostToolUse", 4, edit),
+        called("p1", "PostToolUse", 5, old),
+        called("p1", "PostToolUse", 6, unseen),
+        under("p1", "PreToolUse", 7, question),
+        called("p2", "PostToolUse", 8, ("Read", "/w/repo/c")),
+    ];
+
+    let studio = taken("late calls", &lines);
+
+    let session = studio.session(LATE).unwrap();
+    assert_eq!(session.turns.len(), 2);
+    let on = session.agent.last_touch.as_ref().unwrap();
+    assert_eq!((on.path.as_str(), on.changed), (edit.1, true));
+    for (_, call) in [old, unseen] {
+        let row = session.ledger.row(None, call).unwrap();
+        assert_eq!((row.turn, row.outcome.is_some()), (Some(0), true), "{call}");
+    }
+    assert_eq!(session.questions[0].turn, Some(0));
+}
+
+/// #1601: a late prompt's place is before the later turns' prompts, as the last of Daniel's is the one a card is on.
+#[test]
+fn a_late_prompt_is_not_the_latest() {
+    let lines = [
+        called("p1", "PreToolUse", 1, ("Read", "/w/repo/a")),
+        prompted("p2", 2),
+        prompted("p1", 3),
+    ];
+
+    let studio = taken("a late prompt", &lines);
+
+    let prompts = studio.session(LATE).unwrap().prompts.iter();
+    let prompts: Vec<_> = prompts.map(|p| (p.text.as_str(), p.turn)).collect();
+    assert_eq!(prompts, [("Go p1.", Some(0)), ("Go p2.", Some(1))]);
+}
+
+/// #1601: Daniel's prompt queued in a turn, whose line lands once the turn it started runs, still does what a prompt does:
+/// it starts planning and answers the round.
+#[test]
+fn a_queued_prompt_that_lands_late_starts_planning_and_answers_the_round() {
+    let step = |at: u64| called("p2", "PreToolUse", at, ("Read", "/w/repo/a"));
+    let round = json!({ "studio_turn": format!("{LATE}@2"), "studio_questions": 1 });
+    let mut lines = vec![
+        prompted("p1", 1),
+        under("p1", "Stop", 2, json!({})),
+        common::event(LATE, studio_core::ROUND, "/w/repo", 3, round),
+        step(4),
+    ];
+    let shown = |lines: &[String]| {
+        let studio = taken("a queued prompt", lines);
+        let session = studio.session(LATE).unwrap();
+        (
+            session.state,
+            session.work.planning.is_some(),
+            session.turns.len(),
+        )
+    };
+    assert_eq!(shown(&lines), (NeedsYou, false, 2));
+
+    lines.push(under(
+        "p1",
+        "UserPromptSubmit",
+        5,
+        json!({ "prompt": "/grilling 12" }),
+    ));
+
+    assert_eq!(shown(&lines), (Running, true, 2));
+
+    // A round of the turn it started came after it, so it is no answer to that.
+    let round = json!({ "studio_turn": format!("{LATE}@5"), "studio_questions": 1 });
+    let own = [
+        prompted("p1", 1),
+        step(4),
+        under("p2", "Stop", 5, json!({})),
+        common::event(LATE, studio_core::ROUND, "/w/repo", 6, round),
+        under(
+            "p1",
+            "UserPromptSubmit",
+            7,
+            json!({ "prompt": "/grilling 12" }),
+        ),
+    ];
+    assert_eq!(shown(&own), (NeedsYou, true, 2));
+}
+
+/// #1601: a late line, in a folder the running turn has not touched, has no worktree looked at, and its end makes no card.
+#[test]
+fn a_late_line_has_no_worktree_looked_at() {
+    let elsewhere = |line: String| line.replace("/w/repo", "/w/other");
+    let log = [
+        prompted("p1", 1),
+        prompted("p2", 2),
+        elsewhere(called("p1", "PostToolUse", 3, ("Read", "/w/repo/a"))),
+        elsewhere(under("p1", "Stop", 4, json!({}))),
+        under("p2", "Stop", 5, json!({})),
+    ];
+
+    let (looks, cards) = live(&log.join("\n"), LATE);
+
+    let ends = [(2, Purpose::TurnEnd), (5, Purpose::TurnEnd)];
+    assert_eq!(looks, [&[(1, Purpose::Base)][..], &ends].concat());
+    assert_eq!(cards.len(), 2);
+}
+
+/// #1601: the hook takes a late line for a turn of its own, so its start trees are no turn's, and its end trees are those
+/// of the turn it took it to end, the running one, which keeps them until a later end. A worker a late spawn names first
+/// is of the turn that spawned it.
+#[test]
+fn a_late_lines_end_trees_are_the_running_turns_and_its_worker_is_its_own_turns() {
+    let tree = |line: String, start: &str, end: &str| {
+        let root = |tree: &str| json!({ "/w/repo": tree });
+        let line = serde_json::from_str(&line).unwrap();
+        common::with(
+            line,
+            json!({ "studio_turn_start": root(start), "studio_turn_end": root(end) }),
+        )
+    };
+    let spawn = json!({ "tool_name": "Agent", "tool_use_id": "spawn", "tool_input": { "description": "Look" },
+        "tool_response": { "agentId": "w1", "isAsync": true } });
+    let mut lines = vec![
+        tree(prompted("p1", 1), "t1", "none"),
+        tree(prompted("p2", 2), "t2", "t2"),
+        tree(under("p1", "PostToolUse", 3, spawn), "late", "late").replace("/w/repo", "/w/side"),
+        tree(under("p1", "Stop", 4, json!({})), "late", "late"),
+    ];
+
+    let studio = taken("late trees", &lines);
+
+    assert_eq!(studio.turn_trees(LATE, 1, "/w/side"), None);
+    let trees = |studio: &Studio, turn| studio.turn_trees(LATE, turn, "/w/repo").unwrap();
+    assert_eq!(trees(&studio, 0), ("t1".into(), Some("t2".into())));
+    // The running turn's diff goes on to its live tree.
+    assert_eq!(trees(&studio, 1), ("t2".into(), None));
+    let worker = studio.session(LATE).unwrap().subagent("w1").unwrap();
+    assert_eq!(worker.turn, Some(0));
+
+    let bare = [&lines[..], &[under("p2", "Stop", 5, json!({}))]].concat();
+    let ended = taken("late trees, then an end with none", &bare);
+    assert_eq!(trees(&ended, 1), ("t2".into(), Some("late".into())));
+
+    let end = under(
+        "p2",
+        "Stop",
+        5,
+        json!({ "studio_turn_end": { "/w/repo": "t3" } }),
+    );
+    lines.push(end);
+    // A line that lands once the running turn ended says nothing of its trees.
+    lines.push(tree(
+        called("p1", "PostToolUse", 6, ("Read", "/w/repo/a")),
+        "later",
+        "later",
+    ));
+    let ended = taken("late trees after the end", &lines);
+    assert_eq!(trees(&ended, 1), ("t2".into(), Some("t3".into())));
+}
+
+/// #1601: agy's ids count steps, which `/rewind` takes back, and Qwen Code's count prompts, so a new prompt can carry an
+/// earlier turn's id: it still opens its turn, though the turn before never ended.
+#[test]
+fn a_prompt_of_an_agent_that_repeats_ids_opens_a_turn_with_an_earlier_ones() {
+    let agy = |steps: u64, at: u64| {
+        json!({ "conversationId": LATE, "hookEventName": "PreInvocation", "cwd": "/w/repo", "modelName": "m",
+            "invocationNum": 0, "initialNumSteps": steps, "lastUserInput": "go", "studio_received_ms": at })
+        .to_string()
+    };
+    let qwen = |count: u64, at: u64| {
+        let id = format!("{LATE}########{count}");
+        let fields = json!({ "prompt": "go", "studio_agent": "qwen" });
+        under(&id, "UserPromptSubmit", at, fields)
+    };
+    for (agent, lines) in [
+        ("agy", [agy(1, 1), agy(5, 2), agy(9, 3), agy(5, 4)]),
+        ("qwen", [qwen(0, 1), qwen(1, 2), qwen(2, 3), qwen(1, 4)]),
+    ] {
+        let studio = taken(agent, &lines);
+        let session = studio.session(LATE).unwrap();
+        assert_eq!(session.capabilities.agent, agent);
+        assert_eq!(session.turns.len(), 4, "{agent}");
+    }
 }

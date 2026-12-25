@@ -10,7 +10,7 @@
 //! sessions run at once.
 
 use crate::common;
-use serde_json::json;
+use serde_json::{Value, json};
 use studio_core::{Outcome, QWEN_CAPABILITIES, State, Studio};
 
 const RUN: &str = include_str!("fixtures/qwen/run.jsonl");
@@ -189,4 +189,33 @@ fn a_stop_failure_or_the_next_prompt_ends_a_turn_and_each_turn_lists_only_its_ow
             assert_eq!(tree, Some(((*start).into(), Some((*end).into()))), "{case}");
         }
     }
+}
+
+/// A subagent's line, which carries an `agent_id`, shows as its parent's: under a prompt id of its own it starts no turn,
+/// and the parent's turn ends by its own `Stop` (#1601).
+#[test]
+fn a_qwen_subagents_line_starts_no_turn_and_leaves_its_parents_to_end() {
+    let line = |name: &str, at: u64, prompt: &str, extra: Value| {
+        let mut base = common::base(FIRST, name, "/w/repo", at);
+        base["studio_agent"] = "qwen".into();
+        base["prompt_id"] = prompt.into();
+        common::with(base, extra)
+    };
+    let sub = json!({ "agent_id": "sub_1", "tool_name": "read_file", "tool_use_id": "s", "tool_input": {} });
+    let lines = [
+        line("UserPromptSubmit", 1, "p-1", json!({ "prompt": "Go." })),
+        line("PreToolUse", 2, "p-sub", sub),
+        line(
+            "Stop",
+            3,
+            "p-1",
+            json!({ "last_assistant_message": "Done." }),
+        ),
+    ];
+
+    let studio = Studio::replayed(&lines);
+
+    let session = studio.session(FIRST).unwrap();
+    let replies: Vec<&str> = session.turns.iter().map(|t| t.reply.as_str()).collect();
+    assert_eq!((session.state, replies), (State::YourTurn, vec!["Done."]));
 }

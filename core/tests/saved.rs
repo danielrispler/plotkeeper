@@ -142,6 +142,27 @@ fn cleared() -> (String, Vec<String>) {
     ("cleared, built here".into(), lines.into())
 }
 
+/// A result of the first prompt that lands once the second's turn runs (#1601), saved before it.
+fn late() -> (String, Vec<String>) {
+    let line = |name: &str, ms: u64, extra| crate::common::event("s", name, "/w", ms, extra);
+    let read = json!({ "prompt_id": "p1", "tool_name": "Read", "tool_use_id": "t", "tool_input": { "file_path": "/w/a" } });
+    let lines = [
+        line(
+            "UserPromptSubmit",
+            10,
+            json!({ "prompt_id": "p1", "prompt": "Go." }),
+        ),
+        line("PreToolUse", 20, read.clone()),
+        line(
+            "UserPromptSubmit",
+            30,
+            json!({ "prompt_id": "p2", "prompt": "On." }),
+        ),
+        line("PostToolUse", 40, read),
+    ];
+    ("a late result, built here".into(), lines.into())
+}
+
 /// The planning session's saved state holds its round's block: resumed before the newer round, it needs Daniel since
 /// that round.
 /// A round's block, and Codex's question (#1435), which no call holds.
@@ -180,7 +201,7 @@ fn saved_state_holds_a_block_that_no_call_holds() {
 #[test]
 fn a_launch_with_saved_state_gives_what_a_full_replay_gives() {
     let mut run_again = false;
-    for (name, lines) in [resumed_pid(), planning(), cleared()]
+    for (name, lines) in [resumed_pid(), planning(), cleared(), late()]
         .into_iter()
         .chain(fixtures())
     {

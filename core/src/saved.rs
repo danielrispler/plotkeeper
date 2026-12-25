@@ -15,8 +15,9 @@ use std::{cell::Cell, collections::BTreeMap, fmt};
 /// files, spec #1072; 16: paths read in one form, #947; 17: Codex permissions matched by command, #1430;
 /// 18: what each block waits on, #1434; 19: Codex's question, #1435), or a field the pane's JSON
 /// leaves out is added, so an older file is not read as the new shape and the first launch replays
-/// the whole log: a field the old file lacks makes it unreadable anyway, unless it has a default. A bump adds a frozen
-/// sample and the reader of a session of the format before (`understanding/tests/fixtures/stored/README.md`, #1522).
+/// the whole log: a field the old file lacks makes it unreadable anyway, unless it has a default. #1601 left it at
+/// 19: a full replay would renumber the turns of old Codex sessions, which the kept turn files name by index. A bump adds a
+/// frozen sample and the reader of a session of the format before (`understanding/tests/fixtures/stored/README.md`, #1522).
 const FORMAT: u32 = 19;
 
 thread_local! {
