@@ -26,7 +26,8 @@ permissions:
 jobs:
   check:
     if: github.event_name != 'pull_request' || (!github.event.pull_request.draft && startsWith(github.head_ref, 'release-v'))
-    # Two shards per architecture, each running half of the tests, which are most of the job's time. Shard 1 also does the rest.
+    # Two shards per architecture, each running half of the tests, which are most of the job's time. Shard 1 also does the rest,
+    # but the end-to-end tests: those run in shard 2, which alone installs the agents they need.
     name: windows ${{ matrix.arch }} (${{ matrix.shard }}/2)
     strategy:
       fail-fast: false
@@ -35,15 +36,6 @@ jobs:
         shard: [1, 2]
     runs-on: ${{ matrix.arch == 'arm64' && 'windows-11-arm' || 'windows-latest' }}
     timeout-minutes: 60
-    # The end-to-end tests run a real Claude Code, Codex, OpenCode and Copilot session when these are set (`server/tests/e2e_claude.rs`,
-    # `e2e_codex.rs`, `e2e_opencode.rs`, `e2e_copilot.rs`, `e2e_qwen.rs`, `e2e_cline.rs`), and fail if `claude.exe`, `codex.cmd`, `opencode.exe`, `copilot.cmd`, `qwen.cmd` or `cline.cmd` is not on the PATH.
-    env:
-      PLOTKEEPER_E2E_CLAUDE: "1"
-      PLOTKEEPER_E2E_CODEX: "1"
-      PLOTKEEPER_E2E_OPENCODE: "1"
-      PLOTKEEPER_E2E_COPILOT: "1"
-      PLOTKEEPER_E2E_QWEN: "1"
-      PLOTKEEPER_E2E_CLINE: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -68,6 +60,7 @@ jobs:
       # later; `docs/studio/development.md` says how to bump it): the installer puts `claude.exe` in `%USERPROFILE%\.local\bin`,
       # which later steps get through `GITHUB_PATH`.
       - name: Install Claude Code
+        if: matrix.shard == 2
         shell: pwsh
         run: |
           & ([scriptblock]::Create((irm https://claude.ai/install.ps1))) 2.1.337
@@ -75,12 +68,14 @@ jobs:
           & "$env:USERPROFILE\.local\bin\claude.exe" --version
       # Codex from npm, at the version its end-to-end test last passed with (`docs/studio/development.md` says how to bump it).
       - name: Install Codex
+        if: matrix.shard == 2
         shell: pwsh
         run: |
           npm install --global @openai/codex@0.177.4
           codex --version
       # OpenCode 2 from its release zip (npm's `opencode-ai` is 1.x), at the version its end-to-end test last passed with.
       - name: Install OpenCode
+        if: matrix.shard == 2
         shell: pwsh
         run: |
           $zip = "$env:RUNNER_TEMP\opencode.zip"
@@ -91,18 +86,21 @@ jobs:
       # Copilot CLI from npm, at the version its end-to-end test last passed with (`docs/studio/development.md` says how to bump
       # it).
       - name: Install Copilot CLI
+        if: matrix.shard == 2
         shell: pwsh
         run: |
           npm install --global @github/copilot@1.0.117
           copilot --version
       # Qwen Code from npm, at the version its end-to-end test last passed with (`docs/studio/development.md` says how to bump it).
       - name: Install Qwen Code
+        if: matrix.shard == 2
         shell: pwsh
         run: |
           npm install --global @qwen-code/qwen-code@0.30.6
           qwen --version
       # Cline from npm, at the version its end-to-end test last passed with (`docs/studio/development.md` says how to bump it).
       - name: Install Cline
+        if: matrix.shard == 2
         shell: pwsh
         run: |
           npm install --global cline@3.0.77
@@ -111,7 +109,26 @@ jobs:
       - run: npm run build
       # In Git Bash, as npm's scripts run.
       - shell: bash
-        run: cargo nextest run --locked --workspace --partition hash:${{ matrix.shard }}/2
+        run: cargo nextest run --locked --workspace -E 'not binary(/^e2e_/)' --partition hash:${{ matrix.shard }}/2
+      # The end-to-end tests, by the name of their files (`server/tests/e2e_*.rs`): each runs a real session of its agent when its
+      # variable is set, and fails if `claude.exe`, `codex.cmd`, `opencode.exe`, `copilot.cmd`, `qwen.cmd` or `cline.cmd` is not on
+      # the PATH. Without its variable a test passes at once and prints `skipped:`, so a printed one turns the step red here.
+      - name: End-to-end tests with the real agents
+        if: matrix.shard == 2
+        shell: bash
+        env:
+          PLOTKEEPER_E2E_CLAUDE: "1"
+          PLOTKEEPER_E2E_CODEX: "1"
+          PLOTKEEPER_E2E_OPENCODE: "1"
+          PLOTKEEPER_E2E_COPILOT: "1"
+          PLOTKEEPER_E2E_QWEN: "1"
+          PLOTKEEPER_E2E_CLINE: "1"
+        run: |
+          cargo nextest run --locked --workspace -E 'binary(/^e2e_/)' --success-output final 2>&1 | tee "$RUNNER_TEMP/e2e.log"
+          if grep "skipped: PLOTKEEPER_E2E" "$RUNNER_TEMP/e2e.log"; then
+            echo "::error::an end-to-end test ran without its agent: set its variable in this step"
+            exit 1
+          fi
       # The wire samples' type-check needs every sample, and the shards split the tests that write them, so shard 1 runs them all.
       - if: matrix.shard == 1
         shell: bash
