@@ -85,6 +85,7 @@ html:not(.fly) :is(.held, .ways, .mini, .whole) { display: none; }
 .fly .page { display: block; position: relative; z-index: 2; padding: 0; pointer-events: none; }
 .fly .page :is(a, button), .fly .flow :is(p, li, dl, h2) { pointer-events: auto; }
 .fly .stage { position: fixed; z-index: -1; inset: 0; height: 100dvh; padding: 0; overflow: clip; pointer-events: auto; }
+.fly .stage.gone { pointer-events: none; }
 .fly .stage img { position: absolute; top: 0; left: 0; width: 866px; transform-origin: 0 0; opacity: 0; }
 .fly .stage img.led { opacity: 1; }
 .fly .stage.live img { visibility: hidden; transition: visibility 0s .5s; }
@@ -92,6 +93,8 @@ html:not(.fly) :is(.held, .ways, .mini, .whole) { display: none; }
 .stage.live iframe { opacity: 1; }
 html:not(.fly) .stage iframe { display: none; }
 .screen { position: fixed; visibility: hidden; height: 100svh; }
+.veil { display: none; }
+.fly .veil { display: block; position: fixed; inset: 0; height: 100lvh; background: var(--ground); opacity: 0; will-change: opacity; }
 .fly .tale { height: 500lvh; }
 .fly .spot { position: fixed; inset: 84px auto 124px var(--pad); width: var(--col); height: fit-content; align-content: center; margin-block: auto; padding: 0; transform-origin: 0 0; will-change: transform, opacity; }
 .fly #top { width: var(--col-top); bottom: 100px; }
@@ -116,10 +119,13 @@ html:not(.fly) .stage iframe { display: none; }
 :is(.held, .ways, .mini) { transition: opacity .2s, visibility .2s; }
 :is(.at-top, .in-flow) :is(.ways, .mini), .in-flow:not(.in-end) .held { opacity: 0; visibility: hidden; }
 
-/* The rest of the page scrolls as pages do, on the same ground. */
+/* The rest of the page scrolls as pages do, on the same ground. It rises over the map and the last words, behind a soft edge. */
 .flow { width: 100%; max-width: 1240px; margin-inline: auto; padding: 100px 28px; scroll-margin-top: 0; }
 .flow h2 { font-size: clamp(26px, 2.05vw, 34px); margin-bottom: .5em; }
-.fly .three { padding-top: 24px; }
+.fly .flow { position: relative; z-index: 1; }
+.fly .three { padding-top: 170px; scroll-margin-top: -90px; }
+.fly :is(.three, .asks)::before { content: ""; position: absolute; z-index: -1; inset: 0 calc(50% - 50vw); background: var(--ground); pointer-events: auto; }
+.fly .three::before { background: linear-gradient(transparent, var(--ground) 160px); }
 .three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 56px 60px; }
 .three li { padding: 13px 0; border-top: 1px solid var(--hair); }
 .three li b { font-weight: 650; }

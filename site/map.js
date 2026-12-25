@@ -11,7 +11,7 @@ const TOPICS = {
   top: { most: 1.5 },
   who: { wide: [640, 400], phone: [462, 588], most: 1.3 },
   changed: { wide: [470, 330], phone: [462, 210], most: 1.2, opens: "part" },
-  break: { wide: [540, 150], phone: [462, 116], most: 1.15, opens: "change" },
+  break: { wide: [540, 150], phone: [462, 97], most: 1.15, opens: "change" },
   missed: { wide: [506, 326], phone: [462, 210], most: 1.05, opens: "part" },
 };
 
@@ -40,6 +40,8 @@ const high = matchMedia("(min-height: 700px), (min-height: 560px) and (max-width
 const phone = matchMedia("(max-width: 639px)");
 const screen = document.createElement("i");
 screen.className = "screen";
+const veil = document.createElement("i"); // the page's ground, drawn over the map and its words as the page leaves them
+veil.className = "veil";
 
 let demo = null; // the live map, once it has drawn
 let inside = null; // its page
@@ -61,6 +63,11 @@ const home = () => (phone.matches ? HOME.phone : HOME.wide);
 const world = () => (demo ? union([home(), ...Object.values(demo.parts())]) : home());
 const end = () => tale.offsetHeight - size[1];
 const place = () => clamp(scrollY / end()) * last;
+// Leaving the last topic: over this stretch the map and its words dim out, almost standing still, while the rest of the page rises over them.
+const leaving = () => Math.min(size[1] * 0.7, 640);
+const goneAt = (past) => ease(clamp(past / leaving()));
+/** How far the map and its words have been carried up by then. With reduced motion they go with the page. */
+const carried = (past) => Math.max(0, past) * (calm.matches ? 1 : 0.4 * goneAt(past));
 
 function measure() {
   size = [root.clientWidth, screen.offsetHeight];
@@ -83,8 +90,8 @@ function measure() {
     const { x, y, w: width, h: height } = words[n];
     if (tall) {
       const top = y + height + (n ? 18 : 10) + (over ? PANEL : 0);
-      const foot = (phone.matches ? { change: h * 0.485, part: h * 0.45 } : { change: 345 })[open] ?? 40;
-      return fit(box, [14, top, w - 28, Math.max(90, h - top - foot)], most, phone.matches ? READABLE : 0);
+      const foot = (phone.matches ? { change: h * 0.505, part: h * 0.45 } : { change: 345 })[open] ?? 40;
+      return fit(box, [14, top, w - 28, Math.max(76, h - top - foot)], most, phone.matches ? READABLE : 0);
     }
     const from = x + width + (n ? 44 : 22);
     const top = over ? panelTop(n) + PANEL : 70;
@@ -116,12 +123,12 @@ function lay(at, past, camera, ending) {
   for (const [n, el] of spots.entries()) {
     const far = Math.abs(at - n);
     const seen = calm.matches ? Number(Math.round(at) === n) : 1 - ease(clamp((far - (tall ? 0.34 : 0.2)) / (tall ? 0.16 : 0.27)));
-    const near = seen > 0 && past < size[1];
+    const near = seen > 0 && goneAt(past) < 1;
     el.classList.toggle("near", near);
     el.style.opacity = near ? seen : 0;
     if (!near) continue;
     if (tall) {
-      el.style.transform = `translateY(${(calm.matches ? 0 : (n - at) * 40) - Math.max(0, past)}px)`;
+      el.style.transform = `translateY(${(calm.matches ? 0 : (n - at) * 40) - carried(past)}px)`;
       continue;
     }
     const { x, y } = words[n];
@@ -134,10 +141,10 @@ function lay(at, past, camera, ending) {
 function cameraAt(at, past, area) {
   const from = Math.min(last - 1, Math.floor(at));
   const way = calm.matches ? Math.round(at - from) : rest(at - from, 0.17);
-  // At the page's end the whole map comes up with it. Between the story and the end the map scrolls away as a page does.
+  // At the page's end the whole map comes up with it.
   if (area) return fit(world(), [tall ? 14 : 28, area.top, size[0] - (tall ? 28 : 56), area.height], tall ? 1.1 : 0.9);
   const camera = between(cameras[from], cameras[from + 1], way, ...size);
-  return past > 0 ? { ...camera, y: camera.y - past } : camera;
+  return { ...camera, y: camera.y - carried(past) };
 }
 
 function draw() {
@@ -148,15 +155,18 @@ function draw() {
   const area = whole.getBoundingClientRect();
   const ending = area.top < size[1] * 1.15;
   const camera = cameraAt(at, past, ending ? area : null);
+  const gone = ending ? 0 : goneAt(past);
   lay(at, past, camera, ending);
   show(camera);
+  veil.style.opacity = gone;
+  stage.classList.toggle("gone", gone > 0.5);
   root.classList.toggle("at-top", at < 0.4);
   root.classList.toggle("in-story", at >= 0.4 && past <= 40);
   root.classList.toggle("in-flow", past > 40);
   root.classList.toggle("in-end", area.top < size[1] * 0.5);
   mark(at, camera);
   settle(at, past);
-  const away = past > 40 && !ending;
+  const away = gone === 1;
   if (!demo || away === covered) return;
   covered = away;
   demo.covered(covered);
@@ -175,7 +185,7 @@ function mark(at, { x, y, scale }) {
 /** Opens what the topic is about when the page comes to rest there, and closes it when the page moves on. */
 function settle(at, past) {
   const near = Math.round(at);
-  const now = Math.abs(at - near) < 0.2 && past < 40 ? near : -1;
+  const now = Math.abs(at - near) < 0.2 && goneAt(past) < 1 ? near : -1;
   if (!demo || now === stop) return;
   stop = now;
   if (travel?.to === now) void arrive();
@@ -268,7 +278,9 @@ function inMap({ target }) {
   const { left, top, right, bottom } = target.getBoundingClientRect();
   const { x, y, w, h } = words[Math.max(0, stop)];
   const hidden = stop > 0 && (tall ? top < y + h : left < x + w);
-  if (hidden || scrollY - end() > 40 || left < 0 || top < 50 || right > size[0] || bottom > size[1]) go(0);
+  const past = scrollY - end();
+  if (hidden || goneAt(past) === 1 || left < 0 || top < 50 || right > size[0] || bottom > size[1]) go(0);
+  else if (past > 0) go(last);
 }
 
 function holds() {
@@ -363,6 +375,7 @@ function arrange() {
   void start();
 }
 root.append(screen);
+tale.append(veil);
 addEventListener("scroll", redraw, { passive: true });
 addEventListener("resize", again);
 high.addEventListener("change", arrange);
