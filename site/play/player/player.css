@@ -1,0 +1,123 @@
+/* What a visitor sees of the page (spec #1608, "What a visitor can do", "The strip" and "On a phone"): the map, a part and the explanation, and
+   the strip. The page's own styles come first; what is hidden here is hidden by a list of what stays, so whatever the product adds later is
+   hidden until someone names it. `display: none` takes no focus. */
+
+/* ---- What stays. */
+
+/* The page's regions, from the outside in. The heading is for a screen reader, and in a `.map-world` of its own the page measures its parts. */
+body > :not(.app, h1, .map-world, .demo-strip),
+.app > :not(.map-view),
+.map-view > :not(.map-stage),
+.map-stage > :not(.map-body, .map-tray, .map-side, .map-brief, .crew-tag),
+.map-body > :not(.map-canvas, .map-scan),
+.map-scan > :not(.map-canvas),
+.map-side > :not(#map-sheet) { display: none !important; }
+
+/* Every control, but a part, an agent, the change that is ready, and in the explanation Back, Next, Done, Leave and the answers to a question,
+   which holds the next step. */
+.app :is(a, button, input, select, textarea, summary):not(.plate-open, [data-on-plate], .tray-row, #map-sheet *, .brief-back, .brief-next, .brief-leave, .brief-opt) { display: none !important; }
+
+/* The explanation: its words, its figure and its steps. */
+.map-brief > :not(.brief-header, .brief-cols, .brief-foot, .brief-live),
+.brief-step > :not(.brief-txt, .brief-figure),
+.brief-txt > :not(.brief-kick, .brief-title, .explain, .brief-body, .brief-pts, .brief-check),
+.brief-figure > :not(.brief-fig) { display: none !important; }
+
+/* A part's panel, for a visitor alone: a film can show it whole. The part's name, what it is, who is there now, what changed since it was last
+   read and this week's commits; of a zone, its parts; of the free map's panel, the same. */
+[data-demo-sheet="short"] {
+  & #map-sheet :is(a, button, input, select, textarea, summary):not(.sheet-close, .sheet-fold-week > summary, [data-part], [data-demo-missed] .sheet-catch-up),
+  & .sheet > :not(.sheet-header, .sheet-name, .sheet-purpose, .sheet-caption, .sheet-folds, .here-slot, .here-where, .here-section, .catch-up-card:not(.clear)),
+  & .catch-up-card > :not(.catch-up-eyebrow, .catch-up-actions),
+  &:not([data-demo-missed]) .catch-up-actions,
+  & .sheet-folds > :not(.sheet-fold-week, .sheet-fold-parts),
+  & .sheet-folds:not(:has(> :is(.sheet-fold-week, .sheet-fold-parts):not([hidden]))),
+  & .sheet-zone-state { display: none !important; }
+}
+
+/* The change waits for its row: `strip.mjs` shows it once it is ready. */
+.map-tray { display: none !important; }
+
+/* ---- The map fills the page. */
+
+.app { display: block; block-size: 100dvh; }
+.map-view { block-size: 100%; grid-template-rows: minmax(0, 1fr); border-radius: 0; }
+:is(.plate, .zone-head):not(.dragging) { cursor: pointer; }
+
+/* The panels stand over the strip, which has `--room` at the foot of the map. */
+:root { --room: 0px; --beside: var(--sp-7); }
+.map-tray { inset-block-end: calc(var(--room) + var(--beside)); }
+.map-brief { margin-block-end: calc(var(--room) + var(--beside)); }
+/* A part that is pressed while the explanation is open shows over it, and closes back to it. */
+.map-side { z-index: var(--z-drawer); }
+/* The page around a frame scrolls on over what is open, which the product keeps for itself. */
+.map-side, .brief-cols { overscroll-behavior: auto; }
+
+/* The page around a frame can move the explanation beside its own words, and a part's panel under them; both stay inside. */
+@media (width >= 640px) {
+  .map-side {
+    --high: calc(100% - 2 * var(--inset) - var(--room));
+    --lower: clamp(0px, var(--demo-part-top, 0px), var(--high) - 120px);
+    inset-block-start: calc(var(--inset) + var(--lower)); max-block-size: calc(var(--high) - var(--lower));
+  }
+  .map-brief { margin-inline-start: clamp(0px, var(--demo-change-start, 0px), 100% - min(var(--brief-width), 100% - var(--sp-7) * 2)); }
+}
+
+/* On a phone what opens comes from the foot, over the whole width. */
+@media (width < 640px) {
+  /* The page around a frame can hold what opens to a height of its own; what doesn't fit scrolls inside. */
+  :root { --beside: var(--sp-4); --most: max(160px, var(--demo-open-height, 100%)); }
+  /* The change that is ready stands under the parts, with its heading and its title. */
+  :root:has(.demo-strip) .map-body { margin-block-end: calc(var(--room) + 72px); }
+  .map-tray { inset-inline: var(--sp-4); inline-size: auto; padding: var(--sp-4); }
+  .tray-note { display: none; }
+  .map-stage:has(> .map-side:not([hidden])) > .map-tray { display: none !important; }
+  #map-side { inset: auto var(--sp-4) calc(var(--room) + var(--beside)); inline-size: auto; max-block-size: min(62%, var(--most)); }
+  .map-side > #map-sheet { animation-name: demo-rise; }
+  .map-brief { inline-size: calc(100% - 2 * var(--sp-4)); max-block-size: min(100% - var(--room) - 2 * var(--beside), var(--most)); padding-inline: var(--sp-6); }
+}
+@keyframes demo-rise { from { opacity: 0; transform: translateY(var(--panel-slide)); } }
+
+/* ---- The strip. Whoever frames the page sets `--demo-*` on its root; without, the strip takes the product's own look. */
+
+:root:has(.demo-strip) { --room: 36px; }
+.demo-strip {
+  position: fixed; inset: var(--demo-place, auto auto var(--sp-3) var(--map-gutter)); z-index: var(--z-tray);
+  display: grid; grid-auto-flow: column; align-items: center; gap: var(--sp-3) var(--sp-7); max-inline-size: calc(100% - 2 * var(--map-gutter));
+  color: var(--demo-text, var(--muted)); background: var(--demo-ground, var(--bg)); border-radius: var(--radius);
+  font-family: var(--demo-font, var(--font)); font-size: var(--demo-size, var(--size-small)); line-height: 1.35;
+  & > div { display: flex; align-items: center; gap: var(--sp-4); }
+  & p { margin: 0; text-wrap: pretty; }
+  & :is(button, a) { display: inline-flex; align-items: center; min-block-size: var(--control); padding: 0; color: inherit; font: inherit; white-space: nowrap; cursor: pointer; touch-action: manipulation; }
+  & button { padding-inline: var(--sp-4); border: 0; border-radius: var(--radius); background: var(--hover); }
+  & button:hover { background: var(--selected); }
+  & button:active { background: var(--pressed); }
+  & a { text-decoration-color: color-mix(in srgb, currentColor 50%, transparent); text-underline-offset: .2em; }
+  & a:hover { text-decoration-color: currentColor; }
+}
+.demo-said { white-space: nowrap; }
+/* Its words come and go, and what stands beside it keeps its place. */
+.demo-pause { min-inline-size: 7ch; justify-content: center; }
+/* "Copied" stands on the command for its two seconds, so the link beside it doesn't move. */
+.demo-strip > .demo-own { display: grid; grid-auto-flow: column; }
+.demo-copy, .demo-told { grid-area: 1 / 1; }
+.demo-told { display: grid; place-items: center; border-radius: var(--radius); pointer-events: none; }
+.demo-told:not(:empty) { background: var(--demo-ground, var(--bg)); }
+
+/* Too narrow for one line: what is pressed goes under what is said. */
+@media (width < 1000px) {
+  :root:has(.demo-strip) { --room: 76px; }
+  .demo-strip { grid: auto auto / auto 1fr; grid-auto-flow: row; }
+  .demo-line { min-block-size: 2lh; align-content: center; }
+}
+@media (width < 640px) {
+  :root:has(.demo-strip) { --room: 108px; }
+  .demo-strip { inset: var(--demo-place, auto var(--sp-5) var(--sp-4)); grid: auto auto auto / auto auto; justify-content: space-between; max-inline-size: calc(100% - 2 * var(--sp-5)); }
+  .demo-strip > p { grid-column: 1 / -1; }
+  .demo-line { align-content: start; }
+  .demo-strip :is(button, a) { min-block-size: 32px; }
+}
+
+/* ---- The ring: `strip.mjs` puts it on what the strip's line asks for. */
+
+@keyframes demo-ring { from { opacity: 1; } to { opacity: 0; transform: scale(var(--demo-ring-to)); } }

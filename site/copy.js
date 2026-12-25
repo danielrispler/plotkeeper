@@ -55,3 +55,12 @@ if ("CommandEvent" in window) {
     if (target) copy(button, target).catch(() => {});
   });
 }
+
+// On a phone, where the command can't run: the system's own share sheet, to send the page to a computer.
+const share = document.getElementById("share");
+if (share && navigator.share) {
+  share.hidden = false;
+  share.addEventListener("click", () => {
+    navigator.share({ title: "plotkeeper", text: "npx plotkeeper", url: "https://plotkeeper.dev/" }).catch(() => {}); // closed without sending
+  });
+}

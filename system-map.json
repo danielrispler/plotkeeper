@@ -160,13 +160,15 @@
     },
     {
       "id": "site", "name": "Website", "caption": "plotkeeper.dev",
-      "purpose": "The landing page and the privacy policy at plotkeeper.dev, plain HTML and CSS with no generator but for `/play/`, generated from a recorded session. `.github/workflows/site.yml` deploys them to GitHub Pages and tells IndexNow.",
+      "purpose": "The landing page, the film's page and the two policies at plotkeeper.dev, in plain HTML, CSS and JavaScript, with `/play/` built from a recorded session. `.github/workflows/site.yml` deploys them to GitHub Pages and tells IndexNow.",
       "holds": [
-        { "name": "The page", "text": "The README's pitch, install command, demo, pictures, agents table, privacy, FAQ and code signing policy, with search tags and JSON-LD.", "paths": ["site/index.html", "site/style.css", "site/copy.js", "site/demo.js"] },
-        { "name": "The privacy policy", "text": "The same policy as `docs/privacy.md`: what stays local, what is sent where and when, and how to stop it.", "paths": ["site/privacy.html"] },
+        { "name": "The page", "text": "One map that the words lie on: the headline, four topics, what is free, what needs a model, questions and the install command.", "paths": ["site/index.html", "site/style.css", "site/copy.js", "site/fonts/", "site/img/"] },
+        { "name": "The map's camera", "text": "Leads the recorded map at `/play/` as the visitor scrolls, and opens or lights what a topic is about; a picture stands in until it draws.", "paths": ["site/map.js", "site/camera.js"] },
+        { "name": "The film's page", "text": "The 35-second film in two shapes, one for phones, each loaded only when somebody presses play, with its pictures and the film told in words.", "paths": ["site/film/"] },
+        { "name": "The policies", "text": "The same texts as `docs/privacy.md` and `docs/code-signing.md`: what is sent where and when, how to stop it, and who signs a release.", "paths": ["site/privacy.html", "site/code-signing.html"] },
         { "name": "Search files", "text": "`robots.txt` naming the sitemap, `sitemap.xml`, the Open Graph image and the public IndexNow key file.", "paths": ["site/robots.txt", "site/sitemap.xml", "site/og.png", "site/5ed2e0735e17fee9d0cde6c56ecbffbb.txt"] },
         { "name": "The recorder", "text": "Saves what the page receives from a running plotkeeper: only what the playable draws, of one project, pressed as a visitor would.", "paths": ["scripts/demo/"] },
-        { "name": "The playable", "text": "Builds a recording into `/play/`, where the player gives it back to the product's own page.", "paths": ["scripts/demo/build.mjs", "scripts/demo/player/"] },
+        { "name": "The playable", "text": "Builds a recording into `/play/`, where the player gives it back to the product's own page.", "paths": ["scripts/demo/build.mjs", "scripts/demo/player/", "site/play/"] },
         { "name": "The film", "text": "Renders any recording as numbered PNG frames, the same picture every time.", "paths": ["scripts/demo/film.mjs", "scripts/demo/film-clock.js"] }
       ],
       "tier": "black-box", "paths": ["site/", "scripts/demo/"]
