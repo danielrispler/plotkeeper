@@ -91,7 +91,9 @@ function measure() {
     const { x, y, w: width, h: height } = words[n];
     if (tall) {
       const top = y + height + (n ? 18 : 10) + (over ? PANEL : 0);
-      const foot = (phone.matches ? { change: h * 0.505, part: h * 0.45 } : { change: 345 })[open] ?? 40;
+      // A list of changed files may take all the height that a phone gives it (`makeRoom`), and then only the strip is left.
+      const part = el.id === "changed" ? h : h * 0.45;
+      const foot = (phone.matches ? { change: h * 0.505, part } : { change: 345 })[open] ?? 40;
       const room = Math.max(phone.matches ? STRIP - 8 : 90, h - top - foot);
       // Where little is left under the words, the part itself still stands in the middle of it.
       const least = phone.matches || over ? narrow : wide;
