@@ -64,7 +64,7 @@ test("a times file that can't be read is replaced, and a cache folder that can't
 const FILES = {
   "Cargo.toml": '[workspace]\nmembers = ["server", "core"]\n',
   "server/Cargo.toml": '[package]\nname = "studio-server"\n',
-  "core/Cargo.toml": '[package]\nname = "studio-core"\nautotests = false\n\n[[test]]\nname = "it"\npath = "tests/main.rs"\n',
+  "core/Cargo.toml": '[package]\nname = "studio-core"\nautotests = false\n\n[[test]]\nname = "it"\npath = "tests/main.rs"\n\n[[bin]]\nname = "replay"\npath = "src/main.rs"\n',
   "server/src/lib.rs": "pub mod install;\n",
   "server/src/install.rs": `//! Install.
 pub fn wire(home: &str) -> bool {
@@ -117,6 +117,7 @@ fn a_linked_zshrc_stays_a_link() {
 `,
   "server/tests/wire.rs": "#[test]\nfn the_samples_are_written() {}\n",
   "core/src/lib.rs": "pub mod turns;\n",
+  "core/src/main.rs": "fn main() {}\n",
   "core/src/turns.rs": "pub fn turns() -> u8 {\n    1\n}\n",
   "core/tests/main.rs": "mod turns;\n",
   "core/tests/turns.rs": "#[test]\nfn a_turn_ends() {}\n",
@@ -272,7 +273,7 @@ const PLANS = [
   { row: "slow times from load keep a test in", times: { [INSTALLS]: [900, 199, 900], [UNINSTALLS]: [200, 200, 200] }, want: { leftOut: without(INSTALLS) } },
   { row: "a test comes back at one time under 100 ms, not before", times: { [INSTALLS]: [300, 300, 300, 99], [UNINSTALLS]: [300, 300, 300, 100, 100, 100] }, want: { leftOut: without(INSTALLS) } },
   { row: "a times file that can't be read leaves nothing out", timesFile: '{"studio', want: { leftOut: [], added: {} } },
-  { row: "a saved test whose binary this checkout lacks is not named", times: { "studio-server::gone a_test": SLOW, "studio-old a_test": SLOW }, want: { leftOut: without() } },
+  { row: "a saved test whose binary this checkout lacks is not named", times: { "studio-server::gone a_test": SLOW, "studio-old a_test": SLOW, "studio-core::bin/studio-core a_test": SLOW, "studio-core::bin/replay a_test": SLOW }, want: { leftOut: [...without(), "studio-core::bin/replay a_test"] } },
   // The tests a change adds back.
   { row: "an edited slow test runs", edits: [["server/tests/install.rs", "home() != config", "home() > config"]], want: { leftOut: without(INSTALLS), added: { ...ALWAYS, [INSTALLS]: "the change edits it" } } },
   { row: "a line taken out of a slow test runs it", edits: [["server/tests/install.rs", "    assert!(home() != config);\n", ""]], want: { leftOut: without(INSTALLS) } },

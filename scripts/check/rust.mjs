@@ -101,9 +101,11 @@ const cratesOf = (root) => {
     const named = (kind) => sections.filter((section) => section.startsWith(`[[${kind}]]`));
     const crate = sections.find((section) => section.startsWith("[package]")) ?? "";
     const name = field(crate, "name") ?? folder;
+    // `src/main.rs` is the package's program, unless a section gives it a name of its own.
+    const main = existsSync(join(root, folder, "src/main.rs")) && !named("bin").some((section) => field(section, "path") === "src/main.rs");
     const found = {
       "": [...programs(join(root, folder, "tests")).filter(() => field(crate, "autotests") !== "false"), ...named("test").map((section) => field(section, "name"))],
-      "bin/": [...programs(join(root, folder, "src/bin")), ...(existsSync(join(root, folder, "src/main.rs")) ? [name] : []), ...named("bin").map((section) => field(section, "name"))],
+      "bin/": [...programs(join(root, folder, "src/bin")), ...(main ? [name] : []), ...named("bin").map((section) => field(section, "name"))],
     };
     const untested = new Set([...named("bin"), ...named("test")].filter((section) => field(section, "test") === "false").map((section) => field(section, "name")));
     const ids = Object.entries(found).flatMap(([kind, names]) => names.filter((one) => !untested.has(one)).map((one) => `${name}::${kind}${one}`));
