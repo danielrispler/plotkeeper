@@ -16,10 +16,11 @@ type ReadCommand = { [C in Command]: Reply<C> extends void ? (void extends Reply
 // pins `prefers-reduced-motion` for a fixture that tests motion, since the machine's own setting differs (CI's macOS runner asks for reduce).
 // `touch` draws the page as on a device with no hover and a coarse pointer.
 // `realTime` puts a fixture on the real clock and says why virtual time does not do: it takes seconds of real time, and a loaded machine can
-// upset it. Without it a fixture runs on virtual time.
+// upset it. Its script starts once the page is ready (page.mjs), not after a set time. Without it a fixture runs on virtual time.
 // `budget` is the page's virtual time in ms, for a fixture whose script runs past the default 5 s (snap.mjs).
+// `readyWithin`, for the self-check alone, is how many ms its page may take to be ready.
 // `heldAnswer`, for the self-check alone, stops the page's virtual time at its first real input, as GitHub's Macs can (shared.mjs).
-export type Fixture = { [C in Command]?: Reply<C> | ByArg<Reply<C>> } & { appErrors?: { message: string; save: boolean }[]; snapSetup?: string; snapScript?: string; snapDone?: string; realPointer?: boolean; realKeys?: boolean; realTime?: string | false; platform?: Platform; motion?: "full" | "reduce"; contrast?: boolean; touch?: boolean; budget?: number; heldAnswer?: boolean; portLine?: boolean; storage?: Record<string, string> };
+export type Fixture = { [C in Command]?: Reply<C> | ByArg<Reply<C>> } & { appErrors?: { message: string; save: boolean }[]; snapSetup?: string; snapScript?: string; snapDone?: string; realPointer?: boolean; realKeys?: boolean; realTime?: string | false; platform?: Platform; motion?: "full" | "reduce"; contrast?: boolean; touch?: boolean; budget?: number; heldAnswer?: boolean; readyWithin?: number; portLine?: boolean; storage?: Record<string, string> };
 
 /**
  * `settled(node)` waits until every transition and scripted movement under the node has ended, the camera's glide included, however slow the

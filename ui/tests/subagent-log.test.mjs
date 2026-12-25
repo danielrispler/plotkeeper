@@ -82,15 +82,10 @@ test("a tool row reads `Tool · detail`, with no dot when there is no detail", (
   assert.equal(callTitle({ tool: "Agent", detail: null }), "Agent");
 });
 
-import { opensAtBottom, scrollAfter } from "../../dist/log.js";
+import { opensAtBottom } from "../../dist/log.js";
 
 test("a running subagent's log opens at the bottom, a finished one at the top", () => {
   assert.equal(opensAtBottom("running"), true);
   assert.equal(opensAtBottom("completed"), false);
   assert.equal(opensAtBottom("killed"), false);
-});
-
-test("a redraw keeps Daniel's scroll position unless the view was at the bottom", () => {
-  assert.equal(scrollAfter({ scrollTop: 300, clientHeight: 400, scrollHeight: 1000 }, 1500), 300);
-  assert.equal(scrollAfter({ scrollTop: 600, clientHeight: 400, scrollHeight: 1000 }, 1500), 1500);
 });

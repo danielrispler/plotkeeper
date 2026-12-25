@@ -156,13 +156,48 @@ export const stubSource = (fixture, { frames = false } = {}) => `(() => {
   ${fixture.snapSetup ?? ""}
 })();`;
 
+// How long after its load a page on virtual time starts its script, in ms, which costs nothing there.
+const startDelay = 2500;
+// On the real clock the script starts when the page is ready instead (#1642): three drawn frames in a row with no timer waiting and no
+// animation running. A reply the stub gives late (`__delay`) is such a timer; every other one has landed before the next frame. What takes longer
+// than `startDelay` by itself, such as an introduction's 4.5 s or a spinner, is not waited for: it was never over when a script started. Nor is
+// what the page does on an interval or frame by frame. A page that is not ready within `readyWithin` ms of its load fails with what it still
+// waits for. The timers are counted from before the app starts.
+const readySource = (readyWithin) => `
+  const { setTimeout: startTimer, clearTimeout: endTimer } = window;
+  const due = new Map();
+  window.setTimeout = (run, ms = 0, ...rest) => {
+    const id = startTimer((...given) => { due.delete(id); run(...given); }, ms, ...rest);
+    if (ms <= ${startDelay}) due.set(id, ms);
+    return id;
+  };
+  window.clearTimeout = (id) => { due.delete(id); endTimer(id); };
+  const awaited = () => [
+    ...[...due.values()].map((ms) => "a timer of " + ms + " ms"),
+    ...document.getAnimations()
+      .filter((each) => each.timeline === document.timeline && each.playState === "running" && each.effect.getComputedTiming().endTime <= ${startDelay})
+      .map((each) => (each.transitionProperty ?? each.animationName ?? "a movement") + " on " + (each.effect.target?.id || each.effect.target?.getAttribute("class") || each.effect.target?.nodeName)),
+  ];
+  const ready = () => new Promise((done) => {
+    let still = 0;
+    const late = startTimer(() => done(awaited().join(", ") || "a drawn frame"), ${readyWithin});
+    const look = () => {
+      still = awaited().length ? 0 : still + 1;
+      if (still < 3) return requestAnimationFrame(look);
+      endTimer(late);
+      done(null);
+    };
+    requestAnimationFrame(look);
+  });`;
+
 // What runs in the page's head, after the stub: the body's classes (set once the body exists), then the fixture's script once
-// the UI has drawn (the page has loaded and its first replies have landed). The script is the body of an async function that
+// the UI has drawn (the page has loaded and its first replies have landed): with `readyWithin`, the limit in ms of a page on the real clock, when it
+// is ready, and a page that never is fails with the reason and runs nothing. The script is the body of an async function that
 // gets `log`; what it logs reaches snap's output, and a line that starts `snap:fail` makes snap exit non-zero. A script that
 // throws logs a `snap:fail` line. The hover rule's check, then the accessibility pass, run after it in every page, also after a script
 // that returned early or threw (hover.mjs, a11y.mjs). A fixture with `contrast` runs the contrast pass (contrast.mjs) before them.
 // With `end`, the page logs that line last, once all of these have run, on every load: a runner that asks for it knows the page is done.
-export const headSource = ({ bodyClasses = [], script = null, contrast = false, end = null } = {}) => {
+export const headSource = ({ bodyClasses = [], script = null, contrast = false, end = null, readyWithin = null } = {}) => {
   const passes = [["script", script ?? ""], ...(contrast ? [["contrast pass", contrastAudit]] : []), ["hover check", hoverAudit], ["accessibility pass", a11yAudit]];
   const run = ([what, source]) => `
     try {
@@ -170,20 +205,31 @@ export const headSource = ({ bodyClasses = [], script = null, contrast = false, 
     } catch (error) {
       log("snap:fail the ${what} threw: " + error);
     }`;
-  return `
+  const last = end === null ? "" : `
+    log(${JSON.stringify(end)});`;
+  return `{${readyWithin === null ? "" : readySource(readyWithin)}
   // Chrome's own \`beforeinstallprompt\` (the snap site is installable) never reaches the page: the install line's fixture sends its own (#885).
   addEventListener("beforeinstallprompt", (event) => { if (event.isTrusted) event.stopImmediatePropagation(); }, true);
   addEventListener("DOMContentLoaded", () => document.body.classList.add(...${JSON.stringify(bodyClasses)}));
-  addEventListener("load", () => setTimeout(async () => {
-    const log = (...parts) => console.log(parts.join(" "));${passes.map(run).join("")}${end === null ? "" : `
-    log(${JSON.stringify(end)});`}
-  }, 2500));`;
+  const start = async () => {
+    const log = (...parts) => console.log(parts.join(" "));${readyWithin === null ? "" : `
+    const why = await ready();
+    if (why !== null) {
+      log("snap:fail the page was not ready ${readyWithin / 1000} s after its load: " + why);${last}
+      return;
+    }`}${passes.map(run).join("")}${last}
+  };
+  addEventListener("load", ${readyWithin === null ? `() => setTimeout(start, ${startDelay})` : "start"});
+}`;
 };
+
+// How long a page on the real clock may take to be ready, in ms.
+const readyLimit = 20_000;
 
 export const snapPage = (index, fixture, options = {}) =>
   index.replace(
     '<script type="module"',
-    () => `${fixture.portLine ? "" : "<style>#port-line { display: none !important; }</style>\n  "}<script>${stubSource(fixture, options)}${headSource({ script: fixture.snapScript ?? null, contrast: !!fixture.contrast, ...options })}</script>\n  <script type="module"`,
+    () => `${fixture.portLine ? "" : "<style>#port-line { display: none !important; }</style>\n  "}<script>${stubSource(fixture, options)}${headSource({ script: fixture.snapScript ?? null, contrast: !!fixture.contrast, readyWithin: fixture.realTime ? (fixture.readyWithin ?? readyLimit) : null, ...options })}</script>\n  <script type="module"`,
   );
 
 // The page's console messages in Chrome's stderr, as the page logged them. Chrome writes a message with line breaks over several

@@ -148,8 +148,8 @@ test("a browser that never answers, stops answering, closes its connection or re
     ["never answers", {}, 500, /the browser was lost: it gave no answer within 0\.5 s of its start\n$/],
     ["opens and never answers", { replies: 0 }, 500, /the browser was lost: it gave no answer within 0\.5 s of its start\n$/],
     ["closes at once", { replies: 0, closes: true }, 20000, /the browser was lost: its connection closed\n$/],
-    ["stops answering", { replies: 1 }, 3000, /the browser was lost: it gave no answer within 3 s to Target\.createBrowserContext\nopen then: failLine, failLineBroken, uncaughtError, rejectedOnTheClock\n$/],
-    ["closes in the middle", { replies: 1, closes: true }, 20000, /the browser was lost: its connection closed\nopen then: failLine, failLineBroken, uncaughtError, rejectedOnTheClock\n$/],
+    ["stops answering", { replies: 1 }, 3000, /the browser was lost: it gave no answer within 3 s to Target\.createBrowserContext\nopen then: failLine, failLineBroken, uncaughtError, rejectedOnTheClock, neverReady\n$/],
+    ["closes in the middle", { replies: 1, closes: true }, 20000, /the browser was lost: its connection closed\nopen then: failLine, failLineBroken, uncaughtError, rejectedOnTheClock, neverReady\n$/],
     ["refuses every page", { replies: 1, refuses: true }, 20000, /\nownStorageTwo\n {2}the fixture could not be rendered: Target\.createBrowserContext: not today\n/],
   ];
   await Promise.all(rows.map(([row, how, limit, want]) => t.test(row, async (t) => {
