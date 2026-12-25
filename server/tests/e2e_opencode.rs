@@ -53,7 +53,13 @@ fn a_real_opencode_session_is_recorded_with_its_prompt_file_and_project() {
     let repo = repo_in(scratch.path(), "repo");
     let target = without_verbatim_prefix(&repo).join(FILE);
 
-    install(&home, &opencode, &[], "OpenCode: write plotkeeper's plugin");
+    install(
+        "opencode",
+        &home,
+        &opencode,
+        &[],
+        "OpenCode: write plotkeeper's plugin",
+    );
 
     let log = studio_hook::event_log(&home);
     let prompted = log.clone();

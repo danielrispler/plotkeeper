@@ -159,6 +159,8 @@ fn a_real_claude_code_session_is_recorded_with_its_file_and_project() {
     let named = without_verbatim_prefix(&file).display().to_string();
     let (base, seen) = stand_in(move |url, body| answer(url, body, &named));
 
+    // Every agent on the PATH together, all six on the Windows job: one that cannot be connected fails it. The other
+    // end-to-end tests install their own agent alone.
     let install = Command::new(env!("CARGO_BIN_EXE_plotkeeper"))
         .args(["install", "--yes"])
         .env("HOME", &home)

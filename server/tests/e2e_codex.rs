@@ -91,10 +91,10 @@ fn use_stand_in(home: &Path, base: &str) {
     fs::write(home.join(".codex/config.toml"), config).unwrap();
 }
 
-/// `plotkeeper install --yes` with `home` as its home, which must wire Codex.
+/// `plotkeeper install codex` with `home` as its home, which must wire Codex.
 fn install(home: &Path) {
     let install = Command::new(env!("CARGO_BIN_EXE_plotkeeper"))
-        .args(["install", "--yes"])
+        .args(["install", "codex"])
         .env("HOME", home)
         .env("USERPROFILE", home)
         .stdin(Stdio::null())

@@ -66,15 +66,15 @@ pub(crate) fn chat_answer(
     Some(("text/event-stream", body))
 }
 
-/// Runs `plotkeeper install --yes` with `home` as its home, `agent`'s folder first on the PATH and `envs` set, and checks
-/// that it succeeded and printed `step`.
+/// Runs `plotkeeper install <name>` with `home` as its home, `agent`'s folder first on the PATH and `envs` set, and checks
+/// that it succeeded and printed `step`. Only `e2e_claude.rs` installs into every agent on the PATH, once for them all.
 #[allow(
     dead_code,
     reason = "e2e_claude.rs and e2e_codex.rs install without the agent's folder"
 )]
-pub(crate) fn install(home: &Path, agent: &Path, envs: &[(&str, &Path)], step: &str) {
+pub(crate) fn install(name: &str, home: &Path, agent: &Path, envs: &[(&str, &Path)], step: &str) {
     let install = Command::new(env!("CARGO_BIN_EXE_plotkeeper"))
-        .args(["install", "--yes"])
+        .args(["install", name])
         .env("HOME", home)
         .env("USERPROFILE", home)
         .envs(envs.iter().copied())

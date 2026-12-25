@@ -20,6 +20,7 @@ use std::{ffi::OsStr, os::unix::fs::FileTypeExt};
 // macOS only: the symlinked .zshrc test checks file modes.
 #[cfg(target_os = "macos")]
 use std::os::unix::fs::PermissionsExt;
+use studio_server::install::{Harness, parse_names};
 use studio_test_support::fake::{Behaviour, calls, fake, fake_by_args};
 use studio_workbench::clock::now_ms;
 
@@ -2111,31 +2112,34 @@ fn install_in_a_terminal_marks_each_agent_only_adds_and_keeps_a_decline() {
 
 #[test]
 fn install_takes_every_name_of_an_agent_and_connects_only_those_named() {
-    for (args, connected) in [
-        (&["codex"][..], &["codex"][..]),
-        (&["--yes", "Codex"], &["codex"]),
-        (&["codex", "--yes", "codex"], &["codex"]),
-        (&["claude"], &["claude"]),
-        (&["claude code"], &["claude"]),
-        (&["claude", "code"], &["claude"]),
-        (&["Claude", "Code", "codex"], &["claude", "codex"]),
-        (&["antigravity", "claude"], &["agy", "claude"]),
-        (&["antigravity", "cli"], &["agy"]),
-        (&["antigravity cli"], &["agy"]),
-        (&["agy", "qwen", "code"], &["agy", "qwen"]),
-        (&["qwen"], &["qwen"]),
+    use Harness::{Agy, Claude, Codex, Qwen};
+    for (args, named) in [
+        (&["codex"][..], &[Codex][..]),
+        (&["Codex"], &[Codex]),
+        (&["codex", "codex"], &[Codex]),
+        (&["claude"], &[Claude]),
+        (&["claude code"], &[Claude]),
+        (&["claude", "code"], &[Claude]),
+        (&["Claude", "Code", "codex"], &[Claude, Codex]),
+        (&["antigravity", "claude"], &[Claude, Agy]),
+        (&["antigravity", "cli"], &[Agy]),
+        (&["antigravity cli"], &[Agy]),
+        (&["agy", "qwen", "code"], &[Agy, Qwen]),
+        (&["qwen"], &[Qwen]),
     ] {
-        let machine = Machine::new(true, true).with_codex().with_qwen();
-        let text = said(&machine.run_args(&[&["install"], args].concat()));
-        let record = record(&machine);
-        let wired: Vec<_> = record["harnesses"].as_object().unwrap().iter().collect();
-        assert!(
-            wired.iter().all(|(_, r)| r["answer"] == "wired"),
-            "{record}"
-        );
-        let wired: Vec<_> = wired.into_iter().map(|(id, _)| id).collect();
-        assert_eq!(wired, connected, "{args:?}: {text}");
+        assert_eq!(parse_names(args).as_deref(), Ok(named), "{args:?}");
     }
+
+    let machine = Machine::new(true, true).with_codex().with_qwen();
+    let text = said(&machine.run_args(&["install", "Claude", "Code", "--yes", "codex"]));
+    let record = record(&machine);
+    let wired: Vec<_> = record["harnesses"].as_object().unwrap().iter().collect();
+    assert!(
+        wired.iter().all(|(_, r)| r["answer"] == "wired"),
+        "{record}"
+    );
+    let wired: Vec<_> = wired.into_iter().map(|(id, _)| id).collect();
+    assert_eq!(wired, ["claude", "codex"], "{text}");
 }
 
 #[test]
@@ -2454,21 +2458,31 @@ fn an_agy_plugin_moved_aside_comes_back_once_and_as_it_was_last() {
 #[test]
 fn a_name_that_is_unknown_or_not_found_changes_nothing_and_is_all_that_is_said() {
     let names = "claude, agy, codex, cursor, copilot, qwen, opencode, cline";
-    for (args, why) in [
-        (&["install", "codx"][..], "unknown agent \"codx\""),
-        (&["install", "claude", "codx"], "unknown agent \"codx\""),
-        (&["install", "code"], "unknown agent \"code\""),
-        (&["install", "claude", "cli"], "unknown agent \"cli\""),
-        (
-            &["install", "claude,codex"],
-            "unknown agent \"claude,codex\"",
-        ),
-        (&["install", "--force"], "unknown agent \"--force\""),
+    for (args, unknown) in [
+        (&["codx"][..], "codx"),
+        (&["code"], "code"),
+        (&["claude", "cli"], "cli"),
+        (&["claude,codex"], "claude,codex"),
+        (&["--force"], "--force"),
         // As a script's unset variable leaves it.
+        (&[""], ""),
+        (&["codex", ""], ""),
+    ] {
+        let why = parse_names(args).unwrap_err();
+        assert!(
+            why.contains(&format!("unknown agent {unknown:?}")) && why.contains(names),
+            "{args:?}: {why}"
+        );
+    }
+
+    for (args, why) in [
+        (&["install", "claude", "codx"][..], "unknown agent \"codx\""),
+        // `install` takes `--yes` out of its arguments, and nothing else.
+        (&["install", "--force"], "unknown agent \"--force\""),
         (&["install", ""], "unknown agent \"\""),
-        (&["uninstall", "claude", "codx"], "unknown agent \"codx\""),
-        (&["uninstall", "codex", ""], "unknown agent \"\""),
+        // `--yes` is install's alone.
         (&["uninstall", "--yes"], "unknown agent \"--yes\""),
+        (&["uninstall", "codex", ""], "unknown agent \"\""),
         (
             &["install", "--yes", "claude", "opencode"],
             "OpenCode: `opencode` not found",

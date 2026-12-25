@@ -191,7 +191,9 @@ fn long_reply() -> String {
 struct Day {
     core: Core,
     fingerprints: HashMap<String, Fingerprints>,
+    /// The day's folder, a repository when `in_git`.
     repo: PathBuf,
+    in_git: bool,
     data: PathBuf,
     at: u64,
     /// The turns so far, which name the prompts.
@@ -226,12 +228,28 @@ impl Day {
 
     /// A day as `new` makes it, whose writer is `wrap` around the recording one.
     fn with_writer(wrap: impl FnOnce(Recorded) -> Writer) -> Day {
+        let mut day = Day::outside_git_with(wrap);
+        day.start_repository();
+        day
+    }
+
+    /// A day whose folder is no repository, for turns that write no file: git is slow to start on Windows.
+    fn outside_git() -> Day {
+        Day::outside_git_with(|recorded| Arc::new(recorded))
+    }
+
+    /// Makes the day's folder a repository with one commit.
+    fn start_repository(&mut self) {
+        git(&self.repo, &["init", "-q"]);
+        fs::write(self.repo.join("lib.rs"), "fn a() {}\n").unwrap();
+        git(&self.repo, &["add", "."]);
+        git(&self.repo, &["commit", "-qm", "Start"]);
+        self.in_git = true;
+    }
+
+    fn outside_git_with(wrap: impl FnOnce(Recorded) -> Writer) -> Day {
         let (code, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let repo = code.path().to_owned();
-        git(&repo, &["init", "-q"]);
-        fs::write(repo.join("lib.rs"), "fn a() {}\n").unwrap();
-        git(&repo, &["add", "."]);
-        git(&repo, &["commit", "-qm", "Start"]);
         let core: Core = Arc::new(Mutex::new(Studio::with_roots(worktree_root)));
         let path = data.path().join("cards.json");
         let store = Arc::new(Mutex::new(CardStore::open(path).unwrap()));
@@ -262,6 +280,7 @@ impl Day {
             fingerprints: HashMap::new(),
             data: data.path().to_owned(),
             repo,
+            in_git: false,
             at: now_ms(),
             turns: 0,
             store,
@@ -1306,8 +1325,11 @@ fn step(id: &str, tool: &str, input: Value) -> [(&'static str, Value); 2] {
 }
 
 impl Day {
-    /// The hook's tree of the repository now, by its root.
+    /// The hook's tree of the repository now, by its root; none outside git, as the hook records there.
     fn trees(&self) -> Value {
+        if !self.in_git {
+            return json!({});
+        }
         let (root, tree) = studio_hook::record_tree(&self.repo).expect("a tree");
         json!({ root: tree })
     }
@@ -1549,7 +1571,7 @@ fn the_writers_own_words_reach_the_stored_round_and_recommends_sets_recommended_
         ("not a number", json!("b"), Some(0)),
     ];
     for (case, recommends, recommended) in rows {
-        let mut day = Day::new();
+        let mut day = Day::outside_git();
         *day.round.lock().unwrap() = Some(Ok(worded_round(recommends)));
         let outputs = day.turn_with_files("/grilling #931", &[], &[], ASKING);
         day.pass(outputs);
@@ -1760,7 +1782,7 @@ fn verbatim_cases() -> [(&'static str, String, Check, bool); 9] {
 #[test]
 fn a_rounds_quotes_are_checked_against_the_reply_and_a_reply_with_no_round_fails_it() {
     for (case, reply, check, logged) in verbatim_cases() {
-        let mut day = Day::new();
+        let mut day = Day::outside_git();
         *day.round.lock().unwrap() = Some(Ok(reply));
         let outputs = day.turn_with_files("/grilling", &[], &[], ASKING);
         day.pass(outputs);
@@ -2079,7 +2101,7 @@ fn prompt_cases() -> Vec<PromptCase> {
 fn the_next_prompt_records_how_the_open_round_was_answered() {
     for row in prompt_cases() {
         let case = row.case;
-        let mut day = Day::new();
+        let mut day = Day::outside_git();
         let round = if row.woken {
             day.mixed_after(&[("PostToolUse", spawn_child("w1", "Look into it", false))])
         } else {
@@ -2195,7 +2217,7 @@ fn a_sent_round_is_recorded_once_by_the_form_whichever_comes_first() {
         note: Some("Thanks.".into()),
     };
     for prompt_first in [false, true] {
-        let mut day = Day::new();
+        let mut day = Day::outside_git();
         let turn = day.mixed().turn;
         let copied = copy_reply(&mut day.store.lock().unwrap(), "s1", &turn, &mixed_form());
         assert_eq!(copied.as_deref(), Ok(MIXED_REPLY));
@@ -2402,9 +2424,13 @@ fn join_cases() -> Vec<JoinCase> {
 
 #[test]
 fn the_turn_a_wake_up_opened_joins_the_open_rounds_questions_on_the_newest_turn() {
-    for row in join_cases() {
+    for (n, row) in join_cases().into_iter().enumerate() {
         let case = row.case;
-        let mut day = Day::new();
+        let mut day = Day::outside_git();
+        // One case in a repository, where a `Stop` holds its round until the turn's files are stored.
+        if n == 0 {
+            day.start_repository();
+        }
         *day.round.lock().unwrap() = Some(Ok(three_round()));
         let spawn = [("PostToolUse", spawn_child("w1", "Look into it", false))];
         let outputs = day.turn_with_files("/grilling", &spawn, &[], THREE);
@@ -2670,7 +2696,7 @@ fn copy_cases() -> Vec<CopyCase> {
 fn a_copy_or_send_while_the_wake_up_turns_round_is_written_is_kept() {
     for row in copy_cases() {
         let case = row.case;
-        let mut day = Day::new();
+        let mut day = Day::outside_git();
         *day.round.lock().unwrap() = Some(Ok(row.older));
         let spawn = [("PostToolUse", spawn_child("w1", "Look into it", false))];
         let outputs = day.turn_with_files("/grilling", &spawn, &[], THREE);
@@ -2778,6 +2804,9 @@ type Stored = (Tag, Vec<&'static str>, Option<You>, Option<&'static str>);
 
 /// A turn of Daniel's prompt that rules a path out, writing `files`, whose reply rules one out too.
 fn ruled(day: &mut Day, files: &[&str]) {
+    if !files.is_empty() {
+        day.start_repository();
+    }
     let outputs = day.turn_with_files(RULING, &[], files, &reasoned());
     day.pass(outputs);
 }
@@ -2905,7 +2934,7 @@ fn ruling_cases() -> Vec<RulingCase> {
 fn a_turns_ruled_out_items_are_stored_only_when_code_checks_pass() {
     for row in ruling_cases() {
         let case = row.case;
-        let mut day = Day::new();
+        let mut day = Day::outside_git();
         day.ruling(json!([row.item]));
         (row.run)(&mut day);
 
@@ -3279,7 +3308,7 @@ fn the_ruled_out_call_runs_only_on_turns_its_gate_passes() {
     ];
     for row in rows {
         let case = row.case;
-        let mut day = Day::new();
+        let mut day = Day::outside_git();
         (row.run)(&mut day);
         let distilled = day.distilled.lock().unwrap().clone();
         assert_eq!(distilled.len(), usize::from(row.asked.is_some()), "{case}");

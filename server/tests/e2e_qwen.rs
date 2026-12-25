@@ -57,7 +57,13 @@ fn a_real_qwen_session_is_recorded_with_its_prompt_file_project_and_process() {
     let repo = repo_in(scratch.path(), "repo");
     let target = without_verbatim_prefix(&repo).join(FILE);
 
-    install(&home, &qwen, &[], "Qwen Code: qwen extensions install");
+    install(
+        "qwen",
+        &home,
+        &qwen,
+        &[],
+        "Qwen Code: qwen extensions install",
+    );
 
     let log = studio_hook::event_log(&home);
     let prompted = log.clone();

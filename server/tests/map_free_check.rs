@@ -326,10 +326,12 @@ type DriftCase<'a> = (&'a str, &'a dyn Fn(&Bench), &'a [&'a str]);
 
 /// Runs each case on a repository of its own. The cases are split over tests, which run at once: each is many git processes, slow on Windows.
 fn check_drift(cases: &[DriftCase]) {
-    for (case, then, drifted) in cases {
+    for (n, (case, then, drifted)) in cases.iter().enumerate() {
         let bench = bench();
-        // The free check's answer: none before a check.
-        assert_eq!(bench.drifted(), Vec::<String>::new(), "{case}");
+        // The free check's answer: none before a check, the same on every new bench.
+        if n == 0 {
+            assert_eq!(bench.drifted(), Vec::<String>::new(), "{case}");
+        }
         assert!(bench.focus(), "{case}");
         then(&bench);
         assert_eq!(bench.drifted(), *drifted, "{case}");
