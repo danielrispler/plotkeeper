@@ -294,7 +294,7 @@ test("a non-zero Chrome status reports the status and the last lines of its stde
 });
 
 test("a map brief fixture that never printed its ok line fails: Chrome's time budget cut the script off before its assertions ran", () => {
-  assert.equal(fixtures.mapBriefStart().snapDone, "brief ok");
+  assert.equal(fixtures.mapBriefSince().snapDone, "brief ok");
   assert.equal(failed(["something else"], "brief ok"), true);
   assert.equal(failed(["brief ok"], "brief ok"), false);
   assert.equal(failed(["snap:fail x", "brief ok"], "brief ok"), true);
@@ -450,7 +450,7 @@ test("a fixture's name says the size snap:all draws it at", () => {
     ["mapPanelPhone", "390x800"], ["mapPanelSmall", "640x800"], ["mapPanelNarrow", "1000x800"], ["mapPanelShort", "1300x700"],
     ["mapBusy", "1900x1180"], ["writersList", "1900x1180"], ["railIdle", undefined],
     ["mapPermissionEditShort1280", "1280x900"], ["mapPermissionEditLong1440", "1440x900"],
-    ["mapTrayOpen1280", "1280x720"], ["mapTrayClosed1440", "1440x900"], ["failedSaveDetails1280", "1280x720"], ["summariesOffScan1440", "1440x900"],
+    ["mapTrayOpen1280", "1280x720"], ["mapTrayClosed1440", "1440x900"], ["failedSaveDetails1280", "1280x720"], ["summariesOffScan1280", "1280x720"],
     ["mapScanCost1280", "1280x720"], ["mapDraftingNotice1440", "1440x900"],
   ];
   for (const [name, size] of rows) assert.equal(sizeOf(name), size, name);

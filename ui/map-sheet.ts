@@ -14,7 +14,7 @@
 // The sheet's left edge resizes it (#445), and a click on the empty map closes it and its drawer (`map.ts`'s `pan`).
 
 import { logStop, markMap } from "./stop-rules.js";
-import { age, closeButton, cut, element, failure, hint, invoke, keyed, messageOf, pageStore, patch, pressable, prose, statusLine, text, unseenWords } from "./dom.js";
+import { age, closeButton, cut, element, failure, hint, invoke, keepsFold, keyed, messageOf, pageStore, patch, pressable, prose, statusLine, text, unseenWords } from "./dom.js";
 import { currentMap, lawMark, nameIn, onBuildRead, onDraw, onWeek, onMapLanded, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, sheetLawRow, showsNow, syncSide, type MapView } from "./map.js";
 import { partLawDraft } from "./law-draft.js";
 import { zoneSheetCard } from "./map-zone-sheet.js";
@@ -32,7 +32,7 @@ import { studio } from "./state.js";
 import type { Session } from "./types.js";
 import { enterRefresher, refresherNode, staleWhy } from "./map-stale.js";
 import { changesLine, fogActions, olderLine, unreadCommits } from "./map-catch-up.js";
-import { type Fold, fold, openAsKept, partDetails, partFolds } from "./map-sheet-folds.js";
+import { type Fold, fold, partDetails, partFolds } from "./map-sheet-folds.js";
 import { fillRuled } from "./map-ruled-out.js";
 import { drawWeekHead, unreadList, weekList } from "./map-week.js";
 import { pathLink } from "./editor-link.js";
@@ -329,8 +329,11 @@ function bindDetails(details: HTMLButtonElement, content: HTMLElement, empty: Fo
     for (const { node } of empty) node.hidden = !expanded && !node.open;
   };
   for (const { node, summary } of empty) {
+    // At the press, not at `toggle`: a redraw between the two draws the row hidden, and a hidden row cannot take its focus back (#1621).
+    summary.addEventListener("click", () => {
+      if (!expanded && node.open && document.activeElement === summary) details.focus({ preventScroll: true });
+    });
     node.addEventListener("toggle", () => {
-      if (!expanded && !node.open && document.activeElement === summary) details.focus({ preventScroll: true });
       node.hidden = !expanded && !node.open;
     });
   }
@@ -566,7 +569,7 @@ function talksRows(view: MapView, part: string, unratified: Unratified, explain:
     }
     hint(keyed(line, `sheet-link-${key}`), talk.reason ? "Read why this link exists" : "Review this map change");
     disclosure.append(line, body);
-    openAsKept(disclosure, openLinks.has(key), (isOpen) => (isOpen ? openLinks.add(key) : openLinks.delete(key)));
+    keepsFold(disclosure, line, () => openLinks.has(key), (isOpen) => (isOpen ? openLinks.add(key) : openLinks.delete(key)));
     row.append(disclosure);
     return row;
   });

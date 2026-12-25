@@ -169,6 +169,7 @@ fn a_tracked_workspace_manifest_makes_each_member_a_part() {
     // folder's name (`crates`), where a member's is its own (`two`).
     let (not_a_member, member): (&[&str], &[&str]) =
         (&["one", "crates", "extras"], &["one", "two", "extras"]);
+    let many_stars = format!("{{\"workspaces\": [\"crates/{}\"]}}", "*".repeat(100_000));
     let cases: Vec<Case> = vec![
         (
             "cargo",
@@ -226,6 +227,11 @@ fn a_tracked_workspace_manifest_makes_each_member_a_part() {
             &["crates/o/", "crates/one/", "crates/two/", "extras/"],
         ),
         (
+            "a pattern of 100,000 stars",
+            with("package.json", many_stars.leak(), &[]),
+            all,
+        ),
+        (
             "a Cargo member without its Cargo.toml is no member",
             {
                 let mut t = with("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n", &[]);
@@ -250,7 +256,7 @@ fn a_tracked_workspace_manifest_makes_each_member_a_part() {
         // Which rows leave a folder out of the members, by the id its part gets.
         if name.contains("is no member") || name.starts_with("pnpm") {
             assert_eq!(strings(&f.ids), not_a_member, "{name}: ids");
-        } else if name == "cargo" || name == "go" {
+        } else if ["cargo", "go", "a pattern of 100,000 stars"].contains(&name) {
             assert_eq!(strings(&f.ids), member, "{name}: ids");
         }
     }

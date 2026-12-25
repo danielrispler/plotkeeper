@@ -1,7 +1,7 @@
 // The page's frame: the session list and its projects, a worker's log, toasts, the palette, real keys and the skip link.
 
 import type { LogEntry, Reply, Session } from "../../ui/types.ts";
-import { base, type Fixture } from "./base.ts";
+import { base, type Fixture, foldHarness } from "./base.ts";
 import { list, mapState, session, subagent, withSaved } from "./fixtures-shared.ts";
 
 /** A subagent's log pane: the subagent's line selected, its log from the stubbed `subagent_log`. */
@@ -150,7 +150,7 @@ export const snapFrames = (): Fixture => ({
  */
 export const snapRealKeys = (): Fixture => ({
   ...base,
-  realTime: "on GitHub's Macs its virtual time stops for good in the middle of a press",
+  realTime: "on GitHub's Macs its virtual time can stop in the middle of a press",
   snapScript: `
       const wait = (ms) => new Promise((done) => setTimeout(done, ms));
       const press = async (key) => { await __snapKey(key); await wait(50); };
@@ -513,6 +513,18 @@ export const logDone = () => ({
     const results = [...document.querySelectorAll(".log-result")];
     if (!results.length) return log("snap:fail the log shows no call's result");
     for (const result of results) if (result.tabIndex !== 0 || !result.getAttribute("aria-label")) log("snap:fail a call's result takes no focus or has no name: " + result.outerHTML.slice(0, 80));
+    ${foldHarness}
+    const again = await (await fetch("/api/selected")).json();
+    const { followLog } = await import("./log.js");
+    // Each read on brings one new reply, as a running log's does.
+    const real = window.fetch;
+    let offset = 1;
+    window.fetch = async (url, init) => String(url).endsWith("/api/subagent_log")
+      ? { ok: true, status: 200, json: async () => ({ entries: [{ kind: "reply", text: "Still reading." }], offset: ++offset }) }
+      : real(url, init);
+    const readOn = () => followLog(document.querySelector(".subagent-log"), again.session.id, again.session.agents[0], { name: again.session.identity?.name ?? "the session", open() {} });
+    await foldHolds("a call's result", () => document.querySelector(".subagent-log details.log-call"), readOn);
+    window.fetch = real;
     log("log ok");`,
   snapDone: "log ok",
 });
@@ -536,7 +548,10 @@ export const logos = () => {
     session("s7", "#55 · Delete default", "idle", agy),
   ];
   // The idle group is folded by default: open it, so the idle rows show.
-  const snapScript = `[...document.querySelectorAll("summary, button")].find((el) => /^Idle/.test(el.textContent.trim()))?.click();`;
+  const snapScript = `[...document.querySelectorAll("summary, button")].find((el) => /^Idle/.test(el.textContent.trim()))?.click();
+    ${foldHarness}
+    const again = await (await fetch("/api/sessions")).json();
+    await foldHolds("the idle sessions", () => document.querySelector("#groups details"), () => __snapEmit("sessions", again));`;
   return { ...base, sessions, selected: { session: sessions[1], agent: null }, snapScript };
 };
 /** The main-page settings and server toasts, with the session rail closed. */
@@ -698,10 +713,6 @@ export const connectScan = (open = false): Fixture => ({
     if (line.open !== ${open} || rows() !== "Claude Code, Codex") log("snap:fail the line is open " + line.open + " with " + rows());`),
 });
 
-export const hookBlocked = () => {
-  const blocked = String.raw`Windows could not start C:\Users\Daniel\AppData\Local\plotkeeper\bin\plotkeeper-hook.exe: An Application Control policy has blocked this file. (os error 4551). Smart App Control is the likely cause.`;
-  return { ...base, wired: { wired: true, blocked, agents: [] }, snapScript: recordingLine(`Not recording: ${blocked}`) };
-};
 // The tab across a drop or a restart (#909): the top bar's line, and what the page asks for, from the moment the script starts; `before` runs
 // before the stream's first open, the load's.
 const streamScript = (body: string, before = "") => `
@@ -922,13 +933,6 @@ export const streamRefused = (): Fixture => ({
     if (asked.length) log("snap:fail the page read after the refusal: " + asked.join(", "));
     log("stream refused ok");`),
   snapDone: "stream refused ok",
-});
-/** A harness wired (#437): no not-recording line anywhere on the page. */
-export const recording = () => ({
-  ...base,
-  snapScript: `
-    await new Promise((r) => setTimeout(r, 100));
-    if (document.body.textContent.includes("Not recording")) log("snap:fail a not-recording line is on the page");`,
 });
 /** Alerts: two sessions' turns ended off screen (the note toast). The contrast pass (#455) runs here too: the toast's buttons. */
 export const alerts = () => {

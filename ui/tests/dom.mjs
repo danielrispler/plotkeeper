@@ -449,3 +449,15 @@ export const tauri = (calls, reply = () => null) => {
     },
   });
 };
+
+/**
+ * Opens or shuts a drawn fold as the browser does without a press: its state, then its `toggle` event. A plain stand-in, which has no page,
+ * is first marked as on one.
+ * @param {any} fold
+ * @param {boolean} open
+ */
+export const flipFold = (fold, open) => {
+  if (!fold.isConnected) fold.isConnected = true;
+  fold.open = open;
+  fold.listeners.toggle();
+};

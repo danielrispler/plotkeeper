@@ -11,7 +11,7 @@
 // calls or folds them. At a step the map marks its part solid, the turn's earlier edits dashed and reads faint, and the subagents running
 // then by name (`stepMarks`), and pans to its part; a failed step shows its output's last 2 lines, its kept lines one press away.
 
-import { failure, glyphOnly, hint, invoke, keyed, patch, pressable, text, unseenWords, element } from "./dom.js";
+import { failure, glyphOnly, hint, invoke, keepsFold, keyed, patch, pressable, text, unseenWords, element } from "./dom.js";
 import { currentMap, registerLayer, revealParts, setTimelineView } from "./map.js";
 import { markMoment } from "./map-agents.js";
 import { recheckSeen } from "./seen.js";
@@ -528,15 +528,9 @@ function outputBox(session: string, call: SessionCall): HTMLElement {
     if (lines.length > 2) {
       const fold = keyed(document.createElement("details"), `tl-out-full ${key}`);
       fold.className = "tl-out-full";
-      fold.dataset.out = key;
-      fold.open = openOutputs.has(key);
-      // The listener of the first draw stays with the node a draw keeps: it reads the key from the node.
-      fold.addEventListener("toggle", () => {
-        const at = fold.dataset.out ?? "";
-        if (fold.open) openOutputs.add(at);
-        else openOutputs.delete(at);
-      });
-      fold.append(text("summary", `Kept output · ${plural(lines.length, "line")}`), Object.assign(text("pre", lines.join("\n"), "tl-out-all"), { translate: false }));
+      const summary = text("summary", `Kept output · ${plural(lines.length, "line")}`);
+      keepsFold(fold, summary, () => openOutputs.has(key), (open) => (open ? openOutputs.add(key) : openOutputs.delete(key)));
+      fold.append(summary, Object.assign(text("pre", lines.join("\n"), "tl-out-all"), { translate: false }));
       box.append(fold);
     }
   }

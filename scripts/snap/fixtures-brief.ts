@@ -2,7 +2,7 @@
 
 import { readFileSync } from "node:fs";
 import type { BriefChapter, BriefFigure, BriefStep, BriefView, CatchUpDraft, CatchUpOffer, CatchUpStage, MapDiff, PrBrief, RatifyRow, StoredCatchUp } from "../../ui/types.ts";
-import type { Fixture } from "./base.ts";
+import { type Fixture, foldHarness } from "./base.ts";
 import { railFixtures } from "./rail-fixtures.ts";
 import { brief, briefOf, figure, mapBrief, mapFile, mapOpened, mapState, openBrief, runAt, step, storySteps } from "./fixtures-shared.ts";
 
@@ -41,7 +41,6 @@ export const mapBriefAnnounce = (): Fixture => ({
       heard(1, "after Back");`, true),
   realPointer: true,
 });
-export const mapBriefStart = (): Fixture => mapBrief(briefOf(storySteps()), 0, `if (!document.querySelector("#map-brief .brief-title").textContent.includes("brings its own brief")) log("snap:fail first step");`);
 export const mapBriefStory = (): Fixture => mapBrief(briefOf(storySteps(), false), 2, `${escBrief}
       if (!document.querySelector("#map-brief .brief-cites")) log("snap:fail the step shows no citations");
       document.querySelector("#map-brief .brief-code").click();
@@ -505,6 +504,8 @@ export const mapBriefMapCheck = (alone: boolean): Fixture => {
       if (problems.join("|") !== ${JSON.stringify(mapProblems.join("|"))}) log("snap:fail the problems: " + problems.join("|"));
       const title = document.querySelector("#map-brief .brief-title")?.textContent;
       if (title !== (${alone} ? "The map at this head" : "Accept or overturn")) log("snap:fail the step's title: " + title);
+      ${foldHarness}
+      await foldHolds("the map check's problems", () => document.querySelector("#map-brief details.ratify-check"), flipExplanations);
       log("map check ok");`, false, 100),
     pr_ratify: alone ? [] : ratifyRows,
   };
@@ -598,7 +599,7 @@ export const mapBriefStillTrue = (at: "row" | "alone"): Fixture => ({
  * its kind's line, directly under it. On the Ratify step (`ratify`), the title's line, and "Not yet ratified"'s under the first undecided
  * item only. `off` then presses the ?: the ? stays, keeps the focus and is no longer pressed, and no line is drawn or pointed at.
  */
-export const mapBriefExplained = (at: "where" | "ratify" | "off"): Fixture => ({
+export const mapBriefExplained = (at: "ratify" | "off"): Fixture => ({
   ...mapBrief(briefOf(storySteps()), at === "ratify" ? 4 : 0, `
       const box = document.getElementById("map-brief");
       const toggle = box.querySelector(".brief-header .explain-toggle");
@@ -716,7 +717,7 @@ const evidenceSnippet = {
     "import type { ImportSite, RatifyRow } from \"./types.js\";",
   ],
 };
-export const mapBriefRatifyEvidence = (at: "line" | "list" | "site"): Fixture => ({
+export const mapBriefRatifyEvidence = (at: "list" | "site"): Fixture => ({
   ...mapBrief(briefOf(storySteps()), 4, `
       const rows = [...document.querySelectorAll("#map-brief .ratify-row")];
       if (rows.length !== 2) return log("snap:fail expected 2 ratify rows, saw " + rows.length);
@@ -725,13 +726,11 @@ export const mapBriefRatifyEvidence = (at: "line" | "list" | "site"): Fixture =>
       const site = line.querySelector(".ratify-site"), more = line.querySelector(".ratify-more");
       if (site?.textContent !== "ui/map-brief.ts:17" || more?.textContent !== "(+3 imports across 3 files)") log("snap:fail the second line says " + line.textContent);
       if (rows[1].querySelector(".ratify-evidence")) log("snap:fail a removed link shows evidence");
-      if (${at !== "line"}) {
-        more.click();
-        await wait(300);
-        const picks = [...document.querySelectorAll("#map-drawer .drawer-pick")].map((pick) => pick.textContent);
-        if (picks.join("|") !== "ui/map-brief.ts:17|ui/map-brief.ts:24|ui/map-ratify.ts:9|ui/map-tray.ts:12") log("snap:fail the drawer lists " + picks.join("|"));
-        if (document.querySelector("#map-drawer .drawer-title")?.textContent !== "Imports behind Shell to Understanding") log("snap:fail the list's title");
-      }
+      more.click();
+      await wait(300);
+      const picks = [...document.querySelectorAll("#map-drawer .drawer-pick")].map((pick) => pick.textContent);
+      if (picks.join("|") !== "ui/map-brief.ts:17|ui/map-brief.ts:24|ui/map-ratify.ts:9|ui/map-tray.ts:12") log("snap:fail the drawer lists " + picks.join("|"));
+      if (document.querySelector("#map-drawer .drawer-title")?.textContent !== "Imports behind Shell to Understanding") log("snap:fail the list's title");
       if (${at === "site"}) {
         document.querySelectorAll("#map-drawer .drawer-pick")[2].click();
         await wait(300);
@@ -1161,7 +1160,10 @@ const streamPage = (script: string, done: string): Fixture => {
       const panel = document.getElementById("map-brief");
       const said = (selector) => panel.querySelector(selector)?.textContent ?? null;
       const want = (what, got, wanted) => got === wanted || log("snap:fail " + what + ": " + JSON.stringify(got) + ", not " + JSON.stringify(wanted));
-      const next = async () => { document.getElementById("brief-next").click(); await wait(250); };
+      // Waits until a new step's words have replaced the old ones; a press that opens no new step has none to wait for. It counts time, not drawn
+      // frames: the other two stories here run on virtual time.
+      const crossed = async () => { for (let i = 0; i < 25 && panel.querySelector(".brief-cols.swap"); i++) await wait(10); await wait(50); };
+      const next = async () => { document.getElementById("brief-next").click(); await crossed(); };
       const place = () => [".brief-title", ".brief-body", "#brief-next", ".brief-dots"].map((each) => { const box = panel.querySelector(each).getBoundingClientRect(); return [box.x, box.y, box.height].map(Math.round).join(); }).join("|");
       document.querySelector("#map .plate[data-id=understanding]").click();
       await wait(300);
@@ -1223,12 +1225,15 @@ export const mapCatchUpStream = (): Fixture => ({ ...streamPage(`
       await next();
       want("the last page", said(".brief-title") + button.textContent, "Also changed in UnderstandingDone");
       want("no end while a rewrite waits", panel.querySelector(".story-bar"), null);
-      await wait(3000);
+      // A second watch of the same words, begun after any the page began: once it has seen them, so has the page's.
+      const { watchSeen } = await import("./seen.js");
+      await Promise.race([wait(3000), new Promise((onSeen) => watchSeen(panel.querySelector(".brief-cols").firstElementChild, { active: () => true, onSeen }))]);
+      await wait(50);
       want("the fog stays", asked.includes("part_catch_up_done"), false);
       panel.querySelector(".stream-said button").click();
-      await wait(250);
+      await crossed();
       panel.querySelector(".stream-mark").click();
-      await wait(250);
+      await crossed();
       const foot = panel.querySelector(".brief-foot");
       const room = () => { const line = panel.querySelector(".stream-said"); return foot.offsetHeight + " " + (line.scrollWidth > line.clientWidth); };
       const rest = foot.offsetHeight;
@@ -1238,7 +1243,7 @@ export const mapCatchUpStream = (): Fixture => ({ ...streamPage(`
       want("the rewrite, asked for", said(".brief-title") + said(".stream-mark") + said(".stream-said"), "Opening a brief held the panelCorrected");
       for (let i = 0; i < 3; i++) await next();
       if (!panel.querySelector(".story-bar")) log("snap:fail no bar at the story's end");
-      await wait(1500);
+      for (let i = 0; i < 30 && !asked.includes("part_catch_up_done"); i++) await wait(50);
       want("the end read clears the fog", asked.includes("part_catch_up_done"), true);`, "catch-up stream ok"),
   realTime: "no frame tells that the end was seen",
 });
@@ -1457,23 +1462,15 @@ const diffStep: Record<500 | 351, (lit: string[]) => BriefStep> = {
   351: (lit) => step("Where", "The Tauri shell is gone", "Server now reads the log and feeds the core on its own.", lit),
 };
 /**
- * PR `pr`'s brief, one step lighting `lit`, on its Map diff. `off` takes the step's dim and ring off after the checks, so the shot shows the
- * marks alone, as the prototype's "brief step off"; `close` leaves the brief and checks the map is back to now. With `ratify` rows the brief
+ * PR `pr`'s brief, one step lighting `lit`, on its Map diff. `close` leaves the brief and checks the map is back to now. With `ratify` rows the brief
  * goes on to its Ratify step, where `check` runs.
  */
-const mapDiff = (pr: 500 | 351, lit: string[], check: string, how: "off" | "on" | "close", ratify: RatifyRow[] = []): Fixture => {
+const mapDiff = (pr: 500 | 351, lit: string[], check: string, how: "on" | "close", ratify: RatifyRow[] = []): Fixture => {
   const data = diffData(pr);
   const parts = JSON.parse(data.diff.source).parts.map((part: { id: string }) => part.id);
   // One chapter framing every part, so the camera shows the whole map.
   const chapters: BriefChapter[] = [{ behaviour: "story", parts, title: "The change", steps: [diffStep[pr](lit)], flags: [] }];
   const after = {
-    // A style, not a class taken off, since the brief lights its step again whenever the map redraws.
-    off: `
-      const off = document.createElement("style");
-      off.textContent = ".map-world.briefing .plate, .map-world.briefing .actor { opacity: 1 !important; } " +
-        ".map-world.briefing .plate.lit { box-shadow: inset 0 0 0 var(--hair) var(--plate-edge), var(--shadow) !important; } " +
-        "#map-brief { display: none !important; } body.brief-open .map-panel > *, body.brief-open .map-side > * > * { opacity: 1 !important; }";
-      document.head.append(off);`,
     on: "",
     close: `
       document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true }));
@@ -1513,9 +1510,7 @@ const removal = `
       if (!getComputedStyle(ghost.querySelector(".plate-name")).textDecorationLine.includes("line-through")) log("snap:fail a ghost's name is not struck");
       if (document.querySelectorAll(".link.d-removed").length !== 7) log("snap:fail " + document.querySelectorAll(".link.d-removed").length + " removed lines, not 7");
       if (document.querySelectorAll(".law-mark.d-removed").length !== 2) log("snap:fail " + document.querySelectorAll(".law-mark.d-removed").length + " removed laws on plates, not 2");`;
-export const mapDiffSplit = (): Fixture => mapDiff(500, ["server", "install", "map-briefs-runs"], split, "off");
 export const mapDiffSplitBrief = (): Fixture => mapDiff(500, ["server", "install", "map-briefs-runs"], split, "on");
-export const mapDiffRemoval = (): Fixture => mapDiff(351, ["server", "window"], removal, "off");
 export const mapDiffRemovalBrief = (): Fixture => mapDiff(351, ["server", "window"], `${removal}
       if (getComputedStyle(document.querySelector('.plate[data-id="shell"]')).opacity === "1") log("snap:fail an unlit ghost is not dimmed with the rest");`, "on");
 // A step that lights a ghost: it keeps its dashed outline outside the warm ring.

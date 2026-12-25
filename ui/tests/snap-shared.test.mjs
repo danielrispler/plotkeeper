@@ -1,4 +1,4 @@
-// `npm run snap:shared` (#1579): the browser it downloads, with a stand-in for the installer, and what it says and how it exits when the
+// `npm run snap:all` (#1579): the browser it downloads, with a stand-in for the installer, and what it says and how it exits when the
 // browser fails it, with a DevTools address this test serves. No test here starts a browser or uses the network.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -153,7 +153,8 @@ test("a browser that never answers, stops answering, closes its connection or re
     ["refuses every page", { replies: 1, refuses: true }, 20000, /\nownStorageTwo\n {2}the fixture could not be rendered: Target\.createBrowserContext: not today\n/],
   ];
   await Promise.all(rows.map(([row, how, limit, want]) => t.test(row, async (t) => {
-    const { status, output } = await shared([], { SNAP_DEVTOOLS: await devtools(t, how), SNAP_ANSWER_MS: String(limit) });
+    // No `CI`: with it the runner opens fewer fixtures at once, and the rows name the ones that are open.
+    const { status, output } = await shared([], { CI: "", SNAP_DEVTOOLS: await devtools(t, how), SNAP_ANSWER_MS: String(limit) });
     assert.match(output, want);
     assert.equal(status, 1);
   })));
@@ -165,7 +166,7 @@ test("a wrong call is refused before any browser starts", async () => {
     [["--some"], /snap:some needs a fixture's name/],
     [["--some", "railIdle", "noSuchOne"], /no such fixture: noSuchOne/],
     [["--some", "railIdle", "--repeat", "0"], /--repeat takes a whole number above 0, not 0/],
-    [["railIdle"], /snap:shared renders every fixture/],
+    [["railIdle"], /snap:all renders every fixture/],
     [["--shard=3/2"], /usage: --shard=<i>\/<n>/],
     [["--fast"], /Unknown option '--fast'/],
   ];

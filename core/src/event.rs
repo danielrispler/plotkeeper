@@ -287,6 +287,10 @@ pub struct Capabilities {
     /// reads it, so the page is not sent it.
     #[serde(skip_serializing)]
     pub empty_window_starts: bool,
+    /// It can start a turn with an earlier turn's prompt id: agy's is a count of steps, which `/rewind` takes back, and
+    /// Qwen Code's ends in a count of prompts. The page is not sent it.
+    #[serde(skip_serializing)]
+    pub repeats_prompt_ids: bool,
     /// How its transcript's lines read.
     pub transcript_format: TranscriptFormat,
 }

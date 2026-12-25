@@ -14,8 +14,9 @@
 // and `CHECK_SLOT_STALE_MS`; they are not a setting.
 import { execFileSync, spawn } from "node:child_process";
 import { closeSync, fstatSync, ftruncateSync, futimesSync, linkSync, mkdirSync, openSync, readFileSync, rmdirSync, statSync, unlinkSync, writeSync } from "node:fs";
-import { constants, homedir } from "node:os";
+import { constants } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { cacheFolder } from "./cache.mjs";
 
 const SLOTS = ["1", "2"];
 const env = process.env;
@@ -23,18 +24,8 @@ const POLL_MS = Number(env.CHECK_SLOT_POLL_MS ?? 1000);
 const STALE_MS = Number(env.CHECK_SLOT_STALE_MS ?? 60_000);
 const TOUCH_MS = Number(env.CHECK_SLOT_TOUCH_MS ?? 10_000);
 
-/**
- * `check-slots/` in plotkeeper's per-user cache folder, beside the runs folder: the rule `hook/src/lib.rs` follows for the
- * runs folder (`docs/studio/behaviour/storage.md`), kept the same here.
- */
-const slotDir = () => {
-  if (env.CHECK_SLOT_DIR) return env.CHECK_SLOT_DIR;
-  if (process.platform === "darwin") return join(homedir(), "Library/Caches/plotkeeper/check-slots");
-  const xdg = env.XDG_CACHE_HOME;
-  return join(xdg?.startsWith("/") ? xdg : join(homedir(), ".cache"), "plotkeeper/check-slots");
-};
-
-const dir = slotDir();
+// Beside the runs folder.
+const dir = env.CHECK_SLOT_DIR ?? join(cacheFolder(), "check-slots");
 const [command, ...args] = process.argv.slice(2);
 
 /** Makes this check's slot file under a temporary name and keeps it open, so it can be told apart from a later one. */

@@ -1,7 +1,7 @@
 // The Map view: its states, fog and marks, the camera, broken laws, the base and its projects.
 
 import type { Ci, MapDraft, MapDraftState, MapReviewItem, MapRewrite, MapScan, MapState, MapWeek, RuledOutNote, StoredCatchUp } from "../../ui/types.ts";
-import { base, type Fixture, settledHarness } from "./base.ts";
+import { base, type Fixture, foldHarness, settledHarness, untilHarness } from "./base.ts";
 import { crewHarness, crowdFixture, crowdPlace, crowdSessions, mapBusy } from "./fixtures-agents.ts";
 import { planWaiting } from "./rail-fixtures.ts";
 import { at, brief, briefOf, busyPlace, busySessions, confirmFirst, mapBrief, mapFile, list, mapOpened, mapScanOf, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, withSaved } from "./fixtures-shared.ts";
@@ -343,9 +343,13 @@ export const mapRuledOut = (): Fixture => {
       await wait(100);
       if (gone.querySelector(".sheet-ruled-dismiss")?.textContent !== "Restore") log("snap:fail Restore is missing");
       if (fold.getBoundingClientRect().right > sheet.getBoundingClientRect().right + 1) log("snap:fail the fold overflows the sheet");
+      ${foldHarness}
+      await foldHolds("a fold of a part's sheet", () => sheet.querySelector(".sheet-fold-talks"), flipExplanations);
+      await foldHolds("a link of a part's sheet", () => sheet.querySelector('.sheet-link[data-link="shell-daemon"] details'), flipExplanations);
       log("ruled out ok");`, {
     map_state: mapState({ source: pairFile }),
     ruled_out: ruled,
+    budget: 9000,
     snapDone: "ruled out ok",
   });
 };
@@ -479,6 +483,17 @@ export const mapZoneSheet = (): Fixture => {
       again.querySelector("summary").click();
       document.querySelector("#map-sheet .sheet-fold-laws summary").click();
       await wait(300);
+      // An identical map reply skips the redraw, so each one says that Shell, outside Engine, went stale once more.
+      ${foldHarness}
+      const { reloadMap } = await import("./map.js");
+      const real = window.fetch;
+      let stale = 0;
+      window.fetch = async (url, init) => {
+        const reply = await real(url, init);
+        return String(url).endsWith("/api/map_state") ? { ...reply, json: async () => ({ ...(await reply.json()), stale: { shell: ++stale } }) } : reply;
+      };
+      await foldHolds("a fold of a zone's sheet", () => document.querySelector("#map-sheet .sheet-fold-laws"), reloadMap);
+      await foldHolds("a sentence of a zone's sheet", () => document.querySelector("#map-sheet .sheet-fold-talks details.sheet-sentence"), reloadMap);
       log("zone sheet ok");`, {
     map_state: mapState({
       source: JSON.stringify(file),
@@ -486,6 +501,7 @@ export const mapZoneSheet = (): Fixture => {
       unread: { understanding: { commits: [entry("e", 598), entry("d", 605), entry("c", 612)], lines: 3 } },
     }),
     motion: "reduce",
+    budget: 9000,
     snapDone: "zone sheet ok",
   });
 };
@@ -1515,12 +1531,17 @@ export const mapDraftReview = (): Fixture =>
     if (JSON.stringify(tiers) !== JSON.stringify(["interface", "interface", "interface"])) log("snap:fail the tiers start as " + JSON.stringify(tiers));
     const offered = [...screen.querySelector('.map-drafting-tiers').querySelectorAll("[data-tier]")].map((o) => o.textContent);
     if (JSON.stringify(offered) !== JSON.stringify(["Core", "Interface", "Black box"])) log("snap:fail a tier picker offers " + JSON.stringify(offered));
+    // A press on App's plate draws the panel again.
+    ${foldHarness}
+    const redraw = () => screen.querySelector('.plate[data-id="app"] .plate-open').click();
+    await foldHolds("a part in the Map draft", () => item("lib"), redraw);
+    await foldHolds("what the writers left out", () => screen.querySelector(".map-drafting-left"), redraw);
     // The picture shows Cli's box: the other parts close again, and the panel scrolls to it.
     for (const id of ["app", "lib"]) item(id).querySelector("summary").click();
     box?.scrollIntoView({ block: "center" });
     frame("on the review screen");
     checkColours("on the review screen");
-    log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_draft: reviewDraft });
+    log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_draft: { ...reviewDraft, not_written: [{ what: "Cli's exit codes", why: "no file names them" }] } });
 // After the redraft round: Cli's redraft was supported, Lib's flag stands with its one-line summary.
 const roundDraft = draftOf(["app", "cli", "lib"], {
   groups: [group(["app"], "done"), group(["cli"], "done"), group(["lib"], "done"), group(["cli"], "done", null, true), group(["lib"], "done", null, true)],
@@ -1818,7 +1839,7 @@ export const mapUnsaved = (): Fixture => ({
         if (!review()?.innerText.includes(words)) log("snap:fail missing " + words + " " + when);
       }
     };
-    if (!location.search) {
+    if (!sessionStorage.reloaded) {
       document.getElementById("build-details").click();
       answer("map_draft_edit", { refuse: refusal });
       const caption = field("app", "caption");
@@ -1851,7 +1872,8 @@ export const mapUnsaved = (): Fixture => ({
       if (note()?.checkVisibility() || review()?.checkVisibility()) log("snap:fail another project shows these edits");
       await visit("plotkeeper", saved);
       check("after returning");
-      location.search = "?reload";
+      sessionStorage.reloaded = "yes";
+      location.reload();
       return;
     }
     answer("map_state", saved);
@@ -1897,7 +1919,7 @@ export const mapUnsaved = (): Fixture => ({
     map_state: mapState({ status: "none", source: null, from: null }),
     map_draft: draftOf(["app"], { groups: [group(["app"], "done"), group(["cli", "lib"], "writing")] }),
   }),
-  snapDone: "unsaved edits ok", realTime: "it opens the page again at another address, where snap:all's virtual time hangs",
+  snapDone: "unsaved edits ok",
 });
 
 const weekCommit = {
@@ -2256,6 +2278,7 @@ export const mapPersonal = (zoned = false): Fixture => {
   } satisfies StoredCatchUp;
   return mapOpened(`
     ${draftHarness}
+    ${untilHarness}
     const body = document.getElementById("map-body");
     if (!body.querySelector(".map-drafting")) return log("snap:fail the build did not show first");
     if (body.querySelector(".map-drafting-finish, .map-setup, .map-drafting-loose") || document.getElementById("map-finish") ||
@@ -2313,6 +2336,12 @@ export const mapPersonal = (zoned = false): Fixture => {
       unread: { [part]: { lines: 2, commits: [firstCommit] } },
     }))};
     answer("map_state", misted);
+    ${zoned ? "" : `
+    // A seen introduction stays 4.5 s. Here it ends when this script says so, as \`mapWeekGit\` waits the 4.5 s out; every other timer runs as usual.
+    const timeout = window.setTimeout;
+    let endIntroduction = null;
+    window.setTimeout = (run, ms, ...rest) => ms === 4500 ? void (endIntroduction = run) : timeout(run, ms, ...rest);
+    `}
     await land(null);
     const mistWords = "Mist marks changes you haven't caught up on yet. Select a misted part to see what changed.";
     if (swatches().length !== 1 || !legend.innerText.includes("Mist: changes you haven't caught up on")) return log("snap:fail the Personal legend did not show one mist swatch");
@@ -2327,6 +2356,11 @@ export const mapPersonal = (zoned = false): Fixture => {
     misted.commit = misted.user.fog.processed = ${JSON.stringify(secondCommit.commit)};
     await land(null);
     ${zoned ? "" : `
+    await until(() => endIntroduction);
+    window.setTimeout = timeout;
+    endIntroduction?.();
+    // What the end of the line sets moving has moved by then.
+    await wait(100);
     for (let i = 0; i < 80 && intro.textContent; i++) await wait(100);
     if (intro.textContent) return log("snap:fail the seen mist introduction did not clear");
     fixed("the end of the mist introduction");
@@ -2548,6 +2582,37 @@ const nameChecks = (oneLineBelow: number) => `
       if (camera() !== first) log("snap:fail Fit pressed twice moved from " + first + " to " + camera());
     }`;
 
+// #1596: a name's last line keeps its letters' tails in a font whose baseline sits lower than the Mac's, and shows nothing of the line its
+// clamp hides. The system's own sans-serif stands in, with Segoe UI's ascent and descent on Windows, the lowest baseline of the fonts
+// measured, and is held to Noto Sans' tails, the longest: 0.24 of the size.
+const tailChecks = `
+    {
+      const tall = new FontFace("Tall", 'local("Arial"), local("Liberation Sans"), local("DejaVu Sans")', { ascentOverride: "107.9%", descentOverride: "25.1%" });
+      document.fonts.add(await tall.load());
+      document.documentElement.style.setProperty("--font", "Tall");
+      const { lendCamera, giveCameraBack } = await import("./map.js");
+      const pen = document.createElement("canvas").getContext("2d");
+      for (const scale of [0.24, 0.5, 1]) {
+        lendCamera({ x: 40, y: 40, scale });
+        for (const name of document.querySelectorAll("#map-body .plate .plate-name")) {
+          const style = getComputedStyle(name), line = parseFloat(style.lineHeight), box = name.getBoundingClientRect();
+          const lines = Math.round(box.height / scale / line);
+          // An empty inline block stands on the first line's baseline.
+          const foot = document.createElement("span");
+          foot.style.display = "inline-block";
+          name.prepend(foot);
+          const baseline = (foot.getBoundingClientRect().bottom - name.getBoundingClientRect().top) / scale + (lines - 1) * line;
+          foot.remove();
+          pen.font = style.fontWeight + " " + style.fontSize + " Tall";
+          const room = box.height / scale - baseline, tail = 0.24 * parseFloat(style.fontSize), hiddenTop = line - pen.measureText("bdfhkl").actualBoundingBoxAscent;
+          if (room < tail) log("snap:fail at " + scale + " the tails of " + name.textContent + " are cut: " + tail + " in " + room);
+          if (room > hiddenTop) log("snap:fail at " + scale + " " + name.textContent + " shows the top of a hidden line: " + room + " past " + hiddenTop);
+        }
+      }
+      giveCameraBack();
+      document.documentElement.style.removeProperty("--font");
+    }`;
+
 // 40 parts in 5 zones with 60-character names, but Area 10's 34, which two lines hold.
 const longNames = () => {
   const doc = JSON.parse(mapScanOf().map);
@@ -2568,13 +2633,14 @@ const longNames = () => {
   return { parts, zones, map };
 };
 
-/** #1452: the same names on the scan, on a live map without zones, whose one-line limit is lower, and on closed zones' plates. */
+/** #1452: the same names on the scan, on a live map without zones, whose one-line limit is lower and where a tall font is tried too, and on closed zones' plates. */
 export const mapSemanticZoomNames = (on: "scan" | "flat" | "closed"): Fixture => {
   const { parts, map } = longNames();
   const flat = JSON.stringify({ ...JSON.parse(map), zones: [], parts: parts.map(({ zone: _, ...part }) => part) });
   return mapOpened(`
     if (document.querySelectorAll("#map-body .plate").length !== ${on === "closed" ? 5 : 40}) return log("snap:fail the plates drawn");
     ${nameChecks(on === "scan" ? 0.4 : 0.33)}
+    ${on === "flat" ? tailChecks : ""}
     log("names ok");`, {
     motion: "reduce", snapDone: "names ok",
     ...(on === "scan" ? { map_state: mapState({ status: "none", source: null, from: null }), map_scan: mapScanOf({ placements: [], map, files: Object.fromEntries(parts.map(({ id }) => [id, 3])) }) }
@@ -2767,10 +2833,7 @@ export const mapStopped = (): Fixture => {
     realTime: "the edit waits for two drawn frames",
     snapScript: `
     const wait = (ms) => new Promise(done => setTimeout(done, ms));
-    const until = async (shown) => {
-      const end = performance.now() + 5000;
-      while (!shown() && performance.now() < end) await new Promise(requestAnimationFrame);
-    };
+    ${untilHarness}
     await until(() => document.querySelector(".map-drafting-panel"));
     ${draftHarness}
     document.getElementById("build-details").click();
@@ -3206,10 +3269,7 @@ export const mapSmallGaps = (): Fixture => ({
   realKeys: true, snapDone: "small gaps ok",
 });
 
-/** A saved project whose folder is gone, in the map's place: its words, its path and Remove project, never an error (#381). */
-export const mapProjectGone = () => withSaved(openGone + `
-  log("gone: " + gone.textContent);`, goneOpened);
-/** Remove project on the gone state: the map gives way to another project, and no header comes back for it. */
+/** A saved project whose folder is gone, in the map's place: its words, its path and Remove project, never an error (#381). Remove project then: the map gives way to another project, and no header comes back for it. */
 export const mapProjectRemoved = () => withSaved(openGone + `
   remove.click();
   await wait(300);
@@ -3364,7 +3424,7 @@ export const mapSignedDrag = (): Fixture => {
     if (!document.elementFromPoint(mid, y)?.closest(".link-mark")) log("snap:fail the law mark outside the world origin could not be hit");
     await __snapClick(core().querySelector(".plate-open"));
     if (!document.querySelector('#map-sheet [data-part="core"]')) log("snap:fail the reloaded signed plate could not be opened");
-    log("signed drag ok");`, { map_state: state, realPointer: true, realKeys: true, snapDone: "signed drag ok" });
+    log("signed drag ok");`, { map_state: state, realPointer: true, realKeys: true, snapDone: "signed drag ok", realTime: "on GitHub's Macs its virtual time can stop in the middle of a press" });
 };
 
 /** The same scoped selection gestures with the shortcuts of each platform. */
@@ -3474,7 +3534,7 @@ export const mapSelection = (platform: "mac" | "linux"): Fixture => {
     if (selected() || node("core")) return log("snap:fail folding kept an inaccessible selection");
     await __snapClick(button("hook"));
     if (!document.querySelector('#map-sheet [data-part="hook"]')) return log("snap:fail ordinary click lost Hook's sheet");
-    log("selection ok");`, { map_state: state, platform, realPointer: true, realKeys: true, budget: 9000, snapDone: "selection ok", realTime: "on GitHub's Macs its virtual time stops for good in the middle of a press" });
+    log("selection ok");`, { map_state: state, platform, realPointer: true, realKeys: true, budget: 9000, snapDone: "selection ok", realTime: "on GitHub's Macs its virtual time can stop in the middle of a press" });
 };
 
 // Keeps a saved `layout`'s places and sizes in the fixture's `state`, where a null clears one, as the server does.
@@ -3528,6 +3588,10 @@ export const mapResize = (): Fixture => {
     const rect = (node) => node.getBoundingClientRect();
     const center = (node) => { const r = rect(node); return [r.left + r.width / 2, r.top + r.height / 2]; };
     const near = (a, b) => a.every((n, i) => Math.abs(n - b[i]) <= 1);
+    ${untilHarness}
+    // The window's focus reads the map again, which draws new plates when the map or the layout has changed.
+    const reread = async () => { const old = core(); window.dispatchEvent(new Event("focus")); await until(() => core() !== old, 220); };
+    const toastShown = () => !document.getElementById("error-toast").hidden;
     const scale = () => new DOMMatrixReadOnly(getComputedStyle(document.querySelector("#map .map-world")).transform).a;
     // A plate's left, top, right and bottom on screen, and its size in world pixels.
     const edges = (id) => { const r = rect(plate(id)); return [r.left, r.top, r.right, r.bottom]; };
@@ -3685,7 +3749,7 @@ export const mapResize = (): Fixture => {
     if (grew !== 1 || plate("window").offsetWidth !== 200) log("snap:fail Window grew " + grew + " times for its second name line, at " + size("window"));
     await nothing("window", "Left at the smallest width", key("window", "ArrowLeft"));
     state.user.heights.window = 300;
-    window.dispatchEvent(new Event("focus")); await wait(220);
+    await reread();
     await resized("window", "Down to the largest height", key("window", "ArrowDown"), [200, 304]);
     await nothing("window", "Down at the largest height", key("window", "ArrowDown"));
     // #1452: zoomed out, a drag reserves what the saved width will, and a set plate keeps its height with its name in its middle.
@@ -3711,8 +3775,9 @@ export const mapResize = (): Fixture => {
     await pull("core", "east", 700, 0, [528, 76], " past the largest width");
     // Moved down from a plate's words, with its hint open, the pointer meets the plate's edge and not the hint.
     const words = plate("hook").querySelector(".plate-open"), edge = rect(grip("hook", "south")), top = center(words)[1];
-    await __snapMove(words); await wait(700);
-    if (!document.getElementById(words.getAttribute("interestfor")).matches(":popover-open")) log("snap:fail Hook's hint did not open under the pointer");
+    const hint = document.getElementById(words.getAttribute("interestfor"));
+    await __snapMove(words); await until(() => hint.matches(":popover-open"), 700);
+    if (!hint.matches(":popover-open")) log("snap:fail Hook's hint did not open under the pointer");
     for (let n = 1; n <= 10; n++) await __snapMove({ getBoundingClientRect: () => ({ left: edge.left, top: top + (edge.top - top) * n / 10, width: 0, height: 0 }) });
     const met = document.elementFromPoint(edge.left, edge.top);
     if (!met.matches(".plate-edge.south") || met.closest(".plate") !== plate("hook")) log("snap:fail on the way down to Hook's south edge the pointer meets " + met.className);
@@ -3725,7 +3790,7 @@ export const mapResize = (): Fixture => {
     await reset("hook", [264, twoLines]);
     // A width from an earlier build, with no height, is cleared too.
     state.user.widths.shell = 200; delete state.user.heights.shell;
-    window.dispatchEvent(new Event("focus")); await wait(220);
+    await reread();
     if (!near(size("shell"), [200, 125])) log("snap:fail Shell's width alone draws " + size("shell"));
     await reset("shell", [264, 76]);
     // Beside its words, such a plate keeps the room it was saved with, so these captions, which would fit one line without it, still take
@@ -3735,7 +3800,7 @@ export const mapResize = (): Fixture => {
     file.zones.find((zone) => zone.id === "terminals").caption = "Runs each open terminal";
     state.source = JSON.stringify(file);
     Object.assign(state.user.widths, { shell: 200, terminals: 200 }); delete state.user.heights.shell;
-    window.dispatchEvent(new Event("focus")); await wait(220);
+    await reread();
     for (const [id, h] of [["shell", 89], ["terminals", 89]]) {
       if (!near(size(id), [200, h]) || caption(id) !== 2) log("snap:fail " + id + "'s width alone draws " + size(id) + " with " + caption(id) + " caption lines, not 200," + h + " with 2");
       await resized(id, "Right, its first height", key(id, "ArrowRight"), [216, h]);
@@ -3743,17 +3808,16 @@ export const mapResize = (): Fixture => {
     // A refused save puts the size and the place back.
     const settled = edges("core"), other = beside();
     refuse = true;
-    await key("core", "ArrowDown")(); await wait(200);
+    await key("core", "ArrowDown")(); await until(toastShown, 200); await wait(50);
     if (!near(edges("core"), settled) || !near(beside(), other)) log("snap:fail a refused resize left Core at " + edges("core") + ", not " + settled);
-    if (document.getElementById("error-toast").hidden) log("snap:fail a refused resize says nothing");
+    if (!toastShown()) log("snap:fail a refused resize says nothing");
     await __snapClick(document.querySelector("#error-toast button"));
-    if (!document.getElementById("error-toast").hidden) log("snap:fail the refused resize's message was not hidden");
-    await key("core", "Enter")(); await wait(200);
+    if (toastShown()) log("snap:fail the refused resize's message was not hidden");
+    await key("core", "Enter")(); await until(toastShown, 200); await wait(50);
     if (!near(edges("core"), settled) || !near(beside(), other)) log("snap:fail a refused reset left Core at " + edges("core") + ", not " + settled);
-    if (document.getElementById("error-toast").hidden) log("snap:fail a refused reset says nothing");
+    if (!toastShown()) log("snap:fail a refused reset says nothing");
     refuse = false;
-    window.dispatchEvent(new Event("focus"));
-    await wait(220);
+    await reread();
     if (!near(edges("core"), settled) || !near(beside(), other)) log("snap:fail reloading lost the batch");
     const toggle = () => document.querySelector('#map [data-id="engine"] .zone-toggle');
     await __snapClick(toggle()); await wait(250);
@@ -3778,7 +3842,7 @@ export const mapResize = (): Fixture => {
     const r = rect(core()), canvas = rect(document.querySelector("#map .map-canvas")), brief = rect(document.querySelector("#map-brief"));
     if (core().offsetWidth !== 528 || r.left < canvas.left || r.right > canvas.right || r.top < canvas.top || r.bottom > brief.top + 1) log("snap:fail brief did not frame the resized Core");
     if (document.querySelector("#map .plate-resize, #map .plate-edge")) log("snap:fail a playing brief can resize a plate");
-    log("resize ok");`, { map_state: state, realPointer: true, realKeys: true, platform: "mac", budget: 15000, snapDone: "resize ok", realTime: "on GitHub's Macs its virtual time stops for good in the middle of a press",
+    log("resize ok");`, { map_state: state, realPointer: true, realKeys: true, platform: "mac", budget: 15000, snapDone: "resize ok", realTime: "on GitHub's Macs its virtual time can stop in the middle of a press",
     pr_brief: briefOf([step("one", "Core", "Read Core.", ["core"])]) });
 };
 
@@ -3806,6 +3870,7 @@ export const mapResizeBand = (touch = false): Fixture => {
         if (String(url).endsWith("/map_state")) return { ok: true, json: async () => ({ ...structuredClone(state), project: JSON.parse(init.body).project }) };
         return sent(url, init);
       };
+      ${untilHarness}
       const node = (id) => document.querySelector('#map .map-world > [data-id="' + id + '"]');
       const canvas = () => document.querySelector("#map .map-canvas");
       const scale = () => new DOMMatrixReadOnly(getComputedStyle(canvas().firstElementChild).transform).a;
@@ -3844,9 +3909,10 @@ export const mapResizeBand = (touch = false): Fixture => {
         }
         // The band's own hint, over the plate, leaves all of it in reach.
         const high = by("plugins", "north", 5.5);
+        const hinted = () => document.querySelector(".hint:popover-open")?.textContent.includes("resize Agent plugins");
         await __snapMove(spot(...high));
-        await wait(800);
-        if (!document.querySelector(".hint:popover-open")?.textContent.includes("resize Agent plugins") || !document.elementFromPoint(...high)?.matches(".plate-edge")) say("the band's hint is not open, or covers it");
+        await until(hinted, 800);
+        if (!hinted() || !document.elementFromPoint(...high)?.matches(".plate-edge")) say("the band's hint is not open, or covers it");
         await __snapMove(node("plugins").querySelector(".plate-open"));
         if (inks("plugins") !== strong || inks("window") !== rest) say("pointed at, the marks are " + inks("plugins") + ", and Window's " + inks("window"));
         await __snapMove(spot(...by("plugins", "south", 120)));
@@ -3883,7 +3949,7 @@ export const mapResizeBand = (touch = false): Fixture => {
       const seat = () => avatars("core").at(-1);
       const onSeat = () => { const box = seat().getBoundingClientRect(); return spot(box.right - 2, box.top + box.height / 2); };
       const story = () => document.getElementById("map-panel").hidden ? "" : document.getElementById("session-name").textContent;
-      const closeStory = async () => { if (story()) document.getElementById("panel-close").click(); await wait(300); };
+      const closeStory = async () => { if (story()) { document.getElementById("panel-close").click(); await wait(300); } };
       await __snapClick(onSeat());
       await wait(300);
       if (story() !== "Ship PR 286" || sheet()) log("snap:fail a press on Core's agent under Understanding's band opened " + story() + " " + JSON.stringify(sheet()));
@@ -3949,6 +4015,8 @@ export const mapResizeBand = (touch = false): Fixture => {
         });
         await closeStory();
         await refit();
+        // Time for a save, had there been one.
+        await wait(60);
         if (batches.length !== count || !near(edges(id), was)) log("snap:fail a lost release on " + words + " saved " + JSON.stringify(batches.slice(count)));
       }
       // Shell lies over Hook, so its band wins there: it can be made smaller again.
@@ -3974,7 +4042,7 @@ export const mapResizeBand = (touch = false): Fixture => {
       await ends("a redraw", async () => { const old = node("plugins"); state.commit = "e".repeat(40); window.dispatchEvent(new Event("focus")); await wait(200); if (node("plugins") === old) log("snap:fail the map was not drawn again"); });
       if (await ends("a lent camera", async () => lendCamera({ x: 40, y: 40, scale: 0.5 }), async () => giveCameraBack())) log("snap:fail a lent camera left the canvas resizing");
       const open = async (project) => { document.querySelector('#groups .project-head[data-project="' + project + '"] .project-toggle').click(); await wait(300); };
-      await ends("a project switch", () => open("/w/falinks"), async () => { await open("/w/plotkeeper"); document.getElementById("fit-map-button").click(); await wait(500); });
+      await ends("a project switch", () => open("/w/falinks"), async () => { await open("/w/plotkeeper"); await refit(); });
       document.documentElement.style.removeProperty("--hint-delay");`, touch ? "band touch ok" : "band ok");
   return { ...f, map_state: state, projects: switchProjects, touch, realTime: "it waits for the camera's glide to end, which takes drawn frames" };
 };
@@ -4741,7 +4809,6 @@ export const mapUpdateEstimate = (): Fixture =>
     log("base ok");`, { budget: 9000, map_state: mapState({ fog: { understanding: "thin" }, drifted: ["hook", "core"] }) });
 /** Either reason leaves Update map's scoped copy-prompt available and hides Start. */
 export const mapUpdateNoClaude = () => updateUnavailable("Claude Code was not found.");
-export const mapUpdateRunsRefused = () => updateUnavailable(runsRefused);
 const updateUnavailable = (reason: string): Fixture =>
   mapBaseOf(`
     ${commitHarness}
@@ -4803,6 +4870,13 @@ export const mapArrange = (): Fixture => {
     widths: { core: 310 }, inside: { engine: { core: at(185, 121), understanding: at(490, 128) } },
     positions: { engine: at(440, 155), hook: at(1380, 155), shell: at(440, 660), person: at(1380, 660) }, view: { x: 30, y: 10, scale: 0.9 } } });
   return mapOpened(`
+    ${settledHarness}
+    // Waits up to 5 s for what comes next, and then until nothing on the map moves; the check after it says what is wrong if it never came.
+    const until = async (shown) => {
+      const end = performance.now() + 5000;
+      while (!shown() && performance.now() < end) await new Promise(requestAnimationFrame);
+      await settled(document.getElementById("map"));
+    };
     const state = ${JSON.stringify(state)}, original = structuredClone(state.user);
     const arrange = document.getElementById("arrange-map-button"), undo = document.getElementById("undo-arrangement-button");
     if (!arrange?.checkVisibility() || undo?.checkVisibility()) return log("snap:fail Arrange must be available beside Fit before an arrangement");
@@ -4862,12 +4936,12 @@ export const mapArrange = (): Fixture => {
       await __snapDrag({getBoundingClientRect:()=>({left:r.right-65,top:r.top+12,width:0,height:0})},20,12);
     };
     const camera = () => canvas().firstElementChild.style.transform;
-    await pan(); await wait(460);
+    await pan(); await until(() => release);
     if (!release) return log("snap:fail the pan did not start a delayed camera save");
     const before = camera();
     document.getElementById("fit-map-button").focus(); await __snapKey("Tab");
     if (document.activeElement !== arrange) return log("snap:fail Arrange did not follow Fit in Tab order");
-    await __snapKey("Enter"); release(); await wait(210);
+    await __snapKey("Enter"); release(); await until(() => written.length === 2);
     if (written.join() !== "camera,layout") return log("snap:fail a late camera save overtook Arrange: " + written);
     const arranged = positions(), framed = camera(), first = batches[0];
     const shape = layout => Object.keys(layout ?? {}).sort().join() === "inside,positions,view" && Object.keys(layout.inside.engine).sort().join() === "core,understanding" && Object.keys(layout.positions).sort().join() === [...top].sort().join();
@@ -4886,14 +4960,22 @@ export const mapArrange = (): Fixture => {
     if (childOffsets() === offsets || nodes("core").offsetWidth !== 310 || xy("understanding")[1] - xy("core")[1] !== 12 ||
         first.inside.engine.understanding[1] - first.inside.engine.core[1] !== 12) return log("snap:fail Arrange missed the stagger or changed a child's width");
     const staggered = childOffsets();
-    const old = nodes("hook"); window.dispatchEvent(new Event("focus")); await wait(180);
+    const old = nodes("hook"); window.dispatchEvent(new Event("focus")); await until(() => old !== nodes("hook"));
     if (old === nodes("hook") || childOffsets() !== staggered || JSON.stringify(positions()) !== JSON.stringify(arranged) || camera() !== framed) return log("snap:fail stubbed reload lost arrangement");
+    // The page saves the camera 400 ms after a pan, and Undo must take that save back. The save is held here, so a slow machine's press is in time too.
+    const { setTimeout: start, clearTimeout: stop } = window, held = new Set();
+    window.setTimeout = (run, ms, ...rest) => { const id = start(run, ms === 400 ? 60000 : ms, ...rest); if (ms === 400) held.add(id); return id; };
+    window.clearTimeout = (id) => { held.delete(id); stop(id); };
     await pan();
+    window.setTimeout = start;
+    if (held.size !== 1) return log("snap:fail the pan did not leave one camera save waiting: " + held.size);
     if (camera() === framed || !undo.checkVisibility()) return log("snap:fail pan retired Undo");
     arrange.focus(); await __snapKey("Tab");
     if (document.activeElement !== undo) return log("snap:fail Undo did not follow Arrange");
-    await __snapKey("Space"); await wait(450);
+    await __snapKey("Space"); await until(() => written.length === 3);
     if (childOffsets() !== offsets || JSON.stringify(batches[1]?.inside) !== JSON.stringify(original.inside) || camera() !== before || !shape(batches[1]) || JSON.stringify(positions()) !== JSON.stringify(original.positions) || written.join() !== "camera,layout,layout") return log("snap:fail Undo did not restore the prior layout and camera");
+    if (held.size) return log("snap:fail Undo left the pan's camera save waiting");
+    window.clearTimeout = stop;
     if (document.activeElement !== arrange || undo.checkVisibility()) return log("snap:fail keyboard Undo lost focus");
     await __snapClick(arrange); await __snapClick(arrange); await __snapClick(undo);
     if (JSON.stringify(positions()) !== JSON.stringify(arranged) || undo.checkVisibility()) return log("snap:fail latest Arrange did not replace Undo");
@@ -4910,7 +4992,7 @@ export const mapArrange = (): Fixture => {
     await __snapKey("ArrowRight");
     await __snapDrag(nodes("understanding").querySelector(".plate-open"), 0, 28);
     if (!rejectResize) return log("snap:fail resize never reached persistence");
-    rejectResize(); await wait(120);
+    rejectResize(); await until(() => batches.at(-2)?.widths?.core === 326);
     const lastResize = batches.at(-2), lastMove = batches.at(-1);
     if (nodes("core").offsetWidth !== 326 || lastResize.widths?.core !== 326 || lastResize.heights?.core !== 76 || lastMove.inside?.engine?.understanding?.[0] !== 525)
       return log("snap:fail later edits retained rejected width or offsets: " + JSON.stringify([lastResize, lastMove]));
@@ -4918,43 +5000,43 @@ export const mapArrange = (): Fixture => {
     if (Math.abs(children[0][0] + 8 - xy("core")[0]) > 0.01 || children[0][1] !== xy("core")[1] || Math.abs(children[1][0] - xy("understanding")[0]) > 0.01)
       return log("snap:fail queued edits shifted children after refusal");
     nodes("core").querySelector(".plate-resize").focus();
-    await __snapKey("ArrowDown"); await wait(60);
-    await __snapClick(arrange); await wait(60);
+    await __snapKey("ArrowDown"); await until(() => nodes("core").offsetHeight === 92);
+    await __snapClick(arrange); await wait(60); await until(() => undo.checkVisibility());
     const tall = rect("core"), next = rect("understanding");
     if (nodes("core").offsetWidth !== 326 || nodes("core").offsetHeight !== 92 || tall.right > next.left && tall.bottom > next.top) return log("snap:fail Arrange lost Core's set size or its room: " + nodes("core").offsetWidth + " by " + nodes("core").offsetHeight);
     refuse = true;
     nodes("core").querySelector(".plate-resize").focus();
-    await __snapKey("Enter"); await wait(60);
+    await __snapKey("Enter"); await wait(60); await until(() => nodes("core").offsetWidth === 326);
     if (nodes("core").offsetWidth !== 326 || nodes("core").offsetHeight !== 92 || !undo.checkVisibility()) return log("snap:fail a refused reset lost Core's size or Undo");
     refuse = false;
-    await __snapKey("Enter"); await wait(60);
+    await __snapKey("Enter"); await until(() => nodes("core").offsetWidth === 264 && !undo.checkVisibility());
     if (nodes("core").offsetWidth !== 264 || undo.checkVisibility()) return log("snap:fail a reset kept Core's size or Undo");
-    await __snapClick(arrange); await wait(60);
+    await __snapClick(arrange); await until(() => undo.checkVisibility());
     // A reset pressed while Core's first resize is still being saved: once that is refused Core is automatic, so the reset sends nothing.
     holdResize = true;
     const saves = batches.length;
     nodes("core").querySelector(".plate-resize").focus();
     await __snapKey("ArrowRight"); await __snapKey("Enter");
-    rejectResize(); await wait(120);
+    rejectResize(); await wait(120); await until(() => nodes("core").offsetWidth === 264);
     if (batches.length !== saves + 1 || nodes("core").offsetWidth !== 264 || !undo.checkVisibility()) return log("snap:fail a reset behind a refused first resize sent " + JSON.stringify(batches.slice(saves + 1)) + " and left Undo " + undo.checkVisibility());
     canvas().focus(); await __snapKey("Cmd+A"); await __snapDrag(nodes("hook").querySelector(".plate-open"),15,12);
     if (undo.checkVisibility() || Object.keys(batches.at(-1).positions).length !== top.length) return log("snap:fail a group move retained stale Undo");
     const kept = JSON.stringify(state.user);
-    refuse = true; await __snapClick(arrange); await wait(120);
+    refuse = true; await __snapClick(arrange); await wait(120); await until(() => !document.getElementById("error-toast").hidden);
     if (document.getElementById("error-toast").hidden || JSON.stringify(state.user) !== kept) return log("snap:fail refusal lost the prior saved layout or feedback");
     refuse = false; await __snapClick(arrange);
     const changed = JSON.parse(state.source);
     changed.actors = []; changed.links = changed.links.filter(l => l.to !== "person"); state.source = JSON.stringify(changed);
-    window.dispatchEvent(new Event("focus")); await wait(180);
+    window.dispatchEvent(new Event("focus")); await until(() => !nodes("person"));
     if (nodes("person") || undo.checkVisibility()) return log("snap:fail removing the actor kept its stale Undo");
     // A first visit on another machine must produce what Arrange did, including the stagger.
     state.source = ${JSON.stringify(state.source)};
     state.user = { tiers: {}, positions: {}, widths: original.widths, inside: {}, open: ["engine"] };
-    window.dispatchEvent(new Event("focus")); await wait(200);
+    window.dispatchEvent(new Event("focus")); await until(() => JSON.stringify(state.user.inside) === JSON.stringify(first.inside));
     if (childOffsets() !== staggered || JSON.stringify(positions()) !== JSON.stringify(arranged)) return log("snap:fail first visit differs from Arrange");
     if (!top.every(id => String(state.user.positions[id]) === String(arranged[id])) ||
         JSON.stringify(state.user.inside) !== JSON.stringify(first.inside)) return log("snap:fail first visit did not save both levels");
-    log("arrange ok");`, { map_state: state, realKeys: true, realPointer: true, platform: "mac", budget: 11000, snapDone: "arrange ok", realTime: "on GitHub's Macs its virtual time stops for good in the middle of a press" });
+    log("arrange ok");`, { map_state: state, realKeys: true, realPointer: true, platform: "mac", budget: 11000, snapDone: "arrange ok", realTime: "on GitHub's Macs its virtual time can stop in the middle of a press" });
 };
 
 /** Draft laws on a part sheet, with the estimate, availability and checkout review rows. */

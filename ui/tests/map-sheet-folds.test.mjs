@@ -3,7 +3,7 @@
 // each on its own, ordered Laws, Talks to, This session here, Holds, History. Run: `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { El, Live, connect, fakeDocument, tauri } from "./dom.mjs";
+import { El, Live, connect, fakeDocument, flipFold, tauri } from "./dom.mjs";
 
 // The part's ruled-out notes (spec #1134) as the server holds them: dismiss and restore flip `dismissed_at`.
 /** @type {any[]} */
@@ -287,8 +287,7 @@ test("each sheet's folds open on their own, with its own titles and hover lines,
     // He opens Laws, then Talks to: both stay open, kept in this sheet's store alone.
     for (const key of ["laws", "talks"]) {
       const each = first.find((fold) => fold.dataset.fold === key);
-      each.open = true;
-      each.listeners.toggle();
+      flipFold(each, true);
     }
     assert.deepEqual(openKeys(first), sheet.opened, `${sheet.name}: both open`);
     assert.deepEqual(JSON.parse(stored.get(sheet.store)), sheet.opened, `${sheet.name}: kept`);
@@ -299,8 +298,7 @@ test("each sheet's folds open on their own, with its own titles and hover lines,
     assert.deepEqual(openKeys(other.draw()), otherOpen, `${sheet.name}: ${other.name} as it was`);
     // He closes Laws: it is no longer kept.
     const laws = again.find((fold) => fold.dataset.fold === "laws");
-    laws.open = false;
-    laws.listeners.toggle();
+    flipFold(laws, false);
     assert.deepEqual(JSON.parse(stored.get(sheet.store)), sheet.opened.filter((key) => key !== "laws"), `${sheet.name}: closed`);
   }
   // What a page store holds from before is what opens: the part sheet's Tier and CI on main folds are gone, and their old keys open nothing.
@@ -374,11 +372,7 @@ test("the part's purpose or caption comes before the caught-up row, and a backti
 // The fold module serves a fold family (spec #1029, ticket #1031): its page store, titles, hover lines and the keys open at first.
 const { fold: drawFold } = await import("../../dist/map-sheet-folds.js");
 const family = (store, open = []) => ({ store, titles: { a: "Alpha", b: "Beta" }, hints: { a: "About alpha", b: "About beta" }, open });
-/** Opens or closes a drawn fold the way Daniel does: the node's own toggle. */
-const flip = (drawn, open) => {
-  drawn.node.open = open;
-  /** @type {any} */ (drawn.node).listeners.toggle();
-};
+const flip = (drawn, open) => flipFold(drawn.node, open);
 const isOpen = (fam, key) => drawFold(fam, key, "", false, []).node.open;
 // A browser that keeps nothing: reads find nothing and writes are dropped.
 const keepsNothing = (run) => {
@@ -415,7 +409,7 @@ test("a family's open-at-first key opens when nothing is kept, and a kept state 
   assert.deepEqual([isOpen(fam, "a"), isOpen(fam, "b")], [false, true]);
   // The toggle a fold drawn open fires keeps nothing: only Daniel's own flip is kept.
   const drawn = drawFold(family("fam-first-toggle", ["a"]), "a", "", false, []);
-  /** @type {any} */ (drawn.node).listeners.toggle();
+  flip(drawn, true);
   assert.equal(stored.has("fam-first-toggle"), false, "the drawn state's toggle wrote the page store");
 });
 

@@ -458,6 +458,24 @@ fn on_a_checkout_map_each_edit_rewrites_the_file_and_undo_restores_it_byte_for_b
         );
         assert_eq!(undone["map"], saved, "{name}");
     }
+    // A map only a newer plotkeeper reads whole keeps its links: with no edges computed here, none can be judged (#1520).
+    for (name, newer) in [
+        ("version 3", saved.replacen(": 2,", ": 3,", 1)),
+        (
+            "an unknown field",
+            saved.replacen(": 2,", ": 2, \"future\": 1,", 1),
+        ),
+    ] {
+        write(&bench.main, "system-map.json", &newer);
+        bench
+            .edit(json!({ "kind": "merge", "part": "c", "into": "b" }))
+            .unwrap();
+        let links = links_of(&bench.checkout());
+        assert_eq!(links, [import("a", "b")], "{name}");
+        bench.undo().unwrap();
+        assert_eq!(bench.checkout(), newer, "{name}");
+    }
+    write(&bench.main, "system-map.json", &saved);
     // Nothing left to undo; an edit that does not apply writes nothing.
     assert!(bench.undo().is_err());
     let refused = bench.edit(json!({ "kind": "rename", "part": "nothing", "name": "X" }));

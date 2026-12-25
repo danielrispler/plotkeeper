@@ -6,18 +6,30 @@
 import type { Fixture } from "./base.ts";
 import { railFixtures } from "./rail-fixtures.ts";
 import { list, withSaved } from "./fixtures-shared.ts";
-import { failedSave, alerts, listEmpty, listUnread, listUnreadHealed, cutText, cutTextStill, hints, installHint, listClearLanded, listHeld, listHints, listNarrow, listSecondLines, logDone, logFixture, logos, noticeErrors, notRecording, paletteFocus, paletteOpen, portLine, projectChevron, projectMenuScript, projectsSaved, railJumpHerdr, recording, skipLink, snapFrames, snapRealKeys, storeMoved, streamAboutFailed, streamRefused, streamRestarted, streamRetrying, toastKeys, whatsNewToast, listEsc, listEscNarrow, longNameDialogs, longNameDialogsPhone, permissionCommand, renameCap, topBarNarrow, topBarPhone, topBarSmall, streamOpenedAfterTheRead, hookBlocked, connectClosed, connectOpen, connectScan } from "./fixtures-page.ts";
+import { failedSave, alerts, listEmpty, listUnread, listUnreadHealed, cutText, cutTextStill, hints, installHint, listClearLanded, listHeld, listHints, listNarrow, listSecondLines, logDone, logFixture, logos, noticeErrors, notRecording, paletteFocus, paletteOpen, portLine, projectChevron, projectMenuScript, projectsSaved, railJumpHerdr, skipLink, snapFrames, snapRealKeys, storeMoved, streamAboutFailed, streamRefused, streamRestarted, streamRetrying, toastKeys, whatsNewToast, listEsc, listEscNarrow, longNameDialogs, longNameDialogsPhone, permissionCommand, renameCap, topBarNarrow, topBarPhone, topBarSmall, streamOpenedAfterTheRead, connectClosed, connectOpen, connectScan } from "./fixtures-page.ts";
 import { agentFixtures } from "./fixtures-agents.ts";
 import { freeMapFixtures } from "./fixtures-free-map.ts";
-import { mapBuildPaused, mapBase, mapCheckout, mapDefaultNoBanner, mapNotGit, mapBriefPairLight, mapBriefSwitch, mapBroken, mapCalm, mapCamera, mapFirstCamera, mapSemanticZoom, mapSemanticZoomNames, mapSignedDrag, mapSelection, mapArrange, mapResize, mapResizeBand, mapDotsOrder, mapDotsRetry, mapEmpty, mapFog, mapFogPlates, mapFresh, mapGlassMotion, mapGoneFocus, mapHeaderDot, mapMarkHints, mapDraftSteps, mapDraftReload, mapDrafting, mapDraftingNotice, mapDraftFlags, mapDraftReview, mapDraftRound, mapDraftZoneSteps, mapDraftZoneFailed, mapDraftCost, mapCommit, mapCommitChanges, mapNewFiles, mapNewFilesPlaced, mapUpdateEstimate, mapUpdateNoClaude, mapUpdateRewrites, mapUpdateLawFlag, mapWeekLive, mapWeekMist, mapReadyReads, mapPersonal, mapUnsaved, mapStopped, mapDraftSaveFailed, mapDraftAppeared, mapAppearedSwitch, mapSheetDrifted, mapSheetNotVerified, mapSheetDraftLaws, mapPartEdits, mapEditsBar, mapMenu, mapRestore, mapKeepCurrent, mapPendingClosed, mapPendingOpen, mapPendingSteps, mapPartKeys, mapPartRedraw, mapSheetFocus, mapProjectGone, mapProjectRemoved, mapRefresher, mapPurposeWhole, mapSheetLongName, mapCaughtUp, mapCatchUpOlder, mapUsage, mapQuiet, mapSmallGaps, mapStale, mapSwitchSavesViews, mapTalksTo, mapRuledOut, mapZones, mapZoneMarks, mapZoneOpen, mapPlanLight, mapZoneSheet, mapZoneSheetNarrow, mapDiffZones, mapUnread, mapBadgeSwitch, mapUpdateRunsRefused } from "./fixtures-map.ts";
+import { mapBuildPaused, mapBase, mapCheckout, mapDefaultNoBanner, mapNotGit, mapBriefPairLight, mapBriefSwitch, mapBroken, mapCalm, mapCamera, mapFirstCamera, mapSemanticZoom, mapSemanticZoomNames, mapSignedDrag, mapSelection, mapArrange, mapResize, mapResizeBand, mapDotsOrder, mapDotsRetry, mapEmpty, mapFog, mapFogPlates, mapFresh, mapGlassMotion, mapGoneFocus, mapHeaderDot, mapMarkHints, mapDraftSteps, mapDraftReload, mapDrafting, mapDraftingNotice, mapDraftFlags, mapDraftReview, mapDraftRound, mapDraftZoneSteps, mapDraftZoneFailed, mapDraftCost, mapCommit, mapCommitChanges, mapNewFiles, mapNewFilesPlaced, mapUpdateEstimate, mapUpdateNoClaude, mapUpdateRewrites, mapUpdateLawFlag, mapWeekLive, mapWeekMist, mapReadyReads, mapPersonal, mapUnsaved, mapStopped, mapDraftSaveFailed, mapDraftAppeared, mapAppearedSwitch, mapSheetDrifted, mapSheetNotVerified, mapSheetDraftLaws, mapPartEdits, mapEditsBar, mapMenu, mapRestore, mapKeepCurrent, mapPendingClosed, mapPendingOpen, mapPendingSteps, mapPartKeys, mapPartRedraw, mapSheetFocus, mapProjectRemoved, mapRefresher, mapPurposeWhole, mapSheetLongName, mapCaughtUp, mapCatchUpOlder, mapUsage, mapQuiet, mapSmallGaps, mapStale, mapSwitchSavesViews, mapTalksTo, mapRuledOut, mapZones, mapZoneMarks, mapZoneOpen, mapPlanLight, mapZoneSheet, mapZoneSheetNarrow, mapDiffZones, mapUnread, mapBadgeSwitch } from "./fixtures-map.ts";
 import { mapHistoryUnread, mapPersonalHistory, mapScrubbed, historyFixtures } from "./fixtures-history.ts";
 import { readmeFixtures } from "./fixtures-readme.ts";
 import { readmeBriefFixtures } from "./fixtures-readme-brief.ts";
 import { launchFixtures } from "./fixtures-launch.ts";
-import { permissionEditFixtures, trayFixtures, mapStoryIntroduction, mapFootprint, mapLatePlace, mapPanelBrief, mapPanelDiff, mapNotPlacedHint, mapPanelFieldHints, mapPanelFocus, mapPanelHead, mapPanelHistory, mapPanelHistoryTimeline, mapPanelLine2, mapPanelNoSession, mapPanelPeel, mapPanelMenuEsc, mapPanelChangeEsc, mapPanelLightDismiss, mapListFold, mapPanelSettings, mapPanelStory, mapPanelToggle, mapSheetClose, mapSheetWeek, mapSheetDetails, mapSheetExplained, mapSheetHere, mapSheetHolds, mapSheetKeptWidth, mapSheetResizeRedraw, mapSheetScrollShort, mapSheetStill, mapSheetUnratified, mapSheetWidth, mapToastBeside, mapTurnLight, mapPanelPatched, mapPanelAskStays, mapPanelBriefFoot, mapPrPanel, mapPrPanelAskNarrow, mapPrPanelAskOffNarrow, mapPrPanelAskStaleNarrow, mapPrPanelPlaying, mapPrPanelRatify, mapPrPanelRewriting, mapPastStoryButton, mapPastStoryMuted, mapPastStoryNoGh, mapPastStoryWriting, mapPastStoryFailed, mapPastStoryFailedMuted, mapPastStoryCommitOnly, mapPastStoryAgain, mapPrPanelWriting, panelCaughtUp, panelDetails, panelExpanded, panelNeedsYou, panelFirstOpen, panelNoTrees, panelRunning, panelTimelineEnter, panelTimelineEsc, panelTimelineFailedStep, panelTimelineKeys, panelTimelineLive, panelTimelineNeighbour, panelTimelineNoMap, panelTimelineNoLedger, panelTimelineOpenStep, panelTimelineReadAll, panelTimelineRetry, panelTimelineRunningAgent, panelTimelineSubagents, panelTurnCard, panelTurnCardOpen, panelTurnCardFailed, panelWhy, panelYourTurn } from "./fixtures-panel.ts";
-import { mapBackLaw, mapBackLawRefused, mapMicroWorld, mapMicroWorldBuilding, mapPreFlight, mapPreFlightOutside, mapPreFlightOutsideKept, mapPreFlightPalette, mapPreFlightPick, mapPreFlightStatus, mapRuns, mapRunsAnnounced, mapRunsBesideSheet, mapRunsCost, mapRunsPaused, mapRunsTotal, mapTray, mapTrayAfterPush, mapPreFlightIssuesFailed } from "./fixtures-runs.ts";
-import { mapBriefAlsoGroups, mapBriefAnnounce, mapBriefBar, mapBriefBold, mapBriefBoldUnpaired, mapBriefChapterLast, mapBriefChapterMid, mapBriefChapters, mapBriefCopied, mapBriefCopyByHand, mapBriefExplainBack, mapBriefExplained, mapBriefFigure, mapBriefGuard, mapBriefHeights, mapBriefMapCheck, mapBriefNoFacts, mapBriefReview, mapBriefStillTrue, mapBriefNoStaleBase, mapBriefOrderRight, mapBriefOrderSlots, mapBriefOrderWrong, mapBriefOverturn, mapBriefPartialFacts, mapBriefPick, mapBriefRatify, mapBriefRatifyDetail, mapBriefRatifyEvidence, mapBriefShort, mapBriefSince, mapBriefStaleBase, mapBriefStart, mapBriefStepCode, mapBriefStory, mapBriefTall, mapBriefTaller, mapBriefTallScroll, mapBriefUnconfirmed, mapBriefWhy, mapBriefWhyDecision, mapBriefWriting, mapCatchUp, mapCatchUpBold, mapCatchUpCard, mapCatchUpStage, mapCatchUpStopped, mapCatchUpOtherWrite, mapCatchUpStream, mapCatchUpSummarising, mapCatchUpUnwritten, mapCatchUpWriting, mapDiffClosed, mapDiffLitGhost, mapDiffRatifyLit, mapDiffRemoval, mapDiffRemovalBrief, mapDiffSplit, mapDiffSplitBrief, listBriefMark, railBriefReady } from "./fixtures-brief.ts";
-import { summariesOff, summariesOffScan, writersBriefsNeedClaude, writersFailed, writersKeyError, writersTestUnrun, writersUnread, writersKeyNotSet, writersKeySet, writersList, writersOpenAI, writersPassed, writersPlanConfirmed, writersPlanDetected, writersSecretService } from "./fixtures-writers.ts";
+import { permissionEditFixtures, trayFixtures, mapStoryIntroduction, mapFootprint, mapLatePlace, mapPanelBrief, mapPanelDiff, mapNotPlacedHint, mapPanelFieldHints, mapPanelFocus, mapPanelHead, mapPanelHistory, mapPanelHistoryTimeline, mapPanelLine2, mapPanelNoSession, mapPanelPeel, mapPanelMenuEsc, mapPanelChangeEsc, mapPanelLightDismiss, mapListFold, mapPanelSettings, mapPanelStory, mapPanelToggle, mapSheetClose, mapSheetWeek, mapSheetDetails, mapSheetExplained, mapSheetHere, mapSheetHolds, mapSheetKeptWidth, mapSheetResizeRedraw, mapSheetScrollShort, mapSheetStill, mapSheetUnratified, mapSheetWidth, mapToastBeside, mapTurnLight, mapPanelPatched, mapPanelAskStays, mapPanelBriefFoot, mapPrPanel, mapPrPanelAskOffNarrow, mapPrPanelAskStaleNarrow, mapPrPanelPlaying, mapPrPanelRatify, mapPrPanelRewriting, mapPastStoryMuted, mapPastStoryNoGh, mapPastStoryWriting, mapPastStoryFailed, mapPastStoryFailedMuted, mapPastStoryAgain, mapPrPanelWriting, panelCaughtUp, panelDetails, panelExpanded, panelNeedsYou, panelFirstOpen, panelNoTrees, panelRunning, panelTimelineEnter, panelTimelineEsc, panelTimelineFailedStep, panelTimelineKeys, panelTimelineLive, panelTimelineNeighbour, panelTimelineNoMap, panelTimelineNoLedger, panelTimelineOpenStep, panelTimelineReadAll, panelTimelineRetry, panelTimelineRunningAgent, panelTimelineSubagents, panelTurnCard, panelTurnCardOpen, panelTurnCardFailed, panelWhy, panelYourTurn } from "./fixtures-panel.ts";
+import { mapBackLaw, mapBackLawRefused, mapMicroWorld, mapMicroWorldBuilding, mapPreFlight, mapPreFlightOutside, mapPreFlightOutsideKept, mapPreFlightPalette, mapPreFlightPick, mapPreFlightStatus, mapRuns, mapRunsAnnounced, mapRunsBesideSheet, mapRunsCost, mapRunsPaused, mapTray, mapTrayAfterPush, mapPreFlightIssuesFailed } from "./fixtures-runs.ts";
+import { mapBriefAlsoGroups, mapBriefAnnounce, mapBriefBar, mapBriefBold, mapBriefBoldUnpaired, mapBriefChapterLast, mapBriefChapterMid, mapBriefChapters, mapBriefCopied, mapBriefCopyByHand, mapBriefExplainBack, mapBriefExplained, mapBriefFigure, mapBriefGuard, mapBriefHeights, mapBriefMapCheck, mapBriefNoFacts, mapBriefReview, mapBriefStillTrue, mapBriefNoStaleBase, mapBriefOrderRight, mapBriefOrderSlots, mapBriefOrderWrong, mapBriefOverturn, mapBriefPartialFacts, mapBriefPick, mapBriefRatify, mapBriefRatifyDetail, mapBriefRatifyEvidence, mapBriefShort, mapBriefSince, mapBriefStaleBase, mapBriefStepCode, mapBriefStory, mapBriefTall, mapBriefTaller, mapBriefTallScroll, mapBriefUnconfirmed, mapBriefWhy, mapBriefWhyDecision, mapBriefWriting, mapCatchUp, mapCatchUpBold, mapCatchUpCard, mapCatchUpStage, mapCatchUpStopped, mapCatchUpOtherWrite, mapCatchUpStream, mapCatchUpSummarising, mapCatchUpUnwritten, mapCatchUpWriting, mapDiffClosed, mapDiffLitGhost, mapDiffRatifyLit, mapDiffRemovalBrief, mapDiffSplitBrief, listBriefMark, railBriefReady } from "./fixtures-brief.ts";
+import { summariesOff, summariesOffScan, writersBriefsNeedClaude, writersFailed, writersKeyError, writersUnread, writersKeyNotSet, writersKeySet, writersList, writersOpenAI, writersPassed, writersPlanConfirmed, writersPlanDetected, writersSecretService } from "./fixtures-writers.ts";
+
+// The fixtures only `snap:some` renders, each with its reason. What the others check is checked in a fixture or a test beside them (#1575).
+export const leftOut = {
+  railIdleFail: "fails on purpose",
+  railPlain: "railBriefOpened and listBriefMark are built on it",
+  mapBusy: "mapPartKeys, mapPartRedraw and mapSheetFocus are built on it",
+  mapBroken: "mapBrokenSheet, mapProof and mapBrokenLog are the same map, further on",
+  railRunning: "snap:rail draws it",
+  railIdle: "snap:rail draws it",
+  railPlanTerminal: "snap:rail draws it",
+  snapFrames: "the demo of frame mode, which a Node test runs",
+};
 
 export const fixtures = {
   ...railFixtures,
@@ -101,7 +113,6 @@ export const fixtures = {
   writersKeyError,
   writersSecretService,
   writersUnread,
-  writersTestUnrun,
   writersPlanDetected,
   writersPlanConfirmed,
   listUnread,
@@ -110,9 +121,6 @@ export const fixtures = {
   mapUnread,
   mapHistoryUnread,
   writersListNarrow: (): Fixture => fixtures.writersList(),
-  writersPassedNarrow: (): Fixture => fixtures.writersPassed(),
-  writersFailedNarrow: (): Fixture => fixtures.writersFailed(),
-  writersBriefsNeedClaudeNarrow: (): Fixture => fixtures.writersBriefsNeedClaude(),
   // The contrast pass (#455) runs here too.
   mapTray: (): Fixture => ({ ...mapTray(), contrast: true }),
   mapTrayAfterPush,
@@ -128,19 +136,16 @@ export const fixtures = {
   mapMicroWorld,
   mapMicroWorldBuilding,
   mapRunsPaused,
-  // Run cost (spec #1056): the list with figures and its head with only the total, Draft the map's estimate, the Map draft's spent line and a brief's Back this law estimate.
+  // Run cost (spec #1056): the list with figures, Draft the map's estimate, the Map draft's spent line and a brief's Back this law estimate.
   mapRunsCost,
-  mapRunsTotal,
   mapRunsAnnounced,
   mapRunsBesideSheet,
   mapBackLaw,
   // A failed Claude Code refuses Back a law (#1291).
   mapBackLawRefused,
-  railBriefRow: () => railBriefReady(false),
   railBriefOpened: () => railBriefReady(true),
   // The session row's PR brief mark (#630).
   listBriefMark,
-  mapBriefStart,
   // The contrast pass (#455) runs here too.
   mapBriefStory: (): Fixture => ({ ...mapBriefStory(), contrast: true }),
   mapBriefAnnounce,
@@ -171,11 +176,9 @@ export const fixtures = {
   mapBriefOrderWrong,
   mapBriefOrderRight,
   mapBriefRatify,
-  mapBriefExplained: () => mapBriefExplained("where"),
   mapBriefRatifyExplained: () => mapBriefExplained("ratify"),
   mapBriefExplainedOff: () => mapBriefExplained("off"),
   mapBriefRatifyDetail,
-  mapBriefRatifyEvidence: () => mapBriefRatifyEvidence("line"),
   mapBriefRatifyEvidenceList: () => mapBriefRatifyEvidence("list"),
   mapBriefRatifyEvidenceSite: () => mapBriefRatifyEvidence("site"),
   mapBriefMapCheck: () => mapBriefMapCheck(false),
@@ -184,7 +187,6 @@ export const fixtures = {
   mapBriefReviewRunning: () => mapBriefReview("running"),
   mapBriefStillTrueRow: () => mapBriefStillTrue("row"),
   mapBriefStillTrueAlone: () => mapBriefStillTrue("alone"),
-  mapBriefGuard: () => mapBriefGuard(false),
   mapBriefGuardConfirm: () => mapBriefGuard(true),
   mapBriefGuardCost: () => mapBriefGuard(false, true),
   mapBriefBar,
@@ -193,9 +195,7 @@ export const fixtures = {
   mapBriefOverturnCopied: () => mapBriefOverturn("copies"),
   mapBriefOverturnFallback: () => mapBriefOverturn("refuses"),
   mapBriefWriting,
-  mapDiffSplit,
   mapDiffSplitBrief,
-  mapDiffRemoval,
   mapDiffRemovalBrief,
   mapDiffLitGhost,
   mapDiffRatifyLit,
@@ -203,8 +203,6 @@ export const fixtures = {
   mapBriefShort,
   mapCatchUp,
   mapCatchUpWriting,
-  mapCatchUpWritingStage: () => mapCatchUpStage({ kind: "writing" }, "Writing…"),
-  mapCatchUpCheckingStage: () => mapCatchUpStage({ kind: "checking" }, "Checking claims…"),
   mapCatchUpFixingStage: () => mapCatchUpStage({ kind: "fixing", claims: 2 }, "Fixing 2 problems…"),
   mapCatchUpStream,
   mapCatchUpStopped,
@@ -242,8 +240,7 @@ export const fixtures = {
   mapDiffZones,
   mapSheetWeek,
   mapSheetDetails,
-  mapSheetExplained: () => mapSheetExplained(true),
-  mapSheetExplainedOff: () => mapSheetExplained(false),
+  mapSheetExplained,
   mapBriefPairLight,
   mapBriefChapters,
   mapBriefChapterMid,
@@ -290,18 +287,15 @@ export const fixtures = {
   summariesOff1280: summariesOff,
   summariesOff1440: summariesOff,
   summariesOffScan1280: summariesOffScan,
-  summariesOffScan1440: summariesOffScan,
   // A store file moved aside at the start (#912).
   storeMoved,
   notRecording,
-  hookBlocked,
   // What makes a connected agent show (#1552), on a map and on the free map from the scan.
   connectClosed,
   connectOpen: () => connectOpen(),
   connectDismissed: () => connectOpen(true),
   connectScan: () => connectScan(),
   connectScanOpen: () => connectScan(true),
-  recording,
   // The tab across a drop or a restart (#909).
   streamRetrying,
   streamRestarted,
@@ -314,7 +308,6 @@ export const fixtures = {
   // A header's "⋯" menu (#458) opens under its button and inside the window, and flips over it near the window's bottom edge.
   projectMenu: () => withSaved(projectMenuScript(false), { realPointer: true, snapDone: "project menu ok" }),
   projectMenuBottom: () => withSaved(projectMenuScript(true), { realPointer: true, snapDone: "project menu ok" }),
-  mapProjectGone,
   mapProjectRemoved,
   mapCalm,
   mapCamera,
@@ -392,17 +385,14 @@ export const fixtures = {
   mapPrPanelWriting,
   mapPrPanelRewriting,
   // Before a model reads the PR (#1487), at the panel's narrowest: the question, Not now's answer, and a stale brief.
-  mapPrPanelAskNarrow,
   mapPrPanelAskOffNarrow,
   mapPrPanelAskStaleNarrow,
   // A merged PR's story button (#1422): ready, muted, without gh, writing, failed, from the commit only, and Write it again.
-  mapPastStoryButton,
   mapPastStoryMuted,
   mapPastStoryNoGh,
   mapPastStoryWriting,
   mapPastStoryFailed,
   mapPastStoryFailedMuted,
-  mapPastStoryCommitOnly,
   mapPastStoryAgain,
   mapPanelNarrow: mapPanelStory,
   mapPanelFocusNarrow: mapPanelFocus,
@@ -480,7 +470,6 @@ export const fixtures = {
   mapEmpty,
   // The map's sources (#753): a checkout map with its check's problems, the default branch's with none, and a folder in no git repository.
   mapCheckout,
-  mapCheckoutNarrow: mapCheckout,
   mapDefaultNoBanner,
   mapNotGit,
   // A map waiting on its draft PR, open, then closed unmerged with its ways forward, and those pressed (#765).
@@ -500,7 +489,6 @@ export const fixtures = {
   mapUpdateEstimate,
   mapUpdateEstimateNarrow: mapUpdateEstimate,
   mapUpdateNoClaude,
-  mapUpdateRunsRefused,
   mapUpdateRewrites,
   mapUpdateLawFlag,
   mapUpdateRewritesNarrow: mapUpdateRewrites,

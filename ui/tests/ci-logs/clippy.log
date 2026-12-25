@@ -1,0 +1,13 @@
+ubuntu static	Run node scripts/check/slot.mjs npm run check:static && npm run test:node	﻿2026-12-19T19:18:03.9854263Z ##[group]Run node scripts/check/slot.mjs npm run check:static && npm run test:node
+ubuntu static	Run node scripts/check/slot.mjs npm run check:static && npm run test:node	2026-12-19T19:18:03.9854831Z ^[[36;1mnode scripts/check/slot.mjs npm run check:static && npm run test:node^[[0m
+ubuntu static	Run node scripts/check/slot.mjs npm run check:static && npm run test:node	2026-12-19T19:18:03.9885977Z ##[endgroup]
+ubuntu static	Run node scripts/check/slot.mjs npm run check:static && npm run test:node	2026-12-19T19:18:04.0811516Z > check:static
+ubuntu static	Run node scripts/check/slot.mjs npm run check:static && npm run test:node	2026-12-19T19:18:06.2157319Z Checked 443 files in 563ms. No fixes applied.
+ubuntu static	Run node scripts/check/slot.mjs npm run check:static && npm run test:node	2026-12-19T19:18:11.3813538Z ^[[1m^[[92m    Checking^[[0m studio-understanding v0.0.0 (/home/runner/work/plotkeeper/plotkeeper/understanding)
+ubuntu static	Run node scripts/check/slot.mjs npm run check:static && npm run test:node	2026-12-19T19:18:19.7034766Z ^[[1m^[[91merror^[[0m^[[1m: unused import: `PermissionsExt`^[[0m
+ubuntu static	Run node scripts/check/slot.mjs npm run check:static && npm run test:node	2026-12-19T19:18:19.7153155Z ##[error]  ^[[1m^[[94m--> ^[[0mserver/tests/install.rs:21:33
+ubuntu static	Run node scripts/check/slot.mjs npm run check:static && npm run test:node	2026-12-19T19:18:19.7162667Z    ^[[1m^[[94m|^[[0m
+ubuntu static	Run node scripts/check/slot.mjs npm run check:static && npm run test:node	2026-12-19T19:18:19.7163920Z ^[[1m^[[94m21^[[0m ^[[1m^[[94m|^[[0m     os::unix::fs::{FileTypeExt, PermissionsExt},
+ubuntu static	Run node scripts/check/slot.mjs npm run check:static && npm run test:node	2026-12-19T19:18:19.7164668Z    ^[[1m^[[94m|^[[0m                                 ^[[1m^[[91m^^^^^^^^^^^^^^^[[0m
+ubuntu static	Run node scripts/check/slot.mjs npm run check:static && npm run test:node	2026-12-19T19:18:19.9843394Z ^[[1m^[[91merror^[[0m: could not compile `studio-server` (test "install") due to 1 previous error
+ubuntu static	Run node scripts/check/slot.mjs npm run check:static && npm run test:node	2026-12-19T19:18:21.4792242Z ##[error]Process completed with exit code 101.

@@ -1,4 +1,4 @@
-// The browser `npm run snap:shared` renders in: `chrome-headless-shell`, Chrome's own headless build, at one exact version, so every clone
+// The browser `npm run snap:all` renders in: `chrome-headless-shell`, Chrome's own headless build, at one exact version, so every clone
 // and CI draw with the same one. The first call downloads it (about 100 MB) into plotkeeper's per-user cache folder, which every worktree
 // shares; later calls only give its path. `CHROME=<path>` skips all of this and names another browser.
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
@@ -8,7 +8,7 @@ import { join } from "node:path";
 const browser = /** @type {any} */ ("chrome-headless-shell");
 export const shellVersion = "159.0.8154.113";
 
-// `browsers/` in plotkeeper's per-user cache folder, beside the check slots: the rule scripts/check/slot.mjs follows, and `%LOCALAPPDATA%` on Windows.
+// `browsers/` in plotkeeper's per-user cache folder, beside the check slots: the rule scripts/check/cache.mjs follows, and `%LOCALAPPDATA%` on Windows.
 const cacheFolder = () => {
   if (process.platform === "darwin") return join(homedir(), "Library/Caches/plotkeeper/browsers");
   if (process.platform === "win32") return join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData/Local"), "plotkeeper/browsers");

@@ -50,6 +50,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     context: true,
     turn_trees: true,
     empty_window_starts: false,
+    repeats_prompt_ids: false,
     transcript_format: TranscriptFormat::Unread,
 };
 

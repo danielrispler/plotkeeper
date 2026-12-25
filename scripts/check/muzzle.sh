@@ -1,10 +1,12 @@
 #!/bin/sh
-# `sh scripts/check/muzzle.sh <rule> <command...>`: what `npm run check`, `npm run snap` and `npm run snap:all` run first.
+# `sh scripts/check/muzzle.sh <rule> <command...>`: what `npm run check`, `npm run check:fast`, `npm run snap` and
+# `npm run snap:all` run first.
 # With `muzzle` on PATH, the command waits in muzzle's queue, which every worktree, clone and agent on the machine shares, for
-# the slots `~/.config/muzzle/config.toml` gives <rule> (`rust-full`, `snap-focused` or `snap-all`; never pinned here, so the
-# weights stay tunable there), then runs with its own parallelism capped to that share. Without muzzle it runs as before:
-# `npm run check` then takes one of slot.mjs's two check slots. A muzzle that is installed but fails (a full queue past
-# `--timeout`, an unwritable state folder) fails the command with muzzle's own message; it never reruns unqueued.
+# the slots `~/.config/muzzle/config.toml` gives <rule> (`rust-full`, `check-fast`, `snap-focused` or `snap-all`; never pinned
+# here, so the weights stay tunable there; muzzle gives a rule that is missing there 1 slot, with a warning), then runs with
+# its own parallelism capped to that share. Without muzzle it runs as before: `npm run check` then takes one of slot.mjs's two
+# check slots. A muzzle that is installed but fails (a full queue past `--timeout`, an unwritable state folder) fails the
+# command with muzzle's own message; it never reruns unqueued.
 # Muzzle's opt-in recipe (its D20): `IN_MUZZLE` marks the rerun inside the claim, so it does not queue again.
 # GATE_REPORT=<file> has muzzle write the run's report (its wait and run times) to that file.
 set -eu
@@ -26,9 +28,5 @@ if [ -z "${MUZZLE_HOLD:-}" ]; then
   exit 125
 fi
 # After admission: muzzle sets its own compiler limits from the slots, and these replace them.
-case $rule in
-  rust-full) export CARGO_BUILD_JOBS=5 NEXTEST_TEST_THREADS=4 ;;
-  snap-all) export SNAP_JOBS=2 ;;
-  snap-focused) export SNAP_JOBS=1 ;;
-esac
+case $rule in rust-full | check-fast) export CARGO_BUILD_JOBS=5 NEXTEST_TEST_THREADS=4 ;; esac
 exec "$@"

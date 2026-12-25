@@ -121,9 +121,12 @@ test("a drawn unreachable error goes when the connection changes, and the other 
 });
 
 test("the recording status shows a Windows refusal for either wiring answer", () => {
-  const blocked = "Windows could not start plotkeeper-answer.exe: Access is denied (os error 5)";
+  const refusals = [
+    "Windows could not start plotkeeper-answer.exe: Access is denied (os error 5)",
+    String.raw`Windows could not start C:\Users\Daniel\AppData\Local\plotkeeper\bin\plotkeeper-hook.exe: An Application Control policy has blocked this file. (os error 4551). Smart App Control is the likely cause.`,
+  ];
   for (const wired of [true, false]) {
-    assert.equal(notRecording({ wired, blocked, agents: [] }), `Not recording: ${blocked}`);
+    for (const blocked of refusals) assert.equal(notRecording({ wired, blocked, agents: [] }), `Not recording: ${blocked}`);
     assert.equal(notRecording({ wired, blocked: null, agents: [] }), wired ? "" : "Not recording: no agent is connected. Run plotkeeper install in a terminal.");
   }
 });

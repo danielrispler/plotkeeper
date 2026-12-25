@@ -154,8 +154,7 @@
         { "name": "The launcher", "text": "Runs the platform package's `plotkeeper`, passing arguments, streams, exit code and signals through; on Windows it only waits.", "paths": ["npm/launcher.js"] },
         { "name": "The packages", "text": "Packs the launcher and this machine's platform package: universal macOS, static musl Linux or Windows binaries.", "paths": ["npm/package.json", "scripts/npm/pack.sh", "scripts/npm/check-vc-runtime.ps1"] },
         { "name": "The smoke test", "text": "Installs the packed tarballs with no Rust on the PATH and starts, wires and stops plotkeeper as a user would.", "paths": ["scripts/npm/smoke.sh", "scripts/npm/smoke-windows.mjs"] },
-        { "name": "The release script", "text": "Bumps the versions, writes each platform package's manifest, guards the publish and tags the release.", "paths": ["scripts/npm/release.mjs"] },
-        { "name": "The first Windows publish", "text": "Publishes a tested run's two Windows packages by hand, once, as npm's trusted publishing cannot create them.", "paths": ["scripts/npm/publish-first.sh"] }
+        { "name": "The release script", "text": "Bumps the versions, writes each platform package's manifest, guards the publish and tags the release.", "paths": ["scripts/npm/release.mjs"] }
       ],
       "tier": "black-box", "paths": ["npm/", "scripts/npm/"]
     },
@@ -238,7 +237,7 @@
     "skills-lock.json", ".gitattributes", ".out-of-scope/",
     "docs/", "scripts/agents/", "scripts/check/", "scripts/review/", "scripts/system-map/", "scripts/wire/", "archive/",
     "scripts/snap/fixtures*.ts", "scripts/snap/map-diff/", "scripts/snap/rail-*.mjs", "scripts/snap/rail-fixtures.ts",
-    "scripts/snap/a11y.mjs", "scripts/snap/all.mjs", "scripts/snap/base.ts", "scripts/snap/browser.mjs", "scripts/snap/contrast.mjs", "scripts/snap/hover.mjs", "scripts/snap/input.mjs",
+    "scripts/snap/a11y.mjs", "scripts/snap/base.ts", "scripts/snap/browser.mjs", "scripts/snap/contrast.mjs", "scripts/snap/hover.mjs", "scripts/snap/input.mjs",
     "scripts/snap/launch.mjs", "scripts/snap/load.mjs", "scripts/snap/movie.mjs", "scripts/snap/page.mjs", "scripts/snap/readme.mjs", "scripts/snap/shard.mjs", "scripts/snap/shared.mjs",
     "scripts/snap/snap.mjs", "scripts/snap/tsconfig.json",
     "wayfinder/", "test-support/Cargo.toml", "test-support/src/fake.rs", "test-support/src/lib.rs", "test-support/src/mock_api.rs", "test-support/tests/"

@@ -7,8 +7,7 @@
     "build": "tsc && tsc -p scripts/snap && cp -p ui/index.html ui/tokens.css ui/style.css ui/map-crew.css ui/manifest.webmanifest dist/ && mkdir -p dist/icons && cp -p ui/icons/* dist/icons/ && mkdir -p dist/vendor && cp -p node_modules/marked/lib/marked.umd.js dist/vendor/",
     "snap": "sh scripts/check/muzzle.sh snap-focused node scripts/snap/snap.mjs",
     "snap:journey": "node scripts/snap/journey.mjs",
-    "snap:all": "sh scripts/check/muzzle.sh snap-all node scripts/snap/all.mjs",
-    "snap:shared": "sh scripts/check/muzzle.sh snap-all node scripts/snap/shared.mjs",
+    "snap:all": "sh scripts/check/muzzle.sh snap-all node scripts/snap/shared.mjs",
     "snap:some": "sh scripts/check/muzzle.sh snap-focused node scripts/snap/shared.mjs --some",
     "snap:rail": "node scripts/snap/rail-all.mjs",
     "snap:readme": "node scripts/snap/readme.mjs",
@@ -20,9 +19,11 @@
     "test:node": "npm run build && npm run test:types && node --import ./ui/tests/on-mac.mjs --test ui/tests/*.test.mjs scripts/gate/*.test.mjs",
     "test:types": "tsc -p ui/tests",
     "check": "sh scripts/check/muzzle.sh rust-full node scripts/check/slot.mjs npm run check:steps",
+    "check:fast": "node scripts/check/fast.mjs",
+    "check:missed": "node scripts/check/missed.mjs",
     "check:steps": "npm run check:static && npm run check:rust && npm run test:node",
     "check:static": "cargo fmt --all --check && cargo machete && npm run lint && npm run build && knip --no-progress && cargo clippy --locked --workspace --all-targets -- -D warnings && cargo run --locked -q -p studio-system-map -- check",
-    "check:rust": "rm -f scripts/wire/*.ts && cargo nextest run --locked --workspace && tsc -p scripts/wire",
+    "check:rust": "rm -f scripts/wire/*.ts && node scripts/check/times.mjs cargo nextest run --locked --workspace && tsc -p scripts/wire",
     "check:windows": "cargo check --workspace --all-targets --target x86_64-pc-windows-msvc"
   },
   "devDependencies": {

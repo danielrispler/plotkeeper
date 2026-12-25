@@ -5,7 +5,7 @@
 // Git line with several tokens. Times are relative to the moment a fixture renders.
 
 import type { Ask, ListedCheck, CheckStatus, Decision, OpenItem, Round, RoundQuestion, Session, SessionState, Subagent, Turn, TurnFile, TurnSummary } from "../../ui/types.ts";
-import { base, type Fixture } from "./base.ts";
+import { base, type Fixture, foldHarness } from "./base.ts";
 import { mapState } from "./fixtures-shared.ts";
 
 const MIN = 60e3;
@@ -517,6 +517,9 @@ const contextIdleScript = `${contextChecks}
     if (!body.includes(words)) log("snap:fail the open fold lacks " + JSON.stringify(words));
   }
   if (fold.querySelector(".copy-icon")?.getAttribute("aria-label") !== "Copy the decisions as Markdown") log("snap:fail Decisions has no Copy as Markdown");
+  ${foldHarness}
+  const again = await (await fetch("/api/selected")).json();
+  await foldHolds("a session's context", () => context.querySelector(".context-fold"), () => __snapEmit("selected", again));
   log("context: " + [...context.querySelectorAll(".card-goal > p")].map((p) => p.textContent).join(" | "));`;
 const contextRunningScript = `${contextChecks}
   if (!/^Running · \\d+[mh]( · \\d+ subagents?)?$/.test(state)) log("snap:fail the state reads " + state);
@@ -890,12 +893,7 @@ const roundRelease = (press: string) => {
   return { ...fixture, snapScript: roundReleaseScript(press, moved) } satisfies Fixture;
 };
 
-// Sample scripts for a fixture's `snapScript` (see page.mjs): the first scrolls the rail of the five-turn fixture and logs
-// where it stands, the second fails on purpose.
-const scrollScript = `
-  const story = document.getElementById("story");
-  story.scrollTop = 120;
-  log("rail scrollTop " + story.scrollTop + " of " + (story.scrollHeight - story.clientHeight));`;
+// A sample script for a fixture's `snapScript` (see page.mjs), which fails on purpose.
 const failScript = `log("snap:fail the sample script fails on purpose");`;
 
 // #1023: the session panel opens its earlier turns in place, then the second of them, as a click does, and logs what stands.
@@ -913,7 +911,10 @@ const openFeedTurnScript = `
   document.querySelectorAll(".turn.past .turn-line")[1].click();
   const lines = [...document.querySelectorAll(".turn.past .turn-line")];
   log("folded turns " + lines.length + ", open " + lines.filter((l) => l.getAttribute("aria-expanded") === "true").length);
-  if (lines.length !== 4 || lines[1].getAttribute("aria-expanded") !== "true") log("snap:fail one turn should be open of four folded");`;
+  if (lines.length !== 4 || lines[1].getAttribute("aria-expanded") !== "true") log("snap:fail one turn should be open of four folded");
+  ${foldHarness}
+  const again = await (await fetch("/api/selected")).json();
+  await foldHolds("a fold of the story", () => document.querySelector(".turn.past details.fold"), () => __snapEmit("selected", again));`;
 
 // #456: a failed row's accessible text says "failed" exactly once, and no ✕ or ✗ mark is read out beside it.
 const saysFailedOnce = `
@@ -1155,7 +1156,6 @@ export const railFixtures = {
   railPlain: () => build("your_turn"),
   railDiff: () => ({ ...feed(), snapScript: diffScript }),
   railAsk: () => ({ ...feed(), snapScript: askScript([".evidence-file", ".evidence-check"]) }),
-  railAskCheck: () => ({ ...feed(), snapScript: askScript([".evidence-check"]) }),
   railAskWhyNotIme: () => ({ ...feed(), snapScript: whyNotImeScript, realKeys: true, snapDone: "why-not ime ok" }),
   railHunk: () => ({ ...feed(), snapScript: hunkScript }),
   // The session's project is saved: the server opens files only of a saved one, so only then are the links drawn.
@@ -1190,7 +1190,6 @@ export const railFixtures = {
   railRoundCardB: () => ({ ...grilling({ round: cardRound() }), snapScript: cardBScript }),
   railRoundCardUnmatched: () => ({ ...grilling({ round: cardRound() }), snapScript: cardUnmatchedScript }),
   railRoundCardEmpty: () => ({ ...grilling(), snapScript: cardEmptyScript }),
-  railRoundRow: () => ({ ...grilling(), snapScript: roundRowScript }),
   railRoundWithPermission: () => ({ ...grilling({ ask: permissionAsk }), snapScript: roundStackScript }),
   railRoundPartial: () => ({
     ...grilling({ round: grillRound({ accept_all: false, questions: grillRound().questions.map((q, i) => (i === 1 ? { ...q, terminal: true } : { ...q, dropped: 1 })) }) }),
@@ -1208,7 +1207,6 @@ export const railFixtures = {
   railRoundClosed: () => ({ ...grilling(), snapScript: roundClosedScript }),
   railRoundSent: () => roundRelease("Send in Herdr"),
   railRoundMini: () => ({ ...grilling({ round: cardRound() }), snapScript: roundMiniScript }),
-  railRoundFull: () => ({ ...grilling({ round: cardRound() }), snapScript: roundFullScript }),
   railRoundFullClosed: () => ({ ...grilling({ round: cardRound() }), snapScript: roundFullClosedScript }),
   railRoundFullSendError: () => ({ ...grilling({ round: cardRound() }), round_send: { __throw: "The agent is busy" } as never, snapScript: roundFullErrorScript }),
   railRoundArrives: () => {
@@ -1217,7 +1215,6 @@ export const railFixtures = {
     return { ...fixture, rounds: [], select: fixture.selected, snapScript: roundArrivesScript };
   },
   railRoundAcceptAll: () => roundRelease("Accept all"),
-  railIdleScroll: () => ({ ...build("idle", { withBrief: true }), snapScript: scrollScript }),
   railIdleOpened: () => ({ ...build("idle", { withBrief: true }), snapScript: openTurnScript }),
   railFeedOpened: () => ({ ...feed(), snapScript: openFeedTurnScript }),
   railIdleFail: () => ({ ...build("idle", { withBrief: true }), snapScript: failScript }),

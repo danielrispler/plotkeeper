@@ -18,7 +18,8 @@ type ReadCommand = { [C in Command]: Reply<C> extends void ? (void extends Reply
 // `realTime` puts a fixture on the real clock and says why virtual time does not do: it takes seconds of real time, and a loaded machine can
 // upset it. Without it a fixture runs on virtual time.
 // `budget` is the page's virtual time in ms, for a fixture whose script runs past the default 5 s (snap.mjs).
-export type Fixture = { [C in Command]?: Reply<C> | ByArg<Reply<C>> } & { appErrors?: { message: string; save: boolean }[]; snapSetup?: string; snapScript?: string; snapDone?: string; realPointer?: boolean; realKeys?: boolean; realTime?: string | false; platform?: Platform; motion?: "full" | "reduce"; contrast?: boolean; touch?: boolean; budget?: number; portLine?: boolean; storage?: Record<string, string> };
+// `heldAnswer`, for the self-check alone, stops the page's virtual time at its first real input, as GitHub's Macs can (shared.mjs).
+export type Fixture = { [C in Command]?: Reply<C> | ByArg<Reply<C>> } & { appErrors?: { message: string; save: boolean }[]; snapSetup?: string; snapScript?: string; snapDone?: string; realPointer?: boolean; realKeys?: boolean; realTime?: string | false; platform?: Platform; motion?: "full" | "reduce"; contrast?: boolean; touch?: boolean; budget?: number; heldAnswer?: boolean; portLine?: boolean; storage?: Record<string, string> };
 
 /**
  * `settled(node)` waits until every transition and scripted movement under the node has ended, the camera's glide included, however slow the
@@ -33,6 +34,82 @@ export const settledHarness = `
         await Promise.allSettled(left.map((each) => each.finished));
       }
     };`;
+
+/**
+ * `until(shown, limit)` waits for what comes next, drawn frame by drawn frame, for `limit` ms at most; the check after it says
+ * what is wrong if it never came. It needs drawn frames, as `settled` does.
+ */
+export const untilHarness = `
+    const until = async (shown, limit = 5000) => {
+      const end = performance.now() + limit;
+      while (!shown() && performance.now() < end) await new Promise(requestAnimationFrame);
+    };`;
+
+/**
+ * `await foldHolds(what, fold, redraw)`: a press on the `<details>` that `fold()` finds holds, for opening and for shutting, when the page
+ * redraws right after it and right before it, before the browser's `toggle` event tells of either (#1616, #1621); and the fold stays open
+ * over a redraw when it was opened without a press, as the browser opens it for a word it finds in it. `redraw` draws the fold's region
+ * again, at once or within a few awaits; one that never reached the fold fails too. The fold is left as it was. `flipExplanations` is such a
+ * redraw for the brief's step and an open part's sheet: off and on again, as `settings.json` read anew.
+ */
+export const foldHarness = `
+    const foldHolds = async (what, fold, redraw) => {
+      const settle = () => new Promise((done) => setTimeout(done, 20));
+      const press = () => fold().querySelector("summary").click();
+      // A redraw either builds the fold anew or takes away what the page's code did not put on it.
+      const drawn = async () => {
+        fold().dataset.before = "";
+        redraw();
+        for (let i = 0; i < 200 && fold()?.hasAttribute("data-before"); i++) await null;
+        if (!fold() || fold().hasAttribute("data-before")) throw new Error("no redraw reached " + what);
+      };
+      const leave = async (open) => {
+        for (let i = 0; i < 4; i++) {
+          await settle();
+          await drawn();
+          await settle();
+          if (fold().open === open) return;
+          press();
+        }
+        throw new Error(what + " could not be " + (open ? "opened" : "shut"));
+      };
+      const was = fold().open;
+      for (const open of [true, false]) {
+        const verb = open ? "opens" : "shuts";
+        const check = async (when) => {
+          await settle();
+          const at = fold().open;
+          await drawn();
+          await settle();
+          if (at !== open || fold().open !== open) log("snap:fail " + what + ": the press that " + verb + " it is lost to a redraw " + when + (at === open ? ", at the next redraw" : ""));
+        };
+        await leave(!open);
+        press();
+        await drawn();
+        await check("right after it");
+        await leave(!open);
+        await drawn();
+        press();
+        await check("right before it");
+        // The second redraw comes in a task of its own, after the event of what the first one built.
+        await leave(!open);
+        const { port1, port2 } = new MessageChannel();
+        await drawn();
+        const again = new Promise((done, failed) => { port1.onmessage = () => drawn().then(done, failed); });
+        port2.postMessage(null);
+        press();
+        await again;
+        await check("on each side of it");
+      }
+      await leave(false);
+      fold().open = true;
+      await settle();
+      await drawn();
+      await settle();
+      if (!fold().open) log("snap:fail " + what + ": opened without a press, it shuts at a redraw");
+      await leave(was);
+    };
+    const flipExplanations = () => { for (const on of [false, true]) __snapEmit("settings-files", { settings: JSON.stringify({ explanations: on }), keymap: null }); };`;
 
 const noSelection: Selection | null = null;
 

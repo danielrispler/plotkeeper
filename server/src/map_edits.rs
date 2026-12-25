@@ -235,7 +235,8 @@ fn paths_by_part(map: &Value) -> Vec<(String, Value)> {
 /// Recomputes `map`'s import links over `files` in `root`: a link whose end is gone goes; an import link the code no longer proves
 /// goes when an end of it is a part in `touched`, whose files changed (one between parts the edits left alone is as it was); and each
 /// edge the code shows that no import link runs along gets one, with no reason, as Accept writes them. The other links stay, in
-/// their order, so an edit that moves no file changes no link.
+/// their order, so an edit that moves no file changes no link. A map the check does not read, such as a newer plotkeeper's
+/// (#1520), loses only the links whose end is gone.
 fn relink(root: &Path, map: &mut Value, files: Vec<String>, touched: &BTreeSet<&str>) {
     let ends: HashSet<String> = ["parts", "actors", "zones"]
         .iter()
@@ -248,6 +249,10 @@ fn relink(root: &Path, map: &mut Value, files: Vec<String>, touched: &BTreeSet<&
         .cloned()
         .collect();
     map["links"] = links.clone().into();
+    // `check_text` computes no edge for a map it does not read, so no link could be judged by them.
+    if system_map::parse(&map.to_string()).is_err() {
+        return;
+    }
     let report = system_map::check_text(root, files, &map.to_string());
     let computed: BTreeSet<(String, String)> = (report.edges.iter())
         .map(|edge| (edge.from.clone(), edge.to.clone()))

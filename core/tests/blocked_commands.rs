@@ -452,7 +452,7 @@ fn a_card_blocked_again_is_blocked_at_the_time_of_the_new_block() {
                 7_000,
                 json!({ "prompt": "Ask again.", "prompt_id": "p-3" }),
             ),
-            denied(8_000, "toolu_3", COMMAND, None),
+            denied(8_000, "toolu_3", COMMAND, None).replace("p-1", "p-3"),
         ],
     );
     let card = &session(&lines).blocked_commands[0];

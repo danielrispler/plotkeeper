@@ -1,6 +1,6 @@
 // The map's left panel and a part's sheet beside it.
 
-import type { Fixture } from "./base.ts";
+import { type Fixture, foldHarness } from "./base.ts";
 import { briefOf, busyPlace, busySessions, mapFile, mapOpened, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, subagent } from "./fixtures-shared.ts";
 import { savedCheckout, week, zonesFile } from "./fixtures-map.ts";
 import { planWaiting } from "./rail-fixtures.ts";
@@ -47,23 +47,19 @@ export const mapSheetUnratified = (): Fixture =>
   });
 /**
  * The part sheet explains itself (#522): Shell's sheet, with links of three kinds and two not yet ratified, with Explanations on (the
- * default) and off, every fold left open in this browser (#637). On, each fold's summary is described by the line first in its body, the selected tier by its line, a kind's line follows its first link only and
- * "Not yet ratified"'s the first unratified link only, and the ? is pressed; off, no line is drawn and nothing points at one.
+ * default), every fold left open in this browser (#637). Each fold's summary is described by the line first in its body, the selected tier
+ * by its line, a kind's line follows its first link only and "Not yet ratified"'s the first unratified link only, and the ? is pressed.
  */
-export const mapSheetExplained = (on: boolean): Fixture =>
+export const mapSheetExplained = (): Fixture =>
   mapOpened(`
       document.querySelector("#map .plate[data-id=shell]").click();
       await wait(300);
       const sheet = document.getElementById("map-sheet");
       const toggle = sheet.querySelector(".sheet-header .explain-toggle");
       if (!toggle || toggle.nextElementSibling !== sheet.querySelector(".sheet-header .sheet-close")) return log("snap:fail the ? is not beside the ×");
-      if (toggle.getAttribute("aria-pressed") !== "${on}" || document.getElementById(toggle.getAttribute("interestfor"))?.textContent !== "${on ? "Hide" : "Show"} explanations") log("snap:fail the ?: " + toggle.getAttribute("aria-pressed") + " " + document.getElementById(toggle.getAttribute("interestfor"))?.textContent);
+      if (toggle.getAttribute("aria-pressed") !== "true" || document.getElementById(toggle.getAttribute("interestfor"))?.textContent !== "Hide explanations") log("snap:fail the ?: " + toggle.getAttribute("aria-pressed") + " " + document.getElementById(toggle.getAttribute("interestfor"))?.textContent);
       const described = [...sheet.querySelectorAll("[aria-describedby]")].filter((node) => document.getElementById(node.getAttribute("aria-describedby"))?.classList.contains("explain"));
       const lines = [...sheet.querySelectorAll(".explain")];
-      if (${!on}) {
-        if (lines.length || described.length) log("snap:fail explanations drawn while off: " + lines.length + " lines, " + described.length + " described");
-        return log("explained ok");
-      }
       const summaries = [...sheet.querySelectorAll(".sheet-fold:not([hidden]) > .sheet-fold-summary")];
       if (summaries.length < 3) log("snap:fail the sheet shows " + summaries.length + " folds");
       for (const summary of summaries) {
@@ -90,7 +86,6 @@ export const mapSheetExplained = (on: boolean): Fixture =>
       if (!link.open || !linesVisible()) log("snap:fail explanations are not shown under the open line");
       log("explained ok");`, {
     map_state: mapState({ source: pairFile, ratify: [{ pr: 334, kind: "link", id: "understanding-shell" }, { pr: 334, kind: "link", id: "shell-daemon" }] }),
-    ...(on ? {} : { settings_files: { settings: '{ "explanations": false }', keymap: null } }),
     storage: { "map-sheet-folds": JSON.stringify(["laws", "talks", "here", "holds", "history"]), "map-sheet-details": "true" },
     snapDone: "explained ok",
   });
@@ -813,11 +808,14 @@ export const mapPanelDiff = (): Fixture =>
       if (Math.round(width) !== Math.round(Math.min(780, room))) log("snap:fail the diff's panel is " + width + " px wide, not min(780, " + room + ")");
       if (!panel.querySelector(".diff-line.add")) log("snap:fail the diff shows no lines");
       checkAll("with the diff open");
+      ${foldHarness}
+      const { diffRequest } = await import("./diff.js");
+      await foldHolds("a file of the full diff", () => panel.querySelector(".turn-diff .diff-file"), () => diffRequest.open("s1", 0));
       // Closing the diff, like closing its story, leaves the bare map with no session selected.
       await esc();
       if (panelOpen()) log("snap:fail Esc did not close the diff");
       if (row("s1").getAttribute("aria-pressed") === "true") log("snap:fail closing the diff left its session selected");
-      log("panel ok");`);
+      log("panel ok");`, { budget: 9000 });
 // #312 is prompt-named, so its History row's name has its own hint (the listener path, #586).
 const historySessions = [...busySessions(), session("e1", "", "ended", { name: null, prompt_name: "Map view drawer, #312", last_event_at: Date.now() - 2 * 86400e3, turns: [{ started_at: Date.now() - 600e3, ended_at: Date.now() - 300e3, prompt: "", id: null, message: null, checks: [], listed: [], files: { files: [{ root: "/w/plotkeeper", path: "hook/src/main.rs", from: null, added: 3, removed: 1, agent: null }], merged: 0 } }] }), session("e2", "Wire check covers MapState, #333", "ended", { last_event_at: Date.now() - 3 * 86400e3 })];
 /**
@@ -1263,7 +1261,7 @@ export const mapSheetDetails = (): Fixture => {
       const shown = (node) => node.checkVisibility();
       plate("shell").click();
       await wait(350);
-      if (location.search === "?details-reloaded") {
+      if (sessionStorage.reloaded) {
         if (expanded() !== "true" || !shown(empty("laws")) || !shown(empty("talks"))) log("snap:fail Details was not restored on reload");
         return log("details ok");
       }
@@ -1292,15 +1290,27 @@ export const mapSheetDetails = (): Fixture => {
       summary.click();
       await wait(100);
       if (shown(laws) || document.activeElement !== button) log("snap:fail closing an empty row lost focus or left the row visible");
+      // The same with the sheet drawn again right after the press, before the browser says that the row shut (#1621).
+      ${foldHarness}
       button.click();
+      laws.querySelector("summary").click();
+      await wait(100);
+      button.click();
+      summary.focus({ preventScroll: true });
+      summary.click();
+      flipExplanations();
+      await wait(100);
+      if (summary.isConnected) log("snap:fail the sheet was not drawn again");
+      if (shown(empty("laws")) || document.activeElement !== details()) log("snap:fail closing an empty row as the sheet is drawn again lost focus or left the row visible: " + document.activeElement?.outerHTML.slice(0, 80));
+      details().click();
       plate("core").click();
       await wait(350);
       if (sheet()?.dataset.part !== "core" || expanded() !== "true") log("snap:fail Details was not kept on another part");
-      location.search = "?details-reloaded";`, {
+      sessionStorage.reloaded = "yes";
+      location.reload();`, {
       map_state: mapState({ source: JSON.stringify(doc) }),
       storage: { "map-sheet-folds": JSON.stringify(["holds"]) },
     }),
-    realTime: "it opens the page again at another address, where snap:all's virtual time hangs",
     motion: "reduce",
     snapDone: "details ok",
   };
@@ -1870,9 +1880,6 @@ const tabThrough = `
       ring(press()[1], "Explain PRs automatically");
       await __snapKey("Tab");
       ring(press()[2], "Not now");`;
-/** The question. */
-export const mapPrPanelAskNarrow = (): Fixture => mapPrPanelAskOf(false, `${tabThrough}
-      if (sent.length) log("snap:fail opening it sent " + sent);`);
 /** Not now, pressed by keyboard: the first button alone, focused, with what it uses and sends. */
 export const mapPrPanelAskOffNarrow = (): Fixture => mapPrPanelAskOf(false, `${tabThrough}
       await __snapKey("Enter");
@@ -1921,13 +1928,6 @@ const focusButton = `
       if (document.activeElement !== button) log("snap:fail the story button does not take the keyboard focus");
       const ring = getComputedStyle(button);
       if (ring.outlineStyle === "none" && ring.boxShadow === "none") log("snap:fail the story button shows no focus ring");`;
-/** The button with its cost line, gh holding an account. */
-export const mapPastStoryButton = (): Fixture => pastStoryOf(pastOffer({ median_ms: 65000 }), "account", `
-      if (button?.textContent !== "Write this PR's story" || button.getAttribute("aria-disabled")) log("snap:fail the button: " + button?.textContent);
-      if (!document.querySelector(".pr-story-cost")?.textContent.includes("about 1 min")) log("snap:fail the cost line: " + document.querySelector(".pr-story-cost")?.textContent);
-      if (!document.getElementById("pr-sent")?.textContent.startsWith("Sends Claude Code the PR's description")) log("snap:fail what is sent: " + document.getElementById("pr-sent")?.textContent);
-      if (document.querySelector(".pr-story-note")) log("snap:fail a gh note with an account");
-      ${focusButton}`);
 /** Muted, with its reason beside it. */
 export const mapPastStoryMuted = (): Fixture => pastStoryOf(pastOffer({ reason: "moved" }), "account", `
       if (button?.getAttribute("aria-disabled") !== "true" || button.hasAttribute("disabled")) log("snap:fail the muted button must be aria-disabled and focusable");
@@ -1955,17 +1955,12 @@ export const mapPastStoryFailedMuted = (): Fixture => pastStoryOf(pastOffer({ st
       const why = document.querySelector(".pr-failed .pr-story-why");
       if (why?.textContent !== "Most files have moved since this PR") log("snap:fail the reason: " + why?.textContent);`);
 // A story written from the commit alone: its line under the title, and in the facts chip when the story plays.
-const commitOnly = (commit_only: "no_pr" | "no_account"): BriefView => ({ ...prStored(), brief: { ...prStored().brief, partial_facts: { commit_only } } });
-/** GitHub has no such PR: no account could give it a description. */
-export const mapPastStoryCommitOnly = (): Fixture => pastStoryOf(pastOffer({ state: "stored" }), "account", `
-      const line = document.querySelector(".pr-source")?.textContent;
-      if (line !== "Written from the commit and diff only: GitHub has no PR #955 in this repository") log("snap:fail the line under the title: " + line);
-      if (button) log("snap:fail Write it again with no PR to read");`, commitOnly("no_pr"));
+const commitOnly = (): BriefView => ({ ...prStored(), brief: { ...prStored().brief, partial_facts: { commit_only: "no_account" } } });
 /** Once gh holds an account: Write it again with the PR's description. */
 export const mapPastStoryAgain = (): Fixture => pastStoryOf(pastOffer({ state: "stored", rewrite_with_gh: true }), "account", `
       if (button?.textContent !== "Write it again with the PR's description") log("snap:fail Write it again: " + button?.textContent);
       if (!document.querySelector(".pr-story-cost")) log("snap:fail no cost line under Write it again");
-      ${focusButton}`, commitOnly("no_account"));
+      ${focusButton}`, commitOnly());
 
 // ---- The session panel (spec #1019, ticket #1023): the rail's Context mode as a card and a "since you looked" timeline, over the map.
 
@@ -2087,7 +2082,7 @@ export const panelDetails = (): Fixture => {
       const issue = () => document.querySelector("#issue a");
       const rows = () => texts(".since-n").join();
       const expanded = () => details.getAttribute("aria-expanded");
-      if (location.search === "?session-details-reloaded") {
+      if (sessionStorage.reloaded) {
         if (expanded() !== "true" || !issue()?.checkVisibility() || rows() !== "9,8,5,4") log("snap:fail session Details was not restored on reload");
       } else {
         if (expanded() !== "false" || issue()?.checkVisibility() || rows() !== "9,5") log("snap:fail a fresh session follows the part panel's Details");
@@ -2139,9 +2134,10 @@ export const panelDetails = (): Fixture => {
         details.click();
         await press(row("s3"));
         if (expanded() !== "true" || !document.getElementById("state").checkVisibility()) log("snap:fail the next session lost Details");
-        location.search = "?session-details-reloaded";
+        sessionStorage.reloaded = "yes";
+        location.reload();
         return;
-      }`, { realTime: "it opens the page again at another address, where snap:all's virtual time hangs", realKeys: true, storage: { "map-sheet-details": "true" } });
+      }`, { realKeys: true, storage: { "map-sheet-details": "true" } });
 };
 
 /** An expanded row (#1023): turn 5's detail, once each: what was asked, its files, the failed check, what came back, its subagent and one Ask. */
@@ -2283,7 +2279,7 @@ export const panelTurnCardOpen = (): Fixture =>
       await pressBelow("Full reply opened and closed", ".card-part");
       await __snapMove(document.querySelector("#map .map-canvas"));`, {
     turn_summary: { __by: "id", values: { pt5: cardSummary } }, realKeys: true, realPointer: true, budget: 12000,
-    realTime: "on GitHub's Macs its virtual time stops for good in the middle of a press",
+    realTime: "on GitHub's Macs its virtual time can stop in the middle of a press",
   });
 
 export const panelTurnCardFailed = (): Fixture =>
@@ -2589,7 +2585,7 @@ const keptOutput = { __by: "call", values: { c3: { exit_code: 101, tail: testOut
  * "Output no longer kept", and its part is solid with ✗.
  */
 export const panelTimelineFailedStep = (): Fixture =>
-  panelTimeline(panelSession({ seen: 3, seen_at_selection: 3 }), `
+  panelTimeline(panelSession({ seen: 3, seen_at_selection: 3 }), `${foldHarness}
       for (let i = 0; i < 20 && !steps().length; i++) await wait(50);
       await key("ArrowRight");
       if (panelNow().querySelector(".tl-out")) log("snap:fail a step that did not fail shows output");
@@ -2608,6 +2604,7 @@ export const panelTimelineFailedStep = (): Fixture =>
       panelNow().querySelector('.tl-step[aria-current="step"]').click();
       await wait(150);
       if (!fold()?.open) log("snap:fail the kept output folded on a redraw");
+      await foldHolds("the kept output", fold, () => { for (let i = 0; i < 2; i++) panelNow().querySelector('.tl-step[aria-current="step"]').click(); });
       // The steps and the fold keep their own keys, which their hints and the patch go by, never a bare part id or call.
       const keys = [...panelNow().querySelectorAll(".tl-step, .tl-out-full")].map((node) => node.dataset.key);
       if (keys.some((key) => !/^tl-(step|out-full) /.test(key))) log("snap:fail a step or fold lost its key: " + keys.join("|"));

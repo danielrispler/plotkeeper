@@ -1,9 +1,10 @@
 name: Snap
 
-# Every snap fixture rendered in the runner's Chrome (`npm run snap:all`); it fails on an uncaught page error or a `snap:fail` line.
+# Every snap fixture rendered in the runner's own full Chrome (`npm run snap:all` with `CHROME`), where every other run uses the headless
+# shell, so a difference between the two shows before a release. It lists every failure.
 # Left out of `npm run check`, which stays fast for agents running it in parallel (#144). It runs on a Release PR alone (its branch
-# is `release-vX.Y.Z`): any other pull request renders the fixtures on Ubuntu (`studio.yml`), and one that touches what snap reads has run
-# `npm run snap:all` on its author's Mac (`AGENTS.md`).
+# is `release-vX.Y.Z`): any other pull request renders the fixtures on Ubuntu (`studio.yml`), after its author's fast lane
+# rendered the ones it edits on a Mac (`npm run check:fast`, `AGENTS.md`).
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -29,6 +30,8 @@ jobs:
       matrix:
         shard: [1, 2]
     name: snap (${{ matrix.shard }}/2)
+    env:
+      CHROME: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

@@ -5,8 +5,9 @@
 //! every payload has `session_id`, `transcript_path`, `cwd`, `hook_event_name` and `model`, and a
 //! turn's events its `turn_id`, which is read as the prompt id. Its own events are `Interrupt`, which
 //! ends a turn as the server's `StudioInterrupted` does for Claude Code, and the model-request and
-//! compaction events, which install does not wire. Subagent events carry the parent's session id and
-//! are not wired either: the adapter maps no subagents yet.
+//! compaction events, which install does not wire. The events of a subagent's start and end carry the parent's session id
+//! and are not wired either: the adapter maps no subagents yet. A subagent's own calls come all the same, as its parent's:
+//! they name no turn, since their `turn_id` is the subagent's (#1601).
 
 use crate::event::{Capabilities, Event, Happened, Start, Tool, ToolKind, TranscriptFormat};
 use crate::ledger::Bytes;
@@ -42,6 +43,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     context: true,
     turn_trees: true,
     empty_window_starts: false,
+    repeats_prompt_ids: false,
     transcript_format: TranscriptFormat::Unread,
 };
 
@@ -58,6 +60,8 @@ struct Raw {
     permission_mode: Option<String>,
     /// The turn the event belongs to, on a turn's events.
     turn_id: Option<String>,
+    /// The subagent that sent the line, whose `turn_id` is its own and not one of its session's.
+    agent_id: Option<String>,
     #[serde(default)]
     prompt: String,
     /// The start of a session: `startup`, `resume`, `clear`, `compact` or `fork`.
@@ -282,7 +286,7 @@ fn adapt(raw: Raw) -> Event {
         agent_type: None,
         cwd: raw.cwd,
         transcript_path: raw.transcript_path,
-        prompt_id: raw.turn_id,
+        prompt_id: raw.turn_id.filter(|_| raw.agent_id.is_none()),
         studio_received_ms: raw.studio_received_ms,
         studio_pid: raw.studio_pid,
         studio_terminal: raw.studio_terminal,
