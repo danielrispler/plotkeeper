@@ -2424,9 +2424,13 @@ fn join_cases() -> Vec<JoinCase> {
 
 #[test]
 fn the_turn_a_wake_up_opened_joins_the_open_rounds_questions_on_the_newest_turn() {
-    for row in join_cases() {
+    for (n, row) in join_cases().into_iter().enumerate() {
         let case = row.case;
         let mut day = Day::outside_git();
+        // One case in a repository, where a `Stop` holds its round until the turn's files are stored.
+        if n == 0 {
+            day.start_repository();
+        }
         *day.round.lock().unwrap() = Some(Ok(three_round()));
         let spawn = [("PostToolUse", spawn_child("w1", "Look into it", false))];
         let outputs = day.turn_with_files("/grilling", &spawn, &[], THREE);

@@ -3004,7 +3004,7 @@ fn a_past_story_only_uses_gh_text_for_the_same_landing() {
         };
         let gh = gh.to_str();
         assert_eq!(past_text(repo, gh, &commit), want, "{name}");
-        // The story of one row of each answer: the rest differ only in what `gh` said.
+        // A story from the commit alone, one from each kind of `gh` text, and an error: the rest differ only in what `gh` said.
         if ![
             "reused",
             "matched",

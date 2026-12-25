@@ -2477,6 +2477,9 @@ fn a_name_that_is_unknown_or_not_found_changes_nothing_and_is_all_that_is_said()
 
     for (args, why) in [
         (&["install", "claude", "codx"][..], "unknown agent \"codx\""),
+        // `install` takes `--yes` out of its arguments, and nothing else.
+        (&["install", "--force"], "unknown agent \"--force\""),
+        (&["install", ""], "unknown agent \"\""),
         // `--yes` is install's alone.
         (&["uninstall", "--yes"], "unknown agent \"--yes\""),
         (&["uninstall", "codex", ""], "unknown agent \"\""),

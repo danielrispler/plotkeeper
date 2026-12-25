@@ -692,11 +692,18 @@ fn the_proposed_map_fails_the_check_only_on_the_loose_files_and_tests() {
                 code("src/b", 2),
                 vec![
                     ("docs/guide.md".to_string(), "x\n"),
+                    // A name git quotes unless it is asked for raw ones.
+                    ("docs/é.md".to_string(), "x\n"),
                     (".changeset/x.md".to_string(), "x\n"),
                     ("tests/data.json".to_string(), "{}\n"),
                 ],
             ]),
-            vec![".changeset/x.md", "docs/guide.md", "tests/data.json"],
+            vec![
+                ".changeset/x.md",
+                "docs/guide.md",
+                "docs/é.md",
+                "tests/data.json",
+            ],
         ),
     ];
     for (name, tree, unowned) in cases {
