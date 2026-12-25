@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#131416">
+  <title>Watch plotkeeper in 35 seconds</title>
+  <meta name="description" content="A real session with coding agents on one codebase: what each one is changing, what could break and what you missed, live on plotkeeper’s map.">
+  <link rel="canonical" href="https://plotkeeper.dev/film/">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+
+  <meta property="og:title" content="Watch plotkeeper in 35 seconds">
+  <meta property="og:description" content="Four coding agents, one codebase: see what each one is changing, what could break and what you missed.">
+  <meta property="og:type" content="video.other">
+  <meta property="og:url" content="https://plotkeeper.dev/film/">
+  <meta property="og:site_name" content="plotkeeper">
+  <meta property="og:image" content="https://plotkeeper.dev/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="plotkeeper: a map of a codebase with coding agents on the parts they are working in">
+  <meta property="og:video" content="https://plotkeeper.dev/film/plotkeeper-4x3.mp4">
+  <meta property="og:video:type" content="video/mp4">
+  <meta property="og:video:width" content="1440">
+  <meta property="og:video:height" content="1080">
+  <meta name="twitter:card" content="summary_large_image">
+
+  <link rel="preload" href="/fonts/head.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="poster-4x3.webp" as="image" type="image/webp" fetchpriority="high" media="(min-width: 640px)">
+  <link rel="preload" href="poster-4x5.webp" as="image" type="image/webp" fetchpriority="high" media="(max-width: 639px)">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/copy.js" defer></script>
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "VideoObject",
+    "name": "Watch plotkeeper in 35 seconds",
+    "description": "A real session with coding agents on one codebase: what each one is changing, what could break and what you missed, live on plotkeeper’s map.",
+    "thumbnailUrl": "https://plotkeeper.dev/film/poster-4x3.webp",
+    "contentUrl": "https://plotkeeper.dev/film/plotkeeper-4x3.mp4",
+    "uploadDate": "2026-12-25T00:00:00Z",
+    "duration": "PT35S"
+  }
+  </script>
+</head>
+<body>
+  <a class="skip" href="#film">Skip to the film</a>
+  <header class="bar">
+    <a class="name" href="/" translate="no" aria-label="plotkeeper, home">plotkeeper</a>
+    <a class="gh" href="https://github.com/danielrispler/plotkeeper#readme">GitHub</a>
+  </header>
+  <main class="film">
+    <h1>Watch plotkeeper in 35 seconds.</h1>
+    <!-- One film, made in two shapes. A browser takes the first source that fits, and loads it when somebody presses play. -->
+    <video id="film" controls playsinline preload="none" width="1440" height="1080" aria-label="The plotkeeper film, 35 seconds" aria-describedby="note">
+      <source src="plotkeeper-4x3.mp4" type="video/mp4" media="(min-width: 640px)">
+      <source src="plotkeeper-4x5.mp4" type="video/mp4">
+      <track src="captions.vtt" kind="captions" srclang="en" label="English">
+      <a href="plotkeeper-4x3.mp4">Download the film</a>
+    </video>
+    <script>
+      // The picture before the film has the film's shape. A phone that is turned before it plays gets the other one.
+      {
+        const film = document.getElementById("film");
+        const tall = matchMedia("(max-width: 639px)");
+        const cover = () => { film.poster = tall.matches ? "poster-4x5.webp" : "poster-4x3.webp"; };
+        cover();
+        tall.addEventListener("change", () => {
+          if (film.played.length || !film.paused) return;
+          cover();
+          film.load();
+        });
+      }
+    </script>
+    <div class="words">
+      <p class="lead" id="note">A real session with Claude Code, Codex and Antigravity CLI on a copy of Excalidraw’s code, with its waits shortened. You can watch it without sound.</p>
+      <div class="acts">
+        <a class="main" href="/play/">Play with it</a>
+        <span class="copy">
+          <button type="button" class="cmd" command="--copy" commandfor="cmd" aria-label="Copy npx plotkeeper"><code id="cmd" translate="no">npx plotkeeper</code><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 3.2V2.5h-8v8h.7" /></svg></button>
+          <span class="tip" role="status"></span>
+        </span>
+        <a class="line" href="https://github.com/danielrispler/plotkeeper#readme">See it on GitHub</a>
+      </div>
+      <details>
+        <summary>The film in words</summary>
+        <ol>
+          <li>Four coding agents work on a map of Excalidraw’s code. Each one stands on the part it is working in.</li>
+          <li>Claude Code changes one line in the web app: deleted shapes are forgotten after 5 minutes, not after a day. Pressing the part shows who changed it, and which file.</li>
+          <li>plotkeeper shows what could break: someone away for more than 5 minutes may miss a deletion, and the deleted shape could come back.</li>
+          <li>Meanwhile another agent’s change landed, and Undo and redo glows on the map. Catching up explains it: the undo history had no limit, and now it keeps the last 200 changes. Once that is read, the glow clears.</li>
+          <li>More agents have joined by now. Yellow marks show the two that need you.</li>
+        </ol>
+        <p>The risk comes from a test change we made, not from Excalidraw. The titles, the pointer, the code window and the camera moves were added for the film. We also arranged the map, shortened its part names, and dimmed or left out some of the text.</p>
+      </details>
+    </div>
+  </main>
+
+  <footer class="foot">
+    <a href="/privacy.html">Privacy</a>
+    <a href="/code-signing.html">Code signing</a>
+    <a href="https://github.com/danielrispler/plotkeeper/blob/main/LICENSE">MIT licence</a>
+  </footer>
+</body>
+</html>
