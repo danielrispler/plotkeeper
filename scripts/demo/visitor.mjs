@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { describe, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { startChrome, until } from "./chrome.mjs";
 import { linesOf } from "./player/replies.mjs";
@@ -55,31 +56,44 @@ export const watching = `import(new URL("player/player.mjs", document.baseURI)).
   return true;
 })`;
 
+const walks = [];
+/** A walk of a check, which `walkAll` runs beside the others. Each has a Chrome of its own, since only one window of a Chrome has the focus. */
+export const walk = (what, run) => void walks.push([what, run]);
+export const walkAll = (what, timeout) => describe(what, { concurrency: 4 }, () => {
+  for (const [each, run] of walks) test(each, { timeout }, run);
+});
+
 /**
- * A visitor at `path` of `origin` with a mouse or a finger. `js` runs in the playable's window, `outside` in the page around it. Its Chrome's
- * profile stands in `work`.
+ * Opens `path` of the `server` in a Chrome of its own, whose profile goes with the `scene`; `ready` gets its tab before. `js` runs in the
+ * playable's window, `outside` in the page around it.
  */
-export async function visit(t, { work, origin }, path, { width, height, visitor, media }) {
-  const profile = join(work, `chrome-${t.name}`);
+export async function openAt(t, { scene, server }, path, given, ready) {
+  const profile = join(scene.work, `chrome-${t.name}`);
   mkdirSync(profile);
   const chrome = await startChrome(profile);
   t.after(() => chrome.stop());
-  const errors = [];
-  const heard = (method, params) => {
-    if (method === "Runtime.exceptionThrown") errors.push(params.exceptionDetails.exception?.description ?? params.exceptionDetails.text);
-    if (method === "Runtime.consoleAPICalled" && params.type === "error") errors.push(params.args.map(({ value, description }) => value ?? description).join(" "));
-    if (method === "Network.requestWillBeSent" && !params.request.url.startsWith("data:") && (!params.request.url.startsWith(origin) || params.request.method !== "GET")) errors.push(`asked ${params.request.url}`);
-  };
-  const tab = await chrome.tab({ heard, width, height, visitor });
+  const tab = await chrome.tab(given);
   await tab.send("Network.enable");
-  if (media) await tab.send("Emulation.setEmulatedMedia", { features: [media] });
-  await tab.send("Page.navigate", { url: origin + path });
+  await ready(tab);
+  await tab.send("Page.navigate", { url: server.origin + path });
   await tab.send("Page.bringToFront");
   const framed = !path.includes("play/");
   const js = framed ? (expression) => tab.js(`document.getElementById("demo").contentWindow.eval(${JSON.stringify(expression)})`) : tab.js;
   await until("the playable", () => js("!!window.demo").catch(() => false));
-  await js(watching);
-  return { tab, js, outside: tab.js, errors, visitor };
+  return { tab, js, outside: tab.js };
+}
+
+/** A visitor at `path` with a mouse or a finger, who notes what is wrong. */
+export async function visit(t, at, path, { width, height, visitor, media }) {
+  const errors = [];
+  const heard = (method, params) => {
+    if (method === "Runtime.exceptionThrown") errors.push(params.exceptionDetails.exception?.description ?? params.exceptionDetails.text);
+    if (method === "Runtime.consoleAPICalled" && params.type === "error") errors.push(params.args.map(({ value, description }) => value ?? description).join(" "));
+    if (method === "Network.requestWillBeSent" && !params.request.url.startsWith("data:") && (!params.request.url.startsWith(at.server.origin) || params.request.method !== "GET")) errors.push(`asked ${params.request.url}`);
+  };
+  const page = await openAt(t, at, path, { heard, width, height, visitor }, (tab) => media && tab.send("Emulation.setEmulatedMedia", { features: [media] }));
+  await page.js(watching);
+  return { ...page, errors, visitor };
 }
 
 // Where the middle of `selector` can be pressed, in the outermost page; null when something else is there, or it is out of view.
@@ -123,6 +137,11 @@ export async function key({ tab }, name, code = name, text = undefined) {
 }
 
 export const state = ({ js }) => js("player.state()");
+/** Runs `call` of the playable's `demo`, as the page around the frame does. */
+export const demo = (page, call) => page.outside(`frame.contentWindow.demo.${call}`);
+/** What stands over the open explanation's step, "" with none. */
+export const step = ({ js }) => js(`document.querySelector("#map-brief.open .brief-kick")?.innerText ?? ""`);
+export const lastStep = (page) => until("Could break", async () => /could break/i.test(await step(page)) && page.js(`!document.querySelector(".brief-cols.swap")`), 5000);
 export const opens = (page, open, by = "visitor") => until(`${open ?? "nothing"} open by ${by}`, async () => {
   const now = await state(page);
   return now.open === open && now.by === (open && by);

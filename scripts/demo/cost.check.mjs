@@ -1,14 +1,12 @@
 // What the playable costs a visitor's machine (spec #1608, "What it costs"), with `npm run demo:check`: Chrome with its processor slowed four
 // times, on a page of a phone's size and in a frame of a computer's. Prints what it measured. Run it while nothing else is busy.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { startChrome, until } from "./chrome.mjs";
+import { until } from "./chrome.mjs";
 import { makeScene, recordScene } from "./scene.mjs";
 import { serve } from "./serve.mjs";
+import { around, openAt, playFrom } from "./visitor.mjs";
 
 const limits = { "map drawn, ms": 3000, "longest task while loading, ms": 300, "main thread playing, %": 15, "main thread scrolled away, %": 1, "main thread hidden, %": 1, "main thread covered, %": 1 };
 let scene, server;
@@ -17,11 +15,8 @@ for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => process.e
 
 before(async () => {
   scene = makeScene();
-  const folder = join(scene.work, "play");
-  const { status, stderr } = spawnSync(process.execPath, [join(import.meta.dirname, "build.mjs"), await recordScene(scene, 10), "--out", folder, "--longest-wait", "3"], { encoding: "utf8", env: { ...process.env, TMPDIR: scene.work } });
-  assert.equal(status, 0, stderr);
-  const around = `<!doctype html><meta name="viewport" content="width=device-width"><body style="margin: 0; height: 5000px"><iframe id="demo" src="/?embed&strip=off" style="border: 0; display: block; width: 1440px; height: 900px"></iframe>`;
-  server = await serve(folder, { "/frame": around, "/blank": "<!doctype html>" });
+  playFrom(scene, await recordScene(scene, 10), "play");
+  server = await serve(scene.work, { "/frame": around("/play/?embed&strip=off", 1440, 900), "/blank": "<!doctype html>" });
 });
 after(() => {
   server?.close();
@@ -32,22 +27,11 @@ const script = `window.longest = 0;
 new PerformanceObserver((list) => { for (const { duration } of list.getEntries()) window.longest = Math.max(window.longest, duration); }).observe({ type: "longtask", buffered: true });`;
 const megabits = 1_000_000 / 8;
 
-async function open(t, path, width, height) {
-  const profile = join(scene.work, `chrome-${width}`);
-  mkdirSync(profile);
-  const chrome = await startChrome(profile);
-  t.after(() => chrome.stop());
-  const tab = await chrome.tab({ script, width, height, visitor: "mouse" });
-  await tab.send("Network.enable");
+const open = (t, path, width, height) => openAt(t, { scene, server }, path, { script, width, height, visitor: "mouse" }, async (tab) => {
   await tab.send("Performance.enable");
   await tab.send("Network.emulateNetworkConditions", { offline: false, latency: 70, downloadThroughput: 9 * megabits, uploadThroughput: 9 * megabits });
   await tab.send("Emulation.setCPUThrottlingRate", { rate: 4 });
-  await tab.send("Page.navigate", { url: server.origin + path });
-  const own = path === "/" ? "window" : `document.getElementById("demo").contentWindow`;
-  const js = (expression) => tab.js(`${own}.eval(${JSON.stringify(expression)})`);
-  await until("the playable", () => js("!!window.demo").catch(() => false));
-  return { tab, js };
-}
+});
 
 // The share of `seconds` that the main thread works, for the page around the frame and the playable together, once what a change set off is over.
 async function busy({ tab }, seconds) {
@@ -105,9 +89,9 @@ async function measure(page, framed) {
   return got;
 }
 
-for (const [what, path, width, height] of [["on a phone", "/", 390, 844], ["in a frame", "/frame", 1440, 900]]) {
+for (const [what, path, width, height] of [["on a phone", "/play/", 390, 844], ["in a frame", "/frame", 1440, 900]]) {
   test(`what it costs ${what}`, { timeout: 120_000 }, async (t) => {
-    const got = await measure(await open(t, path, width, height), path !== "/");
+    const got = await measure(await open(t, path, width, height), path === "/frame");
     for (const [name, figure] of Object.entries(got)) t.diagnostic(`${name}: ${figure.toFixed(figure < 10 ? 2 : 0)}, at most ${limits[name]}`);
     assert.deepEqual(Object.entries(got).filter(([name, figure]) => !(figure <= limits[name])), []);
   });

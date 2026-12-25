@@ -41,6 +41,8 @@ after(async () => {
   const { work } = scene;
   scene.stop();
   assert(!existsSync(work), "the scene's folder is gone");
+  // Unix only: Windows has no ps.
+  if (process.platform === "win32") return;
   const left = execFileSync("/bin/ps", ["-axo", "command="], { encoding: "utf8" }).split("\n").filter((line) => line.includes(work));
   assert.deepEqual(left, [], "nothing the check started still runs");
 });

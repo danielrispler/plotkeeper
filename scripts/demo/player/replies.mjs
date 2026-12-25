@@ -41,9 +41,12 @@ export const replies = { kept, empty };
 // `item` with `fields` in place of its own; one that it doesn't have isn't added.
 const blank = (item, fields) => item && { ...item, ...Object.fromEntries(Object.entries(fields).filter(([name]) => Object.hasOwn(item, name))) };
 
+/** Whether a session's step changes a file. */
+export const edits = (step) => ["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(step?.tool);
+
 // What a step works on is kept for an edit alone, whose path places the agent on the map (`inFlight`, `ui/map-live.ts`). Any other's can be a
 // whole command.
-const stepOf = (step) => blank(step, { command: null, ...(!["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(step?.tool) && { detail: null }) });
+const stepOf = (step) => blank(step, { command: null, ...(!edits(step) && { detail: null }) });
 
 // What was said and run in a session, its process and its terminal are blank. The map and a part draw who an agent is, its state and its files.
 const blanked = (session) => blank(session, {

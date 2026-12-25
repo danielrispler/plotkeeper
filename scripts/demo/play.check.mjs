@@ -5,20 +5,16 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, cpSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { after, before, describe, test } from "node:test";
+import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { until } from "./chrome.mjs";
 import { linesOf } from "./player/replies.mjs";
 import { makeScene, recordScene } from "./scene.mjs";
 import { serve } from "./serve.mjs";
-import { around, build, cutTape, drag, heading, key, opens, plate, playFrom, press, pressAt, spotOf, state, touch, visit, watching, whole } from "./visitor.mjs";
+import { around, build, cutTape, demo, drag, heading, key, lastStep, opens, plate, playFrom, press, pressAt, spotOf, state, step, touch, visit, walk, walkAll, watching, whole } from "./visitor.mjs";
 
 const seconds = 10;
 let scene, recording, server, landed;
-// Walked side by side, each in a Chrome of its own, since only one window of a Chrome has the focus.
-const walks = [];
-const walk = (what, run) => walks.push([what, run]);
-const site = () => ({ work: scene.work, origin: server.origin });
 
 for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => process.exit(1));
 
@@ -154,7 +150,7 @@ for (const [what, path, given] of [
   ["in a frame", "/mouse", { width: 1300, height: 900, visitor: "mouse" }],
 ]) {
   walk(`two rounds ${what}`, async (t) => {
-    const page = await visit(t, site(), path, given);
+    const page = await visit(t, { scene, server }, path, given);
     await twoRounds(page);
     await clean(page);
   });
@@ -163,7 +159,7 @@ for (const [what, path, given] of [
 // ---- A visitor's keyboard, Pause and reduced motion.
 
 walk("the keys that pass, and what opens while it is paused", async (t) => {
-  const page = await visit(t, site(), "/play/", { width: 1440, height: 900, visitor: "mouse" });
+  const page = await visit(t, { scene, server }, "/play/", { width: 1440, height: 900, visitor: "mouse" });
   await page.js("player.pause()");
   assert.deepEqual(await state(page), { clock: "playing", paused: true, open: null, by: null });
   const stood = await page.js("player.recorded()");
@@ -194,7 +190,7 @@ walk("the keys that pass, and what opens while it is paused", async (t) => {
 });
 
 walk("with reduced motion it stands still on its first frame until Play", async (t) => {
-  const page = await visit(t, site(), "/play/", { width: 1440, height: 900, visitor: "mouse", media: { name: "prefers-reduced-motion", value: "reduce" } });
+  const page = await visit(t, { scene, server }, "/play/", { width: 1440, height: 900, visitor: "mouse", media: { name: "prefers-reduced-motion", value: "reduce" } });
   const { from } = JSON.parse(readFileSync(join(recording, "cut.json"), "utf8"));
   await delay(1000);
   assert.deepEqual([await state(page), await page.js("player.recorded()")], [{ clock: "playing", paused: true, open: null, by: null }, from]);
@@ -208,7 +204,6 @@ walk("with reduced motion it stands still on its first frame until Play", async 
 
 // A plate's left edge and its middle: one with much to say grows up and down.
 const place = (page, id) => page.js(`(({ x, y, height }) => [x, y + height / 2])(document.querySelector('#map .plate[data-id="${id}"]').getBoundingClientRect())`);
-const demo = (page, call) => page.outside(`frame.contentWindow.demo.${call}`);
 const near = (got, wanted, what) => assert(got.every((n, i) => Math.abs(n - wanted[i]) < 1.5), `${what}: ${got} is not ${wanted}`);
 const told = (page, name) => page.outside(`told.filter(([what]) => what === "${name}")`);
 // A spot of the bare map, in the outermost page.
@@ -220,7 +215,7 @@ const bare = (page) => page.js(`(() => {
 })()`);
 
 walk("a frame leaves the scroll to the page around it, and its first press works", async (t) => {
-  const page = await visit(t, site(), "/mouse", { width: 1300, height: 900, visitor: "mouse" });
+  const page = await visit(t, { scene, server }, "/mouse", { width: 1300, height: 900, visitor: "mouse" });
   await page.js("player.pause()");
   const [stood, spot] = [await place(page, "cart"), await bare(page)];
   await page.tab.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: spot[0], y: spot[1], deltaX: 0, deltaY: 50 });
@@ -261,7 +256,7 @@ walk("a frame leaves the scroll to the page around it, and its first press works
 });
 
 walk("a finger that swipes up from a part scrolls the page around the frame", async (t) => {
-  const page = await visit(t, site(), "/finger", { width: 390, height: 844, visitor: "touch" });
+  const page = await visit(t, { scene, server }, "/finger", { width: 390, height: 844, visitor: "touch" });
   const [x, y] = await spotOf(page, plate("cart"));
   await touch(page, Array.from({ length: 12 }, (_, i) => [x, y - i * 15]));
   let [last, now] = [0, 0];
@@ -277,8 +272,6 @@ walk("a finger that swipes up from a part scrolls the page around the frame", as
   assert.deepEqual(page.errors, []);
 });
 
-const words = (page) => page.js(`document.querySelector("#map-brief.open .brief-kick")?.textContent ?? ""`);
-const lastStep = (page) => until("its last step", async () => /Could break/i.test(await words(page)), 5000);
 const ledTo = { x: 200, y: 150, scale: 0.8 };
 async function isLed(page, what) {
   const [left, top, , height] = (await demo(page, "parts()")).cart;
@@ -343,7 +336,7 @@ async function opensTheChange(page) {
   await assert.rejects(() => isLed(page, "a visitor reads"));
   await demo(page, 'openChange("last")');
   await delay(300);
-  assert.match(await words(page), /Now/i);
+  assert.match(await step(page), /Now/i);
   await press(page, "#map-brief .brief-leave");
   await opens(page, null);
   await delay(600);
@@ -388,7 +381,7 @@ async function holds(page) {
 }
 
 walk("the page around a frame leads it, and is no visitor", async (t) => {
-  const page = await visit(t, site(), "/led", { width: 1300, height: 900, visitor: "mouse" });
+  const page = await visit(t, { scene, server }, "/led", { width: 1300, height: 900, visitor: "mouse" });
   await leadsTheCamera(page);
   assert.equal(await page.outside("document.activeElement === frame"), false, "the focus stays outside");
   // Nothing a visitor opened: it goes round. Meanwhile the change becomes ready, and is told.
@@ -410,7 +403,7 @@ walk("the page around a frame leads it, and is no visitor", async (t) => {
 });
 
 walk("a press that stops the clock is answered, and what the page was waiting for still comes", async (t) => {
-  const page = await visit(t, site(), "/late-play/", { width: 1440, height: 900, visitor: "mouse" });
+  const page = await visit(t, { scene, server }, "/late-play/", { width: 1440, height: 900, visitor: "mouse" });
   await press(page, plate("mail"));
   await opens(page, "part");
   await until("its history", () => page.js(`!/Reading the history/.test(document.querySelector("#map-sheet .hist").textContent)`), 2000);
@@ -426,7 +419,7 @@ walk("a press that stops the clock is answered, and what the page was waiting fo
 });
 
 walk("an explanation that is closed as it opens leaves the map as it was", async (t) => {
-  const page = await visit(t, site(), "/mouse", { width: 1300, height: 900, visitor: "mouse" });
+  const page = await visit(t, { scene, server }, "/mouse", { width: 1300, height: 900, visitor: "mouse" });
   await page.js("player.pause()");
   const closes = `new Promise((done) => {
     const watch = new MutationObserver(() => {
@@ -451,7 +444,7 @@ walk("an explanation that is closed as it opens leaves the map as it was", async
 });
 
 walk("a height of its own moves no camera", async (t) => {
-  const page = await visit(t, site(), "/mouse", { width: 1300, height: 900, visitor: "mouse" });
+  const page = await visit(t, { scene, server }, "/mouse", { width: 1300, height: 900, visitor: "mouse" });
   const foot = () => page.js(`innerHeight; document.documentElement.clientHeight - document.getElementById("map-tray").getBoundingClientRect().bottom`);
   const [stood, under] = [await place(page, "cart"), await foot()];
   await page.outside(`void (frame.style.height = "660px")`);
@@ -461,9 +454,7 @@ walk("a height of its own moves no camera", async (t) => {
   assert.deepEqual(page.errors, []);
 });
 
-describe("someone at the playable", { concurrency: 4 }, () => {
-  for (const [what, run] of walks) test(what, { timeout: 180_000 }, run);
-});
+walkAll("someone at the playable", 180_000);
 
 test("a build without a place goes into the site, whole, with what an older recorder kept left out", () => {
   const older = join(scene.work, "older");

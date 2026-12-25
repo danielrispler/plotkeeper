@@ -4,12 +4,12 @@
 import assert from "node:assert/strict";
 import { cpSync } from "node:fs";
 import { join } from "node:path";
-import { after, before, describe, test } from "node:test";
+import { after, before } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { until } from "./chrome.mjs";
 import { makeScene, recordScene } from "./scene.mjs";
 import { serve } from "./serve.mjs";
-import { around, cutTape, key, opens, plate, playFrom, press, state, visit, whole } from "./visitor.mjs";
+import { around, cutTape, demo, key, lastStep, opens, plate, playFrom, press, state, step, visit, walk, walkAll, whole } from "./visitor.mjs";
 
 // Everything a visitor can press, by the spec's words.
 const allowed = {
@@ -39,9 +39,6 @@ const lines = {
 // The parts have a change of 4 s in, and its explanation is there for a press from then on.
 const explained = 6000;
 let scene, server, from;
-const walks = [];
-const walk = (what, run) => walks.push([what, run]);
-const site = () => ({ work: scene.work, origin: server.origin });
 
 for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => process.exit(1));
 
@@ -148,8 +145,6 @@ const rings = (page, what) => until(`a ring on the ${what}`, async () => {
   return on;
 }, 6000);
 
-const step = ({ js }) => js(`document.querySelector("#map-brief .brief-kick")?.innerText`);
-const lastStep = (page) => until("Could break", async () => /could break/i.test(await step(page)) && page.js(`!document.querySelector(".brief-cols.swap")`), 4000);
 
 async function readsAPart(page, seen, done) {
   // Nothing of it is unread.
@@ -241,7 +236,7 @@ for (const [what, path, given, own] of [
 ]) {
   walk(`what is there works ${what}`, async (t) => {
     const [seen, done] = [new Set(), new Set()];
-    const page = await visit(t, site(), path, given);
+    const page = await visit(t, { scene, server }, path, given);
     await says(page, lines.start);
     assert.equal(await ringed(page), null, "not at once");
     await rings(page, "part");
@@ -322,7 +317,7 @@ for (const [what, path, given, hand] of [
   ["Enter in a frame", "/frame", { width: 1300, height: 900, visitor: "mouse" }, byKeys],
 ]) {
   walk(`a part that changed says what was missed, with ${what}`, async (t) => {
-    const page = await visit(t, site(), path, given);
+    const page = await visit(t, { scene, server }, path, given);
     await until("the unread change", () => page.js(`!!document.querySelector('#map .plate[data-id="cart"]:is(.fog-thin, .fog-thick)')`), 20_000);
     await page.js("player.pause()");
     if (await page.js("player.recorded()") < from + explained) {
@@ -358,11 +353,10 @@ for (const [what, path, given, hand] of [
   });
 }
 
-const demo = (page, call) => page.outside(`frame.contentWindow.demo.${call}`);
 const inFrame = (page) => page.outside("document.activeElement === frame");
 
 walk("what the page around a frame opened takes the focus only when that page gives it", async (t) => {
-  const page = await visit(t, site(), "/led-phone", { width: 390, height: 844, visitor: "mouse" });
+  const page = await visit(t, { scene, server }, "/led-phone", { width: 390, height: 844, visitor: "mouse" });
   await playsTo(page, explained + 100);
   await demo(page, "focusOpen()");
   assert.equal(await inFrame(page), false, "with nothing open");
@@ -399,18 +393,19 @@ walk("what the page around a frame opened takes the focus only when that page gi
 const lit = `[...document.querySelectorAll("#map .plate")].filter((node) => getComputedStyle(node).opacity === "1").map(({ dataset }) => dataset.id).sort()`;
 const having = (selector) => `[...document.querySelectorAll("#map .plate")].filter((node) => node.matches(${JSON.stringify(selector)})).map(({ dataset }) => dataset.id).sort()`;
 const kinds = { working: ":has(.avatar:not(.leaving), .crew-count)", changed: ":has(.crew-pixel)", risk: '[data-id="orders"]', unread: ":is(.fog-thin, .fog-thick)" };
-// A line stands out between two of them alone, and a glow, which breathes, on one of them.
+// A line stands out between two of them alone, and a glow, which breathes, and its rim on one of them.
 const standsOut = (page, kind) => until(`the ${kind} parts alone`, () => page.js(`(() => {
   const [lit, meant] = [${lit}, ${kind ? having(kinds[kind]) : having("*")}];
   const out = (node) => getComputedStyle(node).opacity > 0.5;
   const [lines, glows] = [".map-links .link", ".plate-fog"].map((what) => [...document.querySelectorAll("#map " + what)]);
   return document.querySelectorAll("#map .plate").length > 0 && lines.length > 0 && lit.join() === meant.join()
     && lines.every((node) => out(node) === node.dataset.mark.replace("line:", "").split("|").every((id) => lit.includes(id)))
-    && glows.every((node) => out(node) === lit.includes(node.closest(".plate").dataset.id));
+    && glows.every((node) => out(node) === lit.includes(node.closest(".plate").dataset.id))
+    && [...document.querySelectorAll("#map .plate.fog-next")].every((node) => / 0px inset/.test(getComputedStyle(node).boxShadow) !== lit.includes(node.dataset.id));
 })()`), 3000);
 
 walk("the page around a frame lights parts, and nothing else changes", async (t) => {
-  const page = await visit(t, site(), "/led", { width: 900, height: 1300, visitor: "mouse" });
+  const page = await visit(t, { scene, server }, "/led", { width: 900, height: 1300, visitor: "mouse" });
   assert.deepEqual(await demo(page, `light("risk")`), ["orders"], "from the first second, and only what the step names");
   await standsOut(page, "risk");
   // The change lands later, and a part glows. That page asks once.
@@ -457,7 +452,7 @@ walk("the page around a frame lights parts, and nothing else changes", async (t)
 });
 
 walk("parts that are lit leave the first press and the loop alone, and with reduced motion they are lit at once", async (t) => {
-  const page = await visit(t, site(), "/led", { width: 900, height: 1300, visitor: "mouse" });
+  const page = await visit(t, { scene, server }, "/led", { width: 900, height: 1300, visitor: "mouse" });
   await demo(page, `light("working")`);
   await rings(page, "part");
   await page.js(`window.old = document.querySelector("#map .plate")`);
@@ -469,7 +464,7 @@ walk("parts that are lit leave the first press and the loop alone, and with redu
 });
 
 walk("the page around a frame without the strip offers the change itself", async (t) => {
-  const page = await visit(t, site(), "/led", { width: 900, height: 1300, visitor: "mouse" });
+  const page = await visit(t, { scene, server }, "/led", { width: 900, height: 1300, visitor: "mouse" });
   assert.notEqual(await page.js("player.change()"), null, "the change is ready");
   const [seen, tray] = [new Set(), `document.getElementById("map-tray").checkVisibility()`];
   await rings(page, "part");
@@ -486,7 +481,6 @@ walk("the page around a frame without the strip offers the change itself", async
   await opens(page, "change", "page");
   await lastStep(page);
   await onlyTheList(page, seen, "the explanation");
-  assert.notEqual(await focused(page), "map-brief", "it doesn't take the focus");
   // The page around it moves the card beside its own words.
   const card = () => page.js(`(({ left, right }) => [left, right, innerWidth])(document.getElementById("map-brief").getBoundingClientRect())`);
   const starts = (px) => page.js(`document.documentElement.style.setProperty("--demo-change-start", "${px}")`);
@@ -504,6 +498,8 @@ walk("the page around a frame without the strip offers the change itself", async
   await page.outside(`frame.contentWindow.demo.open("orders")`);
   await opens(page, "part", "page");
   await whole(page, "#map-sheet");
+  assert.equal(await inFrame(page), true, "the frame has the focus since the visitor's press");
+  assert.equal(await focused(page), "BODY", "and nothing that the page around it opened or closed takes it");
   const [title, close, foot, height] = await page.js(`(() => {
     const [title, close, panel] = ["#map-sheet .sheet-name", "#map-sheet .sheet-close", "#map-side"].map((selector) => document.querySelector(selector).getBoundingClientRect());
     return [title.top, close.top, panel.bottom, document.documentElement.clientHeight];
@@ -516,7 +512,7 @@ walk("the page around a frame without the strip offers the change itself", async
 });
 
 walk("on a phone the card in a led frame keeps its place", async (t) => {
-  const page = await visit(t, site(), "/led-phone", { width: 390, height: 844, visitor: "touch" });
+  const page = await visit(t, { scene, server }, "/led-phone", { width: 390, height: 844, visitor: "touch" });
   await page.js(`document.documentElement.style.setProperty("--demo-change-start", "300px")`);
   await page.outside(`frame.contentWindow.demo.openChange("last")`);
   await opens(page, "change", "page");
@@ -527,7 +523,7 @@ walk("on a phone the card in a led frame keeps its place", async (t) => {
 });
 
 walk("a film has no ring, and the row as the product draws it", async (t) => {
-  const page = await visit(t, site(), "/play/?film&strip=off", { width: 1440, height: 900, visitor: "mouse" });
+  const page = await visit(t, { scene, server }, "/play/?film&strip=off", { width: 1440, height: 900, visitor: "mouse" });
   const tray = `document.getElementById("map-tray").checkVisibility()`;
   assert.notEqual(await page.js("player.change()"), null, "the change is ready");
   await until("the row", () => page.js(tray), 3000);
@@ -541,7 +537,7 @@ walk("a film has no ring, and the row as the product draws it", async (t) => {
 });
 
 walk("the strip looks and stands as the page around it says", async (t) => {
-  const page = await visit(t, site(), "/frame", { width: 1300, height: 900, visitor: "mouse" });
+  const page = await visit(t, { scene, server }, "/frame", { width: 1300, height: 900, visitor: "mouse" });
   await page.outside(`(() => {
     const { style } = frame.contentDocument.documentElement;
     for (const [name, value] of Object.entries({ ground: "rgb(1, 2, 3)", text: "rgb(4, 5, 6)", font: "Georgia", size: "20px", place: "10px 12px auto auto" })) style.setProperty("--demo-" + name, value);
@@ -555,7 +551,7 @@ walk("the strip looks and stands as the page around it says", async (t) => {
 });
 
 walk("with reduced motion the ring stands still, and without the strip the change is still offered", async (t) => {
-  const page = await visit(t, site(), "/play/?strip=off", { width: 1440, height: 900, visitor: "mouse", media: { name: "prefers-reduced-motion", value: "reduce" } });
+  const page = await visit(t, { scene, server }, "/play/?strip=off", { width: 1440, height: 900, visitor: "mouse", media: { name: "prefers-reduced-motion", value: "reduce" } });
   const ring = `[...document.querySelectorAll(".plate, .map-tray")].filter((node) => { const { outlineStyle, outlineColor } = getComputedStyle(node); return outlineStyle === "solid" && !/, 0\\)$|transparent/.test(outlineColor); }).map((node) => node.dataset.id ?? node.id)`;
   // On an agent that is at work, wherever it stands, before one that isn't.
   const at = await page.js(`(() => {
@@ -574,6 +570,4 @@ walk("with reduced motion the ring stands still, and without the strip the chang
   await comesBack(page);
 });
 
-describe("a visitor's view", { concurrency: 4 }, () => {
-  for (const [what, run] of walks) test(what, { timeout: 120_000 }, run);
-});
+walkAll("a visitor's view", 120_000);

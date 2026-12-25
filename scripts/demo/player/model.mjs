@@ -1,5 +1,6 @@
 // The player's rules as pure functions (spec #1608, "The player" and "The cut"). `build.mjs` cuts and checks a recording with them, and
 // `player.mjs` plays by them. A recording's times are epoch milliseconds; a played time counts from 0 at the cut's start.
+import { edits } from "./replies.mjs";
 
 // What a question is known by. Whether `map_state` fetches first says nothing of what it answers, and `map_week` and `map_place` repeat the
 // whole map.
@@ -44,10 +45,10 @@ export function answersOf(lines) {
 
 // What the map draws of an agent: where it stands, how it looks and what it changed. The same file read again moves nothing.
 const touch = (last) => last && [last.path, last.changed, last.changed && last.at];
-const edits = (step) => ["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(step?.tool) && step.detail;
+const changing = (step) => edits(step) && step.detail;
 const lookOf = (session) => JSON.stringify([
-  session.id, session.state, session.unseen, session.asker?.agent, touch(session.last_touch), edits(session.last_step),
-  session.agents.map((agent) => [agent.id, agent.status, touch(agent.last_touch), edits(agent.last_step)]),
+  session.id, session.state, session.unseen, session.asker?.agent, touch(session.last_touch), changing(session.last_step),
+  session.agents.map((agent) => [agent.id, agent.status, touch(agent.last_touch), changing(agent.last_step)]),
   session.turns.map(({ files }) => files?.files.map(({ path, added, removed, agent }) => [path, added, removed, agent])),
 ]);
 

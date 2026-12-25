@@ -19,7 +19,7 @@ A recording is a folder outside the repository. It holds a real session, so it i
 node scripts/demo/record.mjs --out <folder> "<address>" ["<address>"]
 ```
 
-The address is the whole one that a running plotkeeper prints, **in quotes**, or the shell reads its `?` and `&`. Each address is saved in `<folder>/<its port>/`, and that is the recording folder the other tools take. It never writes over an earlier recording. It starts no plotkeeper and no agent. Ctrl+C ends it.
+The address is the whole one that a running plotkeeper prints, **in quotes**, or the shell reads its `?` and `&`. Each address is saved in `<folder>/<its port>/`, and that is the recording folder the other tools take. It never writes over an earlier recording. It starts no plotkeeper and no agent. Ctrl+C ends it. When a plotkeeper it records is gone, it says so at once, and exits 1 at the end.
 
 - **One tab hears everything.** The recorder prints its DevTools address, through which it can be pressed from outside.
 - **A second tab walks.** It presses every part and reads the explanation of the change that is ready, again after each change that lands. So a press has an answer from its own time. It sends reads only.
@@ -28,7 +28,7 @@ The address is the whole one that a running plotkeeper prints, **in quotes**, or
 
 **What stays readable: each prompt you give an agent**, the names of the sessions, file paths, commit subjects, and the PR's title and explanation. So write every prompt of a recorded session as if it were public, and work in a folder under `/Users/Shared`: a home folder's path is private, and the build refuses it.
 
-**What may never be in a recording that is published:** a home folder's path, an email, this machine's user or host name, a token, a key (`scripts/demo/private.mjs`). The recorder looks for them when it ends. It names each with its line, exits 1 and keeps the files. The address's token is looked for in every file.
+**What may never be in a recording that is published:** a home folder's path, an email, this machine's user or host name, a token, a key (`scripts/demo/private.mjs`). The recorder looks for them when it ends, in the tape and in the page's files. It names each with its place, exits 1 and keeps the files. The address's token is looked for in every file.
 
 ### The two recordings of one session
 
@@ -63,7 +63,7 @@ node scripts/demo/build.mjs <recording folder> --out <folder> --longest-wait 2
 - `--longest-wait` writes the pairs into `cut.json`, with no wait over that many seconds. Leave it out to keep pairs edited by hand.
 - Without `--out` it writes `site/play/`, which goes live with the next merge to `main`. Nothing is written there before there is a recording to publish.
 
-A part with an unread change shows its catch-up card: the count, and "Read #N's brief" once the recording holds that explanation at the time now playing.
+A part with an unread change shows its catch-up card: the count, and "Read #N's brief" once the recording holds that explanation at the time now playing. A part's panel lists its changed files only while an agent is on it.
 
 The folder plays from any static server. `?layout=<name>` picks an arrangement of `scripts/demo/layouts.json`; `auto` keeps the recording's own.
 
@@ -75,7 +75,7 @@ The folder plays from any static server. `?layout=<name>` picks an arrangement o
 - a first load over 500 KB compressed;
 - no licence, neither in the recording nor in the recorded project's folder.
 
-`strings.txt` is for what no rule can find: a client's name, a remark, a branch name. Read all of it before publishing.
+What a newer recorder would leave out of an older recording, the build leaves out too. `strings.txt` is for what no rule can find: a client's name, a remark, a branch name. Read all of it before publishing.
 
 ## The page around a frame
 
@@ -86,13 +86,13 @@ The website shows `/play/?embed` in a frame; `&strip=off` leaves the strip out, 
 | `camera({ x, y, scale })` | leads the map's camera: a part's left edge stands at `x + part[0] * scale` in the frame |
 | `parts()` | `{ <id>: [x, y, w, h] }`, in the map's units |
 | `agents()` | `[{ session, part, colour }]`, `colour` a CSS colour |
-| `open(partId)`, `close()` | opens a part; closes what is open |
+| `open(partId)`, `close()` | opens a part, and closes whatever else is open, the visitor's own too; closes what is open |
 | `focusOpen()` | moves the focus to the first control of what is open, which otherwise stays out of the frame |
 | `light("working" \| "changed" \| "risk" \| "unread" \| null)` | lights the parts of that kind and gives their ids, until `light(null)`: an agent on them, a changed file, named by "Could break", an unread change |
-| `openChange("last")` | opens the explanation at its last step, or with no argument at its first; the recording jumps to where the change is ready |
-| `play()`, `pause()`, `replay()` | a visitor's own Pause wins over `play()` |
+| `openChange("last")` | opens the explanation at its last step, or with no argument at its first; the recording jumps to where the change is ready. It closes what else is open, but does nothing while a visitor reads an explanation |
+| `play()`, `pause()`, `replay()` | a visitor's own Pause wins over `play()` and `replay()`. With reduced motion, call these two only when a visitor presses for it |
 | `covered(true \| false)` | the map is behind something, and waits as if out of view |
-| `state()` | `{ clock: "playing" \| "waiting" \| "ended", paused, open: null \| "part" \| "change", by: null \| "visitor" \| "page" }` |
+| `state()` | `{ clock: "playing" \| "waiting" \| "ended", paused, open: null \| "part" \| "change", by: null \| "visitor" \| "page" }`; `by` says who opened it |
 
 Events on the frame's own element: `ready` once the first frame is drawn, `state` after each change of `state()`, and `arranged` when another width's arrangement is drawn.
 
@@ -107,7 +107,7 @@ Set on the frame's root element, these change how it looks and nothing else:
 | `--demo-font`, `--demo-size` | `--font`, `--size-small` | its type |
 | `--demo-ring` | `--ring-warm` | the ring's colour |
 | `--demo-change-start` | `0px` | from 640 px up, moves the explanation in from its left, as far as it stays inside |
-| `--demo-part-top` | `0px` | from 640 px up, moves a part's panel down, and makes it as much shorter |
+| `--demo-part-top` | `0px` | from 640 px up, moves a part's panel down, as far as it stays inside, and makes it as much shorter |
 
 ## Render a film
 
@@ -153,11 +153,11 @@ A movie of the frames: `ffmpeg -framerate 30 -i <out>/%05d.png -pix_fmt yuv420p 
 
 | File | What it holds |
 |---|---|
-| `record.check.mjs` | what is saved and what never is, two addresses at once, a kill, a private string |
-| `play.check.mjs` | the playable, walked with a mouse, a finger and a keyboard, on its own page and in a frame, and what the build refuses |
+| `record.check.mjs` | what is saved and what never is, two addresses at once, a kill, a private string, a plotkeeper that is gone |
+| `play.check.mjs` | the playable, walked with a mouse, a finger and a keyboard, on its own page and in a frame, what the build writes, and what it refuses |
 | `cost.check.mjs` | loading, and playing and waiting with parts lit, against the spec's limits |
 | `view.check.mjs` | what a visitor can see, focus and press, an unread part, the parts the page lights, the strip, the ring, a phone |
-| `film.check.mjs` | frames, presses, and the same 30 frames twice |
+| `film.check.mjs` | frames, presses, and the whole session five times, the same each time |
 
 One alone: `npm run build && cargo build --locked -p studio-server -p studio-test-support`, then `node --test scripts/demo/film.check.mjs`. The rules without a browser are in `*.test.mjs`, which `npm run check` runs.
 
