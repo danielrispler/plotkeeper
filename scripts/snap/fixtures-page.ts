@@ -524,6 +524,7 @@ export const logDone = () => ({
       : real(url, init);
     const readOn = () => followLog(document.querySelector(".subagent-log"), again.session.id, again.session.agents[0], { name: again.session.identity?.name ?? "the session", open() {} });
     await foldHolds("a call's result", () => document.querySelector(".subagent-log details.log-call"), readOn);
+    window.fetch = real;
     log("log ok");`,
   snapDone: "log ok",
 });

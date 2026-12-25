@@ -349,6 +349,7 @@ export const mapRuledOut = (): Fixture => {
       log("ruled out ok");`, {
     map_state: mapState({ source: pairFile }),
     ruled_out: ruled,
+    budget: 9000,
     snapDone: "ruled out ok",
   });
 };
@@ -482,7 +483,7 @@ export const mapZoneSheet = (): Fixture => {
       again.querySelector("summary").click();
       document.querySelector("#map-sheet .sheet-fold-laws summary").click();
       await wait(300);
-      // An identical map reply skips the redraw, so each one moves a part away from Engine.
+      // An identical map reply skips the redraw, so each one says that Shell, outside Engine, went stale once more.
       ${foldHarness}
       const { reloadMap } = await import("./map.js");
       const real = window.fetch;

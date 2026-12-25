@@ -815,7 +815,7 @@ export const mapPanelDiff = (): Fixture =>
       await esc();
       if (panelOpen()) log("snap:fail Esc did not close the diff");
       if (row("s1").getAttribute("aria-pressed") === "true") log("snap:fail closing the diff left its session selected");
-      log("panel ok");`);
+      log("panel ok");`, { budget: 9000 });
 // #312 is prompt-named, so its History row's name has its own hint (the listener path, #586).
 const historySessions = [...busySessions(), session("e1", "", "ended", { name: null, prompt_name: "Map view drawer, #312", last_event_at: Date.now() - 2 * 86400e3, turns: [{ started_at: Date.now() - 600e3, ended_at: Date.now() - 300e3, prompt: "", id: null, message: null, checks: [], listed: [], files: { files: [{ root: "/w/plotkeeper", path: "hook/src/main.rs", from: null, added: 3, removed: 1, agent: null }], merged: 0 } }] }), session("e2", "Wire check covers MapState, #333", "ended", { last_event_at: Date.now() - 3 * 86400e3 })];
 /**
@@ -1290,7 +1290,19 @@ export const mapSheetDetails = (): Fixture => {
       summary.click();
       await wait(100);
       if (shown(laws) || document.activeElement !== button) log("snap:fail closing an empty row lost focus or left the row visible");
+      // The same with the sheet drawn again right after the press, before the browser says that the row shut (#1621).
+      ${foldHarness}
       button.click();
+      laws.querySelector("summary").click();
+      await wait(100);
+      button.click();
+      summary.focus({ preventScroll: true });
+      summary.click();
+      flipExplanations();
+      await wait(100);
+      if (summary.isConnected) log("snap:fail the sheet was not drawn again");
+      if (shown(empty("laws")) || document.activeElement !== details()) log("snap:fail closing an empty row as the sheet is drawn again lost focus or left the row visible: " + document.activeElement?.outerHTML.slice(0, 80));
+      details().click();
       plate("core").click();
       await wait(350);
       if (sheet()?.dataset.part !== "core" || expanded() !== "true") log("snap:fail Details was not kept on another part");

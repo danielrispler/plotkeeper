@@ -329,8 +329,11 @@ function bindDetails(details: HTMLButtonElement, content: HTMLElement, empty: Fo
     for (const { node } of empty) node.hidden = !expanded && !node.open;
   };
   for (const { node, summary } of empty) {
+    // At the press, not at `toggle`: a redraw between the two draws the row hidden, and a hidden row cannot take its focus back (#1621).
+    summary.addEventListener("click", () => {
+      if (!expanded && node.open && document.activeElement === summary) details.focus({ preventScroll: true });
+    });
     node.addEventListener("toggle", () => {
-      if (!expanded && !node.open && document.activeElement === summary) details.focus({ preventScroll: true });
       node.hidden = !expanded && !node.open;
     });
   }
