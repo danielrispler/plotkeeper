@@ -7,9 +7,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { startChrome, until } from "./chrome.mjs";
 import { filmClock } from "./film-clock.js";
-import { writePlayer } from "./page.mjs";
+import { tapeIn, writePlayer } from "./page.mjs";
 import { cutLines, recordedAt, refusedPairs } from "./player/model.mjs";
-import { linesOf } from "./player/replies.mjs";
 import { serve } from "./serve.mjs";
 
 const json = (path) => JSON.parse(readFileSync(path, "utf8"));
@@ -83,10 +82,9 @@ function check({ layout, sheet, presses = [] }, { pairs }) {
 }
 
 function writeFilm(folder, recording, cut) {
-  const lines = linesOf(readFileSync(join(recording, "tape.jsonl"), "utf8"));
+  const { version, project, lines } = tapeIn(recording);
   const refused = refusedPairs(lines, cut);
   if (refused.length) throw Error(`the cut is refused:\n  ${refused.join("\n  ")}`);
-  const { version, project } = lines.find(({ kind }) => kind === "start");
   cpSync(join(recording, "page"), folder, { recursive: true });
   writePlayer(folder, { version, project, ...cut, lines: cutLines(lines, cut) });
 }

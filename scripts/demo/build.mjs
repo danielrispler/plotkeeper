@@ -11,9 +11,8 @@ import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { gzipSync } from "node:zlib";
 import { startChrome, until } from "./chrome.mjs";
-import { filesIn, privateInFiles, writePage, writePlayer } from "./page.mjs";
+import { filesIn, privateInFiles, tapeIn, writePage, writePlayer } from "./page.mjs";
 import { cutLines, pairsFor, refusedExplanations, refusedPairs } from "./player/model.mjs";
-import { asSaved, linesOf } from "./player/replies.mjs";
 import { serve } from "./serve.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -77,10 +76,7 @@ function* refusals(folder, { all, played, cut }) {
 async function build(recording, out, longest) {
   // It is deleted first, so it is never a folder that holds something else.
   if (existsSync(out) && readdirSync(out).length && !existsSync(join(out, "player/player.mjs"))) throw Error(`${out} holds something that is no playable`);
-  const tape = linesOf(readFileSync(join(recording, "tape.jsonl"), "utf8"));
-  const { version, project } = tape.find(({ kind }) => kind === "start");
-  // An older recorder may have kept more.
-  const all = tape.map((line) => (line.kind === "reply" || line.kind === "event" ? asSaved(line, project) : line));
+  const { version, project, lines: all } = tapeIn(recording);
   const cut = cutIn(recording, all, longest);
   if (!cut.pairs) throw Error(`${join(recording, "cut.json")} has no pairs yet: --longest-wait <seconds> writes them`);
   const licence = licenceOf(recording, project);

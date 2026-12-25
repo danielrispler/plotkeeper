@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { linesOf } from "./player/replies.mjs";
 import { makeScene, recordScenes } from "./scene.mjs";
+import { cutTape } from "./visitor.mjs";
 
 let scene, explained, free, cut;
 // Rendered side by side.
@@ -94,7 +95,13 @@ take("the explanation opens at its first step, and Next and Back go through it",
 
 take("the panel is short or whole, and the strip is left out, as the shot says", async () => {
   // The page shows what it is told, and whether it has a strip, by the size of the panel.
+  // And it fails when it is given what an older recorder kept and today's leaves out.
   const telling = copyOf(explained, "telling", (folder) => {
+    cutTape(folder, () => (line) => {
+      if (line.name === "sessions") for (const session of line.data ?? line.body) session.line = "Said in the terminal";
+      return line;
+    });
+    appendFileSync(join(folder, "page/main.js"), '\nimport("./recording.json", { with: { type: "json" } }).then((given) => { if (JSON.stringify(given.default).includes("Said in the terminal")) throw Error("kept"); });\n');
     appendFileSync(join(folder, "page/style.css"), `
       [data-demo-sheet="short"] #map-sheet { box-sizing: border-box; height: 210px !important; }
       [data-demo-sheet="whole"] #map-sheet { box-sizing: border-box; height: 310px !important; }

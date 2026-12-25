@@ -1,8 +1,9 @@
-// The recorded page: as it may be published and what is private in it, for the build and the recorder, and with the player in it, for the
-// playable (`build.mjs`) and for a film (`film.mjs`).
+// A recording's tape and page: as they may be published and what is private in the page, for the build and the recorder, and with the player in
+// it, for the playable (`build.mjs`) and for a film (`film.mjs`).
 import { execFileSync } from "node:child_process";
 import { cpSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, relative, resolve } from "node:path";
+import { asSaved, linesOf } from "./player/replies.mjs";
 import { privateStrings } from "./private.mjs";
 
 // plotkeeper's own public address, which the page's code links to and the site shows already. Its account is also a user name.
@@ -10,6 +11,13 @@ const own = "https://github.com/danielrispler/plotkeeper";
 
 /** The files in `folder` and below, as paths in it. */
 export const filesIn = (folder) => readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => relative(folder, join(entry.parentPath, entry.name)).replaceAll("\\", "/")).sort();
+
+/** The tape in the folder `recording`, `{ version, project, lines }`, without what an older recorder kept and today's leaves out. */
+export function tapeIn(recording) {
+  const tape = linesOf(readFileSync(join(recording, "tape.jsonl"), "utf8"));
+  const { version, project } = tape.find(({ kind }) => kind === "start");
+  return { version, project, lines: tape.map((line) => (line.kind === "reply" || line.kind === "event" ? asSaved(line, project) : line)) };
+}
 
 /**
  * The page's own files as they were served, without their comments, which name the maintainer. What it loads from others keeps its own, which
