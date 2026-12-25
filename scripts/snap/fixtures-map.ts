@@ -4896,12 +4896,20 @@ export const mapArrange = (): Fixture => {
     const staggered = childOffsets();
     const old = nodes("hook"); window.dispatchEvent(new Event("focus")); await until(() => old !== nodes("hook"));
     if (old === nodes("hook") || childOffsets() !== staggered || JSON.stringify(positions()) !== JSON.stringify(arranged) || camera() !== framed) return log("snap:fail stubbed reload lost arrangement");
+    // The page saves the camera 400 ms after a pan, and Undo must take that save back. The save is held here, so a slow machine's press is in time too.
+    const { setTimeout: start, clearTimeout: stop } = window, held = new Set();
+    window.setTimeout = (run, ms, ...rest) => { const id = start(run, ms === 400 ? 60000 : ms, ...rest); if (ms === 400) held.add(id); return id; };
+    window.clearTimeout = (id) => { held.delete(id); stop(id); };
     await pan();
+    window.setTimeout = start;
+    if (held.size !== 1) return log("snap:fail the pan did not leave one camera save waiting: " + held.size);
     if (camera() === framed || !undo.checkVisibility()) return log("snap:fail pan retired Undo");
     arrange.focus(); await __snapKey("Tab");
     if (document.activeElement !== undo) return log("snap:fail Undo did not follow Arrange");
     await __snapKey("Space"); await until(() => written.length === 3);
     if (childOffsets() !== offsets || JSON.stringify(batches[1]?.inside) !== JSON.stringify(original.inside) || camera() !== before || !shape(batches[1]) || JSON.stringify(positions()) !== JSON.stringify(original.positions) || written.join() !== "camera,layout,layout") return log("snap:fail Undo did not restore the prior layout and camera");
+    if (held.size) return log("snap:fail Undo left the pan's camera save waiting");
+    window.clearTimeout = stop;
     if (document.activeElement !== arrange || undo.checkVisibility()) return log("snap:fail keyboard Undo lost focus");
     await __snapClick(arrange); await __snapClick(arrange); await __snapClick(undo);
     if (JSON.stringify(positions()) !== JSON.stringify(arranged) || undo.checkVisibility()) return log("snap:fail latest Arrange did not replace Undo");
