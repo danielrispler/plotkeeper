@@ -178,6 +178,61 @@ test("a page without a script logs nothing while the hover rule holds, and has n
   assert.deepEqual([logged, added], [[], []]);
 });
 
+// A page on the real clock, with a clock and frames of its own (#1642): `app` runs before the page's load, as the app's module does, and
+// `animations(now)` is what moves at a moment. Gives what the page logged, with the time of its first line.
+/** @type {(page: { app?: (window: any) => void; animations?: (now: number) => any[]; readyWithin?: number; draws?: boolean }) => Promise<{ logged: string[]; at: number }>} */
+const runOnTheClock = async ({ app = () => {}, animations = () => [], readyWithin = 20_000, draws = true }) => {
+  let now = 0, ids = 0, at = -1;
+  const logged = [], handlers = {}, timers = new Map();
+  let frames = [];
+  const timeline = {};
+  const page = {
+    document: { body: { classList: { add() {} } }, timeline, getAnimations: () => animations(now).map((one) => ({ timeline, playState: "running", ...one })), querySelectorAll: (selector) => (selector === "main" || selector === "h1" ? [{}] : []), getElementById: () => null },
+    console: { log: (line) => { if (at < 0) at = now; logged.push(line); } }, performance: { now: () => now },
+    addEventListener: (name, run) => (handlers[name] = run), requestAnimationFrame: (run) => draws && frames.push(run),
+    setTimeout: (run, ms = 0, ...rest) => { timers.set(++ids, { run: () => run(...rest), due: now + ms }); return ids; }, clearTimeout: (id) => timers.delete(id),
+  };
+  /** @type {any} */ (page).window = page;
+  vm.runInNewContext(headSource({ script: 'log("ran");', end: "ended", readyWithin }), page);
+  app(page);
+  handlers.load();
+  while (!logged.includes("ended") && now < 30_000) {
+    now += 20;
+    for (const [id, { run, due }] of [...timers]) if (due <= now && timers.delete(id)) run();
+    const due = frames;
+    frames = [];
+    for (const run of due) run();
+    await new Promise((done) => setImmediate(done));
+  }
+  return { logged, at };
+};
+
+test("a fixture on the real clock starts its script once its page is ready, and fails with what it still waits for when that never comes", async () => {
+  const moving = (endTime, currentTime, more = {}) => ({ currentTime, effect: { getComputedTiming: () => ({ endTime }), target: { id: "panel" } }, animationName: "panel-in", ...more });
+  const again = (page) => page.setTimeout(() => again(page), 100);
+  /** @type {{ row: string; page: Parameters<typeof runOnTheClock>[0]; from: number; to: number; fails?: RegExp }[]} */
+  const rows = [
+    { row: "nothing to wait for: three drawn frames", page: {}, from: 60, to: 60 },
+    { row: "a timer, and the one it sets", page: { app: (page) => page.setTimeout((ms) => page.setTimeout(() => {}, ms), 300, 300) }, from: 600, to: 700 },
+    { row: "a timer that was cleared", page: { app: (page) => page.clearTimeout(page.setTimeout(() => page.console.log("cleared"), 40)) }, from: 60, to: 60 },
+    { row: "a timer longer than the page was ever given", page: { app: (page) => page.setTimeout(() => {}, 4500) }, from: 60, to: 60 },
+    { row: "an animation, until it ends", page: { animations: (now) => (now < 400 ? [moving(400, now)] : []) }, from: 400, to: 500 },
+    { row: "animations with a frame or two between them", page: { animations: (now) => (now % 60 === 0 && now < 600 ? [moving(100, 0)] : []) }, from: 600, to: 600 },
+    { row: "an animation that ended and keeps its last look", page: { animations: () => [moving(400, 400, { playState: "finished" })] }, from: 60, to: 60 },
+    { row: "a spinner, a long fade and a scroll-driven animation", page: { animations: (now) => [moving(Infinity, now), moving(4500, now), moving(100, 0, { timeline: {} })] }, from: 60, to: 60 },
+    { row: "a long fade, also when little of it is left as a timer ends", page: { app: (page) => page.setTimeout(() => {}, 2400), animations: (now) => (now < 4500 ? [moving(4500, now)] : []) }, from: 2400, to: 2500 },
+    { row: "a page that draws no frame says the timers too", page: { app: again, draws: false, readyWithin: 500 }, from: 500, to: 520, fails: /^snap:fail the page was not ready 0.5 s after its load: a timer of 100 ms$/ },
+    { row: "a timer that never stops coming", page: { app: again }, from: 20_000, to: 20_020, fails: /^snap:fail the page was not ready 20 s after its load: a timer of 100 ms$/ },
+    { row: "an animation that never stops coming, in a page with its own limit", page: { animations: () => [moving(400, 0)], readyWithin: 500 }, from: 500, to: 520, fails: /^snap:fail the page was not ready 0.5 s after its load: panel-in on panel$/ },
+  ];
+  for (const { row, page, from, to, fails } of rows) {
+    const { logged, at } = await runOnTheClock(page);
+    assert.ok(at >= from && at <= to, `${row}: the first line came at ${at} ms: ${logged}`);
+    if (fails) assert.match(logged[0], fails, row);
+    assert.deepEqual(logged.slice(fails ? 1 : 0), fails ? ["ended"] : ["ran", "ended"], row);
+  }
+});
+
 // A runner that renders several pages in one browser asks each for a last line of its own, to know that nothing more comes (#1578).
 test("a page asked for an end line logs it last, after the script and every check, and a page not asked never does", async () => {
   const nodes = { controls: [control("×")] };
@@ -249,6 +304,12 @@ test("the hover check runs after a script that returns early or throws", async (
     const { logged } = await runHead({ script }, nodes);
     assert.ok(logged.some((line) => line.startsWith("snap:fail hover: no hover")), script);
   }
+});
+
+test("only a fixture on the real clock starts when its page is ready; one on virtual time starts 2.5 s after the load", () => {
+  const page = (fixture) => snapPage('<script type="module"', { snapScript: "log(1)", ...fixture });
+  assert.match(page({ realTime: "a test" }), /addEventListener\("load", start\)/);
+  assert.match(page({}), /addEventListener\("load", \(\) => setTimeout\(start, 2500\)\)/);
 });
 
 test("snapPage puts a fixture's script in the page, after the stub and before the app", () => {
