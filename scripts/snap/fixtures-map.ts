@@ -1,7 +1,7 @@
 // The Map view: its states, fog and marks, the camera, broken laws, the base and its projects.
 
 import type { Ci, MapDraft, MapDraftState, MapReviewItem, MapRewrite, MapScan, MapState, MapWeek, RuledOutNote, StoredCatchUp } from "../../ui/types.ts";
-import { base, type Fixture, settledHarness } from "./base.ts";
+import { base, type Fixture, settledHarness, untilHarness } from "./base.ts";
 import { crewHarness, crowdFixture, crowdPlace, crowdSessions, mapBusy } from "./fixtures-agents.ts";
 import { planWaiting } from "./rail-fixtures.ts";
 import { at, brief, briefOf, busyPlace, busySessions, confirmFirst, mapBrief, mapFile, list, mapOpened, mapScanOf, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, withSaved } from "./fixtures-shared.ts";
@@ -2257,6 +2257,7 @@ export const mapPersonal = (zoned = false): Fixture => {
   } satisfies StoredCatchUp;
   return mapOpened(`
     ${draftHarness}
+    ${untilHarness}
     const body = document.getElementById("map-body");
     if (!body.querySelector(".map-drafting")) return log("snap:fail the build did not show first");
     if (body.querySelector(".map-drafting-finish, .map-setup, .map-drafting-loose") || document.getElementById("map-finish") ||
@@ -2314,6 +2315,12 @@ export const mapPersonal = (zoned = false): Fixture => {
       unread: { [part]: { lines: 2, commits: [firstCommit] } },
     }))};
     answer("map_state", misted);
+    ${zoned ? "" : `
+    // A seen introduction stays 4.5 s. Here it ends when this script says so, as \`mapWeekGit\` waits the 4.5 s out; every other timer runs as usual.
+    const timeout = window.setTimeout;
+    let endIntroduction = null;
+    window.setTimeout = (run, ms, ...rest) => ms === 4500 ? void (endIntroduction = run) : timeout(run, ms, ...rest);
+    `}
     await land(null);
     const mistWords = "Mist marks changes you haven't caught up on yet. Select a misted part to see what changed.";
     if (swatches().length !== 1 || !legend.innerText.includes("Mist: changes you haven't caught up on")) return log("snap:fail the Personal legend did not show one mist swatch");
@@ -2328,6 +2335,11 @@ export const mapPersonal = (zoned = false): Fixture => {
     misted.commit = misted.user.fog.processed = ${JSON.stringify(secondCommit.commit)};
     await land(null);
     ${zoned ? "" : `
+    await until(() => endIntroduction);
+    window.setTimeout = timeout;
+    endIntroduction?.();
+    // What the end of the line sets moving has moved by then.
+    await wait(100);
     for (let i = 0; i < 80 && intro.textContent; i++) await wait(100);
     if (intro.textContent) return log("snap:fail the seen mist introduction did not clear");
     fixed("the end of the mist introduction");
@@ -2800,10 +2812,7 @@ export const mapStopped = (): Fixture => {
     realTime: "the edit waits for two drawn frames",
     snapScript: `
     const wait = (ms) => new Promise(done => setTimeout(done, ms));
-    const until = async (shown) => {
-      const end = performance.now() + 5000;
-      while (!shown() && performance.now() < end) await new Promise(requestAnimationFrame);
-    };
+    ${untilHarness}
     await until(() => document.querySelector(".map-drafting-panel"));
     ${draftHarness}
     document.getElementById("build-details").click();
@@ -3558,6 +3567,10 @@ export const mapResize = (): Fixture => {
     const rect = (node) => node.getBoundingClientRect();
     const center = (node) => { const r = rect(node); return [r.left + r.width / 2, r.top + r.height / 2]; };
     const near = (a, b) => a.every((n, i) => Math.abs(n - b[i]) <= 1);
+    ${untilHarness}
+    // The window's focus reads the map again, which draws new plates when the map or the layout has changed.
+    const reread = async () => { const old = core(); window.dispatchEvent(new Event("focus")); await until(() => core() !== old, 220); };
+    const toastShown = () => !document.getElementById("error-toast").hidden;
     const scale = () => new DOMMatrixReadOnly(getComputedStyle(document.querySelector("#map .map-world")).transform).a;
     // A plate's left, top, right and bottom on screen, and its size in world pixels.
     const edges = (id) => { const r = rect(plate(id)); return [r.left, r.top, r.right, r.bottom]; };
@@ -3715,7 +3728,7 @@ export const mapResize = (): Fixture => {
     if (grew !== 1 || plate("window").offsetWidth !== 200) log("snap:fail Window grew " + grew + " times for its second name line, at " + size("window"));
     await nothing("window", "Left at the smallest width", key("window", "ArrowLeft"));
     state.user.heights.window = 300;
-    window.dispatchEvent(new Event("focus")); await wait(220);
+    await reread();
     await resized("window", "Down to the largest height", key("window", "ArrowDown"), [200, 304]);
     await nothing("window", "Down at the largest height", key("window", "ArrowDown"));
     // #1452: zoomed out, a drag reserves what the saved width will, and a set plate keeps its height with its name in its middle.
@@ -3741,8 +3754,9 @@ export const mapResize = (): Fixture => {
     await pull("core", "east", 700, 0, [528, 76], " past the largest width");
     // Moved down from a plate's words, with its hint open, the pointer meets the plate's edge and not the hint.
     const words = plate("hook").querySelector(".plate-open"), edge = rect(grip("hook", "south")), top = center(words)[1];
-    await __snapMove(words); await wait(700);
-    if (!document.getElementById(words.getAttribute("interestfor")).matches(":popover-open")) log("snap:fail Hook's hint did not open under the pointer");
+    const hint = document.getElementById(words.getAttribute("interestfor"));
+    await __snapMove(words); await until(() => hint.matches(":popover-open"), 700);
+    if (!hint.matches(":popover-open")) log("snap:fail Hook's hint did not open under the pointer");
     for (let n = 1; n <= 10; n++) await __snapMove({ getBoundingClientRect: () => ({ left: edge.left, top: top + (edge.top - top) * n / 10, width: 0, height: 0 }) });
     const met = document.elementFromPoint(edge.left, edge.top);
     if (!met.matches(".plate-edge.south") || met.closest(".plate") !== plate("hook")) log("snap:fail on the way down to Hook's south edge the pointer meets " + met.className);
@@ -3755,7 +3769,7 @@ export const mapResize = (): Fixture => {
     await reset("hook", [264, twoLines]);
     // A width from an earlier build, with no height, is cleared too.
     state.user.widths.shell = 200; delete state.user.heights.shell;
-    window.dispatchEvent(new Event("focus")); await wait(220);
+    await reread();
     if (!near(size("shell"), [200, 125])) log("snap:fail Shell's width alone draws " + size("shell"));
     await reset("shell", [264, 76]);
     // Beside its words, such a plate keeps the room it was saved with, so these captions, which would fit one line without it, still take
@@ -3765,7 +3779,7 @@ export const mapResize = (): Fixture => {
     file.zones.find((zone) => zone.id === "terminals").caption = "Runs each open terminal";
     state.source = JSON.stringify(file);
     Object.assign(state.user.widths, { shell: 200, terminals: 200 }); delete state.user.heights.shell;
-    window.dispatchEvent(new Event("focus")); await wait(220);
+    await reread();
     for (const [id, h] of [["shell", 89], ["terminals", 89]]) {
       if (!near(size(id), [200, h]) || caption(id) !== 2) log("snap:fail " + id + "'s width alone draws " + size(id) + " with " + caption(id) + " caption lines, not 200," + h + " with 2");
       await resized(id, "Right, its first height", key(id, "ArrowRight"), [216, h]);
@@ -3773,17 +3787,16 @@ export const mapResize = (): Fixture => {
     // A refused save puts the size and the place back.
     const settled = edges("core"), other = beside();
     refuse = true;
-    await key("core", "ArrowDown")(); await wait(200);
+    await key("core", "ArrowDown")(); await until(toastShown, 200); await wait(50);
     if (!near(edges("core"), settled) || !near(beside(), other)) log("snap:fail a refused resize left Core at " + edges("core") + ", not " + settled);
-    if (document.getElementById("error-toast").hidden) log("snap:fail a refused resize says nothing");
+    if (!toastShown()) log("snap:fail a refused resize says nothing");
     await __snapClick(document.querySelector("#error-toast button"));
-    if (!document.getElementById("error-toast").hidden) log("snap:fail the refused resize's message was not hidden");
-    await key("core", "Enter")(); await wait(200);
+    if (toastShown()) log("snap:fail the refused resize's message was not hidden");
+    await key("core", "Enter")(); await until(toastShown, 200); await wait(50);
     if (!near(edges("core"), settled) || !near(beside(), other)) log("snap:fail a refused reset left Core at " + edges("core") + ", not " + settled);
-    if (document.getElementById("error-toast").hidden) log("snap:fail a refused reset says nothing");
+    if (!toastShown()) log("snap:fail a refused reset says nothing");
     refuse = false;
-    window.dispatchEvent(new Event("focus"));
-    await wait(220);
+    await reread();
     if (!near(edges("core"), settled) || !near(beside(), other)) log("snap:fail reloading lost the batch");
     const toggle = () => document.querySelector('#map [data-id="engine"] .zone-toggle');
     await __snapClick(toggle()); await wait(250);
@@ -3836,6 +3849,7 @@ export const mapResizeBand = (touch = false): Fixture => {
         if (String(url).endsWith("/map_state")) return { ok: true, json: async () => ({ ...structuredClone(state), project: JSON.parse(init.body).project }) };
         return sent(url, init);
       };
+      ${untilHarness}
       const node = (id) => document.querySelector('#map .map-world > [data-id="' + id + '"]');
       const canvas = () => document.querySelector("#map .map-canvas");
       const scale = () => new DOMMatrixReadOnly(getComputedStyle(canvas().firstElementChild).transform).a;
@@ -3874,9 +3888,10 @@ export const mapResizeBand = (touch = false): Fixture => {
         }
         // The band's own hint, over the plate, leaves all of it in reach.
         const high = by("plugins", "north", 5.5);
+        const hinted = () => document.querySelector(".hint:popover-open")?.textContent.includes("resize Agent plugins");
         await __snapMove(spot(...high));
-        await wait(800);
-        if (!document.querySelector(".hint:popover-open")?.textContent.includes("resize Agent plugins") || !document.elementFromPoint(...high)?.matches(".plate-edge")) say("the band's hint is not open, or covers it");
+        await until(hinted, 800);
+        if (!hinted() || !document.elementFromPoint(...high)?.matches(".plate-edge")) say("the band's hint is not open, or covers it");
         await __snapMove(node("plugins").querySelector(".plate-open"));
         if (inks("plugins") !== strong || inks("window") !== rest) say("pointed at, the marks are " + inks("plugins") + ", and Window's " + inks("window"));
         await __snapMove(spot(...by("plugins", "south", 120)));
@@ -3913,7 +3928,7 @@ export const mapResizeBand = (touch = false): Fixture => {
       const seat = () => avatars("core").at(-1);
       const onSeat = () => { const box = seat().getBoundingClientRect(); return spot(box.right - 2, box.top + box.height / 2); };
       const story = () => document.getElementById("map-panel").hidden ? "" : document.getElementById("session-name").textContent;
-      const closeStory = async () => { if (story()) document.getElementById("panel-close").click(); await wait(300); };
+      const closeStory = async () => { if (story()) { document.getElementById("panel-close").click(); await wait(300); } };
       await __snapClick(onSeat());
       await wait(300);
       if (story() !== "Ship PR 286" || sheet()) log("snap:fail a press on Core's agent under Understanding's band opened " + story() + " " + JSON.stringify(sheet()));
@@ -3979,6 +3994,8 @@ export const mapResizeBand = (touch = false): Fixture => {
         });
         await closeStory();
         await refit();
+        // Time for a save, had there been one.
+        await wait(60);
         if (batches.length !== count || !near(edges(id), was)) log("snap:fail a lost release on " + words + " saved " + JSON.stringify(batches.slice(count)));
       }
       // Shell lies over Hook, so its band wins there: it can be made smaller again.
@@ -4004,7 +4021,7 @@ export const mapResizeBand = (touch = false): Fixture => {
       await ends("a redraw", async () => { const old = node("plugins"); state.commit = "e".repeat(40); window.dispatchEvent(new Event("focus")); await wait(200); if (node("plugins") === old) log("snap:fail the map was not drawn again"); });
       if (await ends("a lent camera", async () => lendCamera({ x: 40, y: 40, scale: 0.5 }), async () => giveCameraBack())) log("snap:fail a lent camera left the canvas resizing");
       const open = async (project) => { document.querySelector('#groups .project-head[data-project="' + project + '"] .project-toggle').click(); await wait(300); };
-      await ends("a project switch", () => open("/w/falinks"), async () => { await open("/w/plotkeeper"); document.getElementById("fit-map-button").click(); await wait(500); });
+      await ends("a project switch", () => open("/w/falinks"), async () => { await open("/w/plotkeeper"); await refit(); });
       document.documentElement.style.removeProperty("--hint-delay");`, touch ? "band touch ok" : "band ok");
   return { ...f, map_state: state, projects: switchProjects, touch, realTime: "it waits for the camera's glide to end, which takes drawn frames" };
 };
