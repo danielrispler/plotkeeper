@@ -334,9 +334,11 @@ const play = async ({ send, listen }, name, fixture, page, { host, width, height
     if (line !== endLine) return run.said.push(line);
     run.ended = true;
     // A page that reloads itself logs the runner's line on each load, so while the fixture's own last line is missing that is not the end.
-    if (fixture.realTime && (saidLast(fixture, run.said) || failed(run.said))) setTimeout(() => run.ended && stop(null), settling);
+    if (fixture.realTime && (saidLast(fixture, run.said) || failed(run.said))) settle().then(() => run.ended && stop(null));
   };
   const frame = () => Promise.race([send("Runtime.evaluate", { expression: "new Promise((done) => requestAnimationFrame(() => done(null)))", awaitPromise: true }).catch(() => {}), wait(1000)]);
+  // On the page's own clock: a slowed page tells of an error long after this process's 100 ms, but not after its own (#1642).
+  const settle = () => send("Runtime.evaluate", { expression: `new Promise((done) => setTimeout(done, ${settling}))`, awaitPromise: true }).catch(() => {});
   const timeIsOver = async () => {
     if (time.woke()) return;
     let drawn = 0;
