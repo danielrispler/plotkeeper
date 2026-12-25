@@ -153,7 +153,8 @@ test("a browser that never answers, stops answering, closes its connection or re
     ["refuses every page", { replies: 1, refuses: true }, 20000, /\nownStorageTwo\n {2}the fixture could not be rendered: Target\.createBrowserContext: not today\n/],
   ];
   await Promise.all(rows.map(([row, how, limit, want]) => t.test(row, async (t) => {
-    const { status, output } = await shared([], { SNAP_DEVTOOLS: await devtools(t, how), SNAP_ANSWER_MS: String(limit) });
+    // No `CI`: with it the runner opens fewer fixtures at once, and the rows name the ones that are open.
+    const { status, output } = await shared([], { CI: "", SNAP_DEVTOOLS: await devtools(t, how), SNAP_ANSWER_MS: String(limit) });
     assert.match(output, want);
     assert.equal(status, 1);
   })));
