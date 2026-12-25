@@ -4,7 +4,7 @@
 // nothing starts with the family's first-open keys and keeps them for as long as the page lives. `map-sheet.ts` and `map-zone-sheet.ts`
 // fill each fold.
 
-import { hint, pageStore, storedDisclosure, text } from "./dom.js";
+import { hint, keepsFold, pageStore, storedDisclosure, text } from "./dom.js";
 import { explainLine, SHEET_FOLDS } from "./explanations.js";
 import { type FoldKey, foldTitles } from "./map-model.js";
 
@@ -63,18 +63,6 @@ export function fold<K extends string>(family: FoldFamily<K>, key: K, glance: st
   }
   body.append(...content);
   node.append(summary, body);
-  openAsKept(node, keptOpen(family).has(key), (open) => keep(family, key, open));
+  keepsFold(node, summary, () => keptOpen(family).has(key), (open) => keep(family, key, open));
   return { node, summary, value, body };
-}
-
-/** Draws `node` open or not as `open` says, and tells `flipped` when Daniel opens or closes it. */
-export function openAsKept(node: HTMLDetailsElement, open: boolean, flipped: (open: boolean) => void): void {
-  let drawn = open;
-  node.open = drawn;
-  // Only Daniel's own opening and closing is kept: the toggle the drawn state fires is not.
-  node.addEventListener("toggle", () => {
-    if (node.open === drawn) return;
-    drawn = node.open;
-    flipped(node.open);
-  });
 }

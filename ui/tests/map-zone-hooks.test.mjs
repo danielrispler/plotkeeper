@@ -3,7 +3,7 @@
 // tests' small DOM (`dom.mjs`).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { El, fakeDocument, tauri } from "./dom.mjs";
+import { El, fakeDocument, flipFold, tauri } from "./dom.mjs";
 
 // The page's elements by id, made the first time they are asked for; the body carries `map-open`, as the page's always does.
 const els = new Map();
@@ -411,8 +411,7 @@ test("an opened sentence on a zone's sheet stays open across the map's redraws a
   const opened = () => sentence().open === true;
   press("srv");
   assert.equal(opened(), false, "closed at first");
-  sentence().open = true;
-  sentence().listeners.toggle?.();
+  flipFold(sentence(), true);
   // A write lands: the map is read again and drawn with its new state, and the sheet with it.
   const drawn = card();
   shown = { ...shown, fog: { server: "thin" } };

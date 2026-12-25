@@ -5,7 +5,7 @@
 
 import { briefNodes } from "./cards.js";
 import { copyButton } from "./copy-button.js";
-import { failure, hint, invoke, keyed, prose, text } from "./dom.js";
+import { failure, hint, invoke, keepsFold, keyed, prose, text } from "./dom.js";
 import { answerText, planLine, sourceText } from "./decisions.js";
 import { evidenceRows, hasEvidence } from "./evidence.js";
 import { labelOf, pickWords } from "./rounds.js";
@@ -148,11 +148,11 @@ export function contextNodes({ session, facts, issue, cards, cite }: Shown): HTM
   if (body.length) {
     const fold = keyed(document.createElement("details"), `context-fold ${session}`);
     fold.className = "context-fold";
-    fold.open = foldOpen.has(session);
-    fold.addEventListener("toggle", () => (fold.open ? foldOpen.add(session) : foldOpen.delete(session)));
     const content = document.createElement("div");
     content.append(...body);
-    fold.append(hint(text("summary", facts.fold), "Show or hide the issue, the decisions, what is open and the facts"), content);
+    const summary = text("summary", facts.fold);
+    keepsFold(fold, summary, () => foldOpen.has(session), (open) => (open ? foldOpen.add(session) : foldOpen.delete(session)));
+    fold.append(hint(summary, "Show or hide the issue, the decisions, what is open and the facts"), content);
     nodes.push(fold);
   }
   return nodes;

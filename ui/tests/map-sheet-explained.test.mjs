@@ -2,7 +2,7 @@
 // links of two kinds and two not yet ratified, through `sheetCard`, the card the sheet puts in its slot. Run: `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { El, fakeDocument, tauri } from "./dom.mjs";
+import { El, fakeDocument, flipFold, tauri } from "./dom.mjs";
 
 tauri([]);
 globalThis.document = fakeDocument({ body: new El("body") });
@@ -102,13 +102,11 @@ test("on: each fold, the selected tier and the links carry their lines, kinds an
   assert.equal(pending?.open, false);
   const noteWords = [SHEET.kinds.file, SHEET.notYet];
   assert.deepEqual(pending && lines(pending), [], "the explanations sit outside the closed link");
-  pending.open = true;
-  pending.listeners.toggle();
+  flipFold(pending, true);
   const [redrawn] = classed(sheetCard(view(), plugins).card, "sheet-link");
   assert.equal(redrawn.firstElementChild?.open, true);
   assert.deepEqual(redrawn.childNodes.filter((node) => node instanceof El).slice(1).map((node) => node.text), noteWords);
-  pending.open = false;
-  pending.listeners.toggle();
+  flipFold(pending, false);
   // The held item with no paths is a note.
   assert.deepEqual(classed(card, "sheet-held-note").map((row) => classed(row, "sheet-held-name")[0].text), ["Rendering"]);
 });

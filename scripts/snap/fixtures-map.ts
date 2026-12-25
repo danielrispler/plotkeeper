@@ -1,7 +1,7 @@
 // The Map view: its states, fog and marks, the camera, broken laws, the base and its projects.
 
 import type { Ci, MapDraft, MapDraftState, MapReviewItem, MapRewrite, MapScan, MapState, MapWeek, RuledOutNote, StoredCatchUp } from "../../ui/types.ts";
-import { base, type Fixture, settledHarness, untilHarness } from "./base.ts";
+import { base, type Fixture, foldHarness, settledHarness, untilHarness } from "./base.ts";
 import { crewHarness, crowdFixture, crowdPlace, crowdSessions, mapBusy } from "./fixtures-agents.ts";
 import { planWaiting } from "./rail-fixtures.ts";
 import { at, brief, briefOf, busyPlace, busySessions, confirmFirst, mapBrief, mapFile, list, mapOpened, mapScanOf, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, withSaved } from "./fixtures-shared.ts";
@@ -343,9 +343,13 @@ export const mapRuledOut = (): Fixture => {
       await wait(100);
       if (gone.querySelector(".sheet-ruled-dismiss")?.textContent !== "Restore") log("snap:fail Restore is missing");
       if (fold.getBoundingClientRect().right > sheet.getBoundingClientRect().right + 1) log("snap:fail the fold overflows the sheet");
+      ${foldHarness}
+      await foldHolds("a fold of a part's sheet", () => sheet.querySelector(".sheet-fold-talks"), flipExplanations);
+      await foldHolds("a link of a part's sheet", () => sheet.querySelector('.sheet-link[data-link="shell-daemon"] details'), flipExplanations);
       log("ruled out ok");`, {
     map_state: mapState({ source: pairFile }),
     ruled_out: ruled,
+    budget: 9000,
     snapDone: "ruled out ok",
   });
 };
@@ -479,6 +483,17 @@ export const mapZoneSheet = (): Fixture => {
       again.querySelector("summary").click();
       document.querySelector("#map-sheet .sheet-fold-laws summary").click();
       await wait(300);
+      // An identical map reply skips the redraw, so each one says that Shell, outside Engine, went stale once more.
+      ${foldHarness}
+      const { reloadMap } = await import("./map.js");
+      const real = window.fetch;
+      let stale = 0;
+      window.fetch = async (url, init) => {
+        const reply = await real(url, init);
+        return String(url).endsWith("/api/map_state") ? { ...reply, json: async () => ({ ...(await reply.json()), stale: { shell: ++stale } }) } : reply;
+      };
+      await foldHolds("a fold of a zone's sheet", () => document.querySelector("#map-sheet .sheet-fold-laws"), reloadMap);
+      await foldHolds("a sentence of a zone's sheet", () => document.querySelector("#map-sheet .sheet-fold-talks details.sheet-sentence"), reloadMap);
       log("zone sheet ok");`, {
     map_state: mapState({
       source: JSON.stringify(file),
@@ -486,6 +501,7 @@ export const mapZoneSheet = (): Fixture => {
       unread: { understanding: { commits: [entry("e", 598), entry("d", 605), entry("c", 612)], lines: 3 } },
     }),
     motion: "reduce",
+    budget: 9000,
     snapDone: "zone sheet ok",
   });
 };
@@ -1515,12 +1531,17 @@ export const mapDraftReview = (): Fixture =>
     if (JSON.stringify(tiers) !== JSON.stringify(["interface", "interface", "interface"])) log("snap:fail the tiers start as " + JSON.stringify(tiers));
     const offered = [...screen.querySelector('.map-drafting-tiers').querySelectorAll("[data-tier]")].map((o) => o.textContent);
     if (JSON.stringify(offered) !== JSON.stringify(["Core", "Interface", "Black box"])) log("snap:fail a tier picker offers " + JSON.stringify(offered));
+    // A press on App's plate draws the panel again.
+    ${foldHarness}
+    const redraw = () => screen.querySelector('.plate[data-id="app"] .plate-open').click();
+    await foldHolds("a part in the Map draft", () => item("lib"), redraw);
+    await foldHolds("what the writers left out", () => screen.querySelector(".map-drafting-left"), redraw);
     // The picture shows Cli's box: the other parts close again, and the panel scrolls to it.
     for (const id of ["app", "lib"]) item(id).querySelector("summary").click();
     box?.scrollIntoView({ block: "center" });
     frame("on the review screen");
     checkColours("on the review screen");
-    log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_draft: reviewDraft });
+    log("base ok");`, { map_state: mapState({ status: "none", source: null, from: null }), map_draft: { ...reviewDraft, not_written: [{ what: "Cli's exit codes", why: "no file names them" }] } });
 // After the redraft round: Cli's redraft was supported, Lib's flag stands with its one-line summary.
 const roundDraft = draftOf(["app", "cli", "lib"], {
   groups: [group(["app"], "done"), group(["cli"], "done"), group(["lib"], "done"), group(["cli"], "done", null, true), group(["lib"], "done", null, true)],

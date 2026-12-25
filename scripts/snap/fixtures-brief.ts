@@ -2,7 +2,7 @@
 
 import { readFileSync } from "node:fs";
 import type { BriefChapter, BriefFigure, BriefStep, BriefView, CatchUpDraft, CatchUpOffer, CatchUpStage, MapDiff, PrBrief, RatifyRow, StoredCatchUp } from "../../ui/types.ts";
-import type { Fixture } from "./base.ts";
+import { type Fixture, foldHarness } from "./base.ts";
 import { railFixtures } from "./rail-fixtures.ts";
 import { brief, briefOf, figure, mapBrief, mapFile, mapOpened, mapState, openBrief, runAt, step, storySteps } from "./fixtures-shared.ts";
 
@@ -504,6 +504,8 @@ export const mapBriefMapCheck = (alone: boolean): Fixture => {
       if (problems.join("|") !== ${JSON.stringify(mapProblems.join("|"))}) log("snap:fail the problems: " + problems.join("|"));
       const title = document.querySelector("#map-brief .brief-title")?.textContent;
       if (title !== (${alone} ? "The map at this head" : "Accept or overturn")) log("snap:fail the step's title: " + title);
+      ${foldHarness}
+      await foldHolds("the map check's problems", () => document.querySelector("#map-brief details.ratify-check"), flipExplanations);
       log("map check ok");`, false, 100),
     pr_ratify: alone ? [] : ratifyRows,
   };
