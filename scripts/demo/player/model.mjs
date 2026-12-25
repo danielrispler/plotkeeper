@@ -217,3 +217,31 @@ export function refusedExplanations(lines) {
     return [...new Set(read.filter((got) => got?.brief).flatMap((got) => [...spoils(got, state)]))].map((why) => `the explanation of #${number} ${why}`);
   });
 }
+
+/** What of `pressed`, `{ part, change }`, a visitor has opened once `state` is over; what the page around a frame opens doesn't count. */
+export const pressedIn = (pressed, { open, by }) => (open && by === "visitor" ? { ...pressed, [open]: true } : pressed);
+
+const lasts = (length) => (length < 60_000 ? `${Math.round(length / 1000)} s` : `${Math.round(length / 60_000)} min`);
+
+/**
+ * What the strip says and has in `state`, and what the ring stands on, "part", "change" or null: it points to what the line asks for. `change`
+ * is the one that is ready, `length` the recording's. At the end, Play starts over. `own` is what a page around a frame has itself, and `tray`
+ * the row that offers the change. A page that frames it without the strip leads it, and offers the change in its own words.
+ */
+export function stripOf({ state: { open, clock, paused }, change, pressed, embed, strip, project, length }) {
+  const asks = open ? null : !pressed.part ? "part" : change !== null && !pressed.change ? "change" : null;
+  const lines = {
+    part: "This map was explained with Claude. Yours starts free, with names from your folders.",
+    change: `We made this change for the demo. It is not a bug in ${project.split("/").at(-1)}.`,
+  };
+  const asked = { part: "Press a part to see who is working there", change: "A change is ready: see what it could break" };
+  const offers = strip || !embed;
+  return {
+    said: `Recorded session · ${lasts(length)}, waits shortened`,
+    line: lines[open] ?? asked[asks] ?? "",
+    ring: clock === "waiting" || (asks === "change" && !offers) ? null : asks,
+    button: paused || clock === "ended" ? "Play" : "Pause",
+    own: !embed,
+    tray: change !== null && offers,
+  };
+}

@@ -1,0 +1,131 @@
+// What the playable's checks share: the scene built as a playable, and a visitor to it in Chrome, with a mouse or a finger.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { startChrome, until } from "./chrome.mjs";
+import { linesOf } from "./player/replies.mjs";
+
+export const build = (scene, ...given) => spawnSync(process.execPath, [join(import.meta.dirname, "build.mjs"), ...given], { encoding: "utf8", env: { ...process.env, TMPDIR: scene.work } });
+
+const layouts = {
+  wide: { positions: { cart: [0, 0], checkout: [300, 0], orders: [600, 0], mail: [0, 150], back: [300, 150] }, widths: { cart: 214 }, heights: { cart: 76 } },
+  phone: { positions: { cart: [0, 0], checkout: [240, 0], orders: [0, 150], mail: [240, 150], back: [0, 300] } },
+};
+/** Builds `recording` into the folder `name` of the scene's, with an arrangement for the parts the scene has. */
+export function playFrom(scene, recording, name) {
+  const { status, stdout, stderr } = build(scene, recording, "--out", join(scene.work, name), "--longest-wait", "3");
+  assert.equal(status, 0, stdout + stderr);
+  writeFileSync(join(scene.work, name, "layouts.json"), JSON.stringify(layouts));
+}
+
+/** The tape in `folder` again, each line as what `change` gives of its cut gives it. */
+export function cutTape(folder, change) {
+  const path = join(folder, "tape.jsonl");
+  const each = change(JSON.parse(readFileSync(join(folder, "cut.json"), "utf8")));
+  writeFileSync(path, linesOf(readFileSync(path, "utf8")).map((line) => `${JSON.stringify(each(line))}\n`).join(""));
+}
+/** The page around a frame of `src`, which notes what it is told and is long enough to scroll. */
+export const around = (src, width, height) => `<!doctype html><meta name="viewport" content="width=device-width"><body style="margin: 0; height: 4000px">
+<script>const told = [];</script><iframe id="demo" src="${src}" style="border: 0; display: block; margin-top: 60px; width: ${width}px; height: ${height}px"></iframe>
+<script>const frame = document.getElementById("demo"); for (const name of ["ready", "state", "arranged"]) frame.addEventListener(name, () => told.push([name, frame.contentWindow.demo.state(), frame.contentWindow.demo.parts()]));</script>`;
+
+// What is wrong at any moment, noted in the page itself: a second without an agent, the clock moving while something is open, an agent that
+// travels while the recording jumps, and a page that was loaded anew.
+export const watching = `import(new URL("player/player.mjs", document.baseURI)).then(async ({ player }) => {
+  window.player = player;
+  await player.drawn;
+  const wrong = (window.wrong = []);
+  let [seen, was] = [performance.now(), null];
+  // Between two looks, one can close and the next open.
+  player.onState(() => { was = null; });
+  setInterval(() => {
+    const [now, state] = [performance.now(), player.state()];
+    if ([...document.querySelectorAll("#map .avatar, #map .crew-count")].some((node) => node.checkVisibility())) seen = now;
+    else if (now - seen > 1000) { wrong.push("a second without an agent"); seen = now; }
+    if (state.open && was?.open === state.open && was.recorded !== player.recorded()) wrong.push("the clock moves while something is open");
+    was = { ...state, recorded: player.recorded() };
+  }, 100);
+  new MutationObserver((changes) => {
+    if (!player.state().open && player.state().clock !== "playing" && changes.some(({ target }) => target.classList.contains("travels"))) wrong.push("an agent travels in a jump");
+  }).observe(document.getElementById("map"), { subtree: true, attributes: true, attributeFilter: ["class"] });
+  return true;
+})`;
+
+/**
+ * A visitor at `path` of `origin` with a mouse or a finger. `js` runs in the playable's window, `outside` in the page around it. Its Chrome's
+ * profile stands in `work`.
+ */
+export async function visit(t, { work, origin }, path, { width, height, visitor, media }) {
+  const profile = join(work, `chrome-${t.name}`);
+  mkdirSync(profile);
+  const chrome = await startChrome(profile);
+  t.after(() => chrome.stop());
+  const errors = [];
+  const heard = (method, params) => {
+    if (method === "Runtime.exceptionThrown") errors.push(params.exceptionDetails.exception?.description ?? params.exceptionDetails.text);
+    if (method === "Runtime.consoleAPICalled" && params.type === "error") errors.push(params.args.map(({ value, description }) => value ?? description).join(" "));
+    if (method === "Network.requestWillBeSent" && !params.request.url.startsWith("data:") && (!params.request.url.startsWith(origin) || params.request.method !== "GET")) errors.push(`asked ${params.request.url}`);
+  };
+  const tab = await chrome.tab({ heard, width, height, visitor });
+  await tab.send("Network.enable");
+  if (media) await tab.send("Emulation.setEmulatedMedia", { features: [media] });
+  await tab.send("Page.navigate", { url: origin + path });
+  await tab.send("Page.bringToFront");
+  const framed = !path.startsWith("/play/");
+  const js = framed ? (expression) => tab.js(`document.getElementById("demo").contentWindow.eval(${JSON.stringify(expression)})`) : tab.js;
+  await until("the playable", () => js("!!window.demo").catch(() => false));
+  await js(watching);
+  return { tab, js, outside: tab.js, errors, visitor };
+}
+
+// Where the middle of `selector` can be pressed, in the outermost page; null when something else is there, or it is out of view.
+export const spotOf = ({ js }, selector) => js(`(() => {
+  const node = document.querySelector(${JSON.stringify(selector)});
+  // A panel scrolls, the map doesn't.
+  if (!node?.closest(".map-canvas")) node?.scrollIntoView({ block: "nearest" });
+  const { x, y, width, height } = node?.getBoundingClientRect() ?? {};
+  const [left, top] = [x + width / 2, y + height / 2];
+  const over = node && document.elementFromPoint(left, top);
+  const frame = window.frameElement?.getBoundingClientRect() ?? { x: 0, y: 0 };
+  return over && (node.contains(over) || over.contains(node)) && top + frame.y < parent.innerHeight ? [left + frame.x, top + frame.y] : null;
+})()`);
+
+export async function touch({ tab }, points) {
+  for (const [i, [x, y]] of points.entries()) {
+    await tab.send("Input.dispatchTouchEvent", { type: i ? "touchMove" : "touchStart", touchPoints: [{ x, y }] });
+    await delay(16);
+  }
+  await tab.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+export async function drag({ tab }, points) {
+  const [last] = points.slice(-1);
+  const send = (type, [x, y], buttons) => tab.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 1 });
+  await tab.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: points[0][0], y: points[0][1] });
+  await send("mousePressed", points[0], 1);
+  // As long as a person holds it.
+  await delay(60);
+  for (const point of points.slice(1)) await send("mouseMoved", point, 1);
+  await send("mouseReleased", last, 0);
+}
+export const pressAt = (page, spot) => (page.visitor === "touch" ? touch : drag)(page, [spot]);
+export async function press(page, selector) {
+  const spot = await until(`${selector} in reach`, () => spotOf(page, selector), 5000);
+  await pressAt(page, spot);
+}
+export async function key({ tab }, name, code = name, text = undefined) {
+  const keyed = { key: name, code, text, windowsVirtualKeyCode: { Escape: 27, Tab: 9, Enter: 13, s: 83 }[name] };
+  await tab.send("Input.dispatchKeyEvent", { type: "keyDown", ...keyed });
+  await tab.send("Input.dispatchKeyEvent", { type: "keyUp", ...keyed });
+}
+
+export const state = ({ js }) => js("player.state()");
+export const opens = (page, open, by = "visitor") => until(`${open ?? "nothing"} open by ${by}`, async () => {
+  const now = await state(page);
+  return now.open === open && now.by === (open && by);
+}, 5000);
+// What fades in is the card in the panel.
+export const whole = (page, panel) => until(`${panel} whole`, () => page.js(`(() => { const card = document.querySelector("${panel} .glass, ${panel}.glass"); return card && getComputedStyle(card).opacity === "1" })()`), 2000);
+export const plate = (id) => `#map .plate[data-id="${id}"] .plate-open`;
+export const heading = (page) => page.js(`document.querySelector("#map-sheet h2, #map-sheet h3")?.textContent`);

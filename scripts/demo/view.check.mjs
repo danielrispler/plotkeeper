@@ -1,0 +1,333 @@
+// What a visitor sees of the playable (spec #1608, "What a visitor can do", "The strip" and "On a phone"), in Chrome with `npm run demo:check`:
+// the scene's playable on a computer, on a phone and in a frame. Whatever can be seen or focused is on the short list below, and does
+// something when it is pressed.
+import assert from "node:assert/strict";
+import { cpSync } from "node:fs";
+import { join } from "node:path";
+import { after, before, describe, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { until } from "./chrome.mjs";
+import { makeScene, recordScene } from "./scene.mjs";
+import { serve } from "./serve.mjs";
+import { around, cutTape, key, opens, plate, playFrom, press, state, visit, whole } from "./visitor.mjs";
+
+// Everything a visitor can press, by the spec's words.
+const allowed = {
+  part: '#map .plate-open, #map-sheet .sheet[data-zone] button[data-part]',
+  agent: "#map [data-on-plate]",
+  change: ".map-tray .tray-row[data-pr]",
+  close: "#map-sheet .sheet-close",
+  week: '#map-sheet .sheet-fold[data-fold="week"] > summary',
+  // A step that asks something holds the next one until it is answered.
+  answer: "#map-brief .brief-opt",
+  back: "#map-brief .brief-back",
+  next: "#map-brief #brief-next",
+  leave: "#map-brief .brief-leave",
+  pause: ".demo-strip .demo-pause",
+  replay: ".demo-strip .demo-replay",
+  copy: ".demo-strip .demo-copy",
+  site: ".demo-strip a[href]",
+};
+const lines = {
+  start: "Press a part to see who is working there",
+  part: "This map was explained with Claude. Yours starts free, with names from your folders.",
+  ready: "A change is ready: see what it could break",
+  change: "We made this change for the demo. It is not a bug in shop.",
+};
+
+let scene, server;
+const walks = [];
+const walk = (what, run) => walks.push([what, run]);
+const site = () => ({ work: scene.work, origin: server.origin });
+
+for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => process.exit(1));
+
+before(async () => {
+  scene = makeScene();
+  const recording = await recordScene(scene, 8);
+  const real = join(scene.work, "real");
+  cpSync(recording, real, { recursive: true });
+  // Its last step says as much as a real one does.
+  const words = (length) => "a word of it and then the next one, ".repeat(9).slice(0, length);
+  cutTape(real, () => (line) => {
+    for (const step of (line.name === "pr_brief" && line.body.brief?.brief.chapters[0].steps) || []) {
+      if (step.k === "Could break") Object.assign(step, { h: words(58), b: words(170), risks: [{ ...step.risks[0], trigger: words(110), check: words(125) }], cites: [{ from: "cart/index.ts", quote: "cart" }] });
+    }
+    return line;
+  });
+  playFrom(scene, real, "play");
+  server = await serve(scene.work, {
+    "/": "<!doctype html><title>The site</title>",
+    "/frame": around("/play/?embed", 1120, 700), "/led": around("/play/?embed&strip=off", 820, 1180), "/led-phone": around("/play/?embed&strip=off", 390, 700),
+  });
+});
+after(() => {
+  server?.close();
+  scene?.stop();
+});
+
+// What of a visitor's list is there now, by its name; anything else that can be seen and pressed, or focused, is refused.
+async function onlyTheList(page, seen, when) {
+  const { found, strays } = await page.js(`(() => {
+    const allowed = ${JSON.stringify(allowed)};
+    const can = 'a[href], button, input, select, textarea, summary, [role="button"], [role="link"], [contenteditable]';
+    const found = new Set(), strays = [];
+    for (const node of document.querySelectorAll("*")) {
+      if (!(node.tabIndex >= 0 || node.matches(can)) || !node.checkVisibility({ visibilityProperty: true })) continue;
+      const [name] = Object.entries(allowed).find(([, selector]) => node.matches(selector)) ?? [];
+      if (name) found.add(name);
+      else strays.push(node.outerHTML.slice(0, 160));
+    }
+    for (const hint of document.querySelectorAll('[popover="hint"]:popover-open')) if (hint.checkVisibility()) strays.push(hint.outerHTML);
+    return { found: [...found], strays };
+  })()`);
+  assert.deepEqual(strays, [], `${when}: not on the list`);
+  for (const name of found) seen.add(name);
+}
+// Tab goes over what is on the list and nothing else.
+async function tabOver(page, when) {
+  const at = [];
+  for (let i = 0; i < 25; i++) {
+    await key(page, "Tab");
+    at.push(await page.js(`(() => {
+      const node = document.activeElement;
+      return node === document.body || node.matches(${JSON.stringify(Object.values(allowed).join(", "))}) ? null : node.outerHTML.slice(0, 160);
+    })()`));
+  }
+  assert.deepEqual(at.filter((stray) => stray !== null), [], `${when}: the focus`);
+}
+
+const line = ({ js }) => js(`document.querySelector(".demo-line")?.textContent`);
+const says = (page, words) => until(`"${words}"`, async () => await line(page) === words, 3000);
+// What a press can change: what is open and what it shows, how it plays and what the strip says.
+const look = ({ js }) => js(`JSON.stringify([player.state(), Math.floor(player.recorded() / 1e4), [...document.querySelectorAll("#map-sheet, #map-brief, .demo-strip")].map((node) => node.innerText), [...document.querySelectorAll("#map-sheet details, .brief-opt")].map((node) => node.open ?? node.className + node.ariaPressed)])`);
+// Until neither the panels nor the map glide: what opens takes its time, and on a phone it grows upward.
+const still = (page) => until("the panels to stand", () => page.js(`document.getAnimations().every(({ playState, effect: { target } }) => playState !== "running" || !(target.closest(".map-side, .map-brief") || target.matches(".map-world")))`), 3000);
+const pressed = async (page, done, name, selector = allowed[name]) => {
+  done.add(name);
+  await still(page);
+  return changes(page, name, () => press(page, selector));
+};
+async function changes(page, name, act) {
+  const was = await look(page);
+  await act();
+  await until(`${name} to change something`, async () => await look(page) !== was, 2000);
+}
+
+// What the ring stands on: the part, or the tray.
+const ringed = ({ js }) => js(`(() => {
+  const on = document.getAnimations().filter(({ animationName }) => animationName === "demo-ring").map(({ effect }) => effect.target);
+  if (on.length > 1) return "several rings";
+  const { x, y, right, bottom } = on[0]?.getBoundingClientRect() ?? {};
+  if (!on[0]) return null;
+  if (x < 0 || y < 0 || right > document.documentElement.clientWidth || bottom > document.documentElement.clientHeight) return "out of view";
+  return on[0].matches(".plate:has([data-on-plate])") ? "part" : on[0].matches(".map-tray") ? "change" : on[0].outerHTML.slice(0, 160);
+})()`);
+const rings = (page, what) => until(`a ring on the ${what}`, async () => {
+  const on = await ringed(page);
+  assert(on === null || on === what, on);
+  return on;
+}, 6000);
+
+const step = ({ js }) => js(`document.querySelector("#map-brief .brief-kick")?.innerText`);
+const lastStep = (page) => until("Could break", async () => /could break/i.test(await step(page)) && page.js(`!document.querySelector(".brief-cols.swap")`), 4000);
+
+async function readsAPart(page, seen, done) {
+  await pressed(page, done, "part", plate("cart"));
+  await opens(page, "part");
+  await whole(page, "#map-sheet");
+  await says(page, lines.part);
+  assert.equal(await ringed(page), null);
+  await onlyTheList(page, seen, "a part");
+  await tabOver(page, "a part");
+  await pressed(page, done, "week");
+  await onlyTheList(page, seen, "a part's week");
+  // It is hidden in the panel for a visitor alone: a film can show the panel whole.
+  const details = `document.querySelector("#map-sheet .sheet-details").checkVisibility()`;
+  assert.deepEqual(await page.js(`(() => { const { dataset } = document.documentElement; const was = ${details}; dataset.demoSheet = "whole"; const whole = ${details}; dataset.demoSheet = "short"; return [was, whole]; })()`), [false, true]);
+  await pressed(page, done, "close");
+  await opens(page, null);
+}
+
+async function readsTheChange(page, seen, done, width) {
+  await says(page, lines.ready);
+  await rings(page, "change");
+  await pressed(page, done, "change");
+  await opens(page, "change");
+  await says(page, lines.change);
+  await whole(page, "#map-brief");
+  await onlyTheList(page, seen, "the explanation");
+  await pressed(page, done, "answer");
+  await pressed(page, done, "next");
+  await pressed(page, done, "next");
+  await lastStep(page);
+  await onlyTheList(page, seen, "Could break");
+  await tabOver(page, "Could break");
+  const { hidden, card, room } = await page.js(`(({ scrollHeight, clientHeight }, card) => ({ hidden: scrollHeight - clientHeight, card: card.toJSON(), room: [innerWidth, document.documentElement.clientHeight] }))(document.querySelector(".brief-cols"), document.getElementById("map-brief").getBoundingClientRect())`);
+  if (width < 640) assert(hidden <= 0, `"Could break" needs a scroll of ${hidden} px`);
+  assert(card.left >= 0 && card.top >= 0 && card.right <= room[0] && card.bottom <= room[1], "the card stands inside");
+  await pressed(page, done, "back");
+  await until("the step before", async () => /now/i.test(await step(page)), 2000);
+  await pressed(page, done, "next");
+  await lastStep(page);
+  await pressed(page, done, "next");
+  await opens(page, null);
+  await says(page, "");
+  await pressed(page, done, "change");
+  await opens(page, "change");
+  await pressed(page, done, "leave");
+  await opens(page, null);
+}
+
+const names = `[...document.querySelectorAll("#map .plate .plate-name")].filter((name) => {
+  const [it, plate] = [name, name.closest(".plate")].map((node) => node.getBoundingClientRect());
+  const words = document.createRange();
+  words.selectNodeContents(name);
+  const { width, height } = words.getBoundingClientRect();
+  const over = document.elementFromPoint(it.x + it.width / 2, it.y + it.height / 2);
+  return name.scrollWidth > name.clientWidth || width > it.width + 1 || height > it.height + 1 || plate.left < 0 || plate.right > innerWidth || over?.closest(".plate") !== name.closest(".plate");
+}).map(({ textContent }) => textContent)`;
+
+async function usesTheStrip(page, done, own) {
+  const pause = ({ js }) => js(`document.querySelector(".demo-pause").textContent`);
+  await pressed(page, done, "pause");
+  assert.deepEqual([await pause(page), (await state(page)).paused], ["Play", true]);
+  await pressed(page, done, "pause");
+  assert.deepEqual([await pause(page), (await state(page)).paused], ["Pause", false]);
+  await until("the end", async () => (await state(page)).clock === "ended", 15_000);
+  assert.equal(await pause(page), "Play");
+  await pressed(page, done, "pause");
+  await until("it starts over", async () => (await state(page)).clock === "playing", 3000);
+  await press(page, plate("cart"));
+  await opens(page, "part");
+  await pressed(page, done, "replay");
+  await opens(page, null);
+  assert.equal(await page.js(`document.querySelector(".demo-said").textContent`), "Recorded session · 8 s, waits shortened");
+  const there = await page.js(`[...document.querySelectorAll(".demo-copy, .demo-strip a")].map((node) => node.checkVisibility())`);
+  if (!own) return assert.deepEqual(there, [], "the page around it has its own");
+  await page.js(`(() => { const { clipboard } = navigator; const write = clipboard.writeText.bind(clipboard); clipboard.writeText = (words) => { window.copied = words; return write(words); }; })()`);
+  await pressed(page, done, "copy");
+  assert.deepEqual([await page.js("copied"), await page.js(`document.querySelector(".demo-told").textContent`)], ["npx plotkeeper", "Copied"]);
+  done.add("site");
+  await press(page, allowed.site);
+  await until("the site", () => page.outside(`document.title === "The site"`), 3000);
+}
+
+for (const [what, path, given, own] of [
+  ["on a computer", "/play/", { width: 1440, height: 900, visitor: "mouse" }, true],
+  ["on a phone", "/play/", { width: 390, height: 844, visitor: "touch" }, true],
+  ["in a frame", "/frame", { width: 1300, height: 900, visitor: "mouse" }, false],
+]) {
+  walk(`what is there works ${what}`, async (t) => {
+    const [seen, done] = [new Set(), new Set()];
+    const page = await visit(t, site(), path, given);
+    await says(page, lines.start);
+    assert.equal(await ringed(page), null, "not at once");
+    await rings(page, "part");
+    await onlyTheList(page, seen, "the map");
+    await tabOver(page, "the map");
+    assert.deepEqual(await page.js(names), [], "each part's name is whole and in view");
+    await readsAPart(page, seen, done);
+    await readsTheChange(page, seen, done, given.width);
+    assert.equal(await ringed(page), null, "each ring is gone for good");
+    // One that is on its way is let through to its part.
+    await page.js("player.pause()");
+    await until("nobody on the way", () => page.js(`!document.querySelector("#map .travels")`), 5000);
+    await pressed(page, done, "agent", await until("an agent in reach", () => page.js(`(() => {
+      const agent = [...document.querySelectorAll(".plate .avatar[data-on-plate]")].find((node) => { const { x, y, width, height } = node.getBoundingClientRect(); return node.contains(document.elementFromPoint(x + width / 2, y + height / 2)); });
+      return agent && '#map .plate[data-id="' + agent.closest(".plate").dataset.id + '"] .avatar[data-on-plate]';
+    })()`), 5000));
+    await opens(page, "part");
+    await press(page, allowed.close);
+    await opens(page, null);
+    await page.js("player.play()");
+    await usesTheStrip(page, done, own);
+    assert.deepEqual([...seen].filter((name) => !done.has(name)), [], "each was pressed");
+    assert.deepEqual(page.errors, []);
+  });
+}
+
+walk("the page around a frame without the strip offers the change itself", async (t) => {
+  const page = await visit(t, site(), "/led", { width: 900, height: 1300, visitor: "mouse" });
+  assert.notEqual(await page.js("player.change()"), null, "the change is ready");
+  const [seen, tray] = [new Set(), `document.getElementById("map-tray").checkVisibility()`];
+  await rings(page, "part");
+  await onlyTheList(page, seen, "the map");
+  await tabOver(page, "the map");
+  assert.deepEqual([...seen].sort(), ["agent", "part"]);
+  await press(page, plate("cart"));
+  await opens(page, "part");
+  await press(page, allowed.close);
+  await opens(page, null);
+  await delay(500);
+  assert.deepEqual([await ringed(page), await page.js(tray)], [null, false], "nothing points to what isn't there");
+  await page.outside(`frame.contentWindow.demo.openChange("last")`);
+  await opens(page, "change", "page");
+  await lastStep(page);
+  await onlyTheList(page, seen, "the explanation");
+  assert.equal(await page.outside("document.activeElement === frame.contentDocument.activeElement"), false);
+  // The page around it moves the card beside its own words.
+  const card = () => page.js(`(({ left, right }) => [left, right, innerWidth])(document.getElementById("map-brief").getBoundingClientRect())`);
+  const starts = (px) => page.js(`document.documentElement.style.setProperty("--demo-change-start", "${px}")`);
+  const [stood] = await card();
+  await starts("100px");
+  const [moved] = await card();
+  assert(moved > stood + 40, `the card moves: ${stood} to ${moved}`);
+  await starts("5000px");
+  const [far, right, room] = await card();
+  assert(far > moved && right <= room, "and stays inside");
+  await page.outside("frame.contentWindow.demo.close()");
+  await opens(page, null);
+  // And a part's panel under them.
+  await page.js(`document.documentElement.style.setProperty("--demo-part-top", "1000px")`);
+  await page.outside(`frame.contentWindow.demo.open("orders")`);
+  await opens(page, "part", "page");
+  await whole(page, "#map-sheet");
+  const [title, close, foot, height] = await page.js(`(() => {
+    const [title, close, panel] = ["#map-sheet .sheet-name", "#map-sheet .sheet-close", "#map-side"].map((selector) => document.querySelector(selector).getBoundingClientRect());
+    return [title.top, close.top, panel.bottom, document.documentElement.clientHeight];
+  })()`);
+  assert(title > 1000 && close > 1000 && foot <= height, `the panel is under the line and inside: ${title}, ${close}, ${foot} of ${height}`);
+  assert.deepEqual(page.errors, []);
+});
+
+walk("on a phone the card in a led frame keeps its place", async (t) => {
+  const page = await visit(t, site(), "/led-phone", { width: 390, height: 844, visitor: "touch" });
+  await page.js(`document.documentElement.style.setProperty("--demo-change-start", "300px")`);
+  await page.outside(`frame.contentWindow.demo.openChange("last")`);
+  await opens(page, "change", "page");
+  await lastStep(page);
+  assert.equal(await page.js(`document.getElementById("map-tray").checkVisibility()`), false);
+  const [left, right] = await page.js(`(({ left, right }) => [left, innerWidth - right])(document.getElementById("map-brief").getBoundingClientRect())`);
+  assert.equal(left, right);
+});
+
+walk("the strip looks and stands as the page around it says", async (t) => {
+  const page = await visit(t, site(), "/frame", { width: 1300, height: 900, visitor: "mouse" });
+  await page.outside(`(() => {
+    const { style } = frame.contentDocument.documentElement;
+    for (const [name, value] of Object.entries({ ground: "rgb(1, 2, 3)", text: "rgb(4, 5, 6)", font: "Georgia", size: "20px", place: "10px 12px auto auto" })) style.setProperty("--demo-" + name, value);
+  })()`);
+  assert.deepEqual(await page.js(`(() => {
+    const strip = document.querySelector(".demo-strip");
+    const { backgroundColor, color, fontFamily, fontSize } = getComputedStyle(strip);
+    const { top, right } = strip.getBoundingClientRect();
+    return [backgroundColor, color, fontFamily, fontSize, top, innerWidth - right];
+  })()`), ["rgb(1, 2, 3)", "rgb(4, 5, 6)", "Georgia", "20px", 10, 12]);
+});
+
+walk("with reduced motion the ring stands still, and without the strip the change is still offered", async (t) => {
+  const page = await visit(t, site(), "/play/?strip=off", { width: 1440, height: 900, visitor: "mouse", media: { name: "prefers-reduced-motion", value: "reduce" } });
+  const ring = `[...document.querySelectorAll(".plate, .map-tray")].filter((node) => { const { outlineStyle, outlineColor } = getComputedStyle(node); return outlineStyle === "solid" && !/, 0\\)$|transparent/.test(outlineColor); }).map((node) => node.dataset.id ?? node.id)`;
+  await until("a ring", async () => (await page.js(ring)).length === 1, 6000);
+  assert.equal(await page.js("document.getAnimations().length"), 0);
+  assert.equal(await page.js(`document.querySelector(".demo-strip")`), null);
+  await press(page, plate("cart"));
+  await opens(page, "part");
+  await press(page, allowed.close);
+  await until("the ring on the change", async () => (await page.js(ring)).join() === "map-tray", 3000);
+});
+
+describe("a visitor's view", { concurrency: 4 }, () => {
+  for (const [what, run] of walks) test(what, { timeout: 120_000 }, run);
+});

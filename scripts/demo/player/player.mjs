@@ -42,6 +42,8 @@ const clock = clockOf(recording, {
     if (sessions) tell(sessions);
     comes(now);
     if (clock.ended()) atEnd();
+    // The change can have become ready.
+    else rest();
   },
 });
 const tell = ({ name, data }) => source?.dispatchEvent(new MessageEvent(name, { data: JSON.stringify(later(data, clock.later())) }));
@@ -381,6 +383,8 @@ export const player = {
   pause: () => pause(byVisitor),
   play: () => play(byVisitor),
   replay: () => void replay(),
+  /** The recorded project's folder. */
+  project,
   /** How long the recording really was, in milliseconds. */
   length: to - from,
   /** The recorded time now playing. */
