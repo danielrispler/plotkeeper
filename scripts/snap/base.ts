@@ -4,10 +4,12 @@
 // other command, and adding one to the map without a reply here fails `tsc` too.
 
 import type { Platform } from "../../ui/settings.ts";
-import type { Command, Reply, Selection } from "../../ui/types.ts";
+import type { Command, HistoryRow, Reply, Selection } from "../../ui/types.ts";
 
 // A reply that depends on one argument: { __by: "id", values: { <id>: reply } }.
 type ByArg<T> = { __by: string; values: Record<string, T> };
+// `history`'s reply over the fixture's own sessions, with these rows beside them: the stored and the hidden ones (page.mjs).
+type Kept = { __kept: HistoryRow[] };
 
 // The commands whose reply the window reads.
 type ReadCommand = { [C in Command]: Reply<C> extends void ? (void extends Reply<C> ? never : C) : C }[Command];
@@ -20,7 +22,7 @@ type ReadCommand = { [C in Command]: Reply<C> extends void ? (void extends Reply
 // `budget` is the page's virtual time in ms, for a fixture whose script runs past the default 5 s (snap.mjs).
 // `readyWithin`, for the self-check alone, is how many ms its page may take to be ready.
 // `heldAnswer`, for the self-check alone, stops the page's virtual time at its first real input, as GitHub's Macs can (shared.mjs).
-export type Fixture = { [C in Command]?: Reply<C> | ByArg<Reply<C>> } & { appErrors?: { message: string; save: boolean }[]; snapSetup?: string; snapScript?: string; snapDone?: string; realPointer?: boolean; realKeys?: boolean; realTime?: string | false; platform?: Platform; motion?: "full" | "reduce"; contrast?: boolean; touch?: boolean; budget?: number; heldAnswer?: boolean; readyWithin?: number; portLine?: boolean; storage?: Record<string, string> };
+export type Fixture = { [C in Command]?: Reply<C> | ByArg<Reply<C>> | (C extends "history" ? Kept : never) } & { appErrors?: { message: string; save: boolean }[]; snapSetup?: string; snapScript?: string; snapDone?: string; realPointer?: boolean; realKeys?: boolean; realTime?: string | false; platform?: Platform; motion?: "full" | "reduce"; contrast?: boolean; touch?: boolean; budget?: number; heldAnswer?: boolean; readyWithin?: number; portLine?: boolean; storage?: Record<string, string> };
 
 /**
  * `settled(node)` waits until every transition and scripted movement under the node has ended, the camera's glide included, however slow the
@@ -236,8 +238,7 @@ export const base = {
   select: noSelection,
   selected: noSelection,
   sessions: [],
-  hidden_sessions: [],
-  history: { rows: [], more: false, history: 0, hidden: 0 },
+  history: { __kept: [] },
   history_row: null,
   remove_api_key: null,
   set_api_key: null,
@@ -274,4 +275,4 @@ export const base = {
   map_restore: { state: "saved", exclude_failed: false },
   writers: { writers: [{ kind: "claude", name: "Claude", found: true, models: ["haiku", "sonnet", "opus", "fable"], efforts: ["", "low", "medium", "high"] }, { kind: "agy", name: "Antigravity", found: true, models: ["gemini-4-neon-low"], efforts: [] }], summaries_on: true, briefs: true, keys: [], base_url: null, key_store: "the macOS Keychain" },
   test_writer: { outcome: "passed", line: "Passed: `claude` answered. Summaries are written with it.", settings: null },
-} satisfies { [C in ReadCommand]: Reply<C> };
+} satisfies { [C in ReadCommand]: Reply<C> | (C extends "history" ? Kept : never) };

@@ -7,7 +7,7 @@ import { failure, hint, invoke, pressable, text } from "./dom.js";
 import type { RuledOutNote } from "./types.js";
 
 /** Open turn and whether a session is still kept, from `selection.ts`: given at start, so this module imports neither it nor the session history. */
-export type Turns = { kept: (session: string) => boolean; open: (session: string, turn: string) => void };
+export type Turns = { kept: (session: string) => Promise<boolean>; open: (session: string, turn: string) => void };
 let turns: Turns | null = null;
 export function startRuledOut(given: Turns) {
   turns = given;
@@ -152,11 +152,10 @@ function detailOf(note: RuledOutNote, gone: boolean, act: (command: "ruled_out_d
   }
   if (note.was) detail.append(text("p", `Replaced an earlier note: ${note.was}`, "sheet-ruled-was"));
   const actions = text("div", "", "sheet-ruled-actions");
-  if (turns?.kept(note.session)) {
-    const open = pressable(text("button", "Open turn", "btn quiet sheet-ruled-open"), null, () => turns?.open(note.session, note.turn));
-    hint(open, "Open this turn in the session's Timeline");
-    actions.append(open);
-  } else actions.append(text("span", "(session no longer kept)", "sheet-ruled-gone"));
+  const open = pressable(text("button", "Open turn", "btn quiet sheet-ruled-open"), null, () => turns?.open(note.session, note.turn));
+  actions.append(hint(open, "Open this turn in the session's Timeline"));
+  // The server tells of a session in no list (#1531). One it can't tell of keeps the button, whose press says why.
+  turns?.kept(note.session).then((kept) => kept || open.replaceWith(text("span", "(session no longer kept)", "sheet-ruled-gone")), failure("history_row"));
   const [word, command, words] = gone
     ? (["Restore", "ruled_out_restore", "Show this note again, on every part it is on"] as const)
     : (["Dismiss", "ruled_out_dismiss", "Hide this note on every part it is on"] as const);

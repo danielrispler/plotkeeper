@@ -238,19 +238,34 @@ fn a_hidden_session_is_in_the_hidden_view_until_it_is_unhidden_or_starts_across_
     };
     let row = |id: &str, state: &str| (id.to_owned(), state.to_owned());
     let (s1, s2) = (row("s1", "ended"), row("s2", "your_turn"));
-    // The list and the hidden sessions as a page that opens reads them, then as the stream last sent them.
+    // The rows of the Hidden view, which a page asks for.
+    let hidden = |app: &Arc<App>| {
+        let args = serde_json::json!({ "query": "", "view": "hidden", "before": null });
+        call(app, "history", args).unwrap()["rows"].take()
+    };
+    // The list as a page that opens reads it and as the stream last sent it, then the hidden sessions as a page reads them and
+    // how many the stream last said there are.
     let shown = |app: &Arc<App>, sink: &FakeSink| {
-        let none = serde_json::json!({});
-        let read = ["sessions", "hidden_sessions"].map(|name| call(app, name, none.clone()));
-        let sent = ["sessions", "hidden"].map(|name| sink.take(name).pop());
+        let read = call(app, "sessions", serde_json::json!({}));
+        let sent = sink.take("sessions").pop();
+        let ids = (hidden(app).as_array().unwrap().iter())
+            .map(|row| row["id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        let count = sink.take("history").pop();
         (
-            read.map(|list| list.map(|l| rows(&l))),
-            sent.map(|list| list.map(|l| rows(&l))),
+            [read, sent].map(|list| list.map(|l| rows(&l))),
+            ids,
+            count.and_then(|counts| counts["hidden"].as_u64()),
         )
     };
     let both = |list: &[&(String, String)], hidden: &[&(String, String)]| {
-        let each = [list, hidden].map(|rows| Some(rows.iter().map(|r| (*r).clone()).collect()));
-        (each.clone(), each)
+        let list: Vec<_> = list.iter().map(|row| (*row).clone()).collect();
+        let ids: Vec<_> = hidden.iter().map(|(id, _)| id.clone()).collect();
+        (
+            [Some(list.clone()), Some(list)],
+            ids,
+            Some(hidden.len() as u64),
+        )
     };
 
     let (live, sink) = app(&log);
@@ -260,14 +275,13 @@ fn a_hidden_session_is_in_the_hidden_view_until_it_is_unhidden_or_starts_across_
     call(&live, "delete_session", serde_json::json!({ "id": "s1" }));
     follower.pass();
     assert_eq!(shown(&live, &sink), both(&[&s2], &[&s1]), "hidden");
-    let hidden = call(&live, "hidden_sessions", serde_json::Value::Null).unwrap();
-    let words = serde_json::json!([{ "prompt": "Stop sending the deleted shapes" }]);
-    assert_eq!(hidden[0]["turns"], words, "the page names it by them");
+    let name = hidden(&live)[0]["name"].take();
+    assert_eq!(name, "Stop sending the deleted shapes", "its first prompt");
     // Another line's pass looks at both again.
     write("s2", "SessionStart", "");
     follower.pass();
     assert_eq!(
-        sink.take("hidden"),
+        sink.take("history"),
         Vec::<serde_json::Value>::new(),
         "unchanged"
     );

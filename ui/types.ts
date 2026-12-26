@@ -287,15 +287,6 @@ export type Session = {
   since_looked: Since;
 };
 /**
- * A session Daniel hid, as History's Hidden view gets it (#1536): what names it, finds it and says where Unhide puts it. `agent` is its
- * agent's name; `turns` holds its first prompt alone, and only while it has no other name.
- */
-export type HiddenSession = Pick<Session, "id" | "name" | "prompt_name" | "identity" | "folder_name" | "project" | "last_event_at" | "state" | "off_list"> & {
-  agent: string;
-  turns: Pick<Turn, "prompt">[];
-  transcript: Pick<Transcript, "branch">;
-};
-/**
  * One session of History, in memory or in a file of its own (#1530), as `history` and `history_row` give it. `in_history` says whether an
  * unhide puts it in History, not in the list; one that is `unreadable` can't be opened, and may stand beside a row of the same id, what
  * plotkeeper has of the session since.
@@ -310,7 +301,7 @@ export type HistoryRow = Pick<Session, "id" | "project" | "last_event_at"> & {
   in_history: boolean;
   unreadable: boolean;
 };
-/** How many sessions each view of History holds, which the `history` event sends when one changes. */
+/** How many sessions each view of History holds, which the `history` event sends when one changes, or a row does. */
 export type HistoryCounts = { history: number; hidden: number };
 /** One page of a view of History, newest first; `more` when rows come after it. */
 export type SessionHistory = HistoryCounts & { rows: HistoryRow[]; more: boolean };
@@ -1281,9 +1272,8 @@ export interface Commands {
   check_output: { args: { session: string; agent?: string | null; call: string }; reply: CheckOutput | null };
   clear_session: { args: { id: string; lastEventAt: number }; reply: void };
   delete_session: { args: { id: string }; reply: void };
-  hidden_sessions: { args: None; reply: HiddenSession[] };
   // `before` is the last row of the page before, or null for the first page.
-  history: { args: { query: string; view: "ended" | "hidden"; before: Pick<HistoryRow, "last_event_at" | "id"> | null }; reply: SessionHistory };
+  history: { args: { query: string; view: "ended" | "hidden"; before: Pick<HistoryRow, "last_event_at" | "id" | "unreadable"> | null }; reply: SessionHistory };
   history_row: { args: { id: string }; reply: HistoryRow | null };
   unhide_session: { args: { id: string }; reply: void };
   failed_check_name: { args: { tail: string; suite: string; worktree: string }; reply: string };

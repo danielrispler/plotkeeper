@@ -84,7 +84,6 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
     let app = &**app;
     match name {
         "sessions" => Ok(crate::sessions(app)),
-        "hidden_sessions" => Ok(crate::hidden_sessions(app)),
         "history" => out(crate::session_history(
             app,
             &arg::<String>(a, "query")?,

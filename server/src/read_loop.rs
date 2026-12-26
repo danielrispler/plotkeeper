@@ -1,13 +1,12 @@
 //! The read loop (danielrispler/plotkeeper#324, spec #319 "The server"): it reads the event log's day files from where the
 //! saved state stopped, or from the first, each to its end and then the next (spec #1072), and sends what changed to the
-//! [`Sink`](crate::Sink) the shell set: the session list, the hidden sessions, History's counts, the selection, the cards, the
-//! notices (a `notification` event). It holds no window: whether Daniel is looking comes from the sink's `focused`. It never marks a
+//! [`Sink`](crate::Sink) the shell set: the session list, History's counts, the selection, the cards, the notices (a
+//! `notification` event). It holds no window: whether Daniel is looking comes from the sink's `focused`. It never marks a
 //! session seen: the page does, on Daniel's act (`see_session`, #1019).
 
 use crate::{
-    App, CardsKey, HistoryCounts, PROCESS_CHECK, append_to, cards, current_cards_key,
-    hidden_sessions, history_counts, process_ends, refresh_landed, report, resume, save_roots,
-    save_state, selected,
+    App, CardsKey, HistoryCounts, PROCESS_CHECK, append_to, cards, current_cards_key, history_mark,
+    process_ends, refresh_landed, report, resume, save_roots, save_state, selected,
     session_files::{self, Again, Moved, SessionFiles},
     sessions, set_state_aside, unsaved, warn_log,
 };
@@ -32,8 +31,7 @@ use studio_understanding::{
 #[derive(Default)]
 struct Sent {
     list: Option<serde_json::Value>,
-    hidden: Option<serde_json::Value>,
-    history: Option<HistoryCounts>,
+    history: Option<(HistoryCounts, u64)>,
     projects: Option<Vec<crate::projects::Project>>,
     selected: Option<serde_json::Value>,
     cards: Option<CardsKey>,
@@ -51,8 +49,9 @@ impl Sent {
         }
     }
 
-    /// Sends the session list, the hidden sessions, how many History holds, the saved projects and the selection, each only if
-    /// it changed. A session in a repository not yet saved adds it first (`projects.rs`).
+    /// Sends the session list, how many History holds, the saved projects and the selection, each only if it changed. History's
+    /// counts are also sent when a row of it changed, which tells an open History to ask again. A session in a repository not
+    /// yet saved adds it first (`projects.rs`).
     fn list(&mut self, app: &App) {
         see_projects(app);
         let projects = app.projects.list();
@@ -66,15 +65,10 @@ impl Sent {
             app.events.emit("sessions", list.clone());
             self.list = Some(list);
         }
-        let hidden = hidden_sessions(app);
-        if self.hidden.as_ref() != Some(&hidden) {
-            app.events.emit("hidden", hidden.clone());
-            self.hidden = Some(hidden);
-        }
-        let history = history_counts(app);
+        let history = history_mark(app);
         if self.history != Some(history) {
             app.events
-                .emit("history", serde_json::to_value(history).unwrap());
+                .emit("history", serde_json::to_value(history.0).unwrap());
             self.history = Some(history);
         }
         let selected = selected(app);
