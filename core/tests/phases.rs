@@ -3,7 +3,7 @@
 //! `/wayfinder` session of danielrispler/Falinks#338's, every text replaced by "…", commands kept only as the phase
 //! signals they carry), and check the phases each passes through and the estimate it shows.
 
-use studio_core::{Phase, Studio, Work};
+use studio_core::{Phase, StoredWork, Studio, Work};
 
 const ORDINARY: &str = include_str!("fixtures/ordinary-tickets.jsonl");
 
@@ -163,6 +163,35 @@ fn with_20_past_sessions_of_its_kind_a_session_shows_a_range_that_updates_as_pha
     assert_eq!(shown(&past, 5), Some((3 * MIN, 3 * MIN)));
     // With one past session less, no estimate.
     assert_eq!(shown(&past[ticket(0, 0, 10).len()..], 3), None);
+
+    // The same with past sessions out of memory, their work kept as the server hands it: `kept` of them, the
+    // first `gone` of those out of memory. One that came back is in both, and counts once.
+    let stored = |past: &[String], kept: usize, gone: usize, lines: usize| {
+        let mut studio = Studio::replayed(past);
+        let mut ids: Vec<String> = (studio.sessions().iter())
+            .map(|s| s.agent.id.clone())
+            .collect();
+        ids.sort();
+        let work = ids[..kept].iter().map(|id| {
+            let session = studio.session(id).unwrap();
+            StoredWork {
+                id: id.clone(),
+                started_at: session.agent.started_at,
+                work: session.work.clone(),
+            }
+        });
+        studio.keep_stored_work(work.collect());
+        studio.let_go(&ids[..gone]);
+        now[..lines].iter().for_each(|line| studio.replay(line));
+        let id = "5e1f0c2a-0000-4a00-8000-000000000099";
+        studio.session(id).unwrap().work.estimate.range
+    };
+    for lines in [2, 3, 5] {
+        assert_eq!(stored(&past, 20, 20, lines), shown(&past, lines), "{lines}");
+        assert_eq!(stored(&past, 12, 12, lines), shown(&past, lines), "{lines}");
+    }
+    let one_less = &past[ticket(0, 0, 10).len()..];
+    assert_eq!(stored(one_less, 19, 18, 3), None);
 }
 
 #[test]

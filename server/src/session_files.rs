@@ -348,6 +348,18 @@ impl SessionFiles {
         self.entries.values().map(|entry| &entry.row.summary)
     }
 
+    /// The files whose first lines could not be read, so what they say may be missing from `summaries`; the folder itself
+    /// when it could not be listed. Only as `open` found them.
+    pub fn unread(&self) -> Vec<PathBuf> {
+        if !self.listed {
+            return vec![self.dir.clone()];
+        }
+        let damaged = (self.entries.iter()).filter(|(_, entry)| entry.whole == Some(false));
+        let mut files: Vec<PathBuf> = damaged.map(|(id, _)| self.file(id)).collect();
+        files.sort();
+        files
+    }
+
     /// The stored sessions to show beside those in memory, `core`'s, each with whether its file is known to be damaged. One
     /// that came back is memory's alone, but a damaged file shows beside what memory has of its session since, which holds
     /// less.
