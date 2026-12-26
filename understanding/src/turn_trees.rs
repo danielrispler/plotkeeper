@@ -4,7 +4,7 @@
 //! - `numstat`: the line counts of the files that differ between two trees. A rename is one row; a
 //!   binary file has no counts, nor has one whose contents are not kept (`changed_files`).
 //! - `hunk`: one file's diff between two trees, which file rows, cards and the diff pane reuse.
-//! - `anchor`: a ref under `refs/plotkeeper/turns/` on each tree of an ended turn. The hook's trees
+//! - `anchor_turn`: a ref under `refs/plotkeeper/turns/` on each tree of an ended turn. The hook's trees
 //!   are loose, unreferenced objects, which `git gc` prunes after two weeks (at once with
 //!   `--prune=now`); a ref keeps the tree and every blob it holds, so a turn's hunks stay readable.
 
@@ -12,6 +12,7 @@ use crate::fingerprint::{GIT_LIMIT, git, is_own, names, reflog};
 use std::{
     collections::{HashMap, HashSet},
     fs,
+    io::ErrorKind,
     path::Path,
 };
 use std::{path::PathBuf, process::Command, sync::Mutex, time::Duration};
@@ -19,7 +20,7 @@ use studio_core::{
     Facts, Numstat, RootDiff, Studio, TurnDiff, TurnFiles, TurnFilesSnapshot, compute_turn_files,
 };
 use studio_hook::secrets::{STAND_IN, Secret, secret_named};
-use studio_workbench::run::{self, run_until};
+use studio_workbench::run::{self, RunError, run_until};
 
 /// The refs' namespace.
 const REFS: &str = "refs/plotkeeper/turns";
@@ -370,7 +371,50 @@ pub fn anchor(root: &Path, session: &str, turn: usize, side: &str, tree: &str) -
     git(root, &["update-ref", &name, tree]).map(drop)
 }
 
+/// Saves the trees of the ended turn `ask` from `git gc`, in each of its worktrees `saves` says yes to.
+/// Only the read loop's pass over an ended turn calls it, so nothing that reads a turn brings back a deleted ref.
+pub fn anchor_turn(ask: &TurnDiff, saves: impl Fn(&Path) -> bool) {
+    if !ask.ended || !studio_hook::answer::is_file_safe(&ask.session_id) {
+        return;
+    }
+    for trees in &ask.trees {
+        let root = Path::new(&trees.root);
+        let Some(end) = trees.end.as_ref().filter(|_| saves(root)) else {
+            continue;
+        };
+        for (side, tree) in [("start", &trees.start), ("end", end)] {
+            anchor(root, &ask.session_id, ask.turn, side, tree);
+        }
+    }
+}
+
+/// The Git folder that the checkout at `root` shares with every other worktree of its repository, or `None` when `root`
+/// is no checkout. It is read from the files, so the read loop can ask without starting `git`.
+pub fn shared_git_folder(root: &Path) -> Option<PathBuf> {
+    // A relative one would be looked up from the program's own folder.
+    if !root.is_absolute() {
+        return None;
+    }
+    let mut git = root.join(".git");
+    if !git.is_dir() {
+        // A linked worktree's, or a submodule's: a file that names its Git folder.
+        let text = fs::read_to_string(&git).ok()?;
+        git = root.join(
+            text.strip_prefix("gitdir: ")?
+                .trim_end_matches(['\r', '\n']),
+        );
+    }
+    match fs::read_to_string(git.join("commondir")) {
+        Ok(shared) => git.push(shared.trim_end_matches(['\r', '\n'])),
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(_) => return None,
+    }
+    git.join("HEAD").symlink_metadata().ok()?;
+    git.canonicalize().ok()
+}
+
 /// The shared Git directory of a checkout with saved turn diffs. Linked worktrees share one set of refs.
+#[derive(PartialEq)]
 pub struct SavedDiffs {
     common: PathBuf,
     deletes: Vec<u8>,
@@ -443,7 +487,7 @@ impl SavedDiffs {
 
     /// Delete just the refs found before consent, in one transaction. Never follow a symbolic
     /// ref to a branch, and refuse the transaction if a tree has since changed.
-    pub fn delete(self) -> Result<(), String> {
+    pub fn delete(&self) -> Result<(), RunError> {
         run::run_until_with_input(
             refs_command(&self.common).args([
                 "--git-dir=.",
@@ -456,7 +500,6 @@ impl SavedDiffs {
             REFS_LIMIT,
         )
         .map(drop)
-        .map_err(|e| e.to_string())
     }
 
     /// The repository identity across worktrees.
@@ -476,10 +519,8 @@ fn hash(root: &Path) -> u32 {
 
 /// The numstat of each worktree `ask` names, for the core's `set_turn_files`: `None` when none
 /// could be diffed, or every one held more than `MAX_TURN_FILES` files, which `warn` hears of (with
-/// no file's path). A running turn's end is the worktree's tree now. An ended turn's trees are
-/// anchored first, so they outlive `git gc`.
+/// no file's path). A running turn's end is the worktree's tree now. It only reads: `anchor_turn` saves an ended turn's trees.
 pub fn turn_diffs(ask: &TurnDiff, warn: &mut dyn FnMut(String)) -> Option<Vec<RootDiff>> {
-    let safe = studio_hook::answer::is_file_safe(&ask.session_id);
     let diffs: Vec<RootDiff> = ask
         .trees
         .iter()
@@ -489,11 +530,6 @@ pub fn turn_diffs(ask: &TurnDiff, warn: &mut dyn FnMut(String)) -> Option<Vec<Ro
                 Some(end) => end.clone(),
                 None => studio_hook::record_tree(root)?.1,
             };
-            if ask.ended && safe {
-                for (side, tree) in [("start", &trees.start), ("end", &end)] {
-                    anchor(root, &ask.session_id, ask.turn, side, tree);
-                }
-            }
             let count = changed(root, &trees.start, &end)?;
             if count > MAX_TURN_FILES {
                 warn(format!(

@@ -53,6 +53,25 @@ Three caches beside the log keep what git answered, so a restart asks git only f
 - `ratify-changes.json`: the map items each landed commit changed, by repository and commit, the Ratify step's and the map's pending items. A commit never changes, so an entry never expires; a read git did not answer is not kept.
 - `part-births.json`: when each part first entered the map on the default branch, by repository and part, the staleness baseline of a part added later. A part not on it yet is kept with the default branch's commit it was read at, and read again once that commit moves.
 
+## The saved diffs
+
+When a turn has ended, the read loop saves its diff in the turn's own repository: a ref on each worktree's start and end tree, under `refs/plotkeeper/turns/<session>/<turn>/`, so `git gc` keeps what the diff reads. Linked worktrees share their repository's refs, and so does every plotkeeper on the machine. Only that pass saves them: a summary, an Ask or a part's line reads the trees and saves none. A turn's file list and line counts are in the data folder, and stay without its saved diff.
+
+`saved-diffs.json` in the data folder decides when they are deleted and not saved again:
+
+- `earlier_version`: whether an earlier version used this data folder. The first start that finds no such file writes it, before the event log's migration and before it saves a state of its own: `true` when the folder holds a `studio-state.json` or one set aside. It never changes after.
+- `repositories`: the answers, by the absolute path of the repository's shared Git folder, so its worktrees have one between them. An entry with `deleted_at` holds when its saved diffs were last deleted, in Unix milliseconds; one without it is a no.
+
+The page's commands take a `project`, any checkout of the repository:
+
+- `saved_diffs` answers `{ ask, found }`. `found` says whether the repository has a ref under `refs/plotkeeper/turns/`. `ask` says that it has, that an earlier version used the folder, and that the repository has no answer yet. A folder that is gone or is no Git repository answers false for both.
+- `delete_saved_diffs` deletes every such ref there is at the press, in one Git transaction, and touches no other ref, no file and not the index. If one changed in between it deletes none, remembers nothing and says to press again. It works after either answer.
+- `keep_saved_diffs` remembers a no.
+
+Each of the two presses that succeeds sends the event `saved-diffs` with the project as given.
+
+A turn saves no diff when it began before its repository's last deletion or in the same millisecond, also after a restart and when its diff is taken later. Both times are the machine's wall clock in milliseconds: a turn's start is its first event's time in the event log, a deletion's is read just before the refs are listed. The answer is written before the refs are deleted and taken back when the deletion fails, so a plotkeeper killed between the two has an answer and still has the refs, which Settings can delete. When `saved-diffs.json` can't be read, no diff is saved and the log says why.
+
 ## The hooks' binaries
 
 `bin/` in the data folder, `~/Library/Application Support/plotkeeper/bin/`, holds copies of `plotkeeper-hook` and `plotkeeper-answer` (`plotkeeper-hook.exe` and `plotkeeper-answer.exe` on Windows), so the hooks run them at a path that never moves (#356). Each `plotkeeper` start compares each copy with the binary of the same name beside its own executable (its real path, through any symbolic link) and replaces one that differs, writing a temporary file in `bin/` and renaming it into place, so a hook runs a complete binary. On Windows, if the old copy is running, the start moves it to `<name>.old-<n>.exe` just before placing the new one at the stable path. A hook waiting for an answer can finish on its old copy. Each start removes old copies whose processes have exited. A start with no `bin/` creates it; equal copies are left untouched. An upgrade so reaches the hooks at the next start, with no install rerun and no npm install script. They are copies, not symbolic links, so removing or upgrading a Node version cannot break or stale them. When either binary is missing beside the executable, the start says so in one line on stderr and touches no copy, so the hooks never run two builds' binaries together. A start that would move the old `events.jsonl` into the day files stops instead (above). `npm run start` installs `plotkeeper-hook` and `plotkeeper-answer` beside `plotkeeper`, as an npm install lays them out.

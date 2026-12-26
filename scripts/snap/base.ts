@@ -252,6 +252,7 @@ export const base = {
   round_copied: "",
   round_follow_up: "What do you recommend for Q7?",
   plan_files: { root: "/w/plotkeeper", files: [] },
+  saved_diffs: { ask: false, found: false },
   settings_files: { settings: null, keymap: null },
   subagent_log: null,
   back_a_law: { kind: "run", id: "19a2f-9" },

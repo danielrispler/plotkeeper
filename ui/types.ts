@@ -972,6 +972,11 @@ export type PrDiffArgs = PrTarget & { head: string; title: string; parts?: strin
  * under one of the system's temporary folders (spec #659).
  */
 export type SavedProject = { path: string; gone: boolean; temporary: boolean };
+/**
+ * A repository's saved diffs (`server/src/saved_diffs.rs`): whether to ask about deleting those an earlier version saved, and whether
+ * there are any to delete.
+ */
+export type SavedDiffs = { ask: boolean; found: boolean };
 
 /**
  * The free scan of a git repository with no map (`server/src/map_scan.rs`, #753): the skeleton map with the computed edges as `import` links, as
@@ -1431,6 +1436,10 @@ export interface Commands {
   set_plan: { args: { kind: Plan["kind"] } & Expecting; reply: string };
   // Detect again: one reading now, and what it found (#1061).
   detect_plan: { args: None; reply: Detected };
+  // Any worktree of the repository gives its one answer. The two presses send `saved-diffs` with the project.
+  saved_diffs: { args: Project; reply: SavedDiffs };
+  delete_saved_diffs: { args: Project; reply: void };
+  keep_saved_diffs: { args: Project; reply: void };
   settings_files: { args: None; reply: SettingsFiles };
   store_notice: { args: None; reply: string | null };
   subagent_log: { args: { session: string; agentId: string; offset: number }; reply: SubagentLog | null };

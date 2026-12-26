@@ -28,6 +28,8 @@ pub struct Behaviour {
     /// A program it starts before printing and leaves running, with no input: a credential helper or a daemon that
     /// outlives the command. Its id is read back with [`helper_pid`].
     pub helper: Option<Helper>,
+    /// A file it writes before printing, a path relative to the folder it runs in, and its text.
+    pub write: Option<(String, String)>,
     /// A program it hands the call to, with its arguments, input and output, and exits as, so that `fake_by_args` can
     /// change what a real program does with some arguments.
     pub real: Option<PathBuf>,
@@ -144,9 +146,12 @@ pub fn fake_writing(
     file: &str,
     text: &str,
 ) -> PathBuf {
-    let mut spec = spec(behaviour);
-    spec["write"] = json!({ "file": file, "text": text });
-    place_fake(dir, name, spec)
+    let write = Some((file.to_owned(), text.to_owned()));
+    let behaviour = Behaviour {
+        write,
+        ..behaviour.clone()
+    };
+    fake(dir, name, &behaviour)
 }
 
 fn place_fake(dir: &Path, name: &str, spec: Value) -> PathBuf {
@@ -174,6 +179,7 @@ fn spec(behaviour: &Behaviour) -> Value {
             "program": h.program.display().to_string(),
             "holds_output": h.holds_output,
         })),
+        "write": behaviour.write.as_ref().map(|(file, text)| json!({ "file": file, "text": text })),
         "real": behaviour.real,
     })
 }

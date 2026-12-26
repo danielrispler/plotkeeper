@@ -71,6 +71,7 @@ mod run_copy;
 pub mod run_cost;
 pub mod run_fingerprint;
 pub mod runner;
+pub mod saved_diffs;
 pub mod session_view;
 pub mod settings;
 pub mod staleness;
@@ -160,6 +161,8 @@ pub struct App {
     pub catch_ups: part_catch_ups::CatchUps,
     /// The saved project list (`projects.rs`), beside the log.
     pub projects: projects::Projects,
+    /// The deletion of the saved diffs, and the answers to its question (`saved_diffs.rs`), beside the log.
+    pub clean_up: saved_diffs::CleanUp,
     watching: Mutex<answer::Watching>,
     pub events: Arc<Events>,
     /// The notice the card writer last raised and not yet cleared, for a page opened after it (danielrispler/plotkeeper#328).
@@ -392,6 +395,7 @@ impl App {
             briefs,
             catch_ups,
             projects,
+            clean_up: saved_diffs::CleanUp::beside(log),
             watching: Mutex::default(),
             events,
             writer_notice: Mutex::new(None),

@@ -1575,6 +1575,13 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             }),
         ),
         (
+            "SavedDiffs",
+            json(studio_server::saved_diffs::State {
+                ask: true,
+                found: true,
+            }),
+        ),
+        (
             "BackLawStarted",
             json(Started::Run {
                 id: "19a2f-1".into(),
@@ -1748,6 +1755,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             "PreFlight",
             "Explored",
             "SavedProject",
+            "SavedDiffs",
             "BackLawStarted",
             "LawPatchOpened",
             "NewLaw",

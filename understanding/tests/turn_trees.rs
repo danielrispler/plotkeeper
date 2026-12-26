@@ -6,7 +6,8 @@ use std::{fs, path::Path, process::Command, sync::Mutex};
 use studio_core::{Numstat, Planning, RootDiff, Studio, compute_turn_files, paths};
 use studio_test_support::git;
 use studio_understanding::{
-    MAX_TURN_FILES, diff_turn, found_files, hunk, numstat, turn_diffs, turn_facts, turn_hunk,
+    MAX_TURN_FILES, anchor_turn, diff_turn, found_files, hunk, numstat, turn_diffs, turn_facts,
+    turn_hunk,
 };
 
 const SESSION: &str = "5b1c7e30-9d2a-4f8b-8c63-1e0a7d4b9f52";
@@ -130,46 +131,45 @@ fn a_turns_files_equal_numstat_between_its_trees_for_what_its_agent_edited() {
     ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
 )]
 #[test]
-fn a_turns_hunks_are_still_readable_after_git_gc() {
-    let (_dir, root) = repo();
-    let start = tree(&root);
-    fs::write(format!("{root}/a.rs"), "fn a() {}\nfn a2() {}\n").unwrap();
-    let end = tree(&root);
-    let mut studio = Studio::replayed([
-        line(
-            "UserPromptSubmit",
-            0,
-            json!({ "prompt": "go", "studio_turn_start": { &root: &start } }),
-        ),
-        line("Stop", 9_000, json!({ "studio_turn_end": { &root: &end } })),
-    ]);
-    let asks = studio.turn_diffs(AT + 20_000, 10);
-    // Asking anchors the ended turn's trees.
-    let _one = HOOK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    assert!(turn_diffs(&asks[0], &mut drop).is_some());
-    drop(_one);
+fn only_an_ended_turn_that_is_saved_keeps_its_hunks_after_git_gc() {
+    // The reason for the refs: the hook's trees alone are loose objects, pruned at once.
+    for (case, ends, saves, kept) in [
+        ("saved", true, true, true),
+        ("not to be saved", true, false, false),
+        ("still running", false, true, false),
+    ] {
+        let (_dir, root) = repo();
+        let start = tree(&root);
+        fs::write(format!("{root}/a.rs"), "fn a() {}\nfn a2() {}\n").unwrap();
+        let end = tree(&root);
+        let mut studio = Studio::replayed([
+            line(
+                "UserPromptSubmit",
+                0,
+                json!({ "prompt": "go", "studio_turn_start": { &root: &start } }),
+            ),
+            line("Stop", 9_000, json!({ "studio_turn_end": { &root: &end } })),
+        ]);
+        let id = studio.session(SESSION).unwrap().turns[0].id.clone();
+        let mut ask = studio.turn_diffs(AT + 20_000, 10).remove(0);
+        ask.ended = ends;
+        let refs = || git(Path::new(&root), &["for-each-ref", "refs/plotkeeper/"]);
 
-    git(Path::new(&root), &["gc", "--prune=now", "-q"]);
+        // Reading a turn, for its files or its summary, saves nothing.
+        assert!(turn_diffs(&ask, &mut drop).is_some(), "{case}");
+        let facts = turn_facts(&Mutex::new(studio), &id.unwrap(), &mut drop);
+        assert!(facts.files[0].hunk.contains("+fn a2() {}"), "{case}");
+        assert_eq!(refs(), "", "{case}");
 
-    let hunk = hunk(Path::new(&root), &start, &end, "a.rs", None).unwrap();
-    assert!(hunk.contains("+fn a2() {}"), "{hunk}");
-}
-
-#[cfg_attr(
-    windows,
-    ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
-)]
-#[test]
-fn trees_that_were_never_anchored_do_not_survive_git_gc() {
-    // The reason for the anchors: the hook's trees alone are loose objects, pruned at once.
-    let (_dir, root) = repo();
-    let start = tree(&root);
-    fs::write(format!("{root}/a.rs"), "fn a() {}\nfn a2() {}\n").unwrap();
-    let end = tree(&root);
-    git(Path::new(&root), &["gc", "--prune=now", "-q"]);
-    assert!(hunk(Path::new(&root), &start, &end, "a.rs", None).is_none());
+        anchor_turn(&ask, |at| {
+            assert_eq!(at, Path::new(&root), "{case}");
+            saves
+        });
+        assert_eq!(refs().lines().count(), if kept { 2 } else { 0 }, "{case}");
+        git(Path::new(&root), &["gc", "--prune=now", "-q"]);
+        let hunk = hunk(Path::new(&root), &start, &end, "a.rs", None);
+        assert_eq!(hunk.is_some(), kept, "{case}");
+    }
 }
 
 #[cfg_attr(
@@ -1305,7 +1305,16 @@ fn deleting_saved_diffs_touches_only_turn_refs_and_reports_unreadable_ones() {
             );
             fs::remove_file(bad).unwrap();
         }
-        SavedDiffs::find(root).unwrap().unwrap().delete().unwrap();
+        // A ref that moves after the listing keeps them all.
+        let found = SavedDiffs::find(root).unwrap().unwrap();
+        assert!(SavedDiffs::find(root).unwrap().as_ref() == Some(&found));
+        anchor(root, SESSION, 0, "end", "HEAD").unwrap();
+        let moved = git(root, &["show-ref"]);
+        assert!(found.delete().is_err());
+        assert_eq!(git(root, &["show-ref"]), moved);
+        let again = SavedDiffs::find(root).unwrap().unwrap();
+        assert!(found != again);
+        again.delete().unwrap();
         assert_eq!(git(root, &["show-ref", "--head"]), before);
         assert!(SavedDiffs::find(root).unwrap().is_none());
     }

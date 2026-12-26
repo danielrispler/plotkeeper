@@ -35,6 +35,7 @@ use studio_server::{
     lock::{self, Instance},
     migrate,
     open_url::open_url,
+    saved_diffs::CleanUp,
     web::{self, Web},
 };
 
@@ -168,6 +169,10 @@ fn start(home: &std::path::Path, windows: bool) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Before the migration and the read loop, which move the saved state or write one.
+    if let Err(e) = CleanUp::beside(&log).mark() {
+        eprintln!("plotkeeper: could not note whether an earlier version ran here ({e})");
+    }
     // A second start says nothing of this: it only opens the first one's page.
     if std::env::current_dir().is_ok_and(|folder| studio_server::projects::is_temporary(&folder)) {
         eprintln!(
