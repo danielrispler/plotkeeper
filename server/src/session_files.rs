@@ -360,23 +360,20 @@ impl SessionFiles {
         files
     }
 
-    /// The stored sessions to show beside those in memory, `core`'s, each with whether its file is known to be damaged. One
-    /// that came back is memory's alone, but a damaged file shows beside what memory has of its session since, which holds
-    /// less.
+    /// The stored sessions to show beside those in memory, `core`'s, each with whether it can't be opened. One that came back is
+    /// memory's alone. But when memory has only a later part of a file's session, both show, and the file's can't be opened: it is
+    /// damaged, or the log lost the lines between the two (`settle`).
     pub(crate) fn beside<'a>(
         &'a self,
         core: &'a Studio,
     ) -> impl Iterator<Item = (&'a Summary, bool)> {
         self.entries.values().filter_map(|entry| {
             let summary = &entry.row.summary;
-            let damaged = entry.whole == Some(false);
             let held = summary.ids.iter().find_map(|id| core.in_memory(id));
             let shows = held.is_none_or(|s| {
-                damaged
-                    && (s.agent.id.as_str(), s.agent.started_at)
-                        != (summary.id(), summary.started_at)
+                (s.agent.id.as_str(), s.agent.started_at) != (summary.id(), summary.started_at)
             });
-            shows.then_some((summary, damaged))
+            shows.then_some((summary, held.is_some() || entry.whole == Some(false)))
         })
     }
 

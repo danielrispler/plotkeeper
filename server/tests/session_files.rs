@@ -655,6 +655,34 @@ fn a_session_an_older_plotkeeper_met_again_is_whole_again() {
     }
 }
 
+/// When the log lost the lines between a session's file and what an older plotkeeper read of it, the two can't be one session
+/// again: History has a row of each, the file's says that it does not open, and neither is lost.
+#[test]
+fn a_file_the_log_no_longer_reaches_keeps_its_row_beside_the_later_part() {
+    let folder = Folder::new();
+    folder.write(&ended("a", "p1", MIDNIGHT));
+    folder.write(&turn("b", "b1", MIDNIGHT + 12 * DAY));
+    folder.start(MIDNIGHT + 12 * DAY);
+    let bytes = std::fs::read(folder.path("sessions/a.session")).unwrap();
+    as_an_older_one(&folder, |folder| {
+        folder.write(&ended("a", "p2", MIDNIGHT + 13 * DAY));
+        folder.start(MIDNIGHT + 13 * DAY);
+    });
+    let day = studio_workbench::clock::utc_date(MIDNIGHT + 12 * DAY);
+    std::fs::remove_file(folder.path(&format!("events/{day}.jsonl"))).unwrap();
+
+    // The second start would store what memory has, if that did not lose the file's turns.
+    for now in [MIDNIGHT + 14 * DAY, MIDNIGHT + 23 * DAY] {
+        let running = folder.start(now);
+        assert_eq!(running.rows("ended", ""), ["a", "a!"]);
+        assert_eq!(running.rows("ended", "p1"), ["a!"]);
+        assert_eq!(running.history("ended", "")["history"], 2);
+        running.call("select", json!({ "id": "a" })).unwrap();
+        assert_eq!(running.turns("a"), ["p2"]);
+        assert!(std::fs::read(folder.path("sessions/a.session")).unwrap() == bytes);
+    }
+}
+
 /// Lines that a later migration adds to a migrated part a stored session was read through are the session's too, once the log
 /// is read again: they come after the turns it has.
 #[test]

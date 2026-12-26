@@ -939,7 +939,7 @@ const hiddenView = (empty: boolean): Fixture =>
       if (view("hidden").textContent !== "Hidden · 4" || names() !== all.map((row) => row.name).join("|")) log("snap:fail the hidden rows: " + view("hidden").textContent + ": " + names());
       if (listed().length) log("snap:fail the list shows a hidden session: " + listed());
       const damaged = panel.querySelector('[data-key="h4 unreadable"]');
-      if (!damaged?.textContent.includes("Can't be read") || damaged.querySelector("button")) log("snap:fail the unreadable hidden row: " + damaged?.outerHTML.slice(0, 200));
+      if (!damaged?.textContent.includes("Can't be opened") || damaged.querySelector("button")) log("snap:fail the unreadable hidden row: " + damaged?.outerHTML.slice(0, 200));
       panel.querySelector(".plain-item .row").click();
       await wait(100);
       if (panel.dataset.kind !== "history") log("snap:fail a press on a hidden row opened " + panel.dataset.kind);
@@ -992,7 +992,7 @@ export const mapPanelHistoryStored = (): Fixture => {
       const type = async (words) => { search().value = words; search().dispatchEvent(new Event("input")); await wait(100); };
       if (rows().length !== 100) log("snap:fail History opened with " + rows().length + " rows");
       const damaged = history().querySelector('[data-key="x2 unreadable"]');
-      if (!damaged?.textContent.includes("Can't be read") || damaged.querySelector("button")) log("snap:fail the unreadable row: " + damaged?.outerHTML.slice(0, 200));
+      if (!damaged?.textContent.includes("Can't be opened") || damaged.querySelector("button")) log("snap:fail the unreadable row: " + damaged?.outerHTML.slice(0, 200));
       checkAll("with stored sessions in History");
       // A session ends in a tab of its own while he is half way down: his place stays.
       let scroller = history();

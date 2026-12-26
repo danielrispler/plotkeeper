@@ -349,17 +349,17 @@ test("a change that comes while a read is on its way asks again after it, and ne
   assert.deepEqual([page.names(), page.link(), held.length], [["One", "Two"], "History · 2", 2]);
 });
 
-test("a row that can't be read says so and holds no control, also beside what plotkeeper has of its session since (#1531)", async () => {
+test("a row that can't be opened says so and holds no control, also beside what plotkeeper has of its session since (#1531)", async () => {
   const damaged = { unreadable: true, branch: "main", turns: 2 };
   const page = await historyPage([session("a", "ended", 5, { name: "Go on" })], [stored("a", "Fix it", damaged), hidden("b", "Old", damaged)]);
   const texts = () => page.box.querySelectorAll(".plain-item").map((/** @type {any} */ node) => [node.textContent, node.querySelectorAll("button").length]);
   assert.deepEqual(page.names(), ["Go on", "Fix it"]);
-  assert.deepEqual(texts(), [["Fix itCan't be read · plotkeeper · main", 0]]);
+  assert.deepEqual(texts(), [["Fix itCan't be opened · plotkeeper · main", 0]]);
   const rows = [page.at("a"), page.at("a unreadable")];
   await page.changed();
   assert.ok(rows[0] && page.at("a") === rows[0] && rows[1] && page.at("a unreadable") === rows[1], "each keeps its node");
   await page.open("hidden");
-  assert.deepEqual(texts(), [["OldCan't be read · plotkeeper · main", 0]]);
+  assert.deepEqual(texts(), [["OldCan't be opened · plotkeeper · main", 0]]);
 });
 
 test("a stored session's row opens it, and has its Hide and, with a turn, its ▶ (#1531)", async () => {

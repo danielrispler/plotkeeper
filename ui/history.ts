@@ -160,9 +160,9 @@ function searchBox(view: View): HTMLElement {
 
 // What a row says under its session's name.
 const place = (session: HistoryRow) =>
-  cut(text("span", [session.unreadable ? "Can't be read" : "", sessionProjectName(session), session.branch].filter(Boolean).join(" · "), "l2"));
+  cut(text("span", [session.unreadable ? "Can't be opened" : "", sessionProjectName(session), session.branch].filter(Boolean).join(" · "), "l2"));
 
-// A row that opens nothing: a hidden session's, which no other part of the page knows of, and one whose file can't be read. An unreadable one
+// A row that opens nothing: a hidden session's, which no other part of the page knows of, and one that can't be opened. An unreadable one
 // can stand beside a row of the same id, so its key says which it is.
 function plainItem(session: HistoryRow, action: HTMLElement | null): HTMLElement {
   const key = session.unreadable ? `${session.id} unreadable` : session.id;

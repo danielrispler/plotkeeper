@@ -48,7 +48,8 @@ pub struct HistoryRow {
     pub hidden: bool,
     /// Whether an unhide puts it in History, not in the list.
     pub in_history: bool,
-    /// Its file is damaged, or a newer plotkeeper's, so it can't be opened.
+    /// It can't be opened: its file is damaged or a newer plotkeeper's, or memory has a later part of its session, which the log no
+    /// longer joins to it.
     pub unreadable: bool,
 }
 
@@ -74,14 +75,14 @@ pub struct SessionHistory {
 pub struct HistoryPlace {
     pub last_event_at: u64,
     pub id: String,
-    /// Two rows can have one id, and one moment: a damaged file's comes after what memory has of the session (#1531).
+    /// Two rows can have one id, and one moment: the file's comes after what memory has of the session (#1531).
     pub unreadable: bool,
 }
 
 /// How many rows a page of History has at most.
 const HISTORY_PAGE: usize = 100;
 
-/// A session a view of History holds: in memory, or stored, with whether its file is damaged.
+/// A session a view of History holds: in memory, or stored, with whether it can't be opened.
 enum Kept<'a> {
     Memory(&'a Session),
     Stored(&'a session_files::Summary, bool),
@@ -93,7 +94,7 @@ fn kept<'a>(files: &'a SessionFiles, studio: &'a Studio) -> impl Iterator<Item =
     (listed.chain(studio.hidden_sessions()).map(Kept::Memory)).chain(
         files
             .beside(studio)
-            .map(|(s, damaged)| Kept::Stored(s, damaged)),
+            .map(|(s, unreadable)| Kept::Stored(s, unreadable)),
     )
 }
 
@@ -133,7 +134,7 @@ impl Kept<'_> {
                 in_history: session.has_ended() || session.off_list,
                 unreadable: false,
             },
-            Kept::Stored(summary, damaged) => HistoryRow {
+            Kept::Stored(summary, unreadable) => HistoryRow {
                 id: summary.id().into(),
                 name: summary.name.clone(),
                 project: summary.project.clone(),
@@ -144,7 +145,7 @@ impl Kept<'_> {
                 turns: summary.turns,
                 hidden,
                 in_history: summary.ended || summary.off_list,
-                unreadable: *damaged,
+                unreadable: *unreadable,
             },
         }
     }
@@ -229,7 +230,7 @@ pub fn session_history(
 }
 
 /// The row of session `id`, any of its ids, in the view that holds it; `None` for one in no view. What memory has of a session
-/// goes before its damaged file.
+/// goes before its file.
 pub fn history_row(app: &App, id: &str) -> Option<HistoryRow> {
     let files = app.session_files();
     let studio = app.core();
