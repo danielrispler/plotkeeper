@@ -78,7 +78,7 @@ const GIT_ON_PATH = [
   { kind: "the macOS stub `/usr/bin/git`", muzzle: admits, ...stub },
   { kind: "the macOS stub and no muzzle", ...stub },
   { kind: "the macOS stub, in a claim inside another", muzzle: admits, nested: true, ...stub },
-  { kind: "a fake `git` before the stub", muzzle: admits, fake: true, want: (bin) => `${bin}/git ${bin}:/usr/bin:/bin` },
+  { kind: "a fake `git` before the stub", skip: false, muzzle: admits, nested: false, fake: true, want: (bin) => `${bin}/git ${bin}:/usr/bin:/bin` },
 ];
 
 for (const { kind, skip, muzzle, nested, fake, want } of GIT_ON_PATH) {
