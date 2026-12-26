@@ -338,10 +338,15 @@ impl SessionFiles {
         files
     }
 
+    /// Keeps what is known of a file. An id names the session that has it as its own, in memory and in the files, and the one that has
+    /// it as an alias only while there is none: a session that went on by a `/clear` goes on under the second id as a session of its
+    /// own once its file is damaged, or the log lost what followed it.
     fn know(&mut self, row: Row, state: FileState) {
         let id = row.summary.id().to_owned();
-        for own in &row.summary.ids {
-            self.own.insert(own.clone(), id.clone());
+        for named in &row.summary.ids {
+            if *named == id || !self.entries.contains_key(named) {
+                self.own.insert(named.clone(), id.clone());
+            }
         }
         self.entries.insert(id, Entry { row, state });
     }
@@ -369,8 +374,8 @@ impl SessionFiles {
     }
 
     /// The stored sessions to show beside those in memory, `core`'s, each with whether it can't be opened. One that came back is
-    /// memory's alone. But when memory has only a later part of a file's session, both show, and the file's can't be opened: it is
-    /// damaged, or the log lost the lines between the two (`settle`). An empty window's session is left out, as memory's is.
+    /// memory's alone. But when memory has only a later part of a file's session, as the file is damaged or the log lost the lines
+    /// between the two (`settle`), both show. The file's can't be opened then, unless the later part has another id of the session's. An empty window's session is left out, as memory's is.
     pub(crate) fn beside<'a>(
         &'a self,
         core: &'a Studio,
@@ -384,7 +389,8 @@ impl SessionFiles {
             let shows = held.is_none_or(|s| {
                 (s.agent.id.as_str(), s.agent.started_at) != (summary.id(), summary.started_at)
             });
-            shows.then_some((summary, held.is_some() || entry.state == FileState::Damaged))
+            let taken = core.in_memory(summary.id()).is_some();
+            shows.then_some((summary, taken || entry.state == FileState::Damaged))
         })
     }
 
@@ -517,7 +523,14 @@ impl SessionFiles {
             // With a damaged file, what the log still has of the session is all there is.
             return !self.reads(&own);
         }
-        if app.core().in_memory(&own).is_none() && self.entries[&own].state != FileState::Damaged {
+        // An alias can name a session of its own in memory by now, whose line this is then (`know`).
+        let here = {
+            let core = app.core();
+            core.in_memory(id)
+                .or_else(|| core.in_memory(&own))
+                .is_some()
+        };
+        if !here && self.entries[&own].state != FileState::Damaged {
             // A damaged file is said, and the line is then applied to a session of its own.
             self.bring_back(app, &own, live).ok();
         }

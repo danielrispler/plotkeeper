@@ -202,9 +202,11 @@ impl Studio {
         } = stored;
         session.pid_first_seen = pid_first_seen;
         let id = session.agent.id.clone();
-        for own in aliases {
-            self.rows.insert(own, id.clone());
-        }
+        // An id whose later lines made a session of their own names that one (`SessionFiles::know` in the server).
+        let named = aliases
+            .into_iter()
+            .filter(|own| !self.sessions.contains_key(own));
+        self.rows.extend(named.map(|own| (own, id.clone())));
         if let Some(conversation) = conversation {
             self.agy.conversations.insert(id.clone(), conversation);
         }

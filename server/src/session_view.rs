@@ -111,10 +111,11 @@ impl Kept<'_> {
         }
     }
 
+    /// Whether `id` is its own id.
     fn has_id(&self, id: &str) -> bool {
         match self {
             Kept::Memory(session) => session.agent.id == id,
-            Kept::Stored(summary, _) => summary.ids.iter().any(|own| own == id),
+            Kept::Stored(summary, _) => summary.id() == id,
         }
     }
 
@@ -234,7 +235,9 @@ pub fn session_history(
 pub fn history_row(app: &App, id: &str) -> Option<HistoryRow> {
     let files = app.session_files();
     let studio = app.core();
-    let own = studio.in_memory(id).map_or(id, |s| s.agent.id.as_str());
+    let own = (studio.in_memory(id).map(|s| s.agent.id.as_str()))
+        .or_else(|| files.find(id).map(|summary| summary.id()))
+        .unwrap_or(id);
     let found = kept(&files, &studio).find(|session| session.has_id(own));
     let row = found.map(|session| session.row());
     drop(studio);

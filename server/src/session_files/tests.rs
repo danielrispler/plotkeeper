@@ -30,3 +30,27 @@ fn a_session_is_named_as_the_page_names_it() {
         assert_eq!(shown_name(&session), case["name"], "{}", case["case"]);
     }
 }
+
+/// A session's own file is what its id names, also when the file of the session it went on from has the id as an alias: that
+/// one was damaged when the next line came (`SessionFiles::takes`). The folder lists its files in any order.
+#[test]
+fn an_id_names_its_own_file_before_one_that_has_it_as_an_alias() {
+    let row = |ids: &[&str]| {
+        let mut summary = Summary::unread(ids[0].into(), 1);
+        summary.ids = ids.iter().map(|id| id.to_string()).collect();
+        Row {
+            stamp: None,
+            summary,
+        }
+    };
+    let files: [&[&str]; 2] = [&["a", "b", "c"], &["b"]];
+    for order in [[0, 1], [1, 0]] {
+        let folder = tempfile::tempdir().unwrap();
+        let mut known = SessionFiles::open(folder.path().into());
+        for file in order {
+            known.know(row(files[file]), FileState::Unchecked);
+        }
+        let named = ["a", "b", "c"].map(|id| known.find(id).unwrap().id());
+        assert_eq!(named, ["a", "b", "a"], "{order:?}");
+    }
+}

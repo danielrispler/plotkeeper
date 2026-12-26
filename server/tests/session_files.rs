@@ -669,6 +669,76 @@ fn a_file_the_log_no_longer_reaches_keeps_its_row_beside_the_later_part() {
     }
 }
 
+/// The later part of a session that went on by a `/clear` has the second id, which names it alone from then on: its next lines
+/// go to it, and the file's session opens and goes on beside it, also once both are stored again.
+#[test]
+fn a_later_part_under_a_second_id_is_a_session_of_its_own() {
+    let folder = Folder::new();
+    folder.write(&turn("a", "p1", MIDNIGHT));
+    folder.write(&[
+        line(
+            "a",
+            "SessionEnd",
+            MIDNIGHT + HOUR,
+            json!({ "reason": "clear" }),
+        ),
+        line(
+            "a-2",
+            "SessionStart",
+            MIDNIGHT + HOUR + 1,
+            json!({ "source": "clear" }),
+        ),
+        end("a-2", MIDNIGHT + 2 * HOUR),
+    ]);
+    folder.write(&turn("b", "b1", MIDNIGHT + 12 * DAY));
+    folder.start(MIDNIGHT + 12 * DAY);
+    assert_eq!(folder.stored(), ["a"]);
+    as_an_older_one(&folder, |folder| {
+        folder.write(&ended("a-2", "p2", MIDNIGHT + 13 * DAY));
+        folder.start(MIDNIGHT + 13 * DAY);
+    });
+    let day = studio_workbench::clock::utc_date(MIDNIGHT + 12 * DAY);
+    std::fs::remove_file(folder.path(&format!("events/{day}.jsonl"))).unwrap();
+
+    let mut turns = [vec!["p1"], vec!["p2"]];
+    let check = |running: &Running, turns: &[Vec<&str>; 2]| {
+        let mut rows = running.rows("ended", "");
+        // Its agent, which never ran, is found gone at some pass.
+        rows.retain(|row| row != "b");
+        rows.sort();
+        assert_eq!(rows, ["a", "a-2"], "{turns:?}");
+        for (id, turns) in ["a", "a-2"].into_iter().zip(turns) {
+            let row = running.call("history_row", json!({ "id": id })).unwrap();
+            assert_eq!(
+                (&row["id"], &row["turns"]),
+                (&json!(id), &json!(turns.len()))
+            );
+            running.call("select", json!({ "id": id })).unwrap();
+            assert_eq!(&running.turns(id), turns);
+        }
+    };
+    let mut running = folder.start(MIDNIGHT + 14 * DAY);
+    check(&running, &turns);
+    for (at, id, prompt) in [(1, "a-2", "p3"), (0, "a", "p4"), (1, "a-2", "p5")] {
+        folder.write(&ended(id, prompt, MIDNIGHT + 14 * DAY));
+        running.pass_at(MIDNIGHT + 14 * DAY);
+        turns[at].push(prompt);
+        check(&running, &turns);
+    }
+    running.call("select", json!({ "id": null })).unwrap();
+    running.pass_at(MIDNIGHT + 23 * DAY);
+    for now in [23, 24] {
+        assert!(!running.in_memory().contains(&"a".into()));
+        assert!(folder.stored().contains(&"a-2".into()));
+        check(&running, &turns);
+        running = folder.start(MIDNIGHT + now * DAY);
+    }
+    folder.write(&ended("a-2", "p6", MIDNIGHT + 24 * DAY));
+    running.pass_at(MIDNIGHT + 24 * DAY);
+    turns[1].push("p6");
+    check(&running, &turns);
+}
+
 fn the_log_loses_what_followed_a_file(lose: fn(PathBuf)) {
     let folder = Folder::new();
     folder.write(&ended("a", "p1", MIDNIGHT));
