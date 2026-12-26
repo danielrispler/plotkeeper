@@ -10,7 +10,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
-use studio_core::{Output, Studio};
+use studio_core::{Output, StoredSession, Studio};
 use studio_test_support::git;
 use studio_understanding::{
     CardStore, CardWriter, Core, Effects, Fingerprints, PartGroup, PartLine, PartLinesRequest,
@@ -85,6 +85,8 @@ struct Day {
     writing: TurnWriting,
     /// Whether a turn's `Stop` carries the hook's end trees.
     end_trees: bool,
+    /// The session while it is out of the core (`store_away`).
+    stored: Option<StoredSession>,
     _dirs: [tempfile::TempDir; 2],
 }
 
@@ -118,6 +120,7 @@ impl Day {
             asked,
             writing,
             end_trees: true,
+            stored: None,
             _dirs: [code, data],
         }
     }
@@ -189,6 +192,22 @@ impl Day {
     /// [`Day::open`], its jobs left queued.
     fn open_queued(&self) {
         self.core.lock().unwrap().select("s1");
+        self.writing.selected("s1");
+    }
+
+    /// The session leaves the core for a value, as when its file takes it: from memory, or from the viewing slot.
+    fn store_away(&mut self) {
+        let mut core = self.core.lock().unwrap();
+        core.slot_comes_back("s1");
+        self.stored = core.stored("s1");
+        core.let_go(&["s1".into()]);
+        core.select_none();
+    }
+
+    /// Daniel opens the stored session, in the viewing slot.
+    fn open_stored(&self) {
+        let stored = self.stored.clone().expect("stored");
+        self.core.lock().unwrap().view_stored(stored);
         self.writing.selected("s1");
     }
 
@@ -307,6 +326,28 @@ fn jobs_queued_before_the_first_stores_its_lines_send_each_turn_once() {
         assert_eq!(asked, want, "{what}");
         assert_eq!(day.lines(), [line("core", 0), line("ui", 1)], "{what}");
     }
+}
+
+/// A stored session that Daniel leaves before its job runs is not in the core then: nothing is written, and its next opening sends the
+/// turns that job was for, although he has seen them since (spec #1521).
+#[test]
+fn a_stored_session_left_before_its_job_runs_gets_its_lines_when_it_opens_again() {
+    let mut day = Day::new();
+    let setup = day.writing.setup();
+    day.writing.settings(setup, true);
+    day.turn(&["core/a.rs"]);
+    day.store_away();
+    day.open_stored();
+    day.core.lock().unwrap().see_session("s1").unwrap();
+    day.store_away();
+    day.writing.run_queued();
+    assert_eq!((day.calls(), day.lines()), (0, vec![]), "it is nowhere");
+    day.open_stored();
+    day.writing.run_queued();
+    assert_eq!((day.calls(), day.lines()), (1, vec![line("core", 0)]));
+    day.open_stored();
+    day.writing.run_queued();
+    assert_eq!(day.calls(), 1, "nothing is left to send");
 }
 
 /// A case of `no_call_when_summaries_are_off_or_no_part_changed`.

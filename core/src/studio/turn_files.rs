@@ -131,11 +131,11 @@ impl Studio {
     }
 
     /// The diff the shell is asked for to write the summary of the turn named `id`
-    /// (`SummaryRequest::id`): its trees as they ended. `None` for a turn with no trees.
+    /// (`SummaryRequest::id`): its trees as they ended. `None` for a turn with no trees. As the three functions the answer goes
+    /// through (`turn_files_snapshot`, `settle_turn_files`, `facts_of`), it also finds the session in the viewing slot.
     pub fn summary_ask(&self, id: &str) -> Option<TurnDiff> {
         let session = self
-            .sessions
-            .values()
+            .known()
             .find(|s| s.turns.iter().any(|t| t.id.as_deref() == Some(id)))?;
         let (index, turn) = session
             .turns
@@ -163,7 +163,7 @@ impl Studio {
 
     /// The facts of the turn `ask` names, from the files `compute_turn_files` found for it.
     pub fn facts_of(&self, ask: &TurnDiff, found: Option<TurnFiles>) -> Facts {
-        let Some(session) = self.sessions.get(&ask.session_id) else {
+        let Some(session) = self.session(&ask.session_id) else {
             return Facts::default();
         };
         let Some(turn) = session.turns.get(ask.turn) else {
@@ -188,8 +188,7 @@ impl Studio {
     /// too large: it is not asked again until a new tree lands.
     pub fn settle_turn_files(&mut self, ask: &TurnDiff) {
         let turn = self
-            .sessions
-            .get_mut(&ask.session_id)
+            .session_mut(&ask.session_id)
             .and_then(|s| s.turns.get_mut(ask.turn));
         if let Some(turn) = turn {
             turn.files_asked = Some((0, true));
@@ -406,8 +405,7 @@ impl Studio {
         (since, until): (u64, u64),
     ) -> impl Iterator<Item = &'a Row> {
         let rows = |s: &'a Session| s.ledger.rows().iter().map(move |r| (s, r));
-        self.sessions
-            .values()
+        self.known()
             .flat_map(rows)
             .filter(move |(s, r)| s.agent.id != id || r.turn != Some(turn))
             .map(|(_, r)| r)
@@ -420,7 +418,7 @@ impl Studio {
     /// of its own session's other turns.
     pub fn turn_files_snapshot(&self, ask: &TurnDiff, diffs: &[RootDiff]) -> TurnFilesSnapshot {
         let (session_id, turn) = (&ask.session_id, ask.turn);
-        let Some(session) = self.sessions.get(session_id) else {
+        let Some(session) = self.session(session_id) else {
             return TurnFilesSnapshot::default();
         };
         let others = self.other_rows(session_id, turn, session.trees_window(turn));

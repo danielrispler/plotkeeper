@@ -86,6 +86,9 @@ struct State {
     // shortcut: the waiting turns live in memory, so a restart loses them; keep them in the store if
     // that bites.
     waiting: Mutex<HashMap<String, SummaryRequest>>,
+    /// The first turn whose behaviour lines are still to be written of a stored session that Daniel left before its job read it, by
+    /// its row: he may have seen the turn since, and its next opening asks from it. In memory as `waiting` is.
+    owed: Mutex<HashMap<String, usize>>,
     /// Whether summaries are on, which rounds follow (`TurnWriting::summaries_on`).
     on: AtomicBool,
 }
@@ -128,6 +131,7 @@ impl TurnWriting {
             effects,
             setup: Mutex::default(),
             waiting: Mutex::default(),
+            owed: Mutex::default(),
             on: AtomicBool::new(true),
         };
         TurnWriting {
@@ -255,8 +259,8 @@ impl TurnWriting {
     }
 
     /// The behaviour lines of the parts session `session_id`'s new turns changed, those since `seen` after the last turn a stored line
-    /// covers, so no turn is sent twice. One writer call covers them, on its queue, and none when they changed no part. None for an
-    /// agent with no turn trees, or with summaries off.
+    /// covers, so no turn is sent twice, and those still owed (`State::owed`). One writer call covers them, on its queue, and none when
+    /// they changed no part. None for an agent with no turn trees, or with summaries off.
     fn part_lines(&self, session_id: String) {
         if !self.state.on.load(Ordering::Acquire) {
             return;
@@ -266,7 +270,9 @@ impl TurnWriting {
             return;
         };
         let row = session.agent.id.clone();
-        let new = session.turns.iter().enumerate().skip(session.seen());
+        let owed = self.state.owed.lock().unwrap().remove(&row);
+        let from = owed.map_or(session.seen(), |turn| turn.min(session.seen()));
+        let new = session.turns.iter().enumerate().skip(from);
         let turns: Vec<(usize, String)> = new
             .filter_map(|(index, turn)| Some((index, turn.id.clone()?)))
             .collect();
@@ -522,8 +528,10 @@ impl State {
     /// The behaviour-lines job of session `row`'s `turns`: those after the last turn a stored line covers, read when the job runs, so a
     /// job queued behind another that wrote lines sends none of its turns again; their changed paths placed by the shell, then one writer
     /// call when they changed a part.
+    ///
+    /// Of a stored session that has left the viewing slot nothing is written, and its turns stay owed.
     fn write_part_lines(&self, row: String, turns: &[(usize, String)]) {
-        if self.present(&row).is_none() {
+        if self.owes(&row, turns) || self.present(&row).is_none() {
             return;
         }
         // A turn a stored line covers was sent already: its parts keep their lines until a later turn changes them.
@@ -539,7 +547,8 @@ impl State {
             return;
         }
         let (changed, hunks) = changed_in(&self.core, &turns, &mut |w| self.effects.log(w));
-        if changed.is_empty() {
+        // It may have left while its turns were read, so what was read may be a part of them.
+        if self.owes(&row, &turns) || changed.is_empty() {
             return;
         }
         let groups = self.effects.part_groups(&changed);
@@ -557,6 +566,17 @@ impl State {
         write_part_lines(&self.store, &*self.writer, &setup, &request, |l| {
             self.effects.log(l);
         });
+    }
+
+    /// Whether the session `row` is not in the core, and then keeps its `turns` as owed.
+    fn owes(&self, row: &str, turns: &[(usize, String)]) -> bool {
+        let gone = self.core.lock().unwrap().session(row).is_none();
+        if gone && let Some((first, _)) = turns.first() {
+            (self.owed.lock().unwrap().entry(row.to_owned()))
+                .and_modify(|from| *from = (*from).min(*first))
+                .or_insert(*first);
+        }
+        gone
     }
 
     /// The summary job of a summary written at the turn's end.

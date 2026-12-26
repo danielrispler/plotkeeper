@@ -13,7 +13,10 @@ use std::{
     },
 };
 use studio_server::{App, Follower};
-use studio_understanding::{CardStore, Effects, FakeWriter, MapParts, RiskNotes};
+use studio_test_support::git;
+use studio_understanding::{
+    CardStore, Effects, FakeWriter, MapParts, PartGroup, RiskNotes, TurnPaths,
+};
 
 const DAY: u64 = 24 * 60 * 60 * 1000;
 /// 50 years after 2026-12-02, a span the real clock is not in, so no pass ends a session as idle.
@@ -34,6 +37,14 @@ impl Effects for NoEffects {
             project: "/w/app".into(),
             parts: Vec::new(),
         })
+    }
+    /// Every path is of one part.
+    fn part_groups(&self, changed: &[TurnPaths]) -> Vec<PartGroup> {
+        vec![PartGroup {
+            part: "app".into(),
+            paths: changed.iter().flat_map(|t| t.paths.clone()).collect(),
+            turns: changed.iter().map(|t| t.turn).collect(),
+        }]
     }
 }
 
@@ -1462,6 +1473,42 @@ fn a_stored_session_reads_as_it_did_in_memory() {
         assert_ne!(before, Value::Null, "{name}");
         assert_eq!(after, before, "{name}");
     }
+}
+
+/// With summaries written on open, opening a stored session writes the behaviour lines that opening it in memory writes.
+#[test]
+fn opening_a_stored_session_writes_its_behaviour_lines() {
+    let repo = tempfile::tempdir().unwrap();
+    let file = repo.path().join("lib.rs");
+    isolated_home::set();
+    git(repo.path(), &["init", "-q"]);
+    let tree = |code: &str| {
+        std::fs::write(&file, code).unwrap();
+        let (root, tree) = studio_hook::record_tree(repo.path()).expect("a tree");
+        json!({ root: tree })
+    };
+    let mut lines = ended("a", "p1", MIDNIGHT);
+    lines[0]["studio_turn_start"] = tree("fn a() {}\n");
+    let stop = lines.iter_mut().find(|l| l["hook_event_name"] == "Stop");
+    stop.unwrap()["studio_turn_end"] = tree("fn b() {}\n");
+    let part_lines = |now: u64| {
+        let folder = Folder::new();
+        folder.write(&lines);
+        let running = folder.start(now);
+        running.app.core().set_summaries_on_open(true);
+        let in_memory = running.in_memory();
+        running.call("select", json!({ "id": "a" })).unwrap();
+        let written = || running.call("part_lines", json!({ "id": "a" })).unwrap();
+        wait_for(&format!("no line, in memory: {in_memory:?}"), || {
+            written() != json!([])
+        });
+        (in_memory, written())
+    };
+    let (memory, before) = part_lines(MIDNIGHT + 3 * DAY);
+    let (gone, after) = part_lines(MIDNIGHT + 12 * DAY);
+    assert_eq!((memory, gone), (vec!["a".to_owned()], vec![]));
+    assert_eq!(before[0]["part"], "app");
+    assert_eq!(after, before);
 }
 
 /// The run over a past session finds a stored one, by the start of its id too, and brings it back to memory to do so.
