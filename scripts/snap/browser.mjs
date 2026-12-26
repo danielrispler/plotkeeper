@@ -67,3 +67,20 @@ export async function browserPath({ chrome = process.env.CHROME, cache = cacheFo
   if (!existsSync(program(folder))) throw new Error(`snap: ${folder} holds no browser: delete it and run this again`);
   return program(folder);
 }
+
+/**
+ * Deletes a browser's profile folder, and throws when it is still there after `tries`, about 9 s. A helper that outlives the browser can
+ * write one more file into it meanwhile, and `rmSync`'s own `maxRetries` never looks again at what is in the folder (#1667).
+ * It waits without a promise, since an exit handler can't wait for one.
+ * @param {string} profile
+ */
+export function removeProfile(profile, tries = 10) {
+  for (let tried = 1; ; tried++) {
+    try {
+      return rmSync(profile, { recursive: true, force: true });
+    } catch (why) {
+      if (tried >= tries) throw why;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, tried * 200);
+    }
+  }
+}
