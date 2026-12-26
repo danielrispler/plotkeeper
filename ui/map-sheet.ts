@@ -15,7 +15,7 @@
 
 import { logStop, markMap } from "./stop-rules.js";
 import { age, availability, closeButton, cut, element, failure, hint, invoke, isUnavailable, keepsFold, keyed, messageOf, pageStore, patch, pressable, prose, statusLine, text, unseenWords } from "./dom.js";
-import { currentMap, lawMark, nameIn, onBuildRead, onDraw, onWeek, onMapLanded, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, sheetLawRow, showsNow, syncSide, type MapView } from "./map.js";
+import { checkLanded, currentMap, lawMark, nameIn, onBuildRead, onDraw, onWeek, onMapLanded, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, sheetLawRow, showsNow, syncSide, type MapView } from "./map.js";
 import { partLawDraft } from "./law-draft.js";
 import { zoneSheetCard } from "./map-zone-sheet.js";
 import { openUpdateEstimate } from "./map-update.js";
@@ -29,13 +29,13 @@ import { currentPlacement } from "./map-agents.js";
 import { closeFreePart, freePart, hereSlot } from "./map-here.js";
 import { sessionHere } from "./map-live.js";
 import { studio } from "./state.js";
-import type { Session } from "./types.js";
+import type { Session, UnreadCommit } from "./types.js";
 import { endedOn } from "./words.js";
 import { enterRefresher, refresherNode, staleWhy } from "./map-stale.js";
 import { changesLine, fogActions, olderLine, unreadCommits } from "./map-catch-up.js";
 import { type Fold, fold, partDetails, partFolds } from "./map-sheet-folds.js";
 import { fillRuled } from "./map-ruled-out.js";
-import { drawWeekHead, unreadList, weekList } from "./map-week.js";
+import { drawMapRow, hideMapRow, unreadList, weekList } from "./map-week.js";
 import { pathLink } from "./editor-link.js";
 import { counted, ciDrawer, ciWord, effectiveTier, flagLine, type FoldKey, foldOrder, type PanelContent, type Part, own, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetOf, talksTo, type Tier, type Zone } from "./map-model.js";
 import { openCatchUpOf } from "./map-brief.js";
@@ -74,9 +74,12 @@ const lifted = (node: HTMLElement) =>
     setTimeout(done, 1500);
   });
 
-async function know(view: MapView, part: string) {
-  await invoke("map_know", { project: view.project, part });
+// Mark as caught up sends the commits the card listed (`listed`), so what landed since keeps the mist, which then does not lift.
+async function know(view: MapView, part: string, listed: UnreadCommit[]) {
+  const { fog } = await invoke("map_know", { project: view.project, part, commits: listed.map((entry) => entry.commit) });
   logStop("know", view.project);
+  const filesBefore = view.state.user.fog?.files ?? {};
+  if (own(fog?.parts, part)?.length || Object.keys(fog?.files ?? {}).some((commit) => !own(filesBefore, commit))) return reloadMap();
   const mist = view.slots.canvas.querySelector<HTMLElement>(`.plate[data-id="${CSS.escape(part)}"] .plate-fog`);
   if (mist) {
     mist.classList.add("lifting");
@@ -593,7 +596,7 @@ function catchUpCard(view: MapView, part: string, sheet: Sheet): { catchUp: HTML
   card.append(text("p", changesLine(Math.max(1, entries.length)), "catch-up-eyebrow"));
   const source = entries.length ? unreadList(view.project, entries, law?.law) : undefined;
   if (outline) card.append(text("h3", outline.title, "catch-up-title"), ...(law ? [lawRow(sheet, law)] : []));
-  card.append(...catchUpActions(view, part, fogActions(shown, offer)));
+  card.append(...catchUpActions(view, part, fogActions(shown, offer), entries));
   const older = offer?.kind === "catch-up" && !offer.ready ? offer.older : undefined;
   if (older) card.append(olderNodes(view, part, older));
   return { catchUp: card, source };
@@ -642,7 +645,7 @@ function caughtUp(view: MapView, part: string, sheet: Sheet): HTMLElement {
 }
 
 // The card's buttons in a row, and under them the write's stage or failure, or why Catch up is muted.
-function catchUpActions(view: MapView, part: string, actions: ReturnType<typeof fogActions>): HTMLElement[] {
+function catchUpActions(view: MapView, part: string, actions: ReturnType<typeof fogActions>, entries: UnreadCommit[]): HTMLElement[] {
   const buttons: HTMLElement[] = [];
   if (actions.main) {
     const { open: opens, label, title, why } = actions.main;
@@ -650,7 +653,7 @@ function catchUpActions(view: MapView, part: string, actions: ReturnType<typeof 
     availability(main, title, why);
     main.addEventListener("click", () => {
       if (isUnavailable(main)) return;
-      if (opens.kind === "chapter") return deps?.openPrPanel(view.project, opens.pr, opens.chapter, unreadCommits(view.state, part)[0]?.commit);
+      if (opens.kind === "chapter") return deps?.openPrPanel(view.project, opens.pr, opens.chapter, entries[0]?.commit);
       void openCatchUpOf(view.project, part);
     });
     buttons.push(main);
@@ -665,7 +668,7 @@ function catchUpActions(view: MapView, part: string, actions: ReturnType<typeof 
     hint(clear, "Takes the mist off without reading what changed. Your code is untouched.");
     clear.addEventListener("click", () => {
       clear.disabled = true;
-      know(view, part).catch(failure("map_know"));
+      know(view, part, entries).catch(failure("map_know"));
     });
     buttons.push(clear);
   }
@@ -844,7 +847,8 @@ export function startMapSheet(given: SheetDeps) {
     drawSheet(view, take);
   });
   onWeek((view) => {
-    drawWeekHead(view.doc.parts, view.week, showsNow(view) ? view.state.next : null, (part) => `Open ${part.name}’s sheet`, showPart);
+    if (showsNow(view)) drawMapRow(view.state, view.doc.parts, view.week, (part) => `Open ${part.name}’s sheet`, showPart, checkLanded);
+    else hideMapRow();
     const node = view.slots.sheet.querySelector<HTMLElement>(".sheet-fold-week");
     if (node && open) fillWeek(node, view, open.part);
   });

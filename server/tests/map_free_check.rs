@@ -502,6 +502,29 @@ fn a_part_is_drifted_when_its_files_changed_after_its_text_was_written_or_checke
             },
             &[],
         ),
+        // Its text came back with the map, which the commit before it lacked.
+        (
+            "the map removed and added again after the change",
+            &|b| {
+                change_a(b, 2);
+                checkout_only(b);
+                b.commit("system-map.json", MAP);
+            },
+            &[],
+        ),
+        // Told apart from no map: such a version says nothing of the text, so the walk goes on to the one before it.
+        (
+            "a map git cannot read, between two with the same text",
+            &|b| {
+                change_a(b, 2);
+                b.commit("system-map.json", &MAP.replace("A does its job.", "Lost."));
+                let lost = git(&b.main, &["rev-parse", "HEAD:system-map.json"]);
+                b.commit("system-map.json", MAP);
+                let object = b.main.join(".git/objects").join(&lost[..2]);
+                fs::remove_file(object.join(&lost[2..])).unwrap();
+            },
+            &["a"],
+        ),
         // Only the part's words are its text: its tier moving is no rewrite.
         (
             "another field changed after the change",

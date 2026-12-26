@@ -2,9 +2,10 @@
 // don't change ownership. Keep one request and give its answer to the latest
 // draw only, so Git never holds up a plate or a group of words.
 import { pathLink } from "./editor-link.js";
-import { element, failure, hint, invoke, keyed, patch, pressable, text } from "./dom.js";
+import { copyButton } from "./copy-button.js";
+import { cut, element, failure, hint, invoke, keyed, patch, pressable, prose, sayAction, text } from "./dom.js";
 import { counted, fogSource, own, type Part, startWith } from "./map-model.js";
-import type { MapState, MapWeek, UnreadCommit, WeekCommit } from "./types.js";
+import type { LandedCheck, MapState, MapWeek, UnreadCommit, WeekCommit } from "./types.js";
 
 type Reading = {
   head: string | null;
@@ -83,24 +84,125 @@ export function paintBuildWeek(body: HTMLElement, week: MapWeek) {
 // What Start with does as last drawn: `patch` keeps the first draw's button through Ready, where the row it opens becomes a sheet.
 let pressStart: (part: Part) => void;
 
-/** The week line under the map's head, on a build and on the live map: this week's summary, then Start with, whose hint `says` and `press` opens. */
-export function drawWeekHead(parts: readonly Part[], week: MapWeek | null, next: MapState["next"], says: (part: Part) => string, press: (part: Part) => void) {
-  pressStart = press;
-  const line = element("map-week");
-  const { session_parts_changed: sessions, areas_changed: areas, commits_co_written: coWritten, start } = week ?? {};
-  const starting = startWith(parts, start, next);
-  const summary = sessions ? `Your agents changed ${counted(sessions, "part", "parts")} this week`
+const summaryOf = ({ session_parts_changed: sessions, areas_changed: areas, commits_co_written: coWritten }: Partial<MapWeek>) =>
+  sessions ? `Your agents changed ${counted(sessions, "part", "parts")} this week`
     : areas ? `${counted(areas, "area", "areas")} changed this week${coWritten ? `, ${coWritten} by commits your agents co-wrote` : ""}`
     : "";
+
+function startButton({ part, label }: { part: Part; label: string }, says: (part: Part) => string) {
+  return hint(keyed(pressable(text("button", label, "link"), null, () => pressStart(part)), `start-with:${part.id}`), says(part));
+}
+
+/** The week line under a build's head: this week's summary, then Start with, whose hint `says` and `press` opens. */
+export function drawWeekHead(parts: readonly Part[], week: MapWeek | null, next: MapState["next"], says: (part: Part) => string, press: (part: Part) => void) {
+  pressStart = press;
+  hideWhy();
+  const line = element("map-week");
+  line.setAttribute("aria-live", "polite");
+  const starting = startWith(parts, week?.start, next);
+  const summary = summaryOf(week ?? {});
   line.hidden = !summary && !starting;
   const nodes: Node[] = summary ? [document.createTextNode(summary)] : [];
   if (starting) {
-    const { part, label } = starting;
-    const button = pressable(text("button", label, "link"), null, () => pressStart(part));
     if (summary) nodes.push(document.createTextNode(". "));
-    nodes.push(hint(keyed(button, `start-with:${part.id}`), says(part)));
+    nodes.push(startButton(starting, says));
   }
   patch(line, nodes);
+}
+
+// What the row's buttons do as last drawn, since `patch` keeps the first draw's, the project whose failed check was said aloud already, and this
+// week's words as last drawn.
+let checkAgain: () => void;
+let command = "";
+let told: string | null = null;
+let weekWords = "";
+const failedWords = "Could not check what landed, so newer changes may be missing.";
+
+/**
+ * The live map's row (#1685), of one height whatever it says: the check of what landed while it runs or after it failed, else this week's
+ * summary and Start with. `again` reads the map with a new check. A failure is said aloud once, and again only when it fails after a Try again
+ * or a check that ended well.
+ */
+export function drawMapRow(state: MapState, parts: readonly Part[], week: MapWeek | null, says: (part: Part) => string, press: (part: Part) => void, again: () => void) {
+  pressStart = press;
+  checkAgain = again;
+  const line = element("map-week"), why = element("map-check-why");
+  line.hidden = false;
+  const check = state.landed_check;
+  const nodes: Node[] = [];
+  // This week's words are said aloud when they change, not when they come back after a check. The running check's never are, a failed one's once, below.
+  let live = "off";
+  const say = (words: string, full = words) => nodes.push(hint(keyed(text("span", words, "week-words"), "week-words"), full));
+  if (check?.state === "checking") say("Checking what landed…");
+  else if (check?.state === "failed") {
+    say(failedWords);
+    const retry = pressable(text("button", "Try again", "link"), null, () => {
+      told = null;
+      checkAgain();
+    });
+    const reason = pressable(text("button", "Why?", "link"), null);
+    reason.setAttribute("commandfor", why.id);
+    reason.setAttribute("command", "toggle-popover");
+    nodes.push(hint(keyed(retry, "check again"), "Check once more what landed"), hint(keyed(reason, "check why"), "What this means for the map, and what to do"));
+  } else {
+    const starting = startWith(parts, week?.start, state.next);
+    const summary = summaryOf(week ?? {});
+    if (summary) say(starting ? `${summary}.` : summary, starting ? `${summary}. ${starting.label}` : summary);
+    else if (week && !starting) say("Nothing changed this week");
+    const words = [summary, starting?.label].filter(Boolean).join();
+    if (words && (words !== weekWords || line.getAttribute("aria-live") === "polite")) live = "polite";
+    weekWords = words;
+    if (summary && starting) nodes.push(document.createTextNode(" "));
+    if (starting) nodes.push(cut(startButton(starting, says)));
+  }
+  const now = document.activeElement;
+  const held = line.contains(now) || why.contains(now);
+  if (check?.state === "failed") drawWhy(why, check);
+  else hideWhy();
+  line.setAttribute("aria-live", live);
+  patch(line, nodes);
+  // The button that was pressed may be gone: the focus stays in the row.
+  if (held && !line.contains(document.activeElement) && !why.contains(document.activeElement)) line.focus({ preventScroll: true });
+  if (check?.state === "failed" && told !== state.project) {
+    told = state.project;
+    sayAction(failedWords);
+  } else if (!check) told = null;
+}
+
+/** A project with no map, a past commit and Timeline mode have no row. */
+export function hideMapRow() {
+  element("map-week").hidden = true;
+  hideWhy();
+}
+
+function hideWhy() {
+  const why = element("map-check-why");
+  if (why.matches(":popover-open")) why.hidePopover();
+}
+
+// What the failure means for the map, what happened and what to do, with its command: the server's words.
+function drawWhy(why: HTMLElement, check: Extract<LandedCheck, { state: "failed" }>) {
+  if (!why.dataset.wired) {
+    why.dataset.wired = "true";
+    // A press elsewhere closes it too, and only a press on another control takes the focus.
+    why.addEventListener("toggle", (event) => {
+      const now = document.activeElement as HTMLElement | null;
+      if (event.newState === "closed" && (!now || now.tabIndex < 0 || now.matches(".map-canvas"))) {
+        element("map-week").querySelector<HTMLElement>("[commandfor]")?.focus({ preventScroll: true });
+      }
+    });
+  }
+  const nodes: Node[] = [check.means, check.why].map((words) => text("p", words));
+  nodes.push(prose("p", check.fix));
+  command = check.command ?? "";
+  if (command) {
+    const row = text("div", "", "map-check-command");
+    const line = text("code", command);
+    line.setAttribute("translate", "no");
+    row.append(line, keyed(copyButton("Copy the command", "Copy this command, to run in a terminal", () => command), "copy check command"));
+    nodes.push(row);
+  }
+  patch(why, nodes);
 }
 
 const date = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });

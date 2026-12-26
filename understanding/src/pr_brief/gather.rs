@@ -2,7 +2,11 @@
 
 use super::{CommitOnly, PrMeta, PrSource, Spec, TaggedTest, ids};
 use crate::turn_trees::NOT_KEPT;
-use std::{collections::BTreeSet, path::Path, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    time::Duration,
+};
 use studio_hook::secrets::{Secret, secret_named};
 use studio_workbench::run::{self as runner, RunError, run_until};
 /// The longest one `git` read or `gh` lookup of the gathering may take.
@@ -174,8 +178,6 @@ fn gather_on(
     let laws: BTreeSet<String> = serde_json::from_str::<serde_json::Value>(&map_text)
         .map(|m| ids(&m, "laws"))
         .unwrap_or_default();
-    let mut tagged = Vec::new();
-    let mut read = (String::new(), String::new());
     // `git grep` exits 1 when nothing matches.
     let mut grep = runner::git(repo);
     grep.args(["grep", "-n", "--no-recurse-submodules", "@law:", head]);
@@ -184,7 +186,9 @@ fn gather_on(
         Err(RunError::Start(e)) => return Err(format!("git did not run: {e}")),
         Err(e) => return Err(format!("git grep {e}")),
     };
-    for line in String::from_utf8_lossy(&grep.stdout).lines() {
+    let grep = String::from_utf8_lossy(&grep.stdout);
+    let mut tags = Vec::new();
+    for line in grep.lines() {
         let mut f = line.splitn(4, ':');
         let (_, path, num, text) = (
             f.next(),
@@ -205,25 +209,32 @@ fn gather_on(
         {
             continue;
         }
-        let hidden = secret_named(path) == Some(Secret::Always);
-        // `git grep` names a file's tags one after another: each file is read once.
-        if !hidden && read.0 != path {
-            read = (
-                path.into(),
-                run("git", repo, &["show", &format!("{head}:{path}")])?,
-            );
-        }
-        tagged.push(TaggedTest {
+        tags.push((law, path, num.parse().unwrap_or(0)));
+    }
+    // A secret-named file is not read: its row says so.
+    let paths: BTreeSet<&str> = (tags.iter().map(|(_, path, _)| *path))
+        .filter(|path| secret_named(path) != Some(Secret::Always))
+        .collect();
+    let files: Vec<_> = paths.iter().map(|path| format!("{head}:{path}")).collect();
+    let texts = runner::texts(repo, &files, GATHER_LIMIT);
+    let mut bodies = BTreeMap::new();
+    for ((path, file), text) in paths.into_iter().zip(&files).zip(texts) {
+        // One the batch did not give is asked for alone, which says what is wrong with it.
+        let body = text.map_or_else(|| run("git", repo, &["show", file]), Ok)?;
+        bodies.insert(path, body);
+    }
+    let tagged = tags
+        .into_iter()
+        .map(|(law, path, line)| TaggedTest {
             law: law.to_string(),
             path: path.to_string(),
-            test: if hidden {
-                format!("{NOT_KEPT}{path}")
-            } else {
-                tagged_test_line(&read.1, num.parse().unwrap_or(0))
-            },
+            test: bodies.get(path).map_or_else(
+                || format!("{NOT_KEPT}{path}"),
+                |body| tagged_test_line(body, line),
+            ),
             changed: false,
-        });
-    }
+        })
+        .collect();
     Ok(PrSource {
         meta,
         map_text,
