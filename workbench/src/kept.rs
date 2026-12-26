@@ -9,8 +9,11 @@ use std::{
 /// The answers to the questions asked last, at most `most` of them.
 pub struct Kept<K, S, V> {
     most: usize,
-    slots: Mutex<Vec<(K, Arc<Mutex<Slot<S, V>>>)>>,
+    slots: Mutex<Vec<(K, Shared<S, V>)>>,
 }
+
+/// One question's answer, locked while it is asked.
+type Shared<S, V> = Arc<Mutex<Slot<S, V>>>;
 
 enum Slot<S, V> {
     Empty,
@@ -64,7 +67,7 @@ impl<K: PartialEq + Clone, S: PartialEq, V: Clone> Kept<K, S, V> {
         answer
     }
 
-    fn slot(&self, question: &K) -> Arc<Mutex<Slot<S, V>>> {
+    fn slot(&self, question: &K) -> Shared<S, V> {
         let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
         let found = slots.iter().position(|(kept, _)| kept == question);
         let slot = match found {
