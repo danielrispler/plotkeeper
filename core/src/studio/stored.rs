@@ -42,6 +42,11 @@ impl StoredSession {
     pub fn ids(&self) -> impl Iterator<Item = &String> {
         std::iter::once(&self.session.agent.id).chain(&self.aliases)
     }
+
+    /// Drops each alias that is not in `ids`: it names another session now.
+    pub fn keep_aliases(&mut self, ids: &[String]) {
+        self.aliases.retain(|alias| ids.contains(alias));
+    }
 }
 
 /// The id of the session a log line is of, as its agent gave it: a `/clear`'s own, not its row's. `None` for a line of no
@@ -76,13 +81,24 @@ impl Studio {
             .get(self.rows.get(id).map_or(id, String::as_str))
     }
 
+    /// The ids that name the session `id`, its own id, in memory: that one, then each a `/clear` gave it. None when it is not there.
+    pub fn ids_in_memory(&self, id: &str) -> Vec<String> {
+        let mut ids: Vec<String> = (self.rows.iter())
+            .filter(|(_, row)| *row == id)
+            .map(|(alias, _)| alias.clone())
+            .collect();
+        ids.sort();
+        let own = self.sessions.get(id).map(|s| s.agent.id.clone());
+        own.into_iter().chain(ids).collect()
+    }
+
     /// The stored session in the viewing slot, which Daniel has open.
     pub fn in_slot(&self) -> Option<&Session> {
         self.slot.as_ref().map(StoredSession::session)
     }
 
     /// Opens `stored` in the viewing slot, in place of the one there, and selects it. It is in no list and not in the
-    /// saved state, and the next selection drops it.
+    /// saved state, and the next selection drops it. Its aliases are its own alone, as for `come_back`.
     pub fn view_stored(&mut self, stored: StoredSession) {
         let id = stored.session.agent.id.clone();
         self.slot = Some(stored);
@@ -161,13 +177,10 @@ impl Studio {
             turn.files_due = false;
         }
         session.transcript.handback = None;
-        let aliases = self.rows.iter().filter(|(_, row)| *row == id);
-        let mut aliases: Vec<String> = aliases.map(|(own, _)| own.clone()).collect();
-        aliases.sort();
         Some(StoredSession {
             pid_first_seen: session.pid_first_seen.take(),
             session,
-            aliases,
+            aliases: self.ids_in_memory(id).split_off(1),
             conversation: self.agy.conversations.get(id).cloned(),
         })
     }
@@ -192,8 +205,9 @@ impl Studio {
         gone
     }
 
-    /// Puts `stored` back in memory. Its checks stay as they were read: `set_check_lists`, which the page calls each time it
-    /// opens, reads them again.
+    /// Puts `stored` back in memory. Each of its aliases names it from then on, so the server first drops those that another
+    /// session has as its own, which can be in a file (`SessionFiles::ids_alone`). Its checks stay as they were read:
+    /// `set_check_lists`, which the page calls each time it opens, reads them again.
     pub fn come_back(&mut self, stored: StoredSession) {
         let StoredSession {
             mut session,
@@ -203,11 +217,7 @@ impl Studio {
         } = stored;
         session.pid_first_seen = pid_first_seen;
         let id = session.agent.id.clone();
-        // An id whose later lines made a session of their own names that one (`SessionFiles::know` in the server).
-        let named = aliases
-            .into_iter()
-            .filter(|own| !self.sessions.contains_key(own));
-        self.rows.extend(named.map(|own| (own, id.clone())));
+        (self.rows).extend(aliases.into_iter().map(|alias| (alias, id.clone())));
         if let Some(conversation) = conversation {
             self.agy.conversations.insert(id.clone(), conversation);
         }
