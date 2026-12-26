@@ -401,13 +401,17 @@ fn the_clone_is_of_the_default_branch_with_no_remote() {
 /// Local `main` is a commit behind `origin/main`, which has files whose names git's patterns read as more than a name.
 #[test]
 fn the_clone_is_at_origins_commit_without_the_secret_named_files_and_a_saved_diffs_text() {
-    let look = "git status --porcelain > ../status
+    let look = r#"git status --porcelain > ../status
 git reset -q --hard
 git status --porcelain >> ../status
 git rev-parse HEAD > ../head
 git cat-file --batch-all-objects --batch-check > ../objects
+git cat-file --batch-all-objects --batch > ../texts
+git log --format=%H > ../log
+for file in .npmrc .envrc .env tests/fixtures/.npmrc; do ! git show "HEAD:$file" >> ../texts 2>&1; done
+git log -p >> ../texts 2>&1 || true
 find . -name .git -prune -o -type f -print | LC_ALL=C sort > ../files
-";
+"#;
     let bench = bench(&format!("set -e\n{look}{TEST}{PLANT}{DONE}"));
     let root = bench.dir.path().canonicalize().unwrap();
     let seed = root.join("seed");
@@ -423,13 +427,26 @@ find . -name .git -prune -o -type f -print | LC_ALL=C sort > ../files
         "tests/fixtures/.npmrc",
     ];
     let kept = [".env.example", "keys/x.txt", "tests/fixtures/.env"];
-    for file in secret.iter().chain(&kept) {
-        let file = seed.join(file);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, "x\n").unwrap();
+    // Of no format the secret check knows. What an older commit holds, a file since deleted too, is no more the run's to read.
+    for value in ["older-value", "planted-value"] {
+        for file in secret.iter().chain(&kept) {
+            let text = if kept.contains(file) { "x" } else { value };
+            let file = seed.join(file);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, format!("{text}\n")).unwrap();
+        }
+        let gone = seed.join("gone.pem");
+        if value == "older-value" {
+            fs::write(gone, "older-value\n").unwrap();
+        } else {
+            fs::remove_file(gone).unwrap();
+        }
+        // The same text in an ordinary file is that file's.
+        fs::write(seed.join("keys/same.pem"), "x\n").unwrap();
+        git(&seed, &["add", "-Af"]);
+        git(&seed, &["commit", "-q", "-m", "More files"]);
+        git(&seed, &["tag", "-a", "-m", "A tag", &value[..5]]);
     }
-    git(&seed, &["add", "-Af"]);
-    git(&seed, &["commit", "-q", "-m", "More files"]);
     git(&seed, &["push", "-q", "origin", "main"]);
     git(&bench.repo, &["fetch", "-q"]);
     let head = git(&bench.repo, &["rev-parse", "origin/main"]);
@@ -451,6 +468,12 @@ find . -name .git -prune -o -type f -print | LC_ALL=C sort > ../files
     assert_eq!(read("head").trim(), head);
     assert_eq!(read("status"), "");
     assert!(!read("objects").contains(&saved));
+    assert_eq!(read("log").trim(), head);
+    let texts = String::from_utf8_lossy(&fs::read(run.join("texts")).unwrap()).into_owned();
+    assert!(texts.contains("export const add"), "{texts}");
+    for value in ["older-value", "planted-value"] {
+        assert!(!texts.contains(value), "{value}: {texts}");
+    }
     let mut files: Vec<String> = kept.map(|file| format!("./{file}")).into();
     files.extend(
         [

@@ -31,7 +31,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -1003,18 +1003,18 @@ fn run_prompt(map: &serde_json::Value, on: &str, head: &str, first: [String; 2])
     )
 }
 
-/// Clones `repo` at `commit`, which its ref `reference` holds, into the empty folder `work`, with no remote: Daniel's repository is
-/// only read. The clone gets what branches and tags reach, never the whole object store, which also holds the saved diffs. A
-/// link is checked out as a plain file holding its target, so the clone holds no link outward, and no line ending is converted
-/// (#1290). The secret-named files stay out of the checkout, but for the test data the project's own tests read.
+/// Makes the empty folder `work` a repository of `repo`'s one commit `commit`, which its ref `reference` holds, with no history and
+/// no remote: Daniel's repository is only read. The run's git reads all that is there, so it gets neither what an older commit
+/// held nor the saved diffs, which are in the whole object store. A link is checked out as a plain file holding its target, so
+/// the clone holds no link outward, and no line ending is converted (#1290). The secret-named files stay out of the checkout and
+/// of the clone's git data ([`drop_contents`]), but for the test data the project's own tests read.
 ///
 /// A partial clone (`git clone --filter`) lacks objects that Git fetches from its remote when they are asked for, which a
-/// clone of it does not do unless told to. It is told to, as it is Daniel's own repository, and what is fetched stays there.
-/// So that only the files at `commit` are fetched, within the limit, the run then gets that one commit and no history.
+/// clone of it does not do unless told to. It is told to, as it is Daniel's own repository, and what is fetched stays there:
+/// only the files at `commit`, within the limit.
 pub(crate) fn clone(repo: &Path, reference: &str, commit: &str, work: &Path) -> Result<(), String> {
     let partial = r"^(extensions\.partialclone|remote\..*\.promisor)$";
     let partial = crate::map::git(repo, &["config", "--get-regexp", partial]).is_ok();
-    let depth: &[&str] = if partial { &["--depth=1"] } else { &[] };
     let git_given = |dir: &Path, args: &[&str], input: &str| -> Result<Vec<u8>, String> {
         let mut git = run::git(dir);
         git.args(args);
@@ -1033,40 +1033,18 @@ pub(crate) fn clone(repo: &Path, reference: &str, commit: &str, work: &Path) -> 
     };
     // Without `canonicalize`'s `\\?\`, which git reads as `host:path` and so as a remote.
     let from = studio_core::paths::read(from, cfg!(windows));
-    if partial {
-        // A clone would fetch the files of the checkout's commit too.
-        let format = crate::map::git(repo, &["rev-parse", "--show-object-format"])?;
-        let format = format!("--object-format={}", format.trim());
-        git(repo, &["init", "-q", &format, into])?;
-        for [name, value] in [
-            ["core.symlinks", "false"],
-            ["core.autocrlf", "false"],
-            ["remote.origin.url", &from],
-        ] {
-            git(work, &["config", name, value])?;
-        }
-    } else {
-        git(
-            repo,
-            &[
-                "clone",
-                "-q",
-                // Written into the clone's config, so its checkout below obeys it.
-                "--config",
-                "core.symlinks=false",
-                "--config",
-                "core.autocrlf=false",
-                "--no-local",
-                "--no-checkout",
-                &from,
-                into,
-            ],
-        )?;
+    let format = crate::map::git(repo, &["rev-parse", "--show-object-format"])?;
+    let format = format!("--object-format={}", format.trim());
+    git(repo, &["init", "-q", &format, into])?;
+    for [name, value] in [
+        ["core.symlinks", "false"],
+        ["core.autocrlf", "false"],
+        ["remote.origin.url", &from],
+    ] {
+        git(work, &["config", name, value])?;
     }
-    // `origin/main` is no branch of `repo`, so the clone lacks what it is ahead of the local one by.
     let full = crate::map::git(repo, &["rev-parse", "--symbolic-full-name", reference])?;
-    let fetch: [&[&str]; 3] = [&["fetch", "-q"], depth, &["origin", &full]];
-    git(work, &fetch.concat())?;
+    git(work, &["fetch", "-q", "--depth=1", "origin", &full])?;
     // The committed bytes: `info/attributes` outranks every `.gitattributes`, so no line-ending or encoding conversion or `ident`
     // rewrites a file. A filter driver the host's own config defines (git-lfs's) still runs, as it did before; one the commit
     // names and no config defines does nothing.
@@ -1076,23 +1054,63 @@ pub(crate) fn clone(repo: &Path, reference: &str, commit: &str, work: &Path) -> 
         .map_or(Ok(()), fs::create_dir_all)
         .and_then(|()| fs::write(&attributes, "* -text -ident -working-tree-encoding\n"))
         .map_err(|e| format!("the clone's attributes: {e}"))?;
-    let listed = git_given(work, &["ls-tree", "-r", "-z", "--name-only", commit], "")?;
-    let secret: Vec<(String, &str)> = String::from_utf8_lossy(&listed)
-        .split_terminator('\0')
-        .filter(|path| secret_named(path).is_some() && !test_data(path))
-        .map(|path| (path.to_owned(), run_copy::SECRET_NAMED))
-        .collect();
+    let listed = git_given(work, &["ls-tree", "-r", "-z", commit], "")?;
+    let listed = String::from_utf8_lossy(&listed);
+    // `<mode> <type> <object>\t<path>`.
+    let (secret, kept): (Vec<_>, Vec<_>) = (listed.split_terminator('\0'))
+        .filter_map(|entry| entry.split_once('\t'))
+        .filter_map(|(about, path)| Some((about.rsplit_once(' ')?.1, path)))
+        .partition(|(_, path)| secret_named(path).is_some() && !test_data(path));
     if !secret.is_empty() {
         let mut patterns = String::from("/*\n");
-        for (path, _) in &secret {
+        for (_, path) in &secret {
             writeln!(patterns, "!/{}", exact_pattern(path)).ok();
         }
         let sparse = ["sparse-checkout", "set", "--no-cone", "--stdin"];
         git_given(work, &sparse, &patterns)?;
     }
     git(work, &["checkout", "-q", "--detach", commit])?;
-    run_copy::log_left_out(work.parent().unwrap_or(work), &secret)?;
-    git(work, &["remote", "remove", "origin"])
+    let left_out: Vec<(String, &str)> = (secret.iter())
+        .map(|(_, path)| ((*path).to_owned(), run_copy::SECRET_NAMED))
+        .collect();
+    run_copy::log_left_out(work.parent().unwrap_or(work), &left_out)?;
+    git(work, &["remote", "remove", "origin"])?;
+    // The same text in a file that stays is that file's.
+    let mut contents: HashSet<&str> = secret.iter().map(|(object, _)| *object).collect();
+    for (object, _) in &kept {
+        contents.remove(object);
+    }
+    if contents.is_empty() {
+        return Ok(());
+    }
+    drop_contents(work, commit, &contents)
+}
+
+/// Makes the git data of `work`, checked out at `commit`, anew without the objects `contents`. The tree and the index still name
+/// them, so `git status` shows no change; a command that asks for one, such as `git show HEAD:.npmrc`, fails.
+fn drop_contents(work: &Path, commit: &str, contents: &HashSet<&str>) -> Result<(), String> {
+    let git = |args: &[&str], input: &str| {
+        run_until_with_input(run::git(work).args(args), input.as_bytes(), HOST_GIT_LIMIT)
+            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+            .map_err(|e| e.to_string())
+    };
+    let named = git(&["rev-list", "--objects", "--all", commit], "")?;
+    let mut keep = String::with_capacity(named.len());
+    // `<object>`, and for a tree or a file its path after a space.
+    for object in named.lines().filter_map(|line| line.split(' ').next()) {
+        if !contents.contains(object) {
+            writeln!(keep, "{object}").ok();
+        }
+    }
+    let (objects, kept) = (work.join(".git/objects"), work.join(".git/objects-kept"));
+    let failed = |e: std::io::Error| format!("the clone's git data: {e}");
+    fs::create_dir_all(kept.join("pack")).map_err(failed)?;
+    git(
+        &["pack-objects", "-q", ".git/objects-kept/pack/pack"],
+        &keep,
+    )?;
+    fs::remove_dir_all(&objects).map_err(failed)?;
+    fs::rename(&kept, &objects).map_err(failed)
 }
 
 /// Why an object that a partial clone lacks did not come from its remote, out of what `git` said; `None` when it said
