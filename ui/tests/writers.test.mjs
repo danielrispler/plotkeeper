@@ -291,7 +291,8 @@ test("the plan row, the status line and the cost lines show only with Claude Cod
     await later();
     (await import("../../dist/writers.js")).writersIn(box);
     assert.equal(under(box, "p", "writer-plan-state") !== undefined, about, `${name}: the plan row`);
-    assert.equal(!box.find("div").find((one) => one.className === "switchboard-status-line").hidden, about, `${name}: the status line`);
+    const only = [...box.find("div"), ...box.find("span")].filter((one) => one.className.split(" ").includes("switchboard-claude-only"));
+    assert.deepEqual(only.map((one) => !one.hidden), [about, about], `${name}: the status line, and what automatic PR explanations cost`);
     assert.equal(estimateLine(figure)?.textContent ?? null, about ? "Uses your Claude subscription" : null, `${name}: a run's cost`);
     const { words, hover, warning } = updateUsage({ estimate: null, plan: "max", parts: Array.from({ length: 16 }, () => ({ id: "a", new: false, files: 1 })) });
     assert.deepEqual([words !== "", hover !== null, warning !== null], [about, about, about], `${name}: Update map's cost`);

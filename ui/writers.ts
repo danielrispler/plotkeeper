@@ -523,6 +523,5 @@ function switchboard(hooks: Hooks): HTMLElement {
   return switchboardNode;
 }
 function followClaude() {
-  const line = switchboardNode?.querySelector<HTMLElement>(".switchboard-status-line");
-  if (line) line.hidden = !claudeFound();
+  for (const part of switchboardNode?.querySelectorAll<HTMLElement>(".switchboard-claude-only") ?? []) part.hidden = !claudeFound();
 }

@@ -262,7 +262,15 @@ fn connect(home: &Path, args: &[&str]) -> Result<(), String> {
     let (mut answers, mut question) = (std::io::stdin().lock(), std::io::stderr());
     let terminal = asks.then_some((&mut answers as _, &mut question as _));
     let mut out = std::io::stdout();
-    install::install(home, &beside, path.as_deref(), &agents, terminal, &mut out)
+    install::install(
+        home,
+        &beside,
+        path.as_deref(),
+        &studio_server::settings::summaries_notice(home, path.as_deref(), cfg!(windows)),
+        &agents,
+        terminal,
+        &mut out,
+    )
 }
 
 /// `plotkeeper uninstall [names…]`: with names, those agents alone, and the saved diffs stay without a question.
@@ -413,6 +421,7 @@ fn wire_on_start(home: &std::path::Path) {
         home,
         &beside,
         path.as_deref(),
+        &studio_server::settings::summaries_notice(home, path.as_deref(), cfg!(windows)),
         cfg!(windows),
         terminal,
         // What it would change, its question and what it did go to stderr, as plotkeeper's reports do, so stdout's

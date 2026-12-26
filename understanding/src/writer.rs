@@ -87,6 +87,17 @@ impl WriterKind {
         }
     }
 
+    /// Whose service gets the writer's text; the OpenAI-compatible API's while no base URL is set.
+    pub fn provider(self) -> &'static str {
+        match self {
+            WriterKind::Claude | WriterKind::Anthropic => "Anthropic",
+            WriterKind::Agy => "Google",
+            WriterKind::Codex | WriterKind::OpenAI => "OpenAI",
+            WriterKind::Copilot => "GitHub",
+            WriterKind::Cursor => "Cursor",
+        }
+    }
+
     /// The efforts the writer takes, the default ("") first; none for `agy`, whose effort is part of each model id.
     pub fn efforts(self) -> &'static [&'static str] {
         match self {

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { connect, fakeDocument, Live, tauri } from "./dom.mjs";
 
-const { connectedAgent, connectLine, drawConnect } = await import("../../dist/connect.js");
+const { firstAgent, connectLine, drawConnect } = await import("../../dist/connect.js");
 
 // The `wired` reply's agents, connected at 1000; the server's words are its own tests' (`server/src/install.rs`).
 const names = { claude: "Claude Code", agy: "Antigravity CLI", opencode: "OpenCode", cursor: "Cursor", codex: "Codex", copilot: "Copilot", cline: "Cline", qwen: "Qwen Code" };
@@ -143,6 +143,6 @@ test("the agent the legend draws is the first connected, else the first listed s
     [[], [], null],
   ])) {
     drawConnect({ agents, sessions });
-    assert.equal(connectedAgent(), want);
+    assert.equal(firstAgent(), want);
   }
 });

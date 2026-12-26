@@ -46,9 +46,9 @@ export function switchboardSection(hooks: SwitchboardHooks): HTMLElement {
   return section;
 }
 
-// The status line's part, which the writer section hides while Claude Code is not found (`writers.ts`).
+// The status line's part. The writer section hides each `switchboard-claude-only` while Claude Code is not found (`writers.ts`).
 function statusLineBlock(): HTMLElement {
-  const block = text("div", "", "switchboard-status-line");
+  const block = text("div", "", "switchboard-status-line switchboard-claude-only");
   block.append(
     text("h4", "Claude Code status line", "writer-label switchboard-title"),
     text("p", "Shows a plotkeeper link in Claude Code's status line that opens the page on its session.", "writer-hint"),
@@ -94,11 +94,15 @@ function openFilesInField(hooks: SwitchboardHooks): HTMLElement {
 function autoBriefsHelp(): HTMLElement {
   const help = text(
     "p",
-    "When on, each new PR of this project, whoever wrote it, is explained without asking, and again after each push. Claude Code gets the PR's description, linked issue and check results, up to 64 KB of its diff, and your map, and sends them to its provider, normally Anthropic. It uses your Claude Code login: your plan's limits, or your API credit. When your own PR changes the map's text, Claude Code also gets a read-only copy of the project's files to check it. ",
+    "When on, each new PR of this project, whoever wrote it, is explained without asking, and again after each push. Claude Code gets the PR's description, linked issue and check results, up to 64 KB of its diff, and your map, and sends them to its provider, normally Anthropic. ",
     "writer-hint",
   );
   help.id = "pr-briefs-auto-help";
-  help.append(newTabLink("Privacy policy", "https://plotkeeper.dev/privacy.html", "What plotkeeper sends, and how to turn each off; opens in a new tab"));
+  help.append(
+    text("span", "It uses your Claude Code login: your plan's limits, or your API credit. ", "switchboard-claude-only"),
+    "When your own PR changes the map's text, Claude Code also gets a read-only copy of the project's files to check it. ",
+    newTabLink("Privacy policy", "https://plotkeeper.dev/privacy.html", "What plotkeeper sends, and how to turn each off; opens in a new tab"),
+  );
   return help;
 }
 

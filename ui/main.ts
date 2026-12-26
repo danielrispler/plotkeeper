@@ -7,7 +7,7 @@ import "./transport.js";
 import { dropUnreachable, notRecording, setSettingsErrors, showError, showServerError } from "./notice.js";
 import { writerNotices } from "./writer-notice.js";
 import { startWatching } from "./answer.js";
-import { connectedAgent, drawConnect } from "./connect.js";
+import { firstAgent, drawConnect } from "./connect.js";
 import { forgetAsks } from "./ask.js";
 import { forgetReplies } from "./session-panel.js";
 import { recheckSeen } from "./seen.js";
@@ -338,7 +338,7 @@ startMapAgents({
 });
 // Who is on a part (#1564), after the agents it reads.
 startMapHere({ facts: freeFacts, besideSheet });
-startMapLegend({ live: currentMap, unread: () => freeFacts()?.unread ?? [], agent: () => (claudeFound() ? "claude" : (connectedAgent() ?? "generic")) });
+startMapLegend({ live: currentMap, unread: () => freeFacts()?.unread ?? [], agent: () => (claudeFound() ? "claude" : (firstAgent() ?? "generic")) });
 // The left panel over the map (#385): History, a turn's diff and a worker's log; closing a story or a log selects none and leaves the bare map.
 startPanel({ history: historyIn, diff: diffIn, log: logIn, pr: prPanelIn, deselect: () => void deselect() });
 const openSettings = () => showPanel({ kind: "settings" });
