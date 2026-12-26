@@ -294,3 +294,19 @@ fn a_held_round_and_summary_go_on_when_the_turns_files_are_given_up() {
         assert_eq!(studio.released(), [], "{case}: taken once");
     }
 }
+
+/// An ended session stays in memory while its last turn's round and summary wait for the turn's files, which no saved state holds.
+#[test]
+fn a_session_with_a_held_round_does_not_leave_memory() {
+    let mut studio = Studio::default();
+    let prompt =
+        json!({ "prompt": "/grilling", "prompt_id": "p1", "studio_turn_start": { ROOT: "s1" } });
+    studio.apply(&line("UserPromptSubmit", 10_000, prompt));
+    let stop = json!({ "prompt_id": "p1", "last_assistant_message": "Later or never?", "studio_turn_end": { ROOT: "e1" } });
+    studio.apply(&line("Stop", 15_000, stop));
+    studio.apply(&line("SessionEnd", 16_000, json!({ "reason": "other" })));
+    assert_eq!(studio.leaving(u64::MAX), [""; 0]);
+    let asks = studio.turn_diffs(AT + 100_000, 10);
+    studio.set_turn_files(&asks[0], None);
+    assert_eq!(studio.leaving(u64::MAX), [SESSION]);
+}

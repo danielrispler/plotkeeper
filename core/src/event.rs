@@ -301,7 +301,33 @@ pub struct Capabilities {
     pub transcript_format: TranscriptFormat,
 }
 
-/// Saved state finds its agent's capabilities by the agent's name: each adapter's constant.
+impl Capabilities {
+    /// The capabilities of the agent called `agent`, each adapter's constant; `None` for a name no adapter has.
+    fn named(agent: &str) -> Option<Self> {
+        Some(match agent {
+            "" => Capabilities::default(),
+            "claude" => crate::claude::CAPABILITIES,
+            "agy" => crate::agy::CAPABILITIES,
+            crate::codex::CODEX => crate::codex::CAPABILITIES,
+            crate::cursor::CURSOR => crate::cursor::CAPABILITIES,
+            crate::qwen::QWEN => crate::qwen::CAPABILITIES,
+            crate::opencode::OPENCODE => crate::opencode::CAPABILITIES,
+            crate::copilot::COPILOT => crate::copilot::CAPABILITIES,
+            crate::cline::CLINE => crate::cline::CAPABILITIES,
+            _ => return None,
+        })
+    }
+}
+
+/// Whether a session of `agent` in folder `cwd` with `turns` turns is the one an empty window starts, which no list shows until
+/// its first prompt: Cursor.app's, at its launch (#427). It is asked of a session in memory and of a stored one's summary.
+pub fn empty_window(agent: &str, cwd: &str, turns: usize) -> bool {
+    cwd.is_empty()
+        && turns == 0
+        && Capabilities::named(agent).is_some_and(|c| c.empty_window_starts)
+}
+
+/// Saved state finds its agent's capabilities by the agent's name.
 impl<'de> serde::Deserialize<'de> for Capabilities {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(serde::Deserialize)]
@@ -309,18 +335,8 @@ impl<'de> serde::Deserialize<'de> for Capabilities {
             agent: String,
         }
         let Named { agent } = Named::deserialize(deserializer)?;
-        match agent.as_str() {
-            "" => Ok(Capabilities::default()),
-            "claude" => Ok(crate::claude::CAPABILITIES),
-            "agy" => Ok(crate::agy::CAPABILITIES),
-            crate::codex::CODEX => Ok(crate::codex::CAPABILITIES),
-            crate::cursor::CURSOR => Ok(crate::cursor::CAPABILITIES),
-            crate::qwen::QWEN => Ok(crate::qwen::CAPABILITIES),
-            crate::opencode::OPENCODE => Ok(crate::opencode::CAPABILITIES),
-            crate::copilot::COPILOT => Ok(crate::copilot::CAPABILITIES),
-            crate::cline::CLINE => Ok(crate::cline::CAPABILITIES),
-            other => Err(serde::de::Error::custom(format!("unknown agent {other}"))),
-        }
+        Capabilities::named(&agent)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown agent {agent}")))
     }
 }
 

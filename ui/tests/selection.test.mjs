@@ -65,3 +65,51 @@ test("a catch-up whose read fails keeps the missed event for the next press", as
   assert.equal(studio.missed, false);
   assert.deepEqual(calls.map(([command]) => command), ["select", "cards", "selected", "cards"]);
 });
+
+// A page with s1 selected and in the list, and a server that stores the rest in files (#1531): `replies` by command.
+async function storedPage(t, replies) {
+  const { fakeDocument, Live, tauri } = await import("./dom.mjs");
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const elements = new Map();
+  globalThis.document = fakeDocument({
+    getElementById: (id) => elements.get(id) ?? elements.set(id, new Live("div")).get(id),
+    body: Object.assign(new Live("body"), { className: "map-open" }),
+  }, Live);
+  const calls = [];
+  tauri(calls, (command, args) => replies[command]?.(args) ?? null);
+  const logged = [];
+  const log = async (line) => void logged.push(line);
+  window.__TAURI__.log = /** @type {any} */ ({ warn: log, error: log });
+  const { studio } = await import("../../dist/state.js");
+  const { panelShown } = await import("../../dist/panel.js");
+  const listed = /** @type {any} */ ({ id: "s1", project: "/w/plotkeeper", state: "ended", agents: [], questions: [], turns: [] });
+  Object.assign(studio, { listed: [listed], selection: { session: listed, agent: null }, pending: null, missed: false });
+  return { studio, logged, calls, panelShown };
+}
+
+test("a stored session whose file can't be read says why, and the panel and the selection stay (#1531)", async (t) => {
+  const { studio, logged, panelShown } = await storedPage(t, {
+    select: () => {
+      throw new Error("This session can't be read from its file, /data/sessions/old.session: unexpected end of file");
+    },
+  });
+  const { select } = await import("../../dist/selection.js");
+  const panel = panelShown();
+  await select("old");
+  assert.deepEqual(logged, ["select: This session can't be read from its file, /data/sessions/old.session: unexpected end of file"]);
+  assert.match(document.getElementById("reply-toast")?.textContent ?? "", /can't be read from its file/);
+  assert.deepEqual([studio.selection?.session.id, studio.pending, panelShown()], ["s1", null, panel]);
+});
+
+test("a session is kept while the list or the server has it, and not once it is hidden (#1531)", async (t) => {
+  const { studio, calls } = await storedPage(t, { history_row: ({ id }) => ({ stored: { hidden: false }, damaged: { hidden: false, unreadable: true }, hidden: { hidden: true } })[id] });
+  const { sessionKept } = await import("../../dist/selection.js");
+  const kept = {};
+  for (const id of ["s1", "stored", "damaged", "hidden", "gone"]) kept[id] = await sessionKept(id);
+  assert.deepEqual(kept, { s1: true, stored: true, damaged: true, hidden: false, gone: false });
+  assert.equal(calls.length, 4, "the list's own is not asked for");
+  const { heldSession } = await import("../../dist/state.js");
+  const open = /** @type {any} */ ({ id: "stored", project: "/w/other" });
+  studio.selection = { session: open, agent: null };
+  assert.deepEqual([heldSession("stored"), heldSession("gone"), await sessionKept("stored")], [open, undefined, true]);
+});

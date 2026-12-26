@@ -74,7 +74,12 @@ the other files as missing; the older samples, with no `answers`, read with none
 with every field set and no `hunk`. The store reads the other files as missing; the older samples, with a `hunk`, read without it and
 lose it at the file's next write.
 
-`full-14/` holds one file, `summaries.json`, as written once a summary keeps what the secret check removed from its request before it
+`full-14/` holds one file, `live-facts.json`, as written once the turns Daniel has seen are kept by when the last of them started
+(`seen_at`, #1528), beside their count, which an older build reads: a session with 35 turns seen, one with none, which has no time, and
+one with two. The store reads the other files as missing; the older samples, with no `seen_at`, read with none and keep their count,
+which `Session::restore` turns into that time.
+
+`full-15/` holds one file, `summaries.json`, as written once a summary keeps what the secret check removed from its request before it
 was sent (`removed`: how many of each kind, never a value; left out when empty): one summary with every field set. The store reads the
 other files as missing; the older samples, with no `removed`, read with none. `understanding/tests/stored_fixtures.rs` loads it.
 
@@ -161,3 +166,7 @@ stayed 19: a file's row written before (in `full/`'s summary) reads with false. 
 
 `pr-brief-v14/` holds a stored PR brief and a stored part catch-up as written once each keeps what the secret check removed from its
 requests (`removed`, left out when empty). `understanding/tests/pr_brief.rs` loads both; the older samples read with none.
+
+`session-v1/` holds two files of `sessions/` at version 1, each a session that left memory (#1529): `sample.session`, a Claude Code
+session of two turns with a `/clear` between them, a worker, an answered question, a name of its own and the first turn's file list; and
+`agy.session`, an agy session with the conversation state its adapter keeps. `server/tests/session_files.rs` loads them.

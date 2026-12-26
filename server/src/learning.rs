@@ -354,7 +354,8 @@ pub fn session_calls(app: &App, id: String) -> Vec<SessionCall> {
 pub fn agent_summary(app: &App, agent_id: String) -> Option<String> {
     let (prompt, message) = {
         let studio = app.core();
-        let mut agents = studio.sessions().into_iter().flat_map(|s| &s.agents);
+        let shown = studio.sessions().into_iter().chain(studio.in_slot());
+        let mut agents = shown.flat_map(|s| &s.agents);
         let agent = agents.find(|a| a.agent.id == agent_id && a.ended_at.is_some());
         let found = agent.map(|agent| (agent.prompt.clone(), agent.message.clone()));
         drop(studio);

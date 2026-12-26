@@ -8,7 +8,7 @@ It does send some of your work to other companies: the AI provider that writes i
 
 ## What stays on your computer
 
-- **The record of your sessions.** Hooks in your coding agents write each event to files in plotkeeper's data folder: your prompts, the agents' replies, the tools they used, commands with the end of their output, and file paths and changes (not the contents of a [secret-named file](#what-is-never-kept-or-sent)). plotkeeper also reads the transcripts your agents keep on your disk.
+- **The record of your sessions.** Hooks in your coding agents write each event to files in plotkeeper's data folder: your prompts, the agents' replies, the tools they used, commands with the end of their output, and file paths and changes (not the contents of a [secret-named file](#what-is-never-kept-or-sent)). plotkeeper also reads the transcripts your agents keep on your disk. It saves what it read of each session in the same folder. A session that ended, or that you hid, and has been silent for a week gets a file of its own there, with its prompts, replies, commands and file names.
 - **What plotkeeper makes from it:** summaries, notes, PR briefs, map state and settings. They are plain files in the same folder. A map you build is also saved as `system-map.json` in its project.
 - **The page.** It is served on `127.0.0.1` only, behind a private token, and loads nothing from other sites. A link to GitHub opens only when you click it.
 - **API keys** you paste are kept in the macOS Keychain, the Linux Secret Service or the Windows Credential Manager, and sent only to the API they belong to. On Windows, other programs you run under the same Windows user may be able to read a key kept this way.
@@ -29,7 +29,7 @@ From version 0.13.0, plotkeeper keeps and sends less. Secret-named files are tol
 - A file a run reads outside its copy is not checked. Text in UTF-16 counts as binary and is copied to a run unchecked.
 - Back a law works in a clone with the secret-named files left out, so tests that need them fail there. That run can read the committed history, and a key committed in an ordinary file.
 - Saved diffs you deleted can come back from a second plotkeeper with a data folder of its own, or from an older version, which save them again.
-- What an earlier version already recorded is not rewritten. Event log days are deleted after 30 days; the saved state of your sessions, which may hold what you answered a permission request about, stays until you delete it.
+- What an earlier version already recorded is not rewritten. Event log days are deleted after 30 days; the saved state of your sessions and the files of the old ones, which may hold what you answered a permission request about, stay until you delete them.
 
 ## What is sent to an AI provider
 
@@ -104,13 +104,14 @@ These use your own `gh` and `git`, with your own login.
 
 ## How to delete your data
 
-Event files are deleted once they are more than 30 days old and plotkeeper has saved what it read from them, when plotkeeper starts or while it runs. It saves that only when it starts, so a plotkeeper left running for over 30 days deletes the old days at its next start. The saved state of your sessions stays until you delete it. So do the lists of files each turn changed, and the older copies of that state (`studio-state.format-….json`), which plotkeeper keeps when an update or a damaged file means it can't use one. Summaries, notes and briefs also stay until you delete them.
+Event files are deleted once they are more than 30 days old and plotkeeper has saved what it read from them, when plotkeeper starts or while it runs. It saves that only when it starts, so a plotkeeper left running for over 30 days deletes the old days at its next start. The saved state of your sessions, and the files of the old ones, stay until you delete them. So do the lists of files each turn changed, and the older copies of that state (`studio-state.format-….json`), which plotkeeper keeps when an update or a damaged file means it can't use one. Summaries, notes and briefs also stay until you delete them.
 
-Saved diffs, event log days and summaries can each be deleted by themselves:
+Saved diffs, event log days, summaries and sessions can each be deleted by themselves:
 
 - **Saved diffs:** press **Delete saved diffs** in Settings, with the repository on screen. Git erases the data at its next clean-up; `git gc --prune=now` does it now.
 - **Event log days:** stop plotkeeper and delete the files in the data folder's `events/` folder, named by date.
 - **Summaries:** stop plotkeeper and delete `summaries.json` and `agent-summaries.json` in the data folder.
+- **Sessions:** stop plotkeeper and delete `studio-state.json`, its older copies and the `sessions/` folder in the data folder. The next start reads the sessions of the event log's days again, so delete those days too if they should go.
 
 To delete everything:
 
