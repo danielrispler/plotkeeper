@@ -3625,14 +3625,14 @@ fn uninstall_finds_saved_diffs_only_turns_named_in_state_a_session_file_and_the_
     let damaged = sessions.join("damaged.session");
     let unreadable = format!("could not read {}", damaged.display());
     // The stored session's repository is found with the index, without it and with a damaged one.
-    for (rows, answer) in [(None, "n"), (Some(None), "n"), (Some(Some("{torn")), "n")] {
+    for rows in [None, Some(None), Some(Some("{torn"))] {
         match rows {
             Some(Some(text)) => fs::write(&index, text).unwrap(),
             Some(None) => fs::remove_file(&index).unwrap(),
             None => assert!(index.exists()),
         }
         let before = (files(&log), files(&sessions), fs::read(&state).unwrap());
-        let (ok, text) = uninstall_answer(&machine, answer);
+        let (ok, text) = uninstall_answer(&machine, "n");
         assert!(ok && text.contains("from 3 repositories?"), "{text}");
         assert!(!text.contains("could not read"), "{text}");
         assert_eq!(
