@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { connect, fakeDocument, Live, tauri } from "./dom.mjs";
 
-const { firstAgent, connectLine, drawConnect } = await import("../../dist/connect.js");
+const { otherAgent, connectLine, drawConnect } = await import("../../dist/connect.js");
 
 // The `wired` reply's agents, connected at 1000; the server's words are its own tests' (`server/src/install.rs`).
 const names = { claude: "Claude Code", agy: "Antigravity CLI", opencode: "OpenCode", cursor: "Cursor", codex: "Codex", copilot: "Copilot", cline: "Cline", qwen: "Qwen Code" };
@@ -135,14 +135,18 @@ test("with storage refused, what is dismissed stays gone while the page is open"
   assert.equal(line.hidden, true);
 });
 
-test("the agent the legend draws is the first connected, else the first listed session's (#1673)", () => {
+test("without Claude Code the legend draws the first other agent connected, else the first listed session's (#1673)", () => {
   page({ getItem: () => null, setItem() {} });
   for (const [agents, sessions, want] of /** @type {[any[], any[], string | null][]} */ ([
     [[agent("codex"), agent("agy")], [session("agy", 2000)], "codex"],
     [[], [session("agy", 2000)], "agy"],
+    // Claude Code connected once, its program gone since.
+    [[agent("claude"), agent("codex")], [session("claude", 2000)], "codex"],
+    [[], [session("claude", 2000), session("agy", 2000)], "agy"],
+    [[agent("claude")], [session("claude", 2000)], null],
     [[], [], null],
   ])) {
     drawConnect({ agents, sessions });
-    assert.equal(firstAgent(), want);
+    assert.equal(otherAgent(), want);
   }
 });

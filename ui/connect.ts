@@ -80,8 +80,12 @@ function settle(key: string, as: "appeared" | "dismissed") {
 let agents: Agent[] = [];
 let sessions: Seen[] | null = null;
 let drawn = "null";
-/** An agent the user has, by its sessions' `capabilities.agent`: the first connected, else the first listed session's; null with neither. */
-export const firstAgent = (): string | null => agents[0]?.id ?? sessions?.[0]?.capabilities.agent ?? null;
+/**
+ * An agent the user has besides Claude Code, by its sessions' `capabilities.agent`: the first connected, else the first listed session's; null
+ * with neither. Claude Code can still be in both after its program is gone.
+ */
+export const otherAgent = (): string | null =>
+  [...agents.map(({ id }) => id), ...(sessions ?? []).map(({ capabilities }) => capabilities.agent)].find((id) => id !== "claude") ?? null;
 /** Draws the line for what the page last heard of the connected agents and the sessions; nothing before the sessions are first read. */
 export function drawConnect(news: { agents?: Agent[]; sessions?: Seen[] }) {
   agents = news.agents ?? agents;

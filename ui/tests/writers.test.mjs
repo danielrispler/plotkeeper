@@ -207,7 +207,8 @@ test("only the writers that may keep a copy of what they are sent say so, and th
   const writers = [anthropic(true), openai(true), claude(true), codex(true), agy(true), copilot(true), cursor(true)];
   const { box } = await section((command) => (command === "writers" ? list(writers) : "{}"));
   await later();
-  const noted = [];
+  /** @type {string[][]} */
+  const [noted, termed] = [[], []];
   for (const { kind, name } of writers) {
     const pick = under(box, "select", "writer-pick");
     pick.value = kind;
@@ -218,8 +219,10 @@ test("only the writers that may keep a copy of what they are sent say so, and th
     if (!note) continue;
     assert.ok(note.text.startsWith(`${name} may keep its own copy`), note.text);
     noted.push(kind);
+    if (note.find("a").length) termed.push(kind);
   }
   assert.deepEqual(noted, ["agy", "copilot", "cursor"]);
+  assert.deepEqual(termed, ["agy"], "Google's terms are Antigravity's alone");
 });
 
 // Each row's failure has its own words, so a line left from an earlier row never passes for this one's: the writers module is one per run.

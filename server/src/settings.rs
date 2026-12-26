@@ -378,7 +378,7 @@ fn text_in(data: &Path) -> String {
 }
 
 /// What install and a first start without Claude Code say of the turn summaries (#1673): who gets their text, by the writer
-/// `settings.json` names, else by the one Settings opens on, the first found on `path`.
+/// `settings.json` names, else by the first program found on `path` that can write.
 pub fn summaries_notice(home: &Path, path: Option<&OsStr>, windows: bool) -> String {
     let text = text_in(&studio_hook::data_dir(home));
     let named = named_writer(&text).filter(|kind| *kind != WriterKind::Claude);

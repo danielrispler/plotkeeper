@@ -74,6 +74,8 @@ test("each agent's mark is drawn as the map draws it, and closed the legend hold
   for (agent of ["codex", "agy", "claude"]) {
     legend.listeners.beforetoggle({ newState: "open" });
     assert.deepEqual([...new Set(legend.querySelectorAll(".logo").map((one) => one.getAttribute("data-logo")))], [agent]);
+    const drawn = [...legend.querySelectorAll(".avatar"), ...legend.querySelectorAll(".crew-pixel")];
+    assert.deepEqual(drawn.map((one) => /--disc: ([^;]+)/.exec(one.getAttribute("style") ?? "")?.[1]), Array(5).fill(`var(--agent-${agent})`));
   }
   legend.hidePopover();
   legend.listeners.beforetoggle({ newState: "closed" });
