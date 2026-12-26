@@ -2,11 +2,12 @@
 //! (danielrispler/plotkeeper#111): real temporary git repositories, with the hook's own trees.
 
 use serde_json::json;
-use std::{fs, path::Path, process::Command, sync::Mutex};
+use std::{collections::BTreeSet, fs, path::Path, process::Command, sync::Mutex};
 use studio_core::{Numstat, Planning, RootDiff, Studio, compute_turn_files, paths};
 use studio_test_support::git;
 use studio_understanding::{
-    MAX_TURN_FILES, diff_turn, found_files, hunk, numstat, turn_diffs, turn_facts, turn_hunk,
+    MAX_TURN_FILES, TurnRef, TurnRefs, diff_turn, found_files, hunk, numstat, turn_diffs,
+    turn_facts, turn_hunk, turn_refs,
 };
 
 const SESSION: &str = "5b1c7e30-9d2a-4f8b-8c63-1e0a7d4b9f52";
@@ -1034,5 +1035,241 @@ fn deleting_saved_diffs_touches_only_turn_refs_and_reports_unreadable_ones() {
         SavedDiffs::find(root).unwrap().unwrap().delete().unwrap();
         assert_eq!(git(root, &["show-ref", "--head"]), before);
         assert!(SavedDiffs::find(root).unwrap().is_none());
+    }
+}
+
+/// The session of `ask_of`, deleted for good at `at`.
+fn erased(at: u64) -> studio_core::Erasure {
+    studio_core::Erasure {
+        ids: [SESSION.to_owned()].into(),
+        at,
+    }
+}
+
+/// A diff that began before its session was deleted for good (#1541) makes no ref after it. One of the session resumed does.
+#[test]
+fn a_turn_of_a_session_deleted_for_good_makes_no_ref() {
+    let (_dir, root) = repo();
+    let start = tree(&root);
+    fs::write(format!("{root}/a.rs"), "fn a2() {}\n").unwrap();
+    let end = tree(&root);
+    let ask = ask_of(&root, &start, &end);
+    for (case, at, made) in [
+        ("deleted since", Some(AT + 20_000), 0),
+        ("resumed after it", Some(AT - 1), 2),
+        ("never deleted", None, 2),
+    ] {
+        let mut studio = Studio::default();
+        if let Some(at) = at {
+            studio.erase(&erased(at));
+        }
+        let diffs = diff_turn(&Mutex::new(studio), &ask, &mut drop);
+        assert!(diffs.is_some(), "{case}");
+        let refs = git(Path::new(&root), &["for-each-ref", "refs/plotkeeper"]);
+        assert_eq!(refs.lines().count(), made, "{case}: {refs}");
+        for name in refs.lines().filter_map(|line| line.split('\t').nth(1)) {
+            git(Path::new(&root), &["update-ref", "-d", name]);
+        }
+    }
+}
+
+/// The deletion comes while a turn's refs are being made: once it has waited for them, no more come.
+#[test]
+fn a_deletion_waits_for_the_refs_that_are_being_made() {
+    let (_dir, root) = repo();
+    let start = tree(&root);
+    fs::write(format!("{root}/a.rs"), "fn a2() {}\n").unwrap();
+    let end = tree(&root);
+    let ask = ask_of(&root, &start, &end);
+    let refs = || git(Path::new(&root), &["for-each-ref", "refs/plotkeeper"]);
+    for wait in (0..12).chain([20, 30, 40]) {
+        let state = Mutex::new(Studio::default());
+        let (seen, after) = std::thread::scope(|threads| {
+            let diff = threads.spawn(|| diff_turn(&state, &ask, &mut drop));
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+            state.lock().unwrap().erase(&erased(AT + 20_000));
+            studio_understanding::anchors_made(SESSION);
+            let seen = refs();
+            diff.join().unwrap();
+            (seen, refs())
+        });
+        assert_eq!(seen, after, "after {wait} ms");
+        assert!([0, 2].contains(&seen.lines().count()), "{seen}");
+        for name in seen.lines().filter_map(|line| line.split('\t').nth(1)) {
+            git(Path::new(&root), &["update-ref", "-d", name]);
+        }
+    }
+}
+
+/// Each ref of `root`, with what it points to.
+fn refs_of(root: &Path) -> String {
+    let format = "--format=%(refname) [%(symref)] %(objectname)";
+    git(root, &["for-each-ref", format])
+}
+
+/// A repository whose files a turn of `SESSION` left alone, the one tree it recorded, and its two refs.
+fn anchored() -> (tempfile::TempDir, String, BTreeSet<TurnRef>) {
+    let (dir, root) = repo();
+    let start = tree(&root);
+    let ask = ask_of(&root, &start, &start);
+    diff_turn(&Mutex::new(Studio::default()), &ask, &mut drop);
+    let made = git(dir.path(), &["for-each-ref", "refs/plotkeeper"]);
+    let name = |line: &str| line.split('\t').nth(1).unwrap().to_owned();
+    let refs = made.lines().map(|line| (name(line), start.clone()));
+    (dir, root, refs.collect())
+}
+
+/// A repository with the two refs of a turn that changed a file, as the session says them, and another one with its first tree.
+fn changed() -> (tempfile::TempDir, BTreeSet<TurnRef>) {
+    let (dir, root) = repo();
+    let start = tree(&root);
+    fs::write(format!("{root}/a.rs"), "fn a2() {}\n").unwrap();
+    let end = tree(&root);
+    let other = "refs/plotkeeper/turns-other/a/b";
+    git(dir.path(), &["update-ref", other, &start]);
+    let prompt = json!({ "prompt": "go", "studio_turn_start": { &root: &start } });
+    let stop = json!({ "studio_turn_end": { &root: &end } });
+    let studio = Studio::replayed([
+        line("UserPromptSubmit", 0, prompt),
+        line("Stop", 9_000, stop),
+    ]);
+    let refs: BTreeSet<TurnRef> = turn_refs(studio.session(SESSION).unwrap())
+        .map(|(_, of)| of)
+        .collect();
+    assert_eq!(refs.len(), 2);
+    // What the anchors make is what the session says.
+    let ask = ask_of(&root, &start, &end);
+    diff_turn(&Mutex::new(Studio::default()), &ask, &mut drop);
+    for (name, tree) in &refs {
+        assert_eq!(&git(dir.path(), &["rev-parse", name]), tree);
+    }
+    (dir, refs)
+}
+
+/// Only what is the deleted session's goes: a ref under its name that points to the tree it recorded.
+#[test]
+fn a_ref_of_a_deleted_session_goes_only_while_it_is_that_sessions() {
+    type Change = fn(&Path, &str);
+    let rows: [(&str, Change, &str, bool); 8] = [
+        ("both are its own", |_, _| {}, "", true),
+        (
+            "one points to another tree",
+            |root, start| {
+                let end = start.replace("-start", "-end");
+                git(root, &["update-ref", start, &end]);
+            },
+            "start",
+            true,
+        ),
+        (
+            "one is a symbolic ref to its tree",
+            |root, start| {
+                git(
+                    root,
+                    &["symbolic-ref", start, "refs/plotkeeper/turns-other/a/b"],
+                );
+            },
+            "start",
+            true,
+        ),
+        (
+            "one is a symbolic ref to nothing",
+            |root, start| drop(git(root, &["symbolic-ref", start, "refs/heads/none"])),
+            "",
+            true,
+        ),
+        (
+            "one is gone",
+            |root, start| drop(git(root, &["update-ref", "-d", start])),
+            "",
+            true,
+        ),
+        (
+            "both are packed",
+            |root, _| drop(git(root, &["pack-refs", "--all"])),
+            "",
+            true,
+        ),
+        (
+            "one can't be read",
+            |root, start| fs::write(root.join(".git").join(start), "bad ref\n").unwrap(),
+            "",
+            false,
+        ),
+        (
+            "one is locked",
+            |root, start| {
+                fs::write(root.join(".git").join(format!("{start}.lock")), "").unwrap();
+            },
+            "start end",
+            false,
+        ),
+    ];
+    for (case, change, stays, done) in rows {
+        let (dir, mut refs) = changed();
+        let root = dir.path();
+        let name = |side: &str| {
+            let of_side = |(name, _): &&TurnRef| name.ends_with(side);
+            refs.iter().find(of_side).unwrap().0.clone()
+        };
+        let (start_ref, end_ref) = (name("-start"), name("-end"));
+        change(root, &start_ref);
+        // A file that was tampered with names no other ref.
+        let other = "refs/plotkeeper/turns-other/a/b";
+        refs.insert((other.into(), git(root, &["rev-parse", other])));
+        let before = refs_of(root);
+
+        let here = TurnRefs::at(root).unwrap().unwrap();
+        let deleted = here.delete(&refs, || Ok(BTreeSet::new()));
+
+        assert_eq!(deleted.is_ok(), done, "{case}: {deleted:?}");
+        let ours = |line: &&str| {
+            line.starts_with(&start_ref) && !stays.contains("start")
+                || line.starts_with(&end_ref) && !stays.contains("end")
+        };
+        let expected: Vec<&str> = before.lines().filter(|line| !ours(line)).collect();
+        assert_eq!(
+            refs_of(root).lines().collect::<Vec<_>>(),
+            expected,
+            "{case}"
+        );
+    }
+}
+
+/// The session was resumed: a ref that one of its turns records too stays, whether that turn came before the delete or while git
+/// ran. When its file can't be read it may have any of them.
+#[test]
+fn a_ref_that_the_resumed_session_records_too_stays() {
+    let rows: [(&str, [Option<bool>; 2], bool); 5] = [
+        ("before the delete", [Some(true); 2], true),
+        ("while git ran", [Some(false), Some(true)], true),
+        ("never", [Some(false); 2], false),
+        ("not known before", [None; 2], true),
+        ("not known after", [Some(false), None], true),
+    ];
+    for (case, recorded, stays) in rows {
+        let (dir, root, refs) = anchored();
+        let before = refs_of(dir.path());
+        let mut asked = recorded.into_iter();
+        let here = TurnRefs::at(Path::new(&root)).unwrap().unwrap();
+
+        let deleted = here.delete(&refs, || match asked.next().unwrap() {
+            Some(true) => Ok(refs.clone()),
+            Some(false) => Ok(BTreeSet::new()),
+            None => Err("damaged".into()),
+        });
+
+        assert_eq!(deleted.is_err(), recorded.contains(&None), "{case}");
+        let after = refs_of(dir.path());
+        assert_eq!(after == before, stays, "{case}: {after}");
+        assert_eq!(after.contains(SESSION), stays, "{case}: {after}");
+    }
+}
+
+/// A path that is not absolute would be of the folder plotkeeper was started in.
+#[test]
+fn a_repository_is_looked_for_only_at_an_absolute_path() {
+    for path in ["", "."] {
+        assert!(TurnRefs::at(Path::new(path)).unwrap().is_none(), "{path:?}");
     }
 }

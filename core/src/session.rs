@@ -353,7 +353,7 @@ pub struct Turn {
     /// The tree the hook recorded of each worktree it touched, at its first touch and at its end,
     /// by root: the start, and the end once it came.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
-    pub(crate) trees: BTreeMap<String, (String, Option<String>)>,
+    pub trees: BTreeMap<String, (String, Option<String>)>,
     /// When the shell was last asked for its files, and whether that was its final ask.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub(crate) files_asked: Option<(u64, bool)>,

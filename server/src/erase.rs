@@ -16,6 +16,10 @@
 //! - The start's save, on its own thread, may hold bytes from before: it cuts them first ([`cut_since`]), under
 //!   `App::saved_state`.
 //! - A writer's job that runs or waits finds that the store forgot its session (`Mark`), and `TurnWriting::forget` drops what waits.
+//!
+//! The git refs of its turns go once nothing else is left (#1541, [`delete_refs`]). The file in `deleting/` then holds only their
+//! names and trees, by repository. Git runs with none of these locks held and never on the read loop's thread: [`RefsWork`]
+//! has one thread at a time do it, and what comes of it is written only to a deletion that is still there.
 
 use crate::{
     App, SAVE_TARGET,
@@ -28,12 +32,18 @@ use std::{
     fs::{self, File},
     io::{self, BufRead, BufReader, ErrorKind, Seek, SeekFrom},
     path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
     time::UNIX_EPOCH,
 };
 use studio_core::{
-    Erasure, Position, StoredSession, Studio, is_state_without, line_session, state_without,
+    Erasure, Position, StoredSession, Studio, is_state_without, line_session, project_of,
+    state_without,
 };
-use studio_understanding::{SESSION_STORES, millis};
+use studio_understanding::{SESSION_STORES, TurnRef, TurnRefs, anchors_made, millis, turn_refs};
 use studio_workbench::write_checked;
 
 /// The version of the files in `deleting/`. A new field has a default and leaves it.
@@ -43,7 +53,7 @@ const VERSION: u32 = 1;
 const FOLDER: &str = "deleting";
 
 /// The first line of a file in `deleting/`. The copies of the session follow it as gzipped JSON, a list: the session, and the
-/// earlier part of it that only its file had, if any.
+/// earlier part of it that only its file had, if any. The list is empty once only git refs are left.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Deletion {
     version: u32,
@@ -54,9 +64,10 @@ struct Deletion {
     /// When it was deleted, in Unix milliseconds.
     at: u64,
     step: Step,
-    /// Its project's folder.
+    /// Its project's folder; empty once no ref is looked for from there.
     project: String,
-    /// The worktrees its turns ran in, whose git refs are the last to go.
+    /// The worktrees its turns ran in, whose git refs are the last to go. Two of one path are of two copies, whose turns of one
+    /// number had different trees.
     repos: Vec<Repo>,
 }
 
@@ -64,9 +75,20 @@ struct Deletion {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Repo {
     repo: String,
-    /// Each ref to delete, with the tree it was recorded with; empty while no one looked them up (#1541).
+    /// Each ref to delete, with the tree it was recorded with; empty until only refs are left ([`shrink`]).
     #[serde(default)]
     refs: BTreeMap<String, String>,
+}
+
+/// What the deletion of git refs goes by, in the [`App`].
+#[derive(Default)]
+pub(crate) struct RefsWork {
+    /// Whether the start's replay read every line there is, so that each session its agent resumed is known.
+    pub(crate) all_read: AtomicBool,
+    /// Held by the one thread that deletes refs. It comes before every other lock, and the read loop never takes it.
+    one_at_a_time: Mutex<()>,
+    /// Whether the read loop is to start a thread for them.
+    due: AtomicBool,
 }
 
 /// How far a deletion came: all up to this is done, and is not done again.
@@ -90,6 +112,23 @@ impl Deletion {
             at: self.at,
         }
     }
+
+    /// Whether only git refs are left, and it says which.
+    fn waits_for_refs(&self) -> bool {
+        self.step == Step::Data && self.repos.iter().all(|repo| !repo.refs.is_empty())
+    }
+
+    fn add_ref(&mut self, repo: &str, (name, tree): TurnRef) {
+        let fits = |r: &&mut Repo| r.repo == repo && r.refs.get(&name).is_none_or(|t| *t == tree);
+        if let Some(there) = self.repos.iter_mut().find(fits) {
+            there.refs.insert(name, tree);
+        } else {
+            self.repos.push(Repo {
+                repo: repo.to_owned(),
+                refs: BTreeMap::from([(name, tree)]),
+            });
+        }
+    }
 }
 
 /// A deletion that is not finished.
@@ -104,9 +143,19 @@ pub struct Unfinished {
 }
 
 impl Unfinished {
+    fn is(&self, id: &str, at: u64) -> bool {
+        self.id == id && self.at == at
+    }
+
     /// Whether the stores still have the session, so that a new line of its ids can't be read yet.
     fn holds_back(&self) -> bool {
         (self.deletion.as_ref()).is_some_and(|deletion| deletion.step < Step::Stores)
+    }
+
+    /// Whether only git refs are left. Without its file the session of any other could come back, and of one that can't be read
+    /// nobody knows.
+    fn can_forget(&self) -> bool {
+        (self.deletion.as_ref()).is_some_and(|deletion| deletion.step == Step::Data)
     }
 
     /// What leaves the core and the log's lines. For a file that can't be read, what its name says.
@@ -128,6 +177,8 @@ pub struct UnfinishedDeletion {
     pub at: u64,
     /// What is still there, each in the page's words.
     pub left: Vec<String>,
+    /// Whether only git refs are left, so that `forget_deletion` drops it.
+    pub can_forget: bool,
 }
 
 /// What a deletion of a session would leave, for the page's question before it.
@@ -140,18 +191,24 @@ pub struct EraseFacts {
 }
 
 /// Deletes the ended session `id`, any of its ids, for good. An error says why nothing was deleted, or what could not be erased
-/// yet: the session is gone then, and the next start or change of day tries the rest again.
+/// yet: the session is gone then, and the next start or change of day tries the rest again. Git refs that are left are no error:
+/// `unfinished_deletions` has them.
 pub fn erase_session(app: &App, id: &str) -> Result<(), String> {
     let mut files = app.session_files();
     let deleted = begin(app, &mut files, id).map(|mut deletion| {
         let failed = finish(app, &mut files, &mut deletion);
+        let this = (deletion.id.clone(), deletion.at);
         if !deletion.left.is_empty() {
             files.deletions.push(deletion);
         }
-        failed
+        (failed, this)
     });
     drop(files);
     app.list_changed();
+    let deleted = deleted.map(|(failed, (id, at))| {
+        delete_refs(app, |deletion| deletion.is(&id, at));
+        failed
+    });
     match &deleted?[..] {
         [] => Ok(()),
         failed => Err(format!(
@@ -169,11 +226,54 @@ pub fn unfinished_deletions(app: &App) -> Vec<UnfinishedDeletion> {
             id: deletion.id.clone(),
             at: deletion.at,
             left: deletion.left.clone(),
+            can_forget: deletion.can_forget(),
         })
         .collect();
     drop(files);
     unfinished.sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
     unfinished
+}
+
+/// Tries the deletion of `id` at `at` again, when the page asks. An error says what is still left. One that is not there was
+/// finished or forgotten meanwhile, which is no error.
+pub fn retry_deletion(app: &App, id: &str, at: u64) -> Result<(), String> {
+    if !app.replayed.load(Ordering::Acquire) {
+        return Err(STILL_READING.into());
+    }
+    let this = |deletion: &Unfinished| deletion.is(id, at);
+    finish_all(app, &mut app.session_files(), this);
+    delete_refs(app, this);
+    app.list_changed();
+    let files = app.session_files();
+    let left = files.deletions.iter().find(|deletion| this(deletion));
+    let left = left.map(|deletion| deletion.left.join("; "));
+    drop(files);
+    left.map_or(Ok(()), |left| {
+        Err(format!(
+            "Some of the deleted session could not be erased yet: {left}"
+        ))
+    })
+}
+
+/// Drops what is left of the deletion of `id` at `at`, which is git refs alone: they stay in their repositories, which it does not
+/// touch. Any other is refused with the reason. One that is not there is no error, as for `retry_deletion`.
+pub fn forget_deletion(app: &App, id: &str, at: u64) -> Result<(), String> {
+    let mut files = app.session_files();
+    let Some(index) = files.deletions.iter().position(|d| d.is(id, at)) else {
+        return Ok(());
+    };
+    let deletion = &files.deletions[index];
+    if !deletion.can_forget() {
+        return Err(format!(
+            "This deletion can't be forgotten, as the session could come back: {}",
+            deletion.left.join("; ")
+        ));
+    }
+    there(remove(&deletion.file))
+        .map_err(|e| format!("{}: {e}", shown(&data(app), &deletion.file)))?;
+    files.deletions.remove(index);
+    drop(files);
+    Ok(())
 }
 
 /// What a deletion of session `id`, any of its ids, would leave.
@@ -225,6 +325,29 @@ pub fn erase_facts(app: &App, id: &str) -> Result<EraseFacts, String> {
     })
 }
 
+/// The folders that the unfinished deletions in the data folder `data` name, where git refs may be left, and the files there that
+/// can't be read. For `plotkeeper uninstall`, which runs beside no plotkeeper; it changes nothing.
+pub fn folders_with_refs(data: &Path) -> io::Result<(BTreeSet<String>, Vec<PathBuf>)> {
+    let (mut folders, mut unread) = (BTreeSet::new(), Vec::new());
+    let entries = there(listed(&data.join(FOLDER)))?.unwrap_or_default();
+    for (_, file) in entries
+        .into_iter()
+        .filter(|(name, _)| !name.starts_with('.'))
+    {
+        let Ok((deletion, _)) = read(&file) else {
+            unread.push(file);
+            continue;
+        };
+        for Repo { repo, .. } in deletion.repos {
+            folders.insert(project_of(&repo).to_owned());
+            folders.insert(repo);
+        }
+        folders.insert(deletion.project);
+    }
+    folders.remove("");
+    Ok((folders, unread))
+}
+
 /// Takes the deletions an earlier run left in `deleting/` and finishes what can be finished, before the state is taken, a
 /// session moves to its file or the index is written.
 pub(crate) fn finish_left(app: &App) {
@@ -266,11 +389,38 @@ pub(crate) fn finish_left(app: &App) {
     }
     finish_all(app, &mut files, |_| true);
     drop(files);
+    refs_are_due(app);
 }
 
 /// Tries the unfinished deletions again, as each change of day does.
 pub(crate) fn retry(app: &App) {
     finish_all(app, &mut app.session_files(), |_| true);
+    refs_are_due(app);
+}
+
+/// Has the read loop hand the refs to a thread at the end of its pass ([`refs_later`]).
+fn refs_are_due(app: &App) {
+    app.refs.due.store(true, Ordering::Release);
+}
+
+/// Deletes the refs that are due on a thread of its own, once the start has read the whole log: before that, nobody knows what a
+/// session that was resumed records. A start that could not read it all leaves them to the next.
+pub(crate) fn refs_later(app: &Arc<App>) {
+    if !app.refs.all_read.load(Ordering::Acquire) || !app.refs.due.swap(false, Ordering::AcqRel) {
+        return;
+    }
+    let files = app.session_files();
+    let waits =
+        |deletion: &Unfinished| (deletion.deletion.as_ref()).is_some_and(Deletion::waits_for_refs);
+    let any = files.deletions.iter().any(waits);
+    drop(files);
+    if any {
+        let app = app.clone();
+        thread::spawn(move || {
+            delete_refs(&app, |_| true);
+            app.list_changed();
+        });
+    }
 }
 
 /// Takes the sessions that were deleted for good out of the core, which just took the saved state, and has it pass over their
@@ -300,6 +450,7 @@ pub(crate) fn accepts(app: &App, line: &str) -> bool {
     let of_line = |deletion: &Unfinished| deletion.erasure().ids.contains(&id);
     let waits = |deletion: &Unfinished| deletion.holds_back() && of_line(deletion);
     finish_all(app, &mut files, waits);
+    refs_are_due(app);
     !files.deletions.iter().any(waits)
 }
 
@@ -341,10 +492,12 @@ pub(crate) fn written_until(file: &Path, at: u64) -> io::Result<bool> {
 
 const NO_SESSION: &str = "plotkeeper has no such session";
 
+const STILL_READING: &str = "plotkeeper is still reading its event log. Try again in a moment";
+
 /// Moves the session `id` out of memory and into `deleting/`. An error says why nothing changed.
 fn begin(app: &App, files: &mut SessionFiles, id: &str) -> Result<Unfinished, String> {
-    if !app.replayed.load(std::sync::atomic::Ordering::Acquire) {
-        return Err("plotkeeper is still reading its event log. Try again in a moment".into());
+    if !app.replayed.load(Ordering::Acquire) {
+        return Err(STILL_READING.into());
     }
     let core = app.core();
     let own = files.named(&core, id).ok_or(NO_SESSION)?;
@@ -438,7 +591,7 @@ fn subagents(copy: &StoredSession) -> Vec<String> {
     agents.map(|a| a.agent.id.clone()).collect()
 }
 
-/// Writes the file of a deletion that begins, and reads it back before it counts.
+/// Writes the file of a deletion that begins, or that only waits for git refs, and reads it back before it counts.
 fn keep(file: &Path, deletion: &Deletion, copies: &[StoredSession]) -> io::Result<()> {
     let folder = file.parent().ok_or(ErrorKind::InvalidInput)?;
     if !folder.exists() {
@@ -519,9 +672,14 @@ fn finish(app: &App, files: &mut SessionFiles, deletion: &mut Unfinished) -> Vec
             failed.push(format!("{}: {e}", shown(&data(app), &deletion.file)));
         }
     }
+    if said.step == Step::Data
+        && let Err(e) = shrink(&deletion.file, said)
+    {
+        failed.push(format!("{}: {e}", shown(&data(app), &deletion.file)));
+    }
     deletion.left = failed.clone();
     if said.step == Step::Data {
-        deletion.left.extend(refs_left(said));
+        deletion.left.extend(refs_left(said, &BTreeMap::new()));
         if deletion.left.is_empty()
             && let Err(e) = remove(&deletion.file)
         {
@@ -532,13 +690,222 @@ fn finish(app: &App, files: &mut SessionFiles, deletion: &mut Unfinished) -> Vec
     failed
 }
 
-/// The git refs of the session's turns that are still there, in the page's words. #1541 deletes them here; until then every
-/// worktree a turn ran in keeps its own.
-fn refs_left(deletion: &Deletion) -> Vec<String> {
-    let repos = deletion.repos.iter();
-    repos
-        .map(|repo| format!("the git refs of its turns in {}", repo.repo))
-        .collect()
+/// Has the file of `deletion` say which git refs are left, by the turns of the copies, and drops the copies: nothing else of the
+/// session stays in it. A worktree that no turn has a tree of has no ref.
+fn shrink(file: &Path, deletion: &mut Deletion) -> io::Result<()> {
+    let (_, copies) = read(file)?;
+    let mut next = Deletion {
+        repos: Vec::new(),
+        ..deletion.clone()
+    };
+    for Repo { repo, refs } in &deletion.repos {
+        for of in refs.clone() {
+            next.add_ref(repo, of);
+        }
+        for copy in &copies {
+            for (_, of) in turn_refs(copy.session()).filter(|(root, _)| root == repo) {
+                next.add_ref(repo, of);
+            }
+        }
+    }
+    if copies.is_empty() && next == *deletion {
+        return Ok(());
+    }
+    keep(file, &next, &[])?;
+    *deletion = next;
+    Ok(())
+}
+
+/// The git refs that are left of `deletion`, one line a repository, in the page's words, with what `why` says of it.
+fn refs_left(deletion: &Deletion, why: &BTreeMap<String, String>) -> Vec<String> {
+    let repos: BTreeSet<&String> = deletion.repos.iter().map(|repo| &repo.repo).collect();
+    let line = |repo: &String| {
+        let why = why.get(repo).map(|why| format!(": {why}"));
+        format!(
+            "the git refs of its turns in {repo}{}",
+            why.unwrap_or_default()
+        )
+    };
+    repos.into_iter().map(line).collect()
+}
+
+/// Deletes the git refs of the deletions that `which` picks and that wait for nothing else. It runs git, so its caller holds no
+/// lock and is not the read loop.
+fn delete_refs(app: &App, which: impl Fn(&Unfinished) -> bool) {
+    if !app.refs.all_read.load(Ordering::Acquire) {
+        return;
+    }
+    let one_at_a_time = app.refs.one_at_a_time.lock().unwrap();
+    let files = app.session_files();
+    let waiting: Vec<(u64, Deletion)> = (files.deletions.iter())
+        .filter(|deletion| which(deletion))
+        .filter_map(|deletion| Some((deletion.at, deletion.deletion.clone()?)))
+        .filter(|(_, said)| said.waits_for_refs())
+        .collect();
+    drop(files);
+    for (at, said) in waiting {
+        delete_refs_of(app, at, said);
+    }
+    drop(one_at_a_time);
+}
+
+/// [`delete_refs`] of the deletion at `at`, whose file says `said`.
+fn delete_refs_of(app: &App, at: u64, said: Deletion) {
+    let own = said.ids[0].clone();
+    // The core passed over the session before this, so no turn of it makes one from here on.
+    anchors_made(&own);
+    let mut next = Deletion {
+        repos: Vec::new(),
+        project: String::new(),
+        ..said.clone()
+    };
+    // Each repository once, whichever of its worktrees the turns ran in.
+    let mut there: BTreeMap<PathBuf, (TurnRefs, BTreeSet<TurnRef>, BTreeSet<String>)> =
+        BTreeMap::new();
+    let mut away = BTreeSet::new();
+    let mut why = BTreeMap::new();
+    for repo in &said.repos {
+        let refs: BTreeSet<TurnRef> = repo.refs.clone().into_iter().collect();
+        let path = match place(&repo.repo, &refs, &said.project) {
+            Place::There(path, found) => {
+                let id = found.repository().to_owned();
+                let (_, all, paths) =
+                    (there.entry(id)).or_insert_with(|| (found, BTreeSet::new(), BTreeSet::new()));
+                all.extend(refs.clone());
+                paths.insert(path.clone());
+                path
+            }
+            Place::Away {
+                path,
+                said: reason,
+                by_project,
+            } => {
+                away.insert(path.clone());
+                why.extend(reason.map(|reason| (path.clone(), reason)));
+                if by_project {
+                    next.project.clone_from(&said.project);
+                }
+                path
+            }
+        };
+        for of in refs {
+            next.add_ref(&path, of);
+        }
+    }
+    // Where they are is written before they go: once they are gone, nothing else may tell that the repository was the one.
+    if next != said && !say_left(app, at, &next, &why) {
+        return;
+    }
+    for (repository, refs, paths) in there.into_values() {
+        if let Err(reason) = repository.delete(&refs, || recorded(app, &own)) {
+            away.extend(paths.iter().cloned());
+            why.extend(paths.into_iter().map(|path| (path, reason.clone())));
+        }
+    }
+    next.repos.retain(|repo| away.contains(&repo.repo));
+    say_left(app, at, &next, &why);
+}
+
+/// Where a repository was looked for.
+enum Place {
+    /// It answers, at this checkout.
+    There(String, TurnRefs),
+    /// It doesn't, or nothing says that the one that answers is it.
+    Away {
+        /// Its main checkout when that is known, else the worktree.
+        path: String,
+        said: Option<String>,
+        /// Whether it may still be found from the session's project, which can't be reached either.
+        by_project: bool,
+    },
+}
+
+/// Finds the repository that has the refs `refs` of turns in the worktree `root`: from the worktree when it is there, else from its
+/// main checkout when its path tells that one ([`project_of`]). Any other worktree that is gone may have been of the session's
+/// `project`: it was when that has one of the refs. When it has none, the worktree may as well have been a repository of its own
+/// that is away, so the refs count as left.
+fn place(root: &str, refs: &BTreeSet<TurnRef>, project: &str) -> Place {
+    let look = |path: &str| TurnRefs::at(Path::new(path));
+    let away = |path: &str, said, by_project| Place::Away {
+        path: path.to_owned(),
+        said,
+        by_project,
+    };
+    let own = look(root);
+    let main = project_of(root);
+    if main != root {
+        // A repository of its own can stand in a worktree's place.
+        return match (own, look(main)) {
+            // One that can't say whether it has them is asked again by the delete, which then says why.
+            (Ok(Some(own)), main)
+                if !matches!(main, Ok(Some(_))) || own.has_any(refs).unwrap_or(true) =>
+            {
+                Place::There(root.to_owned(), own)
+            }
+            (_, Ok(Some(found))) => Place::There(main.to_owned(), found),
+            (_, found) => away(main, found.err(), false),
+        };
+    }
+    let said = match own {
+        Ok(Some(own)) => return Place::There(root.to_owned(), own),
+        own => own.err(),
+    };
+    if project == root || project.is_empty() {
+        return away(root, said, false);
+    }
+    match look(project) {
+        Ok(Some(found)) => match found.has_any(refs) {
+            Ok(true) => Place::There(project.to_owned(), found),
+            Ok(false) => away(root, said, false),
+            Err(e) => away(root, Some(e), true),
+        },
+        Ok(None) => away(root, said, !Path::new(project).exists()),
+        Err(e) => away(root, Some(e), true),
+    }
+}
+
+/// The refs of the turns that the session `own` has now: its agent resumed it.
+fn recorded(app: &App, own: &str) -> Result<BTreeSet<TurnRef>, String> {
+    let mut files = app.session_files();
+    let stored = files.copy(own).transpose()?;
+    let core = app.core();
+    let sessions = (core.session(own).into_iter()).chain(stored.iter().map(StoredSession::session));
+    let refs = sessions.flat_map(turn_refs).map(|(_, of)| of).collect();
+    drop(core);
+    drop(files);
+    Ok(refs)
+}
+
+/// Has the file of the deletion at `at` say `next`, or go when no ref is left. Returns whether it does: not when it was forgotten
+/// meanwhile, and then no file is made.
+fn say_left(app: &App, at: u64, next: &Deletion, why: &BTreeMap<String, String>) -> bool {
+    let mut files = app.session_files();
+    let this = |deletion: &Unfinished| deletion.is(&next.ids[0], at);
+    let Some(index) = files.deletions.iter().position(this) else {
+        return false;
+    };
+    let deletion = &mut files.deletions[index];
+    let done = next.repos.is_empty();
+    let written = if done {
+        there(remove(&deletion.file)).map(drop)
+    } else if deletion.deletion.as_ref() == Some(next) {
+        Ok(())
+    } else {
+        keep(&deletion.file, next, &[])
+    };
+    deletion.left = refs_left(next, why);
+    match written {
+        Ok(()) if done => drop(files.deletions.remove(index)),
+        Ok(()) => deletion.deletion = Some(next.clone()),
+        Err(e) => {
+            let failed = format!("{}: {e}", shown(&data(app), &deletion.file));
+            log::error!(target: SAVE_TARGET, "finish the deletion of a session: {failed}");
+            deletion.left.push(failed);
+            return false;
+        }
+    }
+    drop(files);
+    true
 }
 
 /// Says in the file of `deletion` that it came to `step`, and only then holds it as done: a later run must not forget the

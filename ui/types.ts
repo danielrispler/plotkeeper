@@ -305,8 +305,11 @@ export type HistoryRow = Pick<Session, "id" | "project" | "last_event_at"> & {
 export type HistoryCounts = { history: number; hidden: number };
 /** One page of a view of History, newest first; `more` when rows come after it. */
 export type SessionHistory = HistoryCounts & { rows: HistoryRow[]; more: boolean };
-/** A session deleted for good at `at` (Unix ms) of which something is still there (#1540): `left` names each, in words for the page. */
-export type UnfinishedDeletion = { id: string; at: number; left: string[] };
+/**
+ * A session deleted for good at `at` (Unix ms) of which something is still there (#1540): `left` names each, in words for the page.
+ * `can_forget` when that is git refs alone (#1541).
+ */
+export type UnfinishedDeletion = { id: string; at: number; left: string[]; can_forget: boolean };
 /** What deleting a session for good would leave: whether retired cards hold it, and the files that name it but can't be read. */
 export type EraseFacts = { retired_cards: boolean; unreadable: string[] };
 /**
@@ -1289,6 +1292,9 @@ export interface Commands {
   erase_session: { args: { id: string }; reply: void };
   erase_facts: { args: { id: string }; reply: EraseFacts };
   unfinished_deletions: { args: None; reply: UnfinishedDeletion[] };
+  // Both succeed for one that is no longer there. A retry fails with what is still left, and forgetting one that `can_forget` denies.
+  retry_deletion: { args: { id: string; at: number }; reply: void };
+  forget_deletion: { args: { id: string; at: number }; reply: void };
   // `before` is the last row of the page before, or null for the first page.
   history: { args: { query: string; view: "ended" | "hidden"; before: Pick<HistoryRow, "last_event_at" | "id" | "unreadable"> | null }; reply: SessionHistory };
   history_row: { args: { id: string }; reply: HistoryRow | null };
