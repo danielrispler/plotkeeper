@@ -674,8 +674,8 @@ pub fn rows(
 // ---------------------------------------------------------------------------------------------------------------
 // The map's changes in git.
 
-use crate::map::{GIT_READ_LIMIT, default_ref, git};
-use studio_workbench::run::{self, RunError, run_until};
+use crate::map::{CheckFailed, checked_default_ref, checked_git, default_ref, git, is_shallow};
+use studio_workbench::run::RunError;
 
 /// An item the part sheet says is not yet ratified.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -693,40 +693,55 @@ fn pr_of(subject: &str) -> Option<u64> {
 
 pub(crate) struct Landed {
     pub(crate) commit: String,
+    /// Its first parent; none for a root commit, and for the oldest one a shallow clone has.
+    parent: Option<String>,
     pub(crate) at: u64,
     pub(crate) pr: Option<u64>,
 }
 
-/// The first-parent commits of `reference`, newest first.
+/// The first-parent commits of `reference`, newest first; none when git does not answer.
 pub(crate) fn first_parents(
     repo: &Path,
     reference: &str,
     max: usize,
     number: fn(&str) -> Option<u64>,
 ) -> Vec<Landed> {
+    checked_first_parents(repo, reference, max, number).unwrap_or_default()
+}
+
+/// [`first_parents`], telling a git that did not answer.
+fn checked_first_parents(
+    repo: &Path,
+    reference: &str,
+    max: usize,
+    number: fn(&str) -> Option<u64>,
+) -> Result<Vec<Landed>, CheckFailed> {
     let max_count = format!("--max-count={max}");
-    let Ok(log) = git(
+    let log = checked_git(
         repo,
+        reference,
         &[
             "log",
             "--first-parent",
             &max_count,
-            "--format=%H%x09%ct%x09%s",
+            "--format=%H%x09%P%x09%ct%x09%s",
             reference,
         ],
-    ) else {
-        return vec![];
-    };
-    log.lines()
+    )?;
+    Ok(log
+        .lines()
         .filter_map(|line| {
-            let mut parts = line.splitn(3, '\t');
+            let mut parts = line.splitn(4, '\t');
             Some(Landed {
                 commit: parts.next()?.into(),
+                parent: (parts.next()?.split(' ').next())
+                    .filter(|parent| !parent.is_empty())
+                    .map(String::from),
                 at: parts.next()?.parse().ok()?,
                 pr: number(parts.next()?),
             })
         })
-        .collect()
+        .collect())
 }
 
 /// What git said of the map at a commit.
@@ -748,20 +763,34 @@ impl MapRead {
     }
 }
 
-/// The map at `commit`. A `git show` that exits non-zero is either an answer (the commit has no map) or a failed read (an
-/// object out of reach), so the tree is asked which.
+/// The map at `commit`, for a caller that goes on without a read git did not answer.
 pub(crate) fn map_at(repo: &Path, commit: &str) -> MapRead {
-    let show = |args: &[&str]| run_until(run::git(repo).args(args), GIT_READ_LIMIT);
-    match show(&["show", &format!("{commit}:{}", system_map::MAP_FILE)]) {
-        Ok(out) => MapRead::Read(String::from_utf8_lossy(&out.stdout).trim_end().to_string()),
-        Err(RunError::Failed(_)) => {
-            match show(&["ls-tree", "--name-only", commit, "--", system_map::MAP_FILE]) {
-                Ok(out) if out.stdout.iter().all(u8::is_ascii_whitespace) => MapRead::Absent,
-                _ => MapRead::Unanswered,
-            }
-        }
-        Err(RunError::Start(_) | RunError::TimedOut(_)) => MapRead::Unanswered,
+    match checked_map_at(repo, commit) {
+        Ok(Some(text)) => MapRead::Read(text),
+        Ok(None) => MapRead::Absent,
+        Err(_) => MapRead::Unanswered,
     }
+}
+
+/// The text of the map at `commit`, none when it has no map. A `git show` that exits non-zero is either an answer (the commit has
+/// no map) or a failed read (an object out of reach), so the tree is asked which.
+pub(crate) fn checked_map_at(repo: &Path, commit: &str) -> Result<Option<String>, CheckFailed> {
+    let map = format!("{commit}:{}", system_map::MAP_FILE);
+    let failed = match checked_git(repo, commit, &["show", &map]) {
+        Ok(text) => return Ok(Some(text)),
+        Err(failed) => failed,
+    };
+    if let CheckFailed::Git {
+        error: RunError::Failed(_),
+        ..
+    } = &failed
+    {
+        let listed = ["ls-tree", "--name-only", commit, "--", system_map::MAP_FILE];
+        if checked_git(repo, commit, &listed)?.is_empty() {
+            return Ok(None);
+        }
+    }
+    Err(failed)
 }
 
 /// The changes cache's file in the data folder.
@@ -961,9 +990,26 @@ fn pr_changes_in(
     }
 }
 
+/// The commits whose map changes wait for a decision: the PRs that landed on the default branch after the project's first run.
+fn waiting(repo: &Path, project: &Project) -> Result<Vec<Landed>, CheckFailed> {
+    let Some((reference, _)) = checked_default_ref(repo)? else {
+        return Ok(vec![]);
+    };
+    // Keep the sheet's squash-only rule. Reading an old merge must not create pending items. Commit times do not only grow along the
+    // first-parent line (a rebase or a backdated commit), so an old one is passed over, not the end of the walk.
+    let mut landed = checked_first_parents(repo, &reference, WALK, pr_of)?;
+    landed.retain(|landed| landed.at > project.since && landed.pr.is_some());
+    Ok(landed)
+}
+
 /// The items not yet ratified, for the part sheet: those marked so by hand, and the map changes of the PRs that landed on the default
-/// branch after the project's first run and have no record.
-pub(crate) fn pending(cache: &ChangesCache, repo: &Path, project: &Project) -> Vec<Pending> {
+/// branch after the project's first run and have no record. It reads no commit's map: whether every such commit's changes are known
+/// comes with it, and [`read_changes`] reads the others.
+pub(crate) fn pending(
+    cache: &ChangesCache,
+    repo: &Path,
+    project: &Project,
+) -> (Vec<Pending>, bool) {
     let mut seen = std::collections::HashSet::new();
     let mut found = vec![];
     let mut add = |item: Item| {
@@ -980,25 +1026,49 @@ pub(crate) fn pending(cache: &ChangesCache, repo: &Path, project: &Project) -> V
             add(r.item());
         }
     }
-    if let Some((reference, _)) = default_ref(repo) {
-        // Keep the sheet's squash-only rule. Reading an old merge must not create pending items.
-        for landed in first_parents(repo, &reference, WALK, pr_of) {
-            // Commit times do not only grow along the first-parent line (a rebase or a backdated commit), so an old one is passed
-            // over, not the end of the walk.
-            if landed.at <= project.since {
-                continue;
-            }
-            let Some(pr) = landed.pr else { continue };
-            for change in changes_of(cache, repo, &landed.commit) {
-                let item = Item::new(pr, &change.kind, &change.id);
-                if project.status(&item, Some(landed.at)) == Status::NotYet {
-                    add(item);
-                }
+    let Ok(waiting) = waiting(repo, project) else {
+        return (found, false);
+    };
+    let mut known = true;
+    for landed in waiting {
+        let Some(pr) = landed.pr else { continue };
+        let Some(changes) = cache.get(&(repo.display().to_string(), landed.commit)) else {
+            known = false;
+            continue;
+        };
+        for change in changes {
+            let item = Item::new(pr, &change.kind, &change.id);
+            if project.status(&item, Some(landed.at)) == Status::NotYet {
+                add(item);
             }
         }
-        cache.save();
     }
-    found
+    (found, known)
+}
+
+/// Reads the map changes [`pending`] does not know yet, up to the first git that does not answer; what was read before it is kept.
+pub(crate) fn read_changes(
+    cache: &ChangesCache,
+    repo: &Path,
+    project: &Project,
+) -> Result<(), CheckFailed> {
+    let read = waiting(repo, project)?.into_iter().try_for_each(|landed| {
+        let key = (repo.display().to_string(), landed.commit.clone());
+        if cache.get(&key).is_some() {
+            return Ok(());
+        }
+        let old = match &landed.parent {
+            Some(parent) => checked_map_at(repo, parent)?,
+            // The history a shallow clone lacks is not "no map before": git fails on what is missing.
+            None if is_shallow(repo) => checked_map_at(repo, &format!("{}^", landed.commit))?,
+            None => None,
+        };
+        let new = checked_map_at(repo, &landed.commit)?;
+        cache.insert(key, map_items(old.as_deref(), new.as_deref()));
+        Ok(())
+    });
+    cache.save();
+    read
 }
 
 /// What a PR's head says of its map, stored with its brief.

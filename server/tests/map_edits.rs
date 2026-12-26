@@ -996,6 +996,8 @@ fn fog_and_history_read_the_default_branch_while_edits_are_pending() {
     bench
         .edit(json!({ "kind": "leave-off", "part": "b" }))
         .unwrap();
+    // As the check behind the map's answer walks it (#1685).
+    studio_server::fog::refresh(&bench.main, &state_file, &project, false).unwrap();
     let state = bench.state();
     let drawn: Vec<String> = parts_of(state["source"].as_str().unwrap())
         .into_iter()

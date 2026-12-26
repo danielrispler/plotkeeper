@@ -27,6 +27,32 @@ fn commit_file(dir: &Path, name: &str, text: &str) {
     git(dir, &["commit", "-q", "-m", name]);
 }
 
+fn head(dir: &Path) -> String {
+    git(dir, &["rev-parse", "HEAD"])
+}
+
+struct NoPage;
+
+impl crate::api::Page for NoPage {
+    fn focus(&self, _: bool) {}
+}
+
+/// An app whose log is in `data`.
+fn app(data: &Path) -> Arc<crate::App> {
+    use studio_understanding::{CardStore, FakeWriter, RiskNotes};
+    let log = data.join("events.jsonl");
+    let mut app = crate::App::open_with(
+        &log,
+        Arc::new(Mutex::new(CardStore::open_beside(&log).unwrap())),
+        Arc::new(Mutex::new(RiskNotes::open_beside(&log).unwrap())),
+        Arc::new(FakeWriter),
+        Arc::new(crate::ServerEffects::default()),
+    )
+    .unwrap();
+    app.briefs = crate::pr_briefs::PrBriefs::new(None);
+    Arc::new(app)
+}
+
 /// One case of the read order: what each source holds, and what the Map view is told.
 struct ReadCase {
     name: &'static str,
@@ -994,7 +1020,15 @@ fn mark_as_caught_up_takes_the_mist_off_and_records_no_activity() {
     commit_file(dir.path(), "a/x", "1");
     crate::fog::refresh(Path::new(&main), &file, &main, false).unwrap();
     assert!(crate::fog::effective(&read_user(&file, &main), map).contains_key("a"));
-    let user = map_know(main.clone(), "a".into()).unwrap();
+    // A page from before the card sent its commits gets an error, and nothing is cleared.
+    let sent = serde_json::json!({ "project": main, "part": "a" });
+    let answer = crate::api::call(&app(home.path()), &NoPage, "map_know", sent);
+    assert!(
+        matches!(&answer, Err(crate::api::Failure::Bad(why)) if why.contains("commits")),
+        "{answer:?}"
+    );
+    assert!(crate::fog::effective(&read_user(&file, &main), map).contains_key("a"));
+    let user = map_know(main.clone(), "a".into(), vec![head(dir.path())]).unwrap();
     assert!(crate::fog::effective(&user, map).is_empty());
     assert!(user.staleness.parts.is_empty(), "{:?}", user.staleness);
 }
@@ -1039,7 +1073,541 @@ fn the_first_mist_shown_sets_the_misted_flag_for_good_and_names_next_to_read() {
     // The first mist shown, from fog already filed, sets it in the file and in the state sent.
     assert_eq!(shown(Some("a/x")), (Some("a".into()), true, true));
     // Every part cleared: no mist, and the flag stays.
-    crate::fog::clear(&file, &main, "a").unwrap();
-    crate::fog::clear(&file, &main, "b").unwrap();
+    let landed = git(dir.path(), &["log", "--format=%H"]);
+    let landed: Vec<String> = landed.lines().map(String::from).collect();
+    map_know(main.clone(), "a".into(), landed.clone()).unwrap();
+    map_know(main.clone(), "b".into(), landed).unwrap();
     assert_eq!(shown(None), (None, true, true));
+}
+
+// ---- The check of what landed (spec #1683): behind the map's answer, one at a time per project.
+
+const LANDED: &str = r#"{"version":2,"parts":[
+    {"id":"a","name":"A","caption":"c","purpose":"p","holds":[],"tier":"core","paths":["a/"]},
+    {"id":"b","name":"B","caption":"c","purpose":"p","holds":[],"tier":"core","paths":["b/"]}],
+  "actors":[],"links":[],"ignored":[],"laws":[{"id":"l","on":"a","backing":"trust","text":"First."}]}"#;
+
+/// What the page hears.
+#[derive(Default)]
+struct Heard(Mutex<Vec<String>>);
+
+impl crate::Sink for Heard {
+    fn emit(&self, name: &str, _: serde_json::Value) {
+        self.0.lock().unwrap().push(name.into());
+    }
+    fn focused(&self) -> bool {
+        false
+    }
+    fn replayed(&self) {}
+}
+
+/// A repository, an app over it, and a `git` on the PATH that a test can hold or make fail.
+struct Landing {
+    home: tempfile::TempDir,
+    /// The fakes' folder, first on the PATH.
+    bin: tempfile::TempDir,
+    git: PathBuf,
+    dir: PathBuf,
+    app: Arc<crate::App>,
+    heard: Arc<Heard>,
+    _repo: Box<dyn std::any::Any>,
+}
+
+impl Landing {
+    fn new() -> Landing {
+        let (repo, main) = repo();
+        Landing::over(PathBuf::from(main), Box::new(repo), true)
+    }
+
+    fn over(dir: PathBuf, repo: Box<dyn std::any::Any>, opened: bool) -> Landing {
+        use studio_test_support::fake::{Behaviour, fake};
+        let (home, bin) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let git = std::env::split_paths(&path)
+            .map(|folder| folder.join(if cfg!(windows) { "git.exe" } else { "git" }))
+            .find(|git| git.is_file())
+            .unwrap();
+        let says = |name: &str, stdout: String| {
+            let behaviour = Behaviour {
+                stdout,
+                ..Behaviour::default()
+            };
+            fake(bin.path(), name, &behaviour)
+        };
+        let gh = says("gh", "[]".into());
+        let shell = says("gh-lookup", gh.display().to_string());
+        let paths = std::iter::once(bin.path().to_path_buf()).chain(std::env::split_paths(&path));
+        // SAFETY: nextest runs each test in a process of its own, and this one starts no thread before this.
+        unsafe {
+            std::env::set_var("HOME", home.path());
+            std::env::set_var("USERPROFILE", home.path());
+            std::env::remove_var("XDG_DATA_HOME");
+            std::env::set_var("SHELL", shell);
+            std::env::set_var("PATH", std::env::join_paths(paths).unwrap());
+            // Every commit lands after the project's first run, which is now.
+            std::env::set_var("GIT_COMMITTER_DATE", "@4000000000 +0000");
+            std::env::set_var("GIT_TRACE", home.path().join("git-trace"));
+        }
+        let heard = Arc::new(Heard::default());
+        let app = app(home.path());
+        app.events.set(heard.clone());
+        let rig = Landing {
+            home,
+            bin,
+            git,
+            dir,
+            app,
+            heard,
+            _repo: repo,
+        };
+        rig.answering();
+        if opened {
+            rig.commit(
+                "Map",
+                &[("system-map.json", LANDED), ("a/x", "1"), ("b/x", "1")],
+            );
+            assert_eq!(rig.read(false)["landed_check"], serde_json::Value::Null);
+            // What the thread after a first open's fetch does, on this one: that thread would still check while the test lands more.
+            landed(&rig.app, &rig.project(), false);
+            assert_eq!(rig.processed(), Some(head(&rig.dir)));
+        }
+        rig
+    }
+    /// The PATH's `git` is the real one but for `responses`, by the end of a call's arguments.
+    fn git_with(&self, responses: &[(&[&str], studio_test_support::fake::Behaviour)]) {
+        use studio_test_support::fake::{Behaviour, fake_by_args};
+        let real = Behaviour {
+            real: Some(self.git.clone()),
+            ..Behaviour::default()
+        };
+        fake_by_args(self.bin.path(), "git", &real, responses);
+    }
+    fn answering(&self) {
+        self.git_with(&[]);
+    }
+    /// Holds the walk at the newest commit, which changed `paths`, until the file it returns is gone.
+    fn hold(&self, paths: &str) -> PathBuf {
+        let held = self.home.path().join("held");
+        std::fs::write(&held, "").unwrap();
+        let (parent, commit) = (git(&self.dir, &["rev-parse", "HEAD~1"]), head(&self.dir));
+        let behaviour = studio_test_support::fake::Behaviour {
+            stdout: paths.into(),
+            hold_while: Some(held.clone()),
+            ..Default::default()
+        };
+        self.git_with(&[(&["--name-only", &parent, &commit], behaviour)]);
+        held
+    }
+    fn commit(&self, subject: &str, files: &[(&str, &str)]) {
+        for (name, text) in files {
+            let path = self.dir.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        git(&self.dir, &["add", "-A"]);
+        git(&self.dir, &["commit", "-q", "-m", subject]);
+    }
+    /// PR `pr` lands: it changes `part`'s file and the law's text.
+    fn land(&self, pr: u64, part: &str) {
+        let map = LANDED.replace("First.", &format!("Reworded by {pr}."));
+        let file = format!("{part}/x");
+        self.commit(
+            &format!("Title (#{pr})"),
+            &[(&file, &pr.to_string()), ("system-map.json", &map)],
+        );
+    }
+    /// Takes the object `name` names out of the repository; calling what it returns puts it back.
+    fn lose(&self, name: &str) -> impl FnOnce() + use<> {
+        let sha = git(&self.dir, &["rev-parse", name]);
+        let object = self
+            .dir
+            .join(".git/objects")
+            .join(&sha[..2])
+            .join(&sha[2..]);
+        let kept = self.home.path().join(&sha);
+        std::fs::rename(&object, &kept).unwrap();
+        move || std::fs::rename(kept, object).unwrap()
+    }
+    fn project(&self) -> String {
+        self.dir.display().to_string()
+    }
+    /// The map's answer as the page gets it.
+    fn read(&self, fetch: bool) -> serde_json::Value {
+        serde_json::to_value(map_state(self.project(), fetch, &self.app).unwrap()).unwrap()
+    }
+    /// How often the page was told to read the map again.
+    fn told(&self) -> usize {
+        let heard = self.heard.0.lock().unwrap();
+        heard.iter().filter(|e| *e == "map-landed").count()
+    }
+    /// The answer once no check runs, reading again each time the page is told to.
+    fn settled(&self) -> serde_json::Value {
+        for _ in 0..10 {
+            let before = self.told();
+            let state = self.read(false);
+            if state["landed_check"]["state"] != "checking" {
+                return state;
+            }
+            self.until("the end of the check", || self.told() > before);
+        }
+        panic!("the check never settled");
+    }
+    fn turn_ends(&self) {
+        check_landed(&self.app, &self.project(), &state_file().unwrap(), true);
+    }
+    fn processed(&self) -> Option<String> {
+        read_user(&state_file().unwrap(), &self.project())
+            .fog
+            .processed
+    }
+    /// How many walks listed what landed.
+    fn walks(&self) -> usize {
+        let trace = std::fs::read_to_string(self.home.path().join("git-trace")).unwrap();
+        let listing = |line: &&str| line.contains("%H%x09%P%x09%s") && line.contains("built-in: ");
+        trace.lines().filter(listing).count()
+    }
+    fn until(&self, what: &str, done: impl Fn() -> bool) {
+        let end = Instant::now() + Duration::from_secs(60);
+        while !done() {
+            assert!(Instant::now() < end, "waited a minute for {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+fn misted(state: &serde_json::Value) -> Vec<&str> {
+    state["fog"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect()
+}
+
+#[test]
+fn the_map_answers_before_the_check_of_what_landed_which_every_caller_shares() {
+    let rig = Landing::new();
+    rig.land(2, "a");
+    let held = rig.hold("a/x\nsystem-map.json\n");
+    // Two reads that overlap, one with a fetch, and the end of a turn.
+    for fetch in [false, false, true] {
+        let early = rig.read(fetch);
+        assert_eq!(
+            early["landed_check"],
+            serde_json::json!({ "state": "checking" })
+        );
+        assert_eq!(early["status"], "loaded");
+        assert_eq!(misted(&early), [""; 0], "the mist as last stored");
+        assert_eq!(early["ratify"], serde_json::json!([]));
+    }
+    rig.turn_ends();
+    std::fs::remove_file(held).unwrap();
+    let late = rig.settled();
+    assert_eq!(late["landed_check"], serde_json::Value::Null);
+    assert_eq!(misted(&late), ["a"]);
+    assert_eq!(
+        late["ratify"],
+        serde_json::json!([{ "pr": 2, "kind": "law", "id": "l" }])
+    );
+    assert_eq!(rig.walks(), 1);
+}
+
+#[test]
+fn a_branch_that_moves_during_the_check_ends_in_the_newest_tips_mist() {
+    for asked_meanwhile in [true, false] {
+        let rig = Landing::new();
+        rig.land(2, "a");
+        let held = rig.hold("a/x\nsystem-map.json\n");
+        assert_eq!(rig.read(false)["landed_check"]["state"], "checking");
+        // The check has read the tip it walks to.
+        rig.until("the walk", || rig.walks() == 1);
+        rig.land(3, "b");
+        if asked_meanwhile {
+            assert_eq!(rig.read(false)["landed_check"]["state"], "checking");
+        }
+        std::fs::remove_file(held).unwrap();
+        let late = rig.settled();
+        assert_eq!(late["landed_check"], serde_json::Value::Null);
+        assert_eq!(
+            misted(&late),
+            ["a", "b"],
+            "asked meanwhile: {asked_meanwhile}"
+        );
+        assert_eq!(rig.processed(), Some(head(&rig.dir)));
+    }
+}
+
+#[test]
+fn a_walk_that_another_one_overtook_goes_on_from_there_to_the_tip() {
+    let rig = Landing::new();
+    rig.land(2, "a");
+    let between = head(&rig.dir);
+    rig.land(3, "b");
+    let held = rig.hold("b/x\nsystem-map.json\n");
+    let (file, project) = (state_file().unwrap(), rig.project());
+    std::thread::scope(|scope| {
+        let walk = scope.spawn(|| crate::fog::refresh(&rig.dir, &file, &project, false));
+        rig.until("the walk", || rig.walks() == 1);
+        // What a walk that read the tip between the two leaves.
+        update_user(&file, &project, |user| {
+            user.fog.processed = Some(between);
+        })
+        .unwrap();
+        std::fs::remove_file(held).unwrap();
+        walk.join().unwrap().unwrap();
+    });
+    assert_eq!(rig.processed(), Some(head(&rig.dir)));
+    // PR 3 changed b's file and a's law.
+    assert_eq!(misted(&rig.settled()), ["a", "b"]);
+}
+
+#[test]
+fn a_failed_check_starts_again_only_by_a_fetch_a_new_tip_or_the_end_of_a_turn() {
+    type Trigger = fn(&Landing, u64) -> serde_json::Value;
+    let triggers: [(&str, Trigger); 3] = [
+        ("a read with a fetch", |rig, _| {
+            assert_eq!(rig.read(true)["landed_check"]["state"], "checking");
+            rig.settled()
+        }),
+        ("a new tip", |rig, pr| {
+            rig.land(pr, "b");
+            assert_eq!(rig.read(false)["landed_check"]["state"], "checking");
+            rig.settled()
+        }),
+        ("the end of a turn", |rig, _| {
+            rig.turn_ends();
+            rig.settled()
+        }),
+    ];
+    for (name, trigger) in triggers {
+        let rig = Landing::new();
+        rig.land(2, "a");
+        rig.land(5, "a");
+        let restore = rig.lose("main~1:system-map.json");
+        assert_eq!(rig.read(false)["landed_check"]["state"], "checking");
+        let (walked, lost) = (
+            rig.processed().unwrap(),
+            git(&rig.dir, &["rev-parse", "main~1"]),
+        );
+        for walks in 1..=2 {
+            // The redraws a failure causes do not start it again.
+            for _ in 0..3 {
+                let failed = rig.settled();
+                let said = &failed["landed_check"];
+                assert_eq!(said["state"], "failed", "{name}");
+                let up_to = format!("its mist is complete up to {}.", &walked[..7]);
+                assert!(said["means"].as_str().unwrap().contains(&up_to), "{said}");
+                let of = format!("Git could not read {}: ", &lost[..7]);
+                assert!(said["why"].as_str().unwrap().starts_with(&of), "{said}");
+                assert_eq!(misted(&failed), [""; 0]);
+                assert_eq!(rig.walks(), walks, "{name}: a plain read started a check");
+            }
+            if walks == 1 {
+                assert_eq!(
+                    trigger(&rig, 3)["landed_check"]["state"],
+                    "failed",
+                    "{name}"
+                );
+            }
+        }
+        restore();
+        let after = trigger(&rig, 4);
+        assert_eq!(after["landed_check"], serde_json::Value::Null, "{name}");
+        assert_eq!(misted(&after)[0], "a", "{name}");
+        assert_eq!(rig.walks(), 3, "{name}");
+    }
+}
+
+#[test]
+fn a_git_that_fails_while_map_changes_are_read_fails_the_check() {
+    for listing_fails in [false, true] {
+        let rig = Landing::new();
+        rig.land(2, "a");
+        rig.land(3, "a");
+        // The mist is up to date; the changes of the two are not known.
+        let file = state_file().unwrap();
+        crate::fog::refresh(&rig.dir, &file, &rig.project(), false).unwrap();
+        let restore: Box<dyn FnOnce()> = if listing_fails {
+            let failing = studio_test_support::fake::Behaviour {
+                code: 128,
+                ..Default::default()
+            };
+            rig.git_with(&[(&["--format=%H%x09%P%x09%ct%x09%s", "main"], failing)]);
+            Box::new(|| rig.answering())
+        } else {
+            Box::new(rig.lose("main~1:system-map.json"))
+        };
+        assert_eq!(rig.read(false)["landed_check"]["state"], "checking");
+        for _ in 0..3 {
+            let failed = rig.settled();
+            assert_eq!(
+                failed["landed_check"]["state"], "failed",
+                "listing: {listing_fails}"
+            );
+            let means = "The map works and its mist is up to date. Map changes that wait for your decision may be missing.";
+            assert_eq!(failed["landed_check"]["means"], means);
+            assert_eq!(misted(&failed), ["a"]);
+        }
+        restore();
+        assert_eq!(rig.read(true)["landed_check"]["state"], "checking");
+        let after = rig.settled();
+        assert_eq!(after["landed_check"], serde_json::Value::Null);
+        let prs: Vec<_> = after["ratify"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["pr"].clone())
+            .collect();
+        assert_eq!(prs, [3, 2]);
+    }
+}
+
+#[test]
+fn a_first_open_says_nothing_of_a_check_and_starts_clear_at_the_fetched_tip() {
+    let o = origin();
+    let seed = o.seed.clone();
+    let land = |name: &str, text: &str| {
+        std::fs::create_dir_all(seed.join("a")).unwrap();
+        commit_file(&seed, name, text);
+        git(&seed, &["push", "-q", "origin", "trunk"]);
+    };
+    land("system-map.json", LANDED);
+    git(&o.main, &["pull", "-q", "--ff-only"]);
+    land("a/x", "2");
+    let tip = head(&seed);
+    let rig = Landing::over(o.main.clone(), Box::new(o), false);
+    let first = rig.read(true);
+    assert_eq!(first["landed_check"], serde_json::Value::Null);
+    rig.until("the fetch", || rig.processed().is_some());
+    assert_eq!(rig.processed(), Some(tip));
+    let next = rig.settled();
+    assert_eq!(next["landed_check"], serde_json::Value::Null);
+    assert_eq!(misted(&next), [""; 0]);
+    assert_eq!(rig.walks(), 0);
+}
+
+/// Tips named for the test, as [`landed_tips`] reads them.
+fn tips(walked: &str) -> Tips {
+    Some(Some((walked.into(), walked.into())))
+}
+
+#[test]
+fn a_check_whose_thread_panics_or_never_runs_frees_its_project() {
+    let checks = Arc::new(LandedChecks::default());
+    let looks = |again| checks.look("p", &tips("1"), true, again);
+    // Its thread was never started: the next look has the check.
+    drop(looks(false));
+    let (said, claim) = looks(false);
+    assert_eq!(said, Some(LandedCheck::Checking));
+    let claim = claim.unwrap();
+    let broken = std::thread::spawn(|| claim.run(|| tips("1"), || panic!("the check broke")));
+    assert!(broken.join().is_err());
+    looks(false).1.unwrap().run(|| tips("1"), || None);
+    assert_eq!(checks.look("p", &tips("1"), false, false).0, None);
+    // A check that ended well is not started again at the same tips, whatever a look finds still missing.
+    let (said, claim) = looks(false);
+    assert!(said.is_none() && claim.is_none());
+}
+
+#[test]
+fn a_tip_that_moves_just_as_a_check_ends_is_checked() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    for round in 0..500 {
+        let checks = Arc::new(LandedChecks::default());
+        let (tip, checked) = (AtomicU64::new(1), AtomicU64::new(0));
+        let now = || tips(&tip.load(Ordering::SeqCst).to_string());
+        let check = || {
+            checked.store(tip.load(Ordering::SeqCst), Ordering::SeqCst);
+            None
+        };
+        let look = || {
+            if let (_, Some(claim)) = checks.look("p", &now(), true, false) {
+                claim.run(now, check);
+            }
+        };
+        std::thread::scope(|scope| {
+            scope.spawn(look);
+            scope.spawn(|| {
+                while checked.load(Ordering::SeqCst) == 0 {
+                    std::hint::spin_loop();
+                }
+                tip.store(2, Ordering::SeqCst);
+                look();
+            });
+        });
+        assert_eq!(
+            checked.load(Ordering::SeqCst),
+            2,
+            "round {round}: the new tip was lost"
+        );
+    }
+}
+
+#[test]
+fn a_failed_checks_words_name_what_happened_and_what_to_do() {
+    let ((_whole, whole), (_shallow, shallow)) = (repo(), repo());
+    let (whole, shallow) = (Path::new(&whole), Path::new(&shallow));
+    for dir in [whole, shallow] {
+        commit_file(dir, "one", "one");
+    }
+    // What a clone with a depth has: the commits its history stops at.
+    std::fs::write(shallow.join(".git/shallow"), head(shallow) + "\n").unwrap();
+    let of = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d";
+    let hostile = "x;$(touch it)'";
+    let args = |args: &[&str]| -> Vec<String> { args.iter().map(ToString::to_string).collect() };
+    let failed = |error: RunError| CheckFailed::Git {
+        read: args(&["show", of, hostile]),
+        of: of.into(),
+        error,
+    };
+    let exited = |dir: &Path| {
+        let said = checked_git(dir, of, &["show", of, hostile]);
+        said.expect_err("no such commit")
+    };
+    let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
+    let start = "Run this in a terminal. If it fails, install git or put it on the PATH, then restart plotkeeper.";
+    let again = "Run this in the project's folder to see the same failure. If git names a missing object, `git fetch --refetch` downloads the history again and brings it back.";
+    let room = "Check that the disk has room and that plotkeeper may write to its data folder, then try again.";
+    let said = CheckFailed::Save("No space left on device".into());
+    let cases = [
+        (
+            whole,
+            failed(RunError::Start(missing)),
+            "plotkeeper could not start git.",
+            start,
+            Some("git --version"),
+        ),
+        (
+            whole,
+            failed(RunError::TimedOut(GIT_READ_LIMIT)),
+            "Git did not answer within 30 s.",
+            "The computer may be busy. Try again when it is calmer.",
+            None,
+        ),
+        (
+            shallow,
+            exited(shallow),
+            "This clone is shallow: git lacks the history around 1a2b3c4.",
+            "Run this in the project's folder, then try again.",
+            Some("git fetch --unshallow"),
+        ),
+        (
+            whole,
+            exited(whole),
+            "Git could not read 1a2b3c4: fatal: bad object 1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d",
+            again,
+            Some(r"git show 1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d 'x;$(touch it)'\'''"),
+        ),
+        (
+            whole,
+            said,
+            "plotkeeper could not save what it found: No space left on device",
+            room,
+            None,
+        ),
+    ];
+    for (repo, failed, why, fix, command) in cases {
+        let words = failed_words(repo, &failed);
+        assert_eq!(words, (why.to_string(), fix, command.map(String::from)));
+    }
 }

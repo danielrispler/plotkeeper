@@ -455,7 +455,7 @@ const mapAgentDense = (on: "live" | "overview" | "free" | "draft"): Fixture => {
 
 /**
  * Agents on the topmost part, one that needs the user among them (#1591): they are seen whole, "!" bubble included, as the map opens, after Fit
- * and after a window resize, with a line above the map from the start and with one that comes later.
+ * and after a window resize, under a row whose words change.
  */
 const mapAgentTop = (lined = false): Fixture => {
   const map = denseMap(), ids = denseNames.map((_, i) => "d" + i);
@@ -471,7 +471,7 @@ const mapAgentTop = (lined = false): Fixture => {
       await wait(500);
       const canvas = () => document.querySelector("#map .map-canvas");
       const scale = () => Number(canvas().style.getPropertyValue("--cam-scale"));
-      const line = document.getElementById("map-week");
+      const row = document.getElementById("map-row"), line = document.getElementById("map-week");
       const check = (when) => {
         const area = canvas().getBoundingClientRect();
         const tops = [...document.querySelectorAll("#map .plate")].map((plate) => plate.getBoundingClientRect().top);
@@ -480,12 +480,12 @@ const mapAgentTop = (lined = false): Fixture => {
         for (const one of avatars("d1")) {
           const box = one.getBoundingClientRect(), bubble = getComputedStyle(one, "::after");
           const top = box.top + (one.dataset.look === "needs-you" ? Math.min(0, parseFloat(bubble.top)) : 0);
-          log(when + " " + one.dataset.look + " at " + scale().toFixed(2) + ": " + (top - area.top).toFixed(1) + " px under the canvas's top, line " + !line.hidden);
+          log(when + " " + one.dataset.look + " at " + scale().toFixed(2) + ": " + (top - area.top).toFixed(1) + " px under the canvas's top");
           if (top < area.top) log("snap:fail " + when + " " + one.dataset.look + " is cut off by " + (area.top - top).toFixed(1) + " px");
         }
       };
       const fit = async () => { document.getElementById("fit-map-button").click(); await wait(600); };
-      if (line.hidden === ${lined}) log("snap:fail the line above the map is " + (line.hidden ? "hidden" : "shown"));
+      if (line.textContent !== ${JSON.stringify(lined ? "28 areas changed this week" : "Nothing changed this week")}) log("snap:fail the row says " + line.textContent);
       check("as it opens");
       await fit();
       check("after Fit");
@@ -497,17 +497,14 @@ const mapAgentTop = (lined = false): Fixture => {
         await wait(300);
         check("in a window " + height + " high");
       }
-      // The line comes, or goes and comes again, while the map is open.
+      // The row under the head is there from the start: what it says moves nothing.
       const place = () => plateOf("d1").getBoundingClientRect().top;
       const before = place();
-      line.hidden = true;
+      const height = row.offsetHeight;
+      line.textContent = line.textContent ? "" : "28 areas changed this week";
       await wait(300);
-      if (Math.abs(place() - before) > 1) log("snap:fail the plates moved as the line went");
-      check("with no line");
-      line.textContent = "28 areas changed this week";
-      line.hidden = false;
-      await wait(300);
-      check("as the line comes");
+      if (row.offsetHeight !== height || Math.abs(place() - before) > 1) log("snap:fail the plates moved as the words changed");
+      check("with other words");
       // What the user opens over the map, and a past commit, give back the view they found.
       const seen = () => scale().toFixed(3) + " " + place().toFixed(0);
       let found = seen();
@@ -536,18 +533,6 @@ const mapAgentTop = (lined = false): Fixture => {
       if (top < 51) log("snap:fail Arrange map left " + top.toFixed(1) + " px over the topmost part");
       document.getElementById("undo-arrangement-button").click();
       await wait(600);
-      // A map the user moved stays where it is.
-      canvas().dispatchEvent(new WheelEvent("wheel", { ctrlKey: true, cancelable: true, deltaY: -20, clientX: 700, clientY: 400 }));
-      await wait(300);
-      line.hidden = true;
-      await wait(300);
-      const mine = place();
-      line.hidden = false;
-      await wait(300);
-      if (Math.abs(place() - mine) > 1) log("snap:fail the line moved the plates of a map the user zoomed");
-      await fit();
-      line.hidden = ${!lined};
-      await wait(300);
       log("top agents ok");`, {
     map_state: { ...mapState({ source: map }), user: { tiers: {}, positions: {} } },
     map_place: Object.fromEntries(ids.map((id) => [`${id}/a.ts`, [id]])),

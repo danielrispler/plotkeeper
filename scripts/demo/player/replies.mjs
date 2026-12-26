@@ -74,7 +74,8 @@ const lists = {
 // of it. A PR's number stays, and what the build reads of a law's run (`spoils`, `model.mjs`).
 const unlinked = (item) => blank(item, { url: null });
 const blanks = {
-  map_state: (state) => blank(state, {
+  // The check of what landed (#1685) is left out whole: its words name commits and what git said.
+  map_state: ({ landed_check: _, ...state }) => blank(state, {
     ci: blank(state.ci, { run_url: null, tail: "", note: null }),
     law_patches: state.law_patches?.map((patch) => blank(patch, { url: null, line: null, diff: null, proof: null })),
     runs: blank(state.runs, { runs: [], total: null }),

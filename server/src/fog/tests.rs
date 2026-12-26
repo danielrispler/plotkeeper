@@ -365,19 +365,71 @@ fn daniels_tier_wins_and_black_box_and_interface_filter() {
     );
 }
 
+/// The commits `part`'s card lists (`unread`), as Mark as caught up sends them.
+fn card(rig: &Rig, part: &str) -> Vec<String> {
+    rig.fog();
+    let source = run(rig.dir.path(), &["show", "main:system-map.json"]);
+    unread(&read_user(&rig.file(), &rig.main), &source)
+        .remove(part)
+        .map(|unread| unread.commits.into_iter().map(|c| c.commit).collect())
+        .unwrap_or_default()
+}
+
+/// Mark as caught up on `part` with the commits its card listed.
+fn know(rig: &Rig, part: &str, listed: &[String]) {
+    let listed = listed.iter().cloned().collect();
+    clear_commits(&rig.file(), &rig.main, &listed, &rig.set(&[part])).unwrap();
+}
+
 #[test]
-fn i_know_this_clears_a_part_and_the_clear_persists() {
-    let rig = Rig::new();
-    rig.open();
-    rig.commit(&[("a/x", "2"), ("b/x", "2")]);
-    assert_eq!(rig.fog().len(), 2);
-    clear(&rig.file(), &rig.main, "a").unwrap();
-    assert_eq!(rig.fog(), strengths(&[("b", Strength::Thin)]));
-    // Persisted, and a later walk does not bring back what was cleared.
-    assert!(rig.raw().parts.get("a").is_none_or(Vec::is_empty));
-    assert_eq!(rig.fog(), strengths(&[("b", Strength::Thin)]));
-    rig.commit(&[("a/x", "3")]);
-    assert_eq!(rig.fog().len(), 2);
+fn mark_as_caught_up_clears_the_commits_its_card_listed_and_no_others() {
+    // A commit that takes the map away or brings it back is kept by its files, which the map on screen places.
+    for by_file in [false, true] {
+        let rig = Rig::new();
+        rig.open();
+        let change = |text: &str| {
+            if by_file {
+                run(rig.dir.path(), &["rm", "-q", "system-map.json"]);
+                rig.commit(&[]);
+            }
+            rig.commit(&[("system-map.json", BASE), ("a/x", text), ("b/x", text)]);
+        };
+        change("2");
+        let first = card(&rig, "a");
+        assert_eq!(first.len(), 1, "by file: {by_file}");
+        assert_eq!(
+            rig.raw().files.contains_key(&first[0]),
+            by_file,
+            "how the change is kept"
+        );
+        know(&rig, "a", &[]);
+        assert_eq!(card(&rig, "a"), first, "an empty list clears nothing");
+
+        // Filed after the card was drawn, or by a walk that ended between the answer and the press.
+        change("3");
+        let both = card(&rig, "a");
+        assert_eq!(both.len(), 2);
+        let newer: Vec<String> = both
+            .iter()
+            .filter(|c| !first.contains(c))
+            .cloned()
+            .collect();
+        know(&rig, "a", &first);
+        assert_eq!(card(&rig, "a"), newer, "by file: {by_file}");
+        assert_eq!(card(&rig, "b"), both, "another part keeps its own");
+
+        // The first tab's old list again: nothing newer goes.
+        know(&rig, "a", &first);
+        assert_eq!(card(&rig, "a"), newer);
+
+        // Cleared for good: a later walk brings back nothing, and files what is new.
+        know(&rig, "a", &both);
+        assert!(card(&rig, "a").is_empty());
+        change("4");
+        let last = card(&rig, "a");
+        assert_eq!(last.len(), 1);
+        assert!(!both.contains(&last[0]));
+    }
 }
 
 #[test]
@@ -419,11 +471,15 @@ fn an_overlapping_walk_files_nothing_twice_and_does_not_undo_a_clear() {
     apply(&mut fog, "d", "h".into(), walk("x"), BASE);
     apply(&mut fog, "d", "h".into(), walk("x"), BASE);
     assert_eq!(fog.parts["a"].len(), 1);
-    // "I know this" in between is not brought back by the slower walk.
-    fog.parts.remove("a");
+    // A walk that runs during Mark as caught up and ends after it files what is new, and what was cleared does not come back.
+    let (listed, part) = (["x".to_string()].into(), ["a".to_string()].into());
+    clear_in(&mut fog, None, &listed, &part);
     apply(&mut fog, "d", "h".into(), walk("x"), BASE);
     assert!(!fog.parts.contains_key("a"));
-    assert_eq!(fog.processed.as_deref(), Some("h"));
+    apply(&mut fog, "h", "i".into(), walk("y"), BASE);
+    let left: Vec<&str> = fog.parts["a"].iter().map(|e| e.commit.as_str()).collect();
+    assert_eq!(left, ["y"]);
+    assert_eq!(fog.processed.as_deref(), Some("i"));
 }
 
 /// The PR and the reasons of the last entry filed on `part`.
@@ -547,7 +603,7 @@ impl Rig {
     /// "I know this" on every part.
     fn clear_all(&self) {
         for part in ["a", "b", "c"] {
-            clear(&self.file(), &self.main, part).unwrap();
+            know(self, part, &card(self, part));
         }
     }
     fn set(&self, parts: &[&str]) -> BTreeSet<String> {
@@ -865,7 +921,7 @@ fn catching_up_clears_only_the_paths_the_part_owns_in_what_it_covered() {
     rig.open();
     rig.commit(&[("a/x", "2"), ("b/x", "2")]);
     assert_eq!(rig.fog_on(BASE).len(), 2);
-    clear(&rig.file(), &rig.main, "a").unwrap();
+    know(&rig, "a", &[rig.head()]);
     assert_eq!(rig.fog_on(BASE), strengths(&[("b", Strength::Thin)]));
     rig.commit(&[("a/x", "3")]);
     assert_eq!(
@@ -1409,4 +1465,88 @@ fn one_walk_over_a_map_changed_removed_added_again_and_changed_files_each_commit
             (Some(12), BTreeMap::from([("a/x".to_string(), 2)]))
         ]
     );
+}
+
+// ---- A failed git fails the whole walk (spec #1683): no landed commit loses its mist.
+
+impl Rig {
+    /// Takes the object `name` names out of the repository, so git fails to read it; calling what it returns puts it back.
+    fn lose(&self, name: &str) -> impl FnOnce() + use<> {
+        let sha = run(self.dir.path(), &["rev-parse", name]);
+        let (folder, file) = sha.split_at(2);
+        let object = self.dir.path().join(".git/objects").join(folder).join(file);
+        let kept = self.state.path().join(&sha);
+        std::fs::rename(&object, &kept).unwrap();
+        move || std::fs::rename(kept, object).unwrap()
+    }
+    /// Lands `files` as PR `pr`'s squash merge.
+    fn land(&self, pr: u64, files: &[(&str, &str)]) {
+        self.commit(files);
+        let subject = format!("Title (#{pr})");
+        run(
+            self.dir.path(),
+            &["commit", "-q", "--amend", "-m", &subject],
+        );
+    }
+}
+
+#[test]
+fn a_git_that_fails_on_one_landed_commit_files_nothing_and_the_next_walk_files_them_all() {
+    crate::isolated_home::set();
+    // Three PRs land; `lost` is what git cannot read. The second changes the map, so each side of it is a map of its own.
+    for (case, lost) in [
+        ("the changed files", "main~1^{tree}"),
+        ("the merge base", "main~3"),
+        ("the map at a landed commit", "main~1:system-map.json"),
+        ("the map at its parent", "main~2:system-map.json"),
+        ("the map on the default branch", "main:system-map.json"),
+    ] {
+        let rig = Rig::new();
+        rig.open();
+        let opened = rig.raw();
+        let named = |b: &str| BASE.replace(r#""name":"B""#, &format!(r#""name":"{b}""#));
+        rig.land(7, &[("a/x", "2"), ("system-map.json", &named("B1"))]);
+        rig.land(8, &[("b/x", "2"), ("system-map.json", &named("B2"))]);
+        rig.land(9, &[("c/x", "2"), ("system-map.json", &named("B3"))]);
+        // PR 7 has a review, so its merge is recorded, once every commit was read.
+        let review = crate::map_review::review_file(rig.state.path(), &rig.main, 7);
+        std::fs::create_dir_all(review.parent().unwrap()).unwrap();
+        std::fs::write(review, "{}").unwrap();
+        let recorded = || crate::map_drift::merged_reviews(&rig.main).into_keys();
+        let walk = || refresh(Path::new(&rig.main), &rig.file(), &rig.main, false);
+
+        let restore = rig.lose(lost);
+        for _ in 0..2 {
+            assert!(
+                walk().is_err(),
+                "{case}: the walk says it read every commit"
+            );
+            assert_eq!(rig.raw(), opened, "{case}: mist or the mark");
+            assert_eq!(recorded().count(), 0, "{case}: a merge was recorded");
+        }
+        restore();
+        for _ in 0..2 {
+            walk().unwrap();
+            let filed = rig.raw();
+            assert_eq!(filed.processed, Some(rig.head()), "{case}");
+            for (part, pr) in [("a", 7), ("c", 9)] {
+                let prs: Vec<_> = filed.parts[part].iter().map(|e| e.pr).collect();
+                assert_eq!(prs, [Some(pr)], "{case}: {part}");
+            }
+            let b: Vec<_> = filed.parts["b"].iter().map(|e| e.pr).collect();
+            assert_eq!(b, [Some(7), Some(8), Some(9)], "{case}");
+            assert_eq!(recorded().collect::<Vec<_>>(), [7], "{case}");
+        }
+    }
+}
+
+#[test]
+fn a_tip_with_no_common_ancestor_walks_nothing_and_moves_the_mark() {
+    let rig = Rig::new();
+    rig.open();
+    run(rig.dir.path(), &["checkout", "-q", "--orphan", "other"]);
+    rig.commit(&[("a/x", "2")]);
+    run(rig.dir.path(), &["branch", "-q", "-M", "main"]);
+    assert_eq!(rig.fog(), strengths(&[]));
+    assert_eq!(rig.raw().processed, Some(rig.head()));
 }

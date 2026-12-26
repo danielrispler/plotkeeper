@@ -498,7 +498,8 @@ export type Work = {
 // pending PR, #753), and Daniel's own
 // positions and tiers for it. A feature of the view adds its field here and in `MapState` there; `server/tests/wire.rs` holds
 // the two to agree (#333).
-// What landed since Daniel caught up and what he has read of each PR's brief (`fog.rs`); `UserMap.fog`, which the window does not read.
+// What landed since Daniel caught up and what he has read of each PR's brief (`fog.rs`); `UserMap.fog`, of which the window reads `misted`
+// and what Mark as caught up left.
 type PrRead = { lit: string[][]; chapters: Record<string, { head: string; at: number }> };
 type FogState = {
   reviews_started?: boolean;
@@ -634,7 +635,15 @@ export type MapState = {
   // First map's reasons for Not verified, by part id.
   not_verified?: Record<string, string>;
   drift_flags?: DriftFlag[];
+  // The check of what landed on the default branch (#1685), while it runs or after it failed; absent when all of it is known. Until it ends,
+  // `fog`, `unread` and `ratify` may lack the newest commits.
+  landed_check?: LandedCheck;
 };
+/**
+ * The check of what landed (`LandedCheck` in `server/src/map.rs`). `failed` holds the words of Why?, the server's own: what it means for the
+ * map, what happened and what to do, with the command to run when there is one.
+ */
+export type LandedCheck = { state: "checking" } | { state: "failed"; means: string; why: string; fix: string; command?: string };
 /**
  * The pending edits over a default-branch map (`server/src/map_edits.rs`, #1099): how many there are, a note for each edit dropped because
  * it no longer applied once the default branch's map moved, and the draft PR Open a PR opened for them while it is open.
@@ -1257,7 +1266,8 @@ export interface Commands {
   map_set_open: { args: Project & { zone: string; open: boolean }; reply: UserMap };
   map_save_inside: { args: Project & { inside: Record<string, Record<string, [number, number]>> }; reply: UserMap };
   map_keep_text: { args: InPart; reply: void };
-  map_know: { args: InPart; reply: UserMap };
+  // `commits`: the ones the part's card listed; only they are cleared.
+  map_know: { args: InPart & { commits: string[] }; reply: UserMap };
   map_refresher: { args: InPart; reply: UserMap };
   map_history: { args: InPart & { cursor?: number | null }; reply: HistoryPage };
   map_at: { args: Project & { commit: string }; reply: HistoricalMap };

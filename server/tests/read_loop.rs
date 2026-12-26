@@ -1259,3 +1259,100 @@ fn the_read_loop_reads_the_day_files_in_order_each_line_once() {
         assert_eq!(prompts, expected, "{name}");
     }
 }
+
+/// The check of what landed runs `git` on a thread of its own (#1685): while a `git` does not answer, the loop's next pass sends what is new.
+#[test]
+fn a_check_of_what_landed_held_by_git_holds_up_no_pass() {
+    use studio_test_support::{
+        fake::{Behaviour, fake, fake_by_args},
+        git, repo,
+    };
+    isolated_home::set();
+    let home = std::env::home_dir().unwrap();
+    let (_repo, main) = repo();
+    let dir = Path::new(&main);
+    let commit = |name: &str, text: &str| {
+        std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
+        std::fs::write(dir.join(name), text).unwrap();
+        git(dir, &["add", "-A"]);
+        git(dir, &["commit", "-q", "-m", name]);
+        git(dir, &["rev-parse", "HEAD"])
+    };
+    let map = r#"{"version":2,"parts":[{"id":"a","name":"A","caption":"c","purpose":"p","holds":[],"tier":"core","paths":["a/"]}],
+        "actors":[],"links":[],"ignored":[],"laws":[]}"#;
+    let first = commit("system-map.json", map);
+    let path = std::env::var_os("PATH").unwrap();
+    let real = std::env::split_paths(&path)
+        .map(|folder| folder.join(if cfg!(windows) { "git.exe" } else { "git" }))
+        .find(|git| git.is_file());
+    let real = Behaviour {
+        real,
+        record: true,
+        ..Behaviour::default()
+    };
+    let bin = tempfile::tempdir().unwrap();
+    let says = |name: &str, stdout: String| {
+        let behaviour = Behaviour {
+            stdout,
+            ..Behaviour::default()
+        };
+        fake(bin.path(), name, &behaviour)
+    };
+    let gh = says("gh", "[]".into());
+    let shell = says("gh-lookup", gh.display().to_string());
+    fake_by_args(bin.path(), "git", &real, &[]);
+    let paths = std::iter::once(bin.path().to_path_buf()).chain(std::env::split_paths(&path));
+    // SAFETY: nextest runs each test in a process of its own, and this one starts no thread before this.
+    unsafe {
+        std::env::set_var("PATH", std::env::join_paths(paths).unwrap());
+        std::env::set_var("SHELL", shell);
+    }
+    let log = studio_hook::event_log(&home);
+    std::fs::create_dir_all(&log).unwrap();
+    let (app, sink) = app(&log);
+    let mut follower = Follower::start_at(&app, &log, far(1));
+    follower.pass();
+
+    let read = |fetch: bool| {
+        let args = serde_json::json!({ "project": main, "fetch": fetch });
+        studio_server::api::call(&app, &NoPage, "map_state", args).unwrap()
+    };
+    read(true);
+    let opened = || read(false)["user"]["fog"]["processed"] == first.as_str();
+    wait_for("the first open", opened);
+    // It lands once its walk is held: the thread that opened the project may still check what landed.
+    git(dir, &["checkout", "-q", "-b", "next"]);
+    let landed = commit("a/x", "2");
+    git(dir, &["checkout", "-q", "-"]);
+    let held = home.join("held");
+    std::fs::write(&held, "").unwrap();
+    let holds = Behaviour {
+        hold_while: Some(held.clone()),
+        ..Behaviour::default()
+    };
+    let walk = ["--name-only", &first, &landed];
+    let fake_git = fake_by_args(bin.path(), "git", &real, &[(&walk, holds)]);
+    git(dir, &["merge", "-q", "--ff-only", "next"]);
+    let checking = || read(false)["landed_check"]["state"] == "checking";
+    assert!(checking());
+    let calls = || studio_test_support::fake::calls(&fake_git);
+    wait_for("the held git", || {
+        calls()
+            .iter()
+            .any(|call| call.args.ends_with(&walk.map(String::from)))
+    });
+
+    sink.take("sessions");
+    append(
+        &log.join(day_file(1)),
+        &prompt("s1", "While git is held", far(1)),
+    );
+    let began = std::time::Instant::now();
+    follower.pass();
+    let lists = sink.take("sessions");
+    assert!(ids(lists.last().unwrap()).contains(&"s1"));
+    assert!(began.elapsed() < std::time::Duration::from_secs(5));
+    assert!(checking(), "the git still held");
+    std::fs::remove_file(held).unwrap();
+    wait_for("the end of the check", || !checking());
+}

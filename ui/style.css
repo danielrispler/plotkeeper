@@ -929,6 +929,24 @@ h1 { margin: 0 0 var(--sp-4); }
 .app > .rail { display: none; }
 .map-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-5); padding: var(--sp-6) var(--map-gutter) var(--sp-4); }
 .map-head .week-line { flex-basis: 100%; margin: 0; font-size: var(--size-small); color: var(--muted); overflow-wrap: anywhere; }
+/* The live map's row (#1685): it has its height from the map's first drawing on and never wraps, so what comes late moves nothing. Its words
+   shorten first, then Start with; the other buttons and the chips stay whole. Elsewhere its children are the head's own. */
+.map-row { display: contents; }
+.map-row.live { contain: inline-size; flex: none; inline-size: 100%; block-size: var(--control); display: flex; align-items: center; gap: var(--sp-2); white-space: nowrap; }
+.map-row.live > .week-line { flex: 0 1 auto; min-inline-size: 0; display: flex; align-items: center; gap: var(--sp-3); border-radius: var(--radius-small); }
+.map-row.live > .map-new-files { flex: none; }
+.map-row.live .week-line > * { flex: none; }
+.map-row.live .week-words { flex: 0 1000 auto; overflow: hidden; text-overflow: ellipsis; }
+.map-row.live .link { min-block-size: var(--control); white-space: nowrap; }
+.map-row.live .link.cut { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+.map-check-why[popover] { position-area: block-end span-inline-end; margin-block: var(--sp-2); position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
+                          width: max-content; max-width: min(var(--popover), calc(100vw - 2 * var(--sp-5))); max-height: 60dvh; overflow-y: auto; overscroll-behavior: contain;
+                          padding: var(--sp-5); font-size: var(--size-small); overflow-wrap: anywhere; }
+.map-check-why:popover-open { gap: var(--sp-4); }
+.map-check-why > p { margin: 0; text-wrap: pretty; }
+.map-check-why > p:first-child { color: var(--muted); }
+.map-check-command { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--sp-3); }
+.map-check-command > code { white-space: pre-wrap; overflow-wrap: anywhere; padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-small); background: var(--raised); font-family: var(--mono); font-size: var(--size-mono); }
 .week-line .link { padding-inline: 0; text-align: start; white-space: normal; text-decoration: underline; text-underline-offset: .18em; }
 .week-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); min-width: 0; font-size: var(--size-small); overflow-wrap: anywhere; }
 .week-list > :is(div, li) { content-visibility: auto; contain-intrinsic-block-size: auto 4rem; }
@@ -1008,8 +1026,11 @@ h1 { margin: 0 0 var(--sp-4); }
 body[data-panel="diff"] .map-stage { --panel-w: min(var(--panel-wide), calc(100% - 2 * var(--inset))); }
 /* The plan view (#899) widens the panel to B3's width (D21), so a step reads without long scrolling and the decision bar is one row. */
 .map-stage:has(.plan-view:not([hidden])) { --panel-w: min(var(--plan-panel), calc(100% - 2 * var(--inset))); }
-.map-introduction { margin: 0; font-size: var(--size-small); color: var(--fg); text-wrap: balance; }
-.map-introduction:empty { position: absolute; }
+.map-introduction { position: absolute; inset-block-start: var(--sp-3); inset-inline-start: var(--map-gutter); z-index: var(--z-raise); max-inline-size: min(29ch, 100% - 2 * var(--map-gutter)); box-sizing: border-box;
+                    pointer-events: none; margin: 0; padding: var(--sp-3) var(--sp-4); border-radius: var(--radius); background: var(--surface); box-shadow: var(--float); font-size: var(--size-small); color: var(--fg); text-wrap: balance; }
+/* It stays in the page while it has no words, so a screen reader knows it before they come. */
+.map-introduction:empty { padding: 0; box-shadow: none; }
+body.panel-open .map-introduction { inset-inline-start: calc(2 * var(--inset) + var(--panel-w)); max-inline-size: min(29ch, 100% - 3 * var(--inset) - var(--panel-w)); }
 @media (prefers-reduced-motion: no-preference) {
   .map-introduction.seen { animation: introduction-fade .4s 4s forwards; }
 }

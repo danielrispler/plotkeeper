@@ -17,11 +17,16 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     path::Path,
+    rc::Rc,
 };
 
 use studio_workbench::run::{self, run_until_with_input};
 
-use crate::map::{UserState, default_refs, git, read_user, update_user, walked_ref};
+use crate::map::{
+    CheckFailed, Status, UserState, asked_git, checked_default_ref, checked_git,
+    checked_walked_ref, default_refs, git, is_shallow, read_map, read_user, readable, update_user,
+};
+use crate::ratify::checked_map_at;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -513,7 +518,7 @@ pub fn explain(
 
 /// The map `project` shows and fog measures (ADR 0005), parsed; none when it has none that reads.
 fn measured_map(project: &str) -> Option<system_map::Map> {
-    let source = crate::map::read_map(Path::new(project)).source?;
+    let source = read_map(Path::new(project)).source?;
     system_map::parse_lenient(&source).ok()
 }
 
@@ -524,14 +529,6 @@ enum Filed {
 }
 
 type Found = Vec<(String, Option<u64>, Filed)>;
-
-fn text_at(repo: &Path, commit: &str) -> Option<String> {
-    git(
-        repo,
-        &["show", &format!("{commit}:{}", system_map::MAP_FILE)],
-    )
-    .ok()
-}
 
 /// A line of the walk's listing, `hash<TAB>parents<TAB>subject`: the commit, its first parent and its subject. `git` trims the end of
 /// the output, which can take an empty subject's tab (and a root commit's empty parents) on the last line, so a missing field is empty.
@@ -544,10 +541,11 @@ fn split_listed(line: &str) -> (&str, &str, &str) {
 }
 
 /// One call lists the first-parent commits `base..head`, oldest first, each as a line `hash<TAB>parents<TAB>subject`.
-fn listed(repo: &Path, base: &str, head: &str) -> Result<String, String> {
+fn listed(repo: &Path, base: &str, head: &str) -> Result<String, CheckFailed> {
     let range = format!("{base}..{head}");
-    git(
+    checked_git(
         repo,
+        head,
         &[
             "log",
             "--first-parent",
@@ -558,110 +556,190 @@ fn listed(repo: &Path, base: &str, head: &str) -> Result<String, String> {
     )
 }
 
+/// Where `head` left the walk's last commit `done`, none when the two have no commit in common. A shallow clone cannot say that: the
+/// history it lacks may hold one.
+fn merge_base(repo: &Path, done: &str, head: &str) -> Result<Option<String>, CheckFailed> {
+    let question = ["merge-base", done, head];
+    match asked_git(repo, done, &question)? {
+        None if is_shallow(repo) => checked_git(repo, done, &question).map(Some),
+        base => Ok(base),
+    }
+}
+
+/// The map `project` shows, for the walk; none when it has none that reads. [`read_map`] takes a git that failed for no map, so "none"
+/// is asked again.
+fn walked_map(repo: &Path, project: &str) -> Result<Option<String>, CheckFailed> {
+    let read = read_map(Path::new(project));
+    if read.source.is_some() || read.status == Status::Unreadable {
+        return Ok(read.source);
+    }
+    let committed = match checked_default_ref(repo)? {
+        Some((reference, _)) => checked_map_at(repo, &reference)?,
+        None => None,
+    };
+    match committed {
+        Some(text) => Ok(readable(&text).ok()),
+        None if read.status == Status::None => Ok(None),
+        // Git found no repository, then answered.
+        None => Ok(read_map(Path::new(project)).source),
+    }
+}
+
+/// What a walk read: what each commit files, and the PRs that merged, each with the map it left.
+#[derive(Default)]
+struct Walked {
+    found: Found,
+    merged: Vec<(u64, Option<Rc<str>>)>,
+}
+
+/// Reads the commits `base..head`; `source` is the map on screen.
+fn walk(
+    repo: &Path,
+    fog: &FogState,
+    base: &str,
+    head: &str,
+    source: &str,
+) -> Result<Walked, CheckFailed> {
+    let mut walked = Walked::default();
+    let mut measured = None;
+    let commits = listed(repo, base, head)?;
+    // The map of the commit walked just before, by commit: the parent's map of the next one when it is that one's first parent.
+    let mut before: Option<(String, Option<Rc<str>>)> = None;
+    for line in commits.lines() {
+        let (commit, first_parent, subject) = split_listed(line);
+        let prev = before.take();
+        // A root commit has nothing to compare. A shallow clone shows its oldest commit as one, and git fails on its `^`.
+        let parent = match first_parent {
+            "" if !is_shallow(repo) => continue,
+            "" => format!("{commit}^"),
+            parent => parent.to_string(),
+        };
+        let changed = checked_git(
+            repo,
+            commit,
+            &["diff", "--no-renames", "--name-only", &parent, commit],
+        )?;
+        let changed: Vec<String> = changed.lines().map(String::from).collect();
+        // A count that fails leaves every path at 0 lines: the change still fogs.
+        let lines = crate::week::counted_lines(repo, commit).unwrap_or_default();
+        let parent_text = match prev.filter(|(walked, _)| walked == first_parent) {
+            Some((_, text)) => text,
+            None => checked_map_at(repo, &parent)?.map(Rc::from),
+        };
+        let landed: Option<Rc<str>> = checked_map_at(repo, commit)?.map(Rc::from);
+        // Most commits leave the map as it was: one copy of its text stands for them all.
+        let landed = if landed == parent_text {
+            parent_text.clone()
+        } else {
+            landed
+        };
+        let explained = explain(parent_text.as_deref(), landed.as_deref(), &changed, &lines);
+        before = Some((commit.to_string(), landed.clone()));
+        let pr = crate::stop_rules::merge_number(subject);
+        if fog.reviews_started
+            && let Some(pr) = pr
+        {
+            walked.merged.push((pr, landed.clone()));
+        }
+        // A PR whose brief was read before it merged files only what changed since.
+        let read = pr.and_then(|pr| fog.reads.get(&pr));
+        let filed = match explained {
+            Some(mut changes) => {
+                if let Some(read) = read {
+                    let squash = (commit, landed.as_deref());
+                    after_reading(repo, squash, &changed, &lines, read, &mut changes);
+                }
+                Filed::Parts(changes)
+            }
+            None => {
+                // The map file is never a part's, whichever map is on screen.
+                let mut paths: BTreeMap<String, u64> = changed
+                    .iter()
+                    .filter(|path| *path != system_map::MAP_FILE)
+                    .map(|path| (path.clone(), lines.get(path).copied().unwrap_or(0)))
+                    .collect();
+                if let Some(read) = read
+                    && let Some(map) =
+                        measured.get_or_insert_with(|| system_map::parse_lenient(source).ok())
+                {
+                    files_after_reading(repo, commit, read, map, &mut paths);
+                }
+                Filed::Files(paths)
+            }
+        };
+        walked.found.push((commit.to_string(), pr, filed));
+    }
+    Ok(walked)
+}
+
 /// Walks the commits that landed on the default branch since the last walk and files their fog; the first walk of a project
 /// records the tip as the start when `open` (the view being opened), so every part starts clear, and does nothing otherwise.
-pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<(), String> {
-    let Some(reference) = walked_ref(repo) else {
-        return Ok(());
-    };
-    let head = git(repo, &["rev-parse", &reference])?;
+///
+/// A git that does not answer fails the whole walk: nothing is filed and the mark stays, so the next walk reads the same commits again.
+/// A walk another one overtook starts again from the mark that one left, so `Ok` means that what landed is filed.
+pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<(), CheckFailed> {
+    while !walk_to_tip(repo, file, project, open)? {}
+    Ok(())
+}
+
+/// One try of [`refresh`]; false when the mark moved meanwhile, so its walk was dropped.
+fn walk_to_tip(repo: &Path, file: &Path, project: &str, open: bool) -> Result<bool, CheckFailed> {
     let fog = read_user(file, project).fog;
+    if fog.processed.is_none() && !open {
+        return Ok(true);
+    }
+    let Some(reference) = checked_walked_ref(repo)? else {
+        return Ok(true);
+    };
+    let head = checked_git(repo, &reference, &["rev-parse", &reference])?;
     let Some(done) = fog.processed.clone() else {
-        if open {
-            update_user(file, project, |u| {
-                if u.fog.processed.is_some() {
-                    return;
-                }
-                u.fog.reviews_started = true;
-                u.fog.first = Some(head.clone());
-                u.fog.processed = Some(head.clone());
-            })?;
-        }
-        return Ok(());
+        update_user(file, project, |u| {
+            if u.fog.processed.is_some() {
+                return;
+            }
+            u.fog.reviews_started = true;
+            u.fog.first = Some(head.clone());
+            u.fog.processed = Some(head.clone());
+        })
+        .map_err(CheckFailed::Save)?;
+        return Ok(true);
     };
     if done == head && fog.reviews_started {
-        return Ok(());
+        return Ok(true);
     }
     // A tip that no longer descends from the last one (a rebase, a reset, the walked branch switching sides) walks from their merge
-    // base; what was filed before stays, and `apply` files each commit once. One whose base cannot be found walks nothing.
-    let mut found: Found = Vec::new();
+    // base; what was filed before stays, and `apply` files each commit once. One with no commit in common walks nothing.
+    //
     // A project with no map yet files nothing, so a map made later starts clear instead of misting every commit since the first open.
-    let source = crate::map::read_map(Path::new(project)).source;
-    let mut measured = None;
-    if let Some(source) = &source
-        && let Ok(base) = git(repo, &["merge-base", &done, &head])
-    {
-        let commits = listed(repo, &base, &head)?;
-        // The map text of the commit walked just before, by commit: the parent's map of the next one when it is that one's first
-        // parent. Unset after a commit whose map was not read (absent or failed look the same) or that was skipped.
-        let mut before: Option<(String, String)> = None;
-        for line in commits.lines() {
-            let (commit, first_parent, subject) = split_listed(line);
-            let prev = before.take();
-            let parent = format!("{commit}^");
-            let Ok(changed) = git(
-                repo,
-                &["diff", "--no-renames", "--name-only", &parent, commit],
-            ) else {
-                continue;
-            };
-            let changed: Vec<String> = changed.lines().map(String::from).collect();
-            // A count that fails leaves every path at 0 lines: the change still fogs.
-            let lines = crate::week::counted_lines(repo, commit).unwrap_or_default();
-            let landed = text_at(repo, commit);
-            let parent_text = (prev.filter(|(walked, _)| walked == first_parent))
-                .map(|(_, text)| text)
-                .or_else(|| text_at(repo, &parent));
-            let explained = explain(parent_text.as_deref(), landed.as_deref(), &changed, &lines);
-            before = landed.clone().map(|text| (commit.to_string(), text));
-            let pr = crate::stop_rules::merge_number(subject);
-            if fog.reviews_started
-                && let Some(pr) = pr
-            {
-                let data = file.parent().unwrap_or(Path::new(""));
-                crate::map_drift::record_merge(data, project, pr, landed.as_deref())?;
-            }
-            // A PR whose brief was read before it merged files only what changed since.
-            let read = pr.and_then(|pr| fog.reads.get(&pr));
-            let filed = match explained {
-                Some(mut changes) => {
-                    if let Some(read) = read {
-                        after_reading(repo, commit, &changed, &lines, read, &mut changes);
-                    }
-                    Filed::Parts(changes)
-                }
-                None => {
-                    // The map file is never a part's, whichever map is on screen.
-                    let mut paths: BTreeMap<String, u64> = changed
-                        .iter()
-                        .filter(|path| *path != system_map::MAP_FILE)
-                        .map(|path| (path.clone(), lines.get(path).copied().unwrap_or(0)))
-                        .collect();
-                    if let Some(read) = read
-                        && let Some(map) =
-                            measured.get_or_insert_with(|| system_map::parse_lenient(source).ok())
-                    {
-                        files_after_reading(repo, commit, read, map, &mut paths);
-                    }
-                    Filed::Files(paths)
-                }
-            };
-            found.push((commit.to_string(), pr, filed));
-        }
-    }
+    let source = walked_map(repo, project)?;
+    let Walked { found, merged } = match &source {
+        Some(source) => match merge_base(repo, &done, &head)? {
+            Some(base) => walk(repo, &fog, &base, &head, source)?,
+            None => Walked::default(),
+        },
+        None => Walked::default(),
+    };
     let vanished = vanished(repo, &fog);
     let source = source.as_deref().unwrap_or_default();
+    // Every commit was read. A merge recorded by a walk whose mist is then not saved is recorded again, which changes nothing.
+    let data = file.parent().unwrap_or(Path::new(""));
+    for (pr, landed) in merged {
+        crate::map_drift::record_merge(data, project, pr, landed.as_deref())
+            .map_err(CheckFailed::Save)?;
+    }
+    let mut filed = false;
     update_user(file, project, |u| {
         if u.fog.reviews_started == fog.reviews_started {
-            apply(&mut u.fog, &done, head, found, source);
+            filed = apply(&mut u.fog, &done, head, found, source);
             u.fog.parts.retain(|_, entries| {
                 entries.retain(|e| !vanished.contains(&e.commit));
                 !entries.is_empty()
             });
             u.fog.files.retain(|commit, _| !vanished.contains(commit));
         }
-    })?;
-    Ok(())
+    })
+    .map_err(CheckFailed::Save)?;
+    Ok(filed)
 }
 
 /// The commits `fog` holds entries of that neither the local default branch nor `origin`'s reaches any more (#1377): a rebased
@@ -716,16 +794,16 @@ pub(crate) fn subject_pr(repo: &Path, commit: &str) -> Option<u64> {
     crate::stop_rules::merge_number(&subject)
 }
 
-/// What changed in `squash`'s paths since the head `x` a brief was read at, with the strength that diff earns. `None` when `x`
-/// cannot be diffed (not in this repository): the commit's own fog stands then.
+/// What changed in `squash`'s paths since the head `x` a brief was read at, with the strength that diff earns; `squash` is the commit
+/// and its map. `None` when `x` cannot be diffed (not in this repository): the commit's own fog stands then.
 fn late_fog(
     repo: &Path,
     x: &str,
-    squash: &str,
+    (squash, landed): (&str, Option<&str>),
     squash_paths: &[String],
     lines: &BTreeMap<String, u64>,
 ) -> Option<BTreeMap<String, Change>> {
-    let old = text_at(repo, x)?;
+    let old = checked_map_at(repo, x).ok()??;
     let since = git(repo, &["diff", "--no-renames", "--name-only", x, squash]).ok()?;
     // Main's changes merged into the branch are in the diff from `x` but not in the squash commit's own: they fog nothing.
     let changed: Vec<String> = since
@@ -734,21 +812,14 @@ fn late_fog(
         .map(String::from)
         .collect();
     // The squash commit's own lines stand for the paths' lines since the read.
-    Some(
-        explain(
-            Some(&old),
-            text_at(repo, squash).as_deref(),
-            &changed,
-            lines,
-        )
-        .unwrap_or_default(),
-    )
+    Some(explain(Some(&old), landed, &changed, lines).unwrap_or_default())
 }
 
-/// Replaces, for each part whose brief chapters were all read, the squash commit's strength by what changed after the read.
+/// Replaces, for each part whose brief chapters were all read, the squash commit's strength by what changed after the read; `squash` is
+/// the commit and its map.
 fn after_reading(
     repo: &Path,
-    squash: &str,
+    squash: (&str, Option<&str>),
     squash_paths: &[String],
     lines: &BTreeMap<String, u64>,
     read: &PrRead,
@@ -807,10 +878,10 @@ fn files_after_reading(
 }
 
 /// Files a finished walk from `done` to `head`, unless the stored walk has moved since (an overlapping refresh filed it first,
-/// or "I know this" cleared in between): then the result is dropped, so nothing is filed twice or brought back.
-fn apply(fog: &mut FogState, done: &str, head: String, found: Found, source: &str) {
+/// or "I know this" cleared in between): then the result is dropped, so nothing is filed twice or brought back. Whether it was filed.
+fn apply(fog: &mut FogState, done: &str, head: String, found: Found, source: &str) -> bool {
     if fog.processed.as_deref() != Some(done) {
-        return;
+        return false;
     }
     for (commit, pr, filed) in found {
         match filed {
@@ -847,20 +918,21 @@ fn apply(fog: &mut FogState, done: &str, head: String, found: Found, source: &st
     }
     fog.reviews_started = true;
     fog.processed = Some(head);
+    true
 }
 
-/// Drops from the file entries (only `commits`' when given) every path a part of `parts` owns in `map`, the map on screen; an entry
-/// left with no path goes.
+/// Drops from the file entries of `commits` every path a part of `parts` owns in `map`, the map on screen; an entry left with no path
+/// goes.
 fn drop_paths(
     fog: &mut FogState,
     map: Option<&system_map::Map>,
     parts: &BTreeSet<String>,
-    commits: Option<&HashSet<String>>,
+    commits: &HashSet<String>,
 ) {
     let Some(map) = map else { return };
     let owner = owners(map, fog.files.values().flat_map(|f| f.paths.keys()));
     fog.files.retain(|commit, file| {
-        if commits.is_none_or(|commits| commits.contains(commit)) {
+        if commits.contains(commit) {
             file.paths
                 .retain(|path, _| !owner.get(path).is_some_and(|part| parts.contains(part)));
         }
@@ -868,7 +940,7 @@ fn drop_paths(
     });
 }
 
-/// Clears the entries of `commits` from `parts`: their per-part entries, and the paths they own now in those commits' file entries.
+/// Clears the entries of `commits` from `parts`, and no others, so a change that landed since they were listed keeps its mist: their per-part entries, and the paths they own now in those commits' file entries.
 pub fn clear_commits(
     file: &Path,
     project: &str,
@@ -895,7 +967,7 @@ fn clear_in(
             }
         }
     }
-    drop_paths(fog, map, parts, Some(commits));
+    drop_paths(fog, map, parts, commits);
 }
 
 /// The same chapter marks drive the panel and clearing. A past story has no
@@ -1011,15 +1083,6 @@ pub fn chapters_read_at(user: &UserState, pr: u64, head: &str) -> Vec<usize> {
         .into_iter()
         .flat_map(|read| read.chapters_at(head))
         .collect()
-}
-
-/// Mark as caught up: clears every entry of `part`, and from every file entry the paths it owns now.
-pub fn clear(file: &Path, project: &str, part: &str) -> Result<UserState, String> {
-    let map = measured_map(project);
-    update_user(file, project, |u| {
-        u.fog.parts.remove(part);
-        drop_paths(&mut u.fog, map.as_ref(), &[part.to_string()].into(), None);
-    })
 }
 
 #[cfg(test)]
