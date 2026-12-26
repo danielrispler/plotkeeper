@@ -1082,24 +1082,105 @@ fn run_landed(app: &crate::App, claim: LandedClaim, file: &Path) {
     let project = claim.project.clone();
     let repo = Path::new(&project);
     let check = || {
-        let walked = crate::fog::refresh(repo, file, &project, false);
-        let (half, failed) = match walked {
-            Err(failed) => ("mist", failed),
+        let (means, failed) = match crate::fog::refresh(repo, file, &project, false) {
+            Err(failed) => {
+                let walked = read_user(file, &project).fog.processed;
+                let up_to = short(walked.as_deref().unwrap_or_default());
+                (
+                    format!(
+                        "The map works, and its mist is complete up to {up_to}. What landed after that may not show yet."
+                    ),
+                    failed,
+                )
+            }
             Ok(()) => {
                 let mine = ratify_project(&project).ok()?;
                 let read = crate::ratify::read_changes(&app.changes, repo, &mine);
-                ("map changes", read.err()?)
+                (
+                    "The map works and its mist is up to date. Map changes that wait for your decision may be missing.".into(),
+                    read.err()?,
+                )
             }
         };
-        log::warn!("map: the {half} of {project} could not be checked: {failed}");
+        let (why, fix, command) = failed_words(repo, &failed);
+        log::warn!("map: what landed in {project} was not checked: {why} ({failed})");
         Some(LandedCheck::Failed {
-            means: String::new(),
-            why: failed.to_string(),
-            fix: String::new(),
-            command: None,
+            means,
+            why,
+            fix: fix.into(),
+            command,
         })
     };
     claim.run(|| landed_tips(repo), check);
+}
+
+/// What Why? says of a failed check: what happened, what to do, and the command to run for it.
+fn failed_words(repo: &Path, failed: &CheckFailed) -> (String, &'static str, Option<String>) {
+    let (read, of, error) = match failed {
+        CheckFailed::Git { read, of, error } => (read, of, error),
+        CheckFailed::Save(why) => {
+            return (
+                format!("plotkeeper could not save what it found: {why}"),
+                "Check that the disk has room and that plotkeeper may write to its data folder, then try again.",
+                None,
+            );
+        }
+    };
+    match error {
+        RunError::Start(_) => (
+            "plotkeeper could not start git.".into(),
+            "Run this in a terminal. If it fails, install git or put it on the PATH, then restart plotkeeper.",
+            Some("git --version".into()),
+        ),
+        RunError::TimedOut(limit) => (
+            format!("Git did not answer within {} s.", limit.as_secs()),
+            "The computer may be busy. Try again when it is calmer.",
+            None,
+        ),
+        RunError::Failed(_) if is_shallow(repo) => (
+            format!(
+                "This clone is shallow: git lacks the history around {}.",
+                short(of)
+            ),
+            "Run this in the project's folder, then try again.",
+            Some("git fetch --unshallow".into()),
+        ),
+        RunError::Failed(_) => {
+            let said = error.to_string();
+            let last = said.lines().next_back().unwrap_or_default().trim();
+            (
+                format!("Git could not read {}: {last}", short(of)),
+                "Run this in the project's folder to see the same failure. If git names a missing object, `git fetch --refetch` downloads the history again and brings it back.",
+                Some(pasted(read)),
+            )
+        }
+    }
+}
+
+/// A commit's short form, as the page shows it; a ref is whole.
+fn short(of: &str) -> &str {
+    let hash = of.trim_end_matches('^');
+    if hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        &hash[..7]
+    } else {
+        of
+    }
+}
+
+/// `git` with `args` as a line to paste into a shell. A branch's name is anyone's words, so what is not plain is quoted.
+fn pasted(args: &[String]) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_=./:,%@+".contains(c);
+    let quoted = args.iter().map(|arg| {
+        if !arg.is_empty() && arg.chars().all(plain) {
+            arg.clone()
+        } else {
+            format!("'{}'", arg.replace('\'', r"'\''"))
+        }
+    });
+    std::iter::once("git".to_string())
+        .chain(quoted)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// `project`'s record of what was ratified, started now when it has none.

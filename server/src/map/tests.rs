@@ -1368,11 +1368,20 @@ fn a_failed_check_starts_again_only_by_a_fetch_a_new_tip_or_the_end_of_a_turn() 
         rig.land(5, "a");
         let restore = rig.lose("main~1:system-map.json");
         assert_eq!(rig.read(false)["landed_check"]["state"], "checking");
+        let (walked, lost) = (
+            rig.processed().unwrap(),
+            git(&rig.dir, &["rev-parse", "main~1"]),
+        );
         for walks in 1..=2 {
             // The redraws a failure causes do not start it again.
             for _ in 0..3 {
                 let failed = rig.settled();
-                assert_eq!(failed["landed_check"]["state"], "failed", "{name}");
+                let said = &failed["landed_check"];
+                assert_eq!(said["state"], "failed", "{name}");
+                let up_to = format!("its mist is complete up to {}.", &walked[..7]);
+                assert!(said["means"].as_str().unwrap().contains(&up_to), "{said}");
+                let of = format!("Git could not read {}: ", &lost[..7]);
+                assert!(said["why"].as_str().unwrap().starts_with(&of), "{said}");
                 assert_eq!(misted(&failed), [""; 0]);
                 assert_eq!(rig.walks(), walks, "{name}: a plain read started a check");
             }
@@ -1418,6 +1427,8 @@ fn a_git_that_fails_while_map_changes_are_read_fails_the_check() {
                 failed["landed_check"]["state"], "failed",
                 "listing: {listing_fails}"
             );
+            let means = "The map works and its mist is up to date. Map changes that wait for your decision may be missing.";
+            assert_eq!(failed["landed_check"]["means"], means);
             assert_eq!(misted(&failed), ["a"]);
         }
         restore();
@@ -1512,5 +1523,76 @@ fn a_tip_that_moves_just_as_a_check_ends_is_checked() {
             2,
             "round {round}: the new tip was lost"
         );
+    }
+}
+
+#[test]
+fn a_failed_checks_words_name_what_happened_and_what_to_do() {
+    let (origin, main) = repo();
+    let whole = Path::new(&main);
+    for name in ["one", "two"] {
+        commit_file(whole, name, name);
+    }
+    let shallow = origin.path().join("shallow");
+    let from = format!("file://{main}");
+    let to = shallow.display().to_string();
+    git(whole, &["clone", "-q", "--depth", "1", &from, &to]);
+    let of = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d";
+    let hostile = "x;$(touch it)'";
+    let args = |args: &[&str]| -> Vec<String> { args.iter().map(ToString::to_string).collect() };
+    let failed = |error: RunError| CheckFailed::Git {
+        read: args(&["show", of, hostile]),
+        of: of.into(),
+        error,
+    };
+    let exited = |dir: &Path| {
+        let said = checked_git(dir, of, &["show", of, hostile]);
+        said.expect_err("no such commit")
+    };
+    let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
+    let start = "Run this in a terminal. If it fails, install git or put it on the PATH, then restart plotkeeper.";
+    let again = "Run this in the project's folder to see the same failure. If git names a missing object, `git fetch --refetch` downloads the history again and brings it back.";
+    let room = "Check that the disk has room and that plotkeeper may write to its data folder, then try again.";
+    let said = CheckFailed::Save("No space left on device".into());
+    let cases = [
+        (
+            whole,
+            failed(RunError::Start(missing)),
+            "plotkeeper could not start git.",
+            start,
+            Some("git --version"),
+        ),
+        (
+            whole,
+            failed(RunError::TimedOut(GIT_READ_LIMIT)),
+            "Git did not answer within 30 s.",
+            "The computer may be busy. Try again when it is calmer.",
+            None,
+        ),
+        (
+            &shallow,
+            exited(&shallow),
+            "This clone is shallow: git lacks the history around 1a2b3c4.",
+            "Run this in the project's folder, then try again.",
+            Some("git fetch --unshallow"),
+        ),
+        (
+            whole,
+            exited(whole),
+            "Git could not read 1a2b3c4: fatal: bad object 1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d",
+            again,
+            Some(r"git show 1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d 'x;$(touch it)'\'''"),
+        ),
+        (
+            whole,
+            said,
+            "plotkeeper could not save what it found: No space left on device",
+            room,
+            None,
+        ),
+    ];
+    for (repo, failed, why, fix, command) in cases {
+        let words = failed_words(repo, &failed);
+        assert_eq!(words, (why.to_string(), fix, command.map(String::from)));
     }
 }
