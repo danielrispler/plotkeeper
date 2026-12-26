@@ -1,5 +1,5 @@
 // The film (spec #1608, "The film"), with `npm run demo:check`: the scene is recorded on its own map and on the free one, and each is rendered as
-// `film.mjs` is run by hand.
+// `film.mjs` is run by hand. Two rules of the film's clock are held on an empty page.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -138,7 +138,8 @@ take("what can't be rendered stops it, with what and when", async () => {
   }
 });
 
-// Runs `script` on an empty page with the film's clock. `realFrame` there is the browser's own.
+// Runs `script` on an empty page with the film's clock, and without the film's Chrome flags, which its rules don't need. `realFrame` there is
+// the browser's own.
 async function underClock(name, script) {
   const chrome = await startChrome(join(scene.work, name));
   try {
