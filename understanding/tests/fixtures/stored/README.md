@@ -70,6 +70,10 @@ older samples, with no `ruled-out.json`, read with no notes.
 #1428, ticket #1431): one summary whose request has two, one answered with an option and one in the developer's own words. The store reads
 the other files as missing; the older samples, with no `answers`, read with none.
 
+`full-13/` holds one file, `summaries.json`, as written once a summary is kept without the diff it was written from (#1546): one summary
+with every field set and no `hunk`. The store reads the other files as missing; the older samples, with a `hunk`, read without it and
+lose it at the file's next write.
+
 `pr-brief-v4/` holds a stored PR brief and a stored part catch-up as written once chapters carry a gist (#397): `gist` and its
 `gist_flags` on a Core chapter, an empty gist on a chapter of no Core part. `understanding/tests/pr_brief.rs` loads them beside
 `pr-brief-v3/`, whose replies and stored briefs have no gist and still read.
