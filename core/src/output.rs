@@ -29,6 +29,9 @@ pub enum Output {
     /// A session newly reached your turn: its turn ended, with nothing blocked on Daniel (danielrispler/Falinks#517,
     /// decision 6).
     YourTurn { session_id: String },
+    /// Daniel unhid a session live (#1536): its task, which nothing looks up while it is hidden, is looked up. A replay
+    /// raises none.
+    Unhidden { session_id: String },
     /// A session's reply asks Daniel questions plotkeeper extracted, so it newly needs him (spec #967, Q39): its
     /// `Stop`'s your-turn alert reads as needs you, with no second sound.
     QuestionsInReply { session_id: String },
@@ -363,8 +366,12 @@ pub const ROUND: &str = "StudioRound";
 pub const INTERRUPTED: &str = "StudioInterrupted";
 
 /// The event the shell appends to the log when Daniel deletes a session: its row leaves the list,
-/// at once and after a restart, until a `SessionStart` of it brings it back. Its cards stay.
+/// at once and after a restart, until a `SessionStart` of it or an unhide (`UNHIDE`) brings it back. Its cards stay.
 pub const DELETE: &str = "StudioDelete";
+
+/// The event the shell appends to the log when Daniel unhides a session (#1536): the mark `DELETE` set comes off, at once
+/// and after a restart, and the session is back where its state says, in the list or in History.
+pub const UNHIDE: &str = "StudioUnhide";
 
 /// The event the shell appends to the log when Daniel clears a landed session (#1523): it leaves the list and stays in
 /// History, at once and after a restart, until its next prompt or start. Its `studio_last_event_at` is the session's

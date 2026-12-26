@@ -309,7 +309,7 @@ export function hiding(session: Session): HTMLElement | null {
   const button = icon("hide", CROSS, () => void deps.askHide(now()).catch(failure("hide", "error")));
   button.dataset.key = `${session.id} hide`;
   button.setAttribute("aria-label", `Hide ${sessionName(session)}…`);
-  hint(button, "Hide this session from the list and History…", "start");
+  hint(button, "Hide this session from the list and History, into Hidden…", "start");
   return button;
 }
 
@@ -535,13 +535,14 @@ export function drawSidebar() {
   patch(element("history-link"), [...historyLink(studio.listed), ...clearLanded(landedToClear(studio.listed, landedClear.hidden))]);
 }
 
-// The session list's link: "History · N", with N ended or cleared sessions; none with none of them. It opens History in the left panel.
+// The session list's link: "History · N", with N ended or cleared sessions, or "History" with hidden ones alone, whose view is there (#1536);
+// none with none of them. It opens History in the left panel.
 function historyLink(sessions: Session[]): HTMLElement[] {
   const count = sessions.filter(inHistory).length;
-  if (!count) return [];
-  const link = pressable(text("button", `History · ${count}`, "history-link"), null, showHistory);
+  if (!count && !studio.hidden?.length) return [];
+  const link = pressable(text("button", count ? `History · ${count}` : "History", "history-link"), null, showHistory);
   link.dataset.key = "history";
-  return [hint(link, "Show the ended and cleared sessions", "start")];
+  return [hint(link, "Show the ended, cleared and hidden sessions", "start")];
 }
 
 // "Clear landed" at the list's end (#382), quiet, only while a landed session shows: Home's Clear (#244), with its Undo.

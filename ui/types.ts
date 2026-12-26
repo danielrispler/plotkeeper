@@ -283,6 +283,15 @@ export type Session = {
   since_looked: Since;
 };
 /**
+ * A session Daniel hid, as History's Hidden view gets it (#1536): what names it, finds it and says where Unhide puts it. `agent` is its
+ * agent's name; `turns` holds its first prompt alone, and only while it has no other name.
+ */
+export type HiddenSession = Pick<Session, "id" | "name" | "prompt_name" | "identity" | "folder_name" | "project" | "last_event_at" | "state" | "off_list"> & {
+  agent: string;
+  turns: Pick<Turn, "prompt">[];
+  transcript: Pick<Transcript, "branch">;
+};
+/**
  * A session's terminal (spec #873): the host app's bundle id, `TERM_PROGRAM` and Herdr's terminal id, as its hook read
  * them, and `app`, the app's name from the core's table, null for an app it does not know.
  */
@@ -1247,6 +1256,8 @@ export interface Commands {
   check_output: { args: { session: string; agent?: string | null; call: string }; reply: CheckOutput | null };
   clear_session: { args: { id: string; lastEventAt: number }; reply: void };
   delete_session: { args: { id: string }; reply: void };
+  hidden_sessions: { args: None; reply: HiddenSession[] };
+  unhide_session: { args: { id: string }; reply: void };
   failed_check_name: { args: { tail: string; suite: string; worktree: string }; reply: string };
   // By the map text `map`, or without one by the project's own map.
   map_place: { args: Project & { groups: Record<string, string[]>; map?: string }; reply: Record<string, string[]> };
