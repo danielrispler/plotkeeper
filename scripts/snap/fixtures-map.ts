@@ -4300,8 +4300,11 @@ export const mapCommit = (): Fixture =>
     const ref = document.getElementById("map-ref");
     if (ref.textContent !== "Map not committed yet") log("snap:fail the head says " + JSON.stringify(ref.textContent));
     if (!commitPress("Commit map")) return log("snap:fail no Commit map: " + commitBox().textContent);
+    // The map is read again after the commit, and git then answers as it stands.
+    answer("map_git", ${JSON.stringify(base.map_git_commit)});
     commitPress("Commit map").click();
     await wait(400);
+    if (sentOf("map_state").length !== 1) log("snap:fail the map was read " + sentOf("map_state").length + " times after the commit");
     if (JSON.stringify(sentOf("map_git_commit")) !== JSON.stringify([{ project: "/w/plotkeeper" }])) log("snap:fail Commit map sent " + JSON.stringify(sentOf("map_git_commit")));
     if (ref.textContent !== "Map committed on main, not pushed yet") log("snap:fail after the commit the head says " + JSON.stringify(ref.textContent));
     if (commitBox().textContent !== "Push it, or open a PR, to share it") log("snap:fail after the commit the head's box says " + JSON.stringify(commitBox().textContent));
