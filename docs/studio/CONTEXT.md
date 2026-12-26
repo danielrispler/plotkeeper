@@ -125,7 +125,7 @@ _Avoid_: Archive, trash, deleted sessions
 
 **Delete permanently**:
 Erases one ended session from everything plotkeeper keeps, from its row in **History** or **Hidden**, after a dialog that says what stays: commits and branches, git's own copy of saved diffs until git cleans up, the agent's transcripts, what was sent to a provider or GitHub, and, when there are any, retired cards and files plotkeeper can't read. It cannot be undone. What can't be erased yet is named in a notice, with Retry and, when only git refs are left, Forget, after which those refs stay in the repository.
-_Avoid_: Delete (alone), remove, archive
+_Avoid_: Delete (alone), archive, remove (but in the dialog's promise, "Removed from plotkeeper now, and from its event log once…", which spec #1521 fixed)
 
 **Stored session**:
 A session that left the server's memory for its **Session file**, a week after its last event, once it had ended or was hidden. **History** and **Hidden** list, find and count it as any other. Its next event brings it back to memory.

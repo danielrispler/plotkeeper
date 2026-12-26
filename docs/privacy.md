@@ -96,6 +96,8 @@ To delete one session: on the page, open History, or its Hidden view, and press 
 - Text already sent to a provider or GitHub.
 - For a session with retired cards, the files that hold them, `cards-v2.json` and `cards-v1.json`.
 - Store files or set-aside states that plotkeeper can't read. The dialog names them when there are any.
+- How long each check command took, such as a test run, with the command's text. It names no session.
+- Messages about a failure that plotkeeper printed in its terminal, which can hold the session's id, and those in the log file of the retired desktop app, `~/Library/Logs/dev.falinks.studio/studio.log`.
 
 If the agent quotes or summarizes the old conversation after you resume it, that is new activity and shows. When something can't be erased yet, the page says what is left, with Retry, and with Forget when only saved diffs are left, which then stay in the repository.
 
