@@ -9,6 +9,7 @@ mod drift;
 mod fingerprint;
 mod fingerprint_reference;
 mod http_writer;
+mod outgoing;
 mod part_catch_up;
 mod part_lines;
 mod pr_brief;

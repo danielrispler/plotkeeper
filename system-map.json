@@ -111,6 +111,7 @@
       "id": "understanding", "name": "Understanding", "caption": "Writes what you read, and keeps it",
       "purpose": "Decides what a change is worth telling you, asks the writer for it and stores what comes back.",
       "holds": [
+        { "name": "The secret check", "text": "Turns a text into `Cleared`, each fixed-format secret replaced and counted; an error or a panic inside refuses it.", "paths": ["understanding/src/outgoing.rs"] },
         { "name": "Turn trees", "text": "Keeps saved diffs under `refs/plotkeeper/turns/` and deletes those refs on request at uninstall.", "paths": ["understanding/src/turn_trees.rs"] },
         { "name": "Worktree fingerprints", "text": "Track changes by Git worktree, matching Windows drive paths to the roots Git lists.", "paths": ["understanding/src/fingerprint.rs"] },
         { "name": "The writer contract", "text": "One call shape for every writer, run as a program or, for an API-key writer, over HTTP.", "paths": ["understanding/src/writer.rs", "understanding/src/http_writer.rs"] },

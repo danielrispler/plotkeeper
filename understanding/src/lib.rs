@@ -24,6 +24,7 @@ mod fingerprint;
 mod grounding;
 pub mod http_writer;
 mod logic_file;
+mod outgoing;
 pub mod part_catch_up;
 mod part_lines;
 pub mod pr_brief;
@@ -42,6 +43,7 @@ pub use brief::{
 };
 pub use drift::{AGY_FIXTURE_VERSION, AgyVersions, Drift, Versions, drift, dropped_events};
 pub use fingerprint::{Fingerprints, fingerprint_changes, live_roots, worktree_root};
+pub use outgoing::{CheckFailed, Cleared, Fault, Removed, fail_check_on};
 pub use part_lines::{
     PartGroup, PartLine, PartLinesRequest, TurnHunk, TurnPaths, part_lines_input, write_part_lines,
 };
