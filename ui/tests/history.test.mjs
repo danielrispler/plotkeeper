@@ -40,11 +40,11 @@ const settled = () => new Promise((done) => setImmediate(done));
 const body = new El("body");
 /**
  * The page's own list, link and History, and a server of `listed` and `kept`, which answers as `session_history` does (its own test is
- * `server/tests/session_files.rs`). `fails` names the calls that fail, and `held`, once a list, keeps each answer until it is called.
+ * `server/tests/session_files.rs`). `fails` names the calls that fail, and `held`, once a list, keeps each answer until it is called, with `true` to fail.
  */
 function clearPage() {
   const calls = [];
-  const server = { listed: /** @type {any[]} */ ([]), kept: /** @type {any[]} */ ([]), fails: new Set(), held: /** @type {null | (() => void)[]} */ (null) };
+  const server = { listed: /** @type {any[]} */ ([]), kept: /** @type {any[]} */ ([]), fails: new Set(), held: /** @type {null | ((fails?: boolean) => void)[]} */ (null) };
   const rows = () => [
     ...server.listed.filter(inHistory).map((s) => stored(s.id, sessionName(s), { project: s.project, branch: s.transcript.branch, last_event_at: s.last_event_at, turns: s.turns.length })),
     ...server.kept,
@@ -67,7 +67,7 @@ function clearPage() {
     if (server.fails.has(command)) throw new Error("no");
     if (command !== "history") return null;
     const said = answer(args);
-    return server.held ? new Promise((done) => server.held?.push(() => done(said))) : said;
+    return server.held ? new Promise((done, fail) => server.held?.push((fails) => (fails ? fail(new Error("no")) : done(said)))) : said;
   });
   Object.assign(window, { addEventListener() {} });
   const elements = new Map();
@@ -236,6 +236,33 @@ for (const { view, make, control, none, unread } of both) {
     assert.deepEqual(page.names(), names(1, 230));
   });
 
+  test(`${view}: Show older pressed while a change is read shows that change too, and a page can end on a row that can't be opened (#1521)`, async () => {
+    const page = await historyPage([], many(230));
+    await page.open(view);
+    const held = /** @type {((fails?: boolean) => void)[]} */ ([]);
+    page.server.held = held;
+    page.server.kept = many(230).slice(1);
+    await page.changed();
+    page.at(`older ${view}`).click();
+    for (let i = 0; i < held.length; i++) {
+      held[i]?.();
+      await settled();
+    }
+    assert.deepEqual(page.names(), names(1, 201));
+    page.server.held = null;
+
+    // The file's row of a session comes after memory's, of the same id and time.
+    const rows = many(150);
+    rows.splice(99, 0, { ...rows[98], name: "Damaged", unreadable: true });
+    await page.now([], rows.slice(0, 100));
+    await page.type("");
+    await page.now([], rows);
+    assert.deepEqual(page.names().at(-1), "Damaged");
+    page.at(`older ${view}`).click();
+    await settled();
+    assert.deepEqual(page.names(), [...names(0, 99), "Damaged", ...names(99, 150)]);
+  });
+
   test(`${view}: the search finds a stored session, or says that none matches, and a late answer to an older query is dropped (#1531)`, async () => {
     const page = await historyPage([], [make("a", "Fix the parser", { branch: "feature/login" }), make("b", "Tidy")]);
     await page.open(view);
@@ -244,7 +271,7 @@ for (const { view, make, control, none, unread } of both) {
     assert.equal(page.box.querySelector(".l2").textContent, "plotkeeper · feature/login");
     await page.type("nothing");
     assert.deepEqual([page.names(), page.empty()], [[], "No session matches"]);
-    const held = /** @type {(() => void)[]} */ ([]);
+    const held = /** @type {((fails?: boolean) => void)[]} */ ([]);
     page.server.held = held;
     await page.type("pars");
     await page.type("tidy");
@@ -254,6 +281,14 @@ for (const { view, make, control, none, unread } of both) {
     held[0]?.();
     await settled();
     assert.deepEqual(page.names(), ["Tidy"], "the older answer came last");
+    await page.type("fix");
+    await page.type("parser");
+    held[2]?.(true);
+    await settled();
+    assert.deepEqual([page.names(), page.empty()], [["Tidy"], null], "the older read failed, and the newer is on its way");
+    held[3]?.();
+    await settled();
+    assert.deepEqual(page.names(), ["Fix the parser"]);
     page.server.held = null;
     await page.type("");
     await page.now([], []);
@@ -334,7 +369,7 @@ test("a row that goes hands its keyboard to the one that takes its place (#1531)
 
 test("a change that comes while a read is on its way asks again after it, and never in its place (#1531)", async () => {
   const page = await historyPage([], [stored("a", "One")]);
-  const held = /** @type {(() => void)[]} */ ([]);
+  const held = /** @type {((fails?: boolean) => void)[]} */ ([]);
   page.server.held = held;
   await page.changed();
   page.server.kept = [stored("a", "One"), stored("b", "Two")];
@@ -347,19 +382,30 @@ test("a change that comes while a read is on its way asks again after it, and ne
   held[1]?.();
   await settled();
   assert.deepEqual([page.names(), page.link(), held.length], [["One", "Two"], "History · 2", 2]);
+
+  // The read of the view he left counts the sessions too, so it is asked again as well, or its older count would stay.
+  await page.open("hidden");
+  await page.open("history");
+  page.server.kept = [stored("a", "One")];
+  await page.changed();
+  for (const at of [3, 4, 2, 5]) {
+    held[at]?.();
+    await settled();
+  }
+  assert.deepEqual([page.link(), held.length], ["History · 1", 6]);
 });
 
-test("a row that can't be read says so and holds no control, also beside what plotkeeper has of its session since (#1531)", async () => {
+test("a row that can't be opened says so and holds no control, also beside what plotkeeper has of its session since (#1531)", async () => {
   const damaged = { unreadable: true, branch: "main", turns: 2 };
   const page = await historyPage([session("a", "ended", 5, { name: "Go on" })], [stored("a", "Fix it", damaged), hidden("b", "Old", damaged)]);
   const texts = () => page.box.querySelectorAll(".plain-item").map((/** @type {any} */ node) => [node.textContent, node.querySelectorAll("button").length]);
   assert.deepEqual(page.names(), ["Go on", "Fix it"]);
-  assert.deepEqual(texts(), [["Fix itCan't be read · plotkeeper · main", 0]]);
+  assert.deepEqual(texts(), [["Fix itCan't be opened · plotkeeper · main", 0]]);
   const rows = [page.at("a"), page.at("a unreadable")];
   await page.changed();
   assert.ok(rows[0] && page.at("a") === rows[0] && rows[1] && page.at("a unreadable") === rows[1], "each keeps its node");
   await page.open("hidden");
-  assert.deepEqual(texts(), [["OldCan't be read · plotkeeper · main", 0]]);
+  assert.deepEqual(texts(), [["OldCan't be opened · plotkeeper · main", 0]]);
 });
 
 test("a stored session's row opens it, and has its Hide and, with a turn, its ▶ (#1531)", async () => {

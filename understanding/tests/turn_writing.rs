@@ -571,6 +571,30 @@ fn a_summary_set_to_write_on_open_waits_and_opening_the_turn_writes_it_once() {
     assert!(!day.writing.busy("s1"), "all is written");
 }
 
+/// While an opened turn's summary is written its session still has something to come, and a second opening writes nothing.
+#[test]
+fn a_session_is_busy_while_an_opened_turns_summary_is_written() {
+    let mut day = Day::new();
+    let id = on_open(&mut day);
+    let writing = &day.writing;
+    // The writer counts its call, then waits for the events.
+    let events = day.events.lock().unwrap();
+    std::thread::scope(|threads| {
+        let opening = threads.spawn(|| writing.opened(&id));
+        while day.summaries.load(Ordering::SeqCst) == 0 {
+            std::thread::yield_now();
+        }
+        let (busy, second) = (writing.busy("s1"), writing.opened(&id));
+        drop(events);
+        assert!(opening.join().unwrap().unwrap().is_some());
+        assert_eq!((busy, second), (true, Ok(None)));
+    });
+    assert!(writing.busy("s1"), "its ruled-out notes are queued");
+    day.writing.run_queued();
+    assert!(!day.writing.busy("s1"), "all is written");
+    assert_eq!(day.summaries.load(Ordering::SeqCst), 1);
+}
+
 #[test]
 fn opening_a_turn_returns_its_summary_before_design_so_far_is_written_on_the_queue() {
     let mut day = Day::new();

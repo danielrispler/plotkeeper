@@ -13,7 +13,10 @@ use std::{
     },
 };
 use studio_server::{App, Follower};
-use studio_understanding::{CardStore, Effects, FakeWriter, MapParts, RiskNotes};
+use studio_test_support::git;
+use studio_understanding::{
+    CardStore, Effects, FakeWriter, MapParts, PartGroup, RiskNotes, TurnPaths,
+};
 
 const DAY: u64 = 24 * 60 * 60 * 1000;
 /// 50 years after 2026-12-02, a span the real clock is not in, so no pass ends a session as idle.
@@ -34,6 +37,18 @@ impl Effects for NoEffects {
             project: "/w/app".into(),
             parts: Vec::new(),
         })
+    }
+    /// Every path is a part of its own.
+    fn part_groups(&self, changed: &[TurnPaths]) -> Vec<PartGroup> {
+        let paths = changed
+            .iter()
+            .flat_map(|t| t.paths.iter().map(|path| (t.turn, path)));
+        let groups = paths.map(|(turn, path)| PartGroup {
+            part: path.clone(),
+            paths: vec![path.clone()],
+            turns: vec![turn],
+        });
+        groups.collect()
     }
 }
 
@@ -644,6 +659,120 @@ fn a_session_an_older_plotkeeper_met_again_is_whole_again() {
     }
 }
 
+/// When the log lost the lines between a session's file and what an older plotkeeper read of it, the two can't be one session
+/// again: History has a row of each, the file's says that it does not open, and neither is lost.
+#[test]
+fn a_file_the_log_no_longer_reaches_keeps_its_row_beside_the_later_part() {
+    let removed: fn(PathBuf) = |day| std::fs::remove_file(day).unwrap();
+    let cut: fn(PathBuf) = |day| {
+        let text = std::fs::read_to_string(&day).unwrap();
+        std::fs::write(&day, text.split_inclusive('\n').next().unwrap()).unwrap();
+    };
+    for lose in [removed, cut] {
+        the_log_loses_what_followed_a_file(lose);
+    }
+}
+
+/// The later part of a session that went on by a `/clear` has the second id, which names it alone from then on: its next lines
+/// go to it, and the file's session opens and goes on beside it, also once both are stored again.
+#[test]
+fn a_later_part_under_a_second_id_is_a_session_of_its_own() {
+    let folder = Folder::new();
+    folder.write(&turn("a", "p1", MIDNIGHT));
+    folder.write(&[
+        line(
+            "a",
+            "SessionEnd",
+            MIDNIGHT + HOUR,
+            json!({ "reason": "clear" }),
+        ),
+        line(
+            "a-2",
+            "SessionStart",
+            MIDNIGHT + HOUR + 1,
+            json!({ "source": "clear" }),
+        ),
+        end("a-2", MIDNIGHT + 2 * HOUR),
+    ]);
+    folder.write(&turn("b", "b1", MIDNIGHT + 12 * DAY));
+    let running = folder.start(MIDNIGHT + 12 * DAY);
+    assert_eq!(folder.stored(), ["a"]);
+    let row = running.call("history_row", json!({ "id": "a-2" })).unwrap();
+    assert_eq!(row["id"], "a", "one session still");
+    drop(running);
+    as_an_older_one(&folder, |folder| {
+        folder.write(&ended("a-2", "p2", MIDNIGHT + 13 * DAY));
+        folder.start(MIDNIGHT + 13 * DAY);
+    });
+    let day = studio_workbench::clock::utc_date(MIDNIGHT + 12 * DAY);
+    std::fs::remove_file(folder.path(&format!("events/{day}.jsonl"))).unwrap();
+
+    let mut turns = [vec!["p1"], vec!["p2"]];
+    let check = |running: &Running, turns: &[Vec<&str>; 2]| {
+        let mut rows = running.rows("ended", "");
+        // Its agent, which never ran, is found gone at some pass.
+        rows.retain(|row| row != "b");
+        rows.sort();
+        assert_eq!(rows, ["a", "a-2"], "{turns:?}");
+        for (id, turns) in ["a", "a-2"].into_iter().zip(turns) {
+            let row = running.call("history_row", json!({ "id": id })).unwrap();
+            assert_eq!(
+                (&row["id"], &row["turns"]),
+                (&json!(id), &json!(turns.len()))
+            );
+            running.call("select", json!({ "id": id })).unwrap();
+            assert_eq!(&running.turns(id), turns);
+        }
+    };
+    let mut running = folder.start(MIDNIGHT + 14 * DAY);
+    check(&running, &turns);
+    for (at, id, prompt) in [(1, "a-2", "p3"), (0, "a", "p4"), (1, "a-2", "p5")] {
+        folder.write(&ended(id, prompt, MIDNIGHT + 14 * DAY));
+        running.pass_at(MIDNIGHT + 14 * DAY);
+        turns[at].push(prompt);
+        let back = running.in_memory().contains(&"a".into());
+        assert_eq!(back, prompt != "p3", "only its own line brings it back");
+        check(&running, &turns);
+    }
+    running.call("select", json!({ "id": null })).unwrap();
+    running.pass_at(MIDNIGHT + 23 * DAY);
+    for now in [23, 24] {
+        assert!(!running.in_memory().contains(&"a".into()));
+        assert!(folder.stored().contains(&"a-2".into()));
+        check(&running, &turns);
+        running = folder.start(MIDNIGHT + now * DAY);
+    }
+    folder.write(&ended("a-2", "p6", MIDNIGHT + 24 * DAY));
+    running.pass_at(MIDNIGHT + 24 * DAY);
+    turns[1].push("p6");
+    check(&running, &turns);
+}
+
+fn the_log_loses_what_followed_a_file(lose: fn(PathBuf)) {
+    let folder = Folder::new();
+    folder.write(&ended("a", "p1", MIDNIGHT));
+    folder.write(&turn("b", "b1", MIDNIGHT + 12 * DAY));
+    folder.start(MIDNIGHT + 12 * DAY);
+    let bytes = std::fs::read(folder.path("sessions/a.session")).unwrap();
+    as_an_older_one(&folder, |folder| {
+        folder.write(&ended("a", "p2", MIDNIGHT + 13 * DAY));
+        folder.start(MIDNIGHT + 13 * DAY);
+    });
+    let day = studio_workbench::clock::utc_date(MIDNIGHT + 12 * DAY);
+    lose(folder.path(&format!("events/{day}.jsonl")));
+
+    // The second start would store what memory has, if that did not lose the file's turns.
+    for now in [MIDNIGHT + 14 * DAY, MIDNIGHT + 23 * DAY] {
+        let running = folder.start(now);
+        assert_eq!(running.rows("ended", ""), ["a", "a!"]);
+        assert_eq!(running.rows("ended", "p1"), ["a!"]);
+        assert_eq!(running.history("ended", "")["history"], 2);
+        running.call("select", json!({ "id": "a" })).unwrap();
+        assert_eq!(running.turns("a"), ["p2"]);
+        assert!(std::fs::read(folder.path("sessions/a.session")).unwrap() == bytes);
+    }
+}
+
 /// Lines that a later migration adds to a migrated part a stored session was read through are the session's too, once the log
 /// is read again: they come after the turns it has.
 #[test]
@@ -761,6 +890,50 @@ fn a_session_with_a_summary_to_come_stays_in_memory() {
     assert_eq!(running.in_memory(), ["a", "b"]);
 }
 
+/// What a transcript says for a turn alone, which no saved state holds, keeps no session in memory: one that was read before a
+/// restart, or whose last turn never stopped, is stored as any other. The transcript has a line of each kind that says something.
+#[test]
+fn a_session_is_stored_whatever_its_transcript_said_last() {
+    let handback = r#"<agent-message from="w1">Looked.</agent-message>"#;
+    let user = |content: &str| json!({ "type": "user", "message": { "content": content } });
+    let mut woken = user(handback);
+    woken["isMeta"] = true.into();
+    let notice = |text: &str| json!({ "type": "system", "content": text });
+    let said = json!({ "type": "assistant", "gitBranch": "dates", "effort": "high", "message": { "model": "claude-opus-5-6",
+        "usage": { "input_tokens": 10 }, "content": [{ "type": "text", "text": "Done." }, { "type": "tool_use", "name": "Read" }] } });
+    let transcript = [
+        user("p1"),
+        woken,
+        notice("Usage limit reached · continuing automatically at 10:10pm"),
+        notice("Usage limit reset"),
+        notice("Automatic continue cancelled"),
+        said,
+    ];
+    let transcript: String = transcript.iter().map(|line| format!("{line}\n")).collect();
+    for (name, stops) in [
+        ("read at a start", true),
+        ("ended in the turn it woke", false),
+    ] {
+        let folder = Folder::new();
+        folder.append("a.jsonl", &transcript);
+        let mut lines = turn("a", "p1", MIDNIGHT);
+        if !stops {
+            let wake = json!({ "prompt": handback, "prompt_id": "p2" });
+            lines.push(line("a", "UserPromptSubmit", MIDNIGHT + HOUR, wake));
+        }
+        for line in &mut lines {
+            line["transcript_path"] = folder.path("a.jsonl").to_str().unwrap().into();
+        }
+        folder.write(&lines);
+        let mut running = folder.start(MIDNIGHT + 2 * HOUR);
+        folder.write(&[end("a", MIDNIGHT + 3 * HOUR)]);
+        running.pass_at(MIDNIGHT + 3 * HOUR);
+        running.pass_at(MIDNIGHT + 12 * DAY);
+        assert_eq!(folder.stored(), ["a"], "{name}");
+        assert_eq!(running.in_memory(), [""; 0], "{name}");
+    }
+}
+
 /// However many sessions are stored, the saved state and memory hold the others alone.
 #[test]
 fn memory_and_the_saved_state_do_not_grow_with_the_stored_sessions() {
@@ -836,25 +1009,69 @@ fn a_session_whose_file_fails_stays_in_memory() {
     assert_eq!(running.in_memory(), [""; 0]);
     assert_eq!(folder.stored(), ["a", "b"]);
 
-    // Questions nested so deep that their hook line can just be read, and the file, where they lie deeper, can't.
     let deep = "[".repeat(125) + &"]".repeat(125);
-    let ask = json!({ "prompt_id": "p1", "tool_name": "AskUserQuestion", "tool_use_id": "q1",
-        "tool_input": { "questions": serde_json::from_str::<Value>(&deep).unwrap() } });
-    let folder = Folder::new();
-    let mut lines = ended("a", "p1", MIDNIGHT);
-    lines.insert(1, line("a", "PreToolUse", MIDNIGHT + 1, ask.clone()));
-    lines.insert(2, line("a", "PostToolUse", MIDNIGHT + 2, ask));
-    folder.write(&lines);
-    folder.write(&ended("b", "b1", MIDNIGHT));
-    let running = folder.start(MIDNIGHT + 12 * DAY);
-    assert_eq!(folder.stored(), ["a", "b"]);
-    assert_eq!(running.in_memory(), ["a"], "its file does not read back");
+    let number = "9.383354118578802";
+    for (name, questions) in [
+        // Their hook line can just be read, and the file, where they lie deeper, can't.
+        ("nested too deep", serde_json::from_str(&deep).unwrap()),
+        // `serde_json` reads some numbers of 16 digits as the one beside them, so its file's is another than the log gave.
+        ("a number that reads as another", json!(number)),
+    ] {
+        let ask = json!({ "prompt_id": "p1", "tool_name": "AskUserQuestion", "tool_use_id": "q1",
+            "tool_input": { "questions": questions } });
+        let folder = Folder::new();
+        let mut lines = ended("a", "p1", MIDNIGHT);
+        lines.insert(1, line("a", "PreToolUse", MIDNIGHT + 1, ask.clone()));
+        lines.insert(2, line("a", "PostToolUse", MIDNIGHT + 2, ask));
+        folder.write(&lines);
+        folder.write(&ended("b", "b1", MIDNIGHT));
+        // The number as an agent writes it, digit by digit.
+        let day = studio_workbench::clock::utc_date(MIDNIGHT);
+        let day = folder.path(&format!("events/{day}.jsonl"));
+        let log = std::fs::read_to_string(&day).unwrap();
+        std::fs::write(&day, log.replace(&format!("\"{number}\""), number)).unwrap();
+        let running = folder.start(MIDNIGHT + 12 * DAY);
+        assert_eq!(folder.stored(), ["a", "b"], "{name}");
+        assert_eq!(running.in_memory(), ["a"], "its file is another: {name}");
+    }
 
-    // Where the folder should be is a file: no session can be stored, and none leaves.
+    // Where the folder should be is a file: no session can be stored, and none leaves, also once the folder can be made, as
+    // that start can't tell what is stored.
     let folder = Folder::new();
     folder.write(&ended("a", "p1", MIDNIGHT));
     folder.append("sessions", "");
-    assert_eq!(folder.start(MIDNIGHT + 12 * DAY).in_memory(), ["a"]);
+    let mut running = folder.start(MIDNIGHT + 12 * DAY);
+    assert_eq!(running.in_memory(), ["a"]);
+    std::fs::remove_file(folder.path("sessions")).unwrap();
+    running.pass_at(MIDNIGHT + 13 * DAY);
+    assert_eq!(running.in_memory(), ["a"]);
+    assert_eq!(folder.start(MIDNIGHT + 13 * DAY).in_memory(), [""; 0]);
+}
+
+/// A session that Daniel opens while its file is written stays in memory, open, and moves once he left it.
+#[test]
+fn a_session_opened_while_its_file_is_written_stays_in_memory() {
+    let folder = Folder::new();
+    folder.write(&ended("a", "p1", MIDNIGHT));
+    let mut running = folder.start(MIDNIGHT + 3 * DAY);
+    running.clock.store(MIDNIGHT + 12 * DAY, Ordering::Release);
+    let Running { app, follower, .. } = &mut running;
+    // The write waits for the card store, after it chose the sessions and made their folder.
+    let cards = app.cards();
+    std::thread::scope(|threads| {
+        threads.spawn(|| follower.pass());
+        wait_for("no session is written", || folder.path("sessions").exists());
+        app.core().select("a");
+        drop(cards);
+    });
+    assert_eq!(folder.stored(), ["a"]);
+    assert_eq!(running.in_memory(), ["a"]);
+    let selected = running.call("selected", json!({})).unwrap();
+    assert_eq!(selected["session"]["id"], "a");
+
+    running.call("select", json!({ "id": null })).unwrap();
+    running.pass_at(MIDNIGHT + 13 * DAY);
+    assert_eq!(running.in_memory(), [""; 0]);
 }
 
 /// A stored session's file that can't be read, or that a newer plotkeeper wrote, is never written over: the session's later
@@ -1096,6 +1313,39 @@ fn history_finds_sessions_in_memory_and_in_files() {
     );
 }
 
+/// The session that Cursor.app's empty window starts at its launch is in no view until its first prompt (#427), in memory as in
+/// its file: no row, and not counted.
+#[test]
+fn an_empty_windows_session_is_in_no_view_in_memory_or_stored() {
+    let cursor = |id: &str, name: &str, at: u64| {
+        json!({ "conversation_id": id, "hook_event_name": name, "workspace_roots": [], "prompt": "What is 2 + 2?",
+            "generation_id": format!("{id}-1"), "studio_received_ms": at, "studio_agent": "cursor" })
+    };
+    let folder = Folder::new();
+    folder.write(&[
+        cursor("empty", "sessionStart", MIDNIGHT),
+        cursor("asked", "sessionStart", MIDNIGHT + 1),
+        cursor("asked", "beforeSubmitPrompt", MIDNIGHT + 2),
+        cursor("asked", "stop", MIDNIGHT + 3),
+        cursor("asked", "sessionEnd", MIDNIGHT + HOUR),
+        cursor("empty", "sessionEnd", MIDNIGHT + HOUR),
+    ]);
+    for (now, stored) in [
+        (MIDNIGHT + 3 * DAY, vec![]),
+        (MIDNIGHT + 12 * DAY, vec!["asked", "empty"]),
+    ] {
+        let running = folder.start(now);
+        assert_eq!(folder.stored(), stored);
+        assert_eq!(running.pages(), (vec![1], vec!["asked".into()]));
+        assert_eq!(running.history("ended", "")["history"], 1);
+        let row = |id: &str| running.call("history_row", json!({ "id": id })).unwrap();
+        assert_eq!(
+            (&row("empty"), &row("asked")["turns"]),
+            (&Value::Null, &json!(1))
+        );
+    }
+}
+
 /// A view gives 100 rows at a time, each page after the last row of the one before, also among sessions of the same moment.
 #[test]
 fn history_goes_on_after_its_first_hundred_rows() {
@@ -1175,7 +1425,7 @@ fn write_index(folder: &Folder, rows: &BTreeMap<String, String>) {
 #[test]
 fn a_start_lists_every_stored_session_whatever_the_index_holds() {
     type Undo = fn(&Folder, BTreeMap<String, String>, BTreeMap<String, String>);
-    let rows: [(&str, Undo); 7] = [
+    let rows: [(&str, Undo); 8] = [
         ("whole", |_, _, _| {}),
         ("a missing row", |folder, mut rows, _| {
             rows.remove("a");
@@ -1189,6 +1439,13 @@ fn a_start_lists_every_stored_session_whatever_the_index_holds() {
         ("a torn row", |folder, mut rows, _| {
             let half = rows["b"][..rows["b"].len() / 2].to_owned();
             rows.insert("b".into(), half);
+            write_index(folder, &rows);
+        }),
+        ("a newer plotkeeper's row", |folder, mut rows, _| {
+            let newer = rows["a"].replace("\"version\":1", "\"version\":2");
+            let newer = newer.replace("\"turns\":2", "\"turns\":9");
+            assert_ne!(newer, rows["a"]);
+            rows.insert("a".into(), newer);
             write_index(folder, &rows);
         }),
         ("no index", |folder, _, _| {
@@ -1416,6 +1673,27 @@ fn one_stored_session_is_open_at_a_time() {
     assert_eq!(known(&running), [99], "in memory for good");
 }
 
+/// Selections that come at once, as two open pages send them, each answer with the session they asked for, a stored one too.
+#[test]
+fn selections_at_once_each_answer_with_their_session() {
+    let folder = Folder::new();
+    folder.write(&ended("stored", "p1", MIDNIGHT));
+    folder.write(&ended("live", "p1", MIDNIGHT + 11 * DAY));
+    let running = folder.start(MIDNIGHT + 12 * DAY);
+    assert_eq!(folder.stored(), ["stored"]);
+    std::thread::scope(|threads| {
+        for id in ["stored", "live", "live", "live"] {
+            let app = &running.app;
+            threads.spawn(move || {
+                for _ in 0..500 {
+                    let shown = studio_server::select(app, Some(id.into())).unwrap();
+                    assert_eq!(shown["session"]["id"], id);
+                }
+            });
+        }
+    });
+}
+
 /// What the page asks of a stored session it opened is what it got while the session was in memory.
 #[test]
 fn a_stored_session_reads_as_it_did_in_memory() {
@@ -1436,13 +1714,17 @@ fn a_stored_session_reads_as_it_did_in_memory() {
     first.extend(ended("a", "p2", MIDNIGHT + 2 * HOUR));
     let read = |now: u64| {
         let folder = Folder::new();
-        folder.write(&first);
+        let mut lines = first.clone();
+        for line in &mut lines {
+            line["transcript_path"] = folder.path("a.jsonl").to_str().unwrap().into();
+        }
+        folder.write(&lines);
         folder.append(KEPT, &kept("a", 0, "p1"));
         let id = format!("a@{}", MIDNIGHT + 10_000);
         let summary = json!([{ "request": { "session_id": "a", "id": id, "prompt": "p1", "responses": [], "intentions": [] },
             "summary": { "summary": "Did it.", "headline": "Did it." }, "added_at": MIDNIGHT }]);
         folder.append("summaries.json", &summary.to_string());
-        let running = folder.start(now);
+        let mut running = folder.start(now);
         let calls = [
             ("select", json!({ "id": "a" })),
             ("cards", json!({})),
@@ -1452,7 +1734,21 @@ fn a_stored_session_reads_as_it_did_in_memory() {
             ("agent_summary", json!({ "agentId": "w1" })),
             ("open", json!({ "agentId": "w1" })),
         ];
-        let replies = calls.map(|(name, args)| (name, running.call(name, args).unwrap()));
+        let mut replies = calls
+            .map(|(name, args)| (name, running.call(name, args).unwrap()))
+            .to_vec();
+        // Opened again after he saw it, and then its transcript goes on.
+        running.call("see_session", json!({ "id": "a" })).unwrap();
+        running.call("select", json!({ "id": null })).unwrap();
+        let again = running.call("select", json!({ "id": "a" })).unwrap();
+        assert_eq!(again["session"]["unseen"], false);
+        replies.push(("select again", again));
+        let said = json!({ "type": "user", "gitBranch": "dates", "message": { "content": "p2" } });
+        folder.append("a.jsonl", &format!("{said}\n"));
+        running.pass_at(now);
+        let followed = running.call("selected", json!({})).unwrap();
+        assert_eq!(followed["session"]["transcript"]["branch"], "dates");
+        replies.push(("selected", followed));
         (running.in_memory(), replies)
     };
     let (memory, before) = read(MIDNIGHT + 3 * DAY);
@@ -1462,6 +1758,71 @@ fn a_stored_session_reads_as_it_did_in_memory() {
         assert_ne!(before, Value::Null, "{name}");
         assert_eq!(after, before, "{name}");
     }
+}
+
+/// With summaries written on open, opening a stored session writes the behaviour lines that opening it in memory writes: of its
+/// own files alone, also when another session worked beside it and is in a file of its own by then.
+#[test]
+fn opening_a_stored_session_writes_its_behaviour_lines() {
+    let repo = tempfile::tempdir().unwrap();
+    isolated_home::set();
+    git(repo.path(), &["init", "-q"]);
+    let tree = |code: &str| {
+        for file in ["a.rs", "b.rs"] {
+            std::fs::write(repo.path().join(file), code).unwrap();
+        }
+        let (root, tree) = studio_hook::record_tree(repo.path()).expect("a tree");
+        json!({ root: tree })
+    };
+    let (start, stop) = (tree("fn a() {}\n"), tree("fn b() {}\n"));
+    let works = |id: &str| {
+        let mut lines = within(repo.path().to_str().unwrap(), ended(id, "p1", MIDNIGHT));
+        for line in &mut lines {
+            match line["hook_event_name"].as_str().unwrap() {
+                "UserPromptSubmit" => line["studio_turn_start"] = start.clone(),
+                "Stop" => line["studio_turn_end"] = stop.clone(),
+                _ if line["tool_name"] == "Edit" => {
+                    let file = repo.path().join(format!("{id}.rs"));
+                    line["tool_input"]["file_path"] = file.to_str().unwrap().into();
+                }
+                _ => {}
+            }
+        }
+        lines
+    };
+    // Opened at the last of `days`, after a run on each.
+    let part_lines = |days: &[u64]| {
+        let folder = Folder::new();
+        folder.write(&works("a"));
+        folder.write(&works("b"));
+        let mut running = folder.start(MIDNIGHT + days[0] * DAY);
+        for day in &days[1..] {
+            running.pass_at(MIDNIGHT + day * DAY);
+        }
+        running.app.core().set_summaries_on_open(true);
+        let in_memory = running.in_memory();
+        running.call("select", json!({ "id": "a" })).unwrap();
+        let written = || running.call("part_lines", json!({ "id": "a" })).unwrap();
+        wait_for(&format!("no line, in memory: {in_memory:?}"), || {
+            written() != json!([])
+        });
+        (in_memory, written())
+    };
+    let (memory, before) = part_lines(&[3]);
+    let (gone, after) = part_lines(&[3, 12]);
+    assert_eq!((memory, gone), (vec!["a".to_owned(), "b".into()], vec![]));
+    let parts = |lines: &Value| -> Vec<Value> {
+        let lines = lines.as_array().unwrap().iter();
+        lines.map(|line| line["part"].clone()).collect()
+    };
+    assert_eq!(parts(&before), ["a.rs"]);
+    assert_eq!(after, before);
+    // Its files were never listed while it was in memory, so they are what its trees say.
+    let (gone, never) = part_lines(&[12]);
+    assert_eq!(
+        (gone, parts(&never)),
+        (vec![], vec!["a.rs".into(), "b.rs".into()])
+    );
 }
 
 /// The run over a past session finds a stored one, by the start of its id too, and brings it back to memory to do so.
@@ -1485,12 +1846,13 @@ fn ruled_out_runs_over_a_stored_session() {
         }
     }
     folder.write(&lines);
-    folder.write(&ended("stored-2", "p1", MIDNIGHT));
+    folder.write(&ended("stored-10", "p1", MIDNIGHT));
     let running = folder.start(MIDNIGHT + 12 * DAY);
-    assert_eq!(folder.stored(), ["stored-1", "stored-2"]);
+    assert_eq!(folder.stored(), ["stored-1", "stored-10"]);
     let plan = |id: &str| running.call("ruled_out_plan", json!({ "session": id, "redo": false }));
     let two = plan("stored-").unwrap_err();
-    assert!(two.contains("stored-1, stored-2"), "{two}");
+    assert!(two.contains("stored-1, stored-10"), "{two}");
+    // The whole id is that session's, though another's starts with it.
     assert_eq!(plan("stored-1"), Ok(json!(1)));
     assert_eq!(plan("stored-1"), Ok(json!(1)), "asked again");
     let run = json!({ "session": "stored-1", "redo": false });

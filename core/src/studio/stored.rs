@@ -151,14 +151,16 @@ impl Studio {
     }
 
     /// Session `id` as a value, `id` its own, with what a restart drops left out: how many turns he had seen when he last
-    /// selected it, which the next selection sets, and the files a failed `git` left behind.
+    /// selected it, which the next selection sets, the files a failed `git` left behind, and a hand-back of a turn that is over.
     pub fn stored(&self, id: &str) -> Option<StoredSession> {
         let mut session = self.sessions.get(id)?.clone();
         session.seen_at_selection = 0;
         session.update_unseen();
         for turn in &mut session.turns {
             turn.files_before = None;
+            turn.files_due = false;
         }
+        session.transcript.handback = None;
         let aliases = self.rows.iter().filter(|(_, row)| *row == id);
         let mut aliases: Vec<String> = aliases.map(|(own, _)| own.clone()).collect();
         aliases.sort();
@@ -201,9 +203,11 @@ impl Studio {
         } = stored;
         session.pid_first_seen = pid_first_seen;
         let id = session.agent.id.clone();
-        for own in aliases {
-            self.rows.insert(own, id.clone());
-        }
+        // An id whose later lines made a session of their own names that one (`SessionFiles::know` in the server).
+        let named = aliases
+            .into_iter()
+            .filter(|own| !self.sessions.contains_key(own));
+        self.rows.extend(named.map(|own| (own, id.clone())));
         if let Some(conversation) = conversation {
             self.agy.conversations.insert(id.clone(), conversation);
         }

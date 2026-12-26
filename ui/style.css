@@ -1067,7 +1067,7 @@ body.resizing { -webkit-user-select: none; user-select: none; cursor: col-resize
 .history-views { display: flex; gap: var(--sp-1); margin-bottom: var(--sp-3); }
 .history-views .btn { position: relative; min-height: var(--control); }
 .history-views .btn[aria-pressed="true"]::after { content: ""; position: absolute; inset: auto var(--sp-4) 0; border-bottom: var(--mark) solid currentColor; }
-/* The row of a hidden session, or of one whose file can't be read (#1531), is no button: its words, then Unhide. */
+/* The row of a hidden session, or of one that can't be opened (#1531), is no button: its words, then Unhide. */
 .plain-item { display: flex; align-items: center; gap: var(--sp-3); }
 .plain-item .row { flex: 1; min-width: 0; }
 /* Among History's rows, which open: its name in their columns and at their strength. */

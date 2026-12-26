@@ -1,0 +1,23 @@
+{
+  "about": "What the page calls a session: `sessionName` in ui/list-model.ts, and `shown_name` in server/src/session_files.rs for a stored one. Both sides' tests read these cases. Each case's session has the fields of `base` it does not name itself. A turn's prompt is its first line without paste tags, as the core keeps it (`prompt_line`, whose table is in core/tests/turns.rs).",
+  "base": {"name":null,"prompt_name":null,"identity":{"issue":null,"branch":"main","pr":null,"worktree":"Falinks","name":"Falinks"},"folder_name":"agent-a1b2","turns":[]},
+  "cases": [
+    {"case":"a given name","session":{"name":"Naming","prompt_name":"One event internal","turns":[{"prompt":"Smooth the laser trail","wake_up":false},{"prompt":"Now test it","wake_up":false}]},"name":"Naming"},
+    {"case":"a written name","session":{"prompt_name":"Fix the typo","turns":[{"prompt":"Smooth the laser trail","wake_up":false},{"prompt":"Now test it","wake_up":false}]},"name":"Fix the typo"},
+    {"case":"a written name, its identity's issue in front","session":{"prompt_name":"One event internal","identity":{"issue":480,"branch":"issue-480-naming","pr":490,"worktree":"agent-a1b2","name":"#480 · PR #490 · agent-a1b2"},"turns":[{"prompt":"Smooth the laser trail","wake_up":false},{"prompt":"Now test it","wake_up":false}]},"name":"#480 · One event internal"},
+    {"case":"a written name, the issue changed","session":{"prompt_name":"One event internal","identity":{"issue":37,"branch":"issue-480-naming","pr":490,"worktree":"agent-a1b2","name":"#480 · PR #490 · agent-a1b2"}},"name":"#37 · One event internal"},
+    {"case":"a prompt","session":{"turns":[{"prompt":"Smooth the laser trail","wake_up":false},{"prompt":"Now test it","wake_up":false}]},"name":"Smooth the laser trail"},
+    {"case":"a prompt, its identity's issue in front","session":{"identity":{"issue":480,"branch":"issue-480-naming","pr":490,"worktree":"agent-a1b2","name":"#480 · PR #490 · agent-a1b2"},"turns":[{"prompt":"Smooth the laser trail","wake_up":false},{"prompt":"Now test it","wake_up":false}]},"name":"#480 · Smooth the laser trail"},
+    {"case":"a prompt of 40 characters","session":{"turns":[{"prompt":"Stop sending the deleted shapes to peers","wake_up":false}]},"name":"Stop sending the deleted shapes to peers"},
+    {"case":"a long prompt, cut at a word","session":{"turns":[{"prompt":"Stop sending the deleted shapes to everyone in the room","wake_up":false}]},"name":"Stop sending the deleted shapes to"},
+    {"case":"a long prompt with no word to cut at","session":{"turns":[{"prompt":"🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂ab","wake_up":false}]},"name":"🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂a"},
+    {"case":"a pasted prompt","session":{"turns":[{"prompt":"First pasted line","wake_up":false}]},"name":"First pasted line"},
+    {"case":"a prompt of several lines","session":{"turns":[{"prompt":"Look at this:","wake_up":false}]},"name":"Look at this:"},
+    {"case":"a prompt with runs of spaces","session":{"turns":[{"prompt":"Fix\t the   list","wake_up":false}]},"name":"Fix the list"},
+    {"case":"a wake-up first","session":{"turns":[{"prompt":"worker Fix the hook returned","wake_up":true},{"prompt":"Smooth the laser trail","wake_up":false}]},"name":"Smooth the laser trail"},
+    {"case":"a turn whose prompt has not come","session":{"turns":[{"prompt":"","wake_up":false},{"prompt":"Smooth the laser trail","wake_up":false}]},"name":"Smooth the laser trail"},
+    {"case":"only a wake-up","session":{"identity":{"issue":480,"branch":"issue-480-naming","pr":490,"worktree":"agent-a1b2","name":"#480 · PR #490 · agent-a1b2"},"turns":[{"prompt":"worker Fix the hook returned","wake_up":true}]},"name":"#480 · PR #490 · agent-a1b2"},
+    {"case":"no prompt","session":{"identity":{"issue":480,"branch":"issue-480-naming","pr":490,"worktree":"agent-a1b2","name":"#480 · PR #490 · agent-a1b2"},"turns":[]},"name":"#480 · PR #490 · agent-a1b2"},
+    {"case":"no identity yet","session":{"identity":{"issue":null,"branch":null,"pr":null,"worktree":"","name":""},"folder_name":"demo"},"name":"demo"}
+  ]
+}

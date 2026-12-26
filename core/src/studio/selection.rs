@@ -1,7 +1,7 @@
 //! The session list, what Daniel selected and the subagent he opened, and the subagent logs.
 
 use super::*;
-use crate::SeenTurns;
+use crate::{SeenTurns, empty_window};
 
 /// What the session view shows: the session Daniel selected, and the subagent of it he opened since,
 /// if any. The pane draws the pressed row and the view from it, and keeps no selection of its own.
@@ -22,16 +22,10 @@ impl Studio {
     }
 
     /// The session list: every session Daniel has not deleted, those he cleared (`Session::off_list`) too, grouped in
-    /// `State` order, the newest first in each group.
-    /// A session with no folder and no prompt of an agent whose capabilities say it starts
-    /// sessions from an empty window: the one Cursor.app's empty window starts at its launch, until its
-    /// first prompt (#427).
+    /// `State` order, the newest first in each group. The one an empty window starts is left out ([`empty_window`]).
     pub fn sessions(&self) -> Vec<&Session> {
-        let empty_window = |s: &Session| {
-            s.capabilities.empty_window_starts && s.cwd.is_empty() && s.prompts.is_empty()
-        };
         let mut sessions: Vec<&Session> = (self.sessions.values())
-            .filter(|s| !s.deleted && !empty_window(s))
+            .filter(|s| !s.deleted && !empty_window(s.capabilities.agent, &s.cwd, s.turns.len()))
             .collect();
         sessions.sort_by_key(|s| (s.state, Reverse(s.agent.started_at), &s.agent.id));
         sessions
