@@ -325,6 +325,33 @@ fn a_page_passes_the_host_checks(sandbox: bool) {
     assert!(work.join("core/lib.rs").exists() && work.join("system-map.json").exists());
 }
 
+/// Its `setup` runs outside the sandbox, so npm must see what the project's `.npmrc` blocks; the run's agent must not see the file.
+#[test]
+fn a_setup_reads_the_projects_npmrc_and_the_run_does_not() {
+    let bench = bench(Run::Writes(GOOD), true);
+    let npmrc = "ignore-scripts=true\n//registry.corp.invalid/:_password=planted-value\n";
+    commit(&bench.repo, ".npmrc", npmrc);
+    let settings = bench.dir.path().join("data/settings.json");
+    let mut held: serde_json::Value =
+        serde_json::from_slice(&fs::read(&settings).unwrap()).unwrap();
+    held["setup"] =
+        serde_json::json!({ bench.project(): "npm config get ignore-scripts > ../ignore" });
+    fs::write(&settings, held.to_string()).unwrap();
+    assert!(bench.explore().started);
+    let view = bench.settled("flow:turn");
+    assert_eq!(view.phase, Phase::Ready, "{view:?}");
+    let runs = fs::read_dir(bench.dir.path().join("runs")).unwrap();
+    let mut runs = runs.flatten().map(|run| run.path());
+    let run = runs.find(|run| run.is_dir()).unwrap();
+    let said = fs::read_to_string(run.join("ignore")).unwrap();
+    assert_eq!(said.trim(), "true");
+    assert!(!run.join("work/.npmrc").exists());
+    assert_eq!(
+        studio_test_support::holding(&run, "planted-value"),
+        Vec::<PathBuf>::new()
+    );
+}
+
 #[test]
 fn the_api_serves_only_a_stored_checked_page() {
     // A page that fails a check, and one whose script fetches a URL, which the network guard aborts (on Windows too, #1298).

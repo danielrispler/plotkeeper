@@ -1,22 +1,24 @@
 //! The copy of a project a background run works in, written by plotkeeper itself (#1290). It holds no outward link: a
 //! symlink, an absolute path or a `..` component is refused before anything is written, so no tool of the run can reach
 //! outside the copy through it, whatever Claude Code's own path checks do. Nor does it hold a secret-named file, and each
-//! text in it has passed the secret check. An entry left out is named in the run's [`COPY_LOG`]. Back a law's clone is a real
+//! text in it has passed the secret check. An entry left out is named in the run's [`COPY_LOG`]. While the project's setup runs,
+//! before the agent starts, the project's `.npmrc` files are in it ([`place_npmrc`]). Back a law's clone is a real
 //! repository, not this copy; it checks links out as plain files (`core.symlinks=false`) and leaves the secret-named files out
 //! of its checkout (`back_a_law.rs`).
 
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     fmt::Write as _,
     fs::{self, File},
     io::{self, BufRead, BufReader, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::Stdio,
     thread,
 };
 use studio_hook::secrets::secret_named;
 use studio_understanding::{CheckFailed, Cleared, Removed, add_up};
-use studio_workbench::run::{self, run_until};
+use studio_workbench::run::{self, run_until, run_until_with_input};
 
 /// The environment of every run whose folder is this copy (not Back a law's clone, whose own `.git` git finds first), and of the
 /// git plotkeeper runs in such a folder: a copy shaped like a bare repository (a top-level `HEAD`, `config`, `objects/` and `refs/`)
@@ -148,8 +150,155 @@ pub(crate) fn fill(repo: &Path, files: Files<'_>, folder: &Path) -> Result<(), S
         Files::Checkout => from_checkout(repo, folder)?,
     };
     let dir = folder.parent().ok_or("Missing run directory")?;
+    if let Files::At(commit) = files {
+        note_source(dir, repo, commit)?;
+    }
     log_left_out(dir, &copied.out)?;
     save_removed(dir, &copied.removed)
+}
+
+/// Beside the copy: which commit of which repository it is of, a [`Source`].
+const SOURCE: &str = "source.json";
+
+#[derive(Serialize, Deserialize)]
+struct Source {
+    repo: PathBuf,
+    commit: String,
+}
+
+/// Notes in the run directory `dir` that its copy is of `repo`'s `commit`, for [`place_npmrc`].
+pub(crate) fn note_source(dir: &Path, repo: &Path, commit: &str) -> Result<(), String> {
+    let (repo, commit) = (repo.to_path_buf(), commit.to_owned());
+    let text = serde_json::to_vec(&Source { repo, commit }).map_err(|e| e.to_string())?;
+    fs::write(dir.join(SOURCE), text).map_err(|e| format!("{SOURCE}: {e}"))
+}
+
+/// An `.npmrc` that is in the run's folder while the project's setup runs.
+pub(crate) struct Npmrc {
+    path: String,
+    /// Its text's object, when the clone's git data must not have it: the clone lacks it now.
+    lacked: Option<String>,
+}
+
+/// Puts each `.npmrc` that the copy in `dir` left out into the run's `folder`, as committed, for the project's setup. That runs
+/// outside the sandbox, so an installer must see what the project tells it: `ignore-scripts=true`, or which registry a scope is
+/// from. An error, with none left in the folder, when one can't be: a setup never runs with weaker settings than the project's.
+/// The agent starts only after [`remove_npmrc`].
+pub(crate) fn place_npmrc(dir: &Path, folder: &Path) -> Result<Vec<Npmrc>, String> {
+    let Ok(source) = fs::read(dir.join(SOURCE)) else {
+        // Not a copy of a commit, so nothing was left out of one.
+        return Ok(Vec::new());
+    };
+    let source: Source =
+        serde_json::from_slice(&source).map_err(|e| format!("{SOURCE} does not read: {e}"))?;
+    let mut placed = Vec::new();
+    match place_each(&source, folder, &mut placed) {
+        Ok(()) => Ok(placed),
+        Err(why) => {
+            remove_npmrc(folder, &placed)?;
+            Err(format!("The project's setup did not run: {why}"))
+        }
+    }
+}
+
+fn place_each(source: &Source, folder: &Path, placed: &mut Vec<Npmrc>) -> Result<(), String> {
+    let git = |args: &[&str]| {
+        run_until(
+            run::git(&source.repo).args(args),
+            crate::map::GIT_READ_LIMIT,
+        )
+        .map(|out| out.stdout)
+        .map_err(|e| e.to_string())
+    };
+    let listing = git(&["ls-tree", "-r", "-z", "--full-tree", &source.commit])
+        .map_err(|e| format!("the project's files could not be listed: {e}"))?;
+    let mut seen = HashSet::new();
+    for entry in String::from_utf8_lossy(&listing).split_terminator('\0') {
+        // `<mode> <type> <object>\t<path>`.
+        let Some((about, path)) = entry.split_once('\t') else {
+            continue;
+        };
+        let name = path.rsplit('/').next().unwrap_or(path);
+        if !name.eq_ignore_ascii_case(".npmrc") {
+            continue;
+        }
+        let failed = |why: String| format!("the project's {path} {why}");
+        if about.starts_with("120000") {
+            return Err(failed("is a link".into()));
+        }
+        let object = about.rsplit(' ').next().unwrap_or_default();
+        if let Some(why) = refusal(path, HOST, &mut seen) {
+            return Err(failed(format!("is {why}")));
+        }
+        let text = git(&["cat-file", "blob", object])
+            .map_err(|e| failed(format!("could not be read: {e}")))?;
+        let to = folder.join(path);
+        let lacked = folder.join(".git").exists() && !has_object(folder, object);
+        let mut open = File::options();
+        let mut file = (to.parent().map_or(Ok(()), fs::create_dir_all))
+            .and_then(|()| open.write(true).create_new(true).open(&to))
+            .map_err(|e| failed(format!("could not be put in the run's folder: {e}")))?;
+        // Named before it is written, so a half written one is removed too.
+        placed.push(Npmrc {
+            path: path.to_owned(),
+            lacked: lacked.then(|| object.to_owned()),
+        });
+        file.write_all(&text)
+            .map_err(|e| failed(format!("could not be put in the run's folder: {e}")))?;
+    }
+    Ok(())
+}
+
+fn has_object(folder: &Path, object: &str) -> bool {
+    crate::map::git(folder, &["cat-file", "-e", object]).is_ok()
+}
+
+/// Takes what [`place_npmrc`] put into the run's `folder` out again, whatever the setup did. An error when that can't be told
+/// for sure, and then the agent must not start.
+pub(crate) fn remove_npmrc(folder: &Path, placed: &[Npmrc]) -> Result<(), String> {
+    if placed.is_empty() {
+        return Ok(());
+    }
+    let root = folder
+        .canonicalize()
+        .map_err(|e| format!("the run's folder: {e}"))?;
+    let mut wrong = None;
+    for Npmrc { path, lacked } in placed {
+        let file = folder.join(path);
+        // A setup may have put a link to another folder, such as the project's own, in place of this one: nothing is deleted there.
+        let inside = (file.parent())
+            .and_then(|parent| parent.canonicalize().ok())
+            .is_some_and(|parent| parent.starts_with(&root));
+        let gone = if inside {
+            match fs::remove_file(&file) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                    Err(format!("{path} could not be removed after its setup: {e}"))
+                }
+                _ => Ok(()),
+            }
+        } else {
+            Err(format!("{path} is no more in the run's folder"))
+        };
+        let staged = (lacked.as_ref()).is_some_and(|object| has_object(folder, object));
+        let gone = gone.and_then(|()| match staged {
+            true => Err(format!("its setup put {path} in the clone's git data")),
+            false => Ok(()),
+        });
+        wrong = wrong.or(gone.err());
+    }
+    if let Some(why) = wrong {
+        return Err(format!("The agent did not start: {why}"));
+    }
+    if !folder.join(".git").exists() {
+        return Ok(());
+    }
+    // A git command of the setup that saw the file took it for one to track again.
+    let paths: String = placed.iter().map(|one| format!("{}\0", one.path)).collect();
+    let mut git = run::git(folder);
+    git.args(["update-index", "-z", "--skip-worktree", "--stdin"]);
+    run_until_with_input(&mut git, paths.as_bytes(), crate::map::GIT_READ_LIMIT)
+        .map(drop)
+        .map_err(|e| format!("The agent did not start: the clone's index: {e}"))
 }
 
 /// Whether `path`, `/`-separated as git gives it, stays inside the copy: relative, plain names only, and no `.git`, which git
@@ -402,7 +551,7 @@ fn from_checkout(repo: &Path, folder: &Path) -> Result<Copied, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{path::PathBuf, process::Command};
+    use std::process::Command;
     use studio_test_support::made_up_token;
 
     /// Runs git plumbing in `repo` with `input` on its stdin, away from the developer's config: its output, trimmed.

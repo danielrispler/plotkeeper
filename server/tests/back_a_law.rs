@@ -265,6 +265,21 @@ impl Bench {
         }
     }
 
+    /// The map's line on run `id`, which ended before its agent started.
+    fn ended(&self, id: &str) -> String {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            let runs = self.runner.runs(&self.project).runs;
+            let run = runs.iter().find(|run| run.id == id).unwrap();
+            if let Some(line) = &run.line {
+                return line.clone();
+            }
+            assert!(Instant::now() < deadline, "run {id} never ended: {run:?}");
+            // A timeout only means look again.
+            self.changes.recv_timeout(Duration::from_millis(500)).ok();
+        }
+    }
+
     fn work(&self, id: &str) -> PathBuf {
         self.dir
             .path()
@@ -502,6 +517,105 @@ find . -name .git -prune -o -type f -print | LC_ALL=C sort > ../files
         ),
         "system-map.json\ntests/add.test.mjs"
     );
+}
+
+/// The project's `.npmrc` blocks install scripts and names a registry. Its `setup` runs outside the sandbox, so it must read
+/// them; the agent must not. When either can't be kept, the run ends before its agent starts.
+#[test]
+fn a_setup_runs_with_the_projects_npmrc_and_the_agent_without_it() {
+    const NPM: &str = "npm ci --offline --no-audit --no-fund && npm config get ignore-scripts --workspaces=false > ../ignore && npm config get @corp:registry --workspaces=false > ../registry && cat sub/.npmrc > ../sub";
+    let rows: [(&str, &str, bool, Result<(), &str>); 8] = [
+        ("npm", NPM, false, Ok(())),
+        (
+            "a setup that asks git",
+            "git status > ../said && git diff >> ../said",
+            false,
+            Ok(()),
+        ),
+        ("a setup that deletes it", "rm .npmrc", false, Ok(())),
+        (
+            "a setup that fails",
+            "cat sub/.npmrc > ../sub; exit 3",
+            false,
+            Err("setup command failed"),
+        ),
+        ("a setup that stages all", "git add -A", false, Ok(())),
+        (
+            "a setup that stores it",
+            "git hash-object -w .npmrc",
+            false,
+            Err("its setup put .npmrc in the clone's git data"),
+        ),
+        (
+            "a setup that moves its folder out",
+            "mv sub ../moved && ln -s ../moved sub",
+            false,
+            Err("sub/.npmrc is no more in the run's folder"),
+        ),
+        (
+            "a link",
+            "touch ../setup-ran",
+            true,
+            Err("the project's .npmrc is a link"),
+        ),
+    ];
+    for (name, setup, link, ended) in rows {
+        let look = "touch ../agent-ran
+find . -name .npmrc > ../left
+git status --porcelain > ../status
+git cat-file --batch-all-objects --batch > ../texts
+";
+        let bench = bench(&format!("set -e\n{look}{TEST}{PLANT}{DONE}"));
+        let root = bench.dir.path().canonicalize().unwrap();
+        let seed = root.join("seed");
+        fs::create_dir_all(seed.join("sub")).unwrap();
+        let npmrc = "ignore-scripts=true\n@corp:registry=https://registry.corp.invalid/\n//registry.corp.invalid/:_password=planted-value\n";
+        if link {
+            std::os::unix::fs::symlink("sub/.npmrc", seed.join(".npmrc")).unwrap();
+        } else {
+            fs::write(seed.join(".npmrc"), npmrc).unwrap();
+        }
+        fs::write(seed.join("sub/.npmrc"), "; planted-value in sub\n").unwrap();
+        let package = r#"{ "name": "app", "version": "1.0.0", "scripts": { "preinstall": "touch ../script-ran", "postinstall": "touch ../script-ran" } }"#;
+        fs::write(seed.join("package.json"), package).unwrap();
+        let lock = r#"{ "name": "app", "version": "1.0.0", "lockfileVersion": 3, "requires": true, "packages": { "": { "name": "app", "version": "1.0.0", "hasInstallScript": true } } }"#;
+        fs::write(seed.join("package-lock.json"), lock).unwrap();
+        git(&seed, &["add", "-Af"]);
+        git(&seed, &["commit", "-q", "-m", "An installer's settings"]);
+        git(&seed, &["push", "-q", "origin", "main"]);
+        git(&bench.repo, &["fetch", "-q"]);
+        let settings = root.join("data/settings.json");
+        let mut held: serde_json::Value =
+            serde_json::from_slice(&fs::read(&settings).unwrap()).unwrap();
+        held["setup"] = serde_json::json!({ &bench.project: setup });
+        fs::write(&settings, held.to_string()).unwrap();
+
+        let id = bench.start();
+        let run = bench.work(&id).parent().unwrap().to_path_buf();
+        let read = |file: &str| fs::read_to_string(run.join(file)).ok();
+        let Err(why) = ended else {
+            let patch = bench.settled(&id);
+            assert_eq!(patch.state, PatchState::Proven, "{name}: {patch:?}");
+            assert_eq!(read("left").as_deref(), Some(""), "{name}");
+            assert_eq!(read("status").as_deref(), Some(""), "{name}");
+            let texts = fs::read(run.join("texts")).unwrap();
+            let texts = String::from_utf8_lossy(&texts);
+            assert!(!texts.contains("planted-value"), "{name}: {texts}");
+            if setup == NPM {
+                assert_eq!(read("ignore").as_deref(), Some("true\n"), "{name}");
+                let registry = Some("https://registry.corp.invalid/\n");
+                assert_eq!(read("registry").as_deref(), registry, "{name}");
+                assert_eq!(read("sub").as_deref(), Some("; planted-value in sub\n"));
+                assert_eq!(read("script-ran"), None, "{name}: a blocked script ran");
+            }
+            continue;
+        };
+        let line = bench.ended(&id);
+        assert!(line.contains(why), "{name}: {line}");
+        assert_eq!(read("agent-ran"), None, "{name}");
+        assert_eq!(read("setup-ran"), None, "{name}");
+        assert!(!run.join("work/.npmrc").exists(), "{name}");
+    }
 }
 
 impl Bench {

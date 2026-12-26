@@ -1073,7 +1073,9 @@ pub(crate) fn clone(repo: &Path, reference: &str, commit: &str, work: &Path) -> 
     let left_out: Vec<(String, &str)> = (secret.iter())
         .map(|(_, path)| ((*path).to_owned(), run_copy::SECRET_NAMED))
         .collect();
-    run_copy::log_left_out(work.parent().unwrap_or(work), &left_out)?;
+    let dir = work.parent().unwrap_or(work);
+    run_copy::log_left_out(dir, &left_out)?;
+    run_copy::note_source(dir, repo, commit)?;
     git(work, &["remote", "remove", "origin"])?;
     // The same text in a file that stays is that file's.
     let mut contents: HashSet<&str> = secret.iter().map(|(object, _)| *object).collect();

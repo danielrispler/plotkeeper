@@ -1518,7 +1518,8 @@ fn make_private(tmp: Option<&Path>) -> Result<(), Status> {
 }
 
 /// Runs the project's setup command, outside any sandbox and with the network, before the agent starts: by `/bin/sh` on
-/// Unix, and by `cmd.exe` on Windows.
+/// Unix, and by `cmd.exe` on Windows. The project's `.npmrc` files, which the run's copy lacks, are there while it runs and
+/// only then ([`crate::run_copy::place_npmrc`]).
 fn run_setup(dir: &Path, stored: &Launched, deadline: Instant) -> Result<(), Status> {
     let Some(setup) = &stored.setup else {
         return Ok(());
@@ -1542,8 +1543,16 @@ fn run_setup(dir: &Path, stored: &Launched, deadline: Instant) -> Result<(), Sta
         setup_exit: Some(setup_exit),
         ..Status::default()
     };
-    match run_step(&mut command, deadline, &|_| {}) {
-        Ok(Some(0)) => Ok(()),
+    let never_started = |why| Status {
+        error: Some(why),
+        ..Status::default()
+    };
+    let placed = crate::run_copy::place_npmrc(dir, &stored.folder).map_err(never_started)?;
+    let ran = run_step(&mut command, deadline, &|_| {});
+    // Whatever the setup did, and all it started is gone by now.
+    let removed = crate::run_copy::remove_npmrc(&stored.folder, &placed);
+    match ran {
+        Ok(Some(0)) => removed.map_err(never_started),
         Ok(code) => Err(failed(code.unwrap_or(-1))),
         Err(RunOutcome::TimedOut) => Err(timed_out()),
         Err(RunOutcome::NotStarted(_)) => Err(failed(-1)),
