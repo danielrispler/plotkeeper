@@ -1465,6 +1465,9 @@ fn a_step_is_done_only_once_its_folders_are_synced() {
 
         mode(&folder, blocked, 0o700);
         assert!(failed.contains("Permission denied"), "{blocked}: {failed}");
+        // The sync's own words: in `turns` the look for what a killed hook left fails too.
+        let synced = done != "stores" || failed.contains("the data folder: Permission denied");
+        assert!(synced, "{blocked}: {failed}");
         assert_eq!(deletion_in(&folder).0["step"], done, "{blocked}");
         let args = json!({ "id": GONE, "at": unfinished(&running)[0]["at"] });
         running.call("retry_deletion", args).unwrap();
