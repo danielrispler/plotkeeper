@@ -236,7 +236,7 @@ pub fn history_row(app: &App, id: &str) -> Option<HistoryRow> {
     let files = app.session_files();
     let studio = app.core();
     let own = (studio.in_memory(id).map(|s| s.agent.id.as_str()))
-        .or_else(|| files.find(id).map(|summary| summary.id()))
+        .or_else(|| files.find(id).map(session_files::Summary::id))
         .unwrap_or(id);
     let found = kept(&files, &studio).find(|session| session.has_id(own));
     let row = found.map(|session| session.row());
@@ -264,7 +264,9 @@ pub fn select(app: &Arc<App>, id: Option<String>) -> Result<serde_json::Value, S
     let Some(id) = id else {
         let mut studio = app.core();
         studio.select_none();
-        return Ok(selection(&studio));
+        let shown = selection(&studio);
+        drop(studio);
+        return Ok(shown);
     };
     let shown = match select_known(app, &id) {
         Some(shown) => shown,
@@ -280,14 +282,16 @@ fn select_known(app: &App, id: &str) -> Option<serde_json::Value> {
     let mut studio = app.core();
     studio.session(id)?;
     studio.select(id);
-    Some(selection(&studio))
+    let shown = selection(&studio);
+    drop(studio);
+    Some(shown)
 }
 
 /// Opens session `id` from its file and returns the selection. The files are held until it is selected, so the session neither
 /// leaves memory nor comes back to it in between; the core only once the file is read.
 fn select_stored(app: &Arc<App>, id: &str) -> Result<serde_json::Value, String> {
     let mut files = app.session_files();
-    let stored = files.to_view(app, id)?;
+    let stored = files.load_to_view(app, id)?;
     let opened = stored.is_some();
     let mut studio = app.core();
     match stored {

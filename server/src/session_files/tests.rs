@@ -37,7 +37,7 @@ fn a_session_is_named_as_the_page_names_it() {
 fn an_id_names_its_own_file_before_one_that_has_it_as_an_alias() {
     let row = |ids: &[&str]| {
         let mut summary = Summary::unread(ids[0].into(), 1);
-        summary.ids = ids.iter().map(|id| id.to_string()).collect();
+        summary.ids = ids.iter().map(ToString::to_string).collect();
         Row {
             stamp: None,
             summary,

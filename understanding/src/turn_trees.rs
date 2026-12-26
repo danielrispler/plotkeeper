@@ -402,14 +402,12 @@ pub fn found_files(
 /// a turn with no trees. The files are the turn's own list when that is its last: found again, they would count a stored
 /// session's as the turn's.
 pub fn turn_facts(state: &Mutex<Studio>, id: &str, warn: &mut dyn FnMut(String)) -> Facts {
-    let (ask, known) = {
-        let core = state.lock().unwrap();
-        let Some(ask) = core.summary_ask(id) else {
-            return Facts::default();
-        };
-        let known = core.final_turn_files(&ask);
-        (ask, known)
+    let core = state.lock().unwrap();
+    let Some(ask) = core.summary_ask(id) else {
+        return Facts::default();
     };
+    let known = core.final_turn_files(&ask);
+    drop(core);
     let found = known.or_else(|| {
         let diffs = diff_turn(state, &ask, warn);
         found_files(state, &ask, diffs, compute_turn_files)

@@ -475,7 +475,11 @@ impl SessionFiles {
 
     /// Session `id`, any of its ids, as the core's viewing slot takes it, when it is not in memory; `None` when it is nowhere
     /// either. A file that can't be read says why.
-    pub(crate) fn to_view(&mut self, app: &App, id: &str) -> Result<Option<StoredSession>, String> {
+    pub(crate) fn load_to_view(
+        &mut self,
+        app: &App,
+        id: &str,
+    ) -> Result<Option<StoredSession>, String> {
         let Some(own) = self.out_of_memory(app, id) else {
             return Ok(None);
         };

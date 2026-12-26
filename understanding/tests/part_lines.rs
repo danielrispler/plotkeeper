@@ -393,14 +393,9 @@ fn a_stored_session_left_while_its_turns_are_read_gets_its_lines_when_it_opens_a
     day.store_away();
     day.open_stored();
     day.core.lock().unwrap().see_session("s1").unwrap();
-    day.stored = {
-        let mut core = day.core.lock().unwrap();
-        core.slot_comes_back("s1");
-        let stored = core.stored("s1").unwrap();
-        core.let_go(&["s1".into()]);
-        core.view_stored(stored.clone());
-        Some(stored)
-    };
+    day.store_away();
+    let seen = day.stored.clone().expect("stored");
+    day.core.lock().unwrap().view_stored(seen);
     // The job finds the session, then waits for the store before it reads the turns.
     let store = day.store.lock().unwrap();
     std::thread::scope(|threads| {
