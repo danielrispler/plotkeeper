@@ -1362,6 +1362,22 @@ fn a_walk_that_another_one_overtook_goes_on_from_there_to_the_tip() {
 }
 
 #[test]
+fn a_last_walked_commit_that_was_rewritten_away_and_pruned_does_not_stop_the_mist() {
+    let rig = Landing::new();
+    rig.commit("Local", &[("a/x", "2")]);
+    assert_eq!(misted(&rig.settled()), ["a"]);
+    git(&rig.dir, &["commit", "-q", "--amend", "-m", "Reworded"]);
+    git(&rig.dir, &["reflog", "expire", "--expire=now", "--all"]);
+    git(&rig.dir, &["gc", "-q", "--prune=now"]);
+    // As with no common ancestor: the mark goes to the tip, and what lands after it mists.
+    let after = rig.settled();
+    assert_eq!(after["landed_check"], serde_json::Value::Null);
+    assert_eq!(rig.processed(), Some(head(&rig.dir)));
+    rig.commit("Next", &[("b/x", "2")]);
+    assert_eq!(misted(&rig.settled()), ["a", "b"]);
+}
+
+#[test]
 fn a_check_that_another_walk_passed_does_not_go_back_to_the_tip_it_read() {
     let rig = Landing::new();
     rig.land(2, "a");

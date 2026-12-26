@@ -20,7 +20,7 @@ use std::{
     rc::Rc,
 };
 
-use studio_workbench::run::{self, run_until_with_input};
+use studio_workbench::run::{self, RunError, run_until_with_input};
 
 use crate::map::{
     CheckFailed, Refs, Status, UserState, asked_git, checked_git, git, is_shallow, read_map,
@@ -558,11 +558,22 @@ fn listed(repo: &Path, base: &str, head: &str) -> Result<String, CheckFailed> {
 
 /// Where `head` left the walk's last commit `done`, none when the two have no commit in common. A shallow clone cannot say that: the
 /// history it lacks may hold one.
+///
+/// A `done` that was rewritten away and pruned (an amend, or the project cloned again at its path) fails every time, so it counts as
+/// none in common once git lists the whole of `head`'s history without it. A `done` that history holds is a lost object: still a failure.
 fn merge_base(repo: &Path, done: &str, head: &str) -> Result<Option<String>, CheckFailed> {
     let question = ["merge-base", done, head];
-    match asked_git(repo, done, &question)? {
-        None if is_shallow(repo) => checked_git(repo, done, &question).map(Some),
-        base => Ok(base),
+    let rewritten = || {
+        checked_git(repo, head, &["rev-list", head])
+            .is_ok_and(|history| history.lines().all(|commit| commit != done))
+    };
+    match asked_git(repo, done, &question) {
+        Ok(None) if is_shallow(repo) => checked_git(repo, done, &question).map(Some),
+        Err(CheckFailed::Git {
+            error: RunError::Failed(_),
+            ..
+        }) if !is_shallow(repo) && rewritten() => Ok(None),
+        base => base,
     }
 }
 
