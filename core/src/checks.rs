@@ -105,9 +105,9 @@ pub(crate) struct Word {
 /// A statement before it is read: its words, and its joiners.
 pub(crate) struct Raw {
     pub words: Vec<Word>,
-    before: Option<Joiner>,
+    pub before: Option<Joiner>,
     after: Option<Joiner>,
-    group: usize,
+    pub group: usize,
     pub nesting: Nesting,
 }
 

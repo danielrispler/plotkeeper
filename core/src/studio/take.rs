@@ -1386,8 +1386,8 @@ impl Take<'_> {
             }
         }
         session.running.retain(|c| c.id != self.id);
-        if !failed {
-            self.touch(tool, turn);
+        if !failed || self.event.ran() && self.event.not_found().is_some() {
+            self.touch(tool, turn, failed);
         }
         self.decided_in_terminal(tool);
         self.question_answered(tool, failed);
@@ -1417,16 +1417,18 @@ impl Take<'_> {
     }
 
     /// A call of turn `turn` that succeeded puts its agent on the file it changed or read (spec #1556, "What the server
-    /// says"); a command reads the last file it names to a program that prints one. A file outside the session's
+    /// says"); a command reads the last file it names to a program that prints one, and one that `failed` still did when that
+    /// read surely ran (#1670). A file outside the session's
     /// repository moves nobody on the page, so it touches nothing.
-    fn touch(&mut self, tool: &Tool, turn: Option<usize>) {
+    fn touch(&mut self, tool: &Tool, turn: Option<usize>, failed: bool) {
         let (session, event) = (&mut *self.session, self.event);
         let inside = |path: &str| session.places(path, &event.cwd, self.roots);
         let shell_read = || {
             shell_reads::last_read(
                 tool.command.as_deref()?,
                 &event.cwd,
-                event.not_found(),
+                event.not_found().unwrap_or_default(),
+                failed,
                 inside,
             )
         };

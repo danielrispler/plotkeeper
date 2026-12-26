@@ -498,13 +498,12 @@ impl Event {
         })
     }
 
-    /// The files the call's command said were not there.
-    pub(crate) fn not_found(&self) -> &[String] {
+    /// The files the call's command said were not there; `None` for an agent whose adapter does not look for them.
+    pub(crate) fn not_found(&self) -> Option<&[String]> {
         self.find(|h| match h {
             Happened::NotFound(names) => Some(names.as_slice()),
             _ => None,
         })
-        .unwrap_or_default()
     }
 
     pub(crate) fn exit_code(&self) -> Option<i32> {
