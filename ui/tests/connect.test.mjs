@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { connect, fakeDocument, Live, tauri } from "./dom.mjs";
 
-const { connectLine, drawConnect } = await import("../../dist/connect.js");
+const { otherAgent, connectLine, drawConnect } = await import("../../dist/connect.js");
 
 // The `wired` reply's agents, connected at 1000; the server's words are its own tests' (`server/src/install.rs`).
 const names = { claude: "Claude Code", agy: "Antigravity CLI", opencode: "OpenCode", cursor: "Cursor", codex: "Codex", copilot: "Copilot", cline: "Cline", qwen: "Qwen Code" };
@@ -21,7 +21,7 @@ const cases = [
   ["one waiting", { agents: ["claude"] }, ready("Claude Code"), ["claude"], []],
   ["two", { agents: ["claude", "agy"] }, ready("Claude Code or Antigravity CLI"), ["claude", "agy"], []],
   ["three", { agents: ["claude", "agy", "cursor"] }, ready("one of your agents"), ["claude", "agy", "cursor"], []],
-  ["Codex alone", { agents: ["codex"] }, "One step left. Trust plotkeeper's hooks in Codex to see its sessions", ["codex"], []],
+  ["Codex alone", { agents: ["codex"] }, "One step left. Trust plotkeeper's hooks in Codex: `/fork`, then `/hooks`", ["codex"], []],
   ["Copilot alone", { agents: ["copilot"] }, "One step left. Open Copilot sessions need `/new`", ["copilot"], []],
   ["Cline alone", { agents: ["cline"] }, "One step left. Open Cline sessions need `/new`", ["cline"], []],
   ["Qwen Code alone", { agents: ["qwen"] }, "One step left. Open Qwen Code sessions need `/reload-plugins`", ["qwen"], []],
@@ -30,7 +30,7 @@ const cases = [
   ["two with a step", { agents: ["codex", "copilot"] }, "One step left. Codex and Copilot each need a step", ["codex", "copilot"], []],
   ["three with a step", { agents: ["codex", "copilot", "cline"] }, "One step left. Codex, Copilot and Cline each need a step", ["codex", "copilot", "cline"], []],
   ["one appeared, and the ready ones leave with it", { agents: ["claude", "agy"], sessions: [session("claude", 1000)] }, null, [], ["claude@1000", "agy@1000"]],
-  ["one appeared with Codex waiting", { agents: ["claude", "codex"], sessions: [session("claude", 2000)] }, "One step left. Trust plotkeeper's hooks in Codex to see its sessions", ["codex"], ["claude@1000"]],
+  ["one appeared with Codex waiting", { agents: ["claude", "codex"], sessions: [session("claude", 2000)] }, "One step left. Trust plotkeeper's hooks in Codex: `/fork`, then `/hooks`", ["codex"], ["claude@1000"]],
   ["Codex appeared first, and Claude Code leaves with it", { agents: ["claude", "codex"], sessions: [session("codex", 2000)] }, null, [], ["claude@1000", "codex@1000"]],
   ["dismissed", { agents: ["codex"], kept: { "codex@1000": "dismissed" } }, null, [], []],
   ["one dismissed, the other still waits, as none has appeared", { agents: ["claude", "agy"], kept: { "claude@1000": "dismissed" } }, ready("Antigravity CLI"), ["agy"], []],
@@ -43,7 +43,7 @@ const cases = [
   ["one appeared by a prompt in an old session", { agents: ["claude"], sessions: [session("claude", 500, 1000, 2000)] }, null, [], ["claude@1000"]],
   ["one appeared by a session that started and ended with no prompt", { agents: ["claude"], sessions: [session("claude", 1000, 0, 2000, "ended")] }, null, [], ["claude@1000"]],
   ["one appeared by a session that started and has no prompt yet", { agents: ["claude"], sessions: [session("claude", 1000, 0, 1000)] }, null, [], ["claude@1000"]],
-  ["Codex's hooks changed by an upgrade, after both had appeared", { agents: ["claude", "codex"], at: { codex: 3000 }, sessions: [session("codex", 2000)], kept: { "claude@1000": "appeared", "codex@1000": "appeared" } }, "One step left. Trust plotkeeper's hooks in Codex to see its sessions", ["codex"], []],
+  ["Codex's hooks changed by an upgrade, after both had appeared", { agents: ["claude", "codex"], at: { codex: 3000 }, sessions: [session("codex", 2000)], kept: { "claude@1000": "appeared", "codex@1000": "appeared" } }, "One step left. Trust plotkeeper's hooks in Codex: `/fork`, then `/hooks`", ["codex"], []],
   ["one appeared, and an agent is connected after it", { agents: ["claude", "opencode"], at: { opencode: 3000 }, sessions: [session("claude", 2000)], kept: { "claude@1000": "appeared" } }, ready("OpenCode"), ["opencode"], []],
   ["one appeared, and another is connected anew", { agents: ["claude", "codex"], at: { claude: 3000 }, sessions: [session("claude", 2000), session("codex", 2000)], kept: { "claude@1000": "appeared", "codex@1000": "appeared" } }, ready("Claude Code"), ["claude"], []],
   ["one appeared, and its next prompt takes the agent connected after it along", { agents: ["claude", "opencode"], at: { opencode: 3000 }, sessions: [session("claude", 2000, 3000)], kept: { "claude@1000": "appeared" } }, null, [], ["opencode@3000"]],
@@ -133,4 +133,20 @@ test("with storage refused, what is dismissed stays gone while the page is open"
   dismissers()[0].click();
   drawConnect({ sessions: [session("claude", 2000)] });
   assert.equal(line.hidden, true);
+});
+
+test("without Claude Code the legend draws the first other agent connected, else the first listed session's (#1673)", () => {
+  page({ getItem: () => null, setItem() {} });
+  for (const [agents, sessions, want] of /** @type {[any[], any[], string | null][]} */ ([
+    [[agent("codex"), agent("agy")], [session("agy", 2000)], "codex"],
+    [[], [session("agy", 2000)], "agy"],
+    // Claude Code connected once, its program gone since.
+    [[agent("claude"), agent("codex")], [session("claude", 2000)], "codex"],
+    [[], [session("claude", 2000), session("agy", 2000)], "agy"],
+    [[agent("claude")], [session("claude", 2000)], null],
+    [[], [], null],
+  ])) {
+    drawConnect({ agents, sessions });
+    assert.equal(otherAgent(), want);
+  }
 });

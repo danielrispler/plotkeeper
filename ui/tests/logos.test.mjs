@@ -62,12 +62,13 @@ test("a recorded Qwen Code session wears Qwen's logo, titled by its name (#360)"
   assert.equal(logo("qwen").getAttribute("aria-label"), "Qwen Code");
 });
 
-test("a recorded OpenCode, Copilot or Cline session wears its agent's logo, and the page names the agent (#370, #361, #371)", async () => {
+test("a recorded OpenCode, Copilot, Cline or Antigravity session wears its agent's logo, and the page names the agent (#370, #361, #371, #1673)", async () => {
   const { agentNames } = await import("../../dist/capabilities.js");
   for (const [agent, title, name] of [
     ["opencode", "OpenCode", "OpenCode"],
     ["copilot", "GitHub Copilot", "Copilot"],
     ["cline", "Cline", "Cline"],
+    ["agy", "Antigravity: followed by what it reports", "Antigravity"],
   ]) {
     const session = /** @type {import("../../dist/types.js").Session} */ ({ ...base, capabilities: caps(agent), identity: { issue: null, name: "p" }, transcript: { context: null } });
     assert.equal(logoKey(session), agent);

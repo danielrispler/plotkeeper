@@ -4,7 +4,7 @@ plotkeeper records an agent's sessions through hooks, which run on each of its e
 
     npx plotkeeper
 
-`npm i -g plotkeeper` and then `plotkeeper` does the same with a fixed version on your `PATH`. A start of the server (#434), whichever way it was reached, asks before it wires anything. After taking the data folder's lock and refreshing the hook copies, it asks on stderr, where what it then wires or rewires goes too, so stdout's first line stays the page's address and `plotkeeper > log` still shows the question. It says what stays on this machine and what leaves it, that `plotkeeper uninstall` undoes it, and in one line which agents it did not find; then it lists the agents found, numbered, and asks which to connect:
+`npm i -g plotkeeper` and then `plotkeeper` does the same with a fixed version on your `PATH`. A start of the server (#434), whichever way it was reached, asks before it wires anything. After taking the data folder's lock and refreshing the hook copies, it asks on stderr, where what it then wires or rewires goes too, so stdout's first line stays the page's address and `plotkeeper > log` still shows the question. It says what stays on this machine and what leaves it (what PR briefs send through Claude Code; without Claude Code, the provider the turn summaries go to, by the writer `settings.json` names, else the first one found, #1673), that `plotkeeper uninstall` undoes it, and in one line which agents it did not find; then it lists the agents found, numbered, and asks which to connect:
 
       1  Claude Code
       2  Antigravity CLI

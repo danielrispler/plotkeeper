@@ -225,6 +225,7 @@ mod running {
             home.path(),
             &from,
             Some(from.as_os_str()),
+            "",
             &[],
             None,
             &mut Vec::new(),
@@ -283,7 +284,7 @@ mod running {
         let bin = studio_hook::bin_dir(home.path());
         fake(&from, "codex", &Behaviour::default());
         let path = Some(from.as_os_str());
-        install(home.path(), &from, path, &[], None, &mut Vec::new()).unwrap();
+        install(home.path(), &from, path, "", &[], None, &mut Vec::new()).unwrap();
         let _answer = Running::start(&bin, "plotkeeper-answer");
         let _old = Running::start(&bin, "plotkeeper-hook.old-42");
         fs::write(bin.join("plotkeeper-answer.old-7.exe"), b"stopped").unwrap();

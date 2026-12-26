@@ -873,7 +873,7 @@ fn the_writers_found_are_the_ones_command_v_finds_in_their_order() {
     assert_eq!(writers[3].name, "Codex");
     assert!(writers[3].models.contains(&"gpt-6-luna"));
     assert_eq!(writers[3].efforts, ["", "low", "medium", "high"]);
-    assert_eq!(writers[4].name, "agy");
+    assert_eq!(writers[4].name, "Antigravity");
     assert_eq!(writers[4].reason, None);
     assert!(
         writers[4].efforts.is_empty(),

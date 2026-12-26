@@ -100,13 +100,13 @@ body[data-layout="focus"] .list { visibility: hidden; }
 .connection.restarted { color: var(--fg); font-weight: 600; }
 /* The writer section (spec #320) in the Settings panel (#387): a label over each picker, then Test and its outcome. */
 .panel-view.settings { padding: 0 var(--sp-6) var(--sp-6); }
-.writers { display: flex; flex-direction: column; white-space: normal; gap: var(--sp-4); }
+.writers, .switchboard-status-line { display: flex; flex-direction: column; white-space: normal; gap: var(--sp-4); }
 .writers .side-title { margin: 0; font-size: var(--size-small); font-weight: 500; color: var(--faint); }
 .writer-hint, .writer-outcome, .writer-briefs { margin: 0; color: var(--muted); font-size: var(--size-small); overflow-wrap: anywhere; }
 .writer-field { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); font-size: var(--size-small); }
 .writer-auto { display: flex; flex-direction: column; gap: var(--sp-1); }
 .writer-auto .writer-label { min-width: 0; overflow-wrap: anywhere; }
-.writer-auto a { color: var(--fg); text-decoration: underline; text-underline-offset: .2em; }
+.writer-hint a { color: var(--fg); text-decoration: underline; text-underline-offset: .2em; }
 .writer-field select, .writer-model-input input { width: calc(var(--select) * 1.6); }
 .writers .writer-test { align-self: flex-start; }
 .writer-key { display: flex; gap: var(--sp-3); }

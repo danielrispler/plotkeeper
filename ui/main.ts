@@ -7,7 +7,7 @@ import "./transport.js";
 import { dropUnreachable, notRecording, setSettingsErrors, showError, showServerError } from "./notice.js";
 import { writerNotices } from "./writer-notice.js";
 import { startWatching } from "./answer.js";
-import { drawConnect } from "./connect.js";
+import { otherAgent, drawConnect } from "./connect.js";
 import { forgetAsks } from "./ask.js";
 import { forgetReplies } from "./session-panel.js";
 import { recheckSeen } from "./seen.js";
@@ -47,7 +47,7 @@ import { setFocus, setMissed, setProjects, setSettings, studio } from "./state.j
 import { askAboutNewest, askHide, drawFeed, forgetStories, lastHeadline, showCards, showTurn, showView, startStory, turnHeadline } from "./story.js";
 import { startRailBriefs } from "./rail-brief.js";
 import { barKeyDown } from "./story-bar.js";
-import { startWriters } from "./writers.js";
+import { claudeFound, startWriters } from "./writers.js";
 import { jumpToTerminal } from "./jump.js";
 import { jumpToNeedsYou, showToast, showWhatsNewToast, watchToasts } from "./toast.js";
 import { askOnce, notifyIfAway, type Alert } from "./alerts.js";
@@ -339,7 +339,7 @@ startMapAgents({
 });
 // Who is on a part (#1564), after the agents it reads.
 startMapHere({ facts: freeFacts, besideSheet });
-startMapLegend({ live: currentMap, unread: () => freeFacts()?.unread ?? [] });
+startMapLegend({ live: currentMap, unread: () => freeFacts()?.unread ?? [], agent: () => (claudeFound() ? "claude" : (otherAgent() ?? "generic")) });
 // The left panel over the map (#385): History, a turn's diff and a worker's log; closing a story or a log selects none and leaves the bare map.
 startPanel({ history: drawHistory, diff: diffIn, log: logIn, pr: prPanelIn, deselect: () => void deselect() });
 const openSettings = () => showPanel({ kind: "settings" });

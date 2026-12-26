@@ -78,7 +78,7 @@ fn claude_code_goes_through_claude_plugin_and_its_settings_file_is_never_opened(
 
     let path = Some(tools.path().as_os_str());
     let mut out = Vec::new();
-    install(home.path(), tools.path(), path, &[], None, &mut out).unwrap();
+    install(home.path(), tools.path(), path, "", &[], None, &mut out).unwrap();
     uninstall(home.path(), path, &mut out).unwrap();
     let text = String::from_utf8(out).unwrap();
     for verb in ["install", "uninstall"] {
