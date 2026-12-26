@@ -693,16 +693,27 @@ const mapWeekScan = (building: boolean): Fixture =>
         window.dispatchEvent(new Event("focus"));
         await wait(300);
       };
-      const eachLine = async (when, name) => {
+      const eachLine = async (when, name, quiet) => {
         await refresh(${JSON.stringify({ ...week, start: null })});
         says(summary, when + " with no starting part");
         await refresh(${JSON.stringify(base.map_week)});
-        says("", when + " in an empty week");
+        says(quiet, when + " in an empty week");
         await refresh(${JSON.stringify(week)});
         says(lead(name), when);
       };
       says(lead("Lib"), "before any text");
-      await eachLine("while writing", "Lib");
+      await eachLine("while writing", "Lib", "");
+      // A build the user zoomed stays where it is as the line comes (#1591). The map hears of its new size with a drawn frame.
+      const drawnFrame = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const top = () => plate("lib").getBoundingClientRect().top;
+      const canvas = document.querySelector("#map .map-canvas"), at = canvas.getBoundingClientRect();
+      canvas.dispatchEvent(new WheelEvent("wheel", { ctrlKey: true, cancelable: true, deltaY: -60, clientX: at.x + at.width / 2, clientY: at.bottom - 20 }));
+      await refresh(${JSON.stringify(base.map_week)});
+      await drawnFrame();
+      const mine = top();
+      await refresh(${JSON.stringify(week)});
+      await drawnFrame();
+      if (Math.abs(top() - mine) > 1) log("snap:fail the week line moved the plates of a build the user zoomed by " + (top() - mine));
       answer("map_draft_stop", null);
       document.getElementById("build-stop").click();
       await wait(300);
@@ -731,13 +742,14 @@ const mapWeekScan = (building: boolean): Fixture =>
       document.querySelector(".sheet-close")?.click();
       start.click();
       if (!document.querySelector(".sheet[data-part=lib]")) log("snap:fail Start with did not open the sheet after Ready");
-      await eachLine("after Ready", "Store");
+      await eachLine("after Ready", "Store", "Nothing changed this week");
     }
     log("week ok");`, {
     map_state: mapState({ status: "none", source: null, from: null,
       user: { positions: {}, tiers: {}, fog: { first: null, processed: null, parts: {}, reads: {}, misted: true } } }),
     map_week: week,
     map_draft: building ? draftOf([], { groups: [group(["app"], "writing"), group(["lib", "cli"], "waiting")] }) : null,
+    ...(building ? { realTime: "the map hears of its new size with a drawn frame" } : {}),
     budget: 12000,
     snapDone: "week ok",
   });

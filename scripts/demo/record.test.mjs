@@ -72,6 +72,10 @@ test("a line is saved with only what the playable draws of the recorded project"
     ["what gh and the failed run said",
       reply("map_state", { project }, { project, ci: { status: "broken", run_url: null, tail: "at /home/runner/a.ts", note: "gh: HTTP 404: https://api.github.com/repos/sam/demo" } }),
       reply("map_state", { project }, { project, ci: { status: "broken", run_url: null, tail: "", note: null } })],
+    // Why? of a failed check of what landed names commits and git's own words (#1685).
+    ["a map whose check of what landed failed",
+      reply("map_state", { project }, { project, ci: null, landed_check: { state: "failed", means: "The map works", why: "Git could not read 1a2b3c4: fatal: /home/sam/demo", fix: "Run this", command: "git log main" } }),
+      reply("map_state", { project }, { project, ci: null })],
     ["a map with no CI", reply("map_state", { project }, { project, ci: null }), reply("map_state", { project }, { project, ci: null })],
     ["a map that landed", event("map-landed", project), event("map-landed", project)],
     ["another project's map that landed", event("map-landed", other), leftOut("map-landed")],

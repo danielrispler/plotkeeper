@@ -28,7 +28,7 @@
 //   a PR brief borrows the camera with `lendCamera` and `giveCameraBack` shows Daniel's view again (`cameraRig` in `map-camera.ts`).
 
 import { holdsFocus } from "./overlay-focus.js";
-import { forgetWeek, readWeek, refreshWeek } from "./map-week.js";
+import { forgetWeek, hideMapRow, readWeek, refreshWeek } from "./map-week.js";
 import { primary } from "./keys.js";
 import { clearIntroductions, introduce } from "./introduce.js";
 import { hasWords } from "./map-progress.js";
@@ -241,7 +241,8 @@ export function setBrief(to: MapDiff | null, needs: BriefNeeds | null) {
   draw();
 }
 
-const latest = newest();
+// How many reads of a map were asked for, which tells the newest from one that is still on its way.
+let asks = 0;
 
 // A quiet writer may send no map-landed for minutes (#1264). Give a failed read one more
 // chance within the same request, so a newer read still supersedes both attempts.
@@ -252,18 +253,20 @@ const appearedNotice = (path: string, draft: MapDraft | null | undefined) => {
   if (draft?.save?.state === "appeared" && path === project && mapShown()) showErrorToast("A map appeared in this project, so yours was not saved");
 };
 
-// Reads the project's map; `fetch` asks `origin` first, within the server's cooldown. A reply for a project no longer shown, or older than the
-// newest, is dropped; one that changes nothing draws nothing.
+// Reads the project's map; `fetch` asks `origin` first, within the server's cooldown. A reply for a project no longer shown is dropped, and so
+// is one older than the newest, unless it holds a map and nothing of the project is on screen yet (#1685): the map then shows with the first
+// answer, "No map yet" still waits for the newest, and no older answer undoes a press. A reply that changes nothing draws nothing.
 async function load(path: string, fetch: boolean): Promise<void> {
   const pending = pendingViews.get(path);
   const writes = layoutWrites.get(path);
-  const reply = await latest((writes ?? Promise.resolve()).then(async () => {
+  const ask = ++asks;
+  const { state, build } = await (writes ?? Promise.resolve()).then(async () => {
     const state = await readAgainOnFailure(() => invoke("map_state", { project: path, fetch }));
     // A checkout file can exist before the server has verified and backed up the build; a build on screen hears that a map appeared.
     const build = state.from === "checkout" || (scanned?.project === path && state.status !== "none") ? await readDraft(path) : null;
     appearedNotice(path, build);
     return { state, build };
-  })).catch((e: unknown) => {
+  }).catch((e: unknown) => {
     // Only a map not yet shown has its place to say it; one on the screen stays, and the failure is logged.
     if (path === project && loaded === null) {
       unread = true;
@@ -271,8 +274,8 @@ async function load(path: string, fetch: boolean): Promise<void> {
     }
     throw e;
   });
-  if (!reply || path !== project || !mapShown()) return;
-  const { state, build } = reply;
+  const first = loaded === null && state.status === "loaded";
+  if ((ask !== asks && !first) || path !== project || !mapShown()) return;
   if (writes !== layoutWrites.get(path)) return load(path, fetch);
   excludeFailed = (build?.save?.state === "saved" && state.source === build.map && build.save.exclude_failed) || (!!state.source && restoredUnexcluded.get(path) === state.source);
   if (state.from === "checkout" && (scanned?.project === path || build?.save?.state === "failed" || build?.save?.state === "saving")) {
@@ -402,6 +405,11 @@ export function projectsChanged() {
 
 /** Reads the map again, for a change the view itself made (a tier, Clear fog); the payload decides whether it draws. */
 export const reloadMap = () => (project === null ? Promise.resolve() : load(project, false));
+
+/** Reads the shown map again and has a failed check of what landed run once more (#1685). */
+export function checkLanded() {
+  if (project !== null) load(project, true).catch(failure("map"));
+}
 
 export function resumeRuns() {
   void invoke("runs_resume").then(reloadMap).catch(failure("runs_resume", "error"));
@@ -1930,8 +1938,8 @@ function measureCanvas(partsChanged = false) {
   // the estimate. The strip, ready and week lines never pan a view the user chose.
   const panels = document.querySelectorAll<HTMLElement>(".map-head > .map-place:not([hidden])");
   const panelHeight = [...panels].reduce((sum, panel) => sum + panel.offsetHeight, 0);
-  // The lines that come by themselves; what the user opens in the head closes again.
-  const lineHeight = element("map-introduction").offsetHeight + element("map-week").offsetHeight;
+  // A build's week line comes by itself; what the user opens in the head closes again. The live map's row has its height from the start.
+  const lineHeight = element("map-row").classList.contains("live") ? 0 : element("map-week").offsetHeight;
   const next = { x, y, w: surface.clientWidth, h: surface.clientHeight, windowWidth: innerWidth, windowHeight: innerHeight, panelHeight, lineHeight, headHeight };
   const before = rig?.user();
   const mode = before?.mode ?? saved?.mode ?? "following";
@@ -2384,6 +2392,8 @@ function drawShown() {
   const shown = loaded?.status === "loaded" && !past && diff?.source ? diff : null;
   const doc = !unverifiedSave && loaded?.status === "loaded" && loaded.source !== null ? parseMap(past?.source ?? shown?.source ?? loaded.source) : null;
   element("pre-flight-button").hidden = !doc?.ok;
+  // The live map's row has its place before the map is measured under it (#1685).
+  element("map-row").classList.toggle("live", !!doc?.ok && !past && !timeline);
   const misted = doc?.ok && !past && !timeline && doc.parts.some((part) => own(loaded?.fog, part.id));
   const laws = element("map-law-draft");
   if ((loaded?.from === "checkout" || loaded?.from === "default-branch") && doc?.ok && !past && !shown && !timeline) {
@@ -2396,15 +2406,10 @@ function drawShown() {
   }
   if (!doc?.ok || loaded?.from !== "checkout") element("map-ready").hidden = true;
   if (loaded && doc?.ok) {
-    const firstFrame = !rig;
     element("map-explain").replaceChildren();
     drawMenu(loaded, false);
     drawMap(body, loaded, doc, past, shown, built);
-    if (misted) {
-      introduce("mist");
-      // On first open, fit with the introduction already in the head. A live update keeps the current camera.
-      if (firstFrame) measureCanvas(true);
-    }
+    if (misted) introduce("mist");
     if (!past && !shown && loaded.from === "checkout" && doc.parts.length) markMap("live", loaded.project);
     return;
   }
@@ -2427,7 +2432,7 @@ function drawFirstMap(body: HTMLElement, unreadable: MapState | null) {
   // The empty view explains an unreadable map or offers a prompt when the scan could not run.
   const acts = { ...freeActs, edit: editScan, redraw: draw, note: scanned?.note ?? null, draft: startDraft, restore: restoreMap, refused: scanned?.refused ?? null, placed: scanned?.placed ?? [], targets: placedTargets(scanned), choose: choosePlaced, makeParts };
   // A build draws the live map's own week line, which Ready then keeps in sight.
-  if (!drafted) element("map-week").hidden = true;
+  if (!drafted) hideMapRow();
   const free = !drafted && unreadable && scan && scan !== "asking" && draft !== "asking" && drawScan(body, unreadable, scan, acts);
   if (drafted) {
     if (hasWords(draft.groups)) markMap("words", unreadable.project);

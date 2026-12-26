@@ -212,6 +212,8 @@ const covered = {
   "#port-line.cut": "install-hint.ts: the port line is cut text that scrolls in place (cut())",
   "#install-hint > .cut": "install-hint.ts: the install sentence is cut text that scrolls in place (cut())",
   ".bar-project": "map.ts: the top bar's project name has the project's path as its title",
+  ".map-row.live .week-words": "map-week.ts: the row's words are one line cut with an ellipsis; their hint holds the row's whole text (#1685)",
+  ".map-row.live .link.cut": "map-week.ts: Start with is cut text that scrolls in place (cut())",
   ".map-view": "map.ts: the map is cut at its rounded corner; the camera pans to what it cuts",
   ".map-panel": "panel.ts: the left panel's body scrolls, so nothing in it is cut; the panel only rounds its corners",
   ".plate-name": "map.ts: the plate's title holds the name, caption and purpose",

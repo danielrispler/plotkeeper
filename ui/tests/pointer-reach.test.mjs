@@ -10,6 +10,7 @@ const reasons = {
   ".hint-anchor": "the invisible box an SVG mark's hint anchors to holds no control and takes no pointer, so the mark under it does",
   ".layout-selection-ring": "the outline marks a selected layout item and lets its plate and controls receive input",
   ".map-selection-box": "the box shows the area of a Shift-drag while the canvas captures the pointer",
+  ".map-introduction": "the one-time line floats over the map's top left, holds no control and lets the pointer reach the plates under it (#1685)",
   ".map-light": "the PR brief's light runs over the links and is no control; the plates under it take the pointer",
   ".map-side": "the side area's empty space over the map lets the pointer reach the map; its sheet, drawer and not placed line turn pointer events back on",
   ".plate-fog": "the mist behind a plate holds no control, and the plate over it takes the pointer",

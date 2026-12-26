@@ -288,6 +288,12 @@ fn a_parts_birth_is_the_commit_time_its_id_first_entered_the_map_of_any_version(
         "",
     );
     commit_at("Drop b", &[("system-map.json", &without_b)], 400);
+    std::fs::remove_file(rig.dir.path().join("system-map.json")).unwrap();
+    commit_at("No map", &[], 420);
+    // A map git cannot read is passed over, though it had c first.
+    let lost = MAP.replace(r#""id":"b""#, r#""id":"c""#);
+    commit_at("Lost", &[("system-map.json", &lost)], 440);
+    let blob = run(rig.dir.path(), &["rev-parse", "HEAD:system-map.json"]);
     // A version 2 map, with `purpose` and `holds` in place of `description`, adds c and brings b back.
     let v2 = r#"{"version":2,"parts":[
       {"id":"a","name":"A","caption":"c","purpose":"p","holds":[],"tier":"core","paths":["a/"]},
@@ -296,8 +302,10 @@ fn a_parts_birth_is_the_commit_time_its_id_first_entered_the_map_of_any_version(
       "actors":[],"links":[],"ignored":[],"laws":[]}"#;
     commit_at("Add c", &[("system-map.json", v2)], 500);
     commit_at("Unrelated", &[("x", "2")], 600);
+    let object = rig.dir.path().join(".git/objects").join(&blob[..2]);
+    std::fs::remove_file(object.join(&blob[2..])).unwrap();
     let wanted = ["a", "b", "c", "nobody"].map(String::from);
-    let found = part_births(Path::new(&rig.main), &wanted).unwrap();
+    let found = part_births(Path::new(&rig.main), "main", &wanted).unwrap();
     let expected: BTreeMap<String, u64> = [("a", 200), ("b", 200), ("c", 500)]
         .into_iter()
         .map(|(id, at)| (id.to_string(), at))
@@ -308,7 +316,7 @@ fn a_parts_birth_is_the_commit_time_its_id_first_entered_the_map_of_any_version(
 #[test]
 fn a_failed_read_of_births_is_none_not_an_empty_answer() {
     let dir = tempfile::tempdir().unwrap();
-    assert_eq!(part_births(dir.path(), &["a".to_string()]), None);
+    assert_eq!(part_births(dir.path(), "main", &["a".to_string()]), None);
 }
 
 #[test]
@@ -325,7 +333,7 @@ fn a_parts_birth_follows_first_parents_only() {
     git_at(rig.dir.path(), 300, &["commit", "-q", "-m", "Side adds c"]);
     run(rig.dir.path(), &["checkout", "-q", "main"]);
     assert!(
-        part_births(Path::new(&rig.main), &["c".to_string()])
+        part_births(Path::new(&rig.main), "main", &["c".to_string()])
             .unwrap()
             .is_empty()
     );
@@ -336,7 +344,7 @@ fn a_parts_birth_follows_first_parents_only() {
         &["merge", "-q", "--no-ff", "-m", "Merge side (#5)", "side"],
     );
     assert_eq!(
-        part_births(Path::new(&rig.main), &["c".to_string()])
+        part_births(Path::new(&rig.main), "main", &["c".to_string()])
             .unwrap()
             .get("c"),
         Some(&900)

@@ -313,7 +313,11 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         )),
         "map_pending_pr" => res(app.drafts.pending_pr(&arg::<String>(a, "project")?)),
         "map_pending_discard" => res(app.drafts.pending_discard(&arg::<String>(a, "project")?)),
-        "map_know" => res(crate::map::map_know(arg(a, "project")?, arg(a, "part")?)),
+        "map_know" => res(crate::map::map_know(
+            arg(a, "project")?,
+            arg(a, "part")?,
+            arg(a, "commits")?,
+        )),
         "map_refresher" => res(crate::map::map_refresher(
             arg(a, "project")?,
             arg(a, "part")?,

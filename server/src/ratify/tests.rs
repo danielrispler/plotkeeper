@@ -818,6 +818,15 @@ mod git_repo {
             .unwrap();
     }
 
+    /// `pending` once the landed commits' changes were read.
+    fn pending_read(cache: &ChangesCache, repo: &Path, project: &Project) -> Vec<Pending> {
+        let refs = Refs::read(repo);
+        read_changes(cache, repo, &refs, project).unwrap();
+        let (found, known) = pending(cache, repo, &refs, project);
+        assert!(known, "every landed commit's changes were read");
+        found
+    }
+
     #[test]
     fn the_sheet_lists_what_landed_after_the_first_run_without_a_record() {
         let (dir, main) = repo();
@@ -831,7 +840,7 @@ mod git_repo {
             since: 1_050_000_000,
             ..Project::default()
         };
-        let got: Vec<(u64, &str, String)> = pending(&changes, repo, &project)
+        let got: Vec<(u64, &str, String)> = pending_read(&changes, repo, &project)
             .iter()
             .map(|p| (p.pr, p.kind.as_str(), p.id.clone()))
             .map(|(pr, k, id)| {
@@ -866,7 +875,7 @@ mod git_repo {
             extra: BTreeMap::new(),
         });
         assert!(
-            !pending(&changes, repo, &project)
+            !pending_read(&changes, repo, &project)
                 .iter()
                 .any(|p| p.id == "l1")
         );
@@ -881,7 +890,7 @@ mod git_repo {
             extra: BTreeMap::new(),
         });
         assert!(
-            pending(&changes, repo, &project)
+            pending_read(&changes, repo, &project)
                 .iter()
                 .any(|p| p.pr == 1 && p.id == "l2")
         );
@@ -987,7 +996,7 @@ mod git_repo {
             since: 1_000_000_000,
             ..Project::default()
         };
-        let got = pending(&ChangesCache::default(), Path::new(&main), &project);
+        let got = pending_read(&ChangesCache::default(), Path::new(&main), &project);
         assert!(
             got.iter().any(|p| p.pr == 1 && p.id == "l3"),
             "PR 1 landed after the first run: {got:?}"

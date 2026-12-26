@@ -144,6 +144,9 @@ pub struct MapState {
     /// The shown map’s open flags, one row per affected part and item.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub drift_flags: Vec<crate::map_drift::DriftFlag>,
+    /// The check of what landed (spec #1683), while it runs or after it failed: `fog`, `unread` and `ratify` may lack the newest commits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub landed_check: Option<LandedCheck>,
 }
 
 impl MapState {
@@ -322,74 +325,224 @@ pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string())
 }
 
+/// Why the check of what landed (spec #1683) did not end: nothing it found is kept, and the next check does it all again.
+#[derive(Debug)]
+pub enum CheckFailed {
+    /// Git did not answer a read: its arguments, the commit or ref it was of, and what went wrong.
+    Git {
+        read: Vec<String>,
+        of: String,
+        error: RunError,
+    },
+    /// What the check found could not be saved, with the reason.
+    Save(String),
+}
+
+impl std::fmt::Display for CheckFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CheckFailed::Git { read, error, .. } => write!(f, "git {}: {error}", read.join(" ")),
+            CheckFailed::Save(why) => write!(f, "not saved: {why}"),
+        }
+    }
+}
+
+/// [`git`] for the check of what landed, which must tell a git that failed from an answer; `of` is the commit or ref the read is of.
+pub(crate) fn checked_git(repo: &Path, of: &str, args: &[&str]) -> Result<String, CheckFailed> {
+    let out = run_until(run::git(repo).args(args), GIT_READ_LIMIT);
+    out.map(|out| String::from_utf8_lossy(&out.stdout).trim_end().to_string())
+        .map_err(|error| CheckFailed::Git {
+            read: args.iter().map(ToString::to_string).collect(),
+            of: of.to_string(),
+            error,
+        })
+}
+
+/// [`checked_git`] for a question git answers "no" by its exit code 1: none then.
+pub(crate) fn asked_git(
+    repo: &Path,
+    of: &str,
+    args: &[&str],
+) -> Result<Option<String>, CheckFailed> {
+    match checked_git(repo, of, args) {
+        Ok(said) => Ok(Some(said)),
+        Err(CheckFailed::Git {
+            error: RunError::Failed(out),
+            ..
+        }) if out.status.code() == Some(1) => Ok(None),
+        Err(why) => Err(why),
+    }
+}
+
+/// Whether `repo` is a shallow clone, whose history stops at a commit git shows with no parent.
+pub(crate) fn is_shallow(repo: &Path) -> bool {
+    git(repo, &["rev-parse", "--is-shallow-repository"]).is_ok_and(|said| said == "true")
+}
+
 /// The ref the map is read from, and a note when it is not `origin`'s: `origin/HEAD`'s target, else the local `main` or
 /// `master`, else none.
 pub fn default_ref(repo: &Path) -> Option<(String, Option<String>)> {
-    if let Ok(head) = git(
-        repo,
-        &["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"],
-    ) && !head.is_empty()
-    {
-        return Some((head, None));
+    named_default(&|args| git(repo, args).ok()).map(|(reference, note, _)| (reference, note))
+}
+
+/// [`default_ref`], asking git by `ask` (none: git said no, or nothing), with the commit of a local one, which that asks for.
+fn named_default(
+    ask: &impl Fn(&[&str]) -> Option<String>,
+) -> Option<(String, Option<String>, Option<String>)> {
+    let head = ask(&["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"]);
+    if let Some(head) = head.filter(|head| !head.is_empty()) {
+        return Some((head, None, None));
     }
     ["main", "master"].into_iter().find_map(|name| {
-        git(
-            repo,
-            &["rev-parse", "--verify", "-q", &format!("refs/heads/{name}")],
-        )
-        .ok()?;
-        Some((
-            name.to_string(),
-            Some(format!(
-                "origin/HEAD is not set, so this is the local {name}"
-            )),
-        ))
+        let commit = ask(&["rev-parse", "--verify", "-q", &format!("refs/heads/{name}")])?;
+        let note = format!("origin/HEAD is not set, so this is the local {name}");
+        Some((name.to_string(), Some(note), Some(commit)))
     })
+}
+
+/// The default branch as one read of git found it.
+#[derive(Clone)]
+pub(crate) struct DefaultBranch {
+    /// As [`default_ref`] gives it, with its note.
+    reference: String,
+    note: Option<String>,
+    /// The commit it was at; none when git did not give it.
+    pub commit: Option<String>,
+}
+
+impl DefaultBranch {
+    /// Asks git by `ask`, as [`named_default`] does.
+    fn read(ask: &impl Fn(&[&str]) -> Option<String>) -> Option<Self> {
+        let (reference, note, commit) = named_default(ask)?;
+        let commit = commit.or_else(|| ask(&["rev-parse", &reference]));
+        Some(Self {
+            reference,
+            note,
+            commit,
+        })
+    }
+}
+
+/// Where a repository's default branch is, as one read of git found it (spec #1683, "Ask once"). A map read, and a check of what
+/// landed, reads it once and hands it to all that needs it, so its whole answer is about the same commits. Never kept for the next one.
+pub(crate) struct Refs {
+    /// The branch the map is read from; none when the repository has none.
+    pub default: Option<DefaultBranch>,
+    /// The commit of the local branch of the same name, when the default one is `origin`'s and there is one.
+    pub local: Option<String>,
+    /// The commit fog and This week walk to (#1377): the local default branch's when it holds `origin`'s tip (equal or ahead), so a local
+    /// commit counts before its push; `origin`'s when local is behind, has diverged or is missing; the local one's when `origin/HEAD` is
+    /// unset. The map's text still comes from `default` (ADR 0005).
+    pub walked: Option<String>,
+    /// The first question git did not answer. The map takes it for a "no"; the check of what landed fails by it.
+    failed: Option<CheckFailed>,
+    /// When git had answered.
+    read: Instant,
+}
+
+impl Refs {
+    pub(crate) fn read(repo: &Path) -> Self {
+        let failed = std::cell::RefCell::new(None);
+        let ask = |args: &[&str]| {
+            asked_git(repo, args.last().unwrap_or(&""), args).unwrap_or_else(|why| {
+                failed.borrow_mut().get_or_insert(why);
+                None
+            })
+        };
+        let default = DefaultBranch::read(&ask);
+        let local = (default.as_ref())
+            .and_then(|branch| local_of(&branch.reference, branch.note.as_deref()))
+            .and_then(|local| ask(&["rev-parse", "--verify", "-q", &local]));
+        let origins = default.as_ref().and_then(|branch| branch.commit.clone());
+        let walked = match (&origins, &local) {
+            (Some(origins), Some(local))
+                if origins == local
+                    || ask(&["merge-base", "--is-ancestor", origins, local]).is_some() =>
+            {
+                Some(local.clone())
+            }
+            _ => origins,
+        };
+        Self {
+            default,
+            local,
+            walked,
+            failed: failed.into_inner(),
+            read: Instant::now(),
+        }
+    }
+
+    /// These refs when git answered every question, else the first it did not.
+    pub(crate) fn answered(mut self) -> Result<Self, CheckFailed> {
+        self.failed.take().map_or(Ok(self), Err)
+    }
+
+    /// Whether git answered every question.
+    pub(crate) fn is_answered(&self) -> bool {
+        self.failed.is_none()
+    }
+
+    /// The commit the default branch was at.
+    pub(crate) fn commit(&self) -> Option<&str> {
+        self.default.as_ref()?.commit.as_deref()
+    }
+
+    /// The commits a check of what landed is about.
+    fn tips(&self) -> Tips {
+        match (&self.walked, self.commit()) {
+            _ if !self.is_answered() => Tips::Unknown,
+            (Some(walked), Some(default)) => Tips::At(walked.clone(), default.to_string()),
+            _ => Tips::NoBranch,
+        }
+    }
 }
 
 /// Where `head`, an open PR's, left the default branch ([`default_ref`]), else why that cannot be told.
 pub(crate) fn branch_base(repo: &Path, head: &str) -> Result<String, String> {
     let (reference, _) = default_ref(repo).ok_or("the repository has no default branch")?;
-    let mut base = run::git(repo);
-    match run_until(base.args(["merge-base", &reference, head]), GIT_READ_LIMIT) {
-        Ok(out) => Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string()),
-        // git's answer for two commits with none in common; a commit it does not have is another code.
-        Err(RunError::Failed(out)) if out.status.code() == Some(1) => {
-            let shallow = git(repo, &["rev-parse", "--is-shallow-repository"]);
-            Err(if shallow.is_ok_and(|said| said == "true") {
-                format!(
-                    "This clone is shallow: its history does not reach back to where the PR left {reference}. `git fetch --unshallow` gets the rest."
-                )
-            } else {
-                format!("The PR and {reference} have no commit in common.")
-            })
+    let base = asked_git(repo, head, &["merge-base", &reference, head]);
+    let base = base.map_err(|why| match why {
+        CheckFailed::Git { error, .. } => error.to_string(),
+        CheckFailed::Save(why) => why,
+    })?;
+    base.ok_or_else(|| {
+        if is_shallow(repo) {
+            format!(
+                "This clone is shallow: its history does not reach back to where the PR left {reference}. `git fetch --unshallow` gets the rest."
+            )
+        } else {
+            format!("The PR and {reference} have no commit in common.")
         }
-        Err(e) => Err(e.to_string()),
+    })
+}
+
+/// What a walk compares `commit` with: its `first_parent`, none for a root commit. A shallow clone shows its oldest commit as one too, and
+/// git fails on that one's `^`.
+pub(crate) fn compared_with(repo: &Path, commit: &str, first_parent: &str) -> Option<String> {
+    match first_parent {
+        "" if !is_shallow(repo) => None,
+        "" => Some(format!("{commit}^")),
+        parent => Some(parent.to_string()),
     }
 }
 
-/// [`default_ref`], with the local branch of the same name when it is `origin`'s (`origin/main`: `refs/heads/main`, which may not
-/// exist).
-pub(crate) fn default_refs(repo: &Path) -> Option<(String, Option<String>)> {
-    let (reference, note) = default_ref(repo)?;
-    let local = note
-        .is_none()
-        .then(|| reference.split_once('/'))
-        .flatten()
-        .map(|(_, name)| format!("refs/heads/{name}"));
-    Some((reference, local))
+/// The local branch of the same name as `reference`, a [`default_ref`] with its `note`, when that is `origin`'s (`origin/main`:
+/// `refs/heads/main`, which may not exist).
+fn local_of(reference: &str, note: Option<&str>) -> Option<String> {
+    if note.is_some() {
+        return None;
+    }
+    let (_, name) = reference.split_once('/')?;
+    Some(format!("refs/heads/{name}"))
 }
 
-/// The ref fog and This week walk (#1377): the local default branch when it holds `origin`'s tip (equal or ahead), so a local
-/// commit counts before its push; `origin`'s when local is behind, has diverged or is missing; the local one when `origin/HEAD`
-/// is unset. The map's text still comes from [`default_ref`] (ADR 0005).
-pub(crate) fn walked_ref(repo: &Path) -> Option<String> {
-    let (reference, local) = default_refs(repo)?;
-    let Some(local) = local else {
-        return Some(reference);
-    };
-    let holds_origin = git(repo, &["merge-base", "--is-ancestor", &reference, &local]).is_ok();
-    Some(if holds_origin { local } else { reference })
+/// [`Refs::walked`], for what needs nothing else of them; an error when git did not say where it is.
+pub(crate) fn walked_tip(repo: &Path) -> Result<Option<String>, String> {
+    let refs = Refs::read(repo);
+    match refs.failed {
+        Some(why) if refs.walked.is_none() => Err(why.to_string()),
+        _ => Ok(refs.walked),
+    }
 }
 
 /// Reads `repo`'s map, with no user state yet, from the first source that has one (#753, "Reading the map"):
@@ -400,7 +553,16 @@ pub(crate) fn walked_ref(repo: &Path) -> Option<String> {
 /// A folder in no git repository has no map: `Status::NotGit`. Only the default branch is fetched, by `map_state`; the other two
 /// are read as they are.
 pub fn read_map(repo: &Path) -> MapState {
-    read_from(repo, pending_file)
+    read_from(
+        repo,
+        || DefaultBranch::read(&|args| git(repo, args).ok()),
+        pending_file,
+    )
+}
+
+/// [`read_map`] with the default branch as `refs` has it.
+pub(crate) fn read_map_at(repo: &Path, refs: &Refs) -> MapState {
+    read_from(repo, || refs.default.clone(), pending_file)
 }
 
 /// The map of a repository that never committed one, for its PR briefs (#753, "PR briefs while the map is not committed"): the
@@ -416,18 +578,22 @@ pub(crate) fn uncommitted_map(repo: &Path) -> Option<String> {
 /// The map the Map view shows for `repo` ([`read_checked`]): a default-branch map with its pending edits drawn in `source`. Update map
 /// (`map_draft.rs`) reads its scope from it.
 pub fn read_shown(repo: &Path) -> MapState {
-    read_checked(repo, pending_file)
+    read_checked(repo, &Refs::read(repo), pending_file)
 }
 
 /// `read_map` as the Map view shows it: for a `checkout` map that reads, also the problems `system-map check` finds in the working tree,
 /// for the banner over the map. The default branch's map gets none, since CI owns that; nor do the other readers, which need only the map.
 /// A default-branch map is drawn with its pending edits (`map_edits::drawn`), its own text kept in `committed`.
-fn read_checked(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapState {
-    let mut state = read_from(repo, pending);
+fn read_checked(
+    repo: &Path,
+    refs: &Refs,
+    pending: impl FnOnce(&str) -> Option<PathBuf>,
+) -> MapState {
+    let mut state = read_from(repo, || refs.default.clone(), pending);
     state.history = state
         .source
         .as_deref()
-        .and_then(|text| crate::history::Version::read(repo, text));
+        .and_then(|text| crate::history::Version::of(refs, text));
     if state.status == Status::None
         && let Ok(main) = studio_workbench::main_checkout(repo)
         && let Some(file) = crate::pr_briefs::project_path("first-map", &main)
@@ -535,8 +701,13 @@ pub(crate) fn read_pending(file: &Path) -> Option<PendingFile> {
     }
 }
 
-/// `read_map` with the pending file of each main checkout given by `pending`.
-fn read_from(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapState {
+/// `read_map` with the default branch given by `default`, asked only in a git repository, and the pending file of each main checkout
+/// by `pending`.
+fn read_from(
+    repo: &Path,
+    default: impl FnOnce() -> Option<DefaultBranch>,
+    pending: impl FnOnce(&str) -> Option<PathBuf>,
+) -> MapState {
     let mut state = MapState {
         project: repo.display().to_string(),
         status: Status::None,
@@ -574,6 +745,7 @@ fn read_from(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapS
         drifted: Vec::new(),
         not_verified: BTreeMap::new(),
         drift_flags: Vec::new(),
+        landed_check: None,
     };
     let Ok(main) = studio_workbench::main_checkout(repo) else {
         state.status = Status::NotGit;
@@ -581,13 +753,14 @@ fn read_from(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapS
         return state;
     };
     // The default branch's ref and commit stay known whichever source the map comes from: micro-worlds build at that commit.
-    let committed = match default_ref(repo) {
-        Some((reference, note)) => {
-            state.commit = git(repo, &["rev-parse", &reference]).ok();
-            state.note = note;
-            state.reference = Some(reference.clone());
-            // A missing file reads on; so does any other failure of `git show`, since the ref was just found.
-            git(repo, &["show", &format!("{reference}:{MAP_FILE}")]).ok()
+    let committed = match default() {
+        Some(branch) => {
+            state.commit = branch.commit;
+            state.note = branch.note;
+            state.reference = Some(branch.reference);
+            // A missing file reads on; so does any other failure of `git show`, since the commit was just found.
+            (state.commit.as_ref())
+                .and_then(|commit| git(repo, &["show", &format!("{commit}:{MAP_FILE}")]).ok())
         }
         None => {
             state.note = Some("this repository has no default branch to read".into());
@@ -813,16 +986,326 @@ fn fetch_later(
     })
 }
 
-/// After the Map view's fetch of `project`, done or skipped: its fog is walked, and its first walk starts it clear at the fetched
-/// tip. A fetch that `moved` the default branch draws the map again.
-fn landed(app: &crate::App, project: &str, moved: bool) {
-    let repo = Path::new(project);
+/// After the Map view's fetch of `project`, done or skipped: what landed is checked, and a project's first open starts its fog clear at
+/// the fetched tip. A fetch that `moved` the default branch, and a check that ended, draw the map again.
+fn landed(app: &Arc<crate::App>, project: &str, moved: bool) {
     let Ok(file) = state_file() else { return };
-    if let Err(why) = crate::fog::refresh(repo, &file, project, true) {
-        log::warn!("map: fog of {project} failed: {why}");
+    if read_user(&file, project).fog.processed.is_none()
+        && let Err(why) = crate::fog::refresh(Path::new(project), &file, project, true)
+    {
+        log::warn!("map: the mist of {project} was not started: {why}");
     }
-    if moved {
+    let checked = check_landed(app, project, &file, false);
+    if moved || checked {
         app.events.emit("map-landed", project.into());
+    }
+}
+
+/// What the map says of the check of what landed (spec #1683); `LandedCheck` in `ui/types.ts`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "state", rename_all = "lowercase")]
+pub enum LandedCheck {
+    Checking,
+    /// The words of Why?: what the failure means for the map, what happened, and what to do, with a command to run when there is one.
+    Failed {
+        means: String,
+        why: String,
+        fix: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        command: Option<String>,
+    },
+}
+
+/// The commits a check of what landed is about.
+#[derive(PartialEq)]
+enum Tips {
+    /// Git did not say.
+    Unknown,
+    /// The repository has no default branch.
+    NoBranch,
+    /// The walked branch's tip and the default branch's.
+    At(String, String),
+}
+
+/// The check of what landed, one at a time per project (spec #1683): the walk that files the mist (`fog::refresh`), then the map changes
+/// that wait for a decision (`ratify::read_changes`). The map's read starts it behind its answer; the thread after a fetch and the end of
+/// an agent's turn run it themselves. The state is kept in memory only.
+#[derive(Default)]
+pub struct LandedChecks(Mutex<HashMap<String, LandedSlot>>);
+
+#[derive(Default)]
+struct LandedSlot {
+    running: bool,
+    /// A call came while the check ran, so it looks once more whether the tips moved before it ends.
+    again: bool,
+    /// The last check that ended.
+    ended: Option<LandedEnd>,
+}
+
+struct LandedEnd {
+    /// The tips it was of, and when it began to read them.
+    tips: Tips,
+    read: Instant,
+    /// Why it failed, when it did.
+    failed: Option<LandedCheck>,
+}
+
+/// What a call to look at a project's check is told: what the map says of it, and the check when it is this call's to run.
+type Looked = (Option<LandedCheck>, Option<LandedClaim>);
+
+/// The right to run a project's one check. Dropped before the check ended (its thread panicked, or was never started), it frees the
+/// project, which never stays at "checking".
+struct LandedClaim {
+    checks: Arc<LandedChecks>,
+    project: String,
+    ended: bool,
+}
+
+impl Drop for LandedClaim {
+    fn drop(&mut self) {
+        if !self.ended
+            && let Some(slot) = self.checks.slots().get_mut(&self.project)
+        {
+            slot.running = false;
+            slot.again = false;
+        }
+    }
+}
+
+impl LandedChecks {
+    fn slots(&self) -> std::sync::MutexGuard<'_, HashMap<String, LandedSlot>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Looks at `project`'s check, whose branches are at `refs`; `needed`: something landed was not checked. A running one is left to
+    /// it. One that ended at these tips is not run again, so the redraw it causes never starts it, unless it failed and `again` asks.
+    /// Nor is one that read the branches after `refs` did: these are no newer than what it checked.
+    fn look(self: &Arc<Self>, project: &str, refs: &Refs, needed: bool, again: bool) -> Looked {
+        let mut slots = self.slots();
+        let slot = slots.entry(project.to_string()).or_default();
+        if slot.running {
+            slot.again = true;
+            return (Some(LandedCheck::Checking), None);
+        }
+        if !needed {
+            return (None, None);
+        }
+        if let Some(end) = &slot.ended
+            && (end.read >= refs.read
+                || (end.tips == refs.tips() && !(again && end.failed.is_some())))
+        {
+            return (end.failed.clone(), None);
+        }
+        slot.running = true;
+        drop(slots);
+        let claim = LandedClaim {
+            checks: self.clone(),
+            project: project.to_string(),
+            ended: false,
+        };
+        (Some(LandedCheck::Checking), Some(claim))
+    }
+}
+
+impl LandedClaim {
+    /// Runs `check`, which says why it failed, on the refs `read` gives, and again while their tips moved since it began. No lock is
+    /// held while either runs.
+    fn run(mut self, read: impl Fn() -> Refs, check: impl Fn(Refs) -> Option<LandedCheck>) {
+        let mut last: Option<LandedEnd> = None;
+        loop {
+            // Read once the project is claimed: refs from before could be older than what the last check processed.
+            let began = Instant::now();
+            let refs = read();
+            let tips = refs.tips();
+            let failed = match last {
+                Some(end) if end.tips == tips => end.failed,
+                _ => check(refs),
+            };
+            last = Some(LandedEnd {
+                tips,
+                read: began,
+                failed,
+            });
+            let mut slots = self.checks.slots();
+            let slot = slots.entry(self.project.clone()).or_default();
+            // Looked at and ended under one lock, so a call after it starts a check of its own.
+            if std::mem::take(&mut slot.again) {
+                continue;
+            }
+            slot.running = false;
+            slot.ended = last;
+            drop(slots);
+            self.ended = true;
+            return;
+        }
+    }
+}
+
+/// Whether something landed on `tips` that `user`'s mist does not have, or whose map changes are not `known`. Nothing is, before the
+/// project's first open started its mist. `user` is read before the tips: a mark read after them may have moved past them.
+fn landed_unchecked(user: &UserState, tips: &Tips, known: bool) -> bool {
+    let fog = &user.fog;
+    let walked = match tips {
+        Tips::At(walked, _) => fog.processed.as_ref() == Some(walked),
+        Tips::NoBranch => true,
+        Tips::Unknown => false,
+    };
+    fog.processed.is_some() && !(walked && fog.reviews_started && known)
+}
+
+/// Checks what landed in `project` on this thread, unless a check of it runs, which then looks once more. `again`: also after a failure
+/// at the same tips. Whether a check ended here, so the map must be read again.
+pub(crate) fn check_landed(app: &crate::App, project: &str, file: &Path, again: bool) -> bool {
+    let user = read_user(file, project);
+    if user.fog.processed.is_none() {
+        return false;
+    }
+    let refs = Refs::read(Path::new(project));
+    let (_, known) = pending_ratify(app, project, &refs);
+    let needed = landed_unchecked(&user, &refs.tips(), known);
+    let (_, claim) = app.landed.look(project, &refs, needed, again);
+    claim.is_some_and(|claim| {
+        run_landed(app, claim, file);
+        true
+    })
+}
+
+/// Runs the claimed check of what landed: the walk, then the map changes.
+fn run_landed(app: &crate::App, claim: LandedClaim, file: &Path) {
+    let project = claim.project.clone();
+    let repo = Path::new(&project);
+    let check = |refs: Refs| {
+        let walked = refs.answered().and_then(|refs| {
+            crate::fog::refresh_to(repo, &refs, file, &project)?;
+            Ok(refs)
+        });
+        let (means, failed) = match walked {
+            Err(failed) => {
+                let walked = read_user(file, &project).fog.processed;
+                let up_to = short(walked.as_deref().unwrap_or_default());
+                (
+                    format!(
+                        "The map works, and its mist is complete up to {up_to}. What landed after that may not show yet."
+                    ),
+                    failed,
+                )
+            }
+            Ok(refs) => {
+                let read = ratify_project(&project)
+                    .map_err(CheckFailed::Save)
+                    .and_then(|mine| crate::ratify::read_changes(&app.changes, repo, &refs, &mine));
+                (
+                    "The map works and its mist is up to date. Map changes that wait for your decision may be missing.".into(),
+                    read.err()?,
+                )
+            }
+        };
+        let (why, fix, command) = failed_words(repo, &failed);
+        // All that Why? says, then the whole of what git printed.
+        let run = command.as_deref().unwrap_or("nothing to run");
+        log::warn!(
+            "map: what landed in {project} was not checked. {means} {why} {fix} ({run}) {failed}"
+        );
+        Some(LandedCheck::Failed {
+            means,
+            why,
+            fix: fix.into(),
+            command,
+        })
+    };
+    claim.run(|| Refs::read(repo), check);
+}
+
+/// What Why? says of a failed check: what happened, what to do, and the command to run for it.
+fn failed_words(repo: &Path, failed: &CheckFailed) -> (String, &'static str, Option<String>) {
+    let (read, of, error) = match failed {
+        CheckFailed::Git { read, of, error } => (read, of, error),
+        CheckFailed::Save(why) => {
+            return (
+                format!("plotkeeper could not save what it found: {why}"),
+                "Check that the disk has room and that plotkeeper may write to its data folder, then try again.",
+                None,
+            );
+        }
+    };
+    match error {
+        RunError::Start(_) => (
+            "plotkeeper could not start git.".into(),
+            "Run this in a terminal. If it fails, install git or put it on the PATH, then restart plotkeeper.",
+            Some("git --version".into()),
+        ),
+        RunError::TimedOut(limit) => (
+            format!("Git did not answer within {} s.", limit.as_secs()),
+            "The computer may be busy. Try again when it is calmer.",
+            None,
+        ),
+        RunError::Failed(_) if is_shallow(repo) => (
+            format!(
+                "This clone is shallow: git lacks the history around {}.",
+                short(of)
+            ),
+            "Run this in the project's folder, then try again.",
+            Some("git fetch --unshallow".into()),
+        ),
+        RunError::Failed(_) => {
+            // Git may print how to call it after what went wrong.
+            let said = error.to_string();
+            let wrong = |line: &&str| line.starts_with("fatal:") || line.starts_with("error:");
+            let last = (said.lines().rfind(wrong).or(said.lines().next_back()))
+                .unwrap_or_default()
+                .trim();
+            (
+                format!("Git could not read {}: {last}", short(of)),
+                "Run this in the project's folder to see the same failure. If git names a missing object, `git fetch --refetch` downloads the history again and brings it back.",
+                Some(pasted(read)),
+            )
+        }
+    }
+}
+
+/// A commit's short form, as the page shows it; a ref is whole.
+fn short(of: &str) -> &str {
+    let hash = of.trim_end_matches('^');
+    if hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        &hash[..7]
+    } else {
+        of
+    }
+}
+
+/// `git` with `args` as a line to paste into a shell. A branch's name is anyone's words, so what is not plain is quoted.
+fn pasted(args: &[String]) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_=./:,%@+".contains(c);
+    let quoted = args.iter().map(|arg| {
+        if !arg.is_empty() && arg.chars().all(plain) {
+            arg.clone()
+        } else {
+            format!("'{}'", arg.replace('\'', r"'\''"))
+        }
+    });
+    std::iter::once("git".to_string())
+        .chain(quoted)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `project`'s record of what was ratified, started now when it has none.
+fn ratify_project(project: &str) -> Result<crate::ratify::Project, String> {
+    let file = crate::ratify::file()?;
+    crate::ratify::start(&file, project, crate::ratify::now())
+}
+
+/// The items of `project` not yet ratified, of the commits landed at `refs` whose changes are known, and whether all of them are.
+fn pending_ratify(
+    app: &crate::App,
+    project: &str,
+    refs: &Refs,
+) -> (Vec<crate::ratify::Pending>, bool) {
+    match ratify_project(project) {
+        Ok(mine) => crate::ratify::pending(&app.changes, Path::new(project), refs, &mine),
+        Err(_) => (Vec::new(), false),
     }
 }
 
@@ -865,15 +1348,14 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     }
     let repo = Path::new(&project);
     let file = state_file()?;
-    // Only the fetch's thread starts a project's fog (`landed`), so a first open starts clear at the fetched tip.
-    if let Err(why) = crate::fog::refresh(repo, &file, &project, false) {
-        log::warn!("map: fog of {project} failed: {why}");
-    }
     // The first map with this build is every part's staleness baseline.
     if let Err(why) = crate::staleness::start(&file, &project, crate::ratify::now()) {
         log::warn!("map: staleness of {project} failed: {why}");
     }
-    let mut state = read_checked(repo, pending_file);
+    // Before the refs, for the look at the check of what landed: another thread may move the mark on while the rest is read.
+    let before = read_user(&file, &project);
+    let refs = Refs::read(repo);
+    let mut state = read_checked(repo, &refs, pending_file);
     // The free check (#1102): turn ends check a project once its map was read; a focus checks when `HEAD` moved, behind the answer.
     if let Ok(main) = studio_workbench::main_checkout(repo) {
         app.free_checks.opened(&main);
@@ -908,7 +1390,7 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     let measured = state.measured().map(str::to_string);
     if let Some(source) = &measured {
         measure_fog(&mut state, &file, &project, source);
-        let born = crate::staleness::births(&app.births, repo, state.commit.as_deref(), source);
+        let born = crate::staleness::births(&app.births, repo, refs.commit(), source);
         let now = crate::ratify::now();
         state.stale = crate::staleness::bands(&state.user, source, &born, now);
         state.stale_why = crate::staleness::lines(&state.user, source, &born, now);
@@ -917,10 +1399,8 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     state.ready = app.prs.ready(&project);
     state.pr_consent = crate::settings::pr_consent(&project);
     app.briefs.annotate(&project, &mut state.ready);
-    state.ratify = crate::ratify::file()
-        .and_then(|file| crate::ratify::start(&file, &project, crate::ratify::now()))
-        .map(|mine| crate::ratify::pending(&app.changes, repo, &mine))
-        .unwrap_or_default();
+    let known;
+    (state.ratify, known) = pending_ratify(app, &project, &refs);
     // The record of runs and the plan, read once for every cost figure the state carries.
     let costs = app.runner.costs();
     state.runs = app.runner.runs_with(&project, &costs);
@@ -930,7 +1410,35 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     state.micro_worlds = app.worlds.state(&project, state.commit.as_deref(), &costs);
     state.law_patches = app.laws.patches(&project, &costs);
     state.law_estimate = Some(costs.estimate(crate::runner::Kind::BackLaw, 1));
+    state.landed_check = check_behind(app, &project, &file, &before, &refs, known, fetch);
     Ok(state)
+}
+
+/// What the answer about `refs` says of the check of what landed; `user` is the user's state as read before them. The check it needs
+/// starts on a thread of its own, last of all, so it holds up no answer; the page reads the map again when it ended (`map-landed`).
+/// `again`: the page asked with a fetch (Try again, a focus), so a failed one is started again.
+fn check_behind(
+    app: &Arc<crate::App>,
+    project: &str,
+    file: &Path,
+    user: &UserState,
+    refs: &Refs,
+    known: bool,
+    again: bool,
+) -> Option<LandedCheck> {
+    // Only the fetch's thread starts a project's mist (`landed`), so a first open starts clear at the fetched tip and says nothing.
+    user.fog.processed.as_ref()?;
+    let needed = landed_unchecked(user, &refs.tips(), known);
+    let (said, claim) = app.landed.look(project, refs, needed, again);
+    if let Some(claim) = claim {
+        let (app, file) = (app.clone(), file.to_path_buf());
+        std::thread::spawn(move || {
+            let project = claim.project.clone();
+            run_landed(&app, claim, &file);
+            app.events.emit("map-landed", project.into());
+        });
+    }
+    said
 }
 
 /// Fog on `source`, the map fog measures: each misted part, what it has not caught up on, and Next to read. The first map state whose
@@ -947,9 +1455,11 @@ fn measure_fog(state: &mut MapState, file: &Path, project: &str, source: &str) {
     }
 }
 
-/// Mark as caught up: clears `part`'s fog. It records no staleness activity: dismissing is not learning (#1372).
-pub fn map_know(project: String, part: String) -> Result<UserState, String> {
-    crate::fog::clear(&state_file()?, &project, &part)
+/// Mark as caught up: clears `commits`, the ones the part's card listed, from `part`'s fog and nothing that landed since. It records no
+/// staleness activity: dismissing is not learning (#1372).
+pub fn map_know(project: String, part: String, commits: Vec<String>) -> Result<UserState, String> {
+    let commits = commits.into_iter().collect();
+    crate::fog::clear_commits(&state_file()?, &project, &commits, &[part].into())
 }
 
 /// The refresher of `part` was seen to its last row (#1381): an activity on the part, which clears its staleness band.
@@ -1447,8 +1957,8 @@ impl FreeChecks {
             return Vec::new();
         };
         let mut cache = self.with_slot(main, |slot| std::mem::take(&mut slot.drift));
-        let found =
-            crate::map_drift::drifted_with_flags(repo, main, shown, &mut cache, &state.drift_flags);
+        let (tip, flags) = (state.commit.as_deref(), &state.drift_flags);
+        let found = crate::map_drift::drifted_at(repo, main, shown, tip, &mut cache, flags);
         self.with_slot(main, |slot| slot.drift = cache);
         found.into_iter().map(|part| part.id).collect()
     }

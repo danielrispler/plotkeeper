@@ -9,8 +9,9 @@ use std::{
     rc::Rc,
     sync::{Arc, LazyLock, Mutex},
 };
+use studio_workbench::run;
 
-use crate::map::{default_ref, git};
+use crate::map::{GIT_READ_LIMIT, git};
 
 /// The two inputs that can independently change a strip, even with origin still.
 #[derive(Debug, PartialEq, Serialize)]
@@ -20,10 +21,9 @@ pub struct Version {
 }
 
 impl Version {
-    pub(crate) fn read(repo: &Path, source: &str) -> Option<Self> {
-        let reference = crate::map::walked_ref(repo)?;
+    pub(crate) fn of(refs: &crate::map::Refs, source: &str) -> Option<Self> {
         Some(Self {
-            head: git(repo, &["rev-parse", "--verify", &reference]).ok()?,
+            head: refs.walked.clone()?,
             map_hash: crate::map_review::hash(source),
         })
     }
@@ -130,7 +130,7 @@ pub(crate) fn landing(repo: &Path, commit: &str) -> Result<Landing, String> {
 /// Only a number-keyed record needs this check. Look for a later use of
 /// the number, never for the requested commit itself.
 pub(crate) fn newest(repo: &Path, number: u64, commit: &str) -> bool {
-    let Some(reference) = crate::map::walked_ref(repo) else {
+    let Ok(Some(tip)) = crate::map::walked_tip(repo) else {
         return false;
     };
     git(
@@ -139,7 +139,7 @@ pub(crate) fn newest(repo: &Path, number: u64, commit: &str) -> bool {
             "log",
             "--first-parent",
             "--format=%s",
-            &format!("{commit}..{reference}"),
+            &format!("{commit}..{tip}"),
             "--",
         ],
     )
@@ -180,6 +180,26 @@ fn map_text(repo: &Path, commit: &str) -> Option<String> {
         &["show", &format!("{commit}:{}", system_map::MAP_FILE)],
     )
     .ok()
+}
+
+/// How many map versions one git reads: a walk that stops early has read few it did not need.
+const VERSIONS: usize = 64;
+
+/// Each of `commits` with the text of its map, trimmed at the end as [`git`] does, [`VERSIONS`] read by one git once the walk comes
+/// to them. None where that git gave no text, for the caller to ask about that commit alone.
+pub(crate) fn map_versions<'a>(
+    repo: &Path,
+    commits: &[&'a str],
+) -> impl Iterator<Item = (&'a str, Option<String>)> {
+    commits.chunks(VERSIONS).flat_map(move |commits| {
+        let maps: Vec<_> = commits
+            .iter()
+            .map(|commit| format!("{commit}:{}", system_map::MAP_FILE))
+            .collect();
+        let texts = run::texts(repo, &maps, GIT_READ_LIMIT);
+        let trimmed = |text: Option<String>| text.map(|text| text.trim_end().to_string());
+        commits.iter().copied().zip(texts.into_iter().map(trimmed))
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -411,7 +431,7 @@ pub fn part_history(
     let Some(today) = state.source else {
         return Ok(Page::default());
     };
-    let Some(version) = Version::read(repo, &today) else {
+    let Some(version) = Version::of(&crate::map::Refs::read(repo), &today) else {
         return Ok(Page::default());
     };
     // read_map has already looked up the default tip, including when
@@ -501,12 +521,11 @@ pub fn part_history(
     }
 }
 
-/// When each part id of `wanted` first appeared in `system-map.json` on `repo`'s default branch: the committer time (unix seconds) of
+/// When each part id of `wanted` first appeared in `system-map.json` on `repo`'s default branch, up to its commit `tip`: the committer time (unix seconds) of
 /// the first first-parent commit whose map lists it. Only `parts[].id` is read, so a map of any version counts, and a commit whose map
 /// does not parse is passed over. An id never seen is left out; none when git's history cannot be read.
-pub fn part_births(repo: &Path, wanted: &[String]) -> Option<BTreeMap<String, u64>> {
+pub fn part_births(repo: &Path, tip: &str, wanted: &[String]) -> Option<BTreeMap<String, u64>> {
     let mut born = BTreeMap::new();
-    let (reference, _) = default_ref(repo)?;
     let log = git(
         repo,
         &[
@@ -514,17 +533,24 @@ pub fn part_births(repo: &Path, wanted: &[String]) -> Option<BTreeMap<String, u6
             "--first-parent",
             "--reverse",
             "--format=%H %ct",
-            &reference,
+            tip,
             "--",
             system_map::MAP_FILE,
         ],
     )
     .ok()?;
-    for (commit, at) in log.lines().filter_map(|line| line.split_once(' ')) {
+    let (commits, times): (Vec<_>, Vec<_>) =
+        log.lines().filter_map(|line| line.split_once(' ')).unzip();
+    let mut versions = map_versions(repo, &commits);
+    for at in times {
         if wanted.iter().all(|id| born.contains_key(id)) {
             break;
         }
-        let (Ok(at), Some(text)) = (at.parse::<u64>(), map_text(repo, commit)) else {
+        let Some((commit, text)) = versions.next() else {
+            break;
+        };
+        let (Ok(at), Some(text)) = (at.parse::<u64>(), text.or_else(|| map_text(repo, commit)))
+        else {
             continue;
         };
         let Ok(map) = serde_json::from_str::<serde_json::Value>(&text) else {
