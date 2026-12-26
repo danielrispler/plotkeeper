@@ -676,13 +676,20 @@ fn walk(
 /// records the tip as the start when `open` (the view being opened), so every part starts clear, and does nothing otherwise.
 ///
 /// A git that does not answer fails the whole walk: nothing is filed and the mark stays, so the next walk reads the same commits again.
+/// A walk another one overtook starts again from the mark that one left, so `Ok` means that what landed is filed.
 pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<(), CheckFailed> {
+    while !walk_to_tip(repo, file, project, open)? {}
+    Ok(())
+}
+
+/// One try of [`refresh`]; false when the mark moved meanwhile, so its walk was dropped.
+fn walk_to_tip(repo: &Path, file: &Path, project: &str, open: bool) -> Result<bool, CheckFailed> {
     let fog = read_user(file, project).fog;
     if fog.processed.is_none() && !open {
-        return Ok(());
+        return Ok(true);
     }
     let Some(reference) = checked_walked_ref(repo)? else {
-        return Ok(());
+        return Ok(true);
     };
     let head = checked_git(repo, &reference, &["rev-parse", &reference])?;
     let Some(done) = fog.processed.clone() else {
@@ -695,10 +702,10 @@ pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<()
             u.fog.processed = Some(head.clone());
         })
         .map_err(CheckFailed::Save)?;
-        return Ok(());
+        return Ok(true);
     };
     if done == head && fog.reviews_started {
-        return Ok(());
+        return Ok(true);
     }
     // A tip that no longer descends from the last one (a rebase, a reset, the walked branch switching sides) walks from their merge
     // base; what was filed before stays, and `apply` files each commit once. One with no commit in common walks nothing.
@@ -720,9 +727,10 @@ pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<()
         crate::map_drift::record_merge(data, project, pr, landed.as_deref())
             .map_err(CheckFailed::Save)?;
     }
+    let mut filed = false;
     update_user(file, project, |u| {
         if u.fog.reviews_started == fog.reviews_started {
-            apply(&mut u.fog, &done, head, found, source);
+            filed = apply(&mut u.fog, &done, head, found, source);
             u.fog.parts.retain(|_, entries| {
                 entries.retain(|e| !vanished.contains(&e.commit));
                 !entries.is_empty()
@@ -731,7 +739,7 @@ pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<()
         }
     })
     .map_err(CheckFailed::Save)?;
-    Ok(())
+    Ok(filed)
 }
 
 /// The commits `fog` holds entries of that neither the local default branch nor `origin`'s reaches any more (#1377): a rebased
@@ -870,10 +878,10 @@ fn files_after_reading(
 }
 
 /// Files a finished walk from `done` to `head`, unless the stored walk has moved since (an overlapping refresh filed it first,
-/// or "I know this" cleared in between): then the result is dropped, so nothing is filed twice or brought back.
-fn apply(fog: &mut FogState, done: &str, head: String, found: Found, source: &str) {
+/// or "I know this" cleared in between): then the result is dropped, so nothing is filed twice or brought back. Whether it was filed.
+fn apply(fog: &mut FogState, done: &str, head: String, found: Found, source: &str) -> bool {
     if fog.processed.as_deref() != Some(done) {
-        return;
+        return false;
     }
     for (commit, pr, filed) in found {
         match filed {
@@ -910,6 +918,7 @@ fn apply(fog: &mut FogState, done: &str, head: String, found: Found, source: &st
     }
     fog.reviews_started = true;
     fog.processed = Some(head);
+    true
 }
 
 /// Drops from the file entries of `commits` every path a part of `parts` owns in `map`, the map on screen; an entry left with no path

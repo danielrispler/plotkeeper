@@ -1338,6 +1338,30 @@ fn a_branch_that_moves_during_the_check_ends_in_the_newest_tips_mist() {
 }
 
 #[test]
+fn a_walk_that_another_one_overtook_goes_on_from_there_to_the_tip() {
+    let rig = Landing::new();
+    rig.land(2, "a");
+    let between = head(&rig.dir);
+    rig.land(3, "b");
+    let held = rig.hold("b/x\nsystem-map.json\n");
+    let (file, project) = (state_file().unwrap(), rig.project());
+    std::thread::scope(|scope| {
+        let walk = scope.spawn(|| crate::fog::refresh(&rig.dir, &file, &project, false));
+        rig.until("the walk", || rig.walks() == 1);
+        // What a walk that read the tip between the two leaves.
+        update_user(&file, &project, |user| {
+            user.fog.processed = Some(between);
+        })
+        .unwrap();
+        std::fs::remove_file(held).unwrap();
+        walk.join().unwrap().unwrap();
+    });
+    assert_eq!(rig.processed(), Some(head(&rig.dir)));
+    // PR 3 changed b's file and a's law.
+    assert_eq!(misted(&rig.settled()), ["a", "b"]);
+}
+
+#[test]
 fn a_failed_check_starts_again_only_by_a_fetch_a_new_tip_or_the_end_of_a_turn() {
     type Trigger = fn(&Landing, u64) -> serde_json::Value;
     let triggers: [(&str, Trigger); 3] = [
