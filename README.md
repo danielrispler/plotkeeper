@@ -99,7 +99,7 @@ plotkeeper map check         # fail CI when the map no longer fits the code
 <details>
 <summary><b>Languages on the map</b></summary>
 
-Links between parts are read from imports in Rust, TypeScript, JavaScript, Go, Python, Java, PHP, Elixir, Dart, C, C++ and .NET. Other languages still get parts, with links marked as unproven.
+Links between parts are read from imports in Rust, TypeScript, JavaScript, Go, Python, Java, Kotlin, PHP, Elixir, Dart, C, C++ and .NET. Other languages still get parts, with links marked as unproven.
 
 </details>
 
