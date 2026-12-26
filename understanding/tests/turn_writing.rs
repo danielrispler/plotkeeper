@@ -3601,6 +3601,66 @@ fn a_waiting_summary_of_a_session_deleted_for_good_is_dropped() {
     }
 }
 
+/// Nothing is to come of a session once it is deleted for good (#1540), so one that comes back under its id can be stored again:
+/// not the summary that waited for Daniel, nor the round of a turn whose request was still on its way.
+#[test]
+fn a_session_deleted_for_good_has_nothing_to_come() {
+    let mut day = Day::new();
+    on_open(&mut day);
+    day.writing.run_queued();
+    let outputs = day.turn_with_files("/grilling #931", &[], &[], ASKING);
+    assert!(day.writing.busy("s1"));
+
+    let ids = BTreeSet::from(["s1".to_string()]);
+    let erasure = studio_core::Erasure {
+        ids: ids.clone(),
+        at: u64::MAX,
+    };
+    day.core.lock().unwrap().erase(&erasure);
+    forget(&day.store);
+    day.writing.forget(&ids);
+    queued(&day, outputs, |o| matches!(o, Output::Round(_)));
+    assert_eq!(day.held(), Vec::<&str>::new());
+    day.writing.run_queued();
+
+    assert!(!day.writing.busy("s1"));
+    assert_eq!(day.held(), Vec::<&str>::new());
+}
+
+/// Its jobs that wait on its queue go too, and the running one ends the queue.
+#[test]
+fn the_queue_of_a_session_deleted_for_good_ends_with_its_running_job() {
+    let mut day = Day::new();
+    day.event("UserPromptSubmit", json!({ "prompt": "Fix the build" }));
+    let events = Events::default();
+    let writer = Arc::new(slow(&events));
+    let threaded = TurnWriting::new(
+        day.core.clone(),
+        day.store.clone(),
+        writer,
+        day.recorder.clone(),
+    );
+    for prompt in ["one", "two"] {
+        threaded.name(NameRequest {
+            session_id: "s1".into(),
+            prompt: prompt.into(),
+            response: None,
+            cwd: String::new(),
+        });
+    }
+    let wait = |until: &dyn Fn() -> bool| {
+        (0..1000).any(|_| {
+            thread::sleep(Duration::from_millis(2));
+            until()
+        })
+    };
+    assert!(wait(&|| !events.lock().unwrap().is_empty()));
+    threaded.forget(&BTreeSet::from(["s1".to_string()]));
+
+    assert!(wait(&|| threaded.queues() == 0));
+    assert_eq!(*events.lock().unwrap(), ["start one", "end one"]);
+}
+
 /// A session that comes back under its id after it was deleted for good is written as any other.
 #[test]
 fn a_session_that_came_back_after_its_deletion_is_written_again() {

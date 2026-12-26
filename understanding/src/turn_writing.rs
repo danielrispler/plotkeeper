@@ -16,7 +16,7 @@ use crate::{
     turn_facts, write_design, write_goal, write_name, write_part_lines, write_round, write_summary,
 };
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -211,8 +211,12 @@ impl TurnWriting {
         let core = self.state.core.lock().unwrap();
         let session = core.session(&request.session_id).cloned();
         drop(core);
+        // Deleted for good since its turn ended (#1540).
+        let Some(session) = session else {
+            return;
+        };
         let store = self.state.store.lock().unwrap();
-        let joins = (session.as_ref()).is_some_and(|s| joining(&store, s, &request.id).is_some());
+        let joins = joining(&store, &session, &request.id).is_some();
         // A round still read may open before this one's job runs.
         let reading =
             (store.rounds(&request.session_id).iter()).any(|r| r.status == RoundStatus::Extracting);
@@ -389,6 +393,27 @@ impl TurnWriting {
         };
         let waiting = self.state.waiting.lock().unwrap();
         queued || waiting.values().any(|w| w.request.session_id == id)
+    }
+
+    /// Drops what is still to be written of the sessions `ids`, which were deleted for good (#1540). Called once the store forgot
+    /// them, so that what a running job gives is dropped too (`Mark`).
+    pub fn forget(&self, ids: &BTreeSet<String>) {
+        let mut waiting = self.state.waiting.lock().unwrap();
+        waiting.retain(|_, waits| !ids.contains(&waits.request.session_id));
+        drop(waiting);
+        let mut owed = self.state.owed.lock().unwrap();
+        owed.retain(|row, _| !ids.contains(row));
+        drop(owed);
+        // A stepped module's jobs name no session; each finds its own gone.
+        if let Queues::Threads(queues) = &self.queues {
+            let mut queues = queues.lock().unwrap();
+            for id in ids {
+                // The thread that runs its last job then ends the queue.
+                if let Some(jobs) = queues.get_mut(id) {
+                    jobs.clear();
+                }
+            }
+        }
     }
 
     /// How many sessions have a queue, with its thread, now.
@@ -576,7 +601,7 @@ impl State {
         if self.forgot(&row, since) {
             return;
         }
-        if self.owes(&row, turns) || self.present(&row).is_none() {
+        if self.owes(&row, turns, since) || self.present(&row).is_none() {
             return;
         }
         // A turn a stored line covers was sent already: its parts keep their lines until a later turn changes them.
@@ -593,7 +618,7 @@ impl State {
         }
         let (changed, hunks) = changed_in(&self.core, &turns, &mut |w| self.effects.log(w));
         // It may have left while its turns were read, so what was read may be a part of them.
-        if self.owes(&row, &turns) || changed.is_empty() {
+        if self.owes(&row, &turns, since) || changed.is_empty() {
             return;
         }
         let groups = self.effects.part_groups(&changed);
@@ -613,11 +638,13 @@ impl State {
         });
     }
 
-    /// Whether the session `row` is not in the core, and then keeps its `turns` as owed.
-    fn owes(&self, row: &str, turns: &[(usize, String)]) -> bool {
+    /// Whether the session `row` is not in the core, and then keeps its `turns` as owed, unless it was deleted for good.
+    fn owes(&self, row: &str, turns: &[(usize, String)], since: Mark) -> bool {
         let gone = self.core.lock().unwrap().session(row).is_none();
-        if gone && let Some((first, _)) = turns.first() {
-            (self.owed.lock().unwrap().entry(row.to_owned()))
+        // Locked from the look on, as in `park`.
+        let mut owed = self.owed.lock().unwrap();
+        if gone && let Some((first, _)) = turns.first().filter(|_| !self.forgot(row, since)) {
+            (owed.entry(row.to_owned()))
                 .and_modify(|from| *from = (*from).min(*first))
                 .or_insert(*first);
         }
@@ -650,10 +677,12 @@ impl State {
             return;
         }
         if self.settle(&mut request) {
+            // Locked from the look on: `TurnWriting::forget` comes after the store's, so it finds what is put in here.
+            let mut waiting = self.waiting.lock().unwrap();
             if self.forgot(&request.session_id, since) {
                 return;
             }
-            self.waiting.lock().unwrap().insert(
+            waiting.insert(
                 request.id.clone(),
                 Waiting {
                     request,
@@ -661,6 +690,7 @@ impl State {
                     since,
                 },
             );
+            drop(waiting);
             self.store.lock().unwrap().waiting_summary();
         }
     }

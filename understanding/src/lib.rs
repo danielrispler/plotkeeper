@@ -53,7 +53,7 @@ pub use rounds::{
 pub use ruled_out::{MapPart, MapParts, RuledOutNote, RuledOutRequest, SessionNotes, Tag, You};
 pub use store::{
     Arm, Brief, CardStore, CheckResult, Guess, Level, Mark, QuizTap, Rating, Reason, Retest, Row,
-    SessionCards, StoredCard, StoredSummary, Surface, Tap, millis,
+    SESSION_STORES, SessionCards, StoredCard, StoredSummary, Surface, Tap, millis,
 };
 pub use studio_workbench::clock::utc_date;
 pub use summary::{

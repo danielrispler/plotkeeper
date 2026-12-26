@@ -1,7 +1,7 @@
 //! The one atomic write of a whole JSON file (#728): a temporary file beside the target, then a rename over it.
 
 use std::{fs, path::Path};
-use studio_workbench::write_atomic;
+use studio_workbench::{write_atomic, write_checked};
 
 /// The names in `dir`, sorted.
 fn names(dir: &Path) -> Vec<String> {
@@ -72,5 +72,25 @@ fn a_failed_write_returns_its_error_and_leaves_the_old_file_as_it_was() {
         assert!(written.is_err(), "{case}: {written:?}");
         assert_eq!(fs::read_to_string(&old).unwrap(), OLD, "{case}");
         assert_eq!(names(dir.path()), ["state.json"], "{case}");
+    }
+}
+
+/// The check reads the new file, not the old one, and decides which of the two stays.
+#[test]
+fn a_checked_write_takes_the_old_files_place_only_when_it_reads_back_right() {
+    for (passes, left) in [(true, "new"), (false, "old")] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("state.json");
+        fs::write(&file, "old").unwrap();
+
+        let written = write_checked(&file, b"new", |read| {
+            assert_eq!(read, b"new");
+            assert_eq!(fs::read(&file).unwrap(), b"old");
+            passes
+        });
+
+        assert_eq!(written.is_ok(), passes);
+        assert_eq!(fs::read_to_string(&file).unwrap(), left);
+        assert_eq!(names(dir.path()), ["state.json"]);
     }
 }

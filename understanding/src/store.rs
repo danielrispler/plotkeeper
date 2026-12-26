@@ -338,6 +338,20 @@ pub struct CardStore {
     revision: u64,
 }
 
+/// The files that hold entries of a session: `CardStore::forget` empties each of them of it, and `RiskNotes::forget` the risk notes.
+pub const SESSION_STORES: [&str; 10] = [
+    "agent-summaries.json",
+    "briefs.json",
+    "decisions.json",
+    "live-facts.json",
+    "part-lines.json",
+    "retests.json",
+    "risk-notes.json",
+    "rounds.json",
+    "ruled-out.json",
+    "summaries.json",
+];
+
 /// A moment among the forgets of one store: whoever asks for a write takes one first, and what it asked for is dropped
 /// for an id forgotten since (spec #1521, "Late results"). A session that comes back under a forgotten id is written as
 /// any other. The default is from before every forget.
