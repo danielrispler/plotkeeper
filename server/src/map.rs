@@ -425,7 +425,6 @@ impl DefaultBranch {
 
 /// Where a repository's default branch is, as one read of git found it (spec #1683, "Ask once"). A map read, and a check of what
 /// landed, reads it once and hands it to all that needs it, so its whole answer is about the same commits. Never kept for the next one.
-#[derive(Default)]
 pub(crate) struct Refs {
     /// The branch the map is read from; none when the repository has none.
     pub default: Option<DefaultBranch>,
@@ -435,6 +434,8 @@ pub(crate) struct Refs {
     pub walked: Option<String>,
     /// The first question git did not answer. The map takes it for a "no"; the check of what landed fails by it.
     failed: Option<CheckFailed>,
+    /// When git had answered.
+    read: Instant,
 }
 
 impl Refs {
@@ -465,6 +466,7 @@ impl Refs {
             local,
             walked,
             failed: failed.into_inner(),
+            read: Instant::now(),
         }
     }
 
@@ -1018,8 +1020,16 @@ struct LandedSlot {
     running: bool,
     /// A call came while the check ran, so it looks once more whether the tips moved before it ends.
     again: bool,
-    /// The tips the last check that ended was of, and why it failed when it did.
-    ended: Option<(Tips, Option<LandedCheck>)>,
+    /// The last check that ended.
+    ended: Option<LandedEnd>,
+}
+
+struct LandedEnd {
+    /// The tips it was of, and when it began to read them.
+    tips: Tips,
+    read: Instant,
+    /// Why it failed, when it did.
+    failed: Option<LandedCheck>,
 }
 
 /// What a call to look at a project's check is told: what the map says of it, and the check when it is this call's to run.
@@ -1051,9 +1061,10 @@ impl LandedChecks {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Looks at `project`'s check, whose branches are at `tips`; `needed`: something landed was not checked. A running one is left to
+    /// Looks at `project`'s check, whose branches are at `refs`; `needed`: something landed was not checked. A running one is left to
     /// it. One that ended at these tips is not run again, so the redraw it causes never starts it, unless it failed and `again` asks.
-    fn look(self: &Arc<Self>, project: &str, tips: &Tips, needed: bool, again: bool) -> Looked {
+    /// Nor is one that read the branches after `refs` did: these are no newer than what it checked.
+    fn look(self: &Arc<Self>, project: &str, refs: &Refs, needed: bool, again: bool) -> Looked {
         let mut slots = self.slots();
         let slot = slots.entry(project.to_string()).or_default();
         if slot.running {
@@ -1063,11 +1074,11 @@ impl LandedChecks {
         if !needed {
             return (None, None);
         }
-        if let Some((at, failed)) = &slot.ended
-            && at == tips
-            && !(again && failed.is_some())
+        if let Some(end) = &slot.ended
+            && (end.read >= refs.read
+                || (end.tips == refs.tips() && !(again && end.failed.is_some())))
         {
-            return (failed.clone(), None);
+            return (end.failed.clone(), None);
         }
         slot.running = true;
         drop(slots);
@@ -1084,14 +1095,21 @@ impl LandedClaim {
     /// Runs `check`, which says why it failed, on the refs `read` gives, and again while their tips moved since it began. No lock is
     /// held while either runs.
     fn run(mut self, read: impl Fn() -> Refs, check: impl Fn(Refs) -> Option<LandedCheck>) {
-        let mut last: Option<(Tips, Option<LandedCheck>)> = None;
+        let mut last: Option<LandedEnd> = None;
         loop {
             // Read once the project is claimed: refs from before could be older than what the last check processed.
+            let began = Instant::now();
             let refs = read();
-            let now = refs.tips();
-            if last.as_ref().is_none_or(|(at, _)| *at != now) {
-                last = Some((now, check(refs)));
-            }
+            let tips = refs.tips();
+            let failed = match last {
+                Some(end) if end.tips == tips => end.failed,
+                _ => check(refs),
+            };
+            last = Some(LandedEnd {
+                tips,
+                read: began,
+                failed,
+            });
             let mut slots = self.checks.slots();
             let slot = slots.entry(self.project.clone()).or_default();
             // Looked at and ended under one lock, so a call after it starts a check of its own.
@@ -1108,7 +1126,7 @@ impl LandedClaim {
 }
 
 /// Whether something landed on `tips` that `user`'s mist does not have, or whose map changes are not `known`. Nothing is, before the
-/// project's first open started its mist.
+/// project's first open started its mist. `user` is read before the tips: a mark read after them may have moved past them.
 fn landed_unchecked(user: &UserState, tips: &Tips, known: bool) -> bool {
     let fog = &user.fog;
     let walked = match tips {
@@ -1128,9 +1146,8 @@ pub(crate) fn check_landed(app: &crate::App, project: &str, file: &Path, again: 
     }
     let refs = Refs::read(Path::new(project));
     let (_, known) = pending_ratify(app, project, &refs);
-    let tips = refs.tips();
-    let needed = landed_unchecked(&user, &tips, known);
-    let (_, claim) = app.landed.look(project, &tips, needed, again);
+    let needed = landed_unchecked(&user, &refs.tips(), known);
+    let (_, claim) = app.landed.look(project, &refs, needed, again);
     claim.is_some_and(|claim| {
         run_landed(app, claim, file);
         true
@@ -1308,6 +1325,8 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     if let Err(why) = crate::staleness::start(&file, &project, crate::ratify::now()) {
         log::warn!("map: staleness of {project} failed: {why}");
     }
+    // Before the refs, for the look at the check of what landed: another thread may move the mark on while the rest is read.
+    let before = read_user(&file, &project);
     let refs = Refs::read(repo);
     let mut state = read_checked(repo, &refs, pending_file);
     // The free check (#1102): turn ends check a project once its map was read; a focus checks when `HEAD` moved, behind the answer.
@@ -1364,34 +1383,26 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     state.micro_worlds = app.worlds.state(&project, state.commit.as_deref(), &costs);
     state.law_patches = app.laws.patches(&project, &costs);
     state.law_estimate = Some(costs.estimate(crate::runner::Kind::BackLaw, 1));
-    state.landed_check = check_behind(
-        app,
-        &project,
-        &file,
-        &state.user,
-        &refs.tips(),
-        known,
-        fetch,
-    );
+    state.landed_check = check_behind(app, &project, &file, &before, &refs, known, fetch);
     Ok(state)
 }
 
-/// What the answer that holds `user`'s mist, and is about `tips`, says of the check of what landed. The check it needs starts on a
-/// thread of its own, last of all, so it holds up no answer; the page reads the map again when it ended (`map-landed`). `again`: the
-/// page asked with a fetch (Try again, a focus), so a failed one is started again.
+/// What the answer about `refs` says of the check of what landed; `user` is the user's state as read before them. The check it needs
+/// starts on a thread of its own, last of all, so it holds up no answer; the page reads the map again when it ended (`map-landed`).
+/// `again`: the page asked with a fetch (Try again, a focus), so a failed one is started again.
 fn check_behind(
     app: &Arc<crate::App>,
     project: &str,
     file: &Path,
     user: &UserState,
-    tips: &Tips,
+    refs: &Refs,
     known: bool,
     again: bool,
 ) -> Option<LandedCheck> {
     // Only the fetch's thread starts a project's mist (`landed`), so a first open starts clear at the fetched tip and says nothing.
     user.fog.processed.as_ref()?;
-    let needed = landed_unchecked(user, tips, known);
-    let (said, claim) = app.landed.look(project, tips, needed, again);
+    let needed = landed_unchecked(user, &refs.tips(), known);
+    let (said, claim) = app.landed.look(project, refs, needed, again);
     if let Some(claim) = claim {
         let (app, file) = (app.clone(), file.to_path_buf());
         std::thread::spawn(move || {

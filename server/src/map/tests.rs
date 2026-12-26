@@ -1481,28 +1481,102 @@ fn a_git_that_fails_while_map_changes_are_read_fails_the_check() {
     }
 }
 
+impl Landing {
+    /// A map read held once it read the refs, at the map's text, while `meanwhile` runs.
+    fn read_while(&self, tip: &str, meanwhile: impl FnOnce()) -> serde_json::Value {
+        use studio_test_support::fake::{Behaviour, Helper, helper_pid};
+        let held = self.home.path().join("held");
+        std::fs::write(&held, "").unwrap();
+        let text = Behaviour {
+            stdout: git(&self.dir, &["show", &format!("{tip}:system-map.json")]),
+            hold_while: Some(held.clone()),
+            // Its id says that the read is there.
+            helper: Some(Helper {
+                program: self.git.clone(),
+                holds_output: false,
+            }),
+            ..Behaviour::default()
+        };
+        self.git_with(&[(&["show", &format!("{tip}:system-map.json")], text)]);
+        let fake = self.bin.path().join(self.git.file_name().unwrap());
+        let (app, project) = (&self.app, self.project());
+        let state = std::thread::scope(|scope| {
+            let read = scope.spawn(move || map_state(project, false, app).unwrap());
+            self.until("the read of the map's text", || helper_pid(&fake).is_some());
+            // The held one goes on by what it was told; every later git is the real one.
+            self.answering();
+            meanwhile();
+            std::fs::remove_file(&held).unwrap();
+            read.join().unwrap()
+        });
+        serde_json::to_value(state).unwrap()
+    }
+}
+
+#[test]
+fn a_check_that_ends_while_the_map_is_read_is_not_started_again_by_that_read() {
+    // Whether a commit landed before the read, and whether git fails on the one that lands during it.
+    for (before, fails) in [(false, false), (true, false), (true, true)] {
+        let case = format!("landed before: {before}, fails: {fails}");
+        let rig = Landing::new();
+        if before {
+            rig.land(2, "a");
+        }
+        let state = rig.read_while(&head(&rig.dir), || {
+            rig.land(3, "b");
+            if fails {
+                // Never put back.
+                drop(rig.lose("main:system-map.json"));
+            }
+            rig.turn_ends();
+            assert_eq!(rig.walks(), 1, "{case}");
+        });
+        let said = &state["landed_check"];
+        if fails {
+            assert_eq!(said["state"], "failed", "{case}");
+        } else {
+            assert_eq!(*said, serde_json::Value::Null, "{case}");
+            assert_eq!(rig.processed(), Some(head(&rig.dir)), "{case}");
+        }
+        // The next read is of the newer tip, and says the same.
+        assert_eq!(rig.read(false)["landed_check"], *said, "{case}");
+        assert_eq!(rig.walks(), 1, "{case}: a check was started");
+    }
+}
+
 #[test]
 fn a_first_open_says_nothing_of_a_check_and_starts_clear_at_the_fetched_tip() {
-    let o = origin();
-    let seed = o.seed.clone();
-    let land = |name: &str, text: &str| {
-        std::fs::create_dir_all(seed.join("a")).unwrap();
-        commit_file(&seed, name, text);
-        git(&seed, &["push", "-q", "origin", "trunk"]);
-    };
-    land("system-map.json", LANDED);
-    git(&o.main, &["pull", "-q", "--ff-only"]);
-    land("a/x", "2");
-    let tip = head(&seed);
-    let rig = Landing::over(o.main.clone(), Box::new(o), false);
-    let first = rig.read(true);
-    assert_eq!(first["landed_check"], serde_json::Value::Null);
-    rig.until("the fetch", || rig.processed().is_some());
-    assert_eq!(rig.processed(), Some(tip));
-    let next = rig.settled();
-    assert_eq!(next["landed_check"], serde_json::Value::Null);
-    assert_eq!(misted(&next), [""; 0]);
-    assert_eq!(rig.walks(), 0);
+    // Whether the fetch's thread starts the mist, at the newer tip, for sure while the map is read; else whenever it comes to it.
+    for during in [true, false] {
+        let o = origin();
+        let seed = o.seed.clone();
+        let land = |name: &str, text: &str| {
+            std::fs::create_dir_all(seed.join("a")).unwrap();
+            commit_file(&seed, name, text);
+            git(&seed, &["push", "-q", "origin", "trunk"]);
+        };
+        land("system-map.json", LANDED);
+        git(&o.main, &["pull", "-q", "--ff-only"]);
+        land("a/x", "2");
+        let tip = head(&seed);
+        let rig = Landing::over(o.main.clone(), Box::new(o), false);
+        let first = if during {
+            rig.read_while(&head(&rig.dir), || {
+                git(&rig.dir, &["fetch", "-q", "origin"]);
+                landed(&rig.app, &rig.project(), true);
+            })
+        } else {
+            rig.read(true)
+        };
+        let none = serde_json::Value::Null;
+        assert_eq!(first["landed_check"], none, "during: {during}");
+        rig.until("the fetch", || rig.processed().is_some());
+        assert_eq!(rig.processed(), Some(tip), "during: {during}");
+        let next = rig.settled();
+        assert_eq!(next["landed_check"], none, "during: {during}");
+        assert_eq!(misted(&next), [""; 0], "during: {during}");
+        assert_eq!(rig.walks(), 0, "during: {during}");
+    }
 }
 
 /// Which question about the default branch `git`, a line of git's trace, asks: `origin/HEAD`, a branch's tip, or whether the local
@@ -1782,15 +1856,17 @@ fn refs(walked: &str) -> Refs {
     };
     Refs {
         default: Some(default),
+        local: None,
         walked: Some(walked.into()),
-        ..Refs::default()
+        failed: None,
+        read: Instant::now(),
     }
 }
 
 #[test]
 fn a_check_whose_thread_panics_or_never_runs_frees_its_project() {
     let checks = Arc::new(LandedChecks::default());
-    let looks = |again| checks.look("p", &refs("1").tips(), true, again);
+    let looks = |again| checks.look("p", &refs("1"), true, again);
     // Its thread was never started: the next look has the check.
     drop(looks(false));
     let (said, claim) = looks(false);
@@ -1799,7 +1875,7 @@ fn a_check_whose_thread_panics_or_never_runs_frees_its_project() {
     let broken = std::thread::spawn(|| claim.run(|| refs("1"), |_| panic!("the check broke")));
     assert!(broken.join().is_err());
     looks(false).1.unwrap().run(|| refs("1"), |_| None);
-    assert_eq!(checks.look("p", &refs("1").tips(), false, false).0, None);
+    assert_eq!(checks.look("p", &refs("1"), false, false).0, None);
     // A check that ended well is not started again at the same tips, whatever a look finds still missing.
     let (said, claim) = looks(false);
     assert!(said.is_none() && claim.is_none());
@@ -1817,7 +1893,7 @@ fn a_tip_that_moves_just_as_a_check_ends_is_checked() {
             None
         };
         let look = || {
-            if let (_, Some(claim)) = checks.look("p", &now().tips(), true, false) {
+            if let (_, Some(claim)) = checks.look("p", &now(), true, false) {
                 claim.run(now, check);
             }
         };
