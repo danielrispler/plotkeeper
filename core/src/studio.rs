@@ -19,7 +19,7 @@ use crate::{
     compute_turn_files, copilot, cursor,
     event::{Event, Happened, Start, ToolKind},
     opencode, qwen, range,
-    session::{FALLBACK_MS, IDLE_AFTER_MS, STALE_AFTER_MS, Since, card_time, short, task_path},
+    session::{FALLBACK_MS, IDLE_AFTER_MS, STALE_AFTER_MS, Since, short, task_path},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -110,37 +110,9 @@ pub struct Studio {
 impl Studio {
     /// Applies, after the replay, what the live app learned before a restart (danielrispler/Falinks#434, decisions 37 and
     /// 38): the card store's live-only `facts`, and its `cards`' requests.
-    pub fn restore(&mut self, facts: &LiveFacts, cards: &[CardRequest]) {
-        let agents = self.sessions.values_mut().flat_map(|s| &mut s.agents);
-        for agent in agents {
-            if facts.promoted.contains(&agent.agent.id) {
-                agent.kind = Kind::Worker;
-            }
-            agent.opened |= facts.opened.contains(&agent.agent.id);
-        }
+    pub fn restore(&mut self, facts: &mut LiveFacts, cards: &[CardRequest]) {
         for session in self.sessions.values_mut() {
-            let id = session.agent.id.clone();
-            session.seen = facts.seen.get(&id).copied().unwrap_or_default();
-            session.update_unseen();
-            let ours: Vec<(&CardRequest, u64)> = cards
-                .iter()
-                .filter(|r| r.session_id == id)
-                .map(|r| (r, card_time(&r.id)))
-                .collect();
-            // Its own last card, or else its last `Stop`, took the worker cards before it.
-            let own = ours.iter().filter(|(r, _)| r.agent.is_none());
-            let taken = own.map(|(_, at)| *at).fold(session.stopped_at, u64::max);
-            for (request, at) in ours {
-                let owner = request.owner();
-                // Each owner's fallback counts from its newest card.
-                if owner == id || session.subagent(owner).is_some() {
-                    let since = &mut session.record_mut(owner).since;
-                    since.at = since.at.max(at);
-                }
-                if request.agent.is_some() && at > taken {
-                    session.agent.since.cards.push(request.id.clone());
-                }
-            }
+            session.restore(facts, cards);
         }
     }
 

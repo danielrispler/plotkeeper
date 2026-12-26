@@ -405,7 +405,7 @@ One behaviour of a chaptered **PR brief**, the kind Daniel would name ("Fog", "B
 _Avoid_: Section, step (a step is one line of a chapter)
 
 **Read point**:
-How many of a session's turns Daniel has seen (spec #1019). The list's **Unseen** dot and the session panel's **Since you looked** both read it. It moves only on an act of his: an answer from the page (the dock's included), reaching **Timeline mode**'s last turn, or about 5 seconds of the panel on screen in a focused window while he interacts with it; each moves it over the turns that have ended, in any state, never over one still running. Selecting a session, or a glance, never moves it. The panel's snapshot keeps the read point as it was when he selected the session, so what he is reading doesn't change under him.
+How many of a session's turns Daniel has seen (spec #1019). The list's **Unseen** dot and the session panel's **Since you looked** both read it. It moves only on an act of his: an answer from the page (the dock's included), reaching **Timeline mode**'s last turn, or about 5 seconds of the panel on screen in a focused window while he interacts with it; each moves it over the turns that have ended, in any state, never over one still running. Selecting a session, or a glance, never moves it. The panel's snapshot keeps the read point as it was when he selected the session, so what he is reading doesn't change under him. It is stored by when the last turn he has seen started, not as a number (#1528).
 _Avoid_: Seen mark, last read
 
 **Ruled-out note**:

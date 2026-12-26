@@ -725,6 +725,34 @@ fn the_sample_of_a_requests_answered_questions_loads_with_its_values() {
     }
 }
 
+/// #1528: `live-facts.json` as written once the turns seen are kept by when the last of them started (`seen_at`), beside
+/// their count. `full-13/` holds that file alone: a session with turns seen, one with none, and one with two. The older
+/// samples, with no `seen_at`, read with none, and so keep their count.
+// @law: old-stored-files-load
+#[test]
+fn the_sample_of_when_the_last_turn_seen_started_loads_with_its_values() {
+    let from =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stored/full-13/live-facts.json");
+    let data = tempfile::tempdir().unwrap();
+    fs::copy(&from, data.path().join("live-facts.json")).expect("sample `full-13/live-facts.json`");
+    let store =
+        CardStore::open(data.path().join("cards-v2.json")).expect("the `full-13` sample loads");
+
+    let facts = store.facts();
+    assert!(facts.promoted.contains("helper-1") && facts.opened.contains("line-1"));
+    let id = |n: u8| format!("sess-{n}");
+    assert_eq!(facts.seen, [(id(1), 35), (id(2), 0), (id(3), 2)].into());
+    assert_eq!(
+        facts.seen_at,
+        [(id(1), 1_798_279_248_000), (id(3), 1_798_279_300_000)].into()
+    );
+
+    for sample in ["full", "minimal"] {
+        let (_data, store) = open(sample);
+        assert!(store.facts().seen_at.is_empty(), "{sample}");
+    }
+}
+
 /// Spec #1134, ticket #1135: `ruled-out.json`, each session's ruled-out notes with its project and the turns distilled. `full-11/`
 /// holds that file alone: an Agent said note dismissed, a You picked note that replaced another, a You agreed, a You said and a You
 /// sent back note, and a session with only its project. The older samples, with no `ruled-out.json`, read with no notes.

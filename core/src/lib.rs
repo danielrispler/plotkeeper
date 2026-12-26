@@ -45,7 +45,7 @@ pub use opencode::CAPABILITIES as OPENCODE_CAPABILITIES;
 pub use output::{
     Asker, Base, CLEAR, CardRequest, CatchUp, Change, DELETE, FactFile, Facts, Fingerprint,
     INTERRUPTED, LiveFacts, NameRequest, Output, PROMPT_NAME, Purpose, RENAME, ROUND, RoundRequest,
-    STUDIO_ANSWER, STUDIO_WAIT_ENDED, SummaryRequest, UNHIDE, WaitingOn, wants_summary,
+    STUDIO_ANSWER, STUDIO_WAIT_ENDED, SeenTurns, SummaryRequest, UNHIDE, WaitingOn, wants_summary,
 };
 pub use qwen::CAPABILITIES as QWEN_CAPABILITIES;
 pub use session::{

@@ -30,7 +30,7 @@ fn live(studio: &mut Studio, line: &str, changed: &[&str]) -> Vec<Output> {
 /// The app restarted after `lines`: a new core with them replayed, then `facts` and `cards` applied.
 fn restarted(lines: &[impl AsRef<str>], facts: &LiveFacts, cards: &[CardRequest]) -> Studio {
     let mut studio = Studio::replayed(lines);
-    studio.restore(facts, cards);
+    studio.restore(&mut facts.clone(), cards);
     studio
 }
 
@@ -126,6 +126,41 @@ fn after_a_restart_mid_run_the_parents_stop_still_writes_its_card_from_both_work
         (stop.agent.as_deref(), &stop.workers[..]),
         (None, &both[..])
     );
+}
+
+/// #1528: a session read back from its own file takes the store's facts alone, and may hold them already.
+#[test]
+fn the_facts_of_one_session_are_those_of_a_restart_and_applied_twice_change_nothing() {
+    let lines: Vec<&str> = RUN.lines().collect();
+    let mut live_studio = Studio::default();
+    // Up to the worker's end (line 18): two worker cards that the session's next card is still to take.
+    let stored: Vec<CardRequest> = lines[..18]
+        .iter()
+        .flat_map(|line| requests(live(&mut live_studio, line, &[RUN_WORKER])))
+        .collect();
+    assert_eq!(stored.len(), 2);
+    let ids = |ids: &[&str]| ids.iter().map(ToString::to_string).collect();
+    let mut facts = LiveFacts {
+        promoted: ids(&[RUN_HELPER]),
+        opened: ids(&[RUN_WORKER]),
+        seen: [(RUN_SESSION.to_string(), 1)].into(),
+        ..LiveFacts::default()
+    };
+    let replayed = Studio::replayed(&lines[..18]);
+    let restarted = restarted(&lines[..18], &facts, &stored);
+    let whole = restarted.session(RUN_SESSION).unwrap();
+    assert_ne!(whole, replayed.session(RUN_SESSION).unwrap());
+
+    let mut alone = replayed.session(RUN_SESSION).unwrap().clone();
+    for times in 1..=2 {
+        alone.restore(&mut facts, &stored);
+        assert_eq!(&alone, whole, "applied {times} times");
+    }
+    // One that never left memory holds its worker cards already.
+    let mut lived = live_studio.session(RUN_SESSION).unwrap().clone();
+    lived.restore(&mut facts, &stored);
+    let json = |session| serde_json::to_value::<&studio_core::Session>(session).unwrap();
+    assert_eq!(json(&lived), json(whole), "applied to the live session");
 }
 
 /// Session `s1`'s event `name` at `at` in `/w`, with `fields` added.
