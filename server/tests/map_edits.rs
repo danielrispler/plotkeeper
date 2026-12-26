@@ -765,6 +765,23 @@ fn a_kept_text_the_default_branch_comes_to_hold_keeps_its_pass_through_a_later_d
 }
 
 #[test]
+fn a_checkout_edit_is_still_undone_after_commit_map_left_a_setup_file_off_and_did_not_commit() {
+    let bench = checkout_bench();
+    bench
+        .edit(json!({ "kind": "rename", "part": "a", "name": "Front end" }))
+        .unwrap();
+    let line = studio_server::map_setup::AGENT_LINE;
+    write(&bench.main, "AGENTS.md", &format!("{line}\n"));
+    // Git refuses a commit with no name.
+    git(&bench.main, &["config", "user.name", ""]);
+    git(&bench.main, &["config", "user.useConfigOnly", "true"]);
+    assert!(bench.call("map_git_commit", json!({})).is_err());
+    assert!(bench.checkout().contains("\"AGENTS.md\""));
+    bench.undo().unwrap();
+    assert_eq!(bench.checkout(), MAP);
+}
+
+#[test]
 fn write_to_checkout_writes_the_edited_map_as_a_one_line_diff_and_keeps_the_edits_drawn_until_the_default_branch_holds_them()
  {
     let bench = default_bench();
@@ -828,6 +845,31 @@ fn write_to_checkout_writes_the_edited_map_as_a_one_line_diff_and_keeps_the_edit
     let main = studio_workbench::main_checkout(&bench.main).unwrap();
     let kept = studio_server::map_edits::edits_file(&main).unwrap();
     assert!(!kept.exists(), "{}", kept.display());
+
+    // Committed with a setup file, which Commit map leaves off the written map, they are still the written edits (#1671).
+    let bench = default_bench();
+    bench
+        .edit(json!({ "kind": "rename", "part": "a", "name": "Front end" }))
+        .unwrap();
+    bench.call("map_edits_write", json!({})).unwrap();
+    let line = studio_server::map_setup::AGENT_LINE;
+    write(&bench.main, "AGENTS.md", &format!("{line}\n"));
+    git(&bench.main, &["checkout", "-q", "-b", "feature"]);
+    git(&bench.main, &["config", "user.name", "Daniel"]);
+    git(&bench.main, &["config", "user.email", "daniel@example.com"]);
+    bench.call("map_git_commit", json!({})).unwrap();
+    assert!(bench.checkout().contains("\"AGENTS.md\""));
+    assert_eq!(bench.state()["edits"], bar(true, true));
+    // Another edit writes the map the edits make over that one; the next commit leaves the file off again.
+    bench
+        .edit(json!({ "kind": "rename", "part": "c", "name": "Cee" }))
+        .unwrap();
+    bench.call("map_edits_write", json!({})).unwrap();
+    bench.call("map_git_commit", json!({})).unwrap();
+    assert!(bench.checkout().contains("\"AGENTS.md\""));
+    git(&bench.main, &["checkout", "-q", "main"]);
+    git(&bench.main, &["merge", "-q", "feature"]);
+    assert_eq!(bench.state()["edits"], Value::Null);
 
     // Written and then thrown away, the edits are pending again, to write or propose anew.
     let bench = default_bench();

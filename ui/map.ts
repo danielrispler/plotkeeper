@@ -704,7 +704,9 @@ function drawHead(state: MapState | null) {
   // An empty label still takes the head's gap (#1350).
   ref.hidden = !ref.textContent;
   const editableState = scrub ? null : state;
-  drawCommit(element("map-commit"), editableState, draw);
+  drawCommit(element("map-commit"), editableState, draw, (committed) => {
+    if (committed === project) load(committed, false).catch(failure("map"));
+  });
   // The free check's chip and Place (#1102), while the map shows now; once Place them is done the map is read again.
   drawNewFiles(element("map-new-files"), element("map-place"), state, !scrub && !timeline, (placed) => {
     if (placed === project) load(placed, false).catch(failure("map"));

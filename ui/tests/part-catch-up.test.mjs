@@ -28,6 +28,12 @@ test("a catch-up being written says the call that runs now on the card, and a fa
   assert.equal(fogActions("thin", catchUp({ failed: true })).main.note, "The last write failed; press to try again");
 });
 
+test("a catch-up that cannot be written says why in place of its note, and \"Mark as caught up\" stays", () => {
+  const muted = fogActions("thin", catchUp({ failed: true, muted: "No Claude Code." }));
+  assert.deepEqual([muted.main.label, muted.main.why, muted.main.note, muted.second], ["Catch up", "No Claude Code.", "No Claude Code.", "Mark as caught up"]);
+  assert.equal(fogActions("thin", catchUp()).main.why, null);
+});
+
 test("the card's eyebrow says how many changes landed since the last catch-up", () => {
   assert.equal(changesLine(3), "3 changes since you caught up");
   assert.equal(changesLine(1), "1 change since you caught up");
@@ -56,7 +62,7 @@ test("a clear part offers neither, and a fogged part the server has not judged s
 
 test("\"Writing…\" never blocks: the button stays pressable while the catch-up is written, and the open waits for it", () => {
   const writing = fogActions("thin", catchUp({ writing: true }));
-  assert.equal(writing.main.disabled, false);
+  assert.equal(writing.main.why, null);
   assert.equal(writing.main.note, "Writing…");
   assert.equal(writing.second, "Mark as caught up");
   assert.equal(awaitedCatchUp(catchUp({ writing: true })), "wait");

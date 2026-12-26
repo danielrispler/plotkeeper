@@ -297,7 +297,8 @@ test("the plate's size here is the stylesheet's, so rim points land on the drawn
 
 test("Draft a map's prompt names the map file and the command that checks it", () => {
   assert.match(draftPrompt, /system-map\.json/);
-  assert.match(draftPrompt, /system-map check/);
+  assert.ok(draftPrompt.includes("run `plotkeeper map check`, or `npx -y --fetch-retries=0 plotkeeper map check` if plotkeeper is not installed, and fix what it reports until it passes."));
+  assert.ok(draftPrompt.includes("If neither can run in your sandbox, say so and ask the user to run it."));
   assert.match(draftPrompt, /purpose/);
   assert.doesNotMatch(draftPrompt, /\blaws?\b/i);
   assert.match(draftPrompt, /holds/);
@@ -732,7 +733,8 @@ test("the copy-prompt carries the skeleton, asks for zone text when zoned withou
     const prompt = scanPrompt(skeleton);
     assert.ok(prompt.includes(JSON.stringify(JSON.parse(skeleton), null, 2)), name);
     assert.match(prompt, /system-map\.json at the root of this repository's main checkout/, name);
-    assert.match(prompt, /`npx plotkeeper map check`[^.]*until it passes/, name);
+    assert.ok(prompt.includes("run `plotkeeper map check`, or `npx -y --fetch-retries=0 plotkeeper map check` if plotkeeper is not installed, and fix what it reports until it passes."), name);
+    assert.ok(prompt.includes("If neither can run in your sandbox, say so and ask the user to run it."), name);
     assert.equal(zoneAsk.test(prompt), asks, `${name}: ${prompt}`);
     assert.doesNotMatch(prompt.split("\n\n")[0], /\blaws?\b/i, name);
   }

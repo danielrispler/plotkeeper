@@ -3,7 +3,7 @@
 //! - **Setup targets.** The map's menu writes, on the person's opt-in, the agent line and the CI workflow, which the Keep it
 //!   current card shows from the same preview (`ui/map-keep.ts`). The agent file is `CLAUDE.md` when Claude Code is wired, as `plotkeeper install`'s own record
 //!   in the data folder says, never Claude Code's settings (AGENTS.md, Hard rules), or when `CLAUDE.md` exists; else
-//!   `AGENTS.md` when it exists; else `CLAUDE.md`, created. The line is appended only when the file has none. The workflow
+//!   `AGENTS.md`, created when it is not there. The line is appended only when the file has none. The workflow
 //!   goes to [`CI_FILE`], offered only when `origin` is on GitHub, and never over a file there.
 //! - **Map git state.** Whether `HEAD` holds the checkout's map, whether the working tree's differs from it, the branch, and whether
 //!   its upstream holds the map's commit, so the head says "not pushed yet" only when it is not.
@@ -18,8 +18,13 @@ use studio_workbench::run::{self, run_until};
 const HOOKS_LIMIT: Duration = Duration::from_secs(300);
 
 /// The line for `AGENTS.md` or `CLAUDE.md`: what the agent box appends, and what the Keep it current card shows (`ui/map-keep.ts`, by
-/// `map_setup`'s preview).
-pub const AGENT_LINE: &str = "When you change files, update `system-map.json` and run `npx -y plotkeeper map check` until it passes. \
+/// `map_setup`'s preview). Without `--fetch-retries=0`, `npx` in a sandbox with no network retries for about 70 s before it fails (#1671).
+pub const AGENT_LINE: &str = "When you change files, update `system-map.json` and run `plotkeeper map check`, or \
+`npx -y --fetch-retries=0 plotkeeper map check` if plotkeeper is not installed, until it passes. \
+Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.";
+
+/// [`AGENT_LINE`] as plotkeeper wrote it up to 0.12.0. A file that has it is left as it is, and Commit map still takes it.
+const OLD_AGENT_LINE: &str = "When you change files, update `system-map.json` and run `npx -y plotkeeper map check` until it passes. \
 Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.";
 
 /// Where the CI box writes its workflow.
@@ -130,10 +135,10 @@ pub(crate) fn setup_agents(root: &Path, install: &Path) -> Result<Setup, String>
 }
 
 /// The agent file of the checkout at `root`: `CLAUDE.md` when install's record in `install` says Claude Code is wired or it
-/// exists, else `AGENTS.md` when it exists, else `CLAUDE.md`.
+/// exists, else `AGENTS.md`, which Codex, Antigravity and other agents read.
 fn agent_file(root: &Path, install: &Path) -> &'static str {
     let exists = |name: &str| fs::symlink_metadata(root.join(name)).is_ok();
-    if crate::install::claude_wired(install) || exists("CLAUDE.md") || !exists("AGENTS.md") {
+    if crate::install::claude_wired(install) || exists("CLAUDE.md") {
         "CLAUDE.md"
     } else {
         "AGENTS.md"
@@ -182,7 +187,7 @@ fn plan(root: &Path, ticked: Ticked, found: Setup) -> Result<Vec<Planned>, Strin
         let before = read(root, &found.agent.file)?.unwrap_or_default();
         planned.push(Planned {
             file: found.agent.file,
-            text: appended(&before),
+            text: appended(&before, AGENT_LINE),
         });
     }
     if let Some(ci) = found.ci.filter(|ci| ticked.ci && !ci.present) {
@@ -194,14 +199,14 @@ fn plan(root: &Path, ticked: Ticked, found: Setup) -> Result<Vec<Planned>, Strin
     Ok(planned)
 }
 
-/// What the agent box appends to an agent file that holds `before`: the line, after a blank line when the file has text.
-fn appended(before: &str) -> String {
+/// What the agent box appends to an agent file that holds `before`: `line`, after a blank line when the file has text.
+fn appended(before: &str, line: &str) -> String {
     let gap = match before {
         "" => "",
         text if text.ends_with('\n') => "\n",
         _ => "\n\n",
     };
-    format!("{gap}{AGENT_LINE}\n")
+    format!("{gap}{line}\n")
 }
 
 /// Writes `planned` in `root`: the agent line appended to its file, made when none is there, and the workflow made only where
@@ -297,6 +302,19 @@ fn state_of(root: &Path) -> Result<MapGit, String> {
     })
 }
 
+/// The setup files in the checkout at `root`: an agent file or the CI workflow that runs the map check.
+fn setup_files(root: &Path) -> Vec<&'static str> {
+    ["CLAUDE.md", "AGENTS.md", CI_FILE]
+        .into_iter()
+        .filter(|file| {
+            read(root, file)
+                .ok()
+                .flatten()
+                .is_some_and(|text| has_line(&text))
+        })
+        .collect()
+}
+
 /// The setup files that changed in the checkout at `root`, each an agent file or the CI workflow while it runs the map check (a file of
 /// theirs by the same name is none): the ones whose one change against `HEAD` is what plotkeeper writes, the agent line appended or the
 /// workflow made, which Commit map takes, and why each other is left out.
@@ -306,15 +324,7 @@ struct SetupChanges {
 }
 
 fn setup_changes(root: &Path) -> Result<SetupChanges, String> {
-    let setup: Vec<&str> = ["CLAUDE.md", "AGENTS.md", CI_FILE]
-        .into_iter()
-        .filter(|file| {
-            read(root, file)
-                .ok()
-                .flatten()
-                .is_some_and(|text| has_line(&text))
-        })
-        .collect();
+    let setup = setup_files(root);
     let mut found = SetupChanges {
         taken: Vec::new(),
         left_out: Vec::new(),
@@ -337,7 +347,9 @@ fn setup_changes(root: &Path) -> Result<SetupChanges, String> {
         } else {
             let before = lf(&before.unwrap_or_default());
             (
-                lf(&now) == before.clone() + &lf(&appended(&before)),
+                [AGENT_LINE, OLD_AGENT_LINE]
+                    .iter()
+                    .any(|line| lf(&now) == before.clone() + &lf(&appended(&before, line))),
                 "has changes besides the map line",
             )
         };
@@ -393,13 +405,23 @@ fn changed(root: &Path, files: &[&str]) -> Result<Vec<String>, String> {
 /// Commit map (#1098): a local commit, with the person's git identity, of `project`'s map and of the setup files whose one change is
 /// what plotkeeper wrote ([`setup_changes`]; the others are left out, and the map git state says why), as "Add the system map" when
 /// `HEAD` holds none, else "Update the system map". `git commit --only` takes those files as the working tree has them and leaves every
-/// other change, staged or not, as it was. It never pushes. The repository's commit hooks run, as for any commit of the person's, and
+/// other change, staged or not, as it was. The setup files go into the map's `ignored` first, or the check would ask for a part that
+/// owns them once they are tracked. It never pushes. The repository's commit hooks run, as for any commit of the person's, and
 /// one that fails refuses it with what the hook said. Refused when none of them changed. Its answer is the map git state after.
 pub fn commit(project: &str) -> Result<MapGit, String> {
     let main = studio_workbench::main_checkout(Path::new(project))?;
     let root = Path::new(&main);
-    let mut files = changed(root, &[system_map::MAP_FILE])?;
-    files.extend(setup_changes(root)?.taken);
+    let mut files = setup_changes(root)?.taken;
+    // One committed before counts too: Write to checkout may have written a map without it since.
+    let held = |file: &str| crate::map::git(root, &["cat-file", "-e", &format!("HEAD:{file}")]);
+    let mut off = files.clone();
+    off.extend(
+        (setup_files(root).into_iter())
+            .filter(|file| !files.iter().any(|taken| taken == file) && held(file).is_ok())
+            .map(str::to_string),
+    );
+    crate::map_edits::leave_off(&main, &off)?;
+    files.extend(changed(root, &[system_map::MAP_FILE])?);
     if files.is_empty() {
         return Err("The map has no changes to commit".into());
     }
@@ -462,7 +484,7 @@ mod tests {
             fs::write(root.join("CLAUDE.md"), held).unwrap();
             let planned = Planned {
                 file: "CLAUDE.md".into(),
-                text: appended(held),
+                text: appended(held, AGENT_LINE),
             };
             write(root, &[planned]).unwrap();
             let mut file = fs::OpenOptions::new()

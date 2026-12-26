@@ -33,9 +33,9 @@ export function checkoutWords(state: Pick<MapState, "project" | "personal">, exc
 /**
  * Draws the head's Commit map into `box` for `state`'s checkout map: Commit map, or Commit map changes, while git sees the map changed, with
  * why the last press did not go through; once committed, the line to push it or open a PR. Hidden for any other map. `redraw` draws the page
- * again after a press.
+ * again after a press; `done` runs once one is over, to read the map again: Commit map may leave setup files off it.
  */
-export function drawCommit(box: HTMLElement, state: MapState | null, redraw: () => void) {
+export function drawCommit(box: HTMLElement, state: MapState | null, redraw: () => void, done: (project: string) => void) {
   const project = state?.status === "loaded" && state.from === "checkout" && !state.personal ? state.project : null;
   const git = project === null ? undefined : gits.get(project);
   const press = project === null ? undefined : commits.get(project);
@@ -73,7 +73,10 @@ export function drawCommit(box: HTMLElement, state: MapState | null, redraw: () 
           commits.set(project, { busy: false, note: messageOf(why) });
         },
       )
-      .then(redraw);
+      .then(() => {
+        redraw();
+        done(project);
+      });
   });
   const on = git.branch ? `on ${git.branch}` : "on this detached HEAD";
   availability(button, `Commit system-map.json and the setup files plotkeeper wrote ${on}, with your git identity. Nothing is pushed, and your other changes stay as they are.`, press?.busy ? "The commit is on its way" : null);
