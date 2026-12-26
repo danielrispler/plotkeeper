@@ -7,6 +7,7 @@
 //! read by eye). It reads the card store and no credential file. Run it outside auto mode, from
 //! the repository's root:
 //!
+//! `sh scripts/check/muzzle.sh trial cargo build -q -p studio-understanding --example design_trial`, then
 //! `cargo run -q -p studio-understanding --example design_trial -- --sessions 30`
 
 use std::collections::{BTreeMap, BTreeSet};

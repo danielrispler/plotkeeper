@@ -33,7 +33,7 @@ trap 'exit 143' TERM
 
 # The plugin runs the plotkeeper-hook built in this checkout's `target/`, wherever the caller's shell
 # points cargo.
-env -u CARGO_TARGET_DIR cargo build -q --release --manifest-path "$studio/Cargo.toml" -p studio-hook
+env -u CARGO_TARGET_DIR sh "$studio/scripts/check/muzzle.sh" build-hook cargo build -q --release --manifest-path "$studio/Cargo.toml" -p studio-hook
 git -C "$repo" init -q
 echo "# Fixture" >"$repo/README.md"
 echo ".claude/" >"$repo/.gitignore"

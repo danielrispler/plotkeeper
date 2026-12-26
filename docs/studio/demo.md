@@ -113,8 +113,10 @@ Set on the frame's root element, these change how it looks and nothing else:
 ## Render a film
 
 ```sh
-node scripts/demo/film.mjs <recording folder> <shot.json> <out>
+sh scripts/check/muzzle.sh film node scripts/demo/film.mjs <recording folder> <shot.json> <out>
 ```
+
+The queue stops a render after 15 minutes. For a longer one, start it with `muzzle run --rule film --slots 3 --timeout 600 --run-timeout 3600 -- node scripts/demo/film.mjs …`.
 
 It renders any recording, the free map's included, at any moment. The same shot gives the same pictures each time, on the same machine and Chrome.
 
@@ -146,7 +148,7 @@ The boxes are in page pixels: times `scale` in the picture. `parts` are those dr
 
 It stops, naming what and when, at a press that has no recorded answer from its own time, at one that can't be made, at an error in the page and at a cut that breaks its rule. The frames up to there stay. The rule about "Could break" is the playable's alone.
 
-A movie of the frames: `ffmpeg -framerate 30 -i <out>/%05d.png -pix_fmt yuv420p film.mp4`. The README's pictures come from recorded sessions too; `npm run snap:readme` draws the older ones, which the README no longer shows.
+A movie of the frames: `sh scripts/check/muzzle.sh film ffmpeg -framerate 30 -i <out>/%05d.png -pix_fmt yuv420p film.mp4`. The README's pictures come from recorded sessions too; `npm run snap:readme` draws the older ones, which the README no longer shows.
 
 ## Check
 
@@ -160,7 +162,7 @@ A movie of the frames: `ffmpeg -framerate 30 -i <out>/%05d.png -pix_fmt yuv420p 
 | `view.check.mjs` | what a visitor can see, focus and press, an unread part, the parts the page lights, the strip, the ring, a phone |
 | `film.check.mjs` | frames, presses, and the whole session five times, the same each time however the machine is held up |
 
-One alone: `npm run build && cargo build --locked -p studio-server -p studio-test-support`, then `node --test scripts/demo/film.check.mjs`. The rules without a browser are in `*.test.mjs`, which `npm run check` runs.
+One alone: `npm run build && sh scripts/check/muzzle.sh build-server cargo build --locked -p studio-server -p studio-test-support`, then `sh scripts/check/muzzle.sh demo-film node --test scripts/demo/film.check.mjs`. The rules without a browser are in `*.test.mjs`, which `npm run check` runs.
 
 ## Before a recording is published
 

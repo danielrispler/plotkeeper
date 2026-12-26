@@ -5,6 +5,7 @@
 //! slowest answer, and how many answers name a code span (`like this`) that is in no fact, to be read by eye. It reads the
 //! event log and the writer's replies and no credential file. Run it outside auto mode, from the repository's root:
 //!
+//! `sh scripts/check/muzzle.sh trial cargo build -q -p studio-understanding --example ask_trial`, then
 //! `cargo run -q -p studio-understanding --example ask_trial -- --anchors 30`
 
 use std::time::Instant;
