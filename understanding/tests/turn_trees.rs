@@ -295,6 +295,7 @@ fn old_tree(root: &str) -> String {
     ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
 )]
 #[test]
+#[allow(clippy::too_many_lines, reason = "a table of cases, one per row")]
 fn a_secret_named_file_is_a_row_with_no_counts_and_no_lines() {
     type Change = fn(&Path);
     fn save(root: &Path, path: &str, text: &str) {

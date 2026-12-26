@@ -186,6 +186,7 @@ const CHANGED: Steps = Steps {
 
 // A saved diff outlives the file it was read from, so it never holds a secret-named file that is not committed as it is.
 #[test]
+#[allow(clippy::too_many_lines, reason = "a table of cases, one per row")]
 fn a_tree_holds_no_text_of_a_secret_named_file_that_git_does_not_have() {
     #[derive(Debug, PartialEq)]
     enum Holds {

@@ -77,7 +77,7 @@ pub fn secret_named(path: &str) -> Option<Secret> {
         }
         None => name == *pattern,
     };
-    if EXAMPLES.contains(&name) || !NAMES.iter().any(|n| named(&n)) {
+    if EXAMPLES.contains(&name) || !NAMES.iter().any(named) {
         return None;
     }
     let test_data = folders.split('/').any(|f| TEST_FOLDERS.contains(&f));
