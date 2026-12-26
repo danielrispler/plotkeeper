@@ -4,7 +4,7 @@ import { type Fixture, foldHarness } from "./base.ts";
 import { briefOf, busyPlace, busySessions, mapFile, mapOpened, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, subagent } from "./fixtures-shared.ts";
 import { savedCheckout, week, zonesFile } from "./fixtures-map.ts";
 import { planWaiting } from "./rail-fixtures.ts";
-import type { BriefChapter, BriefView, HiddenSession, PastGh, PastOffer, PrPanel, RatifyRow, ReadyPr, Round, Session, SessionCall, Turn, TurnCheck, TurnSummary } from "../../ui/types.ts";
+import type { BriefChapter, BriefView, HistoryRow, PastGh, PastOffer, PrPanel, RatifyRow, ReadyPr, Round, Session, SessionCall, Turn, TurnCheck, TurnSummary } from "../../ui/types.ts";
 
 export const mapSheetWeek = (): Fixture =>
   mapOpened(`
@@ -895,27 +895,30 @@ export const mapPanelHistory = (): Fixture =>
   realPointer: true,
   budget: 8000,
 });
-const hiddenRow = (id: string, name: string, extra: Partial<HiddenSession> = {}): HiddenSession => ({
-  id, agent: "claude", name, prompt_name: null, identity: { issue: null, branch: null, pr: null, worktree: "", name: "" }, folder_name: "plotkeeper", project: "/w/plotkeeper",
-  turns: [], transcript: { branch: "main" }, last_event_at: Date.now() - 86400e3, state: "ended", off_list: false, ...extra,
+// A session of History that is in no list, `days` old: stored in a file of its own, or hidden (#1531).
+const keptRow = (id: string, name: string, days: number, extra: Partial<HistoryRow> = {}): HistoryRow => ({
+  id, name, project: "/w/plotkeeper", folder: "/w/plotkeeper", branch: "main", agent: "claude", last_event_at: Date.now() - days * 86400e3, turns: 1, hidden: false, in_history: true, unreadable: false, ...extra,
 });
+// The second is still in memory, its agent running; the others are stored.
 const hiddenRows = [
-  hiddenRow("h1", "Trial of the agy hook"),
-  hiddenRow("h2", "", { name: null, agent: "codex", state: "idle", turns: [{ prompt: "Stop sending the deleted shapes to everyone in the room" }], transcript: { branch: "issue-1536-hidden" } }),
-  hiddenRow("h3", "A name of the kind the writer gives a long session, cut where the panel ends and read in full on hover"),
+  keptRow("h1", "Trial of the agy hook", 8, { hidden: true }),
+  keptRow("h2", "Stop sending the deleted shapes to", 9, { hidden: true, agent: "codex", in_history: false, branch: "issue-1536-hidden" }),
+  keptRow("h3", "A name of the kind the writer gives a long session, cut where the panel ends and read in full on hover", 10, { hidden: true }),
+  keptRow("h4", "Hidden, and its file is damaged", 11, { hidden: true, unreadable: true }),
 ];
 /**
  * History's Hidden view (#1536), reached from the list's link: the switch says how many, each row has Unhide and opens nothing, and the search
  * is its own. With real keys: a press on the switch keeps the keyboard on it, and Unhide hands it to the row that takes its place. The view
- * follows what the server sends while it is open, and ends full, for the picture. `empty` is the view with none.
+ * follows what the server sends while it is open, and ends full, for the picture. One whose file can't be read says so, with no Unhide
+ * (#1531). `empty` is the view with none.
  */
 const hiddenView = (empty: boolean): Fixture =>
   mapPanel(`
-      const names = () => [...panel.querySelectorAll(".hidden-item .name")].map((node) => node.textContent).join("|");
+      const names = () => [...panel.querySelectorAll(".plain-item .name")].map((node) => node.textContent).join("|");
       const view = (name) => panel.querySelector('[data-key="view ' + name + '"]');
       const all = ${JSON.stringify(hiddenRows)};
-      const send = async (rows) => { window.__snapEmit("hidden", rows); await wait(150); };
-      const listed = () => ["h1", "h2", "h3"].filter((id) => document.querySelector('#groups [data-key^="' + id + ' "], .strip [data-key*="' + id + '"]'));
+      const send = async (rows) => { window.__snapKeep(rows); await wait(150); };
+      const listed = () => ["h1", "h2", "h3", "h4"].filter((id) => document.querySelector('#groups [data-key^="' + id + ' "], .strip [data-key*="' + id + '"]'));
       document.querySelector("#history-link .history-link").click();
       await wait(300);
       if (view("history")?.getAttribute("aria-pressed") !== "true" || names()) return log("snap:fail History did not open on its own view: " + names());
@@ -933,16 +936,18 @@ const hiddenView = (empty: boolean): Fixture =>
       if (view("hidden").textContent !== "Hidden · 1" || names() !== "Trial of the agy hook") log("snap:fail another tab's hide did not show: " + names());
       await send([]);
       if (names()) log("snap:fail another tab's unhide left the row: " + names());` : `
-      if (view("hidden").textContent !== "Hidden · 3" || names() !== "Trial of the agy hook|Stop sending the deleted shapes to|" + all[2].name) log("snap:fail the hidden rows: " + view("hidden").textContent + ": " + names());
+      if (view("hidden").textContent !== "Hidden · 4" || names() !== all.map((row) => row.name).join("|")) log("snap:fail the hidden rows: " + view("hidden").textContent + ": " + names());
       if (listed().length) log("snap:fail the list shows a hidden session: " + listed());
-      panel.querySelector(".hidden-item .row").click();
+      const damaged = panel.querySelector('[data-key="h4 unreadable"]');
+      if (!damaged?.textContent.includes("Can't be read") || damaged.querySelector("button")) log("snap:fail the unreadable hidden row: " + damaged?.outerHTML.slice(0, 200));
+      panel.querySelector(".plain-item .row").click();
       await wait(100);
       if (panel.dataset.kind !== "history") log("snap:fail a press on a hidden row opened " + panel.dataset.kind);
       panel.querySelector('[data-key="h1 unhide"]').focus();
       await __snapKey("Enter");
       await send(all.slice(1));
       if (document.activeElement?.dataset.key !== "h2 unhide") log("snap:fail Unhide left the keyboard on " + document.activeElement?.outerHTML.slice(0, 120));
-      if (view("hidden").textContent !== "Hidden · 2") log("snap:fail the count after an unhide: " + view("hidden").textContent);
+      if (view("hidden").textContent !== "Hidden · 3") log("snap:fail the count after an unhide: " + view("hidden").textContent);
       const button = panel.querySelector('[data-key="h3 unhide"]').getBoundingClientRect();
       const box = panel.querySelector(".history").getBoundingClientRect();
       if (button.right > box.right || button.height < 24) log("snap:fail Unhide does not fit beside a long name " + JSON.stringify([button, box]));
@@ -951,11 +956,110 @@ const hiddenView = (empty: boolean): Fixture =>
       document.activeElement.blur();
       log("panel ok");`, {
   sessions: historySessions,
-  hidden_sessions: empty ? [] : hiddenRows,
+  history: { __kept: empty ? [] : hiddenRows },
   realKeys: true,
   contrast: true,
   budget: 8000,
 });
+/**
+ * History past what the page holds (#1531): 122 ended sessions, two of them in the list and the rest stored. The first 100 rows, then Show
+ * older by the keyboard; a row that comes leaves the typed query, the focus and the scroll place; the search finds a stored session, and one
+ * whose file can't be read says so. A session whose file fails as it opens says why and leaves History as it is; a stored one opens on its own
+ * project's map, with its story, its turn's diff and its subagent's log. It ends on History, for the picture.
+ */
+export const mapPanelHistoryStored = (): Fixture => {
+  const [s1] = busySessions();
+  const old = Date.now() - 10 * 86400e3;
+  const helper = { ...subagent("a9", "Look for the old check"), status: "done", started_at: old, ended_at: old + 60e3 };
+  const stored = { ...s1, id: "x1", name: "Wire check of the old format", state: "ended", project: "/w/falinks", last_event_at: old, agents: [helper], turns: s1.turns.map((t) => ({ ...t, id: "x1t", message: "Checked the old format" })) } as Session;
+  const kept = [
+    keptRow("x1", "Wire check of the old format", 10, { project: "/w/falinks", branch: "issue-90-wire" }),
+    keptRow("x2", "Its file was cut short", 11, { unreadable: true }),
+    keptRow("x3", "Its file fails as it opens", 12, { agent: "codex" }),
+    ...Array.from({ length: 117 }, (_, i) => keptRow("k" + i, "Old work " + (i + 1), 13 + i)),
+  ];
+  return mapPanel(`
+      const link = document.querySelector("#history-link .history-link");
+      if (link?.textContent !== "History · 122") log("snap:fail the link says " + link?.textContent);
+      const open = async () => {
+        document.querySelector("#history-link .history-link").click();
+        await wait(300);
+      };
+      await open();
+      const history = () => panel.querySelector(".history");
+      const rows = () => [...history().querySelectorAll(".item, .plain-item")];
+      const search = () => history().querySelector("input");
+      const type = async (words) => { search().value = words; search().dispatchEvent(new Event("input")); await wait(100); };
+      if (rows().length !== 100) log("snap:fail History opened with " + rows().length + " rows");
+      const damaged = history().querySelector('[data-key="x2 unreadable"]');
+      if (!damaged?.textContent.includes("Can't be read") || damaged.querySelector("button")) log("snap:fail the unreadable row: " + damaged?.outerHTML.slice(0, 200));
+      checkAll("with stored sessions in History");
+      // A session ends in a tab of its own while he is half way down: his place stays.
+      let scroller = history();
+      while (scroller && scroller.scrollHeight <= scroller.clientHeight + 1) scroller = scroller.parentElement;
+      if (!scroller) return log("snap:fail History does not scroll");
+      scroller.scrollTop = 900;
+      await wait(100);
+      const mine = history().querySelector('[data-key="k20 "]');
+      mine.focus({ preventScroll: true });
+      const was = [scroller.scrollTop, mine.getBoundingClientRect().top];
+      const sent = ${JSON.stringify(historySessions)};
+      window.__snapEmit("sessions", sent.map((s) => (s.id === "s3" ? { ...s, state: "ended", last_event_at: Date.now() } : s)));
+      await wait(300);
+      if (rows().length !== 100 || !history().querySelector('[data-key="s3 "]')) log("snap:fail the session that ended has no row among " + rows().length);
+      if (document.activeElement !== mine) log("snap:fail an update moved the focus to " + document.activeElement?.outerHTML.slice(0, 120));
+      if (scroller.scrollTop < was[0] || Math.abs(mine.getBoundingClientRect().top - was[1]) > 2) log("snap:fail an update moved the scroll place: " + JSON.stringify([was, scroller.scrollTop, mine.getBoundingClientRect().top]));
+      window.__snapEmit("sessions", sent);
+      await wait(200);
+      const more = history().querySelector(".history-more");
+      if (more?.textContent !== "Show older") return log("snap:fail no Show older: " + more?.textContent);
+      more.focus();
+      await __snapKey("Enter");
+      await wait(300);
+      if (rows().length !== 122 || history().querySelector(".history-more")) log("snap:fail Show older left " + rows().length + " rows");
+      if (document.activeElement?.dataset.key !== rows()[100].querySelector(".row").dataset.key) log("snap:fail Show older left the keyboard on " + document.activeElement?.outerHTML.slice(0, 120));
+      await type("WIRE");
+      if (rows().map((row) => row.dataset.key).join() !== "e2,x1") log("snap:fail the search found " + rows().map((row) => row.dataset.key).join());
+      await type("fails");
+      history().querySelector('[data-key="x3 "]').click();
+      await wait(300);
+      if (panel.dataset.kind !== "history" || search()?.value !== "fails") log("snap:fail a session that can't be opened left " + panel.dataset.kind);
+      if (!document.getElementById("reply-toast").textContent.includes("can't be read from its file")) log("snap:fail no reason: " + document.getElementById("reply-toast").textContent);
+      document.querySelector('#reply-toast [aria-label="Dismiss"]')?.click();
+      await type("old format");
+      await __snapClick(history().querySelector('[data-key="x1 "] .name'));
+      await wait(500);
+      if (panel.dataset.kind !== "story" || document.getElementById("session-name").textContent !== "Wire check of the old format") log("snap:fail the stored session opened " + panel.dataset.kind + ": " + document.getElementById("session-name").textContent);
+      if (document.getElementById("bar-project").textContent !== "falinks" || !document.querySelector("#map .plate")) log("snap:fail the map shown is " + document.getElementById("bar-project").textContent);
+      await palette("Open full diff");
+      if (!panel.querySelector(".turn-diff .diff-line.add")) log("snap:fail the stored session's diff shows no line: " + panel.dataset.kind);
+      document.getElementById("map").focus();
+      const { select } = await import("./selection.js");
+      await select("x1", "a9");
+      await wait(300);
+      if (panel.dataset.kind !== "log" || !panel.textContent.includes("The old check is in wire.rs.")) log("snap:fail the stored session's subagent log shows " + panel.dataset.kind + ": " + panel.textContent.slice(0, 200));
+      await open();
+      await type("");
+      const lefts = ['[data-key="e2"]', '[data-key="x1"]', '[data-key="x2 unreadable"]'].map((key) => Math.round(history().querySelector(key + " .name").getBoundingClientRect().left));
+      if (new Set(lefts).size !== 1) log("snap:fail the names do not line up: " + lefts);
+      await __snapMove(document.getElementById("bar-project"));
+      await wait(300);
+      checkAll("with History open again");
+      document.activeElement.blur();
+      log("panel ok");`, {
+    sessions: historySessions,
+    history: { __kept: kept },
+    projects: [{ path: "/w/plotkeeper", gone: false, temporary: false }, { path: "/w/falinks", gone: false, temporary: false }],
+    map_state: { __by: "project", values: { "/w/plotkeeper": mapState(), "/w/falinks": mapState({ project: "/w/falinks" }) } },
+    select: { __by: "id", values: { x1: { session: stored, agent: null }, x3: { __throw: "This session can't be read from its file, /data/sessions/x3.session: unexpected end of file" } } } as never,
+    open: { session: stored, agent: "a9" },
+    subagent_log: { entries: [{ kind: "prompt", text: "Look for the old check." }, { kind: "reply", text: "The old check is in wire.rs." }], offset: 1 },
+    realPointer: true,
+    realKeys: true,
+    contrast: true,
+    budget: 14000,
+  });
+};
 export const mapPanelHidden = () => hiddenView(false);
 export const mapPanelHiddenEmpty = () => hiddenView(true);
 // History with a third ended session, e3, which has a turn as e1 does.

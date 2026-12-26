@@ -348,6 +348,17 @@ impl TurnWriting {
         self.state.setup.lock().unwrap().clone()
     }
 
+    /// Whether something of session `id` is still to be written: a job that waits or runs, or a turn's summary that waits
+    /// for Daniel to open the turn.
+    pub fn busy(&self, id: &str) -> bool {
+        let queued = match &self.queues {
+            Queues::Threads(queues) => queues.lock().unwrap().contains_key(id),
+            Queues::Stepped(jobs) => !jobs.lock().unwrap().is_empty(),
+        };
+        let waiting = self.state.waiting.lock().unwrap();
+        queued || waiting.values().any(|request| request.session_id == id)
+    }
+
     /// How many sessions have a queue, with its thread, now.
     pub fn queues(&self) -> usize {
         match &self.queues {

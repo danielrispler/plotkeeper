@@ -3,12 +3,14 @@
 mod replay;
 mod roots;
 mod selection;
+mod stored;
 mod take;
 mod tasks;
 mod turn_files;
 
 pub(crate) use roots::Roots;
 pub use selection::Selection;
+pub use stored::{StoredSession, StoredWork, line_session};
 pub use tasks::{BranchQuery, TaskFacts, TaskQuery};
 
 use crate::{
@@ -19,7 +21,7 @@ use crate::{
     compute_turn_files, copilot, cursor,
     event::{Event, Happened, Start, ToolKind},
     opencode, qwen, range,
-    session::{FALLBACK_MS, IDLE_AFTER_MS, STALE_AFTER_MS, Since, card_time, short, task_path},
+    session::{FALLBACK_MS, IDLE_AFTER_MS, STALE_AFTER_MS, Since, short, task_path},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -105,42 +107,20 @@ pub struct Studio {
     /// What the `Stop`s of turns whose files `turn_diffs` gave up on held, until `released` takes it (spec #967).
     #[serde(skip)]
     pub(crate) released: Vec<Output>,
+    /// The viewing slot: the one session out of memory that Daniel has open (`Studio::view_stored`, #1530).
+    #[serde(skip)]
+    pub(crate) slot: Option<StoredSession>,
+    /// The work of the sessions out of memory (`Studio::keep_stored_work`).
+    #[serde(skip)]
+    pub(crate) stored_work: Vec<StoredWork>,
 }
 
 impl Studio {
     /// Applies, after the replay, what the live app learned before a restart (danielrispler/Falinks#434, decisions 37 and
     /// 38): the card store's live-only `facts`, and its `cards`' requests.
-    pub fn restore(&mut self, facts: &LiveFacts, cards: &[CardRequest]) {
-        let agents = self.sessions.values_mut().flat_map(|s| &mut s.agents);
-        for agent in agents {
-            if facts.promoted.contains(&agent.agent.id) {
-                agent.kind = Kind::Worker;
-            }
-            agent.opened |= facts.opened.contains(&agent.agent.id);
-        }
+    pub fn restore(&mut self, facts: &mut LiveFacts, cards: &[CardRequest]) {
         for session in self.sessions.values_mut() {
-            let id = session.agent.id.clone();
-            session.seen = facts.seen.get(&id).copied().unwrap_or_default();
-            session.update_unseen();
-            let ours: Vec<(&CardRequest, u64)> = cards
-                .iter()
-                .filter(|r| r.session_id == id)
-                .map(|r| (r, card_time(&r.id)))
-                .collect();
-            // Its own last card, or else its last `Stop`, took the worker cards before it.
-            let own = ours.iter().filter(|(r, _)| r.agent.is_none());
-            let taken = own.map(|(_, at)| *at).fold(session.stopped_at, u64::max);
-            for (request, at) in ours {
-                let owner = request.owner();
-                // Each owner's fallback counts from its newest card.
-                if owner == id || session.subagent(owner).is_some() {
-                    let since = &mut session.record_mut(owner).since;
-                    since.at = since.at.max(at);
-                }
-                if request.agent.is_some() && at > taken {
-                    session.agent.since.cards.push(request.id.clone());
-                }
-            }
+            session.restore(facts, cards);
         }
     }
 
@@ -213,7 +193,8 @@ impl Studio {
     /// transcript may not exist before. Returns whether any session's transcript changed.
     pub fn follow_transcripts(&mut self, mut log: impl FnMut(String)) -> bool {
         let mut changed = false;
-        for session in self.sessions.values_mut() {
+        let slot = self.slot.as_mut().map(StoredSession::session_mut);
+        for session in self.sessions.values_mut().chain(slot) {
             let shown = self.selected.as_ref() == Some(&session.agent.id);
             // shortcut: after a `/clear` the row keeps its old step, so the new transcript may read as
             // gone for one poll (one stderr line); track a step per transcript if that shows.
@@ -262,7 +243,8 @@ impl Studio {
     /// with none uses the default list. Every turn's checks are read again against them.
     pub fn set_check_lists(&mut self, projects: impl IntoIterator<Item = (String, Vec<String>)>) {
         self.check_lists.set(projects);
-        for session in self.sessions.values_mut() {
+        let slot = self.slot.as_mut().map(StoredSession::session_mut);
+        for session in self.sessions.values_mut().chain(slot) {
             let list = self.check_lists.of(&session.cwd);
             for turn in 0..session.turns.len() {
                 session.recheck(turn, list, &self.roots, &self.durations);
@@ -283,7 +265,7 @@ impl Studio {
     /// The whole final reply of turn `index` of session `session_id` (danielrispler/Falinks#574), which the rail shows
     /// folded; `None` when there is no such turn.
     pub fn turn_reply(&self, session_id: &str, index: usize) -> Option<String> {
-        let turn = self.sessions.get(session_id)?.turns.get(index)?;
+        let turn = self.session(session_id)?.turns.get(index)?;
         Some(turn.reply.clone())
     }
 

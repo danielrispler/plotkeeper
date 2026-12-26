@@ -35,6 +35,7 @@ use studio_server::{
     lock::{self, Instance},
     migrate,
     open_url::open_url,
+    session_files::SessionFiles,
     web::{self, Web},
 };
 
@@ -343,6 +344,16 @@ fn uninstall_diffs(home: &Path) -> usize {
         }
     };
     roots.extend(studio_server::projects::recorded_projects(&log));
+    // The sessions that left memory and the state. Opening their files writes nothing.
+    let stored = SessionFiles::open(studio_hook::data_dir(home).join("sessions"));
+    roots.extend(stored.summaries().flat_map(|s| s.roots.iter().cloned()));
+    for file in stored.unread() {
+        println!(
+            "  failed: could not read {}: a repository's saved diffs may be missed",
+            file.display()
+        );
+        failed += 1;
+    }
     for root in roots {
         let path = Path::new(&root);
         if let Ok(false) = path.try_exists() {

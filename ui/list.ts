@@ -12,9 +12,9 @@ import { holdGroups, knownProjects, projectGroups, type ProjectGroup } from "./p
 import { openMap, shownProject } from "./map.js";
 import { pressHeader } from "./map-model.js";
 import { closePanel, panelShown, redrawPanel, showHistory } from "./panel.js";
-import { isSelected, setListed, studio } from "./state.js";
+import { heldSession, heldSessions, isSelected, setListed, studio } from "./state.js";
 import { titled } from "./keys.js";
-import { stateLabels, type MarkWhy, type ProjectMark, type Session, type SessionState, type Subagent } from "./types.js";
+import { stateLabels, type MarkWhy, type HistoryRow, type ProjectMark, type Session, type SessionState, type Subagent } from "./types.js";
 import { shownState } from "./words.js";
 import { hoverAgents, isFound, refreshAgents, rowNote } from "./map-agents.js";
 import { showTitle } from "./alerts.js";
@@ -32,7 +32,6 @@ import {
   drawn,
   folds,
   heldAgents,
-  inHistory,
   landedToClear,
   rowMark,
   rowText,
@@ -48,9 +47,9 @@ import {
 /** What the list asks of the page above it, given by `main.ts`: a press on a row, a row's Hide, and a session's last Headline. */
 type ListDeps = {
   pressSession(id: string, agent: string | null): unknown;
-  askHide(session: Session): Promise<void>;
+  askHide(session: { id: string; name: string }): Promise<void>;
   lastHeadline(session: Pick<Session, "turns">): string | null;
-  // What the page keeps of sessions, pruned to those listed whenever the list arrives.
+  // What the page keeps of sessions, pruned to those it holds whenever the list arrives.
   forget(sessions: Session[]): void;
   // The sessions shown were drawn, so `listOrder` may have changed: an arrival, Clear landed or its Undo.
   drawn(): void;
@@ -101,7 +100,7 @@ async function readDots() {
 
 // A press on a project's name (#386): its map shows, and a session's panel of another project closes.
 function pressHead(path: string) {
-  const projectOf = (id: string) => studio.listed.find((s) => s.id === id)?.project ?? null;
+  const projectOf = (id: string) => heldSession(id)?.project ?? null;
   const next = pressHeader({ project: shownProject(), panel: panelShown() }, path, projectOf);
   if (next.panel === null && panelShown() !== null) closePanel();
   openMap(next.project);
@@ -218,12 +217,29 @@ export function row(session: Session, children: Children, token: string | null =
     !session.pid,
     rowNote(session.id),
   );
-  // Hovering the row finds its session on the map (#382, #1563) and shows its footprint (#559); a session that touched no part in the
-  // last 7 days says so in the row's hint, built when the row is drawn. The placement can arrive after the row: the sidebar is drawn again then.
-  button.addEventListener("pointerenter", () => hoverAgents(session.id, button));
-  button.addEventListener("pointerleave", () => hoverAgents(null));
+  finding(button, session.id);
   // The agent's logo leads the row, apart from its state glyph (#158).
   first.prepend(logo(logoKey(session), noContextNote(session) || undefined, `row-${session.id}`, "start"));
+  return button;
+}
+
+// Hovering a session's row finds it on the map (#382, #1563) and shows its footprint (#559); a session that touched no part in the
+// last 7 days says so in the row's hint, built when the row is drawn. The placement can arrive after the row: the sidebar is drawn again then.
+function finding(button: HTMLElement, id: string) {
+  button.addEventListener("pointerenter", () => hoverAgents(id, button));
+  button.addEventListener("pointerleave", () => hoverAgents(null));
+}
+
+/**
+ * The row of a session that is stored in a file of its own (#1531), which the list does not hold: its name as ended, and its agent. It is
+ * keyed and pressed as `row`'s, since `patch` keeps one button as the session comes back to the list's.
+ */
+export function storedRow(stored: HistoryRow): HTMLElement {
+  const button = selecting(stored.id, null);
+  button.classList.add("row", "session-row");
+  const first = rowLines(button, "ended", [keyed(cut(text("span", stored.name, "name")), `name-${stored.id}`)], null);
+  finding(button, stored.id);
+  first.prepend(logo(logoKey(stored), undefined, `row-${stored.id}`, "start"));
   return button;
 }
 
@@ -303,13 +319,14 @@ export function item(key: string, depth: number, toggle: { open: boolean; hiding
   return node;
 }
 
-/** A session row's Hide (decision of the session list's fold and delete, renamed by #1524): the rail's dialog, asked from the row. */
-export function hiding(session: Session): HTMLElement | null {
-  // `patch` keeps the first button and its listener, so the press reads the session as it is now.
-  const now = () => studio.listed.find((listed) => listed.id === session.id) ?? session;
-  const button = icon("hide", CROSS, () => void deps.askHide(now()).catch(failure("hide", "error")));
-  button.dataset.key = `${session.id} hide`;
-  button.setAttribute("aria-label", `Hide ${sessionName(session)}…`);
+/**
+ * The Hide of session `id`'s row (decision of the session list's fold and delete, renamed by #1524): the rail's dialog, asked from the row.
+ * `patch` keeps the first button and its listener, so the press asks `name` for the name as it is then.
+ */
+export function hiding(id: string, name: () => string): HTMLElement {
+  const button = icon("hide", CROSS, () => void deps.askHide({ id, name: name() }).catch(failure("hide", "error")));
+  button.dataset.key = `${id} hide`;
+  button.setAttribute("aria-label", `Hide ${name()}…`);
   hint(button, "Hide this session from the list and History, into Hidden…", "start");
   return button;
 }
@@ -333,7 +350,7 @@ function tree(session: Session, token: string | null): HTMLElement[] {
   const unattached = rows("unattached", 2, under);
   const label = text("p", "Unattached", "unattached");
   const brief = briefMarkFor(session, waitingOf(session, drawSidebar), openBriefOnMap);
-  const top = item(rowKey(session, "session"), 0, folds(session, children, ["session", "unattached"], shut), row(session, children, token), hiding(session), brief);
+  const top = item(rowKey(session, "session"), 0, folds(session, children, ["session", "unattached"], shut), row(session, children, token), hiding(session.id, () => sessionName(heldSession(session.id) ?? session)), brief);
   return [top, ...rows("session", 1, under), ...(unattached.length ? [label, ...unattached] : [])];
 }
 
@@ -533,15 +550,16 @@ export function drawSidebar() {
   // (spec #1035).
   const line = typeof listRead === "function" ? statusLine("error", "The sessions could not be read.", listRead) : listRead === "read" && !shownGroups.length ? statusLine("empty", "No sessions") : null;
   patch(element("groups"), [...(line ? [keyed(line, "status")] : []), ...shownGroups.map(projectNode)]);
-  patch(element("history-link"), [...historyLink(studio.listed), ...clearLanded(landedToClear(studio.listed, landedClear.hidden))]);
+  patch(element("history-link"), [...historyLink(), ...clearLanded(landedToClear(studio.listed, landedClear.hidden))]);
 }
 
-// The session list's link: "History · N", with N ended or cleared sessions, or "History" with hidden ones alone, whose view is there (#1536);
-// none with none of them. It opens History in the left panel.
-function historyLink(sessions: Session[]): HTMLElement[] {
-  const count = sessions.filter(inHistory).length;
-  if (!count && !studio.hidden?.length) return [];
-  const link = pressable(text("button", count ? `History · ${count}` : "History", "history-link"), null, showHistory);
+// The session list's link: "History · N", with N ended or cleared sessions, or "History" with hidden ones alone, whose view is there (#1536),
+// and when the counts did not read; none with none of them.
+function historyLink(): HTMLElement[] {
+  const counts = studio.history;
+  if (!counts || (counts !== "unread" && !counts.history && !counts.hidden)) return [];
+  const words = counts !== "unread" && counts.history ? `History · ${counts.history}` : "History";
+  const link = pressable(text("button", words, "history-link"), null, showHistory);
   link.dataset.key = "history";
   return [hint(link, "Show the ended, cleared and hidden sessions", "start")];
 }
@@ -561,9 +579,9 @@ function clearLanded(landed: Session[]): HTMLElement[] {
  */
 export function showSessions(sessions: Session[]) {
   setListed(sessions);
-  // The page's caches keep only the listed sessions (spec #548, Group 4).
+  // The page's caches keep only the sessions it holds (spec #548, Group 4), a stored one while it is open.
   keepOnly(folded, (key) => sessions.some((session) => key.startsWith(`${session.id} `)));
-  deps.forget(sessions);
+  deps.forget(heldSessions());
   if (sessions.length) logStop("session");
   void refreshAgents();
   landedClear.sync();

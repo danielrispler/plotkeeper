@@ -13,11 +13,11 @@ import { pressRow, selectedView } from "./map-model.js";
 import { closePanel, followSelection, panelShown, showPanel } from "./panel.js";
 import { showSessions } from "./list.js";
 import { showSession } from "./panes.js";
-import { setListed, setMissed, setPending, setSelection, studio } from "./state.js";
+import { heldSession, setListed, setMissed, setPending, setSelection, studio } from "./state.js";
 import { wantRoundFull } from "./rounds.js";
 import { showCards, showView } from "./story.js";
 import { showToast } from "./toast.js";
-import type { Selection } from "./types.js";
+import type { Selection, Session } from "./types.js";
 
 /**
  * The press shows at once in the list; then the core selects, and the window draws the selection it
@@ -27,12 +27,9 @@ import type { Selection } from "./types.js";
 export async function select(id: string, agent: string | null = null) {
   // The map is the page's base (#386): the session's project's map shows, and its story opens in the left panel (#385) at once; a worker's
   // log opens there once the server has opened it.
-  const session = studio.listed.find((s) => s.id === id);
-  if (session) {
-    const page = selectedView(id, session.project, agent);
-    if (page.project !== shownProject()) openMap(page.project);
-    if (agent === null) showPanel(page.panel);
-  }
+  // Of a stored session the page knows no project before the server read its file, which can fail: nothing of the page moves until then (#1531).
+  const session = heldSession(id);
+  if (session) turnTo(session, agent);
   const pressed = { id, agent };
   setPending(pressed);
   showSessions(studio.listed);
@@ -50,6 +47,7 @@ export async function select(id: string, agent: string | null = null) {
       // Selecting a session, the one shown too, decides the rail's mode afresh (ticket #977), and the session panel's snapshot (#1023).
       forgetMode();
       forgetPanel();
+      if (!session && selected?.session.id === id) turnTo(selected.session, agent);
       show(selected);
       showCards(cards);
       showSession(selected?.session ?? null, true, selected?.agent ?? null);
@@ -63,6 +61,13 @@ export async function select(id: string, agent: string | null = null) {
     failure("select", "error")(e);
   }
   await catchUp().catch(failure("catch up"));
+}
+
+// Shows the map of `session`'s project, and its story in the left panel; a worker's log opens there later.
+function turnTo(session: Session, agent: string | null) {
+  const page = selectedView(session.id, session.project, agent);
+  if (page.project !== shownProject()) openMap(page.project);
+  if (agent === null) showPanel(page.panel);
 }
 
 /**
@@ -83,17 +88,22 @@ onPlay((id) => {
 
 /**
  * A ruled-out note's Open turn (spec #1134): Timeline mode on session `id` at its turn whose id is `turn`, the session selected as History's
- * ▶ selects it, from the map with another session or none selected. Read points move only as Timeline mode moves them. A session the list
- * no longer keeps (`sessionKept`) is left alone.
+ * ▶ selects it, from the map with another session or none selected. Read points move only as Timeline mode moves them.
  */
 export function openTurn(id: string, turn: string) {
-  if (!sessionKept(id)) return;
   wantTimeline(id, turn);
   void select(id).finally(() => unwantTimeline(id));
 }
 
-/** Whether the list still keeps session `id` (a row id); a ruled-out note of a session past the prune shows "(session no longer kept)". */
-export const sessionKept = (id: string): boolean => studio.listed.some((session) => session.id === id);
+/**
+ * Whether plotkeeper still has session `id` (a row id), in the list or stored; a ruled-out note of one it has not, or of a hidden one, shows
+ * "(session no longer kept)".
+ */
+export async function sessionKept(id: string): Promise<boolean> {
+  if (heldSession(id)) return true;
+  const row = await invoke("history_row", { id });
+  return row !== null && !row.hidden;
+}
 
 /**
  * Selects no session, as closing the left panel's story does (#385): the core clears the selection and what is viewed, and the bare map stays.

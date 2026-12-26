@@ -13,8 +13,8 @@ use std::{
     path::{Path, PathBuf},
 };
 use studio_core::{
-    Answered, CardRequest, Decision, LiveFacts, Session, Step, Stopped, Studio, SummaryRequest,
-    answered,
+    Answered, CardRequest, Decision, LiveFacts, SeenTurns, Session, Step, Stopped, Studio,
+    SummaryRequest, answered,
 };
 
 /// A card in the store, with the change it explains and its base, and its record: when it was added,
@@ -732,20 +732,43 @@ impl CardStore {
         Ok(())
     }
 
-    /// Records the turns of session `id` Daniel has seen (`Studio::see_selected`,
+    /// Records the turns of session `id` Daniel has seen (`Studio::see_session`,
     /// `Studio::mark_unseen`), and saves the facts.
-    pub fn seen(&mut self, id: &str, turns: usize) -> io::Result<()> {
-        if self.facts.seen.insert(id.into(), turns) != Some(turns) {
+    pub fn seen(&mut self, id: &str, turns: SeenTurns) -> io::Result<()> {
+        let counted = self.facts.seen.insert(id.into(), turns.count);
+        let dated = match turns.last_started_at {
+            Some(at) => self.facts.seen_at.insert(id.into(), at),
+            None => self.facts.seen_at.remove(id),
+        };
+        if (counted, dated) != (Some(turns.count), turns.last_started_at) {
             return self.save_facts();
         }
         Ok(())
     }
 
     /// Applies the live-only facts and the cards to `studio` after its replay (danielrispler/Falinks#434, decisions 37
-    /// and 38).
-    pub fn restore(&self, studio: &mut Studio) {
+    /// and 38), and saves the facts when it turned an older build's count of turns seen into a time (#1528).
+    pub fn restore(&mut self, studio: &mut Studio) -> io::Result<()> {
         let requests: Vec<CardRequest> = self.cards.iter().map(|k| k.request.clone()).collect();
-        studio.restore(&self.facts, &requests);
+        self.converting(|facts| studio.restore(facts, &requests))
+    }
+
+    /// `restore` for `session` alone, one read back from its own file while plotkeeper runs (#1529). Applied again, it
+    /// changes nothing.
+    pub fn restore_session(&mut self, session: &mut Session) -> io::Result<()> {
+        let ours = (self.cards.iter()).filter(|k| k.request.session_id == session.agent.id);
+        let requests: Vec<CardRequest> = ours.map(|k| k.request.clone()).collect();
+        self.converting(|facts| session.restore(facts, &requests))
+    }
+
+    /// Runs `restore` on the facts, and saves them when it gave a session's turns seen a time.
+    fn converting(&mut self, restore: impl FnOnce(&mut LiveFacts)) -> io::Result<()> {
+        let before = self.facts.seen_at.len();
+        restore(&mut self.facts);
+        if self.facts.seen_at.len() == before {
+            return Ok(());
+        }
+        self.save_facts()
     }
 
     fn save_facts(&self) -> io::Result<()> {

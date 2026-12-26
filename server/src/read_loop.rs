@@ -1,13 +1,14 @@
 //! The read loop (danielrispler/plotkeeper#324, spec #319 "The server"): it reads the event log's day files from where the
 //! saved state stopped, or from the first, each to its end and then the next (spec #1072), and sends what changed to the
-//! [`Sink`](crate::Sink) the shell set: the session list, the hidden sessions, the selection, the cards, the notices (a
+//! [`Sink`](crate::Sink) the shell set: the session list, History's counts, the selection, the cards, the notices (a
 //! `notification` event). It holds no window: whether Daniel is looking comes from the sink's `focused`. It never marks a
 //! session seen: the page does, on Daniel's act (`see_session`, #1019).
 
 use crate::{
-    App, CardsKey, PROCESS_CHECK, append_to, cards, current_cards_key, hidden_sessions,
-    process_ends, refresh_landed, report, resume, save_roots, save_state, selected, sessions,
-    set_state_aside, unsaved, warn_log,
+    App, CardsKey, HistoryCounts, PROCESS_CHECK, append_to, cards, current_cards_key, history_mark,
+    process_ends, refresh_landed, report, resume, save_roots, save_state, selected,
+    session_files::{self, Again, Moved, SessionFiles},
+    sessions, set_state_aside, unsaved, warn_log,
 };
 use std::{
     collections::HashMap,
@@ -18,7 +19,9 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use studio_core::{KeptTurnFiles, Output, State::NeedsYou, compute_turn_files};
+use studio_core::{
+    KeptTurnFiles, Output, Position, State::NeedsYou, compute_turn_files, line_session,
+};
 use studio_understanding::{
     AGY_FIXTURE_VERSION, AgyVersions, Effects, Fingerprints, MapParts, PartGroup, TurnPaths,
     Versions, diff_turn, fingerprint_changes, found_files, millis,
@@ -28,7 +31,7 @@ use studio_understanding::{
 #[derive(Default)]
 struct Sent {
     list: Option<serde_json::Value>,
-    hidden: Option<serde_json::Value>,
+    history: Option<(HistoryCounts, u64)>,
     projects: Option<Vec<crate::projects::Project>>,
     selected: Option<serde_json::Value>,
     cards: Option<CardsKey>,
@@ -46,15 +49,11 @@ impl Sent {
         }
     }
 
-    /// Sends the session list, the hidden sessions, the saved projects and the selection, each only if it changed. A
-    /// session in a repository not yet saved adds it first (`projects.rs`).
+    /// Sends the session list, how many History holds, the saved projects and the selection, each only if it changed. History's
+    /// counts are also sent when a row of it changed, which tells an open History to ask again. A session in a repository not
+    /// yet saved adds it first (`projects.rs`).
     fn list(&mut self, app: &App) {
-        // Copied out first, so the core is unlocked while `see` runs `git`.
-        let looked = crate::projects::Seen::of(&app.core().sessions());
-        let seen = app.projects.see(&looked);
-        if let Err(e) = seen {
-            log::error!(target: crate::SAVE_TARGET, "save the project list: {e}");
-        }
+        see_projects(app);
         let projects = app.projects.list();
         if self.projects.as_ref() != Some(&projects) {
             app.events
@@ -66,10 +65,11 @@ impl Sent {
             app.events.emit("sessions", list.clone());
             self.list = Some(list);
         }
-        let hidden = hidden_sessions(app);
-        if self.hidden.as_ref() != Some(&hidden) {
-            app.events.emit("hidden", hidden.clone());
-            self.hidden = Some(hidden);
+        let history = history_mark(app);
+        if self.history != Some(history) {
+            app.events
+                .emit("history", serde_json::to_value(history.0).unwrap());
+            self.history = Some(history);
         }
         let selected = selected(app);
         if self.selected.as_ref() != Some(&selected) {
@@ -86,6 +86,15 @@ impl Sent {
             app.events.emit("cards", cards);
             self.cards = Some(key);
         }
+    }
+}
+
+/// Saves the project of each session in memory that is in no saved one yet.
+fn see_projects(app: &App) {
+    // Copied out first, so the core is unlocked while `see` runs `git`.
+    let looked = crate::projects::Seen::of(&app.core().sessions());
+    if let Err(e) = app.projects.see(&looked) {
+        log::error!(target: crate::SAVE_TARGET, "save the project list: {e}");
     }
 }
 
@@ -149,13 +158,14 @@ fn keep_turn_files(kept: &Path, line: &KeptTurnFiles) {
 }
 
 /// Rewrites `kept` without a line that does not parse, such as one a crash cut short, which the next append would run
-/// onto; through a new file that takes the old one's place, and only when that changes it. A line stays whatever its age:
-/// it is the only copy of its turn's files (#1522).
-fn drop_torn(kept: &Path) {
+/// onto, and without the lines whose turn's files are `stored` in its session's own file; through a new file that takes the
+/// old one's place, and only when that changes it. Any other line stays whatever its age: it is the only copy of its turn's
+/// files (#1522).
+fn tidy_kept(kept: &Path, mut stored: impl FnMut(&KeptTurnFiles) -> bool) {
     let before = std::fs::read(kept).unwrap_or_default();
     let mut after = String::new();
     for line in String::from_utf8_lossy(&before).lines() {
-        if serde_json::from_str::<KeptTurnFiles>(line).is_ok() {
+        if serde_json::from_str(line).is_ok_and(|line| !stored(&line)) {
             after.push_str(line);
             after.push('\n');
         }
@@ -164,8 +174,23 @@ fn drop_torn(kept: &Path) {
         return;
     }
     if let Err(e) = studio_workbench::write_atomic(kept, after.as_bytes()) {
-        log::warn!("drop the kept turn files' torn lines: {e}");
+        log::warn!("tidy the kept turn files: {e}");
     }
+}
+
+/// Whether the turn of `line` has its files in its session's own file, which stands for the session: it is not in memory.
+/// `lists` keeps what each file read so far holds, those just `Moved` first.
+fn in_file(app: &App, files: &SessionFiles, lists: &mut Moved, line: &KeptTurnFiles) -> bool {
+    let id = &line.session_id;
+    if app.core().in_memory(id).is_some() || files.find(id).is_none() {
+        return false;
+    }
+    let lists = lists.entry(id.clone()).or_insert_with(|| {
+        let turns = files.load(id).map(|stored| stored.session().turns.clone());
+        let turns = turns.unwrap_or_default().into_iter();
+        turns.map(|turn| turn.files.is_some()).collect()
+    });
+    lists.get(line.turn) == Some(&true)
 }
 
 /// The part of Turn writing that needs the whole [`App`]: the writer's threads call it, and it reaches the state once
@@ -303,7 +328,9 @@ pub struct Follower {
     app: Arc<App>,
     log: PathBuf,
     /// Where the next read starts: a day file, by name, and the offset in it; `None` before the first file.
-    read_to: Option<studio_core::Position>,
+    read_to: Option<Position>,
+    /// What the start reads again before it goes on from where the state stops, for sessions an older build met again.
+    again: Option<Again>,
     /// Whether the start saves its state: not over a refused one it could not set aside, nor past a day it could not read,
     /// so the next start tries both again (#1522).
     saves: bool,
@@ -341,7 +368,7 @@ impl Follower {
 
     /// [`Follower::start`] with the clock of the prune and of a refused state's name given, for a test whose days pass while it runs.
     pub fn with_clock(app: &Arc<App>, log: &Path, clock: Box<dyn Fn() -> u64 + Send>) -> Self {
-        let read_to = resume(&app.core, log);
+        let mut read_to = resume(&app.core, log);
         let saves = read_to.is_some()
             || match set_state_aside(log, clock()) {
                 Ok(()) => true,
@@ -353,12 +380,20 @@ impl Follower {
                     false
                 }
             };
+        let saved_to = Arc::new(Mutex::new(read_to.as_ref().map(|at| at.file.clone())));
+        let again = (read_to.as_ref()).and_then(|at| app.session_files().settle(app, log, at));
+        if let Some(again) = &again {
+            app.core().read_from(again.from.clone());
+            read_to = Some(again.from.clone());
+        }
+        session_files::hand_work(app);
         Follower {
             app: app.clone(),
             log: log.to_path_buf(),
             saves,
-            saved_to: Arc::new(Mutex::new(read_to.as_ref().map(|at| at.file.clone()))),
+            saved_to,
             read_to,
+            again,
             pruned: studio_workbench::clock::utc_date(clock()),
             clock,
             roots_saved: 0,
@@ -379,11 +414,13 @@ impl Follower {
         let today = studio_workbench::clock::utc_date(now);
         // Not before the start's own read and save.
         if self.live && today != self.pruned {
+            self.store_old(now, &[]);
             let saved_to = self.saved_to.lock().unwrap().clone();
             if let Some(file) = saved_to {
                 prune(&self.log, now, &file);
             }
-            drop_torn(&kept_file(&self.log));
+            // A stored session's lines stay until the next start: the state on disk may still have the session without them.
+            tidy_kept(&kept_file(&self.log), |_| false);
             self.pruned = today;
         }
         let read = self.read_log();
@@ -440,7 +477,7 @@ impl Follower {
         let mut read = false;
         for name in names.iter().skip(first) {
             if self.read_to.as_ref().is_none_or(|at| at.file != *name) {
-                self.read_to = Some(studio_core::Position {
+                self.read_to = Some(Position {
                     file: name.clone(),
                     offset: 0,
                 });
@@ -509,9 +546,12 @@ impl Follower {
                     break;
                 }
             }
+            let starts = at.clone();
             at.offset += line.len() as u64;
             let text = String::from_utf8_lossy(&line);
-            if self.live {
+            if !takes(app, self.again.as_ref(), &text, &starts, self.live) {
+                app.core().pass_over(&text);
+            } else if self.live {
                 // shortcut: fingerprints when the line is read, up to one poll after the prompt,
                 // so an edit in between counts as Daniel's; take the fingerprint in the hook if a
                 // card ever misses one.
@@ -532,10 +572,17 @@ impl Follower {
     fn replayed(&mut self) {
         let shared = self.app.clone();
         let app: &App = &shared;
-        let (mut studio, store) = app.core_and_cards();
+        self.again = None;
+        // The final files a run before kept, so this pass diffs only the turns whose trees changed since (#1082).
+        let kept = kept_file(&self.log);
+        let lines = read_kept(&kept);
+        // An old session's project joins the saved ones before the session leaves the list.
+        see_projects(app);
+        let mut lists = self.store_old((self.clock)(), &lines);
+        let (mut studio, mut store) = app.core_and_cards();
         // What the replay made, before the card store's facts change it.
         let replayed = studio.save();
-        store.restore(&mut studio);
+        unsaved(store.restore(&mut studio));
         drop((store, studio));
         // A prompt replayed raised no output, so the rounds it answered are read now (spec #967).
         app.writing.replayed();
@@ -550,11 +597,11 @@ impl Follower {
                 }
             });
         }
-        // The final files a run before kept, so this pass diffs only the turns whose trees changed since (#1082).
-        let kept = kept_file(&self.log);
         // Before this pass appends, which would run onto a torn last line.
-        drop_torn(&kept);
-        app.core().restore_turn_files(read_kept(&kept));
+        let files = app.session_files();
+        tidy_kept(&kept, |line| in_file(app, &files, &mut lists, line));
+        drop(files);
+        app.core().restore_turn_files(lines);
         app.core().tick(millis());
         self.sent.list(app);
         // The sink hears the replay is done before this pass's `git` work, which can take a minute
@@ -564,6 +611,21 @@ impl Follower {
         crate::prs::ask_later(&shared, crate::prs::Trigger::TurnEnd, None);
         let waiting = app.core().waiting_folders();
         fingerprint_changes(waiting, &mut self.fingerprints);
+    }
+
+    /// Moves the old sessions to their files, each with its turns' files of `kept`. Not when a day could not be read, as
+    /// their files would say that it was, nor when a refused state could not be set aside: the next start tries both again.
+    /// Either way the index then follows the files.
+    fn store_old(&self, now: u64, kept: &[KeptTurnFiles]) -> Moved {
+        let moved = match self.read_to.as_ref().filter(|_| self.saves) {
+            Some(through) => session_files::store_old(&self.app, &self.log, now, through, kept),
+            None => Moved::new(),
+        };
+        if !moved.is_empty() {
+            session_files::hand_work(&self.app);
+        }
+        session_files::tend(&self.app);
+        moved
     }
 
     /// Does what one live line's output asks.
@@ -645,6 +707,20 @@ impl Follower {
             }
         }
     }
+}
+
+/// Whether the log line `text`, which starts at `at`, is to be applied: not one whose session's own file holds it, nor one the
+/// saved state holds, which the start passes on its way through what it reads `again`.
+fn takes(app: &App, again: Option<&Again>, text: &str, at: &Position, live: bool) -> bool {
+    if app.session_files().is_empty() {
+        return true;
+    }
+    let id = line_session(text);
+    let held = again.is_some_and(|again| {
+        session_files::before(at, &again.until)
+            && !id.as_ref().is_some_and(|id| again.ids.contains(id))
+    });
+    !held && id.is_none_or(|id| app.session_files().takes(app, &id, at, live))
 }
 
 /// Prunes the log `log` by the clock's `now`, in Unix milliseconds, but for the days from `read_to` on, the day file the

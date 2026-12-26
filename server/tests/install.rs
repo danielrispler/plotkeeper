@@ -3572,7 +3572,7 @@ fn uninstall_retries_failed_saved_diffs_and_skips_a_missing_folder() {
 // Unix only: /usr/bin/script supplies the terminal.
 #[cfg(unix)]
 #[test]
-fn uninstall_finds_saved_diffs_only_turns_named_in_state_and_the_log_tail() {
+fn uninstall_finds_saved_diffs_only_turns_named_in_state_a_session_file_and_the_log_tail() {
     use studio_test_support::{git, repo_in};
 
     let machine = Machine::new(false, false);
@@ -3580,6 +3580,7 @@ fn uninstall_finds_saved_diffs_only_turns_named_in_state_and_the_log_tail() {
     fs::create_dir_all(&log).unwrap();
     let saved = repo_in(&machine.home, "saved");
     let tail = repo_in(&machine.home, "tail");
+    let stored = repo_in(&machine.home, "stored");
     let prompt = |id: &str, root: &Path| {
         git(root, &["update-ref", SAVED_DIFF, "HEAD^{tree}"]);
         serde_json::json!({
@@ -3589,34 +3590,72 @@ fn uninstall_finds_saved_diffs_only_turns_named_in_state_and_the_log_tail() {
         })
         .to_string()
     };
-    // Let a real start save the first turn, then drop its day and append the second turn.
+    // Let a real start save the first turn and move an old ended session to its file, then drop their days and
+    // append the second turn.
     let now = now_ms();
     let day = |ms| log.join(format!("{}.jsonl", studio_workbench::clock::utc_date(ms)));
     let earlier = day(now - 86_400_000);
     fs::write(&earlier, format!("{}\n", prompt("first", &saved))).unwrap();
+    let old = day(now - 8 * 86_400_000);
+    let at = |line: String| line.replace("1800000000000", &(now - 8 * 86_400_000).to_string());
+    let end = serde_json::json!({
+        "session_id":"old", "hook_event_name":"SessionEnd", "reason":"other", "cwd": machine.home,
+        "studio_received_ms": now - 8 * 86_400_000
+    });
+    fs::write(&old, format!("{}\n{end}\n", at(prompt("old", &stored)))).unwrap();
     fs::write(day(now), "{}\n").unwrap();
     let state = studio_hook::state_file(&log);
+    let sessions = machine.data().join("sessions");
+    let index = sessions.join("index.jsonl");
     let mut child = machine.command().stdin(Stdio::null()).spawn().unwrap();
     let text = served(&mut child, |child, _, up| {
         if up {
             let deadline = Instant::now() + Duration::from_secs(10);
-            while !state.exists() && Instant::now() < deadline {
+            while !(state.exists() && index.exists()) && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(20));
             }
             child.kill().ok();
         }
     });
     assert!(state.exists(), "{text}");
+    assert!(sessions.join("old.session").exists(), "{text}");
     fs::remove_file(earlier).unwrap();
+    fs::remove_file(old).unwrap();
     fs::write(day(now), format!("{{}}\n{}\n", prompt("second", &tail))).unwrap();
-    let before = (files(&log), fs::read(&state).unwrap());
+    let damaged = sessions.join("damaged.session");
+    let unreadable = format!("could not read {}", damaged.display());
+    // The stored session's repository is found with the index, without it and with a damaged one.
+    for (rows, answer) in [(None, "n"), (Some(None), "n"), (Some(Some("{torn")), "n")] {
+        match rows {
+            Some(Some(text)) => fs::write(&index, text).unwrap(),
+            Some(None) => fs::remove_file(&index).unwrap(),
+            None => assert!(index.exists()),
+        }
+        let before = (files(&log), files(&sessions), fs::read(&state).unwrap());
+        let (ok, text) = uninstall_answer(&machine, answer);
+        assert!(ok && text.contains("from 3 repositories?"), "{text}");
+        assert!(!text.contains("could not read"), "{text}");
+        assert_eq!(
+            (files(&log), files(&sessions), fs::read(&state).unwrap()),
+            before
+        );
+    }
+    // A file that can't be read may hide a repository, so it is named.
+    fs::write(&damaged, "{torn").unwrap();
+    let before = (files(&log), files(&sessions), fs::read(&state).unwrap());
     let (ok, text) = uninstall_answer(&machine, "y");
-    assert!(ok && text.contains("from 2 repositories?"), "{text}");
-    for repo in [&saved, &tail] {
+    assert!(
+        !ok && text.contains("from 3 repositories?") && text.contains(&unreadable),
+        "{text}"
+    );
+    for repo in [&saved, &tail, &stored] {
         assert!(
             git(repo, &["for-each-ref", SAVED_DIFF]).is_empty(),
             "{text}"
         );
     }
-    assert_eq!((files(&log), fs::read(&state).unwrap()), before);
+    assert_eq!(
+        (files(&log), files(&sessions), fs::read(&state).unwrap()),
+        before
+    );
 }

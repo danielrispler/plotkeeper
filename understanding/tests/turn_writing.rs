@@ -536,6 +536,8 @@ fn a_summary_set_to_write_on_open_waits_and_opening_the_turn_writes_it_once() {
     let mut day = Day::new();
     let id = on_open(&mut day);
     assert_eq!(day.summary(&id), None, "the turn waits");
+    day.writing.run_queued();
+    assert!(day.writing.busy("s1"), "its session has a summary to come");
     assert_eq!(day.summaries.load(Ordering::SeqCst), 0);
     assert_eq!(
         day.ruled_out_calls(),
@@ -566,6 +568,7 @@ fn a_summary_set_to_write_on_open_waits_and_opening_the_turn_writes_it_once() {
     assert_eq!(day.summaries.load(Ordering::SeqCst), 1);
     assert_eq!(day.ruled_out_calls(), 1);
     assert_eq!(day.writing.opened("s1@1"), Ok(None));
+    assert!(!day.writing.busy("s1"), "all is written");
 }
 
 #[test]
@@ -860,6 +863,7 @@ fn two_jobs_queued_for_an_ended_session_run_one_at_a_time_in_order() {
             cwd: String::new(),
         });
     }
+    assert!(threaded.busy("s1") && !threaded.busy("s2"));
     for _ in 0..1000 {
         if events.lock().unwrap().len() == 4 && threaded.queues() == 0 {
             break;
@@ -869,6 +873,7 @@ fn two_jobs_queued_for_an_ended_session_run_one_at_a_time_in_order() {
     let seen = events.lock().unwrap().clone();
     assert_eq!(seen, ["start one", "end one", "start two", "end two"]);
     assert_eq!(threaded.queues(), 0);
+    assert!(!threaded.busy("s1"));
 }
 
 // The turns of the stand-in's tests (`prompt_cards.rs`, danielrispler/plotkeeper#261).

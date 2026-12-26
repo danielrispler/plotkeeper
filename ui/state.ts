@@ -2,7 +2,7 @@
 // and changes it only through the setters below (spec #548, Group 4).
 
 import { initial } from "./settings.js";
-import type { HiddenSession, SavedProject, Selection, Session, SessionCards, SettingsFiles } from "./types.js";
+import type { HistoryCounts, SavedProject, Selection, Session, SessionCards, SettingsFiles } from "./types.js";
 
 /**
  * The plan the plan view shows (#899), for the map's light to read (#900): its session and project, the current step, and each step's
@@ -15,8 +15,9 @@ type Pending = { id: string; agent: string | null };
 
 export const studio = {
   listed: [] as Session[],
-  // The sessions Daniel hid (#1536), newest first, as the server last sent them; null until they are read. Only History reads them.
-  hidden: null as HiddenSession[] | null,
+  // How many sessions each view of History holds, stored ones too (#1530), as the server last sent it; null until it is read, "unread" while
+  // no read of it succeeded.
+  history: null as HistoryCounts | "unread" | null,
   // The saved project list, as the server last sent it (`projects.rs`).
   projects: [] as SavedProject[],
   selection: null as Selection | null,
@@ -35,14 +36,22 @@ export const studio = {
   planPreview: null as number | null,
 };
 
+/** History's counts, as the server sent them, or that they did not read. */
+export const setHistory = (counts: HistoryCounts | "unread") => {
+  studio.history = counts;
+};
+
 /** The session list, as the server sent it. */
 export const setListed = (sessions: Session[]) => {
   studio.listed = sessions;
 };
-/** The hidden sessions, as the server sent them. */
-export const setHidden = (sessions: HiddenSession[]) => {
-  studio.hidden = sessions;
-};
+/** The sessions the page holds whole: the listed ones, and the selected one when it is stored in a file of its own (#1531). */
+export function heldSessions(): Session[] {
+  const open = studio.selection?.session;
+  return open && !studio.listed.some(({ id }) => id === open.id) ? [...studio.listed, open] : studio.listed;
+}
+/** Session `id`, when the page holds it whole. */
+export const heldSession = (id: string): Session | undefined => heldSessions().find((session) => session.id === id);
 /** The saved project list, as the server sent it. */
 export const setProjects = (projects: SavedProject[]) => {
   studio.projects = projects;

@@ -108,7 +108,7 @@ The waiting room the page used to open on, in the centre column while no session
 _Avoid_: Home for the page as it is now (it is the Map view), start page, dashboard
 
 **History**:
-The view in the left panel over the **Map view** that holds the ended sessions and those **Clear landed** took off the list, newest first by their last event, opened from the session list's "History · N" link or the palette's "Show history". A switch turns it to **Hidden**, of which it says only the count. One search box filters by session name, project name and branch, as a case-insensitive substring. Clicking a row selects the session, with its story as in the list; each row has a **Hide**. An ended session that starts again under its id, and a cleared one at its next prompt or start, leaves History by itself. It adds no colour.
+The view in the left panel over the **Map view** that holds the ended sessions and those **Clear landed** took off the list, newest first by their last event, opened from the session list's "History · N" link or the palette's "Show history". It holds every one of them, however old, 100 rows at a time with Show older. A switch turns it to **Hidden**, of which it says only the count. One search box finds sessions by session name, project name and branch, as a case-insensitive substring, among all of them and not only the rows shown. Clicking a row selects the session, with its story as in the list; each row has a **Hide**. A session whose file can't be read says so in its row, which opens nothing. An ended session that starts again under its id, and a cleared one at its next prompt or start, leaves History by itself. It adds no colour.
 _Avoid_: Archive
 
 **Clear landed**:
@@ -405,7 +405,7 @@ One behaviour of a chaptered **PR brief**, the kind Daniel would name ("Fog", "B
 _Avoid_: Section, step (a step is one line of a chapter)
 
 **Read point**:
-How many of a session's turns Daniel has seen (spec #1019). The list's **Unseen** dot and the session panel's **Since you looked** both read it. It moves only on an act of his: an answer from the page (the dock's included), reaching **Timeline mode**'s last turn, or about 5 seconds of the panel on screen in a focused window while he interacts with it; each moves it over the turns that have ended, in any state, never over one still running. Selecting a session, or a glance, never moves it. The panel's snapshot keeps the read point as it was when he selected the session, so what he is reading doesn't change under him.
+How many of a session's turns Daniel has seen (spec #1019). The list's **Unseen** dot and the session panel's **Since you looked** both read it. It moves only on an act of his: an answer from the page (the dock's included), reaching **Timeline mode**'s last turn, or about 5 seconds of the panel on screen in a focused window while he interacts with it; each moves it over the turns that have ended, in any state, never over one still running. Selecting a session, or a glance, never moves it. The panel's snapshot keeps the read point as it was when he selected the session, so what he is reading doesn't change under him. It is stored by when the last turn he has seen started, not as a number (#1528).
 _Avoid_: Seen mark, last read
 
 **Ruled-out note**:

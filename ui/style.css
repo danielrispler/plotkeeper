@@ -1067,10 +1067,12 @@ body.resizing { -webkit-user-select: none; user-select: none; cursor: col-resize
 .history-views { display: flex; gap: var(--sp-1); margin-bottom: var(--sp-3); }
 .history-views .btn { position: relative; min-height: var(--control); }
 .history-views .btn[aria-pressed="true"]::after { content: ""; position: absolute; inset: auto var(--sp-4) 0; border-bottom: var(--mark) solid currentColor; }
-/* A hidden session's row is no button: its words, then Unhide. */
-.hidden-item { display: flex; align-items: center; gap: var(--sp-3); }
-.hidden-item .row { flex: 1; min-width: 0; }
-.hidden-item .unhide { flex: none; min-height: var(--control); }
+/* The row of a hidden session, or of one whose file can't be read (#1531), is no button: its words, then Unhide. */
+.plain-item { display: flex; align-items: center; gap: var(--sp-3); }
+.plain-item .row { flex: 1; min-width: 0; }
+/* Among History's rows, which open: its name in their columns and at their strength. */
+.plain-item.item .row { padding-inline-start: calc(var(--sp-4) + var(--indent)); color: var(--muted); }
+.plain-item .unhide { flex: none; min-height: var(--control); }
 .map-panel .pane.turn-diff { position: static; inset: auto; overflow: visible; }
 /* Its top padding puts the diff's title on the ×'s line (#571). */
 .map-panel .turn-diff header { background: transparent; border-bottom: 0; padding-top: var(--sp-2); padding-right: calc(var(--sp-7) * 2); }

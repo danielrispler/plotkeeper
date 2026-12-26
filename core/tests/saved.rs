@@ -3,7 +3,7 @@
 
 use serde_json::json;
 use std::{fs, path::PathBuf};
-use studio_core::{Position, Studio};
+use studio_core::{Position, StoredSession, Studio, line_session, whole_json};
 
 /// The day file the tests' logs are read as.
 const DAY: &str = "2026-12-02.jsonl";
@@ -491,4 +491,64 @@ fn saved_state_with_the_retry_and_resume_fields_reads_without_them() {
     let from = studio.resume(&old, len_of(&log)).map(|at| at.offset);
     assert_eq!(from, Some(log.len() as u64), "it reads");
     assert_eq!(format!("{studio:#?}"), format!("{replayed:#?}"));
+}
+
+/// What a replay of `lines` leaves when each session left memory after the first `at` of them, as a value, and came back
+/// before its next line, under whichever of its ids.
+fn stored_at(lines: &[String], at: usize) -> Studio {
+    let mut studio = replayed(&file(&lines[..at]));
+    let ids: Vec<String> = (studio.sessions().iter())
+        .chain(&studio.hidden_sessions())
+        .map(|s| s.agent.id.clone())
+        .collect();
+    let mut away = Vec::new();
+    for id in ids {
+        let stored = studio.stored(&id).expect("a session in memory");
+        let read: StoredSession = serde_json::from_slice(&whole_json(&stored)).unwrap();
+        assert_eq!(read, stored, "it reads as it was");
+        let mut gone = studio.let_go(std::slice::from_ref(&id));
+        gone.sort();
+        let mut named: Vec<String> = read.ids().cloned().collect();
+        named.sort();
+        assert_eq!(gone, named, "it left with every id");
+        away.push(read);
+    }
+    let left = String::from_utf8(studio.save()).unwrap();
+    for id in away.iter().flat_map(StoredSession::ids) {
+        let named = left.contains(&format!("\"{id}\""));
+        assert!(!named, "the saved state still names {id}");
+    }
+    for line in &lines[at..] {
+        let id = line_session(line);
+        let back = (away.iter()).position(|s| s.ids().any(|own| Some(own) == id.as_ref()));
+        if let Some(back) = back {
+            studio.come_back(away.swap_remove(back));
+        }
+        studio.replay(line);
+    }
+    for stored in away {
+        studio.come_back(stored);
+    }
+    studio
+}
+
+/// A session that left memory as a value and came back on its next line is the one that never left, field by field, for
+/// every agent: also by an id a `/clear` gave it, by a subagent's line, and with agy's own state of it.
+#[test]
+fn a_session_that_left_memory_and_came_back_is_the_one_that_never_left() {
+    for (name, lines) in [resumed_pid(), planning(), cleared(), late()]
+        .into_iter()
+        .chain(fixtures())
+    {
+        let full = format!("{:#?}", replayed(&file(&lines)));
+        for at in [1, lines.len() / 2, lines.len() - 1, lines.len()] {
+            let back = format!("{:#?}", stored_at(&lines, at));
+            let differs = (back.lines().zip(full.lines())).find(|(back, full)| back != full);
+            assert!(
+                back == full,
+                "{name}, away after {at} of {} lines: {differs:?}",
+                lines.len()
+            );
+        }
+    }
 }

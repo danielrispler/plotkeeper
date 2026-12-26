@@ -70,9 +70,12 @@ older samples, with no `ruled-out.json`, read with no notes.
 #1428, ticket #1431): one summary whose request has two, one answered with an option and one in the developer's own words. The store reads
 the other files as missing; the older samples, with no `answers`, read with none.
 
-`full-13/` holds one file, `summaries.json`, as written once a summary is kept without the diff it was written from (#1546): one summary
-with every field set and no `hunk`. The store reads the other files as missing; the older samples, with a `hunk`, read without it and
-lose it at the file's next write.
+`full-13/` holds two files, each written alone by its own change. `live-facts.json`, as written once the turns Daniel has seen are
+kept by when the last of them started (`seen_at`, #1528), beside their count, which an older build reads: a session with 35 turns
+seen, one with none, which has no time, and one with two. The store reads the other files as missing; the older samples, with no
+`seen_at`, read with none and keep their count, which `Session::restore` turns into that time. `summaries.json`, as written once a
+summary is kept without the diff it was written from (#1546): one summary with every field set and no `hunk`. The store reads the
+other files as missing; the older samples, with a `hunk`, read without it and lose it at the file's next write.
 
 `pr-brief-v4/` holds a stored PR brief and a stored part catch-up as written once chapters carry a gist (#397): `gist` and its
 `gist_flags` on a Core chapter, an empty gist on a chapter of no Core part. `understanding/tests/pr_brief.rs` loads them beside
@@ -150,3 +153,7 @@ before still reads; an older build can't read a state that holds the new outcome
 transcript whether its agent waits for the usage limit to reset (`limit_wait`, and `limit_wait_over`, when a hook event last ended such a
 wait; #1672): two Claude Code sessions, one at your turn after an API error, one that waits. `FORMAT` stayed 19: the older samples, with
 none of the three, read with none. `understanding/tests/stored_fixtures.rs` loads it.
+
+`session-v1/` holds two files of `sessions/` at version 1, each a session that left memory (#1529): `sample.session`, a Claude Code
+session of two turns with a `/clear` between them, a worker, an answered question, a name of its own and the first turn's file list; and
+`agy.session`, an agy session with the conversation state its adapter keeps. `server/tests/session_files.rs` loads them.
