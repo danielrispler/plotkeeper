@@ -748,6 +748,240 @@ fn a_later_part_under_a_second_id_is_a_session_of_its_own() {
     check(&running, &turns);
 }
 
+/// A folder with two stored sessions that share an id. `a` went on as `a-2` and then as `a-3` by a `/clear` each, and was
+/// stored. An older plotkeeper then read a new turn of `a-2`, which it knew nothing of, and the log lost the day in between.
+/// So the file of `a` has the ids `a`, `a-2` and `a-3`, and `a-2` is a session of its own. Both are hidden when `hidden`.
+fn two_with_one_id(hidden: bool) -> Folder {
+    let folder = one_id_met_again(hidden);
+    folder.start(MIDNIGHT + 23 * DAY);
+    assert_eq!(folder.stored(), ["a", "a-2", "b"]);
+    folder
+}
+
+/// [`two_with_one_id`] before `a-2` has a file: it is in the saved state.
+fn one_id_met_again(hidden: bool) -> Folder {
+    let folder = Folder::new();
+    let clear = json!({ "reason": "clear" });
+    let start = json!({ "source": "clear" });
+    folder.write(&turn("a", "p1", MIDNIGHT));
+    folder.write(&[
+        line("a", "SessionEnd", MIDNIGHT + HOUR, clear.clone()),
+        line("a-2", "SessionStart", MIDNIGHT + HOUR + 1, start.clone()),
+        line("a-2", "SessionEnd", MIDNIGHT + 2 * HOUR, clear),
+        line("a-3", "SessionStart", MIDNIGHT + 2 * HOUR + 1, start),
+        end("a-3", MIDNIGHT + 3 * HOUR),
+    ]);
+    let hides = |id: &str, at: u64| hidden.then(|| hide(id, at));
+    folder.write(hides("a", MIDNIGHT + 4 * HOUR).as_slice());
+    folder.write(&ended("b", "b1", MIDNIGHT + 12 * DAY));
+    folder.start(MIDNIGHT + 12 * DAY);
+    assert_eq!(folder.stored(), ["a"]);
+    as_an_older_one(&folder, |folder| {
+        folder.write(&ended("a-2", "p2", MIDNIGHT + 13 * DAY));
+        folder.write(hides("a-2", MIDNIGHT + 13 * DAY + 2 * HOUR).as_slice());
+        folder.start(MIDNIGHT + 13 * DAY);
+    });
+    let day = studio_workbench::clock::utc_date(MIDNIGHT + 12 * DAY);
+    std::fs::remove_file(folder.path(&format!("events/{day}.jsonl"))).unwrap();
+    folder
+}
+
+/// Whatever Daniel does with an id reaches the session that has it as its own, wherever the session that has it as a `/clear`
+/// alias is, and leaves that one as it was.
+#[test]
+fn an_id_reaches_the_session_that_has_it_as_its_own() {
+    type Place = fn(&Folder, &mut Running);
+    const NOW: u64 = MIDNIGHT + 23 * DAY;
+    let places: [(&str, Place); 3] = [
+        ("in its file", |_, _| {}),
+        ("in the slot", |_, running| {
+            running.call("select", json!({ "id": "a" })).unwrap();
+        }),
+        ("in memory", |folder, running| {
+            folder.write(&[rename("a", NOW)]);
+            running.pass_at(NOW);
+            assert_eq!(running.in_memory(), ["a"]);
+        }),
+    ];
+    let facts = |running: &Running, id: &str| {
+        let row = running.call("history_row", json!({ "id": id })).unwrap();
+        assert_eq!(
+            (&row["id"], &row["unreadable"]),
+            (&json!(id), &json!(false))
+        );
+        (
+            row["name"].as_str().unwrap().to_owned(),
+            row["hidden"] == true,
+            row["turns"].as_u64().unwrap(),
+        )
+    };
+    for hidden in [false, true] {
+        let folder = two_with_one_id(hidden);
+        let names = files_of(&folder);
+        for (place, put) in places {
+            for id in ["a-2", "a"] {
+                let actions: &[&str] = if hidden {
+                    &["unhide"]
+                } else {
+                    &["open", "hide", "rename", "ruled out", "a new turn"]
+                };
+                for action in actions {
+                    let name = format!("{action} {id}, a {place}");
+                    let folder = Folder::new();
+                    for (file, bytes) in &names {
+                        std::fs::create_dir_all(folder.0.path().join(file).parent().unwrap())
+                            .unwrap();
+                        std::fs::write(folder.0.path().join(file), bytes).unwrap();
+                    }
+                    let mut running = folder.start(NOW);
+                    put(&folder, &mut running);
+                    let other = if id == "a" { "a-2" } else { "a" };
+                    let (mut given, kept) = (facts(&running, id), facts(&running, other));
+                    let lines = match *action {
+                        "open" => {
+                            let opened = running.call("select", json!({ "id": id })).unwrap();
+                            assert_eq!(opened["session"]["id"], id, "{name}");
+                            vec![]
+                        }
+                        "ruled out" => {
+                            // It has no transcript to read, which is said once the session was found.
+                            let args = json!({ "session": id, "redo": false });
+                            running.call("ruled_out_plan", args).unwrap_err();
+                            assert!(running.in_memory().contains(&id.into()), "{name}");
+                            vec![]
+                        }
+                        "hide" => {
+                            given.1 = true;
+                            vec![hide(id, NOW)]
+                        }
+                        "unhide" => {
+                            given.1 = false;
+                            vec![line(id, "StudioUnhide", NOW, json!({}))]
+                        }
+                        "rename" => {
+                            given.0 = "Named".into();
+                            vec![line(
+                                id,
+                                "StudioRename",
+                                NOW,
+                                json!({ "studio_name": "Named" }),
+                            )]
+                        }
+                        _ => {
+                            given.2 += 1;
+                            ended(id, "p9", NOW)
+                        }
+                    };
+                    folder.write(&lines);
+                    running.pass_at(NOW);
+                    assert_eq!(facts(&running, id), given, "{name}");
+                    assert_eq!(facts(&running, other), kept, "{name}: the other one");
+                }
+            }
+        }
+    }
+}
+
+/// The lines of two sessions that share an id go each to its own, by an alias that no other session has too, and each turn is in
+/// one of them: after every line, after a restart, after a read of the whole log, and once both were stored again.
+#[test]
+fn the_lines_of_two_sessions_that_share_an_id_stay_apart() {
+    let folder = one_id_met_again(false);
+    let check = |running: &Running, turns: &[Vec<&str>; 2], name: &str| {
+        for (id, turns) in ["a", "a-2"].into_iter().zip(turns) {
+            running.call("select", json!({ "id": id })).unwrap();
+            assert_eq!(&running.turns(id), turns, "{name}: {id}");
+        }
+        let mut rows = running.rows("ended", "");
+        rows.sort();
+        assert_eq!(rows, ["a", "a-2", "b"], "{name}");
+        running.call("select", json!({ "id": null })).unwrap();
+    };
+    let mut turns = [vec!["p1"], vec!["p2"]];
+    let mut running = folder.start(MIDNIGHT + 14 * DAY);
+    assert_eq!(running.in_memory(), ["a-2", "b"]);
+    running.call("select", json!({ "id": "a" })).unwrap();
+    running.pass_at(MIDNIGHT + 23 * DAY);
+    assert_eq!(folder.stored(), ["a", "a-2", "b"]);
+    check(&running, &turns, "stored while the other one was open");
+
+    for (day, id, at, prompt) in [
+        (23, "a-3", 0, "p3"),
+        (23, "a-2", 1, "p4"),
+        (32, "a-3", 0, "p5"),
+        (32, "a-2", 1, "p6"),
+        (41, "a-2", 1, "p7"),
+        (41, "a-3", 0, "p8"),
+    ] {
+        let now = MIDNIGHT + day * DAY;
+        running.pass_at(now);
+        if ["p3", "p5", "p7"].contains(&prompt) {
+            assert_eq!(running.in_memory(), [""; 0], "{prompt}: both are stored");
+        }
+        folder.write(&ended(id, prompt, now));
+        running.pass_at(now);
+        turns[at].push(prompt);
+        check(&running, &turns, prompt);
+        running = folder.start(now);
+        check(&running, &turns, &format!("{prompt}, restarted"));
+        std::fs::remove_file(folder.path("studio-state.json")).unwrap();
+        running = folder.start(now);
+        check(&running, &turns, &format!("{prompt}, the state refused"));
+    }
+}
+
+/// A file that lists an id as an alias has no say over the session that has it as its own: a start takes nothing from that one,
+/// though the log still reaches the file. Here the file could not be read when the later part came, and can again.
+#[test]
+fn a_start_leaves_a_session_whole_beside_a_file_that_lists_its_id() {
+    let folder = Folder::new();
+    folder.write(&turn("a", "p1", MIDNIGHT));
+    let (clear, start) = (json!({ "reason": "clear" }), json!({ "source": "clear" }));
+    folder.write(&[
+        line("a", "SessionEnd", MIDNIGHT + HOUR, clear),
+        line("a-2", "SessionStart", MIDNIGHT + HOUR + 1, start),
+        end("a-2", MIDNIGHT + 2 * HOUR),
+    ]);
+    folder.write(&ended("b", "b1", MIDNIGHT + 12 * DAY));
+    folder.start(MIDNIGHT + 12 * DAY);
+    let file = folder.path("sessions/a.session");
+    let whole = std::fs::read(&file).unwrap();
+    std::fs::write(&file, &whole[..whole.len() - 20]).unwrap();
+    folder.write(&ended("a-2", "p2", MIDNIGHT + 13 * DAY));
+    folder.start(MIDNIGHT + 13 * DAY);
+    folder.start(MIDNIGHT + 23 * DAY);
+    assert_eq!(folder.stored(), ["a", "a-2", "b"]);
+
+    std::fs::write(&file, &whole).unwrap();
+    folder.write(&ended("a-2", "p3", MIDNIGHT + 23 * DAY));
+    folder.write(&ended("b", "b2", MIDNIGHT + 24 * DAY));
+    folder.start(MIDNIGHT + 24 * DAY);
+    let day = studio_workbench::clock::utc_date(MIDNIGHT + 23 * DAY);
+    std::fs::remove_file(folder.path(&format!("events/{day}.jsonl"))).unwrap();
+    let running = folder.start(MIDNIGHT + 24 * DAY);
+    for (id, turns) in [("a-2", &["p2", "p3"][..]), ("a", &["p1"])] {
+        running.call("select", json!({ "id": id })).unwrap();
+        assert_eq!(running.turns(id), turns);
+    }
+}
+
+/// Every file under `folder` with its bytes, by its path in it.
+fn files_of(folder: &Folder) -> BTreeMap<PathBuf, Vec<u8>> {
+    let (mut files, mut folders) = (BTreeMap::new(), vec![folder.0.path().to_owned()]);
+    while let Some(within) = folders.pop() {
+        for entry in std::fs::read_dir(within).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                let name = path.strip_prefix(folder.0.path()).unwrap().to_owned();
+                files.insert(name, std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    files
+}
+
 fn the_log_loses_what_followed_a_file(lose: fn(PathBuf)) {
     let folder = Folder::new();
     folder.write(&ended("a", "p1", MIDNIGHT));

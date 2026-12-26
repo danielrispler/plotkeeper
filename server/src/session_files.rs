@@ -435,6 +435,32 @@ impl SessionFiles {
         })
     }
 
+    /// The own id of the session that `id` names, in `core`'s memory or in its file: the one that has it as its own, wherever that
+    /// is, else the one that has it as a `/clear` alias. Memory can answer first, as a session comes there with none of its aliases
+    /// that another has as its own (`with_ids_alone`), and `know` keeps the same rule among the files.
+    pub(crate) fn named(&self, core: &Studio, id: &str) -> Option<String> {
+        let here = core.in_memory(id).map(|s| &s.agent.id);
+        here.or_else(|| self.own.get(id)).cloned()
+    }
+
+    /// The ids that name session `own` and no other, `own` its own id: that one, then the aliases memory and its file have of it.
+    /// One that is another session's own is not among them, though the file of `own` may still list it.
+    pub(crate) fn ids_alone(&self, core: &Studio, own: &str) -> Vec<String> {
+        let mut ids = core.ids_in_memory(own);
+        if let Some(entry) = self.entries.get(own) {
+            ids.extend(entry.row.summary.ids.iter().cloned());
+        }
+        let mut seen = HashSet::new();
+        ids.retain(|id| seen.insert(id.clone()) && self.named(core, id).as_deref() == Some(own));
+        ids
+    }
+
+    /// `stored`, just read from its file, as memory and the viewing slot take it: with the ids that name it alone.
+    fn with_ids_alone(&self, core: &Studio, mut stored: StoredSession) -> StoredSession {
+        stored.keep_aliases(&self.ids_alone(core, &stored.session().agent.id));
+        stored
+    }
+
     /// The own id of the session that has id `id`, any of its ids, when it is in its file and not in memory.
     fn out_of_memory(&self, app: &App, id: &str) -> Option<String> {
         let own = self.own.get(id)?;
@@ -460,7 +486,10 @@ impl SessionFiles {
         if facts {
             unsaved(app.cards().restore_session(stored.session_mut()));
         }
-        app.core().come_back(stored);
+        let mut core = app.core();
+        let stored = self.with_ids_alone(&core, stored);
+        core.come_back(stored);
+        drop(core);
         Ok(())
     }
 
@@ -485,7 +514,7 @@ impl SessionFiles {
         };
         let mut stored = self.load_noting(&own)?;
         unsaved(app.cards().restore_session(stored.session_mut()));
-        Ok(Some(stored))
+        Ok(Some(self.with_ids_alone(&app.core(), stored)))
     }
 
     /// Refuses a line of the log about session `id` that nothing would apply: it is only in a file that can't be read.
@@ -550,7 +579,10 @@ impl SessionFiles {
         let mut again: Option<Again> = None;
         let mut core = app.core();
         let stored: Vec<Summary> = self.summaries().cloned().collect();
-        for summary in stored {
+        for mut summary in stored {
+            // One that has a file of its own under an alias of this one is no copy of it.
+            let own = summary.id().to_owned();
+            summary.ids.retain(|id| self.own.get(id) == Some(&own));
             let copies: BTreeMap<String, u64> = (summary.ids.iter())
                 .filter_map(|id| core.in_memory(id))
                 .map(|s| (s.agent.id.clone(), s.agent.started_at))
