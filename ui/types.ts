@@ -374,8 +374,8 @@ export type SummaryLine = { kind: "why" | "reported" | "open" | "ask"; text: str
 // A prompt Daniel may send in reply: `agent` when the final reply proposes it, `quote` being that sentence; `suggested`
 // when the writer suggests it, with an empty quote.
 export type ReplyPrompt = { text: string; from: "agent" | "suggested"; quote: string };
-// The server sends the summary as the store keeps it: also the request it was written from, when it arrived and the
-// turn's hunks, which the window never reads.
+// The server sends the summary as the store keeps it: also the request it was written from and when it arrived, which
+// the window never reads.
 type SummaryRequest = {
   session_id: string;
   id: string;
@@ -391,7 +391,6 @@ type SummaryRequest = {
 export type TurnSummary = {
   request?: SummaryRequest;
   added_at?: number;
-  hunk?: string;
   // The Quiz of a summary stored before #347, which the window no longer shows; a new summary has none.
   summary: {
     summary: string;
