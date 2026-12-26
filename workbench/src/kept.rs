@@ -19,7 +19,7 @@ enum Slot<S, V> {
     Empty,
     /// The answer, and the state it was read in.
     Answered(S, V),
-    /// The last ask failed, at this time.
+    /// The last ask failed, or there was no state to tell by, at this time.
     Failed(Instant),
 }
 
@@ -43,17 +43,19 @@ impl<K: PartialEq + Clone, S: PartialEq, V: Clone> Kept<K, S, V> {
         let asked = Instant::now();
         let slot = self.slot(question);
         let mut kept = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        // Whoever this one waited for failed, maybe at a deadline: it asks beside the others, so their waits do not add up.
+        if matches!(&*kept, Slot::Failed(at) if *at >= asked) {
+            drop(kept);
+            return ask();
+        }
+        // Telling the state may ask git too, and fail at its deadline.
         let Some(before) = state() else {
+            *kept = Slot::Failed(Instant::now());
             drop(kept);
             return ask();
         };
         match &*kept {
             Slot::Answered(then, answer) if *then == before => return Ok(answer.clone()),
-            // Whoever this one waited for failed, maybe at a deadline: it asks beside the others, so their waits do not add up.
-            Slot::Failed(at) if *at >= asked => {
-                drop(kept);
-                return ask();
-            }
             _ => {}
         }
         let answer = ask();

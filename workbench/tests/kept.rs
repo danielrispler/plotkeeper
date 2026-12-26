@@ -61,26 +61,39 @@ fn an_answer_whose_state_moved_while_it_was_asked_is_not_kept() {
 }
 
 #[test]
-fn those_who_ask_at_once_share_one_answer_and_not_one_failure() {
-    for (answer, asks) in [(Ok(1), 1), (Err("no"), 4)] {
-        let (kept, count, start) = (Answers::new(1), AtomicUsize::new(0), Barrier::new(4));
+fn those_who_ask_at_once_share_one_answer_and_no_wait_for_a_failure() {
+    let slow = |count: &AtomicUsize, ms: u64| {
+        count.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    };
+    // The state, none when it cannot be told; what the ask says; and how many ask.
+    for (state, answer, asks) in [
+        (Some(1), Ok(1), 1),
+        (Some(1), Err("no"), 4),
+        (None, Ok(1), 4),
+    ] {
+        let (kept, start) = (Answers::new(1), Barrier::new(4));
+        let (asked, told) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let tell = || {
+            if state.is_none() {
+                slow(&told, 200);
+            }
+            state
+        };
+        let ask = || {
+            slow(&asked, 50);
+            answer
+        };
         std::thread::scope(|scope| {
             for _ in 0..4 {
                 scope.spawn(|| {
                     start.wait();
-                    let said = kept.get(
-                        &"a",
-                        || Some(1),
-                        || {
-                            count.fetch_add(1, Ordering::SeqCst);
-                            std::thread::sleep(std::time::Duration::from_millis(50));
-                            answer
-                        },
-                    );
-                    assert_eq!(said, answer);
+                    assert_eq!(kept.get(&"a", tell, ask), answer);
                 });
             }
         });
-        assert_eq!(count.into_inner(), asks, "{answer:?}");
+        assert_eq!(asked.into_inner(), asks, "{state:?} {answer:?}");
+        // Those who waited for one that could not tell do not each try to as well.
+        assert!(told.into_inner() < 4, "{state:?} {answer:?}");
     }
 }

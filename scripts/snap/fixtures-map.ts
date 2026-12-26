@@ -2428,6 +2428,14 @@ export const mapDrawsEarly = (): Fixture => {
     await land(1);
     await reply(6, ${JSON.stringify({ ...savedCheckout, ready: [readyPr] })});
     if (part() === drawn || mist()) log("snap:fail mist that lifted was not drawn");
+    // A read of a project left behind holds back no read of the one shown.
+    await ask();
+    openMap("/w/other");
+    await wait(50);
+    await reply(8, ${JSON.stringify({ ...savedCheckout, project: "/w/other" })});
+    __snapEmit("map-landed", "/w/other");
+    await wait(100);
+    asked(10, "while the project left behind still reads");
     log("draws early ok");`, { map_state: savedCheckout, map_week: week, motion: "reduce", snapDone: "draws early ok" });
 };
 

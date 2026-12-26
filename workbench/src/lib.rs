@@ -70,7 +70,7 @@ pub fn main_checkout(folder: &Path) -> Result<String, String> {
 /// Git's common dir of the repository that holds `folder`: where its refs are, whichever of its worktrees `folder` is. Asked of git once
 /// while the folder's `.git` stands as it was; a folder inside a checkout has none of its own, so git is asked each time.
 pub fn common_dir(folder: &Path) -> Result<PathBuf, String> {
-    static DIRS: kept::Kept<PathBuf, String, PathBuf> = kept::Kept::new(64);
+    static DIRS: kept::Kept<PathBuf, PathBuf, PathBuf> = kept::Kept::new(64);
     DIRS.get(
         &folder.to_path_buf(),
         || git_link(folder),
@@ -83,18 +83,18 @@ pub fn common_dir(folder: &Path) -> Result<PathBuf, String> {
     )
 }
 
-/// What says which repository the checkout at `folder` is of: a worktree's `.git` file, or nothing for a `.git` folder, whose path says it.
-/// None when git would not take it for a checkout, or `folder` is not the top of one.
-fn git_link(folder: &Path) -> Option<String> {
+/// The git dir of the checkout at `folder`, its links followed: which repository it is of, and which worktree. None when git would not take
+/// it for a checkout, or `folder` is not the top of one.
+fn git_link(folder: &Path) -> Option<PathBuf> {
     let link = folder.join(".git");
-    let (text, dir) = if link.is_dir() {
-        (String::new(), link)
+    let dir = if link.is_dir() {
+        link
     } else {
         let text = std::fs::read_to_string(&link).ok()?;
-        let dir = folder.join(text.strip_prefix("gitdir: ")?.trim_end());
-        (text, dir)
+        folder.join(text.strip_prefix("gitdir: ")?.trim_end())
     };
-    dir.join("HEAD").is_file().then_some(text)
+    dir.join("HEAD").is_file().then_some(())?;
+    dir.canonicalize().ok()
 }
 
 /// Fetches `origin` once for the repository that holds `repo` (#33), whichever of its worktrees that

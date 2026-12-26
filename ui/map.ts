@@ -255,24 +255,25 @@ const appearedNotice = (path: string, draft: MapDraft | null | undefined) => {
   if (draft?.save?.state === "appeared" && path === project && mapShown()) showErrorToast("A map appeared in this project, so yours was not saved");
 };
 
-// The reads of the project shown that are on their way, and whether the server said since they were asked that something landed.
-let reading = 0;
-let landedSince = false;
+// Each project whose map is being read: how many reads are on their way, and whether something landed since they were asked.
+const reads = new Map<string, { count: number; landed: boolean }>();
 // Something landed in the project shown: its map is read again, once the reads on their way have answered. The last of several such events
 // is the one that counts, and each read costs the server many gits (#1683).
 function readLanded(path: string) {
-  if (reading) landedSince = true;
+  const now = reads.get(path);
+  if (now) now.landed = true;
   else load(path, false).catch(failure("map"));
 }
 async function load(path: string, fetch: boolean): Promise<void> {
-  reading++;
+  const mine = reads.get(path) ?? { count: 0, landed: false };
+  mine.count++;
+  reads.set(path, mine);
   try {
     await read(path, fetch);
   } finally {
-    reading--;
-    if (!reading && landedSince) {
-      landedSince = false;
-      if (project !== null && mapShown()) readLanded(project);
+    if (!--mine.count) {
+      reads.delete(path);
+      if (mine.landed && path === project && mapShown() && !projectGone(path)) readLanded(path);
     }
   }
 }

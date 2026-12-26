@@ -383,23 +383,35 @@ pub(crate) fn is_shallow(repo: &Path) -> bool {
 /// The ref the map is read from, and a note when it is not `origin`'s: `origin/HEAD`'s target, else the local `main` or
 /// `master`, else none.
 pub fn default_ref(repo: &Path) -> Option<(String, Option<String>)> {
-    let branch = Refs::read(repo).default?;
-    Some((branch.reference, branch.note))
+    let (reference, note, _) = named_default(repo).ok()??;
+    Some((reference, note))
 }
 
-/// The default branch by `ask` of git (none: git said no, or nothing), with its note, and the commit of a local one, which that asks for.
-fn named_default(
-    ask: &impl Fn(&[&str]) -> Option<String>,
-) -> Option<(String, Option<String>, Option<String>)> {
-    let head = ask(&["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"]);
-    if let Some(head) = head.filter(|head| !head.is_empty()) {
-        return Some((head, None, None));
-    }
-    ["main", "master"].into_iter().find_map(|name| {
-        let commit = ask(&["rev-parse", "--verify", "-q", &format!("refs/heads/{name}")])?;
-        let note = format!("origin/HEAD is not set, so this is the local {name}");
-        Some((name.to_string(), Some(note), Some(commit)))
-    })
+/// The default branch's ref, its note, and a local one's commit, which naming it asks for.
+type Named = (String, Option<String>, Option<String>);
+
+/// The default branch, none when git says that there is none; asked of git only when [`ref_files`] moved since it last answered.
+fn named_default(repo: &Path) -> Result<Option<Named>, CheckFailed> {
+    static NAMES: Kept<PathBuf, Vec<String>, Option<Named>> = Kept::new(32);
+    let ask = |args: &[&str]| asked_git(repo, args.last().unwrap_or(&""), args);
+    NAMES.get(
+        &repo.to_path_buf(),
+        || ref_files(repo),
+        || {
+            let head = ask(&["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"])?;
+            if let Some(head) = head.filter(|head| !head.is_empty()) {
+                return Ok(Some((head, None, None)));
+            }
+            for name in ["main", "master"] {
+                let branch = format!("refs/heads/{name}");
+                if let Some(commit) = ask(&["rev-parse", "--verify", "-q", &branch])? {
+                    let note = format!("origin/HEAD is not set, so this is the local {name}");
+                    return Ok(Some((name.to_string(), Some(note), Some(commit))));
+                }
+            }
+            Ok(None)
+        },
+    )
 }
 
 /// The default branch as one read of git found it.
@@ -410,19 +422,6 @@ pub(crate) struct DefaultBranch {
     note: Option<String>,
     /// The commit it was at; none when git did not give it.
     pub commit: Option<String>,
-}
-
-impl DefaultBranch {
-    /// Asks git by `ask`, as [`named_default`] does.
-    fn read(ask: &impl Fn(&[&str]) -> Option<String>) -> Option<Self> {
-        let (reference, note, commit) = named_default(ask)?;
-        let commit = commit.or_else(|| ask(&["rev-parse", &reference]));
-        Some(Self {
-            reference,
-            note,
-            commit,
-        })
-    }
 }
 
 /// Where a repository's default branch is, as one read of git found it (spec #1683, "Ask once"). A map read, and a check of what
@@ -446,43 +445,51 @@ pub(crate) struct Refs {
 /// What git answered of a repository's refs: [`Refs::default`], [`Refs::local`] and [`Refs::walked`].
 type Answered = (Option<DefaultBranch>, Option<String>, Option<String>);
 
-/// The files that say where the branches [`Refs`] is about are, as they are now: `origin/HEAD` and the loose refs by their text, and by
-/// their size and time the files git writes whole. None when they do not say it all, so git must be asked.
+/// The files that say where the branches [`Refs`] is about are, as they are now: a ref's own file by its text, size and time, so one that
+/// moved away and back counts too, and the files git writes whole by their size and time. None when they do not say it all, so git must
+/// be asked.
 fn ref_files(repo: &Path) -> Option<Vec<String>> {
     let common = studio_workbench::common_dir(repo).ok()?;
-    let missing = |e: std::io::Error| (e.kind() == std::io::ErrorKind::NotFound).then(String::new);
-    let text =
-        |name: &str| std::fs::read_to_string(common.join(name)).or_else(|e| missing(e).ok_or(()));
+    let missing = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
     let stamp = |name: &str| match std::fs::metadata(common.join(name)) {
         Ok(file) => Some(format!("{} {:?}", file.len(), file.modified().ok()?)),
-        Err(e) => missing(e),
+        Err(e) => missing(&e).then(String::new),
     };
-    let head = text("refs/remotes/origin/HEAD").ok()?;
-    let mut branches = vec![
-        "refs/heads/main".to_string(),
-        "refs/heads/master".to_string(),
-    ];
-    if let Some(target) = head.trim_end().strip_prefix("ref: ") {
-        branches.push(target.to_string());
-        branches.extend(
-            (target.strip_prefix("refs/remotes/origin/")).map(|name| format!("refs/heads/{name}")),
-        );
+    let text = |name: &str| match std::fs::read_to_string(common.join(name)) {
+        Ok(text) => Some(text),
+        Err(e) => missing(&e).then(String::new),
+    };
+    // A clone made whole changes what is an ancestor of what; so does a replaced commit, which nothing here says.
+    let shallow = stamp("shallow")?;
+    if common.join("refs/replace").exists() || common.join("info/grafts").exists() {
+        return None;
     }
-    // `reftable` keeps every ref in tables this list names, and a clone made whole changes what is an ancestor of what.
-    let mut said = vec![
-        head,
-        text("reftable/tables.list").ok()?,
-        stamp("packed-refs")?,
-        stamp("shallow")?,
-    ];
+    // `reftable` keeps every ref in the tables this list names.
+    let tables = text("reftable/tables.list")?;
+    if !tables.is_empty() {
+        return Some(vec![tables, stamp("reftable/tables.list")?, shallow]);
+    }
+    let head = text("refs/remotes/origin/HEAD")?;
+    let mut said = vec![stamp("refs/remotes/origin/HEAD")?, shallow];
+    let mut branches = vec!["refs/heads/main".into(), "refs/heads/master".into()];
+    if !head.is_empty() {
+        let name = head.trim_end().strip_prefix("ref: refs/remotes/origin/")?;
+        branches.extend([
+            format!("refs/remotes/origin/{name}"),
+            format!("refs/heads/{name}"),
+        ]);
+    }
+    said.push(head);
     for branch in &branches {
-        let at = text(branch).ok()?;
+        let at = text(branch)?;
         // A ref to another one moves with that one.
         if at.starts_with("ref: ") {
             return None;
         }
-        said.push(at);
+        said.extend([at, stamp(branch)?]);
     }
+    // Last, as git reads them: a ref packed meanwhile is in one or the other.
+    said.push(stamp("packed-refs")?);
     Some(said)
 }
 
@@ -517,7 +524,15 @@ impl Refs {
                 None
             })
         };
-        let default = DefaultBranch::read(&ask);
+        let named = named_default(repo).unwrap_or_else(|why| {
+            failed.borrow_mut().get_or_insert(why);
+            None
+        });
+        let default = named.map(|(reference, note, commit)| DefaultBranch {
+            commit: commit.or_else(|| ask(&["rev-parse", &reference])),
+            reference,
+            note,
+        });
         let local = (default.as_ref())
             .and_then(|branch| local_of(&branch.reference, branch.note.as_deref()))
             .and_then(|local| ask(&["rev-parse", "--verify", "-q", &local]));

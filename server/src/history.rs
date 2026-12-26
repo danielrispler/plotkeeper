@@ -174,8 +174,8 @@ pub(crate) fn parent_of(repo: &Path, commit: &str) -> String {
     git(repo, &["rev-parse", "--verify", "-q", &parent]).unwrap_or_else(|_| NOTHING.to_string())
 }
 
-/// The text of the map at `commit`; none when it has none, or git did not give it. A commit never changes, so the texts asked for last are
-/// kept: many readers of one opening ask for the default branch's.
+/// The text of the map at `commit`; none when it has none, or git did not give it. A commit never changes, but for `git replace`, so the
+/// texts asked for last are kept: many readers of one opening ask for the default branch's.
 pub(crate) fn map_text(repo: &Path, commit: &str) -> Option<String> {
     static TEXTS: Kept<(PathBuf, String), (), String> = Kept::new(8);
     let whole = commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit());

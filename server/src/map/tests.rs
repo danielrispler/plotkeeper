@@ -1240,13 +1240,18 @@ impl Landing {
         let heard = self.heard.0.lock().unwrap();
         heard.iter().filter(|e| *e == "map-landed").count()
     }
-    /// The answer once no check runs, reading again each time the page is told to.
+    /// The answer once no check runs, reading again each time the page is told to, also while an answer was on its way.
     fn settled(&self) -> serde_json::Value {
         for _ in 0..10 {
             let before = self.told();
             let state = self.read(false);
             if state["landed_check"]["state"] != "checking" {
-                return state;
+                // A check that ended meanwhile tells the page just after.
+                std::thread::sleep(Duration::from_millis(20));
+                if self.told() == before {
+                    return state;
+                }
+                continue;
             }
             self.until("the end of the check", || self.told() > before);
         }
@@ -1848,8 +1853,30 @@ fn map_reads_and_a_check_ask_where_the_default_branch_is_once_until_it_moves() {
 
 #[test]
 fn a_ref_that_moved_in_any_way_shows_at_the_next_read() {
+    for tables in [false, true] {
+        let o = origin();
+        // Git before 2.46 cannot move the refs into tables.
+        let migrate = ["refs", "migrate", "--ref-format=reftable"];
+        if tables && run_until(run::git(&o.main).args(migrate), GIT_READ_LIMIT).is_err() {
+            return;
+        }
+        refs_follow(&o, if tables { "reftable" } else { "files" });
+    }
+}
+
+#[test]
+fn a_ref_that_moved_away_and_back_is_told_from_one_that_stood() {
     let o = origin();
+    let before = ref_files(&o.main);
+    let tip = head(&o.main);
+    commit_file(&o.main, "one", "1");
+    git(&o.main, &["reset", "-q", "--hard", &tip]);
+    assert_ne!(ref_files(&o.main), before);
+}
+
+fn refs_follow(o: &studio_test_support::Origin, format: &str) {
     let main = o.main.as_path();
+    assert!(ref_files(main).is_some(), "{format}: the files say it all");
     let said = |refs: Refs| {
         let branch = refs
             .default
@@ -1894,8 +1921,8 @@ fn a_ref_that_moved_in_any_way_shows_at_the_next_read() {
     for (step, moves, change) in steps {
         change();
         let now = said(Refs::read(main));
-        assert_eq!(now, said(Refs::ask(main)), "{step}: as git says");
-        assert_eq!(now != before, moves, "{step}: moved");
+        assert_eq!(now, said(Refs::ask(main)), "{format}, {step}: as git says");
+        assert_eq!(now != before, moves, "{format}, {step}: moved");
         before = now;
     }
 }
