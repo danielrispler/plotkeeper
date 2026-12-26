@@ -87,7 +87,6 @@ fn the_full_samples_of_every_stored_file_load_with_their_values() {
         summary.summary.headline.as_deref(),
         Some("Sample headline.")
     );
-    assert_eq!(summary.hunk, "@@ -1 +1 @@\n-old\n+new\n");
     let [check] = &summary.request.facts.checks[..] else {
         panic!("one check")
     };
@@ -722,6 +721,49 @@ fn the_sample_of_a_requests_answered_questions_loads_with_its_values() {
     for sample in ["full", "minimal"] {
         let (_data, store) = open(sample);
         assert_eq!(answers(&store), [[]], "{sample}");
+    }
+}
+
+/// #1546: `summaries.json` as written once a summary is kept without the diff it was written from. `full-13/` holds that file alone,
+/// every field set. The same summary from the build before, with its `hunk`, reads the same, and the file's next write leaves the
+/// diff out of it and of the new summary, and every other field as it was.
+// @law: old-stored-files-load
+#[test]
+fn a_summary_stored_with_its_diff_loses_only_the_diff_at_the_next_write() {
+    let from =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stored/full-13/summaries.json");
+    let sample: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&from).unwrap()).unwrap();
+    let mut before = sample.clone();
+    before[0]["hunk"] = "--- a.rs\n@@ -1 +1 @@\n-old code\n+new code\n".into();
+    for (shape, stored) in [("full-13", &sample), ("with its diff", &before)] {
+        let data = tempfile::tempdir().unwrap();
+        let path = data.path().join("summaries.json");
+        fs::write(&path, stored.to_string()).unwrap();
+        let mut store = CardStore::open(data.path().join("cards-v2.json"))
+            .unwrap_or_else(|e| panic!("{shape}: {e}"));
+
+        let [kept] = store.summaries() else {
+            panic!("{shape}: one summary")
+        };
+        assert_eq!(
+            kept.summary.summary, "Renamed the sample to a.rs.",
+            "{shape}"
+        );
+        assert_eq!(kept.request.facts.files[0].file.path, "a.rs", "{shape}");
+        assert_eq!(kept.taps.len(), 1, "{shape}");
+
+        let (mut request, summary) = (kept.request.clone(), kept.summary.clone());
+        request.id = "sess-1@1761744000000".into();
+        request.facts.files[0].hunk = "@@ -2 +2 @@\n-old code\n+newer code\n".into();
+        store.add_summary(request, summary).unwrap();
+
+        let text = fs::read_to_string(&path).unwrap();
+        let written: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(written.as_array().map(Vec::len), Some(2), "{shape}");
+        assert_eq!(written[0], sample[0], "{shape}");
+        assert_eq!(written[1].get("hunk"), None, "{shape}");
+        assert!(!text.contains("old code"), "{shape}: {text}");
     }
 }
 
