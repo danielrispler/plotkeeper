@@ -1862,11 +1862,11 @@ fn a_ref_that_moved_in_any_way_shows_at_the_next_read() {
     let steps: [(&str, bool, &dyn Fn()); 10] = [
         ("a commit", true, &|| commit("one")),
         ("packed", false, &|| {
-            drop(git(main, &["pack-refs", "--all"]))
+            git(main, &["pack-refs", "--all"]);
         }),
         ("a commit over a packed ref", true, &|| commit("two")),
         ("a push", true, &|| {
-            drop(git(main, &["push", "-q", "origin", "trunk"]))
+            git(main, &["push", "-q", "origin", "trunk"]);
         }),
         ("a fetch", true, &|| {
             git(&o.seed, &["pull", "-q", "--rebase", "origin", "trunk"]);
@@ -1875,17 +1875,17 @@ fn a_ref_that_moved_in_any_way_shows_at_the_next_read() {
             git(main, &["fetch", "-q", "origin"]);
         }),
         ("a reset", true, &|| {
-            drop(git(main, &["reset", "-q", "--hard", "HEAD~1"]))
+            git(main, &["reset", "-q", "--hard", "HEAD~1"]);
         }),
         ("packed again", false, &|| {
-            drop(git(main, &["pack-refs", "--all"]))
+            git(main, &["pack-refs", "--all"]);
         }),
         ("another default branch", true, &|| {
             git(main, &["push", "-q", "origin", "HEAD~1:refs/heads/next"]);
             git(main, &["remote", "set-head", "origin", "next"]);
         }),
         ("a branch of its name", true, &|| {
-            drop(git(main, &["branch", "-q", "next"]))
+            git(main, &["branch", "-q", "next"]);
         }),
         ("no default branch", true, &|| {
             git(main, &["remote", "set-head", "origin", "-d"]);

@@ -493,7 +493,7 @@ impl Refs {
         let ask = || {
             let refs = Self::ask(repo);
             if refs.failed.is_some() {
-                return Err(refs);
+                return Err(Box::new(refs));
             }
             Ok((refs.default, refs.local, refs.walked))
         };
@@ -505,7 +505,7 @@ impl Refs {
                 failed: None,
                 read: Instant::now(),
             },
-            Err(refs) => refs,
+            Err(refs) => *refs,
         }
     }
 
