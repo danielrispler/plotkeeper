@@ -22,7 +22,8 @@ use std::{
     time::UNIX_EPOCH,
 };
 use studio_core::{
-    KeptTurnFiles, Position, Session, StoredSession, StoredWork, Studio, Work, whole_json,
+    KeptTurnFiles, Position, Session, StoredSession, StoredWork, Studio, Work, empty_window,
+    whole_json,
 };
 use studio_understanding::RoundStatus;
 
@@ -369,13 +370,16 @@ impl SessionFiles {
 
     /// The stored sessions to show beside those in memory, `core`'s, each with whether it can't be opened. One that came back is
     /// memory's alone. But when memory has only a later part of a file's session, both show, and the file's can't be opened: it is
-    /// damaged, or the log lost the lines between the two (`settle`).
+    /// damaged, or the log lost the lines between the two (`settle`). An empty window's session is left out, as memory's is.
     pub(crate) fn beside<'a>(
         &'a self,
         core: &'a Studio,
     ) -> impl Iterator<Item = (&'a Summary, bool)> {
         self.entries.values().filter_map(|entry| {
             let summary = &entry.row.summary;
+            if !summary.hidden && empty_window(&summary.agent, &summary.folder, summary.turns) {
+                return None;
+            }
             let held = summary.ids.iter().find_map(|id| core.in_memory(id));
             let shows = held.is_none_or(|s| {
                 (s.agent.id.as_str(), s.agent.started_at) != (summary.id(), summary.started_at)

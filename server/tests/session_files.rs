@@ -1179,6 +1179,39 @@ fn history_finds_sessions_in_memory_and_in_files() {
     );
 }
 
+/// The session that Cursor.app's empty window starts at its launch is in no view until its first prompt (#427), in memory as in
+/// its file: no row, and not counted.
+#[test]
+fn an_empty_windows_session_is_in_no_view_in_memory_or_stored() {
+    let cursor = |id: &str, name: &str, at: u64| {
+        json!({ "conversation_id": id, "hook_event_name": name, "workspace_roots": [], "prompt": "What is 2 + 2?",
+            "generation_id": format!("{id}-1"), "studio_received_ms": at, "studio_agent": "cursor" })
+    };
+    let folder = Folder::new();
+    folder.write(&[
+        cursor("empty", "sessionStart", MIDNIGHT),
+        cursor("asked", "sessionStart", MIDNIGHT + 1),
+        cursor("asked", "beforeSubmitPrompt", MIDNIGHT + 2),
+        cursor("asked", "stop", MIDNIGHT + 3),
+        cursor("asked", "sessionEnd", MIDNIGHT + HOUR),
+        cursor("empty", "sessionEnd", MIDNIGHT + HOUR),
+    ]);
+    for (now, stored) in [
+        (MIDNIGHT + 3 * DAY, vec![]),
+        (MIDNIGHT + 12 * DAY, vec!["asked", "empty"]),
+    ] {
+        let running = folder.start(now);
+        assert_eq!(folder.stored(), stored);
+        assert_eq!(running.pages(), (vec![1], vec!["asked".into()]));
+        assert_eq!(running.history("ended", "")["history"], 1);
+        let row = |id: &str| running.call("history_row", json!({ "id": id })).unwrap();
+        assert_eq!(
+            (&row("empty"), &row("asked")["turns"]),
+            (&Value::Null, &json!(1))
+        );
+    }
+}
+
 /// A view gives 100 rows at a time, each page after the last row of the one before, also among sessions of the same moment.
 #[test]
 fn history_goes_on_after_its_first_hundred_rows() {
