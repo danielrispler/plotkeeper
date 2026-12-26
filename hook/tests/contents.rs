@@ -1003,6 +1003,53 @@ fn a_filter_is_read_part_by_part_and_a_patch_tool_by_any_case_of_its_name() {
     }
 }
 
+/// A field such as `file` holds a name in one tool and a file's text in another.
+#[test]
+fn a_text_beside_a_path_is_neither_a_filter_nor_a_path_to_keep() {
+    let items: Vec<_> = (0..11).map(|n| json!({ "a": PLANTED, "b": n })).collect();
+    let list = json!(items).to_string();
+    let source = format!("fn a() {{ b(c, \"{PLANTED}\") }}\n").repeat(20_000);
+    let certs = format!("CERTS=tls.crt,tls.key,ca.crt\nPASSWORD={PLANTED}");
+    let one_line = format!("{PLANTED},tls.key,ca.crt");
+    let ends_as_a_name = format!("PASSWORD={PLANTED}\nx = item.key");
+    let sorts = format!("sort(item.key, 1, {PLANTED})");
+    for (path, text, left_out) in [
+        ("/r/.env.local", &certs, true),
+        ("/r/.env.local", &one_line, true),
+        ("/r/.env.local", &ends_as_a_name, true),
+        ("/r/credentials.json", &list, true),
+        ("/r/credentials.json", &source, true),
+        ("/r/service-account-a,b.json", &sorts, true),
+        ("/r/a.js", &certs, false),
+        ("/r/a.js", &ends_as_a_name, false),
+        ("/r/a.js", &list, false),
+        ("/r/a.js", &source, false),
+        ("/r/a.js", &sorts, false),
+    ] {
+        for key in ["file", "files", "include", "uri", "content"] {
+            if key == "include" && text == &sorts && !left_out {
+                // One short line in a filter's field is a filter, and `item.key` names such a file.
+                continue;
+            }
+            let mut line =
+                json!({ "tool_name": "Write", "tool_input": { "path": path, key: text } });
+            let case = format!("{path}, {key}: {}", &text[..text.len().min(60)]);
+            let changed = studio_hook::secrets::leave_out_contents(&mut line);
+            assert_eq!(changed, left_out, "{case}");
+            assert_eq!(line.to_string().contains(PLANTED), !left_out, "{case}");
+            assert_eq!(line["tool_input"]["path"], path, "{case}");
+        }
+    }
+    let choices = format!("{{{}}}{}", "a,".repeat(40_000), "b".repeat(40_000));
+    let started = std::time::Instant::now();
+    for key in ["glob", "path", "file"].repeat(3) {
+        let mut line = json!({ "tool_name": "Grep", "tool_input": { key: choices } });
+        assert!(!studio_hook::secrets::leave_out_contents(&mut line));
+    }
+    let took = started.elapsed();
+    assert!(took.as_millis() < 300, "{took:?}");
+}
+
 /// Calls that name no secret-named file, though their text does, and commands that do.
 fn others() -> Vec<(&'static str, &'static str, Value)> {
     let text = format!("KEY={PLANTED}\n");

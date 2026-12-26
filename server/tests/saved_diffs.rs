@@ -434,21 +434,40 @@ fn a_repository_whose_deletion_was_stopped_is_asked_again_until_it_is_answered()
     let answers = log.with_file_name("saved-diffs.json");
     let running = Running::start(&log);
     let args = json!({ "project": repo });
-    let stopped = std::thread::scope(|threads| {
-        let press = threads.spawn(|| Running::start(&log).call("delete_saved_diffs", args.clone()));
-        let until = Instant::now() + Duration::from_secs(20);
-        let stopped = loop {
-            let text = fs::read_to_string(&answers).unwrap();
-            if text.contains("deleted_at") {
-                break text;
-            }
-            assert!(Instant::now() < until, "{text}");
-            std::thread::sleep(Duration::from_millis(20));
-        };
-        fs::remove_file(&held).unwrap();
-        assert_eq!(press.join().unwrap(), Ok(Value::Null));
-        stopped
+    let press = |during: &dyn Fn()| {
+        std::thread::scope(|threads| {
+            let press =
+                threads.spawn(|| Running::start(&log).call("delete_saved_diffs", args.clone()));
+            let until = Instant::now() + Duration::from_secs(20);
+            let stopped = loop {
+                let text = fs::read_to_string(&answers).unwrap();
+                if text.contains("unfinished") {
+                    break text;
+                }
+                assert!(Instant::now() < until, "{text}");
+                std::thread::sleep(Duration::from_millis(20));
+            };
+            during();
+            fs::remove_file(&held).unwrap();
+            (press.join().unwrap(), stopped)
+        })
+    };
+    // A folder in the file's place, which no write replaces: the diffs are gone all the same.
+    let aside = answers.with_extension("aside");
+    let (pressed, _) = press(&|| {
+        fs::rename(&answers, &aside).unwrap();
+        fs::create_dir_all(answers.join("in the way")).unwrap();
     });
+    assert_eq!(pressed, Ok(Value::Null), "the last write failed");
+    fs::remove_dir_all(&answers).unwrap();
+    fs::rename(&aside, &answers).unwrap();
+    assert_eq!(running.asks(&repo), (true, true), "the mark stays");
+    let keep = running.call("keep_saved_diffs", args.clone());
+    assert_eq!(keep, Ok(Value::Null));
+
+    fs::write(&held, "").unwrap();
+    let (pressed, stopped) = press(&|| {});
+    assert_eq!(pressed, Ok(Value::Null));
     assert_eq!(running.asks(&repo), (false, true), "it ended");
     let ended = fs::read_to_string(&answers).unwrap();
     for (answer, earlier_version) in [("keep_saved_diffs", true), ("delete_saved_diffs", false)] {

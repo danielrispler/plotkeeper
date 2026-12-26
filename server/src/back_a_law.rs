@@ -1010,7 +1010,7 @@ fn run_prompt(map: &serde_json::Value, on: &str, head: &str, first: [String; 2])
 ///
 /// A partial clone (`git clone --filter`) lacks objects that Git fetches from its remote when they are asked for, which a
 /// clone of it does not do unless told to. It is told to, as it is Daniel's own repository, and what is fetched stays there.
-/// So that only the files at `commit` are fetched, within the limit, such a clone gets one commit and no history.
+/// So that only the files at `commit` are fetched, within the limit, the run then gets that one commit and no history.
 pub(crate) fn clone(repo: &Path, reference: &str, commit: &str, work: &Path) -> Result<(), String> {
     let partial = r"^(extensions\.partialclone|remote\..*\.promisor)$";
     let partial = crate::map::git(repo, &["config", "--get-regexp", partial]).is_ok();
@@ -1033,22 +1033,34 @@ pub(crate) fn clone(repo: &Path, reference: &str, commit: &str, work: &Path) -> 
     };
     // Without `canonicalize`'s `\\?\`, which git reads as `host:path` and so as a remote.
     let from = studio_core::paths::read(from, cfg!(windows));
-    let clone: [&[&str]; 3] = [
-        &[
-            "clone",
-            "-q",
-            // Written into the clone's config, so its checkout below obeys it.
-            "--config",
-            "core.symlinks=false",
-            "--config",
-            "core.autocrlf=false",
-            "--no-local",
-            "--no-checkout",
-        ],
-        depth,
-        &[&from, into],
-    ];
-    git(repo, &clone.concat())?;
+    if partial {
+        // A clone would fetch the files of the checkout's commit too.
+        git(repo, &["init", "-q", into])?;
+        for [name, value] in [
+            ["core.symlinks", "false"],
+            ["core.autocrlf", "false"],
+            ["remote.origin.url", &from],
+        ] {
+            git(work, &["config", name, value])?;
+        }
+    } else {
+        git(
+            repo,
+            &[
+                "clone",
+                "-q",
+                // Written into the clone's config, so its checkout below obeys it.
+                "--config",
+                "core.symlinks=false",
+                "--config",
+                "core.autocrlf=false",
+                "--no-local",
+                "--no-checkout",
+                &from,
+                into,
+            ],
+        )?;
+    }
     // `origin/main` is no branch of `repo`, so the clone lacks what it is ahead of the local one by.
     let full = crate::map::git(repo, &["rev-parse", "--symbolic-full-name", reference])?;
     let fetch: [&[&str]; 3] = [&["fetch", "-q"], depth, &["origin", &full]];

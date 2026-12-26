@@ -44,7 +44,9 @@ impl fmt::Display for RunError {
 
 impl std::error::Error for RunError {}
 
-/// Git's own values of the settings that change the shape of what it prints, which plotkeeper parses, keeps and sends.
+/// Git's own values of settings that change the shape of a diff, a log, a search or a status, which plotkeeper parses, keeps
+/// and sends. Not all of them: `core.quotePath`, `core.abbrev`, `log.date` and `log.decorate` still follow the user's config,
+/// so a caller that reads what they change asks for its form with an argument.
 const PLAIN: [&str; 26] = [
     "color.ui=false",
     "color.diff=false",
@@ -76,8 +78,8 @@ const PLAIN: [&str; 26] = [
 ];
 
 /// `git` in `dir`, to add arguments to. It takes no optional locks, so a read never holds `index.lock` against an
-/// agent's commit (#27), and it fails where it would ask for a password or a passphrase. What it prints has the same shape
-/// whatever the user's config says ([`PLAIN`]). Arguments that may print a diff go through [`git_args`].
+/// agent's commit (#27), and it fails where it would ask for a password or a passphrase. The settings of
+/// [`PLAIN`] are Git's own whatever the user's config says. Arguments that may print a diff go through [`git_args`].
 pub fn git(dir: &Path) -> Command {
     let mut command = quiet(Command::new("git"), dir);
     command

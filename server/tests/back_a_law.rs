@@ -722,8 +722,12 @@ cat src/new.mjs > ../new
             let read = |file: &str| fs::read_to_string(run.join(file)).unwrap();
             assert_eq!(read("new"), format!("// {name}: two\n"));
             assert!(read("objects").contains(&lacked[1]), "{name}");
-            // Neither the file's older text, which was not asked for, nor a saved diff's.
-            for other in [&lacked[0], &saved] {
+            // Neither the file's older text or the checkout's commit, which were not asked for, nor a saved diff's text.
+            for other in [
+                &lacked[0],
+                &git(&bench.repo, &["rev-parse", "HEAD"]),
+                &saved,
+            ] {
                 assert!(!read("objects").contains(other), "{name}: {other}");
             }
             let asked = fs::read_to_string(asked).unwrap();

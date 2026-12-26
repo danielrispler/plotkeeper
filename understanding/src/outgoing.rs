@@ -273,7 +273,15 @@ fn starts_at(bytes: &[u8], at: usize) -> bool {
     };
     let colour = || {
         let codes = (rest.iter().rev().take(20)).take_while(|b| b.is_ascii_digit() || **b == b';');
-        rest[..rest.len() - codes.count()].ends_with(b"[")
+        let opened = rest[..rest.len() - codes.count()].strip_suffix(b"[");
+        // The escape character, or what stands for it in a string.
+        let escapes = [
+            "\u{1b}", "^[", "\\x1b", "\\u001b", "\\u{1b}", "\\033", "\\e",
+        ];
+        opened.is_some_and(|before| {
+            let ends = |e: &&str| before.len().checked_sub(e.len()).map(|at| &before[at..]);
+            (escapes.iter()).any(|e| ends(e).is_some_and(|b| b.eq_ignore_ascii_case(e.as_bytes())))
+        })
     };
     !last.is_ascii_alphanumeric()
         || rest.ends_with(b"\\") && b"bfnrt".contains(last)
@@ -360,13 +368,15 @@ impl Runs<'_> {
 }
 
 /// Whether `password` is one, in a URL that goes on with `rest`, and not a name that stands for it. A password that holds a
-/// `/` is one only when a plain host follows, as a path can hold an `@` too.
+/// `/` is one only when a plain host follows, as a path can hold an `@` too, with a version or a digest after it.
 fn is_password(password: &[u8], rest: &[u8]) -> bool {
     let word = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_';
     let variable = |name: &[u8]| name.iter().all(word) || name.starts_with(b"(");
     let stands_for_one = password.strip_prefix(b"$").is_some_and(variable);
     let host = rest.iter().take_while(|b| word(b) || b".-".contains(b));
     let (host, after) = rest.split_at(host.count());
+    // A full stop after a host ends the sentence.
+    let host = &host[..host.len() - host.iter().rev().take_while(|b| **b == b'.').count()];
     if stands_for_one || password.iter().all(|b| *b == b'*') || host.is_empty() {
         return false;
     }
@@ -378,7 +388,13 @@ fn is_password(password: &[u8], rest: &[u8]) -> bool {
     let top = dot.map_or(&b""[..], |dot| &host[dot + 1..]);
     let named = host == b"localhost" || top.len() > 1 && top.iter().all(u8::is_ascii_alphabetic);
     let numbered = after.first() == Some(&b':') && after.get(1).is_some_and(u8::is_ascii_digit);
-    !port && (named || numbered || after.first() == Some(&b'/'))
+    let number = |part: &[u8]| part.iter().all(u8::is_ascii_digit);
+    let mut parts = host.split(|b| *b == b'.');
+    let address = parts.clone().count() == 4 && parts.clone().all(number);
+    let version = parts.next().is_some_and(number) && !address;
+    let digest = [&b"sha256"[..], b"sha512"].contains(&host);
+    let ends = numbered || after.first() == Some(&b'/');
+    !port && (named || ends && !version && !digest)
 }
 
 /// Where the secrets are, in order, none overlapping another, each with its place in `KINDS`.
@@ -388,6 +404,12 @@ fn spans(text: &str) -> Result<Vec<(Range<usize>, usize)>, CheckFailed> {
     let mut found: Vec<(Range<usize>, &str)> = Vec::new();
     let mut from = 0;
     while let Some(key) = patterns.key.find_at(bytes, from) {
+        // A commit's hash, which a comment under code that names the first line can start with, is no key's body.
+        let hash = &key.as_bytes()[key.len() - 40..];
+        if hash.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            from = key.end();
+            continue;
+        }
         // A block the text cuts short has no end: all that follows is the key.
         let end = patterns.key_end.find_at(bytes, key.start());
         from = end.map_or(bytes.len(), |end| end.end());

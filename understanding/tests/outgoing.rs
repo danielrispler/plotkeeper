@@ -102,6 +102,16 @@ fn formats() -> Vec<Format> {
         url(&body(12)),
         url("pa$$w*rd/1/2"),
         Format {
+            before: "postgres://john.doe:".into(),
+            after: "@db:5432/shop",
+            ..url("pa$$w*rd/1/2")
+        },
+        Format {
+            before: "postgres://john.doe:".into(),
+            after: "@10.0.0.5:5432/shop",
+            ..url("pa$$w*rd/1/2")
+        },
+        Format {
             before: "redis://:".into(),
             ..url(&body(12))
         },
@@ -114,6 +124,7 @@ fn formats() -> Vec<Format> {
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "a table of places, one per row")]
 fn each_fixed_format_is_replaced_and_counted() {
     for Format {
         kind,
@@ -180,6 +191,20 @@ fn each_fixed_format_is_replaced_and_counted() {
                 2,
             ),
             (
+                "after a colour in a string",
+                format!("\\x1b[1m{one} \\u001b[32m{one} \\033[m{one} \\e[0m{one} \\u{{1b}}[K{one}"),
+                format!(
+                    "\\x1b[1m{gone} \\u001b[32m{gone} \\033[m{gone} \\e[0m{gone} \\u{{1b}}[K{gone}"
+                ),
+                5,
+            ),
+            (
+                "before a full stop",
+                format!("It is {one}. Or {one}..."),
+                format!("It is {gone}. Or {gone}..."),
+                2,
+            ),
+            (
                 "after an underscore",
                 format!("OLD_{one}"),
                 format!("OLD_{gone}"),
@@ -229,6 +254,10 @@ fn what_only_looks_like_a_secret_stays() {
         "https://example.com:443/packages/@scope.name/dist".into(),
         "docker://ghcr.io:owner/image/name@v1.2".into(),
         "mailto://list:first/second@".into(),
+        "docker://ghcr.io:library/alpine@sha256:1234567890abcdef1234567890abcdef".into(),
+        "https://esm.sh:react/dom/x@18.2.0/es".into(),
+        "[msk-cluster-bootstrap-brokers-tls-endpoint-name]".into(),
+        "[1msk-cluster-bootstrap-brokers-tls-endpoint-name]".into(),
     ] {
         assert_eq!(checked(&text), (text.clone(), vec![]));
     }
@@ -239,6 +268,7 @@ fn what_only_looks_like_a_secret_stays() {
 fn the_first_line_of_a_private_key_alone_stays() {
     let begin = pem("BEGIN", "");
     let rule = "/".repeat(80);
+    let hash = "0a1b2c3d4e".repeat(4);
     for text in [
         format!(
             "if text.starts_with(\"{begin}\") {{\n    {rule}\n    {}();\n}}\nfn next() {{}}",
@@ -250,6 +280,8 @@ fn the_first_line_of_a_private_key_alone_stays() {
             pem("END", "")
         ),
         format!("# {begin}\n# {rule}\n# 12: the body follows"),
+        format!("if t.contains(\"{begin}\") {{\n    // {hash} says why\n}}"),
+        format!("if \"{begin}\" in t:\n    # {hash}"),
     ] {
         assert_eq!(checked(&text), (text.clone(), vec![]));
     }

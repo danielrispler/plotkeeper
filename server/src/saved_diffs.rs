@@ -164,7 +164,11 @@ impl CleanUp {
         self.write(&kept)?;
         let Some(Err(why)) = found.as_ref().map(SavedDiffs::delete) else {
             kept.repositories.entry(git).or_default().unfinished = false;
-            return self.write(&kept);
+            // The diffs are gone. A mark that stays only has the question asked again once there are new ones.
+            if let Err(why) = self.write(&kept) {
+                log::warn!("a deletion of saved diffs is still marked as not ended: {why}");
+            }
+            return Ok(());
         };
         self.write(&before)?;
         let moved = SavedDiffs::find(Path::new(project))? != found;

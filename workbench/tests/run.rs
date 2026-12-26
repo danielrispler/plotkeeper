@@ -256,6 +256,18 @@ fn what_git_prints_does_not_follow_the_users_config() {
     make(&["commit", "-qm", "Side"]);
     make(&["checkout", "-q", "main"]);
     make(&["merge", "-q", "--no-edit", "side"]);
+    // A signature that no program can read, which `gpg.program` complains of.
+    let signed = make(&["cat-file", "commit", "two"]).replacen(
+        "\n\n",
+        "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n none\n -----END PGP SIGNATURE-----\n\n",
+        1,
+    );
+    write("../.git/signed", &signed);
+    make(&[
+        "tag",
+        "signed",
+        &make(&["hash-object", "-t", "commit", "-w", "../.git/signed"]),
+    ]);
     write("b.txt", "not committed\n");
     write("new.txt", "not added\n");
     let config = dir.path().join(".git/users-config");
@@ -307,6 +319,10 @@ fn what_git_prints_does_not_follow_the_users_config() {
         ("[log]\ndiffMerges = combined", &["log", "-m", "-p", "-1"]),
         ("[log]\nshowRoot = false", log),
         (
+            "[gpg]\nprogram = git\n[log]\nshowSignature = true",
+            &["log", "-1", "--format=%s", "signed"],
+        ),
+        (
             "[log]\nfollow = true",
             &["log", "--format=%s", "two", "--", "moved.txt"],
         ),
@@ -343,6 +359,17 @@ fn what_git_prints_does_not_follow_the_users_config() {
         "these change nothing in a plain git: {idle:#?}"
     );
     assert!(follow.is_empty(), "{follow:#?}");
+
+    std::fs::write(&config, "").unwrap();
+    let bare = printed(true, diff);
+    // SAFETY: nextest runs each test in its own process, and no other thread runs.
+    unsafe { std::env::set_var("GIT_DIFF_OPTS", "--unified=0") };
+    assert_ne!(
+        printed(true, diff),
+        bare,
+        "it changes nothing in a plain git"
+    );
+    assert_eq!(printed(false, diff), bare);
 }
 
 #[test]

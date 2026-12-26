@@ -369,6 +369,8 @@ fn hunk_of(
 ) -> Option<String> {
     let asked: Vec<&str> = from.into_iter().chain([path]).collect();
     if asked.iter().any(|path| kept.get(*path) == Some(&false)) {
+        // One line whatever the path, as the check passes no other.
+        let path = path.replace('\n', "\\n");
         return Some(format!("{NOT_KEPT}{path}\n"));
     }
     if !kept.contains_key(path) {

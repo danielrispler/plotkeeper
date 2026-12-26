@@ -317,7 +317,7 @@ fn a_secret_named_file_is_a_row_with_no_counts_and_no_lines() {
         Change,
         &'static [(&'static str, bool)],
     );
-    let rows: [Row; 26] = [
+    let rows: [Row; 27] = [
         (
             "changed",
             |r| save(r, ".env.local", "K=before\n"),
@@ -564,6 +564,24 @@ fn a_secret_named_file_is_a_row_with_no_counts_and_no_lines() {
             &[("tests/server.pem", true)],
         ),
         (
+            "test data with a text that Git has only of the file beside it",
+            |r| {
+                save(r, "tests/a.pem", "K=1\n");
+                save(r, "tests/b.pem", "K=1\n");
+                commit(r);
+                save(r, "tests/a.pem", "K=22\n");
+                save(r, "tests/b.pem", "K=22\n");
+                commit(r);
+                save(r, "tests/a.pem", "K=1\n");
+                save(r, "tests/b.pem", "K=hidden\n");
+            },
+            |r| {
+                save(r, "tests/a.pem", "K=333\n");
+                save(r, "tests/b.pem", "K=hidden too\n");
+            },
+            &[("tests/a.pem", true), ("tests/b.pem", false)],
+        ),
+        (
             "an ordinary file deleted",
             |r| {
                 save(r, "config.txt", "K=before\n");
@@ -616,6 +634,23 @@ fn a_secret_named_file_is_a_row_with_no_counts_and_no_lines() {
             }
         }
     }
+}
+
+// Unix only: Windows allows no line break in a file's name.
+#[cfg(unix)]
+#[test]
+fn a_file_whose_name_has_a_line_break_is_one_line_that_passes_the_check() {
+    let (_dir, root) = repo();
+    let path = Path::new(&root);
+    fs::create_dir(path.join("a\nTOKEN=b")).unwrap();
+    let start = tree(&root);
+    fs::write(path.join("a\nTOKEN=b/.env"), "K=hidden\n").unwrap();
+    let end = tree(&root);
+
+    let hunk = hunk(path, &start, &end, "a\nTOKEN=b/.env", None).unwrap();
+    assert_eq!(hunk, "Contents not kept: a\\nTOKEN=b/.env\n");
+    let checked = studio_understanding::Clearing::default().diff(&hunk);
+    assert_eq!(checked, Ok(hunk));
 }
 
 /// Each file more costs one `git` more, its own diff's, whatever is asked of its name.

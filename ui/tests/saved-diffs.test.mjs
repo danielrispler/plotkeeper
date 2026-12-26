@@ -107,39 +107,80 @@ test("an answer read before an event never shows again: not while the next is re
   await later();
   assert.equal(says(), null);
   assert.equal(section.hidden, false);
-  // The page is ready and Settings is open.
-  server.held = new Promise((done) => {
-    reply = done;
-  });
-  server.tell("/w/shop");
+});
+
+test("an event leaves what shows, and the focus in it, until the next answer is in, unless the page shows something else before", async () => {
+  let reply = (_answer) => {};
+  const hold = (server) => {
+    server.held = new Promise((done) => {
+      reply = done;
+    });
+    server.tell("/w/shop");
+  };
+  const { server, diffs, says } = await open();
+  const section = /** @type {any} */ (diffs.section());
+  connect(section);
   await later();
-  assert.equal(section.hidden, true, "the old button while the next answer is read");
+  const button = section.find("button")[0];
+  button.focus();
+  hold(server);
+  await later();
+  assert.equal(says(), QUESTION);
+  assert.equal(section.hidden, false);
+  assert.equal(document.activeElement, button);
+  reply({ ask: false, found: true });
+  await later();
+  assert.equal(says(), null);
+  assert.equal(document.activeElement, button);
+  hold(server);
+  reply({ ask: true, found: true });
+  await later();
+  assert.equal(says(), QUESTION);
+  diffs.place(false);
+  diffs.place(true);
+  assert.equal(says(), QUESTION, "the newest answer stays");
+  hold(server);
+  diffs.place(false);
+  diffs.place(true);
+  assert.equal(says(), null, "the old question, after a first map's screen");
+  assert.equal(section.hidden, true, "the old button, after a first map's screen");
   reply({ ask: false, found: false });
   await later();
   assert.equal(section.hidden, true);
 });
 
-test("an event during a press leaves the notice until the press ends, and then the next answer decides", async () => {
-  const { server, button, says, toast } = await open();
+test("an event or a read during a press leaves the notice, and the answer read after the press decides", async () => {
+  const { server, diffs, button, says, toast, reads } = await open();
   let refuse = (_why) => {};
   let reply = (_answer) => {};
   server.refusal = new Promise((_done, no) => {
     refuse = no;
   });
+  // One read is on its way as the press starts.
+  server.answers = { ask: false, found: true };
+  diffs.section();
+  const before = reads();
+  button("Delete saved diffs")?.focus();
   button("Delete saved diffs")?.click();
+  await later();
+  assert.equal(says(), QUESTION, "after the read that was on its way");
   server.tell("/w/shop");
+  diffs.section();
   await later();
   assert.equal(says(), QUESTION);
+  assert.equal(document.activeElement, button("Delete saved diffs"));
+  assert.equal(reads(), before, "no read during the press");
   server.held = new Promise((done) => {
     reply = done;
   });
   refuse(MOVED);
   await later();
-  assert.equal(says(), null, "the old question");
-  reply({ ask: true, found: true });
-  await later();
+  assert.equal(reads(), before + 1, "the press's end reads");
   assert.equal(says(), QUESTION);
   assert.ok(toast.text.includes(MOVED), toast.text);
+  reply({ ask: false, found: true });
+  await later();
+  assert.equal(says(), null);
 });
 
 test("a delete the server refused shows its words and leaves both buttons", async () => {

@@ -19,12 +19,31 @@ type Shown = { project: string; name: string } | null;
 // Where a press came from, whose words say how it went.
 type From = "notice" | "settings";
 
+// An answer that an event came after stays only while the page shows it, until the next one is in. `stale` holds the projects of those.
+function forgetting(answers: Map<string, SavedDiffs | null>, stale: Set<string>, reading: Map<string, number>) {
+  // The page shows `shown`'s answer alone.
+  const leave = (shown: string | undefined) => {
+    for (const project of stale) {
+      if (project === shown) continue;
+      stale.delete(project);
+      answers.delete(project);
+    }
+  };
+  // An event came.
+  const forget = (shown: string | undefined) => {
+    for (const project of answers.keys()) stale.add(project);
+    leave(shown);
+    reading.clear();
+  };
+  return { leave, forget };
+}
+
 // What the page holds of each project's answer and presses. `draw` draws it again after each change.
 function answersOf(draw: () => void) {
   const answers = new Map<string, SavedDiffs | null>();
   const reading = new Map<string, number>();
   const busy = new Set<string>();
-  // The projects an event came for during a press.
+  // The projects whose answer an event came after.
   const stale = new Set<string>();
   // The project's press that deleted, and the last one that failed with the server's words.
   const deleted = new Map<string, From>();
@@ -32,6 +51,8 @@ function answersOf(draw: () => void) {
   let reads = 0;
 
   const read = (project: string) => {
+    // The press's end reads.
+    if (busy.has(project)) return;
     const mine = ++reads;
     reading.set(project, mine);
     invoke("saved_diffs", { project })
@@ -43,6 +64,7 @@ function answersOf(draw: () => void) {
         // A later read has the newer answer.
         if (reading.get(project) !== mine) return;
         reading.delete(project);
+        stale.delete(project);
         answers.set(project, got);
         draw();
       });
@@ -51,6 +73,7 @@ function answersOf(draw: () => void) {
   const press = (from: From, project: string, command: "delete_saved_diffs" | "keep_saved_diffs") => {
     if (busy.has(project)) return;
     busy.add(project);
+    reading.delete(project);
     failed.delete(project);
     draw();
     invoke(command, { project })
@@ -65,20 +88,12 @@ function answersOf(draw: () => void) {
       })
       .finally(() => {
         busy.delete(project);
-        if (stale.delete(project)) answers.delete(project);
         draw();
         read(project);
       });
   };
 
-  // Every answer may be out of date, so none shows again. One that a press is answering stays until the press ends, as it holds the
-  // focus.
-  const forget = () => {
-    for (const project of [...answers.keys()]) if (busy.has(project)) stale.add(project); else answers.delete(project);
-    reading.clear();
-  };
-
-  return { answers, reading, busy, deleted, failed, read, press, forget };
+  return { answers, reading, busy, deleted, failed, read, press, ...forgetting(answers, stale, reading) };
 }
 type Answers = ReturnType<typeof answersOf>;
 
@@ -229,8 +244,10 @@ export function savedDiffs(shown: () => Shown) {
   const drawNotice = noticeView(held, () => on, () => ready, draw);
   const section = sectionView(held, () => on);
 
+  // The project whose answer shows.
+  const seen = () => (ready ? on?.project : undefined);
   const again = () => {
-    held.forget();
+    held.forget(seen());
     draw();
     if (on) held.read(on.project);
   };
@@ -241,6 +258,7 @@ export function savedDiffs(shown: () => Shown) {
     place: (isReady: boolean) => {
       ready = isReady;
       on = shown();
+      held.leave(seen());
       if (ready && on && !held.answers.has(on.project) && !held.reading.has(on.project)) held.read(on.project);
       draw();
     },
@@ -248,6 +266,7 @@ export function savedDiffs(shown: () => Shown) {
     // Settings opened: there may be diffs saved since the last read.
     section: () => {
       on = shown();
+      held.leave(seen());
       if (on && !held.reading.has(on.project)) held.read(on.project);
       section.draw();
       return section.node;

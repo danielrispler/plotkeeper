@@ -148,6 +148,9 @@ const NAMING: [&str; 9] = [
     "includepattern",
 ];
 
+/// Those of [`NAMING`] that hold a search's filter, which may name several files.
+const FILTERS: [&str; 4] = ["glob", "include", "includes", "includepattern"];
+
 /// The text fields of a line that say which session, turn and call it is of, in every agent's spelling. Any other text of
 /// a line whose call names a secret-named file goes, one this list does not know included.
 const ENVELOPE: [&str; 34] = [
@@ -248,16 +251,33 @@ pub(crate) fn patched(line: &str) -> Option<&str> {
     Some(path.trim())
 }
 
-/// Whether `path`, with `/` or a Windows path's `\`, is secret-named, or is a filter that names such a file: one of its parts
-/// that a comma or a `{…,…}` tells apart, whatever `*` before or after the name. A filter with more parts than
-/// [`MAX_PARTS`] counts as one that does.
+/// Whether `path`, with `/` or a Windows path's `\`, is secret-named, whatever `*` before or after the name.
 fn is_secret(path: &str) -> bool {
-    let mut parts = vec![path.replace('\\', "/")];
+    let path = path.trim().replace('\\', "/");
+    let name = path.rsplit('/').next().unwrap_or(&path).trim_matches('*');
+    secret_named(&path).is_some() || secret_named(name).is_some()
+}
+
+/// The most bytes of a text that is read as a filter, and the most parts of one.
+const MAX_FILTER: usize = 1000;
+
+/// Whether `text` is short enough for a file's name or a filter, and one line, as neither is when it is a file's text.
+fn is_short(text: &str) -> bool {
+    text.len() <= MAX_FILTER && !text.contains(['\n', '\r'])
+}
+
+/// Whether `filter`, a short one, names a secret-named file in one of its parts, which a comma or a `{…,…}` tells apart. A
+/// filter with more parts than [`MAX_FILTER`] counts as one that does, unless it has the quotes of a JSON text.
+fn filter_names(filter: &str) -> bool {
+    if !is_short(filter) {
+        return false;
+    }
+    let mut parts = vec![filter.to_owned()];
     let mut read = 0;
     while let Some(part) = parts.pop() {
         read += 1;
-        if read > MAX_PARTS {
-            return true;
+        if read > MAX_FILTER {
+            return !filter.contains('"');
         }
         // The innermost braces first, so that the commas left are none of theirs.
         if let Some(close) = part.find('}')
@@ -266,26 +286,29 @@ fn is_secret(path: &str) -> bool {
             let (before, after) = (&part[..open], &part[close + 1..]);
             let choices = part[open + 1..close].split(',');
             parts.extend(choices.map(|choice| format!("{before}{choice}{after}")));
-            continue;
-        }
-        let mut names = part.split(',').map(str::trim);
-        if names.any(|name| {
-            let file = name.rsplit('/').next().unwrap_or(name);
-            secret_named(name).is_some() || secret_named(file.trim_matches('*')).is_some()
-        }) {
+        } else if part.split(',').any(is_secret) {
             return true;
         }
     }
     false
 }
 
-/// The most parts [`is_secret`] reads of one filter.
-const MAX_PARTS: usize = 1000;
+/// `key` as [`PATHS`], [`NAMING`] and [`FILTERS`] spell it.
+fn spelled(key: &str) -> String {
+    key.replace('_', "").to_ascii_lowercase()
+}
 
-/// Whether field `key` holds `text` as a file's path or name.
+/// Whether field `key` holds `text` as a file's path or name, which is kept. A filter of more than one part is not.
 fn is_path(key: &str, text: &str) -> bool {
-    let key = key.replace('_', "").to_ascii_lowercase();
-    PATHS.contains(&key.as_str()) || NAMING.contains(&key.as_str()) && is_secret(text)
+    let key = spelled(key);
+    PATHS.contains(&key.as_str())
+        || NAMING.contains(&key.as_str()) && is_short(text) && is_secret(text)
+}
+
+/// Whether `text`, in field `key` of a call's input, names a secret-named file: as a path or a name, or as a filter.
+fn text_names(key: &str, text: &str) -> bool {
+    let filters = PATHS.iter().chain(&FILTERS).any(|k| *k == spelled(key));
+    is_path(key, text) && is_secret(text) || filters && filter_names(text)
 }
 
 /// A call's input as JSON: some agents send theirs as a string of it (Copilot). A string that is no JSON, such as a
@@ -312,7 +335,7 @@ fn input_names(input: &Value, patch: bool) -> bool {
 fn names(value: &Value, key: &str, patch: bool) -> bool {
     match value {
         Value::String(text) if patch && text.lines().filter_map(patched).any(is_secret) => true,
-        Value::String(text) => is_path(key, text) && is_secret(text),
+        Value::String(text) => text_names(key, text),
         Value::Array(items) => items.iter().any(|item| names(item, key, patch)),
         Value::Object(fields) => fields.iter().any(|(key, value)| names(value, key, patch)),
         _ => false,
