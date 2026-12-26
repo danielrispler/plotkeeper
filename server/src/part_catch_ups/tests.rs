@@ -966,18 +966,32 @@ fn showing_the_map_offers_a_catch_up_without_starting_a_write() {
     let repo = Path::new(&rig.main);
     refresh(repo, &file, &rig.main, true).unwrap();
     rig.commit("Push to A", &[("a/x", "2")]);
-    let log = rig.state.path().join("events.jsonl");
-    let mut app = App::open_with(
-        &log,
-        Arc::new(Mutex::new(CardStore::open_beside(&log).unwrap())),
-        Arc::new(Mutex::new(RiskNotes::open_beside(&log).unwrap())),
-        Arc::new(FakeWriter),
-        Arc::new(crate::ServerEffects::default()),
-    )
-    .unwrap();
+    let open = |log: &str, briefs| {
+        let log = rig.state.path().join(log);
+        let mut app = App::open_with(
+            &log,
+            Arc::new(Mutex::new(CardStore::open_beside(&log).unwrap())),
+            Arc::new(Mutex::new(RiskNotes::open_beside(&log).unwrap())),
+            Arc::new(FakeWriter),
+            Arc::new(crate::ServerEffects::default()),
+        )
+        .unwrap();
+        app.briefs = crate::pr_briefs::PrBriefs::new(briefs);
+        Arc::new(app)
+    };
+    // With no `claude`, the offer says why it is muted (#1671).
+    let state =
+        crate::map::map_state(rig.main.clone(), true, &open("no-claude.jsonl", None)).unwrap();
+    assert!(
+        matches!(
+            state.catch_ups.get("a"),
+            Some(Offer::CatchUp { muted: Some(_), .. })
+        ),
+        "{:?}",
+        state.catch_ups
+    );
     let writer = Fake::shut();
-    app.briefs = crate::pr_briefs::PrBriefs::new(Some(writer.clone()));
-    let app = Arc::new(app);
+    let app = open("events.jsonl", Some(writer.clone()));
     let state = crate::map::map_state(rig.main.clone(), true, &app).unwrap();
     // Opening it, while it is written, records no activity and clears nothing: only reading it to its end does (#1373).
     let opened = part_catch_up(&app, rig.main.clone(), "a".into(), false).unwrap();
@@ -992,6 +1006,7 @@ fn showing_the_map_offers_a_catch_up_without_starting_a_write() {
             Some(Offer::CatchUp {
                 ready: false,
                 writing: false,
+                muted: None,
                 ..
             })
         ),

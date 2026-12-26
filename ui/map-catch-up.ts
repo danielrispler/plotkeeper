@@ -9,7 +9,7 @@ import type { BriefStep, CatchUpDraft, CatchUpOffer, CatchUpStage, Fog, UnreadCo
  * The catch-up card's buttons (#636), the main one first: the part catch-up (or, for a part fogged by one PR whose brief lights it, that
  * chapter), then the quiet "Mark as caught up". A ready catch-up's says how many steps its outline has. A catch-up being written stays pressable:
  * the call that runs now (`stageLabel`) never blocks the sheet or the map. `why`: the reason the button is muted, when no catch-up can be
- * written and none is stored (#1671).
+ * written and none is stored (#1671); the note says it too.
  */
 export type FogAction = { label: string; title: string; note: string | null; why: string | null; open: { kind: "catch-up" } | { kind: "chapter"; pr: number; chapter: number } };
 export function fogActions(fog: Fog | undefined, offer: CatchUpOffer | undefined): { main: FogAction | null; second: "Mark as caught up" | null } {
@@ -21,10 +21,9 @@ export function fogActions(fog: Fog | undefined, offer: CatchUpOffer | undefined
       : {
           label: offer.outline ? `Catch up · ${counted(offer.outline.steps.length, "step", "steps")}` : "Catch up",
           title: "One story of what changed here since you caught up. Reading it to the end takes the mist off.",
-          note: offer.muted ? null
-            : offer.writing ? stageLabel(offer.stage)
+          note: offer.muted ?? (offer.writing ? stageLabel(offer.stage)
             : offer.failed ? "The last write failed; press to try again"
-            : !offer.ready && !offer.older ? "the story starts in a few seconds" : null,
+            : !offer.ready && !offer.older ? "the story starts in a few seconds" : null),
           why: offer.muted ?? null,
           open: { kind: "catch-up" },
         };

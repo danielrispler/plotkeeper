@@ -30,7 +30,7 @@ test("a catch-up being written says the call that runs now on the card, and a fa
 
 test("a catch-up that cannot be written says why in place of its note, and \"Mark as caught up\" stays", () => {
   const muted = fogActions("thin", catchUp({ failed: true, muted: "No Claude Code." }));
-  assert.deepEqual([muted.main.label, muted.main.why, muted.main.note, muted.second], ["Catch up", "No Claude Code.", null, "Mark as caught up"]);
+  assert.deepEqual([muted.main.label, muted.main.why, muted.main.note, muted.second], ["Catch up", "No Claude Code.", "No Claude Code.", "Mark as caught up"]);
   assert.equal(fogActions("thin", catchUp()).main.why, null);
 });
 

@@ -135,7 +135,7 @@ pub(crate) fn setup_agents(root: &Path, install: &Path) -> Result<Setup, String>
 }
 
 /// The agent file of the checkout at `root`: `CLAUDE.md` when install's record in `install` says Claude Code is wired or it
-/// exists, else `AGENTS.md`, which the other agents read.
+/// exists, else `AGENTS.md`, which Codex, Antigravity and other agents read.
 fn agent_file(root: &Path, install: &Path) -> &'static str {
     let exists = |name: &str| fs::symlink_metadata(root.join(name)).is_ok();
     if crate::install::claude_wired(install) || exists("CLAUDE.md") {

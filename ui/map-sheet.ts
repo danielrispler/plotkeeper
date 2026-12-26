@@ -670,8 +670,7 @@ function catchUpActions(view: MapView, part: string, actions: ReturnType<typeof 
   }
   const row = text("div", "", "catch-up-actions");
   row.append(...buttons);
-  const note = actions.main?.why ?? actions.main?.note;
-  return [row, ...(note ? [text("p", note, "sheet-catch-up-note")] : [])];
+  return [row, ...(actions.main?.note ? [text("p", actions.main.note, "sheet-catch-up-note")] : [])];
 }
 
 // "Read the one you have" (#638): the stored catch-up of an earlier fog list, played under its own list, so reading it to the end clears only
