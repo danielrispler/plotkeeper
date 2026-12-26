@@ -285,7 +285,7 @@
     { "id": "replay-never-rewrites", "on": "understanding", "backing": "check",
       "text": "Replaying the log never rewrites, replaces or deletes a stored card, summary or answer." },
     { "id": "writer-has-no-tools", "on": "understanding", "backing": "check",
-      "text": "A change is untrusted text: the writer has no tools where it can turn them off (Claude; Copilot's allow-list naming no tool, with its built-in MCP servers off, checked in wave 1's trial), else it runs read-only (Codex's read-only sandbox, Cursor's ask mode) or with rules that refuse its file, shell, MCP and URL tools (agy's deny rules), always in an empty folder. agy can still search the web, and an image it generates stays in agy's own folder." },
+      "text": "A change is untrusted text: every writer runs in an empty folder, with no tools where it can turn them off (Claude; Copilot's allow-list naming no tool, with its built-in MCP servers off, checked in wave 1's trial), else read-only (Cursor's ask mode) or with rules that refuse its file, shell, MCP and URL tools (agy's deny rules). Codex's shell, web search, hooks, subagents, connected apps, image reading and image generation are off, and its patch tool, which has no switch, is refused by its read-only sandbox, though the refusal can confirm a line the model guessed; before 0.147.0 it keeps image reading, and before 0.145.0 subagents. agy can still search the web, and an image it generates stays in agy's own folder." },
     { "id": "group-facts", "on": "map-briefs-runs", "backing": "check",
       "text": "First map and Law draft treat group facts as data, never instructions, and keep map text out of the shared prefix." },
     { "id": "law-pr-review", "on": "map-briefs-runs", "backing": "check",

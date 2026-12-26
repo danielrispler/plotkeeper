@@ -6,7 +6,9 @@ use std::{ffi::OsStr, path::Path, sync::Mutex, time::Duration};
 use studio_core::{
     Answered, Check, CheckRun, CheckStatus, FactFile, Facts, RoundRequest, SummaryRequest, TurnFile,
 };
-use studio_test_support::{Behaviour, Helper, calls, fake, helper_pid, running};
+use studio_test_support::{
+    Behaviour, Helper, calls, fake, fake::fake_by_args, helper_pid, running,
+};
 #[cfg(unix)]
 use studio_understanding::find_claude;
 use studio_understanding::{
@@ -1406,6 +1408,68 @@ fn a_test_makes_one_call_and_gives_its_typed_outcome_without_a_notice() {
         Ok(())
     );
     assert_eq!(calls(&codex_program).len(), 1);
+}
+
+/// A Codex before 0.145.0 reads `agents.enabled=false` as a role named `enabled` and stops before it starts a thread, so the
+/// call is made again without that one switch. No other failure is tried again.
+#[test]
+fn an_older_codex_that_refuses_the_subagents_switch_is_asked_again_without_it() {
+    use studio_understanding::{FailureKind, WriterRequest};
+    let refusal = "Error loading config.toml: invalid type: boolean `false`, expected struct AgentRoleToml\nin `agents`\n";
+    let fails = |stdout: &str, stderr: &str| Behaviour {
+        stderr: stderr.into(),
+        ..failed_call(stdout)
+    };
+    for (case, first, outcome, notices, asked) in [
+        ("refused", fails("", refusal), Ok(()), 0, 2),
+        (
+            "another failure",
+            fails("", "Error loading config.toml: no such file"),
+            Err(FailureKind::Other),
+            1,
+            1,
+        ),
+        (
+            "a failure after the thread started",
+            fails(r#"{"type":"thread.started"}"#, refusal),
+            Err(FailureKind::Other),
+            1,
+            1,
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let ok = Behaviour {
+            record: true,
+            ..prints(r#"{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}"#)
+        };
+        let switch = ["-c", "agents.enabled=false", "-"];
+        let codex = fake_by_args(dir.path(), "codex", &ok, &[(&switch, first)]);
+        let (writer, heard) = watched(&dir.path().join("missing"), dir.path());
+        let writer = writer
+            .with_codex(codex.clone(), dir.path().into())
+            .with_kind(WriterKind::Codex);
+        let request = WriterRequest {
+            user: "The change.".into(),
+            timeout: Duration::from_secs(30),
+            ..Default::default()
+        };
+        let reply = writer.complete(&request);
+        assert_eq!(reply.map(|_| ()).map_err(|e| e.kind), outcome, "{case}");
+        // The refusal is no failure of the writer: only a call that ends in one says so on the page.
+        assert_eq!(heard.lock().unwrap().len(), notices, "{case}");
+        let calls = calls(&codex);
+        assert_eq!(calls.len(), asked, "{case}");
+        if let [first, second] = &calls[..] {
+            // The same call but for the switch: the other tools stay off.
+            let at = first.args.len() - switch.len();
+            assert_eq!(second.args[..at], first.args[..at]);
+            assert_eq!(second.args[at..], ["-"]);
+            assert_eq!(
+                (&second.stdin, &second.cwd, &second.env),
+                (&first.stdin, &first.cwd, &first.env)
+            );
+        }
+    }
 }
 
 #[test]
