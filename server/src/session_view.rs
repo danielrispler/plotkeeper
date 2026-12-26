@@ -258,21 +258,44 @@ fn noting<T>(app: &App, read: Result<T, String>) -> Result<T, String> {
 /// A stored session is opened from its file, and its task looked up as a listed one's is. When its file can't be read, that is
 /// the error and the selection stays (#1530).
 pub fn select(app: &Arc<App>, id: Option<String>) -> Result<serde_json::Value, String> {
-    let known = |id: &String| app.core().session(id).is_some();
-    if let Some(id) = id.as_ref().filter(|id| !known(id))
-        && noting(app, app.session_files().open_in_slot(app, id))?
-    {
-        refresh_landed(app, Some(id.clone()));
-    }
+    let Some(id) = id else {
+        let mut studio = app.core();
+        studio.select_none();
+        return Ok(selection(&studio));
+    };
+    let shown = match select_known(app, &id) {
+        Some(shown) => shown,
+        None => noting(app, select_stored(app, &id))?,
+    };
+    app.writing.selected(&id);
+    Ok(shown)
+}
+
+/// Selects session `id` when it is in memory or open, and returns the selection. Another page's selection can't come between the
+/// two, which would empty the viewing slot.
+fn select_known(app: &App, id: &str) -> Option<serde_json::Value> {
     let mut studio = app.core();
-    match &id {
-        Some(id) => studio.select(id),
-        None => studio.select_none(),
+    studio.session(id)?;
+    studio.select(id);
+    Some(selection(&studio))
+}
+
+/// Opens session `id` from its file and returns the selection. The files are held until it is selected, so the session neither
+/// leaves memory nor comes back to it in between; the core only once the file is read.
+fn select_stored(app: &Arc<App>, id: &str) -> Result<serde_json::Value, String> {
+    let mut files = app.session_files();
+    let stored = files.to_view(app, id)?;
+    let opened = stored.is_some();
+    let mut studio = app.core();
+    match stored {
+        Some(stored) => studio.view_stored(stored),
+        None => studio.select(id),
     }
     let shown = selection(&studio);
     drop(studio);
-    if let Some(id) = id {
-        app.writing.selected(&id);
+    drop(files);
+    if opened {
+        refresh_landed(app, Some(id.to_owned()));
     }
     Ok(shown)
 }

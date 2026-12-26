@@ -1532,6 +1532,27 @@ fn one_stored_session_is_open_at_a_time() {
     assert_eq!(known(&running), [99], "in memory for good");
 }
 
+/// Selections that come at once, as two open pages send them, each answer with the session they asked for, a stored one too.
+#[test]
+fn selections_at_once_each_answer_with_their_session() {
+    let folder = Folder::new();
+    folder.write(&ended("stored", "p1", MIDNIGHT));
+    folder.write(&ended("live", "p1", MIDNIGHT + 11 * DAY));
+    let running = folder.start(MIDNIGHT + 12 * DAY);
+    assert_eq!(folder.stored(), ["stored"]);
+    std::thread::scope(|threads| {
+        for id in ["stored", "live", "live", "live"] {
+            let app = &running.app;
+            threads.spawn(move || {
+                for _ in 0..500 {
+                    let shown = studio_server::select(app, Some(id.into())).unwrap();
+                    assert_eq!(shown["session"]["id"], id);
+                }
+            });
+        }
+    });
+}
+
 /// What the page asks of a stored session it opened is what it got while the session was in memory.
 #[test]
 fn a_stored_session_reads_as_it_did_in_memory() {

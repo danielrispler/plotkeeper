@@ -467,16 +467,15 @@ impl SessionFiles {
         Ok(app.core().in_memory(id).cloned())
     }
 
-    /// Opens session `id`, any of its ids, in the core's viewing slot when it is not in memory. Returns whether it did: not
-    /// when it is nowhere. A file that can't be read says why.
-    pub(crate) fn open_in_slot(&mut self, app: &App, id: &str) -> Result<bool, String> {
+    /// Session `id`, any of its ids, as the core's viewing slot takes it, when it is not in memory; `None` when it is nowhere
+    /// either. A file that can't be read says why.
+    pub(crate) fn to_view(&mut self, app: &App, id: &str) -> Result<Option<StoredSession>, String> {
         let Some(own) = self.out_of_memory(app, id) else {
-            return Ok(false);
+            return Ok(None);
         };
         let mut stored = self.load_noting(&own)?;
         unsaved(app.cards().restore_session(stored.session_mut()));
-        app.core().view_stored(stored);
-        Ok(true)
+        Ok(Some(stored))
     }
 
     /// Refuses a line of the log about session `id` that nothing would apply: it is only in a file that can't be read.
