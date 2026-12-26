@@ -3792,12 +3792,23 @@ fn update_maps_writers_read_the_checkout_with_its_untracked_files() {
     }
 }
 
+/// The problems the check finds in the committed map at `main` that name one of the `committed` files: none once the map leaves the
+/// setup files off.
+fn unowned(main: &Path, committed: &str) -> Vec<String> {
+    let map = git(main, &["show", "HEAD:system-map.json"]);
+    let tracked = system_map::tracked_files(main).unwrap();
+    let mut problems = system_map::check_text(main, tracked, &map).problems;
+    problems.retain(|problem| committed.lines().any(|file| problem.starts_with(file)));
+    problems
+}
+
 #[test]
 fn commit_map_commits_a_setup_file_only_when_its_one_change_is_plotkeepers_and_runs_the_repositorys_hooks()
  {
     use studio_server::map_setup;
     let map_line = "CLAUDE.md has changes besides the map line, so Commit map leaves it out: commit it yourself";
     let workflow = ".github/workflows/map-check.yml differs from the workflow plotkeeper wrote, so Commit map leaves it out: commit it yourself";
+    let all = ".github/workflows/map-check.yml\nCLAUDE.md\nsystem-map.json";
     /// A case: its name, what is done after Save in my checkout, the files the commit holds and what it leaves out, or the start of
     /// why it is refused.
     type Case = (
@@ -3806,14 +3817,7 @@ fn commit_map_commits_a_setup_file_only_when_its_one_change_is_plotkeepers_and_r
         Result<(&'static str, Vec<&'static str>), &'static str>,
     );
     let cases: [Case; 7] = [
-        (
-            "only plotkeeper's changes",
-            |_| {},
-            Ok((
-                ".github/workflows/map-check.yml\nCLAUDE.md\nsystem-map.json",
-                vec![],
-            )),
-        ),
+        ("only plotkeeper's changes", |_| {}, Ok((all, vec![]))),
         (
             "AGENTS.md, made where Claude Code is not connected",
             |main| fs::rename(main.join("CLAUDE.md"), main.join("AGENTS.md")).unwrap(),
@@ -3829,10 +3833,7 @@ fn commit_map_commits_a_setup_file_only_when_its_one_change_is_plotkeepers_and_r
                 Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.\n";
                 fs::write(main.join("CLAUDE.md"), old).unwrap();
             },
-            Ok((
-                ".github/workflows/map-check.yml\nCLAUDE.md\nsystem-map.json",
-                vec![],
-            )),
+            Ok((all, vec![])),
         ),
         (
             "their own line in CLAUDE.md too",
@@ -3898,14 +3899,7 @@ fn commit_map_commits_a_setup_file_only_when_its_one_change_is_plotkeepers_and_r
                     files,
                     "{name}"
                 );
-                // The committed map leaves the setup files off, so the check asks for no part that owns them.
-                let map = git(&main, &["show", "HEAD:system-map.json"]);
-                let tracked = system_map::tracked_files(&main).unwrap();
-                let problems = system_map::check_text(&main, tracked, &map).problems;
-                let unowned: Vec<&String> = (problems.iter())
-                    .filter(|problem| files.lines().any(|file| problem.starts_with(file)))
-                    .collect();
-                assert!(unowned.is_empty(), "{name}: {unowned:?}");
+                assert_eq!(unowned(&main, files), Vec::<String>::new(), "{name}");
             }
             Err(said) => {
                 let refused = map_setup::commit(&project).unwrap_err();
