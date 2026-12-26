@@ -49,6 +49,9 @@ pub struct StartingPart {
     pub dependents: usize,
 }
 
+/// How many commits' changed lines one git reads: their ids fit a command line on Windows, SHA-256 ones too.
+const COMMITS: usize = 400;
+
 const WEEK_SECONDS: u64 = 7 * 24 * 60 * 60;
 
 // Claude Code: plotkeeper commit 968f60c4b2c7eea93e31bcb0a8a3a56f44504874.
@@ -248,7 +251,7 @@ fn git_week(repo: &Path, head: String, now: u64) -> Result<History, String> {
         ],
     )?;
     let since = now.saturating_sub(WEEK_SECONDS);
-    let mut week = Vec::new();
+    let mut commits = Vec::new();
     let fields: Vec<_> = log.split_terminator('\0').collect();
     for &[sha, at, subject, trailers] in fields.as_chunks::<4>().0 {
         let Ok(at) = at.parse::<u64>() else { continue };
@@ -259,7 +262,16 @@ fn git_week(repo: &Path, head: String, now: u64) -> Result<History, String> {
         if at < since {
             continue;
         }
-        let files = changed_lines(repo, sha)?;
+        commits.push((sha, at, subject, trailers));
+    }
+    let shas: Vec<_> = commits.iter().map(|(sha, ..)| *sha).collect();
+    let mut changed = BTreeMap::new();
+    for shas in shas.chunks(COMMITS) {
+        changed.extend(changed_lines_of(repo, shas)?);
+    }
+    let mut week = Vec::new();
+    for (sha, at, subject, trailers) in commits {
+        let files = changed.remove(sha).unwrap_or_default();
         if files.is_empty() {
             continue;
         }
