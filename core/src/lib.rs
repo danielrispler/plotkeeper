@@ -48,13 +48,16 @@ pub use output::{
     STUDIO_ANSWER, STUDIO_WAIT_ENDED, SeenTurns, SummaryRequest, UNHIDE, WaitingOn, wants_summary,
 };
 pub use qwen::CAPABILITIES as QWEN_CAPABILITIES;
+pub use saved::whole_json;
 pub use session::{
     Agent, Answer, Answered, AskState, AskedCall, AskedCallRef, BlockedCommand, BlockedStatus,
     Decision, Identity, Kind, Parent, PlanMode, Prompt, Question, Sender, Session, SinceSeen,
     Source, Span, State, Status, Step, Stopped, Subagent, Touch, Turn, answered, project_of,
     prompt_text,
 };
-pub use studio::{BranchQuery, Selection, Studio, TaskFacts, TaskQuery};
+pub use studio::{
+    BranchQuery, Selection, StoredSession, Studio, TaskFacts, TaskQuery, line_session,
+};
 pub use terminal::Terminal;
 pub use transcript::{Context, Cut, LogEntry, SubagentLog, SubagentLogFile, Transcript, cuts};
 pub use turn_files::{

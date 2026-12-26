@@ -31,15 +31,20 @@ pub(crate) fn unsaved<T>(_: &T) -> bool {
     !SAVING.get()
 }
 
+/// `value` as JSON, with the fields the pane's JSON leaves out: for what is read back, never for the page.
+pub fn whole_json(value: &impl serde::Serialize) -> Vec<u8> {
+    SAVING.set(true);
+    let json = serde_json::to_vec(value);
+    SAVING.set(false);
+    json.expect("the studio's state is JSON")
+}
+
 impl Studio {
     /// The state as it is, to give `resume` at the next launch: the replay's result, so call it
     /// after the replay and before anything live moves it.
     pub fn save(&self) -> Vec<u8> {
-        SAVING.set(true);
-        let state = serde_json::to_vec(self);
-        SAVING.set(false);
         let mut saved = format!("studio-state {FORMAT}\n").into_bytes();
-        saved.extend(state.expect("the studio's state is JSON"));
+        saved.extend(whole_json(self));
         saved
     }
 
