@@ -175,6 +175,7 @@ fn changed(paths: &[&str]) -> Vec<RootDiff> {
             from: None,
             added: Some(1),
             removed: Some(0),
+            not_kept: false,
         })
         .collect();
     vec![RootDiff {

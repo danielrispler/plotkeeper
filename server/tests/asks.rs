@@ -242,6 +242,7 @@ fn four_turns() -> Studio {
                 from: None,
                 added: Some(1),
                 removed: Some(0),
+                not_kept: false,
                 agent: None,
             })
             .collect();

@@ -359,6 +359,7 @@ mod since {
             from: None,
             added: Some(2),
             removed: Some(1),
+            not_kept: false,
         }
     }
 

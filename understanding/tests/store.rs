@@ -166,6 +166,7 @@ fn a_summary_file_can_still_be_read_by_the_previous_builds_facts() {
         from: None,
         added: Some(1),
         removed: Some(1),
+        not_kept: false,
         agent: None,
     };
     let request = studio_core::SummaryRequest {

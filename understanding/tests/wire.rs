@@ -68,6 +68,7 @@ fn summaries(checks: &Studio) -> [StoredSummary; 2] {
         from: Some("src/old.rs".into()),
         added: Some(3),
         removed: None,
+        not_kept: true,
         agent: Some("a1b2c3".into()),
     };
     let request = SummaryRequest {
@@ -242,7 +243,7 @@ fn the_wire_samples_of_the_understanding_layer_are_written_for_tsc() {
         samples.push(("TurnSummary", json(summary)));
     }
 
-    // A file's hunk, as `turn_file_hunk` sends it, and a binary one's.
+    // A file's hunk, as `turn_file_hunk` sends it, a binary one's and one's whose contents are not kept.
     let diff = "diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -3 +3 @@\n-old\n+new\n";
     samples.push(("Hunk", json(hunk_view(diff, false))));
     samples.push((
@@ -252,6 +253,7 @@ fn the_wire_samples_of_the_understanding_layer_are_written_for_tsc() {
             false,
         )),
     ));
+    samples.push(("Hunk", json(hunk_view("Contents not kept: .env\n", false))));
 
     // Why it didn't touch a name, as `ask_why_not` sends it: with the writer's reasons, and with nothing recorded.
     let facts = studio_core::AskFacts {

@@ -6,7 +6,7 @@ use std::{
     thread,
 };
 use studio_hook::{record_tree, record_tree_within};
-use studio_test_support::git;
+use studio_test_support::{Behaviour, fake::fake_writing, git};
 
 #[cfg_attr(
     windows,
@@ -162,18 +162,61 @@ fn is_object(dir: &Path, text: &str) -> bool {
     found.success()
 }
 
+// `git` reads the files after the hook listed the secret-named ones, so one made in between must stay out by its name.
+#[cfg_attr(
+    windows,
+    ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
+)]
+#[test]
+fn a_secret_named_file_made_after_the_listing_leaves_no_object() {
+    let dir = repo("late");
+    fs::write(dir.join(".env.example"), "K=\n").unwrap();
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-qm", "base"]);
+    // Comparing the changed example runs this filter, which makes the file: past the listing, before `add`.
+    let programs = repo("late-programs");
+    let shown = Behaviour {
+        stdout: "K=now\n".into(),
+        ..Behaviour::default()
+    };
+    let filter = fake_writing(&programs, "filter", &shown, ".env.late", "K=late\n");
+    git(
+        &dir,
+        &["config", "filter.late.clean", filter.to_str().unwrap()],
+    );
+    fs::write(
+        dir.join(".git/info/attributes"),
+        ".env.example filter=late\n",
+    )
+    .unwrap();
+    fs::write(dir.join(".env.example"), "K=now\n").unwrap();
+
+    let (_, tree) = record_tree(&dir).expect("a tree");
+
+    assert!(dir.join(".env.late").exists());
+    assert!(!is_object(&dir, "K=late\n"));
+    let example = git(&dir, &["cat-file", "-p", &format!("{tree}:.env.example")]);
+    assert_eq!(example.trim_end(), "K=now");
+    // Cleanup: a leftover temp file fails no test.
+    fs::remove_dir_all(&programs).ok();
+    fs::remove_dir_all(&dir).ok();
+}
+
 /// What a row of the table below does with its file, in this order.
 #[derive(Clone, Copy, Default)]
 struct Steps {
     committed: Option<&'static str>,
     staged: Option<&'static str>,
     now: Option<&'static str>,
+    /// Whether `git add -N` then names it in the index, with no text.
+    intended: bool,
 }
 
 const UNTRACKED: Steps = Steps {
     committed: None,
     staged: None,
     now: Some("K=now\n"),
+    intended: false,
 };
 const STAGED: Steps = Steps {
     staged: Some("K=staged\n"),
@@ -219,10 +262,27 @@ fn a_tree_holds_no_text_of_a_secret_named_file_that_git_does_not_have() {
             },
             StandIn,
         ),
+        (
+            ".npmrc",
+            Steps {
+                intended: true,
+                ..UNTRACKED
+            },
+            StandIn,
+        ),
         // Git has it already.
         (
             ".env",
             Steps {
+                now: Some("K=committed\n"),
+                ..CHANGED
+            },
+            Text("K=committed\n"),
+        ),
+        (
+            ".env",
+            Steps {
+                staged: Some("K=staged\n"),
                 now: Some("K=committed\n"),
                 ..CHANGED
             },
@@ -249,6 +309,7 @@ fn a_tree_holds_no_text_of_a_secret_named_file_that_git_does_not_have() {
         ("tests/fixtures/server.pem", CHANGED, Text("K=now\n")),
         // Not secret-named.
         (".env.example", UNTRACKED, Text("K=now\n")),
+        (".env.example", CHANGED, Text("K=now\n")),
         ("src/environment.ts", UNTRACKED, Text("K=now\n")),
         ("src/monkey.key.ts", UNTRACKED, Text("K=now\n")),
         (".env/bin/activate", UNTRACKED, kept),
@@ -270,6 +331,9 @@ fn a_tree_holds_no_text_of_a_secret_named_file_that_git_does_not_have() {
         match steps.now {
             Some(text) => fs::write(&file, text).unwrap(),
             None => fs::remove_file(&file).unwrap(),
+        }
+        if steps.intended {
+            git(&dir, &["add", "-N", path]);
         }
         let status = git(&dir, &["status", "--porcelain"]);
 

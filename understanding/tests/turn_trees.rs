@@ -304,7 +304,7 @@ fn a_secret_named_file_is_a_row_with_no_counts_and_no_lines() {
     }
     fn commit(root: &Path) {
         git(root, &["add", "-A"]);
-        git(root, &["commit", "-qm", "more"]);
+        git(root, &["commit", "-qm", "more", "--allow-empty"]);
     }
     /// What happened, before and in the turn; each row, with whether its counts and lines show.
     type Row = (
@@ -313,7 +313,7 @@ fn a_secret_named_file_is_a_row_with_no_counts_and_no_lines() {
         Change,
         &'static [(&'static str, bool)],
     );
-    let rows: [Row; 8] = [
+    let rows: [Row; 17] = [
         (
             "changed",
             |r| save(r, ".env.local", "K=before\n"),
@@ -339,6 +339,78 @@ fn a_secret_named_file_is_a_row_with_no_counts_and_no_lines() {
             &[(".env", false), ("config.txt", false)],
         ),
         (
+            "an ordinary file moved over a secret-named one",
+            |r| {
+                save(r, "config.txt", "K=hidden\nL=2\nM=3\n");
+                save(r, ".env", "K=hidden too\n");
+            },
+            |r| fs::rename(r.join("config.txt"), r.join(".env")).unwrap(),
+            &[(".env", false), ("config.txt", false)],
+        ),
+        (
+            "a secret-named file renamed to an ordinary name",
+            |r| save(r, ".env", "K=hidden\nL=2\nM=3\n"),
+            |r| fs::rename(r.join(".env"), r.join("config.txt")).unwrap(),
+            &[(".env", false), ("config.txt", false)],
+        ),
+        (
+            "a committed secret-named file renamed to an ordinary name",
+            |r| {
+                save(r, ".env", "K=hidden\nL=2\nM=3\n");
+                commit(r);
+            },
+            |r| fs::rename(r.join(".env"), r.join("config.txt")).unwrap(),
+            &[(".env", false), ("config.txt", false)],
+        ),
+        (
+            "a folder with a secret-named file replaced by a file",
+            |r| {
+                save(r, "config/.env", "K=hidden\n");
+                save(r, "config/app.txt", "K=app\n");
+                commit(r);
+            },
+            |r| {
+                fs::remove_dir_all(r.join("config")).unwrap();
+                save(r, "config", "K=now a file\n");
+            },
+            &[
+                ("config", false),
+                ("config/.env", false),
+                ("config/app.txt", true),
+            ],
+        ),
+        (
+            "a file replaced by a folder that a secret-named file is moved into",
+            |r| {
+                save(r, "config", "K=a file\n");
+                save(r, ".env", "K=hidden\n");
+            },
+            |r| {
+                fs::remove_file(r.join("config")).unwrap();
+                fs::create_dir(r.join("config")).unwrap();
+                fs::rename(r.join(".env"), r.join("config/app.txt")).unwrap();
+            },
+            &[(".env", false), ("config", true), ("config/app.txt", false)],
+        ),
+        (
+            "ordinary files new and renamed beside a changed secret-named one",
+            |r| {
+                save(r, ".env.local", "K=hidden\n");
+                save(r, "old.ts", "K=1\nL=2\nM=3\n");
+            },
+            |r| {
+                save(r, ".env.local", "K=hidden too\n");
+                save(r, "src/new.ts", "K=new\n");
+                fs::rename(r.join("old.ts"), r.join("renamed.ts")).unwrap();
+            },
+            &[
+                (".env.local", false),
+                ("old.ts", false),
+                ("renamed.ts", true),
+                ("src/new.ts", true),
+            ],
+        ),
+        (
             "one secret-named file gone and another come",
             |r| save(r, "server.pem", "K=before\n"),
             |r| {
@@ -346,6 +418,28 @@ fn a_secret_named_file_is_a_row_with_no_counts_and_no_lines() {
                 save(r, "client.pem", "K=after\n");
             },
             &[("client.pem", false), ("server.pem", false)],
+        ),
+        (
+            "an installer's file, before Git tracks it",
+            |r| save(r, ".npmrc", "K=hidden\n"),
+            |r| save(r, ".npmrc", "K=hidden too\n"),
+            &[(".npmrc", false)],
+        ),
+        (
+            "an installer's file that Git tracks, with a change it never had",
+            |r| {
+                save(r, ".npmrc", "K=committed\n");
+                commit(r);
+                save(r, ".npmrc", "K=hidden\n");
+            },
+            |r| save(r, ".npmrc", "K=hidden too\n"),
+            &[(".npmrc", false)],
+        ),
+        (
+            "an installer's file new in the turn",
+            |_| {},
+            |r| save(r, ".npmrc", "K=hidden\n"),
+            &[(".npmrc", false)],
         ),
         (
             "test data, before Git tracks it",
@@ -390,25 +484,28 @@ fn a_secret_named_file_is_a_row_with_no_counts_and_no_lines() {
             turn(path);
             let end = record(&root);
 
-            let mut files = numstat(path, &start, &end).unwrap();
-            files.sort_by(|a, b| a.path.cmp(&b.path));
+            // What Git holds once the turn is over changes nothing.
+            for later in ["", ", all of it committed after the turn"] {
+                let case = format!("{name}, {kind}{later}");
+                let mut files = numstat(path, &start, &end).unwrap();
+                files.sort_by(|a, b| a.path.cmp(&b.path));
 
-            let found: Vec<_> = files.iter().map(|f| f.path.as_str()).collect();
-            let paths: Vec<_> = want.iter().map(|(path, _)| *path).collect();
-            assert_eq!(found, paths, "{name}, {kind}");
-            for (file, (_, shown)) in files.iter().zip(want) {
-                let from = file.from.as_deref();
-                let hunk = turn_hunk(path, &start, Some(&end), &file.path, from, true).unwrap();
-                let said = (
-                    file.added.is_some(),
-                    hunk.text.contains("K="),
-                    !hunk.not_kept,
-                );
-                assert_eq!(
-                    said,
-                    (*shown, *shown, *shown),
-                    "{name}, {kind}: {file:?} {hunk:?}"
-                );
+                let found: Vec<_> = files.iter().map(|f| f.path.as_str()).collect();
+                let paths: Vec<_> = want.iter().map(|(path, _)| *path).collect();
+                assert_eq!(found, paths, "{case}");
+                for (file, (_, shown)) in files.iter().zip(want) {
+                    let from = file.from.as_deref();
+                    let hunk = turn_hunk(path, &start, Some(&end), &file.path, from, true).unwrap();
+                    let said = [
+                        file.added.is_some(),
+                        !file.not_kept,
+                        hunk.text.contains("K="),
+                        !hunk.not_kept,
+                    ];
+                    assert_eq!(said, [*shown; 4], "{case}: {file:?} {hunk:?}");
+                    assert!(!hunk.text.contains("hidden"), "{case}: {hunk:?}");
+                }
+                commit(path);
             }
         }
     }
@@ -931,6 +1028,7 @@ fn a_turns_files_are_matched_with_the_core_unlocked_and_stored_after() {
             from: None,
             added: Some(1),
             removed: Some(0),
+            not_kept: false,
         }],
     }];
     let found = found_files(&state, &ask, Some(diffs), |snapshot, diffs| {

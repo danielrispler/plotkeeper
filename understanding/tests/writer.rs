@@ -780,6 +780,7 @@ fn file(path: &str, added: u64, removed: u64, hunk: &str) -> FactFile {
             from: None,
             added: Some(added),
             removed: Some(removed),
+            not_kept: false,
             agent: None,
         },
         hunk: hunk.into(),

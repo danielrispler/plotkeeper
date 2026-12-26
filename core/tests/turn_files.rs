@@ -49,6 +49,7 @@ fn stat(path: &str, added: u64, removed: u64) -> Numstat {
         from: None,
         added: Some(added),
         removed: Some(removed),
+        not_kept: false,
     }
 }
 
@@ -336,7 +337,7 @@ fn a_late_edit_of_a_worker_in_the_sessions_worktree_is_not_the_next_turns() {
 }
 
 #[test]
-fn a_rename_is_one_row_and_a_binary_file_has_no_counts() {
+fn a_rename_is_one_row_a_binary_file_has_no_counts_and_a_file_not_kept_says_so() {
     let mut studio = Studio::replayed([
         prompt(json!({ ROOT: "s1" })),
         edit(1_000, "e1", "/w/repo/new.rs", None),
@@ -349,23 +350,35 @@ fn a_rename_is_one_row_and_a_binary_file_has_no_counts() {
         from: Some("old.rs".into()),
         added: Some(0),
         removed: Some(0),
+        not_kept: false,
     };
     let binary = Numstat {
         path: "logo.png".into(),
         from: None,
         added: None,
         removed: None,
+        not_kept: false,
+    };
+    let hidden = Numstat {
+        path: ".env".into(),
+        not_kept: true,
+        ..binary.clone()
     };
     let diff = vec![RootDiff {
         root: ROOT.into(),
         moved: vec![],
-        files: vec![renamed, binary],
+        files: vec![renamed, binary, hidden],
     }];
     studio.set_turn_files(&asks[0], Some(diff));
     let found = files(&studio).unwrap();
-    assert_eq!(found.files.len(), 2);
+    assert_eq!(found.files.len(), 3);
     assert_eq!(found.files[0].from.as_deref(), Some("old.rs"));
     assert_eq!((found.files[1].added, found.files[1].removed), (None, None));
+    // Only that file's row has the field.
+    let said: Vec<_> = (found.files.iter())
+        .map(|file| json!(file).get("not_kept").cloned())
+        .collect();
+    assert_eq!(said, [None, None, Some(json!(true))]);
 }
 
 #[test]

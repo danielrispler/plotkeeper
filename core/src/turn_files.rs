@@ -62,9 +62,11 @@ pub struct Numstat {
     pub path: String,
     /// A rename's old path.
     pub from: Option<String>,
-    /// Lines added and removed; `None` for a binary file.
+    /// Lines added and removed; `None` for a binary file and for one whose contents are not kept.
     pub added: Option<u64>,
     pub removed: Option<u64>,
+    /// Whether its contents are not kept: it is secret-named, or its text may come from such a file.
+    pub not_kept: bool,
 }
 
 /// The numstat of one worktree, as the shell read it.
@@ -85,9 +87,12 @@ pub struct TurnFile {
     pub path: String,
     /// A rename's old path: one row, not a deletion and an addition.
     pub from: Option<String>,
-    /// Lines added and removed; `None` for a binary file.
+    /// Lines added and removed; `None` for a binary file and for one whose contents are not kept.
     pub added: Option<u64>,
     pub removed: Option<u64>,
+    /// [`Numstat::not_kept`]; left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_kept: bool,
     /// The name of the agent that changed it: the one whose call names it, else the worker whose
     /// worktree it is in. `None` when neither says, as for Daniel's own edit.
     #[serde(default)]
@@ -328,6 +333,7 @@ pub fn compute_turn_files(snapshot: &TurnFilesSnapshot, diffs: Vec<RootDiff>) ->
                 from: file.from.clone(),
                 added: file.added,
                 removed: file.removed,
+                not_kept: file.not_kept,
                 agent: match call {
                     Some(seq) => Some(snapshot.ours_agents[seq].clone()),
                     None => snapshot.workers.get(&diff.root).cloned(),

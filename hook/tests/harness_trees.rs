@@ -427,7 +427,7 @@ fn a_cursor_prompts_late_trees_leave_the_worktrees_start_to_its_next_touch() {
         ..Behaviour::default()
     };
     let tree = git(Path::new(&a), &["rev-parse", "HEAD^{tree}"]);
-    let last_spec = studio_hook::secrets::pathspecs().last().unwrap();
+    let last_spec = studio_hook::secrets::pathspecs("top").last().unwrap();
     let slow = fake_by_args(
         &bin,
         "git",
@@ -449,7 +449,7 @@ fn a_cursor_prompts_late_trees_leave_the_worktrees_start_to_its_next_touch() {
             (&["rev-parse", "--git-path", "index"], output(".git/index")),
             // No secret-named file changed.
             (&[last_spec.as_str()], Behaviour::default()),
-            (&["add", "-A"], Behaviour::default()),
+            (&["--pathspec-file-nul"], Behaviour::default()),
             (
                 &["write-tree"],
                 Behaviour {
@@ -740,6 +740,7 @@ fn core_listed(log: &str, root: &str) -> Vec<Vec<String>> {
                         from: None,
                         added: Some(1),
                         removed: Some(0),
+                        not_kept: false,
                     }
                 })
             })

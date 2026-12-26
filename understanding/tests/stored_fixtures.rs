@@ -985,3 +985,34 @@ fn the_saved_state_of_format_19_with_a_turn_that_ended_on_an_error_loads() {
     assert_eq!(over(&studio.save()), Some(1_798_279_308_900));
     assert_eq!(over(&saved), Some(1_798_279_308_900));
 }
+
+// @law: old-stored-files-load
+#[test]
+fn the_saved_state_of_format_19_with_a_file_whose_contents_are_not_kept_loads() {
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/stored/state-v19-4/studio-state.json");
+    let mut studio = Studio::default();
+
+    let at = studio.resume(&fs::read(sample).unwrap(), |file| {
+        (file == "2026-12-26.jsonl").then_some(u64::MAX)
+    });
+
+    assert!(at.is_some(), "the sample is taken");
+    let session = studio.session("sess-9").unwrap();
+    let files = session.turns[0].files.clone().unwrap().files;
+    let files: Vec<_> = (files.iter())
+        .map(|f| (f.path.as_str(), f.added, f.not_kept))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            (".env", None, true),
+            ("logo.png", None, false),
+            ("src/a.rs", Some(3), false),
+        ]
+    );
+    // A file row written before the field.
+    let (_data, store) = open("full");
+    let row = &store.summaries()[0].request.facts.files[0].file;
+    assert!(!row.not_kept, "{row:?}");
+}
