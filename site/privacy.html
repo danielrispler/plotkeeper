@@ -46,7 +46,7 @@
       <li>A file a run reads outside its copy is not checked. Text in UTF-16 counts as binary and is copied to a run unchecked.</li>
       <li>Back a law works in a clone with the secret-named files left out, so tests that need them fail there. That run can read the committed history, and a key committed in an ordinary file.</li>
       <li>Saved diffs you deleted can come back from a second plotkeeper with a data folder of its own, or from an older version, which save them again.</li>
-      <li>What an earlier version already recorded is not rewritten. Event log days are deleted after 30 days; the saved state of your sessions and the files of the old ones, which may hold what you answered a permission request about, stay until you delete them.</li>
+      <li>What an earlier version already recorded is not rewritten. Event log days are deleted after 30 days; the saved state of your sessions, the files of the old ones and the list of your answers, which may hold what you answered a permission request about, stay until you delete them.</li>
       </ul>
       <h2>What is sent to an AI provider</h2>
       <p>For all of these but an API key, plotkeeper runs the provider’s own command on your computer (<code>claude</code>, <code>codex</code> and so on), with your own login. The text goes wherever that command is set up to send it, except that plotkeeper ignores your Codex config file and uses only your Codex login.</p>
@@ -130,7 +130,7 @@
       <li><strong>Saved diffs:</strong> press <strong>Delete saved diffs</strong> in Settings, with the repository on screen. Git erases the data at its next clean-up; <code>git gc --prune=now</code> does it now.</li>
       <li><strong>Event log days:</strong> stop plotkeeper and delete the files in the data folder’s <code>events/</code> folder, named by date.</li>
       <li><strong>Summaries:</strong> stop plotkeeper and delete <code>summaries.json</code> and <code>agent-summaries.json</code> in the data folder.</li>
-      <li><strong>Sessions:</strong> stop plotkeeper and delete <code>studio-state.json</code>, its older copies and the <code>sessions/</code> folder in the data folder. The next start reads the sessions of the event log’s days again, so delete those days too if they should go.</li>
+      <li><strong>Sessions:</strong> stop plotkeeper and delete <code>studio-state.json</code>, its older copies, <code>decisions.json</code> (your answers) and the <code>sessions/</code> folder in the data folder. The next start reads the sessions of the event log’s days again, so delete those days too if they should go.</li>
       </ul>
       <p>To delete everything:</p>
       <ol>

@@ -10,7 +10,7 @@ use crate::{
     CardStore, CardWriter, CheckFailed, MAX_CHANGE, Pick, Round, RoundQuestion, SummarySetup,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{fmt::Write as _, sync::Mutex};
 use studio_core::Decision;
 
@@ -265,7 +265,10 @@ fn ruled_out_input(
         input.push_str("</round>\n");
     }
     for decision in &request.decisions {
-        let asked = clearing.text(&decision.input.to_string())?;
+        // An earlier version recorded a request with the contents of a secret-named file.
+        let mut call = json!({ "tool_name": decision.tool, "tool_input": decision.input });
+        studio_hook::secrets::leave_out_contents(&mut call);
+        let asked = clearing.text(&call["tool_input"].to_string())?;
         let asked: String = asked.chars().take(2000).collect();
         writeln!(
             input,

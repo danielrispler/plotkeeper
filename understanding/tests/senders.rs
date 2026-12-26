@@ -889,3 +889,57 @@ fn a_saved_diff_of_a_secret_named_file_is_one_line_in_a_summary() {
         assert!(!requests[0].contains("-value"), "{name}: {}", requests[0]);
     }
 }
+
+/// A permission request that 0.12.0 recorded with the contents of a secret-named file: the "ruled out" request names the file and
+/// sends none of them. One for another file goes as it was asked.
+#[test]
+fn a_recorded_permission_sends_no_contents_of_a_secret_named_file() {
+    const PLANTED: &str = "planted-value-with-no-known-format";
+    let patch =
+        format!("*** Begin Patch\n*** Update File: .env.local\n+K={PLANTED}\n*** End Patch");
+    for (tool, input, named, kept) in [
+        (
+            "Write",
+            json!({ "file_path": "/w/.env.local", "content": PLANTED }),
+            ".env.local",
+            false,
+        ),
+        (
+            "Edit",
+            json!({ "file_path": "/w/id_rsa", "old_string": PLANTED, "new_string": "b" }),
+            "id_rsa",
+            false,
+        ),
+        (
+            "apply_patch",
+            json!({ "command": patch }),
+            ".env.local",
+            false,
+        ),
+        (
+            "Write",
+            json!({ "file_path": "/w/notes.md", "content": PLANTED }),
+            "notes.md",
+            true,
+        ),
+    ] {
+        let request = RuledOutRequest {
+            decisions: vec![Decision {
+                tool: tool.into(),
+                ..plan(input)
+            }],
+            ..RuledOutRequest::default()
+        };
+        let sent = sent_to_claude(&|w| {
+            w.ruled_out(&setup(), &request).ok();
+        });
+        assert_eq!(sent.len(), 1, "{tool} {named}");
+        assert!(sent[0].contains(named), "{tool} {named}: {}", sent[0]);
+        assert_eq!(
+            sent[0].contains(PLANTED),
+            kept,
+            "{tool} {named}: {}",
+            sent[0]
+        );
+    }
+}
