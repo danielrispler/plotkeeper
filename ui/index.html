@@ -284,7 +284,7 @@
       <div class="ask-buttons"><button id="hide-dialog-hide" type="submit" class="btn" value="hide">Hide</button><button id="hide-dialog-cancel" type="submit" class="btn" value="cancel" autofocus>Cancel</button></div>
     </form>
   </dialog>
-  <!-- A confirm before a button destroys something (#459): its heading, what is lost and the verb come from \`confirmed\` in dom.ts. -->
+  <!-- Delete permanently (#1542): the session leaves plotkeeper for good. `erase.ts` fills in its name and what else stays. -->
   <dialog id="delete-dialog" class="ask" aria-labelledby="delete-heading" aria-describedby="delete-promise">
     <form id="delete-form" method="dialog">
       <h2 id="delete-heading" class="ask-title">Delete permanently?</h2>
@@ -304,6 +304,7 @@
       <div class="ask-buttons"><button id="delete-dialog-delete" type="submit" class="btn" value="delete" aria-disabled="true">Delete permanently</button><button id="delete-dialog-cancel" type="submit" class="btn" value="cancel" autofocus>Cancel</button></div>
     </form>
   </dialog>
+  <!-- A confirm before a button destroys something (#459): its heading, what is lost and the verb come from \`confirmed\` in dom.ts. -->
   <dialog id="confirm-dialog" class="ask" aria-labelledby="confirm-heading">
     <form method="dialog">
       <h2 id="confirm-heading" class="ask-heading">Go ahead?</h2>

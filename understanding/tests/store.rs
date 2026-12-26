@@ -1036,7 +1036,7 @@ fn a_forgotten_session_leaves_every_store_as_if_it_had_never_been_there_and_reti
     let (mut store, mut notes) = stores(both.path());
     let shown = store.revision();
 
-    store.forget(&ids(GONE)).unwrap();
+    store.forget(&ids(GONE), &BTreeSet::new()).unwrap();
     notes.forget(&ids(GONE)).unwrap();
 
     let left = files(both.path());
@@ -1057,7 +1057,7 @@ fn a_forgotten_session_leaves_every_store_as_if_it_had_never_been_there_and_reti
     for name in SESSION_FILES {
         std::fs::remove_file(both.path().join(name)).unwrap();
     }
-    store.forget(&ids(GONE)).unwrap();
+    store.forget(&ids(GONE), &BTreeSet::new()).unwrap();
     notes.forget(&ids(GONE)).unwrap();
     let written: Vec<String> = files(both.path()).into_keys().collect();
     assert_eq!(written, ["cards-v1.json", "cards-v2.json"]);
@@ -1101,7 +1101,7 @@ fn a_store_that_fails_to_write_keeps_its_file_and_forgets_on_the_next_call() {
         let (mut store, mut notes) = stores(data.path());
         let mut forget = || {
             store
-                .forget(&ids(GONE))
+                .forget(&ids(GONE), &BTreeSet::new())
                 .and_then(|()| notes.forget(&ids(GONE)))
         };
 

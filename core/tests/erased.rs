@@ -3,7 +3,7 @@
 
 use crate::common;
 use serde_json::{Value, json};
-use studio_core::{Erasure, NotAState, Studio, is_state_without, state_without};
+use studio_core::{Erasure, NotAState, StoredWork, Studio, is_state_without, state_without};
 
 const GONE: &str = "5b1e0c7a-2d94-4f63-a8e1-9c3f6d20b417";
 /// The id a `/clear` gave it.
@@ -115,6 +115,50 @@ fn an_erased_session_leaves_the_studio_as_if_it_had_never_been_there() {
         }
     }
     assert_eq!(kept(&studio), never);
+}
+
+/// The stored session that Daniel has open and the work of a stored one go too, but not that of one that began after the deletion.
+#[test]
+fn an_erased_session_leaves_the_viewing_slot_and_the_stored_work() {
+    let mut studio = Studio::replayed(whole_session());
+    let stored = studio.stored(GONE).unwrap();
+    studio.let_go(&[GONE.into()]);
+    let work = |id: &str, started_at: u64| StoredWork {
+        id: id.into(),
+        started_at,
+        work: Default::default(),
+    };
+    studio.keep_stored_work(vec![work(GONE, AT), work(OTHER, 1), work(GONE, AT + 1)]);
+    studio.view_stored(stored);
+    assert!(studio.session(GONE).is_some());
+
+    studio.erase(&erasure(&[GONE, GONE_2]));
+
+    assert!(studio.in_slot().is_none() && studio.selection().is_none());
+    let left = studio.stored_work().iter();
+    let left: Vec<_> = left.map(|w| (w.id.as_str(), w.started_at)).collect();
+    assert_eq!(left, [(OTHER, 1), (GONE, AT + 1)]);
+}
+
+/// A session deleted for good has an id that another one still lists as a `/clear` gave it (#1726): from then on it names no session,
+/// so a resume is a new one.
+#[test]
+fn an_erased_id_is_no_longer_another_sessions() {
+    let mut studio = Studio::replayed(whole_session());
+    studio.erase(&erasure(&[GONE_2]));
+    assert!(studio.in_memory(GONE_2).is_none());
+    for line in turn(GONE_2, "p3", AT + 1) {
+        studio.apply(&line);
+    }
+
+    let prompts = |id: &str| {
+        let turns = studio.in_memory(id).unwrap().turns.iter();
+        turns.map(|t| t.prompt.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        (prompts(GONE), prompts(GONE_2)),
+        (vec!["p1".into(), "p2".into()], vec!["p3".into()])
+    );
 }
 
 /// A resume after the deletion starts a session of its own, under either id, which a second reading of the deletion leaves.

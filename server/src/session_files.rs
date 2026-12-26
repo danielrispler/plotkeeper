@@ -539,32 +539,44 @@ impl SessionFiles {
         (self.entries.contains_key(own)).then(|| self.load_noting(own))
     }
 
-    /// Those of `agents`, subagents of the session `own` of `project`, that another stored session of the project has too: a fork
-    /// goes on with the subagents of the session it copies. A file that can't be read tells of none.
+    /// The files of all sessions but `own`.
+    pub(crate) fn others(&self, own: &str) -> Vec<PathBuf> {
+        let others = self.entries.keys().filter(|id| *id != own);
+        others.map(|id| self.file(id)).collect()
+    }
+
+    /// Those of `agents`, subagents of the session `own`, that another stored session has too: a fork goes on with the subagents of the
+    /// session it copies. A file that is as it was for `read` is not read again. One that can't be read tells of none.
     pub(crate) fn shared_agents(
         &self,
         own: &str,
-        project: &str,
         agents: &BTreeSet<String>,
+        read: &OthersAgents,
     ) -> BTreeSet<String> {
-        let mut shared = BTreeSet::new();
-        let others = self.summaries().filter(|s| s.id() != own);
-        for other in others.filter(|s| !agents.is_empty() && s.project == project) {
-            // Most files are ruled out by their text, which is far quicker than reading the session.
-            let text = fs::read(self.file(other.id())).and_then(|bytes| Ok(unzipped(&bytes)?.1));
-            let named = text.is_ok_and(|text| crate::erase::names(&text, agents));
-            if named && let Ok(stored) = self.load(other.id()) {
-                let theirs = stored.session().agents.iter().map(|a| &a.agent.id);
-                shared.extend(theirs.filter(|id| agents.contains(*id)).cloned());
-            }
+        if agents.is_empty() {
+            return BTreeSet::new();
         }
-        shared
+        let read_before = |file: &PathBuf| {
+            let (stamp, theirs) = read.files.get(file).filter(|_| read.agents == *agents)?;
+            (Stamp::of(file)? == *stamp).then_some(theirs)
+        };
+        let shared = self.others(own).into_iter().flat_map(|file| {
+            read_before(&file)
+                .cloned()
+                .unwrap_or_else(|| agents_in(&file, agents))
+        });
+        shared.collect()
     }
 
-    /// The files that can't be read and whose text names one of `ids`, each by its path.
-    pub(crate) fn unread_naming(&self, ids: &BTreeSet<String>) -> Vec<PathBuf> {
+    /// The files that can't be read and whose text names one of `ids`, each by its path, but for those of the sessions `but`.
+    pub(crate) fn unread_naming(
+        &self,
+        ids: &BTreeSet<String>,
+        but: &BTreeSet<String>,
+    ) -> Vec<PathBuf> {
         let damaged = (self.entries.iter()).filter(|(_, e)| e.state == FileState::Damaged);
-        (damaged.map(|(own, _)| self.file(own)))
+        (damaged.filter(|(own, _)| !but.contains(*own)))
+            .map(|(own, _)| self.file(own))
             // Nothing tells what one holds that can't be opened.
             .filter(|file| fs::read(file).map_or(true, |text| crate::erase::names(&text, ids)))
             .collect()
@@ -587,7 +599,7 @@ impl SessionFiles {
     }
 
     /// Erases the session of `erasure`, which `forget` was told, from the folder: its own file, its row in the index, and its ids
-    /// where another session's file lists one as an alias. Returns what failed.
+    /// where another session's file lists one as an alias. The caller syncs the folder. Returns what failed.
     pub(crate) fn erase(&mut self, erasure: &Erasure) -> Vec<String> {
         let Erasure { ids, at } = erasure;
         if !self.listed {
@@ -598,7 +610,7 @@ impl SessionFiles {
         for id in ids {
             let file = self.file(id);
             let erased = match is_until(&file, *at) {
-                Ok(true) => fs::remove_file(&file).and_then(|()| sync_folder(&self.dir)),
+                Ok(true) => fs::remove_file(&file),
                 Ok(false) => Ok(()),
                 Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
                 Err(e) => Err(e),
@@ -730,6 +742,40 @@ impl SessionFiles {
     }
 }
 
+/// Which of the subagents `agents` each session file has, read with no lock held.
+#[derive(Default)]
+pub(crate) struct OthersAgents {
+    agents: BTreeSet<String>,
+    files: HashMap<PathBuf, (Stamp, BTreeSet<String>)>,
+}
+
+impl OthersAgents {
+    /// What `files` say of `agents`.
+    pub(crate) fn read(files: Vec<PathBuf>, agents: BTreeSet<String>) -> Self {
+        let files = files.into_iter().filter(|_| !agents.is_empty());
+        let read = |file: PathBuf| {
+            // Before the read, so a file that is replaced meanwhile is another one.
+            let stamp = Stamp::of(&file)?;
+            let theirs = agents_in(&file, &agents);
+            Some((file, (stamp, theirs)))
+        };
+        let files = files.filter_map(read).collect();
+        OthersAgents { agents, files }
+    }
+}
+
+/// Those of `agents` that are subagents of the session in `file`.
+fn agents_in(file: &Path, agents: &BTreeSet<String>) -> BTreeSet<String> {
+    // Most files are ruled out by their text, which is far quicker than reading the session.
+    let text = fs::read(file).and_then(|bytes| Ok(unzipped(&bytes)?.1));
+    let named = text.is_ok_and(|text| crate::erase::names(&text, agents));
+    let Some((_, stored)) = named.then(|| read(file).ok()).flatten() else {
+        return BTreeSet::new();
+    };
+    let theirs = stored.session().agents.iter().map(|a| &a.agent.id);
+    theirs.filter(|id| agents.contains(*id)).cloned().collect()
+}
+
 /// Gives the core the work of every ended session that has a file.
 pub(crate) fn hand_work(app: &App) {
     let files = app.session_files();
@@ -806,7 +852,7 @@ fn summary(line: &[u8]) -> io::Result<Summary> {
 
 /// Whether the session file `path` is of a session that began up to `at`: by when it was written, when it doesn't say.
 fn is_until(path: &Path, at: u64) -> io::Result<bool> {
-    let written = crate::erase::written_until(path, at)?;
+    let written = studio_hook::written_until(path, at)?;
     Ok(match read_summary(path) {
         Ok(summary) => summary.started_at <= at,
         Err((_, Some(known))) => known.started_at <= at,
@@ -823,8 +869,7 @@ fn without_aliases(path: &Path, ids: &BTreeSet<String>) -> io::Result<()> {
     let new = zipped(&summary, &stored)?;
     studio_workbench::write_checked(path, &new, |new| {
         parsed(new).is_ok_and(|read| read == (summary, stored))
-    })?;
-    path.parent().map_or(Ok(()), sync_folder)
+    })
 }
 
 /// Reads the session file `path` whole.

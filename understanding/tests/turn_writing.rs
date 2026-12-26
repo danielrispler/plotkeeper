@@ -3447,7 +3447,11 @@ fn explain(day: &mut Day) {
 /// Forgets session `s1` in `store`, as a deletion for good does.
 fn forget(store: &Mutex<CardStore>) {
     let ids = BTreeSet::from(["s1".to_string()]);
-    store.lock().unwrap().forget(&ids).unwrap();
+    store
+        .lock()
+        .unwrap()
+        .forget(&ids, &BTreeSet::new())
+        .unwrap();
 }
 
 impl Day {
@@ -3574,16 +3578,22 @@ fn a_result_of_a_session_deleted_for_good_is_dropped() {
     }
 }
 
-/// A turn that waits for Daniel is written when he opens it. Deleted for good while the writer runs, or before he
-/// opens it, its opening gives nothing, not an error.
+/// A turn that waits for Daniel is written when he opens it. Deleted for good while the writer runs, before he opens it, or before
+/// its job has it wait, its opening gives nothing, not an error, and only the first asks the writer.
 #[test]
 fn a_waiting_summary_of_a_session_deleted_for_good_is_dropped() {
-    for while_writing in [true, false] {
+    for (deleted, calls) in [("while writing", 1), ("while it waits", 0), ("queued", 0)] {
         let mut day = Day::new();
-        let id = on_open(&mut day);
+        day.writing.settings(SummarySetup::default(), true);
+        let outputs = day.turn_asking("Add one file", &[("a.rs", 10)], &long_reply());
+        let id = card_id(&outputs);
+        queued(&day, outputs, |o| matches!(o, Output::Summary(_)));
+        if deleted != "queued" {
+            day.writing.run_queued();
+        }
         day.events.lock().unwrap().clear();
         let store = day.store.clone();
-        if while_writing {
+        if deleted == "while writing" {
             let step: Box<dyn FnOnce() + Send> = Box::new(move || forget(&store));
             *day.during.lock().unwrap() = Some(("summarize", step));
         } else {
@@ -3592,12 +3602,11 @@ fn a_waiting_summary_of_a_session_deleted_for_good_is_dropped() {
         let opened = day.writing.opened(&id);
         day.writing.run_queued();
 
-        assert!(
-            matches!(opened, Ok(None)),
-            "while writing: {while_writing}: {opened:?}"
-        );
-        assert_eq!(day.held(), Vec::<&str>::new());
-        assert_eq!(day.notices(), Vec::<String>::new());
+        assert!(matches!(opened, Ok(None)), "{deleted}: {opened:?}");
+        assert_eq!(day.summaries.load(Ordering::SeqCst), calls, "{deleted}");
+        assert!(!day.writing.busy("s1"), "{deleted}");
+        assert_eq!(day.held(), Vec::<&str>::new(), "{deleted}");
+        assert_eq!(day.notices(), Vec::<String>::new(), "{deleted}");
     }
 }
 

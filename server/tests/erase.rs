@@ -6,10 +6,10 @@ mod data_folder;
 mod isolated_home;
 use data_folder::*;
 use serde_json::{Value, json};
-use std::sync::atomic::Ordering;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
+    sync::{Arc, atomic::Ordering},
     time::{Duration, UNIX_EPOCH},
 };
 use studio_test_support::git;
@@ -150,6 +150,14 @@ fn put(folder: &Folder, name: &str, text: impl AsRef<[u8]>) {
     std::fs::write(path, text).unwrap();
 }
 
+/// [`put`], last written at `at`.
+fn put_at(folder: &Folder, name: &str, text: &str, at: u64) {
+    put(folder, name, text);
+    let file = std::fs::File::options().write(true).open(folder.path(name));
+    let time = UNIX_EPOCH + Duration::from_millis(at);
+    file.unwrap().set_modified(time).unwrap();
+}
+
 /// Fills all that a running plotkeeper, its hook and its earlier builds keep beside the stores, for both sessions.
 fn fill_the_rest(folder: &Folder) {
     let state = std::fs::read_to_string(folder.path("studio-state.json")).unwrap();
@@ -164,15 +172,15 @@ fn fill_the_rest(folder: &Folder) {
             "card": { "explanation": "Old." }, "taps": [] }]);
         put(folder, name, card.to_string());
     }
+    // A line that a crash cut short, the last one. No start tidies the offers.
+    let cut = format!("{{\"session\":\"{GONE}\",\"tu");
     let offer = |id: &str| json!({ "at": 1_000, "session": id, "id": "1", "kind": "quiz", "outcome": "taken" });
     put(
         folder,
         "offers.jsonl",
-        format!("{}\n{}\n", offer(KEPT), offer(GONE)),
+        format!("{}\n{}\n{cut}", offer(KEPT), offer(GONE)),
     );
     let kept_files = |id: &str| json!({ "session_id": id, "turn": 0, "at": 1_000, "trees": {}, "files": { "files": [], "merged": 0 } });
-    // The last line was cut short.
-    let cut = format!("{{\"session_id\":\"{GONE}\",\"tu");
     let lines = format!("{}\n{}\n{cut}", kept_files(GONE), kept_files(KEPT));
     put(folder, "turn-files.jsonl", lines);
     let watched = json!({ "session_id": GONE, "pid": 1, "heartbeat_ms": 1_000 });
@@ -188,6 +196,15 @@ fn fill_the_rest(folder: &Folder) {
         }
         put(folder, &format!(".tmp{}", &id[..6]), &said);
         put(folder, &format!("sessions/.tmp{}", &id[..6]), &said);
+    }
+    // As a crash leaves what was to be `retests.json` and `agent-summaries.json`.
+    for id in [GONE, KEPT] {
+        let retests = json!([{ "of": format!("{id}@1000") }]).to_string();
+        put(folder, &format!(".tmp-of-{id}"), &retests);
+    }
+    for agent in [WORKER, HELPER] {
+        let summaries = json!({ agent: "It looked." }).to_string();
+        put(folder, &format!(".tmp{agent}"), &summaries);
     }
 }
 
@@ -295,14 +312,16 @@ fn by_name(folder: &Folder) -> BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
-/// The files that name the deleted session, but for the log's and the ones that keep it: retired cards, and what can't be read.
+/// The files that name the deleted session, but for the log's and the ones that keep it: retired cards, what can't be read, and the
+/// lock of its turn's record, which is empty and goes with the hook's prune.
 fn naming(folder: &Folder) -> Vec<String> {
     let stays = ["cards-v1.json", "cards-v2.json", ASIDE_BROKEN, UNREADABLE];
     let files = by_name(folder).into_iter();
     files
         .filter(|(name, text)| {
             let names = names_it(name.as_bytes()) || names_it(text);
-            names && !name.starts_with("events/") && !stays.contains(&name.as_str())
+            let lock = name.starts_with("turns/") && name.ends_with(".lock");
+            names && !lock && !name.starts_with("events/") && !stays.contains(&name.as_str())
         })
         .map(|(name, _)| name)
         .collect()
@@ -326,8 +345,8 @@ fn unfinished(running: &Running) -> Vec<Value> {
 }
 
 /// Wherever the session is, by whichever of its ids it is asked for, and hidden or not: after its deletion no file of the data
-/// folder names it but those that say so, and all else is as it was. Every file is listed, so one that a later change adds and
-/// that names a session fails this until the deletion knows it.
+/// folder names it but those that say so, and all else is as it was. It sees the files that `filled` fills alone: a file that a later
+/// change adds is found by `every_file_that_plotkeeper_writes_is_erased_or_named_here_with_why_not`.
 #[test]
 fn a_deleted_session_is_in_no_file_and_the_others_are_as_they_were() {
     for (kept, id) in [
@@ -339,8 +358,16 @@ fn a_deleted_session_is_in_no_file_and_the_others_are_as_they_were() {
     ] {
         let (folder, running) = filled(kept, false);
         let before = by_name(&folder);
-        for name in SESSION_STORES {
-            assert!(names_it(&before[name]), "{kept:?}: {name} is filled");
+        for name in SESSION_STORES.iter().chain(&FILLED) {
+            // A stored session is not in the state, nor one in memory in the index.
+            let stored = kept == Kept::Stored;
+            let there = match *name {
+                "studio-state.json" => !stored,
+                "sessions/index.jsonl" => stored,
+                _ => true,
+            };
+            let named = before.get(*name).is_some_and(|text| names_it(text));
+            assert_eq!(named, there, "{kept:?}: {name} is filled");
         }
         let facts = running.call("erase_facts", json!({ "id": id })).unwrap();
         let unreadable = json!([UNREADABLE, ASIDE_BROKEN]);
@@ -356,7 +383,7 @@ fn a_deleted_session_is_in_no_file_and_the_others_are_as_they_were() {
         assert_eq!(seen(&running), [KEPT.to_owned()].into(), "{kept:?}");
         let after = by_name(&folder);
         for (name, bytes) in &before {
-            let its_own = names_it(name.as_bytes())
+            let its_own = names_it(name.as_bytes()) && !name.ends_with(".lock")
                 || name.contains(".tmp") && names_it(bytes)
                 || name == "watching.json";
             if its_own {
@@ -384,6 +411,198 @@ fn a_deleted_session_is_in_no_file_and_the_others_are_as_they_were() {
             }
         }
     }
+}
+
+/// The files beside the stores and the session's own that `filled` puts the session in, for its deletion to take out again.
+const FILLED: [&str; 7] = [
+    "studio-state.json",
+    ASIDE_16,
+    "sessions/index.jsonl",
+    "turn-files.jsonl",
+    "offers.jsonl",
+    "watching.json",
+    "usage/5b1e0c7a-2d94-4f63-a8e1-9c3f6d20b417.json",
+];
+
+/// The files that a deletion erases, by their names in the code, each with a file of `filled` that is one. A name that begins with a
+/// placeholder or is an ending says nothing alone, so here and below it stands whole behind the source file that has it.
+const ERASED: [&str; 12] = [
+    "studio-state.json",
+    "studio-state.format-{format}.{ms}.json",
+    // `sessions/`.
+    "server/src/session_files.rs .session",
+    "index.jsonl",
+    "turn-files.jsonl",
+    "offers.jsonl",
+    "watching.json",
+    // `turns/` and `asks/<id>/`.
+    "hook/src/erase.rs {session}.json",
+    "hook/src/lib.rs {session}.json",
+    "hook/src/answer.rs {nonce}.json",
+    "hook/src/answer.rs {nonce}.answer.json",
+    "server/src/erase.rs usage/{id}.json",
+];
+
+/// The files of the data folder that a deletion leaves, with why.
+const KEPT_FILES: [(&str, &[&str]); 8] = [
+    (
+        "retired cards, which stay and are said to",
+        &["cards.json", "cards-v1.json", "cards-v2.json"],
+    ),
+    (
+        "the event log, whose days are pruned",
+        &[
+            "events.jsonl",
+            "events-archive.jsonl",
+            "hook/src/lib.rs .jsonl",
+            "hook/src/lib.rs .migrated.jsonl",
+            "legacy.jsonl",
+        ],
+    ),
+    (
+        "the names of the events the hook dropped, with no session",
+        &["drops.txt"],
+    ),
+    (
+        "folders of repositories, with no session",
+        &["projects.json", "roots.json"],
+    ),
+    (
+        "settings, and what the plan, the installed hooks and the running plotkeeper are",
+        &[
+            "keymap.json",
+            "plan-limits.json",
+            "plotkeeper.running.json",
+            "settings.json",
+            "state.json",
+            "writer-gate.json",
+        ],
+    ),
+    (
+        "of a project, a pull request or a law, never of a session",
+        &[
+            "backup.json",
+            "ci-last.json",
+            "edits.json",
+            "map-state.json",
+            "part-births.json",
+            "pending.json",
+            "ratify-changes.json",
+            "ratify.json",
+            "scan.json",
+            "server/src/back_a_law.rs {id}.json",
+            "server/src/back_a_law.rs {}.json",
+            "server/src/map_draft.rs .backup.json",
+            "server/src/map_draft.rs .edits.json",
+            "server/src/map_draft.rs .json",
+            "server/src/map_draft.rs .pending.json",
+            "server/src/map_draft.rs .scan.json",
+            "server/src/map_draft.rs {}.json",
+            "server/src/map_draft.rs {}.pending.json",
+            "server/src/map_draft.rs {}.update.json",
+            "server/src/map_review.rs {pr}.json",
+            "server/src/records.rs {name}.json",
+        ],
+    ),
+    (
+        "background runs, which are of no session of Daniel's",
+        &["background-runs.jsonl", "paused.json"],
+    ),
+    (
+        "days and counts of what the page was used for",
+        &["stop-rules.jsonl"],
+    ),
+];
+
+/// Not in the data folder: files of the user's repositories, of the agents and of a background run's folder, and parts of names.
+const ELSEWHERE: [&str; 29] = [
+    "agent-{agent}.jsonl",
+    "back-a-law.json",
+    "claude-code.json",
+    "codex-hooks.json",
+    "cursor-hooks.json",
+    "group-facts.txt",
+    "harness.json",
+    "hooks.json",
+    "launch.json",
+    "marketplace.json",
+    "npm-shrinkwrap.json",
+    "package-lock.json",
+    "package.json",
+    "packages.lock.json",
+    "plugin.json",
+    "qwen-extension.json",
+    "run.json",
+    "server/src/answer.rs .answer.json",
+    "server/src/answer.rs .json",
+    "server/src/asks.rs .answer.json",
+    "server/src/back_a_law.rs .claude.json",
+    "server/src/erase.rs .json",
+    "server/src/run_fingerprint.rs {session}.jsonl",
+    "server/src/runner.rs ~/.claude.json",
+    "srt.json",
+    "status.json",
+    "system-map.json",
+    "transcript_full.jsonl",
+    "tsconfig.json",
+];
+
+/// Every JSON, text or session file that the code of these crates names is one a deletion erases, in `ERASED`, or is here with why it
+/// isn't. A new one fails this until it is in one of the lists: one that holds a session's id or text belongs in `erase_data`, in
+/// `filled` and in `ERASED`. The card stores' crate has the same test (`understanding/tests/store.rs`).
+///
+/// What it can't see: a file with another ending, as `.log`, or with none; a name that isn't one string in the code; and a new file
+/// that has the plain name of a listed one in another folder, or whose placeholder is one its source file uses already.
+#[test]
+fn every_file_that_plotkeeper_writes_is_erased_or_named_here_with_why_not() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let crates = ["core", "hook", "server", "workbench"];
+    let mut folders: Vec<_> = crates.map(|c| root.join(c).join("src")).into();
+    let mut named = BTreeSet::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap();
+            if path.is_dir() {
+                // A crate's tests in its own folder.
+                if name != "tests" {
+                    folders.push(path);
+                }
+                continue;
+            }
+            if name == "tests.rs" || !name.ends_with(".rs") {
+                continue;
+            }
+            let code = std::fs::read_to_string(&path).unwrap().replace('\r', "");
+            let code = code.split("\n#[cfg(test)]\nmod ").next().unwrap();
+            let code = code.lines().filter(|l| !l.trim_start().starts_with("//"));
+            let code = code.collect::<Vec<_>>().join("\n");
+            let files = code.split('"').filter(|text| {
+                let ends = [".json", ".jsonl", ".txt", ".session"];
+                ends.iter().any(|end| text.ends_with(end)) && !text.contains(char::is_whitespace)
+            });
+            let source = path.strip_prefix(&root).unwrap().to_str().unwrap();
+            let source = source.replace('\\', "/");
+            named.extend(files.map(|file| {
+                let name = file.rsplit('/').next().unwrap();
+                if name.starts_with(['{', '.']) {
+                    format!("{source} {file}")
+                } else {
+                    name.to_owned()
+                }
+            }));
+        }
+    }
+    let kept = KEPT_FILES.iter().flat_map(|(_, files)| *files);
+    let known: BTreeSet<String> = (ERASED.iter().chain(kept).chain(&ELSEWHERE))
+        .map(|name| (*name).to_owned())
+        .collect();
+    let new: Vec<_> = named.difference(&known).collect();
+    let gone: Vec<_> = known.difference(&named).collect();
+    assert!(
+        new.is_empty() && gone.is_empty(),
+        "new: {new:?}, gone: {gone:?}"
+    );
 }
 
 /// Whether `name` loses the session: not a retired file, nor one that can't be read.
@@ -428,16 +647,68 @@ fn a_deleted_session_comes_back_only_with_new_activity() {
     }
 }
 
-/// The session is deleted while a change of day moves it and others to their files and the index is written: whichever comes
-/// first, it is gone.
+/// The page is told that the session it shows is no more, which closes its panel, and that the list has no row of it.
+#[test]
+fn the_page_is_told_that_the_open_session_is_gone() {
+    for kept in [Kept::InMemory, Kept::Stored, Kept::Hidden] {
+        let (_folder, mut running) = filled(kept, false);
+        let now = MIDNIGHT + 12 * DAY + HOUR;
+        running.call("select", json!({ "id": GONE })).unwrap();
+        running.pass_at(now);
+        let sent = Arc::new(Sent::default());
+        running.app.events.set(sent.clone());
+        // What the page is told last of `name`.
+        let told = |name: &str| {
+            let sent = sent.0.lock().unwrap().clone();
+            let last = sent.into_iter().rfind(|(n, _)| n == name);
+            last.map(|(_, payload)| payload)
+        };
+        assert_eq!(
+            running.call("selected", json!({})).unwrap()["session"]["id"],
+            GONE,
+            "{kept:?}"
+        );
+
+        erase(&running, GONE).unwrap();
+        running.pass_at(now);
+
+        let selected = told("selected").expect("the page is told");
+        assert_eq!(selected, running.call("selected", json!({})).unwrap());
+        assert!(!names_it(selected.to_string().as_bytes()), "{selected}");
+        assert!(selected["session"].is_null(), "{kept:?}: {selected}");
+        let listed = told("sessions");
+        assert_eq!(listed.is_some(), kept == Kept::InMemory, "{kept:?}");
+        assert!(!listed.is_some_and(|l| names_it(l.to_string().as_bytes())));
+    }
+}
+
+/// The session is deleted while a change of day moves it and others to their files and the index is written, or while a start makes
+/// a missing index anew: whichever comes first, it is gone.
 #[test]
 fn a_session_deleted_while_sessions_move_to_files_is_gone() {
-    for wait in [0, 1, 3, 6, 10, 15] {
+    let waits = [0, 1, 3, 6, 10, 15];
+    let rows = waits.map(|wait| (wait, false)).into_iter();
+    for (wait, no_index) in rows.chain(waits.map(|wait| (wait, true))) {
+        let at = format!("after {wait} ms, no index: {no_index}");
         let (folder, mut running) = filled(Kept::InMemory, false);
         for n in 0..15 {
             folder.write(&ended(&format!("other-{n}"), "p", MIDNIGHT + 6 * HOUR));
         }
+        let indexed = |sessions: usize| {
+            wait_for("the index", || {
+                std::fs::read_to_string(folder.path("sessions/index.jsonl"))
+                    .is_ok_and(|index| index.lines().count() == sessions)
+            });
+        };
         running.pass_at(MIDNIGHT + DAY);
+        if no_index {
+            running.pass_at(MIDNIGHT + 12 * DAY);
+            // Written on a thread of its own.
+            indexed(17);
+            drop(running);
+            std::fs::remove_file(folder.path("sessions/index.jsonl")).unwrap();
+            running = folder.start(MIDNIGHT + 12 * DAY);
+        }
         let app = running.app.clone();
         std::thread::scope(|threads| {
             threads.spawn(move || {
@@ -446,13 +717,10 @@ fn a_session_deleted_while_sessions_move_to_files_is_gone() {
             });
             running.pass_at(MIDNIGHT + 12 * DAY);
         });
-        assert_eq!(folder.stored().len(), 16, "all but the one deleted");
-        wait_for("the index", || {
-            std::fs::read_to_string(folder.path("sessions/index.jsonl"))
-                .is_ok_and(|index| index.lines().count() == 16)
-        });
-        assert_eq!(naming(&folder), Vec::<String>::new(), "after {wait} ms");
-        assert_eq!(seen(&running).len(), 16);
+        assert_eq!(folder.stored().len(), 16, "{at}: all but the one deleted");
+        indexed(16);
+        assert_eq!(naming(&folder), Vec::<String>::new(), "{at}");
+        assert_eq!(seen(&running).len(), 16, "{at}");
     }
 }
 
@@ -478,21 +746,21 @@ fn stopped_at(step: &str, kept: Kept) -> Folder {
     erase(&running, GONE).unwrap();
     drop(running);
     let after = by_name(&folder);
-    let [file] = &deleting(&after)[..] else {
-        panic!(
-            "one deletion, which waits for its git refs: {:?}",
-            deleting(&after)
-        );
+    let deleting = deleting(&after);
+    let [file] = &deleting[..] else {
+        panic!("one deletion, which waits for its git refs: {deleting:?}");
     };
+    let done = |name: &str| match step {
+        "moved" => false,
+        "logged" => name.starts_with("events/"),
+        "stores" => name.starts_with("events/") || SESSION_STORES.contains(&name),
+        "files" => !name.starts_with("studio-state.") && !name.contains(".tmp"),
+        _ => panic!("{step}"),
+    };
+    files.retain(|name, _| !done(name));
     files.insert(file.clone(), at_step(&after[file], step));
     for (name, bytes) in after {
-        let done = match step {
-            "moved" => false,
-            "logged" => name.starts_with("events/"),
-            "stores" => name.starts_with("events/") || SESSION_STORES.contains(&name.as_str()),
-            _ => panic!("{step}"),
-        };
-        if done {
+        if done(&name) && name != *file {
             files.insert(name, bytes);
         }
     }
@@ -503,19 +771,21 @@ fn stopped_at(step: &str, kept: Kept) -> Folder {
     stopped
 }
 
-/// plotkeeper stops after a step of a deletion and starts 40 days later: the start finishes it.
+/// plotkeeper stops after a step of a deletion and starts 40 days later: the start finishes it. It takes a saved state that still has
+/// the session, which stays away all the same.
 #[test]
 fn a_start_forty_days_after_a_stop_finishes_the_deletion() {
     for kept in [Kept::InMemory, Kept::Stored] {
-        for step in ["moved", "logged", "stores"] {
+        for step in ["moved", "logged", "stores", "files"] {
             let at = format!("{kept:?}, stopped at {step}");
             let folder = stopped_at(step, kept);
             assert_ne!(naming(&folder), Vec::<String>::new(), "{at}");
 
             let running = folder.start(MIDNIGHT + 52 * DAY);
 
+            assert_eq!(seen(&running), [KEPT.to_owned()].into(), "{at}");
+            wait_until_done(&running);
             assert_eq!(naming(&folder), Vec::<String>::new(), "{at}");
-            assert_eq!(unfinished(&running), Vec::<Value>::new(), "{at}");
             assert_eq!(seen(&running), [KEPT.to_owned()].into(), "{at}");
             let events = by_name(&folder).into_iter();
             let mut events = events.filter(|(name, _)| name.starts_with("events/"));
@@ -531,21 +801,19 @@ fn a_start_forty_days_after_a_stop_finishes_the_deletion() {
 fn a_session_resumed_before_its_deletion_was_finished_keeps_what_is_new() {
     let back = MIDNIGHT + 13 * DAY;
     for kept in [Kept::InMemory, Kept::Stored] {
-        for step in ["moved", "logged", "stores"] {
+        for step in ["moved", "logged", "stores", "files"] {
             let at = format!("{kept:?}, stopped at {step}");
             let folder = stopped_at(step, kept);
             folder.write(&turn(GONE, "again", back));
-            let record = format!("turns/{GONE}.json");
-            put(&folder, &record, "new");
-            let file = std::fs::File::options()
-                .write(true)
-                .open(folder.path(&record));
-            let time = UNIX_EPOCH + Duration::from_millis(back);
-            file.unwrap().set_modified(time).unwrap();
+            let records = [format!("turns/{GONE}.json"), format!("usage/{GONE}.json")];
+            for record in &records {
+                put_at(&folder, record, "new", back);
+            }
             // The line cut short before it is ended by a start's tidying.
             let new = json!({ "session_id": GONE, "turn": 7, "at": back, "trees": {}, "files": { "files": [], "merged": 0 } });
             folder.append("turn-files.jsonl", &format!("\n{new}\n"));
-            if step == "stores" {
+            let new_lines_are_read = ["stores", "files"].contains(&step);
+            if new_lines_are_read {
                 // New lines are read from this step on.
                 let mut cards = CardStore::open_beside(&folder.log()).unwrap();
                 cards.put_round(round(GONE, "new@1")).unwrap();
@@ -554,17 +822,19 @@ fn a_session_resumed_before_its_deletion_was_finished_keeps_what_is_new() {
             let running = folder.start(back + HOUR);
 
             assert_eq!(running.turns(GONE), ["again"], "{at}");
-            assert_eq!(unfinished(&running), Vec::<Value>::new(), "{at}");
+            wait_until_done(&running);
             let cards = running.app.cards();
             let rounds: Vec<_> = cards.rounds(GONE).iter().map(|r| r.turn.clone()).collect();
-            let expected: &[&str] = if step == "stores" { &["new@1"] } else { &[] };
+            let expected: &[&str] = if new_lines_are_read { &["new@1"] } else { &[] };
             assert_eq!(rounds, expected, "{at}");
             assert!(!cards.ruled_out().contains_key(GONE), "{at}");
             let goal = cards.brief(GONE).and_then(|brief| brief.goal.clone());
             assert_ne!(goal.as_deref(), Some("Old goal."), "{at}");
             drop(cards);
             let files = by_name(&folder);
-            assert_eq!(files[&record], b"new", "{at}");
+            for record in &records {
+                assert_eq!(files[record], b"new", "{at}: {record}");
+            }
             let text = |name: &str| String::from_utf8_lossy(&files[name]).into_owned();
             let lines = text("turn-files.jsonl");
             let of_it: Vec<&str> = lines.lines().filter(|l| l.contains(GONE)).collect();
@@ -624,15 +894,31 @@ fn a_second_deletion_leaves_the_first_ones_file_alone() {
     assert_eq!(seen(&running), [KEPT.to_owned()].into());
 }
 
-/// Puts a folder in the place of the file `name`, so that it can be neither read nor replaced; `mend` undoes it.
+/// Puts a folder in the place of the file `name`, so that it can be neither read nor replaced; `mend` undoes it. A saved state is
+/// one only as a file, so nobody may read it instead.
 fn block(folder: &Folder, name: &str) {
+    // Unix only: Windows has no mode that keeps its owner from reading a file.
+    #[cfg(unix)]
+    if name.starts_with("studio-state.") {
+        return mode(folder, name, 0o000);
+    }
     let path = folder.path(name);
     std::fs::rename(&path, folder.path("aside")).unwrap();
     std::fs::create_dir(&path).unwrap();
     std::fs::write(path.join("in the way"), "").unwrap();
 }
 
+#[cfg(unix)]
+fn mode(folder: &Folder, name: &str, mode: u32) {
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(mode);
+    std::fs::set_permissions(folder.path(name), mode).unwrap();
+}
+
 fn mend(folder: &Folder, name: &str) {
+    #[cfg(unix)]
+    if name.starts_with("studio-state.") {
+        return mode(folder, name, 0o600);
+    }
     std::fs::remove_dir_all(folder.path(name)).unwrap();
     std::fs::rename(folder.path("aside"), folder.path(name)).unwrap();
 }
@@ -641,7 +927,11 @@ fn mend(folder: &Folder, name: &str) {
 /// next start.
 #[test]
 fn what_could_not_be_erased_is_said_and_finished_later() {
-    for name in ["offers.jsonl", "summaries.json", "watching.json"] {
+    let mut rows = vec!["offers.jsonl", "summaries.json", "watching.json"];
+    if cfg!(unix) {
+        rows.push(ASIDE_16);
+    }
+    for name in rows {
         for restarts in [false, true] {
             let at = format!("{name}, a restart: {restarts}");
             let (folder, mut running) = filled(Kept::Stored, false);
@@ -661,6 +951,7 @@ fn what_could_not_be_erased_is_said_and_finished_later() {
                 !left.is_empty() && failed.contains(left[0].as_str().unwrap()),
                 "{at}"
             );
+            assert_eq!(list[0]["can_forget"], false, "{at}");
             assert_eq!(seen(&running), [KEPT.to_owned()].into(), "{at}");
 
             mend(&folder, name);
@@ -670,7 +961,7 @@ fn what_could_not_be_erased_is_said_and_finished_later() {
             } else {
                 running.pass_at(MIDNIGHT + 13 * DAY);
             }
-            assert_eq!(unfinished(&running), Vec::<Value>::new(), "{at}");
+            wait_until_done(&running);
             assert_eq!(naming(&folder), Vec::<String>::new(), "{at}");
         }
     }
@@ -694,6 +985,101 @@ fn a_session_that_can_not_be_moved_is_not_deleted() {
     assert_eq!(unfinished(&running), Vec::<Value>::new());
 }
 
+/// The file in `deleting/` can't be made to last: it goes again, or a later start would finish what the page was told did not happen.
+// Unix only: the mode keeps the folder from being opened, as a sync does, and Windows syncs none.
+#[cfg(unix)]
+#[test]
+fn a_deletion_that_failed_to_begin_is_not_finished_later() {
+    let (folder, running) = filled(Kept::InMemory, false);
+    std::fs::create_dir(folder.path("deleting")).unwrap();
+    mode(&folder, "deleting", 0o300);
+
+    let failed = erase(&running, GONE).unwrap_err();
+
+    mode(&folder, "deleting", 0o700);
+    assert!(
+        failed.starts_with("The session was not deleted: "),
+        "{failed}"
+    );
+    assert_eq!(deleting(&by_name(&folder)), Vec::<String>::new());
+    drop(running);
+    let running = folder.start(MIDNIGHT + DAY + HOUR);
+    assert_eq!(seen(&running), [GONE.to_owned(), KEPT.to_owned()].into());
+}
+
+/// A start that can't list `sessions/` doesn't know what is there, so it deletes nothing there and leaves the index. The next one
+/// finishes the deletion.
+// Unix only: the mode keeps the folder from being listed.
+#[cfg(unix)]
+#[test]
+fn a_folder_of_session_files_that_can_not_be_listed_is_left_to_a_later_start() {
+    let (folder, running) = filled(Kept::Stored, false);
+    drop(running);
+    folder.write(&ended(GONE, "again", MIDNIGHT + 13 * DAY));
+    drop(folder.start(MIDNIGHT + 13 * DAY + 2 * HOUR));
+    let sessions = |files: BTreeMap<String, Vec<u8>>| {
+        let files = files.into_iter();
+        let files = files.filter(|(name, _)| name.starts_with("sessions/"));
+        files.collect::<BTreeMap<_, _>>()
+    };
+    let before = sessions(by_name(&folder));
+    mode(&folder, "sessions", 0o300);
+    let running = folder.start(MIDNIGHT + 13 * DAY + 3 * HOUR);
+    assert_eq!(running.in_memory(), [GONE]);
+
+    let failed = erase(&running, GONE).unwrap_err();
+
+    mode(&folder, "sessions", 0o700);
+    assert!(failed.contains("can't be listed"), "{failed}");
+    assert!(sessions(by_name(&folder)) == before);
+    drop(running);
+    let running = folder.start(MIDNIGHT + 13 * DAY + 4 * HOUR);
+    // Its folder, `/w/app`, is no repository here.
+    wait_for("nothing but its git refs is left", || {
+        unfinished(&running)[0]["can_forget"] == true
+    });
+    let left = naming(&folder).into_iter();
+    let left: Vec<_> = left.filter(|name| !name.starts_with("deleting/")).collect();
+    assert_eq!(left, Vec::<String>::new());
+    assert_eq!(seen(&running), [KEPT.to_owned()].into());
+}
+
+/// The session came back before its deletion was finished, and the page watches it: it stays watched.
+#[test]
+fn a_resumed_session_stays_watched() {
+    for watched in ["by the page", "in the file"] {
+        let (folder, mut running) = filled(Kept::InMemory, false);
+        block(&folder, "offers.jsonl");
+        erase(&running, GONE).unwrap_err();
+        let at = unfinished(&running)[0]["at"].as_u64().unwrap();
+        folder.write(&turn(GONE, "again", at + 1));
+        running.pass_at(at + 20_000);
+        assert_eq!(running.turns(GONE), ["again"]);
+        if watched == "by the page" {
+            let data = folder.0.path();
+            let mut watching = running.app.watching();
+            watching.watch(data, Some(GONE.into()));
+        }
+        // As a start's own watching begins with none.
+        let heartbeat = at + 1;
+        let said = json!({ "session_id": GONE, "pid": 1, "heartbeat_ms": heartbeat }).to_string();
+        put(&folder, "watching.json", &said);
+
+        assert_eq!(
+            unfinished(&running).len(),
+            1,
+            "{watched}: not tried again yet"
+        );
+        mend(&folder, "offers.jsonl");
+        let args = json!({ "id": GONE, "at": at });
+        running.call("retry_deletion", args).unwrap();
+
+        assert_eq!(unfinished(&running), Vec::<Value>::new(), "{watched}");
+        let left = std::fs::read_to_string(folder.path("watching.json"));
+        assert_eq!(left.ok(), Some(said), "{watched}");
+    }
+}
+
 /// While a store still has the deleted session's entries, no later try could tell them from new ones, so a resume is not read
 /// yet. Once the store forgot them it is, whole at the next start.
 #[test]
@@ -709,7 +1095,7 @@ fn a_resume_waits_until_the_stores_forgot_the_session() {
     mend(&folder, "rounds.json");
     folder.write(&[end(GONE, back + 2 * HOUR)]);
     running.pass_at(back + 2 * HOUR);
-    assert_eq!(unfinished(&running), Vec::<Value>::new());
+    wait_until_done(&running);
     assert!(running.app.cards().rounds(GONE).is_empty());
     drop(running);
 
@@ -721,9 +1107,21 @@ fn a_resume_waits_until_the_stores_forgot_the_session() {
 /// id names no other session: resumed, it is a new one, and `a` is as it was.
 #[test]
 fn a_deleted_sessions_id_does_not_go_to_the_session_that_has_it_as_an_alias() {
-    for lost in [&[][..], &["sessions/index.jsonl"], &["studio-state.json"]] {
-        let folder = two_with_one_id(false);
-        let running = folder.start(MIDNIGHT + 23 * DAY);
+    let (index, state) = ("sessions/index.jsonl", "studio-state.json");
+    // Resumed while plotkeeper runs, or before its next start, which has lost these.
+    for (kept, lost) in [
+        (Kept::InMemory, None),
+        (Kept::Stored, None),
+        (Kept::Stored, Some(&[][..])),
+        (Kept::Stored, Some(&[index])),
+        (Kept::Stored, Some(&[state])),
+    ] {
+        let at = format!("{kept:?}, without {lost:?}");
+        let (folder, day) = match kept {
+            Kept::InMemory => (one_id_met_again(false), 14),
+            _ => (two_with_one_id(false), 23),
+        };
+        let mut running = folder.start(MIDNIGHT + day * DAY);
         let aliases = || {
             let file = std::fs::read(folder.path("sessions/a.session")).unwrap();
             let line = file.split(|b| *b == b'\n').next().unwrap();
@@ -733,23 +1131,27 @@ fn a_deleted_sessions_id_does_not_go_to_the_session_that_has_it_as_an_alias() {
 
         erase(&running, "a-2").unwrap();
 
-        assert_eq!(folder.stored(), ["a", "b"]);
+        assert!(!folder.stored().contains(&"a-2".into()), "{at}");
         assert_eq!(aliases(), json!(["a", "a-3"]));
-        drop(running);
-        // As once its git refs are gone: nothing says any more that the id was deleted, but the log.
-        std::fs::remove_dir_all(folder.path("deleting")).unwrap();
-        for name in lost {
-            std::fs::remove_file(folder.path(name)).unwrap();
-        }
         let back = MIDNIGHT + 24 * DAY;
-        folder.write(&turn("a-2", "again", back));
+        if let Some(lost) = lost {
+            drop(running);
+            // As once its git refs are gone: nothing says any more that the id was deleted, but the log.
+            std::fs::remove_dir_all(folder.path("deleting")).unwrap();
+            for name in lost {
+                std::fs::remove_file(folder.path(name)).unwrap();
+            }
+            folder.write(&turn("a-2", "again", back));
+            running = folder.start(back);
+        } else {
+            folder.write(&turn("a-2", "again", back));
+            running.pass_at(back);
+        }
 
-        let mut running = folder.start(back);
-
-        assert_eq!(running.in_memory(), ["a-2"], "without {lost:?}");
-        assert_eq!(running.turns("a-2"), ["again"], "without {lost:?}");
+        assert_eq!(running.in_memory(), ["a-2"], "{at}");
+        assert_eq!(running.turns("a-2"), ["again"], "{at}");
         running.call("select", json!({ "id": "a" })).unwrap();
-        assert_eq!(running.turns("a"), ["p1"], "without {lost:?}");
+        assert_eq!(running.turns("a"), ["p1"], "{at}");
         // Its other alias still names it.
         folder.write(&[line(
             "a-3",
@@ -758,32 +1160,98 @@ fn a_deleted_sessions_id_does_not_go_to_the_session_that_has_it_as_an_alias() {
             json!({ "studio_name": "Back" }),
         )]);
         running.pass_at(back + 1);
-        assert_eq!(running.in_memory(), ["a", "a-2"], "without {lost:?}");
+        assert_eq!(running.in_memory(), ["a", "a-2"], "{at}");
     }
 }
 
-/// A fork goes on with the subagents of the session it copies: what is kept under such a one's id stays for it.
+/// A case of `what_was_written_of_a_subagent_stays_for_the_session_that_has_it_too`.
+struct Shared {
+    case: &'static str,
+    /// The sessions beside `GONE` and `KEPT`.
+    others: fn() -> Vec<Value>,
+    deleted: &'static str,
+    /// Whether `briefs.json` keeps the subagent's too.
+    brief: bool,
+}
+
+/// `lines` with no trees, in the folder `cwd`.
+fn in_folder(cwd: &str, mut lines: Vec<Value>) -> Vec<Value> {
+    without_trees(&mut lines);
+    for line in &mut lines {
+        line["cwd"] = cwd.into();
+    }
+    lines
+}
+
+/// A fork goes on with the subagents of the session it copies, in any project, and a subagent can be a session of its own, as agy's
+/// are. What is kept under such an id stays for the session that is not deleted: of a deleted one that is another's subagent, the
+/// summary that the other one shows. So it does when a later start finishes the deletion.
 #[test]
-fn a_subagent_that_another_session_has_too_keeps_what_was_written_of_it() {
-    for stored in [false, true] {
-        let folder = Folder::new();
-        write_both(&folder, false);
-        folder.write(&turn_with("fork", WORKER, "f1", MIDNIGHT + 7 * HOUR, false));
-        folder.write(&[end("fork", MIDNIGHT + 8 * HOUR)]);
-        fill_stores(&folder, GONE, WORKER);
-        let now = MIDNIGHT + if stored { 12 * DAY } else { DAY };
-        let running = folder.start(now);
-        assert_eq!(!folder.stored().is_empty(), stored);
+fn what_was_written_of_a_subagent_stays_for_the_session_that_has_it_too() {
+    fn fork() -> Vec<Value> {
+        let mut lines = turn_with("fork", WORKER, "f1", MIDNIGHT + 7 * HOUR, false);
+        lines.push(end("fork", MIDNIGHT + 8 * HOUR));
+        lines
+    }
+    let its_own = || in_folder("/w/app", ended(WORKER, "c1", MIDNIGHT + 7 * HOUR));
+    let rows = [
+        Shared {
+            case: "a fork",
+            others: fork,
+            deleted: GONE,
+            brief: true,
+        },
+        Shared {
+            case: "a fork in another project",
+            others: || in_folder("/w/other", fork()),
+            deleted: GONE,
+            brief: true,
+        },
+        Shared {
+            case: "a session of its own",
+            others: its_own,
+            deleted: GONE,
+            brief: true,
+        },
+        Shared {
+            case: "the deleted one is a subagent",
+            others: its_own,
+            deleted: WORKER,
+            brief: false,
+        },
+    ];
+    for row in rows {
+        for (stored, stopped) in [(false, false), (true, false), (true, true)] {
+            let at = format!("{}, stored: {stored}, stopped: {stopped}", row.case);
+            let folder = Folder::new();
+            write_both(&folder, false);
+            folder.write(&(row.others)());
+            fill_stores(&folder, row.deleted, WORKER);
+            let now = MIDNIGHT + if stored { 12 * DAY } else { DAY };
+            let mut running = folder.start(now);
+            assert_eq!(folder.stored().len(), if stored { 3 } else { 0 }, "{at}");
 
-        erase(&running, GONE).unwrap();
+            if stopped {
+                block(&folder, "decisions.json");
+                erase(&running, row.deleted).unwrap_err();
+                drop(running);
+                mend(&folder, "decisions.json");
+                running = folder.start(now + HOUR);
+                wait_until_done(&running);
+            } else {
+                erase(&running, row.deleted).unwrap();
+            }
 
-        let files = by_name(&folder);
-        let holds = |name: &str, id: &str| String::from_utf8_lossy(&files[name]).contains(id);
-        assert!(holds("agent-summaries.json", WORKER), "stored: {stored}");
-        assert!(
-            holds("briefs.json", WORKER) && !holds("briefs.json", GONE),
-            "stored: {stored}"
-        );
+            let files = by_name(&folder);
+            let holds = |name: &str, id: &str| {
+                let key = format!("\"{id}\":");
+                String::from_utf8_lossy(&files[name]).contains(&key)
+            };
+            assert!(holds("agent-summaries.json", WORKER), "{at}");
+            assert_eq!(holds("briefs.json", WORKER), row.brief, "{at}");
+            assert!(!holds("briefs.json", GONE), "{at}");
+            assert!(!holds("rounds.json", row.deleted), "{at}");
+        }
     }
 }
 
@@ -917,10 +1385,10 @@ fn the_frozen_deletion_of_version_1_loads() {
             (list[0]["id"].as_str(), list[0]["at"].as_u64()),
             (Some("sample"), Some(1_796_180_400_000))
         );
-        assert!(
-            list[0]["left"][0].as_str().unwrap().contains(left),
-            "{case}: {list:?}"
-        );
+        wait_for(left, || {
+            let list = unfinished(&running);
+            list[0]["left"][0].as_str().unwrap().contains(left)
+        });
         let is = std::fs::read(folder.path("deleting/sample.1796180400000")).unwrap();
         assert_eq!(
             is == bytes,
@@ -944,6 +1412,67 @@ fn a_store_that_does_not_parse_is_named_before_the_deletion() {
         facts,
         json!({ "retired_cards": false, "unreadable": ["risk-notes.json"] })
     );
+}
+
+/// Of the session files that can't be read, the page names another session's before the deletion, and not the session's own, an earlier
+/// part of what memory has: that one goes with it.
+#[test]
+fn only_another_sessions_damaged_file_is_named_before_the_deletion() {
+    let folder = Folder::new();
+    folder.write(&ended(GONE, "p1", MIDNIGHT));
+    drop(folder.start(MIDNIGHT + 12 * DAY));
+    assert_eq!(folder.stored(), [GONE]);
+    folder.write(&ended(GONE, "p2", MIDNIGHT + 13 * DAY));
+    drop(folder.start(MIDNIGHT + 13 * DAY + 2 * HOUR));
+    let damaged = format!("{{\"version\":1,\"ids\":[\"{GONE}\"],");
+    let (own, other) = (format!("sessions/{GONE}.session"), "sessions/x.session");
+    put(&folder, &own, &damaged);
+    put(&folder, other, &damaged);
+    let running = folder.start(MIDNIGHT + 13 * DAY + 3 * HOUR);
+    assert_eq!(running.in_memory(), [GONE]);
+
+    let facts = running.call("erase_facts", json!({ "id": GONE })).unwrap();
+
+    // As this system writes a path.
+    let named = Path::new("sessions").join("x.session");
+    assert_eq!(facts["unreadable"], json!([named]));
+    erase(&running, GONE).unwrap();
+    assert!(!folder.path(&own).exists());
+    assert_eq!(
+        std::fs::read_to_string(folder.path(other)).unwrap(),
+        damaged
+    );
+}
+
+/// A folder that can't be synced may lose a rename or a removal in a power cut, so its step is not said to be done, and the next try
+/// does it again.
+// Unix only: the mode keeps the folder from being opened, as a sync does, and Windows syncs none.
+#[cfg(unix)]
+#[test]
+fn a_step_is_done_only_once_its_folders_are_synced() {
+    for (blocked, done) in [
+        (".", "logged"),
+        ("sessions", "stores"),
+        ("usage", "stores"),
+        ("asks", "stores"),
+        ("turns", "stores"),
+    ] {
+        let (folder, running) = filled(Kept::Stored, false);
+        std::fs::create_dir(folder.path("deleting")).unwrap();
+        mode(&folder, blocked, 0o300);
+
+        let failed = erase(&running, GONE).unwrap_err();
+
+        mode(&folder, blocked, 0o700);
+        assert!(failed.contains("Permission denied"), "{blocked}: {failed}");
+        // The sync's own words: in `turns` the look for what a killed hook left fails too.
+        let synced = done != "stores" || failed.contains("the data folder: Permission denied");
+        assert!(synced, "{blocked}: {failed}");
+        assert_eq!(deletion_in(&folder).0["step"], done, "{blocked}");
+        let args = json!({ "id": GONE, "at": unfinished(&running)[0]["at"] });
+        running.call("retry_deletion", args).unwrap();
+        assert_eq!(naming(&folder), Vec::<String>::new(), "{blocked}");
+    }
 }
 
 /// A repository in a folder of the test's own, with refs that are of no session and one under the deleted session's name that no
@@ -1399,6 +1928,90 @@ fn a_resumed_session_keeps_its_new_refs() {
             assert_eq!(after, expected, "{at}");
         }
     }
+}
+
+/// A start could not read the whole log, so a session that was resumed may record a ref that it knows nothing of: none goes, also when
+/// the page asks. The next start that can read it finishes the deletion.
+#[test]
+fn refs_wait_for_a_start_that_reads_the_whole_log() {
+    let repository = Repository::new();
+    let (folder, running) = with_refs(&repository, [&repository.root; 2]);
+    let before = repository.refs();
+    repository.move_away();
+    erase(&running, GONE).unwrap();
+    repository.move_back();
+    drop(running);
+    // It can be opened as no file, or not be read as one.
+    let day = studio_workbench::clock::utc_date(MIDNIGHT + DAY);
+    let day = folder.path(&format!("events/{day}.jsonl"));
+    std::fs::create_dir(&day).unwrap();
+
+    // It saves no state, which `Folder::start` would wait for.
+    let app = folder.open();
+    let clock = Box::new(|| MIDNIGHT + 2 * DAY);
+    let mut follower = studio_server::Follower::with_clock(&app, &folder.log(), clock);
+    follower.pass();
+    let [deletion] = &studio_server::unfinished_deletions(&app)[..] else {
+        panic!("one deletion");
+    };
+    let failed = studio_server::retry_deletion(&app, GONE, deletion.at).unwrap_err();
+
+    assert!(failed.contains(&repository.root), "{failed}");
+    assert_eq!(repository.refs(), before);
+    drop((app, follower));
+    std::fs::remove_dir(day).unwrap();
+    let running = folder.start(MIDNIGHT + 2 * DAY);
+    wait_until_done(&running);
+    assert_eq!(repository.refs(), without_its_own(&before));
+}
+
+/// The session ends and is deleted while the refs of its last turn are being made: the deletion waits for them, and they go.
+#[test]
+fn refs_that_are_being_made_go_too() {
+    let repository = Repository::new();
+    let trees = [repository.tree(0), repository.tree(1)];
+    let folder = Folder::new();
+    let mut running = folder.start(MIDNIGHT);
+    let mut lines = turn_in(
+        GONE,
+        "p1",
+        MIDNIGHT,
+        &repository.root,
+        [&trees[0], &trees[1]],
+    );
+    lines.push(end_in(GONE, MIDNIGHT + HOUR, &repository.root));
+    let recorded = studio_core::Studio::replayed(lines.iter().map(Value::to_string));
+    let (_, (name, _)) = studio_understanding::turn_refs(recorded.session(GONE).unwrap())
+        .next()
+        .unwrap();
+    // Git waits for a ref's lock before it makes it.
+    let config = ["config", "core.filesRefLockTimeout", "-1"];
+    git(repository.path(), &config);
+    let lock = repository.path().join(".git").join(format!("{name}.lock"));
+    std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    std::fs::write(&lock, "").unwrap();
+    folder.write(&lines);
+
+    let app = running.app.clone();
+    let erased = std::thread::scope(|threads| {
+        threads.spawn(|| running.pass_at(MIDNIGHT + 2 * HOUR));
+        wait_for("the session's end is read", || {
+            let core = app.core();
+            core.session(GONE)
+                .is_some_and(studio_core::Session::has_ended)
+        });
+        // Time for git to start on the ref.
+        std::thread::sleep(Duration::from_millis(500));
+        let erased = threads.spawn(|| studio_server::erase_session(&app, GONE));
+        std::thread::sleep(Duration::from_millis(500));
+        std::fs::remove_file(&lock).unwrap();
+        erased.join().unwrap()
+    });
+
+    erased.unwrap();
+    assert_eq!(unfinished(&running), Vec::<Value>::new());
+    let left = of(GONE, &repository.refs());
+    assert!(left.iter().all(|r| r.starts_with(ODD)), "{left:?}");
 }
 
 /// Git can't delete one of the refs: all stay, the page is told why, and the next start tries again.

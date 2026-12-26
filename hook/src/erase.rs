@@ -24,7 +24,7 @@ pub fn erase_session(data: &Path, session: &str, at: u64) -> io::Result<()> {
     Ok(())
 }
 
-/// Erases the turn record of `session`, with its lock and what a killed hook left of it, while it holds the lock.
+/// Erases the turn record of `session` and what a killed hook left of it, while it holds the record's lock.
 fn erase_turn(turns: &Path, session: &str, at: u64) -> io::Result<()> {
     let record = turns.join(format!("{session}.json"));
     let path = turn_lock(&record);
@@ -46,14 +46,11 @@ fn erase_turn(turns: &Path, session: &str, at: u64) -> io::Result<()> {
             gone(fs::remove_file(entry.path()))?;
         }
     }
-    if record.try_exists()? && !until(&record, at)? {
+    if record.try_exists()? && !written_until(&record, at)? {
         return Ok(());
     }
-    gone(fs::remove_file(&record))?;
-    // As the prune does: the session ended, so no hook of it waits for this lock.
-    #[cfg(windows)]
-    drop(lock);
-    gone(fs::remove_file(&path))
+    // The lock stays, as at the session's end (`remove_record`): the prune takes it.
+    gone(fs::remove_file(&record))
 }
 
 /// Erases the files of `folder` from up to `at`, and the folder when that leaves it empty.
@@ -65,7 +62,7 @@ fn erase_folder(folder: &Path, at: u64) -> io::Result<()> {
     for entry in entries {
         let file = entry?.path();
         // Its hook may take it away meanwhile.
-        match until(&file, at) {
+        match written_until(&file, at) {
             Ok(true) => gone(fs::remove_file(&file))?,
             Ok(false) => {}
             Err(e) => gone(Err(e))?,
@@ -78,7 +75,7 @@ fn erase_folder(folder: &Path, at: u64) -> io::Result<()> {
 }
 
 /// Whether `file` was last written up to `at`.
-fn until(file: &Path, at: u64) -> io::Result<bool> {
+pub fn written_until(file: &Path, at: u64) -> io::Result<bool> {
     let written = fs::metadata(file)?.modified()?;
     let written = written.duration_since(UNIX_EPOCH).unwrap_or_default();
     Ok(written.as_millis() <= u128::from(at))

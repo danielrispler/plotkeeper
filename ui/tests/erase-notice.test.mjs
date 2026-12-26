@@ -14,7 +14,7 @@ test("the notice names what is left of each deletion, and Retry and Forget act o
   const calls = [];
   // Two deletions of one id, as a resumed session that was deleted again: only their times tell them apart.
   let list = [
-    { id: "s1", at: 1_000, left: ["/w/app: 2 git refs, as the folder is not there"], can_forget: true },
+    { id: "s1", at: 1_000, left: ["the git refs of its turns in /w/app"], can_forget: true },
     { id: "s1", at: 2_000, left: ["usage/s1.json: denied"], can_forget: false },
   ];
   /** @type {(error?: string) => void} */
@@ -32,7 +32,7 @@ test("the notice names what is left of each deletion, and Retry and Forget act o
   await settled();
   assert.equal(toast.popoverOpen, true);
   assert.equal(entries().length, 2);
-  assert.match(entries()[0].textContent, /\/w\/app: 2 git refs.*Forget: plotkeeper stops trying, and those refs stay in the repository/);
+  assert.match(entries()[0].textContent, /the git refs of its turns in \/w\/app.*Forget: plotkeeper stops trying, and those refs stay in the repository/);
   assert.match(entries()[1].textContent, /usage\/s1\.json: denied/);
   assert.deepEqual([!!button(1_000, "forget"), !!button(2_000, "forget"), !!button(2_000, "retry")], [true, false, true]);
 

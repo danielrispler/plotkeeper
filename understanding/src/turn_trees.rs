@@ -15,7 +15,8 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
-    sync::{Condvar, Mutex, MutexGuard, PoisonError},
+    sync::{Condvar, Mutex, MutexGuard, PoisonError, mpsc},
+    thread,
     time::Duration,
 };
 use studio_core::{
@@ -229,9 +230,19 @@ fn refs_command(dir: &Path) -> Command {
 
 const REFS_LIMIT: Duration = Duration::from_secs(30);
 
+/// Whether `path` is there, asked for at most [`REFS_LIMIT`]: on a mount whose server is gone the system may never answer.
+pub fn is_there(path: PathBuf) -> Result<bool, String> {
+    let (send, said) = mpsc::channel();
+    thread::spawn(move || send.send(path.try_exists()).ok());
+    let Ok(there) = said.recv_timeout(REFS_LIMIT) else {
+        return Err(format!("no answer within {} s", REFS_LIMIT.as_secs()));
+    };
+    there.map_err(|e| e.to_string())
+}
+
 /// The Git directory that the checkout at `root` shares with its repository's other worktrees; `None` when `root` is no checkout.
 fn common_dir(root: &Path) -> Result<Option<PathBuf>, String> {
-    if !root.join(".git").try_exists().map_err(|e| e.to_string())? {
+    if !is_there(root.join(".git"))? {
         return Ok(None);
     }
     let dir = run_until(

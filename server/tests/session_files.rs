@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, atomic::Ordering},
+    sync::{Arc, atomic::Ordering},
 };
 use studio_test_support::git;
 
@@ -1809,20 +1809,6 @@ fn ruled_out_runs_over_a_stored_session() {
     let run = json!({ "session": "stored-1", "redo": false });
     assert_eq!(running.call("ruled_out_run", run), Ok(json!([])));
     assert_eq!(plan("stored-1"), Ok(json!(0)), "distilled");
-}
-
-/// Keeps what the server sends the page.
-#[derive(Default)]
-struct Sent(Mutex<Vec<(String, Value)>>);
-
-impl studio_server::Sink for Sent {
-    fn emit(&self, name: &str, payload: Value) {
-        self.0.lock().unwrap().push((name.into(), payload));
-    }
-    fn focused(&self) -> bool {
-        false
-    }
-    fn replayed(&self) {}
 }
 
 /// The page is sent how many sessions each view holds when a number or a row changes, and the core is given the work of the
