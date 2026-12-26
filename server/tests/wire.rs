@@ -652,10 +652,33 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
             why: vec![MarkWhy::Broken, MarkWhy::Brief],
         }),
     ));
+    // A hidden session named by its first prompt's words, then by Daniel (#1536).
+    let line = |name: &str, at: u64| {
+        serde_json::json!({
+            "session_id": "s1", "hook_event_name": name, "cwd": "/w", "prompt": "Add a parser", "prompt_id": "p-1",
+            "studio_name": "The parser", "studio_received_ms": at,
+        })
+        .to_string()
+    };
+    let prompted = [line("UserPromptSubmit", 1), line("StudioDelete", 2)];
+    for renamed in [None, Some(line("StudioRename", 3))] {
+        let studio = studio_core::Studio::replayed(prompted.iter().chain(&renamed));
+        samples.push((
+            "HiddenSession",
+            studio_server::hidden_session(studio.session("s1").unwrap()),
+        ));
+    }
     write(
         env!("CARGO_MANIFEST_DIR"),
         "server",
-        &["MapState", "UserMap", "MapLayout", "ProjectMark", "Wired"],
+        &[
+            "MapState",
+            "UserMap",
+            "MapLayout",
+            "ProjectMark",
+            "Wired",
+            "HiddenSession",
+        ],
         &samples,
     );
 }

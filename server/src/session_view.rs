@@ -17,6 +17,44 @@ pub fn sessions(app: &App) -> serde_json::Value {
     rows.into_iter().map(|row| cards.row(row)).collect()
 }
 
+/// The longest first prompt a hidden session sends: more than the page takes a name from.
+const NAMING_PROMPT: usize = 200;
+
+/// The hidden sessions as the page's Hidden view gets them (#1536), in its order: what names each, finds it and says where
+/// an unhide puts it. Never the whole session: a data folder can hold hundreds, and no other part of the page reads them.
+pub fn hidden_sessions(app: &App) -> serde_json::Value {
+    let studio = app.core();
+    (studio.hidden_sessions().into_iter())
+        .map(hidden_session)
+        .collect()
+}
+
+/// `session` as [`hidden_sessions`] sends it: the page's `HiddenSession`.
+pub fn hidden_session(session: &Session) -> serde_json::Value {
+    // Its first prompt, only while the page names it by that one's first words (#1560).
+    let unnamed = session.name.is_none() && session.prompt_name.is_none();
+    let first =
+        (session.turns.iter()).find(|turn| unnamed && !turn.prompt.is_empty() && !turn.wake_up);
+    let turns = first.map(|turn| {
+        let prompt: String = turn.prompt.trim().chars().take(NAMING_PROMPT).collect();
+        serde_json::json!({ "prompt": prompt })
+    });
+    serde_json::json!({
+        "id": session.agent.id,
+        "agent": session.capabilities.agent,
+        "name": session.name,
+        "prompt_name": session.prompt_name,
+        "identity": session.identity,
+        "folder_name": session.folder_name,
+        "project": session.project,
+        "turns": turns.into_iter().collect::<Vec<_>>(),
+        "transcript": { "branch": session.transcript.branch },
+        "last_event_at": session.agent.last_event_at,
+        "state": session.state,
+        "off_list": session.off_list,
+    })
+}
+
 /// Daniel clicked session `id`'s row, or, with no `id`, went back to the bare map; returns the selection,
 /// which no longer names a subagent, and is `null` with none selected. While summaries are written on open, opening a
 /// session writes its behaviour lines (#1019, D4), on its queue.
@@ -118,11 +156,21 @@ pub fn rename(id: String, name: String) -> Result<(), String> {
 }
 
 /// Daniel hid session `id` (the page's Hide): a `StudioDelete` line in the event log, which hides its row now and
-/// after a restart.
+/// after a restart, and puts it in the Hidden view ([`hidden_sessions`]).
 pub fn delete_session(id: String) -> Result<(), String> {
     append(&[serde_json::json!({
         "session_id": id,
         "hook_event_name": studio_core::DELETE,
+        "studio_received_ms": millis(),
+    })])
+}
+
+/// Daniel unhid session `id` (#1536): a `StudioUnhide` line in the event log, which puts it back in the list or in History,
+/// by its state, now and after a restart.
+pub fn unhide_session(id: String) -> Result<(), String> {
+    append(&[serde_json::json!({
+        "session_id": id,
+        "hook_event_name": studio_core::UNHIDE,
         "studio_received_ms": millis(),
     })])
 }

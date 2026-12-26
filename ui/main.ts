@@ -31,7 +31,8 @@ import { startMapLegend } from "./map-legend.js";
 import { drawSidebar, holdList, listedAway, listOrder, listUnread, showSessions, staleDots, startList } from "./list.js";
 import { listSpace, secondLine, sessionName, sidebarSessions } from "./list-model.js";
 import { deselect, openTurn, pressSession, select, sessionKept, show } from "./selection.js";
-import { diffIn, historyIn, logIn, startPanes } from "./panes.js";
+import { diffIn, logIn, startPanes } from "./panes.js";
+import { drawHistory, hiddenUnread, showHidden } from "./history.js";
 import { besideSheet, closePanel, panelShown, showHistory, showPanel, startPanel } from "./panel.js";
 import { followProject, openPrPanel, prPanelIn } from "./pr-panel.js";
 import { showPalette } from "./palette.js";
@@ -53,7 +54,7 @@ import { askOnce, notifyIfAway, type Alert } from "./alerts.js";
 import { type Copied, finishedNote, showCopyToast, showNote, watchNotes } from "./notes.js";
 import { startInstallHint, startLaunchQueue, startPortLine } from "./install-hint.js";
 import { startWhatsNew } from "./whats-new.js";
-import type { SavedProject, Selection, Session, SessionCards, SettingsFiles } from "./types.js";
+import type { HiddenSession, SavedProject, Selection, Session, SessionCards, SettingsFiles } from "./types.js";
 import { explanationsApplied, startExplanations, toggleExplanations } from "./explanations.js";
 
 // The list's width by the window's (`layout.ts`): in full from 1007 px, else its strip; focus mode folds it, and Toggle list in a wide
@@ -340,7 +341,7 @@ startMapAgents({
 startMapHere({ facts: freeFacts, besideSheet });
 startMapLegend({ live: currentMap, unread: () => freeFacts()?.unread ?? [] });
 // The left panel over the map (#385): History, a turn's diff and a worker's log; closing a story or a log selects none and leaves the bare map.
-startPanel({ history: historyIn, diff: diffIn, log: logIn, pr: prPanelIn, deselect: () => void deselect() });
+startPanel({ history: drawHistory, diff: diffIn, log: logIn, pr: prPanelIn, deselect: () => void deselect() });
 const openSettings = () => showPanel({ kind: "settings" });
 hint(element("skip-link"), "Jump past the session list into the map");
 hint(element("settings-button"), "Settings");
@@ -350,12 +351,12 @@ for (const [id, words] of [
   ["rail-more", "Rename, mark unseen or hide this session"],
   ["rename", "Give this session a name of your own"],
   ["mark-unseen", "Mark this session unseen, to come back to it"],
-  ["hide", "Take this session off the list and out of History; its data stays"],
+  ["hide", "Take this session off the list and out of History, into Hidden; its data stays"],
   ["keep-current-button", "Snippets for your agent instructions and CI that keep the map true"],
   ["pre-flight-button", "Before you start: the parts this work will likely cross"],
   ["rename-dialog-save", "Save this name (↩)"],
   ["rename-dialog-cancel", "Keep the old name (Esc)"],
-  ["hide-dialog-hide", "Take it off the list and out of History"],
+  ["hide-dialog-hide", "Take it off the list and out of History, into Hidden"],
   ["hide-dialog-cancel", "Keep it (Esc)"],
   ["confirm-yes", "Go ahead; this cannot be undone"],
   ["confirm-dialog-cancel", "Keep it (Esc)"],
@@ -416,6 +417,7 @@ const showList = (sessions: Session[]) => {
   showToast();
 };
 listen<Session[]>("sessions", whenSeen(showList, listedAway));
+listen<HiddenSession[]>("hidden", whenSeen(showHidden));
 // The toasts' presses keep the keyboard's focus, and a modal dialog holds them back (#457).
 watchToasts(select);
 // A turn that ended off screen in the focused window (the server's notices): the note toast names it.
@@ -500,8 +502,8 @@ startExplanations((settings) => applySettings({ settings, keymap: studio.texts.k
 startWatching(() => showView(studio.selection));
 
 // The page's reads of data, at load and again when its stream reopens to the same start of plotkeeper (#909), so a tab that was away shows what
-// happened meanwhile: the settings, the saved projects, the sessions, the selection, the writer's notice (a page opened after the writer failed
-// has missed its event, danielrispler/plotkeeper#328), whether a harness is wired and the cards. The selection is returned for the load, which
+// happened meanwhile: the settings, the saved projects, the sessions, the hidden ones, the selection, the writer's notice (a page opened after
+// the writer failed has missed its event, danielrispler/plotkeeper#328), whether a harness is wired and the cards. The selection is returned for the load, which
 // alone opens its panel and map, as it alone shows What's new and the store notice: a re-read leaves the view where Daniel left it.
 function readSessions(): Promise<void> {
   return invoke("sessions")
@@ -511,12 +513,21 @@ function readSessions(): Promise<void> {
       listUnread(() => void readSessions());
     });
 }
+function readHidden() {
+  invoke("hidden_sessions")
+    .then(showHidden)
+    .catch((e: unknown) => {
+      failure("hidden_sessions")(e);
+      hiddenUnread(readHidden);
+    });
+}
 function readData(): Promise<Selection | null> {
   // What it reads is newer than what a hidden tab kept.
   unseen.clear();
   invoke("settings_files").then(applySettings).catch(failure("settings_files"));
   invoke("projects").then(showProjects).catch(failure("projects"));
   const sessions = readSessions();
+  readHidden();
   const selected = invoke("selected").then((selected) => {
     showSelected(selected);
     return selected;
