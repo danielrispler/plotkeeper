@@ -878,6 +878,10 @@ impl CatchUpRig {
                 Ok(())
             },
             || self.ci_reads.set(self.ci_reads.get() + 1),
+            || {
+                let repo = Path::new(&self.rig.main);
+                refresh(repo, &self.rig.file(), &self.rig.main, false).unwrap();
+            },
             &self.rig.main,
             &self.rig.file(),
         )
@@ -966,6 +970,7 @@ fn showing_the_map_offers_a_catch_up_without_starting_a_write() {
     let repo = Path::new(&rig.main);
     refresh(repo, &file, &rig.main, true).unwrap();
     rig.commit("Push to A", &[("a/x", "2")]);
+    refresh(repo, &file, &rig.main, false).unwrap();
     let open = |log: &str, briefs| {
         let log = rig.state.path().join(log);
         let mut app = App::open_with(

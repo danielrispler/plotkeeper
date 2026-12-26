@@ -2077,6 +2077,28 @@ fn gather_reads_the_map_the_diff_and_the_tagged_tests_from_git() {
     assert!(section(&facts, "MAP DIFF IN THIS PR").contains("Alpha two"));
 }
 
+/// `git grep` quotes such a name, and git has no file by the quoted one.
+// Unix only: Windows allows no line break in a file's name.
+#[cfg(unix)]
+#[test]
+fn gather_says_what_git_said_of_a_law_tag_in_a_file_whose_name_has_a_line_break() {
+    let (dir, _) = studio_test_support::repo();
+    let root = dir.path();
+    std::fs::write(root.join("system-map.json"), MAP).unwrap();
+    let tag = "// @law: alpha-keeps-order\nfn order_is_kept() {}\n";
+    std::fs::write(root.join("a.rs"), tag).unwrap();
+    std::fs::write(root.join("two\nlines.rs"), tag).unwrap();
+    studio_test_support::git(root, &["add", "."]);
+    studio_test_support::git(root, &["commit", "-qm", "base"]);
+
+    let failed = gather(root, "HEAD^", "HEAD", PrMeta::default(), None).unwrap_err();
+
+    assert!(
+        failed.contains("\"show\"") && failed.contains("lines.rs"),
+        "{failed}"
+    );
+}
+
 #[test]
 fn gather_places_a_brief_by_the_passed_map_when_the_repository_never_committed_one() {
     let (dir, _) = studio_test_support::repo();
