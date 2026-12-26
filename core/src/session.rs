@@ -957,6 +957,14 @@ impl Session {
         }
     }
 
+    /// The worktrees its turns name, some of them more than once.
+    pub fn turn_roots(&self) -> impl Iterator<Item = &str> {
+        let trees = self.turns.iter().flat_map(|turn| turn.trees.keys());
+        let rows = self.ledger.rows().iter();
+        let calls = (rows.filter(|row| row.turn.is_some())).flat_map(|row| &row.roots);
+        trees.chain(calls).map(String::as_str)
+    }
+
     /// How many of its turns Daniel has seen.
     pub fn seen(&self) -> usize {
         self.seen
@@ -1900,6 +1908,11 @@ impl Session {
     /// Whether Daniel deleted it, and it has not started again nor been unhidden.
     pub fn is_deleted(&self) -> bool {
         self.deleted
+    }
+
+    /// Whether its agent has gone.
+    pub fn has_ended(&self) -> bool {
+        self.ended
     }
 
     pub fn needs_you(&self) -> bool {

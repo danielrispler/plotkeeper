@@ -3,12 +3,14 @@
 mod replay;
 mod roots;
 mod selection;
+mod stored;
 mod take;
 mod tasks;
 mod turn_files;
 
 pub(crate) use roots::Roots;
 pub use selection::Selection;
+pub use stored::{StoredSession, line_session};
 pub use tasks::{BranchQuery, TaskFacts, TaskQuery};
 
 use crate::{

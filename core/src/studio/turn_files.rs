@@ -7,16 +7,7 @@ use crate::turn_files::{self, KeptTurnFiles, TurnFile};
 impl Studio {
     /// Worktrees named by recorded turns, even in deleted sessions and outside the diff window.
     pub fn turn_roots(&self) -> impl Iterator<Item = &str> {
-        self.sessions.values().flat_map(|session| {
-            let trees = session.turns.iter().flat_map(|turn| turn.trees.keys());
-            let calls = session
-                .ledger
-                .rows()
-                .iter()
-                .filter(|row| row.turn.is_some())
-                .flat_map(|row| &row.roots);
-            trees.chain(calls).map(String::as_str)
-        })
+        self.sessions.values().flat_map(Session::turn_roots)
     }
 
     /// The trees the hook recorded of worktree `root` for turn `turn` of `session`: its start, and its end once the

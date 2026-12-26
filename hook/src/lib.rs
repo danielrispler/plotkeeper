@@ -118,7 +118,7 @@ const MIGRATED: &str = ".migrated.jsonl";
 
 /// A day file's place in the read order, by its name: its UTC day, then its migrated part before its live file. `None`
 /// for a name that is no day file's.
-fn day_of(name: &str) -> Option<(&str, bool)> {
+pub fn day_of(name: &str) -> Option<(&str, bool)> {
     let (day, live) = match name.strip_suffix(MIGRATED) {
         Some(day) => (day, false),
         None => (name.strip_suffix(LIVE)?, true),
