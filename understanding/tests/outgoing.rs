@@ -375,6 +375,11 @@ fn a_private_key_block_goes_whole_however_the_text_holds_it() {
             format!("kept\n{begin}\n{}", body(9)),
             format!("kept\n{GONE}"),
         ),
+        (
+            "cut right after the BEGIN line",
+            format!("kept\n{}\n", pem("BEGIN", "")),
+            format!("kept\n{GONE}"),
+        ),
     ] {
         assert_eq!(
             checked(&text),

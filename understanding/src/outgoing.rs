@@ -405,8 +405,8 @@ fn spans(text: &str) -> Result<Vec<(Range<usize>, usize)>, CheckFailed> {
     let mut from = 0;
     while let Some(key) = patterns.key.find_at(bytes, from) {
         // A commit's hash, which a comment under code that names the first line can start with, is no key's body.
-        let hash = &key.as_bytes()[key.len() - 40..];
-        if hash.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        let hash = key.as_bytes().last_chunk::<40>();
+        if hash.is_some_and(|hash| hash.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))) {
             from = key.end();
             continue;
         }
