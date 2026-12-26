@@ -5,6 +5,7 @@
 import { nextNeedsYou } from "./keys.js";
 import { relPath } from "./timeline-model.js";
 import type { Session, Subagent, Turn, TurnFile } from "./types.js";
+import { shownState } from "./words.js";
 
 // The page's 7-day cut, mirroring core's `SINCE_MS` (`core/src/turn_files.rs`): core asks for a turn's files only within it, but keeps
 // them after, so the page applies the cut itself.
@@ -234,7 +235,7 @@ export function standing(sessions: Session[], placed: Placement, kept: Kept, now
         const on = partOf(file);
         return on === undefined ? [] : [{ path: file, part: on }];
       });
-      const look: Look = subagent || session.state === "running" || session.state === "needs_you" ? (changed ? "editing" : "reading") : "finished";
+      const look: Look = subagent || shownState(session) === "running" || session.state === "needs_you" ? (changed ? "editing" : "reading") : "finished";
       return { key, session, subagent, part, look, files };
     };
     const latest = recentTurns(session, now).reverse();

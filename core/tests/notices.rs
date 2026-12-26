@@ -308,6 +308,18 @@ fn two_sessions_reaching_your_turn_together_give_one_notification() {
     );
 }
 
+/// A your-turn notice still held when its session turns out to wait for its agent's usage limit (#1672) never shows; another
+/// session's does.
+#[test]
+fn a_session_that_waits_for_the_limit_drops_its_held_your_turn() {
+    let mut notifications = Notifications::default();
+    notifications.push_your_turn(FIRST, "first".into(), at(1_000));
+    notifications.push_your_turn(SECOND, "second".into(), at(1_000));
+    notifications.drop_your_turn(|id| id == FIRST);
+    let due = notifications.due(at(4_000), || false, |_| false, Vec::new);
+    assert_eq!(due.notification.map(|n| n.body), Some("second".into()));
+}
+
 /// Takes `line` live at `ms`, queueing its your-turn and round notices as the shell queues them.
 fn take_live(studio: &mut Studio, notifications: &mut Notifications, line: &str, ms: u64) {
     for output in studio.apply(line) {

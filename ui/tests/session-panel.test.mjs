@@ -206,6 +206,28 @@ const panel = () => byId("context-slot").querySelector(".session-panel");
 const lead = () => panel()?.querySelector(".since-lead")?.text ?? null;
 const since = () => panel().querySelector(".since-turns").querySelectorAll(".since-line").map((line) => line.querySelector(".since-n").text);
 
+// A turn that ended on an error (#1672): the card and the turn's row say so with the agent's reason, and the reason alone while the agent
+// waits for its usage limit to reset, which is not Your turn.
+test("a turn that ended on an error says so on the card and its row; a wait for the limit says that, with no card", async () => {
+  const limit = "You've hit your 5-hour limit · resets 12:01pm";
+  const waiting = { intention: null, steps_ago: 0, unavailable: null, responses: [], effort: null, context: null, limit_wait: true };
+  for (const [name, error, fields, want] of rows([
+    ["an error", "API Error: 400", {}, { state: "Your turn", card: "Stopped on an error · API Error: 400", row: "Stopped on an error · API Error: 400", red: true }],
+    ["an error with no reason", "", {}, { state: "Your turn", card: "Stopped on an error", row: "Stopped on an error", red: true }],
+    ["a finished turn", null, {}, { state: "Your turn", card: null, row: "You: “Prompt 9”", red: false }],
+    ["waiting for the limit", limit, { state: "running", transcript: waiting }, { state: "Waiting for the limit to reset", card: null, row: limit, red: false }],
+  ])) {
+    const last = turn(9, null, { prompt: "Prompt 9", message: null, error });
+    await draw(sessionOf({ id: `err-${name}`, turns: [turn(1, null), last], ...fields }));
+    const row = panel().querySelector(".since-turns .since-h");
+    assert.equal(byId("state").textContent, want.state, name);
+    assert.ok(panel().querySelector(".card-state").text.startsWith(want.state), name);
+    assert.equal(panel().querySelector(".turn-card .turn-failed")?.text ?? null, want.card, name);
+    assert.equal(row.text, want.row, name);
+    assert.equal(row.querySelector(".turn-failed") !== null, want.red, name);
+  }
+});
+
 test("the snapshot's base is kept for the panel's life: a redraw with a new turn and a moved read point adds the turn at the top; Mark unseen moves it", async () => {
   const session = sessionOf();
   await draw(session);
@@ -405,6 +427,26 @@ const player = (first) => {
   out.at = () => out.node.querySelector(".tl-where")?.text.split(" · ")[0] ?? null;
   return out;
 };
+
+// Timeline mode's card and neighbour rows say a turn's error as the panel's rows do (#1672).
+test("in Timeline mode a turn that ended on an error says so, and a wait for the limit is not a turn still running", async () => {
+  const limit_wait = { intention: null, steps_ago: 0, unavailable: null, responses: [], effort: null, context: null, limit_wait: true };
+  for (const [name, fields, title, red, end] of rows([
+    ["an error", {}, "Stopped on an error · API Error: 400", true, "Latest turn"],
+    ["waiting for the limit", { state: "running", transcript: limit_wait }, "API Error: 400", false, "Latest turn"],
+  ])) {
+    forgetPanel();
+    const p = player(sessionOf({ id: `tl-${name}`, seen: 0, seen_at_selection: 0, turns: [turn(0, null), turn(1, null, { error: "API Error: 400" })], ...fields }));
+    p.button("since-timeline").click();
+    assert.equal(p.button("tl-near.next").querySelector(".turn-failed") !== null, red, name);
+    p.button("tl-near.next").click();
+    assert.equal(p.at(), "Turn 2 of 2", name);
+    const heading = p.node.querySelector(".tl-title");
+    assert.deepEqual([heading.text, heading.classList.contains("turn-failed"), p.button("tl-near.next").text], [title, red, end], name);
+  }
+  forgetPanel();
+  await later();
+});
 
 test("▶ enters Timeline mode at the first unseen turn, else the latest; the panel shows that turn's card alone; ← → and the neighbour rows move; the last turn sends see_session once", async () => {
   /** @type {string[]} */

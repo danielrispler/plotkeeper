@@ -131,6 +131,12 @@ impl Notifications {
         }
     }
 
+    /// Drops the "your turn" notices still held on sessions that `goes_on` says are not at your turn after all: their agent
+    /// waits for its usage limit to reset, which its transcript says just after the turn's end (#1672).
+    pub fn drop_your_turn(&mut self, goes_on: impl Fn(&str) -> bool) {
+        (self.pending).retain(|p| !p.your_turn.as_deref().is_some_and(&goes_on));
+    }
+
     fn queue(
         &mut self,
         title: &str,

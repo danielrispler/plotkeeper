@@ -16,8 +16,8 @@ import { inHerdr, jump, jumpLabel, jumpReason } from "./jump.js";
 import { shortPaths } from "./paths.js";
 import { cameBack, groupLit, groupsOf, litOf, partAnchor, partRows, rowLine, snapshotOf, type Group, type Lit, type PartAnchor, type PartRows, type PartsOf, type TurnCard } from "./session-panel-model.js";
 import { enterTimeline, enterWanted, leaveTimeline, timelineNodes, timelineOn } from "./timeline.js";
-import { stateLabels, type PartLine, type ReplyPrompt, type SendGuard, type Session, type Subagent, type SummaryLine, type Turn } from "./types.js";
-import { plural, withoutAgentSays } from "./words.js";
+import { LIMIT_WAIT, stateLabels, type PartLine, type ReplyPrompt, type SendGuard, type Session, type Subagent, type SummaryLine, type Turn } from "./types.js";
+import { endedOn, plural, shownState, stoppedOn, withoutAgentSays } from "./words.js";
 
 /** What the story gives the panel to draw `session`, the server's own, its state not the held mode's. */
 export type PanelInput = {
@@ -143,9 +143,10 @@ function turnCard(input: PanelInput): HTMLElement[] {
   const { session, turn } = input;
   if (!turn || (session.state !== "your_turn" && session.state !== "idle")) return [];
   const { card: said, fold } = turn;
+  const error = stoppedOn(session.turns.at(-1));
   const reply = replyOf(input);
   const turnNumber = session.turns.length;
-  const key = `turn-card ${session.id} ${turnNumber} ${stamp(JSON.stringify(said))}`;
+  const key = `turn-card ${session.id} ${turnNumber} ${stamp(JSON.stringify([said, error]))}`;
   const node = keyed(document.createElement("section"), key);
   node.className = "turn-card";
   node.setAttribute("aria-label", "This turn");
@@ -156,6 +157,7 @@ function turnCard(input: PanelInput): HTMLElement[] {
     node.classList.add("pressed");
     window.addEventListener("pointerup", () => setTimeout(() => node.classList.remove("pressed")), { once: true });
   });
+  if (error) node.append(text("p", error, "turn-card-line turn-failed"));
   if (said.headline) node.append(text("p", said.headline, "turn-card-line"));
   if (said.next !== null) {
     node.append(text("h3", "You next", "turn-card-label"));
@@ -408,7 +410,7 @@ function card(input: PanelInput, kept: Held, base: number): HTMLElement {
   return node;
 }
 
-// "Running · 4m · 2 subagents", "Your turn · 3m ago" or "Needs you · 2 questions ↑", from the session's own state.
+// "Running · 4m · 2 subagents", "Waiting for the limit to reset", "Your turn · 3m ago" or "Needs you · 2 questions ↑", from the session's own state.
 function stateLine(input: PanelInput): HTMLElement {
   const { session, now } = input;
   const line = text("p", "", "card-state");
@@ -419,6 +421,10 @@ function stateLine(input: PanelInput): HTMLElement {
     const up = keyed(pressable(text("button", "↑", "card-up quiet small"), null, input.up.open), `card-up ${session.id}`);
     up.setAttribute("aria-label", "Go to the questions");
     line.append(`Needs you${n ? ` · ${plural(n, "question")}` : ""} `, hint(up, "Open what the agent asks you, as its line in the dock does"));
+    return line;
+  }
+  if (shownState(session) === LIMIT_WAIT) {
+    line.textContent = stateLabels[LIMIT_WAIT];
     return line;
   }
   if (session.state === "running") {
@@ -508,7 +514,7 @@ function timeline(input: PanelInput, kept: Held, snapshot: ReturnType<typeof sna
   const { session } = input;
   const groups = groupsOf(session.turns, snapshot.shown);
   const alwaysShown = (group: Group) => kept.rows.has(group.lead) || membersOf(group).some((i) =>
-    i === session.turns.length - 1 || session.turns[i]?.checks.some((check) => check.status === "failed"));
+    i === session.turns.length - 1 || stoppedOn(session.turns[i]) !== null || session.turns[i]?.checks.some((check) => check.status === "failed"));
   const head = text("div", "", "since-head");
   head.append(text("h3", `${snapshot.recent ? "Recent" : "Since you looked"} · ${groups.length}`, "since-lead"), ...timelineControl(input));
   const nodes: HTMLElement[] = [head];
@@ -554,7 +560,8 @@ function stepWords(tool: string, detail: string | null): string {
   return first ? `${name} · ${shortPaths(first)[0]}` : name;
 }
 
-// One group's row: its number, its line and a failed check, `✗ N failed`. The live turn shows its step and its running subagents under it.
+// One group's row: its number, its line and a failed check, `✗ N failed`. When its last turn ended on an error, its line says that, or the
+// agent's reason alone while the agent waits for its usage limit to reset (#1672). The live turn shows its step and its running subagents under it.
 function row(input: PanelInput, kept: Held, group: Group): HTMLElement {
   const { session } = input;
   const members = membersOf(group);
@@ -567,12 +574,15 @@ function row(input: PanelInput, kept: Held, group: Group): HTMLElement {
   const parts = session.capabilities.turn_trees ? input.lit(lit) : [];
   const said = input.read(group.lead);
   const back = cameBack(session.agents, lead.wake_up ? turns : []);
-  const line = live && !group.wakes.length
+  const stopped = endedOn(session, members.at(-1) ?? null);
+  const line = stopped !== null
+    ? { words: stopped.line, made: false }
+    : live && !group.wakes.length
     ? { words: session.transcript.intention ?? "Working…", made: false }
     : rowLine({ headline: said.headline, prompt: lead.prompt, wake: lead.wake_up === true, back, parts: parts.map(input.name), files: new Set(files.map((f) => f.path)).size });
   const failed = failedIn(turns).length;
   const open = kept.rows.has(group.lead);
-  const stamped = stamp(JSON.stringify([members, turns.map((turn) => [turn.files, turn.ended_at]), line, failed, live]));
+  const stamped = stamp(JSON.stringify([members, turns.map((turn) => [turn.files, turn.ended_at]), line, stopped, failed, live]));
   const item = keyed(document.createElement("li"), `since-turn ${session.id} ${group.lead} ${stamped}`);
   item.className = `since-turn${live ? " live" : ""}${open ? " open" : ""}${input.flash !== null && members.includes(input.flash) ? " flash" : ""}`;
   item.dataset.turn = String(group.lead);
@@ -589,7 +599,9 @@ function row(input: PanelInput, kept: Held, group: Group): HTMLElement {
     }
   }), `since-line ${session.id} ${group.lead}`);
   button.setAttribute("aria-expanded", String(open));
-  button.append(text("span", String(group.lead + 1), "since-n"), text("span", line.words, `since-h${line.made ? " made" : ""}`));
+  const words = text("span", "", `since-h${line.made ? " made" : ""}`);
+  words.append(stopped?.failed ? text("span", line.words, "turn-failed") : line.words);
+  button.append(text("span", String(group.lead + 1), "since-n"), words);
   if (failed) button.append(failure("span", `${failed} failed`));
   item.append(hint(button, open ? "Hide this turn's detail" : "Show what was asked, said and changed in this turn", "end"));
   if (live) {
@@ -599,7 +611,7 @@ function row(input: PanelInput, kept: Held, group: Group): HTMLElement {
     const running = session.agents.filter((agent) => agent.ended_at === null && agent.turn !== null && members.includes(agent.turn));
     if (running.length) item.append(subagents(input, running));
   }
-  if (open) item.append(detail(input, group, turns, line));
+  if (open) item.append(detail(input, group, turns, line, stopped === null ? null : said.headline));
   input.lights(item, lit);
   return item;
 }
@@ -619,9 +631,10 @@ function subagents(input: PanelInput, agents: Subagent[]): HTMLElement {
   return list;
 }
 
-// The compact detail, once each: what Daniel asked (unless the line says it), the writer's lines, the files, failed checks, what came
+// The compact detail, once each: what Daniel asked (unless the line says it), the writer's Headline where the line says an error instead
+// (`headline`), the writer's lines, the files, failed checks, what came
 // back (unless the line says it), the subagents, then one Ask.
-function detail(input: PanelInput, group: Group, turns: Turn[], line: { words: string; made: boolean }): HTMLElement {
+function detail(input: PanelInput, group: Group, turns: Turn[], line: { words: string; made: boolean }, headline: string | null): HTMLElement {
   const { session } = input;
   const lead = turns[0] as Turn;
   const box = text("div", "", "since-detail");
@@ -631,6 +644,7 @@ function detail(input: PanelInput, group: Group, turns: Turn[], line: { words: s
     said.append(text("span", "You asked ", "panel-k"), asked);
     box.append(said);
   }
+  if (headline) box.append(text("p", withoutAgentSays(headline), "since-asked"));
   const lines = input.read(group.lead).body;
   if (lines.length) {
     const list = text("ul", "", "since-said");

@@ -45,6 +45,17 @@ pub struct Transcript {
     /// The session's effort, from its latest line that carries one (danielrispler/Falinks#517, decision 8); kept across
     /// turns.
     pub effort: Option<String>,
+    /// Whether Claude Code waits for its usage limit to reset and then goes on alone (#1672), by its own notice in the
+    /// transcript. `false` in a state saved before the field, so `FORMAT` stays.
+    #[serde(default)]
+    pub limit_wait: bool,
+    /// When a hook event last ended such a wait, in Unix milliseconds. A start reads the transcript after every hook line, so
+    /// a notice from before it says nothing any more.
+    #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
+    pub limit_wait_over: u64,
+    /// Whether the read that just ran saw Daniel cancel the wait, which no hook event says (`Studio::follow_transcripts`).
+    #[serde(skip)]
+    pub limit_cancelled: bool,
     /// Whether the session's turn has ended, which the core sets from its hooks; kept across turns.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub ended: bool,
@@ -121,6 +132,14 @@ impl Transcript {
         let line: Value =
             serde_json::from_str(line).map_err(|e| format!("a line does not parse: {e}"))?;
         let kind = line["type"].as_str().unwrap_or_default();
+        if kind == "system"
+            && let Some(notice) = line["content"].as_str().and_then(limit_notice)
+        {
+            let at = line["timestamp"].as_str().and_then(unix_ms);
+            let old = at.is_some_and(|at| at <= self.limit_wait_over);
+            self.limit_wait = notice == LimitNotice::Reached && !old;
+            self.limit_cancelled = notice == LimitNotice::Cancelled;
+        }
         // A subagent's hand-back is a meta line, which starts no turn here: its report is kept apart from the responses.
         if kind == "user"
             && line["isMeta"] == true
@@ -207,6 +226,12 @@ impl Transcript {
         }
     }
 
+    /// A hook event at `at` ended the wait for the usage limit.
+    pub(crate) fn end_limit_wait(&mut self, at: u64) {
+        self.limit_wait = false;
+        self.limit_wait_over = at;
+    }
+
     fn new_turn(&mut self) {
         *self = Transcript {
             context: self.context.take(),
@@ -214,6 +239,7 @@ impl Transcript {
             model: self.model.take(),
             effort: self.effort.take(),
             ended: self.ended,
+            limit_wait_over: self.limit_wait_over,
             ..Transcript::default()
         };
     }
@@ -304,6 +330,31 @@ fn handback_of(text: &str) -> Option<&str> {
     let (_, body) = opened.split_once('>')?;
     let body = body.split_once("</agent-message>").map_or(body, |(b, _)| b);
     Some(body.trim())
+}
+
+/// What Claude Code's own notice in the transcript says of its usage limit.
+#[derive(Clone, Copy, PartialEq)]
+enum LimitNotice {
+    /// It waits for the limit to reset, and then goes on alone.
+    Reached,
+    /// The limit reset; its own prompt follows within a moment.
+    Reset,
+    /// Daniel cancelled the wait.
+    Cancelled,
+}
+
+/// The limit notice `text` is, `None` for any other. Its words are 2.1.326's to 2.1.358's: "Usage limit reached · continuing
+/// automatically at 10:10pm", later "· set to continue automatically at 12:01pm".
+fn limit_notice(text: &str) -> Option<LimitNotice> {
+    if text.starts_with("Usage limit reached") && text.contains("automatically at ") {
+        Some(LimitNotice::Reached)
+    } else if text.starts_with("Usage limit reset") {
+        Some(LimitNotice::Reset)
+    } else if text.starts_with("Automatic continue cancelled") {
+        Some(LimitNotice::Cancelled)
+    } else {
+        None
+    }
 }
 
 /// The first or else the last non-empty line of `text`, trimmed.

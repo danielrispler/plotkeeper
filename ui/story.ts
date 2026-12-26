@@ -52,7 +52,7 @@ import {
   type SummaryLine,
   type TurnSummary,
 } from "./types.js";
-import { withoutAgentSays } from "./words.js";
+import { endedOn, shownState, withoutAgentSays } from "./words.js";
 
 // What a press on a subagent's history line does: select it (`selection.ts`, given by `main.ts`).
 let select: (id: string, agent: string | null) => unknown = () => {};
@@ -105,7 +105,7 @@ function clearView() {
 // name is its hover text (#444). Line 2: the verdict, the kind of block when the session needs Daniel, the permission mode and, only
 // while it runs, the estimate. The hover gives the estimate in full, then the times and the model, counted at the hover.
 function showHeader(session: Session, agent: Subagent | null) {
-  const [label, state] = agent === null ? [stateLabels[session.state], session.state] : agentState(session, agent);
+  const [label, state] = agent === null ? [stateLabels[shownState(session)], session.state] : agentState(session, agent);
   const stepSpan = (agent ?? session).step_span;
   // A landed task's session at your turn, idle or ended says so in words (#53, Landed).
   element("state").textContent = agent === null && showsLanded(state, session.landed) ? "Landed" : label;
@@ -137,7 +137,7 @@ function showHeader(session: Session, agent: Subagent | null) {
     slot.replaceChildren(...(issue === null ? [] : [issueNode(session, issue)]));
     cut(named, whole);
   }
-  const estimate = agent === null && state === "running" ? estimateText(session.work) : "";
+  const estimate = agent === null && shownState(session) === "running" ? estimateText(session.work) : "";
   cut(element("phase"), estimate);
   // The model and effort the session runs at (danielrispler/Falinks#517, decision 8); none for a subagent, whose transcript the studio does not read.
   const effort = session.transcript.effort;
@@ -571,10 +571,9 @@ function summaryOf(id: string): TurnSummary | null {
   return null;
 }
 
-/** The Headline of a session's latest turn, for the list's unseen rows; null when it has no turn. */
-export function lastHeadline(session: Pick<Session, "turns">): string | null {
-  const turn = session.turns.at(-1);
-  return turn ? headlineOf(turn.id ? summaryOf(turn.id) : null, turn.message).headline : null;
+/** The Headline of a session's latest turn, or the error it ended on (#1672), for the list's unseen rows; null when it has no turn. */
+export function lastHeadline(session: Pick<Session, "state" | "turns" | "transcript">): string | null {
+  return turnHeadline(session, session.turns.length - 1);
 }
 
 // A new card store revision may hold a summary that was missing: ask again for those.
@@ -739,6 +738,9 @@ function turnContent(session: Session, block: FeedTurn, now: Now | null): HTMLEl
     rendered("li", line.kind === "reported" ? reportedText(line.text) : line.text, line.kind);
   // An earlier turn's Body is derived as the folded line's Headline is, which that line already shows.
   const lines = (now ?? (turn ? headlineOf(summary, turn.message) : null))?.body ?? [];
+  // The error a turn ended on comes before its Headline (#1672); a past row says it on its line.
+  const error = now && endedOn(session, index);
+  if (error) node.append(text("p", error.line, `headline-text${error.failed ? " turn-failed" : ""}`));
   if (now) {
     if (now.headline) {
       node.append(rendered("p", now.headline, "headline-text"));
@@ -790,6 +792,7 @@ export function foldedTurn(session: Session, block: FeedTurn): HTMLElement {
   drawnPast.add(key);
   const open = opened.has(key);
   const line = foldedLine(turn, headline);
+  const error = endedOn(session, block.index);
   const button = pressable(keyed(document.createElement("button"), `turn-line ${key}`), null, () => {
     if (opened.has(key)) opened.delete(key);
     else opened.add(key);
@@ -808,7 +811,8 @@ export function foldedTurn(session: Session, block: FeedTurn): HTMLElement {
   button.append(
     hint(first, turn.prompt.trim() || line.prompt),
     // The Headline's Markdown, inline and with no link, so a press on it only folds or unfolds (#820, item E).
-    cut(renderedInline("span", line.headline ?? "", "headline-text")),
+    // A turn that ended on an error says that instead, as the agent wrote it (#1672).
+    cut(error === null ? renderedInline("span", line.headline ?? "", "headline-text") : text("span", error.line, `headline-text${error.failed ? " turn-failed" : ""}`)),
     // The ✕ is for the eye; assistive tech hears "failed" once (#456).
     ...(line.failed ? [hint(keyed(glyphOnly("✕", "mark check-failed"), `failed-${key}`), "A check ended failed"), unseenWords("failed")] : []),
   );
@@ -883,7 +887,7 @@ function turnElement(session: Session, block: FeedTurn, now: Now | null): HTMLEl
  * content its listeners read changed.
  */
 function turnKey(session: Session, { index, turn }: FeedTurn, place: "now" | "past"): string {
-  const read = turn ? [turn.id, turn.prompt, turn.message, turn.id ? summaryOf(turn.id) : null, turn.files] : [];
+  const read = turn ? [turn.id, turn.prompt, turn.message, turn.error, turn.id ? summaryOf(turn.id) : null, turn.files] : [];
   return `turn ${session.id} ${index ?? "rest"} ${place} ${stamp(JSON.stringify(read))}`;
 }
 
@@ -1137,9 +1141,9 @@ export function showCards(cards: SessionCards) {
 
 // "This session here" on a part's sheet (#561): a turn's Headline as the folded line shows it, and the press of a row, which scrolls the
 // story to the turn, unfolds it, flashes its outline once and pans its parts clear of the panel, `openCitation`'s way.
-export function turnHeadline(session: Session, index: number): string | null {
+export function turnHeadline(session: Pick<Session, "state" | "turns" | "transcript">, index: number): string | null {
   const turn = session.turns[index];
-  return turn ? headlineOf(turn.id ? summaryOf(turn.id) : null, turn.message).headline : null;
+  return turn ? (endedOn(session, index)?.line ?? headlineOf(turn.id ? summaryOf(turn.id) : null, turn.message).headline) : null;
 }
 
 // The turn whose outline flashes, when its flash ends, and the delay each node drawn for it got, by its key: a redraw meanwhile carries

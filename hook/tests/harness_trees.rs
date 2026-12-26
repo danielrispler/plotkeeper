@@ -116,6 +116,11 @@ fn first_turn(recorded: &str, session: &str, ends: &str) -> String {
 #[test]
 fn a_harness_turn_that_edits_a_file_records_its_worktrees_start_and_end_trees() {
     let qwen = first_turn(QWEN, "5c0e1f7a-2b3d-4e8f-9a10-b2c3d4e5f601", "\"Stop\"");
+    // Claude Code's turn that an API error ended after its edit (#1672): Qwen Code's recorded lines, which have Claude Code's
+    // shape, under its names.
+    let failed = qwen
+        .replace("\"Stop\"", "\"StopFailure\"")
+        .replace("\"tool_name\":\"write_file\"", "\"tool_name\":\"Write\"");
     // Each harness, its lines, their folder and the file its turn edits, the call that edits it, and
     // the names of the lines its start and end trees land on.
     let cases = [
@@ -132,6 +137,13 @@ fn a_harness_turn_that_edits_a_file_records_its_worktrees_start_and_end_trees() 
             ("/Users/me/work/hello", &["hello.txt"][..]),
             ("PostToolUse", "write_file"),
             ("UserPromptSubmit", "Stop"),
+        ),
+        (
+            "claude",
+            failed.as_str(),
+            ("/Users/me/work/hello", &["hello.txt"][..]),
+            ("PostToolUse", "Write"),
+            ("UserPromptSubmit", "StopFailure"),
         ),
         // One batch of two edits: Cline runs both `beforeTool`s before either tool, so the start
         // tree is taken at the first `toolStarted`.

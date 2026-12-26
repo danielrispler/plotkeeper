@@ -10,7 +10,7 @@ import { element, hint, place, pressable, text, unhint } from "./dom.js";
 import { inAgentColours, logoKey, logoMark } from "./logos.js";
 import { type Changers, lastChange, lastChangers, type Look, pixelsOn, SEAT_GAP, seated, seatRoom, type Seats, type Standing } from "./map-live.js";
 import { clearTrips, isLaidOut, keepTrips, travel, type Trip, underWay } from "./map-trips.js";
-import { lookWords } from "./words.js";
+import { doing } from "./words.js";
 import type { MapSurface } from "./map-surface.js";
 import type { Session } from "./types.js";
 
@@ -225,7 +225,7 @@ function seat(one: Standing, plate: string, at: number, found: string | null): {
   const { node } = avatar;
   if (focused?.node === node) focused.plate = plate;
   dress(node, one);
-  attribute(node, "aria-label", `${whoIs(one)}: ${lookWords[one.look].toLowerCase()}`);
+  attribute(node, "aria-label", `${whoIs(one)}: ${doing(one).toLowerCase()}`);
   prop(node, "--seat", String(sits));
   flag(node, "travels", trip !== undefined);
   flag(node, "found", one.session.id === found);
@@ -263,7 +263,7 @@ function count(on: OnPlate, plate: string, waiting: Standing[], given: { found: 
   const [more, asks] = [waiting.length, asking(waiting)];
   if (differs(node, "text", `+${more}`)) node.textContent = `+${more}`;
   attribute(node, "aria-label", `${more} more ${more === 1 ? "agent" : "agents"} ${given.zone ? "in this zone" : "on this part"}${asks ? `, ${asks} ${asks === 1 ? "needs" : "need"} you` : ""}`);
-  const words = [...waiting.map((one) => `${whoIs(one)} · ${lookWords[one.look]}`), "Show everybody here"].join("\n");
+  const words = [...waiting.map((one) => `${whoIs(one)} · ${doing(one)}`), "Show everybody here"].join("\n");
   if (differs(node, "hint", words)) hint(node, words);
   prop(node, "--seat", String(on.seats.seats.length));
   flag(node, "needs-you", asks > 0);
@@ -595,7 +595,7 @@ function tag({ found, at }: Crew) {
     if (box.matches(":popover-open")) box.hidePopover();
     return;
   }
-  const words = [whoIs(on.one), lookWords[on.one.look]];
+  const words = [whoIs(on.one), doing(on.one)];
   if (differs(box, "text", words.join("\n"))) box.replaceChildren(text("b", words[0] ?? ""), text("span", words[1] ?? ""));
   attribute(box, "data-look", on.one.look);
   if (!box.matches(":popover-open")) box.showPopover();

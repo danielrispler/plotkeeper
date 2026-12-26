@@ -409,6 +409,48 @@ fn saved_state_before_the_last_touch_reads_with_none_until_the_next_call() {
     assert_eq!(on(&studio), parse);
 }
 
+/// A saved state of 0.12.0, before a turn kept its error and a session its wait for the usage limit (#1672), reads at the
+/// same format with neither, and its next failed turn has its error.
+#[test]
+fn saved_state_before_a_turns_error_reads_with_none_until_the_next_failure() {
+    let line = |name: &str, at: u64, prompt: &str, extra: serde_json::Value| {
+        let mut base = crate::common::base("s-1", name, "/work/repo", at);
+        base["prompt_id"] = prompt.into();
+        crate::common::with(base, extra)
+    };
+    let failed = json!({ "error": "unknown", "last_assistant_message": "API Error: 400" });
+    let log = file(&[
+        line("UserPromptSubmit", 1_000, "p-1", json!({ "prompt": "Go." })),
+        line("StopFailure", 2_000, "p-1", failed.clone()),
+    ]);
+    let saved = replayed(&log).save();
+    let at = saved.iter().position(|b| *b == b'\n').unwrap() + 1;
+    let mut state: serde_json::Value = serde_json::from_slice(&saved[at..]).unwrap();
+    let session = &mut state["sessions"]["s-1"];
+    let removed = [
+        session["turns"][0].as_object_mut().unwrap().remove("error"),
+        (session["transcript"].as_object_mut().unwrap()).remove("limit_wait"),
+    ];
+    assert_eq!(removed, [Some(json!("API Error: 400")), Some(json!(false))]);
+    let mut old = b"studio-state 19\n".to_vec();
+    old.extend(serde_json::to_vec(&state).unwrap());
+
+    let mut studio = Studio::default();
+    let from = studio.resume(&old, len_of(&log)).map(|at| at.offset);
+    assert_eq!(from, Some(log.len() as u64), "it reads");
+    studio.replay(&line(
+        "UserPromptSubmit",
+        3_000,
+        "p-2",
+        json!({ "prompt": "Again." }),
+    ));
+    studio.replay(&line("StopFailure", 4_000, "p-2", failed));
+    let session = studio.session("s-1").unwrap();
+    let errors: Vec<_> = session.turns.iter().map(|t| t.error.as_deref()).collect();
+    assert_eq!(errors, [None, Some("API Error: 400")]);
+    assert!(!session.transcript.limit_wait);
+}
+
 /// A saved state of the build before this one, at the same format: each subagent kept when it ran again, and each
 /// blocked command when and by whom it was retried. Nothing read them, so it reads as if it lacked them.
 #[test]

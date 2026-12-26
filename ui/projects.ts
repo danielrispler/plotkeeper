@@ -7,6 +7,7 @@ import { sidebarSessions } from "./list-model.js";
 import { pathKey, samePath } from "./paths.js";
 import { studio } from "./state.js";
 import type { SavedProject, Session, SessionState } from "./types.js";
+import { shownState } from "./words.js";
 
 const liveStates: SessionState[] = ["needs_you", "running", "your_turn", "idle"];
 type Rollup = "needs_you" | "running" | null;
@@ -31,10 +32,10 @@ const projectName = (path: string) => lastSegment(path) || "~";
 // The name of the project a session belongs to.
 export const sessionProjectName = (session: Pick<Session, "project">): string => projectName(session.project);
 
-const urgency = (sessions: Pick<Session, "state">[]): Rollup =>
-  sessions.some(({ state }) => state === "needs_you") ? "needs_you" : sessions.some(({ state }) => state === "running") ? "running" : null;
+const urgency = (sessions: Parameters<typeof shownState>[0][]): Rollup =>
+  sessions.some(({ state }) => state === "needs_you") ? "needs_you" : sessions.some((session) => shownState(session) === "running") ? "running" : null;
 
-type Row = Pick<Session, "project" | "state" | "id"> & Partial<Pick<Session, "off_list">>;
+type Row = Pick<Session, "project" | "state" | "id"> & Partial<Pick<Session, "off_list" | "transcript">>;
 
 // The sidebar's groups: one per repository, in the order its first live session is listed, then each saved project with no
 // live session, as a header only, in the saved order, but for one that is gone or temporary (spec #659), which the server still lists so a

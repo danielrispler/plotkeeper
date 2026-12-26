@@ -320,7 +320,7 @@ A part named by the open plan: a part that holds one of its steps' files. While 
 _Avoid_: Predicted part (pre-flight's guess before work starts)
 
 **Running**:
-The state of an agent session in a turn: from Daniel's prompt until the agent ends its turn or the session ends.
+The state of an agent session in a turn: from Daniel's prompt until the agent ends its turn or the session ends. A session whose turn ended at its agent's usage limit, and whose agent goes on alone once that resets, stays in it, and the page calls it "Waiting for the limit to reset" (#1672).
 
 **Your turn**:
 The state of an agent session that finished its turn with nothing blocked on Daniel, even when its reply asks him something, or that started and has had no prompt yet. A planning or triage turn whose questions plotkeeper extracted as a **Round** is the exception: it is **Needs you**. Unlike needs you, it does not interrupt him: reaching it off screen raises a note that fades and a soft sound, never colour.

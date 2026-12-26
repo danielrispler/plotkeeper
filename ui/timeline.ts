@@ -19,7 +19,7 @@ import { cameBack } from "./session-panel-model.js";
 import type { PanelInput } from "./session-panel.js";
 import { AGAIN_MS, callsOf, cleanReply, commandLabel, entryTurn, ledgerAsk, pushed, relPath, stepMarks, stepsCount, stepsOf, stripOf, turnMarks, turnTitle, type LedgerRead, type Mark, type Push, type TurnStep } from "./timeline-model.js";
 import type { CheckOutput, Session, SessionCall } from "./types.js";
-import { plural, withoutAgentSays } from "./words.js";
+import { endedOn, plural, shownState, withoutAgentSays } from "./words.js";
 
 // Where the mode is: its session, turn and step (null at the turn itself) with the step's key (`TurnStep.key`), which holds it when the
 // steps change under it, and whether reaching the last turn has sent `see_session`.
@@ -311,8 +311,11 @@ const clock = (ms: number, now: number) => {
 const titleOf = (given: PanelInput, index: number): string => {
   const turn = given.session.turns[index];
   if (!turn) return "";
-  return turnTitle({ headline: given.read(index).headline, prompt: turn.prompt, wake: turn.wake_up === true, back: turn.wake_up ? cameBack(given.session.agents, [turn]) : [] });
+  return endedOn(given.session, index)?.line ?? turnTitle({ headline: given.read(index).headline, prompt: turn.prompt, wake: turn.wake_up === true, back: turn.wake_up ? cameBack(given.session.agents, [turn]) : [] });
 };
+
+// A turn that ended on an error has its title in the colour of a failed check (#1672).
+const failedClass = (session: Session, index: number) => (endedOn(session, index)?.failed ? " turn-failed" : "");
 
 /** The panel's children while the mode is on for `given.session`: the turn before, the current turn's card, the turn after. */
 export function timelineNodes(given: PanelInput): HTMLElement[] {
@@ -392,13 +395,13 @@ function near(given: PanelInput, index: number, side: "prev" | "next"): HTMLElem
   const turn = session.turns[index];
   if (!turn) {
     button.setAttribute("aria-disabled", "true");
-    button.append(text("span", side === "prev" ? "First turn" : session.state === "running" ? "Latest turn, still running" : "Latest turn", "tl-near-end"));
+    button.append(text("span", side === "prev" ? "First turn" : shownState(session) === "running" ? "Latest turn, still running" : "Latest turn", "tl-near-end"));
     return hint(button, side === "prev" ? "No turn came before this one" : "No turn came after this one yet", "end");
   }
   const title = titleOf(given, index);
   button.dataset.turn = String(index);
   button.setAttribute("aria-label", `${side === "prev" ? "Earlier" : "Later"}: turn ${index + 1}, ${title}`);
-  button.append(glyphOnly(side === "prev" ? "↑" : "↓", "tl-arrow"), text("span", String(index + 1), "tl-n"), text("span", title, "tl-near-line"));
+  button.append(glyphOnly(side === "prev" ? "↑" : "↓", "tl-arrow"), text("span", String(index + 1), "tl-n"), text("span", title, `tl-near-line${failedClass(session, index)}`));
   return hint(button, `${side === "prev" ? "Go to the turn before (←)" : "Go to the turn after (→)"}\nTurn ${index + 1}: ${title}`, "end");
 }
 
@@ -421,7 +424,7 @@ function card(given: PanelInput, index: number, calls: SessionCall[], marks: Mar
     mark.append(" · ", glyphOnly("✗ "), `${fails} failed`);
     where.append(mark);
   }
-  const heading = text("h3", title, "tl-title");
+  const heading = text("h3", title, `tl-title${failedClass(session, index)}`);
   heading.id = "tl-card-title";
   head.append(where, heading);
   node.append(head);

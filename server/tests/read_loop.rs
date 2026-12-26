@@ -1401,3 +1401,44 @@ fn the_read_loop_reads_the_day_files_in_order_each_line_once() {
         assert_eq!(prompts, expected, "{name}");
     }
 }
+
+/// A Claude Code session refused at its usage limit says in its transcript that it goes on alone (#1672): the page gets no
+/// "your turn" for it, though its turn ended.
+#[test]
+fn a_session_that_waits_for_the_usage_limit_gives_no_your_turn_notice() {
+    isolated_home::set();
+    let dir = tempfile::tempdir().unwrap();
+    let (log, day) = fixture_log(dir.path());
+    let (app, sink) = app(&log);
+    let mut follower = Follower::start_at(&app, &log, NOW);
+    follower.pass();
+    let transcript = dir.path().join("t.jsonl");
+    std::fs::write(
+        &transcript,
+        "{\"type\":\"system\",\"subtype\":\"informational\",\"content\":\"Usage limit reached · set to continue automatically at 12:01pm\"}\n",
+    )
+    .unwrap();
+    let line = |session: &str, name: &str, at: u64| {
+        let mut line = serde_json::json!({
+            "session_id": session, "cwd": "/nowhere", "hook_event_name": name, "prompt": "Go.", "prompt_id": "p-limit",
+            "error": "rate_limit", "last_assistant_message": "You've hit your 5-hour limit", "studio_received_ms": NOW + at,
+        });
+        if session == "waits" {
+            line["transcript_path"] = serde_json::json!(transcript);
+        }
+        line.to_string()
+    };
+    let mut file = std::fs::OpenOptions::new().append(true).open(&day).unwrap();
+    for session in ["waits", "stops"] {
+        writeln!(file, "{}", line(session, "UserPromptSubmit", 1)).unwrap();
+        writeln!(file, "{}", line(session, "StopFailure", 2)).unwrap();
+    }
+    follower.pass();
+    sink.take("notification");
+    // Notices wait 3 seconds to be combined.
+    std::thread::sleep(std::time::Duration::from_millis(3200));
+    follower.pass();
+    let sent = sink.take("notification");
+    let told: Vec<_> = sent.iter().map(|n| n["session"].as_str()).collect();
+    assert_eq!(told, [Some("stops")], "{sent:?}");
+}

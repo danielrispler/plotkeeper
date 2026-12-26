@@ -55,6 +55,8 @@ pub(crate) enum Happened {
     },
     /// A turn ends.
     TurnEnd,
+    /// The turn the line ends ended on an error: the agent's reason as [`one_line`] gives it, empty when it gave none (#1672).
+    Failed(String),
     ToolStart {
         tool: Tool,
         id: String,
@@ -333,6 +335,17 @@ pub enum TranscriptFormat {
     Unread,
 }
 
+/// `text` on one line, its runs of whitespace each one space.
+pub(crate) fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The first of `said` that holds a word, on one line; else the kind of error, `rate_limit` as "rate limit".
+pub(crate) fn failure_reason(said: [&str; 2], kind: &str) -> String {
+    let said = said.into_iter().map(one_line).find(|s| !s.is_empty());
+    said.unwrap_or_else(|| kind.replace('_', " "))
+}
+
 impl Happened {
     /// The end of command `tool`'s call `id`, which exited with `code`: `None` when its agent does not say. For an agent
     /// that reports a failed command's end as it does any other (#1670).
@@ -368,6 +381,14 @@ impl Event {
 
     pub(crate) fn turn_ends(&self) -> bool {
         self.has(|h| matches!(h, Happened::TurnEnd))
+    }
+
+    /// Why the turn it ends failed, in the agent's words; `None` when it did not.
+    pub(crate) fn failed(&self) -> Option<&str> {
+        self.find(|h| match h {
+            Happened::Failed(reason) => Some(reason.as_str()),
+            _ => None,
+        })
     }
 
     /// The prompt of the turn it starts.
