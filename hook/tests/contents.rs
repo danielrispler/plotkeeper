@@ -10,7 +10,7 @@ use studio_core::{Outcome, Studio};
 
 /// The text each call below plants in every field that can repeat the file's.
 const PLANTED: &str = "planted-4711-value";
-const ENV: &str = "/w/app/.env.local";
+const ENV: &str = "/work/app/.env.local";
 const SESSION: &str = "s-1";
 
 /// A call as its agent reports it, and what the log keeps of it.
@@ -57,10 +57,10 @@ fn failed(call: Call) -> Call {
 /// A patch whose second file is `ENV`, which its last hunk moves, and the lines of it the log keeps.
 fn patch() -> (String, &'static str) {
     let patch = format!(
-        "*** Begin Patch\n*** Update File: /w/app/a.rs\n@@\n-one {PLANTED}\n+two\n*** Update File: {ENV}\n\
-         *** Move to: /w/app/.env.old\n@@\n-KEY={PLANTED}\n+KEY=x\n*** End Patch"
+        "*** Begin Patch\n*** Update File: /work/app/a.rs\n@@\n-one {PLANTED}\n+two\n*** Update File: {ENV}\n\
+         *** Move to: /work/app/.env.old\n@@\n-KEY={PLANTED}\n+KEY=x\n*** End Patch"
     );
-    let kept = "*** Update File: /w/app/a.rs\n*** Update File: /w/app/.env.local\n*** Move to: /w/app/.env.old";
+    let kept = "*** Update File: /work/app/a.rs\n*** Update File: /work/app/.env.local\n*** Move to: /work/app/.env.old";
     (patch, kept)
 }
 
@@ -178,14 +178,14 @@ fn calls(agent: &str) -> Vec<Call> {
                 "search by a filter that names it",
                 (
                     "Grep",
-                    json!({ "pattern": PLANTED, "path": "/w/app", "glob": ".env*" }),
-                    json!({ "path": "/w/app", "glob": ".env*" }),
+                    json!({ "pattern": PLANTED, "path": "/work/app", "glob": ".env*" }),
+                    json!({ "path": "/work/app", "glob": ".env*" }),
                 ),
                 (
                     json!({ "tool_response": { "content": text } }),
                     json!({ "tool_response": {} }),
                 ),
-                Some("/w/app"),
+                Some("/work/app"),
             ),
             call(
                 "relative path of an MCP tool",
@@ -224,8 +224,8 @@ fn calls(agent: &str) -> Vec<Call> {
                 "file address",
                 (
                     "mcp__ide__write",
-                    json!({ "uri": "file:///w/app/.env.local", "text": text }),
-                    json!({ "uri": "file:///w/app/.env.local" }),
+                    json!({ "uri": "file:///work/app/.env.local", "text": text }),
+                    json!({ "uri": "file:///work/app/.env.local" }),
                 ),
                 (json!({}), json!({})),
                 None,
@@ -234,14 +234,14 @@ fn calls(agent: &str) -> Vec<Call> {
                 "notebook edit beside a path",
                 (
                     "NotebookEdit",
-                    json!({ "notebook_path": "/w/tests/secrets.json", "new_source": text, "cell_number": 2 }),
-                    json!({ "notebook_path": "/w/tests/secrets.json", "cell_number": 2 }),
+                    json!({ "notebook_path": "/work/tests/secrets.json", "new_source": text, "cell_number": 2 }),
+                    json!({ "notebook_path": "/work/tests/secrets.json", "cell_number": 2 }),
                 ),
                 (
                     json!({ "tool_response": { "original_file": text, "updated_file": text } }),
                     json!({ "tool_response": {} }),
                 ),
-                Some("/w/tests/secrets.json"),
+                Some("/work/tests/secrets.json"),
             ),
         ],
         "codex" => vec![
@@ -256,7 +256,7 @@ fn calls(agent: &str) -> Vec<Call> {
                     json!({ "tool_response": format!("Exit code: 0\nOutput:\n{text}") }),
                     json!({}),
                 ),
-                Some("/w/app/a.rs"),
+                Some("/work/app/a.rs"),
             ),
             call(
                 "patch of the file alone",
@@ -275,8 +275,8 @@ fn calls(agent: &str) -> Vec<Call> {
                 "read",
                 (
                     "mcp__filesystem__read_multiple_files",
-                    json!({ "paths": ["/w/app/a.rs", ENV] }),
-                    json!({ "paths": ["/w/app/a.rs", ENV] }),
+                    json!({ "paths": ["/work/app/a.rs", ENV] }),
+                    json!({ "paths": ["/work/app/a.rs", ENV] }),
                 ),
                 (
                     json!({ "tool_response": { "content": [{ "type": "text", "text": text }], "isError": false } }),
@@ -390,24 +390,24 @@ fn calls(agent: &str) -> Vec<Call> {
                     json!({ "input": headers }),
                 ),
                 (json!({ "is_error": false }), json!({ "is_error": false })),
-                Some("/w/app/a.rs"),
+                Some("/work/app/a.rs"),
             ),
             call(
                 "patch as the whole input",
                 (
                     "apply_patch",
                     json!(patch),
-                    json!({ "path": "/w/app/a.rs", "input": headers }),
+                    json!({ "path": "/work/app/a.rs", "input": headers }),
                 ),
                 (json!({ "is_error": false }), json!({ "is_error": false })),
-                Some("/w/app/a.rs"),
+                Some("/work/app/a.rs"),
             ),
             call(
                 "read of two files",
                 (
                     "read_files",
-                    json!({ "files": [{ "path": "/w/app/a.rs" }, { "path": ENV, "start_line": 1 }] }),
-                    json!({ "files": [{ "path": "/w/app/a.rs" }, { "path": ENV, "start_line": 1 }] }),
+                    json!({ "files": [{ "path": "/work/app/a.rs" }, { "path": ENV, "start_line": 1 }] }),
+                    json!({ "files": [{ "path": "/work/app/a.rs" }, { "path": ENV, "start_line": 1 }] }),
                 ),
                 (
                     json!({ "outcomes": [{ "query": ENV, "success": true, "error": null }] }),
@@ -458,13 +458,13 @@ fn calls(agent: &str) -> Vec<Call> {
                 (
                     "apply_patch",
                     json!(patch),
-                    json!({ "path": "/w/app/a.rs", "input": headers }),
+                    json!({ "path": "/work/app/a.rs", "input": headers }),
                 ),
                 (
                     json!({ "toolResult": { "textResultForLlm": text } }),
                     json!({ "toolResult": {} }),
                 ),
-                Some("/w/app/a.rs"),
+                Some("/work/app/a.rs"),
             ),
             call(
                 "arguments cut short",
@@ -759,7 +759,7 @@ fn payload(agent: &str, event: &str, failed: bool, fields: Value) -> Option<(Vec
                 _ => "postToolUse",
             };
             json!({ "hook_event_name": name, "conversation_id": SESSION, "generation_id": "p-1",
-                "workspace_roots": ["/w/app"] })
+                "workspace_roots": ["/work/app"] })
         }
         "opencode" => {
             let name = match event {
@@ -781,7 +781,7 @@ fn payload(agent: &str, event: &str, failed: bool, fields: Value) -> Option<(Vec
         other => panic!("no payload of {other}"),
     };
     let line = payload.as_object_mut().unwrap();
-    line.insert("cwd".into(), "/w/app".into());
+    line.insert("cwd".into(), "/work/app".into());
     if !matches!(agent, "copilot" | "cursor" | "agy") {
         line.insert("session_id".into(), SESSION.into());
     }
@@ -1056,7 +1056,7 @@ fn others() -> Vec<(&'static str, &'static str, Value)> {
     let patch = |path: &str| {
         format!("*** Begin Patch\n*** Update File: {path}\n@@\n+see .env.local\n*** End Patch")
     };
-    let example = "/w/app/.env.example";
+    let example = "/work/app/.env.example";
     let source = "src/environment.ts";
     let command = "cat .env.local ./.env.local";
     vec![
@@ -1068,22 +1068,22 @@ fn others() -> Vec<(&'static str, &'static str, Value)> {
         (
             "claude",
             "Edit",
-            json!({ "file_path": source, "old_string": ".env", "new_string": "/w/.env" }),
+            json!({ "file_path": source, "old_string": ".env", "new_string": "/work/.env" }),
         ),
         (
             "claude",
             "Grep",
-            json!({ "pattern": ".env.local", "path": "/w/app" }),
+            json!({ "pattern": ".env.local", "path": "/work/app" }),
         ),
         (
             "claude",
             "Grep",
-            json!({ "pattern": ".env.local", "path": "/w/app", "glob": "*.{ts,json}" }),
+            json!({ "pattern": ".env.local", "path": "/work/app", "glob": "*.{ts,json}" }),
         ),
         (
             "claude",
             "Bash",
-            json!({ "command": command, "description": "/w/app/.env.local" }),
+            json!({ "command": command, "description": "/work/app/.env.local" }),
         ),
         ("codex", "apply_patch", json!({ "command": patch(example) })),
         ("codex", "Bash", json!({ "command": command })),
@@ -1125,7 +1125,7 @@ fn others() -> Vec<(&'static str, &'static str, Value)> {
         (
             "cursor",
             "Shell",
-            json!({ "command": command, "cwd": "/w/app" }),
+            json!({ "command": command, "cwd": "/work/app" }),
         ),
         (
             "opencode",
@@ -1141,7 +1141,7 @@ fn others() -> Vec<(&'static str, &'static str, Value)> {
         (
             "agy",
             "run_command",
-            json!({ "CommandLine": command, "Cwd": "/w/app" }),
+            json!({ "CommandLine": command, "Cwd": "/work/app" }),
         ),
     ]
 }
@@ -1185,8 +1185,8 @@ fn the_migration_keeps_no_text_of_a_secret_named_file() {
         json!({ "hook_event_name": "PreToolUse", "tool_name": "Write", "studio_received_ms": 1_798_000_000_000_u64,
             "tool_input": { "file_path": path, "content": PLANTED } })
     };
-    let ordinary = write("/w/a.rs").to_string().replace(PLANTED, "x");
-    let cut = r#"{"tool_name":"Write","tool_input":{"file_path":"/w/a.rs","con"#;
+    let ordinary = write("/work/a.rs").to_string().replace(PLANTED, "x");
+    let cut = r#"{"tool_name":"Write","tool_input":{"file_path":"/work/a.rs","con"#;
     let secret_cut = write(ENV).to_string().trim_end_matches('}').to_owned();
     let lines = [
         write(ENV).to_string(),
