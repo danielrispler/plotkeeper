@@ -41,12 +41,21 @@ export function switchboardSection(hooks: SwitchboardHooks): HTMLElement {
     text("h3", "Switchboard", "side-title"),
     openFilesInField(hooks),
     autoBriefsField(hooks),
+    statusLineBlock(),
+  );
+  return section;
+}
+
+// The status line's part. The writer section hides each `switchboard-claude-only` while Claude Code is not found (`writers.ts`).
+function statusLineBlock(): HTMLElement {
+  const block = text("div", "", "switchboard-status-line switchboard-claude-only");
+  block.append(
     text("h4", "Claude Code status line", "writer-label switchboard-title"),
     text("p", "Shows a plotkeeper link in Claude Code's status line that opens the page on its session.", "writer-hint"),
     snippetRow(),
     text("p", "Claude Code only. It replaces a status line you already have; to keep yours, call both from one script.", "writer-hint"),
   );
-  return section;
+  return block;
 }
 
 // The "Open files in" select, which saves through `set_open_files_in` and follows the settings.
@@ -85,18 +94,26 @@ function openFilesInField(hooks: SwitchboardHooks): HTMLElement {
 function autoBriefsHelp(): HTMLElement {
   const help = text(
     "p",
-    "When on, each new PR of this project, whoever wrote it, is explained without asking, and again after each push. Claude Code gets the PR's description, linked issue and check results, up to 64 KB of its diff, and your map, and sends them to its provider, normally Anthropic. It uses your Claude Code login: your plan's limits, or your API credit. When your own PR changes the map's text, Claude Code also gets a read-only copy of the project's files to check it. ",
+    "When on, each new PR of this project, whoever wrote it, is explained without asking, and again after each push. Claude Code gets the PR's description, linked issue and check results, up to 64 KB of its diff, and your map, and sends them to its provider, normally Anthropic. ",
     "writer-hint",
   );
   help.id = "pr-briefs-auto-help";
+  help.append(
+    text("span", "It uses your Claude Code login: your plan's limits, or your API credit. ", "switchboard-claude-only"),
+    "When your own PR changes the map's text, Claude Code also gets a read-only copy of the project's files to check it. ",
+    newTabLink("Privacy policy", "https://plotkeeper.dev/privacy.html", "What plotkeeper sends, and how to turn each off; opens in a new tab"),
+  );
+  return help;
+}
+
+/** A link in a section's help text that opens in a new tab, which its hint `says`. */
+export function newTabLink(words: string, href: string, says: string): HTMLElement {
   const link = document.createElement("a");
-  link.href = "https://plotkeeper.dev/privacy.html";
+  link.href = href;
   link.target = "_blank";
   link.rel = "noopener noreferrer";
-  link.textContent = "Privacy policy";
-  hint(link, "What plotkeeper sends, and how to turn each off; opens in a new tab");
-  help.append(link);
-  return help;
+  link.textContent = words;
+  return hint(link, says);
 }
 
 // Saves `project`'s answer and settles once the map's state has it, so the switch holds the press until then.

@@ -1,7 +1,7 @@
 use super::{
     PrConsent, brief_backfill_in, edit_text, plain_json, pr_briefs_effort_in, pr_briefs_model_in,
     pr_consent_in, run_settings_in, save_explanations_in, save_pr_briefs_auto_in, save_writer_in,
-    summary_writer_in, write_in,
+    summaries_notice, summary_writer_in, write_in,
 };
 use serde_json::json;
 use studio_understanding::WriterKind;
@@ -1114,5 +1114,105 @@ fn the_credential_managers_entries_are_plotkeepers_own() {
     ] {
         let target = super::CredentialManager::default().target(kind);
         assert_eq!(String::from_utf16(&target).unwrap(), name);
+    }
+}
+
+#[test]
+fn without_claude_code_the_notice_names_the_provider_of_the_writer_in_use() {
+    // Keep the data folder under the scratch home even when the user has set XDG_DATA_HOME.
+    #[cfg(target_os = "linux")]
+    // SAFETY: nextest runs each test in its own process, before any thread or fake starts.
+    unsafe {
+        std::env::remove_var("XDG_DATA_HOME");
+    }
+    const UNTESTED: &str = ", once a writer passes its Test in Settings,";
+    const PICK: &str = "the provider of the writer you pick";
+    // The programs found, the `summaries` of `settings.json`, on native Windows or not, then what the line says.
+    for (programs, summaries, windows, when, to) in [
+        (
+            &["codex"][..],
+            json!({}),
+            false,
+            UNTESTED,
+            "OpenAI (writer: Codex)",
+        ),
+        (
+            &["agy"],
+            json!({}),
+            false,
+            UNTESTED,
+            "Google (writer: Antigravity)",
+        ),
+        (
+            &["copilot"],
+            json!({}),
+            false,
+            UNTESTED,
+            "GitHub (writer: Copilot)",
+        ),
+        (
+            &["agent"],
+            json!({}),
+            false,
+            UNTESTED,
+            "Cursor (writer: Cursor)",
+        ),
+        // Cursor cannot write on native Windows, and Qwen Code has no writer.
+        (&["agent"], json!({}), true, UNTESTED, PICK),
+        (&["qwen"], json!({}), false, UNTESTED, PICK),
+        (
+            &["codex", "agy"],
+            json!({"writer": "agy"}),
+            false,
+            "",
+            "Google (writer: Antigravity)",
+        ),
+        (
+            &["codex"],
+            json!({"writer": "anthropic"}),
+            false,
+            "",
+            "Anthropic (writer: Anthropic API key)",
+        ),
+        (
+            &["codex"],
+            json!({"writer": "openai"}),
+            false,
+            "",
+            "OpenAI (writer: OpenAI-compatible API)",
+        ),
+        (
+            &["codex"],
+            json!({"writer": "openai", "base_url": "http://localhost:11434/v1"}),
+            false,
+            "",
+            "the address you set (writer: OpenAI-compatible API)",
+        ),
+        // The Claude writer cannot run without Claude Code.
+        (
+            &["codex"],
+            json!({"writer": "claude"}),
+            false,
+            UNTESTED,
+            "OpenAI (writer: Codex)",
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let (home, tools) = (root.path().join("home"), root.path().join("tools"));
+        let data = studio_hook::data_dir(&home);
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir(&tools).unwrap();
+        let settings = json!({ "summaries": summaries }).to_string();
+        std::fs::write(data.join("settings.json"), settings).unwrap();
+        for program in programs {
+            studio_test_support::fake::fake(&tools, program, &Default::default());
+        }
+        assert_eq!(
+            summaries_notice(&home, Some(tools.as_os_str()), windows),
+            format!(
+                "turn summaries{when} send your prompts, your agents' replies and parts of your diffs to {to}"
+            ),
+            "{programs:?} {summaries}"
+        );
     }
 }

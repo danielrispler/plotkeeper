@@ -314,12 +314,12 @@ pub mod agy_plugin {
                 .env("USERPROFILE", home)
                 .stdin(Stdio::null())
                 .output()
-                .map_err(|e| format!("could not run agy: {e}"))
+                .map_err(|e| format!("could not run `agy`: {e}"))
         };
         let valid = run(&["validate"])?;
         if !valid.status.success() {
             return Err(format!(
-                "agy did not validate the plugin in {}: {}",
+                "Antigravity did not validate the plugin in {}: {}",
                 dir.display(),
                 String::from_utf8_lossy(&valid.stdout)
             ));
@@ -331,7 +331,7 @@ pub mod agy_plugin {
         let done = run(&["install"])?;
         if !done.status.success() {
             return Err(format!(
-                "agy plugin install failed: {}",
+                "`agy plugin install` failed: {}",
                 String::from_utf8_lossy(&done.stderr)
             ));
         }
@@ -346,10 +346,10 @@ pub mod agy_plugin {
             .env("USERPROFILE", home)
             .stdin(Stdio::null())
             .output()
-            .map_err(|e| format!("could not run agy: {e}"))?;
+            .map_err(|e| format!("could not run `agy`: {e}"))?;
         if !out.status.success() {
             return Err(format!(
-                "agy plugin uninstall {name} failed: {}",
+                "`agy plugin uninstall {name}` failed: {}",
                 String::from_utf8_lossy(&out.stderr)
             ));
         }

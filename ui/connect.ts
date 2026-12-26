@@ -17,7 +17,7 @@ const more: Record<string, string> = {
 const SHOWS = "It shows on the map when it first reads a file.";
 // The step of an agent that waits alone, short.
 const alone: Record<string, string> = {
-  codex: "Trust plotkeeper's hooks in Codex to see its sessions",
+  codex: "Trust plotkeeper's hooks in Codex: `/fork`, then `/hooks`",
   qwen: "Open Qwen Code sessions need `/reload-plugins`",
   copilot: "Open Copilot sessions need `/new`",
   cline: "Open Cline sessions need `/new`",
@@ -80,6 +80,12 @@ function settle(key: string, as: "appeared" | "dismissed") {
 let agents: Agent[] = [];
 let sessions: Seen[] | null = null;
 let drawn = "null";
+/**
+ * An agent the user has besides Claude Code, by its sessions' `capabilities.agent`: the first connected, else the first listed session's; null
+ * with neither. Claude Code can still be in both after its program is gone.
+ */
+export const otherAgent = (): string | null =>
+  [...agents.map(({ id }) => id), ...(sessions ?? []).map(({ capabilities }) => capabilities.agent)].find((id) => id !== "claude") ?? null;
 /** Draws the line for what the page last heard of the connected agents and the sessions; nothing before the sessions are first read. */
 export function drawConnect(news: { agents?: Agent[]; sessions?: Seen[] }) {
   agents = news.agents ?? agents;

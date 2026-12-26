@@ -40,7 +40,7 @@ test("an agy session's mode and subagent result are hidden, with its status show
 
 test("the header shows each session's model by its agent's mark, none without a model", () => {
   assert.equal(modelLine(claude), "Claude · Opus 5.5");
-  assert.equal(modelLine(agy), "agy · Flash high");
+  assert.equal(modelLine(agy), "Antigravity · Flash high");
   assert.equal(modelLine({ ...agy, model: null }), "");
   assert.equal(modelLine({ ...claude, transcript: transcript({ model: "claude-haiku-5" }) }), "Claude · Haiku 5");
   assert.equal(modelLine({ ...claude, transcript: transcript({ model: "claude-3-5-sonnet-20241022" }) }), "Claude · Sonnet 3.5");
