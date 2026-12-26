@@ -1492,6 +1492,7 @@ fn the_counts_go_to_the_page_and_the_stored_work_to_the_core() {
             .iter()
             .map(|w| (w.id.clone(), w.started_at))
             .collect();
+        drop(core);
         ids.sort();
         ids
     };

@@ -254,7 +254,10 @@ pub fn history_row(app: &App, id: &str) -> Option<HistoryRow> {
     let studio = app.core();
     let own = studio.in_memory(id).map_or(id, |s| s.agent.id.as_str());
     let found = kept(&files, &studio).find(|session| session.has_id(own));
-    found.map(|session| session.row())
+    let row = found.map(|session| session.row());
+    drop(studio);
+    drop(files);
+    row
 }
 
 /// Daniel clicked session `id`'s row, or, with no `id`, went back to the bare map; returns the selection,

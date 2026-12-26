@@ -315,6 +315,7 @@ impl SessionFiles {
                     log::warn!("read the stored session {}: {e}", path.display());
                     let modified = stamp.map_or(0, |s| s.modified / 1_000_000);
                     let summary = newer
+                        .map(|newer| *newer)
                         .or(row.map(|row| row.summary))
                         .unwrap_or_else(|| Summary::unread(id_of(name), modified));
                     let row = Row {
@@ -550,12 +551,15 @@ impl SessionFiles {
 pub(crate) fn hand_work(app: &App) {
     let files = app.session_files();
     let ended = files.summaries().filter(|summary| summary.ended);
-    let work = ended.map(|summary| StoredWork {
-        id: summary.id().into(),
-        started_at: summary.started_at,
-        work: summary.work.clone(),
-    });
-    app.core().keep_stored_work(work.collect());
+    let work: Vec<StoredWork> = ended
+        .map(|summary| StoredWork {
+            id: summary.id().into(),
+            started_at: summary.started_at,
+            work: summary.work.clone(),
+        })
+        .collect();
+    drop(files);
+    app.core().keep_stored_work(work);
 }
 
 /// Brings the index up to the files on a thread of its own, when it differs: each file it had no fitting row of is read
@@ -587,12 +591,12 @@ pub(crate) struct Again {
 }
 
 /// Reads the first line of the session file `path`. One of a newer format is an error, with what of it this build knows.
-fn read_summary(path: &Path) -> Result<Summary, (io::Error, Option<Summary>)> {
+fn read_summary(path: &Path) -> Result<Summary, (io::Error, Option<Box<Summary>>)> {
     let mut line = Vec::new();
     let read = File::open(path).and_then(|file| BufReader::new(file).read_until(b'\n', &mut line));
     read.map_err(|e| (e, None))?;
     summary(&line).map_err(|e| {
-        let known = serde_json::from_slice::<Summary>(&line).ok();
+        let known = serde_json::from_slice::<Box<Summary>>(&line).ok();
         (e, known.filter(|known| !known.ids.is_empty()))
     })
 }

@@ -2,7 +2,7 @@
 // and changes it only through the setters below (spec #548, Group 4).
 
 import { initial } from "./settings.js";
-import type { HiddenSession, SavedProject, Selection, Session, SessionCards, SettingsFiles } from "./types.js";
+import type { HiddenSession, HistoryCounts, SavedProject, Selection, Session, SessionCards, SettingsFiles } from "./types.js";
 
 /**
  * The plan the plan view shows (#899), for the map's light to read (#900): its session and project, the current step, and each step's
@@ -17,6 +17,8 @@ export const studio = {
   listed: [] as Session[],
   // The sessions Daniel hid (#1536), newest first, as the server last sent them; null until they are read. Only History reads them.
   hidden: null as HiddenSession[] | null,
+  // How many sessions each view of History holds, stored ones too (#1530), as the server last sent it. Nothing draws it before #1531.
+  history: null as HistoryCounts | null,
   // The saved project list, as the server last sent it (`projects.rs`).
   projects: [] as SavedProject[],
   selection: null as Selection | null,
@@ -33,6 +35,11 @@ export const studio = {
   plan: null as PlanLight | null,
   // The step whose number the pointer is on in the plan view (#900), whose parts the map previews; null with none.
   planPreview: null as number | null,
+};
+
+/** History's counts, as the server sent them. */
+export const setHistory = (counts: HistoryCounts) => {
+  studio.history = counts;
 };
 
 /** The session list, as the server sent it. */

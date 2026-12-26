@@ -237,6 +237,8 @@ export const base = {
   selected: noSelection,
   sessions: [],
   hidden_sessions: [],
+  history: { rows: [], more: false, history: 0, hidden: 0 },
+  history_row: null,
   remove_api_key: null,
   set_api_key: null,
   set_explanations: "{}",

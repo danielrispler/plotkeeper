@@ -43,7 +43,7 @@ import { answerPlace, drawPlanView, goTo, startPlanView } from "./plan-view.js";
 import { wantRoundFull } from "./rounds.js";
 import { startPlanLight } from "./map-plan-light.js";
 import { reload } from "./settings.js";
-import { setFocus, setMissed, setProjects, setSettings, studio } from "./state.js";
+import { setFocus, setHistory, setMissed, setProjects, setSettings, studio } from "./state.js";
 import { askAboutNewest, askHide, drawFeed, forgetStories, lastHeadline, showCards, showTurn, showView, startStory, turnHeadline } from "./story.js";
 import { startRailBriefs } from "./rail-brief.js";
 import { barKeyDown } from "./story-bar.js";
@@ -54,7 +54,7 @@ import { askOnce, notifyIfAway, type Alert } from "./alerts.js";
 import { type Copied, finishedNote, showCopyToast, showNote, watchNotes } from "./notes.js";
 import { startInstallHint, startLaunchQueue, startPortLine } from "./install-hint.js";
 import { startWhatsNew } from "./whats-new.js";
-import type { HiddenSession, SavedProject, Selection, Session, SessionCards, SettingsFiles } from "./types.js";
+import type { HiddenSession, HistoryCounts, SavedProject, Selection, Session, SessionCards, SettingsFiles } from "./types.js";
 import { explanationsApplied, startExplanations, toggleExplanations } from "./explanations.js";
 
 // The list's width by the window's (`layout.ts`): in full from 1007 px, else its strip; focus mode folds it, and Toggle list in a wide
@@ -418,6 +418,7 @@ const showList = (sessions: Session[]) => {
 };
 listen<Session[]>("sessions", whenSeen(showList, listedAway));
 listen<HiddenSession[]>("hidden", whenSeen(showHidden));
+listen<HistoryCounts>("history", setHistory);
 // The toasts' presses keep the keyboard's focus, and a modal dialog holds them back (#457).
 watchToasts(select);
 // A turn that ended off screen in the focused window (the server's notices): the note toast names it.
