@@ -84,24 +84,16 @@ struct Landing {
     author: String,
 }
 
-/// The newest merged PRs, newest first, on the ref This week walks, without the bots' and the one a shallow clone cuts from its parent.
+/// The newest merged PRs, newest first, up to the tip This week walks to, without the bots' and the one a shallow clone cuts from its parent.
 fn landings(repo: &Path) -> Result<Vec<Landing>, String> {
-    let Some(reference) = crate::map::walked_ref(repo) else {
+    let Some(tip) = crate::map::walked_tip(repo)? else {
         return Ok(Vec::new());
     };
     let max = format!("--max-count={}", crate::ratify::WALK);
     let format = "--format=%H%x00%P%x00%an%x00%s%x00%b";
     let log = git(
         repo,
-        &[
-            "log",
-            "-z",
-            "--first-parent",
-            &max,
-            format,
-            &reference,
-            "--",
-        ],
+        &["log", "-z", "--first-parent", &max, format, &tip, "--"],
     )?;
     let fields: Vec<_> = log.split_terminator('\0').collect();
     let mut found = Vec::new();

@@ -1,4 +1,4 @@
-//! The fog of the Map view (spec danielrispler/plotkeeper#306, ticket #310): what landed on the default branch (`walked_ref`, #1377) since
+//! The fog of the Map view (spec danielrispler/plotkeeper#306, ticket #310): what landed on the default branch (`Refs::walked`, #1377) since
 //! Daniel last caught up, kept per part as a list of commits, each `thin` or `thick`. Never a count: the window shows only the
 //! strongest, and only what Daniel's effective tier lets through.
 //!
@@ -23,8 +23,8 @@ use std::{
 use studio_workbench::run::{self, RunError, run_until_with_input};
 
 use crate::map::{
-    CheckFailed, Refs, Status, UserState, asked_git, checked_git, git, is_shallow, read_map,
-    read_map_at, read_user, readable, update_user,
+    CheckFailed, Refs, Status, UserState, asked_git, checked_git, compared_with, git, is_shallow,
+    read_map, read_map_at, read_user, readable, update_user,
 };
 use crate::ratify::checked_map_at;
 
@@ -619,11 +619,8 @@ fn walk(
     for line in commits.lines() {
         let (commit, first_parent, subject) = split_listed(line);
         let prev = before.take();
-        // A root commit has nothing to compare. A shallow clone shows its oldest commit as one, and git fails on its `^`.
-        let parent = match first_parent {
-            "" if !is_shallow(repo) => continue,
-            "" => format!("{commit}^"),
-            parent => parent.to_string(),
+        let Some(parent) = compared_with(repo, commit, first_parent) else {
+            continue;
         };
         let changed = checked_git(
             repo,

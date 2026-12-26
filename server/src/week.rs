@@ -9,7 +9,7 @@ use std::{
 use studio_core::KeptTurnFiles;
 use studio_workbench::run;
 
-use crate::map::{GIT_READ_LIMIT, git, walked_ref};
+use crate::map::{GIT_READ_LIMIT, git, walked_tip};
 use crate::stop_rules::merge_number;
 
 #[derive(Debug, Default, Serialize)]
@@ -95,8 +95,8 @@ impl Cache {
     }
 
     fn changes(&self, repo: &Path, now: u64) -> Result<Arc<Changes>, String> {
-        // The ref fog walks (#1377), so a local commit counts before its push.
-        let Some(reference) = walked_ref(repo) else {
+        // The tip fog walks to (#1377), so a local commit counts before its push.
+        let Some(head) = walked_tip(repo)? else {
             return Ok(Arc::default());
         };
         let project = self
@@ -107,7 +107,6 @@ impl Cache {
             .or_default()
             .clone();
         let mut cached = project.lock().unwrap();
-        let head = git(repo, &["rev-parse", "--verify", &reference])?;
         if let Some(history) = &*cached
             && history.head == head
             && (history.read_at..history.expires).contains(&now)

@@ -674,7 +674,7 @@ pub fn rows(
 // ---------------------------------------------------------------------------------------------------------------
 // The map's changes in git.
 
-use crate::map::{CheckFailed, Refs, checked_git, default_ref, git, is_shallow};
+use crate::map::{CheckFailed, Refs, checked_git, compared_with, default_ref, git};
 use studio_workbench::run::RunError;
 
 /// An item the part sheet says is not yet ratified.
@@ -693,8 +693,8 @@ fn pr_of(subject: &str) -> Option<u64> {
 
 pub(crate) struct Landed {
     pub(crate) commit: String,
-    /// Its first parent; none for a root commit, and for the oldest one a shallow clone has.
-    parent: Option<String>,
+    /// Its first parent; empty for a root commit, and for the oldest one a shallow clone has.
+    first_parent: String,
     pub(crate) at: u64,
     pub(crate) pr: Option<u64>,
 }
@@ -734,9 +734,7 @@ fn checked_first_parents(
             let mut parts = line.splitn(4, '\t');
             Some(Landed {
                 commit: parts.next()?.into(),
-                parent: (parts.next()?.split(' ').next())
-                    .filter(|parent| !parent.is_empty())
-                    .map(String::from),
+                first_parent: parts.next()?.split(' ').next()?.into(),
                 at: parts.next()?.parse().ok()?,
                 pr: number(parts.next()?),
             })
@@ -1078,10 +1076,8 @@ pub(crate) fn read_changes(
             if cache.get(&key).is_some() {
                 return Ok(());
             }
-            let old = match &landed.parent {
-                Some(parent) => checked_map_at(repo, parent)?,
-                // The history a shallow clone lacks is not "no map before": git fails on what is missing.
-                None if is_shallow(repo) => checked_map_at(repo, &format!("{}^", landed.commit))?,
+            let old = match compared_with(repo, &landed.commit, &landed.first_parent) {
+                Some(parent) => checked_map_at(repo, &parent)?,
                 None => None,
             };
             let new = checked_map_at(repo, &landed.commit)?;
