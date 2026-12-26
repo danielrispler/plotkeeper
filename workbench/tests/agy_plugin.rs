@@ -259,13 +259,12 @@ fn the_wrapper_passes_agys_pid_to_the_hook() {
     );
     wrapper(&hook, "{}");
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !seen.exists() && Instant::now() < deadline {
+    // The shell makes the file before it writes the line, so wait for the whole line.
+    let line = || fs::read_to_string(&seen).unwrap_or_default();
+    while !line().ends_with('\n') && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert_eq!(
-        fs::read_to_string(&seen).unwrap().trim(),
-        std::process::id().to_string()
-    );
+    assert_eq!(line().trim(), std::process::id().to_string());
 }
 
 // Unix only: it runs the wrapper under `sh`.
