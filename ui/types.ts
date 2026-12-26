@@ -305,6 +305,10 @@ export type HistoryRow = Pick<Session, "id" | "project" | "last_event_at"> & {
 export type HistoryCounts = { history: number; hidden: number };
 /** One page of a view of History, newest first; `more` when rows come after it. */
 export type SessionHistory = HistoryCounts & { rows: HistoryRow[]; more: boolean };
+/** A session deleted for good at `at` (Unix ms) of which something is still there (#1540): `left` names each, in words for the page. */
+export type UnfinishedDeletion = { id: string; at: number; left: string[] };
+/** What deleting a session for good would leave: whether retired cards hold it, and the files that name it but can't be read. */
+export type EraseFacts = { retired_cards: boolean; unreadable: string[] };
 /**
  * A session's terminal (spec #873): the host app's bundle id, `TERM_PROGRAM` and Herdr's terminal id, as its hook read
  * them, and `app`, the app's name from the core's table, null for an app it does not know.
@@ -1272,6 +1276,10 @@ export interface Commands {
   check_output: { args: { session: string; agent?: string | null; call: string }; reply: CheckOutput | null };
   clear_session: { args: { id: string; lastEventAt: number }; reply: void };
   delete_session: { args: { id: string }; reply: void };
+  // For good (#1540). It fails when nothing was deleted, and also when some of the session could not be erased yet.
+  erase_session: { args: { id: string }; reply: void };
+  erase_facts: { args: { id: string }; reply: EraseFacts };
+  unfinished_deletions: { args: None; reply: UnfinishedDeletion[] };
   // `before` is the last row of the page before, or null for the first page.
   history: { args: { query: string; view: "ended" | "hidden"; before: Pick<HistoryRow, "last_event_at" | "id" | "unreadable"> | null }; reply: SessionHistory };
   history_row: { args: { id: string }; reply: HistoryRow | null };

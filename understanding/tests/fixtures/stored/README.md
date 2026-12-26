@@ -163,3 +163,7 @@ session of two turns with a `/clear` between them, a worker, an answered questio
 `state-v19-4/` holds `studio-state.json`, the saved state at format 19 as written once a session keeps that its first event was a resume
 or a fork (`resumed`, #1537): one Claude Code session resumed a minute before its first prompt. `FORMAT` stayed 19: the older samples,
 with no `resumed`, read as not resumed, and an older build passes over the field. `understanding/tests/stored_fixtures.rs` loads it.
+
+`deletion-v1/` holds one file of `deleting/` at version 1, a deletion for good that is not finished (#1540): `sample.1796180400000`, whose
+first line has the session's two ids, its worker, the step the deletion came to (`logged`), its project and two repositories, one whose git
+refs were looked up; then, gzipped, a list of the session's copies, here the one of `session-v1/`. `server/tests/erase.rs` loads it.

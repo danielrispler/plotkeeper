@@ -655,6 +655,21 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
         }),
     ));
     samples.extend(history());
+    samples.push((
+        "UnfinishedDeletion",
+        json(studio_server::erase::UnfinishedDeletion {
+            id: "s1".into(),
+            at: 1_793_265_004_210,
+            left: vec!["the git refs of its turns in /w/app".into()],
+        }),
+    ));
+    samples.push((
+        "EraseFacts",
+        json(studio_server::erase::EraseFacts {
+            retired_cards: true,
+            unreadable: vec!["briefs.unreadable-1793265004210.json".into()],
+        }),
+    ));
     write(
         env!("CARGO_MANIFEST_DIR"),
         "server",
@@ -666,6 +681,8 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
             "Wired",
             "HistoryCounts",
             "SessionHistory",
+            "UnfinishedDeletion",
+            "EraseFacts",
         ],
         &samples,
     );

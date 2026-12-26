@@ -32,6 +32,7 @@ pub mod api;
 pub mod asks;
 pub mod back_a_law;
 pub mod ci_laws;
+pub mod erase;
 pub mod fog;
 pub mod gate_versions;
 pub mod history;
@@ -82,6 +83,7 @@ pub mod switchboard;
 pub mod web;
 pub mod week;
 
+pub use erase::{erase_facts, erase_session, unfinished_deletions};
 pub use learning::*;
 pub use read_loop::{Follower, Notice, ServerEffects, follow, tell, uptime};
 pub use session_files::SessionFiles;
@@ -148,6 +150,13 @@ pub struct App {
     cards: Cards,
     notes: Notes,
     session_files: Mutex<SessionFiles>,
+    /// The event log, beside which the data is.
+    log: PathBuf,
+    /// Held while `studio-state.json` is written: the start's save, on a thread of its own, may still hold a session that is
+    /// deleted for good meanwhile (`erase.rs`). It comes after the session files and before the core.
+    saved_state: Mutex<()>,
+    /// Whether the start's replay read the log to its end: before that, a session may have gone on in lines not read yet.
+    replayed: AtomicBool,
     /// The card writer: `claude -p` or `agy`, as `summaries.writer` says, or the fake when `PLOTKEEPER_CARD_WRITER=fake`, for checks that must not run `claude -p`.
     pub writer: Writer,
     pub writing: TurnWriting,
@@ -386,11 +395,14 @@ impl App {
         if let Err(error) = projects.tidy() {
             log::warn!("the saved project list was not tidied: {error}");
         }
-        Ok(App {
+        let app = App {
             core,
             cards,
             notes,
             session_files: Mutex::new(SessionFiles::open(data.join("sessions"))),
+            log: log.to_owned(),
+            saved_state: Mutex::new(()),
+            replayed: AtomicBool::new(false),
             writer,
             writing,
             notices: Notices::default(),
@@ -423,7 +435,10 @@ impl App {
             births: staleness::Births::at(data.join(staleness::BIRTHS_FILE)),
             switchboard: switchboard::Switchboard::here(),
             issue_titles: pre_flight::IssueTitles::default(),
-        })
+        };
+        // Before anything reads the state, moves a session to its file or writes the index.
+        erase::finish_left(&app);
+        Ok(app)
     }
 
     /// The list changed outside the read loop: it sends it on its next pass.
@@ -763,12 +778,16 @@ pub fn append(lines: &[serde_json::Value]) -> Result<(), String> {
 
 /// Appends `lines` to the event log `log`, its day file the lock's holder picks, under the log's lock, `events.lock`.
 pub fn append_to(log: &Path, lines: &[serde_json::Value]) -> Result<(), String> {
-    let locked = studio_hook::locked(log, Duration::from_secs(60));
-    let mut log = locked
-        .map_err(|e| e.to_string())?
-        .ok_or("the event log stayed locked")?;
+    write_to(log, lines).map(drop).map_err(|e| e.to_string())
+}
+
+/// `append_to`, and returns the log, still locked, for a caller that syncs it.
+fn write_to(log: &Path, lines: &[serde_json::Value]) -> io::Result<studio_hook::Locked> {
+    let locked = studio_hook::locked(log, Duration::from_secs(60))?;
+    let mut log = locked.ok_or_else(|| io::Error::other("the event log stayed locked"))?;
     let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
-    log.write_all(text.as_bytes()).map_err(|e| e.to_string())
+    log.write_all(text.as_bytes())?;
+    Ok(log)
 }
 
 // The pull requests and the landed tasks, looked up with `gh`.

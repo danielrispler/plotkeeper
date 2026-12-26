@@ -84,6 +84,16 @@ impl Studio {
         }
     }
 
+    /// When each session deleted for good was, by each of its ids, as `erase` was told.
+    pub fn erased(&self) -> &BTreeMap<String, u64> {
+        &self.erased
+    }
+
+    /// The sessions that have a subagent `id`: a fork goes on with the subagents of the session it copies.
+    pub fn with_subagent<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a Session> {
+        self.known().filter(move |s| s.subagent(id).is_some())
+    }
+
     /// Whether the log line `line` is of a session deleted for good, from up to its deletion.
     pub(super) fn is_erased(&self, line: &str) -> bool {
         #[derive(Deserialize)]
