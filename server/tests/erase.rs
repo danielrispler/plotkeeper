@@ -1413,7 +1413,9 @@ fn only_another_sessions_damaged_file_is_named_before_the_deletion() {
 
     let facts = running.call("erase_facts", json!({ "id": GONE })).unwrap();
 
-    assert_eq!(facts["unreadable"], json!([other]));
+    // As this system writes a path.
+    let named = Path::new("sessions").join("x.session");
+    assert_eq!(facts["unreadable"], json!([named]));
     erase(&running, GONE).unwrap();
     assert!(!folder.path(&own).exists());
     assert_eq!(
