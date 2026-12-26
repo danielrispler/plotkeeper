@@ -568,10 +568,15 @@ impl SessionFiles {
         shared.collect()
     }
 
-    /// The files that can't be read and whose text names one of `ids`, each by its path.
-    pub(crate) fn unread_naming(&self, ids: &BTreeSet<String>) -> Vec<PathBuf> {
+    /// The files that can't be read and whose text names one of `ids`, each by its path, but for those of the sessions `but`.
+    pub(crate) fn unread_naming(
+        &self,
+        ids: &BTreeSet<String>,
+        but: &BTreeSet<String>,
+    ) -> Vec<PathBuf> {
         let damaged = (self.entries.iter()).filter(|(_, e)| e.state == FileState::Damaged);
-        (damaged.map(|(own, _)| self.file(own)))
+        (damaged.filter(|(own, _)| !but.contains(*own)))
+            .map(|(own, _)| self.file(own))
             // Nothing tells what one holds that can't be opened.
             .filter(|file| fs::read(file).map_or(true, |text| crate::erase::names(&text, ids)))
             .collect()
@@ -594,7 +599,7 @@ impl SessionFiles {
     }
 
     /// Erases the session of `erasure`, which `forget` was told, from the folder: its own file, its row in the index, and its ids
-    /// where another session's file lists one as an alias. Returns what failed.
+    /// where another session's file lists one as an alias. The caller syncs the folder. Returns what failed.
     pub(crate) fn erase(&mut self, erasure: &Erasure) -> Vec<String> {
         let Erasure { ids, at } = erasure;
         if !self.listed {
@@ -605,7 +610,7 @@ impl SessionFiles {
         for id in ids {
             let file = self.file(id);
             let erased = match is_until(&file, *at) {
-                Ok(true) => fs::remove_file(&file).and_then(|()| sync_folder(&self.dir)),
+                Ok(true) => fs::remove_file(&file),
                 Ok(false) => Ok(()),
                 Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
                 Err(e) => Err(e),
@@ -847,7 +852,7 @@ fn summary(line: &[u8]) -> io::Result<Summary> {
 
 /// Whether the session file `path` is of a session that began up to `at`: by when it was written, when it doesn't say.
 fn is_until(path: &Path, at: u64) -> io::Result<bool> {
-    let written = crate::erase::written_until(path, at)?;
+    let written = studio_hook::written_until(path, at)?;
     Ok(match read_summary(path) {
         Ok(summary) => summary.started_at <= at,
         Err((_, Some(known))) => known.started_at <= at,
@@ -864,8 +869,7 @@ fn without_aliases(path: &Path, ids: &BTreeSet<String>) -> io::Result<()> {
     let new = zipped(&summary, &stored)?;
     studio_workbench::write_checked(path, &new, |new| {
         parsed(new).is_ok_and(|read| read == (summary, stored))
-    })?;
-    path.parent().map_or(Ok(()), sync_folder)
+    })
 }
 
 /// Reads the session file `path` whole.

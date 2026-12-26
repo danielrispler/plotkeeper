@@ -68,7 +68,10 @@ fn a_deleted_sessions_records_go_and_those_since_and_of_others_stay() {
     let old = |id: &str| records(id).iter().for_each(|name| put(data, name, AT));
     old("gone");
     old("other");
-    let others: Vec<String> = records("other").into();
+    // A hook of a resume can wait on the lock, so the prune takes that (`remove_record`).
+    let mut others: Vec<String> = records("other").into();
+    others.push("turns/gone.lock".into());
+    others.sort();
 
     erase_session(data, "gone", AT).unwrap();
     assert_eq!(all(data), others);
@@ -84,10 +87,7 @@ fn a_deleted_sessions_records_go_and_those_since_and_of_others_stay() {
     erase_session(data, "gone", AT).unwrap();
     let mut left = all(data);
     left.retain(|name| !others.contains(name));
-    assert_eq!(
-        left,
-        ["asks/gone/n4.json", "turns/gone.json", "turns/gone.lock"]
-    );
+    assert_eq!(left, ["asks/gone/n4.json", "turns/gone.json"]);
 }
 
 /// A hook that holds the record's lock is waited for, so it can't put its record back after.
@@ -106,5 +106,5 @@ fn a_deletion_waits_for_the_hook_that_writes_the_record() {
         drop(held);
         erased.join().unwrap().unwrap();
     });
-    assert_eq!(all(data), ["turns"]);
+    assert_eq!(all(data), ["turns/s.lock"]);
 }

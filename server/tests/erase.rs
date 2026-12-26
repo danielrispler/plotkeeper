@@ -300,14 +300,16 @@ fn by_name(folder: &Folder) -> BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
-/// The files that name the deleted session, but for the log's and the ones that keep it: retired cards, and what can't be read.
+/// The files that name the deleted session, but for the log's and the ones that keep it: retired cards, what can't be read, and the
+/// lock of its turn's record, which is empty and goes with the hook's prune.
 fn naming(folder: &Folder) -> Vec<String> {
     let stays = ["cards-v1.json", "cards-v2.json", ASIDE_BROKEN, UNREADABLE];
     let files = by_name(folder).into_iter();
     files
         .filter(|(name, text)| {
             let names = names_it(name.as_bytes()) || names_it(text);
-            names && !name.starts_with("events/") && !stays.contains(&name.as_str())
+            let lock = name.starts_with("turns/") && name.ends_with(".lock");
+            names && !lock && !name.starts_with("events/") && !stays.contains(&name.as_str())
         })
         .map(|(name, _)| name)
         .collect()
@@ -361,7 +363,7 @@ fn a_deleted_session_is_in_no_file_and_the_others_are_as_they_were() {
         assert_eq!(seen(&running), [KEPT.to_owned()].into(), "{kept:?}");
         let after = by_name(&folder);
         for (name, bytes) in &before {
-            let its_own = names_it(name.as_bytes())
+            let its_own = names_it(name.as_bytes()) && !name.ends_with(".lock")
                 || name.contains(".tmp") && names_it(bytes)
                 || name == "watching.json";
             if its_own {
@@ -1039,6 +1041,61 @@ fn a_store_that_does_not_parse_is_named_before_the_deletion() {
         facts,
         json!({ "retired_cards": false, "unreadable": ["risk-notes.json"] })
     );
+}
+
+/// Of the session files that can't be read, the page names another session's before the deletion, and not the session's own, an earlier
+/// part of what memory has: that one goes with it.
+#[test]
+fn only_another_sessions_damaged_file_is_named_before_the_deletion() {
+    let folder = Folder::new();
+    folder.write(&ended(GONE, "p1", MIDNIGHT));
+    drop(folder.start(MIDNIGHT + 12 * DAY));
+    assert_eq!(folder.stored(), [GONE]);
+    folder.write(&ended(GONE, "p2", MIDNIGHT + 13 * DAY));
+    drop(folder.start(MIDNIGHT + 13 * DAY + 2 * HOUR));
+    let damaged = format!("{{\"version\":1,\"ids\":[\"{GONE}\"],");
+    let (own, other) = (format!("sessions/{GONE}.session"), "sessions/x.session");
+    put(&folder, &own, &damaged);
+    put(&folder, other, &damaged);
+    let running = folder.start(MIDNIGHT + 13 * DAY + 3 * HOUR);
+    assert_eq!(running.in_memory(), [GONE]);
+
+    let facts = running.call("erase_facts", json!({ "id": GONE })).unwrap();
+
+    assert_eq!(facts["unreadable"], json!([other]));
+    erase(&running, GONE).unwrap();
+    assert!(!folder.path(&own).exists());
+    assert_eq!(
+        std::fs::read_to_string(folder.path(other)).unwrap(),
+        damaged
+    );
+}
+
+/// A folder that can't be synced may lose a rename or a removal in a power cut, so its step is not said to be done, and the next try
+/// does it again.
+// Unix only: the mode keeps the folder from being opened, as a sync does, and Windows syncs none.
+#[cfg(unix)]
+#[test]
+fn a_step_is_done_only_once_its_folders_are_synced() {
+    for (blocked, done) in [
+        (".", "logged"),
+        ("sessions", "stores"),
+        ("usage", "stores"),
+        ("asks", "stores"),
+    ] {
+        let (folder, running) = filled(Kept::Stored, false);
+        std::fs::create_dir(folder.path("deleting")).unwrap();
+        mode(&folder, blocked, 0o300);
+
+        let failed = erase(&running, GONE).unwrap_err();
+
+        mode(&folder, blocked, 0o700);
+        assert!(failed.contains("Permission denied"), "{blocked}: {failed}");
+        assert_eq!(deletion_in(&folder).0["step"], done, "{blocked}");
+        let args = json!({ "id": GONE, "at": unfinished(&running)[0]["at"] });
+        running.call("retry_deletion", args).unwrap();
+        assert_eq!(naming(&folder), Vec::<String>::new(), "{blocked}");
+    }
 }
 
 /// A repository in a folder of the test's own, with refs that are of no session and one under the deleted session's name that no

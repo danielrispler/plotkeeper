@@ -7,7 +7,7 @@ mod paths;
 pub mod rollout;
 pub mod sys;
 
-pub use erase::erase_session;
+pub use erase::{erase_session, written_until};
 
 use std::{
     env, fs,

@@ -40,7 +40,6 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::UNIX_EPOCH,
 };
 use studio_core::{
     Erasure, Position, StoredSession, Studio, is_state_without, line_session, project_of,
@@ -304,16 +303,17 @@ pub fn erase_facts(app: &App, id: &str) -> Result<EraseFacts, String> {
     let mut files = app.session_files();
     let core = app.core();
     let own = files.named(&core, id).ok_or(NO_SESSION)?;
-    let mut ids: BTreeSet<String> = files.ids_alone(&core, &own).into_iter().collect();
+    let its_own: BTreeSet<String> = files.ids_alone(&core, &own).into_iter().collect();
     let here = core.stored(&own);
     drop(core);
     let copy = here.map_or_else(|| files.copy(&own).ok_or(NO_SESSION.into()).flatten(), Ok)?;
+    let mut ids = its_own.clone();
     ids.extend(subagents(&copy));
     let data = data(app);
     let retired = ["cards.json", "cards-v1.json", "cards-v2.json"];
     let retired_cards =
         (retired.iter()).any(|name| fs::read(data.join(name)).is_ok_and(|text| names(&text, &ids)));
-    let mut unreadable = files.unread_naming(&ids);
+    let mut unreadable = files.unread_naming(&ids, &its_own);
     drop(files);
     let of_ids = Erasure {
         ids: ids.clone(),
@@ -517,13 +517,6 @@ pub(crate) fn names(text: &[u8], ids: &BTreeSet<String>) -> bool {
         let ends = |at: usize| text[at + start.len()..].starts_with(['"', '@']);
         text.match_indices(start).any(|(at, _)| ends(at))
     })
-}
-
-/// Whether `file` was last written up to `at`.
-pub(crate) fn written_until(file: &Path, at: u64) -> io::Result<bool> {
-    let written = fs::metadata(file)?.modified()?;
-    let written = written.duration_since(UNIX_EPOCH).unwrap_or_default();
-    Ok(written.as_millis() <= u128::from(at))
 }
 
 const NO_SESSION: &str = "plotkeeper has no such session";
@@ -803,7 +796,7 @@ fn cut_states_of(app: &App, at: u64, said: &Deletion) -> Vec<String> {
     }
     let temporary = temporary_naming(&data, &said.all_ids());
     let mut files = app.session_files();
-    let swept = temporary.and_then(|temporary| sweep(app, &temporary));
+    let swept = temporary.and_then(|temporary| sweep(app, &data, &temporary));
     failed.extend(swept.err().map(|e| format!("a temporary file: {e}")));
     let this = |deletion: &Unfinished| deletion.is(&said.ids[0], at);
     let Some(index) = files.deletions.iter().position(this) else {
@@ -1111,6 +1104,8 @@ fn forget(app: &App, deletion: &Deletion) -> Vec<String> {
     }
     if failed.is_empty() {
         app.writing.forget(&ids);
+        let synced = sync_folders(&data(app), &["."]);
+        failed.extend(synced.err().map(|e| format!("the data folder: {e}")));
     }
     failed
 }
@@ -1134,7 +1129,7 @@ fn erase_data(app: &App, files: &mut SessionFiles, erasure: &Erasure) -> Vec<Str
     {
         let name = format!("usage/{id}.json");
         let usage = data.join(&name);
-        let erased = match written_until(&usage, *at) {
+        let erased = match studio_hook::written_until(&usage, *at) {
             Ok(true) => fs::remove_file(&usage),
             Ok(false) => Ok(()),
             Err(e) => Err(e),
@@ -1145,7 +1140,30 @@ fn erase_data(app: &App, files: &mut SessionFiles, erasure: &Erasure) -> Vec<Str
             studio_hook::erase_session(data, id, *at),
         );
     }
+    let mut folders = vec![
+        ".".into(),
+        "sessions".into(),
+        "usage".into(),
+        "turns".into(),
+    ];
+    for kept in ["asks", "blocked", "passes"] {
+        folders.push(kept.into());
+        let safe = ids
+            .iter()
+            .filter(|id| studio_hook::answer::is_file_safe(id));
+        folders.extend(safe.map(|id| format!("{kept}/{id}")));
+    }
+    fail("the data folder", sync_folders(data, &folders));
     failed
+}
+
+/// Makes what was renamed into `folders` of the data folder `data`, or deleted there, last through a power cut. A step is done only
+/// then: no later try does it again.
+fn sync_folders(data: &Path, folders: &[impl AsRef<Path>]) -> io::Result<()> {
+    for folder in folders {
+        there(sync_folder(&data.join(folder)))?;
+    }
+    Ok(())
 }
 
 /// Stops the watching of the session, and deletes the file that says so to the hook. A session that came back stays watched.
@@ -1243,7 +1261,7 @@ fn temporary_naming(data: &Path, ids: &BTreeSet<String>) -> io::Result<Vec<PathB
 
 /// Deletes those of `temporary` that are still there. The caller holds the session files' lock and the saved state's, and with the
 /// others that write such a file held too none is being written: each is a crash's.
-fn sweep(app: &App, temporary: &[PathBuf]) -> io::Result<()> {
+fn sweep(app: &App, data: &Path, temporary: &[PathBuf]) -> io::Result<()> {
     let cards = app.cards();
     let notes = app.notes();
     let watching = app.watching();
@@ -1251,7 +1269,8 @@ fn sweep(app: &App, temporary: &[PathBuf]) -> io::Result<()> {
         there(fs::remove_file(path))?;
     }
     drop((cards, notes, watching));
-    Ok(())
+    // The saved states were cut there too.
+    sync_folders(data, &[".", "sessions"])
 }
 
 /// The data folder, which holds the event log.
