@@ -50,7 +50,7 @@ The reply is the brief: a title, steps (kinds Where, Before, Now, Must stay true
 
 ### Past PR stories
 
-The hand-run trial (#1415) uses the server’s writer. Run `cargo run -p studio-server --example past_story -- PROJECT LANDED_COMMIT OUTPUT [--no-gh]` with the full commit id and a data folder outside the repository. Opening the panel or calling `pr_brief` for a merged PR starts no write. Each landed commit can have one write in progress in the server. It uses the configured model and effort even with `prBriefs.auto` off, runs the head checks, and starts neither Map text review nor a pre-flight note.
+The hand-run trial (#1415) uses the server’s writer. Run `sh scripts/check/muzzle.sh trial cargo build -p studio-server --example past_story && cargo run -p studio-server --example past_story -- PROJECT LANDED_COMMIT OUTPUT [--no-gh]` with the full commit id and a data folder outside the repository. Opening the panel or calling `pr_brief` for a merged PR starts no write. Each landed commit can have one write in progress in the server. It uses the configured model and effort even with `prBriefs.auto` off, runs the head checks, and starts neither Map text review nor a pre-flight note.
 
 The story compares the landing with its first parent, even for a merge whose branch is gone. Its map diff is the PR’s own. The writer gets the landing date and today’s map, the map `read_map` reads before pending edits, with the user’s tier overrides. That map places the parts even when the commit has its own map. **See the code** uses the same placement and comparison.
 

@@ -2,7 +2,7 @@
 //! `claude` and `srt`, that background runs are contained.
 //!
 //! ```sh
-//! cargo build -p studio-server --bin plotkeeper-run --example sandbox_gate
+//! sh scripts/check/muzzle.sh gate-build cargo build -p studio-server --bin plotkeeper-run --example sandbox_gate
 //! target/debug/examples/sandbox_gate [--real] <evidence folder> [probe ...]
 //! ```
 //!

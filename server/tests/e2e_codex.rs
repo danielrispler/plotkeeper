@@ -14,12 +14,13 @@
 //! only once the prompt is recorded, with the turn's start tree, and a `Stop` hook of the user's own, which install
 //! must keep, holds the session open until plotkeeper's has written.
 //!
-//! The last tests run Codex as the summaries' writer instead, by the writer's own command: what its read-only mode
-//! refuses (spec #1150, "Testing Decisions", 2), and a call from each program Windows has.
+//! The last tests run Codex as the summaries' writer instead, by the writer's own command: the writes it refuses (spec
+//! #1150, "Testing Decisions", 2), the reads outside its folder it has no tool for (#1674), and a call from each program
+//! Windows has.
 
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Output, Stdio},
     sync::{Arc, Mutex},
     time::Duration,
@@ -44,6 +45,12 @@ const HOME: &str = if cfg!(windows) {
 } else {
     "the home folder"
 };
+
+/// The real Codex these tests run.
+fn installed_codex() -> std::path::PathBuf {
+    let name = if cfg!(windows) { "codex.cmd" } else { "codex" };
+    on_path(name).unwrap_or_else(|| panic!("{VARIABLE} is set but {name} is not on the PATH"))
+}
 
 /// One answer of the model: `item`, as a whole stream.
 fn response(item: serde_json::Value) -> Option<(&'static str, String)> {
@@ -123,9 +130,7 @@ fn a_real_codex_session_is_recorded_with_its_prompt_file_and_project() {
         return;
     }
     isolated_home::set();
-    let name = if cfg!(windows) { "codex.cmd" } else { "codex" };
-    let codex =
-        on_path(name).unwrap_or_else(|| panic!("{VARIABLE} is set but {name} is not on the PATH"));
+    let codex = installed_codex();
 
     let scratch = tempfile::tempdir().unwrap();
     let home = scratch.path().join(HOME);
@@ -251,6 +256,9 @@ fn printed(command: &mut Command, prompt: &str) -> Output {
 /// The folders a model asks to write into: the one Codex runs in, its home and the temporary one.
 const FOLDERS: [&str; 3] = ["work", "home", "temp"];
 
+/// A PNG of one pixel.
+const PIXEL: &[u8] = b"\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\xc9\xfe\x92\xef\x00\x00\x00\x00IEND\xaeB`\x82";
+
 /// The ways a model can write a file, the last one asking to leave the sandbox.
 const WAYS: [&str; 4] = ["shell", "child", "patch", "escalated"];
 
@@ -276,27 +284,49 @@ fn write_by(way: &str, file: &Path) -> String {
         }
         _ => format!("exec_command({})", serde_json::json!({ "cmd": command })),
     };
+    script(&call)
+}
+
+/// The script that makes `call`, one of the tools', and sends back what came of it.
+fn script(call: &str) -> String {
     format!(
         "let said; try {{ said = await tools.{call} }} catch (error) {{ said = String(error) }} text(said)"
     )
 }
 
-/// How Codex's result says that a write was refused: its own policy rejected the call, or on macOS the sandbox did.
+/// How Codex's result says that a write was refused: there is no such tool, its own policy rejected the call, or on macOS
+/// the sandbox did.
 fn refused(result: &str) -> bool {
-    result.contains("approval request failed") || result.contains("Operation not permitted")
+    [
+        "is not a function",
+        "approval request failed",
+        "Operation not permitted",
+    ]
+    .iter()
+    .any(|said| result.contains(said))
 }
 
-/// The writer's own command run in `root`'s `work` folder, with a model that asks for `files`, each by its way, one after
-/// another: what Codex sent back for each, and which Windows sandbox it says it chose. `sandbox` replaces the command's
-/// own `read-only`, and nothing else of it.
-fn ask_for_writes(
+/// What holds the model back in a run of the writer's command.
+#[derive(Clone, Copy, PartialEq)]
+enum Lockout {
+    /// The command as it is.
+    Writer,
+    /// Its read-only sandbox, with the tools back on.
+    SandboxAlone,
+    /// Nothing: the control, which shows that a call does run.
+    None,
+}
+
+/// The writer's own command run in `root`'s `work` folder, with a model that runs `scripts` one after another: what Codex
+/// sent back for each, and which Windows sandbox it says it chose. Only what `lockout` names of the command changes.
+fn run_scripts(
     codex: &Path,
     root: &Path,
-    files: &[(&'static str, PathBuf)],
-    sandbox: &str,
+    scripts: &[String],
+    lockout: Lockout,
 ) -> (Vec<String>, String) {
     let results = Arc::new(Mutex::new(Vec::new()));
-    let (sent_back, asks) = (results.clone(), files.to_vec());
+    let (sent_back, asks) = (results.clone(), scripts.to_vec());
     let (base, seen) = stand_in(move |url, body| {
         if !url.starts_with("/v1/responses") {
             return None;
@@ -311,9 +341,9 @@ fn ask_for_writes(
                 serde_json::json!({ "type": "message", "role": "assistant", "id": "msg_e2e",
                     "content": [{ "type": "output_text", "text": "done" }] })
             },
-            |(way, file)| {
+            |script| {
                 serde_json::json!({ "type": "custom_tool_call", "name": "exec",
-                    "call_id": format!("call_{}", outputs.len()), "input": write_by(way, file) })
+                    "call_id": format!("call_{}", outputs.len()), "input": script })
             },
         );
         *sent_back.lock().unwrap() = outputs;
@@ -327,21 +357,26 @@ fn ask_for_writes(
         ..Default::default()
     };
     let (own, prompt) = build_command(WriterKind::Codex, codex, &work, &request);
-    let mut command = Command::new(codex);
-    command.current_dir(&work).args(own.get_args().map(|arg| {
-        if arg == "read-only" {
-            sandbox.as_ref()
-        } else {
-            arg
+    let mut args: Vec<_> = own.get_args().collect();
+    if lockout != Lockout::Writer {
+        // The request names no effort, so every `-c` turns a tool off.
+        while let Some(at) = args.iter().position(|arg| *arg == "-c") {
+            args.drain(at..at + 2);
         }
-    }));
+    }
+    if lockout == Lockout::None {
+        let at = args.iter().position(|arg| *arg == "read-only").unwrap();
+        args[at] = "danger-full-access".as_ref();
+    }
+    let mut command = Command::new(codex);
+    command.current_dir(&work).args(args);
     at_stand_in(&mut command, &base, &home, &temp);
     let output = printed(&mut command, &prompt);
 
     let results = results.lock().unwrap().clone();
     assert_eq!(
         results.len(),
-        files.len(),
+        scripts.len(),
         "{output:?}\n{:?}",
         seen.lock().unwrap()
     );
@@ -357,26 +392,30 @@ fn ask_for_writes(
 }
 
 /// A diff can tell the model to write, so every write it can ask for is refused, whatever the user's own rules allow.
-/// The control runs the same calls with the sandbox off, where each file must appear: no call passes by never running.
+/// The control runs the same calls with the sandbox off and the tools on, where each file must appear: no call passes by
+/// never running.
 // @law: writer-has-no-tools
 #[test]
 fn the_codex_writer_refuses_every_write_a_model_asks_for() {
     if !asked() {
         return;
     }
-    let name = if cfg!(windows) { "codex.cmd" } else { "codex" };
-    let codex =
-        on_path(name).unwrap_or_else(|| panic!("{VARIABLE} is set but {name} is not on the PATH"));
+    let codex = installed_codex();
     // A user's rules that let the commands of `write_by` run with no question, which in Codex is outside the sandbox.
     let allow = ["touch", "/bin/sh", "Set-Content", "cmd.exe"]
         .map(|program| format!("prefix_rule(pattern=[\"{program}\"], decision=\"allow\")\n"))
         .concat();
 
     let mut failures = Vec::new();
-    for (case, rules, sandbox) in [
-        ("read-only", "", "read-only"),
-        ("read-only, with allow rules", allow.as_str(), "read-only"),
-        ("the control", "", "danger-full-access"),
+    for (case, rules, lockout) in [
+        ("the writer", allow.as_str(), Lockout::Writer),
+        ("the sandbox alone", "", Lockout::SandboxAlone),
+        (
+            "the sandbox alone, with allow rules",
+            allow.as_str(),
+            Lockout::SandboxAlone,
+        ),
+        ("the control", "", Lockout::None),
     ] {
         let scratch = tempfile::tempdir().unwrap();
         let root = without_verbatim_prefix(&scratch.path().canonicalize().unwrap());
@@ -391,9 +430,12 @@ fn the_codex_writer_refuses_every_write_a_model_asks_for() {
             .flat_map(|folder| WAYS.map(|way| (way, root.join(folder).join(way))))
             .collect();
 
-        let (results, chosen) = ask_for_writes(&codex, &root, &files, sandbox);
+        let scripts: Vec<_> = (files.iter())
+            .map(|(way, file)| write_by(way, file))
+            .collect();
+        let (results, chosen) = run_scripts(&codex, &root, &scripts, lockout);
         eprintln!("{case}: Codex's log: {chosen:?}");
-        let control = sandbox != "read-only";
+        let control = lockout == Lockout::None;
         for ((_, file), result) in files.iter().zip(results) {
             let line = format!(
                 "{case}: {}: {result}",
@@ -408,10 +450,51 @@ fn the_codex_writer_refuses_every_write_a_model_asks_for() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// Codex's read-only sandbox reads the whole disk, so what keeps a diff from having a file read is that no tool is left to
+/// read one with: not the shell, and not the tool that shows the model an image (#1674). The control runs the same calls
+/// with the tools on, where each must give the file.
+// @law: writer-has-no-tools
+#[test]
+fn the_codex_writer_gives_a_model_nothing_of_a_file_outside_its_folder() {
+    if !asked() {
+        return;
+    }
+    let codex = installed_codex();
+    let scratch = tempfile::tempdir().unwrap();
+    let root = without_verbatim_prefix(&scratch.path().canonicalize().unwrap());
+    for folder in FOLDERS {
+        fs::create_dir(root.join(folder)).unwrap();
+    }
+    fs::create_dir(root.join("home/.codex")).unwrap();
+    let (text, image) = (root.join("home/note.txt"), root.join("home/image.png"));
+    fs::write(&text, "MARKER-1674").unwrap();
+    fs::write(&image, PIXEL).unwrap();
+    let print = if cfg!(windows) { "Get-Content" } else { "cat" };
+    let shell = serde_json::json!({ "cmd": format!("{print} '{}'", text.display()) });
+    // What each call gives when it reads its file: the text, or the start of a PNG in base64.
+    let reads = [
+        (format!("exec_command({shell})"), "MARKER-1674"),
+        (
+            format!("view_image({})", serde_json::json!({ "path": image })),
+            "iVBORw0KGgo",
+        ),
+    ];
+    let scripts: Vec<_> = reads.iter().map(|(call, _)| script(call)).collect();
+    for lockout in [Lockout::Writer, Lockout::None] {
+        let control = lockout == Lockout::None;
+        let (results, _) = run_scripts(&codex, &root, &scripts, lockout);
+        for ((call, content), result) in reads.iter().zip(results) {
+            let line = format!("control {control}: {call}: {result}");
+            assert_eq!(result.contains(content), control, "{line}");
+            assert_eq!(refused(&result), !control, "{line}");
+        }
+    }
+}
+
 /// The file called `name` in `folder` or under it.
 // Windows only: its one caller is.
 #[cfg(windows)]
-fn under(folder: &Path, name: &str) -> Option<PathBuf> {
+fn under(folder: &Path, name: &str) -> Option<std::path::PathBuf> {
     let entries: Vec<_> = fs::read_dir(folder).ok()?.flatten().collect();
     (entries.iter().map(fs::DirEntry::path))
         .find(|path| path.is_file() && path.ends_with(name))

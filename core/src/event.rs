@@ -164,6 +164,8 @@ pub(crate) enum Happened {
     /// the studio's line, which makes the session need him.
     RoundExtracted(String),
     Deleted,
+    /// Daniel took the deleted mark off the session (`crate::UNHIDE`).
+    Unhidden,
     /// Daniel cleared the session off the list (`crate::CLEAR`), which is no `/clear`: with the `last_event_at` his page
     /// saw, `None` on an older line.
     TakenOffList(Option<u64>),

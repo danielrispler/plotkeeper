@@ -4,7 +4,7 @@
 
 use crate::common;
 use serde_json::{Value, json};
-use studio_core::{State, Studio};
+use studio_core::{Output, State, Studio};
 
 const ID: &str = "5b1e0c7a-2d94-4f63-a8e1-9c3f6d20b417";
 
@@ -136,6 +136,91 @@ fn a_deleted_session_stays_deleted_while_its_events_keep_arriving() {
 
     studio.apply(&event("SessionStart", 4_000, json!({ "source": "resume" })));
     assert_eq!(studio.sessions().len(), 1, "a resume does");
+}
+
+// Unhide (#1536): a `StudioUnhide` line puts a hidden session back where its state says, live, after a restart from the
+// saved state and after a full replay, and is no event of the session.
+#[test]
+fn an_unhidden_session_is_back_where_its_state_says_live_and_after_each_kind_of_restart() {
+    let line = |name: &str, at: u64| {
+        json!({ "session_id": ID, "hook_event_name": name, "studio_received_ms": at }).to_string()
+    };
+    let day = "2026-12-02.jsonl";
+    let start = event("SessionStart", 1_000, json!({ "source": "startup" }));
+    let end = event("SessionEnd", 2_000, json!({ "reason": "other" }));
+    // What came before the hide, and the state and `off_list` the session is back with.
+    for (case, before, back) in [
+        ("its agent open", vec![&start], (State::YourTurn, false)),
+        ("ended", vec![&start, &end], (State::Ended, false)),
+        (
+            "cleared too",
+            vec![&start, &line("StudioClear", 2_000)],
+            (State::YourTurn, true),
+        ),
+    ] {
+        let log: Vec<String> = (before.into_iter().cloned())
+            .chain([line("StudioDelete", 3_000), line("StudioUnhide", 4_000)])
+            .collect();
+        let (unhide, hidden) = log.split_last().unwrap();
+        let mut live = Studio::default();
+        live.next_file(day);
+        for line in hidden {
+            live.apply(line);
+        }
+        assert!(live.sessions().is_empty(), "{case}: hidden");
+        let mut restarted = Studio::default();
+        assert!(restarted.resume(&live.save(), |_| Some(u64::MAX)).is_some());
+        let session_id = ID.to_owned();
+        assert_eq!(
+            live.apply(unhide),
+            [Output::Unhidden { session_id }],
+            "{case}"
+        );
+        restarted.replay(unhide);
+        for (how, studio) in [
+            ("live", &live),
+            ("after a restart", &restarted),
+            ("a full replay", &Studio::replayed(&log)),
+        ] {
+            let rows: Vec<_> = (studio.sessions().iter())
+                .map(|s| (s.state, s.off_list))
+                .collect();
+            assert_eq!(rows, [back], "{case}, {how}");
+            let last = studio.session(ID).unwrap().agent.last_event_at;
+            assert!(last < 3_000, "{case}, {how}: the line is no event of it");
+        }
+    }
+
+    // In a running turn a line of the session's own that names a new folder asks for its fingerprint; the unhide never does.
+    let prompt = json!({ "prompt": "Go.", "prompt_id": "p-1" });
+    let running = Studio::replayed([start, event("UserPromptSubmit", 2_000, prompt)]);
+    let named = |name: &str| {
+        let line = json!({ "session_id": ID, "hook_event_name": name, "cwd": "/elsewhere", "studio_received_ms": 5_000 });
+        running.fingerprint_folders(&line.to_string()).len()
+    };
+    assert_eq!((named("PreToolUse"), named("StudioUnhide")), (1, 0));
+
+    let nobody = Studio::replayed([line("StudioUnhide", 1)]);
+    assert!(nobody.sessions().is_empty(), "an unknown session adds none");
+}
+
+#[test]
+fn the_hidden_sessions_come_newest_first_by_their_last_event_and_leave_out_the_listed() {
+    // Each session's last event, in no order; "6" stays in the list.
+    let log = [3, 7, 1, 6, 5, 2, 4].map(|n: u64| {
+        let start = json!({ "session_id": n.to_string(), "hook_event_name": "SessionStart", "studio_received_ms": n * 1_000 });
+        let hide = json!({ "session_id": n.to_string(), "hook_event_name": "StudioDelete", "studio_received_ms": 9_000 });
+        [start, hide].map(|line| line.to_string())
+    });
+    let lines = log.iter().flatten().filter(|line| {
+        let line: Value = serde_json::from_str(line).unwrap();
+        line["session_id"] != "6" || line["hook_event_name"] == "SessionStart"
+    });
+    let studio = Studio::replayed(lines);
+    let hidden: Vec<&str> = (studio.hidden_sessions().into_iter())
+        .map(|s| s.agent.id.as_str())
+        .collect();
+    assert_eq!(hidden, ["7", "5", "4", "3", "2", "1"]);
 }
 
 /// Whether the list sends the session, and with which `off_list`.

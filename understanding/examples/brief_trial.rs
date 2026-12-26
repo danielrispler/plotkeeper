@@ -3,6 +3,7 @@
 //! the neutral folder), checks the reply (code checks, the claim check, the one retry) and stores the brief, so judging a brief by hand judges what Studio
 //! writes. Run it outside auto mode (`claude -p` nested), from the repository's root:
 //!
+//! `sh scripts/check/muzzle.sh trial cargo build -q -p studio-understanding --example brief_trial`, then
 //! `cargo run -q -p studio-understanding --example brief_trial -- --out <dir> [--model opus] 274 276 317`
 //!
 //! Under `--out <dir>`, per PR: `<n>-facts.txt`, `<n>-budget.md`, `<n>-brief.json` (the stored brief, flags on

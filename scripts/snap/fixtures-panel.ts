@@ -4,7 +4,7 @@ import { type Fixture, foldHarness } from "./base.ts";
 import { briefOf, busyPlace, busySessions, mapFile, mapOpened, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, subagent } from "./fixtures-shared.ts";
 import { savedCheckout, week, zonesFile } from "./fixtures-map.ts";
 import { planWaiting } from "./rail-fixtures.ts";
-import type { BriefChapter, BriefView, PastGh, PastOffer, PrPanel, RatifyRow, ReadyPr, Round, Session, SessionCall, Turn, TurnCheck, TurnSummary } from "../../ui/types.ts";
+import type { BriefChapter, BriefView, HiddenSession, PastGh, PastOffer, PrPanel, RatifyRow, ReadyPr, Round, Session, SessionCall, Turn, TurnCheck, TurnSummary } from "../../ui/types.ts";
 
 export const mapSheetWeek = (): Fixture =>
   mapOpened(`
@@ -890,6 +890,69 @@ export const mapPanelHistory = (): Fixture =>
   realPointer: true,
   budget: 8000,
 });
+const hiddenRow = (id: string, name: string, extra: Partial<HiddenSession> = {}): HiddenSession => ({
+  id, agent: "claude", name, prompt_name: null, identity: { issue: null, branch: null, pr: null, worktree: "", name: "" }, folder_name: "plotkeeper", project: "/w/plotkeeper",
+  turns: [], transcript: { branch: "main" }, last_event_at: Date.now() - 86400e3, state: "ended", off_list: false, ...extra,
+});
+const hiddenRows = [
+  hiddenRow("h1", "Trial of the agy hook"),
+  hiddenRow("h2", "", { name: null, agent: "codex", state: "idle", turns: [{ prompt: "Stop sending the deleted shapes to everyone in the room" }], transcript: { branch: "issue-1536-hidden" } }),
+  hiddenRow("h3", "A name of the kind the writer gives a long session, cut where the panel ends and read in full on hover"),
+];
+/**
+ * History's Hidden view (#1536), reached from the list's link: the switch says how many, each row has Unhide and opens nothing, and the search
+ * is its own. With real keys: a press on the switch keeps the keyboard on it, and Unhide hands it to the row that takes its place. The view
+ * follows what the server sends while it is open, and ends full, for the picture. `empty` is the view with none.
+ */
+const hiddenView = (empty: boolean): Fixture =>
+  mapPanel(`
+      const names = () => [...panel.querySelectorAll(".hidden-item .name")].map((node) => node.textContent).join("|");
+      const view = (name) => panel.querySelector('[data-key="view ' + name + '"]');
+      const all = ${JSON.stringify(hiddenRows)};
+      const send = async (rows) => { window.__snapEmit("hidden", rows); await wait(150); };
+      const listed = () => ["h1", "h2", "h3"].filter((id) => document.querySelector('#groups [data-key^="' + id + ' "], .strip [data-key*="' + id + '"]'));
+      document.querySelector("#history-link .history-link").click();
+      await wait(300);
+      if (view("history")?.getAttribute("aria-pressed") !== "true" || names()) return log("snap:fail History did not open on its own view: " + names());
+      const search = () => panel.querySelector(".history input");
+      const type = async (words) => { search().value = words; search().dispatchEvent(new Event("input")); await wait(50); };
+      await type("agy");
+      if (panel.querySelectorAll(".history .item").length || !panel.textContent.includes("No session matches")) log("snap:fail History's search gives a hidden session");
+      view("hidden").focus();
+      await __snapKey("Enter");
+      await wait(150);
+      if (document.activeElement !== view("hidden") || search().value) log("snap:fail the switch lost the keyboard, or kept History's query: " + search().value);
+      ${empty ? `
+      if (view("hidden").textContent !== "Hidden" || !panel.textContent.includes("No hidden sessions")) log("snap:fail the empty view: " + panel.textContent);
+      await send(all.slice(0, 1));
+      if (view("hidden").textContent !== "Hidden · 1" || names() !== "Trial of the agy hook") log("snap:fail another tab's hide did not show: " + names());
+      await send([]);
+      if (names()) log("snap:fail another tab's unhide left the row: " + names());` : `
+      if (view("hidden").textContent !== "Hidden · 3" || names() !== "Trial of the agy hook|Stop sending the deleted shapes to|" + all[2].name) log("snap:fail the hidden rows: " + view("hidden").textContent + ": " + names());
+      if (listed().length) log("snap:fail the list shows a hidden session: " + listed());
+      panel.querySelector(".hidden-item .row").click();
+      await wait(100);
+      if (panel.dataset.kind !== "history") log("snap:fail a press on a hidden row opened " + panel.dataset.kind);
+      panel.querySelector('[data-key="h1 unhide"]').focus();
+      await __snapKey("Enter");
+      await send(all.slice(1));
+      if (document.activeElement?.dataset.key !== "h2 unhide") log("snap:fail Unhide left the keyboard on " + document.activeElement?.outerHTML.slice(0, 120));
+      if (view("hidden").textContent !== "Hidden · 2") log("snap:fail the count after an unhide: " + view("hidden").textContent);
+      const button = panel.querySelector('[data-key="h3 unhide"]').getBoundingClientRect();
+      const box = panel.querySelector(".history").getBoundingClientRect();
+      if (button.right > box.right || button.height < 24) log("snap:fail Unhide does not fit beside a long name " + JSON.stringify([button, box]));
+      await send(all);`}
+      checkAll("with the Hidden view open");
+      document.activeElement.blur();
+      log("panel ok");`, {
+  sessions: historySessions,
+  hidden_sessions: empty ? [] : hiddenRows,
+  realKeys: true,
+  contrast: true,
+  budget: 8000,
+});
+export const mapPanelHidden = () => hiddenView(false);
+export const mapPanelHiddenEmpty = () => hiddenView(true);
 // History with a third ended session, e3, which has a turn as e1 does.
 const raceSessions = [...historySessions, { ...historySessions.find((s) => s.id === "e1"), id: "e3", prompt_name: "Map view tray, #320", last_event_at: Date.now() - 4 * 86400e3 } as Session];
 /**

@@ -6,6 +6,7 @@
 //! outcome (by not opening with a verb of working on, to be read by eye). It reads transcripts and no
 //! credential file. Run it outside auto mode, from the repository's root:
 //!
+//! `sh scripts/check/muzzle.sh trial cargo build -q -p studio-understanding --example goal_trial`, then
 //! `cargo run -q -p studio-understanding --example goal_trial -- --sessions 30`
 
 use std::{collections::BTreeSet, path::PathBuf, time::SystemTime};

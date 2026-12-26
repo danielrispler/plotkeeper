@@ -2,7 +2,7 @@
 //   node scripts/demo/film.mjs <recording folder> <shot.json> <out>
 // The shot says what, and `docs/studio/demo.md` what each of its fields is. Beside the frames it writes `frames.jsonl`, which says where
 // everything is in each. The page plays as in the playable, but nothing that is open holds its clock: a press comes at a time of the cut.
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { startChrome, until } from "./chrome.mjs";
@@ -10,6 +10,7 @@ import { filmClock } from "./film-clock.js";
 import { tapeIn, writePlayer } from "./page.mjs";
 import { cutLines, recordedAt, refusedPairs } from "./player/model.mjs";
 import { serve } from "./serve.mjs";
+import { removeProfile } from "../snap/browser.mjs";
 
 const json = (path) => JSON.parse(readFileSync(path, "utf8"));
 // How long the page has to come to rest before the first frame, in its own time: what fades in when it opens is no part of the recording.
@@ -171,7 +172,7 @@ async function render(recording, shot, out) {
   if (existsSync(out) && readdirSync(out).length) throw Error(`${out} holds something already`);
   const cut = json(resolve(recording, shot.cut));
   const work = mkdtempSync(join(tmpdir(), "plotkeeper-film-"));
-  process.on("exit", () => rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+  process.on("exit", () => removeProfile(work));
   let chrome, server;
   try {
     const folder = join(work, "page");

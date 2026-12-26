@@ -42,7 +42,7 @@ test("the strip's buttons have hints, and the open button's hint adds to its nam
 
 test("a session's Hide and a project's header have hints and no title", () => {
   const remove = hiding(session);
-  assert.equal(words(remove), "Hide this session from the list and History…");
+  assert.equal(words(remove), "Hide this session from the list and History, into Hidden…");
   assert.equal(remove.getAttribute("aria-label"), "Hide Fix the build…");
   assert.equal(remove.getAttribute("title"), null);
   const head = projectHead(/** @type {any} */ ({ key: "/a/repo", name: "repo", rollup: null, states: [], live: false }));

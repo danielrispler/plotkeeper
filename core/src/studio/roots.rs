@@ -136,6 +136,7 @@ impl Studio {
                     Happened::Renamed(_)
                         | Happened::PromptNamed(_)
                         | Happened::Deleted
+                        | Happened::Unhidden
                         | Happened::TakenOffList(_)
                 )
             })
