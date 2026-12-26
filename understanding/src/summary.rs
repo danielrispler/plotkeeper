@@ -371,6 +371,10 @@ impl ClaudeWriter {
 /// call to `writer` on its spawn's `prompt` and its last `message`, which the store then keeps.
 /// When the call gives none, nothing is kept, one line goes to `log`, and the rail keeps the
 /// subagent's name and first line. The store is not locked while the writer runs.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each is a thing of its own, and `since` must reach the write under the store's lock"
+)]
 pub fn write_agent_summary(
     store: &Mutex<CardStore>,
     writer: &(impl CardWriter + ?Sized),

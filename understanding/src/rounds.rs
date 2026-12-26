@@ -603,6 +603,10 @@ fn label(label: &str) -> &str {
 /// writer is not called) or a failed writer, it holds that round's questions alone. `joining` is read again once the
 /// writer is done, so a Copy on it meanwhile goes with its questions, and a Send or prompt that answered it meanwhile
 /// leaves it as it is, unjoined.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each is a thing of its own, and `since` must reach the write under the store's lock"
+)]
 pub fn write_round(
     store: &Mutex<CardStore>,
     writer: &(impl CardWriter + ?Sized),
@@ -662,6 +666,7 @@ pub fn write_round(
         ..older
     });
     let kept = (older.into_iter().chain([round.clone()])).try_for_each(|r| store.put_round(r));
+    drop(store);
     if let Err(e) = kept {
         log(format!("save the round of {}: {e}", request.id));
     }
