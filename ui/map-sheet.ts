@@ -15,7 +15,7 @@
 
 import { logStop, markMap } from "./stop-rules.js";
 import { age, availability, closeButton, cut, element, failure, hint, invoke, isUnavailable, keepsFold, keyed, messageOf, pageStore, patch, pressable, prose, statusLine, text, unseenWords } from "./dom.js";
-import { currentMap, lawMark, nameIn, onBuildRead, onDraw, onWeek, onMapLanded, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, sheetLawRow, showsNow, syncSide, type MapView } from "./map.js";
+import { checkLanded, currentMap, lawMark, nameIn, onBuildRead, onDraw, onWeek, onMapLanded, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, sheetLawRow, showsNow, syncSide, type MapView } from "./map.js";
 import { partLawDraft } from "./law-draft.js";
 import { zoneSheetCard } from "./map-zone-sheet.js";
 import { openUpdateEstimate } from "./map-update.js";
@@ -34,7 +34,7 @@ import { enterRefresher, refresherNode, staleWhy } from "./map-stale.js";
 import { changesLine, fogActions, olderLine, unreadCommits } from "./map-catch-up.js";
 import { type Fold, fold, partDetails, partFolds } from "./map-sheet-folds.js";
 import { fillRuled } from "./map-ruled-out.js";
-import { drawWeekHead, unreadList, weekList } from "./map-week.js";
+import { drawMapRow, hideMapRow, unreadList, weekList } from "./map-week.js";
 import { pathLink } from "./editor-link.js";
 import { counted, ciDrawer, ciWord, effectiveTier, flagLine, type FoldKey, foldOrder, type PanelContent, type Part, own, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetOf, talksTo, type Tier, type Zone } from "./map-model.js";
 import { openCatchUpOf } from "./map-brief.js";
@@ -845,7 +845,8 @@ export function startMapSheet(given: SheetDeps) {
     drawSheet(view, take);
   });
   onWeek((view) => {
-    drawWeekHead(view.doc.parts, view.week, showsNow(view) ? view.state.next : null, (part) => `Open ${part.name}’s sheet`, showPart);
+    if (showsNow(view)) drawMapRow(view.state, view.doc.parts, view.week, (part) => `Open ${part.name}’s sheet`, showPart, checkLanded);
+    else hideMapRow();
     const node = view.slots.sheet.querySelector<HTMLElement>(".sheet-fold-week");
     if (node && open) fillWeek(node, view, open.part);
   });

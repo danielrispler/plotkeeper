@@ -693,16 +693,16 @@ const mapWeekScan = (building: boolean): Fixture =>
         window.dispatchEvent(new Event("focus"));
         await wait(300);
       };
-      const eachLine = async (when, name) => {
+      const eachLine = async (when, name, quiet) => {
         await refresh(${JSON.stringify({ ...week, start: null })});
         says(summary, when + " with no starting part");
         await refresh(${JSON.stringify(base.map_week)});
-        says("", when + " in an empty week");
+        says(quiet, when + " in an empty week");
         await refresh(${JSON.stringify(week)});
         says(lead(name), when);
       };
       says(lead("Lib"), "before any text");
-      await eachLine("while writing", "Lib");
+      await eachLine("while writing", "Lib", "");
       answer("map_draft_stop", null);
       document.getElementById("build-stop").click();
       await wait(300);
@@ -731,7 +731,7 @@ const mapWeekScan = (building: boolean): Fixture =>
       document.querySelector(".sheet-close")?.click();
       start.click();
       if (!document.querySelector(".sheet[data-part=lib]")) log("snap:fail Start with did not open the sheet after Ready");
-      await eachLine("after Ready", "Store");
+      await eachLine("after Ready", "Store", "Nothing changed this week");
     }
     log("week ok");`, {
     map_state: mapState({ status: "none", source: null, from: null,

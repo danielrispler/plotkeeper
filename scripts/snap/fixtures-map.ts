@@ -2031,7 +2031,7 @@ export const mapReadyReads = (): Fixture => {
       ["a row closed again", () => { opener("app").click(); header("app").click(); }, null],
       ["the panel closed", () => { opener("app").click(); details.click(); }, null],
       ["nothing opened", () => details.click(), null],
-      ["the focus in the head", () => { opener("app").click(); startWith().focus(); }, "app", "link btn"],
+      ["the focus in the head", () => { opener("app").click(); startWith().focus(); }, "app", "link btn cut"],
       ["a part panned out of view", () => { opener("app").click(); pan(-2400); if (opener("app").getBoundingClientRect().right > 0) log("snap:fail App is still in view"); }, "app"],
     ];
     for (const [when, act, opens, focus] of cases) {
@@ -2055,7 +2055,7 @@ export const mapReadyReads = (): Fixture => {
     opener("app").focus();
     await __snapKey("Enter");
     startWith().focus();
-    await ends("the keyboard in the head", "app", "link btn");
+    await ends("the keyboard in the head", "app", "link btn cut");
 
     await build();
     opener("app").click();
@@ -2226,6 +2226,140 @@ export const mapWeekLive = (mode: "sessions" | "git" | "quiet"): Fixture => {
 };
 
 /**
+ * The live map's row (#1685): the check of what landed while it runs and after it failed, this week's words, Start with, and the two chips that
+ * come late. At three widths nothing under it or beside it moves, its buttons and chips stay whole, and a failure is said aloud once. Try again
+ * asks for a new check and keeps the focus in the row; Why? says the server's words, and Esc gives it the focus back.
+ */
+export const mapLandedRow = (): Fixture => {
+  const calm = mapState();
+  const chips = { new_files: newFiles, drifted: ["hook", "core"] };
+  const failed = { state: "failed" as const, means: "The map works, and its mist is complete up to 923ca2d. What landed after that may not show yet.",
+    why: "Git could not read 1a2b3c4: fatal: unable to read tree 5d6e7f8", fix: "Run this in the project's folder to see the same failure. If git names a missing object, `git fetch --refetch` downloads the history again and brings it back.",
+    command: "git diff --no-renames --name-only 923ca2d 1a2b3c4" };
+  const busy = { ...base.map_week, areas_changed: 12, commits_co_written: 105, start: { part: "core", lines: 40, dependents: 3 } };
+  const states: [string, object, object | null, string, string[]][] = [
+    ["nothing known yet", calm, null, "", []],
+    ["the check runs", { ...calm, landed_check: { state: "checking" } }, busy, "Checking what landed…", []],
+    ["the check failed", { ...calm, ...chips, landed_check: failed }, busy, "Could not check what landed, so newer changes may be missing.", ["Try again", "Why?"]],
+    ["a busy week", { ...calm, ...chips }, busy, "12 areas changed this week, 105 by commits your agents co-wrote.", ["Start with Core: most of this week's changes, and 3 parts depend on it"]],
+    ["a part to start with", { ...calm, ...chips }, { ...base.map_week, start: { part: "core", lines: 0, dependents: 3 } }, "", ["Start with Core: 3 parts depend on it"]],
+    ["a quiet week", { ...calm, ...chips }, base.map_week, "Nothing changed this week", []],
+  ];
+  const words = "Could not check what landed, so newer changes may be missing.";
+  return mapOpened(`
+    ${draftHarness}
+    const { openMap } = await import("./map.js");
+    const { introduce, clearIntroductions } = await import("./introduce.js");
+    const row = document.getElementById("map-row"), line = document.getElementById("map-week"), why = document.getElementById("map-check-why");
+    const intro = document.getElementById("map-introduction"), app = document.querySelector(".app");
+    const spoken = [];
+    new MutationObserver((all) => all.forEach(({ target }) => {
+      const live = target.closest?.("[role=status], [aria-live=polite]");
+      if (live && live.textContent === ${JSON.stringify(words)}) spoken.push(live.className);
+    })).observe(document.body, { childList: true, subtree: true });
+    const boxes = () => Object.fromEntries([...document.querySelectorAll("#map-body .plate, .map-head > button, .map-canvas")].filter((node) => node.checkVisibility())
+      .map((node) => [node.dataset.id ?? (node.id || "the canvas"), node.getBoundingClientRect()]));
+    const still = (before, when) => {
+      const now = boxes();
+      if (Object.keys(now).join() !== Object.keys(before).join()) log("snap:fail " + when + " changed what shows");
+      for (const [id, was] of Object.entries(before)) {
+        if (["x", "y", "width", "height"].some((key) => Math.abs(was[key] - now[id]?.[key]) > 1)) return log("snap:fail " + id + " moved at " + when + ": " + JSON.stringify([was, now[id]]));
+      }
+    };
+    const whole = (when) => {
+      const edge = row.getBoundingClientRect().right + 1;
+      for (const button of row.querySelectorAll("button")) {
+        const cut = button.scrollWidth > button.clientWidth + 1;
+        if (cut && !button.textContent.startsWith("Start with")) log("snap:fail " + when + " cuts " + button.textContent);
+        if (button.getBoundingClientRect().right > edge) log("snap:fail " + when + " pushes " + button.textContent + " out of the row");
+      }
+    };
+    const show = async (state, week) => {
+      answer("map_state", state);
+      answer("map_week", week);
+      window.dispatchEvent(new Event("focus"));
+      await wait(200);
+    };
+    const states = ${JSON.stringify(states)};
+    const wide = innerWidth;
+    for (const width of [1480, 900, 640]) {
+      Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
+      app.style.width = width + "px";
+      window.dispatchEvent(new Event("resize"));
+      answer("map_state", states[0][1]);
+      answer("map_week", null);
+      openMap("/w/plotkeeper");
+      await wait(400);
+      const before = boxes();
+      const height = row.offsetHeight;
+      if (height < 20) log("snap:fail the row has no height from the first drawing: " + height);
+      spoken.length = 0;
+      for (const [name, state, week, says, buttons] of states) {
+        const when = name + " at " + width;
+        await show(state, week);
+        still(before, when);
+        whole(when);
+        if (row.offsetHeight !== height) log("snap:fail the row is " + row.offsetHeight + " px high with " + when);
+        const said = line.querySelector(".week-words")?.textContent ?? "";
+        const got = [...line.querySelectorAll("button")].map((each) => each.textContent);
+        if (said !== says || got.join() !== buttons.join()) log("snap:fail " + when + " says " + JSON.stringify([said, got]));
+        if (says && !hintText(line.querySelector(".week-words"))?.startsWith(says)) log("snap:fail " + when + " has no hint with the whole text");
+        if (state.new_files && row.querySelectorAll(".map-new-files button").length !== 2) log("snap:fail the chips are not in the row at " + when);
+      }
+      if (spoken.length !== 1) log("snap:fail the failure was said " + spoken.length + " times at " + width);
+      introduce("turn");
+      await wait(100);
+      if (!intro.textContent || getComputedStyle(intro).pointerEvents !== "none") log("snap:fail no introduction that lets presses through at " + width);
+      still(before, "an introduction at " + width);
+      clearIntroductions();
+      await wait(100);
+      still(before, "the introduction's end at " + width);
+    }
+    Object.defineProperty(window, "innerWidth", { value: wide, configurable: true });
+    app.style.width = "";
+    window.dispatchEvent(new Event("resize"));
+    await wait(300);
+
+    // Try again and Why?, with the keyboard.
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (copied) => void (window.__copied = copied) } });
+    await show(states[2][1], states[2][2]);
+    const before = boxes();
+    spoken.length = 0;
+    const reads = sentOf("map_state").length;
+    button(line, "Try again").focus();
+    answer("map_state", states[1][1]);
+    await __snapKey("Enter");
+    await wait(200);
+    if (!sentOf("map_state").slice(reads).some(({ fetch }) => fetch)) log("snap:fail Try again asked for no new check");
+    if (!row.contains(document.activeElement)) log("snap:fail Try again lost the focus to " + document.activeElement?.tagName);
+    if (spoken.length) log("snap:fail the running check was said aloud");
+    answer("map_state", states[2][1]);
+    __snapEmit("map-landed", "/w/plotkeeper");
+    await wait(200);
+    if (spoken.length !== 1) log("snap:fail a failure after Try again was said " + spoken.length + " times");
+    button(line, "Why?").focus();
+    await __snapKey("Enter");
+    await wait(100);
+    if (!why.matches(":popover-open")) log("snap:fail Why? did not open");
+    for (const each of ${JSON.stringify([failed.means, failed.why, failed.fix.replaceAll("`", ""), failed.command])}) if (!why.textContent.includes(each)) log("snap:fail Why? does not say: " + each);
+    still(before, "Why?");
+    why.querySelector(".copy-icon").click();
+    await wait(50);
+    if (window.__copied !== ${JSON.stringify(failed.command)}) log("snap:fail the command was not copied: " + window.__copied);
+    await __snapKey("Escape");
+    await wait(100);
+    if (why.matches(":popover-open") || document.activeElement?.textContent !== "Why?") log("snap:fail Esc left Why? open, or the focus on " + document.activeElement?.tagName);
+    for (const [where, node] of [["the head", "map-ref"], ["the map", "map-body"]]) {
+      await __snapClick(button(line, "Why?"));
+      if (!why.matches(":popover-open")) log("snap:fail a press did not open Why?");
+      await __snapClick(document.getElementById(node));
+      await wait(100);
+      if (why.matches(":popover-open") || document.activeElement?.textContent !== "Why?") log("snap:fail a press on " + where + " left Why? open, or the focus on " + document.activeElement?.id);
+    }
+    log("landed row ok");`, { map_state: calm, motion: "reduce", realKeys: true, realPointer: true, snapDone: "landed row ok" });
+};
+
+/**
  * Which of the answers that are on their way draws (#1685): while no map of the project is on screen, the first that holds one, an older one
  * too; "No map yet" waits for the newest. Once a map is on screen only the newest draws.
  */
@@ -2283,7 +2417,7 @@ export const mapWeekMist = (): Fixture => {
     geometry("mist clears");
     answer("map_week", ${JSON.stringify(base.map_week)});
     await landState(${JSON.stringify({ ...clear, commit: "quiet" })});
-    if (start() || !document.getElementById("map-week").hidden) log("snap:fail the head line stayed visible in an empty week");
+    if (start() || document.getElementById("map-week").textContent !== "Nothing changed this week") log("snap:fail an empty week says " + document.getElementById("map-week").textContent);
     geometry("Start with disappears");
     await landState(${JSON.stringify({ ...misted, commit: "quiet" })});
     if (start() !== "Start with App shell: the most changed since you caught up") log("snap:fail mist with an empty week has no starting part");

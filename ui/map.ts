@@ -406,6 +406,11 @@ export function projectsChanged() {
 /** Reads the map again, for a change the view itself made (a tier, Clear fog); the payload decides whether it draws. */
 export const reloadMap = () => (project === null ? Promise.resolve() : load(project, false));
 
+/** Reads the shown map again and has a failed check of what landed run once more (#1685). */
+export function checkLanded() {
+  if (project !== null) load(project, true).catch(failure("map"));
+}
+
 export function resumeRuns() {
   void invoke("runs_resume").then(reloadMap).catch(failure("runs_resume", "error"));
 }
@@ -1933,8 +1938,8 @@ function measureCanvas(partsChanged = false) {
   // the estimate. The strip, ready and week lines never pan a view the user chose.
   const panels = document.querySelectorAll<HTMLElement>(".map-head > .map-place:not([hidden])");
   const panelHeight = [...panels].reduce((sum, panel) => sum + panel.offsetHeight, 0);
-  // The lines that come by themselves; what the user opens in the head closes again.
-  const lineHeight = element("map-introduction").offsetHeight + element("map-week").offsetHeight;
+  // A build's week line comes by itself; what the user opens in the head closes again. The live map's row has its height from the start.
+  const lineHeight = element("map-row").classList.contains("live") ? 0 : element("map-week").offsetHeight;
   const next = { x, y, w: surface.clientWidth, h: surface.clientHeight, windowWidth: innerWidth, windowHeight: innerHeight, panelHeight, lineHeight, headHeight };
   const before = rig?.user();
   const mode = before?.mode ?? saved?.mode ?? "following";
@@ -2387,6 +2392,8 @@ function drawShown() {
   const shown = loaded?.status === "loaded" && !past && diff?.source ? diff : null;
   const doc = !unverifiedSave && loaded?.status === "loaded" && loaded.source !== null ? parseMap(past?.source ?? shown?.source ?? loaded.source) : null;
   element("pre-flight-button").hidden = !doc?.ok;
+  // The live map's row has its place before the map is measured under it (#1685).
+  element("map-row").classList.toggle("live", !!doc?.ok && !past && !timeline);
   const misted = doc?.ok && !past && !timeline && doc.parts.some((part) => own(loaded?.fog, part.id));
   const laws = element("map-law-draft");
   if ((loaded?.from === "checkout" || loaded?.from === "default-branch") && doc?.ok && !past && !shown && !timeline) {
@@ -2399,15 +2406,10 @@ function drawShown() {
   }
   if (!doc?.ok || loaded?.from !== "checkout") element("map-ready").hidden = true;
   if (loaded && doc?.ok) {
-    const firstFrame = !rig;
     element("map-explain").replaceChildren();
     drawMenu(loaded, false);
     drawMap(body, loaded, doc, past, shown, built);
-    if (misted) {
-      introduce("mist");
-      // On first open, fit with the introduction already in the head. A live update keeps the current camera.
-      if (firstFrame) measureCanvas(true);
-    }
+    if (misted) introduce("mist");
     if (!past && !shown && loaded.from === "checkout" && doc.parts.length) markMap("live", loaded.project);
     return;
   }
