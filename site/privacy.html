@@ -26,10 +26,26 @@
       <p>It does send some of your work to other companies: the AI provider that writes its texts, and GitHub. <strong>PR briefs and map text reviews send code to the provider behind Claude Code. Up to version 0.11.2 they are on by default. Later versions ask first: they are off until you press for one PR or turn them on for a project.</strong> This page lists everything that is sent, and when.</p>
       <h2>What stays on your computer</h2>
       <ul>
-      <li><strong>The record of your sessions.</strong> Hooks in your coding agents write each event to files in plotkeeper’s data folder: your prompts, the agents’ replies, the tools they used, commands with the end of their output, and file paths and changes. plotkeeper also reads the transcripts your agents keep on your disk.</li>
+      <li><strong>The record of your sessions.</strong> Hooks in your coding agents write each event to files in plotkeeper’s data folder: your prompts, the agents’ replies, the tools they used, commands with the end of their output, and file paths and changes (not the contents of a <a href="#never">secret-named file</a>). plotkeeper also reads the transcripts your agents keep on your disk.</li>
       <li><strong>What plotkeeper makes from it:</strong> summaries, notes, PR briefs, map state and settings. They are plain files in the same folder. A map you build is also saved as <code>system-map.json</code> in its project.</li>
       <li><strong>The page.</strong> It is served on <code>127.0.0.1</code> only, behind a private token, and loads nothing from other sites. A link to GitHub opens only when you click it.</li>
       <li><strong>API keys</strong> you paste are kept in the macOS Keychain, the Linux Secret Service or the Windows Credential Manager, and sent only to the API they belong to. On Windows, other programs you run under the same Windows user may be able to read a key kept this way.</li>
+      </ul>
+      <h2 id="never">What is never kept or sent</h2>
+      <p>From version 0.13.0, plotkeeper keeps and sends less. Secret-named files are told by their file name: <code>.env</code> and <code>.env.*</code> (not <code>.env.example</code>, <code>.env.sample</code>, <code>.env.template</code> or <code>.env.dist</code>), <code>.envrc</code>, <code>.npmrc</code>, <code>.netrc</code>, <code>.pypirc</code>, SSH private keys (<code>id_rsa</code> and the like), <code>*.pem</code>, <code>*.key</code>, <code>*.p12</code>, <code>*.pfx</code>, <code>*.jks</code>, <code>*.keystore</code>, <code>*.tfvars</code>, <code>*.kdbx</code>, <code>credentials</code> and <code>secrets</code> files, and service account keys.</p>
+      <ul>
+      <li><strong>Secret-named files.</strong> plotkeeper keeps and sends no contents of them: not in the diffs it saves, not in a request to an AI provider, not in the copy a background run works in. Of an agent’s tool call that names one, the event log and a permission request keep the paths and numbers, and not the text.</li>
+      <li><strong>Secrets in other text.</strong> The text plotkeeper puts in a request to an AI provider, and the files it copies for a run (but for Back a law’s clone and binary files), pass a check that replaces secrets before they are sent. If the check can’t finish, nothing is sent.</li>
+      </ul>
+      <p><strong>The limits:</strong></p>
+      <ul>
+      <li>The check finds fixed formats only: private keys, AWS key IDs, GitHub, Anthropic, OpenAI, Google, Slack, Stripe live and npm keys and tokens, JSON web tokens, and passwords in URLs. It does not find an AWS secret access key (only the key ID), a PGP private key block, a URL password under 8 characters, or a piece of a private key without its first line.</li>
+      <li>A command and its output are logged as before, and so is a search of a whole folder, or a prompt or a reply that quotes a secret-named file.</li>
+      <li>A copy of a secret-named file under an ordinary name is an ordinary file, so its lines can show. So can those of a secret-named file that was moved over another file and then edited in the same turn.</li>
+      <li><code>.npmrc</code>, <code>.envrc</code> and secret-named test data (in a folder such as <code>test</code>, <code>fixtures</code> or <code>examples</code>) show their changes, and can be sent, once they are committed.</li>
+      <li>A file a run reads outside its copy is not checked. Text in UTF-16 counts as binary and is copied to a run unchecked.</li>
+      <li>Back a law works in a clone with the secret-named files left out, so tests that need them fail there. That run can read the committed history, and a key committed in an ordinary file.</li>
+      <li>What an earlier version already recorded is not rewritten. Event log days are deleted after 30 days; the saved state of your sessions, which may hold what you answered a permission request about, stays until you delete it.</li>
       </ul>
       <h2>What is sent to an AI provider</h2>
       <p>For all of these but an API key, plotkeeper runs the provider’s own command on your computer (<code>claude</code>, <code>codex</code> and so on), with your own login. The text goes wherever that command is set up to send it, except that plotkeeper ignores your Codex config file and uses only your Codex login.</p>
@@ -107,7 +123,14 @@
       <dd><code>plotkeeper uninstall</code> removes the hooks. You can also answer No when plotkeeper asks to wire your agents.</dd>
       </dl>
       <h2>How to delete your data</h2>
-      <p>Event files are deleted once they are more than 30 days old, when plotkeeper starts or while it runs. Summaries, notes and briefs stay until you delete them. To delete everything:</p>
+      <p>Event files are deleted once they are more than 30 days old, when plotkeeper starts or while it runs. Summaries, notes and briefs stay until you delete them.</p>
+      <p>Saved diffs, event log days and summaries can each be deleted by themselves:</p>
+      <ul>
+      <li><strong>Saved diffs:</strong> press <strong>Delete saved diffs</strong> in Settings, with the repository on screen. Git erases the data at its next clean-up; <code>git gc --prune=now</code> does it now.</li>
+      <li><strong>Event log days:</strong> stop plotkeeper and delete the files in the data folder’s <code>events/</code> folder, named by date.</li>
+      <li><strong>Summaries:</strong> stop plotkeeper and delete <code>summaries.json</code> and <code>agent-summaries.json</code> in the data folder.</li>
+      </ul>
+      <p>To delete everything:</p>
       <ol>
       <li><p>In Settings, remove any API key you saved.</p></li>
       <li><p>Stop plotkeeper and run <code>plotkeeper uninstall</code> in a terminal. It removes the hooks and keeps your recorded history. If it finds saved diffs, answer yes when it asks whether to delete them. Your Git commits and branches stay. Saved diffs are local Git refs that a normal <code>git push</code> skips and <code>git push --mirror</code> sends.</p></li>

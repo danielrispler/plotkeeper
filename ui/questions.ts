@@ -5,7 +5,7 @@
 // here (#892). A plan or a question whose wait ended says it timed out, with the Jump to the session's terminal.
 
 import { askFor, sendAnswer, timedOut } from "./answer.js";
-import { permissionDiff } from "./diff.js";
+import { notShown, permissionDiff } from "./diff.js";
 import { availability, code, hint, isUnavailable, pressable, text } from "./dom.js";
 import { jump, jumpLabel } from "./jump.js";
 import { studio } from "./state.js";
@@ -105,8 +105,9 @@ export function decisionElement(ask: Ask): HTMLElement {
   const detail = input.command ?? input.file_path ?? input.url ?? JSON.stringify(input);
   block.append(text("p", "Permission", "header"), text("p", `Allow ${ask.tool_name}?`, "asked"));
   // The command whole, as a block (#1049); what the agent says it is for follows on its own line.
-  block.append(code(String(detail)));
-  const change = permissionDiff(ask.tool_name, input);
+  const left = notShown(input);
+  block.append(...(left ?? [code(String(detail))]));
+  const change = left ? null : permissionDiff(ask.tool_name, input);
   if (change) {
     change.tabIndex = 0;
     change.setAttribute("role", "region");

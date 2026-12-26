@@ -1,7 +1,8 @@
 // Small wording rules the page shares: counts with their noun, an agent's look on the map, and a reported line without the writer's "Agent says:".
 
+import { text } from "./elements.js";
 import type { AgentHere } from "./map-live.js";
-import { LIMIT_WAIT, stateLabels, type Session, type SessionState, type Transcript, type Turn } from "./types.js";
+import { LIMIT_WAIT, stateLabels, type Removed, type Session, type SessionState, type Transcript, type Turn } from "./types.js";
 
 // "1 file", "3 files".
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -34,3 +35,25 @@ export const lookWords: Record<AgentHere["look"], string> = { reading: "Reading"
 /** What the map says `one` does: its look, or that its session waits for its usage limit to reset (#1672). */
 export const doing = ({ look, session, subagent }: Pick<AgentHere, "look" | "session" | "subagent">): string =>
   subagent === null && shownState(session) === LIMIT_WAIT ? stateLabels[LIMIT_WAIT] : lookWords[look];
+
+// What the server leaves out of what plotkeeper keeps and sends, said the same way wherever it shows.
+
+/** A file whose lines plotkeeper does not keep (`not_kept`). */
+export const NOT_KEPT = "Contents not kept: this file's name says it holds a secret, or its text may come from one.";
+/** A call whose input plotkeeper does not keep (`studio_not_kept`). */
+export const NOT_SHOWN = "Contents not shown. See your terminal.";
+/** A text that was not sent to a model (`not_sent`). */
+export const NOT_SENT = "Not sent: the secret check failed.";
+
+/** "2 secrets removed before sending: GitHub token, private key": every secret counted, each kind named once. Null when none was. */
+export function removedLine(removed: Removed[] | undefined): string | null {
+  if (!removed?.length) return null;
+  const count = removed.reduce((total, each) => total + each.count, 0);
+  return `${plural(count, "secret")} removed before sending: ${[...new Set(removed.map((each) => each.kind))].join(", ")}`;
+}
+
+/** `removedLine` as the node a view appends; none when nothing was removed. */
+export function removedNodes(removed: Removed[] | undefined, tag: "p" | "span" = "p"): HTMLElement[] {
+  const line = removedLine(removed);
+  return line === null ? [] : [text(tag, line, "removed-line")];
+}

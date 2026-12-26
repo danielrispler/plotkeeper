@@ -3,7 +3,7 @@
 // and Discard (#400). An opened patch says its PR; a stale one says "Out of date, run again".
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { El, fakeDocument, tauri } from "./dom.mjs";
+import { connect, El, fakeDocument, tauri } from "./dom.mjs";
 import { usagePlans } from "./usage-plans.mjs";
 
 globalThis.document = fakeDocument();
@@ -204,10 +204,17 @@ test("while the writer drafts, the confirm step says so; when it cannot, Daniel 
   assert.ok(button(failed, "Start the run"));
 });
 
-test("a run that cannot start, whose prompt the clipboard refuses, shows the prompt to copy by hand", async () => {
+// The server's refusal and what the page then shows: a prompt the clipboard refused, to copy by hand, or, when the secret check failed on it
+// and there is none, the line alone.
+for (const [name, line, prompt, boxed] of /** @type {const} */ ([
+  ["a run that cannot start, whose prompt the clipboard refuses, shows the prompt to copy by hand", "srt is not installed", "Write a test for core-order…", ["Write a test for core-order…"]],
+  ["a refused run with no prompt copies nothing and says its line alone", "Not sent: the secret check failed", "", []],
+])) test(name, async () => {
   const box = new El("section");
-  globalThis.document = fakeDocument({ getElementById: (id) => (id === "map-patch-review" ? box : new El("div")) });
-  tauri([], (command) => (command === "back_a_law" ? { kind: "refused", line: "srt is not installed", prompt: "Write a test for core-order…" } : null));
+  const toasts = new Map();
+  const get = (id) => toasts.get(id) ?? toasts.set(id, connect(Object.assign(new El("div"), { id }))).get(id);
+  globalThis.document = fakeDocument({ getElementById: (id) => (id === "map-patch-review" ? box : get(id)), body: new El("body") });
+  tauri([], (command) => (command === "back_a_law" ? { kind: "refused", line, prompt } : null));
   // A map view holding only the fields the guard row reads.
   /** @type {any} */
   const view = {
@@ -220,9 +227,9 @@ test("a run that cannot start, whose prompt the clipboard refuses, shows the pro
   // No clipboard here, as when a browser refuses it after the round trip.
   button([row], "Back this law").listeners.click();
   await new Promise((done) => setTimeout(done, 10));
-  assert.equal(box.hidden, false);
-  assert.match(box.text, /srt is not installed/);
-  assert.deepEqual(box.find("textarea").map((area) => area.value), ["Write a test for core-order…"]);
+  assert.deepEqual(box.find("textarea").map((area) => area.value), boxed);
+  if (prompt) assert.ok(box.text.includes(line), box.text);
+  else assert.equal(get("reply-toast").querySelector("p")?.textContent, `The run did not start: ${line}`);
   globalThis.document = fakeDocument();
 });
 

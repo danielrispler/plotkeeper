@@ -287,8 +287,10 @@ function playRow({ key, title, note, playing, play, words, mark, read = false }:
 }
 
 function whatsNewNodes(at: Shown, sections: PrPanelView): HTMLElement[] {
-  if (!sections.whatsNew.length) return [];
+  if (!sections.whatsNew.length && !sections.sinceNotSent) return [];
   const box = section("new", "What's new since you read", PR_PANEL.whatsNew);
+  if (sections.sinceNotSent) box.append(keyed(text("p", sections.sinceNotSent, "pr-line"), "since-not-sent"));
+  if (!sections.whatsNew.length) return [box];
   const list = listOf();
   const of = sections.whatsNew.length;
   for (const entry of sections.whatsNew) {
@@ -420,6 +422,7 @@ function chaptersNode(at: Shown, sections: PrPanelView, got: Got): HTMLElement {
   box.querySelector(".pr-section-title")?.setAttribute("tabindex", "-1");
   box.append(...waitNodes(sections), ...askNodes(at, sections));
   const story = storyNodes(at, sections);
+  if (sections.removed) box.append(keyed(text("p", sections.removed, "removed-line"), "removed"));
   if (!got.brief || !sections.chapters.length) {
     box.append(...story);
     return box;

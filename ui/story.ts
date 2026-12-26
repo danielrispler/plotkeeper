@@ -52,7 +52,7 @@ import {
   type SummaryLine,
   type TurnSummary,
 } from "./types.js";
-import { endedOn, shownState, withoutAgentSays } from "./words.js";
+import { endedOn, shownState, withoutAgentSays, removedNodes } from "./words.js";
 
 // What a press on a subagent's history line does: select it (`selection.ts`, given by `main.ts`).
 let select: (id: string, agent: string | null) => unknown = () => {};
@@ -768,6 +768,7 @@ function turnContent(session: Session, block: FeedTurn, now: Now | null): HTMLEl
     list.append(...lines.map(bodyLine));
     node.append(list);
   }
+  node.append(...removedNodes(summary?.removed));
   node.append(...block.questions.filter((q) => q.answer === "not_answered").map((q) => keyed(questionElement(q), `question ${q.tool_use_id}`)));
   node.append(...subagentsOf(session, block, now), ...checksOf(turn));
   const response = turn ? responseFold(session, turn, index, key) : null;
@@ -997,6 +998,10 @@ function panelOf(session: Session): HTMLElement {
     turn: last ? { card: turnCardOf(lastSummary, headlineOf(lastSummary, last.message)), fold: responseFold(session, last, session.turns.length - 1, `${session.id} ${session.turns.length - 1}`, "Full reply", "panel response") } : null,
     session,
     read: written,
+    removed: (index) => {
+      const id = session.turns[index]?.id;
+      return id ? summaryOf(id)?.removed : undefined;
+    },
     purpose,
     opened: contextNodes({ session: session.id, facts, issue: number === null ? null : { number, title }, cards, cite: openCitation }),
     up: { questions: round?.questions ?? (open || null), open: up },

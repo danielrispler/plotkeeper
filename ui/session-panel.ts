@@ -16,14 +16,16 @@ import { inHerdr, jump, jumpLabel, jumpReason } from "./jump.js";
 import { shortPaths } from "./paths.js";
 import { cameBack, groupLit, groupsOf, litOf, partAnchor, partRows, rowLine, snapshotOf, type Group, type Lit, type PartAnchor, type PartRows, type PartsOf, type TurnCard } from "./session-panel-model.js";
 import { enterTimeline, enterWanted, leaveTimeline, timelineNodes, timelineOn } from "./timeline.js";
-import { LIMIT_WAIT, stateLabels, type PartLine, type ReplyPrompt, type SendGuard, type Session, type Subagent, type SummaryLine, type Turn } from "./types.js";
-import { endedOn, plural, shownState, stoppedOn, withoutAgentSays } from "./words.js";
+import { LIMIT_WAIT, stateLabels, type PartLine, type Removed, type ReplyPrompt, type SendGuard, type Session, type Subagent, type SummaryLine, type Turn } from "./types.js";
+import { endedOn, plural, shownState, stoppedOn, removedNodes, withoutAgentSays } from "./words.js";
 
 /** What the story gives the panel to draw `session`, the server's own, its state not the held mode's. */
 export type PanelInput = {
   session: Session;
   // Turn `index`'s writer's Headline and Body lines, the Headline null while it has none: never the reply's first line.
   read: (index: number) => { headline: string | null; body: SummaryLine[] };
+  // What the secret check took out of turn `index`'s summary request.
+  removed?: (index: number) => Removed[] | undefined;
   // "#N · the issue's title", else the Goal.
   purpose: string;
   // What the purpose's press opens: the Goal, the last decision and the facts' fold.
@@ -146,7 +148,7 @@ function turnCard(input: PanelInput): HTMLElement[] {
   const error = stoppedOn(session.turns.at(-1));
   const reply = replyOf(input);
   const turnNumber = session.turns.length;
-  const key = `turn-card ${session.id} ${turnNumber} ${stamp(JSON.stringify([said, error]))}`;
+  const key = `turn-card ${session.id} ${turnNumber} ${stamp(JSON.stringify([said, error, input.removed?.(turnNumber - 1)]))}`;
   const node = keyed(document.createElement("section"), key);
   node.className = "turn-card";
   node.setAttribute("aria-label", "This turn");
@@ -159,6 +161,7 @@ function turnCard(input: PanelInput): HTMLElement[] {
   });
   if (error) node.append(text("p", error, "turn-card-line turn-failed"));
   if (said.headline) node.append(text("p", said.headline, "turn-card-line"));
+  node.append(...removedNodes(input.removed?.(turnNumber - 1)));
   if (said.next !== null) {
     node.append(text("h3", "You next", "turn-card-label"));
     if (said.next.length > 1) node.append(turnList(said.next, "turn-card-next"));
@@ -651,6 +654,7 @@ function detail(input: PanelInput, group: Group, turns: Turn[], line: { words: s
     list.append(...lines.map((one) => text("li", withoutAgentSays(one.text))));
     box.append(list);
   }
+  box.append(...removedNodes(input.removed?.(group.lead)));
   const paths = [...new Set(turns.flatMap((turn) => (turn.files?.files ?? []).map((file) => file.path)))];
   if (paths.length) box.append(text("p", plural(paths.length, "file"), "panel-k"), filesOf(paths, "since-files"));
   for (const check of failedIn(turns)) box.append(failure("p", `${check.suite}${check.foreign ? ` in ${check.worktree}` : ""} failed`));

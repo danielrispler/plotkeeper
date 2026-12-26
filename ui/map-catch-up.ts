@@ -1,6 +1,7 @@
 // The part catch-up's pure logic (spec #378, ticket #391; spec #548 Group 4). Split from `map-model.ts` by concern.
 
 import { counted, own } from "./map-model.js";
+import { NOT_SENT } from "./words.js";
 import type { BriefStep, CatchUpDraft, CatchUpOffer, CatchUpStage, Fog, UnreadCommit, FogListEntry, MapState, StoredCatchUp } from "./types.js";
 
 // ---- The part catch-up (spec #378, ticket #391): what a fogged part's sheet offers, from the server's `catch_ups`.
@@ -22,7 +23,7 @@ export function fogActions(fog: Fog | undefined, offer: CatchUpOffer | undefined
           label: offer.outline ? `Catch up · ${counted(offer.outline.steps.length, "step", "steps")}` : "Catch up",
           title: "One story of what changed here since you caught up. Reading it to the end takes the mist off.",
           note: offer.muted ?? (offer.writing ? stageLabel(offer.stage)
-            : offer.failed ? "The last write failed; press to try again"
+            : offer.failed ? (offer.not_sent ? `${NOT_SENT} Press to try again` : "The last write failed; press to try again")
             : !offer.ready && !offer.older ? "the story starts in a few seconds" : null),
           why: offer.muted ?? null,
           open: { kind: "catch-up" },

@@ -128,6 +128,8 @@ export type Hooks = SwitchboardHooks & {
   gate: (gated: boolean) => void;
   // The plan in `settings.json`, which run costs are figured on (spec #1056).
   plan: () => Plan;
+  // The saved diffs' section of the project on screen.
+  savedDiffs?: () => HTMLElement;
 };
 
 function draw(panel: HTMLElement, hooks: Hooks) {
@@ -512,7 +514,7 @@ export function writersIn(box: HTMLElement) {
     outcome = null;
     draw(panel, given);
   }
-  box.replaceChildren(panel, switchboard(given));
+  box.replaceChildren(panel, switchboard(given), ...(given.savedDiffs ? [given.savedDiffs()] : []));
 }
 
 // The Switchboard section, built once like the writer's, so its select keeps following the settings.

@@ -2,6 +2,14 @@
 
 All notable changes to plotkeeper's npm package. Newest first; each version's section is the notes of its GitHub Release.
 
+## 0.13.0
+
+### Changed
+
+- plotkeeper keeps and sends less. It keeps and sends no contents of files whose name says they hold a secret, such as `.env` or `*.pem`; a file row, a permission request and the decisions history say so, and you answer a permission with its contents in your terminal.
+- Secrets with a fixed format are replaced in what plotkeeper sends to an AI provider and in the files it copies for a background run. The page says how many were removed and of which kind.
+- You can delete the diffs plotkeeper saved in a repository, in Settings. After an update plotkeeper asks once for each repository that has some.
+
 ## 0.12.0
 
 ### Breaking

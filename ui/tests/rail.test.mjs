@@ -675,3 +675,20 @@ test("the story sees a session that needs Daniel over its ended turns, whatever 
   assert.deepEqual(seen, ["r2"], "needs you: its ended turns are seen");
   replies.delete("see_session");
 });
+
+test("what the secret check took out of a turn's summary request is said under it, on the card, in an opened row and in the feed", async () => {
+  replies.set("turn_summary", ({ id }) => (id.startsWith("x") ? { summary: { summary: "x", headline: "Fixed the parser.", lines: [], quiz: null }, removed: [{ kind: "npm key", count: 1 }] } : null));
+  const line = "1 secret removed before sending: npm key";
+  const session = sessionOf({ id: "s9", turns: [ended(1, { id: "x1" }), ended(2, { id: "x2" })] });
+  draw(session);
+  await settle();
+  draw(session);
+  assert.equal(panel().querySelector(".turn-card .removed-line")?.textContent, line);
+  showTurn(0);
+  assert.equal(panel().querySelector(".since-detail .removed-line")?.textContent, line);
+  draw(deciding({ id: "s10", turns: [ended(1, { id: "x3" }), ended(2, { id: "x4" })] }));
+  await settle();
+  draw(deciding({ id: "s10", turns: [ended(1, { id: "x3" }), ended(2, { id: "x4" })] }));
+  assert.equal(feed().querySelector(".removed-line")?.textContent, line);
+  replies.delete("turn_summary");
+});

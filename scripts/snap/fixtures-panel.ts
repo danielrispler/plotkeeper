@@ -2285,6 +2285,14 @@ export const panelTurnCard = (): Fixture =>
     turn_summary: { __by: "id", values: { pt5: cardSummary } }, contrast: true,
   });
 
+/** The turn card of a turn whose summary request had secrets taken out of it says so under the summary. */
+export const panelTurnCardRemoved = (): Fixture =>
+  sessionPanel(turnCardSession(), turnCardRead + `
+      const removed = card.querySelector(".removed-line");
+      if (removed?.textContent !== "2 secrets removed before sending: GitHub token, private key" || !removed.checkVisibility()) log("snap:fail the removed line says " + removed?.textContent);`, {
+    turn_summary: { __by: "id", values: { pt5: { ...cardSummary, removed: [{ kind: "GitHub token", count: 1 }, { kind: "private key", count: 1 }] } } }, contrast: true,
+  });
+
 export const panelTurnCardOpen = (): Fixture =>
   sessionPanel(turnCardSession(), turnCardRead + `
       const checkOpen = () => {
@@ -2530,7 +2538,28 @@ function permissionEdit(long: boolean): Fixture {
   });
 }
 
+// A call on a file whose contents are not kept: the paths, where to see the rest, and the same two answers.
+function permissionNotShown(): Fixture {
+  const s = panelSession({ name: "Change the local settings", state: "needs_you", turns: [] });
+  return mapPanel(`
+      await press(row("p1"));
+      await wait(500);
+      const card = document.getElementById("dock").querySelector(".decision");
+      if (card?.querySelector("code")?.textContent !== "/w/plotkeeper/.env") log("snap:fail the path is missing");
+      if (card.querySelector(".not-shown")?.textContent !== "Contents not shown. See your terminal.") log("snap:fail the line is missing");
+      if (card.querySelector(".permission-diff") || card.textContent.includes("studio_not_kept")) log("snap:fail the input shows");
+      const buttons = [...card.querySelectorAll(".answer-buttons button")];
+      if (buttons.map((button) => button.textContent).join("/") !== "Allow/Deny") log("snap:fail the answers are missing");
+      log("panel ok");`, {
+    sessions: [s],
+    select: { __by: "id", values: { p1: { session: s, agent: null } } },
+    watch: [{ nonce: "env", hook_event_name: "PermissionRequest", tool_name: "Edit", agent_id: null, asked_ms: Date.now(),
+      tool_input: { file_path: "/w/plotkeeper/.env", studio_not_kept: 64 } }],
+  });
+}
+
 export const permissionEditFixtures = {
+  mapPermissionNotShown: () => permissionNotShown(),
   mapPermissionEditShort1280: () => permissionEdit(false),
   mapPermissionEditShort1440: () => permissionEdit(false),
   mapPermissionEditLong1280: () => permissionEdit(true),

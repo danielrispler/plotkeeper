@@ -507,6 +507,8 @@ export const listOrder = (): Session[] => shownGroups.flatMap((group) => group.s
 // The sessions as the list has them: not read yet, read (by the first read or the stream), or a first read that failed, with the Try again
 // that reads them again. Only a list that was read can say it has none.
 let listRead: "waiting" | "read" | (() => void) = "waiting";
+/** Whether the sessions were read. */
+export const sessionsRead = () => listRead === "read";
 
 /**
  * The sessions arrived (null), by a read or the stream, or their read failed (`again` reads them again): the list says so, unless it has
