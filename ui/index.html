@@ -260,6 +260,7 @@
         <div id="settings-toast" class="toast note message" popover="manual" hidden></div>
         <div id="server-toast" class="toast note message" popover="manual" hidden></div>
         <div id="writer-toast" class="toast note message" popover="manual" hidden></div>
+        <div id="deletion-toast" class="toast note message" popover="manual" hidden></div>
         <div id="clear-toast" class="toast start clear" popover="manual" hidden></div>
       </section>
     </main>
@@ -284,6 +285,25 @@
     </form>
   </dialog>
   <!-- A confirm before a button destroys something (#459): its heading, what is lost and the verb come from \`confirmed\` in dom.ts. -->
+  <dialog id="delete-dialog" class="ask" aria-labelledby="delete-heading" aria-describedby="delete-promise">
+    <form id="delete-form" method="dialog">
+      <h2 id="delete-heading" class="ask-title">Delete permanently?</h2>
+      <div class="ask-body">
+        <p><strong id="delete-name" dir="auto"></strong></p>
+        <p id="delete-promise">Removed from plotkeeper now, and from its event log once those days are over 30 days old and plotkeeper has restarted.</p>
+        <p class="ask-stays">What stays:</p>
+        <ul>
+          <li>Commits and branches</li>
+          <li>Git’s own copy of saved diffs, until git cleans up</li>
+          <li>The agent’s transcripts</li>
+          <li>Text already sent to a provider or GitHub</li>
+        </ul>
+        <ul id="delete-also" aria-live="polite"></ul>
+        <p id="delete-checking" class="ask-note" role="status"></p>
+      </div>
+      <div class="ask-buttons"><button id="delete-dialog-delete" type="submit" class="btn" value="delete" aria-disabled="true">Delete permanently</button><button id="delete-dialog-cancel" type="submit" class="btn" value="cancel" autofocus>Cancel</button></div>
+    </form>
+  </dialog>
   <dialog id="confirm-dialog" class="ask" aria-labelledby="confirm-heading">
     <form method="dialog">
       <h2 id="confirm-heading" class="ask-heading">Go ahead?</h2>

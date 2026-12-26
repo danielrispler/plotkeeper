@@ -720,6 +720,7 @@ fn history() -> [Sample; 2] {
         turns: 3,
         hidden: false,
         in_history: true,
+        ended: true,
         unreadable: false,
     };
     let bare = HistoryRow {

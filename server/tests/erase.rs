@@ -6,6 +6,7 @@ mod data_folder;
 mod isolated_home;
 use data_folder::*;
 use serde_json::{Value, json};
+use std::sync::atomic::Ordering;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -1506,8 +1507,14 @@ fn only_a_deletion_with_nothing_but_refs_left_can_be_forgotten() {
     let other = json!({ "id": GONE, "at": 1 });
     running.call("forget_deletion", other).unwrap();
     assert_eq!(unfinished(&running).len(), 1);
+    let told = studio_server::history_mark(&running.app);
+    running.app.list_changed.store(false, Ordering::Release);
 
     running.call("forget_deletion", args.clone()).unwrap();
+
+    // An open page hears that the deletion is gone, though no row or count of History changes (#1542).
+    assert!(running.app.list_changed.load(Ordering::Acquire));
+    assert_ne!(studio_server::history_mark(&running.app), told);
 
     assert_eq!(unfinished(&running), Vec::<Value>::new());
     assert_eq!(naming(&folder), Vec::<String>::new());

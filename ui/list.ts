@@ -295,7 +295,15 @@ function icon(name: string, path: string, click: () => void): HTMLElement {
  * A row in the list: its toggle, when anything is drawn under it, then the row, then its PR brief's mark (#630) and its Hide. They
  * are the row's siblings, as a button holds no button, so pressing them does not select the row.
  */
-export function item(key: string, depth: number, toggle: { open: boolean; hiding: number } | null, row: HTMLElement, remove: HTMLElement | null, brief: HTMLElement | null = null) {
+export function item(
+  key: string,
+  depth: number,
+  toggle: { open: boolean; hiding: number } | null,
+  row: HTMLElement,
+  remove: HTMLElement | null,
+  brief: HTMLElement | null = null,
+  erase: HTMLElement | null = null,
+) {
   const node = document.createElement("div");
   node.className = "item";
   node.dataset.key = key;
@@ -315,7 +323,7 @@ export function item(key: string, depth: number, toggle: { open: boolean; hiding
     fold.style.insetInlineStart = `calc(var(--indent) * ${depth})`;
     node.append(fold);
   }
-  node.append(row, ...(brief ? [brief] : []), ...(remove ? [remove] : []));
+  node.append(row, ...[erase, brief, remove].filter((control) => control !== null));
   return node;
 }
 
@@ -328,6 +336,16 @@ export function hiding(id: string, name: () => string): HTMLElement {
   button.dataset.key = `${id} hide`;
   button.setAttribute("aria-label", `Hide ${name()}…`);
   hint(button, "Hide this session from the list and History, into Hidden…", "start");
+  return button;
+}
+
+const TRASH = '<path d="M2.5 4h9M5.5 4V2.5h3V4M3.5 4l.5 7.5h6l.5-7.5M6 6v3.5M8 6v3.5"/>';
+/** The "Delete permanently" of session `id`'s row in History or Hidden (#1542). `patch` keeps the first button, so `run` reads what it needs at the press. */
+export function deleting(id: string, name: string, run: () => void): HTMLElement {
+  const button = icon("erase", TRASH, run);
+  button.dataset.key = `${id} erase`;
+  button.setAttribute("aria-label", `Delete ${name} permanently…`);
+  hint(button, "Delete this session permanently: says what stays first…", "start");
   return button;
 }
 
