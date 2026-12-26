@@ -280,9 +280,12 @@ pub(crate) fn remove_npmrc(folder: &Path, placed: &[Npmrc]) -> Result<(), String
             Err(format!("{path} is no more in the run's folder"))
         };
         let staged = (lacked.as_ref()).is_some_and(|object| has_object(folder, object));
-        let gone = gone.and_then(|()| match staged {
-            true => Err(format!("its setup put {path} in the clone's git data")),
-            false => Ok(()),
+        let gone = gone.and_then(|()| {
+            if staged {
+                Err(format!("its setup put {path} in the clone's git data"))
+            } else {
+                Ok(())
+            }
         });
         wrong = wrong.or(gone.err());
     }
