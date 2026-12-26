@@ -110,14 +110,15 @@ pub fn run_until_streamed(
     run(command, Some(input), deadline, &|| false, false, heard)
 }
 
-/// [`run_until`], for a caller that may stop waiting first: once `given_up` is true the group is killed as at the
+/// [`run_until`], with `input` on the command's stdin when given, for a caller that may stop waiting first: once `given_up` is true the group is killed as at the
 /// deadline, and the run ends as [`RunError::TimedOut`].
 pub fn run_until_unless(
     command: &mut Command,
+    input: Option<&[u8]>,
     deadline: Duration,
     given_up: &dyn Fn() -> bool,
 ) -> Result<Output, RunError> {
-    run(command, None, deadline, given_up, true, &mut |_| {})
+    run(command, input, deadline, given_up, true, &mut |_| {})
 }
 
 fn run(

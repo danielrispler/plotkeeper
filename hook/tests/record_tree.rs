@@ -144,3 +144,159 @@ fn a_same_size_edit_with_the_indexed_mtime_is_in_the_tree() {
     fs::remove_dir_all(&dir).ok();
     assert_ne!(tree, committed);
 }
+
+/// Whether `text` is an object of the repository `dir`.
+fn is_object(dir: &Path, text: &str) -> bool {
+    let probe = dir.join(".git/probe");
+    fs::write(&probe, text).unwrap();
+    let id = git(
+        dir,
+        &["hash-object", "--no-filters", probe.to_str().unwrap()],
+    );
+    let found = std::process::Command::new("git")
+        .args(["cat-file", "-e", &id])
+        .current_dir(dir)
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    found.success()
+}
+
+/// What a row of the table below does with its file, in this order.
+#[derive(Clone, Copy, Default)]
+struct Steps {
+    committed: Option<&'static str>,
+    staged: Option<&'static str>,
+    now: Option<&'static str>,
+}
+
+const UNTRACKED: Steps = Steps {
+    committed: None,
+    staged: None,
+    now: Some("K=now\n"),
+};
+const STAGED: Steps = Steps {
+    staged: Some("K=staged\n"),
+    ..UNTRACKED
+};
+const CHANGED: Steps = Steps {
+    committed: Some("K=committed\n"),
+    ..UNTRACKED
+};
+
+// A saved diff outlives the file it was read from, so it never holds a secret-named file that is not committed as it is.
+#[test]
+fn a_tree_holds_no_text_of_a_secret_named_file_that_git_does_not_have() {
+    #[derive(Debug, PartialEq)]
+    enum Holds {
+        Text(&'static str),
+        StandIn,
+        Nothing,
+    }
+    use Holds::{Nothing, StandIn, Text};
+    let kept = Text("K=now\n");
+    let rows = [
+        (".env.local", UNTRACKED, StandIn),
+        (".ENV", UNTRACKED, StandIn),
+        ("a [b]/{c} d/.env.production", UNTRACKED, StandIn),
+        ("deploy/id_ed25519", UNTRACKED, StandIn),
+        ("server.pem", UNTRACKED, StandIn),
+        ("credentials", UNTRACKED, StandIn),
+        ("config/credentials.json", UNTRACKED, StandIn),
+        ("secrets.yml", UNTRACKED, StandIn),
+        ("service-account-prod.json", UNTRACKED, StandIn),
+        ("prod.tfvars", UNTRACKED, StandIn),
+        (".npmrc", UNTRACKED, StandIn),
+        ("tests/fixtures/server.pem", UNTRACKED, StandIn),
+        (".env", STAGED, StandIn),
+        (".env", CHANGED, StandIn),
+        (
+            ".env",
+            Steps {
+                staged: Some("K=staged\n"),
+                ..CHANGED
+            },
+            StandIn,
+        ),
+        // Git has it already.
+        (
+            ".env",
+            Steps {
+                now: Some("K=committed\n"),
+                ..CHANGED
+            },
+            Text("K=committed\n"),
+        ),
+        (
+            ".env",
+            Steps {
+                now: None,
+                ..CHANGED
+            },
+            Nothing,
+        ),
+        (
+            ".env",
+            Steps {
+                now: None,
+                ..STAGED
+            },
+            Nothing,
+        ),
+        // Installs and tests need these once Git tracks them.
+        (".npmrc", CHANGED, Text("K=now\n")),
+        ("tests/fixtures/server.pem", CHANGED, Text("K=now\n")),
+        // Not secret-named.
+        (".env.example", UNTRACKED, Text("K=now\n")),
+        ("src/environment.ts", UNTRACKED, Text("K=now\n")),
+        ("src/monkey.key.ts", UNTRACKED, Text("K=now\n")),
+        (".env/bin/activate", UNTRACKED, kept),
+    ];
+    for (i, (path, steps, want)) in rows.into_iter().enumerate() {
+        let dir = repo(&format!("secret-{i}"));
+        fs::write(dir.join("a.txt"), "a\n").unwrap();
+        let file = dir.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        if let Some(text) = steps.committed {
+            fs::write(&file, text).unwrap();
+        }
+        git(&dir, &["add", "-A"]);
+        git(&dir, &["commit", "-qm", "base"]);
+        if let Some(text) = steps.staged {
+            fs::write(&file, text).unwrap();
+            git(&dir, &["add", "-A"]);
+        }
+        match steps.now {
+            Some(text) => fs::write(&file, text).unwrap(),
+            None => fs::remove_file(&file).unwrap(),
+        }
+        let status = git(&dir, &["status", "--porcelain"]);
+
+        let (_, tree) = record_tree(&dir).expect("a tree");
+
+        let held = paths(&dir, &tree);
+        assert!(held.contains(&"a.txt".to_owned()), "{path}: {held:?}");
+        let listed = git(&dir, &["ls-tree", "-r", "-z", "--name-only", &tree]);
+        let found = if listed.split('\0').any(|p| p == path) {
+            let text = git(&dir, &["cat-file", "-p", &format!("{tree}:{path}")]);
+            match want {
+                Text(want) if text.trim_end() == want.trim_end() => Text(want),
+                _ if text.starts_with(studio_hook::secrets::STAND_IN) => StandIn,
+                _ => panic!("row {i}, {path}: {text:?}"),
+            }
+        } else {
+            Nothing
+        };
+        assert_eq!(found, want, "row {i}, {path}");
+        if want == StandIn {
+            assert!(!is_object(&dir, "K=now\n"), "row {i}, {path}");
+        }
+        assert_eq!(
+            git(&dir, &["status", "--porcelain"]),
+            status,
+            "row {i}, {path}"
+        );
+        // Cleanup: a leftover temp file fails no test.
+        fs::remove_dir_all(&dir).ok();
+    }
+}

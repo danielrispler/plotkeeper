@@ -1437,7 +1437,7 @@ fn run_check(stored: &Launched, deadline: Instant) -> Result<(), Status> {
     let mut check = Command::new(program);
     check.args(args);
     let left = deadline.saturating_duration_since(Instant::now());
-    let output = match studio_workbench::run::run_until_unless(&mut check, left, &stopped) {
+    let output = match studio_workbench::run::run_until_unless(&mut check, None, left, &stopped) {
         Ok(_) => return Ok(()),
         Err(RunError::TimedOut(_)) => return Err(timed_out()),
         Err(RunError::Start(e)) => return Err(down(e.to_string())),

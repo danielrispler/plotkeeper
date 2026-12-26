@@ -343,7 +343,7 @@ fn a_run_given_up_ends_at_once_as_timed_out() {
     );
     let started = Instant::now();
 
-    let ended = run_until_unless(&mut Command::new(command), AMPLE, &|| true);
+    let ended = run_until_unless(&mut Command::new(command), None, AMPLE, &|| true);
 
     assert!(matches!(ended, Err(RunError::TimedOut(_))), "{ended:?}");
     assert!(started.elapsed() < Duration::from_secs(10));
@@ -359,7 +359,7 @@ fn a_run_given_up_while_a_helper_holds_its_output_ends_before_its_deadline() {
     let given_up =
         || helper_pid(&command).is_some() && started.elapsed() > Duration::from_millis(300);
 
-    let ended = run_until_unless(&mut Command::new(&command), AMPLE, &given_up);
+    let ended = run_until_unless(&mut Command::new(&command), None, AMPLE, &given_up);
 
     assert!(matches!(ended, Err(RunError::TimedOut(_))), "{ended:?}");
     assert!(started.elapsed() < Duration::from_secs(10));
