@@ -3,10 +3,13 @@
 //! (danielrispler/plotkeeper#348) still load.
 
 use crate::common::{Answer, Scripted};
-use std::sync::Mutex;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Mutex,
+};
 use studio_core::{BlockedStatus, LiveFacts, SeenTurns, State, Studio};
 use studio_understanding::{
-    CardStore, Risk, RiskLevel, RiskNotes, RiskRequest, RiskView, Surface, judge,
+    CardStore, Retest, Risk, RiskLevel, RiskNotes, RiskRequest, RiskView, Surface, judge,
 };
 
 /// A store written by danielrispler/Falinks#374's build, before cards had a quiz.
@@ -862,4 +865,286 @@ fn a_store_file_of_a_shape_this_build_does_not_know_stops_the_open_and_stays_in_
         std::fs::read(data.path().join("briefs.json")).unwrap(),
         b"{ not json"
     );
+}
+
+// Forgetting a session (spec #1521, decision 9; ticket #1538): permanent deletion takes a session's and its subagents' entries out of
+// every store of this crate.
+
+/// The files that hold entries of a session or a subagent, each of which `fill` fills. A store added to the crate goes here
+/// (`every_file_the_crate_stores_is_forgotten_or_named_here_as_kept`).
+const SESSION_FILES: [&str; 10] = [
+    "agent-summaries.json",
+    "briefs.json",
+    "decisions.json",
+    "live-facts.json",
+    "part-lines.json",
+    "retests.json",
+    "risk-notes.json",
+    "rounds.json",
+    "ruled-out.json",
+    "summaries.json",
+];
+
+/// A session and its subagents.
+type Family = (&'static str, &'static [&'static str]);
+const GONE: Family = (
+    "5b9e3d71-0c2a-4f8e-b6d4-8a1c3e5f7092",
+    &["a551b0c4d2e6f8a19", "add0c7b3e5f1a2d48"],
+);
+const KEPT: Family = (
+    "9d2f6a18-7e4b-4c05-a3f1-6b8d0e2c4a57",
+    &["a77e19f3b5c2d4e60"],
+);
+
+/// The stores of `data`, read as at a start.
+fn stores(data: &std::path::Path) -> (CardStore, RiskNotes) {
+    let log = data.join("events.jsonl");
+    (
+        CardStore::open_beside(&log).unwrap(),
+        RiskNotes::open_beside(&log).unwrap(),
+    )
+}
+
+/// Fills every store in `data` for each of `sessions`, through the calls that fill them as plotkeeper runs. Only `retests.json`,
+/// which no build writes now, is written here.
+fn fill(data: &std::path::Path, sessions: &[Family]) {
+    let retests = sessions.iter().map(|(session, _)| Retest {
+        id: format!("retest {session}@1000"),
+        of: format!("{session}@1000"),
+        session_id: (*session).into(),
+        added_at: 9_000,
+        quiz: None,
+        taps: Vec::new(),
+    });
+    let retests = serde_json::to_string(&retests.collect::<Vec<_>>()).unwrap();
+    std::fs::write(data.join("retests.json"), retests).unwrap();
+    let (mut store, mut notes) = stores(data);
+    for (session, agents) in sessions {
+        let turn = format!("{session}@1000");
+        let cites = |cite: &str| {
+            vec![studio_understanding::DesignLine {
+                text: "Writes the file whole.".into(),
+                cite: cite.into(),
+            }]
+        };
+        store.set_goal(session, "Goal.".into(), 1).unwrap();
+        store.set_design(session, cites(&turn), 1).unwrap();
+        let asked_by = |agent: Option<&str>| {
+            let call = format!("toolu_{}", agent.unwrap_or(session));
+            serde_json::from_value(
+                serde_json::json!({ "call": call, "agent": agent, "tool": "Bash",
+                "input": { "command": PUSH }, "answer": "allow", "at": 1_000, "source": "card" }),
+            )
+            .unwrap()
+        };
+        let mut decisions = vec![asked_by(None)];
+        for agent in *agents {
+            store.set_goal(agent, "Its goal.".into(), 1).unwrap();
+            let card = format!("{agent}@900");
+            store.set_design(agent, cites(&card), 1).unwrap();
+            store.add_agent_summary(agent, "It read the file.").unwrap();
+            store.promoted(agent).unwrap();
+            store.opened(agent).unwrap();
+            decisions.push(asked_by(Some(agent)));
+        }
+        store.keep_decisions(session, &decisions).unwrap();
+        let request = studio_core::SummaryRequest {
+            session_id: (*session).into(),
+            id: turn.clone(),
+            card: Some(turn.clone()),
+            ..Default::default()
+        };
+        let summary = serde_json::from_str(r#"{ "summary": "Done." }"#).unwrap();
+        store.add_summary_at(request, summary, 1_000).unwrap();
+        let round = serde_json::json!({ "session_id": session, "turn": turn, "status": "open", "added_at": 1_000 });
+        store
+            .put_round(serde_json::from_value(round).unwrap())
+            .unwrap();
+        let line = serde_json::json!({ "part": "core", "line": "Keeps the line.", "turn": 0 });
+        let line = serde_json::from_value(line).unwrap();
+        store.put_part_lines(session, &[line]).unwrap();
+        let note = serde_json::json!({ "id": format!("{turn}#1"), "session": session, "turn": turn, "at": 1_000,
+            "tag": "agent", "text": "Ruled out X: slow.", "quote": "slow", "source": "agent", "parts": ["core"] });
+        let note = serde_json::from_value(note).unwrap();
+        store
+            .update_ruled_out(session, "/repo", |entry| {
+                entry.distilled.push(turn.clone());
+                entry.notes.push(note);
+            })
+            .unwrap();
+        let seen = SeenTurns {
+            count: 1,
+            last_started_at: Some(1_000),
+        };
+        store.seen(session, seen).unwrap();
+        let ask = RiskRequest {
+            session: (*session).into(),
+            ..the_ask()
+        };
+        let risk = judged(RiskLevel::Medium, "Pushes a branch.");
+        notes.keep(&ask, risk, 1_000).unwrap();
+    }
+}
+
+/// The ids of `family`, as permanent deletion gives them.
+fn ids((session, agents): Family) -> BTreeSet<String> {
+    let all = agents.iter().chain([&session]);
+    all.map(|id| (*id).to_owned()).collect()
+}
+
+/// Every file of `data`, by name.
+fn files(data: &std::path::Path) -> BTreeMap<String, String> {
+    let entries = std::fs::read_dir(data).unwrap().map(Result::unwrap);
+    entries
+        .map(|entry| {
+            let name = entry.file_name().into_string().unwrap();
+            (name, std::fs::read_to_string(entry.path()).unwrap())
+        })
+        .collect()
+}
+
+#[test]
+fn a_forgotten_session_leaves_every_store_as_if_it_had_never_been_there_and_retired_cards_as_they_are()
+ {
+    let (both, never) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    fill(both.path(), &[GONE, KEPT]);
+    fill(never.path(), &[KEPT]);
+    let filled = files(both.path());
+    assert_eq!(filled.keys().collect::<Vec<_>>(), SESSION_FILES);
+    for id in ids(GONE) {
+        assert!(filled.values().any(|text| text.contains(&id)), "{id}");
+    }
+    // The retired cards, which hold the session's id.
+    for retired in ["cards-v1.json", "cards-v2.json"] {
+        assert!(STORE_374.contains(GONE.0));
+        std::fs::write(both.path().join(retired), STORE_374).unwrap();
+        std::fs::write(never.path().join(retired), STORE_374).unwrap();
+    }
+    let (mut store, mut notes) = stores(both.path());
+    let shown = store.revision();
+
+    store.forget(&ids(GONE)).unwrap();
+    notes.forget(&ids(GONE)).unwrap();
+
+    let left = files(both.path());
+    for (name, expected) in files(never.path()) {
+        assert_eq!(left[&name], expected, "{name}");
+        let retired = name.starts_with("cards-");
+        let holds = ids(GONE).iter().any(|id| left[&name].contains(id));
+        assert_eq!(holds, retired, "{name}");
+    }
+    assert_eq!(left.len(), SESSION_FILES.len() + 2);
+    assert!(
+        store.revision() > shown,
+        "an open page reads the store again"
+    );
+
+    // A second call finds nothing, in memory too, so it writes no file.
+    let shown = store.revision();
+    for name in SESSION_FILES {
+        std::fs::remove_file(both.path().join(name)).unwrap();
+    }
+    store.forget(&ids(GONE)).unwrap();
+    notes.forget(&ids(GONE)).unwrap();
+    let written: Vec<String> = files(both.path()).into_keys().collect();
+    assert_eq!(written, ["cards-v1.json", "cards-v2.json"]);
+    assert_eq!(store.revision(), shown);
+}
+
+/// A resumed session that blocks the same command again starts anew: what this run asked for and what failed are forgotten too.
+#[test]
+fn a_forgotten_sessions_risk_notes_are_asked_for_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = push_blocked();
+    let mut notes = RiskNotes::open(dir.path().join("risk-notes.json")).unwrap();
+    assert_eq!(notes.asks(&session), [the_ask()]);
+    notes
+        .keep(&the_ask(), Err("no reply".into()), 7_000)
+        .unwrap();
+
+    notes.forget(&[RISK_SESSION.to_owned()].into()).unwrap();
+
+    assert_eq!(notes.views(&session), []);
+    assert_eq!(notes.asks(&session), [the_ask()]);
+}
+
+/// Each store alone holds the session, and its write fails: the file stays, and the same call made again finds the entries.
+// Unix only: the mode of the folder is what fails the write.
+#[cfg(unix)]
+#[test]
+fn a_store_that_fails_to_write_keeps_its_file_and_forgets_on_the_next_call() {
+    use std::{fs::Permissions, os::unix::fs::PermissionsExt};
+    let (both, never) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    fill(both.path(), &[GONE, KEPT]);
+    fill(never.path(), &[KEPT]);
+    let without = files(never.path());
+    for name in SESSION_FILES {
+        let data = tempfile::tempdir().unwrap();
+        for (file, text) in &without {
+            std::fs::write(data.path().join(file), text).unwrap();
+        }
+        std::fs::copy(both.path().join(name), data.path().join(name)).unwrap();
+        let before = files(data.path());
+        let (mut store, mut notes) = stores(data.path());
+        let mut forget = || {
+            store
+                .forget(&ids(GONE))
+                .and_then(|()| notes.forget(&ids(GONE)))
+        };
+
+        std::fs::set_permissions(data.path(), Permissions::from_mode(0o500)).unwrap();
+        let failed = forget();
+        std::fs::set_permissions(data.path(), Permissions::from_mode(0o700)).unwrap();
+
+        assert!(failed.is_err(), "{name}");
+        assert_eq!(files(data.path()), before, "{name}");
+        forget().unwrap();
+        assert_eq!(files(data.path()), without, "{name}");
+    }
+}
+
+/// Every JSON file this crate's code names is one `forget` is tested on, or is here with why it holds no session's entry. A new
+/// store fails this until it is in `SESSION_FILES`, where `fill` must fill it and `forget` must then empty it.
+#[test]
+fn every_file_the_crate_stores_is_forgotten_or_named_here_as_kept() {
+    const KEPT_FILES: [&str; 12] = [
+        // Retired cards, which permanent deletion leaves and says so.
+        "cards.json",
+        "cards-v1.json",
+        "cards-v2.json",
+        // A file that did not parse, set aside whole.
+        "{name}.unreadable-{ms}.json",
+        // PR briefs and part catch-ups, by pull request and by part.
+        "{pr}-{head}.json",
+        "{pr}-{}-{}.json",
+        "-{head}.json",
+        "pr-brief-records.jsonl",
+        "{name}.json",
+        "part-catch-up-records.jsonl",
+        // A writer's reply schema, by its hash.
+        "schema-{:016x}.json",
+        // A lock file of a project, which the crate only recognises.
+        "package-lock.json",
+    ];
+    let mut folders = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+    let mut named = BTreeSet::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let code = std::fs::read_to_string(&path).unwrap();
+            let strings = code.split('"').map(str::to_owned);
+            named.extend(strings.filter(|s| {
+                let file = s.ends_with(".json") || s.ends_with(".jsonl");
+                file && s != ".json" && !s.contains(|c: char| c == '/' || c.is_whitespace())
+            }));
+        }
+    }
+    let known: BTreeSet<String> = (SESSION_FILES.iter().chain(&KEPT_FILES))
+        .map(|name| (*name).to_owned())
+        .collect();
+    assert_eq!(named, known);
 }

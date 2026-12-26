@@ -1,10 +1,11 @@
 //! The risk note (danielrispler/plotkeeper#296, #298): the card writer's one line on what a blocked command would do if
 //! allowed, led by its risk level, written from the command and its folder alone.
 
+use crate::store::forget_keys;
 use crate::{CardWriter, ClaudeWriter, WriterRequest, read_object};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     fs, io,
     path::{Path, PathBuf},
     process::Command,
@@ -220,6 +221,14 @@ impl RiskNotes {
         let note = RiskNote { level, line, at };
         self.kept.entry(key.0).or_default().insert(key.1, note);
         studio_workbench::write_atomic(&self.path, &serde_json::to_vec(&self.kept)?)
+    }
+
+    /// `CardStore::forget` for the risk notes, and for what this run asked for: a forgotten session that is resumed asks anew.
+    pub fn forget(&mut self, ids: &BTreeSet<String>) -> io::Result<()> {
+        forget_keys(&self.path, &mut self.kept, ids)?;
+        self.asked.retain(|(session, _)| !ids.contains(session));
+        self.failed.retain(|(session, _)| !ids.contains(session));
+        Ok(())
     }
 
     /// What each card of `session` shows of its note; a card nobody asked a note for has none.

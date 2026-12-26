@@ -8,7 +8,7 @@ use crate::{Card, DesignLine, OpenItem, PartLine, Quiz, Round, RoundStatus, Turn
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
 };
@@ -718,6 +718,62 @@ impl CardStore {
         Ok(true)
     }
 
+    /// Removes what the store keeps under one of `ids`, a session's and its subagents', from every file but the retired cards
+    /// (spec #1521, decision 9), and writes the files that held any. The first write that fails ends it with its error: that
+    /// file and those after it still hold the ids, in memory too, so a later call goes on from there.
+    pub fn forget(&mut self, ids: &BTreeSet<String>) -> io::Result<()> {
+        let beside = |name| self.path.with_file_name(name);
+        let revision = &mut self.revision;
+        let mut count = |forgot: bool| *revision += u64::from(forgot);
+        count(forget_keys(
+            &beside("decisions.json"),
+            &mut self.decisions,
+            ids,
+        )?);
+        count(forget_items(
+            &beside("summaries.json"),
+            &mut self.summaries,
+            |kept| ids.contains(&kept.request.session_id),
+        )?);
+        count(forget_items(
+            &beside("retests.json"),
+            &mut self.retests,
+            |kept| ids.contains(&kept.session_id),
+        )?);
+        count(forget_keys(&beside("briefs.json"), &mut self.briefs, ids)?);
+        count(forget_keys(
+            &beside("agent-summaries.json"),
+            &mut self.agent_summaries,
+            ids,
+        )?);
+        count(forget_keys(&beside("rounds.json"), &mut self.rounds, ids)?);
+        count(forget_keys(
+            &beside("ruled-out.json"),
+            &mut self.ruled_out,
+            ids,
+        )?);
+        count(forget_keys(
+            &beside("part-lines.json"),
+            &mut self.part_lines,
+            ids,
+        )?);
+        self.forget_facts(ids)
+    }
+
+    /// `forget` for the live facts.
+    fn forget_facts(&mut self, ids: &BTreeSet<String>) -> io::Result<()> {
+        let mut left = self.facts.clone();
+        left.promoted.retain(|id| !ids.contains(id));
+        left.opened.retain(|id| !ids.contains(id));
+        left.seen.retain(|id, _| !ids.contains(id));
+        left.seen_at.retain(|id, _| !ids.contains(id));
+        if left != self.facts {
+            write(&self.path.with_file_name("live-facts.json"), &left)?;
+            self.facts = left;
+        }
+        Ok(())
+    }
+
     /// The live-only facts kept so far.
     pub fn facts(&self) -> &LiveFacts {
         &self.facts
@@ -787,4 +843,35 @@ impl CardStore {
 /// file whole.
 fn write(path: &Path, value: &impl Serialize) -> io::Result<()> {
     studio_workbench::write_atomic(path, &serde_json::to_vec(value)?)
+}
+
+/// Removes the entries of `kept` under one of `ids`, and writes the rest as `path` when there were any; returns whether there were.
+/// `kept` changes only once the file has, so after a write that failed a later call finds the entries again.
+pub(crate) fn forget_keys<T: Serialize>(
+    path: &Path,
+    kept: &mut BTreeMap<String, T>,
+    ids: &BTreeSet<String>,
+) -> io::Result<bool> {
+    let left: BTreeMap<&String, &T> = kept.iter().filter(|(id, _)| !ids.contains(*id)).collect();
+    if left.len() == kept.len() {
+        return Ok(false);
+    }
+    write(path, &left)?;
+    kept.retain(|id, _| !ids.contains(id));
+    Ok(true)
+}
+
+/// `forget_keys` for a list, whose items `gone` tells.
+fn forget_items<T: Serialize>(
+    path: &Path,
+    kept: &mut Vec<T>,
+    gone: impl Fn(&T) -> bool,
+) -> io::Result<bool> {
+    let left: Vec<&T> = kept.iter().filter(|item| !gone(item)).collect();
+    if left.len() == kept.len() {
+        return Ok(false);
+    }
+    write(path, &left)?;
+    kept.retain(|item| !gone(item));
+    Ok(true)
 }
