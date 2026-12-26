@@ -801,8 +801,8 @@ const mapFreeAgents = (): Fixture => {
       sent.length = 0;
       await update(${JSON.stringify([reading])});
       standing("app:f1-reading", "at the first read");
-      // The page's own sign of life goes on, as before the session read anything.
-      const asked = sent.filter(([command]) => command !== "alive");
+      // The page's own sign of life goes on, as before the session read anything, and a changed History has it read its deletions' notice.
+      const asked = sent.filter(([command]) => command !== "alive" && command !== "unfinished_deletions");
       if (asked.length !== 1 || asked[0][0] !== "map_place" || JSON.stringify(Object.keys(asked[0][1].groups)) !== '["src/app/main.ts"]') log("snap:fail the first read sent " + JSON.stringify(sent));
       if (outside.length || document.querySelector("#map .map-drafting, #map-build:not([hidden])")) log("snap:fail the first read ran or sent something: " + outside);
       const one = avatar("f1");
