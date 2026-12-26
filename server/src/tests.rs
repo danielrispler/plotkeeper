@@ -433,6 +433,8 @@ fn nothing_waits_while_a_deleted_session_is_cut_out_of_the_saved_states() {
         let left = serde_json::json!(["its data in plotkeeper's saved state"]);
         assert_eq!(list[0]["left"], left);
     }
+    // Time for a cut that would not wait for the start's save, which holds this too.
+    std::thread::sleep(Duration::from_millis(500));
     assert!(
         std::fs::read_to_string(&state)
             .unwrap()
