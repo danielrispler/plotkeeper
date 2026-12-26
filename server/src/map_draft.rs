@@ -2499,7 +2499,7 @@ check that its name, caption, purpose and held items are still true; rewrite onl
         .ok();
     }
     prompt += "Change no other part, and keep every id, path, zone, link and law. Then run `plotkeeper map check`, or \
-`npx -y plotkeeper map check` if plotkeeper is not installed, and fix what it reports until it passes. If neither can run in your \
+`npx -y --fetch-retries=0 plotkeeper map check` if plotkeeper is not installed, and fix what it reports until it passes. If neither can run in your \
 sandbox, say so and ask the user to run it. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.";
     prompt
 }
@@ -2894,7 +2894,7 @@ fn str_of<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
 }
 
-fn ignored_of(map: &Value) -> Vec<String> {
+pub(crate) fn ignored_of(map: &Value) -> Vec<String> {
     map["ignored"]
         .as_array()
         .into_iter()

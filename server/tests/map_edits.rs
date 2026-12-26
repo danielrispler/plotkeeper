@@ -829,6 +829,24 @@ fn write_to_checkout_writes_the_edited_map_as_a_one_line_diff_and_keeps_the_edit
     let kept = studio_server::map_edits::edits_file(&main).unwrap();
     assert!(!kept.exists(), "{}", kept.display());
 
+    // Committed with a setup file, which Commit map leaves off the written map, they are still the written edits (#1671).
+    let bench = default_bench();
+    bench
+        .edit(json!({ "kind": "rename", "part": "a", "name": "Front end" }))
+        .unwrap();
+    bench.call("map_edits_write", json!({})).unwrap();
+    let line = studio_server::map_setup::AGENT_LINE;
+    write(&bench.main, "AGENTS.md", &format!("{line}\n"));
+    git(&bench.main, &["checkout", "-q", "-b", "feature"]);
+    git(&bench.main, &["config", "user.name", "Daniel"]);
+    git(&bench.main, &["config", "user.email", "daniel@example.com"]);
+    bench.call("map_git_commit", json!({})).unwrap();
+    assert!(bench.checkout().contains("\"AGENTS.md\""));
+    assert_eq!(bench.state()["edits"], bar(true, true));
+    git(&bench.main, &["checkout", "-q", "main"]);
+    git(&bench.main, &["merge", "-q", "feature"]);
+    assert_eq!(bench.state()["edits"], Value::Null);
+
     // Written and then thrown away, the edits are pending again, to write or propose anew.
     let bench = default_bench();
     bench

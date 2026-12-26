@@ -3041,7 +3041,7 @@ fn a_map_whose_pr_is_still_open_is_not_written_reopened_or_discarded() {
 }
 
 /// The line Finish's agent box appends, which the Keep it current card shows.
-const AGENT_LINE: &str = "When you change files, update `system-map.json` and run `plotkeeper map check`, or `npx -y plotkeeper map check` \
+const AGENT_LINE: &str = "When you change files, update `system-map.json` and run `plotkeeper map check`, or `npx -y --fetch-retries=0 plotkeeper map check` \
 if plotkeeper is not installed, until it passes. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.";
 
 /// A GitHub address for `origin`, which git fetches and pushes through to the test's own bare `origin`.
@@ -3349,7 +3349,7 @@ fn update_maps_scope_is_the_new_and_drifted_parts_starts_nothing_and_its_copy_pr
         for said in [
             "`d`",
             "`b`",
-            "run `plotkeeper map check`, or `npx -y plotkeeper map check` if plotkeeper is not installed, and fix what it reports until it passes.",
+            "run `plotkeeper map check`, or `npx -y --fetch-retries=0 plotkeeper map check` if plotkeeper is not installed, and fix what it reports until it passes.",
             "If neither can run in your sandbox, say so and ask the user to run it.",
             "Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.",
         ] {
@@ -3805,12 +3805,20 @@ fn commit_map_commits_a_setup_file_only_when_its_one_change_is_plotkeepers_and_r
         fn(&Path),
         Result<(&'static str, Vec<&'static str>), &'static str>,
     );
-    let cases: [Case; 6] = [
+    let cases: [Case; 7] = [
         (
             "only plotkeeper's changes",
             |_| {},
             Ok((
                 ".github/workflows/map-check.yml\nCLAUDE.md\nsystem-map.json",
+                vec![],
+            )),
+        ),
+        (
+            "AGENTS.md, made where Claude Code is not connected",
+            |main| fs::rename(main.join("CLAUDE.md"), main.join("AGENTS.md")).unwrap(),
+            Ok((
+                ".github/workflows/map-check.yml\nAGENTS.md\nsystem-map.json",
                 vec![],
             )),
         ),
@@ -3890,6 +3898,14 @@ fn commit_map_commits_a_setup_file_only_when_its_one_change_is_plotkeepers_and_r
                     files,
                     "{name}"
                 );
+                // The committed map leaves the setup files off, so the check asks for no part that owns them.
+                let map = git(&main, &["show", "HEAD:system-map.json"]);
+                let tracked = system_map::tracked_files(&main).unwrap();
+                let problems = system_map::check_text(&main, tracked, &map).problems;
+                let unowned: Vec<&String> = (problems.iter())
+                    .filter(|problem| files.lines().any(|file| problem.starts_with(file)))
+                    .collect();
+                assert!(unowned.is_empty(), "{name}: {unowned:?}");
             }
             Err(said) => {
                 let refused = map_setup::commit(&project).unwrap_err();

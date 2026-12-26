@@ -18,9 +18,9 @@ use studio_workbench::run::{self, run_until};
 const HOOKS_LIMIT: Duration = Duration::from_secs(300);
 
 /// The line for `AGENTS.md` or `CLAUDE.md`: what the agent box appends, and what the Keep it current card shows (`ui/map-keep.ts`, by
-/// `map_setup`'s preview).
+/// `map_setup`'s preview). Without `--fetch-retries=0`, `npx` in a sandbox with no network retries for about 70 s before it fails (#1671).
 pub const AGENT_LINE: &str = "When you change files, update `system-map.json` and run `plotkeeper map check`, or \
-`npx -y plotkeeper map check` if plotkeeper is not installed, until it passes. \
+`npx -y --fetch-retries=0 plotkeeper map check` if plotkeeper is not installed, until it passes. \
 Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.";
 
 /// [`AGENT_LINE`] as plotkeeper wrote it up to 0.12.0. A file that has it is left as it is, and Commit map still takes it.
@@ -400,13 +400,15 @@ fn changed(root: &Path, files: &[&str]) -> Result<Vec<String>, String> {
 /// Commit map (#1098): a local commit, with the person's git identity, of `project`'s map and of the setup files whose one change is
 /// what plotkeeper wrote ([`setup_changes`]; the others are left out, and the map git state says why), as "Add the system map" when
 /// `HEAD` holds none, else "Update the system map". `git commit --only` takes those files as the working tree has them and leaves every
-/// other change, staged or not, as it was. It never pushes. The repository's commit hooks run, as for any commit of the person's, and
+/// other change, staged or not, as it was. The setup files go into the map's `ignored` first, or the check would ask for a part that
+/// owns them once they are tracked. It never pushes. The repository's commit hooks run, as for any commit of the person's, and
 /// one that fails refuses it with what the hook said. Refused when none of them changed. Its answer is the map git state after.
 pub fn commit(project: &str) -> Result<MapGit, String> {
     let main = studio_workbench::main_checkout(Path::new(project))?;
     let root = Path::new(&main);
-    let mut files = changed(root, &[system_map::MAP_FILE])?;
-    files.extend(setup_changes(root)?.taken);
+    let mut files = setup_changes(root)?.taken;
+    crate::map_edits::leave_off(&main, &files)?;
+    files.extend(changed(root, &[system_map::MAP_FILE])?);
     if files.is_empty() {
         return Err("The map has no changes to commit".into());
     }

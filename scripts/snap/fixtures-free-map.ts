@@ -61,7 +61,7 @@ const mapScan = (): Fixture =>
       if (!tip?.textContent.includes("about 2–4% of the 5-hour window")) log("snap:fail no subscription share on the button");
       if ((head.textContent + screen.textContent).includes("$")) log("snap:fail the scan screen shows a dollar figure");
       const prompt = screen.querySelector(".map-draft");
-      if (!prompt?.textContent.includes('"src/lib/"') || !prompt.textContent.includes("run \`plotkeeper map check\`, or \`npx -y plotkeeper map check\`")) log("snap:fail the copy-prompt lacks the skeleton or the check: " + prompt?.textContent);
+      if (!prompt?.textContent.includes('"src/lib/"') || !prompt.textContent.includes("run \`plotkeeper map check\`, or \`npx -y --fetch-retries=0 plotkeeper map check\`")) log("snap:fail the copy-prompt lacks the skeleton or the check: " + prompt?.textContent);
       const copy = screen.querySelector(".copy-icon");
       if (copy?.getAttribute("aria-label") !== "Copy the prompt") return log("snap:fail the copy-prompt has no copy icon");
       Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (words) => void (window.__copied = words) } });

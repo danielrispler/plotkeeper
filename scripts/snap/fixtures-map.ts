@@ -3036,7 +3036,7 @@ export const mapKeepCurrent = (personal = false): Fixture =>
     await wait(200);
     if (box.hidden || setup.getAttribute("aria-expanded") !== "true") return log("snap:fail the menu did not open the card");
     const code = [...box.querySelectorAll("pre")].map((pre) => pre.textContent);
-    if (code.length !== (personal ? 1 : 2) || !code[0].includes("npx -y plotkeeper map check") || (!personal && !code[1].includes("actions/checkout"))) log("snap:fail the snippets are " + JSON.stringify(code));
+    if (code.length !== (personal ? 1 : 2) || !code[0].includes("npx -y --fetch-retries=0 plotkeeper map check") || (!personal && !code[1].includes("actions/checkout"))) log("snap:fail the snippets are " + JSON.stringify(code));
     if ([...box.querySelectorAll('button[aria-label^="Copy"]')].length !== code.length) log("snap:fail each snippet needs Copy");
     if (box.textContent.includes(".git/info/exclude") || box.textContent.includes("CI can't see a map kept out of Git") !== personal) log("snap:fail wrong CI guidance");
     frame("with the Keep it current card");
@@ -4227,7 +4227,7 @@ export const mapEmpty = () =>
   mapOpened(`
     const draft = document.querySelector("#map .map-empty .map-draft");
     if (!draft) return log("snap:fail no drafting prompt");
-    if (!draft.textContent.includes("system-map.json") || !draft.textContent.includes("system-map check")) log("snap:fail the drafting prompt lacks the file or the check: " + draft.textContent);
+    if (!draft.textContent.includes("system-map.json") || !draft.textContent.includes("plotkeeper map check")) log("snap:fail the drafting prompt lacks the file or the check: " + draft.textContent);
     // The only button is the prompt's copy icon (#669); none starts a session from the page.
     if ([...document.querySelectorAll("#map .map-empty .btn")].some((b) => !b.matches(".copy-icon"))) log("snap:fail a button starts a session from the page");
     const copy = document.querySelector("#map .map-empty .copy-icon");
@@ -4659,7 +4659,7 @@ const updateScope = {
   estimate: { text: "about 1–2% of the 5-hour window", measured: "2026-12-01" },
   plan: "max" as const,
   run_unavailable: null,
-  prompt: "Update system-map.json: write the text of relay and re-check hook and core. Run `plotkeeper map check`, or `npx -y plotkeeper map check` if plotkeeper is not installed, and fix what it reports until it passes. If neither can run in your sandbox, say so and ask the user to run it. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.",
+  prompt: "Update system-map.json: write the text of relay and re-check hook and core. Run `plotkeeper map check`, or `npx -y --fetch-retries=0 plotkeeper map check` if plotkeeper is not installed, and fix what it reports until it passes. If neither can run in your sandbox, say so and ask the user to run it. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.",
   leftover: false,
 };
 const updateRun = (groups: MapDraft["groups"], proposals: MapRewrite[]): MapDraft => ({
