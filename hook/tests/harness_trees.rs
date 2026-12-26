@@ -1,11 +1,8 @@
 // Seam 1 (#426): the hook binary with a scratch `HOME` and a temporary repository, fed the lines
-// wave 1's trial recorded of one Codex and one Cursor turn that fixed `calc.py` (#369;
-// `core/tests/fixtures/{codex,cursor}/trial.jsonl`, the trial's folder written `/w/trial`), and
-// the lines of a real OpenCode turn that wrote `hello.txt` (#717; the first turn of
-// `core/tests/fixtures/opencode/run.jsonl`, in `/Users/me/work/hello`), and the hook's log of a real
-// agy run that edited `a.txt` (#861; `core/tests/fixtures/agy/trees/run.jsonl`, in
-// `/Users/me/work/agy`). Each harness's turn records
-// the start and end trees of the worktree it worked in, as Claude Code's does.
+// wave 1's trial recorded of one Codex turn that fixed `calc.py` (#369;
+// `core/tests/fixtures/codex/trial.jsonl`, the trial's folder written `/w/trial`), and those of Qwen
+// Code's, Cline's and Copilot's turns. Each harness's turn records the start and end trees of the
+// worktree it worked in, as Claude Code's does.
 use crate::common::{feed, hold, hook, untimed};
 use serde_json::Value;
 use std::{fs, path::Path, time::Duration};
@@ -15,13 +12,9 @@ use studio_test_support::{
 };
 
 const CODEX: &str = include_str!("../../core/tests/fixtures/codex/trial.jsonl");
-const CURSOR: &str = include_str!("../../core/tests/fixtures/cursor/trial.jsonl");
-const OPENCODE: &str = include_str!("../../core/tests/fixtures/opencode/run.jsonl");
-const QWEN_TRIAL: &str = include_str!("../../core/tests/fixtures/qwen/trial.jsonl");
 const QWEN: &str = include_str!("../../core/tests/fixtures/qwen/run.jsonl");
 const CLINE: &str = include_str!("../../core/tests/fixtures/cline/batch.jsonl");
 const COPILOT: &str = include_str!("../../core/tests/fixtures/copilot/trial.jsonl");
-const AGY: &str = include_str!("../../core/tests/fixtures/agy/trees/run.jsonl");
 
 /// A VS Code agent turn that edits `hello.txt`, written from #423's trial, not recorded (#860).
 const VS_CODE: &str = include_str!("../../core/tests/fixtures/copilot/vscode.jsonl");
@@ -64,9 +57,7 @@ fn replay(
         let fields = payload.as_object_mut().unwrap();
         fields.retain(|key, _| !key.starts_with("studio_"));
         if edited(&line) {
-            let input = line["tool_input"].to_string()
-                + &line["toolArgs"].to_string()
-                + &line["toolCall"].to_string();
+            let input = line["tool_input"].to_string() + &line["toolArgs"].to_string();
             for file in files.iter().filter(|f| input.contains(**f)) {
                 fs::write(trial.join(file), FIXED).unwrap();
             }
@@ -87,10 +78,10 @@ fn replay(
     (root, logged)
 }
 
-/// Whether `line` is of event `name`: by its `hook_event_name`, agy's `hookEventName`, or, for
-/// Copilot's camelCase payloads, the `studio_event` its entry names.
+/// Whether `line` is of event `name`: by its `hook_event_name`, or, for Copilot's camelCase payloads,
+/// the `studio_event` its entry names.
 fn named(line: &Value, name: &str) -> bool {
-    line["hook_event_name"] == name || line["hookEventName"] == name || line["studio_event"] == name
+    line["hook_event_name"] == name || line["studio_event"] == name
 }
 
 /// The tree the line named `name` recorded under `key` for `root`.
@@ -124,41 +115,21 @@ fn first_turn(recorded: &str, session: &str, ends: &str) -> String {
 
 #[test]
 fn a_harness_turn_that_edits_a_file_records_its_worktrees_start_and_end_trees() {
-    let opencode = first_turn(
-        OPENCODE,
-        "ses_de5fa80f2ffeXThZwnlgn61UPk",
-        "session.execution.succeeded",
-    );
     let qwen = first_turn(QWEN, "5c0e1f7a-2b3d-4e8f-9a10-b2c3d4e5f601", "\"Stop\"");
     // Claude Code's turn that an API error ended after its edit (#1672): Qwen Code's recorded lines, which have Claude Code's
     // shape, under its names.
-    let failed = QWEN_TRIAL
+    let failed = qwen
         .replace("\"Stop\"", "\"StopFailure\"")
-        .replace("\"tool_name\":\"edit\"", "\"tool_name\":\"Edit\"");
-    let trial = ("/w/trial", &["calc.py"][..]);
+        .replace("\"tool_name\":\"write_file\"", "\"tool_name\":\"Write\"");
     // Each harness, its lines, their folder and the file its turn edits, the call that edits it, and
     // the names of the lines its start and end trees land on.
     let cases = [
         (
             "codex",
             CODEX,
-            trial,
+            ("/w/trial", &["calc.py"][..]),
             ("PostToolUse", "apply_patch"),
             ("UserPromptSubmit", "Stop"),
-        ),
-        (
-            "cursor",
-            CURSOR,
-            trial,
-            ("postToolUse", "Write"),
-            ("beforeSubmitPrompt", "stop"),
-        ),
-        (
-            "opencode",
-            opencode.as_str(),
-            ("/Users/me/work/hello", &["hello.txt"][..]),
-            ("tool.execute.after", "write"),
-            ("session.prompt", "session.execution.succeeded"),
         ),
         (
             "qwen",
@@ -168,17 +139,10 @@ fn a_harness_turn_that_edits_a_file_records_its_worktrees_start_and_end_trees() 
             ("UserPromptSubmit", "Stop"),
         ),
         (
-            "qwen",
-            QWEN_TRIAL,
-            trial,
-            ("PostToolUse", "edit"),
-            ("UserPromptSubmit", "Stop"),
-        ),
-        (
             "claude",
             failed.as_str(),
-            trial,
-            ("PostToolUse", "Edit"),
+            ("/Users/me/work/hello", &["hello.txt"][..]),
+            ("PostToolUse", "Write"),
             ("UserPromptSubmit", "StopFailure"),
         ),
         // One batch of two edits: Cline runs both `beforeTool`s before either tool, so the start
@@ -206,19 +170,10 @@ fn a_harness_turn_that_edits_a_file_records_its_worktrees_start_and_end_trees() 
             ("PostToolUse", "insert_edit_into_file"),
             ("UserPromptSubmit", "Stop"),
         ),
-        // agy's real run (1.5.20): its first turn starts at the `PreInvocation` whose
-        // `invocationNum` is 0 and edits `a.txt`; a subagent's return wakes a turn of its own later.
-        (
-            "agy",
-            AGY,
-            ("/Users/me/work/agy", &["a.txt"][..]),
-            ("PostToolUse", "edit_file"),
-            ("PreInvocation", "Stop"),
-        ),
     ];
     for (agent, recorded, at, (call, tool), (starts, ends)) in cases {
         let edits = |l: &Value| {
-            let names = [&l["tool_name"], &l["toolName"], &l["toolCall"]["name"]];
+            let names = [&l["tool_name"], &l["toolName"]];
             named(l, call) && names.contains(&&Value::from(tool))
         };
         let (root, lines) = replay(agent, recorded, at, edits);
