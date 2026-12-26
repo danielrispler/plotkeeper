@@ -158,6 +158,7 @@ impl Studio {
         session.update_unseen();
         for turn in &mut session.turns {
             turn.files_before = None;
+            turn.files_due = false;
         }
         session.transcript.handback = None;
         let aliases = self.rows.iter().filter(|(_, row)| *row == id);

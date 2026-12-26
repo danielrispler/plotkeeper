@@ -695,8 +695,11 @@ fn a_later_part_under_a_second_id_is_a_session_of_its_own() {
         end("a-2", MIDNIGHT + 2 * HOUR),
     ]);
     folder.write(&turn("b", "b1", MIDNIGHT + 12 * DAY));
-    folder.start(MIDNIGHT + 12 * DAY);
+    let running = folder.start(MIDNIGHT + 12 * DAY);
     assert_eq!(folder.stored(), ["a"]);
+    let row = running.call("history_row", json!({ "id": "a-2" })).unwrap();
+    assert_eq!(row["id"], "a", "one session still");
+    drop(running);
     as_an_older_one(&folder, |folder| {
         folder.write(&ended("a-2", "p2", MIDNIGHT + 13 * DAY));
         folder.start(MIDNIGHT + 13 * DAY);
@@ -727,6 +730,8 @@ fn a_later_part_under_a_second_id_is_a_session_of_its_own() {
         folder.write(&ended(id, prompt, MIDNIGHT + 14 * DAY));
         running.pass_at(MIDNIGHT + 14 * DAY);
         turns[at].push(prompt);
+        let back = running.in_memory().contains(&"a".into());
+        assert_eq!(back, prompt != "p3", "only its own line brings it back");
         check(&running, &turns);
     }
     running.call("select", json!({ "id": null })).unwrap();

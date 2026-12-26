@@ -391,6 +391,19 @@ fn a_running_turn_reports_its_files_so_far_and_is_asked_again_after_5_seconds() 
     // Due after 5 seconds once the session has had an event since the ask.
     studio.replay(&edit(3_000, "e2", "/w/repo/src/a.rs", None));
     assert_eq!(ask(&mut studio, AT + 7_500).len(), 1);
+    // Just ended, it keeps that answer, which is not its last until its end tree is diffed.
+    studio.replay(&stop(json!({ ROOT: "e1" })));
+    let asks = ask(&mut studio, AT + 20_000);
+    assert_eq!(files(&studio).unwrap().files.len(), 1);
+    assert_eq!(studio.final_turn_files(&asks[0]), None);
+    let diff = vec![RootDiff {
+        root: ROOT.into(),
+        moved: vec![],
+        files: vec![stat("src/a.rs", 1, 0), stat("src/b.rs", 1, 0)],
+    }];
+    studio.set_turn_files(&asks[0], Some(diff));
+    assert_eq!(studio.final_turn_files(&asks[0]), files(&studio));
+    assert_eq!(files(&studio).unwrap().files.len(), 2);
 }
 
 #[test]

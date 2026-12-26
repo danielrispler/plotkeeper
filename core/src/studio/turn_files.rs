@@ -119,6 +119,7 @@ impl Studio {
                 .and_then(|s| s.turns.get_mut(ask.turn));
             if let Some(turn) = turn {
                 turn.files_asked = Some((now, ask.ended));
+                turn.files_due = true;
             }
         }
         asks.into_iter().map(|(_, ask)| ask).collect()
@@ -165,7 +166,7 @@ impl Studio {
     /// memory. `None` for a turn whose files are still to be asked for, and for one that has none.
     pub fn final_turn_files(&self, ask: &TurnDiff) -> Option<TurnFiles> {
         let turn = self.session(&ask.session_id)?.turns.get(ask.turn)?;
-        let last = matches!(turn.files_asked, Some((_, true)));
+        let last = matches!(turn.files_asked, Some((_, true))) && !turn.files_due;
         turn.files.clone().filter(|_| last)
     }
 
@@ -236,6 +237,7 @@ impl Studio {
                 None => turn.files.take().or(turn.files_before.take()),
             };
             turn.files = found;
+            turn.files_due = false;
             held = release(&mut turn.held, session.work.planning.is_some());
         }
         session.update_unseen();
