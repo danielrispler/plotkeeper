@@ -424,123 +424,126 @@ const FILLED: [&str; 7] = [
     "usage/5b1e0c7a-2d94-4f63-a8e1-9c3f6d20b417.json",
 ];
 
+/// The files that a deletion erases, by their names in the code, each with a file of `filled` that is one.
+const ERASED: [&str; 11] = [
+    "studio-state.json",
+    "studio-state.format-{format}.{ms}.json",
+    // `sessions/`.
+    ".session",
+    "index.jsonl",
+    "turn-files.jsonl",
+    "offers.jsonl",
+    "watching.json",
+    // `turns/`, `asks/<id>/` and `usage/`.
+    "{session}.json",
+    "{nonce}.json",
+    "{nonce}.answer.json",
+    "{id}.json",
+];
+
+/// The files of the data folder that a deletion leaves, with why.
+const KEPT_FILES: [(&str, &[&str]); 8] = [
+    (
+        "retired cards, which stay and are said to",
+        &["cards.json", "cards-v1.json", "cards-v2.json"],
+    ),
+    (
+        "the event log, whose days are pruned",
+        &[
+            ".jsonl",
+            ".migrated.jsonl",
+            "events.jsonl",
+            "events-archive.jsonl",
+            "legacy.jsonl",
+        ],
+    ),
+    (
+        "the names of the events the hook dropped, with no session",
+        &["drops.txt"],
+    ),
+    (
+        "folders of repositories, with no session",
+        &["projects.json", "roots.json"],
+    ),
+    (
+        "settings, and what the plan, the installed hooks and the running plotkeeper are",
+        &[
+            "keymap.json",
+            "plan-limits.json",
+            "plotkeeper.running.json",
+            "settings.json",
+            "state.json",
+            "writer-gate.json",
+        ],
+    ),
+    (
+        "of a project, a pull request or a law, never of a session",
+        &[
+            ".backup.json",
+            ".edits.json",
+            ".pending.json",
+            ".scan.json",
+            "backup.json",
+            "ci-last.json",
+            "edits.json",
+            "map-state.json",
+            "part-births.json",
+            "pending.json",
+            "ratify-changes.json",
+            "ratify.json",
+            "scan.json",
+            "{name}.json",
+            "{pr}.json",
+            "{}.json",
+            "{}.pending.json",
+            "{}.update.json",
+        ],
+    ),
+    (
+        "background runs, which are of no session of Daniel's",
+        &["background-runs.jsonl", "paused.json"],
+    ),
+    (
+        "days and counts of what the page was used for",
+        &["stop-rules.jsonl"],
+    ),
+];
+
+/// Not in the data folder: files of the user's repositories, of the agents and of a background run's folder, and parts of names.
+const ELSEWHERE: [&str; 26] = [
+    ".answer.json",
+    ".claude.json",
+    ".json",
+    "agent-{agent}.jsonl",
+    "back-a-law.json",
+    "claude-code.json",
+    "codex-hooks.json",
+    "cursor-hooks.json",
+    "group-facts.txt",
+    "harness.json",
+    "hooks.json",
+    "launch.json",
+    "marketplace.json",
+    "npm-shrinkwrap.json",
+    "package-lock.json",
+    "package.json",
+    "packages.lock.json",
+    "plugin.json",
+    "qwen-extension.json",
+    "run.json",
+    "srt.json",
+    "status.json",
+    "system-map.json",
+    "transcript_full.jsonl",
+    "tsconfig.json",
+    "{session}.jsonl",
+];
+
 /// Every JSON, text or session file that the code of these crates names is one a deletion erases, in `ERASED`, or is here with why it
 /// isn't. A new one fails this until it is in one of the lists: one that holds a session's id or text belongs in `erase_data`, in
 /// `filled` and in `ERASED`. The card stores' crate has the same test (`understanding/tests/store.rs`).
 #[test]
 fn every_file_that_plotkeeper_writes_is_erased_or_named_here_with_why_not() {
-    /// By their names in the code, each with a file of `filled` that is one.
-    const ERASED: [&str; 11] = [
-        "studio-state.json",
-        "studio-state.format-{format}.{ms}.json",
-        // `sessions/`.
-        ".session",
-        "index.jsonl",
-        "turn-files.jsonl",
-        "offers.jsonl",
-        "watching.json",
-        // `turns/`, `asks/<id>/` and `usage/`.
-        "{session}.json",
-        "{nonce}.json",
-        "{nonce}.answer.json",
-        "{id}.json",
-    ];
-    /// In the data folder.
-    const KEPT_FILES: [(&str, &[&str]); 8] = [
-        (
-            "retired cards, which stay and are said to",
-            &["cards.json", "cards-v1.json", "cards-v2.json"],
-        ),
-        (
-            "the event log, whose days are pruned",
-            &[
-                ".jsonl",
-                ".migrated.jsonl",
-                "events.jsonl",
-                "events-archive.jsonl",
-                "legacy.jsonl",
-            ],
-        ),
-        (
-            "the names of the events the hook dropped, with no session",
-            &["drops.txt"],
-        ),
-        (
-            "folders of repositories, with no session",
-            &["projects.json", "roots.json"],
-        ),
-        (
-            "settings, and what the plan, the installed hooks and the running plotkeeper are",
-            &[
-                "keymap.json",
-                "plan-limits.json",
-                "plotkeeper.running.json",
-                "settings.json",
-                "state.json",
-                "writer-gate.json",
-            ],
-        ),
-        (
-            "of a project, a pull request or a law, never of a session",
-            &[
-                ".backup.json",
-                ".edits.json",
-                ".pending.json",
-                ".scan.json",
-                "backup.json",
-                "ci-last.json",
-                "edits.json",
-                "map-state.json",
-                "part-births.json",
-                "pending.json",
-                "ratify-changes.json",
-                "ratify.json",
-                "scan.json",
-                "{name}.json",
-                "{pr}.json",
-                "{}.json",
-                "{}.pending.json",
-                "{}.update.json",
-            ],
-        ),
-        (
-            "background runs, which are of no session of Daniel's",
-            &["background-runs.jsonl", "paused.json"],
-        ),
-        (
-            "days and counts of what the page was used for",
-            &["stop-rules.jsonl"],
-        ),
-    ];
-    /// Files of the user's repositories, of the agents and of a background run's folder, and parts of names.
-    const ELSEWHERE: [&str; 26] = [
-        ".answer.json",
-        ".claude.json",
-        ".json",
-        "agent-{agent}.jsonl",
-        "back-a-law.json",
-        "claude-code.json",
-        "codex-hooks.json",
-        "cursor-hooks.json",
-        "group-facts.txt",
-        "harness.json",
-        "hooks.json",
-        "launch.json",
-        "marketplace.json",
-        "npm-shrinkwrap.json",
-        "package-lock.json",
-        "package.json",
-        "packages.lock.json",
-        "plugin.json",
-        "qwen-extension.json",
-        "run.json",
-        "srt.json",
-        "status.json",
-        "system-map.json",
-        "transcript_full.jsonl",
-        "tsconfig.json",
-        "{session}.jsonl",
-    ];
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let crates = ["core", "hook", "server", "workbench"];
     let mut folders: Vec<_> = crates.map(|c| root.join(c).join("src")).into();
@@ -636,9 +639,9 @@ fn the_page_is_told_that_the_open_session_is_gone() {
         running.app.events.set(sent.clone());
         // What the page is told last of `name`.
         let told = |name: &str| {
-            let sent = sent.0.lock().unwrap();
-            let last = sent.iter().rfind(|(n, _)| n == name);
-            last.map(|(_, payload)| payload.clone())
+            let sent = sent.0.lock().unwrap().clone();
+            let last = sent.into_iter().rfind(|(n, _)| n == name);
+            last.map(|(_, payload)| payload)
         };
         assert_eq!(
             running.call("selected", json!({})).unwrap()["session"]["id"],
@@ -1968,7 +1971,8 @@ fn refs_that_are_being_made_go_too() {
         threads.spawn(|| running.pass_at(MIDNIGHT + 2 * HOUR));
         wait_for("the session's end is read", || {
             let core = app.core();
-            core.session(GONE).is_some_and(|s| s.has_ended())
+            core.session(GONE)
+                .is_some_and(studio_core::Session::has_ended)
         });
         // Time for git to start on the ref.
         std::thread::sleep(Duration::from_millis(500));

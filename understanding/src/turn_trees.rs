@@ -234,8 +234,9 @@ const REFS_LIMIT: Duration = Duration::from_secs(30);
 pub fn is_there(path: PathBuf) -> Result<bool, String> {
     let (send, said) = mpsc::channel();
     thread::spawn(move || send.send(path.try_exists()).ok());
-    let there = said.recv_timeout(REFS_LIMIT);
-    let there = there.map_err(|_| format!("no answer within {} s", REFS_LIMIT.as_secs()))?;
+    let Ok(there) = said.recv_timeout(REFS_LIMIT) else {
+        return Err(format!("no answer within {} s", REFS_LIMIT.as_secs()));
+    };
     there.map_err(|e| e.to_string())
 }
 
