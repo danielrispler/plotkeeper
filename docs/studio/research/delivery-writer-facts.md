@@ -24,7 +24,7 @@ Legend: [L] = run locally today (versions: claude 2.1.323, codex-cli 0.171.0, ag
 
 ### Codex's tool switches (2026-12-26, #1674)
 
-Run on macOS with real logins and with a stand-in model that lists its tools (`ALL_TOOLS` inside Codex's `exec` tool). The first four are the ones Codex's docs name for this; the last three were found by looking at what was left.
+Run on macOS with real logins and with a stand-in model that lists its tools (`ALL_TOOLS` inside Codex's `exec` tool). The raw output is in `local-evidence/2026-12-26-issue-1674-codex-tools-off/`.
 
 | `-c` key | Removes | First version it works on |
 |---|---|---|
@@ -33,13 +33,14 @@ Run on macOS with real logins and with a stand-in model that lists its tools (`A
 | `features.hooks=false` | the user's `hooks.json`, which `--ignore-user-config` still loads | not measured apart |
 | `agents.enabled=false` | subagents, on every model (`features.multi_agent=false` leaves them on newer models) | 0.145.0; **0.144.2 and older do not start with it** (`expected struct AgentRoleToml`) |
 | `features.view_image=false` | `view_image`, which reads an image from anywhere on the disk | 0.147.0; ignored before |
-| `features.apps=false` | the ChatGPT account's connected apps | seen on 0.180.0 only |
-| `features.image_generation=false` | `image_gen` | seen on 0.180.0 only |
+| `features.apps=false` | the ChatGPT account's connected apps | none left on 0.144.2, the oldest tried with a login (0.147.0: 290 app tools before, none after) |
+| `features.image_generation=false` | `image_gen` | works on 0.147.0; no older one was seen with the tool |
 
 - **The apps matter most.** With the first five switches alone, a real 0.180.0 run on Daniel's login still had 286 app tools, GitHub's (which can write), Gmail's and Google's among them. `--ignore-user-config` does not drop them.
-- **What is left** on 0.180.0: `exec` (JavaScript with no `require`, `import`, `fetch` or `process`) and `wait`, `apply_patch`, the clock, goals, questions to the user, and the MCP resource tools, with no server to ask. `apply_patch` gives no file content back and its writes are refused by the read-only sandbox.
+- **What is left** on 0.180.0: `exec` (JavaScript with no `require`, `import`, `fetch` or `process`) and `wait`, `apply_patch`, the clock, goals, questions to the user, and the MCP resource tools, with no server to ask. `apply_patch` has no switch. The read-only sandbox refuses its writes, and it gives no file content back, but it checks the patch first: a line that is in the file ends in `approval request failed`, one that is not in `Failed to find expected lines`. So a model can confirm a line it guessed, in any file the user can read.
+- **What older versions keep:** 0.146.0 `view_image`; 0.144.2 `view_image` and subagents. Both have no shell, web search or apps left.
 - **Reading a file outside the folder:** the old command returned the file's text; with the switches three real versions (0.180.0, 0.147.0, 0.146.0) answered that they could not, and the reply kept the schema's shape.
-- **Settings' own test** passes on 0.180.0, 0.147.0, 0.146.0 and 0.144.2. On 0.145.0 it fails with a 429, and so does the old command.
+- **Settings' own test** passes on 0.180.0, 0.147.0, 0.146.0 and 0.144.2. On 0.145.0, the first to take all four of the ticket's switches, it fails with a 429, and so does the old command, so 0.146.0 is the oldest version found to work with them.
 - **Why `-c` keys and not flags:** `--web-search` and `--no-subagents` are flags on 0.180.0, but 0.171.0 stops on `--web-search`. A `-c` key an older version does not know is ignored, except `agents.enabled`, so the writer makes that call again without it. 0.180.0 calls `-c` deprecated for two of these keys and prints a warning line for each on standard error.
 - **Still open:** the user's `~/.codex/AGENTS.md` is loaded even with `--ignore-user-config` (from the source, not run).
 

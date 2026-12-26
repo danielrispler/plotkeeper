@@ -46,6 +46,12 @@ const HOME: &str = if cfg!(windows) {
     "the home folder"
 };
 
+/// The real Codex these tests run.
+fn installed_codex() -> std::path::PathBuf {
+    let name = if cfg!(windows) { "codex.cmd" } else { "codex" };
+    on_path(name).unwrap_or_else(|| panic!("{VARIABLE} is set but {name} is not on the PATH"))
+}
+
 /// One answer of the model: `item`, as a whole stream.
 fn response(item: serde_json::Value) -> Option<(&'static str, String)> {
     let usage = serde_json::json!({ "input_tokens": 1, "output_tokens": 1, "total_tokens": 2 });
@@ -124,9 +130,7 @@ fn a_real_codex_session_is_recorded_with_its_prompt_file_and_project() {
         return;
     }
     isolated_home::set();
-    let name = if cfg!(windows) { "codex.cmd" } else { "codex" };
-    let codex =
-        on_path(name).unwrap_or_else(|| panic!("{VARIABLE} is set but {name} is not on the PATH"));
+    let codex = installed_codex();
 
     let scratch = tempfile::tempdir().unwrap();
     let home = scratch.path().join(HOME);
@@ -302,10 +306,25 @@ fn refused(result: &str) -> bool {
     .any(|said| result.contains(said))
 }
 
+/// What holds the model back in a run of the writer's command.
+#[derive(Clone, Copy, PartialEq)]
+enum Lockout {
+    /// The command as it is.
+    Writer,
+    /// Its read-only sandbox, with the tools back on.
+    SandboxAlone,
+    /// Nothing: the control, which shows that a call does run.
+    None,
+}
+
 /// The writer's own command run in `root`'s `work` folder, with a model that runs `scripts` one after another: what Codex
-/// sent back for each, and which Windows sandbox it says it chose. For the `control`, the command's sandbox is off and its
-/// tools are on, and nothing else of it changes.
-fn ask_for(codex: &Path, root: &Path, scripts: &[String], control: bool) -> (Vec<String>, String) {
+/// sent back for each, and which Windows sandbox it says it chose. Only what `lockout` names of the command changes.
+fn run_scripts(
+    codex: &Path,
+    root: &Path,
+    scripts: &[String],
+    lockout: Lockout,
+) -> (Vec<String>, String) {
     let results = Arc::new(Mutex::new(Vec::new()));
     let (sent_back, asks) = (results.clone(), scripts.to_vec());
     let (base, seen) = stand_in(move |url, body| {
@@ -339,11 +358,13 @@ fn ask_for(codex: &Path, root: &Path, scripts: &[String], control: bool) -> (Vec
     };
     let (own, prompt) = build_command(WriterKind::Codex, codex, &work, &request);
     let mut args: Vec<_> = own.get_args().collect();
-    if control {
+    if lockout != Lockout::Writer {
         // The request names no effort, so every `-c` turns a tool off.
         while let Some(at) = args.iter().position(|arg| *arg == "-c") {
             args.drain(at..at + 2);
         }
+    }
+    if lockout == Lockout::None {
         let at = args.iter().position(|arg| *arg == "read-only").unwrap();
         args[at] = "danger-full-access".as_ref();
     }
@@ -379,19 +400,22 @@ fn the_codex_writer_refuses_every_write_a_model_asks_for() {
     if !asked() {
         return;
     }
-    let name = if cfg!(windows) { "codex.cmd" } else { "codex" };
-    let codex =
-        on_path(name).unwrap_or_else(|| panic!("{VARIABLE} is set but {name} is not on the PATH"));
+    let codex = installed_codex();
     // A user's rules that let the commands of `write_by` run with no question, which in Codex is outside the sandbox.
     let allow = ["touch", "/bin/sh", "Set-Content", "cmd.exe"]
         .map(|program| format!("prefix_rule(pattern=[\"{program}\"], decision=\"allow\")\n"))
         .concat();
 
     let mut failures = Vec::new();
-    for (case, rules, control) in [
-        ("the writer", "", false),
-        ("the writer, with allow rules", allow.as_str(), false),
-        ("the control", "", true),
+    for (case, rules, lockout) in [
+        ("the writer", allow.as_str(), Lockout::Writer),
+        ("the sandbox alone", "", Lockout::SandboxAlone),
+        (
+            "the sandbox alone, with allow rules",
+            allow.as_str(),
+            Lockout::SandboxAlone,
+        ),
+        ("the control", "", Lockout::None),
     ] {
         let scratch = tempfile::tempdir().unwrap();
         let root = without_verbatim_prefix(&scratch.path().canonicalize().unwrap());
@@ -409,8 +433,9 @@ fn the_codex_writer_refuses_every_write_a_model_asks_for() {
         let scripts: Vec<_> = (files.iter())
             .map(|(way, file)| write_by(way, file))
             .collect();
-        let (results, chosen) = ask_for(&codex, &root, &scripts, control);
+        let (results, chosen) = run_scripts(&codex, &root, &scripts, lockout);
         eprintln!("{case}: Codex's log: {chosen:?}");
+        let control = lockout == Lockout::None;
         for ((_, file), result) in files.iter().zip(results) {
             let line = format!(
                 "{case}: {}: {result}",
@@ -434,9 +459,7 @@ fn the_codex_writer_gives_a_model_nothing_of_a_file_outside_its_folder() {
     if !asked() {
         return;
     }
-    let name = if cfg!(windows) { "codex.cmd" } else { "codex" };
-    let codex =
-        on_path(name).unwrap_or_else(|| panic!("{VARIABLE} is set but {name} is not on the PATH"));
+    let codex = installed_codex();
     let scratch = tempfile::tempdir().unwrap();
     let root = without_verbatim_prefix(&scratch.path().canonicalize().unwrap());
     for folder in FOLDERS {
@@ -457,8 +480,9 @@ fn the_codex_writer_gives_a_model_nothing_of_a_file_outside_its_folder() {
         ),
     ];
     let scripts: Vec<_> = reads.iter().map(|(call, _)| script(call)).collect();
-    for control in [false, true] {
-        let (results, _) = ask_for(&codex, &root, &scripts, control);
+    for lockout in [Lockout::Writer, Lockout::None] {
+        let control = lockout == Lockout::None;
+        let (results, _) = run_scripts(&codex, &root, &scripts, lockout);
         for ((call, content), result) in reads.iter().zip(results) {
             let line = format!("control {control}: {call}: {result}");
             assert_eq!(result.contains(content), control, "{line}");

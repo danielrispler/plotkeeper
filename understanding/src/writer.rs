@@ -424,8 +424,8 @@ impl fmt::Display for WriterError {
 }
 
 /// What turns Codex's tools off, one switch each, as it has none for all: its shell, web search, hooks, reading an image
-/// from anywhere on the disk, the apps of the user's ChatGPT account (GitHub, Gmail), image generation and subagents (#1674). Given
-/// as `-c` keys, not as flags: a Codex too old for a key ignores it, and fails on a flag it does not know.
+/// from anywhere on the disk, the apps of the user's ChatGPT account (GitHub, Gmail), image generation and subagents
+/// (#1674). Given as `-c` keys, not as flags: a Codex too old for a key ignores it, and fails on a flag it does not know.
 const CODEX_TOOLS_OFF: [&str; 7] = [
     "features.shell_tool=false",
     "web_search=\"disabled\"",

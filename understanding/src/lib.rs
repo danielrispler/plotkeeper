@@ -1164,7 +1164,7 @@ impl ClaudeWriter {
         self.call_running(kind, timeout, run, schema, tell, run_until_with_input)
     }
 
-    /// `call_as`, with the command run by `run`.
+    /// `call_as`, with the command run by `run`, a second time when an older Codex refused a switch at its start.
     fn call_running(
         &self,
         kind: WriterKind,
