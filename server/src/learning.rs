@@ -352,14 +352,17 @@ pub fn session_calls(app: &App, id: String) -> Vec<SessionCall> {
 /// when it has none and has ended, which takes seconds.
 /// `None` while it runs or when the call failed, and the rail keeps its first line.
 pub fn agent_summary(app: &App, agent_id: String) -> Option<String> {
-    let (prompt, message) = {
+    let (prompt, message, since) = {
         let studio = app.core();
+        // Under the core's lock: a deletion for good takes the subagent from the core before the stores.
+        let since = app.cards().mark();
         let shown = studio.sessions().into_iter().chain(studio.in_slot());
         let mut agents = shown.flat_map(|s| &s.agents);
         let agent = agents.find(|a| a.agent.id == agent_id && a.ended_at.is_some());
         let found = agent.map(|agent| (agent.prompt.clone(), agent.message.clone()));
         drop(studio);
-        found?
+        let (prompt, message) = found?;
+        (prompt, message, since)
     };
     // A subagent that ended without a last message (killed, or its session ended) has no result to sum up.
     if message.is_empty() {
@@ -373,6 +376,7 @@ pub fn agent_summary(app: &App, agent_id: String) -> Option<String> {
         &agent_id,
         &prompt,
         &message,
+        since,
         report,
     )
 }

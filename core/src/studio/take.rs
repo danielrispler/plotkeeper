@@ -67,6 +67,11 @@ impl Studio {
             return Vec::new();
         }
         let known = self.sessions.get(&event.session_id);
+        // An end of a session the core does not have, such as one begun before plotkeeper was installed or one deleted
+        // for good, makes none (spec #1521, decision 9). A stored session is brought back before its line gets here.
+        if known.is_none() && event.has(|h| matches!(h, Happened::SessionEnd)) {
+            return Vec::new();
+        }
         let past = known.and_then(|s| s.past_turn(&event));
         if let Some(session) = known {
             session.spare_running_turn(&mut event);

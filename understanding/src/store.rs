@@ -8,7 +8,7 @@ use crate::{Card, DesignLine, OpenItem, PartLine, Quiz, Round, RoundStatus, Turn
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs, io,
     path::{Path, PathBuf},
 };
@@ -309,6 +309,7 @@ pub use studio_workbench::clock::now_ms as millis;
 // shortcut: rewrites the whole file on each change, which suits a few cards a day; switch to
 // appended lines if it grows to thousands of cards.
 pub struct CardStore {
+    forgotten: Forgotten,
     path: PathBuf,
     cards: Vec<StoredCard>,
     briefs: BTreeMap<String, Brief>,
@@ -335,6 +336,36 @@ pub struct CardStore {
     moved: Vec<PathBuf>,
     /// Rises on every change, briefs included, so the shell sends the cards only when it moves.
     revision: u64,
+}
+
+/// A moment among the forgets of one store: whoever asks for a write takes one first, and what it asked for is dropped
+/// for an id forgotten since (spec #1521, "Late results"). A session that comes back under a forgotten id is written as
+/// any other. The default is from before every forget.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Mark(u64);
+
+/// The ids a store forgot in this run of the app, each with how many forgets came before its latest. In memory only:
+/// no job outlives the run.
+#[derive(Default)]
+pub(crate) struct Forgotten {
+    count: u64,
+    last: HashMap<String, u64>,
+}
+
+impl Forgotten {
+    pub(crate) fn mark(&self) -> Mark {
+        Mark(self.count)
+    }
+
+    pub(crate) fn add(&mut self, ids: &BTreeSet<String>) {
+        self.count += 1;
+        self.last
+            .extend(ids.iter().map(|id| (id.clone(), self.count)));
+    }
+
+    pub(crate) fn since(&self, id: &str, mark: Mark) -> bool {
+        self.last.get(id).is_some_and(|at| *at > mark.0)
+    }
 }
 
 /// The JSON file at `path`, or the default when it is missing (#908, "Corrupt store"). One whose parse fails on its syntax or
@@ -414,6 +445,7 @@ impl CardStore {
             .map(|path| move_aside(path))
             .collect::<io::Result<_>>()?;
         Ok(CardStore {
+            forgotten: Forgotten::default(),
             path,
             moved,
             retests,
@@ -452,6 +484,16 @@ impl CardStore {
     /// A number that every change to the cards or the briefs raises.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Now, among the store's forgets.
+    pub fn mark(&self) -> Mark {
+        self.forgotten.mark()
+    }
+
+    /// Whether `id` was forgotten after `mark` was taken: what was asked for then is not to be written.
+    pub fn forgot_since(&self, id: &str, mark: Mark) -> bool {
+        self.forgotten.since(id, mark)
     }
 
     /// A turn's summary now waits for Daniel to open it: the revision rises, so that a window that
@@ -713,8 +755,11 @@ impl CardStore {
 
     /// Removes what the store keeps under one of `ids`, a session's and its subagents', from every file but the retired cards
     /// (spec #1521, decision 9), and writes the files that held any. The first write that fails ends it with its error: that
-    /// file and those after it still hold the ids, in memory too, so a later call goes on from there.
+    /// file and those after it still hold the ids, in memory too, so a later call goes on from there. From the call on,
+    /// what a job asked for before it writes nothing under the ids (`Mark`).
     pub fn forget(&mut self, ids: &BTreeSet<String>) -> io::Result<()> {
+        // Before the first write, so a failed one still drops the late results.
+        self.forgotten.add(ids);
         let beside = |name| self.path.with_file_name(name);
         let revision = &mut self.revision;
         let mut count = |forgot: bool| *revision += u64::from(forgot);
