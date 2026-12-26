@@ -159,3 +159,7 @@ none of the three, read with none. `understanding/tests/stored_fixtures.rs` load
 `session-v1/` holds two files of `sessions/` at version 1, each a session that left memory (#1529): `sample.session`, a Claude Code
 session of two turns with a `/clear` between them, a worker, an answered question, a name of its own and the first turn's file list; and
 `agy.session`, an agy session with the conversation state its adapter keeps. `server/tests/session_files.rs` loads them.
+
+`state-v19-4/` holds `studio-state.json`, the saved state at format 19 as written once a session keeps that its first event was a resume
+or a fork (`resumed`, #1537): one Claude Code session resumed a minute before its first prompt. `FORMAT` stayed 19: the older samples,
+with no `resumed`, read as not resumed, and an older build passes over the field. `understanding/tests/stored_fixtures.rs` loads it.

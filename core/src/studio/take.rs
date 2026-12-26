@@ -8,7 +8,7 @@ use crate::{
     NameRequest, Output, PlanMode, Prompt, Purpose, Question, RoundRequest, Sender, Session,
     Source, Span, State, Step, Stopped, Transcript, Turn, WaitingOn, agy,
     checks::{self, matched},
-    claude,
+    claude, copilot,
     event::{Event, Happened, Origin, Start, Tool, ToolKind, TranscriptFormat},
     ledger::file_of,
     output::{Call, is_bare_command},
@@ -73,7 +73,6 @@ impl Studio {
         }
         let looks = self.looks(&event);
         let touches = self.touches(&event);
-        let command = event.tool().and_then(|t| t.command.as_deref());
         let called = if event.tool().is_some() {
             self.named_roots(&event)
         } else {
@@ -87,9 +86,12 @@ impl Studio {
                 agent.since.at = event.studio_received_ms;
                 Session {
                     agent,
+                    resumed: matches!(event.started_from(), Some(Start::Resume | Start::Fork)),
                     ..Session::default()
                 }
             });
+        copilot::read_reply(&mut event, session.reads_since());
+        let command = event.tool().and_then(|t| t.command.as_deref());
         let mut take = Take {
             session,
             event: &event,

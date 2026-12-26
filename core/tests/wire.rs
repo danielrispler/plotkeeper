@@ -64,7 +64,8 @@ fn claude_subagent(dir: &std::path::Path) -> Studio {
     std::fs::create_dir_all(&logs).unwrap();
     let line = |kind: &str, content: serde_json::Value| {
         let message = serde_json::json!({ "role": kind, "content": content });
-        serde_json::json!({ "type": kind, "agentId": AGENT, "sessionId": "s1", "isSidechain": true, "message": message })
+        serde_json::json!({ "type": kind, "agentId": AGENT, "sessionId": "s1", "isSidechain": true, "message": message,
+            "timestamp": "2026-11-04T09:00:01.000Z" })
             .to_string()
     };
     let log = [

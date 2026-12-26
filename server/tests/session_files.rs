@@ -895,11 +895,13 @@ fn a_session_with_a_summary_to_come_stays_in_memory() {
 #[test]
 fn a_session_is_stored_whatever_its_transcript_said_last() {
     let handback = r#"<agent-message from="w1">Looked.</agent-message>"#;
-    let user = |content: &str| json!({ "type": "user", "message": { "content": content } });
+    // After every event of the test.
+    let at = "2100-01-01T00:00:00.000Z";
+    let user = |content: &str| json!({ "type": "user", "timestamp": at, "message": { "content": content } });
     let mut woken = user(handback);
     woken["isMeta"] = true.into();
     let notice = |text: &str| json!({ "type": "system", "content": text });
-    let said = json!({ "type": "assistant", "gitBranch": "dates", "effort": "high", "message": { "model": "claude-opus-5-6",
+    let said = json!({ "type": "assistant", "timestamp": at, "gitBranch": "dates", "effort": "high", "message": { "model": "claude-opus-5-6",
         "usage": { "input_tokens": 10 }, "content": [{ "type": "text", "text": "Done." }, { "type": "tool_use", "name": "Read" }] } });
     let transcript = [
         user("p1"),
@@ -1125,6 +1127,7 @@ fn the_first_start_moves_every_old_session_of_an_older_state() {
         ("state-v19", "2026-12-01.jsonl", 14_384),
         ("state-v19-2", "2026-12-24.jsonl", 3_476),
         ("state-v19-3", "2026-12-26.jsonl", 1_450),
+        ("state-v19-4", "2026-12-26.jsonl", 578),
     ] {
         let state = std::fs::read(samples.join(sample).join("studio-state.json")).unwrap();
         let mut whole = studio_core::Studio::default();
@@ -1248,7 +1251,7 @@ fn history_finds_sessions_in_memory_and_in_files() {
     let transcript = folder.path("a.jsonl");
     std::fs::write(
         &transcript,
-        "{\"type\":\"user\",\"gitBranch\":\"feature/dates\",\"message\":{\"content\":\"Fix it\"}}\n",
+        "{\"type\":\"user\",\"timestamp\":\"2100-01-01T00:00:00.000Z\",\"gitBranch\":\"feature/dates\",\"message\":{\"content\":\"Fix it\"}}\n",
     )
     .unwrap();
     let mut on_branch = turn("a", "Fix the parser", MIDNIGHT);
@@ -1743,7 +1746,8 @@ fn a_stored_session_reads_as_it_did_in_memory() {
         let again = running.call("select", json!({ "id": "a" })).unwrap();
         assert_eq!(again["session"]["unseen"], false);
         replies.push(("select again", again));
-        let said = json!({ "type": "user", "gitBranch": "dates", "message": { "content": "p2" } });
+        let said = json!({ "type": "user", "timestamp": "2100-01-01T00:00:00.000Z", "gitBranch": "dates",
+            "message": { "content": "p2" } });
         folder.append("a.jsonl", &format!("{said}\n"));
         running.pass_at(now);
         let followed = running.call("selected", json!({})).unwrap();

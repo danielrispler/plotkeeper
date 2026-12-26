@@ -39,7 +39,8 @@ fn write(logs: &std::path::Path, lines: &[serde_json::Value]) {
 }
 
 fn line(kind: &str, agent: &str, message: serde_json::Value) -> serde_json::Value {
-    json!({"type": kind, "agentId": agent, "sessionId": SESSION, "isSidechain": true, "message": message})
+    json!({"type": kind, "agentId": agent, "sessionId": SESSION, "isSidechain": true, "message": message,
+        "timestamp": "2026-11-04T09:00:01.000Z"})
 }
 fn user(agent: &str, content: serde_json::Value) -> serde_json::Value {
     line("user", agent, json!({"role": "user", "content": content}))
@@ -68,7 +69,8 @@ fn conversation() -> Vec<serde_json::Value> {
             json!([{"type": "tool_result", "tool_use_id": "c1", "content": "fn probe() {}"}]),
         ),
         json!({"type": "attachment", "agentId": AGENT, "sessionId": SESSION}),
-        json!({"type": "user", "agentId": AGENT, "isMeta": true, "message": {"role": "user", "content": "caveat"}}),
+        json!({"type": "user", "agentId": AGENT, "isMeta": true, "message": {"role": "user", "content": "caveat"},
+            "timestamp": "2026-11-04T09:00:01.000Z"}),
         user("other", json!("Not mine.")),
         assistant(
             AGENT,

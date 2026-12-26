@@ -477,7 +477,7 @@ fn another_command_answers_while_a_subagents_log_is_read() {
         let logs = dir.join(session).join("subagents");
         std::fs::create_dir_all(&logs).unwrap();
         let line = serde_json::json!({
-            "type": "user", "agentId": agent, "sessionId": session, "isSidechain": true,
+            "type": "user", "agentId": agent, "sessionId": session, "isSidechain": true, "timestamp": iso(0),
             "message": {"role": "user", "content": "Find the probe."},
         });
         std::fs::write(
@@ -1339,7 +1339,19 @@ fn a_run_distils_a_sessions_ended_turns_once_each_paired_by_time() {
                 ("Now the page.", fifth, 42_900, 46_000),
             ];
             let transcript = dir.join(format!("{SESSION}.jsonl"));
-            recorded(SESSION, &repo, &transcript, &turns, orphan)
+            let events = recorded(SESSION, &repo, &transcript, &turns, orphan);
+            // A line from before plotkeeper knew the session (#1537), landed in the first turn's cut.
+            let (_, old) = said("assistant", "Ruled out long ago; shall I go on?", 0);
+            let old = old.replace(&iso(0), "2026-10-30T06:00:00.000Z");
+            let text = std::fs::read_to_string(&transcript).unwrap();
+            let (before, after) = text.split_once("Plan the hook.").unwrap();
+            let (rest, after) = after.split_once('\n').unwrap();
+            std::fs::write(
+                &transcript,
+                format!("{before}Plan the hook.{rest}\n{old}{after}"),
+            )
+            .unwrap();
+            events
         },
         writer.clone(),
         Arc::new(MapEffects),
