@@ -1297,6 +1297,11 @@ fn a_start_that_saves_no_state_keeps_the_old_one_and_every_day_it_has_not_read()
             append(&log.join(day_file(day)), &prompt("s", p, far(day) + HOUR));
         };
         write(0, "p0");
+        // An old session, which leaves memory only for a start that saves.
+        let gone = serde_json::json!({ "session_id": "old", "hook_event_name": "SessionEnd", "reason": "other", "cwd": "/nowhere",
+            "studio_received_ms": far(0) + HOUR });
+        let old = prompt("old", "o0", far(0)) + &format!("{gone}\n");
+        append(&log.join(day_file(0)), &old);
         let state = studio_hook::state_file(&log);
         {
             let (app, _sink) = app(&log);
@@ -1333,6 +1338,10 @@ fn a_start_that_saves_no_state_keeps_the_old_one_and_every_day_it_has_not_read()
             clock.store(far(41) + 2 * HOUR, Ordering::Release);
             follower.pass();
             drop(stuck);
+            // With a failed save alone the start does save, as far as it knows by then.
+            if !matches!(fails, Fails::Save) {
+                assert!(app.core().in_memory("old").is_some(), "{name}: it left");
+            }
         }
         assert_eq!(std::fs::read(&state).unwrap(), before, "{name}: the state");
         assert_eq!(backups(dir.path()), [], "{name}");
