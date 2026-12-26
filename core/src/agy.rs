@@ -70,7 +70,7 @@ pub struct Drift {
 }
 
 /// A turn's start: its `initialNumSteps` and where it came from.
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 struct Turn {
     initial: u64,
     origin: Origin,
@@ -102,8 +102,8 @@ impl Hook {
 }
 
 /// One conversation, a session.
-#[derive(Clone, Default, Serialize, Deserialize)]
-struct Conversation {
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Conversation {
     transcript: String,
     cwd: String,
     /// The open turn's start.
@@ -119,7 +119,7 @@ struct Conversation {
 /// The adapter's state, one per studio.
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Adapter {
-    conversations: HashMap<String, Conversation>,
+    pub(crate) conversations: HashMap<String, Conversation>,
     pub drift: Vec<Drift>,
 }
 

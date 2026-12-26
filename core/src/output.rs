@@ -74,9 +74,22 @@ pub struct LiveFacts {
     /// The failed lines Daniel opened (`Studio::open`).
     #[serde(default)]
     pub opened: BTreeSet<String>,
-    /// How many turns of each session Daniel has seen, by its row's id (danielrispler/Falinks#556).
+    /// How many turns of each session Daniel has seen, by its row's id (danielrispler/Falinks#556). Still written, for a
+    /// build from before `seen_at`, and read for a session `seen_at` has no time of.
     #[serde(default)]
     pub seen: BTreeMap<String, usize>,
+    /// When the last turn of each session Daniel has seen started, by its row's id (#1528): a session rebuilt with fewer
+    /// turns still finds it, where a count would point past its end. Absent when he has seen none.
+    #[serde(default)]
+    pub seen_at: BTreeMap<String, u64>,
+}
+
+/// The turns of a session Daniel has seen, for the card store to keep (`LiveFacts::seen` and `seen_at`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SeenTurns {
+    pub count: usize,
+    /// When the last of them started; `None` when there is none.
+    pub last_started_at: Option<u64>,
 }
 
 /// A session's change since its last card (danielrispler/Falinks#369, decision 10), with what the card writer needs. The card store keeps it

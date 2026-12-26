@@ -235,3 +235,33 @@ fn a_session_shows_the_permission_mode_its_latest_event_names() {
     let fresh = replay(&event("b8d4f2a6", "SessionStart", 1).to_string());
     assert_eq!(fresh.session("b8d4f2a6").unwrap().permission_mode, None);
 }
+
+/// A session out of memory that Daniel opened is found by any of its ids and is selected, but is in no list and not in the
+/// saved state. The next selection drops it, and an event takes it back to memory as it was open.
+#[test]
+fn an_opened_stored_session_is_in_no_list_and_not_saved() {
+    let lines = ["UserPromptSubmit", "SessionEnd"].map(|name| event("s1", name, HOUR).to_string());
+    let mut studio = Studio::replayed(lines);
+    let stored = studio.stored("s1").unwrap();
+    studio.let_go(&["s1".into()]);
+    let saved = studio.save();
+    studio.view_stored(stored.clone());
+    assert_eq!(studio.selected().map(|s| s.agent.id.as_str()), Some("s1"));
+    assert_eq!(state(&studio, "s1"), Some(Ended));
+    assert!(studio.sessions().is_empty() && studio.in_memory("s1").is_none());
+    studio.select("other");
+    assert_eq!(state(&studio, "s1"), None, "the next selection drops it");
+    studio.view_stored(stored.clone());
+    studio.select_none();
+    assert_eq!(state(&studio, "s1"), None, "so does none");
+    assert!(studio.save() == saved, "never saved");
+
+    studio.view_stored(stored);
+    assert!(studio.slot_comes_back("s1") && !studio.slot_comes_back("s1"));
+    assert!(studio.in_slot().is_none() && studio.in_memory("s1").is_some());
+    assert_eq!(
+        studio.selected().map(|s| s.agent.id.as_str()),
+        Some("s1"),
+        "still open"
+    );
+}

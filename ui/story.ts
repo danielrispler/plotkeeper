@@ -214,7 +214,7 @@ function showActions(session: Session, agent: Subagent | null) {
   element("mark-unseen").hidden = !own || session.state !== "your_turn" || session.unseen === true;
   element("mark-unseen").onclick = () => void invoke("mark_unseen", { id: session.id }).catch(failure("mark_unseen", "error"));
   element("hide").hidden = !own;
-  element("hide").onclick = fromMenu(() => askHide(session).catch(report));
+  element("hide").onclick = fromMenu(() => askHide({ id: session.id, name: sessionName(session) }).catch(report));
 }
 
 // The step the agent is on: its tool, its detail with long paths shortened, and its full command, folded.
@@ -1062,9 +1062,9 @@ function choice(dialog: HTMLDialogElement): Promise<string> {
 }
 
 /** Hide: asks, then takes the session off the list and out of History; its data is kept. */
-export async function askHide(session: Session) {
+export async function askHide(session: { id: string; name: string }) {
   const dialog = element("hide-dialog", HTMLDialogElement);
-  element("hide-name").textContent = sessionName(session);
+  element("hide-name").textContent = session.name;
   if ((await choice(dialog)) !== "hide") return;
   await invoke("delete_session", { id: session.id });
 }

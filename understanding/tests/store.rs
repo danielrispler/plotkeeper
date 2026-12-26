@@ -4,7 +4,7 @@
 
 use crate::common::{Answer, Scripted};
 use std::sync::Mutex;
-use studio_core::{BlockedStatus, LiveFacts, State, Studio};
+use studio_core::{BlockedStatus, LiveFacts, SeenTurns, State, Studio};
 use studio_understanding::{
     CardStore, Risk, RiskLevel, RiskNotes, RiskRequest, RiskView, Surface, judge,
 };
@@ -135,16 +135,83 @@ fn the_live_only_facts_survive_a_restart_and_an_older_store_opens_with_none() {
     store.promoted("a551b").unwrap();
     store.opened("a551b").unwrap();
     store.opened("add0c").unwrap();
-    store.seen("c41d8", 2).unwrap();
+    let seen = |count, last_started_at| SeenTurns {
+        count,
+        last_started_at,
+    };
+    store.seen("c41d8", seen(2, Some(20))).unwrap();
+    // Seen, then marked unseen with no turn before it.
+    store.seen("9e0b5", seen(1, Some(10))).unwrap();
+    store.seen("9e0b5", seen(0, None)).unwrap();
 
     let reopened = CardStore::open(path).unwrap();
     let facts = LiveFacts {
         promoted: ["a551b".to_string()].into(),
         opened: ["a551b".to_string(), "add0c".to_string()].into(),
-        seen: [("c41d8".to_string(), 2)].into(),
+        seen: [("c41d8".to_string(), 2), ("9e0b5".to_string(), 0)].into(),
+        seen_at: [("c41d8".to_string(), 20)].into(),
     };
     assert_eq!(reopened.facts(), &facts);
     assert_eq!(reopened.cards(), store.cards());
+
+    // The build before `seen_at` (#1528) reads the file, with the counts it knows.
+    let text = std::fs::read_to_string(data.path().join("live-facts.json")).unwrap();
+    let old: OldLiveFacts = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        (old.promoted, old.opened, old.seen),
+        (facts.promoted, facts.opened, facts.seen)
+    );
+}
+
+/// `LiveFacts` as the build before #1528 reads it.
+#[derive(serde::Deserialize)]
+struct OldLiveFacts {
+    promoted: std::collections::BTreeSet<String>,
+    opened: std::collections::BTreeSet<String>,
+    seen: std::collections::BTreeMap<String, usize>,
+}
+
+/// #1528: the count an older build kept gives the same unseen turns, and is kept as a time from the first start on,
+/// whether the session comes from the replay or alone, from its own file.
+#[test]
+fn an_older_count_of_turns_seen_is_kept_as_a_time_from_the_first_start_on() {
+    let lines: Vec<String> = [10, 20, 30]
+        .iter()
+        .flat_map(|at| {
+            let extra = serde_json::json!({ "prompt": "go", "prompt_id": format!("p{at}") });
+            ["UserPromptSubmit", "Stop"].map(|name| risk_line("s1", name, *at, extra.clone()))
+        })
+        .collect();
+    for alone in [false, true] {
+        let data = tempfile::tempdir().unwrap();
+        let path = data.path().join("cards-v2.json");
+        let file = data.path().join("live-facts.json");
+        std::fs::write(&file, r#"{"seen":{"s1":2,"gone":5}}"#).unwrap();
+        let mut studio = Studio::replayed(&lines);
+        let mut store = CardStore::open(path.clone()).unwrap();
+        let mut session = studio.session("s1").unwrap().clone();
+        let mut restore = |store: &mut CardStore| {
+            if alone {
+                store.restore_session(&mut session).unwrap();
+            } else {
+                store.restore(&mut studio).unwrap();
+                session = studio.session("s1").unwrap().clone();
+            }
+            (session.seen(), session.unseen)
+        };
+        assert_eq!(restore(&mut store), (2, true), "alone: {alone}");
+
+        let mut reopened = CardStore::open(path).unwrap();
+        let facts = reopened.facts();
+        assert_eq!(facts.seen_at, [("s1".to_string(), 20)].into());
+        // A session that is not here keeps its count, for when it is.
+        assert_eq!(facts.seen["gone"], 5);
+
+        // Nothing left to convert, so nothing is written.
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(restore(&mut reopened), (2, true), "alone: {alone}");
+        assert!(!file.exists(), "alone: {alone}");
+    }
 }
 
 /// The previous build's `Facts`, which requires `external`.

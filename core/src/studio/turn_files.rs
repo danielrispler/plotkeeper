@@ -7,16 +7,7 @@ use crate::turn_files::{self, KeptTurnFiles, TurnFile};
 impl Studio {
     /// Worktrees named by recorded turns, even in deleted sessions and outside the diff window.
     pub fn turn_roots(&self) -> impl Iterator<Item = &str> {
-        self.sessions.values().flat_map(|session| {
-            let trees = session.turns.iter().flat_map(|turn| turn.trees.keys());
-            let calls = session
-                .ledger
-                .rows()
-                .iter()
-                .filter(|row| row.turn.is_some())
-                .flat_map(|row| &row.roots);
-            trees.chain(calls).map(String::as_str)
-        })
+        self.sessions.values().flat_map(Session::turn_roots)
     }
 
     /// The trees the hook recorded of worktree `root` for turn `turn` of `session`: its start, and its end once the
@@ -128,6 +119,7 @@ impl Studio {
                 .and_then(|s| s.turns.get_mut(ask.turn));
             if let Some(turn) = turn {
                 turn.files_asked = Some((now, ask.ended));
+                turn.files_due = true;
             }
         }
         asks.into_iter().map(|(_, ask)| ask).collect()
@@ -140,11 +132,11 @@ impl Studio {
     }
 
     /// The diff the shell is asked for to write the summary of the turn named `id`
-    /// (`SummaryRequest::id`): its trees as they ended. `None` for a turn with no trees.
+    /// (`SummaryRequest::id`): its trees as they ended. `None` for a turn with no trees. As `final_turn_files`, `turn_files_snapshot`
+    /// and `facts_of`, it also finds the session in the viewing slot.
     pub fn summary_ask(&self, id: &str) -> Option<TurnDiff> {
         let session = self
-            .sessions
-            .values()
+            .known()
             .find(|s| s.turns.iter().any(|t| t.id.as_deref() == Some(id)))?;
         let (index, turn) = session
             .turns
@@ -170,9 +162,17 @@ impl Studio {
         })
     }
 
+    /// The files the turn of `ask` keeps, once they are its last: they were found while every session that worked beside it was in
+    /// memory. `None` for a turn whose files are still to be asked for, and for one that has none.
+    pub fn final_turn_files(&self, ask: &TurnDiff) -> Option<TurnFiles> {
+        let turn = self.session(&ask.session_id)?.turns.get(ask.turn)?;
+        let last = matches!(turn.files_asked, Some((_, true))) && !turn.files_due;
+        turn.files.clone().filter(|_| last)
+    }
+
     /// The facts of the turn `ask` names, from the files `compute_turn_files` found for it.
     pub fn facts_of(&self, ask: &TurnDiff, found: Option<TurnFiles>) -> Facts {
-        let Some(session) = self.sessions.get(&ask.session_id) else {
+        let Some(session) = self.session(&ask.session_id) else {
             return Facts::default();
         };
         let Some(turn) = session.turns.get(ask.turn) else {
@@ -237,6 +237,7 @@ impl Studio {
                 None => turn.files.take().or(turn.files_before.take()),
             };
             turn.files = found;
+            turn.files_due = false;
             held = release(&mut turn.held, session.work.planning.is_some());
         }
         session.update_unseen();
@@ -261,16 +262,25 @@ impl Studio {
 
     /// Gives each turn the files a line kept for it, when its trees are still the line's, and marks its ask final, so
     /// no pass diffs it again; call it after the resume and replay, before the first pass. A later line for a turn wins.
+    /// An older plotkeeper that met a stored session again counted its turns from there, so a line whose turn has other trees
+    /// is of the turn that has them.
     pub fn restore_turn_files(&mut self, kept: impl IntoIterator<Item = KeptTurnFiles>) {
         let mut last = HashMap::new();
         for line in kept {
-            last.insert((line.session_id.clone(), line.turn), line);
+            let turns = self.session(&line.session_id).map(|s| &s.turns);
+            let has = |turn: &crate::Turn| turn.trees == line.trees;
+            let index = turns.and_then(|turns| match turns.get(line.turn) {
+                Some(turn) if has(turn) => Some(line.turn),
+                _ if line.trees.is_empty() => None,
+                _ => turns.iter().position(has),
+            });
+            if let Some(index) = index {
+                last.insert((line.session_id.clone(), index), line);
+            }
         }
         for ((session_id, index), line) in last {
             let turn = self.session(&session_id).and_then(|s| s.turns.get(index));
-            if turn.is_none_or(|turn| {
-                turn.trees != line.trees || matches!(turn.files_asked, Some((_, true)))
-            }) {
+            if turn.is_none_or(|turn| matches!(turn.files_asked, Some((_, true)))) {
                 continue;
             }
             self.touch_changed(&session_id, index, &line.files);
@@ -415,8 +425,7 @@ impl Studio {
         (since, until): (u64, u64),
     ) -> impl Iterator<Item = &'a Row> {
         let rows = |s: &'a Session| s.ledger.rows().iter().map(move |r| (s, r));
-        self.sessions
-            .values()
+        self.known()
             .flat_map(rows)
             .filter(move |(s, r)| s.agent.id != id || r.turn != Some(turn))
             .map(|(_, r)| r)
@@ -429,7 +438,7 @@ impl Studio {
     /// of its own session's other turns.
     pub fn turn_files_snapshot(&self, ask: &TurnDiff, diffs: &[RootDiff]) -> TurnFilesSnapshot {
         let (session_id, turn) = (&ask.session_id, ask.turn);
-        let Some(session) = self.sessions.get(session_id) else {
+        let Some(session) = self.session(session_id) else {
             return TurnFilesSnapshot::default();
         };
         let others = self.other_rows(session_id, turn, session.trees_window(turn));
