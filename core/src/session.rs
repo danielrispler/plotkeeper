@@ -353,6 +353,9 @@ pub struct Turn {
     /// When the shell was last asked for its files, and whether that was its final ask.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub(crate) files_asked: Option<(u64, bool)>,
+    /// That ask has no answer yet, so `files` is the one before it.
+    #[serde(skip)]
+    pub(crate) files_due: bool,
     /// What its live `Stop` in planning or triage held until its files are stored (spec #967, "Extraction"): its round
     /// request, then its summary request. A restart drops them, as it drops a request the shell had not acted on.
     #[serde(skip)]
@@ -955,6 +958,14 @@ impl Session {
         if self.project.is_empty() {
             self.project = project_of(&root()).into();
         }
+    }
+
+    /// The worktrees its turns name, some of them more than once.
+    pub fn turn_roots(&self) -> impl Iterator<Item = &str> {
+        let trees = self.turns.iter().flat_map(|turn| turn.trees.keys());
+        let rows = self.ledger.rows().iter();
+        let calls = (rows.filter(|row| row.turn.is_some())).flat_map(|row| &row.roots);
+        trees.chain(calls).map(String::as_str)
     }
 
     /// How many of its turns Daniel has seen.
@@ -1900,6 +1911,11 @@ impl Session {
     /// Whether Daniel deleted it, and it has not started again nor been unhidden.
     pub fn is_deleted(&self) -> bool {
         self.deleted
+    }
+
+    /// Whether its agent has gone.
+    pub fn has_ended(&self) -> bool {
+        self.ended
     }
 
     pub fn needs_you(&self) -> bool {

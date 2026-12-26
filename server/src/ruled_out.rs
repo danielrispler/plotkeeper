@@ -3,7 +3,7 @@
 //! (ticket #1137): its plan, then the run, so the server stays the only writer of the store.
 
 use crate::App;
-use std::{path::Path, sync::atomic::Ordering};
+use std::{collections::BTreeSet, path::Path, sync::atomic::Ordering};
 use studio_core::{Cut, Session, SummaryRequest, TranscriptFormat, paths, wants_summary};
 use studio_understanding::RuledOutNote;
 
@@ -134,29 +134,43 @@ fn turn_requests(app: &App, session: &str) -> Result<Vec<SummaryRequest>, String
     Ok(requests.collect())
 }
 
-/// The session whose id is `id` or starts with it, or why there is none: no such id, more than one, or one past the prune, which
-/// only the card store still names.
+/// The session whose id is `id` or starts with it, a stored one brought back to memory, as the writer reads it there; or why
+/// there is none: no such id, more than one, a file that can't be read, or one past the prune, which only the card store still
+/// names.
 fn find(app: &App, id: &str) -> Result<Session, String> {
+    let mut files = app.session_files();
     let core = app.core();
-    if let Some(session) = core.session(id).filter(|s| !s.is_deleted()) {
-        return Ok(session.clone());
-    }
-    let found: Vec<&Session> = (core.sessions().into_iter())
-        .filter(|s| s.agent.id.starts_with(id))
-        .collect();
-    match found[..] {
-        [session] => return Ok(session.clone()),
-        [] => {}
-        _ => {
-            let ids: Vec<&str> = found.iter().map(|s| s.agent.id.as_str()).collect();
-            return Err(format!(
-                "{id} starts the ids of {} sessions: {}; give more of the id",
-                ids.len(),
-                ids.join(", ")
-            ));
+    let shown = |own: &str| core.in_memory(own).is_none_or(|s| !s.is_deleted());
+    let exact = match core.in_memory(id) {
+        Some(session) => Some(session.agent.id.clone()),
+        None => files.find(id).filter(|s| !s.hidden).map(|s| s.id().into()),
+    };
+    let found: BTreeSet<String> = match exact.filter(|own| shown(own)) {
+        Some(own) => [own].into(),
+        None => {
+            let memory = core.sessions().into_iter().map(|s| s.agent.id.as_str());
+            let stored = files.beside(&core).filter(|(s, _)| !s.hidden);
+            (memory.chain(stored.map(|(s, _)| s.id())))
+                .filter(|own| own.starts_with(id))
+                .map(String::from)
+                .collect()
         }
-    }
+    };
     drop(core);
+    if found.len() > 1 {
+        let ids: Vec<String> = found.into_iter().collect();
+        return Err(format!(
+            "{id} starts the ids of {} sessions: {}; give more of the id",
+            ids.len(),
+            ids.join(", ")
+        ));
+    }
+    if let Some(own) = found.first()
+        && let Some(session) = files.whole_session(app, own)?
+    {
+        return Ok(session);
+    }
+    drop(files);
     let cards = app.cards();
     let summarised = cards.summaries().iter().map(|s| &s.request.session_id);
     let kept = (cards.ruled_out().keys().chain(summarised)).any(|s| s.starts_with(id));

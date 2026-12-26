@@ -115,8 +115,41 @@ export const stubSource = (fixture, { frames = false } = {}) => `(() => {
       this.readyState = 2;
     }
   };
+  // A \`history\` of { __kept: rows } answers as the server does (\`session_history\`), over the listed sessions that ended or were cleared and
+  // these rows, the stored and the hidden ones. A \`sessions\` event, and \`__snapKeep(rows)\`, which gives other rows, tell the page that it changed.
+  let listed = Array.isArray(fixture.sessions) ? fixture.sessions : [];
+  const historyRows = () => [
+    ...listed.filter((s) => s.state === "ended" || s.off_list).map((s) => ({
+      id: s.id, name: s.name || s.prompt_name || s.identity.name || s.folder_name, project: s.project, folder: s.cwd, branch: s.transcript.branch ?? s.identity.branch ?? null,
+      agent: s.capabilities.agent, last_event_at: s.last_event_at, turns: s.turns.length, hidden: false, in_history: true, unreadable: false,
+    })),
+    ...fixture.history.__kept,
+  ];
+  const historyCounts = () => ({ history: historyRows().filter((r) => !r.hidden).length, hidden: historyRows().filter((r) => r.hidden).length });
+  const historyPage = ({ query, view, before }) => {
+    const place = (r) => [-r.last_event_at, r.id, Number(r.unreadable)];
+    const order = (a, b) => {
+      const at = place(a).findIndex((part, i) => part !== place(b)[i]);
+      return at < 0 ? 0 : place(a)[at] > place(b)[at] ? 1 : -1;
+    };
+    const rows = historyRows()
+      .filter((r) => r.hidden === (view === "hidden") && [r.name, r.project.split("/").pop(), r.branch ?? ""].some((field) => field.toLowerCase().includes(query.trim().toLowerCase())))
+      .sort(order)
+      .filter((r) => !before || order(r, before) > 0);
+    return { rows: rows.slice(0, 100), more: rows.length > 100, ...historyCounts() };
+  };
+  const emit = (name, payload) => {
+    if (name === "sessions") listed = payload;
+    fire(name, payload);
+    if (name === "sessions" && fixture.history?.__kept) fire("history", historyCounts());
+  };
+  window.__snapKeep = (rows) => {
+    fixture.history = { __kept: rows };
+    fire("history", historyCounts());
+  };
   const invoke = async (command, args) => {
     const reply = fixture[command];
+    if (command === "history" && reply?.__kept) return historyPage(args);
     // A reply that depends on one argument: { __by: "id", values: { <id>: reply } }.
     const found = reply?.__by ? (reply.values[args?.[reply.__by]] ?? null) : reply;
     // A reply of { __throw: "why" } is a command that fails with that reason.
@@ -142,7 +175,7 @@ export const stubSource = (fixture, { frames = false } = {}) => `(() => {
     }
   };
   // A fixture's script raises a server event with __snapEmit, as the stream would.
-  window.__snapEmit = fire;
+  window.__snapEmit = emit;
   // \`__snapStream(state)\`: the stream opens ("open"), fails while the browser retries it ("error"), or is refused, so the browser closes it
   // for good ("refused"), as a real one does across a drop or a restart (#909).
   window.__snapStream = (state) => {

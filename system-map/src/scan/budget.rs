@@ -46,7 +46,7 @@ struct Unit<'a> {
     /// The folder whose title names it and gives its id.
     title: String,
     kind: Kind,
-    /// A workspace member or a Go `main` folder, or a split of one.
+    /// A workspace member, a Go `main` folder or a .NET project's, or a split of one.
     declared: bool,
     /// An unticked reference copy: never split, and not counted toward the target.
     copy: bool,

@@ -8,7 +8,7 @@ It does send some of your work to other companies: the AI provider that writes i
 
 ## What stays on your computer
 
-- **The record of your sessions.** Hooks in your coding agents write each event to files in plotkeeper's data folder: your prompts, the agents' replies, the tools they used, commands with the end of their output, and file paths and changes. plotkeeper also reads the transcripts your agents keep on your disk.
+- **The record of your sessions.** Hooks in your coding agents write each event to files in plotkeeper's data folder: your prompts, the agents' replies, the tools they used, commands with the end of their output, and file paths and changes. plotkeeper also reads the transcripts your agents keep on your disk. It saves what it read of each session in the same folder. A session that ended, or that you hid, and has been silent for a week gets a file of its own there, with its prompts, replies, commands and file names.
 - **What plotkeeper makes from it:** summaries, notes, PR briefs, map state and settings. They are plain files in the same folder. A map you build is also saved as `system-map.json` in its project.
 - **The page.** It is served on `127.0.0.1` only, behind a private token, and loads nothing from other sites. A link to GitHub opens only when you click it.
 - **API keys** you paste are kept in the macOS Keychain, the Linux Secret Service or the Windows Credential Manager, and sent only to the API they belong to. On Windows, other programs you run under the same Windows user may be able to read a key kept this way.
@@ -86,7 +86,7 @@ These use your own `gh` and `git`, with your own login.
 
 ## How to delete your data
 
-Event files are deleted once they are more than 30 days old and plotkeeper has saved what it read from them, when plotkeeper starts or while it runs. It saves that only when it starts, so a plotkeeper left running for over 30 days deletes the old days at its next start. The saved state of your sessions stays until you delete it. So do the lists of files each turn changed, and the older copies of that state (`studio-state.format-….json`), which plotkeeper keeps when an update or a damaged file means it can't use one. Summaries, notes and briefs also stay until you delete them. To delete everything:
+Event files are deleted once they are more than 30 days old and plotkeeper has saved what it read from them, when plotkeeper starts or while it runs. It saves that only when it starts, so a plotkeeper left running for over 30 days deletes the old days at its next start. The saved state of your sessions, and the files of the old ones, stay until you delete the data folder. So do the lists of files each turn changed, and the older copies of that state (`studio-state.format-….json`), which plotkeeper keeps when an update or a damaged file means it can't use one. Summaries, notes and briefs also stay until you delete them. To delete everything:
 
 1. In Settings, remove any API key you saved.
 2. Stop plotkeeper and run `plotkeeper uninstall` in a terminal. It removes the hooks and keeps your recorded history. If it finds saved diffs, answer yes when it asks whether to delete them. Your Git commits and branches stay. Saved diffs are local Git refs that a normal `git push` skips and `git push --mirror` sends.

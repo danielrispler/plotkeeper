@@ -71,6 +71,7 @@ mod run_copy;
 pub mod run_cost;
 pub mod run_fingerprint;
 pub mod runner;
+pub mod session_files;
 pub mod session_view;
 pub mod settings;
 pub mod staleness;
@@ -83,6 +84,7 @@ pub mod week;
 
 pub use learning::*;
 pub use read_loop::{Follower, Notice, ServerEffects, follow, tell, uptime};
+pub use session_files::SessionFiles;
 pub use session_view::*;
 
 /// The card store, which the log thread adds to and the pane records guesses in.
@@ -139,11 +141,13 @@ impl Events {
 /// Everything the process owns that the commands read and change. Its locked state is reached through
 /// its accessors (`core`, `cards`, `notes` and the rest); a holder of several takes them in one order,
 /// core, then cards, then notes (`core_and_cards`, `core_cards_and_notes`). The notices are the exception:
-/// their due check takes the core's lock under theirs, and nothing takes the notices' under the core's.
+/// their due check takes the core's lock under theirs, and nothing takes the notices' under the core's. The session files
+/// come before all of them.
 pub struct App {
     core: Core,
     cards: Cards,
     notes: Notes,
+    session_files: Mutex<SessionFiles>,
     /// The card writer: `claude -p` or `agy`, as `summaries.writer` says, or the fake when `PLOTKEEPER_CARD_WRITER=fake`, for checks that must not run `claude -p`.
     pub writer: Writer,
     pub writing: TurnWriting,
@@ -209,6 +213,11 @@ impl App {
     /// The card store, locked.
     pub fn cards(&self) -> MutexGuard<'_, CardStore> {
         self.cards.lock().unwrap()
+    }
+
+    /// The files of the sessions that left memory, locked: before the core, never while it is held.
+    pub fn session_files(&self) -> MutexGuard<'_, SessionFiles> {
+        self.session_files.lock().unwrap()
     }
 
     /// The risk notes, locked.
@@ -381,6 +390,7 @@ impl App {
             core,
             cards,
             notes,
+            session_files: Mutex::new(SessionFiles::open(data.join("sessions"))),
             writer,
             writing,
             notices: Notices::default(),

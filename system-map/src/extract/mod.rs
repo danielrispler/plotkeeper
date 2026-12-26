@@ -28,7 +28,8 @@ use std::{
 use serde::Serialize;
 
 use crate::PartFiles;
-use folders::folder_of;
+pub(crate) use dotnet::is_project_file;
+pub(crate) use folders::folder_of;
 
 /// A reader of one language's code, or of one kind of build manifest.
 pub(crate) trait Extractor {
