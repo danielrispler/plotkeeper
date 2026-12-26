@@ -305,7 +305,7 @@ fn a_parts_birth_is_the_commit_time_its_id_first_entered_the_map_of_any_version(
     let object = rig.dir.path().join(".git/objects").join(&blob[..2]);
     std::fs::remove_file(object.join(&blob[2..])).unwrap();
     let wanted = ["a", "b", "c", "nobody"].map(String::from);
-    let found = part_births(Path::new(&rig.main), &wanted).unwrap();
+    let found = part_births(Path::new(&rig.main), "main", &wanted).unwrap();
     let expected: BTreeMap<String, u64> = [("a", 200), ("b", 200), ("c", 500)]
         .into_iter()
         .map(|(id, at)| (id.to_string(), at))
@@ -316,7 +316,7 @@ fn a_parts_birth_is_the_commit_time_its_id_first_entered_the_map_of_any_version(
 #[test]
 fn a_failed_read_of_births_is_none_not_an_empty_answer() {
     let dir = tempfile::tempdir().unwrap();
-    assert_eq!(part_births(dir.path(), &["a".to_string()]), None);
+    assert_eq!(part_births(dir.path(), "main", &["a".to_string()]), None);
 }
 
 #[test]
@@ -333,7 +333,7 @@ fn a_parts_birth_follows_first_parents_only() {
     git_at(rig.dir.path(), 300, &["commit", "-q", "-m", "Side adds c"]);
     run(rig.dir.path(), &["checkout", "-q", "main"]);
     assert!(
-        part_births(Path::new(&rig.main), &["c".to_string()])
+        part_births(Path::new(&rig.main), "main", &["c".to_string()])
             .unwrap()
             .is_empty()
     );
@@ -344,7 +344,7 @@ fn a_parts_birth_follows_first_parents_only() {
         &["merge", "-q", "--no-ff", "-m", "Merge side (#5)", "side"],
     );
     assert_eq!(
-        part_births(Path::new(&rig.main), &["c".to_string()])
+        part_births(Path::new(&rig.main), "main", &["c".to_string()])
             .unwrap()
             .get("c"),
         Some(&900)

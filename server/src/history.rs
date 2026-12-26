@@ -11,7 +11,7 @@ use std::{
 };
 use studio_workbench::run;
 
-use crate::map::{GIT_READ_LIMIT, default_ref, git};
+use crate::map::{GIT_READ_LIMIT, git};
 
 /// The two inputs that can independently change a strip, even with origin still.
 #[derive(Debug, PartialEq, Serialize)]
@@ -21,10 +21,9 @@ pub struct Version {
 }
 
 impl Version {
-    pub(crate) fn read(repo: &Path, source: &str) -> Option<Self> {
-        let reference = crate::map::walked_ref(repo)?;
+    pub(crate) fn of(refs: &crate::map::Refs, source: &str) -> Option<Self> {
         Some(Self {
-            head: git(repo, &["rev-parse", "--verify", &reference]).ok()?,
+            head: refs.walked.clone()?,
             map_hash: crate::map_review::hash(source),
         })
     }
@@ -432,7 +431,7 @@ pub fn part_history(
     let Some(today) = state.source else {
         return Ok(Page::default());
     };
-    let Some(version) = Version::read(repo, &today) else {
+    let Some(version) = Version::of(&crate::map::Refs::read(repo), &today) else {
         return Ok(Page::default());
     };
     // read_map has already looked up the default tip, including when
@@ -522,12 +521,11 @@ pub fn part_history(
     }
 }
 
-/// When each part id of `wanted` first appeared in `system-map.json` on `repo`'s default branch: the committer time (unix seconds) of
+/// When each part id of `wanted` first appeared in `system-map.json` on `repo`'s default branch, up to its commit `tip`: the committer time (unix seconds) of
 /// the first first-parent commit whose map lists it. Only `parts[].id` is read, so a map of any version counts, and a commit whose map
 /// does not parse is passed over. An id never seen is left out; none when git's history cannot be read.
-pub fn part_births(repo: &Path, wanted: &[String]) -> Option<BTreeMap<String, u64>> {
+pub fn part_births(repo: &Path, tip: &str, wanted: &[String]) -> Option<BTreeMap<String, u64>> {
     let mut born = BTreeMap::new();
-    let (reference, _) = default_ref(repo)?;
     let log = git(
         repo,
         &[
@@ -535,7 +533,7 @@ pub fn part_births(repo: &Path, wanted: &[String]) -> Option<BTreeMap<String, u6
             "--first-parent",
             "--reverse",
             "--format=%H %ct",
-            &reference,
+            tip,
             "--",
             system_map::MAP_FILE,
         ],

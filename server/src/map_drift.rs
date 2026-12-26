@@ -595,13 +595,17 @@ pub fn drifted(
     cache: &mut Cache,
 ) -> Vec<system_map::PartFiles> {
     let flags = open_flags(main, shown);
-    drifted_with_flags(repo, main, shown, cache, &flags)
+    let tip = crate::map::default_ref(repo)
+        .and_then(|(reference, _)| crate::map::git(repo, &["rev-parse", &reference]).ok());
+    drifted_at(repo, main, shown, tip.as_deref(), cache, &flags)
 }
 
-pub(crate) fn drifted_with_flags(
+/// [`drifted`] with the default branch at `tip` and the map's open `flags`.
+pub(crate) fn drifted_at(
     repo: &Path,
     main: &str,
     shown: &str,
+    tip: Option<&str>,
     cache: &mut Cache,
     flags: &[DriftFlag],
 ) -> Vec<system_map::PartFiles> {
@@ -614,13 +618,11 @@ pub(crate) fn drifted_with_flags(
     let ids =
         (value["parts"].as_array().into_iter().flatten()).filter_map(|part| part["id"].as_str());
     let marks = file_of(main).map(|file| read(&file)).unwrap_or_default();
-    let tip = crate::map::default_ref(repo)
-        .and_then(|(reference, _)| crate::map::git(repo, &["rev-parse", &reference]).ok());
-    if let Some(tip) = &tip
-        && cache.tip != *tip
+    if let Some(tip) = tip
+        && cache.tip != tip
     {
         *cache = Cache {
-            tip: tip.clone(),
+            tip: tip.to_string(),
             tree: crate::map::git(
                 repo,
                 &["ls-tree", "-r", "--full-tree", "--name-only", "-z", tip],
@@ -638,7 +640,7 @@ pub(crate) fn drifted_with_flags(
     for id in ids {
         let mark = marks.parts.get(id);
         let mut files = BTreeSet::new();
-        if let Some(base) = tip.as_ref().and_then(|_| cache.baseline(repo, id, mark)) {
+        if let Some(base) = tip.and_then(|_| cache.baseline(repo, id, mark)) {
             let by_part = owned.entry(base.clone()).or_insert_with(|| {
                 let changed = changed_since(repo, cache, &base).unwrap_or_default();
                 system_map::touched_for_map(&map, &changed).parts
