@@ -131,8 +131,8 @@ impl Studio {
     }
 
     /// The diff the shell is asked for to write the summary of the turn named `id`
-    /// (`SummaryRequest::id`): its trees as they ended. `None` for a turn with no trees. As the three functions the answer goes
-    /// through (`turn_files_snapshot`, `settle_turn_files`, `facts_of`), it also finds the session in the viewing slot.
+    /// (`SummaryRequest::id`): its trees as they ended. `None` for a turn with no trees. As `final_turn_files`, `turn_files_snapshot`
+    /// and `facts_of`, it also finds the session in the viewing slot.
     pub fn summary_ask(&self, id: &str) -> Option<TurnDiff> {
         let session = self
             .known()
@@ -159,6 +159,14 @@ impl Studio {
             trees,
             window: session.trees_window(index),
         })
+    }
+
+    /// The files the turn of `ask` keeps, once they are its last: they were found while every session that worked beside it was in
+    /// memory. `None` for a turn whose files are still to be asked for, and for one that has none.
+    pub fn final_turn_files(&self, ask: &TurnDiff) -> Option<TurnFiles> {
+        let turn = self.session(&ask.session_id)?.turns.get(ask.turn)?;
+        let last = matches!(turn.files_asked, Some((_, true)));
+        turn.files.clone().filter(|_| last)
     }
 
     /// The facts of the turn `ask` names, from the files `compute_turn_files` found for it.

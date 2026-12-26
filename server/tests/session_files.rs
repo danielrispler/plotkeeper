@@ -38,13 +38,17 @@ impl Effects for NoEffects {
             parts: Vec::new(),
         })
     }
-    /// Every path is of one part.
+    /// Every path is a part of its own.
     fn part_groups(&self, changed: &[TurnPaths]) -> Vec<PartGroup> {
-        vec![PartGroup {
-            part: "app".into(),
-            paths: changed.iter().flat_map(|t| t.paths.clone()).collect(),
-            turns: changed.iter().map(|t| t.turn).collect(),
-        }]
+        let paths = changed
+            .iter()
+            .flat_map(|t| t.paths.iter().map(|path| (t.turn, path)));
+        let groups = paths.map(|(turn, path)| PartGroup {
+            part: path.clone(),
+            paths: vec![path.clone()],
+            turns: vec![turn],
+        });
+        groups.collect()
     }
 }
 
@@ -1751,26 +1755,45 @@ fn a_stored_session_reads_as_it_did_in_memory() {
     }
 }
 
-/// With summaries written on open, opening a stored session writes the behaviour lines that opening it in memory writes.
+/// With summaries written on open, opening a stored session writes the behaviour lines that opening it in memory writes: of its
+/// own files alone, also when another session worked beside it and is in a file of its own by then.
 #[test]
 fn opening_a_stored_session_writes_its_behaviour_lines() {
     let repo = tempfile::tempdir().unwrap();
-    let file = repo.path().join("lib.rs");
     isolated_home::set();
     git(repo.path(), &["init", "-q"]);
     let tree = |code: &str| {
-        std::fs::write(&file, code).unwrap();
+        for file in ["a.rs", "b.rs"] {
+            std::fs::write(repo.path().join(file), code).unwrap();
+        }
         let (root, tree) = studio_hook::record_tree(repo.path()).expect("a tree");
         json!({ root: tree })
     };
-    let mut lines = ended("a", "p1", MIDNIGHT);
-    lines[0]["studio_turn_start"] = tree("fn a() {}\n");
-    let stop = lines.iter_mut().find(|l| l["hook_event_name"] == "Stop");
-    stop.unwrap()["studio_turn_end"] = tree("fn b() {}\n");
-    let part_lines = |now: u64| {
+    let (start, stop) = (tree("fn a() {}\n"), tree("fn b() {}\n"));
+    let works = |id: &str| {
+        let mut lines = within(repo.path().to_str().unwrap(), ended(id, "p1", MIDNIGHT));
+        for line in &mut lines {
+            match line["hook_event_name"].as_str().unwrap() {
+                "UserPromptSubmit" => line["studio_turn_start"] = start.clone(),
+                "Stop" => line["studio_turn_end"] = stop.clone(),
+                _ if line["tool_name"] == "Edit" => {
+                    let file = repo.path().join(format!("{id}.rs"));
+                    line["tool_input"]["file_path"] = file.to_str().unwrap().into();
+                }
+                _ => {}
+            }
+        }
+        lines
+    };
+    // Opened at the last of `days`, after a run on each.
+    let part_lines = |days: &[u64]| {
         let folder = Folder::new();
-        folder.write(&lines);
-        let running = folder.start(now);
+        folder.write(&works("a"));
+        folder.write(&works("b"));
+        let mut running = folder.start(MIDNIGHT + days[0] * DAY);
+        for day in &days[1..] {
+            running.pass_at(MIDNIGHT + day * DAY);
+        }
         running.app.core().set_summaries_on_open(true);
         let in_memory = running.in_memory();
         running.call("select", json!({ "id": "a" })).unwrap();
@@ -1780,11 +1803,21 @@ fn opening_a_stored_session_writes_its_behaviour_lines() {
         });
         (in_memory, written())
     };
-    let (memory, before) = part_lines(MIDNIGHT + 3 * DAY);
-    let (gone, after) = part_lines(MIDNIGHT + 12 * DAY);
-    assert_eq!((memory, gone), (vec!["a".to_owned()], vec![]));
-    assert_eq!(before[0]["part"], "app");
+    let (memory, before) = part_lines(&[3]);
+    let (gone, after) = part_lines(&[3, 12]);
+    assert_eq!((memory, gone), (vec!["a".to_owned(), "b".into()], vec![]));
+    let parts = |lines: &Value| -> Vec<Value> {
+        let lines = lines.as_array().unwrap().iter();
+        lines.map(|line| line["part"].clone()).collect()
+    };
+    assert_eq!(parts(&before), ["a.rs"]);
     assert_eq!(after, before);
+    // Its files were never listed while it was in memory, so they are what its trees say.
+    let (gone, never) = part_lines(&[12]);
+    assert_eq!(
+        (gone, parts(&never)),
+        (vec![], vec!["a.rs".into(), "b.rs".into()])
+    );
 }
 
 /// The run over a past session finds a stored one, by the start of its id too, and brings it back to memory to do so.

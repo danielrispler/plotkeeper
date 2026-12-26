@@ -399,13 +399,21 @@ pub fn found_files(
 
 /// What the hooks and git recorded of the turn named `id`, for its summary writer
 /// (danielrispler/plotkeeper#115): its files with their counts and hunks, and its checks. Empty for
-/// a turn with no trees.
+/// a turn with no trees. The files are the turn's own list when that is its last: found again, they would count a stored
+/// session's as the turn's.
 pub fn turn_facts(state: &Mutex<Studio>, id: &str, warn: &mut dyn FnMut(String)) -> Facts {
-    let Some(ask) = state.lock().unwrap().summary_ask(id) else {
-        return Facts::default();
+    let (ask, known) = {
+        let core = state.lock().unwrap();
+        let Some(ask) = core.summary_ask(id) else {
+            return Facts::default();
+        };
+        let known = core.final_turn_files(&ask);
+        (ask, known)
     };
-    let diffs = diff_turn(state, &ask, warn);
-    let found = found_files(state, &ask, diffs, compute_turn_files);
+    let found = known.or_else(|| {
+        let diffs = diff_turn(state, &ask, warn);
+        found_files(state, &ask, diffs, compute_turn_files)
+    });
     let mut facts = state.lock().unwrap().facts_of(&ask, found);
     add_hunks(&ask, &mut facts);
     facts
