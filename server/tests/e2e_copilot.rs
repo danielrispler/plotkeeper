@@ -216,7 +216,12 @@ fn ask_for_writes(
         model: Some(WriterKind::Copilot.models()[0].into()),
         ..Default::default()
     };
-    let (own, stdin) = build_command(WriterKind::Copilot, copilot, &work, &request);
+    let (own, stdin) = build_command(
+        WriterKind::Copilot,
+        copilot,
+        &work,
+        &request.clear().unwrap(),
+    );
     let mut command = Command::new(copilot);
     for arg in own.get_args() {
         match arg.to_str() {

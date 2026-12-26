@@ -10,8 +10,11 @@ use crate::prs::Ready;
 use crate::settings::{PrConsent, pr_consent};
 use serde::Serialize;
 use std::{path::Path, sync::Arc};
-use studio_understanding::pr_brief::{
-    BriefStore, BriefWriter, CommitOnly, PrMeta, PrSource, StoredBrief, fetch_meta, gather,
+use studio_understanding::{
+    CallError,
+    pr_brief::{
+        BriefStore, BriefWriter, CommitOnly, PrMeta, PrSource, StoredBrief, fetch_meta, gather,
+    },
 };
 
 /// The numbers of the ready PRs a brief is waiting for: the brief is stored and Daniel has not read all of it at the PR's current
@@ -497,7 +500,7 @@ pub fn write_past_story(
         );
         if let Err(error) = result {
             log::warn!("past PR at {landed}: {error}");
-            claim.failed();
+            claim.failed(error.not_sent());
         } else {
             drop(claim);
         }
@@ -844,7 +847,7 @@ impl super::PrBriefs {
         gh: Option<&str>,
         store: &BriefStore,
         state: Option<&Path>,
-    ) -> Result<StoredBrief, String> {
+    ) -> Result<StoredBrief, CallError> {
         let _claim = self
             .claim_past(project, commit)
             .ok_or("this story is already being written")?;
@@ -859,7 +862,7 @@ impl super::PrBriefs {
         store: &BriefStore,
         state: Option<&Path>,
         request: PastWrite<'_>,
-    ) -> Result<StoredBrief, String> {
+    ) -> Result<StoredBrief, CallError> {
         use studio_understanding::pr_brief::{gather_past, past_meta, write_pr_brief_staged};
         let repo = Path::new(project);
         let landing = crate::history::landing(repo, commit)?;

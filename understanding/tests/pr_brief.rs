@@ -5,9 +5,10 @@ use serde_json::json;
 use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::path::Path;
+use studio_understanding::CallError;
 use studio_understanding::pr_brief::*;
 
-const MAP: &str = r#"{
+pub(crate) const MAP: &str = r#"{
   "version": 1,
   "parts": [
     { "id": "alpha", "name": "Alpha", "caption": "c", "description": "d", "tier": "core", "paths": ["alpha/"] },
@@ -46,7 +47,7 @@ fn file_diff(path: &str, lines: usize) -> String {
     d
 }
 
-fn source(paths: &[&str]) -> PrSource {
+pub(crate) fn source(paths: &[&str]) -> PrSource {
     PrSource {
         meta: PrMeta {
             number: 7,
@@ -648,7 +649,7 @@ fn an_order_check_whose_parts_disagree_with_the_flow_is_dropped_and_one_on_an_un
 
 // ---- the code checks ----
 
-fn single_story() -> serde_json::Value {
+pub(crate) fn single_story() -> serde_json::Value {
     json!({
         "title": "Alpha keeps order",
         "chapters": [{ "behaviour": "story", "parts": ["alpha"], "title": "Order", "gist": "Alpha now keeps order.",
@@ -1262,12 +1263,13 @@ impl Canned {
 }
 
 impl BriefWriter for Canned {
-    fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, String> {
+    fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, CallError> {
         self.prompts
             .borrow_mut()
             .push((model.into(), prompt.into()));
         std::thread::sleep(std::time::Duration::from_millis(self.delay));
-        self.replies.borrow_mut().remove(0).map(|text| BriefReply {
+        let text = self.replies.borrow_mut().remove(0)?;
+        Ok(BriefReply {
             text,
             usage: CallUsage {
                 model: model.into(),
@@ -1276,6 +1278,7 @@ impl BriefWriter for Canned {
                 cost_usd: 0.25,
                 ..CallUsage::default()
             },
+            ..BriefReply::default()
         })
     }
 }
@@ -1537,6 +1540,7 @@ fn a_briefs_call_runs_at_the_brief_effort_and_the_claim_check_and_an_unset_one_a
     for (n, (writer, kind, want)) in rows.iter().enumerate() {
         let args: Vec<String> = writer
             .brief_command("opus", *kind, Some("FACTS"), "p")
+            .unwrap()
             .0
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
@@ -1550,8 +1554,9 @@ fn a_briefs_call_runs_at_the_brief_effort_and_the_claim_check_and_an_unset_one_a
 fn a_briefs_call_carries_its_facts_as_appended_system_text_and_its_own_rules_as_the_prompt() {
     use studio_understanding::ClaudeWriter;
     let writer = ClaudeWriter::new("/bin/claude".into(), "/w/card-writer".into());
-    let (command, stdin) =
-        writer.brief_command("opus", CallKind::Write, Some("FACTS text"), "the rules");
+    let (command, stdin) = writer
+        .brief_command("opus", CallKind::Write, Some("FACTS text"), "the rules")
+        .unwrap();
     let args: Vec<String> = command
         .get_args()
         .map(|a| a.to_string_lossy().into_owned())
@@ -1620,7 +1625,7 @@ fn a_heard_write_tells_its_text_as_it_comes_and_ends_in_the_same_reply() {
             &[delta("half"), result(true, "You hit your usage limit")],
             code,
         );
-        let why = reply.unwrap_err();
+        let why = reply.unwrap_err().to_string();
         assert!(why.contains("usage limit"), "{why}");
         assert!(!why.contains("half"), "{why}");
     }
@@ -1633,8 +1638,9 @@ fn a_briefs_facts_with_a_nul_byte_still_spawn() {
     use studio_understanding::ClaudeWriter;
     let folder = tempfile::tempdir().unwrap();
     let writer = ClaudeWriter::new("/usr/bin/true".into(), folder.path().into());
-    let (mut command, _) =
-        writer.brief_command("opus", CallKind::Write, Some("FACTS\0 from a diff"), "p");
+    let (mut command, _) = writer
+        .brief_command("opus", CallKind::Write, Some("FACTS\0 from a diff"), "p")
+        .unwrap();
     let args: Vec<String> = command
         .get_args()
         .map(|a| a.to_string_lossy().into_owned())
@@ -2063,6 +2069,7 @@ fn gather_reads_the_map_the_diff_and_the_tagged_tests_from_git() {
             && s.map_diff.contains("Alpha two")
     );
     assert!(s.diff.contains("+fn b() {}"));
+    // Gathered whole, so that it is checked before it is cut to the test's name.
     assert_eq!(s.tagged.len(), 1);
     assert_eq!(
         (
@@ -2070,9 +2077,15 @@ fn gather_reads_the_map_the_diff_and_the_tagged_tests_from_git() {
             s.tagged[0].path.as_str(),
             s.tagged[0].test.as_str()
         ),
-        ("alpha-keeps-order", "alpha/tests/t.rs", "order_is_kept")
+        (
+            "alpha-keeps-order",
+            "alpha/tests/t.rs",
+            "fn order_is_kept() {}"
+        )
     );
     let facts = build_facts(&s).unwrap();
+    let test = &facts.context.tagged[0];
+    assert_eq!(test.test, "order_is_kept");
     assert_eq!(facts.shape.required, ["alpha"]);
     assert!(section(&facts, "MAP DIFF IN THIS PR").contains("Alpha two"));
 }
@@ -2656,6 +2669,40 @@ fn a_since_story_is_written_from_its_own_facts_and_stored_apart_from_the_full_br
         store.records().len(),
         2,
         "the story's write is recorded too"
+    );
+}
+
+// @law: old-stored-files-load
+#[test]
+fn a_stored_brief_and_catch_up_read_with_what_their_requests_lost_and_older_ones_with_none() {
+    use studio_understanding::{Removed, part_catch_up::StoredCatchUp};
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stored");
+    let brief = |name: &str| -> StoredBrief {
+        serde_json::from_str(&std::fs::read_to_string(dir.join(name)).unwrap()).unwrap()
+    };
+    let catch_up = |name: &str| -> StoredCatchUp {
+        serde_json::from_str(&std::fs::read_to_string(dir.join(name)).unwrap()).unwrap()
+    };
+    let lost = |removed: &[Removed]| -> Vec<(String, usize)> {
+        removed.iter().map(|r| (r.kind.clone(), r.count)).collect()
+    };
+    assert_eq!(
+        lost(&brief("pr-brief-v14/stored-brief-removed.json").removed),
+        [("GitHub token".into(), 1)]
+    );
+    assert_eq!(
+        lost(&catch_up("pr-brief-v14/stored-catch-up-removed.json").removed),
+        [("AWS key ID".into(), 1), ("private key".into(), 2)]
+    );
+    assert!(
+        brief("pr-brief-v13/stored-brief-past.json")
+            .removed
+            .is_empty()
+    );
+    assert!(
+        catch_up("pr-brief-v4/part-catch-up-full.json")
+            .removed
+            .is_empty()
     );
 }
 

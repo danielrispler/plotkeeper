@@ -1,11 +1,13 @@
 //! The check every text passes before it is sent: each secret with a fixed format is replaced, and a check that cannot
 //! finish gives nothing to send.
+use crate::turn_trees::NOT_KEPT;
 use regex::bytes::Regex;
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::{LazyLock, Mutex, Once, PoisonError};
+use studio_hook::secrets::{Secret, secret_named};
 
 const GONE: &str = "[secret removed]";
 
@@ -109,6 +111,110 @@ impl Cleared {
     pub fn removed(&self) -> &[Removed] {
         &self.removed
     }
+}
+
+/// Checks the texts of one request before they are cut to size, and adds up what they lost. A secret cut in half has no
+/// format left to find, so a builder clears a text first and cuts what is left.
+#[derive(Debug, Default)]
+pub struct Clearing {
+    removed: Vec<Removed>,
+}
+
+impl Clearing {
+    pub fn text(&mut self, text: &str) -> Result<String, CheckFailed> {
+        let Cleared { text, removed } = Cleared::check(text)?;
+        add_up(&mut self.removed, &removed);
+        Ok(text)
+    }
+
+    /// `diff`, a `git diff` of any number of files, with each hunk checked by itself, so a private key that one hunk cuts
+    /// short takes nothing of the next, and one line for a file that is secret-named, by its old name too.
+    pub fn diff(&mut self, diff: &str) -> Result<String, CheckFailed> {
+        let mut cleared = String::with_capacity(diff.len());
+        for file in pieces(diff, "\ndiff --git ") {
+            if let Some(path) = secret_file(file) {
+                // Its first line stays, as the readers of a diff find its files by it.
+                let first = file.lines().next().unwrap_or_default();
+                cleared.extend([first, "\n", NOT_KEPT, path, "\n"]);
+                continue;
+            }
+            for hunk in pieces(file, "\n@@") {
+                cleared.push_str(&self.text(hunk)?);
+                if hunk.ends_with('\n') && !cleared.ends_with('\n') {
+                    cleared.push('\n');
+                }
+            }
+        }
+        Ok(cleared)
+    }
+
+    /// Each of `texts`, checked by itself.
+    pub(crate) fn texts(&mut self, texts: &[String]) -> Result<Vec<String>, CheckFailed> {
+        texts.iter().map(|text| self.text(text)).collect()
+    }
+
+    /// What the texts lost, kind by kind.
+    pub fn removed(self) -> Vec<Removed> {
+        self.removed
+    }
+}
+
+/// Adds `more` to `total`, kind by kind.
+pub fn add_up(total: &mut Vec<Removed>, more: &[Removed]) {
+    for one in more {
+        match total.iter_mut().find(|sum| sum.kind == one.kind) {
+            Some(sum) => sum.count += one.count,
+            None => total.push(one.clone()),
+        }
+    }
+}
+
+/// What was removed, for the log: "1 GitHub token, 2 AWS key ID".
+pub(crate) fn counted(removed: &[Removed]) -> String {
+    let kinds: Vec<String> = (removed.iter())
+        .map(|one| format!("{} {}", one.count, one.kind))
+        .collect();
+    kinds.join(", ")
+}
+
+/// `text` as a model was sent it, which a quote in its reply is compared with. Of a text the check fails on nothing was sent.
+pub(crate) fn as_sent(text: &str) -> String {
+    Cleared::check(text).map_or_else(|_failed| text.to_owned(), |cleared| cleared.text)
+}
+
+/// `text` cut before each `mark`, which starts with a line end that stays with the piece before it.
+pub(crate) fn pieces<'a>(text: &'a str, mark: &str) -> Vec<&'a str> {
+    let mut pieces = Vec::new();
+    let mut from = 0;
+    for (at, _) in text.match_indices(mark) {
+        pieces.push(&text[from..=at]);
+        from = at + 1;
+    }
+    pieces.push(&text[from..]);
+    pieces
+}
+
+/// The path of the one file `diff` is of, when its new or its old name is one whose contents are never sent.
+fn secret_file(diff: &str) -> Option<&str> {
+    let header = diff.split("\n@@").next().unwrap_or(diff);
+    let mut lines = header.lines();
+    let path = lines.next()?.strip_prefix("diff --git ")?;
+    let path = path.split(" b/").last()?.trim_end_matches('"');
+    let names = [
+        "--- ",
+        "+++ ",
+        "rename from ",
+        "rename to ",
+        "copy from ",
+        "copy to ",
+    ];
+    lines
+        .filter_map(|line| names.iter().find_map(|name| line.strip_prefix(name)))
+        // Git ends a name that holds a space with a tab, and quotes one that holds a character it escapes.
+        .map(|name| name.trim_end().trim_matches('"'))
+        .chain([path])
+        .any(|name| secret_named(name) == Some(Secret::Always))
+        .then_some(path)
 }
 
 /// Where the secrets are, in order, none overlapping another, each with its place in `KINDS`.

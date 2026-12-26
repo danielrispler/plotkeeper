@@ -97,7 +97,7 @@ function whyNode(session: string, anchor: Anchor, what: string): HTMLElement {
     answer.setAttribute("aria-busy", "true");
     answer.replaceChildren(text("p", "Asking…", "asking"));
     try {
-      answer.replaceChildren(rendered("div", await invoke("ask_anchor", { session, anchor, what, question }), ""));
+      answer.replaceChildren(rendered("div", (await invoke("ask_anchor", { session, anchor, what, question })).text, ""));
     } catch (e) {
       const retry = hint(pressable(text("button", "Retry", "why-retry"), null, ask), "Ask why again");
       answer.replaceChildren(text("p", `No answer: ${messageOf(e)}.`, "ask-error"), retry);
@@ -159,7 +159,7 @@ function askBox(session: string, anchor: Anchor, what: string): HTMLDetailsEleme
     availability(send, sendHover, "Waiting for the answer to your question");
     reply.replaceChildren(text("p", "Asking…", "asking"));
     try {
-      const answer = await invoke("ask_anchor", { session, anchor, what, question });
+      const { text: answer } = await invoke("ask_anchor", { session, anchor, what, question });
       // The recorded facts are above; the answer is the model's reading of them.
       reply.replaceChildren(text("p", "Interpretation", "label"), rendered("div", answer, ""));
     } catch (e) {

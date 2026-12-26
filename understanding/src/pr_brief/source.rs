@@ -1,6 +1,8 @@
 //! The source: what git and gh give, as plain data.
 
-use super::{Decision, LinkEvidence, Loosening, MapCounts};
+use super::{Decision, LinkEvidence, Loosening, MapCounts, test_name};
+use crate::outgoing::Clearing;
+use crate::{CheckFailed, Removed};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 /// A spec or ticket the PR closes.
@@ -42,6 +44,8 @@ pub struct PrMeta {
 pub struct TaggedTest {
     pub law: String,
     pub path: String,
+    /// Its name. As gathered, the whole line that names it, which `PrSource::cleared` cuts to the name once checked, or the line
+    /// that says the file's contents are not kept.
     pub test: String,
     /// Whether this PR's diff touches it; set by `build_facts`.
     #[serde(default)]
@@ -128,6 +132,34 @@ pub fn map_item_lights(map: &serde_json::Value, kind: &str, id: &str) -> Vec<Str
 }
 
 impl PrSource {
+    /// The source with each text checked whole, before the facts cut any of them, and what the texts lost.
+    pub(crate) fn cleared(&self) -> Result<(PrSource, Vec<Removed>), CheckFailed> {
+        let mut clearing = Clearing::default();
+        let mut source = self.clone();
+        let meta = &mut source.meta;
+        for text in [&mut meta.title, &mut meta.body, &mut source.map_text] {
+            *text = clearing.text(text)?;
+        }
+        meta.checks = clearing.texts(&meta.checks)?;
+        if let Some(spec) = &mut meta.spec {
+            spec.title = clearing.text(&spec.title)?;
+            spec.body = clearing.text(&spec.body)?;
+        }
+        source.map_diff = clearing.diff(&source.map_diff)?;
+        source.diff = clearing.diff(&source.diff)?;
+        for tagged in &mut source.tagged {
+            tagged.test = test_name(&clearing.text(&tagged.test)?);
+        }
+        for decision in &mut source.earlier_decisions {
+            decision.text = clearing.text(&decision.text)?;
+        }
+        for loosening in &mut source.loosenings {
+            loosening.problem = clearing.text(&loosening.problem)?;
+        }
+        source.map_problems = clearing.texts(&source.map_problems)?;
+        Ok((source, clearing.removed()))
+    }
+
     pub(super) fn loosened_parts(
         &self,
         head: &serde_json::Value,

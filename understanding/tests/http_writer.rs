@@ -3,9 +3,21 @@
 
 use serde_json::{Value, json};
 use std::{thread, time::Duration};
-use studio_understanding::{FailureKind, WriterKind, WriterRequest, http_writer};
+use studio_understanding::{
+    FailureKind, WriterError, WriterKind, WriterReply, WriterRequest, http_writer,
+};
 
 const KEY: &str = "sk-ant-planted-0000";
+
+/// `request` cleared, then sent.
+fn complete(
+    kind: WriterKind,
+    base: &str,
+    key: Option<&str>,
+    request: &WriterRequest,
+) -> Result<WriterReply, WriterError> {
+    http_writer::complete(kind, base, key, &request.clear().unwrap())
+}
 
 /// What the fake server saw of the one request it answered.
 struct Seen {
@@ -61,6 +73,7 @@ fn request(schema: Option<Value>) -> WriterRequest {
         model: Some("claude-sonnet-5-5".into()),
         effort: Some("low".into()),
         timeout: Duration::from_secs(10),
+        ..WriterRequest::default()
     }
 }
 
@@ -78,7 +91,7 @@ fn the_request_is_a_messages_call_with_the_key_the_model_the_effort_and_the_sche
     let schema = json!({ "type": "object", "properties": { "summary": { "type": "string" } },
         "required": ["summary"], "additionalProperties": false });
     let (base, seen) = fake(200, &message(r#"{"summary":"ok"}"#), Duration::ZERO);
-    let reply = http_writer::complete(
+    let reply = complete(
         WriterKind::Anthropic,
         &base,
         Some(KEY),
@@ -122,7 +135,7 @@ fn without_a_schema_or_an_effort_the_request_leaves_them_out_and_an_alias_is_the
         effort: Some(String::new()),
         ..request(None)
     };
-    let reply = http_writer::complete(WriterKind::Anthropic, &base, Some(KEY), &asked).unwrap();
+    let reply = complete(WriterKind::Anthropic, &base, Some(KEY), &asked).unwrap();
     let seen = seen.join().unwrap();
     assert_eq!(seen.body["model"], WriterKind::Anthropic.models()[0]);
     assert_eq!(seen.body.get("output_config"), None, "{}", seen.body);
@@ -143,8 +156,7 @@ fn each_error_status_is_read_as_its_failure_kind_and_no_body_reaches_the_error()
         (529, FailureKind::Other),
     ] {
         let (base, seen) = fake(status, &body, Duration::ZERO);
-        let error = http_writer::complete(WriterKind::Anthropic, &base, Some(KEY), &request(None))
-            .unwrap_err();
+        let error = complete(WriterKind::Anthropic, &base, Some(KEY), &request(None)).unwrap_err();
         seen.join().unwrap();
         assert_eq!(error.kind, kind, "{status}");
         for line in [
@@ -172,15 +184,14 @@ fn a_call_past_the_timeout_is_a_timeout() {
         ..request(None)
     };
     for base in [late, hung] {
-        let error =
-            http_writer::complete(WriterKind::Anthropic, &base, Some(KEY), &quick).unwrap_err();
+        let error = complete(WriterKind::Anthropic, &base, Some(KEY), &quick).unwrap_err();
         assert_eq!(error.kind, FailureKind::Timeout, "{base}: {error}");
     }
 }
 
 #[test]
 fn no_key_set_is_not_logged_in_and_sends_nothing() {
-    let error = http_writer::complete(
+    let error = complete(
         WriterKind::Anthropic,
         "http://127.0.0.1:9",
         None,
@@ -194,14 +205,12 @@ fn no_key_set_is_not_logged_in_and_sends_nothing() {
 #[test]
 fn an_empty_reply_is_empty_and_a_refusal_fails() {
     let (base, seen) = fake(200, &message(""), Duration::ZERO);
-    let error =
-        http_writer::complete(WriterKind::Anthropic, &base, Some(KEY), &request(None)).unwrap_err();
+    let error = complete(WriterKind::Anthropic, &base, Some(KEY), &request(None)).unwrap_err();
     seen.join().unwrap();
     assert_eq!(error.kind, FailureKind::Empty);
     let refused = json!({ "type": "message", "stop_reason": "refusal", "content": [] }).to_string();
     let (base, seen) = fake(200, &refused, Duration::ZERO);
-    let error =
-        http_writer::complete(WriterKind::Anthropic, &base, Some(KEY), &request(None)).unwrap_err();
+    let error = complete(WriterKind::Anthropic, &base, Some(KEY), &request(None)).unwrap_err();
     seen.join().unwrap();
     assert_eq!(error.kind, FailureKind::Other);
 }
@@ -273,7 +282,7 @@ fn the_openai_request_is_a_chat_completion_at_the_base_url_with_a_bearer_key_and
         effort: Some("low".into()),
         ..openai_request(Some(summary_schema()))
     };
-    let reply = http_writer::complete(WriterKind::OpenAI, &base, Some(OPENAI_KEY), &asked);
+    let reply = complete(WriterKind::OpenAI, &base, Some(OPENAI_KEY), &asked);
     let seen = seen.join().unwrap();
     let seen = &seen[0];
     assert_eq!(
@@ -313,8 +322,7 @@ fn the_openai_request_is_a_chat_completion_at_the_base_url_with_a_bearer_key_and
 #[test]
 fn without_a_key_no_auth_header_is_sent_and_without_a_schema_or_effort_they_are_left_out() {
     let (base, seen) = fake_all(vec![(200, chat("plain words"))]);
-    let reply =
-        http_writer::complete(WriterKind::OpenAI, &base, None, &openai_request(None)).unwrap();
+    let reply = complete(WriterKind::OpenAI, &base, None, &openai_request(None)).unwrap();
     let seen = seen.join().unwrap();
     assert_eq!(seen[0].header("authorization"), None);
     assert_eq!(
@@ -343,7 +351,7 @@ fn an_endpoint_that_refuses_the_schema_is_asked_again_without_it_and_the_reply_i
         ),
         (200, chat("Here it is: {\"summary\":\"ok\"} and no more.")),
     ]);
-    let reply = http_writer::complete(
+    let reply = complete(
         WriterKind::OpenAI,
         &base,
         Some(OPENAI_KEY),
@@ -368,7 +376,7 @@ fn a_model_named_by_another_writers_alias_is_the_first_listed() {
         model: Some("haiku".into()),
         ..openai_request(None)
     };
-    http_writer::complete(WriterKind::OpenAI, &base, None, &asked).unwrap();
+    complete(WriterKind::OpenAI, &base, None, &asked).unwrap();
     assert_eq!(
         seen.join().unwrap()[0].body["model"],
         WriterKind::OpenAI.models()[0]
@@ -390,7 +398,7 @@ fn each_openai_error_status_is_read_as_its_failure_kind_and_no_body_reaches_the_
         (504, FailureKind::Timeout),
     ] {
         let (base, seen) = fake_all(vec![(status, body.clone())]);
-        let error = http_writer::complete(
+        let error = complete(
             WriterKind::OpenAI,
             &base,
             Some(OPENAI_KEY),
@@ -413,7 +421,7 @@ fn each_openai_error_status_is_read_as_its_failure_kind_and_no_body_reaches_the_
     }
     // A refused key says to replace it.
     let (base, seen) = fake_all(vec![(401, body)]);
-    let refused = http_writer::complete(
+    let refused = complete(
         WriterKind::OpenAI,
         &base,
         Some(OPENAI_KEY),
@@ -430,8 +438,7 @@ fn an_api_that_is_not_there_is_said_to_be_unreached_with_what_to_check() {
         (WriterKind::OpenAI, "Check the base URL"),
         (WriterKind::Anthropic, "The API could not be reached"),
     ] {
-        let away = http_writer::complete(kind, "http://127.0.0.1:9", Some(KEY), &request(None))
-            .unwrap_err();
+        let away = complete(kind, "http://127.0.0.1:9", Some(KEY), &request(None)).unwrap_err();
         assert_eq!(away.kind, FailureKind::Other, "{kind:?}");
         assert!(away.reason().contains(said), "{kind:?}: {}", away.reason());
     }
@@ -463,7 +470,7 @@ fn a_redirect_is_a_failure_with_its_status_and_its_address_gets_no_connection_an
                 timeout: Duration::from_secs(3),
                 ..asked.clone()
             };
-            let error = http_writer::complete(kind, &base, Some(KEY), &asked).unwrap_err();
+            let error = complete(kind, &base, Some(KEY), &asked).unwrap_err();
             answered.join().unwrap();
 
             // A connection made during the call waits in the listener's queue, with what it sent.
@@ -543,7 +550,7 @@ fn a_server_whose_certificate_nobody_trusts_gets_no_request_and_no_key() {
         (WriterKind::Anthropic, format!("https://localhost:{port}")),
         (WriterKind::OpenAI, format!("https://localhost:{port}/v1")),
     ] {
-        let error = http_writer::complete(kind, &base, Some(KEY), &request(None)).unwrap_err();
+        let error = complete(kind, &base, Some(KEY), &request(None)).unwrap_err();
         assert_eq!(received().as_deref(), Ok(""), "{kind:?}: {error}");
         assert_eq!(error.kind, FailureKind::Other, "{kind:?}");
         assert!(
@@ -568,16 +575,14 @@ fn a_server_whose_certificate_nobody_trusts_gets_no_request_and_no_key() {
 #[test]
 fn an_empty_openai_reply_is_empty_and_a_refusal_fails() {
     let (base, seen) = fake_all(vec![(200, chat(""))]);
-    let error =
-        http_writer::complete(WriterKind::OpenAI, &base, None, &openai_request(None)).unwrap_err();
+    let error = complete(WriterKind::OpenAI, &base, None, &openai_request(None)).unwrap_err();
     seen.join().unwrap();
     assert_eq!(error.kind, FailureKind::Empty);
     let refused = json!({ "choices": [{ "finish_reason": "stop",
         "message": { "role": "assistant", "content": null, "refusal": "I can't help with that." } }] })
     .to_string();
     let (base, seen) = fake_all(vec![(200, refused)]);
-    let error =
-        http_writer::complete(WriterKind::OpenAI, &base, None, &openai_request(None)).unwrap_err();
+    let error = complete(WriterKind::OpenAI, &base, None, &openai_request(None)).unwrap_err();
     seen.join().unwrap();
     assert_eq!(error.kind, FailureKind::Other);
 }
@@ -605,12 +610,15 @@ fn a_rounds_schema_reaches_the_api_with_its_properties_in_the_order_its_prompt_a
         id: "s@1".into(),
         reply: "Q6 - Which?".into(),
     };
-    let request = writer.round_request(&studio_understanding::SummarySetup::default(), &round);
+    let request = writer
+        .round_request(&studio_understanding::SummarySetup::default(), &round)
+        .unwrap();
     let system = request.system.clone().unwrap();
     let shape = &system[system.rfind("{\"questions\"").expect("the reply's shape")..];
     let asked = keys_in_order(shape, |_| true);
 
-    let body = http_writer::request_body(WriterKind::Anthropic, &request).to_string();
+    let body =
+        http_writer::request_body(WriterKind::Anthropic, &request.clear().unwrap()).to_string();
     let schema = &body[body.find("\"schema\"").unwrap()..];
     let sent = keys_in_order(schema, |key| asked.iter().any(|k| k == key));
 

@@ -1,0 +1,60 @@
+{
+ "version": 1,
+ "pr": 1200,
+ "head": "cafe1200",
+ "written_at": 1795600000000,
+ "stale": false,
+ "model": "opus",
+ "shape": {
+  "chapters": false,
+  "required": [],
+  "also": [],
+  "overview": false,
+  "flows_changed": []
+ },
+ "brief": {
+  "title": "Keep the order",
+  "overview": [],
+  "chapters": [
+   {
+    "behaviour": "story",
+    "parts": [
+     "alpha"
+    ],
+    "title": "Alpha keeps its order",
+    "steps": [
+     {
+      "k": "Where",
+      "h": "Alpha sorts what it reads",
+      "b": "It sorts each line before it writes it.",
+      "on": [
+       "alpha"
+      ],
+      "hops": [],
+      "law": null,
+      "covered_by": null,
+      "list": [],
+      "risks": [],
+      "fig": null,
+      "check": null,
+      "cites": [],
+      "flags": []
+     }
+    ],
+    "flags": [],
+    "gist": "",
+    "gist_flags": []
+   }
+  ],
+  "also": [],
+  "unseen": [],
+  "decisions": [],
+  "flags": []
+ },
+ "removed": [
+  {
+   "kind": "GitHub token",
+   "count": 1
+  }
+ ]
+}

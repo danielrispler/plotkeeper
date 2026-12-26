@@ -1,7 +1,9 @@
 //! Gathering: git and gh fill a `PrSource`.
 
 use super::{CommitOnly, PrMeta, PrSource, Spec, TaggedTest, ids};
+use crate::turn_trees::NOT_KEPT;
 use std::{collections::BTreeSet, path::Path, time::Duration};
+use studio_hook::secrets::{Secret, secret_named};
 use studio_workbench::run::{self as runner, RunError, run_until};
 /// The longest one `git` read or `gh` lookup of the gathering may take.
 const GATHER_LIMIT: Duration = Duration::from_secs(30);
@@ -23,14 +25,21 @@ fn run(program: &str, dir: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// The name of the test a `@law:` tag sits above, from `body`'s lines after line `n` (1-based).
-fn tagged_test_name(body: &str, n: usize) -> String {
-    let test = body
-        .lines()
+/// The line that names the test a `@law:` tag sits above, from `body`'s lines after line `n` (1-based).
+fn tagged_test_line(body: &str, n: usize) -> String {
+    body.lines()
         .skip(n)
         .find(|l| l.contains("fn ") || l.contains("test("))
         .map(|l| l.trim().to_string())
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+/// The name of the test in `line`, a [`tagged_test_line`] or a name already.
+pub(crate) fn test_name(line: &str) -> String {
+    if line.starts_with(NOT_KEPT) {
+        return line.into();
+    }
+    let test = line.to_string();
     let quoted = test
         .split(['(', '"', '\''])
         .find(|w| w.trim().len() > 6 && !w.contains("fn ") && !w.contains("test"))
@@ -192,8 +201,9 @@ fn gather_on(
         {
             continue;
         }
+        let hidden = secret_named(path) == Some(Secret::Always);
         // `git grep` names a file's tags one after another: each file is read once.
-        if read.0 != path {
+        if !hidden && read.0 != path {
             read = (
                 path.into(),
                 run("git", repo, &["show", &format!("{head}:{path}")])?,
@@ -202,7 +212,11 @@ fn gather_on(
         tagged.push(TaggedTest {
             law: law.to_string(),
             path: path.to_string(),
-            test: tagged_test_name(&read.1, num.parse().unwrap_or(0)),
+            test: if hidden {
+                format!("{NOT_KEPT}{path}")
+            } else {
+                tagged_test_line(&read.1, num.parse().unwrap_or(0))
+            },
             changed: false,
         });
     }

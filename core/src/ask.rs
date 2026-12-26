@@ -2,9 +2,13 @@
 //! one thing Daniel asks about, with no model in it. Details come through the ledger's offsets, one seek and
 //! one read each; nothing scans the log.
 
-use crate::{Studio, checks::logged_output, ledger::Row};
+use crate::{
+    Studio,
+    checks::{exit_code, logged_output, tail},
+    ledger::Row,
+};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::{convert::Infallible, path::Path};
 
 /// The most steps listed before a first edit, and the most listed for a subagent.
 const BEFORE: usize = 8;
@@ -412,19 +416,30 @@ impl AskRecorded {
     /// The facts, with a check's exit code and the end of its output read from the event log at `log`; none when the
     /// log holds no end of the check, as when its day was deleted.
     pub fn read(self, log: &Path) -> AskFacts {
+        let Ok(facts) = self.read_with(log, |output| Ok::<_, Infallible>(output.to_string()));
+        facts
+    }
+
+    /// `read`, with the whole output passed through `clear` before its end is cut.
+    pub fn read_with<E>(
+        self,
+        log: &Path,
+        clear: impl FnOnce(&str) -> Result<String, E>,
+    ) -> Result<AskFacts, E> {
         let mut facts = self.facts;
-        let Some(row) = self.check else { return facts };
+        let Some(row) = self.check else {
+            return Ok(facts);
+        };
         match logged_output(&row, log) {
             Ok(None) => {}
-            Ok(Some(out)) => {
-                let code = out
-                    .exit_code
-                    .map_or("The log does not say".to_string(), |c| c.to_string());
+            Ok(Some(output)) => {
+                let code =
+                    exit_code(&row).map_or("The log does not say".to_string(), |c| c.to_string());
                 facts.line("Exit code", code);
-                facts.line("End of the output", out.tail);
+                facts.line("End of the output", tail(&clear(&output)?));
             }
             Err(e) => facts.line("Output", format!("It could not be read: {e}")),
         }
-        facts
+        Ok(facts)
     }
 }

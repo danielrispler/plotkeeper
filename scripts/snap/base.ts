@@ -144,7 +144,7 @@ const setup = {
 export const base = {
   agent_summary: null,
   ask: "",
-  ask_anchor: "",
+  ask_anchor: { text: "" },
   ask_facts: null,
   ask_why_not: { facts: { sections: [] }, reasons: null },
   cards: { brief: null, goal: null, answers: [], open: [], design: [], decisions: [], risk_notes: [], decision_notes: [] },

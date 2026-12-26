@@ -484,7 +484,7 @@ export const mapPanelPatched = (): Fixture => {
       log("panel ok");`, {
     sessions,
     select: { __by: "id", values: Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }])) },
-    ask_anchor: "It changed core/lib.rs.",
+    ask_anchor: { text: "It changed core/lib.rs." },
     realPointer: true,
   });
 };
@@ -525,7 +525,7 @@ export const mapPanelAskStays = (): Fixture => {
       log("panel ok");`, {
     sessions,
     select: { __by: "id", values: Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }])) },
-    ask_anchor: "It changed core/lib.rs.",
+    ask_anchor: { text: "It changed core/lib.rs." },
     realPointer: true,
   });
 };
@@ -2559,7 +2559,7 @@ export const panelWhy = (): Fixture =>
       if (!box.querySelector(".why-answer")?.textContent.includes("so the worker moved how a check finds its target")) log("snap:fail the answer: " + box.querySelector(".why-answer")?.textContent);
       if ([...box.querySelectorAll(".panel-files li")].map((li) => li.textContent).join() !== "shell/run.rs") log("snap:fail the files: " + texts(".part-files .panel-files li"));
       if (box.querySelector(".why-earlier")) log("snap:fail a fresh answer says it is earlier");`, {
-    ask_anchor: "Turn 5's `cargo test` failed in a worktree that had no build of its own, so the worker moved how a check finds its target into the shell's runner.\n\n```\ncargo test --manifest-path /w/plotkeeper/.claude/worktrees/issue-1147-a-long-step/Cargo.toml --package studio-server\n```",
+    ask_anchor: { text: "Turn 5's `cargo test` failed in a worktree that had no build of its own, so the worker moved how a check finds its target into the shell's runner.\n\n```\ncargo test --manifest-path /w/plotkeeper/.claude/worktrees/issue-1147-a-long-step/Cargo.toml --package studio-server\n```" },
   });
 
 /** A session's first open (#1019, D2): no read point, so its last 5 turns are Recent, counted in rows as Details folds them, with no ◆: nothing is unseen. */

@@ -5,6 +5,7 @@ use std::{collections::BTreeSet, path::Path, sync::Mutex};
 use studio_understanding::pr_brief::{BriefReply, CallUsage, PrMeta};
 use studio_understanding::pr_brief::{BriefStore, BriefWriter, PrSource, StoredBrief, past_meta};
 use studio_understanding::pr_brief::{ImportSite, LinkEvidence};
+use studio_understanding::{CallError, CheckFailed, Fault, fail_check_on};
 
 const MAP: &str = r#"{ "version": 1,
   "parts": [{ "id": "alpha", "name": "Alpha", "caption": "c", "description": "d", "tier": "core", "paths": ["alpha/"] }],
@@ -241,12 +242,13 @@ impl Fake {
     }
 }
 impl BriefWriter for Fake {
-    fn write(&self, model: &str, _prompt: &str) -> Result<BriefReply, String> {
+    fn write(&self, model: &str, _prompt: &str) -> Result<BriefReply, CallError> {
         self.0.set(self.0.get() + 1);
         self.1.borrow_mut().push(model.into());
         Ok(BriefReply {
             text: r#"{"title":"Alpha","chapters":[{"behaviour":"story","parts":["alpha"],"title":"Order","steps":[{"k":"Where","h":"Alpha","b":"Alpha is here.","on":["alpha"]}]}]}"#.into(),
             usage: CallUsage::default(),
+            removed: vec![],
         })
     }
 }
@@ -604,7 +606,7 @@ struct Blocking {
     release: Mutex<std::sync::mpsc::Receiver<()>>,
 }
 impl BriefWriter for Blocking {
-    fn write(&self, _model: &str, _prompt: &str) -> Result<BriefReply, String> {
+    fn write(&self, _model: &str, _prompt: &str) -> Result<BriefReply, CallError> {
         self.started.lock().unwrap().send(()).unwrap();
         // A closed channel (the test is done) releases every write, the claim check's too.
         // A closed channel or a timeout both mean carry on.
@@ -807,18 +809,46 @@ fn the_tray_says_when_the_write_at_the_head_failed() {
     let failed = |pr: u64, head: &str| {
         let mut tray = [ready_pr(pr, head)];
         briefs.annotate_with("/p", &store, None, &mut tray);
-        tray[0].brief.as_ref().map(|b| b.failed)
+        tray[0].brief.as_ref().map(|b| (b.failed, b.not_sent))
     };
     on_lookup(&with, &seen, 7, "aaa", || Err("no gh".into()), |_| {});
-    assert_eq!(failed(7, "aaa"), Some(true), "a PR with no brief");
+    let (broken, not_sent) = (Some((true, false)), Some((true, true)));
+    assert_eq!(failed(7, "aaa"), broken, "a PR with no brief");
     assert_eq!(failed(7, "bbb"), None, "another head is not known to fail");
     // A stored brief whose rewrite failed.
     let mut eight = source("aaa");
     eight.meta.number = 8;
     on_lookup(&with, &seen, 8, "aaa", || Ok(eight), |_| {});
     assert!(on_open(&with, &seen, 8, "bbb", || Err("no gh".into()), |_| {}).is_err());
-    assert_eq!(failed(8, "bbb"), Some(true));
-    assert_eq!(failed(8, "aaa"), Some(false));
+    assert_eq!(failed(8, "bbb"), broken);
+    assert_eq!(failed(8, "aaa"), Some((false, false)));
+    // One the secret check stopped, written once the check works.
+    let stopping = Stopping(Cell::new(true));
+    let stopped = Writing {
+        writer: Some(&stopping),
+        ..with
+    };
+    let mut nine = source("aaa");
+    nine.meta.number = 9;
+    on_lookup(&stopped, &seen, 9, "aaa", || Ok(nine.clone()), |_| {});
+    assert_eq!(failed(9, "aaa"), not_sent);
+    assert!(on_open(&stopped, &seen, 9, "aaa", || Ok(nine.clone()), |_| {}).is_err());
+    assert_eq!(failed(9, "aaa"), not_sent);
+    stopping.0.set(false);
+    on_open(&stopped, &seen, 9, "aaa", || Ok(nine), |_| {}).unwrap();
+    assert_eq!(failed(9, "aaa"), Some((false, false)));
+}
+
+/// `Fake`, while the secret check stops each of its calls.
+struct Stopping(Cell<bool>);
+
+impl BriefWriter for Stopping {
+    fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, CallError> {
+        if self.0.get() {
+            return Err(CallError::NotSent(CheckFailed));
+        }
+        Fake::new().write(model, prompt)
+    }
 }
 
 /// The write running for a PR as the tray is annotated.
@@ -1847,6 +1877,42 @@ fn opening_the_since_case_writes_the_story_first_and_reading_it_to_the_end_carri
     assert!(since_read(&store, &reading, 7, &h1).is_err());
 }
 
+#[test]
+fn the_tray_says_a_since_story_was_not_sent_until_one_is_written_though_the_full_brief_was() {
+    let rig = Rig::new();
+    let store = BriefStore::open(rig.store_dir.path()).unwrap();
+    let briefs = PrBriefs::new(None);
+    let seen = briefs.seen_of("/p");
+    let writer = Stopping(Cell::new(false));
+    let reading = rig.reading();
+    let with = Writing {
+        writer: Some(&writer),
+        model: "opus",
+        store: &store,
+        reading: Some(&reading),
+    };
+    let said = |head: &str| {
+        let mut tray = [ready_pr(7, head)];
+        briefs.annotate_with("/p", &store, Some(&rig.user()), &mut tray);
+        let info = tray[0].brief.clone().unwrap();
+        (info.failed, info.not_sent, info.since.is_some())
+    };
+    let h1 = rig.repo.head();
+    on_open(&with, &seen, 7, &h1, || Ok(source(&h1)), |_| {}).unwrap();
+    let lit = lit_parts(&store.get(7, &h1).unwrap().brief);
+    crate::fog::mark_read(&reading.file, &rig.repo.path, 7, 0, &h1, lit, 1).unwrap();
+    let h2 = rig.repo.commit(&[("alpha/a.rs", "3")]);
+    let story = || on_open_since(&with, &seen, 7, &h2, || Ok(source(&h2)), || false, |_| {});
+    writer.0.set(true);
+    assert!(story().unwrap().unwrap_err().not_sent());
+    assert_eq!(said(&h2), (false, true, false));
+    writer.0.set(false);
+    on_open(&with, &seen, 7, &h2, || Ok(source(&h2)), |_| {}).unwrap();
+    assert_eq!(said(&h2), (false, true, false), "the full brief is written");
+    story().unwrap().unwrap();
+    assert_eq!(said(&h2), (false, false, true));
+}
+
 /// A repository whose `main` holds a black-box part alpha, and a PR branch whose head `map` makes the map, with `files`: its folder,
 /// and the PR's source as the server gathers it (`gathered`), trusted.
 fn map_only_pr(
@@ -2663,7 +2729,7 @@ fn store_map(repo: &Path) -> String {
 pub(crate) struct StoryWriter(pub Mutex<Vec<String>>);
 
 impl BriefWriter for StoryWriter {
-    fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, String> {
+    fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, CallError> {
         self.0.lock().unwrap().push(prompt.to_string());
         let mut reply = Fake::new().write(model, prompt)?;
         let mut story: serde_json::Value = serde_json::from_str(&reply.text).unwrap();
@@ -3673,8 +3739,10 @@ fn past_story_command_reports_progress_failure_retry_and_storage() {
     let mut app = story_app();
     let (dir, project) = repo();
     let repo = dir.path();
-    let [commit, unknown, reused] = [7, 8, 9].map(|number| {
-        put(repo, &format!("alpha/{number}.rs"), "work");
+    fail_check_on("a-diff-the-check-stops-on", Fault::Error);
+    let [commit, unknown, reused, unsent] = [7, 8, 9, 10].map(|number| {
+        let text = ["work", "a-diff-the-check-stops-on"][usize::from(number == 10)];
+        put(repo, &format!("alpha/{number}.rs"), text);
         git(repo, &["add", "-A"]);
         git(repo, &["commit", "-qm", &format!("Work (#{number})")]);
         git(repo, &["rev-parse", "HEAD"])
@@ -3728,7 +3796,8 @@ fn past_story_command_reports_progress_failure_retry_and_storage() {
     };
     let until = |state: &str| until_on(7, &commit, state);
     assert_eq!(press()["kind"], "started");
-    assert_eq!(until("failed")["brief_head"], json!(null));
+    let failed = until("failed");
+    assert!(failed["brief_head"].is_null() && failed["past"]["not_sent"].is_null());
     configure("signed out");
     assert_eq!(press()["kind"], "started");
     writing.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -3760,6 +3829,9 @@ fn past_story_command_reports_progress_failure_retry_and_storage() {
         assert_eq!(stored["past"]["rewrite_with_gh"], false, "{case}");
         assert_eq!(press_on(number, landed)["kind"], "stored", "{case}");
     }
+    // The secret check stops one, and that is not said to be a broken writer.
+    assert_eq!(press_on(10, &unsent)["kind"], "started");
+    assert_eq!(until_on(10, &unsent, "failed")["past"]["not_sent"], true);
 }
 
 /// The map [`OpenPrs`]' `main` holds: a core part, and a law a test tags.
@@ -4701,7 +4773,7 @@ struct Meanwhile {
 }
 
 impl BriefWriter for Meanwhile {
-    fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, String> {
+    fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, CallError> {
         let first = self.first.lock().unwrap().take();
         if let Some(first) = first {
             first();

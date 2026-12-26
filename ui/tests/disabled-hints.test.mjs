@@ -32,7 +32,7 @@ globalThis.window = /** @type {any} */ ({
       invoke: (command, args) => {
         invoked.push([command, args]);
         if (command === "watch") return Promise.resolve(asked);
-        if (command === "ask_anchor") return new Promise((done) => (release = () => done("An answer.")));
+        if (command === "ask_anchor") return new Promise((done) => (release = () => done({ text: "An answer." })));
         return Promise.resolve(null);
       },
     },

@@ -3,9 +3,11 @@
 
 use std::sync::Mutex;
 use studio_core::SummaryRequest;
-use studio_understanding::{CardWriter, ClaudeWriter, FakeWriter, Risk, SummarySetup, TurnSummary};
+use studio_understanding::{
+    CallError, CardWriter, ClaudeWriter, FakeWriter, Risk, SummarySetup, TurnSummary, Written,
+};
 
-pub(crate) type Reply = Result<String, String>;
+pub(crate) type Reply = Result<Written, CallError>;
 
 /// What `Answer::Run` runs.
 pub(crate) type Run = dyn Fn(&str) -> Option<Reply> + Send + Sync;
@@ -26,7 +28,7 @@ pub(crate) enum Answer {
 
 impl Answer {
     pub(crate) fn ok(reply: impl Into<String>) -> Self {
-        Answer::Fixed(Ok(reply.into()))
+        Answer::Fixed(Ok(Written::from(reply.into())))
     }
 
     pub(crate) fn err(reply: &str) -> Self {
@@ -35,7 +37,7 @@ impl Answer {
 
     /// These replies in turn, the last again after that.
     pub(crate) fn replies(replies: impl IntoIterator<Item = String>) -> Self {
-        let replies: Vec<_> = replies.into_iter().map(|r| Some(Ok(r))).collect();
+        let replies: Vec<_> = replies.into_iter().map(|r| Some(Ok(r.into()))).collect();
         assert!(!replies.is_empty(), "a sequence needs at least one reply");
         Answer::Sequence(replies)
     }
@@ -175,14 +177,16 @@ impl CardWriter for Scripted {
         request: &SummaryRequest,
         earlier: &[TurnSummary],
     ) -> Reply {
-        let (_, input) = claude().summary_command(setup, request, earlier);
+        let (_, input) = claude().summary_command(setup, request, earlier).unwrap();
         self.kept.inputs.lock().unwrap().push(input);
         let fake = || FakeWriter.summarize(setup, request, earlier);
         self.answer("summarize", &self.summarize, "", fake)
     }
 
     fn summarize_agent(&self, setup: &SummarySetup, prompt: &str, message: &str) -> Reply {
-        let (_, input) = claude().agent_summary_command(setup, prompt, message);
+        let (_, input) = claude()
+            .agent_summary_command(setup, prompt, message)
+            .unwrap();
         self.kept.inputs.lock().unwrap().push(input);
         let fake = || FakeWriter.summarize_agent(setup, prompt, message);
         self.answer("summarize_agent", &self.summarize_agent, prompt, fake)
@@ -199,7 +203,7 @@ impl CardWriter for Scripted {
         self.answer("name", &self.name, prompt, fake)
     }
 
-    fn risk(&self, command: &str, folder: &str) -> Result<Risk, String> {
+    fn risk(&self, command: &str, folder: &str) -> Result<Risk, CallError> {
         self.kept
             .judged
             .lock()
@@ -207,9 +211,13 @@ impl CardWriter for Scripted {
             .push((command.into(), folder.into()));
         let fake = || {
             let risk = FakeWriter.risk(command, folder)?;
-            Ok(serde_json::json!({ "level": risk.level, "line": risk.line }).to_string())
+            Ok(
+                serde_json::json!({ "level": risk.level, "line": risk.line })
+                    .to_string()
+                    .into(),
+            )
         };
         let reply = self.answer("risk", &self.risk, command, fake)?;
-        Risk::from_reply(&reply)
+        Ok(Risk::from_reply(&reply.text)?)
     }
 }

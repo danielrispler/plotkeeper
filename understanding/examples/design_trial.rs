@@ -69,7 +69,9 @@ fn main() {
                 .map(|k| k.request.id.as_str()),
         );
         let reply = writer.design(&sources);
-        let lines = reply.and_then(|r| design_lines(&r, &known).ok_or(format!("none in {r:?}")));
+        let lines = reply.and_then(|r| {
+            Ok(design_lines(&r.text, &known).ok_or(format!("none in {:?}", r.text))?)
+        });
         match lines {
             Ok((kept, lost)) => {
                 // The lines the writer gave: those kept and those dropped.

@@ -10,16 +10,18 @@
 //! - `CatchUpStore` keeps one catch-up per part, with the fog list it covers, and the records;
 //! - `write_part_catch_up` does all of it with a `BriefWriter`, telling each `Draft` as it grows.
 
-use crate::millis;
+use crate::outgoing::{Clearing, add_up, pieces};
 use crate::pr_brief::{
     Also, BUDGET, Brief, BriefRecord, BriefWriter, BudgetRecord, Chapter, CheckContext, Facts,
     FileDiff, Hop, INSTRUCTIONS, PartialFacts, PrMeta, Shape, Step, TaggedTest, check_brief,
     cut_to, facts_block, flow_key, gather, ids, norm_quote, object_in, prompt, prose_flags,
-    section, split_diff,
+    section, split_diff, test_name,
 };
 use crate::pr_brief_check::{
     ClaimFlag, Stage, add_claim_flags, check_claims, labelled, retry_flagged,
 };
+use crate::turn_trees::NOT_KEPT;
+use crate::{CallError, CheckFailed, Removed, log_removed, millis};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::cmp::Reverse;
@@ -71,6 +73,36 @@ pub struct CatchUpSource {
     pub diff: String,
     /// Every `@law:` tag at the newest entry with its test, `changed` not yet set.
     pub tagged: Vec<TaggedTest>,
+}
+
+impl CatchUpSource {
+    /// The source with each text checked whole, before the facts cut any of them. The diff is left to `pack`, which reads only
+    /// the part's own files.
+    fn cleared(&self, clearing: &mut Clearing) -> Result<CatchUpSource, CheckFailed> {
+        let mut source = self.clone();
+        for text in [&mut source.map_text, &mut source.map_before] {
+            *text = clearing.text(text)?;
+        }
+        for entry in &mut source.entries {
+            entry.title = clearing.text(&entry.title)?;
+            entry.body = clearing.text(&entry.body)?;
+            entry.why = clearing.texts(&entry.why)?;
+            // A brief stored by an older version may hold what its facts did.
+            for chapter in entry.brief.iter_mut().flat_map(|b| &mut b.chapters) {
+                let steps = chapter.steps.iter_mut().flat_map(|s| [&mut s.h, &mut s.b]);
+                for text in [&mut chapter.title, &mut chapter.gist]
+                    .into_iter()
+                    .chain(steps)
+                {
+                    *text = clearing.text(text)?;
+                }
+            }
+        }
+        for tagged in &mut source.tagged {
+            tagged.test = test_name(&clearing.text(&tagged.test)?);
+        }
+        Ok(source)
+    }
 }
 
 /// The catch-up's own head; the PR brief's step, figure and check rules follow it (from "A step:" on), so a fix to them reaches
@@ -158,11 +190,14 @@ struct Packed {
 
 /// Assembles the writer's facts inside the PR brief's `BUDGET`: the part's slice of the map and what changed in it, then the fog
 /// entries, then the part's most telling hunks in the room left.
-pub fn build_catch_up_facts(source: &CatchUpSource) -> Result<Facts, String> {
-    pack(source).map(|packed| packed.facts)
+pub fn build_catch_up_facts(source: &CatchUpSource) -> Result<Facts, CallError> {
+    let mut clearing = Clearing::default();
+    let source = source.cleared(&mut clearing)?;
+    pack(&source, clearing).map(|packed| packed.facts)
 }
 
-fn pack(source: &CatchUpSource) -> Result<Packed, String> {
+/// `build_catch_up_facts` of a `source` whose texts, its diff aside, `clearing` checked already.
+fn pack(source: &CatchUpSource, mut clearing: Clearing) -> Result<Packed, CallError> {
     let map = system_map::parse_lenient(&source.map_text)?;
     // The map comes from git as it was committed, so a version 1 map is read converted.
     let mj = system_map::convert_value(&source.map_text)?;
@@ -170,7 +205,7 @@ fn pack(source: &CatchUpSource) -> Result<Packed, String> {
     let all = split_diff(&source.diff);
     let paths: Vec<String> = all.iter().map(|f| f.path.clone()).collect();
     let mine = part_files(&map, part, &paths);
-    let files: Vec<_> = all.iter().filter(|f| mine.contains(&f.path)).collect();
+    let files = split_diff(&clearing.diff(&own_diff(&source.diff, &all, &mine))?);
     let tagged = tagged_changes(&source.tagged, &all);
     let links = part_links(&mj, part);
     let flows = flows_through(&mj, &links);
@@ -180,13 +215,10 @@ fn pack(source: &CatchUpSource) -> Result<Packed, String> {
     let changed = changes((&before, &slice(&before, part)), (&mj, &now));
     let all_parts = ids(&mj, "parts");
     // An order check only when a flow through the part changed.
-    let flows_changed: BTreeMap<String, Vec<String>> = flows
-        .iter()
-        .filter_map(|f| {
-            let id = f["id"].as_str()?;
-            (changed.iter().any(|c| c.kind == "flow" && c.id == id))
-                .then(|| (id.to_string(), flow_key(&mj, f, &all_parts)))
-        })
+    let flow_changed = |id: &str| changed.iter().any(|c| c.kind == "flow" && c.id == id);
+    let flows_changed: BTreeMap<String, Vec<String>> = (flows.iter())
+        .filter_map(|f| Some((f["id"].as_str().filter(|id| flow_changed(id))?, f)))
+        .map(|(id, f)| (id.to_string(), flow_key(&mj, f, &all_parts)))
         .collect();
     let laws = law_lines(&mj, part, &links, &tagged);
     let landed = Landed::new(source, &mine);
@@ -231,6 +263,7 @@ fn pack(source: &CatchUpSource) -> Result<Packed, String> {
     sections.push(("DIFF NOT SENT".into(), note));
     sections.push(("DIFF".into(), diff_text.clone()));
     let text: String = sections.iter().map(|(n, t)| section(n, t)).collect();
+    let text = clearing.text(&text)?;
     budget.total_bytes = text.len();
     budget.sections = sections
         .iter()
@@ -261,12 +294,21 @@ fn pack(source: &CatchUpSource) -> Result<Packed, String> {
         instructions: Some(instructions(&where_step)),
         guard: None,
         partial_facts: PartialFacts::default(),
+        removed: clearing.removed(),
     };
     Ok(Packed {
         facts,
         opening,
         part_name: part_json(&mj, part)["name"].as_str().unwrap_or(part).into(),
     })
+}
+
+/// The files of `diff` that are `mine`, as they stand in it. `all`: its files, in its order.
+fn own_diff(diff: &str, all: &[FileDiff], mine: &[String]) -> String {
+    (pieces(diff, "\ndiff --git ").into_iter().zip(all))
+        .filter(|(_, file)| mine.contains(&file.path))
+        .map(|(text, _)| text)
+        .collect()
 }
 
 /// What the code checks hold the reply to. `facts` and `diff`: what the writer saw of the range, the code apart, since a pick check's
@@ -812,7 +854,7 @@ fn part_section(
     part: &str,
     laws: &[String],
     flows: &[&serde_json::Value],
-    files: &[&FileDiff],
+    files: &[FileDiff],
 ) -> String {
     let pj = part_json(mj, part);
     let mut the_part = format!(
@@ -853,7 +895,7 @@ fn used(sections: &[(String, String)]) -> usize {
 /// then the rest of the code by its size, then the other tests. Returns the diff sent, the note of what was not, and the
 /// budget's counts.
 fn fit_hunks(
-    files: &[&FileDiff],
+    files: &[FileDiff],
     laws: &BTreeSet<String>,
     mut room: usize,
 ) -> (String, String, BudgetRecord) {
@@ -887,6 +929,15 @@ fn fit_hunks(
     hunks.sort_by_key(|(rank, ..)| *rank);
     let mut sent = vec![0; files.len()];
     let mut diff = String::new();
+    // A file whose contents are not kept has no hunk, only the line that says so.
+    let hidden = (files.iter().flat_map(|f| f.header.lines())).filter(|l| l.starts_with(NOT_KEPT));
+    for line in hidden {
+        if line.len() < room {
+            room -= line.len() + 1;
+            diff += line;
+            diff += "\n";
+        }
+    }
     for (_, f, hunk) in &hunks {
         let text = format!("--- {}\n{hunk}", files[*f].path);
         if hunk.len() < HUNK && text.len() <= room {
@@ -959,6 +1010,9 @@ pub struct StoredCatchUp {
     /// Over more than `FEW` fog entries: the full fog list behind the first page's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<Summary>,
+    /// What the write's calls lost to the secret check.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<Removed>,
 }
 
 /// The most fog entries the first page names; over more, the full list folds under them.
@@ -1077,12 +1131,15 @@ pub fn write_part_catch_up(
     store: &CatchUpStore,
     mut log: impl FnMut(String),
     mut told: impl FnMut(&Draft),
-) -> Result<StoredCatchUp, String> {
+) -> Result<StoredCatchUp, CallError> {
+    let mut clearing = Clearing::default();
+    let source = &source.cleared(&mut clearing)?;
     let Packed {
         facts,
         opening,
         part_name,
-    } = pack(source)?;
+    } = pack(source, clearing)?;
+    log_removed(&facts.removed);
     let story = |steps: &[Step]| Chapter {
         behaviour: "story".into(),
         parts: vec![source.part.clone()],
@@ -1123,8 +1180,10 @@ pub fn write_part_catch_up(
         budget: facts.budget.clone(),
         flags: brief.all_flags(),
         calls: vec![reply.usage],
+        removed: facts.removed.clone(),
         ..BriefRecord::default()
     };
+    add_up(&mut record.removed, &reply.removed);
 
     // What the code checks flagged shows once the write has ended, with what came of it.
     let first = unflagged(story(&brief.chapters[0].steps));
@@ -1152,7 +1211,7 @@ pub fn write_part_catch_up(
             draft.stage = stage;
             told(&draft);
         },
-    );
+    )?;
 
     let chapter = &mut brief.chapters[0];
     chapter.steps.iter_mut().for_each(drawable);
@@ -1163,6 +1222,7 @@ pub fn write_part_catch_up(
     let stored = StoredCatchUp {
         written_at: millis(),
         brief,
+        removed: record.removed.clone(),
         ..draft.catch_up
     };
     store
@@ -1198,6 +1258,7 @@ fn first_draft(model: &str, source: &CatchUpSource, facts: &Facts, opening: Chap
                 ..Brief::default()
             },
             summary: summary(&source.entries),
+            removed: vec![],
         },
     }
 }
@@ -1211,16 +1272,22 @@ fn check_story(
     brief: &mut Brief,
     record: &mut BriefRecord,
     log: &mut impl FnMut(String),
-) -> Result<(Vec<ClaimFlag>, Vec<Also>), String> {
-    let claims = check_claims(writer, model, facts, brief, record)
-        .or_else(|why| {
+) -> Result<(Vec<ClaimFlag>, Vec<Also>), CallError> {
+    let first = check_claims(writer, model, facts, brief, record);
+    let claims = match first {
+        Err(CallError::Failed(why)) => {
             log(format!(
                 "{}, its claim check asked again: {why}",
                 record.shape
             ));
             check_claims(writer, model, facts, brief, record)
-        })
-        .map_err(|why| format!("the claim check gave nothing: {why}"))?;
+        }
+        first => first,
+    }
+    .map_err(|error| match error {
+        CallError::Failed(why) => format!("the claim check gave nothing: {why}").into(),
+        not_sent @ CallError::NotSent(_) => not_sent,
+    })?;
     let none = BTreeSet::new();
     record.claim_flags_before = labelled(&claims, &none);
     add_claim_flags(brief, &claims, &none);

@@ -4,7 +4,7 @@
 
 use crate::risk::RiskView;
 use crate::ruled_out::SessionNotes;
-use crate::{Card, DesignLine, OpenItem, PartLine, Quiz, Round, RoundStatus, TurnSummary};
+use crate::{Card, DesignLine, OpenItem, PartLine, Quiz, Removed, Round, RoundStatus, TurnSummary};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -79,6 +79,9 @@ pub struct StoredSummary {
     /// `None` is quiz-first.
     #[serde(default)]
     pub arm: Option<Arm>,
+    /// What the turn's text lost to the secret check before the writer was sent it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<Removed>,
 }
 
 /// A turn's arm in the self-test (danielrispler/plotkeeper#130), retired in danielrispler/plotkeeper#348: the store only reads
@@ -568,9 +571,14 @@ impl CardStore {
         write(&self.path.with_file_name("decisions.json"), &self.decisions)
     }
 
-    /// Keeps `summary` of `request`'s turn, and saves the summaries.
-    pub fn add_summary(&mut self, request: SummaryRequest, summary: TurnSummary) -> io::Result<()> {
-        self.add_summary_at(request, summary, millis())
+    /// Keeps `summary` of `request`'s turn, whose text lost `removed` to the secret check, and saves the summaries.
+    pub fn add_summary(
+        &mut self,
+        request: SummaryRequest,
+        summary: TurnSummary,
+        removed: Vec<Removed>,
+    ) -> io::Result<()> {
+        self.add_summary_at(request, summary, removed, millis())
     }
 
     /// `add_summary` at `at`, in Unix milliseconds.
@@ -578,6 +586,7 @@ impl CardStore {
         &mut self,
         request: SummaryRequest,
         summary: TurnSummary,
+        removed: Vec<Removed>,
         at: u64,
     ) -> io::Result<()> {
         self.summaries.push(StoredSummary {
@@ -586,6 +595,7 @@ impl CardStore {
             added_at: at,
             taps: Vec::new(),
             arm: None,
+            removed,
         });
         self.revision += 1;
         write(&self.path.with_file_name("summaries.json"), &self.summaries)

@@ -7,6 +7,8 @@ publish = false
 autotests = false
 
 [dependencies]
+# The line on what the secret check removed; the server owns the logger.
+log = "0.4"
 # The fixed formats of the secret check, over ASCII alone, so no Unicode tables.
 regex = { version = "1", default-features = false, features = ["std", "perf"] }
 serde = { version = "1", features = ["derive"] }

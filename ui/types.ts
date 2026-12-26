@@ -828,7 +828,7 @@ export type MapReview = { head: string; state: "idle" | "reviewing" | "done" | "
 // `read` and `chapters_read` (spec #957) count at the stored brief's head, the brief Daniel can see: `chapters_read` holds the indices of its chapters
 // read to their end, absent when none; a read at an older head does not count, one at the stored head does while the PR's head moved on (stale).
 // `asked`: the write running now (`writing`) was asked for by a press, or by an open in a project that is "on" (`pr_brief`), not written ahead; absent otherwise.
-// `not_sent`, with `failed`: nothing was sent, as the secret check failed.
+// `not_sent`, with `failed`: nothing was sent, as the secret check failed. Without `failed`: only the "Since you read" story was stopped that way.
 // `quiet`: nothing tracked changed at this head, so there is nothing to explain; with `chapters`, those are of an older push's brief.
 export type BriefInfo = {
   stale: boolean; writing: boolean; chapters: string[]; quiet: boolean; read?: boolean; chapters_read?: number[]; asked?: boolean; failed?: boolean; not_sent?: boolean; note?: string;
@@ -909,7 +909,7 @@ export type PastOffer = {
   rewrite_with_gh: boolean;
   estimate: Figure;
   median_ms: number | null;
-} & ({ state: "ready" | "stored" | "failed" } | { state: "writing"; stage: CatchUpStage });
+} & ({ state: "ready" | "stored" } | { state: "failed"; /** The secret check failed, so nothing was sent. */ not_sent?: boolean } | { state: "writing"; stage: CatchUpStage });
 /**
  * What `pr_panel` answers (`PrPanel` in `server/src/pr_briefs/view.rs`, spec #957): what the PR panel shows beyond the stored brief, for an open or a
  * merged PR. `branch`: null once merged. `head`: the PR's head while open, its landed commit once merged. `brief_head`: the
@@ -1273,7 +1273,7 @@ export interface Commands {
     reply: void;
   };
   ask: { args: { session: string; item: string; question: string }; reply: string };
-  ask_anchor: { args: { session: string; anchor: Anchor; what: string; question: string }; reply: string };
+  ask_anchor: { args: { session: string; anchor: Anchor; what: string; question: string }; reply: AskAnswer };
   ask_facts: { args: { session: string; anchor: Anchor }; reply: Facts | null };
   ask_why_not: { args: { session: string; turn: number; name: string }; reply: WhyNot };
   cards: { args: None; reply: SessionCards };

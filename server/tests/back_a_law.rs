@@ -19,8 +19,11 @@ use studio_server::{
     ratify,
     runner::{self, Harness, HarnessCommand, Plan, Runner},
 };
-use studio_test_support::{LauncherGuard, bare, git};
-use studio_understanding::pr_brief::{BriefReply, BriefWriter, Guard, StoredBrief};
+use studio_test_support::{Behaviour, LauncherGuard, bare, calls, fake, git};
+use studio_understanding::{
+    CallError, ClaudeWriter, Fault, fail_check_on,
+    pr_brief::{BriefReply, BriefWriter, Guard, StoredBrief},
+};
 
 /// The fake agent: `sh -c <script>` in the run's working folder, whatever the prompt.
 struct Agent(String);
@@ -964,7 +967,7 @@ struct Writer {
 }
 
 impl BriefWriter for Writer {
-    fn write(&self, _model: &str, prompt: &str) -> Result<BriefReply, String> {
+    fn write(&self, _model: &str, prompt: &str) -> Result<BriefReply, CallError> {
         self.asked.lock().unwrap().push(prompt.into());
         Ok(BriefReply {
             text: self.reply.clone(),
@@ -992,6 +995,38 @@ fn guarded_brief() -> StoredBrief {
         }),
         ..StoredBrief::default()
     }
+}
+
+/// The draft goes to `claude` as every PR brief does, so its request passes the same check, and a check that fails is the press's error.
+#[test]
+fn a_drafts_request_passes_the_secret_check() {
+    let key = &format!("ghp_{}", "a1B2c3D4e5".repeat(4))[..40];
+    let dir = tempfile::tempdir().unwrap();
+    let behaviour = Behaviour {
+        stdout: r#"{"on": "adder", "id": "adds-whole", "text": "add keeps integers."}"#.into(),
+        record: true,
+        ..Behaviour::default()
+    };
+    let claude = fake(dir.path(), "claude", &behaviour);
+    let writer = ClaudeWriter::new(claude.clone(), dir.path().into());
+    let draft = |text: &str| {
+        let mut brief = guarded_brief();
+        brief.brief.chapters[0].steps[0].b = text.into();
+        back_a_law::draft(&writer, "opus", MAP, &brief)
+    };
+    draft(key).unwrap();
+    let call = calls(&claude).remove(0);
+    let sent = format!("{}\n{}", call.args.join("\n"), call.stdin);
+    assert!(sent.contains("[secret removed]"), "{sent}");
+    assert!(!sent.contains(key), "{sent}");
+
+    let marker = "a-step-the-check-stops-on";
+    fail_check_on(marker, Fault::Error);
+    assert_eq!(
+        draft(marker).unwrap_err(),
+        "Not sent: the secret check failed"
+    );
+    assert_eq!(calls(&claude).len(), 1);
 }
 
 #[test]

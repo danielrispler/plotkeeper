@@ -113,7 +113,7 @@ pub fn test_writer(
             FailureKind::Timeout => "timeout",
             FailureKind::NotInstalled => "not_installed",
             FailureKind::Empty => "empty",
-            FailureKind::Other => "other",
+            FailureKind::NotSent | FailureKind::Other => "other",
         };
         return WriterTest {
             outcome,
@@ -388,10 +388,18 @@ pub fn ask(app: &App, session: String, item: String, question: String) -> Result
         &item,
         &question,
     );
-    if let Err(line) = &answer {
-        log::warn!("no answer on {session}: {}", scrubbed(line));
+    if let Err(why) = &answer {
+        log::warn!("no answer on {session}: {}", scrubbed(&why.to_string()));
     }
-    answer
+    Ok(answer?.text)
+}
+
+/// The writer's answer on an Ask anchor, and what was removed from the request before it was sent. Neither is stored.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct AskAnswer {
+    pub text: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<Removed>,
 }
 
 /// Daniel's `question` on an Ask anchor (danielrispler/plotkeeper#126): the writer's answer, read with the anchor's recorded
@@ -402,7 +410,7 @@ pub fn ask_anchor(
     anchor: studio_core::Anchor,
     what: String,
     question: String,
-) -> Result<String, String> {
+) -> Result<AskAnswer, String> {
     let log = studio_hook::event_log(&std::env::home_dir().ok_or("no home folder")?);
     let (transcript, trees) = {
         let studio = app.core();
@@ -417,9 +425,13 @@ pub fn ask_anchor(
         (transcript, trees)
     };
     let recorded = recorded(&app.core, &session, &anchor, crate::part_lines::placed);
+    // Each text is checked whole before its end or its start is cut off, as a secret cut in half has no format left to find.
+    let mut clearing = Clearing::default();
     // The event log is read with the studio's lock freed.
-    let facts = recorded.ok_or("nothing is recorded about this")?.read(&log);
-    let hunk = match (&anchor, trees) {
+    let facts = (recorded.ok_or("nothing is recorded about this")?)
+        .read_with(&log, |output| clearing.text(output))
+        .map_err(|failed| failed.to_string())?;
+    let whole = match (&anchor, trees) {
         (
             studio_core::Anchor::File {
                 root, path, from, ..
@@ -431,22 +443,25 @@ pub fn ask_anchor(
             end.as_deref(),
             path,
             from.as_deref(),
-            false,
+            true,
         )
-        .filter(|h| !h.binary && !h.not_kept)
-        .map(|h| {
-            format!(
-                "{}{}",
-                h.text,
-                if h.left_out > 0 {
-                    format!("... {} more lines", h.left_out)
-                } else {
-                    String::new()
-                }
-            )
-        }),
+        .filter(|h| !h.binary && !h.not_kept),
         _ => None,
     };
+    let hunk = whole
+        .map(|h| clearing.diff(&h.text))
+        .transpose()
+        .map_err(|failed| failed.to_string())?
+        .map(|diff| {
+            let shown = hunk_view(&diff, false);
+            match shown.left_out {
+                0 => shown.text,
+                more => format!("{}... {more} more lines", shown.text),
+            }
+        });
+    // The writer logs only what its own check finds, after this one.
+    let mut removed = clearing.removed();
+    log_removed(&removed);
     let item = studio_understanding::ask_item(&what, &facts, hunk.as_deref());
     let answer = studio_understanding::ask_about(
         &*app.writer,
@@ -454,10 +469,15 @@ pub fn ask_anchor(
         &item,
         &question,
     );
-    if let Err(line) = &answer {
-        log::warn!("no answer on {session}: {}", scrubbed(line));
+    if let Err(why) = &answer {
+        log::warn!("no answer on {session}: {}", scrubbed(&why.to_string()));
     }
-    answer
+    let answer = answer?;
+    add_up(&mut removed, &answer.removed);
+    Ok(AskAnswer {
+        text: answer.text,
+        removed,
+    })
 }
 
 /// "Why didn't it touch `name`?" in turn `turn` (danielrispler/plotkeeper#126): what was recorded about `name`, and the
@@ -477,4 +497,5 @@ pub fn ask_why_not(
     };
     let facts = facts.ok_or("this turn is not known")?;
     studio_understanding::why_not(&*app.writer, &transcript.unwrap_or_default(), &name, facts)
+        .map_err(String::from)
 }

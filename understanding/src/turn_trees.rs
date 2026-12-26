@@ -200,7 +200,7 @@ fn stands_in(root: &Path, id: &str) -> bool {
 }
 
 /// How a hunk starts that says a file's contents are not kept, before its path. No `git diff` starts so.
-const NOT_KEPT: &str = "Contents not kept: ";
+pub(crate) const NOT_KEPT: &str = "Contents not kept: ";
 
 /// How many files differ between trees `start` and `end`, counted with no rename detection, which
 /// is what costs on a large diff; `None` when `git` fails.

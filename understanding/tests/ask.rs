@@ -80,10 +80,12 @@ fn a_reply_that_does_not_parse_or_a_failed_call_gives_an_error() {
 #[test]
 fn the_real_call_runs_as_the_card_writer_does_with_tools_off_in_english() {
     let writer = ClaudeWriter::new("/opt/homebrew/bin/claude".into(), "/f".into());
-    let (card_run, _) = writer.goal_command(&["a prompt"]);
+    let (card_run, _) = writer.goal_command(&["a prompt"]).unwrap();
     let intentions = ["Then I look at the writer.".to_string()];
 
-    let (run, prompt) = writer.ask_command("The writer is fine.", &intentions, "Why first?");
+    let (run, prompt) = writer
+        .ask_command("The writer is fine.", &intentions, "Why first?")
+        .unwrap();
 
     assert!(run.get_args().eq(card_run.get_args()));
     assert!(run.get_envs().eq(card_run.get_envs()));

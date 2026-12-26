@@ -17,6 +17,7 @@ mod pre_flight;
 #[path = "../../scripts/wire/samples.rs"]
 mod samples;
 mod saved_state;
+mod senders;
 mod store;
 mod stored_fixtures;
 mod turn_trees;

@@ -21,10 +21,10 @@ use std::{
 };
 use studio_core::{Notifications, Session, Studio, TaskFacts, TaskQuery};
 use studio_understanding::{
-    CardStore, ClaudeWriter, Core, Effects, FakeWriter, FormAnswers, OpenItem, RiskNotes, RiskView,
-    Round, RoundStatus, Row, SessionCards, StoredSummary, SummarySetup, TurnWriting, Writer,
-    WriterKind, answer_by_form, copy_reply, live_roots, millis, open_items, turn_hunk,
-    write_agent_summary,
+    CardStore, ClaudeWriter, Clearing, Core, Effects, FakeWriter, FormAnswers, OpenItem, Removed,
+    RiskNotes, RiskView, Round, RoundStatus, Row, SessionCards, StoredSummary, SummarySetup,
+    TurnWriting, Writer, WriterKind, add_up, answer_by_form, copy_reply, hunk_view, live_roots,
+    log_removed, millis, open_items, turn_hunk, write_agent_summary,
 };
 
 pub mod answer;

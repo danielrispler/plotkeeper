@@ -444,7 +444,7 @@ test("a row's Ask box keeps its question being typed, its focus and an answer th
   assert.equal(row().querySelector(".since-line").getAttribute("aria-expanded"), "true", "the row stays open");
   assert.equal(box.querySelector("textarea").value, "Why the lexer?");
   assert.equal(document.activeElement, field, "the focus stays in the question box");
-  arrive("It was slow.");
+  arrive({ text: "It was slow." });
   await settle();
   assert.match(answerIn(headlineBox(row())), /It was slow\./);
   replies.delete("ask_anchor");
