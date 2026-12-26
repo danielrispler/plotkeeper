@@ -67,4 +67,5 @@ Rows were checked against the headers of `core/tests/*.rs`, `git log --follow` a
 | `times.jsonl` | hand-built: sequential ids (`0b1c2d3e-0000-4a00-8000-00000000a001`), round times and plain prompt text, which `scrub` would not keep; the header of `times.rs` calls it a "scrubbed fixture" | None to record. |
 | `transcripts/chain.jsonl` | hand-built: a made-up session (header of `intention.rs`) | None to record. |
 | `transcripts/naming.jsonl` | hand-built: a made-up transcript (header of `naming.rs`) | None to record. |
+| `transcripts/fork.jsonl` | hand-built: the shape and times of one real fork, made with `claude -p --resume <id> --fork-session` of Claude Code 2.1.358 against a stand-in model on 2026-12-26 (#1537, `docs/studio/research/agent-trials.md`) | None to record: its ids, text and date are made up, with the gaps between the times kept, and only the keys the reader uses. |
 | `two-sessions.jsonl` | hand-built: written to follow the real v0 payload sequences (header of `replay.rs`); added with danielrispler/Falinks#340 | None to record. |

@@ -153,6 +153,7 @@ impl Studio {
             format,
             from,
             cwd: session.cwd.clone(),
+            since: session.reads_since()?,
         })
     }
 
