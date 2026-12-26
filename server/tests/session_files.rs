@@ -935,6 +935,31 @@ fn a_session_is_stored_whatever_its_transcript_said_last() {
 }
 
 /// However many sessions are stored, the saved state and memory hold the others alone.
+/// An end of a session plotkeeper does not have makes none (spec #1521, decision 9), but a stored one it has: its file is
+/// brought back first, live and at a start.
+#[test]
+fn a_late_end_reaches_a_stored_session() {
+    for live in [true, false] {
+        let folder = Folder::new();
+        folder.write(&ended("a", "p1", MIDNIGHT));
+        folder.write(&turn("b", "b1", MIDNIGHT + 12 * DAY));
+        let mut running = folder.start(MIDNIGHT + 12 * DAY);
+        assert_eq!(folder.stored(), ["a"]);
+        folder.write(&[
+            end("a", MIDNIGHT + 13 * DAY),
+            end("never", MIDNIGHT + 13 * DAY),
+        ]);
+        if live {
+            running.pass_at(MIDNIGHT + 13 * DAY);
+        } else {
+            drop(running);
+            running = folder.start(MIDNIGHT + 13 * DAY);
+        }
+        assert_eq!(running.in_memory(), ["a", "b"], "live: {live}");
+        assert_eq!(running.turns("a"), ["p1"], "live: {live}");
+    }
+}
+
 #[test]
 fn memory_and_the_saved_state_do_not_grow_with_the_stored_sessions() {
     let sizes = [10, 100].map(|stored| {

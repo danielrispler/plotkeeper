@@ -6,7 +6,7 @@ use serde_json::json;
 use std::sync::Mutex;
 use studio_core::{Check, Decision, Session, SummaryRequest, TaskFacts, Turn, answered};
 use studio_understanding::{
-    CardStore, Line, LineKind, OpenKind, TurnSummary, open_items, write_design,
+    CardStore, Line, LineKind, Mark, OpenKind, TurnSummary, open_items, write_design,
 };
 
 fn line(kind: LineKind, text: &str) -> Line {
@@ -268,7 +268,9 @@ fn design_keeps_cited_lines_and_drops_the_uncited_the_unknown_and_a_sixth() {
     let turns = vec!["s@1".to_string(), "s@2".to_string()];
     let mut logged = Vec::new();
 
-    let changed = write_design(&store, &writer, "sess", &turns, |l| logged.push(l));
+    let changed = write_design(&store, &writer, "sess", &turns, Mark::default(), |l| {
+        logged.push(l)
+    });
 
     let texts: Vec<_> = design_of(&store).into_iter().map(|(t, _)| t).collect();
     assert!(changed);
@@ -296,8 +298,22 @@ fn design_is_written_again_only_when_its_sources_changed_and_not_without_any() {
     };
     let turns = vec!["s@2".to_string()];
 
-    assert!(write_design(&store, &writer, "sess", &turns, drop));
-    assert!(!write_design(&store, &writer, "sess", &turns, drop));
+    assert!(write_design(
+        &store,
+        &writer,
+        "sess",
+        &turns,
+        Mark::default(),
+        drop
+    ));
+    assert!(!write_design(
+        &store,
+        &writer,
+        "sess",
+        &turns,
+        Mark::default(),
+        drop
+    ));
     assert_eq!(writer.calls("design"), 1);
 
     // A session whose turns have no summary and which has no card has no Design so far.
@@ -310,6 +326,7 @@ fn design_is_written_again_only_when_its_sources_changed_and_not_without_any() {
         &none,
         "other",
         &["s@7".to_string()],
+        Mark::default(),
         drop
     ));
     assert_eq!(none.calls("design"), 0);

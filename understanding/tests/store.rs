@@ -667,6 +667,30 @@ fn judging_keeps_the_note_with_the_time_without_holding_the_store_and_a_failure_
     }
 }
 
+/// Spec #1521, "Late results": a session forgotten for good while its command is judged gets no note.
+#[test]
+fn a_session_forgotten_while_the_judge_runs_gets_no_note() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("risk-notes.json");
+    let notes = std::sync::Arc::new(Mutex::new(RiskNotes::open(path.clone()).unwrap()));
+    let session = push_blocked();
+    let ask = notes.lock().unwrap().asks(&session).remove(0);
+    let mut writer = Scripted::fake();
+    writer.risk = {
+        let notes = notes.clone();
+        Answer::run(move |_| {
+            let ids = std::collections::BTreeSet::from([RISK_SESSION.to_string()]);
+            notes.lock().unwrap().forget(&ids).unwrap();
+            Some(Ok(r#"{"level": "high", "line": "Pushes."}"#.into()))
+        })
+    };
+
+    judge(&notes, &writer, &ask, || 7_000, |line| panic!("{line}"));
+
+    let file = std::fs::read_to_string(path).unwrap_or_default();
+    assert!(!file.contains(RISK_SESSION), "{file}");
+}
+
 #[test]
 fn a_note_is_kept_with_the_time_the_judge_answered_not_the_time_it_started() {
     let dir = tempfile::tempdir().unwrap();

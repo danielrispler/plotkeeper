@@ -2,6 +2,7 @@
 //! writer call when a long turn ends, on a small model with the studio's own system prompt, read with the session's last 3
 //! summaries. It writes no Quiz since danielrispler/plotkeeper#347.
 
+use crate::Mark;
 use crate::grounding::{
     HEADLINE_WORDS, agent_says, answers_text, bare, facts_text, grounded, material, quoted, words,
 };
@@ -268,6 +269,7 @@ pub fn write_summary(
     writer: &(impl CardWriter + ?Sized),
     setup: &SummarySetup,
     request: SummaryRequest,
+    since: Mark,
     mut log: impl FnMut(String),
 ) -> Option<TurnSummary> {
     let earlier = store
@@ -294,7 +296,12 @@ pub fn write_summary(
                 log(format!("headline of {}: {problem}", request.id));
             }
             let id = request.id.clone();
-            let added = store.lock().unwrap().add_summary(request, summary.clone());
+            let mut store = store.lock().unwrap();
+            if store.forgot_since(&request.session_id, since) {
+                return None;
+            }
+            let added = store.add_summary(request, summary.clone());
+            drop(store);
             if let Err(e) = added {
                 log(format!("save the summaries of {id}: {e}"));
             }
@@ -371,6 +378,7 @@ pub fn write_agent_summary(
     id: &str,
     prompt: &str,
     message: &str,
+    since: Mark,
     mut log: impl FnMut(String),
 ) -> Option<String> {
     if let Some(kept) = store.lock().unwrap().agent_summary(id) {
@@ -390,7 +398,12 @@ pub fn write_agent_summary(
         });
     match summary {
         Ok(summary) => {
-            let added = store.lock().unwrap().add_agent_summary(id, &summary);
+            let mut store = store.lock().unwrap();
+            if store.forgot_since(id, since) {
+                return None;
+            }
+            let added = store.add_agent_summary(id, &summary);
+            drop(store);
             if let Err(e) = added {
                 log(format!("save the summary of subagent {id}: {e}"));
             }

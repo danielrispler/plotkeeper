@@ -4,6 +4,7 @@
 //! One writer call covers every part the turns since `seen` changed, and the store keeps each line with the last turn it covers, so the
 //! page can tell a line a later turn made stale.
 
+use crate::Mark;
 use crate::{CardStore, CardWriter, SummarySetup};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fmt::Write as _, sync::Mutex};
@@ -151,6 +152,7 @@ pub fn write_part_lines(
     writer: &(impl CardWriter + ?Sized),
     setup: &SummarySetup,
     request: &PartLinesRequest,
+    since: Mark,
     mut log: impl FnMut(String),
 ) -> Option<Vec<PartLine>> {
     let lines = writer
@@ -158,7 +160,12 @@ pub fn write_part_lines(
         .and_then(|reply| lines_in(&reply, request));
     match lines {
         Ok(lines) => {
-            let kept = (store.lock().unwrap()).put_part_lines(&request.session_id, &lines);
+            let mut store = store.lock().unwrap();
+            if store.forgot_since(&request.session_id, since) {
+                return None;
+            }
+            let kept = store.put_part_lines(&request.session_id, &lines);
+            drop(store);
             if let Err(e) = kept {
                 log(format!(
                     "save the part lines of {}: {e}",

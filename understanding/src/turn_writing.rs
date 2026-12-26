@@ -8,8 +8,8 @@
 //! jobs in order themselves.
 
 use crate::{
-    CardStore, CardWriter, MapParts, PartGroup, PartLinesRequest, Round, RoundStatus, RuledOutNote,
-    RuledOutRequest, StoredSummary, SummarySetup, TurnPaths, millis,
+    CardStore, CardWriter, MapParts, Mark, PartGroup, PartLinesRequest, Round, RoundStatus,
+    RuledOutNote, RuledOutRequest, StoredSummary, SummarySetup, TurnPaths, millis,
     part_lines::changed_in,
     rounds::{joining, read_prompts, replace_open},
     ruled_out::distil,
@@ -68,6 +68,9 @@ enum Queues {
     Stepped(Mutex<VecDeque<Job>>),
 }
 
+/// An opened turn's summary, and the request it was written from with its mark, when it was written now.
+type Opened = (Option<StoredSummary>, Option<(SummaryRequest, Mark)>);
+
 /// Turn writing: see the module's description.
 pub struct TurnWriting {
     state: Arc<State>,
@@ -79,6 +82,8 @@ struct Waiting {
     request: SummaryRequest,
     /// He opened it, so it is being written.
     opened: bool,
+    /// When its turn's end asked for it: a session forgotten since gets none.
+    since: Mark,
 }
 
 struct State {
@@ -167,10 +172,11 @@ impl TurnWriting {
     pub fn brief(&self, request: CardRequest) {
         let state = self.state.clone();
         let id = request.session_id.clone();
+        let since = state.mark();
         // The job reads its session when it runs, not now: it may wait behind earlier writer calls.
         let job = move || {
             if let Some(session) = state.present(&request.session_id) {
-                state.write_brief(&request, &session);
+                state.write_brief(&request, &session, since);
             }
         };
         self.queue(id, Box::new(job));
@@ -182,10 +188,11 @@ impl TurnWriting {
         let on_open = self.state.core.lock().unwrap().summaries_on_open();
         let id = request.session_id.clone();
         let state = self.state.clone();
+        let since = state.mark();
         let job: Job = if on_open {
-            Box::new(move || state.park(request))
+            Box::new(move || state.park(request, since))
         } else {
-            Box::new(move || state.write_summary(request))
+            Box::new(move || state.write_summary(request, since))
         };
         self.queue(id, job);
     }
@@ -199,6 +206,7 @@ impl TurnWriting {
         if !self.state.on.load(Ordering::Acquire) {
             return;
         }
+        let since = self.state.mark();
         // A hidden session's too: its turn's round is then left out of the store, as the open one stays (#1536).
         let core = self.state.core.lock().unwrap();
         let session = core.session(&request.session_id).cloned();
@@ -215,8 +223,11 @@ impl TurnWriting {
         }
         let round = Round::extracting(&request, millis());
         if asks && !joins {
-            let kept = self.state.store.lock().unwrap().put_round(round.clone());
-            if let Err(e) = kept {
+            let mut store = self.state.store.lock().unwrap();
+            let kept = (!store.forgot_since(&request.session_id, since))
+                .then(|| store.put_round(round.clone()));
+            drop(store);
+            if let Some(Err(e)) = kept {
                 self.state
                     .effects
                     .log(format!("save the round of {}: {e}", request.id));
@@ -224,7 +235,10 @@ impl TurnWriting {
         }
         let state = self.state.clone();
         let id = request.session_id.clone();
-        self.queue(id, Box::new(move || state.write_round(&request, round)));
+        self.queue(
+            id,
+            Box::new(move || state.write_round(&request, round, since)),
+        );
     }
 
     /// Daniel's prompt arrived in session `session_id`: its open round is read against it, on its queue, after the
@@ -287,9 +301,10 @@ impl TurnWriting {
             return;
         }
         let state = self.state.clone();
+        let since = state.mark();
         self.queue(
             session_id,
-            Box::new(move || state.write_part_lines(row, &turns)),
+            Box::new(move || state.write_part_lines(row, &turns, since)),
         );
     }
 
@@ -303,7 +318,8 @@ impl TurnWriting {
     pub fn name(&self, request: NameRequest) {
         let state = self.state.clone();
         let id = request.session_id.clone();
-        self.queue(id, Box::new(move || state.write_name(&request)));
+        let since = state.mark();
+        self.queue(id, Box::new(move || state.write_name(&request, since)));
     }
 
     /// Daniel opened turn `id`: its summary, written now when it waits for him, which takes seconds, so
@@ -312,16 +328,16 @@ impl TurnWriting {
     pub fn opened(&self, id: &str) -> Result<Option<StoredSummary>, String> {
         let (summary, written) = self.state.opened(id)?;
         // Design so far, then the turn's ruled-out notes, are written on the session's queue, after the summary is on its way back.
-        if let Some(request) = written {
+        if let Some((request, since)) = written {
             let state = self.state.clone();
             let (turn, owner) = (request.id.clone(), request.session_id.clone());
             self.queue(
                 owner.clone(),
                 Box::new(move || {
-                    if state.design(&owner) {
+                    if state.design(&owner, since) {
                         state.effects.list();
                     }
-                    state.ruled_out(&request, true);
+                    state.ruled_out(&request, true, since);
                 }),
             );
             // Only now, so that its session is `busy` all along.
@@ -354,8 +370,9 @@ impl TurnWriting {
     /// Distils turn `request`'s ruled-out notes on this thread, when it is due (`ruled_out_due`): one writer call, its items checked
     /// and kept. Returns the notes kept, new or rewritten in place; `None` when the turn was not due or the call failed.
     pub fn distil(&self, mut request: SummaryRequest) -> Option<Vec<RuledOutNote>> {
+        let since = self.state.mark();
         let summarised = self.state.settle(&mut request);
-        self.state.ruled_out(&request, summarised)
+        self.state.ruled_out(&request, summarised, since)
     }
 
     /// The summary writer's setup, for the writes that stay the shell's calls.
@@ -419,6 +436,11 @@ impl TurnWriting {
 }
 
 impl State {
+    /// Now, among the store's forgets: a job takes it when it is asked for.
+    fn mark(&self) -> Mark {
+        self.store.lock().unwrap().mark()
+    }
+
     /// Session `id` when it is there and not deleted: a job whose session is gone when it runs ends
     /// without writing. An ended session is not gone.
     fn present(&self, id: &str) -> Option<Session> {
@@ -426,11 +448,16 @@ impl State {
         session.filter(|s| !s.is_deleted())
     }
 
+    /// Whether session `id` was forgotten after `since`.
+    fn forgot(&self, id: &str, since: Mark) -> bool {
+        self.store.lock().unwrap().forgot_since(id, since)
+    }
+
     /// A brief job: the Goal, then Design so far.
-    fn write_brief(&self, request: &CardRequest, session: &Session) {
+    fn write_brief(&self, request: &CardRequest, session: &Session, since: Mark) {
         let log = |line| self.effects.log(line);
-        let goal = write_goal(&self.store, &*self.writer, request, session, log);
-        let designed = self.design(&session.agent.id);
+        let goal = write_goal(&self.store, &*self.writer, request, session, since, log);
+        let designed = self.design(&session.agent.id, since);
         // The brief, which a row's line may show, changed.
         if goal || designed {
             self.effects.list();
@@ -438,12 +465,12 @@ impl State {
     }
 
     /// Writes "Design so far" of session `id` when its sources changed (danielrispler/plotkeeper#123). Returns whether it did.
-    fn design(&self, id: &str) -> bool {
+    fn design(&self, id: &str, since: Mark) -> bool {
         let turns: Vec<String> = match self.present(id) {
             Some(session) => session.turns.iter().filter_map(|t| t.id.clone()).collect(),
             None => return false,
         };
-        write_design(&self.store, &*self.writer, id, &turns, |l| {
+        write_design(&self.store, &*self.writer, id, &turns, since, |l| {
             self.effects.log(l);
         })
     }
@@ -522,10 +549,15 @@ impl State {
     }
 
     /// The ruled-out job of turn `request`, after its summary and Design so far: one writer call when it is due.
-    fn ruled_out(&self, request: &SummaryRequest, summarised: bool) -> Option<Vec<RuledOutNote>> {
+    fn ruled_out(
+        &self,
+        request: &SummaryRequest,
+        summarised: bool,
+        since: Mark,
+    ) -> Option<Vec<RuledOutNote>> {
         let input = self.ruled_out_input(request, summarised, false)?;
         let setup = self.setup.lock().unwrap().clone();
-        let notes = distil(&self.store, &*self.writer, &setup, &input, |l| {
+        let notes = distil(&self.store, &*self.writer, &setup, &input, since, |l| {
             self.effects.log(l);
         });
         if notes.as_ref().is_some_and(|n| !n.is_empty()) {
@@ -539,7 +571,11 @@ impl State {
     /// call when they changed a part.
     ///
     /// Of a stored session that has left the viewing slot nothing is written, and its turns stay owed.
-    fn write_part_lines(&self, row: String, turns: &[(usize, String)]) {
+    fn write_part_lines(&self, row: String, turns: &[(usize, String)], since: Mark) {
+        // A session deleted for good is owed nothing.
+        if self.forgot(&row, since) {
+            return;
+        }
         if self.owes(&row, turns) || self.present(&row).is_none() {
             return;
         }
@@ -572,7 +608,7 @@ impl State {
             hunks,
         };
         let setup = self.setup.lock().unwrap().clone();
-        write_part_lines(&self.store, &*self.writer, &setup, &request, |l| {
+        write_part_lines(&self.store, &*self.writer, &setup, &request, since, |l| {
             self.effects.log(l);
         });
     }
@@ -589,7 +625,7 @@ impl State {
     }
 
     /// The summary job of a summary written at the turn's end.
-    fn write_summary(&self, mut request: SummaryRequest) {
+    fn write_summary(&self, mut request: SummaryRequest, since: Mark) {
         if self.present(&request.session_id).is_none() {
             return;
         }
@@ -597,27 +633,32 @@ impl State {
         let summarised = self.settle(&mut request);
         if summarised {
             let session = request.session_id.clone();
-            let written = write_summary(&self.store, &*self.writer, &setup, request.clone(), |l| {
+            let asked = request.clone();
+            let written = write_summary(&self.store, &*self.writer, &setup, asked, since, |l| {
                 self.effects.log(l);
             });
             if written.is_some() {
-                self.design(&session);
+                self.design(&session, since);
             }
         }
-        self.ruled_out(&request, summarised);
+        self.ruled_out(&request, summarised, since);
     }
 
     /// The summary job of a summary that waits for Daniel to open its turn.
-    fn park(&self, mut request: SummaryRequest) {
+    fn park(&self, mut request: SummaryRequest, since: Mark) {
         if self.present(&request.session_id).is_none() {
             return;
         }
         if self.settle(&mut request) {
+            if self.forgot(&request.session_id, since) {
+                return;
+            }
             self.waiting.lock().unwrap().insert(
                 request.id.clone(),
                 Waiting {
                     request,
                     opened: false,
+                    since,
                 },
             );
             self.store.lock().unwrap().waiting_summary();
@@ -626,34 +667,42 @@ impl State {
 
     /// The summary of turn `id`, written when it waits, and the request it was written from, whose design and ruled-out notes are
     /// due. It waits on until the caller has queued those.
-    fn opened(&self, id: &str) -> Result<(Option<StoredSummary>, Option<SummaryRequest>), String> {
+    fn opened(&self, id: &str) -> Result<Opened, String> {
         if let Some(kept) = self.store.lock().unwrap().turn_summary(id) {
             return Ok((Some(kept.clone()), None));
         }
-        let request = match self.waiting.lock().unwrap().get_mut(id) {
+        let (request, since) = match self.waiting.lock().unwrap().get_mut(id) {
             Some(waiting) if !waiting.opened => {
                 waiting.opened = true;
-                waiting.request.clone()
+                (waiting.request.clone(), waiting.since)
             }
             _ => return Ok((None, None)),
         };
-        let setup = self.setup.lock().unwrap().clone();
-        let written = write_summary(&self.store, &*self.writer, &setup, request.clone(), |l| {
-            self.effects.log(l);
+        let written = (!self.forgot(&request.session_id, since)).then(|| {
+            let setup = self.setup.lock().unwrap().clone();
+            let asked = request.clone();
+            write_summary(&self.store, &*self.writer, &setup, asked, since, |l| {
+                self.effects.log(l);
+            })
         });
-        if written.is_none() {
+        // Deleted for good, before or while it was written: no summary, and nothing to ask again.
+        if self.forgot(&request.session_id, since) {
+            self.waiting.lock().unwrap().remove(id);
+            return Ok((None, None));
+        }
+        if written.flatten().is_none() {
             if let Some(waiting) = self.waiting.lock().unwrap().get_mut(id) {
                 waiting.opened = false;
             }
             return Err(format!("no summary on {id}"));
         }
         let summary = self.store.lock().unwrap().turn_summary(id).cloned();
-        Ok((summary, Some(request)))
+        Ok((summary, Some((request, since))))
     }
 
     /// The round job: the writer's round, checked and kept, joined to the open round when a wake-up opened its turn, and
     /// its line logged when it holds a question.
-    fn write_round(&self, request: &RoundRequest, round: Round) {
+    fn write_round(&self, request: &RoundRequest, round: Round, since: Mark) {
         // A prompt of Daniel's since the open round answers it first, so only a round that waits through wake-ups joins.
         self.read_prompts(&request.session_id);
         let Some(session) = self.present(&request.session_id) else {
@@ -666,18 +715,19 @@ impl State {
         }
         let setup = self.setup.lock().unwrap().clone();
         let log = |l| self.effects.log(l);
-        let round = write_round(
+        let written = write_round(
             &self.store,
             &*self.writer,
             &setup,
             request,
             round,
             joins.as_ref(),
+            since,
             log,
         );
-        if round.status != RoundStatus::Open {
+        let Some(round) = written.filter(|r| r.status == RoundStatus::Open) else {
             return;
-        }
+        };
         // It replaces the session's open round, and a prompt of Daniel's that came while it was written answers it.
         let replaced = replace_open(&mut self.store.lock().unwrap(), &round);
         if let Err(e) = replaced {
@@ -722,7 +772,7 @@ impl State {
         }
     }
 
-    fn write_name(&self, request: &NameRequest) {
+    fn write_name(&self, request: &NameRequest, since: Mark) {
         if self.present(&request.session_id).is_none() {
             return;
         }
@@ -732,7 +782,7 @@ impl State {
         let name = write_name(&*self.writer, &setup, prompt, response, folder, |l| {
             self.effects.log(l);
         });
-        if let Some(name) = name {
+        if let Some(name) = name.filter(|_| !self.forgot(&request.session_id, since)) {
             self.effects.name(&request.session_id, &name);
         }
     }

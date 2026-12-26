@@ -2,6 +2,7 @@
 //! Daniel, extracted by the summaries writer, each quote checked against the reply by code, and kept in the store per
 //! session, with how each round was answered.
 
+use crate::Mark;
 use crate::grounding::{bare, quoted};
 use crate::{
     CardStore, CardWriter, ClaudeWriter, MAX_CHANGE, SummarySetup, WriterRequest,
@@ -609,14 +610,18 @@ pub fn write_round(
     request: &RoundRequest,
     mut round: Round,
     joining: Option<&Round>,
+    since: Mark,
     mut log: impl FnMut(String),
-) -> Round {
+) -> Option<Round> {
     let read = if request.reply.is_empty() {
         Ok(Vec::new())
     } else {
         (writer.round(setup, request)).and_then(|reply| questions(&reply, &request.reply))
     };
     let mut store = store.lock().unwrap();
+    if store.forgot_since(&request.session_id, since) {
+        return None;
+    }
     let joining = joining.and_then(|older| {
         (store.rounds(&older.session_id).iter())
             .find(|r| r.turn == older.turn && r.status == RoundStatus::Open)
@@ -660,7 +665,7 @@ pub fn write_round(
     if let Err(e) = kept {
         log(format!("save the round of {}: {e}", request.id));
     }
-    round
+    Some(round)
 }
 
 /// The questions in a writer's `reply`, which must hold one JSON object with a `questions` list, each quote checked

@@ -1143,6 +1143,7 @@ fn a_deleted_sessions_turns_are_not_asked_until_it_starts_again() {
 fn an_unclosed_turn_of_an_ended_session_never_diffs_live_and_is_settled() {
     // The session's end lands before its delayed prompt, so the turn never closes.
     let mut studio = Studio::replayed([
+        line("SessionStart", 400, json!({ "source": "startup" })),
         line("SessionEnd", 500, json!({})),
         prompt(json!({ ROOT: "s1" })),
     ]);
@@ -1155,6 +1156,7 @@ fn an_unclosed_turn_of_an_ended_session_never_diffs_live_and_is_settled() {
 #[test]
 fn an_unclosed_turn_of_an_ended_session_caps_its_window_at_the_sessions_last_event() {
     let mut studio = Studio::replayed([
+        line("SessionStart", 400, json!({ "source": "startup" })),
         line("SessionEnd", 500, json!({})),
         prompt(json!({ ROOT: "s1" })),
         worker_starts(600, "agent-1", "w1"),
