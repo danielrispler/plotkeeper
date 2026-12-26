@@ -391,6 +391,10 @@ pub const UNHIDE: &str = "StudioUnhide";
 /// `last_event_at` as the page saw it: the core ignores a clear when a prompt or start came after that (#1521).
 pub const CLEAR: &str = "StudioClear";
 
+/// The line the server appends when Daniel deletes a session for good (#1540): the session's ids as `studio_ids` and the time
+/// of the deletion as `studio_received_ms` (`Erasure`). A replay of the whole log so passes over the session's lines before it.
+pub const ERASE: &str = "StudioErase";
+
 /// The line the answer hook appends when Daniel answers from the plotkeeper card (danielrispler/Falinks#478): the call's hook
 /// payload under this name, with `studio_asked_by` (the event that asked) and `studio_answer`. An
 /// answer in the terminal leaves none.

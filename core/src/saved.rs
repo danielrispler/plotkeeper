@@ -70,6 +70,7 @@ impl Studio {
                 state.roots = std::mem::take(&mut self.roots);
                 state.summaries_on_open = self.summaries_on_open;
                 state.check_lists = std::mem::take(&mut self.check_lists);
+                state.erased = std::mem::take(&mut self.erased);
                 // A session saved before its project folder (spec #659) belongs to its saved folder's project.
                 for session in state.sessions.values_mut() {
                     if session.project.is_empty() {
@@ -105,6 +106,7 @@ impl fmt::Debug for Studio {
             released: _,
             slot: _,
             stored_work: _,
+            erased: _,
         } = self;
         f.debug_struct("Studio")
             .field("agy", &serde_json::to_value(agy).ok())

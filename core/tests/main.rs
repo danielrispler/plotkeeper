@@ -15,6 +15,7 @@ mod copilot;
 mod cursor;
 mod decisions;
 mod ending;
+mod erased;
 mod feed;
 mod fixtures_provenance;
 mod intention;
