@@ -496,6 +496,14 @@ const leftPanel = async () => {
   return showPanel;
 };
 
+// What Open turn is pressed on: the case, the session whose Timeline mode shows before, the note's turn, the turn that shows, and what is read.
+const openTurnCases = rows([
+  ["an earlier turn than the first unseen, none selected", null, "t1", "Turn 2 of 7", []],
+  ["a later turn that is not the last, from another session's Timeline mode", "z1", "t5", "Turn 6 of 7", []],
+  ["the last turn", null, "t6", "Turn 7 of 7", ["y1"]],
+  ["a turn the session no longer has: the first unseen", null, "t42", "Turn 3 of 7", []],
+]);
+
 // Spec #1134, ticket #1138: a ruled-out note's Open turn selects its session as History's ▶ does, and the panel's draw enters Timeline mode
 // at the note's turn, for a session stored in a file as for a listed one (#1531); one the server no longer has opens nothing.
 test("Open turn shows its turn in Timeline mode, from another session's Timeline mode or none selected, of a stored session too; only the last turn sends see_session; a gone session opens nothing", async () => {
@@ -522,13 +530,7 @@ test("Open turn shows its turn in Timeline mode, from another session's Timeline
   replies.cards = () => ({ brief: null, goal: null, answers: [], open: [], design: [], decisions: [], risk_notes: [], decision_notes: [] });
   replies.see_session = ({ id }) => void calls.push(["see_session", id]);
   const at = () => panel()?.querySelector(".tl-where")?.text.split(" · ")[0] ?? null;
-  const cases = rows([
-    ["an earlier turn than the first unseen, none selected", null, "t1", "Turn 2 of 7", []],
-    ["a later turn that is not the last, from another session's Timeline mode", "z1", "t5", "Turn 6 of 7", []],
-    ["the last turn", null, "t6", "Turn 7 of 7", ["y1"]],
-    ["a turn the session no longer has: the first unseen", null, "t42", "Turn 3 of 7", []],
-  ]);
-  for (const [case_, from, turn, want, sent, stored] of cases.flatMap((one) => [[...one, false], [...one, true]])) {
+  for (const [case_, from, turn, want, sent, stored] of openTurnCases.flatMap((one) => [[...one, false], [...one, true]])) {
     const name = `${case_}${stored ? ", stored" : ""}`;
     setListed(stored ? [other] : [note, other]);
     forgetPanel();

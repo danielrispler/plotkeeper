@@ -244,7 +244,8 @@ for (const { view, make, control, none, unread } of both) {
     assert.equal(page.box.querySelector(".l2").textContent, "plotkeeper · feature/login");
     await page.type("nothing");
     assert.deepEqual([page.names(), page.empty()], [[], "No session matches"]);
-    const held = (page.server.held = /** @type {(() => void)[]} */ ([]));
+    const held = /** @type {(() => void)[]} */ ([]);
+    page.server.held = held;
     await page.type("pars");
     await page.type("tidy");
     held[1]?.();
@@ -333,7 +334,8 @@ test("a row that goes hands its keyboard to the one that takes its place (#1531)
 
 test("a change that comes while a read is on its way asks again after it, and never in its place (#1531)", async () => {
   const page = await historyPage([], [stored("a", "One")]);
-  const held = (page.server.held = /** @type {(() => void)[]} */ ([]));
+  const held = /** @type {(() => void)[]} */ ([]);
+  page.server.held = held;
   await page.changed();
   page.server.kept = [stored("a", "One"), stored("b", "Two")];
   await page.changed();
