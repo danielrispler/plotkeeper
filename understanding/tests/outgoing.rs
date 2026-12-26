@@ -117,7 +117,7 @@ fn formats() -> Vec<Format> {
         },
         // A host that the writer left out.
         Format {
-            after: "@...".into(),
+            after: "@...",
             ..url(&body(12))
         },
         Format {

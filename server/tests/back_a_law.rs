@@ -686,22 +686,7 @@ cat src/new.mjs > ../new
         let (origin, seed) = (root.join("origin.git"), root.join("seed"));
         let asked = root.join("prompts");
         if let Some(hash) = hash {
-            let format = format!("--object-format={hash}");
-            fs::remove_dir_all(&origin).unwrap();
-            fs::remove_dir_all(seed.join(".git")).unwrap();
-            git(
-                &root,
-                &["init", "-q", "--bare", "-b", "main", &format, "origin.git"],
-            );
-            git(&seed, &["init", "-q", "-b", "main", &format]);
-            git(&seed, &["remote", "add", "origin", "../origin.git"]);
-            git(&seed, &["add", "-A"]);
-            git(&seed, &["commit", "-q", "-m", "First"]);
-            git(&seed, &["push", "-q", "origin", "main"]);
-            git(&origin, &["config", "uploadpack.allowFilter", "true"]);
-            fs::remove_dir_all(&bench.repo).unwrap();
-            let url = format!("file://{}", origin.display());
-            git(&root, &["clone", "-q", "--filter=blob:none", &url, "repo"]);
+            partial_clone(&root, hash);
             let pack = format!(
                 "echo \"$GIT_TERMINAL_PROMPT\" >> '{}'; git-upload-pack",
                 asked.display()
@@ -766,6 +751,27 @@ cat src/new.mjs > ../new
             "{name}"
         );
     }
+}
+
+/// Makes `origin.git` and `seed` in `root` again, with `hash` for their objects, and `repo` a partial clone.
+fn partial_clone(root: &Path, hash: &str) {
+    let (origin, seed) = (root.join("origin.git"), root.join("seed"));
+    let format = format!("--object-format={hash}");
+    for old in [&origin, &seed.join(".git"), &root.join("repo")] {
+        fs::remove_dir_all(old).unwrap();
+    }
+    git(
+        root,
+        &["init", "-q", "--bare", "-b", "main", &format, "origin.git"],
+    );
+    git(&origin, &["config", "uploadpack.allowFilter", "true"]);
+    git(&seed, &["init", "-q", "-b", "main", &format]);
+    git(&seed, &["remote", "add", "origin", "../origin.git"]);
+    git(&seed, &["add", "-A"]);
+    git(&seed, &["commit", "-q", "-m", "First"]);
+    git(&seed, &["push", "-q", "origin", "main"]);
+    let url = format!("file://{}", origin.display());
+    git(root, &["clone", "-q", "--filter=blob:none", &url, "repo"]);
 }
 
 /// The file that holds the object `id`, one in no pack, in the Git folder `git`.
