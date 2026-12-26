@@ -1166,13 +1166,10 @@ impl Landing {
                 "Map",
                 &[("system-map.json", LANDED), ("a/x", "1"), ("b/x", "1")],
             );
-            let first = rig.read(true);
-            assert_eq!(
-                first["landed_check"],
-                serde_json::Value::Null,
-                "a first open"
-            );
-            rig.until("the first open", || rig.processed() == Some(head(&rig.dir)));
+            assert_eq!(rig.read(false)["landed_check"], serde_json::Value::Null);
+            // What the thread after a first open's fetch does, on this one: that thread would still check while the test lands more.
+            landed(&rig.app, &rig.project(), false);
+            assert_eq!(rig.processed(), Some(head(&rig.dir)));
         }
         rig
     }
@@ -1238,24 +1235,20 @@ impl Landing {
     fn read(&self, fetch: bool) -> serde_json::Value {
         serde_json::to_value(map_state(self.project(), fetch, &self.app).unwrap()).unwrap()
     }
+    /// How often the page was told to read the map again.
+    fn told(&self) -> usize {
+        let heard = self.heard.0.lock().unwrap();
+        heard.iter().filter(|e| *e == "map-landed").count()
+    }
     /// The answer once no check runs, reading again each time the page is told to.
     fn settled(&self) -> serde_json::Value {
-        let told = || {
-            self.heard
-                .0
-                .lock()
-                .unwrap()
-                .iter()
-                .filter(|e| *e == "map-landed")
-                .count()
-        };
         for _ in 0..10 {
-            let before = told();
+            let before = self.told();
             let state = self.read(false);
             if state["landed_check"]["state"] != "checking" {
                 return state;
             }
-            self.until("the end of the check", || told() > before);
+            self.until("the end of the check", || self.told() > before);
         }
         panic!("the check never settled");
     }
@@ -1528,16 +1521,13 @@ fn a_tip_that_moves_just_as_a_check_ends_is_checked() {
 
 #[test]
 fn a_failed_checks_words_name_what_happened_and_what_to_do() {
-    let (origin, main) = repo();
-    let whole = Path::new(&main);
-    for name in ["one", "two"] {
-        commit_file(whole, name, name);
+    let ((_whole, whole), (_shallow, shallow)) = (repo(), repo());
+    let (whole, shallow) = (Path::new(&whole), Path::new(&shallow));
+    for dir in [whole, shallow] {
+        commit_file(dir, "one", "one");
     }
-    let shallow = origin.path().join("shallow");
-    let to = shallow.display().to_string();
-    // A depth counts only for a clone that is not a local copy.
-    let clone = ["clone", "-q", "--no-local", "--depth", "1", &main, &to];
-    git(whole, &clone);
+    // What a clone with a depth has: the commits its history stops at.
+    std::fs::write(shallow.join(".git/shallow"), head(shallow) + "\n").unwrap();
     let of = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d";
     let hostile = "x;$(touch it)'";
     let args = |args: &[&str]| -> Vec<String> { args.iter().map(ToString::to_string).collect() };
@@ -1571,8 +1561,8 @@ fn a_failed_checks_words_name_what_happened_and_what_to_do() {
             None,
         ),
         (
-            &shallow,
-            exited(&shallow),
+            shallow,
+            exited(shallow),
             "This clone is shallow: git lacks the history around 1a2b3c4.",
             "Run this in the project's folder, then try again.",
             Some("git fetch --unshallow"),

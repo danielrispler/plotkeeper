@@ -1320,7 +1320,10 @@ fn a_check_of_what_landed_held_by_git_holds_up_no_pass() {
     read(true);
     let opened = || read(false)["user"]["fog"]["processed"] == first.as_str();
     wait_for("the first open", opened);
+    // It lands once its walk is held: the thread that opened the project may still check what landed.
+    git(dir, &["checkout", "-q", "-b", "next"]);
     let landed = commit("a/x", "2");
+    git(dir, &["checkout", "-q", "-"]);
     let held = home.join("held");
     std::fs::write(&held, "").unwrap();
     let holds = Behaviour {
@@ -1329,6 +1332,7 @@ fn a_check_of_what_landed_held_by_git_holds_up_no_pass() {
     };
     let walk = ["--name-only", &first, &landed];
     let fake_git = fake_by_args(bin.path(), "git", &real, &[(&walk, holds)]);
+    git(dir, &["merge", "-q", "--ff-only", "next"]);
     let checking = || read(false)["landed_check"]["state"] == "checking";
     assert!(checking());
     let calls = || studio_test_support::fake::calls(&fake_git);
