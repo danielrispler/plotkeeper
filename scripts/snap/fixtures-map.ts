@@ -2225,6 +2225,42 @@ export const mapWeekLive = (mode: "sessions" | "git" | "quiet"): Fixture => {
   });
 };
 
+/**
+ * Which of the answers that are on their way draws (#1685): while no map of the project is on screen, the first that holds one, an older one
+ * too; "No map yet" waits for the newest. Once a map is on screen only the newest draws.
+ */
+export const mapDrawsEarly = (): Fixture => {
+  const none = mapState({ status: "none", source: null, from: null });
+  const misted = { ...savedCheckout, fog: { app: "thin" as const } };
+  return mapOpened(`
+    const asks = [];
+    const real = window.fetch;
+    window.fetch = (url, init) => !String(url).endsWith("/api/map_state") ? real(url, init)
+      : new Promise((done) => asks.push((state) => done({ ok: true, status: 200, json: async () => state })));
+    const { openMap, reloadMap } = await import("./map.js");
+    const body = document.getElementById("map-body");
+    const plates = () => body.querySelectorAll(".plate").length;
+    const mist = () => body.querySelectorAll(".plate[data-id=app].fog-thin").length;
+    const ask = async () => { void reloadMap(); await wait(50); };
+    const reply = async (at, state) => { asks[at](state); await wait(200); };
+    openMap("/w/plotkeeper");
+    await wait(50);
+    await ask();
+    await ask();
+    if (asks.length !== 3) return log("snap:fail " + asks.length + " reads asked, expected 3");
+    const before = body.textContent;
+    await reply(0, ${JSON.stringify(none)});
+    if (plates() || body.textContent !== before) log("snap:fail an older answer without a map was drawn: " + body.textContent.slice(0, 80));
+    await reply(1, ${JSON.stringify(savedCheckout)});
+    if (!plates()) log("snap:fail the first answer with a map was not drawn");
+    await ask();
+    await reply(2, ${JSON.stringify(misted)});
+    if (mist()) log("snap:fail an older answer replaced the map on screen");
+    await reply(3, ${JSON.stringify(misted)});
+    if (!mist()) log("snap:fail the newest answer was not drawn");
+    log("draws early ok");`, { map_state: savedCheckout, map_week: week, motion: "reduce", snapDone: "draws early ok" });
+};
+
 export const mapWeekMist = (): Fixture => {
   const clear = { ...savedCheckout, personal: false, next: null };
   const misted = { ...clear, user: { ...clear.user, tiers: { app: "core" } }, fog: { app: "thin" as const }, next: { part: "app", why: "the most changed since you caught up" } };

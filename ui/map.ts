@@ -241,7 +241,8 @@ export function setBrief(to: MapDiff | null, needs: BriefNeeds | null) {
   draw();
 }
 
-const latest = newest();
+// How many reads of a map were asked for, which tells the newest from one that is still on its way.
+let asks = 0;
 
 // A quiet writer may send no map-landed for minutes (#1264). Give a failed read one more
 // chance within the same request, so a newer read still supersedes both attempts.
@@ -252,18 +253,20 @@ const appearedNotice = (path: string, draft: MapDraft | null | undefined) => {
   if (draft?.save?.state === "appeared" && path === project && mapShown()) showErrorToast("A map appeared in this project, so yours was not saved");
 };
 
-// Reads the project's map; `fetch` asks `origin` first, within the server's cooldown. A reply for a project no longer shown, or older than the
-// newest, is dropped; one that changes nothing draws nothing.
+// Reads the project's map; `fetch` asks `origin` first, within the server's cooldown. A reply for a project no longer shown is dropped, and so
+// is one older than the newest, unless it holds a map and nothing of the project is on screen yet (#1685): the map then shows with the first
+// answer, "No map yet" still waits for the newest, and no older answer undoes a press. A reply that changes nothing draws nothing.
 async function load(path: string, fetch: boolean): Promise<void> {
   const pending = pendingViews.get(path);
   const writes = layoutWrites.get(path);
-  const reply = await latest((writes ?? Promise.resolve()).then(async () => {
+  const ask = ++asks;
+  const { state, build } = await (writes ?? Promise.resolve()).then(async () => {
     const state = await readAgainOnFailure(() => invoke("map_state", { project: path, fetch }));
     // A checkout file can exist before the server has verified and backed up the build; a build on screen hears that a map appeared.
     const build = state.from === "checkout" || (scanned?.project === path && state.status !== "none") ? await readDraft(path) : null;
     appearedNotice(path, build);
     return { state, build };
-  })).catch((e: unknown) => {
+  }).catch((e: unknown) => {
     // Only a map not yet shown has its place to say it; one on the screen stays, and the failure is logged.
     if (path === project && loaded === null) {
       unread = true;
@@ -271,8 +274,8 @@ async function load(path: string, fetch: boolean): Promise<void> {
     }
     throw e;
   });
-  if (!reply || path !== project || !mapShown()) return;
-  const { state, build } = reply;
+  const first = loaded === null && state.status === "loaded";
+  if ((ask !== asks && !first) || path !== project || !mapShown()) return;
   if (writes !== layoutWrites.get(path)) return load(path, fetch);
   excludeFailed = (build?.save?.state === "saved" && state.source === build.map && build.save.exclude_failed) || (!!state.source && restoredUnexcluded.get(path) === state.source);
   if (state.from === "checkout" && (scanned?.project === path || build?.save?.state === "failed" || build?.save?.state === "saving")) {
