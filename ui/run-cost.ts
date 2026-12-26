@@ -4,6 +4,7 @@
 
 import { hint, keyed, text } from "./dom.js";
 import type { Figure, MapUpdateScope } from "./types.js";
+import { claudeFound } from "./writers.js";
 
 /** Where a figure comes from: a share rests on a factor measured on `measured`; dollars are the run's API price as recorded. */
 export const costHover = (figure: Figure): string =>
@@ -40,9 +41,9 @@ function usageOf(figure: Figure | null | undefined): { words: string; hover: str
   return { words: "Uses your Claude Code login", hover: null };
 }
 
-/** What a button's run uses: "Uses your Claude subscription"; null when the view carries no estimate. */
+/** What a button's run uses: "Uses your Claude subscription"; null when the view carries no estimate, or without Claude Code, which every run uses. */
 export function estimateLine(figure: Figure | null | undefined, className = "", tag: "p" | "span" = "p"): HTMLElement | null {
-  if (!figure) return null;
+  if (!figure || !claudeFound()) return null;
   const { words, hover } = usageOf(figure);
   return withHover(lineOf(words, className, tag), hover);
 }
@@ -64,8 +65,9 @@ export function buildUsage(figure: Figure | null | undefined, time: string, larg
   return { line: `${words}${size} · ${time}`, share: figure?.measured ? hover : null, warning };
 }
 
-/** Update map's usage. Before its first recorded run there is no estimate, so the plan alone picks the words. */
+/** Update map's usage. Before its first recorded run there is no estimate, so the plan alone picks the words; none without Claude Code. */
 export function updateUsage({ estimate, plan, parts }: Pick<MapUpdateScope, "estimate" | "plan" | "parts">) {
+  if (!claudeFound()) return { words: "", hover: null, warning: null };
   const api = plan === "api";
   const { size, warning } = largeOf("update", parts.length > LARGE_ABOVE, api);
   const { words, hover } =

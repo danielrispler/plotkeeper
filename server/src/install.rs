@@ -54,6 +54,7 @@ use std::{
     process::{Command, Stdio},
     time::Duration,
 };
+use studio_understanding::WriterKind;
 use studio_workbench::{
     agy_plugin,
     clock::now_ms,
@@ -660,17 +661,53 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// What install and a first start say of what leaves the machine (#1206, #1486), the privacy policy's address last.
-const PRIVACY_NOTICE: [&str; 3] = [
-    "the record stays on this machine, in plotkeeper's data folder",
-    "PR briefs and map text reviews send a PR's code to the provider behind Claude Code only when you ask, or turn them on for a project",
-    "privacy policy: https://plotkeeper.dev/privacy.html",
-];
-
-fn privacy_notice(out: &mut dyn Write) {
-    for line in PRIVACY_NOTICE {
-        say(out, line);
+/// What install and a first start say of what leaves the machine (#1206, #1486), the privacy policy's address last. Without
+/// Claude Code nothing sends a PR's code, so the line is of the turn summaries and names their provider (#1673).
+fn privacy_notice(home: &Path, path: Option<&OsStr>, windows: bool, out: &mut dyn Write) {
+    say(
+        out,
+        "the record stays on this machine, in plotkeeper's data folder",
+    );
+    if Harness::Claude.found(home, path) {
+        say(
+            out,
+            "PR briefs and map text reviews send a PR's code to the provider behind Claude Code only when you ask, or turn them on for a project",
+        );
+    } else {
+        say(out, summaries_notice(home, path, windows));
     }
+    say(out, "privacy policy: https://plotkeeper.dev/privacy.html");
+}
+
+/// Who gets the turn summaries' text: the provider of the writer `settings.json` names, else of the one Settings opens on, the
+/// first found on `path`.
+fn summaries_notice(home: &Path, path: Option<&OsStr>, windows: bool) -> String {
+    let named = crate::settings::writer_named_in(&studio_hook::data_dir(home))
+        .filter(|kind| *kind != WriterKind::Claude);
+    let writer = named.or_else(|| {
+        WriterKind::ALL.into_iter().find(|kind| {
+            !kind.http()
+                && kind.refusal(windows).is_none()
+                && on_path(kind.program(), path).is_some()
+        })
+    });
+    let when = match named {
+        Some(_) => "",
+        None => ", once a writer passes its Test in Settings,",
+    };
+    let provider = match writer {
+        Some(WriterKind::Claude | WriterKind::Anthropic) => "Anthropic",
+        Some(WriterKind::Codex) => "OpenAI",
+        Some(WriterKind::Agy) => "Google",
+        Some(WriterKind::Copilot) => "GitHub",
+        Some(WriterKind::Cursor) => "Cursor",
+        Some(WriterKind::OpenAI) => "the address you set",
+        None => "the provider of the writer you pick",
+    };
+    let by = writer.map_or(String::new(), |kind| format!(" (writer: {})", kind.name()));
+    format!(
+        "turn summaries{when} send your prompts, your agents' replies and parts of your diffs to {provider}{by}"
+    )
 }
 
 /// The terminal a question is asked in: where its answers are read, and where it is written. That is stderr, so
@@ -712,7 +749,7 @@ fn install_on(
         return Err(nothing_changed(&missing.join("; ")));
     }
     say_line(out, "plotkeeper install");
-    privacy_notice(out);
+    privacy_notice(home, path, windows, out);
     let terminal = terminal.filter(|_| names.is_empty() && !found.is_empty());
     // With no question to wait for, the answers are read once no other plotkeeper changes them.
     let held = terminal.is_none().then(|| hold_record(home, out));
@@ -1448,7 +1485,7 @@ pub fn wire_on_start(
             "plotkeeper shows your coding agents on a map of your code.\n\
              To see them, it adds its hooks to each agent you connect.",
         );
-        privacy_notice(out);
+        privacy_notice(home, path, windows, out);
         say(out, "to undo it: plotkeeper uninstall");
         say_not_found(home, path, windows, out);
         let listed: Vec<_> = unasked.iter().map(|h| (*h, None)).collect();
@@ -3508,20 +3545,14 @@ mod tests {
     #[test]
     fn the_question_names_the_agents_and_fits_a_small_terminal() {
         use Harness::{Agy, Claude, Codex, Copilot, Cursor};
-        const NOTICES: &str = "\
-plotkeeper shows your coding agents on a map of your code.
-To see them, it adds its hooks to each agent you connect.
-  the record stays on this machine, in plotkeeper's data folder
-  PR briefs and map text reviews send a PR's code to the provider behind Claude Code only when you ask, or turn them on for a project
-  privacy policy: https://plotkeeper.dev/privacy.html
-  to undo it: plotkeeper uninstall
-";
+        const BRIEFS: &str = "PR briefs and map text reviews send a PR's code to the provider behind Claude Code only when you ask, or turn them on for a project";
         const LEFT_OUT: &str =
             "Any you leave out stay off, and plotkeeper won't ask about them again.\n";
-        for (windows, found, rest) in [
+        for (windows, found, sent, rest) in [
             (
                 false,
                 &[Claude, Agy, Codex][..],
+                BRIEFS,
                 format!(
                     "  Not found: Cursor, Copilot, Qwen Code, OpenCode, Cline
 
@@ -3537,6 +3568,7 @@ Connect them? Enter = all · 1 3 or claude = only those · n = none · ? = what 
             (
                 false,
                 &HARNESSES,
+                BRIEFS,
                 format!(
                     "
   1  Claude Code
@@ -3556,6 +3588,7 @@ Connect them? Enter = all · 1 3 or claude = only those · n = none · ? = what 
             (
                 true,
                 &[Codex, Cursor, Copilot],
+                "turn summaries, once a writer passes its Test in Settings, send your prompts, your agents' replies and parts of your diffs to OpenAI (writer: Codex)",
                 format!(
                     "  Claude Code: `claude.exe` not found (install Claude Code's native build), skipped
   Not found: Antigravity CLI, Qwen Code, OpenCode, Cline
@@ -3572,6 +3605,7 @@ Connect them? Enter = all · 1 3 or codex = only those · n = none · ? = what c
             (
                 false,
                 &[Claude, Codex],
+                BRIEFS,
                 format!(
                     "  Not found: Antigravity CLI, Cursor, Copilot, Qwen Code, OpenCode, Cline
 
@@ -3586,6 +3620,7 @@ Connect them? Enter = all · 1 or claude = only that one · n = none · ? = what
             (
                 false,
                 &[Agy],
+                "turn summaries, once a writer passes its Test in Settings, send your prompts, your agents' replies and parts of your diffs to Google (writer: Antigravity)",
                 format!(
                     "  Not found: Claude Code, Codex, Cursor, Copilot, Qwen Code, OpenCode, Cline
 
@@ -3608,7 +3643,14 @@ Connect it? Enter = yes · n = no · ? = what changes
             wire_on_start(&home, &tools, path, windows, Some(&mut closed), &mut out).unwrap();
             let said = String::from_utf8(out).unwrap();
             let (question, _) = said.split_once("> ").unwrap();
-            assert_eq!(question, format!("{NOTICES}{rest}"));
+            assert_eq!(question, format!("\
+plotkeeper shows your coding agents on a map of your code.
+To see them, it adds its hooks to each agent you connect.
+  the record stays on this machine, in plotkeeper's data folder
+  {sent}
+  privacy policy: https://plotkeeper.dev/privacy.html
+  to undo it: plotkeeper uninstall
+{rest}"));
             // A line over 80 columns wraps; the last row is the `>`.
             let rows = question
                 .lines()
@@ -3616,6 +3658,88 @@ Connect it? Enter = yes · n = no · ? = what changes
                 .sum::<usize>()
                 + 1;
             assert!(rows <= 24, "{rows} rows:\n{question}");
+        }
+    }
+
+    #[test]
+    fn without_claude_code_the_notice_names_the_provider_of_the_writer_in_use() {
+        const UNTESTED: &str = "turn summaries, once a writer passes its Test in Settings, send your prompts, your agents' replies and parts of your diffs to ";
+        const WRITES: &str =
+            "turn summaries send your prompts, your agents' replies and parts of your diffs to ";
+        // The programs found, the writer `settings.json` names, on native Windows or not, then the line.
+        for (programs, named, windows, opening, provider) in [
+            (
+                &["copilot"][..],
+                None,
+                false,
+                UNTESTED,
+                "GitHub (writer: Copilot)",
+            ),
+            (&["agent"], None, false, UNTESTED, "Cursor (writer: Cursor)"),
+            // Cursor cannot write on native Windows, and Qwen Code has no writer.
+            (
+                &["agent"],
+                None,
+                true,
+                UNTESTED,
+                "the provider of the writer you pick",
+            ),
+            (
+                &["qwen"],
+                None,
+                false,
+                UNTESTED,
+                "the provider of the writer you pick",
+            ),
+            (
+                &["codex", "agy"],
+                Some("agy"),
+                false,
+                WRITES,
+                "Google (writer: Antigravity)",
+            ),
+            (
+                &["codex"],
+                Some("anthropic"),
+                false,
+                WRITES,
+                "Anthropic (writer: Anthropic API key)",
+            ),
+            (
+                &["codex"],
+                Some("openai"),
+                false,
+                WRITES,
+                "the address you set (writer: OpenAI-compatible API)",
+            ),
+            // The Claude writer cannot run without Claude Code.
+            (
+                &["codex"],
+                Some("claude"),
+                false,
+                UNTESTED,
+                "OpenAI (writer: Codex)",
+            ),
+        ] {
+            let quiet = studio_test_support::fake::Behaviour::default();
+            let (_root, home, tools) = machine(programs[0], &quiet);
+            for program in &programs[1..] {
+                studio_test_support::fake::fake(&tools, program, &quiet);
+            }
+            if let Some(named) = named {
+                let data = studio_hook::data_dir(&home);
+                fs::create_dir_all(&data).unwrap();
+                let text = format!(r#"{{ "summaries": {{ "writer": "{named}" }} }}"#);
+                fs::write(data.join("settings.json"), text).unwrap();
+            }
+            let mut out = Vec::new();
+            privacy_notice(&home, Some(tools.as_os_str()), windows, &mut out);
+            let said = String::from_utf8(out).unwrap();
+            assert_eq!(
+                said.lines().nth(1),
+                Some(format!("  {opening}{provider}").as_str()),
+                "{programs:?} {named:?}"
+            );
         }
     }
 

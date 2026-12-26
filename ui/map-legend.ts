@@ -5,14 +5,14 @@
 
 import { currentSurface, onSurface } from "./map-surface.js";
 import { element, hint, keyed, patch, text } from "./dom.js";
-import { inAgentColours, logoMark } from "./logos.js";
+import { inAgentColours, type LogoKey, logoMark } from "./logos.js";
 import { languagesLine, own, type Part } from "./map-model.js";
 import { mistIntroduction } from "./introduce.js";
 import { lookWords } from "./words.js";
 import type { MapView } from "./map.js";
 
-/** The live map as drawn, null on the free map, and the free map's languages with no reader. */
-export type LegendDeps = { live: () => Pick<MapView, "state" | "scrub" | "timeline"> | null; unread: () => string[] };
+/** The live map as drawn, null on the free map; the free map's languages with no reader; and the agent whose logo the marks wear, one the user has. */
+export type LegendDeps = { live: () => Pick<MapView, "state" | "scrub" | "timeline"> | null; unread: () => string[]; agent: () => LogoKey };
 let deps: LegendDeps;
 
 function row(key: string, drawn: HTMLElement, words: string): HTMLElement {
@@ -24,14 +24,15 @@ function row(key: string, drawn: HTMLElement, words: string): HTMLElement {
 }
 
 function agentRows(): HTMLElement[] {
+  const agent = deps.agent();
   const avatar = (look: keyof typeof lookWords, words = "") => {
-    const [node, face] = [inAgentColours(text("span", "", "avatar"), "claude"), text("span", "", "avatar-face")];
+    const [node, face] = [inAgentColours(text("span", "", "avatar"), agent), text("span", "", "avatar-face")];
     node.dataset.look = look;
-    face.append(logoMark("claude"));
+    face.append(logoMark(agent));
     node.append(face);
     return row(look, node, lookWords[look] + words);
   };
-  const pixel = inAgentColours(text("span", "", "crew-pixel"), "claude");
+  const pixel = inAgentColours(text("span", "", "crew-pixel"), agent);
   return [
     avatar("editing", ", on the part where it last changed a file"), avatar("reading", ", it has changed nothing this turn"),
     row("pixel", pixel, "A file it changed"), avatar("needs-you"), avatar("finished", ", and you haven't looked yet"),

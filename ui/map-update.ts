@@ -232,7 +232,7 @@ function estimateNodes(state: MapState, now: Update): HTMLElement[] {
   list.dataset.key = "update parts";
   list.append(...scope.parts.map((part) => text("li", `${name(part.id)} · ${part.new ? "new" : part.not_verified ? "Not verified" : "drifted"} · ${counted(part.files, "file", "files")}`)));
   const { words, hover, warning } = updateUsage(scope);
-  const line = text("p", `${counted(scope.parts.length, "part", "parts")} · ${updateTime(scope)} · ${words}`, "map-scan-sub map-update-line");
+  const line = text("p", `${counted(scope.parts.length, "part", "parts")} · ${updateTime(scope)}${words && ` · ${words}`}`, "map-scan-sub map-update-line");
   line.dataset.key = "update line";
   if (warning) line.append(text("span", " " + warning, "map-scan-share"));
   shown.push(list, withHover(line, hover));

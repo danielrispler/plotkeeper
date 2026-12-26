@@ -303,10 +303,7 @@ pub fn summary_writer() -> studio_understanding::WriterKind {
 }
 
 fn summary_writer_in(text: &str) -> studio_understanding::WriterKind {
-    serde_json::from_str::<serde_json::Value>(&plain_json(text))
-        .ok()
-        .and_then(|json| serde_json::from_value(json["summaries"]["writer"].clone()).ok())
-        .unwrap_or_default()
+    named_writer(text).unwrap_or_default()
 }
 
 /// The OpenAI-compatible writer's base URL, `summaries.base_url` in `settings.json` (#367), read from the file on each call;
@@ -354,7 +351,7 @@ pub fn summaries_open(data: &Path) -> bool {
             open
         }
     };
-    open || names_writer(&fs::read_to_string(data.join(NAMES[0])).unwrap_or_default())
+    open || writer_named_in(data).is_some()
 }
 
 /// The file that keeps whether summaries are written without a Test, beside the settings.
@@ -368,17 +365,15 @@ pub fn open_summaries(data: &Path) -> Result<(), String> {
     )
 }
 
-/// Whether `settings.json`'s text names a writer in `summaries.writer`.
-fn names_writer(text: &str) -> bool {
-    serde_json::from_str::<serde_json::Value>(&plain_json(text))
-        .ok()
-        .and_then(|json| {
-            serde_json::from_value::<studio_understanding::WriterKind>(
-                json["summaries"]["writer"].clone(),
-            )
-            .ok()
-        })
-        .is_some()
+/// The writer `settings.json`'s text names in `summaries.writer`, if any.
+fn named_writer(text: &str) -> Option<studio_understanding::WriterKind> {
+    let json: serde_json::Value = serde_json::from_str(&plain_json(text)).ok()?;
+    serde_json::from_value(json["summaries"]["writer"].clone()).ok()
+}
+
+/// The writer named by the `settings.json` in the data folder `data`, if any.
+pub(crate) fn writer_named_in(data: &Path) -> Option<studio_understanding::WriterKind> {
+    named_writer(&fs::read_to_string(data.join(NAMES[0])).unwrap_or_default())
 }
 
 /// The brief backfill at start from `settings.json`: `briefBackfill.hours` (default 2), how far back a ready PR's head may have moved

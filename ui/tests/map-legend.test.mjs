@@ -18,7 +18,8 @@ const { startMapLegend } = await import("../../dist/map-legend.js");
 let live = null;
 /** @type {string[]} */
 let unread = [];
-startMapLegend({ live: () => live, unread: () => unread });
+let agent = "claude";
+startMapLegend({ live: () => live, unread: () => unread, agent: () => agent });
 
 const [button, legend] = [get("map-legend-button"), get("map-legend")];
 const canvas = connect(new Live("div"));
@@ -69,6 +70,11 @@ test("each agent's mark is drawn as the map draws it, and closed the legend hold
   assert.deepEqual(legend.querySelectorAll(".avatar").map((one) => [one.dataset.look, one.querySelectorAll(".avatar-face").length, one.querySelectorAll(".logo").length]),
     [["editing", 1, 1], ["reading", 1, 1], ["needs-you", 1, 1], ["finished", 1, 1]]);
   assert.equal(legend.querySelectorAll(".crew-pixel").length, 1);
+  // The marks are an agent's the user has (#1673).
+  for (agent of ["codex", "agy", "claude"]) {
+    legend.listeners.beforetoggle({ newState: "open" });
+    assert.deepEqual([...new Set(legend.querySelectorAll(".logo").map((one) => one.getAttribute("data-logo")))], [agent]);
+  }
   legend.hidePopover();
   legend.listeners.beforetoggle({ newState: "closed" });
   assert.deepEqual(rows(), []);

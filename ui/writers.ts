@@ -3,14 +3,14 @@
 // Nothing checks a login on its own. A pass saves the choice in `settings.json` and turns summaries on; until a writer
 // passes, a user who arrived with none configured gets no summaries (the Test gate), which the writer's notice line says.
 // PR briefs are written by `claude` whatever writer is picked, so without it the section, and the Map view's tray, say
-// "briefs need Claude".
+// "briefs need Claude". The plan row and the Switchboard's status line show only when `claude` was found (#1673).
 // An Anthropic API key (ticket #366) is pasted here and kept in the OS's key store, which the server names (`key_store`: the
 // macOS Keychain, the Secret Service on Linux, #510, or the Windows Credential Manager, #1210); the server says only whether
 // one is set, and the API-key writer is listed, first, once it is. Below it, the OpenAI-compatible API (ticket #367): a base URL, kept in `settings.json` as
 // `summaries.base_url` (none: OpenAI's own), and an optional key, kept in the same store, as a local Ollama needs none.
 
 import { confirmed, drawWithStatus, failure, hint, invoke, messageOf, pressable, statusLine, text } from "./dom.js";
-import { type SwitchboardHooks, switchboardSection } from "./switchboard.js";
+import { newTabLink, type SwitchboardHooks, switchboardSection } from "./switchboard.js";
 import type { Settings } from "./settings.js";
 import type { Plan, Writers, WriterKind, WriterTest } from "./types.js";
 
@@ -95,6 +95,9 @@ const keyErrors: Partial<Record<WriterKind, string>> = {};
 /** Whether PR briefs can be written: until the list is known, yes. */
 export const briefsWritten = () => list?.briefs ?? true;
 
+/** Whether Claude Code was found, which what is only about it follows (#1673): until the list is known, yes. */
+export const claudeFound = () => list?.writers.some((w) => w.kind === "claude" && w.found) ?? true;
+
 function select(id: string, title: string, options: { value: string; label: string; disabled?: boolean }[], value: string, change: (value: string) => void) {
   const node = text("select", "", "field");
   node.id = id;
@@ -169,7 +172,8 @@ function draw(panel: HTMLElement, hooks: Hooks) {
   } else if (!known.summaries_on) {
     nodes.push(text("p", "Summaries are off until a writer passes Test.", "writer-outcome"));
   }
-  nodes.push(...keyRow(panel, hooks, known), ...openaiRow(panel, hooks, known), ...planRow(panel, hooks));
+  nodes.push(...keyRow(panel, hooks, known), ...openaiRow(panel, hooks, known), ...(claudeFound() ? planRow(panel, hooks) : []));
+  followClaude();
   const briefs = briefsLine(known);
   if (briefs) {
     const shown = text("p", briefs, "writer-briefs");
@@ -193,6 +197,13 @@ function programRow(panel: HTMLElement, hooks: Hooks, known: Writers, writer?: W
   const row = field("Program", pick);
   if (!writer || !keepsCopies.includes(writer.kind)) return [row];
   const note = text("p", `${writer.name} may keep its own copy of what plotkeeper sends it, such as your prompts.`, "writer-hint");
+  // Read in https://antigravity.google/terms, section 5, on 2026-12-26: Google uses "Interactions" to improve its products unless a setting is turned off.
+  if (writer.kind === "agy")
+    note.append(
+      " By ",
+      newTabLink("Antigravity's terms", "https://antigravity.google/terms", "What Google may do with what Antigravity is sent; opens in a new tab"),
+      ", on a personal plan Google may use it to improve its products and AI models, unless you turn that off in Antigravity's settings.",
+    );
   note.id = "writer-copies";
   pick.setAttribute("aria-describedby", `${pick.getAttribute("aria-describedby") ?? ""} ${note.id}`.trim());
   return [row, note];
@@ -506,4 +517,12 @@ export function writersIn(box: HTMLElement) {
 
 // The Switchboard section, built once like the writer's, so its select keeps following the settings.
 let switchboardNode: HTMLElement | null = null;
-const switchboard = (hooks: Hooks) => (switchboardNode ??= switchboardSection(hooks));
+function switchboard(hooks: Hooks): HTMLElement {
+  switchboardNode ??= switchboardSection(hooks);
+  followClaude();
+  return switchboardNode;
+}
+function followClaude() {
+  const line = switchboardNode?.querySelector<HTMLElement>(".switchboard-status-line");
+  if (line) line.hidden = !claudeFound();
+}

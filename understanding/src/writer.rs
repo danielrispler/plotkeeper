@@ -78,7 +78,7 @@ impl WriterKind {
     pub fn name(self) -> &'static str {
         match self {
             WriterKind::Claude => "Claude",
-            WriterKind::Agy => "agy",
+            WriterKind::Agy => "Antigravity",
             WriterKind::Codex => "Codex",
             WriterKind::Copilot => "Copilot",
             WriterKind::Cursor => "Cursor",

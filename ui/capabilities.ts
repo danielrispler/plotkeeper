@@ -7,7 +7,7 @@ type WithCapabilities = { capabilities: Capabilities };
 export const reports = (session: WithCapabilities, what: Exclude<keyof Capabilities, "agent" | "transcript_format">): boolean => session.capabilities[what];
 
 // An agent's display name, as the header's model line and the usage glance show it: one entry an agent; one not here shows its id.
-export const agentNames: Record<string, string> = { claude: "Claude", agy: "agy", codex: "Codex", qwen: "Qwen Code", cursor: "Cursor", copilot: "Copilot", opencode: "OpenCode", cline: "Cline" };
+export const agentNames: Record<string, string> = { claude: "Claude", agy: "Antigravity", codex: "Codex", qwen: "Qwen Code", cursor: "Cursor", copilot: "Copilot", opencode: "OpenCode", cline: "Cline" };
 
 // A model's short name, read from the model's own name: "claude-opus-5-5" is "Opus 5.5", "gemini-3.8-flash-high" is
 // "Flash high". A name with no word in it shows whole.
@@ -24,7 +24,7 @@ function shortModel(model: string): string {
   return name ? name.charAt(0).toUpperCase() + name.slice(1) : model;
 }
 
-// The header's model line: the agent's mark and the latest model's short name, "Claude · Opus 5.5" or "agy · Flash high".
+// The header's model line: the agent's mark and the latest model's short name, "Claude · Opus 5.5" or "Antigravity · Flash high".
 // The model is in the transcript when the agent's capabilities say so (Claude's), else on the session (agy's).
 export function modelLine(session: Pick<Session, "capabilities" | "model" | "transcript">): string {
   const { agent } = session.capabilities;
