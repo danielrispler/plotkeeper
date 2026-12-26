@@ -85,7 +85,14 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
     match name {
         "sessions" => Ok(crate::sessions(app)),
         "hidden_sessions" => Ok(crate::hidden_sessions(app)),
-        "select" => out(crate::select(app, arg(a, "id")?)),
+        "history" => out(crate::session_history(
+            app,
+            &arg::<String>(a, "query")?,
+            arg(a, "view")?,
+            arg::<Option<_>>(a, "before")?.as_ref(),
+        )),
+        "history_row" => out(crate::history_row(app, &arg::<String>(a, "id")?)),
+        "select" => res(crate::select(arc, arg(a, "id")?)),
         "open" => out(crate::open(app, arg(a, "agent_id")?)),
         "selected" => out(crate::selected(app)),
         "subagent_log" => out(crate::subagent_log(
@@ -119,8 +126,8 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "name")?,
         )),
         "rename" => res(crate::rename(arg(a, "id")?, arg(a, "name")?)),
-        "delete_session" => res(crate::delete_session(arg(a, "id")?)),
-        "unhide_session" => res(crate::unhide_session(arg(a, "id")?)),
+        "delete_session" => res(crate::delete_session(app, arg(a, "id")?)),
+        "unhide_session" => res(crate::unhide_session(app, arg(a, "id")?)),
         "clear_session" => res(crate::clear_session(
             arg(a, "id")?,
             arg(a, "last_event_at")?,

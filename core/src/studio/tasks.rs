@@ -35,7 +35,7 @@ impl Studio {
     /// branch: what the shell asks `gh pr view` about, off the poll (danielrispler/Falinks#461, decision 19).
     pub fn branches(&self) -> Vec<BranchQuery> {
         let mut seen = BTreeMap::new();
-        for session in self.sessions.values() {
+        for session in self.known() {
             let shown = self.selected.as_ref() == Some(&session.agent.id);
             if let Some(branch) = &session.identity.branch
                 && (session.state != State::Ended || shown)
@@ -50,11 +50,11 @@ impl Studio {
         seen.into_values().collect()
     }
 
-    /// The tasks the shell looks up for **Landed**: each worktree of a listed session that is under
+    /// The tasks the shell looks up for **Landed**: each worktree of a listed session, or of the one in the viewing slot, that is under
     /// `.claude/worktrees/`, once, with its branch and issue.
     pub fn task_queries(&self) -> Vec<TaskQuery> {
         let mut queries = BTreeMap::<String, TaskQuery>::new();
-        for session in self.sessions() {
+        for session in self.sessions().into_iter().chain(self.in_slot()) {
             let Some(path) = task_path(&session.cwd) else {
                 continue;
             };
@@ -94,13 +94,13 @@ impl Studio {
     /// What the shell last found about the task session `id` works in, `None` in the main checkout
     /// or before the first lookup.
     pub fn task_facts(&self, id: &str) -> Option<TaskFacts> {
-        let path = task_path(&self.sessions.get(id)?.cwd)?;
+        let path = task_path(&self.session(id)?.cwd)?;
         self.tasks.get(&path).copied()
     }
 
     /// The task folder session `id` works in, `None` in the main checkout or for no such session.
     pub fn task_of(&self, id: &str) -> Option<String> {
-        task_path(&self.sessions.get(id)?.cwd)
+        task_path(&self.session(id)?.cwd)
     }
 
     /// Whether `session`'s task has landed: its work has shipped, so removing its worktree loses
@@ -128,7 +128,7 @@ impl Studio {
     /// The shell found `pr` for `branch`; returns whether any session's name changed.
     pub fn set_pr(&mut self, branch: &str, pr: Option<u64>) -> bool {
         let mut changed = false;
-        for session in self.sessions.values_mut() {
+        for session in self.known_mut() {
             let identity = &mut session.identity;
             if identity.branch.as_deref() == Some(branch) && identity.pr != pr {
                 identity.pr = pr;

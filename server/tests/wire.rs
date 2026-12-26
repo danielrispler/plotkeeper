@@ -670,6 +670,7 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
             studio_server::hidden_session(studio.session("s1").unwrap()),
         ));
     }
+    samples.extend(history());
     write(
         env!("CARGO_MANIFEST_DIR"),
         "server",
@@ -680,9 +681,47 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
             "ProjectMark",
             "Wired",
             "HiddenSession",
+            "HistoryCounts",
+            "SessionHistory",
         ],
         &samples,
     );
+}
+
+/// A page of History (#1530): a row with every field filled, then one with none, and the counts alone, as the event sends them.
+fn history() -> [Sample; 2] {
+    use studio_server::{HistoryCounts, HistoryRow, SessionHistory};
+    let counts = HistoryCounts {
+        history: 2,
+        hidden: 1,
+    };
+    let row = HistoryRow {
+        id: "s1".into(),
+        name: "Add a parser".into(),
+        project: "/w".into(),
+        folder: "/w/app".into(),
+        branch: Some("main".into()),
+        agent: "claude".into(),
+        last_event_at: 1_793_265_004_210,
+        turns: 3,
+        hidden: false,
+        in_history: true,
+        unreadable: false,
+    };
+    let bare = HistoryRow {
+        branch: None,
+        unreadable: true,
+        ..row.clone()
+    };
+    let page = SessionHistory {
+        rows: vec![row, bare],
+        more: true,
+        counts,
+    };
+    [
+        ("HistoryCounts", json(counts)),
+        ("SessionHistory", json(page)),
+    ]
 }
 
 // @law: wire-types-agree

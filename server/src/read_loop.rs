@@ -1,12 +1,13 @@
 //! The read loop (danielrispler/plotkeeper#324, spec #319 "The server"): it reads the event log's day files from where the
 //! saved state stopped, or from the first, each to its end and then the next (spec #1072), and sends what changed to the
-//! [`Sink`](crate::Sink) the shell set: the session list, the hidden sessions, the selection, the cards, the notices (a
-//! `notification` event). It holds no window: whether Daniel is looking comes from the sink's `focused`. It never marks a
+//! [`Sink`](crate::Sink) the shell set: the session list, the hidden sessions, History's counts, the selection, the cards, the
+//! notices (a `notification` event). It holds no window: whether Daniel is looking comes from the sink's `focused`. It never marks a
 //! session seen: the page does, on Daniel's act (`see_session`, #1019).
 
 use crate::{
-    App, CardsKey, PROCESS_CHECK, append_to, cards, current_cards_key, hidden_sessions,
-    process_ends, refresh_landed, report, resume, save_roots, save_state, selected,
+    App, CardsKey, HistoryCounts, PROCESS_CHECK, append_to, cards, current_cards_key,
+    hidden_sessions, history_counts, process_ends, refresh_landed, report, resume, save_roots,
+    save_state, selected,
     session_files::{self, Again, Moved, SessionFiles},
     sessions, set_state_aside, unsaved, warn_log,
 };
@@ -32,6 +33,7 @@ use studio_understanding::{
 struct Sent {
     list: Option<serde_json::Value>,
     hidden: Option<serde_json::Value>,
+    history: Option<HistoryCounts>,
     projects: Option<Vec<crate::projects::Project>>,
     selected: Option<serde_json::Value>,
     cards: Option<CardsKey>,
@@ -49,8 +51,8 @@ impl Sent {
         }
     }
 
-    /// Sends the session list, the hidden sessions, the saved projects and the selection, each only if it changed. A
-    /// session in a repository not yet saved adds it first (`projects.rs`).
+    /// Sends the session list, the hidden sessions, how many History holds, the saved projects and the selection, each only if
+    /// it changed. A session in a repository not yet saved adds it first (`projects.rs`).
     fn list(&mut self, app: &App) {
         see_projects(app);
         let projects = app.projects.list();
@@ -68,6 +70,12 @@ impl Sent {
         if self.hidden.as_ref() != Some(&hidden) {
             app.events.emit("hidden", hidden.clone());
             self.hidden = Some(hidden);
+        }
+        let history = history_counts(app);
+        if self.history != Some(history) {
+            app.events
+                .emit("history", serde_json::to_value(history).unwrap());
+            self.history = Some(history);
         }
         let selected = selected(app);
         if self.selected.as_ref() != Some(&selected) {
@@ -180,7 +188,7 @@ fn tidy_kept(kept: &Path, mut stored: impl FnMut(&KeptTurnFiles) -> bool) {
 /// `lists` keeps what each file read so far holds, those just `Moved` first.
 fn in_file(app: &App, files: &SessionFiles, lists: &mut Moved, line: &KeptTurnFiles) -> bool {
     let id = &line.session_id;
-    if app.core().session(id).is_some() || files.find(id).is_none() {
+    if app.core().in_memory(id).is_some() || files.find(id).is_none() {
         return false;
     }
     let lists = lists.entry(id.clone()).or_insert_with(|| {
@@ -384,6 +392,7 @@ impl Follower {
             app.core().read_from(again.from.clone());
             read_to = Some(again.from.clone());
         }
+        session_files::hand_work(app);
         Follower {
             app: app.clone(),
             log: log.to_path_buf(),
@@ -612,11 +621,17 @@ impl Follower {
 
     /// Moves the old sessions to their files, each with its turns' files of `kept`. Not when a day could not be read, as
     /// their files would say that it was, nor when a refused state could not be set aside: the next start tries both again.
+    /// Either way the index then follows the files.
     fn store_old(&self, now: u64, kept: &[KeptTurnFiles]) -> Moved {
-        match self.read_to.as_ref().filter(|_| self.saves) {
+        let moved = match self.read_to.as_ref().filter(|_| self.saves) {
             Some(through) => session_files::store_old(&self.app, &self.log, now, through, kept),
             None => Moved::new(),
+        };
+        if !moved.is_empty() {
+            session_files::hand_work(&self.app);
         }
+        session_files::tend(&self.app);
+        moved
     }
 
     /// Does what one live line's output asks.

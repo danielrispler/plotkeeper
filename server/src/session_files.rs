@@ -5,6 +5,9 @@
 //! changes (`store_old`), and leaves memory only once the file was read back equal. Its next line in the log brings it back
 //! (`SessionFiles::takes`). The file stays where it is then, so a session can be in both: the copy read through the later
 //! place in the log wins, and no line at or before the file's place is applied to it again.
+//!
+//! The files are the truth. `sessions/index.jsonl` keeps their summaries, so a start reads only the files it has no fitting
+//! row of (#1530).
 
 use crate::{App, SAVE_TARGET, unsaved};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
@@ -14,8 +17,13 @@ use std::{
     fs::{self, File},
     io::{self, BufRead, BufReader, ErrorKind, Read, Write},
     path::{Path, PathBuf},
+    sync::Arc,
+    thread,
+    time::UNIX_EPOCH,
 };
-use studio_core::{KeptTurnFiles, Position, Session, StoredSession, Work, whole_json};
+use studio_core::{
+    KeptTurnFiles, Position, Session, StoredSession, StoredWork, Studio, Work, whole_json,
+};
 use studio_understanding::RoundStatus;
 
 /// The file format's version, its own and not the saved state's `FORMAT`. A new field has a default and leaves it. A change
@@ -59,7 +67,6 @@ pub struct Summary {
 impl Summary {
     fn of(stored: &StoredSession, through: &Position, migrated: BTreeMap<String, u64>) -> Self {
         let session = stored.session();
-        let branch = (session.transcript.branch.as_ref()).or(session.identity.branch.as_ref());
         let roots: BTreeSet<&str> = session.turn_roots().collect();
         Summary {
             version: VERSION,
@@ -69,7 +76,7 @@ impl Summary {
             name: shown_name(session),
             project: session.project.clone(),
             folder: session.cwd.clone(),
-            branch: branch.cloned(),
+            branch: shown_branch(session).cloned(),
             agent: session.capabilities.agent.into(),
             started_at: session.agent.started_at,
             last_event_at: session.agent.last_event_at,
@@ -79,6 +86,32 @@ impl Summary {
             off_list: session.off_list,
             work: session.work.clone(),
             roots: roots.into_iter().map(str::to_owned).collect(),
+        }
+    }
+
+    /// What is left to say of session `id` whose file can't say it, last written at `modified`.
+    fn unread(id: String, modified: u64) -> Self {
+        Summary {
+            version: VERSION,
+            name: id.clone(),
+            ids: vec![id],
+            through: Position {
+                file: String::new(),
+                offset: 0,
+            },
+            migrated: BTreeMap::new(),
+            project: String::new(),
+            folder: String::new(),
+            branch: None,
+            agent: String::new(),
+            started_at: 0,
+            last_event_at: modified,
+            turns: 0,
+            ended: true,
+            hidden: false,
+            off_list: false,
+            work: Work::default(),
+            roots: Vec::new(),
         }
     }
 
@@ -109,8 +142,13 @@ pub(crate) fn before(a: &Position, b: &Position) -> bool {
     order(a) < order(b)
 }
 
+/// The page's branch of `session`: its transcript's, else the one that names it.
+pub(crate) fn shown_branch(session: &Session) -> Option<&String> {
+    (session.transcript.branch.as_ref()).or(session.identity.branch.as_ref())
+}
+
 /// The page's name of `session` (`sessionName` in `ui/list-model.ts`).
-fn shown_name(session: &Session) -> String {
+pub(crate) fn shown_name(session: &Session) -> String {
     if let Some(name) = &session.name {
         return name.clone();
     }
@@ -140,29 +178,105 @@ fn first_words(session: &Session) -> String {
     }
 }
 
+/// How a file was when its row was written: one that differs is another file.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Stamp {
+    bytes: u64,
+    /// When it was last written, in nanoseconds of Unix time.
+    modified: u64,
+}
+
+impl Stamp {
+    fn of(file: &Path) -> Option<Self> {
+        let metadata = fs::metadata(file).ok()?;
+        let modified = metadata.modified().ok()?;
+        Some(Stamp {
+            bytes: metadata.len(),
+            modified: (modified.duration_since(UNIX_EPOCH).ok()?.as_nanos())
+                .try_into()
+                .ok()?,
+        })
+    }
+}
+
+/// A line of the index: a file's summary, and how the file was. With no stamp the next start reads the file again.
+#[derive(Clone, Serialize, Deserialize)]
+struct Row {
+    stamp: Option<Stamp>,
+    summary: Summary,
+}
+
+/// The index's name in the folder of the files.
+const INDEX: &str = "index.jsonl";
+
+/// The rows of the index in `dir`, by their files' names. A line that does not read has none, and neither has its file.
+fn read_index(dir: &Path) -> HashMap<String, Row> {
+    let bytes = fs::read(dir.join(INDEX)).unwrap_or_default();
+    let rows = bytes.split(|b| *b == b'\n');
+    rows.filter_map(|line| serde_json::from_slice::<Row>(line).ok())
+        .filter_map(|row| Some((file_name(row.summary.ids.first()?), row)))
+        .collect()
+}
+
+/// The name of the file of the session whose own id is `id`. An id is an agent's word, so what no file's name may hold is
+/// written as `%` and its bytes in hex.
+fn file_name(id: &str) -> String {
+    let written = id.bytes().map(|byte| match byte {
+        b'-' | b'_' | b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' => char::from(byte).to_string(),
+        _ => format!("%{byte:02x}"),
+    });
+    let name: String = written.collect();
+    name + ".session"
+}
+
+/// The id that `file_name` wrote as `name`.
+fn id_of(name: &str) -> String {
+    let mut parts = name.trim_end_matches(".session").split('%');
+    let mut id = parts.next().unwrap_or_default().as_bytes().to_vec();
+    for part in parts {
+        let byte = part
+            .get(..2)
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        id.extend(byte);
+        id.extend(part.get(2..).unwrap_or_default().bytes());
+    }
+    String::from_utf8_lossy(&id).into_owned()
+}
+
+/// What is known of one session's file.
+struct Entry {
+    row: Row,
+    /// Whether it reads whole, once this run looked.
+    whole: Option<bool>,
+}
+
 /// The stored sessions' files. Whoever moves a session to its file or back holds this for as long, and takes it before the
 /// core.
 pub struct SessionFiles {
     dir: PathBuf,
     /// Whether the folder could be listed. A start that could not tell what is stored stores nothing.
     listed: bool,
-    /// Each file's summary, by its session's own id.
-    summaries: HashMap<String, Summary>,
+    /// What is known of each file, by its session's own id.
+    entries: HashMap<String, Entry>,
     /// The session's own id by each of its ids.
     own: HashMap<String, String>,
-    /// Whether a file read whole when this run last tried, by its session's own id.
-    whole: HashMap<String, bool>,
+    /// The files the index had no fitting row of, by their sessions' own ids: `tend` reads each whole.
+    unchecked: Vec<String>,
+    /// Whether the index on the disk differs from `entries`.
+    changed: bool,
 }
 
 impl SessionFiles {
-    /// The files in the folder `dir`, each known by its first line. One whose first line can't be read stays as it is.
+    /// The files in the folder `dir`, each known by its row in the index or, when that doesn't fit it, by its first line. One
+    /// whose first line can't be read either stays as it is, known by its row or else by its name.
     pub fn open(dir: PathBuf) -> Self {
         let mut files = SessionFiles {
             dir,
             listed: true,
-            summaries: HashMap::new(),
+            entries: HashMap::new(),
             own: HashMap::new(),
-            whole: HashMap::new(),
+            unchecked: Vec::new(),
+            changed: false,
         };
         let entries = match fs::read_dir(&files.dir) {
             Err(e) if e.kind() == ErrorKind::NotFound => return files,
@@ -175,39 +289,87 @@ impl SessionFiles {
             }
             Ok(entries) => entries,
         };
+        let mut index = read_index(&files.dir);
         for path in entries.flatten().map(|entry| entry.path()) {
-            if path.extension().is_none_or(|e| e != "session") {
+            let Some(name) = (path.file_name().and_then(|n| n.to_str()))
+                .filter(|name| name.ends_with(".session"))
+            else {
+                continue;
+            };
+            let stamp = Stamp::of(&path);
+            let row = index.remove(name);
+            // A row of a newer format may leave out what this build should say of its file.
+            let fits =
+                |row: &Row| stamp.is_some() && row.stamp == stamp && row.summary.version <= VERSION;
+            if let Some(row) = row.as_ref().filter(|row| fits(row)) {
+                files.know(row.clone(), None);
                 continue;
             }
+            files.changed = true;
             match read_summary(&path) {
-                Ok(summary) => files.know(summary),
-                Err(e) => log::warn!("read the stored session {}: {e}", path.display()),
+                Ok(summary) => {
+                    files.unchecked.push(summary.id().to_owned());
+                    files.know(Row { stamp, summary }, None);
+                }
+                Err((e, newer)) => {
+                    log::warn!("read the stored session {}: {e}", path.display());
+                    let modified = stamp.map_or(0, |s| s.modified / 1_000_000);
+                    let summary = newer
+                        .or(row.map(|row| row.summary))
+                        .unwrap_or_else(|| Summary::unread(id_of(name), modified));
+                    let row = Row {
+                        stamp: None,
+                        summary,
+                    };
+                    files.know(row, Some(false));
+                }
             }
         }
+        files.changed |= !index.is_empty();
         files
     }
 
-    fn know(&mut self, summary: Summary) {
-        let id = summary.id().to_owned();
-        for own in &summary.ids {
+    fn know(&mut self, row: Row, whole: Option<bool>) {
+        let id = row.summary.id().to_owned();
+        for own in &row.summary.ids {
             self.own.insert(own.clone(), id.clone());
         }
-        self.summaries.insert(id, summary);
+        self.entries.insert(id, Entry { row, whole });
     }
 
     /// Whether no session is stored, so no line of the log needs a look.
     pub fn is_empty(&self) -> bool {
-        self.summaries.is_empty()
+        self.entries.is_empty()
     }
 
     /// Every stored session's summary, in no order, those of sessions that came back to memory since among them.
     pub fn summaries(&self) -> impl Iterator<Item = &Summary> {
-        self.summaries.values()
+        self.entries.values().map(|entry| &entry.row.summary)
+    }
+
+    /// The stored sessions to show beside those in memory, `core`'s, each with whether its file is known to be damaged. One
+    /// that came back is memory's alone, but a damaged file shows beside what memory has of its session since, which holds
+    /// less.
+    pub(crate) fn beside<'a>(
+        &'a self,
+        core: &'a Studio,
+    ) -> impl Iterator<Item = (&'a Summary, bool)> {
+        self.entries.values().filter_map(|entry| {
+            let summary = &entry.row.summary;
+            let damaged = entry.whole == Some(false);
+            let held = summary.ids.iter().find_map(|id| core.in_memory(id));
+            let shows = held.is_none_or(|s| {
+                damaged
+                    && (s.agent.id.as_str(), s.agent.started_at)
+                        != (summary.id(), summary.started_at)
+            });
+            shows.then_some((summary, damaged))
+        })
     }
 
     /// The summary of the session that has id `id`, any of its ids.
     pub fn find(&self, id: &str) -> Option<&Summary> {
-        self.summaries.get(self.own.get(id)?)
+        Some(&self.entries.get(self.own.get(id)?)?.row.summary)
     }
 
     /// The whole session of the file of `id`, any of its ids.
@@ -216,25 +378,106 @@ impl SessionFiles {
         Ok(read(&self.file(own))?.1)
     }
 
-    /// The file of the session whose own id is `id`. An id is an agent's word, so what no file's name may hold is written
-    /// as `%` and its bytes in hex.
+    /// The file of the session whose own id is `id`.
     fn file(&self, id: &str) -> PathBuf {
-        let written = id.bytes().map(|byte| match byte {
-            b'-' | b'_' | b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' => char::from(byte).to_string(),
-            _ => format!("%{byte:02x}"),
-        });
-        let name: String = written.collect();
-        self.dir.join(name + ".session")
+        self.dir.join(file_name(id))
     }
 
-    /// Whether the file of the session `own` reads whole, read once a run: a damaged one is said, and stands for nothing.
-    fn reads(&mut self, own: &str) -> bool {
-        if let Some(whole) = self.whole.get(own) {
-            return *whole;
+    /// `load`, by the session's own id, and keeps whether the file read whole: a damaged one is said, and stands for nothing.
+    fn load_noting(&mut self, own: &str) -> io::Result<StoredSession> {
+        let loaded = self.load(own);
+        if let Err(e) = &loaded {
+            log::warn!("read the stored session {own}: {e}");
         }
-        let whole = self.load(own).map_or_else(|e| damaged(own, &e), |_| true);
-        self.whole.insert(own.into(), whole);
-        whole
+        if let Some(entry) = self.entries.get_mut(own) {
+            entry.whole = Some(loaded.is_ok());
+            if loaded.is_err() && entry.row.stamp.take().is_some() {
+                self.changed = true;
+            }
+        }
+        loaded
+    }
+
+    /// Whether the file of the session `own` reads whole, read once a run.
+    fn reads(&mut self, own: &str) -> bool {
+        match self.entries.get(own).and_then(|entry| entry.whole) {
+            Some(whole) => whole,
+            None => self.load_noting(own).is_ok(),
+        }
+    }
+
+    /// Brings the stored session `own` back to memory: the one Daniel has open as it is, any other from its file, with the
+    /// card store's facts when `facts`.
+    fn bring_back(&mut self, app: &App, own: &str, facts: bool) -> io::Result<()> {
+        if app.core().slot_comes_back(own) {
+            return Ok(());
+        }
+        let mut stored = self.load_noting(own)?;
+        if facts {
+            unsaved(app.cards().restore_session(stored.session_mut()));
+        }
+        app.core().come_back(stored);
+        Ok(())
+    }
+
+    /// Session `id` in memory, any of its ids, brought back to it when it is stored; `None` for one that is nowhere, and why
+    /// when its file can't be read.
+    pub(crate) fn whole_session(&mut self, app: &App, id: &str) -> Result<Option<Session>, String> {
+        let stored = self.own.get(id).cloned();
+        if let Some(own) = stored.filter(|_| app.core().in_memory(id).is_none()) {
+            self.bring_back(app, &own, true)
+                .map_err(|e| self.unreadable(&own, &e))?;
+        }
+        Ok(app.core().in_memory(id).cloned())
+    }
+
+    /// Opens session `id`, any of its ids, in the core's viewing slot when it is not in memory. Returns whether it did: not
+    /// when it is nowhere. A file that can't be read says why.
+    pub(crate) fn open_in_slot(&mut self, app: &App, id: &str) -> Result<bool, String> {
+        let stored = self.own.get(id).cloned();
+        let Some(own) = stored.filter(|_| app.core().in_memory(id).is_none()) else {
+            return Ok(false);
+        };
+        let mut stored = (self.load_noting(&own)).map_err(|e| self.unreadable(&own, &e))?;
+        unsaved(app.cards().restore_session(stored.session_mut()));
+        app.core().view_stored(stored);
+        Ok(true)
+    }
+
+    /// Refuses a line of the log about session `id` that nothing would apply: it is only in a file that can't be read.
+    pub(crate) fn changeable(&mut self, app: &App, id: &str) -> Result<(), String> {
+        let stored = self.own.get(id).cloned();
+        match stored.filter(|_| app.core().session(id).is_none()) {
+            Some(own) => (self.load_noting(&own).map(drop)).map_err(|e| self.unreadable(&own, &e)),
+            None => Ok(()),
+        }
+    }
+
+    /// The words that say the file of session `own` can't be read.
+    fn unreadable(&self, own: &str, e: &io::Error) -> String {
+        let file = self.file(own);
+        format!(
+            "This session can't be read from its file, {}: {e}",
+            file.display()
+        )
+    }
+
+    /// Writes the index when it differs from what is known, in place of the old one.
+    fn write_index(&mut self) {
+        if !self.changed {
+            return;
+        }
+        let mut rows: Vec<&Row> = self.entries.values().map(|entry| &entry.row).collect();
+        rows.sort_by_key(|row| row.summary.id());
+        let mut text = Vec::new();
+        for row in rows {
+            text.extend(whole_json(row));
+            text.push(b'\n');
+        }
+        match studio_workbench::write_atomic(&self.dir.join(INDEX), &text) {
+            Ok(()) => self.changed = false,
+            Err(e) => log::warn!("write the index of the stored sessions: {e}"),
+        }
     }
 
     /// Whether the log line of session `id` that starts at `at` is to be applied: not when its file was read through it.
@@ -244,25 +487,13 @@ impl SessionFiles {
         let Some(own) = self.own.get(id).cloned() else {
             return true;
         };
-        if self.summaries[&own].covers(at) {
+        if self.entries[&own].row.summary.covers(at) {
             // With a damaged file, what the log still has of the session is all there is.
             return !self.reads(&own);
         }
-        if app.core().session(&own).is_some() || self.whole.get(&own) == Some(&false) {
-            return true;
-        }
-        match self.load(&own) {
-            Ok(mut stored) => {
-                if live {
-                    unsaved(app.cards().restore_session(stored.session_mut()));
-                }
-                self.whole.insert(own, true);
-                app.core().come_back(stored);
-            }
-            Err(e) => {
-                let whole = damaged(&own, &e);
-                self.whole.insert(own, whole);
-            }
+        if app.core().in_memory(&own).is_none() && self.entries[&own].whole != Some(false) {
+            // A damaged file is said, and the line is then applied to a session of its own.
+            self.bring_back(app, &own, live).ok();
         }
         true
     }
@@ -275,10 +506,10 @@ impl SessionFiles {
     pub(crate) fn settle(&mut self, app: &App, log: &Path, read_to: &Position) -> Option<Again> {
         let mut again: Option<Again> = None;
         let mut core = app.core();
-        let stored: Vec<Summary> = self.summaries.values().cloned().collect();
+        let stored: Vec<Summary> = self.summaries().cloned().collect();
         for summary in stored {
             let copies: BTreeMap<String, u64> = (summary.ids.iter())
-                .filter_map(|id| core.session(id))
+                .filter_map(|id| core.in_memory(id))
                 .map(|s| (s.agent.id.clone(), s.agent.started_at))
                 .collect();
             let later = !before(&summary.through, read_to);
@@ -315,10 +546,36 @@ impl SessionFiles {
     }
 }
 
-/// Says that the file of session `id` can't be read; false, as what `SessionFiles::whole` keeps of it.
-fn damaged(id: &str, e: &io::Error) -> bool {
-    log::error!("read the stored session {id}: {e}");
-    false
+/// Gives the core the work of every ended session that has a file.
+pub(crate) fn hand_work(app: &App) {
+    let files = app.session_files();
+    let ended = files.summaries().filter(|summary| summary.ended);
+    let work = ended.map(|summary| StoredWork {
+        id: summary.id().into(),
+        started_at: summary.started_at,
+        work: summary.work.clone(),
+    });
+    app.core().keep_stored_work(work.collect());
+}
+
+/// Brings the index up to the files on a thread of its own, when it differs: each file it had no fitting row of is read
+/// whole first, so that a damaged one is known. The files are locked for one at a time.
+pub(crate) fn tend(app: &Arc<App>) {
+    let mut files = app.session_files();
+    if !files.changed {
+        return;
+    }
+    let unchecked = std::mem::take(&mut files.unchecked);
+    drop(files);
+    let app = app.clone();
+    thread::spawn(move || {
+        for own in unchecked {
+            if !app.session_files().reads(&own) {
+                app.list_changed();
+            }
+        }
+        app.session_files().write_index();
+    });
 }
 
 /// A stretch of the log that a start reads again for some sessions alone.
@@ -329,11 +586,15 @@ pub(crate) struct Again {
     pub(crate) ids: HashSet<String>,
 }
 
-/// Reads the first line of the session file `path`.
-fn read_summary(path: &Path) -> io::Result<Summary> {
+/// Reads the first line of the session file `path`. One of a newer format is an error, with what of it this build knows.
+fn read_summary(path: &Path) -> Result<Summary, (io::Error, Option<Summary>)> {
     let mut line = Vec::new();
-    BufReader::new(File::open(path)?).read_until(b'\n', &mut line)?;
-    summary(&line)
+    let read = File::open(path).and_then(|file| BufReader::new(file).read_until(b'\n', &mut line));
+    read.map_err(|e| (e, None))?;
+    summary(&line).map_err(|e| {
+        let known = serde_json::from_slice::<Summary>(&line).ok();
+        (e, known.filter(|known| !known.ids.is_empty()))
+    })
 }
 
 fn summary(line: &[u8]) -> io::Result<Summary> {
@@ -426,8 +687,9 @@ pub(crate) fn store_old(
                 drop(core);
                 let lists = stored.session().turns.iter();
                 let lists = lists.map(|turn| turn.files.is_some()).collect();
-                files.whole.insert(own.clone(), true);
-                files.know(summary);
+                let stamp = Stamp::of(&files.file(&own));
+                files.know(Row { stamp, summary }, Some(true));
+                files.changed = true;
                 moved.insert(own, lists);
             }
         }
@@ -517,7 +779,7 @@ fn prepare(
 /// later part of (its file was damaged, or a newer plotkeeper's) stays, and so does that part, in memory.
 fn write(file: &Path, summary: &Summary, stored: &StoredSession) -> io::Result<()> {
     if file.try_exists()? {
-        let old = read_summary(file)?;
+        let old = read_summary(file).map_err(|(e, _)| e)?;
         if (old.id(), old.started_at) != (summary.id(), summary.started_at) {
             return Err(io::Error::other("its older file holds more than memory"));
         }

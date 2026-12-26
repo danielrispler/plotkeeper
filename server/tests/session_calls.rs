@@ -276,7 +276,7 @@ fn a_row_of_the_list_is_the_session_with_whether_it_landed_and_its_line() {
         let id = row["id"].as_str().unwrap().to_owned();
         row.as_object_mut().unwrap().remove("line").unwrap();
         row["landed"] = false.into();
-        let selected = studio_server::select(&app, Some(id.clone()));
+        let selected = studio_server::select(&app, Some(id.clone())).unwrap();
         assert_eq!(row, selected["session"], "{id}");
     }
 }

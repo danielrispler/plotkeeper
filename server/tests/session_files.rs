@@ -13,7 +13,7 @@ use std::{
     },
 };
 use studio_server::{App, Follower};
-use studio_understanding::{CardStore, Effects, FakeWriter, RiskNotes};
+use studio_understanding::{CardStore, Effects, FakeWriter, MapParts, RiskNotes};
 
 const DAY: u64 = 24 * 60 * 60 * 1000;
 /// 50 years after 2026-12-02, a span the real clock is not in, so no pass ends a session as idle.
@@ -29,6 +29,18 @@ impl Effects for NoEffects {
     fn list(&self) {}
     fn name(&self, _: &str, _: &str) {}
     fn log(&self, _: String) {}
+    fn map_parts(&self, _: &str) -> Option<MapParts> {
+        Some(MapParts {
+            project: "/w/app".into(),
+            parts: Vec::new(),
+        })
+    }
+}
+
+struct NoPage;
+
+impl studio_server::api::Page for NoPage {
+    fn focus(&self, _: bool) {}
 }
 
 /// A data folder of the test's own.
@@ -157,12 +169,50 @@ impl Running {
         lines.join("\n")
     }
 
+    /// The page's call `name`.
+    fn call(&self, name: &str, args: Value) -> Result<Value, String> {
+        studio_server::api::call(&self.app, &NoPage, name, args).map_err(|e| match e {
+            studio_server::api::Failure::Failed(why) => why,
+            other => panic!("{name}: {other:?}"),
+        })
+    }
+
+    /// The first page of History's `view` that `query` matches.
+    fn history(&self, view: &str, query: &str) -> Value {
+        let args = json!({ "view": view, "query": query, "before": null });
+        self.call("history", args).unwrap()
+    }
+
+    /// The ids of the rows of a view, those that can't be read with a `!` after them.
+    fn rows(&self, view: &str, query: &str) -> Vec<String> {
+        shown(&self.history(view, query))
+    }
+
     fn turns(&self, id: &str) -> Vec<String> {
         let core = self.app.core();
         let session = core.session(id).expect("in memory");
         let turns = session.turns.iter().map(|t| t.prompt.clone()).collect();
         drop(core);
         turns
+    }
+}
+
+fn shown(history: &Value) -> Vec<String> {
+    let rows = history["rows"].as_array().unwrap().iter();
+    let mark = |row: &Value| if row["unreadable"] == true { "!" } else { "" };
+    rows.map(|row| format!("{}{}", row["id"].as_str().unwrap(), mark(row)))
+        .collect()
+}
+
+/// Waits for what a thread of the server's own does.
+fn wait_for(what: &str, done: impl Fn() -> bool) {
+    let began = std::time::Instant::now();
+    while !done() {
+        assert!(
+            began.elapsed() < std::time::Duration::from_secs(10),
+            "{what}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
 
@@ -372,7 +422,7 @@ fn a_session_stored_resumed_and_stored_again_is_the_one_never_stored() {
 
             // Seen before it gets old, so its later turns are new.
             let running = folder.start(MIDNIGHT + 3 * DAY);
-            studio_server::select(&running.app, Some(life.id.into()));
+            studio_server::select(&running.app, Some(life.id.into())).unwrap();
             studio_server::see_session(&running.app, life.id.into());
             let seen = running.turns(life.id).len();
             drop(running);
@@ -620,7 +670,7 @@ fn a_session_in_use_or_with_something_pending_stays_in_memory() {
     };
     let nothing: Wait = |_| {};
     let open: Wait = |running| {
-        studio_server::select(&running.app, Some("a".into()));
+        studio_server::select(&running.app, Some("a".into())).unwrap();
     };
     let unended = |last: Option<Value>| -> Vec<Value> {
         let mut lines = turn("a", "p1", MIDNIGHT);
@@ -941,4 +991,531 @@ fn the_frozen_session_files_of_version_1_load() {
     }
     let turns = studio.session("agy").unwrap().turns.iter();
     assert_eq!(turns.map(|t| t.wake_up).collect::<Vec<_>>(), [false, true]);
+}
+
+/// `lines` as those of a session whose agent runs: this process.
+fn alive(mut lines: Vec<Value>) -> Vec<Value> {
+    lines[0]["studio_pid"] = std::process::id().into();
+    lines
+}
+
+/// `lines` as those of a session that works in `folder`.
+fn within(folder: &str, mut lines: Vec<Value>) -> Vec<Value> {
+    for line in &mut lines {
+        line["cwd"] = folder.into();
+    }
+    lines
+}
+
+/// History holds the sessions in memory and those in files together, newest first: the ended and the cleared ones in one view,
+/// the hidden ones in the other, each found by its name, its project's name or its branch, whatever the case.
+#[test]
+fn history_finds_sessions_in_memory_and_in_files() {
+    let folder = Folder::new();
+    let transcript = folder.path("a.jsonl");
+    std::fs::write(
+        &transcript,
+        "{\"type\":\"user\",\"gitBranch\":\"feature/dates\",\"message\":{\"content\":\"Fix it\"}}\n",
+    )
+    .unwrap();
+    let mut on_branch = turn("a", "Fix the parser", MIDNIGHT);
+    for line in &mut on_branch {
+        line["transcript_path"] = transcript.to_str().unwrap().into();
+    }
+    folder.write(&on_branch);
+    let mut running = folder.start(MIDNIGHT + HOUR);
+    let late = MIDNIGHT + 8 * DAY;
+    folder.write(&[end("a", MIDNIGHT + HOUR)]);
+    folder.write(&within(
+        "/w/Site",
+        ended("b", "Login page", MIDNIGHT + HOUR),
+    ));
+    folder.write(&ended("c", "Old login", MIDNIGHT + 2 * HOUR));
+    folder.write(&[hide("c", MIDNIGHT + 4 * HOUR)]);
+    folder.write(&within("/w/Site", ended("d", "Parser again", late)));
+    folder.write(&alive(turn("e", "Live parser", late + HOUR)));
+    folder.write(&turn("f", "Cleared", late + 2 * HOUR));
+    folder.write(&[line("f", "StudioClear", late + 3 * HOUR, json!({}))]);
+    folder.write(&alive(turn("g", "Hidden login", late + 3 * HOUR)));
+    folder.write(&[hide("g", late + 4 * HOUR)]);
+    running.pass_at(MIDNIGHT + 2 * DAY);
+    running.pass_at(MIDNIGHT + 9 * DAY);
+    assert_eq!(folder.stored(), ["a", "b", "c"]);
+
+    for (view, query, ids) in [
+        ("ended", "", vec!["f", "d", "b", "a"]),
+        ("hidden", "", vec!["g", "c"]),
+        ("ended", " PARSER ", vec!["d", "a"]),
+        ("ended", "site", vec!["d", "b"]),
+        ("ended", "feature/D", vec!["a"]),
+        ("ended", "/w/", vec![]),
+        ("ended", "login", vec!["b"]),
+        ("hidden", "login", vec!["g", "c"]),
+        ("hidden", "parser", vec![]),
+    ] {
+        let history = running.history(view, query);
+        assert_eq!(shown(&history), ids, "{view} {query}");
+        assert_eq!(history["more"], false, "{view} {query}");
+        let counts = (&history["history"], &history["hidden"]);
+        assert_eq!(counts, (&json!(4), &json!(2)), "whatever the query");
+    }
+    let stored = json!({ "id": "a", "name": "Fix the parser", "project": "/w/app", "folder": "/w/app",
+        "branch": "feature/dates", "agent": "claude", "last_event_at": MIDNIGHT + HOUR, "turns": 1,
+        "hidden": false, "in_history": true, "unreadable": false });
+    assert_eq!(running.history("ended", "dates")["rows"], json!([stored]));
+    let row = |id: &str| running.call("history_row", json!({ "id": id })).unwrap();
+    assert_eq!(row("a"), stored);
+    assert_eq!(
+        (&row("c")["hidden"], &row("c")["in_history"]),
+        (&json!(true), &json!(true))
+    );
+    assert_eq!(
+        (&row("g")["hidden"], &row("g")["in_history"]),
+        (&json!(true), &json!(false))
+    );
+    assert_eq!(
+        (row("e"), row("nobody")),
+        (Value::Null, Value::Null),
+        "in no view"
+    );
+}
+
+/// A view gives 100 rows at a time, each page after the last row of the one before, also among sessions of the same moment.
+#[test]
+fn history_goes_on_after_its_first_hundred_rows() {
+    let folder = Folder::new();
+    for index in 0..150 {
+        folder.write(&ended(&format!("s{index:03}"), "p1", MIDNIGHT));
+    }
+    for index in 150..230 {
+        folder.write(&ended(&format!("s{index:03}"), "p1", MIDNIGHT + 11 * DAY));
+    }
+    let running = folder.start(MIDNIGHT + 12 * DAY);
+    assert_eq!(folder.stored().len(), 150);
+    let (mut before, mut pages, mut ids) = (Value::Null, Vec::new(), Vec::new());
+    loop {
+        let args = json!({ "view": "ended", "query": "", "before": before });
+        let page = running.call("history", args).unwrap();
+        let rows = page["rows"].as_array().unwrap();
+        pages.push(rows.len());
+        ids.extend(shown(&page));
+        if page["more"] == false {
+            break;
+        }
+        before = rows.last().unwrap().clone();
+    }
+    assert_eq!(pages, [100, 100, 30]);
+    let expected = (150..230).chain(0..150).map(|index| format!("s{index:03}"));
+    assert_eq!(ids, expected.collect::<Vec<_>>());
+}
+
+/// The rows of the index, by their sessions' ids, once the server has written it for the files there are.
+fn index(folder: &Folder) -> BTreeMap<String, String> {
+    let read = || -> BTreeMap<String, String> {
+        let text = std::fs::read_to_string(folder.path("sessions/index.jsonl")).unwrap_or_default();
+        let rows = text.lines().filter_map(|line| {
+            let row: Value = serde_json::from_str(line).ok()?;
+            Some((
+                row["summary"]["ids"][0].as_str()?.to_owned(),
+                line.to_owned(),
+            ))
+        });
+        rows.collect()
+    };
+    wait_for("no index of every file", || {
+        let ids = read().into_keys().map(|id| id.replace('%', "%25"));
+        ids.collect::<Vec<_>>() == folder.stored()
+    });
+    read()
+}
+
+fn write_index(folder: &Folder, rows: &BTreeMap<String, String>) {
+    let text: String = rows.values().map(|row| format!("{row}\n")).collect();
+    std::fs::write(folder.path("sessions/index.jsonl"), text).unwrap();
+}
+
+/// Whatever is wrong with the index, a start lists each session as its file says, and the index is whole after it. A row that
+/// still fits its file is taken, so the file is not read.
+#[test]
+fn a_start_lists_every_stored_session_whatever_the_index_holds() {
+    type Undo = fn(&Folder, BTreeMap<String, String>, BTreeMap<String, String>);
+    let rows: [(&str, Undo); 7] = [
+        ("whole", |_, _, _| {}),
+        ("a missing row", |folder, mut rows, _| {
+            rows.remove("a");
+            write_index(folder, &rows);
+        }),
+        ("a row with no file", |folder, mut rows, _| {
+            let extra = rows["a"].replace("\"a\"", "\"z\"");
+            rows.insert("z".into(), extra);
+            write_index(folder, &rows);
+        }),
+        ("a torn row", |folder, mut rows, _| {
+            let half = rows["b"][..rows["b"].len() / 2].to_owned();
+            rows.insert("b".into(), half);
+            write_index(folder, &rows);
+        }),
+        ("no index", |folder, _, _| {
+            std::fs::remove_file(folder.path("sessions/index.jsonl")).unwrap();
+        }),
+        ("no word of it reads", |folder, _, _| {
+            std::fs::write(folder.path("sessions/index.jsonl"), [0xff, 0, b'\n']).unwrap();
+        }),
+        ("a stop before the index was written", |folder, _, older| {
+            write_index(folder, &older);
+        }),
+    ];
+    for (name, undo) in rows {
+        let folder = Folder::new();
+        folder.write(&ended("a", "p1", MIDNIGHT));
+        folder.write(&ended("b", "b1", MIDNIGHT + HOUR));
+        folder.start(MIDNIGHT + 12 * DAY);
+        let older = index(&folder);
+        // A new file, and one written again.
+        folder.write(&ended("a", "p2", MIDNIGHT + 12 * DAY));
+        folder.write(&ended("c", "c1", MIDNIGHT + 13 * DAY));
+        folder.start(MIDNIGHT + 23 * DAY);
+        wait_for("a's row is the older one", || {
+            index(&folder)["a"] != older["a"]
+        });
+        undo(&folder, index(&folder), older);
+
+        let running = folder.start(MIDNIGHT + 23 * DAY);
+        let history = running.history("ended", "");
+        assert_eq!(shown(&history), ["c", "a", "b"], "{name}");
+        assert_eq!(history["rows"][1]["turns"], 2, "{name}");
+        assert_eq!(history["history"], 3, "{name}");
+        wait_for(&format!("{name}: the index is not whole again"), || {
+            index(&folder)["a"].contains("\"turns\":2")
+        });
+    }
+
+    let folder = Folder::new();
+    folder.write(&ended("a", "p1", MIDNIGHT));
+    folder.start(MIDNIGHT + 12 * DAY);
+    let mut rows = index(&folder);
+    let renamed = rows["a"].replace("\"name\":\"p1\"", "\"name\":\"From the index\"");
+    rows.insert("a".into(), renamed);
+    write_index(&folder, &rows);
+    let history = folder.start(MIDNIGHT + 12 * DAY).history("ended", "");
+    assert_eq!(history["rows"][0]["name"], "From the index");
+}
+
+/// A session whose file is damaged keeps its row, which says so, by the index or, with none, by the file's name. It does not
+/// open, the selection stays, and the file stays as it is. What the log brings of it later is a session of its own beside it.
+#[test]
+fn a_damaged_file_keeps_its_row_and_does_not_open() {
+    type Damage = fn(Vec<u8>) -> Vec<u8>;
+    let cut: Damage = |bytes| bytes[..bytes.len() - 20].to_vec();
+    let headless: Damage = |bytes| bytes[40..].to_vec();
+    let newer: Damage = |mut bytes| {
+        bytes.splice(..12, *b"{\"version\":2");
+        bytes
+    };
+    for (name, damage, indexed, called) in [
+        ("cut short", cut, true, "Fix it"),
+        ("cut short, with no index", cut, false, "Fix it"),
+        ("no summary", headless, true, "Fix it"),
+        ("no summary, with no index", headless, false, "%a"),
+        ("a newer plotkeeper's", newer, false, "Fix it"),
+    ] {
+        let folder = Folder::new();
+        folder.write(&ended("%a", "Fix it", MIDNIGHT));
+        folder.write(&ended("b", "b1", MIDNIGHT + 11 * DAY));
+        folder.start(MIDNIGHT + 12 * DAY);
+        index(&folder);
+        let file = folder.path("sessions/%25a.session");
+        let bytes = damage(std::fs::read(&file).unwrap());
+        std::fs::write(&file, &bytes).unwrap();
+        if !indexed {
+            std::fs::remove_file(folder.path("sessions/index.jsonl")).unwrap();
+        }
+
+        for start in ["first", "second"] {
+            let running = folder.start(MIDNIGHT + 12 * DAY);
+            wait_for(&format!("{name}: its row does not say so"), || {
+                running.rows("ended", "").contains(&"%a!".into())
+            });
+            let row = running.call("history_row", json!({ "id": "%a" })).unwrap();
+            assert_eq!(row["name"], called, "{name}, {start} start");
+            running.call("select", json!({ "id": "b" })).unwrap();
+            let refused = running.call("select", json!({ "id": "%a" })).unwrap_err();
+            assert!(refused.contains("can't be read"), "{name}: {refused}");
+            assert_eq!(
+                running.call("selected", json!({})).unwrap()["session"]["id"],
+                "b",
+                "{name}"
+            );
+            for change in ["unhide_session", "delete_session"] {
+                let refused = running.call(change, json!({ "id": "%a" })).unwrap_err();
+                assert!(refused.contains("can't be read"), "{name}: {refused}");
+            }
+            assert!(std::fs::read(&file).unwrap() == bytes, "{name}: as it was");
+            index(&folder);
+        }
+
+        let mut running = folder.start(MIDNIGHT + 12 * DAY);
+        folder.write(&ended("%a", "Go on", MIDNIGHT + 12 * DAY));
+        running.pass_at(MIDNIGHT + 12 * DAY);
+        wait_for(name, || running.rows("ended", "").contains(&"%a!".into()));
+        let mut rows = running.rows("ended", "");
+        rows.sort();
+        assert_eq!(rows, ["%a", "%a!", "b"], "{name}");
+        assert_eq!(running.history("ended", "")["history"], 3, "{name}");
+        let opened = running.call("select", json!({ "id": "%a" })).unwrap();
+        assert_eq!(
+            opened["session"]["turns"].as_array().unwrap().len(),
+            1,
+            "{name}"
+        );
+        assert!(std::fs::read(&file).unwrap() == bytes, "{name}: as it was");
+        drop(running);
+
+        // A whole read of the log gives memory the session from its start, which stands for the file when that is known.
+        std::fs::remove_file(folder.path("studio-state.json")).unwrap();
+        let running = folder.start(MIDNIGHT + 12 * DAY);
+        assert_eq!(running.turns("%a"), ["Fix it", "Go on"], "{name}");
+        index(&folder);
+        let alone = !running.rows("ended", "").contains(&"%a!".into());
+        assert_eq!(alone, called == "Fix it", "{name}");
+    }
+}
+
+/// Hide and Unhide, each with a restart after it, move a session between the views, in memory or in its file: once its line
+/// is read, and for good.
+#[test]
+fn a_hidden_session_goes_to_the_hidden_view_and_back_across_restarts() {
+    for (name, now, stored) in [
+        ("in memory", MIDNIGHT + 3 * DAY, false),
+        ("in its file", MIDNIGHT + 12 * DAY, true),
+    ] {
+        let folder = Folder::new();
+        folder.write(&ended("a", "p1", MIDNIGHT));
+        let mut running = folder.start(now);
+        for (mark, views) in [
+            ("StudioDelete", ["hidden", "ended"]),
+            ("StudioUnhide", ["ended", "hidden"]),
+        ] {
+            assert_eq!(running.in_memory().is_empty(), stored, "{name}");
+            folder.write(&[line("a", mark, now, json!({}))]);
+            running.pass_at(now);
+            let rows = |running: &Running| views.map(|view| running.rows(view, ""));
+            assert_eq!(
+                rows(&running),
+                [vec!["a".to_owned()], vec![]],
+                "{name}, {mark}"
+            );
+            running = folder.start(now);
+            assert_eq!(
+                rows(&running),
+                [vec!["a".to_owned()], vec![]],
+                "{name}, {mark}: restarted"
+            );
+        }
+        assert_eq!(folder.stored().is_empty(), !stored, "{name}");
+        let row = running.call("history_row", json!({ "id": "a" })).unwrap();
+        assert_eq!(row["turns"], 1, "{name}");
+    }
+}
+
+/// A session hidden while its agent ran, and stored so, is ended once it is unhidden and its agent is found gone.
+#[test]
+fn an_unhidden_session_whose_agent_died_while_it_was_stored_ends() {
+    let folder = Folder::new();
+    let mut lines = turn("a", "p1", MIDNIGHT);
+    lines[0]["studio_pid"] = 999_999_999.into();
+    lines.push(hide("a", MIDNIGHT + HOUR));
+    folder.write(&lines);
+    // Stored by the start's cleanup, before the agents are looked for.
+    let running = folder.start(MIDNIGHT + 12 * DAY);
+    assert_eq!(running.in_memory(), [""; 0]);
+    assert_eq!(running.rows("hidden", ""), ["a"]);
+    drop(running);
+    folder.write(&[line("a", "StudioUnhide", MIDNIGHT + 12 * DAY, json!({}))]);
+    let mut running = folder.start(MIDNIGHT + 12 * DAY);
+    // One pass finds the agent gone, the next reads the line that says so.
+    running.pass_at(MIDNIGHT + 12 * DAY);
+    running.pass_at(MIDNIGHT + 12 * DAY);
+    assert_eq!(running.rows("ended", ""), ["a"]);
+    assert_eq!(running.rows("hidden", ""), [""; 0]);
+}
+
+/// However many stored sessions Daniel opens, one is open, in no list and counted once. Its next line brings it back to
+/// memory, still selected, and the next selection drops one that got no line.
+#[test]
+fn one_stored_session_is_open_at_a_time() {
+    let folder = Folder::new();
+    for index in 0..100 {
+        folder.write(&ended(&format!("s{index:02}"), "p1", MIDNIGHT));
+    }
+    let mut running = folder.start(MIDNIGHT + 12 * DAY);
+    let known = |running: &Running| {
+        let core = running.app.core();
+        (0..100)
+            .filter(|index| core.session(&format!("s{index:02}")).is_some())
+            .collect::<Vec<_>>()
+    };
+    for index in 0..100 {
+        let id = format!("s{index:02}");
+        let opened = running.call("select", json!({ "id": id })).unwrap();
+        assert_eq!(opened["session"]["id"], id.as_str());
+        assert_eq!(known(&running), [index]);
+    }
+    assert_eq!(running.in_memory(), [""; 0]);
+    assert_eq!(running.call("sessions", json!({})).unwrap(), json!([]));
+    assert_eq!(running.history("ended", "")["history"], 100);
+
+    let start = line("s99", "SessionStart", MIDNIGHT + 12 * DAY, json!({}));
+    folder.write(&[start]);
+    folder.write(&alive(turn("s99", "p2", MIDNIGHT + 12 * DAY)));
+    running.pass_at(MIDNIGHT + 12 * DAY);
+    assert_eq!(running.in_memory(), ["s99"]);
+    assert_eq!(running.turns("s99"), ["p1", "p2"]);
+    let selected = running.call("selected", json!({})).unwrap();
+    assert_eq!(selected["session"]["turns"].as_array().unwrap().len(), 2);
+    assert_eq!(running.history("ended", "")["history"], 99, "it runs again");
+
+    running.call("select", json!({ "id": "s01" })).unwrap();
+    running.call("select", json!({ "id": null })).unwrap();
+    assert_eq!(known(&running), [99], "in memory for good");
+}
+
+/// What the page asks of a stored session it opened is what it got while the session was in memory.
+#[test]
+fn a_stored_session_reads_as_it_did_in_memory() {
+    let asks = json!({ "prompt_id": "p1", "tool_name": "AskUserQuestion", "tool_use_id": "q1", "tool_input": { "questions": [
+        { "question": "Which one?", "header": "One", "multiSelect": false, "options": [{ "label": "A", "description": "a" }] }] } });
+    let mut answered = asks.clone();
+    answered["tool_response"] = json!({ "answers": { "Which one?": "A" } });
+    let mut first = turn("a", "p1", MIDNIGHT);
+    first.insert(1, line("a", "PreToolUse", MIDNIGHT + 100, asks));
+    first.insert(2, line("a", "PostToolUse", MIDNIGHT + 200, answered));
+    let worker = json!({ "agent_id": "w1", "agent_type": "Explore", "prompt_id": "p1", "last_assistant_message": "Looked." });
+    first.insert(
+        3,
+        line("a", "SubagentStart", MIDNIGHT + 300, worker.clone()),
+    );
+    first.insert(4, line("a", "SubagentStop", MIDNIGHT + 400, worker));
+    first.push(end("a", MIDNIGHT + HOUR));
+    first.extend(ended("a", "p2", MIDNIGHT + 2 * HOUR));
+    let read = |now: u64| {
+        let folder = Folder::new();
+        folder.write(&first);
+        folder.append(KEPT, &kept("a", 0, "p1"));
+        let id = format!("a@{}", MIDNIGHT + 10_000);
+        let summary = json!([{ "request": { "session_id": "a", "id": id, "prompt": "p1", "responses": [], "intentions": [] },
+            "summary": { "summary": "Did it.", "headline": "Did it." }, "added_at": MIDNIGHT }]);
+        folder.append("summaries.json", &summary.to_string());
+        let running = folder.start(now);
+        let calls = [
+            ("select", json!({ "id": "a" })),
+            ("cards", json!({})),
+            ("turn_reply", json!({ "id": "a", "index": 0 })),
+            ("session_calls", json!({ "id": "a" })),
+            ("turn_summary", json!({ "id": id })),
+            ("agent_summary", json!({ "agentId": "w1" })),
+            ("open", json!({ "agentId": "w1" })),
+        ];
+        let replies = calls.map(|(name, args)| (name, running.call(name, args).unwrap()));
+        (running.in_memory(), replies)
+    };
+    let (memory, before) = read(MIDNIGHT + 3 * DAY);
+    let (gone, after) = read(MIDNIGHT + 12 * DAY);
+    assert_eq!((memory, gone), (vec!["a".to_owned()], vec![]));
+    for ((name, before), (_, after)) in before.into_iter().zip(after) {
+        assert_ne!(before, Value::Null, "{name}");
+        assert_eq!(after, before, "{name}");
+    }
+}
+
+/// The run over a past session finds a stored one, by the start of its id too, and brings it back to memory to do so.
+#[test]
+fn ruled_out_runs_over_a_stored_session() {
+    let folder = Folder::new();
+    let transcript = folder.path("a.jsonl");
+    let at = studio_workbench::clock::utc_date(MIDNIGHT);
+    let said = [
+        json!({ "type": "user", "timestamp": format!("{at}T00:00:00.000Z"), "message": { "role": "user", "content": "p1" } }),
+        json!({ "type": "assistant", "timestamp": format!("{at}T00:00:05.000Z"),
+            "message": { "role": "assistant", "content": [{ "type": "text", "text": "Go on?" }] } }),
+    ];
+    let said: String = said.iter().map(|line| format!("{line}\n")).collect();
+    std::fs::write(&transcript, said).unwrap();
+    let mut lines = ended("stored-1", "p1", MIDNIGHT);
+    for line in &mut lines {
+        line["transcript_path"] = transcript.to_str().unwrap().into();
+        if line["hook_event_name"] == "Stop" {
+            line["last_assistant_message"] = "Go on?".into();
+        }
+    }
+    folder.write(&lines);
+    folder.write(&ended("stored-2", "p1", MIDNIGHT));
+    let running = folder.start(MIDNIGHT + 12 * DAY);
+    assert_eq!(folder.stored(), ["stored-1", "stored-2"]);
+    let plan = |id: &str| running.call("ruled_out_plan", json!({ "session": id, "redo": false }));
+    let two = plan("stored-").unwrap_err();
+    assert!(two.contains("stored-1, stored-2"), "{two}");
+    assert_eq!(plan("stored-1"), Ok(json!(1)));
+    assert_eq!(plan("stored-1"), Ok(json!(1)), "asked again");
+    let run = json!({ "session": "stored-1", "redo": false });
+    assert_eq!(running.call("ruled_out_run", run), Ok(json!([])));
+    assert_eq!(plan("stored-1"), Ok(json!(0)), "distilled");
+}
+
+/// Keeps what the server sends the page.
+#[derive(Default)]
+struct Sent(Mutex<Vec<(String, Value)>>);
+
+impl studio_server::Sink for Sent {
+    fn emit(&self, name: &str, payload: Value) {
+        self.0.lock().unwrap().push((name.into(), payload));
+    }
+    fn focused(&self) -> bool {
+        false
+    }
+    fn replayed(&self) {}
+}
+
+/// The page is sent how many sessions each view holds when one of the numbers changes, and the core is given the work of the
+/// stored sessions at a start and after each cleanup.
+#[test]
+fn the_counts_go_to_the_page_and_the_stored_work_to_the_core() {
+    let folder = Folder::new();
+    folder.write(&ended("a", "p1", MIDNIGHT));
+    folder.write(&ended("b", "b1", MIDNIGHT + 10 * DAY));
+    folder.start(MIDNIGHT + 12 * DAY);
+    let mut running = folder.start(MIDNIGHT + 12 * DAY);
+    let work = |running: &Running| {
+        let core = running.app.core();
+        let mut ids: Vec<_> = core
+            .stored_work()
+            .iter()
+            .map(|w| (w.id.clone(), w.started_at))
+            .collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(work(&running), [("a".into(), MIDNIGHT)]);
+
+    let sent = Arc::new(Sent::default());
+    running.app.events.set(sent.clone());
+    let counts = || -> Vec<Value> {
+        let sent = std::mem::take(&mut *sent.0.lock().unwrap());
+        let counts = sent.into_iter().filter(|(name, _)| name == "history");
+        counts.map(|(_, counts)| counts).collect()
+    };
+    folder.write(&[hide("a", MIDNIGHT + 12 * DAY)]);
+    running.pass_at(MIDNIGHT + 12 * DAY);
+    assert_eq!(counts(), [json!({ "history": 1, "hidden": 1 })]);
+    running.pass_at(MIDNIGHT + 20 * DAY);
+    assert_eq!(
+        counts(),
+        Vec::<Value>::new(),
+        "stored, and counted as before"
+    );
+    assert_eq!(running.in_memory(), [""; 0]);
+    assert_eq!(
+        work(&running),
+        [("a".into(), MIDNIGHT), ("b".into(), MIDNIGHT + 10 * DAY)]
+    );
 }
