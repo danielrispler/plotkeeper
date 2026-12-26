@@ -688,6 +688,27 @@ test("dismissing the notice while a deletion runs keeps it closed for what it sh
   assert.doesNotMatch(said(), /Deleting/, "it was done within a second");
 });
 
+test("of two deletions of sessions with one name, the first answer leaves the words of the other (#1521)", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const page = await historyPage([], [stored("a", "One"), stored("b", "One")]);
+  /** @type {(() => void)[]} */
+  const answers = [];
+  page.server.answers.erase_facts = () => ({ retired_cards: false, unreadable: [] });
+  page.server.answers.erase_session = () => new Promise((resolve) => answers.push(() => resolve(null)));
+  for (const id of ["a", "b"]) {
+    await ask(page, id);
+    await press("delete");
+  }
+  t.mock.timers.tick(1100);
+  const says = [/Deleting One…/.test(said())];
+  for (const answer of answers) {
+    answer();
+    await settled();
+    says.push(/Deleting One…/.test(said()));
+  }
+  assert.deepEqual(says, [true, true, false]);
+});
+
 test("a session that starts again while the dialog is open closes it, and nothing is deleted (#1542)", async () => {
   /** @type {[string, any[], any[], any[], any[], "history" | "hidden"][]} */
   const cases = [

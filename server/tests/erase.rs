@@ -424,21 +424,23 @@ const FILLED: [&str; 7] = [
     "usage/5b1e0c7a-2d94-4f63-a8e1-9c3f6d20b417.json",
 ];
 
-/// The files that a deletion erases, by their names in the code, each with a file of `filled` that is one.
-const ERASED: [&str; 11] = [
+/// The files that a deletion erases, by their names in the code, each with a file of `filled` that is one. A name that begins with a
+/// placeholder or is an ending says nothing alone, so here and below it stands whole behind the source file that has it.
+const ERASED: [&str; 12] = [
     "studio-state.json",
     "studio-state.format-{format}.{ms}.json",
     // `sessions/`.
-    ".session",
+    "server/src/session_files.rs .session",
     "index.jsonl",
     "turn-files.jsonl",
     "offers.jsonl",
     "watching.json",
-    // `turns/`, `asks/<id>/` and `usage/`.
-    "{session}.json",
-    "{nonce}.json",
-    "{nonce}.answer.json",
-    "{id}.json",
+    // `turns/` and `asks/<id>/`.
+    "hook/src/erase.rs {session}.json",
+    "hook/src/lib.rs {session}.json",
+    "hook/src/answer.rs {nonce}.json",
+    "hook/src/answer.rs {nonce}.answer.json",
+    "server/src/erase.rs usage/{id}.json",
 ];
 
 /// The files of the data folder that a deletion leaves, with why.
@@ -450,10 +452,10 @@ const KEPT_FILES: [(&str, &[&str]); 8] = [
     (
         "the event log, whose days are pruned",
         &[
-            ".jsonl",
-            ".migrated.jsonl",
             "events.jsonl",
             "events-archive.jsonl",
+            "hook/src/lib.rs .jsonl",
+            "hook/src/lib.rs .migrated.jsonl",
             "legacy.jsonl",
         ],
     ),
@@ -479,10 +481,6 @@ const KEPT_FILES: [(&str, &[&str]); 8] = [
     (
         "of a project, a pull request or a law, never of a session",
         &[
-            ".backup.json",
-            ".edits.json",
-            ".pending.json",
-            ".scan.json",
             "backup.json",
             "ci-last.json",
             "edits.json",
@@ -492,11 +490,18 @@ const KEPT_FILES: [(&str, &[&str]); 8] = [
             "ratify-changes.json",
             "ratify.json",
             "scan.json",
-            "{name}.json",
-            "{pr}.json",
-            "{}.json",
-            "{}.pending.json",
-            "{}.update.json",
+            "server/src/back_a_law.rs {id}.json",
+            "server/src/back_a_law.rs {}.json",
+            "server/src/map_draft.rs .backup.json",
+            "server/src/map_draft.rs .edits.json",
+            "server/src/map_draft.rs .json",
+            "server/src/map_draft.rs .pending.json",
+            "server/src/map_draft.rs .scan.json",
+            "server/src/map_draft.rs {}.json",
+            "server/src/map_draft.rs {}.pending.json",
+            "server/src/map_draft.rs {}.update.json",
+            "server/src/map_review.rs {pr}.json",
+            "server/src/records.rs {name}.json",
         ],
     ),
     (
@@ -510,10 +515,7 @@ const KEPT_FILES: [(&str, &[&str]); 8] = [
 ];
 
 /// Not in the data folder: files of the user's repositories, of the agents and of a background run's folder, and parts of names.
-const ELSEWHERE: [&str; 26] = [
-    ".answer.json",
-    ".claude.json",
-    ".json",
+const ELSEWHERE: [&str; 29] = [
     "agent-{agent}.jsonl",
     "back-a-law.json",
     "claude-code.json",
@@ -531,17 +533,26 @@ const ELSEWHERE: [&str; 26] = [
     "plugin.json",
     "qwen-extension.json",
     "run.json",
+    "server/src/answer.rs .answer.json",
+    "server/src/answer.rs .json",
+    "server/src/asks.rs .answer.json",
+    "server/src/back_a_law.rs .claude.json",
+    "server/src/erase.rs .json",
+    "server/src/run_fingerprint.rs {session}.jsonl",
+    "server/src/runner.rs ~/.claude.json",
     "srt.json",
     "status.json",
     "system-map.json",
     "transcript_full.jsonl",
     "tsconfig.json",
-    "{session}.jsonl",
 ];
 
 /// Every JSON, text or session file that the code of these crates names is one a deletion erases, in `ERASED`, or is here with why it
 /// isn't. A new one fails this until it is in one of the lists: one that holds a session's id or text belongs in `erase_data`, in
 /// `filled` and in `ERASED`. The card stores' crate has the same test (`understanding/tests/store.rs`).
+///
+/// What it can't see: a file with another ending, as `.log`, or with none; a name that isn't one string in the code; and a new file
+/// that has the plain name of a listed one in another folder, or whose placeholder is one its source file uses already.
 #[test]
 fn every_file_that_plotkeeper_writes_is_erased_or_named_here_with_why_not() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -570,7 +581,16 @@ fn every_file_that_plotkeeper_writes_is_erased_or_named_here_with_why_not() {
                 let ends = [".json", ".jsonl", ".txt", ".session"];
                 ends.iter().any(|end| text.ends_with(end)) && !text.contains(char::is_whitespace)
             });
-            named.extend(files.map(|file| file.rsplit('/').next().unwrap().to_owned()));
+            let source = path.strip_prefix(&root).unwrap().to_str().unwrap();
+            let source = source.replace('\\', "/");
+            named.extend(files.map(|file| {
+                let name = file.rsplit('/').next().unwrap();
+                if name.starts_with(['{', '.']) {
+                    format!("{source} {file}")
+                } else {
+                    name.to_owned()
+                }
+            }));
         }
     }
     let kept = KEPT_FILES.iter().flat_map(|(_, files)| *files);
@@ -1435,6 +1455,7 @@ fn a_step_is_done_only_once_its_folders_are_synced() {
         ("sessions", "stores"),
         ("usage", "stores"),
         ("asks", "stores"),
+        ("turns", "stores"),
     ] {
         let (folder, running) = filled(Kept::Stored, false);
         std::fs::create_dir(folder.path("deleting")).unwrap();

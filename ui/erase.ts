@@ -80,19 +80,22 @@ export async function askDelete(row: Deleting) {
   }
 }
 
-// The sessions whose `erase_session` has not answered: the server lists one as unfinished while git deletes its refs.
-const running = new Set<string>();
+// The sessions whose `erase_session` has not answered, with what the page says of each once it is slow: the server lists one as unfinished
+// while git deletes its refs.
+const running = new Map<string, string>();
 /** How long an `erase_session` runs before the page says so: git and a large saved state take seconds, and the row is gone. */
 const SLOW_MS = 1000;
 
 async function erase(row: Deleting, name: string) {
   const done = row.take();
-  running.add(row.id);
   const words = `Deleting ${name}…`;
+  running.set(row.id, words);
   const slow = setTimeout(() => showNotice(words), SLOW_MS);
   const answered = () => {
     clearTimeout(slow);
-    dropNotice(words);
+    running.delete(row.id);
+    // Another session of that name may still be on its way.
+    if (![...running.values()].includes(words)) dropNotice(words);
   };
   try {
     await invoke("erase_session", { id: row.id });
@@ -107,7 +110,6 @@ async function erase(row: Deleting, name: string) {
     logLine("warn", `erase_session: ${reason}`);
     showNotice(gone ? `${name}: ${reason}` : `${name} was not deleted: ${reason}`);
   }
-  running.delete(row.id);
   drawNotice();
   readDeletions();
 }
