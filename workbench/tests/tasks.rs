@@ -2,7 +2,7 @@
 //! would lose (danielrispler/Falinks#468), with real `git` in temporary repositories that have a bare `origin`.
 
 use std::path::Path;
-use studio_test_support::{git, origin};
+use studio_test_support::{git, origin, repo};
 use studio_workbench::{Losses, losses};
 
 #[cfg_attr(
@@ -55,4 +55,40 @@ fn no_code_path_passes_force() {
         }
     }
     assert!(checked > 5, "only {checked} files checked");
+}
+
+/// The main checkout is asked of git once while a folder's `.git` stands, so a folder that changed hands must not get the old answer.
+#[test]
+fn a_folder_that_became_another_repositorys_is_answered_anew() {
+    let ((_a, first), (_b, second), home) = (repo(), repo(), tempfile::tempdir().unwrap());
+    let folder = home.path().join("folder");
+    let path = folder.to_str().unwrap();
+    let main_of = || studio_workbench::main_checkout(&folder);
+    let same = |said: Result<String, String>, main: &str| {
+        let real = |path: &str| std::fs::canonicalize(path).unwrap();
+        assert_eq!(real(&said.unwrap()), real(main));
+    };
+    assert!(main_of().is_err(), "no folder yet");
+    for main in [&first, &second, &first] {
+        git(
+            Path::new(main),
+            &["worktree", "add", "-q", "--detach", path],
+        );
+        same(main_of(), main);
+        same(main_of(), main);
+        git(Path::new(main), &["worktree", "remove", path]);
+        assert!(main_of().is_err(), "the worktree went");
+    }
+    std::fs::create_dir(&folder).unwrap();
+    git(&folder, &["init", "-q"]);
+    same(main_of(), path);
+    // A folder inside a checkout follows what holds it.
+    let inside = folder.join("inside");
+    std::fs::create_dir(&inside).unwrap();
+    same(studio_workbench::main_checkout(&inside), path);
+    git(&inside, &["init", "-q"]);
+    same(
+        studio_workbench::main_checkout(&inside),
+        inside.to_str().unwrap(),
+    );
 }

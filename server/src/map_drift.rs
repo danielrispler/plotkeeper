@@ -595,8 +595,7 @@ pub fn drifted(
     cache: &mut Cache,
 ) -> Vec<system_map::PartFiles> {
     let flags = open_flags(main, shown);
-    let tip = crate::map::default_ref(repo)
-        .and_then(|(reference, _)| crate::map::git(repo, &["rev-parse", &reference]).ok());
+    let tip = crate::map::default_commit(repo);
     drifted_at(repo, main, shown, tip.as_deref(), cache, &flags)
 }
 

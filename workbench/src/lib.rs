@@ -8,6 +8,7 @@
 #![warn(missing_docs)]
 
 pub mod clock;
+pub mod kept;
 pub mod run;
 
 use serde::Serialize;
@@ -60,16 +61,40 @@ pub fn landed_pr<'a>(subject: &'a str, body: &'a str) -> Option<(u64, &'a str)> 
 /// The main checkout of the repository that holds `folder`, which may be any of its worktrees: the parent
 /// of git's common dir. A folder git does not recognise is refused with a message.
 pub fn main_checkout(folder: &Path) -> Result<String, String> {
-    let common = git(
-        folder,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        GIT_READ_LIMIT,
-    )
-    .map_err(|e| format!("{} is not in a git repository: {e}", folder.display()))?;
-    Path::new(&common)
+    common_dir(folder)?
         .parent()
         .map(|main| main.display().to_string())
         .ok_or_else(|| format!("{} is not in a git repository", folder.display()))
+}
+
+/// Git's common dir of the repository that holds `folder`: where its refs are, whichever of its worktrees `folder` is. Asked of git once
+/// while the folder's `.git` stands as it was; a folder inside a checkout has none of its own, so git is asked each time.
+pub fn common_dir(folder: &Path) -> Result<PathBuf, String> {
+    static DIRS: kept::Kept<PathBuf, String, PathBuf> = kept::Kept::new(64);
+    DIRS.get(
+        &folder.to_path_buf(),
+        || git_link(folder),
+        || {
+            let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+            git(folder, &args, GIT_READ_LIMIT)
+                .map(PathBuf::from)
+                .map_err(|e| format!("{} is not in a git repository: {e}", folder.display()))
+        },
+    )
+}
+
+/// What says which repository the checkout at `folder` is of: a worktree's `.git` file, or nothing for a `.git` folder, whose path says it.
+/// None when git would not take it for a checkout, or `folder` is not the top of one.
+fn git_link(folder: &Path) -> Option<String> {
+    let link = folder.join(".git");
+    let (text, dir) = if link.is_dir() {
+        (String::new(), link)
+    } else {
+        let text = std::fs::read_to_string(&link).ok()?;
+        let dir = folder.join(text.strip_prefix("gitdir: ")?.trim_end());
+        (text, dir)
+    };
+    dir.join("HEAD").is_file().then_some(text)
 }
 
 /// Fetches `origin` once for the repository that holds `repo` (#33), whichever of its worktrees that

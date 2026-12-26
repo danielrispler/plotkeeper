@@ -2375,11 +2375,13 @@ export const mapLandedRow = (): Fixture => {
 
 /**
  * Which of the answers that are on their way draws (#1685): while no map of the project is on screen, the first that holds one, an older one
- * too; "No map yet" waits for the newest. Once a map is on screen only the newest draws.
+ * too; "No map yet" waits for the newest. Once a map is on screen only the newest draws. What lands while a read is on its way is read once,
+ * after it, and an answer that changes only what is beside the parts leaves them in place (#1683).
  */
 export const mapDrawsEarly = (): Fixture => {
   const none = mapState({ status: "none", source: null, from: null });
   const misted = { ...savedCheckout, fog: { app: "thin" as const } };
+  const readyPr = { number: 334, title: "PR briefs on the map", head: "b".repeat(40), brief: null };
   return mapOpened(`
     const asks = [];
     const real = window.fetch;
@@ -2406,6 +2408,26 @@ export const mapDrawsEarly = (): Fixture => {
     if (mist()) log("snap:fail an older answer replaced the map on screen");
     await reply(3, ${JSON.stringify(misted)});
     if (!mist()) log("snap:fail the newest answer was not drawn");
+    const part = () => body.querySelector(".plate[data-id=app]"), drawn = part();
+    const line = document.getElementById("map-week"), tray = () => document.querySelectorAll(".tray-row").length;
+    const land = async (times) => { for (let i = 0; i < times; i++) __snapEmit("map-landed", "/w/plotkeeper"); await wait(100); };
+    const asked = (count, when) => { if (asks.length !== count) log("snap:fail " + asks.length + " reads " + when + ", expected " + count); };
+    await land(1);
+    await land(3);
+    asked(5, "while one is on its way");
+    await reply(4, ${JSON.stringify({ ...misted, landed_check: { state: "checking" } })});
+    if (line.textContent !== "Checking what landed…") log("snap:fail the row does not say that the check runs: " + line.textContent);
+    asked(6, "after three more landed");
+    await reply(5, ${JSON.stringify({ ...misted, ready: [readyPr] })});
+    asked(6, "once all is read");
+    if (line.textContent.includes("Checking") || tray() !== 1) log("snap:fail the check's end or the open PR does not show: " + JSON.stringify([line.textContent, tray()]));
+    if (part() !== drawn) log("snap:fail the parts were drawn again for what they do not show");
+    part().querySelector(".plate-open").click();
+    await wait(100);
+    if (!document.querySelector("#map-sheet").childElementCount) log("snap:fail a press on a kept part opened nothing");
+    await land(1);
+    await reply(6, ${JSON.stringify({ ...savedCheckout, ready: [readyPr] })});
+    if (part() === drawn || mist()) log("snap:fail mist that lifted was not drawn");
     log("draws early ok");`, { map_state: savedCheckout, map_week: week, motion: "reduce", snapDone: "draws early ok" });
 };
 

@@ -14,6 +14,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
+use studio_workbench::kept::Kept;
 use studio_workbench::run::{self, RunError, run_until};
 
 /// The map file's name at the repository's root.
@@ -382,10 +383,11 @@ pub(crate) fn is_shallow(repo: &Path) -> bool {
 /// The ref the map is read from, and a note when it is not `origin`'s: `origin/HEAD`'s target, else the local `main` or
 /// `master`, else none.
 pub fn default_ref(repo: &Path) -> Option<(String, Option<String>)> {
-    named_default(&|args| git(repo, args).ok()).map(|(reference, note, _)| (reference, note))
+    let branch = Refs::read(repo).default?;
+    Some((branch.reference, branch.note))
 }
 
-/// [`default_ref`], asking git by `ask` (none: git said no, or nothing), with the commit of a local one, which that asks for.
+/// The default branch by `ask` of git (none: git said no, or nothing), with its note, and the commit of a local one, which that asks for.
 fn named_default(
     ask: &impl Fn(&[&str]) -> Option<String>,
 ) -> Option<(String, Option<String>, Option<String>)> {
@@ -424,7 +426,8 @@ impl DefaultBranch {
 }
 
 /// Where a repository's default branch is, as one read of git found it (spec #1683, "Ask once"). A map read, and a check of what
-/// landed, reads it once and hands it to all that needs it, so its whole answer is about the same commits. Never kept for the next one.
+/// landed, reads it once and hands it to all that needs it, so its whole answer is about the same commits. The next read asks git again
+/// only when a ref moved ([`ref_files`]).
 pub(crate) struct Refs {
     /// The branch the map is read from; none when the repository has none.
     pub default: Option<DefaultBranch>,
@@ -436,12 +439,77 @@ pub(crate) struct Refs {
     pub walked: Option<String>,
     /// The first question git did not answer. The map takes it for a "no"; the check of what landed fails by it.
     failed: Option<CheckFailed>,
-    /// When git had answered.
+    /// When they were known to be so: git had answered, or the ref files still stood.
     read: Instant,
 }
 
+/// What git answered of a repository's refs: [`Refs::default`], [`Refs::local`] and [`Refs::walked`].
+type Answered = (Option<DefaultBranch>, Option<String>, Option<String>);
+
+/// The files that say where the branches [`Refs`] is about are, as they are now: `origin/HEAD` and the loose refs by their text, and by
+/// their size and time the files git writes whole. None when they do not say it all, so git must be asked.
+fn ref_files(repo: &Path) -> Option<Vec<String>> {
+    let common = studio_workbench::common_dir(repo).ok()?;
+    let missing = |e: std::io::Error| (e.kind() == std::io::ErrorKind::NotFound).then(String::new);
+    let text =
+        |name: &str| std::fs::read_to_string(common.join(name)).or_else(|e| missing(e).ok_or(()));
+    let stamp = |name: &str| match std::fs::metadata(common.join(name)) {
+        Ok(file) => Some(format!("{} {:?}", file.len(), file.modified().ok()?)),
+        Err(e) => missing(e),
+    };
+    let head = text("refs/remotes/origin/HEAD").ok()?;
+    let mut branches = vec![
+        "refs/heads/main".to_string(),
+        "refs/heads/master".to_string(),
+    ];
+    if let Some(target) = head.trim_end().strip_prefix("ref: ") {
+        branches.push(target.to_string());
+        branches.extend(
+            (target.strip_prefix("refs/remotes/origin/")).map(|name| format!("refs/heads/{name}")),
+        );
+    }
+    // `reftable` keeps every ref in tables this list names, and a clone made whole changes what is an ancestor of what.
+    let mut said = vec![
+        head,
+        text("reftable/tables.list").ok()?,
+        stamp("packed-refs")?,
+        stamp("shallow")?,
+    ];
+    for branch in &branches {
+        let at = text(branch).ok()?;
+        // A ref to another one moves with that one.
+        if at.starts_with("ref: ") {
+            return None;
+        }
+        said.push(at);
+    }
+    Some(said)
+}
+
 impl Refs {
+    /// As git has them now; asked of git only when [`ref_files`] moved since it last answered.
     pub(crate) fn read(repo: &Path) -> Self {
+        static REFS: Kept<PathBuf, Vec<String>, Answered> = Kept::new(32);
+        let ask = || {
+            let refs = Self::ask(repo);
+            if refs.failed.is_some() {
+                return Err(refs);
+            }
+            Ok((refs.default, refs.local, refs.walked))
+        };
+        match REFS.get(&repo.to_path_buf(), || ref_files(repo), ask) {
+            Ok((default, local, walked)) => Self {
+                default,
+                local,
+                walked,
+                failed: None,
+                read: Instant::now(),
+            },
+            Err(refs) => refs,
+        }
+    }
+
+    fn ask(repo: &Path) -> Self {
         let failed = std::cell::RefCell::new(None);
         let ask = |args: &[&str]| {
             asked_git(repo, args.last().unwrap_or(&""), args).unwrap_or_else(|why| {
@@ -553,11 +621,7 @@ pub(crate) fn walked_tip(repo: &Path) -> Result<Option<String>, String> {
 /// A folder in no git repository has no map: `Status::NotGit`. Only the default branch is fetched, by `map_state`; the other two
 /// are read as they are.
 pub fn read_map(repo: &Path) -> MapState {
-    read_from(
-        repo,
-        || DefaultBranch::read(&|args| git(repo, args).ok()),
-        pending_file,
-    )
+    read_map_at(repo, &Refs::read(repo))
 }
 
 /// [`read_map`] with the default branch as `refs` has it.
@@ -759,8 +823,7 @@ fn read_from(
             state.note = branch.note;
             state.reference = Some(branch.reference);
             // A missing file reads on; so does any other failure of `git show`, since the commit was just found.
-            (state.commit.as_ref())
-                .and_then(|commit| git(repo, &["show", &format!("{commit}:{MAP_FILE}")]).ok())
+            (state.commit.as_ref()).and_then(|commit| crate::history::map_text(repo, commit))
         }
         None => {
             state.note = Some("this repository has no default branch to read".into());
@@ -1310,9 +1373,8 @@ fn pending_ratify(
 }
 
 /// The commit `repo`'s default branch is at, as last fetched.
-fn default_commit(repo: &Path) -> Option<String> {
-    let (reference, _) = default_ref(repo)?;
-    git(repo, &["rev-parse", &reference]).ok()
+pub(crate) fn default_commit(repo: &Path) -> Option<String> {
+    Refs::read(repo).default?.commit
 }
 
 /// The Map view's payload for `project`. `fetch` asks for `origin` first: when the view opens and when the window gains
