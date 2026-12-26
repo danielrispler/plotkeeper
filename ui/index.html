@@ -131,10 +131,6 @@
         <span id="map-ref" class="map-ref"></span>
         <!-- Commit map (#1101): a checkout map's commit, or the line to push it once committed; `map-finish.ts` fills it. -->
         <div id="map-commit" class="map-commit" hidden></div>
-        <!-- The free check's chip (#1102): "N new files not on the map · Place", opening the Place rows below; `map-place.ts` fills both. -->
-        <div id="map-new-files" class="map-new-files" hidden></div>
-        <!-- Drifted parts (#1106): "M parts drifted · Update map", opening the estimate below; `map-update.ts` fills both. -->
-        <div id="map-drifted" class="map-new-files" hidden></div>
         <!-- Pre-flight (#394): the parts a piece of work will likely cross; the palette's `studio::PreFlight` opens it too. -->
         <button id="pre-flight-button" class="btn quiet small" type="button" hidden>Pre-flight</button>
         <!-- Fit (#669): the whole map back in view, as the palette's `studio::FitMap` and its key do. -->
@@ -158,7 +154,6 @@
         <p id="map-wiring" class="map-wiring" role="status" hidden></p>
         <!-- An address's session that no live row matches (#879): "That session has ended", with History's link; `map.ts` fills it. -->
         <p id="map-address" class="map-wiring" role="status" hidden></p>
-        <p id="map-introduction" class="map-introduction" aria-live="polite" aria-atomic="true"></p>
         <section id="map-build" aria-label="Map draft" hidden>
           <span id="build-status" class="visually-hidden" role="status"></span>
           <span id="build-notice" class="visually-hidden" aria-live="polite"></span>
@@ -173,7 +168,17 @@
         <div role="status"><button id="map-unsaved" class="btn small" type="button" commandfor="map-review" command="toggle-popover" hidden></button></div>
         <section id="map-review" class="menu" popover aria-label="Unsaved map edits"></section>
         <div id="map-ready" hidden></div>
-        <p id="map-week" class="week-line" aria-live="polite" hidden></p>
+        <!-- The live map's row (#1685): what comes late, in one row whose height is there from the map's first drawing, so nothing under it moves.
+             A build's week line is the same line without the row (`map-week.ts`). -->
+        <div id="map-row" class="map-row">
+          <p id="map-week" class="week-line" tabindex="-1" aria-live="polite" hidden></p>
+          <!-- The free check's chip (#1102): "N new files not on the map · Place", opening the Place rows below; `map-place.ts` fills both. -->
+          <div id="map-new-files" class="map-new-files" hidden></div>
+          <!-- Drifted parts (#1106): "M parts drifted · Update map", opening the estimate below; `map-update.ts` fills both. -->
+          <div id="map-drifted" class="map-new-files" hidden></div>
+        </div>
+        <!-- Why? of a check of what landed that failed (#1685), in the server's words; `map-week.ts` fills it. -->
+        <section id="map-check-why" class="menu map-check-why" popover aria-label="Why what landed could not be checked"></section>
         <div id="map-banner" class="map-banner"><span class="banner-text" role="status" aria-atomic="true"></span><span class="banner-actions"></span></div>
         <!-- The ways forward of a map whose draft PR closed unmerged, "Map not in the repo" (#765): `map.ts` fills it. -->
         <div id="map-pending" class="map-pending" hidden></div>
@@ -198,6 +203,8 @@
       </header>
       <div class="map-stage">
         <div id="map-body" class="map-body"></div>
+        <!-- One line the first time a feature shows (`introduce.ts`), over the map's top left: it takes no presses and moves nothing. -->
+        <p id="map-introduction" class="map-introduction" aria-live="polite" aria-atomic="true"></p>
         <!-- The PR brief (#339): over the foot of the map body while one plays; `map-brief.ts` fills it. -->
         <section id="map-brief" class="map-brief glass" aria-label="PR brief" hidden></section>
         <!-- The pre-flight (#394): an overlay over the map in the glass, a region (it is not modal, spec #1035), the first layer Esc closes; `map-pre-flight.ts` fills it. -->

@@ -287,7 +287,7 @@ pub(crate) fn births(
         .unwrap_or_default();
     let project = repo.display().to_string();
     births_in(cache, &project, head.unwrap_or_default(), &ids, |wanted| {
-        crate::history::part_births(repo, wanted)
+        crate::history::part_births(repo, head?, wanted)
     })
 }
 

@@ -12,7 +12,7 @@ use studio_test_support::{Behaviour, Helper, helper_pid, running};
 use studio_workbench::run::run_logged_telling;
 use studio_workbench::run::{
     RunError, gh_at, git, run_logged, run_until, run_until_heard, run_until_streamed,
-    run_until_unless, run_until_with_input,
+    run_until_unless, run_until_with_input, texts,
 };
 
 /// Long enough for a loaded machine to start a fake; far short of [`LONG`].
@@ -278,6 +278,53 @@ fn output_is_heard_while_the_command_still_runs() {
         (heard, Vec::new()),
         "or only heard"
     );
+}
+
+#[test]
+fn one_git_gives_the_texts_there_are_and_leaves_out_the_rest() {
+    let (dir, _) = studio_test_support::repo();
+    let root = dir.path();
+    // More than a pipe holds, so the reading and the feeding have to go on together.
+    let long = "a line\n".repeat(40_000);
+    for (file, text) in [
+        ("folder/plain", "one\n\ntwo\n\n"),
+        ("a name 7", "spaces\n"),
+        ("empty", ""),
+        ("long", &long),
+        ("lost", "its object goes\n"),
+    ] {
+        let file = root.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    studio_test_support::git(root, &["add", "-A"]);
+    studio_test_support::git(root, &["commit", "-qm", "Files"]);
+    let lost = studio_test_support::git(root, &["rev-parse", "HEAD:lost"]);
+    std::fs::remove_file(root.join(".git/objects").join(&lost[..2]).join(&lost[2..])).unwrap();
+    let cases = [
+        ("HEAD:folder/plain", Some("one\n\ntwo\n\n")),
+        ("HEAD:missing", None),
+        ("HEAD:not here blob 5", None),
+        ("HEAD:folder", None),
+        ("HEAD:a name 7", Some("spaces\n")),
+        ("HEAD:empty\nHEAD:long", None),
+        // Git would drop the return and give another file.
+        ("HEAD:empty\r", None),
+        ("HEAD:lost", None),
+        ("HEAD:empty", Some("")),
+        ("nowhere:empty", None),
+        ("HEAD:long", Some(long.as_str())),
+    ];
+    let objects = cases.map(|(object, _)| object.to_string());
+
+    let read = texts(root, &objects, AMPLE);
+
+    assert_eq!(read.len(), cases.len());
+    for ((object, expected), text) in cases.iter().zip(&read) {
+        assert!(text.as_deref() == *expected, "{object:?}");
+    }
+    let outside = tempfile::tempdir().unwrap();
+    assert_eq!(texts(outside.path(), &objects[..2], AMPLE), [None, None]);
 }
 
 #[test]
