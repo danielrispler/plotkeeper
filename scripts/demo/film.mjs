@@ -6,7 +6,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { startChrome, until } from "./chrome.mjs";
-import { filmClock } from "./film-clock.js";
+import { clockScript } from "./film-clock.js";
 import { tapeIn, writePlayer } from "./page.mjs";
 import { cutLines, recordedAt, refusedPairs } from "./player/model.mjs";
 import { serve } from "./serve.mjs";
@@ -97,7 +97,7 @@ async function openPage(chrome, origin, { size: [width, height], scale, layout, 
     if (method === "Fetch.requestPaused") void tab.send("Fetch.continueRequest", { requestId, url: request.url.replace(address, origin) }).catch(() => {});
     if (method === "Runtime.exceptionThrown") errors.push(exceptionDetails.exception?.description ?? exceptionDetails.text);
   };
-  const tab = await chrome.tab({ script: `(${filmClock})()`, heard });
+  const tab = await chrome.tab({ script: clockScript, heard });
   await tab.send("Fetch.enable");
   await tab.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: scale, mobile: false });
   await tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });

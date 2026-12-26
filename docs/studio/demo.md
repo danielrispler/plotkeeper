@@ -160,7 +160,7 @@ A movie of the frames: `sh scripts/check/muzzle.sh film ffmpeg -framerate 30 -i 
 | `play.check.mjs` | the playable, walked with a mouse, a finger and a keyboard, on its own page and in a frame, what the build writes, and what it refuses |
 | `cost.check.mjs` | loading, and playing and waiting with parts lit, against the spec's limits |
 | `view.check.mjs` | what a visitor can see, focus and press, an unread part, the parts the page lights, the strip, the ring, a phone |
-| `film.check.mjs` | frames, presses, and the whole session five times, the same each time however the machine is held up |
+| `film.check.mjs` | frames, presses, the order in which the film's clock lets things happen, and the whole session five times, the same each time however the machine is held up |
 
 One alone: `npm run build && sh scripts/check/muzzle.sh build-server cargo build --locked -p studio-server -p studio-test-support`, then `sh scripts/check/muzzle.sh demo-film node --test scripts/demo/film.check.mjs`. The rules without a browser are in `*.test.mjs`, which `npm run check` runs.
 
