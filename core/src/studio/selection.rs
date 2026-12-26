@@ -1,6 +1,7 @@
 //! The session list, what Daniel selected and the subagent he opened, and the subagent logs.
 
 use super::*;
+use crate::SeenTurns;
 
 /// What the session view shows: the session Daniel selected, and the subagent of it he opened since,
 /// if any. The pane draws the pressed row and the view from it, and keeps no selection of its own.
@@ -65,7 +66,7 @@ impl Studio {
     /// unseen (danielrispler/Falinks#556): its turns that have ended count as seen, in any state, never one still running.
     /// `seen_at_selection`, which "Since you looked" counts from, stays. Returns its row's id and the turns seen when that changed, for
     /// the card store to keep.
-    pub fn see_session(&mut self, id: &str) -> Option<(String, usize)> {
+    pub fn see_session(&mut self, id: &str) -> Option<(String, SeenTurns)> {
         let row = self.session(id)?.agent.id.clone();
         if self.selected()?.agent.id != row || self.held.as_ref() == Some(&row) {
             return None;
@@ -79,19 +80,19 @@ impl Studio {
         }
         session.seen = ended;
         session.update_unseen();
-        Some((row, session.seen))
+        Some((row, session.seen_turns()))
     }
 
     /// Daniel marked session `id` unseen (danielrispler/Falinks#556): its last turn is unseen again, until he selects it
     /// again and looks. Returns its row's id and the turns seen, for the card store to keep.
-    pub fn mark_unseen(&mut self, id: &str) -> Option<(String, usize)> {
+    pub fn mark_unseen(&mut self, id: &str) -> Option<(String, SeenTurns)> {
         let id = self.session(id)?.agent.id.clone();
         let session = self.sessions.get_mut(&id)?;
         session.seen = session.turns.len().saturating_sub(1);
         session.seen_at_selection = session.seen;
         session.update_unseen();
         self.held = Some(id.clone());
-        Some((id, session.seen))
+        Some((id, session.seen_turns()))
     }
 
     /// Daniel opened subagent `id`'s line, so its view shows, with its own cards and brief, and a

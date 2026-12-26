@@ -1,12 +1,25 @@
 //! Seam 1 for danielrispler/Falinks#556: a your-turn session stays unseen until the page sees it on Daniel's act (#1019),
 //! and the sounds that go with needs you and your turn.
 
-use crate::common::{FIRST, SECOND, TWO, stop};
+use crate::common::{FIRST, SECOND, TWO, event, stop};
+use serde_json::json;
 use std::time::Duration;
-use studio_core::{Due, LiveFacts, Notifications, Output, Sound, State, Studio};
+use studio_core::{Due, LiveFacts, Notifications, Output, SeenTurns, Sound, State, Studio};
 
 fn unseen(studio: &Studio, id: &str) -> bool {
     studio.session(id).expect("the session").unseen
+}
+
+/// What the store is told once the second session's only turn is seen.
+fn second_seen() -> Option<(String, SeenTurns)> {
+    let last_started_at = Some(1_793_261_009_550);
+    Some((
+        SECOND.into(),
+        SeenTurns {
+            count: 1,
+            last_started_at,
+        },
+    ))
 }
 
 /// Both sessions replayed, the first selected, and the second's turn ended live.
@@ -77,7 +90,7 @@ fn the_read_point_moves_only_when_the_page_sees_the_selected_session() {
                         row, SECOND,
                         "{what}: the store keeps the turns seen by the row's id"
                     );
-                    turns
+                    turns.count
                 })),
             }
         }
@@ -93,7 +106,7 @@ fn going_idle_keeps_the_mark_until_daniel_sees_it() {
     assert_eq!(studio.session(SECOND).unwrap().state, State::Idle);
     assert!(unseen(&studio, SECOND));
     studio.select(SECOND);
-    assert_eq!(studio.see_session(SECOND), Some((SECOND.into(), 1)));
+    assert_eq!(studio.see_session(SECOND), second_seen());
     assert!(!unseen(&studio, SECOND));
 }
 
@@ -111,7 +124,7 @@ fn a_turn_ending_while_selected_is_seen_only_when_the_page_sees_it_after() {
     assert_eq!(studio.see_session(SECOND), None);
     studio.apply(&stop(SECOND));
     assert!(unseen(&studio, SECOND));
-    assert_eq!(studio.see_session(SECOND), Some((SECOND.into(), 1)));
+    assert_eq!(studio.see_session(SECOND), second_seen());
 }
 
 #[test]
@@ -120,24 +133,122 @@ fn mark_unseen_brings_the_mark_back_until_the_session_is_selected_again() {
     studio.select(SECOND);
     studio.see_session(SECOND);
 
-    assert_eq!(studio.mark_unseen(SECOND), Some((SECOND.into(), 0)));
+    let none = SeenTurns {
+        count: 0,
+        last_started_at: None,
+    };
+    assert_eq!(studio.mark_unseen(SECOND), Some((SECOND.into(), none)));
     assert!(unseen(&studio, SECOND));
     // Still on screen, it stays unseen until Daniel selects it again.
     assert_eq!(studio.see_session(SECOND), None);
     assert!(unseen(&studio, SECOND));
     studio.select(FIRST);
     studio.select(SECOND);
-    assert_eq!(studio.see_session(SECOND), Some((SECOND.into(), 1)));
+    assert_eq!(studio.see_session(SECOND), second_seen());
 }
 
+/// The facts the card store keeps once session `s1` has `count` turns seen, the last of them started at `last`; from a
+/// build before #1528, which kept only the count, with no `last`.
+fn seen_facts(count: usize, last: Option<u64>) -> LiveFacts {
+    LiveFacts {
+        seen: [("s1".to_string(), count)].into(),
+        seen_at: last.map(|at| ("s1".to_string(), at)).into_iter().collect(),
+        ..LiveFacts::default()
+    }
+}
+
+/// #1528: a session whose saved state is lost is rebuilt from what the log still holds, with fewer turns, and still shows
+/// the right ones as new. The turns of `s1` are named by when they started, each ended 5 ms later.
 #[test]
-fn a_restart_keeps_the_turns_seen() {
-    let mut facts = LiveFacts::default();
-    facts.seen.insert(SECOND.into(), 1);
-    let mut studio = Studio::replayed(TWO.lines().chain([stop(SECOND).as_str()]));
-    assert!(unseen(&studio, SECOND));
-    studio.restore(&facts, &[]);
-    assert!(!unseen(&studio, SECOND));
+fn a_rebuilt_session_shows_the_turns_he_has_not_seen_as_new() {
+    let all: Vec<u64> = (1..=35).map(|n| n * 10).collect();
+    // (what, the facts stored, the turns it is rebuilt with, how many of those are seen)
+    let rows = [
+        ("whole, all seen", seen_facts(35, Some(350)), &all[..], 35),
+        (
+            "its last turn, seen",
+            seen_facts(35, Some(350)),
+            &all[34..],
+            1,
+        ),
+        (
+            "whole, the last marked unseen",
+            seen_facts(34, Some(340)),
+            &all[..],
+            34,
+        ),
+        (
+            "its last turn, marked unseen",
+            seen_facts(34, Some(340)),
+            &all[34..],
+            0,
+        ),
+        (
+            "its last 3, one unseen",
+            seen_facts(34, Some(340)),
+            &all[32..],
+            2,
+        ),
+        ("nothing seen", seen_facts(0, None), &all[..], 0),
+        ("no facts of it", LiveFacts::default(), &all[..], 0),
+        ("an older count, whole", seen_facts(35, None), &all[..], 35),
+        (
+            "an older count, one unseen",
+            seen_facts(34, None),
+            &all[..],
+            34,
+        ),
+        (
+            "an older count, its last turn",
+            seen_facts(35, None),
+            &all[34..],
+            1,
+        ),
+        // The count tells turns of one time apart: lines from before the hook dated them all say 0.
+        (
+            "undated turns, one unseen",
+            seen_facts(2, Some(0)),
+            &[0, 0, 0],
+            2,
+        ),
+        ("a clock set back", seen_facts(1, Some(50)), &[50, 20], 1),
+    ];
+    let turn = |start: u64| {
+        let id = json!({ "prompt": "go", "prompt_id": format!("p{start}") });
+        ["UserPromptSubmit", "Stop"].map(|name| {
+            let at = start + if name == "Stop" { 5 } else { 0 };
+            event(
+                "s1",
+                name,
+                "/w",
+                if start == 0 { 0 } else { at },
+                id.clone(),
+            )
+        })
+    };
+    for (what, mut facts, turns, seen) in rows {
+        let mut studio = Studio::replayed(turns.iter().flat_map(|start| turn(*start)));
+        assert_eq!(studio.session("s1").unwrap().turns.len(), turns.len());
+        studio.restore(&mut facts, &[]);
+        let session = studio.session("s1").unwrap();
+        assert_eq!(session.seen(), seen, "{what}");
+        assert_eq!(session.unseen, seen < turns.len(), "{what}");
+
+        // The facts of the session alone, on it as rebuilt, are the same, and so are they applied again.
+        let mut again = session.clone();
+        again.restore(&mut facts, &[]);
+        assert_eq!(&again, session, "{what}: applied twice");
+
+        let next = 1_000;
+        for line in turn(next) {
+            studio.apply(&line);
+        }
+        assert!(unseen(&studio, "s1"), "{what}: its next turn is new");
+        // An older count is converted once: rebuilt again with its next turn only, that turn is still new.
+        let mut studio = Studio::replayed(turn(next));
+        studio.restore(&mut facts, &[]);
+        assert!(unseen(&studio, "s1"), "{what}: rebuilt with its next turn");
+    }
 }
 
 fn at(ms: u64) -> Duration {
@@ -286,7 +397,7 @@ fn sounds_off_plays_none() {
 // last one he saw, from hook events replayed through the core.
 mod since {
     use serde_json::{Value, json};
-    use studio_core::{Numstat, RootDiff, Studio};
+    use studio_core::{Numstat, RootDiff, SeenTurns, Studio};
 
     const ID: &str = "5b1c7e30-9d2a-4f8b-8c63-1e0a7d4b9f52";
     const ROOT: &str = "/w/repo";
@@ -353,6 +464,14 @@ mod since {
         ]
     }
 
+    /// The first `turns` turns seen.
+    fn seen(turns: u32) -> SeenTurns {
+        SeenTurns {
+            count: turns as usize,
+            last_started_at: Some(AT + u64::from(turns) * 100_000),
+        }
+    }
+
     fn stat(path: &str) -> Numstat {
         Numstat {
             path: path.into(),
@@ -395,14 +514,14 @@ mod since {
     fn what_he_has_seen_is_left_out() {
         let mut studio = replayed();
         studio.select(ID);
-        assert_eq!(studio.see_session(ID), Some((ID.into(), 3)));
+        assert_eq!(studio.see_session(ID), Some((ID.into(), seen(3))));
         // Seeing marked the turns seen, but "since you looked" counts from before this selection.
         assert_eq!(studio.session(ID).unwrap().since().turns, 3);
         // Selected again, nothing is new.
         studio.select(ID);
         assert_eq!(studio.session(ID).unwrap().since().turns, 0);
         // Marked unseen again, the last turn is what he has not seen.
-        assert_eq!(studio.mark_unseen(ID), Some((ID.into(), 2)));
+        assert_eq!(studio.mark_unseen(ID), Some((ID.into(), seen(2))));
         let since = studio.session(ID).unwrap().since();
         assert_eq!(
             (since.turns, since.files, since.passed, since.failed),
@@ -443,7 +562,7 @@ mod since {
             assert_eq!(studio.session(ID).unwrap().state, state, "{what}");
             assert_eq!(
                 studio.see_session(ID),
-                Some((ID.into(), 3)),
+                Some((ID.into(), seen(3))),
                 "{what}: the 3 ended turns"
             );
             let state = serde_json::to_value(studio.session(ID).unwrap()).unwrap();

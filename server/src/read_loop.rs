@@ -532,10 +532,10 @@ impl Follower {
     fn replayed(&mut self) {
         let shared = self.app.clone();
         let app: &App = &shared;
-        let (mut studio, store) = app.core_and_cards();
+        let (mut studio, mut store) = app.core_and_cards();
         // What the replay made, before the card store's facts change it.
         let replayed = studio.save();
-        store.restore(&mut studio);
+        unsaved(store.restore(&mut studio));
         drop((store, studio));
         // A prompt replayed raised no output, so the rounds it answered are read now (spec #967).
         app.writing.replayed();

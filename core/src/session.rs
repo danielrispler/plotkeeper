@@ -2,8 +2,8 @@
 
 use crate::paths;
 use crate::{
-    Asker, Capabilities, CardRequest, Change, Check, CheckStatus, Facts, Ledger, Listed, Output,
-    SummaryRequest, Transcript, TurnFiles, WaitingOn, Work, checks, claude,
+    Asker, Capabilities, CardRequest, Change, Check, CheckStatus, Facts, Ledger, Listed, LiveFacts,
+    Output, SeenTurns, SummaryRequest, Transcript, TurnFiles, WaitingOn, Work, checks, claude,
     event::{self, Event, Happened, ToolKind},
     output::{Call, step_detail},
     studio::Roots,
@@ -115,8 +115,9 @@ pub struct Session {
     /// At your turn, or idle since, with a turn Daniel has not seen (danielrispler/Falinks#556): its row's filled dot and
     /// bold name.
     pub unseen: bool,
-    /// How many of its turns Daniel has seen, which the card store keeps (danielrispler/Falinks#556). The rail's
-    /// "Where we were" banner counts what happened after them (danielrispler/plotkeeper#124).
+    /// How many of its turns Daniel has seen (danielrispler/Falinks#556), which the card store keeps by when the last of them
+    /// started (`seen_by`, #1528). The rail's "Where we were" banner counts what happened after them
+    /// (danielrispler/plotkeeper#124).
     #[serde(default)]
     pub(crate) seen: usize,
     /// How many it had seen when Daniel selected it: the point "Since you looked" counts from, which the page seeing the
@@ -959,6 +960,73 @@ impl Session {
     /// How many of its turns Daniel has seen.
     pub fn seen(&self) -> usize {
         self.seen
+    }
+
+    /// The turns Daniel has seen, for the card store to keep.
+    pub(crate) fn seen_turns(&self) -> SeenTurns {
+        let last = self.seen.checked_sub(1).and_then(|i| self.turns.get(i));
+        SeenTurns {
+            count: self.seen,
+            last_started_at: last.map(|t| t.started_at),
+        }
+    }
+
+    /// How many of its turns `facts` say Daniel has seen: those up to the last one he saw, found by when it started, since it
+    /// may have fewer turns than when he saw them (#1528). A build from before kept only their count, which is turned into
+    /// that time here, once: `facts` keep it from then on.
+    fn seen_by(&self, facts: &mut LiveFacts) -> usize {
+        let id = &self.agent.id;
+        let count = facts.seen.get(id).copied().unwrap_or_default();
+        let nth = |count: usize| self.turns.get(count.checked_sub(1)?).map(|t| t.started_at);
+        if !facts.seen_at.contains_key(id)
+            && let Some(at) = nth(count.min(self.turns.len()))
+        {
+            facts.seen_at.insert(id.clone(), at);
+        }
+        match facts.seen_at.get(id) {
+            // The count still names that turn, which also tells turns of one time apart.
+            Some(at) if nth(count) == Some(*at) => count,
+            Some(at) => (self.turns.iter())
+                .rposition(|t| t.started_at <= *at)
+                .map_or(0, |last| last + 1),
+            None => 0,
+        }
+    }
+
+    /// Applies what the live app learned of it that the event log does not hold: the card store's live-only `facts`, and
+    /// those of its `cards`' requests that are this session's (danielrispler/Falinks#434, decisions 37 and 38).
+    /// `Studio::restore` calls it for every session after a replay; a session read back from its own file takes it alone.
+    pub fn restore(&mut self, facts: &mut LiveFacts, cards: &[CardRequest]) {
+        for agent in &mut self.agents {
+            if facts.promoted.contains(&agent.agent.id) {
+                agent.kind = Kind::Worker;
+            }
+            agent.opened |= facts.opened.contains(&agent.agent.id);
+        }
+        let id = self.agent.id.clone();
+        self.seen = self.seen_by(facts);
+        self.update_unseen();
+        let ours: Vec<(&CardRequest, u64)> = cards
+            .iter()
+            .filter(|r| r.session_id == id)
+            .map(|r| (r, card_time(&r.id)))
+            .collect();
+        // Its own last card, or else its last `Stop`, took the worker cards before it.
+        let own = ours.iter().filter(|(r, _)| r.agent.is_none());
+        let taken = own.map(|(_, at)| *at).fold(self.stopped_at, u64::max);
+        for (request, at) in ours {
+            let owner = request.owner();
+            // Each owner's fallback counts from its newest card.
+            if owner == id || self.subagent(owner).is_some() {
+                let since = &mut self.record_mut(owner).since;
+                since.at = since.at.max(at);
+            }
+            let cards = &mut self.agent.since.cards;
+            // One that kept its worker cards, or had these facts before, holds it already.
+            if request.agent.is_some() && at > taken && !cards.contains(&request.id) {
+                cards.push(request.id.clone());
+            }
+        }
     }
 
     /// Where its agent's transcript is, as its hooks last said; empty when none said.
