@@ -546,16 +546,14 @@ fn a_finished_turn_is_seen_only_when_the_page_sees_its_session() {
         app.core().session(FIRST).unwrap().unseen,
         "seeing another session does not see the selected one"
     );
+    let kept = || app.cards().facts().seen_at.get(FIRST).copied();
+    assert_eq!(kept(), None);
     studio_server::see_session(&app, FIRST.into());
     follower.pass();
     assert!(!unseen(&sink), "the page saw it: the turn is seen");
-
-    // The next start still knows, by when the turn started (#1528).
-    let (restarted, _sink) = self::app(&log);
-    Follower::start_at(&restarted, &log, NOW).pass();
-    assert!(!restarted.core().session(FIRST).unwrap().unseen);
-    let started = restarted.core().session(FIRST).unwrap().turns[0].started_at;
-    assert_eq!(restarted.cards().facts().seen_at[FIRST], started);
+    // Kept for the next start by when the turn started (#1528), which `core/tests/unseen.rs` reads back.
+    let started = app.core().session(FIRST).unwrap().turns[0].started_at;
+    assert_eq!(kept(), Some(started));
 }
 
 #[test]

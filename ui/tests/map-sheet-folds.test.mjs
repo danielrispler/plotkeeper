@@ -489,7 +489,8 @@ test("a row is its text, then its tag and age; Agent said is the dotted one; a Y
   const reason = classed(detail, "sheet-ruled-agent")[0];
   assert.ok(reason.text.includes("Agent's reason") && reason.text.includes("processes share no counter"));
   assert.ok(detail.text.includes("Replaced an earlier note: Ruled out a lock."));
-  assert.deepEqual(classed(detail, "btn").map((b) => b.text), ["Open turn", "Dismiss"]);
+  await later();
+  assert.deepEqual(classed(detail, "btn").map((b) => b.text), ["Open turn", "Dismiss"], "its session is kept");
   classed(detail, "sheet-ruled-open")[0].listeners.click();
   assert.deepEqual(opened, [["s1", "t1"]]);
   kept = false;
