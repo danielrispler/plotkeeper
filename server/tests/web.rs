@@ -1256,6 +1256,20 @@ fn recorded(
     events
 }
 
+/// Lands a reply from before plotkeeper knew the session (#1537) after the first prompt's line, so in that turn's cut.
+fn old_reply_in_the_first_turn(transcript: &std::path::Path) {
+    let (_, old) = said("assistant", "Ruled out long ago; shall I go on?", 0);
+    let old = old.replace(&iso(0), "2026-10-30T06:00:00.000Z");
+    let text = std::fs::read_to_string(transcript).unwrap();
+    let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let prompt = lines
+        .iter()
+        .position(|l| l.contains("Plan the hook."))
+        .unwrap();
+    lines.insert(prompt + 1, &old);
+    std::fs::write(transcript, lines.concat()).unwrap();
+}
+
 /// A project with a map of one part, `alpha`, in a new folder `name` under `base`.
 fn mapped(base: &std::path::Path, name: &str) -> std::path::PathBuf {
     let repo = repo_in(base, name);
@@ -1340,17 +1354,7 @@ fn a_run_distils_a_sessions_ended_turns_once_each_paired_by_time() {
             ];
             let transcript = dir.join(format!("{SESSION}.jsonl"));
             let events = recorded(SESSION, &repo, &transcript, &turns, orphan);
-            // A line from before plotkeeper knew the session (#1537), landed in the first turn's cut.
-            let (_, old) = said("assistant", "Ruled out long ago; shall I go on?", 0);
-            let old = old.replace(&iso(0), "2026-10-30T06:00:00.000Z");
-            let text = std::fs::read_to_string(&transcript).unwrap();
-            let (before, after) = text.split_once("Plan the hook.").unwrap();
-            let (rest, after) = after.split_once('\n').unwrap();
-            std::fs::write(
-                &transcript,
-                format!("{before}Plan the hook.{rest}\n{old}{after}"),
-            )
-            .unwrap();
+            old_reply_in_the_first_turn(&transcript);
             events
         },
         writer.clone(),
