@@ -1534,9 +1534,10 @@ fn a_failed_checks_words_name_what_happened_and_what_to_do() {
         commit_file(whole, name, name);
     }
     let shallow = origin.path().join("shallow");
-    let from = format!("file://{main}");
     let to = shallow.display().to_string();
-    git(whole, &["clone", "-q", "--depth", "1", &from, &to]);
+    // A depth counts only for a clone that is not a local copy.
+    let clone = ["clone", "-q", "--no-local", "--depth", "1", &main, &to];
+    git(whole, &clone);
     let of = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d";
     let hostile = "x;$(touch it)'";
     let args = |args: &[&str]| -> Vec<String> { args.iter().map(ToString::to_string).collect() };
