@@ -44,6 +44,13 @@ export function filmClock() {
       else each.currentTime = at;
     }
   };
+  // Chrome draws one that has just begun as running, and what it then keeps shows in later pictures. Whether a frame of its own comes before
+  // `placeAnimations` hangs on the machine, so each is held at the start of every frame (#1666).
+  const hold = () => {
+    for (const each of document.getAnimations()) if (each.timeline === document.timeline && each.playState === "running") each.pause();
+    real.frame(hold);
+  };
+  real.frame(hold);
   const next = (ms) => [...timers].filter(([, { at }]) => at <= ms).sort(([a, one], [b, other]) => one.at - other.at || a - b)[0];
   window.film = {
     drawn,
@@ -58,6 +65,8 @@ export function filmClock() {
       }
       now = ms;
       for (const [id, run] of [...frames]) if (frames.delete(id)) attempt(() => run(now));
+      // What was asked for is read before an animation ends: else its end and the answer reach the page in either order (#1666).
+      do await new Promise((done) => real.timeout(done)); while (reading);
       // Once for what is there, and once for what the drawing and the answers brought.
       for (let i = 0; i < 2; i++) {
         placeAnimations();
