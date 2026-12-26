@@ -251,16 +251,25 @@ impl Studio {
 
     /// Gives each turn the files a line kept for it, when its trees are still the line's, and marks its ask final, so
     /// no pass diffs it again; call it after the resume and replay, before the first pass. A later line for a turn wins.
+    /// An older plotkeeper that met a stored session again counted its turns from there, so a line whose turn has other trees
+    /// is of the turn that has them.
     pub fn restore_turn_files(&mut self, kept: impl IntoIterator<Item = KeptTurnFiles>) {
         let mut last = HashMap::new();
         for line in kept {
-            last.insert((line.session_id.clone(), line.turn), line);
+            let turns = self.session(&line.session_id).map(|s| &s.turns);
+            let has = |turn: &crate::Turn| turn.trees == line.trees;
+            let index = turns.and_then(|turns| match turns.get(line.turn) {
+                Some(turn) if has(turn) => Some(line.turn),
+                _ if line.trees.is_empty() => None,
+                _ => turns.iter().position(has),
+            });
+            if let Some(index) = index {
+                last.insert((line.session_id.clone(), index), line);
+            }
         }
         for ((session_id, index), line) in last {
             let turn = self.session(&session_id).and_then(|s| s.turns.get(index));
-            if turn.is_none_or(|turn| {
-                turn.trees != line.trees || matches!(turn.files_asked, Some((_, true)))
-            }) {
+            if turn.is_none_or(|turn| matches!(turn.files_asked, Some((_, true)))) {
                 continue;
             }
             self.touch_changed(&session_id, index, &line.files);

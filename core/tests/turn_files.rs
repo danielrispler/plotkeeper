@@ -414,8 +414,8 @@ fn an_ended_turns_kept_files_answer_it_after_a_restart_while_its_trees_are_the_s
         .kept_turn_files(&asks[0])
         .expect("an ended turn's files are kept");
     // Kept as one line of a file, and read back from it.
-    let line = serde_json::to_string(&kept).unwrap();
-    let kept: KeptTurnFiles = serde_json::from_str(&line).unwrap();
+    let text = serde_json::to_string(&kept).unwrap();
+    let kept: KeptTurnFiles = serde_json::from_str(&text).unwrap();
 
     // The restart replays the same turn: its files come back, and git is not asked for them.
     let mut after = ended("e1");
@@ -429,6 +429,26 @@ fn an_ended_turns_kept_files_answer_it_after_a_restart_while_its_trees_are_the_s
     moved.restore_turn_files(vec![kept.clone()]);
     assert_eq!(files(&moved), None);
     assert_eq!(ask(&mut moved, AT + 40_000).len(), 1);
+
+    // An older plotkeeper, which knew only a session's later turns, counted this one as the first (#1521).
+    let mut second = Studio::replayed([
+        prompt(json!({ ROOT: "s0" })),
+        stop(json!({ ROOT: "e0" })),
+        line(
+            "UserPromptSubmit",
+            10_000,
+            json!({ "prompt": "go on", "prompt_id": "p2", "studio_turn_start": { ROOT: "s1" } }),
+        ),
+        line(
+            "Stop",
+            19_000,
+            json!({ "prompt_id": "p2", "studio_turn_end": { ROOT: "e1" } }),
+        ),
+    ]);
+    second.restore_turn_files(vec![kept.clone()]);
+    let turns = &second.session(SESSION).unwrap().turns;
+    let lists: Vec<_> = turns.iter().map(|turn| turn.files.is_some()).collect();
+    assert_eq!(lists, [false, true]);
 
     // A line is recent while its turn is in the 7 days a turn is diffed in, by the turn's end.
     let week = 7 * 24 * 60 * 60 * 1000;
