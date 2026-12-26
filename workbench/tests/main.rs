@@ -3,6 +3,7 @@
 mod agy_plugin;
 mod fetch;
 mod json_write;
+mod kept;
 mod landed_pr;
 mod path_lookup;
 mod run;

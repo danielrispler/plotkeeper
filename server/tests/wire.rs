@@ -14,7 +14,9 @@ use studio_server::{
     fog::{
         ChapterRead, Entry, FileEntry, FogState, NextToRead, PrRead, Strength, Unread, UnreadCommit,
     },
-    map::{Layout, MapState, Mark, MarkWhy, PendingPr, ReadFrom, Status, UserState, View},
+    map::{
+        LandedCheck, Layout, MapState, Mark, MarkWhy, PendingPr, ReadFrom, Status, UserState, View,
+    },
     map_edits::PendingEdits,
     micro_worlds::{Phase, View as WorldView, WorldsState},
     pr_briefs::BriefInfo,
@@ -342,6 +344,7 @@ fn empty(status: Status) -> MapState {
         drifted: Vec::new(),
         not_verified: BTreeMap::new(),
         drift_flags: Vec::new(),
+        landed_check: None,
     }
 }
 
@@ -524,6 +527,16 @@ fn edited() -> Vec<Sample> {
                     drifted: vec!["a".into()],
                     not_verified: BTreeMap::from([("core".into(), "Shortened to fit".into())]),
                     drift_flags: drift_flags(),
+                    // The check of what landed (#1685), running and failed.
+                    landed_check: Some(match pr {
+                        Some(_) => LandedCheck::Checking,
+                        None => LandedCheck::Failed {
+                            means: "The map works, and its mist is complete up to 923ca2d.".into(),
+                            why: "This clone is shallow.".into(),
+                            fix: "Run this in the project's folder, then try again.".into(),
+                            command: Some("git fetch --unshallow".into()),
+                        },
+                    }),
                     ..empty(Status::Loaded)
                 }),
             )

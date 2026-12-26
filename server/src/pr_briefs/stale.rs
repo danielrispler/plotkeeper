@@ -31,18 +31,14 @@ pub struct StaleBase {
 /// `lit`: none when nothing did, or when git cannot answer.
 pub fn stale_base(repo: &Path, head: &str, lit: &BTreeSet<String>) -> Option<StaleBase> {
     use crate::map::git;
-    let (tip, _) = crate::map::default_ref(repo)?;
+    let tip = crate::map::default_commit(repo)?;
     let base = git(repo, &["merge-base", &tip, head]).ok()?;
     let changed = git(repo, &["diff", "--name-only", &base, &tip]).ok()?;
     let changed: Vec<String> = changed.lines().map(String::from).collect();
     let map_at = |commit: &str| -> serde_json::Value {
-        git(
-            repo,
-            &["show", &format!("{commit}:{}", system_map::MAP_FILE)],
-        )
-        .ok()
-        .and_then(|text| system_map::convert_value(&text).ok())
-        .unwrap_or_default()
+        crate::history::map_text(repo, commit)
+            .and_then(|text| system_map::convert_value(&text).ok())
+            .unwrap_or_default()
     };
     let new_map = map_at(&tip);
     let mut stale = StaleBase::default();

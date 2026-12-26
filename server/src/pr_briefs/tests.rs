@@ -2064,7 +2064,9 @@ fn the_landed_commit_distinguishes_two_prs_with_one_number() {
         use crate::ratify::{self, ChangesCache, Project};
         let cache = ChangesCache::default();
         let mine = Project::default();
-        let pending = ratify::pending(&cache, repo, &mine);
+        let refs = crate::map::Refs::read(repo);
+        ratify::read_changes(&cache, repo, &refs, &mine).unwrap();
+        let (pending, _) = ratify::pending(&cache, repo, &refs, &mine);
         assert_eq!(
             pending
                 .iter()
